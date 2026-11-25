@@ -102,6 +102,13 @@ struct Actor {
     strokes: Option<(ObjectId, u64, [f32; STROKE_SLOTS])>,
     /// Where her mouth was last posed, before her lean.
     bare_mouth: Option<Vec3>,
+    /// Where her vagina and anus entries were last posed, before her hips
+    /// moved for a shaft's depth.
+    bare_holes: [Option<Vec3>; 2],
+    /// How far her hips move along a shaft for its depth, this frame and
+    /// as last posed.
+    hips_next: Option<Vec3>,
+    hips_at: Option<Vec3>,
     /// The tongue's bones, once looked for, and whether it is out.
     tongue_chain: Option<Option<[usize; 5]>>,
     tongue_out: bool,
@@ -574,8 +581,24 @@ impl Actor {
             .scene
             .find(self.chara.top, mouth)
             .map(|n| self.chara.scene.world_of(n).w_axis.truncate());
+        for (slot, mode) in [
+            rk_chara::better_penetration::Mode::Vaginal,
+            rk_chara::better_penetration::Mode::Anal,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.bare_holes[slot] = self
+                .chara
+                .scene
+                .find(self.chara.top, mode.entry_bone())
+                .map(|n| self.chara.scene.world_of(n).w_axis.truncate());
+        }
         if let Some(by) = self.reach_at {
             self.reach_mouth(by, motion_on);
+        }
+        if let Some(by) = self.hips_at {
+            self.reach_hips(by, motion_on);
         }
         self.pose_tongue(motion_on);
         // BetterPenetration aims the shaft over the animation, FK and IK,
@@ -737,6 +760,42 @@ impl Actor {
         }
         for (nodes, hand, elbow) in arms {
             keep_hand(scene, nodes, &hand, elbow);
+        }
+    }
+
+    /// Moves her hips `by` along a shaft for its depth, as she pushes back
+    /// onto it, while her feet and hands stay where the animation put them:
+    /// each leg and arm turns at the hip or shoulder and the knee or elbow
+    /// to reach its foot or hand again.
+    fn reach_hips(&mut self, by: Vec3, animated: bool) {
+        let top = self.chara.top;
+        let Some(hips) = self.chara.scene.find(top, "cf_j_hips") else {
+            return;
+        };
+        let scene = &mut self.chara.scene;
+        if !animated {
+            scene.nodes[hips].local.pos = self.rest[hips].pos;
+        }
+        let limbs: Vec<([usize; 3], Mat4, Vec3)> = [
+            ("cf_j_thigh00", "cf_j_leg01", "cf_j_leg03"),
+            ("cf_j_arm00", "cf_j_forearm01", "cf_j_hand"),
+        ]
+        .iter()
+        .flat_map(|names| ["L", "R"].map(|side| (names, side)))
+        .filter_map(|((a, b, c), side)| {
+            let bone = |name: &str| scene.find(top, &format!("{name}_{side}"));
+            let nodes = [bone(a)?, bone(b)?, bone(c)?];
+            Some((
+                nodes,
+                scene.world_of(nodes[2]),
+                scene.world_of(nodes[1]).w_axis.truncate(),
+            ))
+        })
+        .collect();
+        let parent = scene.nodes[hips].parent.map_or(Mat4::IDENTITY, |p| scene.world_of(p));
+        scene.nodes[hips].local.pos += parent.inverse().transform_vector3(by);
+        for (nodes, end, bend) in limbs {
+            keep_hand(scene, nodes, &end, bend);
         }
     }
 
@@ -926,6 +985,16 @@ impl Actor {
                     again = true;
                 }
             }
+        }
+        // A shaft's depth that moves her hips further, or no longer.
+        let hips = self.hips_next.take();
+        let hips_moved = match (hips, self.hips_at) {
+            (Some(a), Some(b)) => a.distance(b) > STILL,
+            (a, b) => a.is_some() != b.is_some(),
+        };
+        if hips_moved {
+            self.hips_at = hips;
+            again |= clock.now != Playback::Playing;
         }
         // A shaft's depth that reaches her mouth further, or no longer.
         let reach = self.reach_next.take();
@@ -2705,10 +2774,9 @@ impl Live {
         // it. Any oral animation makes its own strokes; a paused one keeps
         // what its loop showed.
         let mut reached: Vec<(ObjectId, Vec3)> = Vec::new();
+        let mut hips: Vec<(ObjectId, Vec3)> = Vec::new();
         for &(him, aim) in &held {
-            if aim.mode != rk_chara::better_penetration::Mode::Oral {
-                continue;
-            }
+            use rk_chara::better_penetration::Mode;
             let (Some(at), Some(her)) = (
                 self.actors.iter().position(|a| a.id == him),
                 self.actors.iter().position(|a| a.id == aim.partner),
@@ -2739,7 +2807,12 @@ impl Live {
                 length.to_bits().hash(&mut h);
                 h.finish()
             };
-            let Some(mouth) = self.actors[her].bare_mouth else {
+            let entry = match aim.mode {
+                Mode::Oral => self.actors[her].bare_mouth,
+                Mode::Vaginal => self.actors[her].bare_holes[0],
+                Mode::Anal => self.actors[her].bare_holes[1],
+            };
+            let Some(mouth) = entry else {
                 continue;
             };
             let base_length = shaft.base_length;
@@ -2767,7 +2840,12 @@ impl Live {
                 continue;
             }
             let more = ((deep - shallowest) / stroke * (bottom - deepest)).clamp(0.0, MAX_REACH);
-            reached.push((aim.partner, -line * more));
+            // Her mouth leans in; for the other two her hips push back.
+            if aim.mode == Mode::Oral {
+                reached.push((aim.partner, -line * more));
+            } else {
+                hips.push((aim.partner, -line * more));
+            }
         }
         // The line a tongue put out lies along under a shaft in her mouth:
         // the mouth's entry, the way out along the shaft, and her chin's way.
@@ -2796,6 +2874,7 @@ impl Live {
                 actor.strokes = None;
             }
             actor.reach_next = reached.iter().find(|(id, _)| *id == actor.id).map(|r| r.1);
+            actor.hips_next = hips.iter().find(|(id, _)| *id == actor.id).map(|r| r.1);
         }
         let obstacles = self.obstacles();
         for at in order {
@@ -3833,6 +3912,9 @@ impl Live {
             reach_at: None,
             strokes: None,
             bare_mouth: None,
+            bare_holes: [None, None],
+            hips_next: None,
+            hips_at: None,
             tongue_chain: None,
             tongue_out: false,
             tongue_guide: None,
@@ -4361,6 +4443,29 @@ fn scene_effects(scene: &Scene, filters: Option<&Filters>, map: MapLook) -> Stud
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_limb_reaches_its_foot_again_after_its_hip_moves() {
+        use rk_chara::scene::{Scene, Trs};
+        let at = |x: f32, y: f32, z: f32| Trs {
+            pos: Vec3::new(x, y, z),
+            ..Default::default()
+        };
+        let mut scene = Scene::default();
+        let hips = scene.add_node("cf_j_hips", None, at(0.0, 1.0, 0.0));
+        let thigh = scene.add_node("cf_j_thigh00_L", Some(hips), at(0.1, 0.0, 0.0));
+        let leg = scene.add_node("cf_j_leg01_L", Some(thigh), at(0.0, -0.45, 0.05));
+        let foot = scene.add_node("cf_j_leg03_L", Some(leg), at(0.0, -0.45, -0.05));
+        let foot_was = scene.world_of(foot);
+        let knee_was = scene.world_of(leg).w_axis.truncate();
+        // The hips move forward and a little down, as for a deeper stroke.
+        scene.nodes[hips].local.pos += Vec3::new(0.0, -0.03, 0.06);
+        keep_hand(&mut scene, [thigh, leg, foot], &foot_was, knee_was);
+        let now = scene.world_of(foot).w_axis.truncate();
+        assert!(now.distance(foot_was.w_axis.truncate()) < 1e-3, "foot at {now}");
+        // The knee still bends forward.
+        assert!(scene.world_of(leg).w_axis.z > now.z, "knee forward");
+    }
 
     #[test]
     fn a_fog_that_shows_turns_the_studios_fog_on() {

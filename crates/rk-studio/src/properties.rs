@@ -1870,7 +1870,7 @@ fn penetration_section(
             (SHAFT, "Stiffness", &mut s.stiffness, 0.0, 1.0),
         ]);
     }
-    if aimed == Some(Mode::Oral) {
+    if aimed.is_some() {
         sliders.push((SHAFT, "Depth", &mut s.depth, 0.0, 1.0));
     }
     sliders.extend([

@@ -1074,9 +1074,10 @@ pub struct Settings {
     /// plugin's "Clipping Depth"); none takes the plugin's setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clipping_depth: Option<f32>,
-    /// How far down the shaft a mouth goes at the bottom of each stroke:
-    /// 0 as the animation has it, 1 to the shaft's base. The stroke
-    /// stretches from its shallowest point to reach it. Renkatsu's own.
+    /// How far down the shaft the partner goes at the bottom of each
+    /// stroke: 0 as the animation has it, 1 to the shaft's base. The stroke
+    /// stretches from its shallowest point to reach it: a mouth leans in,
+    /// hips push back. Renkatsu's own.
     #[serde(default)]
     pub depth: f32,
     /// How straight the shaft stays past the entry: 0 turns it to the end
