@@ -928,6 +928,36 @@ pub fn has_pull_bones(scene: &Scene, top: usize) -> bool {
         .iter()
         .chain(&ANUS_PULL)
         .any(|(n, _)| names.contains_key(*n))
+        || [Mode::Vaginal, Mode::Anal]
+            .iter()
+            .filter_map(|m| ring_bone(*m))
+            .any(|n| names.contains_key(n))
+}
+
+/// Renkatsu's own: the bone a body without the plugin's pull bones is
+/// pulled by, so its opening still goes in and out with the strokes: the
+/// root the vagina's ring of soft bones hangs from, or the anus's bone.
+pub fn ring_bone(mode: Mode) -> Option<&'static str> {
+    match mode {
+        Mode::Vaginal => Some("cf_J_Vagina_root"),
+        Mode::Anal => Some("cf_j_ana"),
+        Mode::Oral => None,
+    }
+}
+
+/// Whether a body has the plugin's own pull bones for `mode`.
+pub fn has_own_pull_bones(scene: &Scene, top: usize, mode: Mode) -> bool {
+    let names = bones_by_name(scene, top);
+    pull_bones(mode).iter().any(|(n, _)| names.contains_key(*n))
+}
+
+/// The pull of `ring_bone` for one frame: its place as loaded (`rest`, in
+/// its parent's space) moved by the pull, in the parent's space.
+pub fn ring_pull(scene: &Scene, node: usize, rest: Vec3, pull: &HolePull) -> Vec3 {
+    let parent = scene.nodes[node]
+        .parent
+        .map_or(glam::Mat4::IDENTITY, |p| scene.world_of(p));
+    rest + parent.inverse().transform_vector3(pull.direction * pull.amount)
 }
 
 /// A vaginal or anal pull on her for one frame (`PullKokanBones`,
@@ -1171,6 +1201,42 @@ pub fn read(ext: &ExtData) -> Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ring_pull_moves_its_root_by_the_pull_in_the_world() {
+        use crate::scene::Trs;
+        let mut scene = Scene::default();
+        // A parent turned and scaled, as a waist bone may be.
+        let parent = scene.add_node(
+            "cf_s_waist02",
+            None,
+            Trs {
+                pos: Vec3::new(0.0, 1.0, 0.0),
+                rot: Quat::from_rotation_y(0.7),
+                scale: Vec3::splat(2.0),
+            },
+        );
+        let rest = Vec3::new(0.0, -0.04, 0.0);
+        let root = scene.add_node(
+            "cf_J_Vagina_root",
+            Some(parent),
+            Trs {
+                pos: rest,
+                ..Default::default()
+            },
+        );
+        let before = scene.world_of(root).w_axis.truncate();
+        let pull = HolePull {
+            mode: Mode::Vaginal,
+            amount: 0.006,
+            direction: Vec3::Z,
+            inside: Vec3::Y,
+            returning: false,
+        };
+        scene.nodes[root].local.pos = ring_pull(&scene, root, rest, &pull);
+        let moved = scene.world_of(root).w_axis.truncate() - before;
+        assert!((moved - Vec3::Z * 0.006).length() < 1e-6, "{moved}");
+    }
 
     #[test]
     fn a_smooth_bend_turns_over_several_segments_and_keeps_the_length() {

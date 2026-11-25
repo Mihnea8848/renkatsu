@@ -614,7 +614,14 @@ impl Actor {
         }
         // And her vagina or anus where its stroke pulls them.
         if let Some(pull) = self.hole_at {
-            rk_chara::better_penetration::apply_hole_pull(&mut self.chara.scene, self.chara.top, &pull);
+            use rk_chara::better_penetration as bp;
+            let top = self.chara.top;
+            if bp::has_own_pull_bones(&self.chara.scene, top, pull.mode) {
+                bp::apply_hole_pull(&mut self.chara.scene, top, &pull);
+            } else if let Some(node) = bp::ring_bone(pull.mode).and_then(|n| self.chara.scene.find(top, n)) {
+                let at = bp::ring_pull(&self.chara.scene, node, self.rest[node].pos, &pull);
+                self.chara.scene.nodes[node].local.pos = at;
+            }
         }
     }
 
@@ -910,7 +917,8 @@ impl Actor {
                     let bones = rk_chara::better_penetration::pull_bones(pull.mode)
                         .iter()
                         .map(|(n, _)| *n);
-                    for name in bones.chain(inner) {
+                    let ring = rk_chara::better_penetration::ring_bone(pull.mode);
+                    for name in bones.chain(inner).chain(ring) {
                         if let Some(&node) = names.get(name) {
                             self.chara.scene.nodes[node].local = self.rest[node];
                         }
