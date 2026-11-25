@@ -1861,21 +1861,29 @@ fn penetration_section(
     const SHAFT: u8 = 0;
     const COLLIDERS: u8 = 1;
     const PULL: u8 = 2;
-    let mut sliders: Vec<(u8, &str, &mut f32, f32, f32)> = vec![(SHAFT, "Length", &mut s.length, 0.5, 1.5)];
+    // Shown in the units one thinks in: shares in percent, distances in
+    // millimetres; the plugin's values are kept as they are.
+    let shown = [
+        s.length_squish * 100.0,
+        s.girth_squish * 100.0,
+        s.squish_threshold * 100.0,
+        s.max_push * 1000.0,
+        s.max_pull * 1000.0,
+    ];
+    let [mut shortens, mut thickens, mut squish_from, mut push_in, mut pull_out] = shown;
+    let mut sliders: Vec<(u8, &str, &mut f32, f32, f32, usize)> = vec![(SHAFT, "Length", &mut s.length, 0.5, 1.5, 2)];
     if aimed.is_some() {
         sliders.extend([
-            (SHAFT, "Length squish", &mut s.length_squish, 0.0, 1.0),
-            (SHAFT, "Girth squish", &mut s.girth_squish, 0.0, 2.0),
-            (SHAFT, "Squish threshold", &mut s.squish_threshold, 0.0, 1.0),
-            (SHAFT, "Stiffness", &mut s.stiffness, 0.0, 1.0),
+            (SHAFT, "Shortens (%)", &mut shortens, 0.0, 100.0, 0),
+            (SHAFT, "Thickens (%)", &mut thickens, 0.0, 200.0, 0),
+            (SHAFT, "Squish from (%)", &mut squish_from, 0.0, 100.0, 0),
+            (SHAFT, "Stiffness", &mut s.stiffness, 0.0, 1.0, 2),
+            (SHAFT, "Depth", &mut s.depth, 0.0, 1.0, 2),
         ]);
     }
-    if aimed.is_some() {
-        sliders.push((SHAFT, "Depth", &mut s.depth, 0.0, 1.0));
-    }
     sliders.extend([
-        (COLLIDERS, "Hit radius", &mut s.collider_radius_scale, 0.5, 1.5),
-        (COLLIDERS, "Hit length", &mut s.collider_length_scale, 0.5, 1.5),
+        (COLLIDERS, "Width", &mut s.collider_radius_scale, 0.5, 1.5, 2),
+        (COLLIDERS, "Reach", &mut s.collider_length_scale, 0.5, 1.5, 2),
     ]);
     let pull_rows = match penetration_target {
         Some(t) => pullable.contains(&t.partner),
@@ -1895,18 +1903,18 @@ fn penetration_section(
     let oral = aimed == Some(Mode::Oral);
     if oral || (pull_rows && s.pull_holes) {
         sliders.extend([
-            (PULL, "Max push", &mut s.max_push, 0.0, 0.3),
-            (PULL, "Max pull", &mut s.max_pull, 0.0, 0.3),
-            (PULL, "Pull rate", &mut s.pull_rate, 0.0, 50.0),
+            (PULL, "Push in (mm)", &mut push_in, 0.0, 10.0, 1),
+            (PULL, "Pull out (mm)", &mut pull_out, 0.0, 20.0, 1),
+            (PULL, "Follow", &mut s.pull_rate, 0.0, 50.0, 1),
             // How fast the mouth returns with no stroke in it, as the
             // plugin does in the main game; 0 holds it as Studio does.
-            (PULL, "Return rate", &mut s.return_rate, 0.0, 1.0),
+            (PULL, "Return", &mut s.return_rate, 0.0, 0.2, 3),
         ]);
     }
     let cfg = st.live.as_ref().map(|l| l.body_options()).unwrap_or_default();
     let mut switched = aimed.is_none();
     let mut drawn = [0; 3];
-    for (group, name, value, low, high) in sliders {
+    for (group, name, value, low, high, decimals) in sliders {
         // The shaft's switches after its sliders.
         if group != SHAFT && !switched {
             shaft_switches(
@@ -1923,7 +1931,7 @@ fn penetration_section(
         }
         // Each group under its name, the pull's after its switches.
         if drawn[usize::from(group)] == 0 {
-            sub(ui, k, ["Shaft", "Colliders", "Pull"][usize::from(group)]);
+            sub(ui, k, ["Shaft", "Contact", "Pull"][usize::from(group)]);
             if group == PULL {
                 if pull_rows {
                     pull_row(ui, &mut s.pull_holes);
@@ -1935,8 +1943,23 @@ fn penetration_section(
         }
         drawn[usize::from(group)] += 1;
         row(ui, k, name, off, |ui, rect| {
-            widgets::slider(ui, k, rect, ui_id.with(name), value, (low, high), FINE, 3);
+            widgets::slider(ui, k, rect, ui_id.with(name), value, (low, high), FINE, decimals);
         });
+    }
+    // Back into the plugin's units, only what was moved.
+    let now = [shortens, thickens, squish_from, push_in, pull_out];
+    let back = [100.0, 100.0, 100.0, 1000.0, 1000.0];
+    let fields = [
+        &mut s.length_squish,
+        &mut s.girth_squish,
+        &mut s.squish_threshold,
+        &mut s.max_push,
+        &mut s.max_pull,
+    ];
+    for (((field, was), now), scale) in fields.into_iter().zip(shown).zip(now).zip(back) {
+        if (now - was).abs() > 1e-4 {
+            *field = now / scale;
+        }
     }
     if !switched {
         shaft_switches(
