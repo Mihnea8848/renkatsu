@@ -758,8 +758,21 @@ impl Actor {
                 scene.nodes[node].local.rot = (parent.inverse() * turn * rot).normalize();
             }
         }
+        // A hand that holds the shaft slides back along it as far as the
+        // mouth comes forward, so the two do not meet; any other hand stays.
+        let shaft = self
+            .tongue_guide
+            .map(|(entry, along, _)| (entry, along.normalize_or_zero()));
         for (nodes, hand, elbow) in arms {
-            keep_hand(scene, nodes, &hand, elbow);
+            let mut goal = hand;
+            if let Some((entry, along)) = shaft {
+                let at = hand.w_axis.truncate() - entry;
+                let ahead = at.dot(along);
+                if ahead > 0.0 && (at - along * ahead).length() < GRIP {
+                    goal.w_axis += by.extend(0.0);
+                }
+            }
+            keep_hand(scene, nodes, &goal, elbow);
         }
     }
 
@@ -1406,6 +1419,9 @@ fn keep_hand(scene: &mut rk_chara::scene::Scene, [upper, lower, hand]: [usize; 3
 
 /// How many places of an animation's loop a mouth's depth is kept for.
 const STROKE_SLOTS: usize = 32;
+
+/// How near a shaft's line a hand is when it holds the shaft, in metres.
+const GRIP: f32 = 0.06;
 
 /// The furthest a mouth leans past the animation's stroke, in metres.
 const MAX_REACH: f32 = 0.2;
