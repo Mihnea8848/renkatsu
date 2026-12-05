@@ -12,6 +12,7 @@ use crate::kinds::Kind;
 use crate::modes::{MODES, PIPELINES, TOOLS};
 use crate::panels::{self, Panel};
 use crate::state::{Command, Look, Playback, Rail, State};
+use crate::timeline::time::{play_shape, playing, press, Press};
 use crate::viewport::{self, RailShape};
 use crate::widgets::{self, flat_button, glyph, hair_h, hair_v, label};
 use egui::{Align, Align2, Color32, Layout, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
@@ -673,6 +674,7 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
 /// held, thin dividers either side of the group, and which physics moves
 /// behind a vertical three-dot button. Play is green; pause and
 /// stop stay grey while nothing runs, and stop turns red once it does.
+/// A character playing alone counts as playing, as in the transports.
 fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
     let t = &k.t;
     let cell = Vec2::new(30.0, k.d.row + 2.0);
@@ -680,7 +682,7 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
     let gap = 2.0;
     let size = Vec2::new(cell.x * 3.0 + gap * 3.0 + dots_w, cell.y);
     let group = Rect::from_min_size((center - size / 2.0).round(), size);
-    let running = st.playback != Playback::Stopped;
+    let running = playing(st) || st.playback != Playback::Stopped;
     {
         let p = ui.painter();
         for x in [group.left() - 8.0, group.right() + 8.0] {
@@ -702,16 +704,15 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
             .interact(rect, ui.id().with(("play", i)), Sense::click())
             .on_hover_text(tip);
         if resp.clicked() {
-            st.playback = match (i, st.playback) {
-                (0, _) => Playback::Playing,
-                (1, Playback::Playing) => Playback::Paused,
-                (1, Playback::Paused) => Playback::Playing,
-                (2, _) => Playback::Stopped,
-                (_, now) => now,
-            };
+            match i {
+                0 => press(st, Press::Play),
+                1 => press(st, Press::Pause),
+                2 => press(st, Press::Stop),
+                _ => {}
+            }
         }
         let p = ui.painter();
-        let held = matches!((i, st.playback), (0, Playback::Playing) | (1, Playback::Paused));
+        let held = (i == 0 && playing(st)) || (i == 1 && st.playback == Playback::Paused && st.solo.is_none());
         if held {
             p.rect_filled(rect, k.radius(), t.control);
         } else if resp.hovered() {
@@ -720,31 +721,9 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
         let c = rect.center().round();
         let idle = t.text_dim;
         match i {
-            0 => {
-                p.add(egui::Shape::convex_polygon(
-                    vec![
-                        c + Vec2::new(-5.0, -7.0),
-                        c + Vec2::new(7.0, 0.0),
-                        c + Vec2::new(-5.0, 7.0),
-                    ],
-                    t.play,
-                    Stroke::NONE,
-                ));
-            }
-            1 => {
-                let color = if running { t.text_bright } else { idle };
-                for dx in [-5.0, 1.5] {
-                    p.rect_filled(
-                        Rect::from_min_size(c + Vec2::new(dx, -6.0), Vec2::new(3.5, 12.0)),
-                        0.5,
-                        color,
-                    );
-                }
-            }
-            2 => {
-                let color = if running { t.stop } else { idle };
-                p.rect_filled(Rect::from_center_size(c, Vec2::splat(11.0)), 1.5, color);
-            }
+            0 => play_shape(p, c, Press::Play, 1.0, t.play),
+            1 => play_shape(p, c, Press::Pause, 1.0, if running { t.text_bright } else { idle }),
+            2 => play_shape(p, c, Press::Stop, 1.0, if running { t.stop } else { idle }),
             _ => {
                 let color = if resp.hovered() { t.text_bright } else { idle };
                 for dy in [-5.0, 0.0, 5.0] {

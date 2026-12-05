@@ -9,8 +9,9 @@
 //! It also keeps the inputs shown in the viewport's corner while "Show
 //! inputs" is on: the keys and mouse buttons pressed, and what they did.
 
-use crate::state::{Command, Look, Playback, State};
+use crate::state::{Command, Look, State};
 use crate::theme::Theme;
+use crate::timeline::time::{press, Press};
 use egui::{Align2, Key, Modifiers, PointerButton, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use std::collections::BTreeMap;
@@ -772,13 +773,8 @@ impl State {
                 self.inputs.clear();
             }
             A::Mode(mode) => self.pick_mode(mode as usize),
-            A::PlayPause => {
-                self.playback = match self.playback {
-                    Playback::Playing => Playback::Paused,
-                    _ => Playback::Playing,
-                };
-            }
-            A::Stop => self.playback = Playback::Stopped,
+            A::PlayPause => press(self, Press::Toggle),
+            A::Stop => press(self, Press::Stop),
             A::Shortcuts => self.shortcuts_open = !self.shortcuts_open,
             A::Packages => self.ask(Command::Packages, ctx),
             // Read where they act, while the right button or a drag is held.

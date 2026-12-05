@@ -346,7 +346,7 @@ fn key_frames(st: &State) -> Vec<i32> {
     frames
 }
 
-/// The transport: to the start, from key to key, play and loop.
+/// The transport: to the start, from key to key, play and stop, and loop.
 pub fn transport(ui: &mut Ui, k: &Look, st: &mut State) {
     if icon_button(ui, k, icon::SKIP_BACK, false)
         .on_hover_text("Go to start")
@@ -364,19 +364,7 @@ pub fn transport(ui: &mut Ui, k: &Look, st: &mut State) {
             go_to(st, frame as f32);
         }
     }
-    let playing = st.playback == Playback::Playing || st.solo.is_some();
-    let (g, tip) = if playing {
-        (icon::PAUSE, "Pause")
-    } else {
-        (icon::PLAY, "Play")
-    };
-    if icon_button(ui, k, g, playing).on_hover_text(tip).clicked() {
-        if let Some(id) = st.solo {
-            super::toggle_solo(st, id);
-        } else {
-            st.playback = if playing { Playback::Paused } else { Playback::Playing };
-        }
-    }
+    play_and_stop(ui, k, st);
     if icon_button(ui, k, icon::CARET_LINE_RIGHT, false)
         .on_hover_text("Next key")
         .clicked()
@@ -390,6 +378,107 @@ pub fn transport(ui: &mut Ui, k: &Look, st: &mut State) {
         .clicked()
     {
         st.loop_sequence = !st.loop_sequence;
+    }
+}
+
+/// One press of a play control. The top bar, the transports and the keys
+/// all go through [`press`], so they agree on what it does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Press {
+    Play,
+    Pause,
+    /// Play while nothing plays, pause while something does.
+    Toggle,
+    Stop,
+}
+
+/// Whether anything plays: the scene, or a character playing alone.
+pub fn playing(st: &State) -> bool {
+    st.playback == Playback::Playing || st.solo.is_some()
+}
+
+/// Does what a press of a play control does. A character playing alone
+/// counts as playing: pause ends her turn and holds her frame, play ends
+/// it and plays the scene, and stop ends it and stops the scene.
+pub fn press(st: &mut State, press: Press) {
+    let playing = playing(st);
+    match press {
+        Press::Stop => {
+            st.solo = None;
+            st.playback = Playback::Stopped;
+        }
+        Press::Play => {
+            st.solo = None;
+            st.playback = Playback::Playing;
+        }
+        Press::Pause | Press::Toggle if playing => match st.solo {
+            Some(id) => super::toggle_solo(st, id),
+            None => st.playback = Playback::Paused,
+        },
+        Press::Pause if st.playback == Playback::Stopped => {}
+        Press::Pause | Press::Toggle => st.playback = Playback::Playing,
+    }
+}
+
+/// The shapes of the play controls, the same wherever they are drawn: a
+/// triangle, two bars, a square.
+pub fn play_shape(p: &egui::Painter, c: Pos2, shape: Press, scale: f32, color: Color32) {
+    let c = c.round();
+    match shape {
+        Press::Play | Press::Toggle => {
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    c + Vec2::new(-5.0, -7.0) * scale,
+                    c + Vec2::new(7.0, 0.0) * scale,
+                    c + Vec2::new(-5.0, 7.0) * scale,
+                ],
+                color,
+                egui::Stroke::NONE,
+            ));
+        }
+        Press::Pause => {
+            for dx in [-5.0, 1.5] {
+                p.rect_filled(
+                    Rect::from_min_size(c + Vec2::new(dx, -6.0) * scale, Vec2::new(3.5, 12.0) * scale),
+                    0.5,
+                    color,
+                );
+            }
+        }
+        Press::Stop => {
+            p.rect_filled(Rect::from_center_size(c, Vec2::splat(11.0 * scale)), 1.5, color);
+        }
+    }
+}
+
+/// A transport's play and stop, in the top bar's shapes but grey: the top
+/// bar's green and red lead. Play turns into pause while anything plays.
+fn play_and_stop(ui: &mut Ui, k: &Look, st: &mut State) {
+    let t = &k.t;
+    let playing = playing(st);
+    let running = playing || st.playback != Playback::Stopped;
+    let tips = [
+        st.keys
+            .tip(if playing { "Pause" } else { "Play" }, crate::keymap::Action::PlayPause),
+        st.keys.tip("Stop", crate::keymap::Action::Stop),
+    ];
+    for (i, tip) in tips.into_iter().enumerate() {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(k.field()), Sense::click());
+        let resp = resp.on_hover_text(tip);
+        if resp.hovered() {
+            ui.painter().rect_filled(rect, k.radius(), t.control);
+        }
+        let plain = if resp.hovered() { t.text_bright } else { t.text };
+        let (shape, color) = match (i, playing) {
+            (0, false) => (Press::Play, plain),
+            (0, true) => (Press::Pause, plain),
+            _ if !running => (Press::Stop, Theme::glass(t.text_dim, 150)),
+            _ => (Press::Stop, plain),
+        };
+        play_shape(ui.painter(), rect.center(), shape, 0.8, color);
+        if resp.clicked() {
+            press(st, if i == 0 { Press::Toggle } else { Press::Stop });
+        }
     }
 }
 
@@ -615,4 +704,101 @@ pub fn filter(ui: &mut Ui, k: &Look, st: &mut State, width: f32) {
 /// A divider between a bar's groups.
 pub fn gap(ui: &mut Ui, k: &Look) {
     bar_divider(ui, k);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::Project;
+    use crate::scene::{ObjectId, Scene};
+
+    /// A scene with one character, and her id.
+    fn scene() -> (State, ObjectId) {
+        let mut st = State::new(Project::none(), Scene::new());
+        let her = st.doc.add_character("Her", "Characters/her.png".into());
+        (st, her)
+    }
+
+    /// The scene playing, then her playing alone, as her row's button
+    /// starts it.
+    fn alone(st: &mut State, her: ObjectId) {
+        st.playback = Playback::Playing;
+        st.clock = 0.25;
+        super::super::toggle_solo(st, her);
+        st.solo_time = 0.5;
+    }
+
+    #[test]
+    fn a_character_alone_counts_as_playing() {
+        let (mut st, her) = scene();
+        assert!(!playing(&st));
+        alone(&mut st, her);
+        assert_eq!(st.playback, Playback::Paused);
+        assert!(playing(&st));
+    }
+
+    #[test]
+    fn stop_ends_everything_from_every_state() {
+        for from in [Playback::Stopped, Playback::Playing, Playback::Paused] {
+            let (mut st, _) = scene();
+            st.playback = from;
+            press(&mut st, Press::Stop);
+            assert_eq!(st.playback, Playback::Stopped, "from {from:?}");
+            assert!(!playing(&st));
+        }
+        // The top bar's stop, the transports' and the key all press Stop:
+        // she stops playing alone too.
+        let (mut st, her) = scene();
+        alone(&mut st, her);
+        press(&mut st, Press::Stop);
+        assert_eq!(st.solo, None);
+        assert_eq!(st.playback, Playback::Stopped);
+        assert!(!playing(&st));
+    }
+
+    #[test]
+    fn play_while_she_plays_alone_runs_one_clock() {
+        let (mut st, her) = scene();
+        alone(&mut st, her);
+        press(&mut st, Press::Play);
+        assert_eq!(st.solo, None);
+        assert_eq!(st.playback, Playback::Playing);
+    }
+
+    #[test]
+    fn pause_or_toggle_while_she_plays_alone_holds_her_frame() {
+        for p in [Press::Pause, Press::Toggle] {
+            let (mut st, her) = scene();
+            alone(&mut st, her);
+            let held = st.doc.scene().sequence.snap(0.5);
+            press(&mut st, p);
+            assert_eq!(st.solo, None, "{p:?}");
+            assert_eq!(st.playback, Playback::Paused, "{p:?}");
+            assert_eq!(st.clock, held, "{p:?}");
+            assert!(!playing(&st));
+        }
+    }
+
+    #[test]
+    fn toggle_plays_and_pauses_the_scene() {
+        let (mut st, _) = scene();
+        press(&mut st, Press::Toggle);
+        assert_eq!(st.playback, Playback::Playing);
+        press(&mut st, Press::Toggle);
+        assert_eq!(st.playback, Playback::Paused);
+        press(&mut st, Press::Toggle);
+        assert_eq!(st.playback, Playback::Playing);
+    }
+
+    #[test]
+    fn pause_holds_resumes_and_does_nothing_while_stopped() {
+        let (mut st, _) = scene();
+        press(&mut st, Press::Pause);
+        assert_eq!(st.playback, Playback::Stopped);
+        press(&mut st, Press::Play);
+        press(&mut st, Press::Pause);
+        assert_eq!(st.playback, Playback::Paused);
+        press(&mut st, Press::Pause);
+        assert_eq!(st.playback, Playback::Playing);
+    }
 }
