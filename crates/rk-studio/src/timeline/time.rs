@@ -698,7 +698,7 @@ pub fn filter(ui: &mut Ui, k: &Look, st: &mut State, width: f32) {
     {
         st.anim.keyed_only = !st.anim.keyed_only;
     }
-    widgets::search(ui, k, &mut st.animator_search, "Search", width);
+    widgets::search(ui, k, &mut st.timeline_search, "Search", width);
 }
 
 /// A divider between a bar's groups.

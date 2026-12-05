@@ -26,18 +26,16 @@ pub enum Panel {
     Content,
     Console,
     Timeline,
-    Animator,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 7] = [
+    pub const ALL: [Panel; 6] = [
         Panel::Viewport,
         Panel::Outliner,
         Panel::Properties,
         Panel::Content,
         Panel::Console,
         Panel::Timeline,
-        Panel::Animator,
     ];
 
     pub fn title(self) -> &'static str {
@@ -48,7 +46,6 @@ impl Panel {
             Panel::Content => "Content",
             Panel::Console => "Console",
             Panel::Timeline => "Timeline",
-            Panel::Animator => "Animator",
         }
     }
 
@@ -60,7 +57,6 @@ impl Panel {
             Panel::Content => icon::FOLDER_SIMPLE,
             Panel::Console => icon::TERMINAL_WINDOW,
             Panel::Timeline => icon::FILM_STRIP,
-            Panel::Animator => icon::PERSON_ARMS_SPREAD,
         }
     }
 }
@@ -73,8 +69,31 @@ fn layout_path() -> Option<PathBuf> {
 /// The layout the panels were left in, when it was kept and still shows
 /// the viewport.
 pub fn saved_layout() -> Option<DockState<Panel>> {
-    let text = std::fs::read_to_string(layout_path()?).ok()?;
-    let dock: DockState<Panel> = toml::from_str(&text).ok()?;
+    read_layout(&std::fs::read_to_string(layout_path()?).ok()?)
+}
+
+/// A tab of a kept layout: `None` for a panel there is no longer, such as
+/// the Animator.
+struct Kept(Option<Panel>);
+
+impl<'de> serde::Deserialize<'de> for Kept {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(d)?;
+        Ok(Kept(Panel::ALL.into_iter().find(|p| format!("{p:?}") == name)))
+    }
+}
+
+/// A kept layout without the panels there are no longer, when it still
+/// shows the viewport.
+fn read_layout(text: &str) -> Option<DockState<Panel>> {
+    let kept: DockState<Kept> = toml::from_str(text).ok()?;
+    let mut dock = kept.filter_map_tabs(|tab| tab.0);
+    // A group whose shown tab was dropped shows its first.
+    for (_, leaf) in dock.iter_leaves_mut() {
+        if leaf.active.0 >= leaf.tabs.len() {
+            leaf.active = egui_dock::TabIndex(0);
+        }
+    }
     dock.find_tab(&Panel::Viewport).is_some().then_some(dock)
 }
 
@@ -98,7 +117,7 @@ pub fn default_layout(bottom: Panel, share: f32) -> DockState<Panel> {
     let [left, right] = surface.split_right(NodeIndex::root(), 0.795, vec![Panel::Outliner]);
     surface.split_below(right, 0.30, vec![Panel::Properties]);
     // The Console opens from the status bar.
-    let mut tabs = vec![Panel::Content, Panel::Timeline, Panel::Animator];
+    let mut tabs = vec![Panel::Content, Panel::Timeline];
     if bottom == Panel::Console {
         tabs.insert(1, Panel::Console);
     }
@@ -227,7 +246,6 @@ impl TabViewer for Viewer<'_> {
             Panel::Content => crate::content_panel::show(ui, k, st),
             Panel::Console => console(ui, k, st),
             Panel::Timeline => crate::timeline::tracks::show(ui, k, st),
-            Panel::Animator => crate::animator::show(ui, k, st),
         }
     }
 
@@ -1195,5 +1213,25 @@ mod tests {
         let back: DockState<Panel> = toml::from_str(&text).unwrap();
         assert_eq!(toml::to_string(&back).unwrap(), text);
         assert!(back.find_tab(&Panel::Viewport).is_some());
+        assert_eq!(toml::to_string(&read_layout(&text).unwrap()).unwrap(), text);
+    }
+
+    #[test]
+    fn a_kept_layout_loses_the_animator() {
+        // The Animator panel is gone: a layout kept with it shown comes
+        // back without it, the group showing its first tab.
+        let text = toml::to_string(&default_layout(Panel::Content, 0.75)).unwrap();
+        let old = text.replace(
+            "\"Content\", \"Timeline\"], active = 0",
+            "\"Content\", \"Timeline\", \"Animator\"], active = 2",
+        );
+        assert_ne!(old, text);
+        let dock = read_layout(&old).unwrap();
+        let (_, leaf) = dock
+            .iter_leaves()
+            .find(|(_, l)| l.tabs.contains(&Panel::Content))
+            .unwrap();
+        assert_eq!(leaf.tabs, [Panel::Content, Panel::Timeline]);
+        assert_eq!(leaf.active.0, 0);
     }
 }

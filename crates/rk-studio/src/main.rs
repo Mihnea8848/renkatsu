@@ -12,7 +12,6 @@
 mod about;
 mod anim_import;
 mod animations;
-mod animator;
 mod bones;
 mod brand;
 mod camera;
@@ -77,7 +76,6 @@ enum Bottom {
     Content,
     Console,
     Timeline,
-    Animator,
 }
 
 /// The ways of showing work that scripted pictures can ask for, on
@@ -802,7 +800,7 @@ impl Studio {
             state.pose_bone = Some(bone.clone());
             state.property_tab = 1;
             state.fk_open = true;
-            state.show_animator = true;
+            state.show_timeline = true;
         }
         state.doc.selected = match cli.select.as_deref() {
             None => first,
@@ -1062,7 +1060,6 @@ impl Studio {
             Bottom::Content => Panel::Content,
             Bottom::Console => Panel::Console,
             Bottom::Timeline => Panel::Timeline,
-            Bottom::Animator => Panel::Animator,
         };
         let bake_pending = cli.anim_bake;
         let share = cli.viewport_share.unwrap_or(0.75).clamp(0.2, 0.9);
@@ -1313,7 +1310,7 @@ impl eframe::App for Studio {
                     self.dock.remove_tab(tab);
                 }
                 None => {
-                    let beside = [Panel::Content, Panel::Timeline, Panel::Animator]
+                    let beside = [Panel::Content, Panel::Timeline]
                         .iter()
                         .find_map(|p| self.dock.find_tab(p));
                     if let Some(tab) = beside {
@@ -1414,15 +1411,11 @@ impl eframe::App for Studio {
             }
         }
 
-        // Posing by hand was switched on: the Animator panel comes forward.
-        // Not over the Timeline, which lists the same bones in its tracks.
-        let timeline_shows = self
-            .dock
-            .iter_leaves()
-            .any(|(_, leaf)| leaf.tabs.get(leaf.active.0) == Some(&Panel::Timeline));
-        if std::mem::take(&mut self.state.show_animator) && !timeline_shows {
-            panels::open(&mut self.dock, Panel::Animator);
-            if let Some(tab) = self.dock.find_tab(&Panel::Animator) {
+        // Posing by hand was switched on: the Timeline, which lists her
+        // bones, comes forward.
+        if std::mem::take(&mut self.state.show_timeline) {
+            panels::open(&mut self.dock, Panel::Timeline);
+            if let Some(tab) = self.dock.find_tab(&Panel::Timeline) {
                 let _ = self.dock.set_active_tab(tab);
             }
         }

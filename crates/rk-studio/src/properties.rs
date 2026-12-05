@@ -1285,7 +1285,7 @@ fn drop_field(ui: &mut Ui, k: &Look, rect: Rect, id: Id, text: &str) -> egui::Re
 
 /// The Animation page's sections of the pose made by hand, while the
 /// character is posed by hand: the bone chosen (on its ball or in the
-/// Animator) with its turn over the animation and a way back.
+/// Timeline) with its turn over the animation and a way back.
 /// Section numbers of the hands and the face.
 pub const HANDS_SECTION: usize = 19;
 pub const FACE_SECTION: usize = 20;

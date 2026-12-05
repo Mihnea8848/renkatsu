@@ -1415,7 +1415,7 @@ fn kinematics_category(ui: &mut Ui, k: &Look, st: &mut State, row: Rect, id: egu
     } else if ticked != on {
         edit_fk_layer(st, |l| l.fk_on = ticked);
         st.fk_open = ticked;
-        st.show_animator |= ticked;
+        st.show_timeline |= ticked;
     } else if resp.clicked() && ik {
         st.ik_open = !st.ik_open;
     } else if resp.clicked() {

@@ -5,9 +5,8 @@
 //! character's track opens into her clip, the clip baked to keys and the
 //! keys by hand, then the parts of her body and their bones; the Graph
 //! switch shows the selected keys' curves in the sheet's place. A thin
-//! slider of the same frames lies under the viewport, and the Animator
-//! lists the same rows without their keys. What they share is here: the
-//! rows, and what the panels remember.
+//! slider of the same frames lies under the viewport. What they share is
+//! here: the rows, and what the panel remembers.
 
 pub mod graph;
 pub mod sheet;
@@ -84,7 +83,7 @@ impl Drag {
 /// graph began with: each frame the drag is made again from them.
 pub type DragFrom = (crate::sequence::Sequence, BTreeSet<KeyRef>, Pos2);
 
-/// What the Timeline, its slider and the Animator remember.
+/// What the Timeline and its slider remember.
 pub struct Anim {
     /// The time shown: fitted to the panel, or `px` points a frame from
     /// the frame `first`.
@@ -328,7 +327,7 @@ pub fn rows(st: &State) -> Vec<Row> {
             ids.push(chosen.id);
         }
     }
-    let needle = st.animator_search.trim().to_lowercase();
+    let needle = st.timeline_search.trim().to_lowercase();
     let narrowed = !needle.is_empty() || st.anim.keyed_only;
     let alone = ids.len() == 1;
     let mut out = Vec::new();
@@ -897,14 +896,14 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
     };
 }
 
-/// What the keys take from the keyboard while the Timeline or the
-/// Animator has the focus: Delete, copy, paste and duplicate act on the
+/// What the keys take from the keyboard while the Timeline has the
+/// focus: Delete, copy, paste and duplicate act on the
 /// selected keys, and Home fits the time. Returns whether the action was
 /// taken.
 pub fn key_action(st: &mut State, action: crate::keymap::Action) -> bool {
     use crate::keymap::Action as A;
     use crate::panels::Panel;
-    if !matches!(st.focus, Panel::Timeline | Panel::Animator) {
+    if st.focus != Panel::Timeline {
         return false;
     }
     match action {

@@ -377,8 +377,8 @@ pub struct State {
     pub ik_open: bool,
     /// The IK target chosen for the gizmo, by its place in the layer.
     pub pose_ik: Option<usize>,
-    /// What the Animator panel's skeleton is searched by.
-    pub animator_search: String,
+    /// What the Timeline's rows are searched by.
+    pub timeline_search: String,
     /// The project that is open; `Project::none()` while the project
     /// selector shows.
     pub project: Project,
@@ -429,7 +429,7 @@ pub struct State {
     pub updating: Option<crate::self_update::Updating>,
     /// The updated program to start once Renkatsu has quit.
     pub restart_into: Option<PathBuf>,
-    /// What the Timeline, its slider and the Animator remember.
+    /// What the Timeline and its slider remember.
     pub anim: crate::timeline::Anim,
     /// Playing a sequence with keys starts over at its end.
     pub loop_sequence: bool,
@@ -457,9 +457,9 @@ pub struct State {
     pub renaming: Option<(ObjectId, String)>,
     /// The Content panel was asked for and should come to the front.
     pub show_content: bool,
-    /// Something asked for the Animator panel: it is opened if it is not
-    /// shown, and brought forward.
-    pub show_animator: bool,
+    /// Something asked for the Timeline: it is opened if it is not shown,
+    /// and brought forward.
+    pub show_timeline: bool,
     /// The folder open in the Content panel, relative to the project: one
     /// of the project's folders or a folder the user made below one.
     pub subfolder: String,
@@ -942,7 +942,7 @@ impl State {
             fk_open: false,
             ik_open: false,
             pose_ik: None,
-            animator_search: String::new(),
+            timeline_search: String::new(),
             library: Library::new(&project),
             project,
             selector: None,
@@ -981,7 +981,7 @@ impl State {
             scene_folded: false,
             renaming: None,
             show_content: false,
-            show_animator: false,
+            show_timeline: false,
             subfolder: project::FOLDERS[0].to_owned(),
             folder_back: Vec::new(),
             folder_forward: Vec::new(),
