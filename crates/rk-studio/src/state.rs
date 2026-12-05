@@ -541,6 +541,21 @@ pub struct State {
 }
 
 impl State {
+    /// The files and folders a Content action acts on: the whole selection
+    /// when the chosen item is part of one, else the chosen item alone.
+    /// Only the ones that can be changed.
+    pub fn content_targets(&self) -> Vec<String> {
+        let Some(asset) = self.asset.as_ref().map(|a| a.to_string_lossy().replace('\\', "/")) else {
+            return Vec::new();
+        };
+        let all = if self.assets.len() > 1 && self.assets.contains(&asset) {
+            self.assets.clone()
+        } else {
+            vec![asset]
+        };
+        all.into_iter().filter(|rel| crate::content::changeable(rel)).collect()
+    }
+
     /// The kinds of physics the Play menu's switches hold still.
     pub fn physics_still(&self) -> Vec<rk_chara::physics::Belongs> {
         rk_chara::physics::Belongs::ALL
@@ -2626,6 +2641,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn content_actions_take_the_whole_selection() {
+        let mut st = State::new(Project::none(), Scene::new());
+        assert!(st.content_targets().is_empty());
+        st.asset = Some(PathBuf::from("Animations/Run.rkanim"));
+        assert_eq!(st.content_targets(), ["Animations/Run.rkanim"]);
+        // The chosen item is part of a selection: all of it.
+        st.assets = vec!["Animations/Wait.rkanim".into(), "Animations/Run.rkanim".into()];
+        assert_eq!(
+            st.content_targets(),
+            ["Animations/Wait.rkanim", "Animations/Run.rkanim"]
+        );
+        // A chosen item outside the selection acts alone.
+        st.asset = Some(PathBuf::from("Animations/Sit.rkanim"));
+        assert_eq!(st.content_targets(), ["Animations/Sit.rkanim"]);
+        // Top folders cannot be changed.
+        st.asset = Some(PathBuf::from("Animations"));
+        st.assets.clear();
+        assert!(st.content_targets().is_empty());
     }
 
     /// An editor on a new, empty project.

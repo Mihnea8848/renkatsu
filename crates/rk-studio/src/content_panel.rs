@@ -241,7 +241,8 @@ fn file_menu(ui: &mut Ui, k: &Look, st: &State, rel: &str, asks: &mut Asks) {
         asks.file(FileOp::SetIcon(rel.to_owned()));
     }
     ui.separator();
-    if widgets::menu_item(ui, k, icon::PENCIL_SIMPLE, "Rename", "", true) {
+    let single = with_selection(st, rel).len() == 1;
+    if widgets::menu_item(ui, k, icon::PENCIL_SIMPLE, "Rename", "", single) {
         asks.rename = Some(rel.to_owned());
     }
     if widgets::menu_item(ui, k, icon::COPY, "Duplicate", "", true) {

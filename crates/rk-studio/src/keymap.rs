@@ -701,8 +701,7 @@ impl State {
         );
         if in_content && scene_edit {
             if action == A::Delete && self.focus == Panel::Content {
-                let asset = self.asset.as_ref().map(|a| a.to_string_lossy().replace('\\', "/"));
-                if let Some(rel) = asset.filter(|rel| crate::content::changeable(rel)) {
+                for rel in self.content_targets() {
                     self.run(Command::File(crate::state::FileOp::Delete(rel)));
                 }
             }
