@@ -79,6 +79,28 @@ pub enum Playback {
     Paused,
 }
 
+/// What the status bar says was just done.
+#[derive(Debug, Clone)]
+pub struct Said {
+    pub text: String,
+    pub since: std::time::Instant,
+    /// How many lines the log had when it was said: until another one
+    /// comes, the last is this news.
+    pub lines: usize,
+}
+
+impl Said {
+    /// How long it shows.
+    pub const SECONDS: f32 = 3.0;
+
+    /// How much of it still shows, fading over its last half second;
+    /// `None` once it is gone.
+    pub fn opacity(&self) -> Option<f32> {
+        let left = Self::SECONDS - self.since.elapsed().as_secs_f32();
+        (left > 0.0).then(|| (left / 0.5).min(1.0))
+    }
+}
+
 /// The console's lines: a level (0 information, 1 warning, 2 error), the
 /// time since the editor started and the text.
 pub struct Log {
@@ -184,6 +206,13 @@ pub enum Command {
     SelectChildren,
     /// Turn the camera to the selection.
     Focus,
+    /// Open the selection's file in Content.
+    ShowInContent,
+    /// Hide every character, item and map but the selection.
+    HideOthers,
+    /// Hide the others and turn the camera to the selection; again, show
+    /// what it hid.
+    Isolate,
     /// Save the scene and the project.
     Save,
     /// Save a copy of the project under another name and work on that.
@@ -193,6 +222,8 @@ pub enum Command {
     OpenProject(Option<PathBuf>),
     /// Pick a card and bring it into the project.
     ImportCard,
+    /// Pick a card, bring it into the project and put it in the scene.
+    AddFromCard,
     /// Choose cards of the installed packages and bring them into the
     /// project.
     ImportFromPackage,
@@ -407,6 +438,17 @@ pub struct State {
     pub solo_time: f32,
     /// The window may close.
     pub quit: bool,
+    /// What was just done, said in the status bar for a moment.
+    pub said: Option<Said>,
+    /// The card imported last, offered for the scene by a notice: its
+    /// name, its file and since when.
+    pub offered: Option<(String, PathBuf, std::time::Instant)>,
+    /// The status bar's Console switch was clicked.
+    pub console_asked: bool,
+    /// The Console is among the docked panels.
+    pub console_open: bool,
+    /// What Isolate hid, to show again when it is chosen again.
+    pub isolated: Vec<ObjectId>,
     /// Folders whose content is folded away in the Outliner.
     pub folded: HashSet<ObjectId>,
     /// The whole scene is folded away in the Outliner.
@@ -930,6 +972,11 @@ impl State {
             solo: None,
             solo_time: 0.0,
             quit: false,
+            said: None,
+            offered: None,
+            console_asked: false,
+            console_open: false,
+            isolated: Vec::new(),
             folded: HashSet::new(),
             scene_folded: false,
             renaming: None,
@@ -1136,6 +1183,48 @@ impl State {
             Command::Focus => {
                 self.focus_pending = selected.and_then(|id| focus_target(self.doc.scene(), id));
             }
+            Command::ShowInContent => {
+                let file = selected
+                    .and_then(|id| self.doc.scene().get(id))
+                    .and_then(|o| match &o.content {
+                        Content::Character { card, .. } => Some(card.clone()),
+                        Content::Map { map, .. } => Some(map.clone()),
+                        _ => None,
+                    });
+                if let Some(file) = file {
+                    let rel = file.to_string_lossy().replace('\\', "/");
+                    if let Some((folder, _)) = rel.rsplit_once('/') {
+                        self.open_folder(folder);
+                    }
+                    self.assets = vec![rel];
+                    self.asset = Some(file);
+                    self.show_content = true;
+                }
+            }
+            Command::HideOthers => {
+                let others = self.others();
+                self.doc.set_visible_many(&others, false);
+            }
+            Command::Isolate => {
+                // What it hid and is still hidden: an undo may have shown it.
+                let hidden: Vec<ObjectId> = std::mem::take(&mut self.isolated)
+                    .into_iter()
+                    .filter(|id| self.doc.scene().get(*id).is_some_and(|o| !o.visible))
+                    .collect();
+                if hidden.is_empty() {
+                    let others = self.others();
+                    let hiding: Vec<ObjectId> = others
+                        .into_iter()
+                        .filter(|id| self.doc.scene().get(*id).is_some_and(|o| o.visible))
+                        .collect();
+                    if self.doc.set_visible_many(&hiding, false) {
+                        self.isolated = hiding;
+                    }
+                    self.focus_pending = selected.and_then(|id| focus_target(self.doc.scene(), id));
+                } else {
+                    self.doc.set_visible_many(&hidden, true);
+                }
+            }
             Command::File(op) => self.file_op(op),
             Command::Rename => {
                 // In Content, the file or folder chosen there; elsewhere the
@@ -1193,6 +1282,7 @@ impl State {
             | Command::NewProject
             | Command::OpenProject(_)
             | Command::ImportCard
+            | Command::AddFromCard
             | Command::ImportFromPackage
             | Command::ImportAnimations
             | Command::ImportAnimationFile
@@ -1233,11 +1323,16 @@ impl State {
             Command::OpenProject(None) => self.request(After::Selector, ctx),
             Command::OpenProject(path) => self.request(After::Open(path), ctx),
             Command::Quit => self.request(After::Quit, ctx),
-            Command::ImportCard => {
+            Command::ImportCard | Command::AddFromCard => {
                 let cards = rk_core::Config::load()
                     .ok()
                     .map(|c| c.userdata().join("chara").join("female"));
-                self.pick(Pick::Card, cards, ctx);
+                let what = if command == Command::AddFromCard {
+                    Pick::SceneCard
+                } else {
+                    Pick::Card
+                };
+                self.pick(what, cards, ctx);
             }
             Command::ImportFromPackage => self.packages.browse(rk_core::Config::load().ok().as_ref()),
             Command::ImportAnimations => self.importer = Some(crate::anim_import::Importer::new(None)),
@@ -1253,6 +1348,39 @@ impl State {
         *self.doc.scene() != self.saved
     }
 
+    /// Says in the status bar what was just done.
+    pub fn say(&mut self, text: impl Into<String>) {
+        self.said = Some(Said {
+            text: text.into(),
+            since: std::time::Instant::now(),
+            lines: self.log.lines.len(),
+        });
+    }
+
+    /// The characters, items and maps that are neither in the selection
+    /// nor above or below something in it.
+    fn others(&self) -> Vec<ObjectId> {
+        let scene = self.doc.scene();
+        let kept = self.doc.selected_all();
+        // Whether `to` is `at` or holds it.
+        let holds = |to: ObjectId, mut at: ObjectId| loop {
+            if at == to {
+                break true;
+            }
+            match scene.get(at).and_then(|o| o.parent) {
+                Some(parent) => at = parent,
+                None => break false,
+            }
+        };
+        scene
+            .objects()
+            .iter()
+            .filter(|o| matches!(o.kind(), Kind::Character | Kind::Item | Kind::Map))
+            .filter(|o| !kept.iter().any(|k| holds(o.id, *k) || holds(*k, o.id)))
+            .map(|o| o.id)
+            .collect()
+    }
+
     /// Saves the scene and the project. Returns whether it worked.
     pub fn save(&mut self) -> bool {
         if self.project.is_none() {
@@ -1262,6 +1390,7 @@ impl State {
             Ok(()) => {
                 self.saved = self.doc.scene().clone();
                 self.log.info(format!("Saved {}", self.project.file.name));
+                self.say("Saved");
                 self.take_picture();
                 true
             }
@@ -1342,9 +1471,9 @@ impl State {
             return;
         };
         match what {
-            Pick::Card => self.imports.push_back(Import {
+            Pick::Card | Pick::SceneCard => self.imports.push_back(Import {
                 path,
-                place: false,
+                place: what == Pick::SceneCard,
                 ask: true,
                 name: None,
                 first: false,
@@ -1418,6 +1547,8 @@ impl State {
         self.playback = Playback::Stopped;
         self.clock = 0.0;
         self.folded.clear();
+        self.isolated.clear();
+        self.offered = None;
         self.scene_folded = false;
         self.renaming = None;
         self.asset = None;
@@ -1783,6 +1914,8 @@ impl State {
         if import.place {
             self.add_card(file);
         } else {
+            // A notice offers to put it in the scene.
+            self.offered = Some((title.clone(), file, std::time::Instant::now()));
             self.show_folder(0);
         }
         if import.first {
@@ -2647,6 +2780,93 @@ mod tests {
             Some(group),
         );
         assert_eq!(focus_target(&scene, group), Some(girl));
+    }
+
+    #[test]
+    fn hide_others_keeps_the_selection_and_what_holds_it() {
+        use crate::scene::MapTime;
+        let project = Project::create(&scratch("hide-others").join("P"), "P").unwrap();
+        let mut st = State::new(project, Scene::new());
+        let group = st.doc.add_in("Group", Content::Folder, None);
+        let anna = st
+            .doc
+            .add_in("Anna", Content::character("Characters/anna.png".into()), Some(group));
+        let cup = st.doc.add_in("Cup", Content::Item, None);
+        st.run(Command::Attach(anna, None));
+        let bea = st.doc.add_character("Bea", "Characters/bea.png".into());
+        let chair = st.doc.add_in("Chair", Content::Item, None);
+        let map = st
+            .doc
+            .add_in("Hallway", Content::map("Maps/a.rkmap".into(), MapTime::Day), None);
+        let camera = st.doc.add_in("Camera", Content::camera(), None);
+        let visible = |st: &State, id| st.doc.scene().get(id).unwrap().visible;
+        st.doc.selected = Some(anna);
+        st.run(Command::HideOthers);
+        // Characters, items and maps go; what holds Anna, what she holds
+        // and the camera stay.
+        assert!(!visible(&st, bea) && !visible(&st, chair) && !visible(&st, map));
+        assert!(visible(&st, anna) && visible(&st, cup) && visible(&st, group) && visible(&st, camera));
+        // One step of the history, and not a toggle.
+        st.run(Command::HideOthers);
+        assert!(!visible(&st, bea));
+        st.run(Command::Undo);
+        assert!(visible(&st, bea) && visible(&st, chair) && visible(&st, map));
+    }
+
+    #[test]
+    fn isolate_again_shows_only_what_it_hid() {
+        let project = Project::create(&scratch("isolate").join("P"), "P").unwrap();
+        let mut st = State::new(project, Scene::new());
+        let anna = st.doc.add_character("Anna", "Characters/anna.png".into());
+        let bea = st.doc.add_character("Bea", "Characters/bea.png".into());
+        let chair = st.doc.add_in("Chair", Content::Item, None);
+        let cup = st.doc.add_in("Cup", Content::Item, None);
+        let visible = |st: &State, id| st.doc.scene().get(id).unwrap().visible;
+        // The cup was hidden before, and stays hidden.
+        st.doc.set_visible(cup, false);
+        st.doc.selected = Some(anna);
+        st.run(Command::Isolate);
+        assert!(!visible(&st, bea) && !visible(&st, chair));
+        assert_eq!(st.focus_pending, Some(anna));
+        assert_eq!(st.isolated, [bea, chair]);
+        st.run(Command::Isolate);
+        assert!(visible(&st, bea) && visible(&st, chair) && !visible(&st, cup));
+        assert!(st.isolated.is_empty());
+        // Undone, it is shown again: the next Isolate isolates anew.
+        st.run(Command::Isolate);
+        st.run(Command::Undo);
+        assert!(visible(&st, bea));
+        st.run(Command::Isolate);
+        assert!(!visible(&st, bea) && !visible(&st, chair));
+    }
+
+    #[test]
+    fn show_in_content_opens_the_file_s_folder() {
+        let project = Project::create(&scratch("show-in-content").join("P"), "P").unwrap();
+        let mut st = State::new(project, Scene::new());
+        let anna = st.doc.add_character("Anna", "Characters/Girls/anna.png".into());
+        let light = st.doc.add_in("Light", Content::of_kind(Kind::Light).unwrap(), None);
+        st.doc.selected = Some(light);
+        st.run(Command::ShowInContent);
+        assert!(!st.show_content);
+        st.doc.selected = Some(anna);
+        st.run(Command::ShowInContent);
+        assert!(st.show_content);
+        assert_eq!(st.subfolder, "Characters/Girls");
+        assert_eq!(st.assets, ["Characters/Girls/anna.png"]);
+        assert_eq!(st.asset, Some(PathBuf::from("Characters/Girls/anna.png")));
+    }
+
+    #[test]
+    fn the_status_bar_says_a_save_once() {
+        let project = Project::create(&scratch("said").join("P"), "P").unwrap();
+        let mut st = State::new(project, Scene::new());
+        assert!(st.save());
+        let said = st.said.clone().unwrap();
+        assert_eq!(said.text, "Saved");
+        // The log's line of it is the news the Console leaves out.
+        assert_eq!(said.lines, st.log.lines.len());
+        assert!(said.opacity().is_some());
     }
 
     #[test]

@@ -67,6 +67,68 @@ fn breadcrumbs(ui: &Ui, k: &Look, st: &State, mut x: f32, y: f32, project: bool)
     }
 }
 
+/// The card imported last, in a notice in the corner the work's notices
+/// stack from, which offers to put its character in the scene.
+pub fn import_notice(ctx: &egui::Context, k: &Look, st: &mut State) {
+    /// How long it stays, in seconds.
+    const STAYS: f32 = 8.0;
+    let Some((name, file, since)) = st.offered.clone() else {
+        return;
+    };
+    let left = STAYS - since.elapsed().as_secs_f32();
+    if left <= 0.0 {
+        st.offered = None;
+        return;
+    }
+    let t = &k.t;
+    let full = ctx.content_rect();
+    let size = Vec2::new(300.0, 74.0);
+    let rect = Rect::from_min_size(
+        Pos2::new(
+            full.right() - 12.0 - size.x,
+            full.bottom() - k.d.status_height - 12.0 - size.y,
+        ),
+        size,
+    );
+    egui::Area::new(egui::Id::new("import notice"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(rect.min)
+        .show(ctx, |ui| {
+            // It fades over its last half second.
+            ui.set_opacity((left / 0.5).min(1.0));
+            ui.allocate_rect(rect, Sense::hover());
+            let p = ui.painter().clone();
+            p.rect_filled(
+                rect.translate(Vec2::new(0.0, 2.0)).expand(1.0),
+                0.0,
+                Color32::from_black_alpha(70),
+            );
+            widgets::boxed(&p, rect, 0.0, t.menu, t.border);
+            let y = rect.top() + 19.0;
+            glyph(&p, k, Pos2::new(rect.left() + 18.0, y), icon::CHECK, 14.0, t.play);
+            label(
+                &p,
+                k,
+                Pos2::new(rect.left() + 34.0, y),
+                &format!("Imported {name}"),
+                t.text_bright,
+            );
+            let cross = Rect::from_center_size(Pos2::new(rect.right() - 16.0, y), Vec2::splat(20.0));
+            let resp = ui.interact(cross, ui.id().with("cross"), Sense::click());
+            let tint = if resp.hovered() { t.text_bright } else { t.text_dim };
+            glyph(&p, k, cross.center(), icon::X, 12.0, tint);
+            if resp.clicked() {
+                st.offered = None;
+            }
+            let button = Rect::from_min_size(Pos2::new(rect.left() + 34.0, rect.top() + 36.0), Vec2::new(120.0, 26.0));
+            if crate::selector::button(ui, k, button, "Add to scene", true, true) {
+                st.offered = None;
+                st.run(Command::AddCard(file.clone()));
+            }
+        });
+    ctx.request_repaint();
+}
+
 /// The window's title bar: a strip of its own above the menu row, which
 /// moves the window when dragged, maximises or restores it on a double
 /// click, and carries the window's buttons at its right end. What else it
@@ -823,7 +885,7 @@ pub fn status_bar(ui: &mut Ui, k: &Look, st: &mut State) {
 
     let (tool_glyph, tool, _) = TOOLS[st.tool];
     glyph(p, k, Pos2::new(rect.left() + 17.0, y), tool_glyph, 13.0, t.text);
-    let x = small(rect.left() + 29.0, Align2::LEFT_CENTER, tool, t.text).right();
+    let mut x = small(rect.left() + 29.0, Align2::LEFT_CENTER, tool, t.text).right();
     if st.playback != Playback::Stopped {
         let text = if st.playback == Playback::Playing {
             "Scene playing"
@@ -831,11 +893,67 @@ pub fn status_bar(ui: &mut Ui, k: &Look, st: &mut State) {
             "Scene paused"
         };
         p.circle_filled(Pos2::new(x + 22.0, y), 3.0, t.accent);
-        small(x + 31.0, Align2::LEFT_CENTER, text, t.text);
+        x = small(x + 31.0, Align2::LEFT_CENTER, text, t.text).right();
+    }
+    // The Console's switch: its icon, the warnings and errors counted and
+    // the log's last line.
+    let said = st.said.clone().and_then(|s| s.opacity().map(|o| (s, o)));
+    x += 12.0;
+    hair_v(p, x, rect.top() + 6.0, rect.bottom() - 5.0, t.border);
+    let start = x + 6.0;
+    let count = |level: usize| st.log.lines.iter().filter(|l| l.0 == level).count();
+    let color = if st.console_open { t.text_bright } else { t.text_dim };
+    glyph(p, k, Pos2::new(start + 12.0, y), Panel::Console.glyph(), 14.0, color);
+    x = start + 22.0;
+    for (level, mark, tint) in [(1, icon::WARNING, t.accent), (2, icon::X_CIRCLE, t.stop)] {
+        let n = count(level);
+        if n > 0 {
+            glyph(p, k, Pos2::new(x + 9.0, y), mark, 13.0, tint);
+            x = small(x + 18.0, Align2::LEFT_CENTER, &n.to_string(), t.text).right() + 2.0;
+        }
+    }
+    // Not the news the middle of the bar is saying.
+    let news = said.as_ref().is_some_and(|(s, _)| s.lines == st.log.lines.len());
+    if let Some(line) = st.log.lines.last().filter(|_| !news) {
+        let tint = [t.text_dim, t.accent, t.stop][line.0.min(2)];
+        let galley = p.layout_no_wrap(line.2.clone(), k.small(), tint);
+        let room = rect.center().x - 190.0 - x - 6.0;
+        let clip = Rect::from_min_max(Pos2::new(x, rect.top()), Pos2::new(x + room.max(0.0), rect.bottom()));
+        p.with_clip_rect(clip)
+            .galley(Pos2::new(x + 4.0, y - galley.size().y / 2.0), galley.clone(), tint);
+        x += (galley.size().x + 4.0).min(room.max(0.0));
+    }
+    let hit = Rect::from_min_max(
+        Pos2::new(start, rect.top() + 2.0),
+        Pos2::new(x + 4.0, rect.bottom() - 1.0),
+    );
+    let resp = ui
+        .interact(hit, ui.id().with("console switch"), Sense::click())
+        .on_hover_text("Console");
+    if resp.hovered() {
+        p.rect_filled(hit, k.radius(), Color32::from_white_alpha(10));
+    }
+    if resp.clicked() {
+        st.console_asked = true;
     }
 
     // The work in the background, in the middle of the bar.
     crate::jobs::status_line(ui, k, &st.jobs, rect);
+    // What was just done, in the same place.
+    if let Some((said, opacity)) = said {
+        ui.ctx().request_repaint();
+        let mut p = p.clone();
+        p.set_opacity(opacity);
+        let x = rect.center().x - 170.0;
+        glyph(&p, k, Pos2::new(x, y), icon::CHECK, 14.0, t.play);
+        p.text(
+            Pos2::new(x + 12.0, y),
+            Align2::LEFT_CENTER,
+            &said.text,
+            k.small(),
+            t.text,
+        );
+    }
 
     let mut x = rect.right() - 12.0;
     // A newer Renkatsu, as the check at start found: a click installs it,

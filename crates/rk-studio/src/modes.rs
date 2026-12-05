@@ -109,7 +109,7 @@ pub const MODES: [Mode; 7] = [
                     (icon::TARGET, "Inverse kinematics"),
                     (icon::FLIP_HORIZONTAL, "Mirror pose"),
                     (icon::COPY_SIMPLE, "Copy to other side"),
-                    (icon::FILM_STRIP, "Bake animation"),
+                    (icon::FILM_STRIP, "Pose from animation"),
                 ],
             ),
             ("Keys", &[(icon::DIAMOND, "Set key"), (icon::TRASH, "Delete key")]),
@@ -180,7 +180,7 @@ pub const MODES: [Mode; 7] = [
     },
     Mode {
         glyph: icon::FILM_SLATE,
-        name: "Bake",
+        name: "Render",
         sections: &[
             (
                 "Shots",
@@ -190,7 +190,7 @@ pub const MODES: [Mode; 7] = [
                 ],
             ),
             (
-                "Render",
+                "Output",
                 &[(icon::IMAGE, "Still"), (icon::VIDEO, "Video"), (icon::QUEUE, "Queue")],
             ),
             ("Ren'Py", &[(icon::EXPORT, "Export"), (icon::ARROWS_CLOCKWISE, "Sync")]),

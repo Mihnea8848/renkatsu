@@ -96,8 +96,12 @@ pub fn default_layout(bottom: Panel, share: f32) -> DockState<Panel> {
     let mut state = DockState::new(vec![Panel::Viewport]);
     let surface = state.main_surface_mut();
     let [left, right] = surface.split_right(NodeIndex::root(), 0.795, vec![Panel::Outliner]);
-    surface.split_below(right, 0.44, vec![Panel::Properties]);
-    let tabs = vec![Panel::Content, Panel::Console, Panel::Timeline, Panel::Animator];
+    surface.split_below(right, 0.30, vec![Panel::Properties]);
+    // The Console opens from the status bar.
+    let mut tabs = vec![Panel::Content, Panel::Timeline, Panel::Animator];
+    if bottom == Panel::Console {
+        tabs.insert(1, Panel::Console);
+    }
     let active = tabs.iter().position(|p| *p == bottom).unwrap_or(0);
     let [top, below] = surface.split_below(left, share, tabs);
     let path = |node| egui_dock::NodePath {
@@ -756,7 +760,7 @@ fn outliner(ui: &mut Ui, k: &Look, st: &mut State) {
                     }
                 }
             }
-            Act::Run(command) => st.run(command),
+            Act::Run(command) => st.ask(command, ui.ctx()),
         }
     }
 
@@ -800,6 +804,12 @@ fn object_menu(ui: &mut Ui, k: &Look, st: &State, row: &Row) -> Option<Command> 
             }
         });
     }
+    // Only what applies to the row is offered.
+    if matches!(row.kind, Kind::Character | Kind::Map)
+        && menu_item(ui, k, icon::FOLDER_SIMPLE, "Show in Content", "", true)
+    {
+        command = Some(Command::ShowInContent);
+    }
     ui.separator();
     if menu_item(ui, k, icon::PENCIL_SIMPLE, "Rename", &key(Action::Rename), true) {
         command = Some(Command::Rename);
@@ -826,36 +836,40 @@ fn object_menu(ui: &mut Ui, k: &Look, st: &State, row: &Row) -> Option<Command> 
     }
     ui.separator();
     let eye = if row.visible { icon::EYE_SLASH } else { icon::EYE };
-    if menu_item(
-        ui,
-        k,
-        eye,
-        if row.visible { "Hide" } else { "Show" },
-        &key(Action::ToggleHidden),
-        true,
-    ) {
+    let hide_text = if row.visible { "Hide" } else { "Show" };
+    if menu_item(ui, k, eye, hide_text, &key(Action::ToggleHidden), true) {
         command = Some(Command::ToggleHidden);
     }
-    if menu_item_why(
-        ui,
-        k,
-        icon::SELECTION_ALL,
-        "Select children",
-        &key(Action::SelectChildren),
-        row.parent,
-        "No children",
-    ) {
+    if menu_item(ui, k, icon::EYE_CLOSED, "Hide others", "", true) {
+        command = Some(Command::HideOthers);
+    }
+    let isolated = if st.isolated.is_empty() { "" } else { "On" };
+    if menu_item(ui, k, icon::EYE, "Isolate", isolated, true) {
+        command = Some(Command::Isolate);
+    }
+    ui.separator();
+    if row.parent
+        && menu_item(
+            ui,
+            k,
+            icon::SELECTION_ALL,
+            "Select children",
+            &key(Action::SelectChildren),
+            true,
+        )
+    {
         command = Some(Command::SelectChildren);
     }
-    if menu_item_why(
-        ui,
-        k,
-        icon::FOLDER_SIMPLE_PLUS,
-        "Add child folder",
-        &key(Action::NewFolder),
-        folder,
-        "Not a folder",
-    ) {
+    if folder
+        && menu_item(
+            ui,
+            k,
+            icon::FOLDER_SIMPLE_PLUS,
+            "Add child folder",
+            &key(Action::NewFolder),
+            true,
+        )
+    {
         command = Some(Command::AddChildFolder);
     }
     widgets::menu_sub(ui, k, icon::LINK, "Attach to", |ui| {
@@ -865,15 +879,7 @@ fn object_menu(ui: &mut Ui, k: &Look, st: &State, row: &Row) -> Option<Command> 
             }
         }
     });
-    if menu_item_why(
-        ui,
-        k,
-        icon::ARROW_BEND_LEFT_UP,
-        "Detach",
-        &key(Action::Unparent),
-        inside,
-        "Not attached",
-    ) {
+    if inside && menu_item(ui, k, icon::ARROW_BEND_LEFT_UP, "Detach", &key(Action::Unparent), true) {
         command = Some(Command::Unparent);
     }
     ui.separator();
@@ -947,7 +953,7 @@ fn scene_menu(ui: &mut Ui, k: &Look, st: &State) -> Option<Command> {
         }
     }
     if menu_item(ui, k, Kind::Character.glyph(), "Add character from a card", "", true) {
-        command = Some(Command::Add(Kind::Character));
+        command = Some(Command::AddFromCard);
     }
     ui.separator();
     if menu_item_why(
@@ -1071,11 +1077,11 @@ pub fn add_items(ui: &mut Ui, k: &Look, st: &mut State) {
                 });
                 ui.separator();
                 if item(ui, kind.glyph(), kind.color(), "Character from a card", true) {
-                    chosen = Some(Command::Add(kind));
+                    chosen = Some(Command::AddFromCard);
                 }
             });
             if let Some(command) = chosen {
-                st.run(command);
+                st.ask(command, ui.ctx());
             }
             continue;
         }
@@ -1179,7 +1185,10 @@ mod tests {
 
     #[test]
     fn a_kept_layout_comes_back_as_it_was() {
-        let mut dock = default_layout(Panel::Content, 0.75);
+        // The Console opens from the status bar; a layout kept with it
+        // docked still comes back.
+        assert!(default_layout(Panel::Content, 0.75).find_tab(&Panel::Console).is_none());
+        let mut dock = default_layout(Panel::Console, 0.75);
         let console = dock.find_tab(&Panel::Console).unwrap();
         dock.set_active_tab(console).unwrap();
         let text = toml::to_string(&dock).unwrap();

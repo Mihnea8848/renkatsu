@@ -1302,8 +1302,8 @@ fn palette(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
                     index += 1;
                     continue;
                 }
-                if *name == "Bake animation" || *name == "Reset pose" {
-                    let bake = *name == "Bake animation";
+                if *name == "Pose from animation" || *name == "Reset pose" {
+                    let bake = *name == "Pose from animation";
                     let ready = if bake {
                         animated(st)
                     } else {
@@ -1695,7 +1695,7 @@ fn blocked(name: &str, t: &Target) -> Option<&'static str> {
             | "Look at camera"
             | "Mirror pose"
             | "Copy to other side"
-            | "Bake animation"
+            | "Pose from animation"
             | "Set key"
             | "Delete key"
             | "Load pose"
@@ -1712,7 +1712,7 @@ fn blocked(name: &str, t: &Target) -> Option<&'static str> {
         }
         "Copy to other side" if !t.bone => Some("No bone selected"),
         "Set key" | "Delete key" if !t.keyable => Some("No bone selected"),
-        "Bake animation" if !t.animated => Some("No animation"),
+        "Pose from animation" if !t.animated => Some("No animation"),
         "Reset pose" if !t.edits => Some("No pose edits"),
         _ => None,
     }
@@ -2787,7 +2787,7 @@ mod tests {
         assert_eq!(blocked("Mirror pose", &fk), None);
         assert_eq!(blocked("Copy to other side", &fk), Some("No bone selected"));
         assert_eq!(blocked("Set key", &fk), Some("No bone selected"));
-        assert_eq!(blocked("Bake animation", &fk), Some("No animation"));
+        assert_eq!(blocked("Pose from animation", &fk), Some("No animation"));
         assert_eq!(blocked("Reset pose", &fk), Some("No pose edits"));
         let bone = Target {
             bone: true,

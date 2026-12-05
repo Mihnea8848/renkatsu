@@ -449,7 +449,7 @@ pub fn rows(st: &State) -> Vec<Row> {
                 kind: Kind::Baked,
                 object: id,
                 name: "baked".to_owned(),
-                label: "Baked clip".to_owned(),
+                label: "Baked keys".to_owned(),
                 glyph: icon::DIAMONDS_FOUR,
                 tint: None,
                 depth: 1,
@@ -570,6 +570,8 @@ pub fn bake(st: &mut State, id: ObjectId) -> bool {
     let name = st.doc.scene().get(id).map(|o| o.name.clone()).unwrap_or_default();
     sequence.track_mut(id, &name).baked = Some(crate::sequence::BakedClip { on: true, keys });
     st.doc.edit_sequence(sequence, false);
+    st.log.info(format!("Baked {} frames of {name}", times.len()));
+    st.say(format!("Baked {} frames", times.len()));
     true
 }
 

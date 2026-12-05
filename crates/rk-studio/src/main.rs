@@ -1284,6 +1284,7 @@ impl eframe::App for Studio {
         dialogs::show(ctx, &k, &mut self.state);
         if !compact {
             jobs::notices(ctx, &k, &mut self.state.jobs);
+            chrome::import_notice(ctx, &k, &mut self.state);
             jobs::wait_window(ctx, &k, &mut self.state.jobs);
         }
         self.startup_splash(ctx, &k);
@@ -1302,6 +1303,30 @@ impl eframe::App for Studio {
                 let _ = self.dock.set_active_tab(tab);
             }
         }
+
+        // The status bar's Console switch opens the Console among the
+        // bottom panels and closes it again.
+        let console = self.dock.find_tab(&Panel::Console);
+        if std::mem::take(&mut self.state.console_asked) {
+            match console {
+                Some(tab) => {
+                    self.dock.remove_tab(tab);
+                }
+                None => {
+                    let beside = [Panel::Content, Panel::Timeline, Panel::Animator]
+                        .iter()
+                        .find_map(|p| self.dock.find_tab(p));
+                    if let Some(tab) = beside {
+                        self.dock.set_focused_node_and_surface(tab.node_path());
+                    }
+                    panels::open(&mut self.dock, Panel::Console);
+                    if let Some(tab) = self.dock.find_tab(&Panel::Console) {
+                        let _ = self.dock.set_active_tab(tab);
+                    }
+                }
+            }
+        }
+        self.state.console_open = self.dock.find_tab(&Panel::Console).is_some();
 
         // A mirror asked for at the start, once the character is built.
         if self.state.mirror_pending {

@@ -281,7 +281,7 @@ pub const ACTIONS: [Def; 61] = [
     def(Action::Mode(3), "mode-light", "Light", Group::Modes, &["4"]),
     def(Action::Mode(4), "mode-map", "Map", Group::Modes, &["5"]),
     def(Action::Mode(5), "mode-animate", "Animate", Group::Modes, &["6"]),
-    def(Action::Mode(6), "mode-bake", "Bake", Group::Modes, &["7"]),
+    def(Action::Mode(6), "mode-bake", "Render", Group::Modes, &["7"]),
     def(Action::PlayPause, "play", "Play or pause", Group::Scene, &["Space"]),
     def(Action::Stop, "stop", "Stop", Group::Scene, &["Ctrl+Space"]),
     def(
