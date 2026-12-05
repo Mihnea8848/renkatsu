@@ -73,6 +73,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, header: Option<Rect>) {
     if !busy {
         navigate(ui, st, &scene, full);
         turn_sun(ui, st, &scene);
+        scene_context_menu(ui, k, st, &scene, full);
     }
     // A card dragged from the Content panel and let go here joins the scene.
     if dragged_over::<DragCard>(ui, full) {
@@ -2433,6 +2434,201 @@ fn nav_cursor(ui: &Ui, nav: Nav) {
         );
     }
     painter.text(at, Align2::CENTER_CENTER, nav.glyph(), font, Color32::WHITE);
+}
+
+/// The Viewport's right-click menu: the object under the pointer's, which
+/// selects it first (a selection it is part of stays), or the scene's on
+/// empty space. A right drag still turns the camera.
+fn scene_context_menu(ui: &mut Ui, k: &Look, st: &mut State, scene: &egui::Response, full: Rect) {
+    let target_id = ui.id().with("menu target");
+    if scene.secondary_clicked() {
+        let target = scene
+            .interact_pointer_pos()
+            .and_then(|pos| crate::gizmo::pick_at(st, full, pos));
+        if let Some(id) = target {
+            if !st.doc.is_selected(id) {
+                st.doc.selected = Some(id);
+            }
+        }
+        ui.data_mut(|d| d.insert_temp(target_id, target));
+    }
+    let target: Option<ObjectId> = ui.data(|d| d.get_temp(target_id)).flatten();
+    let ctx = ui.ctx().clone();
+    scene.context_menu(|ui| {
+        ui.set_min_width(200.0);
+        let command = match target {
+            Some(id) => object_menu(ui, k, st, id),
+            None => empty_menu(ui, k, st, &ctx),
+        };
+        if let Some(command) = command {
+            st.run(command);
+            ui.close();
+        }
+    });
+}
+
+/// What the Viewport adds for an object: snapping it down, and the
+/// character's or light's own choices from the bar above.
+fn object_extras(ui: &mut Ui, k: &Look, st: &mut State, id: ObjectId) -> Option<Command> {
+    let kind = st.doc.scene().get(id).map(|o| o.kind())?;
+    let mut command = None;
+    if kind == Kind::Character {
+        let look = |ui: &mut Ui, st: &mut State| {
+            widgets::menu_sub(ui, k, icon::T_SHIRT, "Outfit", |ui| outfit_menu(ui, k, st));
+            widgets::menu_sub(ui, k, icon::SNEAKER, "Shoes", |ui| shoes_menu(ui, k, st));
+            widgets::menu_sub(ui, k, icon::COAT_HANGER, "Clothing", |ui| clothing_menu(ui, k, st));
+        };
+        let animation = |ui: &mut Ui, st: &mut State, command: &mut Option<Command>| {
+            widgets::menu_sub(ui, k, Kind::Animation.glyph(), "Apply animation", |ui| {
+                if let Some(chosen) = crate::panels::animation_items(ui, k, st, Some(id)) {
+                    *command = Some(Command::Animate(chosen));
+                }
+            });
+            if widgets::menu_item(ui, k, icon::FLOPPY_DISK, "Save pose", "", true) {
+                *command = Some(Command::SavePose);
+            }
+        };
+        animation(ui, st, &mut command);
+        look(ui, st);
+    } else if kind == Kind::Light {
+        widgets::menu_sub(ui, k, Kind::Light.glyph(), "Type", |ui| light_type_menu(ui, k, st));
+        widgets::menu_sub(ui, k, icon::CLOUD, "Shadows", |ui| shadows_menu(ui, k, st));
+    }
+    command
+}
+
+/// An object's menu: the Outliner's, with what the Viewport adds.
+fn object_menu(ui: &mut Ui, k: &Look, st: &mut State, id: ObjectId) -> Option<Command> {
+    let key = |st: &State, action: Action| st.keys.text(action);
+    let mut command = None;
+    if widgets::menu_item(ui, k, icon::CROSSHAIR, "Focus", &key(st, Action::Focus), true) {
+        command = Some(Command::Focus);
+    }
+    if widgets::menu_item(
+        ui,
+        k,
+        icon::ARROW_LINE_DOWN,
+        "Snap to floor",
+        &key(st, Action::DropToSurface),
+        true,
+    ) {
+        command = Some(Command::SnapToFloor);
+    }
+    ui.separator();
+    command = object_extras(ui, k, st, id).or(command);
+    ui.separator();
+    command = edit_items(ui, k, st).or(command);
+    ui.separator();
+    command = hierarchy_items(ui, k, st, id).or(command);
+    ui.separator();
+    command = end_items(ui, k, st, id).or(command);
+    command
+}
+
+fn edit_items(ui: &mut Ui, k: &Look, st: &State) -> Option<Command> {
+    let key = |action: Action| st.keys.text(action);
+    let mut command = None;
+    for (g, text, action, c, on) in [
+        (icon::PENCIL_SIMPLE, "Rename", Action::Rename, Command::Rename, true),
+        (icon::COPY, "Duplicate", Action::Duplicate, Command::Duplicate, true),
+        (icon::COPY, "Copy", Action::Copy, Command::Copy, true),
+        (icon::SCISSORS, "Cut", Action::Cut, Command::Cut, true),
+        (
+            icon::CLIPBOARD,
+            "Paste",
+            Action::Paste,
+            Command::Paste,
+            !st.scene_clipboard.is_empty(),
+        ),
+    ] {
+        if widgets::menu_item(ui, k, g, text, &key(action), on) {
+            command = Some(c);
+        }
+    }
+    command
+}
+
+fn hierarchy_items(ui: &mut Ui, k: &Look, st: &State, id: ObjectId) -> Option<Command> {
+    let key = |action: Action| st.keys.text(action);
+    let scene = st.doc.scene();
+    let inside = scene.get(id).is_some_and(|o| o.parent.is_some());
+    let mut command = None;
+    widgets::menu_sub(ui, k, icon::LINK, "Attach to", |ui| {
+        if let Some((to, bone)) = crate::panels::attach_items(ui, k, st, id) {
+            command = Some(Command::Attach(to, bone));
+        }
+    });
+    if widgets::menu_item(
+        ui,
+        k,
+        icon::ARROW_BEND_LEFT_UP,
+        "Detach",
+        &key(Action::Unparent),
+        inside,
+    ) {
+        command = Some(Command::Unparent);
+    }
+    if widgets::menu_item(
+        ui,
+        k,
+        icon::SELECTION_ALL,
+        "Select children",
+        &key(Action::SelectChildren),
+        scene.has_children(id),
+    ) {
+        command = Some(Command::SelectChildren);
+    }
+    command
+}
+
+fn end_items(ui: &mut Ui, k: &Look, st: &State, id: ObjectId) -> Option<Command> {
+    let key = |action: Action| st.keys.text(action);
+    let visible = st.doc.scene().get(id).is_none_or(|o| o.visible);
+    let mut command = None;
+    let eye = if visible { icon::EYE_SLASH } else { icon::EYE };
+    let text = if visible { "Hide" } else { "Show" };
+    if widgets::menu_item(ui, k, eye, text, &key(Action::ToggleHidden), true) {
+        command = Some(Command::ToggleHidden);
+    }
+    if widgets::menu_item(ui, k, icon::TRASH, "Delete", &key(Action::Delete), true) {
+        command = Some(Command::Delete);
+    }
+    command
+}
+
+/// The menu on empty space: adding, pasting and the view.
+fn empty_menu(ui: &mut Ui, k: &Look, st: &mut State, ctx: &egui::Context) -> Option<Command> {
+    let mut command = None;
+    widgets::menu_sub(ui, k, icon::PLUS, "Add", |ui| crate::panels::add_items(ui, k, st));
+    let paste = !st.scene_clipboard.is_empty();
+    if widgets::menu_item(ui, k, icon::CLIPBOARD, "Paste", &st.keys.text(Action::Paste), paste) {
+        command = Some(Command::Paste);
+    }
+    ui.separator();
+    let view = |ui: &mut Ui, st: &mut State| {
+        for (g, text, action) in [
+            (icon::FRAME_CORNERS, "Frame all", Action::FrameAll),
+            (icon::HOUSE, "Reset view", Action::ResetView),
+        ] {
+            if widgets::menu_item(ui, k, g, text, &st.keys.text(action), true) {
+                st.act(action, ctx);
+                ui.close();
+            }
+        }
+        ui.separator();
+        let grid = st.gizmo.grid;
+        if widgets::check_item(ui, k, grid, "Grid", &st.keys.text(Action::ToggleGrid)).clicked() {
+            st.act(Action::ToggleGrid, ctx);
+            ui.close();
+        }
+        let icons = !st.icons_hidden;
+        if widgets::check_item(ui, k, icons, "Object icons", &st.keys.text(Action::ObjectIcons)).clicked() {
+            st.act(Action::ObjectIcons, ctx);
+            ui.close();
+        }
+    };
+    view(ui, st);
+    command
 }
 
 #[cfg(test)]

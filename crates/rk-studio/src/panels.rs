@@ -395,23 +395,30 @@ fn rows(st: &State) -> Vec<Row> {
         } else if !object.name.to_lowercase().contains(&search) {
             continue;
         }
-        rows.push(Row {
-            depth,
-            id: Some(id),
-            kind: object.kind(),
-            glyph: object.content.glyph(),
-            label: object.content.label(),
-            color: st.library.color_of(&object.content),
-            name: object.name.clone(),
-            visible: object.visible,
-            shown: scene.shown(id),
-            parent: scene.has_children(id),
-            folded: st.folded.contains(&id),
-            bone: object.bone.as_deref().map(|bone| crate::bones::label(bone).to_owned()),
-            count: pieces_in(scene, id),
-        });
+        rows.extend(object_row(st, depth, id));
     }
     rows
+}
+
+/// The Outliner row of one object.
+fn object_row(st: &State, depth: usize, id: ObjectId) -> Option<Row> {
+    let scene = st.doc.scene();
+    let object = scene.get(id)?;
+    Some(Row {
+        depth,
+        id: Some(id),
+        kind: object.kind(),
+        glyph: object.content.glyph(),
+        label: object.content.label(),
+        color: st.library.color_of(&object.content),
+        name: object.name.clone(),
+        visible: object.visible,
+        shown: scene.shown(id),
+        parent: scene.has_children(id),
+        folded: st.folded.contains(&id),
+        bone: object.bone.as_deref().map(|bone| crate::bones::label(bone).to_owned()),
+        count: pieces_in(scene, id),
+    })
 }
 
 /// How many map pieces a folder holds, when it holds map pieces only.

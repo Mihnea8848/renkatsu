@@ -1156,6 +1156,12 @@ pub fn interact(ui: &Ui, st: &mut State, scene: &egui::Response, full: Rect) -> 
     false
 }
 
+/// The object under a point of the Viewport, as a click would pick it.
+pub fn pick_at(st: &State, full: Rect, pos: Pos2) -> Option<ObjectId> {
+    let live = st.live.as_ref()?;
+    pick(st, &View::of(&live.cam.orbit.camera(), full), pos)
+}
+
 /// The object under a point of the screen: an icon first, as icons lie
 /// over the picture, then the nearest character.
 fn pick(st: &State, view: &View, pos: Pos2) -> Option<ObjectId> {
