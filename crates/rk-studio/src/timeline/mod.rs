@@ -831,6 +831,54 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
                 ui.close();
             }
         }),
+        Kind::Group | Kind::Layer => {
+            let names: BTreeSet<String> = row.marks.iter().flat_map(|(_, n)| n.iter().cloned()).collect();
+            let keys: BTreeSet<KeyRef> = row
+                .marks
+                .iter()
+                .flat_map(|(f, n)| n.iter().map(move |name| (object, name.clone(), *f)))
+                .collect();
+            let names: Vec<String> = names.into_iter().filter(|n| !n.starts_with(BAKED)).collect();
+            let any = !names.is_empty();
+            resp.context_menu(|ui| {
+                if widgets::menu_item(ui, k, icon::DIAMOND, "Set keys", "", any) {
+                    crate::keying::set_keys(st, object, &names);
+                    ui.close();
+                }
+                if widgets::menu_item(ui, k, icon::SELECTION_ALL, "Select keys", "", !keys.is_empty()) {
+                    st.anim.selected = keys.clone();
+                    ui.close();
+                }
+                ui.separator();
+                if widgets::menu_item(ui, k, icon::TRASH, "Delete keys", "", any) {
+                    for name in &names {
+                        crate::keying::delete_bone_keys(st, object, name);
+                    }
+                    ui.close();
+                }
+            })
+        }
+        Kind::Baked => resp.context_menu(|ui| {
+            let shown = st
+                .doc
+                .scene()
+                .sequence
+                .track(object)
+                .is_some_and(|t| t.baked_on().is_some());
+            let text = if shown { "Play the clip" } else { "Play the baked keys" };
+            if widgets::menu_item(ui, k, if shown { icon::EYE_SLASH } else { icon::EYE }, text, "", true) {
+                edit_baked(st, object, |baked| {
+                    baked.on = !baked.on;
+                    true
+                });
+                ui.close();
+            }
+            ui.separator();
+            if widgets::menu_item(ui, k, icon::TRASH, "Delete baked keys", "", true) {
+                edit_baked(st, object, |_| false);
+                ui.close();
+            }
+        }),
         _ => None,
     };
 }

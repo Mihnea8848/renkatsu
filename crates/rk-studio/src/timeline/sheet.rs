@@ -581,18 +581,46 @@ pub fn interact(
             super::time::go_to(st, frame as f32);
         }
     }
+    let at = id.with("menu at");
     if resp.secondary_clicked() {
-        if let Some(mark) = resp.interact_pointer_pos().and_then(hit) {
-            if !mark.keys.iter().all(|key| st.anim.selected.contains(key)) {
-                st.anim.selected = mark.keys.iter().cloned().collect();
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let mark = hit(pos);
+            if let Some(mark) = mark {
+                if !mark.keys.iter().all(|key| st.anim.selected.contains(key)) {
+                    st.anim.selected = mark.keys.iter().cloned().collect();
+                }
             }
+            let frame = mark
+                .and_then(|m| m.keys.first())
+                .map(|key| key.2)
+                .unwrap_or_else(|| (span.frame(pos.x).round() as i32).clamp(0, span.frames));
+            ui.data_mut(|d| d.insert_temp(at, (mark.is_some(), frame)));
         }
     }
-    resp.context_menu(|ui| menu(ui, k, st));
+    let all: Vec<KeyRef> = marks.iter().flat_map(|m| m.keys.iter().cloned()).collect();
+    resp.context_menu(|ui| {
+        ui.set_min_width(190.0);
+        let (on_key, frame): (bool, i32) = ui.data(|d| d.get_temp(at)).unwrap_or((false, 0));
+        if on_key {
+            key_items(ui, k, st, &all);
+        } else {
+            empty_items(ui, k, st, frame, &all);
+        }
+    });
 }
 
-/// The menu of the selected keys.
-fn menu(ui: &mut Ui, k: &Look, st: &mut State) {
+/// Sets keys on a frame for the selected character, as the K key does at
+/// the playhead.
+fn set_key_at(st: &mut State, frame: i32) {
+    let Some(id) = st.doc.selected else { return };
+    super::time::go_to(st, frame as f32);
+    let bones = crate::keying::bones_to_key(st, id);
+    crate::keying::set_keys(st, id, &bones);
+}
+
+/// The menu of the selected keys, with ways to go to them and to widen
+/// the selection.
+fn key_items(ui: &mut Ui, k: &Look, st: &mut State, all: &[KeyRef]) {
     let any = !st.anim.selected.is_empty();
     widgets::menu_sub(ui, k, icon::BEZIER_CURVE, "Interpolation", |ui| {
         let current = ease_of(st);
@@ -601,6 +629,32 @@ fn menu(ui: &mut Ui, k: &Look, st: &mut State) {
                 set_ease(st, ease);
                 ui.close();
             }
+        }
+    });
+    let first = st.anim.selected.iter().map(|key| key.2).min();
+    if widgets::menu_item(ui, k, icon::CROSSHAIR, "Go to key", "", first.is_some()) {
+        if let Some(frame) = first {
+            super::time::go_to(st, frame as f32);
+        }
+        ui.close();
+    }
+    widgets::menu_sub(ui, k, icon::SELECTION_ALL, "Select", |ui| {
+        let frames: BTreeSet<i32> = st.anim.selected.iter().map(|key| key.2).collect();
+        let bones: BTreeSet<(ObjectId, String)> = st.anim.selected.iter().map(|key| (key.0, key.1.clone())).collect();
+        let pick = |keep: &dyn Fn(&KeyRef) -> bool| all.iter().filter(|key| keep(key)).cloned().collect();
+        let mut next: Option<BTreeSet<KeyRef>> = None;
+        if widgets::menu_item(ui, k, icon::COLUMNS, "Same frame", "", any) {
+            next = Some(pick(&|key| frames.contains(&key.2)));
+        }
+        if widgets::menu_item(ui, k, icon::ROWS, "Same bone", "", any) {
+            next = Some(pick(&|key| bones.contains(&(key.0, key.1.clone()))));
+        }
+        if widgets::menu_item(ui, k, icon::SELECTION_ALL, "All keys", "", !all.is_empty()) {
+            next = Some(all.iter().cloned().collect());
+        }
+        if let Some(next) = next {
+            st.anim.selected = next;
+            ui.close();
         }
     });
     ui.separator();
@@ -615,6 +669,20 @@ fn menu(ui: &mut Ui, k: &Look, st: &mut State) {
         }
         ui.close();
     }
+    if widgets::menu_item(
+        ui,
+        k,
+        icon::COPY,
+        "Duplicate",
+        "Ctrl+D",
+        any && st.doc.selected.is_some(),
+    ) {
+        copy(st);
+        if let Some(id) = st.doc.selected {
+            paste(st, id, None);
+        }
+        ui.close();
+    }
     if widgets::menu_item(ui, k, icon::ARROWS_HORIZONTAL, "Move to playhead", "", any) {
         let first = st.anim.selected.iter().map(|key| key.2).min().unwrap_or(0);
         let by = now(st).round() as i32 - first;
@@ -624,6 +692,44 @@ fn menu(ui: &mut Ui, k: &Look, st: &mut State) {
     ui.separator();
     if widgets::menu_item(ui, k, icon::TRASH, "Delete", "Delete", any) {
         delete(st);
+        ui.close();
+    }
+}
+
+/// The menu of a frame with no key under the pointer: keying and pasting
+/// there, a marker and the loop range, selecting and fitting.
+fn empty_items(ui: &mut Ui, k: &Look, st: &mut State, frame: i32, all: &[KeyRef]) {
+    let character = st.doc.selected.is_some();
+    if widgets::menu_item(ui, k, icon::DIAMOND, &format!("Set key at {frame}"), "", character) {
+        set_key_at(st, frame);
+        ui.close();
+    }
+    let target = st.doc.selected.filter(|_| !st.anim.clipboard.is_empty());
+    if widgets::menu_item(
+        ui,
+        k,
+        icon::CLIPBOARD,
+        &format!("Paste at {frame}"),
+        "",
+        target.is_some(),
+    ) {
+        if let Some(id) = target {
+            super::time::go_to(st, frame as f32);
+            paste(st, id, None);
+        }
+        ui.close();
+    }
+    ui.separator();
+    widgets::menu_sub(ui, k, icon::FLAG_PENNANT, "Marker and loop", |ui| {
+        super::time::here_items(ui, k, st, frame)
+    });
+    ui.separator();
+    if widgets::menu_item(ui, k, icon::SELECTION_ALL, "Select all keys", "", !all.is_empty()) {
+        st.anim.selected = all.iter().cloned().collect();
+        ui.close();
+    }
+    if widgets::menu_item(ui, k, icon::ARROWS_OUT_LINE_HORIZONTAL, "Fit to view", "Home", true) {
+        st.anim.fit = true;
         ui.close();
     }
 }

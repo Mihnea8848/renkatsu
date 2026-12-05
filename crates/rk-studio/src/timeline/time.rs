@@ -158,6 +158,17 @@ pub fn ruler(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, rect: Rect, id:
             go_to(st, span.frame(at.x).clamp(0.0, span.frames as f32));
         }
     }
+    let at = id.with("menu frame");
+    if scrub.secondary_clicked() {
+        if let Some(pos) = scrub.interact_pointer_pos() {
+            let frame = (span.frame(pos.x).round() as i32).clamp(0, span.frames);
+            ui.data_mut(|d| d.insert_temp(at, frame));
+        }
+    }
+    scrub.context_menu(|ui| {
+        let frame: i32 = ui.data(|d| d.get_temp(at)).unwrap_or(0);
+        here_items(ui, k, st, frame);
+    });
     // The loop range's ends, each a bracket to drag.
     if let Some((from, to)) = range(st) {
         for end in 0..2 {
@@ -508,13 +519,52 @@ pub fn range_and_marker(ui: &mut Ui, k: &Look, st: &mut State) {
         .clicked()
     {
         let here = now(st).round() as i32;
-        edit(st, false, |sequence| {
-            if !sequence.markers.iter().any(|m| m.frame == here) {
-                let name = format!("Marker {}", sequence.markers.len() + 1);
-                sequence.markers.push(crate::sequence::Marker { frame: here, name });
-                sequence.markers.sort_by_key(|m| m.frame);
-            }
-        });
+        add_marker(st, here);
+    }
+}
+
+/// Puts a marker on a frame, unless one is there.
+pub fn add_marker(st: &mut State, here: i32) {
+    edit(st, false, |sequence| {
+        if !sequence.markers.iter().any(|m| m.frame == here) {
+            let name = format!("Marker {}", sequence.markers.len() + 1);
+            sequence.markers.push(crate::sequence::Marker { frame: here, name });
+            sequence.markers.sort_by_key(|m| m.frame);
+        }
+    });
+}
+
+/// Starts or ends the loop range on a frame; the other end stays, or is
+/// the sequence's start or end when there is no range yet.
+pub fn loop_end(st: &mut State, frame: i32, start: bool) {
+    let sequence = &st.doc.scene().sequence;
+    let last = frame_of(sequence.length, sequence.fps.max(1.0));
+    let (from, to) = range(st).unwrap_or((0, last));
+    let next = if start {
+        [frame.min(to - 1).max(0), to]
+    } else {
+        [from, frame.max(from + 1)]
+    };
+    edit(st, false, |sequence| sequence.loop_range = Some(next));
+}
+
+/// What a frame of the time offers: a marker, the loop range's ends.
+pub fn here_items(ui: &mut Ui, k: &Look, st: &mut State, frame: i32) {
+    if widgets::menu_item(ui, k, icon::FLAG_PENNANT, "Add marker here", "", true) {
+        add_marker(st, frame);
+        ui.close();
+    }
+    if widgets::menu_item(ui, k, icon::BRACKETS_SQUARE, "Loop from here", "", true) {
+        loop_end(st, frame, true);
+        ui.close();
+    }
+    if widgets::menu_item(ui, k, icon::BRACKETS_SQUARE, "Loop to here", "", true) {
+        loop_end(st, frame, false);
+        ui.close();
+    }
+    if widgets::menu_item(ui, k, icon::X, "Clear loop range", "", range(st).is_some()) {
+        edit(st, false, |sequence| sequence.loop_range = None);
+        ui.close();
     }
 }
 
