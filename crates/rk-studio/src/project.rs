@@ -447,7 +447,19 @@ impl Project {
         project.adopt_old_links();
         let (scene, note) = match project.load_scene() {
             Ok(scene) => (scene, None),
-            Err(e) => (Scene::new(), Some(format!("The project opens with a new scene: {e:#}"))),
+            Err(e) => {
+                // The next save writes the scene file, so the one that
+                // could not be read is kept beside it first.
+                let kept = project.keep_unreadable_scene();
+                let note = match kept {
+                    Some(kept) => format!(
+                        "The project opens with a new scene: {e:#}. The old scene file is kept as {}",
+                        kept.display()
+                    ),
+                    None => format!("The project opens with a new scene: {e:#}"),
+                };
+                (Scene::new(), Some(note))
+            }
         };
         Ok((project, scene, note))
     }
@@ -543,6 +555,28 @@ impl Project {
         }
     }
 
+    /// Copies the scene file that could not be read to a free name
+    /// beside it (`<scene>.unreadable`, then numbered), so saving the new
+    /// scene loses nothing. Returns where it went.
+    fn keep_unreadable_scene(&self) -> Option<PathBuf> {
+        if self.file.scene.is_empty() {
+            return None;
+        }
+        let path = self.root.join(&self.file.scene);
+        if !path.is_file() {
+            return None;
+        }
+        let name = path.file_name()?.to_string_lossy().into_owned();
+        let kept = (0..1000)
+            .map(|n| match n {
+                0 => path.with_file_name(format!("{name}.unreadable")),
+                n => path.with_file_name(format!("{name}.unreadable{n}")),
+            })
+            .find(|p| !p.exists())?;
+        std::fs::copy(&path, &kept).ok()?;
+        Some(kept)
+    }
+
     fn load_scene(&self) -> Result<Scene> {
         if self.file.scene.is_empty() {
             bail!("the project names no scene");
@@ -555,6 +589,14 @@ impl Project {
         let path = self.root.join(relative);
         let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
         let mut file: SceneFile = toml::from_str(&text).with_context(|| format!("reading {}", path.display()))?;
+        // A newer Renkatsu's scene would lose what this one cannot read.
+        if file.format > FORMAT {
+            bail!(
+                "{} was made by a newer Renkatsu (scene format {}, this one reads up to {FORMAT})",
+                path.display(),
+                file.format
+            );
+        }
         // A scene from before effects were objects had the four the
         // renderer always drew.
         if file.format < 2 {
@@ -1022,6 +1064,34 @@ mod tests {
         opened.save().unwrap();
         assert!(root.join(ANIMATIONS).is_dir() && root.join(POSES).is_dir());
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn an_unreadable_or_newer_scene_is_kept_before_a_new_one_replaces_it() {
+        let home = scratch("unreadable");
+        let root = home.join("P");
+        let mut project = Project::create(&root, "P").unwrap();
+        project.save_scene(&Scene::new()).unwrap();
+        let file = root.join(&project.file.scene);
+        let good = std::fs::read_to_string(&file).unwrap();
+        let broken = "format = 4\n[scene]\nname = 1\n";
+        std::fs::write(&file, broken).unwrap();
+        let (_, scene, note) = Project::open(&root).unwrap();
+        assert_eq!(scene, Scene::new());
+        assert!(note.unwrap().contains(".unreadable"));
+        let kept = file.with_file_name(format!("{}.unreadable", file.file_name().unwrap().to_string_lossy()));
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), broken);
+
+        // A newer format is refused, not cut down, and kept under the
+        // next free name.
+        assert!(good.contains("format = 4"));
+        let newer = good.replace("format = 4", "format = 99");
+        std::fs::write(&file, &newer).unwrap();
+        let (_, _, note) = Project::open(&root).unwrap();
+        assert!(note.unwrap().contains("newer Renkatsu"));
+        assert!(kept
+            .with_file_name(format!("{}1", kept.file_name().unwrap().to_string_lossy()))
+            .is_file());
     }
 
     #[test]
