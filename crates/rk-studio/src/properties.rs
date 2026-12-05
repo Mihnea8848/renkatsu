@@ -13,7 +13,7 @@ use crate::profile::{self, Profile};
 use crate::scene::MapTime;
 use crate::scene::{Content, Effect, LightKind, Place};
 use crate::state::{Look, State};
-use crate::widgets::{self, glyph, hair_h, hair_v, icon_button, label, Marker};
+use crate::widgets::{self, glyph, hair_h, icon_button, label, Marker};
 use egui::{Align, Align2, Color32, Id, Layout, Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
 use egui_phosphor::regular as icon;
 use std::path::Path;
@@ -2988,9 +2988,9 @@ fn elided(ui: &Ui, text: &str, font: egui::FontId, room: f32) -> String {
 }
 
 /// The top of the panel on one line: the selected object's icon, name and
-/// type, then its pages as icons where it has more than one, the search
-/// and the options. The search icon opens the search field on a line of
-/// its own, which stays while it holds text.
+/// type, the search and the options, then its pages on a row of their own
+/// where it has more than one. The search icon opens the search field on
+/// a line of its own, which stays while it holds text.
 #[allow(clippy::too_many_arguments)]
 fn header(
     ui: &mut Ui,
@@ -3032,21 +3032,8 @@ fn header(
             st.property_search.clear();
         }
     }
-    if pages.len() > 1 {
-        right -= 3.0;
-        hair_v(ui.painter(), right, y - 7.0, y + 7.0, t.border);
-        right -= 5.0;
-        for (i, page) in pages.iter().enumerate().rev() {
-            let at = cell(&mut right, side + 2.0);
-            let resp = ui
-                .interact(at, id.with(("page", i)), Sense::click())
-                .on_hover_text(page.name);
-            if resp.clicked() {
-                st.property_tab = i;
-            }
-            widgets::icon_cell(ui, k, at, &resp, page.glyph, st.property_tab == i);
-        }
-    }
+    let tab_row = pages.len() > 1;
+    ui.data_mut(|d| d.insert_temp(Id::new(TAB_ROW), tab_row));
     ui.data_mut(|d| d.insert_temp(open_id, open));
     // The name, cut short where the panel is too narrow for it, and the
     // type where there is room left.
@@ -3069,6 +3056,9 @@ fn header(
     let kind_w = widgets::text_width(ui, kind_label, k.font());
     if shown == name && x + 8.0 + kind_w <= right - 6.0 {
         label(p, k, Pos2::new(x + 8.0, y), kind_label, t.text_dim);
+    }
+    if tab_row {
+        page_tabs(ui, k, st, pages);
     }
     if open {
         let (bar, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), side + 6.0), Sense::hover());
@@ -3097,6 +3087,11 @@ fn page_title(ui: &mut Ui, k: &Look, name: &str, glyph_: &str) {
     if !searched(ui).is_empty() {
         return;
     }
+    // The row of pages names the open one.
+    if ui.data(|d| d.get_temp::<bool>(Id::new(TAB_ROW))).unwrap_or(false) {
+        ui.add_space(2.0);
+        return;
+    }
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), k.d.row + 6.0), Sense::hover());
     let y = rect.center().y + 2.0;
     let x = rect.left() + FRAME_GAP + 4.0;
@@ -3109,6 +3104,134 @@ fn page_title(ui: &mut Ui, k: &Look, name: &str, glyph_: &str) {
         k.bold(k.d.text + 3.0),
         k.t.text_bright,
     );
+}
+
+/// Whether the pages have a row of their own.
+const TAB_ROW: &str = "property tab row";
+
+/// The brand's mark as the Renkatsu page's icon, as the title bar draws
+/// it; dimmed while the page is shut.
+fn brand_mark(p: &egui::Painter, k: &Look, center: Pos2, lit: bool) {
+    let rect = Rect::from_center_size(center.round(), Vec2::splat(15.0));
+    let fill = if lit {
+        k.t.accent
+    } else {
+        k.t.accent.gamma_multiply(0.72)
+    };
+    p.rect_filled(rect, 2.0, fill);
+    p.text(
+        rect.center() + Vec2::new(0.5, 0.0),
+        Align2::CENTER_CENTER,
+        "R",
+        k.bold(11.0),
+        k.t.input,
+    );
+}
+
+/// The pages on a row of their own under the header. Where the panel is
+/// wide enough, every page has its icon over its name in cells of one
+/// width; narrower, the names stand beside the icons, and only the open
+/// page keeps its name where they do not all fit.
+fn page_tabs(ui: &mut Ui, k: &Look, st: &mut State, pages: &[Page]) {
+    let t = &k.t;
+    let width = ui.available_width() - 2.0 * FRAME_GAP;
+    let n = pages.len() as f32;
+    let widths = |font: egui::FontId| -> Vec<f32> {
+        pages
+            .iter()
+            .map(|page| widgets::text_width(ui, page.name, font.clone()))
+            .collect()
+    };
+    let even = (width - 2.0) / n;
+    let stacked = widths(k.small()).iter().all(|name| name + 6.0 <= even);
+    let font = if stacked { k.small() } else { k.font() };
+    let names = widths(font.clone());
+    // Each page's cell: its width, and whether it shows its name.
+    let cells: Vec<(f32, bool)> = if stacked {
+        vec![(even, true); pages.len()]
+    } else {
+        let full: Vec<f32> = names.iter().map(|name| 30.0 + name + 8.0).collect();
+        let all: f32 = full.iter().sum();
+        if all <= width - 2.0 {
+            let spare = (width - 2.0 - all) / n;
+            full.iter().map(|w| (w + spare, true)).collect()
+        } else {
+            let open = full[st.property_tab].min(width - 2.0 - 26.0 * (n - 1.0));
+            let rest = (width - 2.0 - open) / (n - 1.0);
+            (0..pages.len())
+                .map(|i| {
+                    if i == st.property_tab {
+                        (open, true)
+                    } else {
+                        (rest, false)
+                    }
+                })
+                .collect()
+        }
+    };
+    let height = if stacked { 44.0 } else { k.field() + 4.0 };
+    let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height + 4.0), Sense::hover());
+    let rect = Rect::from_min_size(Pos2::new(row.left() + FRAME_GAP, row.top()), Vec2::new(width, height));
+    // Tabs on the panel's colour over a hairline, as a docked panel's.
+    hair_h(ui.painter(), rect.left(), rect.right(), rect.bottom() - 1.0, t.line);
+    let mut x = rect.left() + 1.0;
+    for (i, (page, (w, named))) in pages.iter().zip(cells).enumerate() {
+        let cell = Rect::from_min_max(
+            Pos2::new(x.round(), rect.top() + 1.0),
+            Pos2::new((x + w).round(), rect.bottom() - 1.0),
+        );
+        x += w;
+        let mut resp = ui.interact(cell, ui.id().with(("page tab", i)), Sense::click());
+        if !named {
+            resp = resp.on_hover_text(page.name);
+        }
+        if resp.clicked() {
+            st.property_tab = i;
+        }
+        let on = st.property_tab == i;
+        let p = ui.painter().with_clip_rect(cell);
+        // As a docked panel's tabs mark the open one: a line under it.
+        if on {
+            let line = Rect::from_min_max(
+                Pos2::new(cell.left() + 10.0, cell.bottom() - 3.0),
+                Pos2::new(cell.right() - 10.0, cell.bottom() - 1.0),
+            );
+            p.rect_filled(line, 0.0, t.select);
+        } else if resp.hovered() {
+            p.rect_filled(cell, k.radius(), t.row_hover);
+        }
+        let color = if on {
+            t.text_bright
+        } else if resp.hovered() {
+            t.text
+        } else {
+            t.text_dim
+        };
+        let tint = if on { t.select_bright } else { color };
+        let name_w = widgets::text_width(ui, page.name, font.clone());
+        let (icon_at, name_at) = match (stacked, named) {
+            (true, _) => (
+                Pos2::new(cell.center().x, cell.top() + 14.0),
+                Some((Pos2::new(cell.center().x, cell.top() + 31.0), Align2::CENTER_CENTER)),
+            ),
+            (false, true) => {
+                let left = cell.center().x - (22.0 + name_w) / 2.0;
+                (
+                    Pos2::new(left + 8.0, cell.center().y),
+                    Some((Pos2::new(left + 22.0, cell.center().y), Align2::LEFT_CENTER)),
+                )
+            }
+            (false, false) => (cell.center(), None),
+        };
+        if page.name == RENKATSU_PAGE {
+            brand_mark(&p, k, icon_at, on || resp.hovered());
+        } else {
+            glyph(&p, k, icon_at, page.glyph, 16.0, tint);
+        }
+        if let Some((at, align)) = name_at {
+            p.text(at, align, page.name, font.clone(), color);
+        }
+    }
 }
 
 /// The button that opens the panel's options: all sections open, or shut.
