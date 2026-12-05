@@ -11,6 +11,8 @@ use egui_phosphor::regular as icon;
 
 const WIDTH: f32 = 360.0;
 const REPOSITORY: &str = "https://github.com/Mihnea8848/renkatsu";
+/// Where problems are reported, under Help.
+pub const ISSUES: &str = "https://github.com/Mihnea8848/renkatsu/issues";
 const LICENCE: &str = "https://github.com/Mihnea8848/renkatsu/blob/main/LICENSE";
 
 pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {

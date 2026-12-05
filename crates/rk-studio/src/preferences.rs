@@ -50,6 +50,10 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
             ui.add_space(4.0);
             ui.label(RichText::new("Applies after a restart").color(t.accent));
         }
+        ui.add_space(8.0);
+        if ui.button("Open settings folder").clicked() {
+            open_settings_folder(st);
+        }
         let asks = |s: &crate::settings::Settings| (s.check_updates, s.show_news);
         if asks(&st.settings) != asks(&before) {
             st.fetch_feed();
@@ -61,4 +65,19 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
         }
     });
     st.preferences_open = open;
+}
+
+/// Shows the folder the settings file is kept in, made first when
+/// nothing was saved yet.
+fn open_settings_folder(st: &mut State) {
+    let Some(dir) = crate::settings::Settings::path().and_then(|p| p.parent().map(|d| d.to_path_buf())) else {
+        st.log.error("No settings folder on this system");
+        return;
+    };
+    let opened = std::fs::create_dir_all(&dir)
+        .map_err(anyhow::Error::from)
+        .and_then(|()| crate::content::reveal(&dir));
+    if let Err(e) = opened {
+        st.log.error(format!("Could not open {}: {e:#}", dir.display()));
+    }
 }

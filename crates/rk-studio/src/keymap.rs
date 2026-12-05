@@ -115,6 +115,8 @@ pub enum Action {
     Stop,
     Shortcuts,
     Packages,
+    /// Puts the cursor in the top bar's search field.
+    FocusSearch,
 }
 
 /// An action with its name in the settings file, its name on screen, its
@@ -139,7 +141,7 @@ const fn def(action: Action, id: &'static str, name: &'static str, group: Group,
 
 /// Every action. Where two actions share a key, the first one listed
 /// gets it. The defaults follow Unity and Unreal, then Blender.
-pub const ACTIONS: [Def; 60] = [
+pub const ACTIONS: [Def; 61] = [
     def(
         Action::NewProject,
         "new-project",
@@ -290,6 +292,7 @@ pub const ACTIONS: [Def; 60] = [
         &["F1"],
     ),
     def(Action::Packages, "packages", "Packages", Group::Window, &[]),
+    def(Action::FocusSearch, "search", "Search", Group::Window, &["Ctrl+K"]),
 ];
 
 /// How many keys one action can have.
@@ -777,6 +780,7 @@ impl State {
             A::Stop => press(self, Press::Stop),
             A::Shortcuts => self.shortcuts_open = !self.shortcuts_open,
             A::Packages => self.ask(Command::Packages, ctx),
+            A::FocusSearch => crate::chrome::focus_search(ctx),
             // Read where they act, while the right button or a drag is held.
             A::Fly(_) | A::CancelDrag | A::TurnSun => {}
         }
@@ -892,6 +896,13 @@ mod tests {
         map.reset(Action::Focus);
         assert!(map.is_default(Action::Focus));
         assert!(!map.is_default(Action::Rename));
+    }
+
+    #[test]
+    fn ctrl_k_goes_to_the_search_field() {
+        let map = Keymap::default();
+        let chord = Chord::parse("Ctrl+K").unwrap();
+        assert_eq!(map.find(chord).map(|d| d.action), Some(Action::FocusSearch));
     }
 
     #[test]

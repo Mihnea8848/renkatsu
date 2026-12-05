@@ -217,7 +217,33 @@ pub fn menu_row(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Pane
     });
     let w = (right.available_width() - 8.0).clamp(120.0, 260.0);
     let resp = widgets::search(&mut right, k, &mut st.command_search, "Search", w);
+    if right
+        .ctx()
+        .data_mut(|d| d.remove_temp::<bool>(egui::Id::new(FOCUS_SEARCH)))
+        == Some(true)
+    {
+        resp.request_focus();
+    }
+    let resp = if resp.has_focus() {
+        resp
+    } else {
+        let keys = st.keys.text(Action::FocusSearch);
+        let what = "Commands, objects and characters";
+        resp.on_hover_text(if keys.is_empty() {
+            what.to_owned()
+        } else {
+            format!("{what} ({keys})")
+        })
+    };
     command_results(right.ctx(), k, st, &resp);
+}
+
+/// The flag the Search key leaves for the top bar to read.
+const FOCUS_SEARCH: &str = "focus-command-search";
+
+/// Has the top bar put the cursor in its search field on its next draw.
+pub fn focus_search(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(FOCUS_SEARCH), true));
 }
 
 /// One thing the search box found: what it is called, where it belongs,
@@ -517,23 +543,11 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
             ("Open project", key(Action::OpenProject), Command::OpenProject(None)),
             ("Save", key(Action::Save), Command::Save),
             ("Save as", key(Action::SaveAs), Command::SaveAs),
-            ("Import card", key(Action::ImportCard), Command::ImportCard),
-            ("Import from library", String::new(), Command::ImportFromPackage),
-            (
-                "Import animations from a file",
-                String::new(),
-                Command::ImportAnimationFile,
-            ),
-            (
-                "Import animations from library",
-                String::new(),
-                Command::ImportAnimations,
-            ),
             ("Set project icon", String::new(), Command::SetIcon),
-            ("Project selector", String::new(), Command::ProjectSelector),
+            ("Close project", String::new(), Command::ProjectSelector),
             ("Quit", key(Action::Quit), Command::Quit),
         ] {
-            if matches!(text, "Save" | "Import card" | "Set project icon") {
+            if matches!(text, "Save" | "Set project icon") {
                 ui.separator();
             }
             if item(ui, text, &keys).clicked() {
@@ -555,6 +569,21 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
                         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                         if ui.button(name).on_hover_text(path.display().to_string()).clicked() {
                             chosen = Some(Command::OpenProject(Some(path)));
+                        }
+                    }
+                });
+            }
+            if text == "Save as" {
+                ui.separator();
+                ui.menu_button("Import", |ui| {
+                    for (text, keys, command) in [
+                        ("Card", key(Action::ImportCard), Command::ImportCard),
+                        ("From library", String::new(), Command::ImportFromPackage),
+                        ("Animations from a file", String::new(), Command::ImportAnimationFile),
+                        ("Animations from library", String::new(), Command::ImportAnimations),
+                    ] {
+                        if item(ui, text, &keys).clicked() {
+                            chosen = Some(command);
                         }
                     }
                 });
@@ -630,6 +659,7 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
             };
         }
         ui.separator();
+        ui.label(egui::RichText::new("Modes").font(k.small()).color(k.t.text_dim));
         for (i, mode) in MODES.iter().enumerate() {
             let text = format!("{} mode", mode.name);
             let keys = st.keys.text(Action::Mode(i as u8));
@@ -641,8 +671,15 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
     });
     ui.menu_button("Window", |ui| {
         for panel in Panel::ALL {
-            if ui.button(panel.title()).clicked() {
-                panels::open(dock, panel);
+            let found = dock.find_tab(&panel);
+            if widgets::check_item(ui, k, found.is_some(), panel.title(), "").clicked() {
+                // A panel already open comes to the front of its tabs.
+                match found {
+                    Some(path) => {
+                        let _ = dock.set_active_tab(path);
+                    }
+                    None => panels::open(dock, panel),
+                }
                 ui.close();
             }
         }
@@ -662,11 +699,37 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
             st.shortcuts_open = true;
             ui.close();
         }
+        ui.separator();
+        if ui.button("Report a problem").clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(crate::about::ISSUES));
+            ui.close();
+        }
+        if ui.button("Check for updates").clicked() {
+            check_updates(st);
+            ui.close();
+        }
+        ui.separator();
         if ui.button("About Renkatsu").clicked() {
             st.about_open = true;
             ui.close();
         }
     });
+}
+
+/// Help, Check for updates: asks again, and says what is known now.
+fn check_updates(st: &mut State) {
+    if !st.settings.check_updates {
+        st.log.info("Update checks are off in Preferences");
+        return;
+    }
+    st.fetch_feed();
+    match &st.update {
+        Some(release) => {
+            let text = format!("Renkatsu {} is out: {}", release.version, release.url);
+            st.log.info(text);
+        }
+        None => st.log.info("Checking for updates"),
+    }
 }
 
 /// Unreal 5's play controls, centred in the menu row: flat icon buttons
