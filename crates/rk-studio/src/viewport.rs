@@ -1323,7 +1323,12 @@ fn palette(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
                 }
                 // Only the Select mode's rows are states; the others act.
                 let on = st.mode == 0 && st.mode_tool[st.mode] == index;
-                let resp = widgets::tool_row(ui, k, row, id, g, name, on);
+                let mut resp = widgets::tool_row(ui, k, row, id, g, name, on);
+                if *name == "Key light" {
+                    // It adds one only while the scene has none.
+                    let has = st.doc.scene().key_light().is_some();
+                    resp = resp.on_hover_text(if has { "Select the key light" } else { "Add a key light" });
+                }
                 if *name == "Load card" {
                     // The same as the selection bar's Load card.
                     if resp.on_hover_text("Import card").clicked() {
@@ -1831,7 +1836,14 @@ fn pipeline_row(ui: &mut Ui, k: &Look, row: Rect, id: egui::Id, g: &str, pipelin
 /// Focuses the camera on the selected object and frames it, when the
 /// object is something the viewport draws.
 pub fn focus_selection(st: &mut State) {
-    let Some(focus) = st.doc.selected.and_then(|id| subject(st, id)) else {
+    let Some(id) = st.doc.selected else { return };
+    let Some(focus) = subject(st, id) else {
+        // A folder with nothing to frame, as the Map folder holding only
+        // the map, looks at what it holds, as the Outliner's Focus does.
+        let inside = crate::state::focus_target(st.doc.scene(), id).filter(|&t| t != id);
+        if inside.is_some() {
+            st.focus_pending = inside;
+        }
         return;
     };
     if let Some(live) = st.live.as_mut() {
