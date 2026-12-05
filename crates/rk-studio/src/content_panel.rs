@@ -144,7 +144,8 @@ fn folder_menu(ui: &mut Ui, k: &Look, st: &State, folder: &str, asks: &mut Asks)
     }
     if content::changeable(folder) {
         ui.separator();
-        if widgets::menu_item(ui, k, icon::TRASH, "Delete", "", true) {
+        let text = delete_label(with_selection(st, folder).len());
+        if widgets::menu_item(ui, k, icon::TRASH, &text, "", true) {
             for item in with_selection(st, folder) {
                 asks.file(FileOp::Delete(item));
             }
@@ -160,6 +161,15 @@ fn picked(st: &State, rel: &str, asks: &mut Asks) -> bool {
 
 /// What an action on `rel` acts on: the whole selection when `rel` is
 /// part of one, else `rel` alone.
+/// The Delete item's name, with how many go when it is more than one.
+fn delete_label(count: usize) -> String {
+    if count > 1 {
+        format!("Delete {count} items")
+    } else {
+        "Delete".to_owned()
+    }
+}
+
 fn with_selection(st: &State, rel: &str) -> Vec<String> {
     if st.assets.len() > 1 && st.assets.iter().any(|a| a == rel) {
         st.assets.clone()
@@ -242,7 +252,7 @@ fn file_menu(ui: &mut Ui, k: &Look, st: &State, rel: &str, asks: &mut Asks) {
     }
     ui.separator();
     let single = with_selection(st, rel).len() == 1;
-    if widgets::menu_item(ui, k, icon::PENCIL_SIMPLE, "Rename", "", single) {
+    if widgets::menu_item_why(ui, k, icon::PENCIL_SIMPLE, "Rename", "", single, "One at a time") {
         asks.rename = Some(rel.to_owned());
     }
     if widgets::menu_item(ui, k, icon::COPY, "Duplicate", "", true) {
@@ -265,7 +275,8 @@ fn file_menu(ui: &mut Ui, k: &Look, st: &State, rel: &str, asks: &mut Asks) {
         asks.file(FileOp::Reveal(rel.to_owned()));
     }
     ui.separator();
-    if widgets::menu_item(ui, k, icon::TRASH, "Delete", "", true) {
+    let text = delete_label(with_selection(st, rel).len());
+    if widgets::menu_item(ui, k, icon::TRASH, &text, "", true) {
         for item in with_selection(st, rel) {
             asks.file(FileOp::Delete(item));
         }
@@ -1427,6 +1438,12 @@ fn character_chosen(st: &State) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delete_says_how_many_go() {
+        assert_eq!(delete_label(1), "Delete");
+        assert_eq!(delete_label(3), "Delete 3 items");
+    }
 
     #[test]
     fn the_open_folder_shows_what_lies_in_it_and_below() {

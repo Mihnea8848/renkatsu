@@ -1133,7 +1133,9 @@ impl State {
                     }
                 }
             }
-            Command::Focus => self.focus_pending = selected,
+            Command::Focus => {
+                self.focus_pending = selected.and_then(|id| focus_target(self.doc.scene(), id));
+            }
             Command::File(op) => self.file_op(op),
             Command::Rename => {
                 // In Content, the file or folder chosen there; elsewhere the
@@ -2592,10 +2594,60 @@ fn clear_side(orbit: crate::camera::Orbit, surface: &dyn crate::surface::Surface
     None
 }
 
+/// What Focus on `id` looks at: the object itself, or for a folder what
+/// it holds, a character first, else the first thing in it that is not a
+/// folder. `None` for a folder with nothing to look at.
+pub fn focus_target(scene: &Scene, id: ObjectId) -> Option<ObjectId> {
+    fn walk(scene: &Scene, folder: ObjectId, found: &mut Vec<ObjectId>) {
+        for child in scene.children(Some(folder)) {
+            match scene.get(child).map(|o| o.kind()) {
+                Some(Kind::Folder) => walk(scene, child, found),
+                Some(Kind::Scene | Kind::Animation | Kind::Pose) | None => {}
+                Some(_) => found.push(child),
+            }
+        }
+    }
+    if scene.get(id)?.kind() != Kind::Folder {
+        return Some(id);
+    }
+    let mut found = Vec::new();
+    walk(scene, id, &mut found);
+    let character = found
+        .iter()
+        .find(|c| scene.get(**c).is_some_and(|o| o.kind() == Kind::Character));
+    character.or(found.first()).copied()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::scene::Place;
+
+    #[test]
+    fn focus_on_a_folder_looks_at_what_it_holds() {
+        use crate::scene::MapTime;
+        let mut scene = Scene::new();
+        let empty = scene.add("Empty", Content::Folder, None);
+        let maps = scene.add("Map", Content::Folder, None);
+        let map = scene.add(
+            "Hallway",
+            Content::map(PathBuf::from("Maps/a.rkmap"), MapTime::Day),
+            Some(maps),
+        );
+        let group = scene.add("Group", Content::Folder, None);
+        let inner = scene.add("Inner", Content::Folder, Some(group));
+        let camera = scene.add("Camera", Content::camera(), Some(inner));
+        assert_eq!(focus_target(&scene, empty), None);
+        assert_eq!(focus_target(&scene, maps), Some(map));
+        assert_eq!(focus_target(&scene, group), Some(camera));
+        assert_eq!(focus_target(&scene, camera), Some(camera));
+        let girl = scene.add(
+            "Girl",
+            Content::character(PathBuf::from("Characters/a.png")),
+            Some(group),
+        );
+        assert_eq!(focus_target(&scene, group), Some(girl));
+    }
 
     #[test]
     fn keys_saved_as_an_animation_go_on_another_character() {

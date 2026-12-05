@@ -781,14 +781,16 @@ fn outliner(ui: &mut Ui, k: &Look, st: &mut State) {
 /// The context menu of an object in the Outliner. Returns what was chosen.
 fn object_menu(ui: &mut Ui, k: &Look, st: &State, row: &Row) -> Option<Command> {
     use crate::keymap::Action;
-    use widgets::menu_item;
+    use widgets::{menu_item, menu_item_why};
     let key = |action: Action| st.keys.text(action);
     let mut command = None;
     let scene = st.doc.scene();
     let folder = row.kind == Kind::Folder;
     let character = row.kind == Kind::Character;
     let inside = row.id.and_then(|id| scene.get(id)).is_some_and(|o| o.parent.is_some());
-    if menu_item(ui, k, icon::CROSSHAIR, "Focus", &key(Action::Focus), !folder) {
+    let focusable = row.id.is_some_and(|id| crate::state::focus_target(scene, id).is_some());
+    let focus = key(Action::Focus);
+    if menu_item_why(ui, k, icon::CROSSHAIR, "Focus", &focus, focusable, "Nothing to focus") {
         command = Some(Command::Focus);
     }
     if character {
@@ -811,13 +813,14 @@ fn object_menu(ui: &mut Ui, k: &Look, st: &State, row: &Row) -> Option<Command> 
     if menu_item(ui, k, icon::SCISSORS, "Cut", &key(Action::Cut), true) {
         command = Some(Command::Cut);
     }
-    if menu_item(
+    if menu_item_why(
         ui,
         k,
         icon::CLIPBOARD,
         "Paste",
         &key(Action::Paste),
         !st.scene_clipboard.is_empty(),
+        "Nothing copied",
     ) {
         command = Some(Command::Paste);
     }
@@ -833,23 +836,25 @@ fn object_menu(ui: &mut Ui, k: &Look, st: &State, row: &Row) -> Option<Command> 
     ) {
         command = Some(Command::ToggleHidden);
     }
-    if menu_item(
+    if menu_item_why(
         ui,
         k,
         icon::SELECTION_ALL,
         "Select children",
         &key(Action::SelectChildren),
         row.parent,
+        "No children",
     ) {
         command = Some(Command::SelectChildren);
     }
-    if menu_item(
+    if menu_item_why(
         ui,
         k,
         icon::FOLDER_SIMPLE_PLUS,
         "Add child folder",
         &key(Action::NewFolder),
         folder,
+        "Not a folder",
     ) {
         command = Some(Command::AddChildFolder);
     }
@@ -860,13 +865,14 @@ fn object_menu(ui: &mut Ui, k: &Look, st: &State, row: &Row) -> Option<Command> 
             }
         }
     });
-    if menu_item(
+    if menu_item_why(
         ui,
         k,
         icon::ARROW_BEND_LEFT_UP,
         "Detach",
         &key(Action::Unparent),
         inside,
+        "Not attached",
     ) {
         command = Some(Command::Unparent);
     }
@@ -929,7 +935,7 @@ pub fn attach_items(ui: &mut Ui, k: &Look, st: &State, id: ObjectId) -> Option<(
 /// The context menu of the scene's own row.
 fn scene_menu(ui: &mut Ui, k: &Look, st: &State) -> Option<Command> {
     use crate::keymap::Action;
-    use widgets::menu_item;
+    use widgets::{menu_item, menu_item_why};
     let key = |action: Action| st.keys.text(action);
     let mut command = None;
     if menu_item(ui, k, icon::FOLDER_SIMPLE_PLUS, "Add folder", "", true) {
@@ -944,13 +950,14 @@ fn scene_menu(ui: &mut Ui, k: &Look, st: &State) -> Option<Command> {
         command = Some(Command::Add(Kind::Character));
     }
     ui.separator();
-    if menu_item(
+    if menu_item_why(
         ui,
         k,
         icon::CLIPBOARD,
         "Paste",
         &key(Action::Paste),
         !st.scene_clipboard.is_empty(),
+        "Nothing copied",
     ) {
         command = Some(Command::Paste);
     }
@@ -1023,7 +1030,7 @@ pub fn animation_items(
 /// then the kinds of light and the effects.
 pub fn add_items(ui: &mut Ui, k: &Look, st: &mut State) {
     use crate::scene::{Content, Effect, LightKind};
-    let item = |ui: &mut Ui, glyph: &str, color: Color32, text: &str, on: bool| {
+    let job = |glyph: &str, color: Color32, text: &str| {
         let mut job = egui::text::LayoutJob::default();
         let format = |font, color| egui::TextFormat {
             font_id: font,
@@ -1033,16 +1040,47 @@ pub fn add_items(ui: &mut Ui, k: &Look, st: &mut State) {
         };
         job.append(glyph, 0.0, format(k.icons(15.0), color));
         job.append(text, 8.0, format(k.font(), k.t.text));
-        let resp = ui.add_enabled(on, egui::Button::new(job));
+        job
+    };
+    let item = |ui: &mut Ui, glyph: &str, color: Color32, text: &str, on: bool| {
+        let resp = ui.add_enabled(on, egui::Button::new(job(glyph, color, text)));
         let clicked = resp.on_disabled_hover_text("Not available yet").clicked();
         if clicked {
             ui.close();
         }
         clicked
     };
+    // Adding a map swaps the one the scene stands in.
+    let has_map = st.doc.scene().objects().iter().any(|o| o.kind() == Kind::Map);
     for kind in [Kind::Character, Kind::Item, Kind::Camera, Kind::Map, Kind::Folder] {
-        let text = if kind == Kind::Character {
-            "Character from a card"
+        if kind == Kind::Character {
+            // The project's own characters, then one from a card.
+            let mut chosen = None;
+            ui.menu_button(job(kind.glyph(), kind.color(), kind.label()), |ui| {
+                let characters = &st.library.characters;
+                if characters.is_empty() {
+                    ui.label(egui::RichText::new("No characters yet").color(k.t.text_dim));
+                }
+                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                    for c in characters {
+                        let color = if c.male { Kind::MALE } else { kind.color() };
+                        if item(ui, kind.glyph(), color, &c.name, true) {
+                            chosen = Some(Command::AddCard(c.file.clone()));
+                        }
+                    }
+                });
+                ui.separator();
+                if item(ui, kind.glyph(), kind.color(), "Character from a card", true) {
+                    chosen = Some(Command::Add(kind));
+                }
+            });
+            if let Some(command) = chosen {
+                st.run(command);
+            }
+            continue;
+        }
+        let text = if kind == Kind::Map && has_map {
+            "Change map"
         } else {
             kind.label()
         };
