@@ -522,6 +522,11 @@ fn outliner(ui: &mut Ui, k: &Look, st: &mut State) {
                 }
                 if let Some(id) = row.id {
                     resp.dnd_set_drag_payload(DragObject(id));
+                    // Right-click selects the row first, so its menu acts
+                    // on it (a selection it is part of stays).
+                    if resp.secondary_clicked() {
+                        acts.push(Act::Keep(id));
+                    }
                     if resp.double_clicked() {
                         acts.push(Act::Rename(id));
                     }
