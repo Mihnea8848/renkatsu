@@ -534,6 +534,13 @@ pub fn toggle_solo(st: &mut State, id: ObjectId) {
     }
 }
 
+/// Whether a character's clip is played by its baked keys instead, the
+/// baked clip being on.
+fn clip_replaced(sequence: &crate::sequence::Sequence, id: ObjectId) -> bool {
+    let track = sequence.track(id);
+    track.and_then(|t| t.baked.as_ref()).is_some_and(|b| b.on)
+}
+
 /// Whether a character plays a clip that is not baked to keys yet.
 fn can_bake(st: &State, id: ObjectId) -> bool {
     let clip = matches!(
@@ -660,8 +667,12 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
         glyph(&p, k, Pos2::new(x + 4.0, y), arrow, 10.0, t.text_dim);
     }
     x += 14.0;
+    // A clip under its baked keys plays no more, and goes dim.
+    let replaced = row.kind == Kind::Clip && clip_replaced(&st.doc.scene().sequence, row.object);
     let (text, faint) = if on {
         (Color32::WHITE, Color32::from_white_alpha(190))
+    } else if replaced {
+        (t.text_dim, t.text_dim)
     } else if matches!(row.kind, Kind::Object) {
         (t.text_bright, t.text)
     } else {
@@ -669,7 +680,8 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
     };
     if !row.glyph.is_empty() {
         let size = if row.kind == Kind::Object { 15.0 } else { 13.0 };
-        glyph(&p, k, Pos2::new(x + 6.0, y), row.glyph, size, row.tint.unwrap_or(faint));
+        let tint = row.tint.filter(|_| !replaced).unwrap_or(faint);
+        glyph(&p, k, Pos2::new(x + 6.0, y), row.glyph, size, tint);
         x += 18.0;
     }
     let font = match row.kind {
@@ -974,6 +986,21 @@ pub fn more_menu(ui: &mut Ui, k: &Look, st: &mut State) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clip_is_replaced_while_its_baked_keys_are_on() {
+        use crate::sequence::{BakedClip, Sequence};
+        let mut sequence = Sequence::default();
+        let id = ObjectId(7);
+        assert!(!clip_replaced(&sequence, id));
+        sequence.track_mut(id, "Girl").baked = Some(BakedClip {
+            on: true,
+            keys: Default::default(),
+        });
+        assert!(clip_replaced(&sequence, id));
+        sequence.track_mut(id, "Girl").baked.as_mut().unwrap().on = false;
+        assert!(!clip_replaced(&sequence, id));
+    }
 
     #[test]
     fn bones_go_to_their_parts() {

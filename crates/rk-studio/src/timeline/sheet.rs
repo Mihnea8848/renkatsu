@@ -411,6 +411,14 @@ pub fn paste(st: &mut State, object: ObjectId, onto: Option<&str>) {
     st.anim.selected = next;
 }
 
+/// Keys just chosen open the Animation page of Properties, as a click on
+/// one does.
+fn keys_chosen(st: &mut State) {
+    if !st.anim.selected.is_empty() {
+        st.property_tab = 1;
+    }
+}
+
 /// The marks' pointer work over `area`: a click selects a mark's keys
 /// (Shift adds), a drag from a mark moves the selected keys along the
 /// frames (Alt copies, and the scale switch scales around the playhead),
@@ -536,6 +544,7 @@ pub fn interact(
                 for mark in marks.iter().filter(|m| reach.contains(m.at)) {
                     st.anim.selected.extend(mark.keys.iter().cloned());
                 }
+                keys_chosen(st);
             }
             DragKind::Move { copy } => {
                 let moved = |frame: i32| drag.moved(frame, true) as i32;
@@ -589,6 +598,7 @@ pub fn interact(
                 if !mark.keys.iter().all(|key| st.anim.selected.contains(key)) {
                     st.anim.selected = mark.keys.iter().cloned().collect();
                 }
+                keys_chosen(st);
             }
             let frame = mark
                 .and_then(|m| m.keys.first())
@@ -654,6 +664,7 @@ fn key_items(ui: &mut Ui, k: &Look, st: &mut State, all: &[KeyRef]) {
         }
         if let Some(next) = next {
             st.anim.selected = next;
+            keys_chosen(st);
             ui.close();
         }
     });
@@ -726,6 +737,7 @@ fn empty_items(ui: &mut Ui, k: &Look, st: &mut State, frame: i32, all: &[KeyRef]
     ui.separator();
     if widgets::menu_item(ui, k, icon::SELECTION_ALL, "Select all keys", "", !all.is_empty()) {
         st.anim.selected = all.iter().cloned().collect();
+        keys_chosen(st);
         ui.close();
     }
     if widgets::menu_item(ui, k, icon::ARROWS_OUT_LINE_HORIZONTAL, "Fit to view", "Home", true) {
