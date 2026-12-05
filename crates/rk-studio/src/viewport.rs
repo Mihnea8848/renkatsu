@@ -1165,6 +1165,7 @@ fn palette(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
     let ui = &mut inner;
     let mut y = head.bottom() - scroll;
     let mut index = 0;
+    let target = Target::of(st);
     for (section, tools) in mode.sections {
         ui.painter().text(
             Pos2::new(rect.left() + 12.0, y + 14.0),
@@ -1198,9 +1199,10 @@ fn palette(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
                     index += 1;
                     continue;
                 }
-                if LATER_TOOLS.contains(name) {
-                    // Shown, greyed, until they do something.
-                    ui.interact(row, id, Sense::hover()).on_hover_text("Not available yet");
+                if let Some(why) = blocked(name, &target) {
+                    // Shown, greyed, until they do something or have
+                    // something to act on.
+                    ui.interact(row, id, Sense::hover()).on_hover_text(why);
                     let faint = Theme::glass(k.t.text_dim, 150);
                     let p = ui.painter();
                     glyph(p, k, Pos2::new(row.left() + 16.0, row.center().y), g, 16.0, faint);
@@ -1245,7 +1247,7 @@ fn palette(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
                     }
                     continue;
                 }
-                if *name == "Expression" || *name == "Hands" {
+                if matches!(*name, "Expression" | "Hands" | "Gaze") {
                     // The values are the character's: they live in the
                     // Animation tab of Properties, which this opens.
                     let resp = widgets::tool_row(ui, k, row, id, g, name, false);
@@ -1257,6 +1259,15 @@ fn palette(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
                             crate::properties::FACE_SECTION
                         };
                         st.sections[section] = true;
+                    }
+                    y += palette_row(k);
+                    index += 1;
+                    continue;
+                }
+                if *name == "Look at camera" {
+                    let resp = widgets::tool_row(ui, k, row, id, g, name, false);
+                    if resp.clicked() {
+                        look_at_camera(st);
                     }
                     y += palette_row(k);
                     index += 1;
@@ -1626,14 +1637,97 @@ fn fk_parts(ui: &mut Ui, k: &Look, st: &mut State, area: Rect, layer: &rk_chara:
     }
 }
 
+/// What the selection gives the palette's rows that act on it.
+#[derive(Clone, Copy, Default)]
+struct Target {
+    character: bool,
+    /// Forward kinematics is on for the character.
+    fk_on: bool,
+    /// A bone is chosen.
+    bone: bool,
+    /// There are bones to key: the chosen one, or ones with edits or keys.
+    keyable: bool,
+    animated: bool,
+    /// The pose turns some bone.
+    edits: bool,
+}
+
+impl Target {
+    fn of(st: &State) -> Self {
+        let Some(layer) = fk_layer(st) else {
+            return Self::default();
+        };
+        let keyable = layer.fk_on
+            && st
+                .doc
+                .selected
+                .is_some_and(|id| !crate::keying::bones_to_key(st, id).is_empty());
+        Self {
+            character: true,
+            fk_on: layer.fk_on,
+            bone: st.pose_bone.is_some(),
+            keyable,
+            animated: animated(st),
+            edits: !layer.fk.is_empty(),
+        }
+    }
+}
+
+/// Why a palette row cannot act now, as its hover says, or None when it
+/// can.
+fn blocked(name: &str, t: &Target) -> Option<&'static str> {
+    if LATER_TOOLS.contains(&name) {
+        return Some("Not available yet");
+    }
+    let of_character = matches!(
+        name,
+        "Clothing"
+            | "Outfit"
+            | "Shoes"
+            | "Expression"
+            | "Gaze"
+            | "Hands"
+            | "Look at camera"
+            | "Mirror pose"
+            | "Copy to other side"
+            | "Bake animation"
+            | "Set key"
+            | "Delete key"
+            | "Load pose"
+            | "Save pose"
+            | "Reset pose"
+            | "Load clip"
+    );
+    if of_character && !t.character {
+        return Some("No character selected");
+    }
+    match name {
+        "Mirror pose" | "Copy to other side" | "Set key" | "Delete key" if !t.fk_on => {
+            Some("Forward kinematics is off")
+        }
+        "Copy to other side" if !t.bone => Some("No bone selected"),
+        "Set key" | "Delete key" if !t.keyable => Some("No bone selected"),
+        "Bake animation" if !t.animated => Some("No animation"),
+        "Reset pose" if !t.edits => Some("No pose edits"),
+        _ => None,
+    }
+}
+
+/// Turns the selected character's eyes and neck to the camera, as the
+/// Camera choices of Eyes look and Neck look in Properties do (Studio's
+/// look pattern 1), as one step of the history.
+fn look_at_camera(st: &mut State) {
+    edit_fk_layer(st, |l| {
+        l.eyes_look = Some(1);
+        l.neck_look = Some(1);
+    });
+}
+
 /// Tools of the modes that do nothing yet.
-const LATER_TOOLS: [&str; 14] = [
+const LATER_TOOLS: [&str; 11] = [
     "Replace",
     "Reload",
     "Accessories",
-    "Gaze",
-    "Look at camera",
-    "Depth of field",
     "Bake physics",
     "New shot from view",
     "Shot list",
@@ -1695,7 +1789,7 @@ fn palette_tool(st: &mut State, name: &str, index: usize) {
                 None => st.run(Command::AddContent(Content::light_of(LightKind::Character))),
             }
         }
-        "Ambient occlusion" | "Bloom" => {
+        "Ambient occlusion" | "Bloom" | "Depth of field" => {
             let found = st
                 .doc
                 .scene()
@@ -2659,6 +2753,68 @@ mod tests {
                 effect: Effect::Bloom { .. }
             })
         ));
+    }
+
+    #[test]
+    fn palette_rows_wait_for_what_they_act_on() {
+        let none = Target::default();
+        assert_eq!(blocked("Load card", &none), None);
+        assert_eq!(blocked("Depth of field", &none), None);
+        assert_eq!(blocked("Replace", &none), Some("Not available yet"));
+        for name in ["Gaze", "Outfit", "Set key", "Load pose", "Load clip"] {
+            assert_eq!(blocked(name, &none), Some("No character selected"), "{name}");
+        }
+        let chosen = Target {
+            character: true,
+            ..Target::default()
+        };
+        assert_eq!(blocked("Gaze", &chosen), None);
+        assert_eq!(blocked("Look at camera", &chosen), None);
+        assert_eq!(blocked("Mirror pose", &chosen), Some("Forward kinematics is off"));
+        let fk = Target { fk_on: true, ..chosen };
+        assert_eq!(blocked("Mirror pose", &fk), None);
+        assert_eq!(blocked("Copy to other side", &fk), Some("No bone selected"));
+        assert_eq!(blocked("Set key", &fk), Some("No bone selected"));
+        assert_eq!(blocked("Bake animation", &fk), Some("No animation"));
+        assert_eq!(blocked("Reset pose", &fk), Some("No pose edits"));
+        let bone = Target {
+            bone: true,
+            keyable: true,
+            ..fk
+        };
+        assert_eq!(blocked("Copy to other side", &bone), None);
+        assert_eq!(blocked("Delete key", &bone), None);
+        // Every greyed name is a row of some mode.
+        let rows: Vec<&str> = crate::modes::MODES
+            .iter()
+            .flat_map(|m| m.sections.iter())
+            .flat_map(|(_, tools)| tools.iter().map(|(_, name)| *name))
+            .collect();
+        assert!(LATER_TOOLS.iter().all(|name| rows.contains(name)));
+    }
+
+    #[test]
+    fn the_palette_acts_on_the_selected_character() {
+        use crate::scene::Content;
+        let mut st = State::new(crate::project::Project::none(), crate::scene::Scene::new());
+        let light = st.doc.add("Fill", Content::light());
+        st.doc.select_many(&[light]);
+        assert!(!Target::of(&st).character);
+        let anna = st.doc.add("Anna", Content::character("anna.png".into()));
+        st.doc.select_many(&[anna]);
+        let t = Target::of(&st);
+        assert!(t.character && !t.fk_on && !t.keyable);
+        look_at_camera(&mut st);
+        let layer = fk_layer(&st).expect("a character");
+        assert_eq!((layer.eyes_look, layer.neck_look), (Some(1), Some(1)));
+        edit_fk_layer(&mut st, |l| l.fk_on = true);
+        st.pose_bone = Some("cf_j_hips".into());
+        let t = Target::of(&st);
+        assert!(t.fk_on && t.bone && t.keyable);
+        // Depth of field is added when the scene has none.
+        palette_tool(&mut st, "Depth of field", 2);
+        let chosen = st.doc.selection().map(|o| o.content.label());
+        assert_eq!(chosen, Some("Depth of field"));
     }
 
     #[test]
