@@ -1036,6 +1036,28 @@ impl<'g> Builder<'g> {
             .find_map(|(_, s)| s.read().ok()?.get(field).cloned())
     }
 
+    /// Nodes a `GameObject[]` field of the piece's ChaClothesComponent
+    /// lists; the game's `cusClothesCmp` is the component on the piece's
+    /// root object. An entry that is null or not in the prefab is skipped,
+    /// as `YS_Assist.SetActiveControl` skips a null.
+    fn clothes_objects(&self, inst: &Instance, field: &str) -> Vec<usize> {
+        let mut out = Vec::new();
+        for (node, script) in &inst.scripts {
+            if *node != inst.root || self.script_class(script).as_deref() != Some("ChaClothesComponent") {
+                continue;
+            }
+            let Ok(obj) = script.read() else { continue };
+            let Some(rk_unityfs::UValue::Array(entries)) = obj.get(field) else {
+                continue;
+            };
+            out.extend(entries.iter().filter_map(|v| {
+                let o = self.game.assets.deref(&script.file, v.as_pptr()?)?;
+                inst.object_nodes.get(&o.key()).copied()
+            }));
+        }
+        out
+    }
+
     fn listed(&mut self, inst: &Instance, class: Option<&str>, field: &str, root_only: bool) -> Vec<usize> {
         let mut out = Vec::new();
         for (node, script) in &inst.scripts {
@@ -2714,6 +2736,15 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
                     }
                     assign_weights(&mut b.scene, inst, &bones, "cf_j_root", hips);
                     rig.add_piece(&b.scene, i, inst);
+                    // `DrawOption` and `DrawSode` ask the piece's own
+                    // component only, never a sub-part's.
+                    let options = ["objOpt01", "objOpt02"].map(|f| b.clothes_objects(inst, f));
+                    rig.add_options(i, options, crate::clothes_state::options_shown(i, &co.clothes));
+                    if i == 0 {
+                        let sleeves =
+                            ["objSleeves01", "objSleeves02", "objSleeves03"].map(|f| b.clothes_objects(inst, f));
+                        rig.add_sleeves(sleeves, cp.sleeves_type);
+                    }
                     let sources = compose::color_sources(None);
                     b.dress(
                         inst,
