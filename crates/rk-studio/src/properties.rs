@@ -139,6 +139,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
 
     let page_shown = pages[st.property_tab];
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        ui.data_mut(|d| d.insert_temp(Id::new(ROWS_SHOWN), 0usize));
         page_title(ui, k, page_shown.name, page_shown.glyph);
         // What the body shows in an H scene. The levels are the game's
         // `siru`: a page of its own, since none of it is of the card.
@@ -181,6 +182,12 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                 // as well; here that can be turned off.
                 row(ui, k, "Clothes", waiting, |ui, rect| {
                     widgets::checkbox(ui, k, rect, id.with("liquid clothes"), liquid_clothes, "Wet");
+                    hover_why(
+                        ui,
+                        rect,
+                        id.with("liquid clothes"),
+                        "Lay the body's levels on the clothes",
+                    );
                 });
                 section_end(ui, k);
             }
@@ -253,6 +260,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                 row(ui, k, "Skirt cloth", None, |ui, rect| {
                     let options = ["Auto", "Tight", "Pleated", "Flowing", "Fixed"];
                     widgets::combo(ui, k, rect, ui.id().with("skirt kind"), &mut chosen, &options);
+                    if chosen == 0 {
+                        hover_why(ui, rect, ui.id().with("skirt kind"), "Guessed from the clothing");
+                    }
                 });
                 let now = chosen.checked_sub(1).map(|i| kinds[i]);
                 if now != was {
@@ -360,16 +370,36 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                     // use for is left out.
                     if !fixed {
                         row(ui, k, "Speed", still, |ui, rect| {
+                            // A speed off 1 gets a way back to it, as a
+                            // turned bone does.
+                            let side = rect.height();
+                            let changed = p.speed != 1.0;
+                            let field = if changed {
+                                Rect::from_min_max(rect.min, Pos2::new(rect.right() - side - 4.0, rect.bottom()))
+                            } else {
+                                rect
+                            };
                             widgets::slider(
                                 ui,
                                 k,
-                                rect,
+                                field,
                                 id.with("animation speed"),
                                 &mut p.speed,
                                 (0.0, 4.0),
                                 FINE,
                                 2,
                             );
+                            if changed {
+                                let at = Pos2::new(field.right() + 4.0, rect.top());
+                                if reset_button(
+                                    ui,
+                                    k,
+                                    Rect::from_min_size(at, Vec2::splat(side)),
+                                    id.with("speed reset"),
+                                ) {
+                                    p.speed = 1.0;
+                                }
+                            }
                         });
                         row(ui, k, "Start offset", still, |ui, rect| {
                             widgets::slider(
@@ -382,6 +412,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                                 FINE,
                                 2,
                             );
+                            hover_why(ui, rect, id.with("animation start"), "Part of the clip, 0 to 1");
                         });
                     }
                     let loops = playing.is_some_and(|(_, loops, _)| loops);
@@ -1179,6 +1210,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
             object.transform.rotation = [0.0; 3];
             object.transform.scale = [1.0; 3];
         }
+        no_matches(ui, k);
     });
     if let Content::Character { profile, .. } = &mut object.content {
         // Values that are all the card's again are the card's.
@@ -2365,20 +2397,7 @@ fn pose_sections(ui: &mut Ui, k: &Look, st: &mut State, id: crate::scene::Object
             vec3(ui, k, fields, ui_id.with("rotation"), &mut angles, 0.5);
             if turned {
                 let button = Rect::from_min_size(Pos2::new(fields.right() + 4.0, rect.top()), Vec2::splat(side));
-                let resp = ui
-                    .interact(button, ui_id.with("reset"), Sense::click())
-                    .on_hover_text("Reset");
-                let fill = if resp.hovered() { k.t.hover } else { k.t.control };
-                ui.painter().rect_filled(button, k.radius(), fill);
-                glyph(
-                    ui.painter(),
-                    k,
-                    button.center(),
-                    icon::ARROW_COUNTER_CLOCKWISE,
-                    14.0,
-                    k.t.text,
-                );
-                reset = resp.clicked();
+                reset = reset_button(ui, k, button, ui_id.with("reset"));
             }
         });
         if let Some(name) = name.filter(|_| reset || angles != shown) {
@@ -2754,6 +2773,7 @@ fn check_grid(ui: &mut Ui, k: &Look, id: Id, grid: Grid, keys: &mut Vec<String>,
     if cells == 0 {
         return;
     }
+    row_shown(ui);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, cells.div_ceil(2) as f32 * h + 16.0), Sense::hover());
     let column = ((width - 2.0 * pad) / 2.0).floor();
     let cell = |i: usize| {
@@ -2850,7 +2870,14 @@ fn choices(
             Vec2::new(w.round(), rect.height() - 2.0),
         );
         left += w;
-        let resp = ui.interact(cell, id.with(i), Sense::click());
+        // A name too long for its cell is cut short, whole on hover.
+        let shown = elided(ui, name, k.font(), cell.width() - 6.0);
+        let mut resp = ui.interact(cell, id.with(i), Sense::click());
+        if !*offered {
+            resp = resp.on_hover_text("Not on this piece");
+        } else if shown != *name {
+            resp = resp.on_hover_text(*name);
+        }
         if resp.clicked() {
             clicked = Some(i);
         }
@@ -2871,7 +2898,7 @@ fn choices(
             k.t.text
         };
         p.with_clip_rect(cell)
-            .text(cell.center(), Align2::CENTER_CENTER, *name, k.font(), color);
+            .text(cell.center(), Align2::CENTER_CENTER, shown, k.font(), color);
     }
     clicked
 }
@@ -2970,6 +2997,29 @@ fn transform_rows(content: &Content) -> [Option<&'static str>; 3] {
         // A folder and an effect have no place at all.
         _ => [Some("Has no place"); 3],
     }
+}
+
+/// A square button with the reset arrow, as at the end of the Rotation
+/// row. Returns whether it was clicked.
+fn reset_button(ui: &mut Ui, k: &Look, button: Rect, id: Id) -> bool {
+    let resp = ui.interact(button, id, Sense::click()).on_hover_text("Reset");
+    let fill = if resp.hovered() { k.t.hover } else { k.t.control };
+    ui.painter().rect_filled(button, k.radius(), fill);
+    glyph(
+        ui.painter(),
+        k,
+        button.center(),
+        icon::ARROW_COUNTER_CLOCKWISE,
+        14.0,
+        k.t.text,
+    );
+    resp.clicked()
+}
+
+/// Tells the pointer `why` over `rect`, on top of what is drawn there,
+/// without taking its clicks or drags.
+fn hover_why(ui: &mut Ui, rect: Rect, id: Id, why: &str) {
+    ui.interact(rect, id.with("why"), Sense::hover()).on_hover_text(why);
 }
 
 /// `text` as it fits into `room`: whole, or cut short with an ellipsis.
@@ -3237,7 +3287,7 @@ fn page_tabs(ui: &mut Ui, k: &Look, st: &mut State, pages: &[Page]) {
 /// The button that opens the panel's options: all sections open, or shut.
 fn options_button(ui: &mut Ui, k: &Look, st: &mut State, at: Rect, id: Id) {
     let gear = ui.interact(at, id, Sense::click()).on_hover_text("Options");
-    widgets::icon_cell(ui, k, at, &gear, icon::GEAR_SIX, false);
+    widgets::icon_cell(ui, k, at, &gear, icon::DOTS_THREE, false);
     egui::Popup::menu(&gear).show(|ui| {
         for (text, open) in [("Expand all", true), ("Collapse all", false)] {
             if ui.button(text).clicked() {
@@ -3254,6 +3304,30 @@ const SEARCH: &str = "property search";
 /// What the search box holds, lowercase; empty for nothing.
 fn searched(ui: &Ui) -> String {
     ui.data(|d| d.get_temp::<String>(Id::new(SEARCH))).unwrap_or_default()
+}
+
+/// How many rows this frame's panel has shown, for a search that finds
+/// none to say so.
+const ROWS_SHOWN: &str = "property rows shown";
+
+fn row_shown(ui: &Ui) {
+    ui.data_mut(|d| *d.get_temp_mut_or_default::<usize>(Id::new(ROWS_SHOWN)) += 1);
+}
+
+/// A dim "No matches" when the search hid every row.
+fn no_matches(ui: &mut Ui, k: &Look) {
+    let shown = ui.data(|d| d.get_temp::<usize>(Id::new(ROWS_SHOWN))).unwrap_or(0);
+    if searched(ui).is_empty() || shown > 0 {
+        return;
+    }
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), k.d.row + 1.0), Sense::hover());
+    label(
+        ui.painter(),
+        k,
+        Pos2::new(rect.left() + NAME_LEFT, rect.center().y),
+        "No matches",
+        k.t.text_dim,
+    );
 }
 
 /// Where an open section's frame started, for `section_end` to close it.
@@ -3495,6 +3569,7 @@ fn wide_row(ui: &mut Ui, k: &Look, name: &str, add: impl FnOnce(&mut Ui, Rect)) 
     if !query.is_empty() && !name.to_lowercase().contains(&query) {
         return;
     }
+    row_shown(ui);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), k.d.row + 3.0), Sense::hover());
     let (_, to) = value_span(rect.width());
     let line = Rect::from_min_max(
@@ -3505,6 +3580,7 @@ fn wide_row(ui: &mut Ui, k: &Look, name: &str, add: impl FnOnce(&mut Ui, Rect)) 
 }
 
 fn sized_row_shown(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, extra: f32, add: impl FnOnce(&mut Ui, Rect)) {
+    row_shown(ui);
     let t = &k.t;
     let name_color = if off.is_some() { t.text_dim } else { t.text };
     let h = k.d.row + 1.0;
