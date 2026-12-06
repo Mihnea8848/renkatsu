@@ -2,6 +2,44 @@
 # The format is described in README.md, beside this file.
 
 [[post]]
+date = 2026-12-07
+title = "A Timeline for the whole scene"
+author = "Mihnea8848"
+summary = "Animations are cards now: several in a row, repeated, paused, dragged and trimmed, each one open for editing, with a sound track under them."
+body = """
+The Timeline shows the whole scene now, from start to finish. Every animation is a card on its character's row. Put several in a row, set how many times each one repeats, leave a gap to hold the last pose, drag them around, trim them and snap them to each other, the way a video editor works. Shift moves everything after a card along with it, and the two partners of a pair can be grouped so they move together.
+
+A card can blend into the next one instead of cutting, which the game never did. Slow a card down and its sound effects slow with it, stretched to keep their pitch; if that sounds wrong for a card, one switch turns it off.
+
+Double-click a card to open its animation on its own: its keys, the bones and IK targets, and the curves of the bone you pick, with the other cards still in a strip above. What you change there repeats on every pass of that card, and the game's animation stays as it was. New animation makes an empty card for an animation of your own, posed by hand.
+
+Under the characters there is now a sound track for the scene: music, ambience and sound effects as cards with fades and volume, from the game's own lists or from your own WAV and Ogg files.
+"""
+pictures = [
+    { file = "images/2026-12-07-scene-timeline.jpg", caption = "The scene's sound track under two characters' folded rows, with a music card fading in and out", after = 3 },
+]
+
+[[post]]
+date = 2026-12-06
+title = "Renkatsu has sound"
+author = "Mihnea8848"
+summary = "The game's own sounds play in the studio: animation sounds, voices with lip sync and breathing, all placed on the Timeline."
+body = """
+Renkatsu has sound now. The game's own sounds play in the studio, decoded straight from your game files, so nothing is re-encoded and nothing is copied out of them.
+
+Animations bring their sound effects with them, placed by the game's own rules, and they show on a Sound row in the Timeline. Characters have voices from CharaStudio's library, with lip sync, and breathing that follows what the animation is doing. Voice lines are placed on the Timeline like any other key, and they have English names, so you can find the one you mean without guessing.
+
+The play menu, the three dots beside the play controls, has a switch for the scene's sounds and the volumes, and the sound output. Sounds and voices have volumes of their own, so the voices can be turned down without losing the rest.
+
+People without the game will get the sounds as an optional download later, the way Starter Content works for the rest.
+
+Three smaller things came with it. An outfit file, a coordinate, can be put on a character whole or by part. Accessories can be changed one slot at a time. And a character can be replaced by another card, entire or only the body, and she keeps her place and her pose.
+"""
+pictures = [
+    { file = "images/2026-12-06-sound-menu.jpg", caption = "The sound switch and volumes in the play menu", after = 2 },
+]
+
+[[post]]
 date = 2026-11-25
 title = "A new Properties panel"
 author = "Mihnea8848"

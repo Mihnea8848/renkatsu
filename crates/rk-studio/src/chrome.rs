@@ -12,6 +12,7 @@ use crate::kinds::Kind;
 use crate::modes::{MODES, PIPELINES, TOOLS};
 use crate::panels::{self, Panel};
 use crate::state::{Command, Look, Playback, Rail, State};
+use crate::timeline::time::{play_shape, playing, press, Press};
 use crate::viewport::{self, RailShape};
 use crate::widgets::{self, flat_button, glyph, hair_h, hair_v, label};
 use egui::{Align, Align2, Color32, Layout, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
@@ -64,6 +65,68 @@ fn breadcrumbs(ui: &Ui, k: &Look, st: &State, mut x: f32, y: f32, project: bool)
     if st.dirty() {
         p.circle_filled(Pos2::new(x + 9.0, y + 0.5), 3.0, t.accent);
     }
+}
+
+/// The card imported last, in a notice in the corner the work's notices
+/// stack from, which offers to put its character in the scene.
+pub fn import_notice(ctx: &egui::Context, k: &Look, st: &mut State) {
+    /// How long it stays, in seconds.
+    const STAYS: f32 = 8.0;
+    let Some((name, file, since)) = st.offered.clone() else {
+        return;
+    };
+    let left = STAYS - since.elapsed().as_secs_f32();
+    if left <= 0.0 {
+        st.offered = None;
+        return;
+    }
+    let t = &k.t;
+    let full = ctx.content_rect();
+    let size = Vec2::new(300.0, 74.0);
+    let rect = Rect::from_min_size(
+        Pos2::new(
+            full.right() - 12.0 - size.x,
+            full.bottom() - k.d.status_height - 12.0 - size.y,
+        ),
+        size,
+    );
+    egui::Area::new(egui::Id::new("import notice"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(rect.min)
+        .show(ctx, |ui| {
+            // It fades over its last half second.
+            ui.set_opacity((left / 0.5).min(1.0));
+            ui.allocate_rect(rect, Sense::hover());
+            let p = ui.painter().clone();
+            p.rect_filled(
+                rect.translate(Vec2::new(0.0, 2.0)).expand(1.0),
+                0.0,
+                Color32::from_black_alpha(70),
+            );
+            widgets::boxed(&p, rect, 0.0, t.menu, t.border);
+            let y = rect.top() + 19.0;
+            glyph(&p, k, Pos2::new(rect.left() + 18.0, y), icon::CHECK, 14.0, t.play);
+            label(
+                &p,
+                k,
+                Pos2::new(rect.left() + 34.0, y),
+                &format!("Imported {name}"),
+                t.text_bright,
+            );
+            let cross = Rect::from_center_size(Pos2::new(rect.right() - 16.0, y), Vec2::splat(20.0));
+            let resp = ui.interact(cross, ui.id().with("cross"), Sense::click());
+            let tint = if resp.hovered() { t.text_bright } else { t.text_dim };
+            glyph(&p, k, cross.center(), icon::X, 12.0, tint);
+            if resp.clicked() {
+                st.offered = None;
+            }
+            let button = Rect::from_min_size(Pos2::new(rect.left() + 34.0, rect.top() + 36.0), Vec2::new(120.0, 26.0));
+            if crate::selector::button(ui, k, button, "Add to scene", true, true) {
+                st.offered = None;
+                st.run(Command::AddCard(file.clone()));
+            }
+        });
+    ctx.request_repaint();
 }
 
 /// The window's title bar: a strip of its own above the menu row, which
@@ -216,7 +279,33 @@ pub fn menu_row(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Pane
     });
     let w = (right.available_width() - 8.0).clamp(120.0, 260.0);
     let resp = widgets::search(&mut right, k, &mut st.command_search, "Search", w);
+    if right
+        .ctx()
+        .data_mut(|d| d.remove_temp::<bool>(egui::Id::new(FOCUS_SEARCH)))
+        == Some(true)
+    {
+        resp.request_focus();
+    }
+    let resp = if resp.has_focus() {
+        resp
+    } else {
+        let keys = st.keys.text(Action::FocusSearch);
+        let what = "Commands, objects and characters";
+        resp.on_hover_text(if keys.is_empty() {
+            what.to_owned()
+        } else {
+            format!("{what} ({keys})")
+        })
+    };
     command_results(right.ctx(), k, st, &resp);
+}
+
+/// The flag the Search key leaves for the top bar to read.
+const FOCUS_SEARCH: &str = "focus-command-search";
+
+/// Has the top bar put the cursor in its search field on its next draw.
+pub fn focus_search(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(FOCUS_SEARCH), true));
 }
 
 /// One thing the search box found: what it is called, where it belongs,
@@ -516,23 +605,11 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
             ("Open project", key(Action::OpenProject), Command::OpenProject(None)),
             ("Save", key(Action::Save), Command::Save),
             ("Save as", key(Action::SaveAs), Command::SaveAs),
-            ("Import card", key(Action::ImportCard), Command::ImportCard),
-            ("Import from library", String::new(), Command::ImportFromPackage),
-            (
-                "Import animations from a file",
-                String::new(),
-                Command::ImportAnimationFile,
-            ),
-            (
-                "Import animations from library",
-                String::new(),
-                Command::ImportAnimations,
-            ),
             ("Set project icon", String::new(), Command::SetIcon),
-            ("Project selector", String::new(), Command::ProjectSelector),
+            ("Close project", String::new(), Command::ProjectSelector),
             ("Quit", key(Action::Quit), Command::Quit),
         ] {
-            if matches!(text, "Save" | "Import card" | "Set project icon") {
+            if matches!(text, "Save" | "Set project icon") {
                 ui.separator();
             }
             if item(ui, text, &keys).clicked() {
@@ -554,6 +631,21 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
                         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                         if ui.button(name).on_hover_text(path.display().to_string()).clicked() {
                             chosen = Some(Command::OpenProject(Some(path)));
+                        }
+                    }
+                });
+            }
+            if text == "Save as" {
+                ui.separator();
+                ui.menu_button("Import", |ui| {
+                    for (text, keys, command) in [
+                        ("Card", key(Action::ImportCard), Command::ImportCard),
+                        ("From library", String::new(), Command::ImportFromPackage),
+                        ("Animations from a file", String::new(), Command::ImportAnimationFile),
+                        ("Animations from library", String::new(), Command::ImportAnimations),
+                    ] {
+                        if item(ui, text, &keys).clicked() {
+                            chosen = Some(command);
                         }
                     }
                 });
@@ -629,6 +721,7 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
             };
         }
         ui.separator();
+        ui.label(egui::RichText::new("Modes").font(k.small()).color(k.t.text_dim));
         for (i, mode) in MODES.iter().enumerate() {
             let text = format!("{} mode", mode.name);
             let keys = st.keys.text(Action::Mode(i as u8));
@@ -640,8 +733,15 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
     });
     ui.menu_button("Window", |ui| {
         for panel in Panel::ALL {
-            if ui.button(panel.title()).clicked() {
-                panels::open(dock, panel);
+            let found = dock.find_tab(&panel);
+            if widgets::check_item(ui, k, found.is_some(), panel.title(), "").clicked() {
+                // A panel already open comes to the front of its tabs.
+                match found {
+                    Some(path) => {
+                        let _ = dock.set_active_tab(path);
+                    }
+                    None => panels::open(dock, panel),
+                }
                 ui.close();
             }
         }
@@ -661,6 +761,16 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
             st.shortcuts_open = true;
             ui.close();
         }
+        ui.separator();
+        if ui.button("Report a problem").clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(crate::about::ISSUES));
+            ui.close();
+        }
+        if ui.button("Check for updates").clicked() {
+            check_updates(st);
+            ui.close();
+        }
+        ui.separator();
         if ui.button("About Renkatsu").clicked() {
             st.about_open = true;
             ui.close();
@@ -668,19 +778,40 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
     });
 }
 
+/// Help, Check for updates: asks again, and says what is known now.
+fn check_updates(st: &mut State) {
+    if !st.settings.check_updates {
+        st.log.info("Update checks are off in Preferences");
+        return;
+    }
+    st.fetch_feed();
+    match &st.update {
+        Some(release) => {
+            let text = format!("Renkatsu {} is out: {}", release.version, release.url);
+            st.log.info(text);
+        }
+        None => st.log.info("Checking for updates"),
+    }
+}
+
 /// Unreal 5's play controls, centred in the menu row: flat icon buttons
 /// with no box around them, a soft background only on hover or while
 /// held, thin dividers either side of the group, and which physics moves
-/// behind a vertical three-dot button. Play is green; pause and
-/// stop stay grey while nothing runs, and stop turns red once it does.
+/// and the scene's sound behind a vertical three-dot button. Play is
+/// green; pause and stop stay grey while nothing runs, and stop turns red
+/// once it does.
+/// A character playing alone counts as playing, as in the transports.
 fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
     let t = &k.t;
     let cell = Vec2::new(30.0, k.d.row + 2.0);
     let dots_w = 20.0;
     let gap = 2.0;
-    let size = Vec2::new(cell.x * 3.0 + gap * 3.0 + dots_w, cell.y);
+    // A small crossed speaker beside the dots while the scene is muted.
+    let muted = !st.doc.scene().sound.play;
+    let mute_w = if muted { 16.0 } else { 0.0 };
+    let size = Vec2::new(cell.x * 3.0 + gap * 3.0 + dots_w + mute_w, cell.y);
     let group = Rect::from_min_size((center - size / 2.0).round(), size);
-    let running = st.playback != Playback::Stopped;
+    let running = playing(st) || st.playback != Playback::Stopped;
     {
         let p = ui.painter();
         for x in [group.left() - 8.0, group.right() + 8.0] {
@@ -691,7 +822,7 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
         st.keys.tip("Play", Action::PlayPause),
         st.keys.tip("Pause", Action::PlayPause),
         st.keys.tip("Stop", Action::Stop),
-        "Physics".to_owned(),
+        "Physics and sound".to_owned(),
     ];
     let mut x = group.left();
     for (i, tip) in tips.into_iter().enumerate() {
@@ -702,16 +833,15 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
             .interact(rect, ui.id().with(("play", i)), Sense::click())
             .on_hover_text(tip);
         if resp.clicked() {
-            st.playback = match (i, st.playback) {
-                (0, _) => Playback::Playing,
-                (1, Playback::Playing) => Playback::Paused,
-                (1, Playback::Paused) => Playback::Playing,
-                (2, _) => Playback::Stopped,
-                (_, now) => now,
-            };
+            match i {
+                0 => press(st, Press::Play),
+                1 => press(st, Press::Pause),
+                2 => press(st, Press::Stop),
+                _ => {}
+            }
         }
         let p = ui.painter();
-        let held = matches!((i, st.playback), (0, Playback::Playing) | (1, Playback::Paused));
+        let held = (i == 0 && playing(st)) || (i == 1 && st.playback == Playback::Paused && st.solo.is_none());
         if held {
             p.rect_filled(rect, k.radius(), t.control);
         } else if resp.hovered() {
@@ -720,37 +850,26 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
         let c = rect.center().round();
         let idle = t.text_dim;
         match i {
-            0 => {
-                p.add(egui::Shape::convex_polygon(
-                    vec![
-                        c + Vec2::new(-5.0, -7.0),
-                        c + Vec2::new(7.0, 0.0),
-                        c + Vec2::new(-5.0, 7.0),
-                    ],
-                    t.play,
-                    Stroke::NONE,
-                ));
-            }
-            1 => {
-                let color = if running { t.text_bright } else { idle };
-                for dx in [-5.0, 1.5] {
-                    p.rect_filled(
-                        Rect::from_min_size(c + Vec2::new(dx, -6.0), Vec2::new(3.5, 12.0)),
-                        0.5,
-                        color,
-                    );
-                }
-            }
-            2 => {
-                let color = if running { t.stop } else { idle };
-                p.rect_filled(Rect::from_center_size(c, Vec2::splat(11.0)), 1.5, color);
-            }
+            0 => play_shape(p, c, Press::Play, 1.0, t.play),
+            1 => play_shape(p, c, Press::Pause, 1.0, if running { t.text_bright } else { idle }),
+            2 => play_shape(p, c, Press::Stop, 1.0, if running { t.stop } else { idle }),
             _ => {
                 let color = if resp.hovered() { t.text_bright } else { idle };
                 for dy in [-5.0, 0.0, 5.0] {
                     p.circle_filled(c + Vec2::new(0.0, dy), 1.6, color);
                 }
-                egui::Popup::menu(&resp).show(|ui| {
+                if muted {
+                    let at = Rect::from_min_size(Pos2::new(rect.right(), rect.top()), Vec2::new(mute_w, rect.height()));
+                    glyph(p, k, at.center(), icon::SPEAKER_SLASH, 12.0, idle);
+                    ui.interact(at, ui.id().with("muted"), Sense::hover())
+                        .on_hover_text("Scene sounds are off");
+                }
+                let menu = egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+                // The devices are asked for again each time the menu opens.
+                if !menu.is_open() && !st.preferences_open {
+                    st.audio_devices = None;
+                }
+                menu.show(|ui| {
                     ui.label(egui::RichText::new("Physics").font(k.small()).color(t.text_dim));
                     let names = ["Hair", "Clothes", "Body", "Accessories"];
                     for (i, name) in names.into_iter().enumerate() {
@@ -764,9 +883,134 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
                         st.settings.map_motion = !st.settings.map_motion;
                         st.settings_changed = true;
                     }
+                    ui.separator();
+                    sound_menu(ui, k, st);
                 });
             }
         }
+    }
+}
+
+/// The scene's sound in the play controls' menu: "Play scene sounds" as
+/// a check item, the volumes (folded away while the sounds are off, and
+/// greyed where nothing in the scene plays on them yet), and the output
+/// device, the same
+/// as Preferences sets. The switch and the volumes are the scene's, saved
+/// with it and undone as its other changes; the switch is a step of its
+/// own.
+fn sound_menu(ui: &mut Ui, k: &Look, st: &mut State) {
+    let t = &k.t;
+    let mut sound = st.doc.scene().sound;
+    ui.label(egui::RichText::new("Sound").font(k.small()).color(t.text_dim));
+    let switched = widgets::check_item(ui, k, sound.play, "Play scene sounds", "").clicked();
+    if switched {
+        sound.play = !sound.play;
+    }
+    let off = (!sound.play).then_some("Scene sounds are off");
+    // The volumes fold away while the sounds are off, and unfold again.
+    let id = ui.id().with("volumes");
+    let open = ui.ctx().animate_bool_with_time(id, sound.play, 0.18);
+    if open > 0.0 {
+        let width = 254.0;
+        let full = ui
+            .data(|d| d.get_temp::<f32>(id))
+            .unwrap_or(5.0 * (k.field() + 4.0) + 4.0 + 5.0 * ui.spacing().item_spacing.y);
+        let (shown, _) = ui.allocate_exact_size(Vec2::new(width, (full * open).round()), Sense::hover());
+        let mut rows_ui =
+            ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(shown.min, Vec2::new(width, full))));
+        rows_ui.set_clip_rect(shown.intersect(ui.clip_rect()));
+        let ui = &mut rows_ui;
+        // Music and ambience come alive once a sound card plays them.
+        let sequence = &st.doc.scene().sequence;
+        let music = (!sequence.uses_bus(rk_audio::Bus::Music)).then_some("No music in the scene");
+        let ambience = (!sequence.uses_bus(rk_audio::Bus::Ambience)).then_some("No ambience in the scene");
+        let rows = [
+            ("Master", &mut sound.master, None),
+            ("Sounds", &mut sound.effects, None),
+            ("Voices", &mut sound.voices, None),
+            ("Music", &mut sound.music, music),
+            ("Ambience", &mut sound.ambience, ambience),
+        ];
+        for (i, (name, value, unused)) in rows.into_iter().enumerate() {
+            // Master stands apart from the volumes it scales.
+            if i == 1 {
+                ui.add_space(4.0);
+            }
+            let why = off.or(unused);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(width, k.field() + 4.0), Sense::hover());
+            let color = if why.is_some() { t.text_dim } else { t.text };
+            label(
+                ui.painter(),
+                k,
+                Pos2::new(rect.left() + 21.0, rect.center().y),
+                name,
+                color,
+            );
+            let track = Rect::from_min_max(
+                Pos2::new(rect.left() + 96.0, rect.center().y - k.field() / 2.0),
+                Pos2::new(rect.right() - 14.0, rect.center().y + k.field() / 2.0),
+            );
+            label(
+                ui.painter(),
+                k,
+                Pos2::new(track.right() + 3.0, rect.center().y),
+                "%",
+                t.text_dim,
+            );
+            let before = (*value * 100.0).round();
+            let mut percent = before;
+            let mut slot = ui.new_child(UiBuilder::new().max_rect(track));
+            if why.is_some() {
+                slot.disable();
+            }
+            widgets::slider(
+                &mut slot,
+                k,
+                track,
+                ui.id().with(("volume", i)),
+                &mut percent,
+                (0.0, 100.0),
+                1.0,
+                0,
+            );
+            if let Some(why) = why {
+                ui.interact(track, ui.id().with(("volume off", i)), Sense::hover())
+                    .on_hover_text(why);
+            }
+            if percent != before && why.is_none() {
+                *value = percent / 100.0;
+            }
+        }
+        let used = ui.min_rect().height();
+        ui.data_mut(|d| d.insert_temp(id, used));
+    }
+    widgets::menu_sub(ui, k, icon::SPEAKER_HIFI, "Output", |ui| output_items(ui, k, st));
+    if switched {
+        st.doc.switch_sound(sound.play);
+    } else if sound != st.doc.scene().sound {
+        let held = ui.input(|i| i.pointer.any_down());
+        st.doc.edit_sound(sound, held);
+    }
+}
+
+/// The output devices sound can play through, as Preferences, Sound,
+/// Output offers them: the system's default first.
+fn output_items(ui: &mut Ui, k: &Look, st: &mut State) {
+    let devices = st.audio_devices.get_or_insert_with(rk_audio::output_devices).clone();
+    let mut chosen = st.settings.audio_device.clone();
+    if widgets::check_item(ui, k, chosen.is_none(), "System default", "").clicked() {
+        chosen = None;
+    }
+    for d in &devices {
+        if widgets::check_item(ui, k, chosen.as_ref() == Some(&d.id), &d.name, "").clicked() {
+            chosen = Some(d.id.clone());
+        }
+    }
+    if chosen != st.settings.audio_device {
+        st.settings.audio_device = chosen.clone();
+        st.audio.set_device(chosen);
+        st.settings_changed = true;
+        ui.close();
     }
 }
 
@@ -781,7 +1025,7 @@ pub fn status_bar(ui: &mut Ui, k: &Look, st: &mut State) {
 
     let (tool_glyph, tool, _) = TOOLS[st.tool];
     glyph(p, k, Pos2::new(rect.left() + 17.0, y), tool_glyph, 13.0, t.text);
-    let x = small(rect.left() + 29.0, Align2::LEFT_CENTER, tool, t.text).right();
+    let mut x = small(rect.left() + 29.0, Align2::LEFT_CENTER, tool, t.text).right();
     if st.playback != Playback::Stopped {
         let text = if st.playback == Playback::Playing {
             "Scene playing"
@@ -789,11 +1033,67 @@ pub fn status_bar(ui: &mut Ui, k: &Look, st: &mut State) {
             "Scene paused"
         };
         p.circle_filled(Pos2::new(x + 22.0, y), 3.0, t.accent);
-        small(x + 31.0, Align2::LEFT_CENTER, text, t.text);
+        x = small(x + 31.0, Align2::LEFT_CENTER, text, t.text).right();
+    }
+    // The Console's switch: its icon, the warnings and errors counted and
+    // the log's last line.
+    let said = st.said.clone().and_then(|s| s.opacity().map(|o| (s, o)));
+    x += 12.0;
+    hair_v(p, x, rect.top() + 6.0, rect.bottom() - 5.0, t.border);
+    let start = x + 6.0;
+    let count = |level: usize| st.log.lines.iter().filter(|l| l.0 == level).count();
+    let color = if st.console_open { t.text_bright } else { t.text_dim };
+    glyph(p, k, Pos2::new(start + 12.0, y), Panel::Console.glyph(), 14.0, color);
+    x = start + 22.0;
+    for (level, mark, tint) in [(1, icon::WARNING, t.accent), (2, icon::X_CIRCLE, t.stop)] {
+        let n = count(level);
+        if n > 0 {
+            glyph(p, k, Pos2::new(x + 9.0, y), mark, 13.0, tint);
+            x = small(x + 18.0, Align2::LEFT_CENTER, &n.to_string(), t.text).right() + 2.0;
+        }
+    }
+    // Not the news the middle of the bar is saying.
+    let news = said.as_ref().is_some_and(|(s, _)| s.lines == st.log.lines.len());
+    if let Some(line) = st.log.lines.last().filter(|_| !news) {
+        let tint = [t.text_dim, t.accent, t.stop][line.0.min(2)];
+        let galley = p.layout_no_wrap(line.2.clone(), k.small(), tint);
+        let room = rect.center().x - 190.0 - x - 6.0;
+        let clip = Rect::from_min_max(Pos2::new(x, rect.top()), Pos2::new(x + room.max(0.0), rect.bottom()));
+        p.with_clip_rect(clip)
+            .galley(Pos2::new(x + 4.0, y - galley.size().y / 2.0), galley.clone(), tint);
+        x += (galley.size().x + 4.0).min(room.max(0.0));
+    }
+    let hit = Rect::from_min_max(
+        Pos2::new(start, rect.top() + 2.0),
+        Pos2::new(x + 4.0, rect.bottom() - 1.0),
+    );
+    let resp = ui
+        .interact(hit, ui.id().with("console switch"), Sense::click())
+        .on_hover_text("Console");
+    if resp.hovered() {
+        p.rect_filled(hit, k.radius(), Color32::from_white_alpha(10));
+    }
+    if resp.clicked() {
+        st.console_asked = true;
     }
 
     // The work in the background, in the middle of the bar.
     crate::jobs::status_line(ui, k, &st.jobs, rect);
+    // What was just done, in the same place.
+    if let Some((said, opacity)) = said {
+        ui.ctx().request_repaint();
+        let mut p = p.clone();
+        p.set_opacity(opacity);
+        let x = rect.center().x - 170.0;
+        glyph(&p, k, Pos2::new(x, y), icon::CHECK, 14.0, t.play);
+        p.text(
+            Pos2::new(x + 12.0, y),
+            Align2::LEFT_CENTER,
+            &said.text,
+            k.small(),
+            t.text,
+        );
+    }
 
     let mut x = rect.right() - 12.0;
     // A newer Renkatsu, as the check at start found: a click installs it,

@@ -147,6 +147,9 @@ pub struct Settings {
     pub lenses: [f32; 2],
     /// The keys the user changed, by the action's name; see `keymap`.
     pub keys: std::collections::BTreeMap<String, Vec<String>>,
+    /// The sound output, as the system names it; `None` for the system's
+    /// default.
+    pub audio_device: Option<String>,
 }
 
 /// The snap steps a new install starts with.
@@ -168,6 +171,7 @@ impl Default for Settings {
             snap_steps: SNAP_STEPS,
             lenses: crate::camera::LENSES,
             keys: Default::default(),
+            audio_device: None,
         }
     }
 }
@@ -268,6 +272,7 @@ mod tests {
             snap_steps: [0.5, 45.0, 0.25, 2.0],
             lenses: crate::camera::LENSES,
             keys: [("focus".to_owned(), vec!["Ctrl+F".to_owned()])].into(),
+            audio_device: Some("alsa:pipewire".to_owned()),
         };
         s.opened_at(
             std::path::Path::new("/home/someone/Documents/Renkatsu/First"),

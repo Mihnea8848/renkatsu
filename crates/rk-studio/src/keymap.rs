@@ -9,8 +9,9 @@
 //! It also keeps the inputs shown in the viewport's corner while "Show
 //! inputs" is on: the keys and mouse buttons pressed, and what they did.
 
-use crate::state::{Command, Look, Playback, State};
+use crate::state::{Command, Look, State};
 use crate::theme::Theme;
+use crate::timeline::time::{press, Press};
 use egui::{Align2, Key, Modifiers, PointerButton, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use std::collections::BTreeMap;
@@ -78,6 +79,8 @@ pub enum Action {
     Duplicate,
     Rename,
     Delete,
+    /// Takes the selected cards away and closes the time they took.
+    RippleDelete,
     ToggleHidden,
     Attach,
     Unparent,
@@ -114,6 +117,8 @@ pub enum Action {
     Stop,
     Shortcuts,
     Packages,
+    /// Puts the cursor in the top bar's search field.
+    FocusSearch,
 }
 
 /// An action with its name in the settings file, its name on screen, its
@@ -138,7 +143,7 @@ const fn def(action: Action, id: &'static str, name: &'static str, group: Group,
 
 /// Every action. Where two actions share a key, the first one listed
 /// gets it. The defaults follow Unity and Unreal, then Blender.
-pub const ACTIONS: [Def; 60] = [
+pub const ACTIONS: [Def; 62] = [
     def(
         Action::NewProject,
         "new-project",
@@ -171,6 +176,13 @@ pub const ACTIONS: [Def; 60] = [
     def(Action::Duplicate, "duplicate", "Duplicate", Group::Edit, &["Ctrl+D"]),
     def(Action::Rename, "rename", "Rename", Group::Edit, &["F2"]),
     def(Action::Delete, "delete", "Delete", Group::Edit, &["Delete"]),
+    def(
+        Action::RippleDelete,
+        "ripple-delete",
+        "Ripple delete",
+        Group::Edit,
+        &["Shift+Delete"],
+    ),
     def(Action::ToggleHidden, "hide", "Hide or show", Group::Edit, &["H"]),
     def(Action::Attach, "attach", "Attach", Group::Edit, &["P"]),
     def(Action::Unparent, "unparent", "Detach", Group::Edit, &["Alt+P"]),
@@ -278,7 +290,7 @@ pub const ACTIONS: [Def; 60] = [
     def(Action::Mode(3), "mode-light", "Light", Group::Modes, &["4"]),
     def(Action::Mode(4), "mode-map", "Map", Group::Modes, &["5"]),
     def(Action::Mode(5), "mode-animate", "Animate", Group::Modes, &["6"]),
-    def(Action::Mode(6), "mode-bake", "Bake", Group::Modes, &["7"]),
+    def(Action::Mode(6), "mode-bake", "Render", Group::Modes, &["7"]),
     def(Action::PlayPause, "play", "Play or pause", Group::Scene, &["Space"]),
     def(Action::Stop, "stop", "Stop", Group::Scene, &["Ctrl+Space"]),
     def(
@@ -289,6 +301,7 @@ pub const ACTIONS: [Def; 60] = [
         &["F1"],
     ),
     def(Action::Packages, "packages", "Packages", Group::Window, &[]),
+    def(Action::FocusSearch, "search", "Search", Group::Window, &["Ctrl+K"]),
 ];
 
 /// How many keys one action can have.
@@ -644,6 +657,9 @@ pub fn handle(ctx: &egui::Context, st: &mut State) {
         return;
     }
     let flying = ctx.input(|i| i.pointer.secondary_down());
+    // An empty search of the sound picker has nothing to undo: undo and
+    // redo go through it to the scene.
+    let undo_through = st.scene_sound.picker.as_ref().is_some_and(|p| p.search.is_empty());
     for (chord, repeat) in presses {
         let def = st.keys.find(chord).filter(|def| {
             // Typing keeps every key but those of the File menu; a held
@@ -654,9 +670,8 @@ pub fn handle(ctx: &egui::Context, st: &mut State) {
             if def.group == Group::Fly || def.action == Action::CancelDrag {
                 return false;
             }
-            (!typing || def.group == Group::File)
-                && (!repeat || matches!(def.action, Action::Undo | Action::Redo))
-                && !(flying && plain)
+            let undo = matches!(def.action, Action::Undo | Action::Redo);
+            (!typing || def.group == Group::File || undo && undo_through) && (!repeat || undo) && !(flying && plain)
         });
         match def {
             Some(def) => {
@@ -676,6 +691,10 @@ impl State {
     pub fn act(&mut self, action: Action, ctx: &egui::Context) {
         use crate::panels::Panel;
         use Action as A;
+        // The Timeline takes the keys that act on its keys.
+        if crate::timeline::key_action(self, action) {
+            return;
+        }
         // Keys that edit the scene act where the scene is worked on: in
         // Content, Delete takes the file or folder chosen there, and the
         // rest do nothing.
@@ -697,8 +716,7 @@ impl State {
         );
         if in_content && scene_edit {
             if action == A::Delete && self.focus == Panel::Content {
-                let asset = self.asset.as_ref().map(|a| a.to_string_lossy().replace('\\', "/"));
-                if let Some(rel) = asset.filter(|rel| crate::content::changeable(rel)) {
+                for rel in self.content_targets() {
                     self.run(Command::File(crate::state::FileOp::Delete(rel)));
                 }
             }
@@ -769,17 +787,13 @@ impl State {
                 self.inputs.clear();
             }
             A::Mode(mode) => self.pick_mode(mode as usize),
-            A::PlayPause => {
-                self.playback = match self.playback {
-                    Playback::Playing => Playback::Paused,
-                    _ => Playback::Playing,
-                };
-            }
-            A::Stop => self.playback = Playback::Stopped,
+            A::PlayPause => press(self, Press::Toggle),
+            A::Stop => press(self, Press::Stop),
             A::Shortcuts => self.shortcuts_open = !self.shortcuts_open,
             A::Packages => self.ask(Command::Packages, ctx),
+            A::FocusSearch => crate::chrome::focus_search(ctx),
             // Read where they act, while the right button or a drag is held.
-            A::Fly(_) | A::CancelDrag | A::TurnSun => {}
+            A::Fly(_) | A::CancelDrag | A::TurnSun | A::RippleDelete => {}
         }
     }
 }
@@ -893,6 +907,13 @@ mod tests {
         map.reset(Action::Focus);
         assert!(map.is_default(Action::Focus));
         assert!(!map.is_default(Action::Rename));
+    }
+
+    #[test]
+    fn ctrl_k_goes_to_the_search_field() {
+        let map = Keymap::default();
+        let chord = Chord::parse("Ctrl+K").unwrap();
+        assert_eq!(map.find(chord).map(|d| d.action), Some(Action::FocusSearch));
     }
 
     #[test]

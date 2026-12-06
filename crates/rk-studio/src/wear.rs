@@ -1,0 +1,341 @@
+// Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+
+//! What the Properties panel and the Character palette share about a
+//! character's accessories and its card: the switches of each accessory
+//! and group, and the list of cards to replace it with.
+
+use crate::scene::{show_accessory, AccessoryShown};
+use crate::state::{Look, State};
+use crate::widgets;
+use egui::Ui;
+use rk_chara::accessories::Accessories;
+use rk_chara::clothes_state::States;
+use std::path::{Path, PathBuf};
+
+/// How a slot is named: its number and the item list's name, as
+/// StudioAccessoryNames names it, or the slot alone.
+pub fn slot_name(slot: usize, name: &str) -> String {
+    if name.is_empty() {
+        format!("Slot {}", slot + 1)
+    } else {
+        format!("{:02} {name}", slot + 1)
+    }
+}
+
+/// Shows or hides a slot by hand. What Accessory States would show anyway
+/// is left to it, so that the plugin sets it again when the clothes change.
+pub fn set_shown(
+    list: &mut Vec<AccessoryShown>,
+    built: &Accessories,
+    states: &States,
+    outfit: usize,
+    slot: usize,
+    shown: bool,
+) {
+    let default = built
+        .list
+        .iter()
+        .zip(built.defaults(states))
+        .find(|(a, _)| a.slot == slot)
+        .is_some_and(|(_, d)| d);
+    show_accessory(list, outfit, slot, (shown != default).then_some(shown));
+}
+
+/// All of the outfit's accessories on or off, as ClothingStateMenu's
+/// `SetAccessoryStateAll`.
+pub fn set_all(list: &mut Vec<AccessoryShown>, built: &Accessories, states: &States, outfit: usize, shown: bool) {
+    for a in &built.list {
+        set_shown(list, built, states, outfit, a.slot, shown);
+    }
+}
+
+/// Puts a custom group in `state`, as the plugin's button does
+/// (`Custom_Groups`): each of its slots shows as its ranges say.
+pub fn set_group(
+    list: &mut Vec<AccessoryShown>,
+    built: &Accessories,
+    states: &States,
+    outfit: usize,
+    kind: i64,
+    state: i64,
+) {
+    for (slot, shown) in built.group_at(kind, state) {
+        set_shown(list, built, states, outfit, slot, shown);
+    }
+}
+
+/// The state a group's slots are all in, if any.
+pub fn group_state(built: &Accessories, shown: &[bool], kind: i64, count: usize) -> Option<usize> {
+    let now = |slot: usize| {
+        built
+            .list
+            .iter()
+            .position(|a| a.slot == slot)
+            .and_then(|i| shown.get(i).copied())
+    };
+    (0..count).find(|&s| {
+        built
+            .group_at(kind, s as i64)
+            .iter()
+            .all(|&(slot, on)| now(slot) == Some(on))
+    })
+}
+
+/// What the plugin does when a piece of clothing changes state
+/// (`ChangedOutfit`): the slots bound to it show as their ranges say, over
+/// what was switched by hand.
+pub fn clothes_changed(list: &mut Vec<AccessoryShown>, built: &Accessories, outfit: usize, was: &States, now: &States) {
+    for kind in (0..was.len()).filter(|&k| was[k] != now[k]) {
+        for slot in built.bound_to(kind) {
+            show_accessory(list, outfit, slot, None);
+        }
+    }
+}
+
+/// Replaces the card of a character (`crate::scene::Content::replace_card`)
+/// and, as CharaStudio does (`OCIChar.ChangeChara`), names it after the
+/// new card, unless it was renamed by hand. Returns whether it changed.
+pub fn replace(st: &State, object: &mut crate::scene::Object, file: PathBuf, body_only: bool) -> bool {
+    let name_of = |f: &Path| {
+        st.library
+            .characters
+            .iter()
+            .find(|c| c.file == f)
+            .map(|c| c.name.clone())
+    };
+    let old = match &object.content {
+        crate::scene::Content::Character { card, .. } => name_of(card),
+        _ => None,
+    };
+    let new = name_of(&file);
+    if !object.content.replace_card(file, body_only) {
+        return false;
+    }
+    if let (Some(old), Some(new)) = (old, new) {
+        if object.name == old {
+            object.name = new;
+        }
+    }
+    true
+}
+
+/// The id under which the choice to replace the body and face only is
+/// kept while the studio runs.
+fn body_only_id() -> egui::Id {
+    egui::Id::new("replace body and face only")
+}
+
+/// The project's cards to replace a character's with, and the choice to
+/// replace its body and face only. Returns the card chosen and that
+/// choice.
+pub fn card_items(ui: &mut Ui, k: &Look, st: &State, card: &Path) -> Option<(PathBuf, bool)> {
+    let mut body_only = ui.data(|d| d.get_temp::<bool>(body_only_id())).unwrap_or(false);
+    if widgets::check_item(ui, k, body_only, "Body and face only", "").clicked() {
+        body_only = !body_only;
+        ui.data_mut(|d| d.insert_temp(body_only_id(), body_only));
+    }
+    ui.separator();
+    let mut chosen = None;
+    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+        for entry in &st.library.characters {
+            // The folder tells cards of one name apart.
+            let rel = entry.file.to_string_lossy().replace('\\', "/");
+            let folder = crate::content::parent(&rel)
+                .strip_prefix(crate::project::CHARACTERS)
+                .unwrap_or_default()
+                .trim_start_matches('/')
+                .replace('/', " / ");
+            if widgets::check_item(ui, k, entry.file == card, &entry.name, &folder).clicked() {
+                chosen = Some((entry.file.clone(), body_only));
+                ui.close();
+            }
+        }
+    });
+    chosen
+}
+
+/// The garments as the menus name them, in the game's order.
+pub const GARMENTS: [&str; 9] = [
+    "Top",
+    "Bottom",
+    "Bra",
+    "Underwear",
+    "Gloves",
+    "Pantyhose",
+    "Socks",
+    "Indoor shoes",
+    "Outdoor shoes",
+];
+
+/// What of an outfit file is taken, kept while the studio runs: the
+/// toggles of CoordinateLoadOption.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Taken {
+    clothes: [bool; 9],
+    accessories: bool,
+    add: bool,
+    keep_hair: bool,
+}
+
+impl Default for Taken {
+    fn default() -> Self {
+        Taken {
+            clothes: [true; 9],
+            accessories: true,
+            add: false,
+            keep_hair: false,
+        }
+    }
+}
+
+fn taken_id() -> egui::Id {
+    egui::Id::new("outfit file parts")
+}
+
+/// The accessory slots of an outfit file, by number and item name, read
+/// once per file while the studio runs.
+fn file_slots(ui: &Ui, st: &State, path: &Path) -> std::sync::Arc<Vec<(usize, String)>> {
+    let id = egui::Id::new(("outfit file slots", path));
+    if let Some(slots) = ui.data(|d| d.get_temp::<std::sync::Arc<Vec<(usize, String)>>>(id)) {
+        return slots;
+    }
+    let game = st.games.ready(&st.project.mods_dir());
+    let slots: Vec<(usize, String)> = match rk_card::CoordinateFile::load(path) {
+        Ok(file) => {
+            let infos = rk_vfs::items::resolve_infos(&file.ext);
+            rk_chara::more_accessories::file_list(&file.ext, &file.coordinate.accessory.parts)
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| !a.is_empty())
+                .map(|(i, a)| {
+                    let prop = format!("accessory{i}.ChaFileAccessory.PartsInfo.id");
+                    let name = match game.as_ref().map(|g| g.items.lookup(&infos, &prop, a.kind, a.id)) {
+                        Some(rk_vfs::items::Lookup::Found(item)) => item.name().trim().to_owned(),
+                        _ => String::new(),
+                    };
+                    (i, slot_name(i, &name))
+                })
+                .collect()
+        }
+        Err(_) => Vec::new(),
+    };
+    let slots = std::sync::Arc::new(slots);
+    ui.data_mut(|d| d.insert_temp(id, slots.clone()));
+    slots
+}
+
+/// What the outfit file menu asks for.
+pub enum OutfitPick {
+    PutOn(crate::scene::OutfitFile),
+    /// Back to the card's own outfit.
+    TakeOff,
+}
+
+/// The project's outfit files to put on outfit `outfit`, and what of them
+/// is taken: the garments, the accessories, adding them to free slots or
+/// replacing, keeping hair accessories, and per file its accessory slots.
+/// `worn` says whether files are on the outfit now.
+pub fn outfit_items(ui: &mut Ui, k: &Look, st: &State, outfit: usize, worn: bool) -> Option<OutfitPick> {
+    let mut taken = ui.data(|d| d.get_temp::<Taken>(taken_id())).unwrap_or_default();
+    let before = taken.clone();
+    let mut chosen = None;
+    for (i, name) in GARMENTS.iter().enumerate() {
+        if widgets::check_item(ui, k, taken.clothes[i], name, "").clicked() {
+            taken.clothes[i] = !taken.clothes[i];
+        }
+    }
+    if widgets::check_item(ui, k, taken.accessories, "Accessories", "").clicked() {
+        taken.accessories = !taken.accessories;
+    }
+    ui.add_enabled_ui(taken.accessories, |ui| {
+        if widgets::check_item(ui, k, taken.add, "Add to free slots", "").clicked() {
+            taken.add = !taken.add;
+        }
+        if widgets::check_item(ui, k, taken.keep_hair, "Keep hair accessories", "").clicked() {
+            taken.keep_hair = !taken.keep_hair;
+        }
+    });
+    if taken != before {
+        ui.data_mut(|d| d.insert_temp(taken_id(), taken.clone()));
+    }
+    ui.separator();
+    if st.library.outfits.is_empty() {
+        ui.label(egui::RichText::new("No outfits in the project").color(k.t.text_dim));
+    }
+    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+        for entry in &st.library.outfits {
+            widgets::menu_sub(ui, k, crate::kinds::Kind::Outfit.glyph(), &entry.name, |ui| {
+                let slots = file_slots(ui, st, &entry.path);
+                let off_id = egui::Id::new(("outfit file slots off", &entry.path));
+                let mut off: Vec<usize> = ui.data(|d| d.get_temp(off_id)).unwrap_or_default();
+                let ready = taken.accessories || taken.clothes.contains(&true);
+                if widgets::menu_item(ui, k, "", "Put on", "", ready) {
+                    let accessories = if !taken.accessories {
+                        rk_chara::coordinate_file::Slots::None
+                    } else if off.is_empty() {
+                        rk_chara::coordinate_file::Slots::All
+                    } else {
+                        let all = 0..slots.last().map_or(0, |s| s.0 + 1).max(20);
+                        rk_chara::coordinate_file::Slots::Some(all.filter(|s| !off.contains(s)).collect())
+                    };
+                    chosen = Some(OutfitPick::PutOn(crate::scene::OutfitFile {
+                        outfit,
+                        file: entry.file.clone(),
+                        clothes: taken.clothes,
+                        accessories,
+                        add: taken.accessories && taken.add,
+                        keep_hair: taken.accessories && taken.keep_hair,
+                    }));
+                }
+                if taken.accessories && !slots.is_empty() {
+                    ui.separator();
+                    let before = off.clone();
+                    egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                        for (slot, name) in slots.iter() {
+                            if widgets::check_item(ui, k, !off.contains(slot), name, "").clicked() {
+                                match off.iter().position(|s| s == slot) {
+                                    Some(at) => {
+                                        off.remove(at);
+                                    }
+                                    None => off.push(*slot),
+                                }
+                            }
+                        }
+                    });
+                    if off != before {
+                        ui.data_mut(|d| d.insert_temp(off_id, off));
+                    }
+                }
+            });
+        }
+    });
+    ui.separator();
+    if widgets::menu_item(ui, k, "", "Remove", "", worn) {
+        chosen = Some(OutfitPick::TakeOff);
+    }
+    chosen
+}
+
+/// Carries out what the outfit file menu asked for on a character.
+pub fn wear_pick(object: &mut crate::scene::Object, pick: OutfitPick, outfit: usize) -> bool {
+    match pick {
+        OutfitPick::PutOn(file) => object.content.put_on(file),
+        OutfitPick::TakeOff => object.content.take_off(outfit),
+    }
+}
+
+/// The name of what is on a character's outfit: the outfit file put on
+/// last, by the name the project lists it under.
+pub fn worn_name(st: &State, files: &[crate::scene::OutfitFile], outfit: usize) -> Option<String> {
+    let last = files.iter().rev().find(|f| f.outfit == outfit)?;
+    let name = st
+        .library
+        .outfits
+        .iter()
+        .find(|o| o.file == last.file)
+        .map(|o| o.name.clone())
+        .unwrap_or_else(|| last.file.file_stem().unwrap_or_default().to_string_lossy().into_owned());
+    let more = files.iter().filter(|f| f.outfit == outfit).count() - 1;
+    Some(if more > 0 { format!("{name} +{more}") } else { name })
+}

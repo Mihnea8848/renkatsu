@@ -112,3 +112,101 @@ mod tests {
         assert!(find(std::slice::from_ref(&e), 0, "N_move/hair/root").is_none());
     }
 }
+
+/// The slot an entry is keyed by.
+fn slot_of(v: &Value) -> Option<usize> {
+    let Value::Array(pair) = v else { return None };
+    let Some(Value::Array(key)) = pair.first() else {
+        return None;
+    };
+    Some(key.first()?.as_u64()? as usize)
+}
+
+fn with_slot(mut v: Value, slot: usize) -> Value {
+    if let Value::Array(pair) = &mut v {
+        if let Some(Value::Array(key)) = pair.first_mut() {
+            if let Some(first) = key.first_mut() {
+                *first = Value::from(slot as u64);
+            }
+        }
+    }
+    v
+}
+
+/// An outfit file's edits (`AccessoryEdits`) into outfit `m.outfit`: all of
+/// them on a whole load (`OnCoordinateBeingLoaded`), those of the slots
+/// taken on a partial one, renumbered to where the accessories went, as
+/// the plugin's CoordinateLoadOption path filters them.
+pub fn set_outfit(card: &mut ExtData, file: &ExtData, m: &crate::coordinate_file::Merge) {
+    use crate::coordinate_file::{put_nested, version_of};
+    let field = format!("AccessoryEdits{}", m.outfit);
+    let ours = match card.get(KEY).and_then(|p| p.nested(&field)) {
+        Some(Value::Array(a)) => Some(a),
+        _ => None,
+    };
+    let theirs = match file.get(KEY).and_then(|p| p.nested("AccessoryEdits")) {
+        Some(Value::Array(a)) => Some(a),
+        _ => None,
+    };
+    if ours.is_none() && theirs.is_none() {
+        return;
+    }
+    let mut out: Vec<Value> = ours
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|e| slot_of(e).is_some_and(|s| !m.replaces(s)))
+        .collect();
+    for e in theirs.unwrap_or_default() {
+        if let Some(to) = slot_of(&e).and_then(|s| m.target(s)) {
+            out.push(with_slot(e, to));
+        }
+    }
+    put_nested(card, KEY, version_of(file, KEY, 0), &field, Some(Value::Array(out)));
+}
+
+#[cfg(test)]
+mod outfit_tests {
+    use super::*;
+    use crate::coordinate_file::{encode, Merge};
+    use rk_card::PluginData;
+
+    fn edit(slot: u64, weight: f64) -> Value {
+        let mut blob = Vec::new();
+        rmpv::encode::write_value(&mut blob, &Value::from(weight)).unwrap();
+        let mut fields = vec![Value::Binary(Vec::new()); 8];
+        fields[7] = Value::Binary(blob);
+        Value::Array(vec![
+            Value::Array(vec![slot.into(), "root".into()]),
+            Value::Array(fields),
+        ])
+    }
+
+    fn ext(field: &str, list: Vec<Value>) -> ExtData {
+        let mut p = PluginData::default();
+        p.data.insert(field.into(), encode(&Value::Array(list)));
+        let mut ext = ExtData::new();
+        ext.insert(KEY.into(), p);
+        ext
+    }
+
+    #[test]
+    fn edits_follow_their_accessory() {
+        let card = ext("AccessoryEdits2", vec![edit(1, 0.1), edit(3, 0.2)]);
+        let file = ext("AccessoryEdits", vec![edit(0, 0.5), edit(4, 0.6)]);
+        let m = Merge {
+            outfit: 2,
+            outfits: 3,
+            whole: false,
+            clothes: [false; 9],
+            moves: vec![(4, 3)],
+        };
+        let mut partial = card.clone();
+        set_outfit(&mut partial, &file, &m);
+        let got: Vec<(usize, Option<f32>)> = for_outfit(&partial, 2).iter().map(|e| (e.slot, e.weight)).collect();
+        assert_eq!(got, vec![(1, Some(0.1)), (3, Some(0.6))]);
+        let mut whole = card;
+        set_outfit(&mut whole, &file, &Merge { whole: true, ..m });
+        let slots: Vec<usize> = for_outfit(&whole, 2).iter().map(|e| e.slot).collect();
+        assert_eq!(slots, vec![0, 4]);
+    }
+}

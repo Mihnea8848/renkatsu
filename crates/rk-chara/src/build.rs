@@ -187,6 +187,9 @@ pub struct Character {
     /// `Physics::step` moves them on by one frame.
     pub physics: crate::physics::Physics,
     pub warnings: Vec<String>,
+    /// The accessories of the outfit worn, and the Accessory States
+    /// plugin's rules for them.
+    pub accessories: crate::accessories::Accessories,
 }
 
 struct Builder<'g> {
@@ -1034,6 +1037,28 @@ impl<'g> Builder<'g> {
             .iter()
             .filter(|(node, s)| *node == inst.root && self.script_class(s).as_deref() == Some(class))
             .find_map(|(_, s)| s.read().ok()?.get(field).cloned())
+    }
+
+    /// Nodes a `GameObject[]` field of the piece's ChaClothesComponent
+    /// lists; the game's `cusClothesCmp` is the component on the piece's
+    /// root object. An entry that is null or not in the prefab is skipped,
+    /// as `YS_Assist.SetActiveControl` skips a null.
+    fn clothes_objects(&self, inst: &Instance, field: &str) -> Vec<usize> {
+        let mut out = Vec::new();
+        for (node, script) in &inst.scripts {
+            if *node != inst.root || self.script_class(script).as_deref() != Some("ChaClothesComponent") {
+                continue;
+            }
+            let Ok(obj) = script.read() else { continue };
+            let Some(rk_unityfs::UValue::Array(entries)) = obj.get(field) else {
+                continue;
+            };
+            out.extend(entries.iter().filter_map(|v| {
+                let o = self.game.assets.deref(&script.file, v.as_pptr()?)?;
+                inst.object_nodes.get(&o.key()).copied()
+            }));
+        }
+        out
     }
 
     fn listed(&mut self, inst: &Instance, class: Option<&str>, field: &str, root_only: bool) -> Vec<usize> {
@@ -2647,6 +2672,7 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
 
     let outfit = opts.outfit.min(card.coordinates.len().saturating_sub(1));
     let mut accessory_nodes: HashMap<usize, HashMap<String, usize>> = HashMap::new();
+    let mut accessories = crate::accessories::Accessories::default();
     // The worn shoe's list entry and renderers, for Stiletto.
     let mut shoe: Option<(&Item, Vec<usize>)> = None;
     // What the clothes states switch.
@@ -2714,6 +2740,15 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
                     }
                     assign_weights(&mut b.scene, inst, &bones, "cf_j_root", hips);
                     rig.add_piece(&b.scene, i, inst);
+                    // `DrawOption` and `DrawSode` ask the piece's own
+                    // component only, never a sub-part's.
+                    let options = ["objOpt01", "objOpt02"].map(|f| b.clothes_objects(inst, f));
+                    rig.add_options(i, options, crate::clothes_state::options_shown(i, &co.clothes));
+                    if i == 0 {
+                        let sleeves =
+                            ["objSleeves01", "objSleeves02", "objSleeves03"].map(|f| b.clothes_objects(inst, f));
+                        rig.add_sleeves(sleeves, cp.sleeves_type);
+                    }
                     let sources = compose::color_sources(None);
                     b.dress(
                         inst,
@@ -2891,12 +2926,13 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
                 .take(20.max(co.accessory.parts.len()))
                 .chain(extra.iter());
             let slot_count = 20.max(co.accessory.parts.len()) + extra.len();
-            let states_off = if opts.accessory_states {
-                let bound = crate::accessory_states::coordinate(&card.ext, outfit, card.coordinates.len());
-                crate::accessory_states::hidden(&bound, opts.outdoor_shoes as u8, slot_count)
+            let bound = if opts.accessory_states {
+                crate::accessory_states::coordinate(&card.ext, outfit, card.coordinates.len())
             } else {
-                Vec::new()
+                Default::default()
             };
+            let states_off = crate::accessory_states::hidden(&bound, opts.outdoor_shoes as u8, slot_count);
+            let mut worn = Vec::new();
             for (i, acc) in slots.enumerate() {
                 if acc.is_empty() {
                     continue;
@@ -2934,6 +2970,11 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
                     b.scene.nodes[inst.root].active = false;
                 }
                 accessory_nodes.insert(i, b.scene.name_map(inst.root));
+                worn.push(crate::accessories::Accessory {
+                    slot: i,
+                    name: item.name().trim().to_string(),
+                    root: inst.root,
+                });
                 b.physics_source(&inst, true, false, !acc.no_shake, crate::physics::Belongs::Accessory);
                 if let Some(source) = b.physics_sources.last_mut() {
                     source.slot = Some(i);
@@ -2956,6 +2997,7 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
                     local.scale = Vec3::from(*s);
                 }
             }
+            accessories = crate::accessories::Accessories::new(worn, bound, opts.outdoor_shoes as u8, slot_count);
         }
     }
 
@@ -3111,6 +3153,7 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
             physics.solve_skirts_on_gpu(true);
         }
         physics.setup_bust(&mut b.scene, bust.softness, bust.weight, bust.size);
+        physics.breasts_meet(&b.scene);
         physics.settle(&mut b.scene, opts.settle_frames, opts.frame_time);
     }
 
@@ -3169,6 +3212,7 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
         material_edits,
         physics,
         warnings: b.loader.warnings,
+        accessories,
     })
 }
 
@@ -3186,6 +3230,16 @@ impl Character {
             heels.reset(&mut self.scene);
         }
         self.wear_heels(states);
+    }
+
+    /// Shows or hides each accessory of `accessories.list` without building
+    /// again, as `ChaControl.UpdateVisible` switches the slot's object; the
+    /// dynamic bones of one that is hidden stop as the clothes' do.
+    pub fn set_accessories(&mut self, shown: &[bool]) {
+        for (a, &on) in self.accessories.list.iter().zip(shown) {
+            self.scene.nodes[a.root].active = on;
+        }
+        self.physics.follow_objects(&mut self.scene);
     }
 
     /// Lays the liquid levels on the skin without building again, as
@@ -3301,6 +3355,19 @@ impl Character {
         layer: Option<&crate::pose::Layer>,
         states: &crate::clothes_state::States,
     ) {
+        self.pose_frame_from(motion, None, edits, layer, states);
+    }
+
+    /// As `pose_frame`, the motion blended from `from` before the hands,
+    /// the edits, IK and the heels go on.
+    pub fn pose_frame_from(
+        &mut self,
+        motion: Option<(&crate::motion::Bound, f32)>,
+        from: Option<crate::motion::BlendFrom>,
+        edits: &[(usize, crate::pose::BoneEdit)],
+        layer: Option<&crate::pose::Layer>,
+        states: &crate::clothes_state::States,
+    ) {
         let ik = layer.filter(|l| l.ik_on);
         if let (Some(rig), Some(_)) = (&self.ik_rig, ik) {
             rig.fix(&mut self.scene);
@@ -3308,9 +3375,7 @@ impl Character {
         if let Some(heels) = &self.heels {
             heels.reset(&mut self.scene);
         }
-        if let Some((motion, phase)) = motion {
-            motion.apply(&mut self.scene, phase);
-        }
+        crate::motion::apply_blended(&mut self.scene, motion, from);
         // The hand patterns over the animation's fingers, held at their
         // first frame: the clips are still to within 0.004, and the game's
         // hand Animator is wherever it got to since the pattern was chosen.

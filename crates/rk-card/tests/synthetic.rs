@@ -314,3 +314,62 @@ fn the_name_is_read_without_the_rest_of_the_card() {
     }
     assert!(Card::name_in(&mut std::io::Cursor::new(tiny_png())).is_err());
 }
+
+fn coordinate_file(marker: &str, version: &str, coordinate: &[u8]) -> Vec<u8> {
+    let mut bytes = tiny_png();
+    bytes.extend_from_slice(&100i32.to_le_bytes());
+    bytes.extend(net_string(marker));
+    bytes.extend(net_string(version));
+    bytes.extend(net_string("Outfit"));
+    bytes.extend(len_prefixed(coordinate));
+    bytes
+}
+
+#[test]
+fn coordinate_file_checks_as_the_game_does() {
+    let c = coordinate_bytes(1);
+    // The versions the game writes and reads.
+    for v in ["0.0.0", "0.0.1", "0.0"] {
+        assert!(
+            CoordinateFile::parse(&coordinate_file("【KoiKatuClothes】", v, &c)).is_ok(),
+            "{v}"
+        );
+    }
+    // Newer than ChaFileClothesVersion is refused.
+    for v in ["0.0.2", "0.1.0", "1.0.0", "0.0.1.1"] {
+        let got = CoordinateFile::parse(&coordinate_file("【KoiKatuClothes】", v, &c));
+        assert!(matches!(got, Err(CardError::Newer(_))), "{v}");
+    }
+    for v in ["", "a.b", "1", "-1.0"] {
+        let got = CoordinateFile::parse(&coordinate_file("【KoiKatuClothes】", v, &c));
+        assert!(matches!(got, Err(CardError::BadVersion(_))), "{v:?}");
+    }
+    // A card's marker is not an outfit's.
+    let got = CoordinateFile::parse(&coordinate_file("【KoiKatuChara】", "0.0.0", &c));
+    assert!(matches!(got, Err(CardError::Marker(_))));
+    // Without KKEx there is no plugin data.
+    let file = CoordinateFile::parse(&coordinate_file("【KoiKatuClothes】", "0.0.0", &c)).unwrap();
+    assert!(file.ext.is_empty());
+}
+
+#[test]
+fn coordinate_file_keeps_more_than_twenty_slots() {
+    let clothes = map(vec![("parts", Value::Array(vec![map(vec![("id", 3.into())]); 9]))]);
+    let parts: Vec<Value> = (0..30)
+        .map(|i| {
+            map(vec![
+                ("type", (if i == 25 { 124 } else { 120 }).into()),
+                ("id", i.into()),
+            ])
+        })
+        .collect();
+    let accessory = map(vec![("parts", Value::Array(parts))]);
+    let mut c = len_prefixed(&mp(&clothes));
+    c.extend(len_prefixed(&mp(&accessory)));
+    c.push(0);
+    c.extend(len_prefixed(&mp(&map(vec![]))));
+    let file = CoordinateFile::parse(&coordinate_file("【KoiKatuClothes】", "0.0.0", &c)).unwrap();
+    assert_eq!(file.coordinate.accessory.parts.len(), 30);
+    assert_eq!(file.coordinate.accessory.parts[25].kind, 124);
+    assert!(!file.coordinate.enable_makeup);
+}

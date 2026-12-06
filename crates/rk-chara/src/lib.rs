@@ -5,6 +5,7 @@
 //! hair, clothes and accessories assembled the way the game does it.
 
 pub mod abmx;
+pub mod accessories;
 pub mod accessory_clothes;
 pub mod accessory_states;
 pub mod ahegao;
@@ -12,7 +13,9 @@ pub mod animation_file;
 pub mod animations;
 pub mod better_penetration;
 pub mod body_collision;
+pub mod body_only;
 pub mod bone_info;
+pub mod breath;
 pub mod build;
 pub mod channels;
 pub mod clothes_state;
@@ -20,6 +23,7 @@ pub mod clothing_blend_shape;
 pub mod clothing_unlocker;
 pub mod colliders;
 pub mod compose;
+pub mod coordinate_file;
 pub mod copy_body_material;
 pub mod dan_look;
 pub mod dbde;
@@ -55,8 +59,12 @@ pub mod shape;
 pub mod siru;
 pub mod skin_effects;
 pub mod slider_unlocker;
+pub mod sound_cues;
 pub mod stiletto;
+pub mod studio_sounds;
+pub mod tongue;
 pub mod uncensor_selector;
+pub mod voices;
 
 pub use build::{build, BuildOptions, Character};
 

@@ -45,6 +45,7 @@ pub mod class {
     pub const SHADER: i32 = 48;
     pub const TEXT_ASSET: i32 = 49;
     pub const ANIMATION_CLIP: i32 = 74;
+    pub const AUDIO_CLIP: i32 = 83;
     pub const ANIMATOR_CONTROLLER: i32 = 91;
     pub const ANIMATOR: i32 = 95;
     pub const MONO_BEHAVIOUR: i32 = 114;

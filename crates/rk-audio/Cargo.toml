@@ -1,0 +1,23 @@
+[package]
+name = "rk-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = ["device"]
+# Sound out of the speakers through cpal. Without it every engine is the
+# silent one, which is all the command line needs.
+device = ["dep:cpal"]
+
+[dependencies]
+thiserror.workspace = true
+lewton = { version = "0.10", default-features = false }
+# `realtime` stays off: it pulls an MPL-2.0 crate.
+cpal = { version = "0.18", optional = true }
+
+[dev-dependencies]
+rk-core.workspace = true
+rk-vfs.workspace = true
+rk-unityfs.workspace = true

@@ -6,6 +6,11 @@
 //! of it sets its key there, as an animation editor's auto key does; a
 //! bone without keys shows and takes its edit in the pose layer. So what
 //! shows is what plays.
+//!
+//! While a card is open in depth in the Timeline (`timeline::depth`), the
+//! keys of its character are the card's own, on the card's clock: they
+//! are set, moved and deleted in its layer, and come round with every
+//! pass. The scene's own keys stay as they are, over them.
 
 use crate::scene::{Content, ObjectId};
 use crate::sequence::Track;
@@ -13,18 +18,60 @@ use crate::state::State;
 use rk_chara::keys;
 use rk_chara::pose::BoneEdit;
 
-/// The time keys are set at: the scene's clock on the sequence's frames.
+/// The time the Timeline's keys are set at: the scene's clock on the
+/// sequence's frames, or the open card's clock on them.
 pub fn now(st: &State) -> f32 {
-    st.doc.scene().sequence.snap(st.clock)
+    match crate::timeline::depth::lens(st) {
+        Some(lens) => lens.frame().round() / st.doc.scene().sequence.fps.max(1.0),
+        None => st.doc.scene().sequence.snap(st.clock),
+    }
+}
+
+/// The card whose layer takes a character's keys: the one open in depth,
+/// when it is hers.
+pub fn within(st: &State, id: ObjectId) -> Option<u32> {
+    st.anim.open.as_ref().filter(|o| o.object == id).map(|o| o.card)
+}
+
+/// The time a character's keys are set at: the open card's clock for its
+/// character, the scene's for the others.
+fn at(st: &State, id: ObjectId) -> f32 {
+    match within(st, id) {
+        Some(_) => now(st),
+        None => st.doc.scene().sequence.snap(st.clock),
+    }
 }
 
 fn track(st: &State, id: ObjectId) -> Option<&Track> {
     st.doc.scene().sequence.track(id)
 }
 
-/// Whether a bone of a character has keys.
+/// The keys a character's edits go to: the open card's, else the
+/// track's.
+fn keys_of(st: &State, id: ObjectId) -> Option<&keys::Keys> {
+    track(st, id)?.keys_in(within(st, id))
+}
+
+/// The keys of the card that shows for a character, with the seconds of
+/// its clock, where it has any.
+fn card_keys(st: &State, id: ObjectId) -> Option<(&keys::Keys, f32)> {
+    let shown = st.doc.scene().sequence.shown_at(id, st.clock)?;
+    let layer = shown.card.layer.as_ref().filter(|l| !l.keys.is_empty())?;
+    if let Some(lens) = crate::timeline::depth::lens(st).filter(|l| l.card.id == shown.card.id) {
+        return Some((&layer.keys, lens.seconds));
+    }
+    let pass = crate::timeline::depth::pass_of(st, id, shown.card)?;
+    Some((&layer.keys, shown.card.clock(pass, shown.seconds).1))
+}
+
+/// Whether a bone of a character has keys where her edits go: in the
+/// open card, else on her track or in the card that shows.
 pub fn keyed(st: &State, id: ObjectId, bone: &str) -> bool {
+    if within(st, id).is_some() {
+        return keys_of(st, id).is_some_and(|k| k.contains_key(bone));
+    }
     track(st, id).is_some_and(|t| t.keys.contains_key(bone))
+        || card_keys(st, id).is_some_and(|(k, _)| k.contains_key(bone))
 }
 
 /// The edit a bone shows: its keys' at the playhead, or the pose layer's.
@@ -33,6 +80,13 @@ pub fn shown(st: &State, id: ObjectId, bone: &str) -> BoneEdit {
     if let Some(edit) = track(st, id)
         .and_then(|t| t.keys.get(bone))
         .and_then(|list| keys::sample_named(bone, list, st.clock))
+    {
+        return edit;
+    }
+    // The keys of the card that shows, on its own clock.
+    if let Some(edit) = card_keys(st, id)
+        .and_then(|(k, clock)| Some((k.get(bone)?, clock)))
+        .and_then(|(list, clock)| keys::sample_named(bone, list, clock))
     {
         return edit;
     }
@@ -65,12 +119,14 @@ pub fn shown(st: &State, id: ObjectId, bone: &str) -> BoneEdit {
 /// Gives a bone an edit: its key at the playhead when it has keys, else
 /// the pose layer's. With `held` it joins the step of a drag.
 pub fn write(st: &mut State, id: ObjectId, bone: &str, edit: BoneEdit, held: bool) {
-    if keyed(st, id, bone) {
-        let at = now(st);
+    if keyed(st, id, bone) || st.anim.auto_key {
+        let (at, card) = (at(st, id), within(st, id));
         let mut sequence = st.doc.scene().sequence.clone();
         let near = sequence.near();
         let name = st.doc.scene().get(id).map(|o| o.name.clone()).unwrap_or_default();
-        keys::set(&mut sequence.track_mut(id, &name).keys, bone, at, edit, near);
+        if let Some(all) = sequence.track_mut(id, &name).keys_in_mut(card) {
+            keys::set(all, bone, at, edit, near);
+        }
         st.doc.edit_sequence(sequence, held);
         return;
     }
@@ -100,23 +156,28 @@ pub fn write(st: &mut State, id: ObjectId, bone: &str, edit: BoneEdit, held: boo
 /// history, as `write` gives one: keyed ones at the playhead, the others
 /// in the pose layer. `change` edits the character first, for what goes
 /// with them (an animation taken off, FK switched on).
-pub fn write_many(st: &mut State, id: ObjectId, edits: Vec<(String, BoneEdit)>, change: impl FnOnce(&mut Content)) {
+pub fn write_many(
+    st: &mut State,
+    id: ObjectId,
+    edits: Vec<(String, BoneEdit)>,
+    change: impl FnOnce(&mut Content, &mut crate::sequence::Sequence),
+) {
     let Some(mut object) = st.doc.scene().get(id).cloned() else {
         return;
     };
-    change(&mut object.content);
+    let mut sequence = st.doc.scene().sequence.clone();
+    change(&mut object.content, &mut sequence);
     let Content::Character { pose_layer, .. } = &mut object.content else {
         return;
     };
-    let at = now(st);
-    let mut sequence = st.doc.scene().sequence.clone();
+    let (at, card) = (at(st, id), within(st, id));
     let near = sequence.near();
-    let mut keyed_any = false;
     let layer = pose_layer.get_or_insert_with(Default::default);
     for (bone, edit) in edits {
-        if keyed(st, id, &bone) {
-            keys::set(&mut sequence.track_mut(id, &object.name).keys, &bone, at, edit, near);
-            keyed_any = true;
+        if keyed(st, id, &bone) || st.anim.auto_key {
+            if let Some(all) = sequence.track_mut(id, &object.name).keys_in_mut(card) {
+                keys::set(all, &bone, at, edit, near);
+            }
         } else if let Some(target) = rk_chara::pose::ik_key_target(&bone) {
             if let Some(t) = layer.ik.get_mut(target) {
                 *t = rk_chara::pose::IkTarget::of_edit(edit);
@@ -132,18 +193,15 @@ pub fn write_many(st: &mut State, id: ObjectId, edits: Vec<(String, BoneEdit)>, 
     }
     // The character's change and the keys' make one step.
     st.doc.edit(object, true);
-    if keyed_any {
-        st.doc.edit_sequence(sequence, true);
-    }
+    st.doc.edit_sequence(sequence, true);
     st.doc.end_gesture();
 }
 
 /// The bones a character has keys for, not her IK targets.
 pub fn keyed_bones(st: &State, id: ObjectId) -> Vec<String> {
-    track(st, id)
-        .map(|t| {
-            t.keys
-                .keys()
+    keys_of(st, id)
+        .map(|k| {
+            k.keys()
                 .filter(|b| rk_chara::pose::ik_key_target(b).is_none())
                 .cloned()
                 .collect()
@@ -153,14 +211,16 @@ pub fn keyed_bones(st: &State, id: ObjectId) -> Vec<String> {
 
 /// Keys `bones` at the playhead, each with the edit it shows, as one step.
 pub fn set_keys(st: &mut State, id: ObjectId, bones: &[String]) {
-    let at = now(st);
+    let (at, card) = (at(st, id), within(st, id));
     let edits: Vec<(String, BoneEdit)> = bones.iter().map(|b| (b.clone(), shown(st, id, b))).collect();
     let mut sequence = st.doc.scene().sequence.clone();
     let near = sequence.near();
     let name = st.doc.scene().get(id).map(|o| o.name.clone()).unwrap_or_default();
-    let track = sequence.track_mut(id, &name);
+    let Some(all) = sequence.track_mut(id, &name).keys_in_mut(card) else {
+        return;
+    };
     for (bone, edit) in edits {
-        keys::set(&mut track.keys, &bone, at, edit, near);
+        keys::set(all, &bone, at, edit, near);
     }
     st.doc.edit_sequence(sequence, false);
 }
@@ -168,15 +228,18 @@ pub fn set_keys(st: &mut State, id: ObjectId, bones: &[String]) {
 /// Takes away the keys of `bones` at the playhead, as one step. Returns
 /// whether there were any.
 pub fn delete_keys(st: &mut State, id: ObjectId, bones: &[String]) -> bool {
-    let at = now(st);
+    let (at, card) = (at(st, id), within(st, id));
     let mut sequence = st.doc.scene().sequence.clone();
     let near = sequence.near();
     let Some(track) = sequence.tracks.iter_mut().find(|t| t.object == id) else {
         return false;
     };
+    let Some(all) = track.keys_in_mut(card) else {
+        return false;
+    };
     let mut any = false;
     for bone in bones {
-        any |= keys::remove(&mut track.keys, bone, at, near);
+        any |= keys::remove(all, bone, at, near);
     }
     if any {
         sequence.tidy();
@@ -190,51 +253,18 @@ pub fn delete_keys(st: &mut State, id: ObjectId, bones: &[String]) -> bool {
 fn change_keys(st: &mut State, id: ObjectId, change: impl FnOnce(&mut keys::Keys, f32) -> bool) -> bool {
     let mut sequence = st.doc.scene().sequence.clone();
     let near = sequence.near();
+    let card = within(st, id);
     let Some(track) = sequence.tracks.iter_mut().find(|t| t.object == id) else {
         return false;
     };
-    if !change(&mut track.keys, near) {
+    let Some(all) = track.keys_in_mut(card) else {
+        return false;
+    };
+    if !change(all, near) {
         return false;
     }
     sequence.tidy();
     st.doc.edit_sequence(sequence, false)
-}
-
-/// How a bone's key at `time` eases into the next.
-pub fn set_ease(st: &mut State, id: ObjectId, bone: &str, time: f32, ease: keys::Ease) {
-    change_keys(st, id, |all, near| {
-        let Some(key) = all
-            .get_mut(bone)
-            .and_then(|l| l.iter_mut().find(|k| (k.time - time).abs() <= near))
-        else {
-            return false;
-        };
-        key.ease = ease;
-        true
-    });
-}
-
-/// Moves a bone's key from `from` to `to`, over any key there.
-pub fn move_key(st: &mut State, id: ObjectId, bone: &str, from: f32, to: f32) {
-    let to = st.doc.scene().sequence.snap(to);
-    change_keys(st, id, |all, near| {
-        let Some(key) = all
-            .get(bone)
-            .and_then(|l| l.iter().find(|k| (k.time - from).abs() <= near))
-            .copied()
-        else {
-            return false;
-        };
-        keys::remove(all, bone, from, near);
-        keys::set(all, bone, to, key.edit, near);
-        if let Some(moved) = all
-            .get_mut(bone)
-            .and_then(|l| l.iter_mut().find(|k| (k.time - to).abs() <= near))
-        {
-            moved.ease = key.ease;
-        }
-        true
-    });
 }
 
 /// Takes away a bone's key at `time`.
@@ -256,25 +286,17 @@ pub fn clear_keys(st: &mut State, id: ObjectId) {
     });
 }
 
-/// Keys a bone at the playhead with `edit`, as one step.
-pub fn paste_key(st: &mut State, id: ObjectId, bone: &str, edit: BoneEdit) {
-    let at = now(st);
-    let mut sequence = st.doc.scene().sequence.clone();
-    let near = sequence.near();
-    let name = st.doc.scene().get(id).map(|o| o.name.clone()).unwrap_or_default();
-    keys::set(&mut sequence.track_mut(id, &name).keys, bone, at, edit, near);
-    st.doc.edit_sequence(sequence, false);
-}
-
 /// Sets a value's key (`rk_chara::channels`) at the playhead. With `held`
 /// it joins the step of a drag.
 pub fn write_value(st: &mut State, id: ObjectId, name: &str, value: f32, held: bool) {
-    let at = now(st);
+    let (at, card) = (at(st, id), within(st, id));
     let mut sequence = st.doc.scene().sequence.clone();
     let near = sequence.near();
     let object = st.doc.scene().get(id).map(|o| o.name.clone()).unwrap_or_default();
     let edit = rk_chara::channels::as_edit(value);
-    keys::set(&mut sequence.track_mut(id, &object).keys, name, at, edit, near);
+    if let Some(all) = sequence.track_mut(id, &object).keys_in_mut(card) {
+        keys::set(all, name, at, edit, near);
+    }
     st.doc.edit_sequence(sequence, held);
 }
 
@@ -288,6 +310,12 @@ pub fn bones_to_key(st: &State, id: ObjectId) -> Vec<String> {
     if let Some(bone) = st.pose_bone.clone() {
         return vec![bone];
     }
+    posed(st, id)
+}
+
+/// Every bone a character's pose has an edit or a key for and, while IK
+/// is on, every target.
+pub fn posed(st: &State, id: ObjectId) -> Vec<String> {
     let mut bones: Vec<String> = match st.doc.scene().get(id).map(|o| &o.content) {
         Some(Content::Character {
             pose_layer: Some(l), ..
@@ -300,8 +328,8 @@ pub fn bones_to_key(st: &State, id: ObjectId) -> Vec<String> {
         }
         _ => Vec::new(),
     };
-    if let Some(t) = track(st, id) {
-        bones.extend(t.keys.keys().cloned());
+    if let Some(k) = keys_of(st, id) {
+        bones.extend(k.keys().cloned());
     }
     bones.sort();
     bones.dedup();
@@ -361,14 +389,17 @@ mod tests {
         write(&mut st, her, &neck, turned(20.0), false);
         set_keys(&mut st, her, std::slice::from_ref(&neck));
         let list = |st: &State| st.doc.scene().sequence.track(her).map(|t| t.keys[&neck].clone());
-        // Moved to the playhead, keeping how it eases.
-        set_ease(&mut st, her, &neck, 1.0, keys::Ease::Step);
-        move_key(&mut st, her, &neck, 1.0, 2.5);
+        // Moved along the frames, keeping how it eases.
+        st.anim.selected.insert((her, neck.clone(), 30));
+        crate::timeline::sheet::set_ease(&mut st, keys::Ease::Step);
+        crate::timeline::sheet::retime(&mut st, |_| 75, false);
         let moved = list(&st).unwrap();
         assert_eq!((moved.len(), moved[0].time, moved[0].ease), (1, 2.5, keys::Ease::Step));
-        // Pasted at the playhead on another bone.
+        assert!(st.anim.selected.contains(&(her, neck.clone(), 75)), "still selected");
+        // Copied, and pasted at the playhead on another bone.
+        crate::timeline::sheet::copy(&mut st);
         st.clock = 0.5;
-        paste_key(&mut st, her, "cf_j_head", turned(5.0));
+        crate::timeline::sheet::paste(&mut st, her, Some("cf_j_head"));
         assert_eq!(
             st.doc.scene().sequence.track(her).unwrap().keys["cf_j_head"][0].time,
             0.5
@@ -441,7 +472,7 @@ mod tests {
             &mut st,
             her,
             vec![(neck.clone(), turned(30.0)), ("cf_j_head".to_owned(), turned(10.0))],
-            |content| {
+            |content, _| {
                 if let Content::Character { pose_layer, .. } = content {
                     pose_layer.get_or_insert_with(Default::default).fk_on = true;
                 }

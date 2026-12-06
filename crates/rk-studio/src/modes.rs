@@ -91,6 +91,7 @@ pub const MODES: [Mode; 7] = [
                 &[
                     (icon::COAT_HANGER, "Clothing"),
                     (icon::T_SHIRT, "Outfit"),
+                    (icon::FILE_ARROW_DOWN, "Outfit file"),
                     (icon::SNEAKER, "Shoes"),
                     (icon::DIAMOND, "Accessories"),
                 ],
@@ -109,10 +110,17 @@ pub const MODES: [Mode; 7] = [
                     (icon::TARGET, "Inverse kinematics"),
                     (icon::FLIP_HORIZONTAL, "Mirror pose"),
                     (icon::COPY_SIMPLE, "Copy to other side"),
-                    (icon::FILM_STRIP, "Bake animation"),
+                    (icon::FILM_STRIP, "Pose from animation"),
                 ],
             ),
-            ("Keys", &[(icon::DIAMOND, "Set key"), (icon::TRASH, "Delete key")]),
+            (
+                "Keys",
+                &[
+                    (icon::DIAMOND, "Set key"),
+                    (icon::TRASH, "Delete key"),
+                    (icon::DIAMONDS_FOUR, "New animation"),
+                ],
+            ),
             (
                 "Library",
                 &[
@@ -175,11 +183,12 @@ pub const MODES: [Mode; 7] = [
                 "Clips",
                 &[(icon::FILM_REEL, "Load clip"), (icon::WAVEFORM, "Bake physics")],
             ),
+            ("Show", &[(icon::GHOST, "Onion skin"), (icon::PATH, "Motion trail")]),
         ],
     },
     Mode {
         glyph: icon::FILM_SLATE,
-        name: "Bake",
+        name: "Render",
         sections: &[
             (
                 "Shots",
@@ -189,7 +198,7 @@ pub const MODES: [Mode; 7] = [
                 ],
             ),
             (
-                "Render",
+                "Output",
                 &[(icon::IMAGE, "Still"), (icon::VIDEO, "Video"), (icon::QUEUE, "Queue")],
             ),
             ("Ren'Py", &[(icon::EXPORT, "Export"), (icon::ARROWS_CLOCKWISE, "Sync")]),
@@ -268,5 +277,6 @@ pub fn actions(kind: Kind) -> &'static [Action] {
             (icon::FLIP_HORIZONTAL, "Mirror", false),
         ],
         Kind::Script => &[(icon::PENCIL_SIMPLE, "Open", false), (icon::PLAY, "Run", false)],
+        Kind::Sound => &[],
     }
 }

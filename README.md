@@ -229,6 +229,8 @@ The latest version is 0.3.0, on the
   never changes
 - To build from source, Rust 1.95. `rustup` installs it on its own from
   `rust-toolchain.toml`
+- To build from source on Linux, the ALSA development files too
+  (`libasound2-dev` on Debian and Ubuntu, `alsa-lib` on Arch)
 
 ## Installation
 
@@ -347,6 +349,12 @@ supported yet:
 rk audit --count 200 --threads 2
 ```
 
+Write one of the game's sounds as a WAV file, to listen to it:
+
+```sh
+rk sound decode sound/data/se/h/00/00_00.unity3d khse_04 khse_04.wav
+```
+
 </details>
 
 ## How it works
@@ -439,6 +447,7 @@ the KK_SkinEffects plugin and are under GPL-3.0 as well.
 The interface font, Open Sans, is under the SIL Open Font License 1.1, in
 [LICENSES/OFL-1.1.txt](LICENSES/OFL-1.1.txt).
 
-The Renkatsu repository holds no game files. Starter Content, a separate
+The Renkatsu repository holds no game files, apart from four small
+headers needed to decode the game's sounds. Starter Content, a separate
 download, carries Koikatsu's own vanilla character content, animations,
 maps and default characters, without mods, community cards or voices.

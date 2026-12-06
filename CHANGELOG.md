@@ -4,7 +4,475 @@ Each section is also the text of the matching GitHub release.
 
 ## Unreleased
 
-No release yet. Characters render from the command line and are compared with
+### Added
+
+- Sound: the game's own sounds play, decoded from the game files, with a mixer, and a sound switch, volumes and output device in the play controls' menu
+- Animation sound effects, placed by the game's own rules, and a Sound row on the Timeline
+- Voices from CharaStudio's library with lip sync, and a Voice row on the Timeline
+- Breathing that follows the animation's state
+- Voice lines placed on the Timeline, with English names
+- Accessories per slot, so one slot can be changed without touching the rest
+- Replace character, keeping the whole character or only the body, in the same place and pose
+- Outfit (coordinate) files can be put on a character, whole or by part, and imported from the Import menu
+- Timeline tracks, a curve graph, a time slider, baked clips, motion trails for chosen bones and an onion skin of see-through copies of the character
+- Right-click menus in the viewport, the Outliner, the Content panel and the Timeline, with a reason on every entry that cannot be used
+- The Timeline shows the whole scene: every animation is a card, several in a row, with repeats, holds and rests between them, moved, trimmed, stretched and snapped by hand, with card menus and a Card box in Properties
+- Shift ripple edits, pair groups that move both partners together, baking a card into keys, and an optional blend into a card instead of a cut
+- Double-click a card to edit its animation in depth, with its keys and curves; New animation makes a keyed card of your own
+- Animation sound effects and breathing follow the cards, and a slowed card's sound effects stretch to its speed at their own pitch (Follow speed)
+- A scene sound track: music, ambience and sound cards with fades and volume, from the game's lists or imported WAV and Ogg files
+- Timeline zoom slider, fit button and scrollbar, a Focus switch that dims the other rows, folded rows that show their cards, and eased interactions
+
+### Changed
+
+- The Animator panel is gone: a character's bones and IK targets are rows in the Timeline's name column
+- The strip under the viewport is gone; play, pause and stop sit with the other play controls
+- The Renkatsu tab has a wrench icon, and tabs have a sliding underline
+- Menus, names, feedback and layout follow the design round: an Outliner menu, Render and Output naming, feedback in the status bar, a notice when importing, the Console in the status bar, and chips for folders
+- The Menu bar has an Import submenu, shows which panels are open, and has help items
+- Palettes only list tools that work; the rest are greyed out with a reason
+- Play controls have one lead and one state
+- Properties pages have named tabs, an icon for options, hover help, reset buttons and a note when a search finds nothing
+- The key light row says what it does, and F focuses a folder
+
+### Fixed
+
+- Clothes options, sleeves and the skirt bones of tops follow the game
+- A scene that cannot be read is kept instead of being overwritten
+- Right-clicking a row in the Outliner selects it before its menu opens
+- Replaced clips are dimmed in the Timeline, and keys open their page
+
+## 0.3.0 - 2026-11-25
+
+Renkatsu 0.3.0 poses characters by hand and brings their faces to life. Turn any bone, or move a hand, a foot or the body and let the rest follow; give a character her hands, her expression and where she looks; key all of it on a timeline. The H scenes' effects now follow the BetterPenetration plugin, skirts move on a new cloth solver, and the Properties panel is redone from the ground up.
+
+### Posing by hand
+
+Pose mode has a new tool, the Pose tool (T). Switch on Forward kinematics in its palette and every bone of the selected character gets a handle; click one and turn it with the rotate rings, or type its angles under Animation in Properties. As in CharaStudio, FK has parts that switch on one at a time: hair, neck, breasts, body, each hand and the skirt, and each part has a reset arrow once it has edits.
+
+The easiest way to start is from one of the game's animations. Bake animation keeps the frame on screen as a pose and takes the animation off, so you can fix it from there. Mirror pose flips a whole pose from one side to the other, and Copy to other side copies one arm, leg or IK target onto its twin.
+
+Save pose keeps a pose in the project's Poses folder. Load pose gives one to any character, and so does a double click on it in the Content panel or dropping it on a character in the Outliner.
+
+### Inverse kinematics
+
+Switch on Inverse kinematics in the Pose palette and the character gets CharaStudio's 13 IK targets: red for the body, shoulders, thighs, hands and feet, blue for the elbows and knees. Move one with the Pose tool or the Move tool and the arm, leg or body bends to reach it; turn a hand or a foot with the Rotate tool. The groups switch on one at a time, as in CharaStudio, and FK and IK work together: turn a bone with FK and IK still keeps a hand where it is. Switching IK on keeps the pose the character already has.
+
+The solver is CharaStudio's own, FinalIK's full-body biped, ported line by line and set up from the game's settings. Against poses captured in CharaStudio, every bone lands within a hundredth of a millimetre of where the game puts it. KKPE's Optimize IK is there too, on by default, as KKPE has it.
+
+### Keys and the timeline
+
+Set key in the Pose palette keys the chosen bone or target at the playhead, or every bone and target the pose has. Once a bone has keys, turning it updates its key, so what you see is what plays. Between keys a pose eases smoothly, evenly or holds, set from a key's right-click menu, which also copies, moves and deletes keys. The hands, the face and the skin effects take keys too, each from the small diamond at the end of its row.
+
+The Animator panel lists the character's skeleton and her IK targets, each with its keys, and a ruler to move the playhead. Its play button plays that character's animation on its own while the rest of the scene stands, so it can be watched and edited apart. Its menu saves her keys as an animation of the project and loads one onto another character.
+
+The Timeline panel plays the scene's keys on one clock: go to the start, play and loop, the frame, and the sequence's length and frames per second. Each animated object has a row with its keys. A scene's keys are saved beside it, in a .rkseq file.
+
+### Faces and hands
+
+Each hand takes one of CharaStudio's hand patterns, stepped through with arrows or picked from a list, over whatever the animation does with the fingers. The face takes the game's eyebrow, eye and mouth patterns, each shown as a picture of the character herself, taken straight on in a plain light, with how open the eyes and mouth are, tears, blush, the eyes' highlights and KK_ExpressionControl's eye roll and smaller irises. Expression presets set all of it at once, from ExpressionControl's list, an Ahegao preset, or your own. KK_SkinEffects' levels show on the skin.
+
+The eyes blink as the game blinks them, each character on her own rhythm. Where she looks is set under Expression. Her eyes look ahead, at the camera, away from it, or at any object of the scene: pick another character and she looks him in the face. Her head turns toward the camera too, by the game's own rules and limits, and a new pattern blends in over a second as it does in the game. A neck posed by hand stays as posed. Mouths with the tongue out keep the game's mouth shape, as the main game does, and stay out when chosen during the H scenes.
+
+### H scenes
+
+The H scenes' effects follow the BetterPenetration plugin. A male character links to his partner on his own wherever the game's H position aims him, state by state, or to a partner snapped together with him, and the plugin's settings sit under H Effects on both of them: changing them on either changes the pair's. The shaft follows her body inside as the plugin does in the main game, using the plugin's config from your game folder when there is one, and the mouth and the other places it reaches move with each stroke at the main game's rates. The partners' bodies, fingers included, push the soft bones they meet.
+
+Renkatsu adds its own settings on top. Depth sets how deep each stroke goes, from the animation's own to all the way, and works with any animation, from the game, a mod or your own, since it measures the motion as it plays; she leans in for it while her hands stay where the animation put them. Length sets the shaft's length, Stiffness how straight it stays, and it turns in a smooth curve where the plugin folds it at one joint. Clipping depth sets how far inside her the body keeps it. Pairs play at her height, as the game plays them.
+
+### Skirts and cloth
+
+Skirts move on a new cloth solver that runs on the graphics card. Each skirt gets a kind, tight, pleated, flowing or fixed, guessed from the outfit and changeable on the Renkatsu page, and moves the way that kind should. Skirts come to rest when the character stands still, rest on seats, beds and floors, carry over between poses, and keep legs, arms and the floor out of them; hems no longer catch in a leg, and black folds are mostly gone. A character moved across the scene takes her cloth with her at once. Skirt physics is either Koikatsu's or Renkatsu's, per outfit.
+
+### Properties and the studio
+
+The Properties panel is redone. Each section is a framed group, values with a range are sliders, and levels step. The object's name, its pages as icons, search and the settings share one line at the top, and each page has its title. Search finds a field on any page. Rows that cannot do anything are hidden rather than greyed out, and keys have their own column. Load card and the modules moved from the viewport's header into the Character section.
+
+Panels close from their tab or from their own window once dragged out, and come back from the Window menu. The editor is faster: a scene that stands still no longer recalculates itself every frame, and a pair of characters in an H scene draws about a quarter faster than in 0.2.2.
+
+### Maps and lights
+
+The map's sun turns by hand: press Ctrl+L and drag, or set its heading and elevation under the map's properties. While it turns, a dome in the corner of the view shows where it stands. Directional lamps cast shadows, a selected lamp shows how far it reaches, and light icons show their kind, colour and direction.
+
+Characters added to maps with small rooms, such as the toilets, stay inside the room they start in. Doors close as smoothly as they open.
+
+### The home page and updates
+
+News posts can show pictures, still or moving, and say who wrote them; a post rises over the banner when you open it. Update available now downloads and installs the new version by itself, from the home page or the editor's status bar. Map pictures show as soon as Starter Content: Maps is installed, without a restart.
+
+### Smaller changes
+
+- Scenes are saved as .rkscene files; older scenes move to it on their next save.
+- Properties has one Animation page and one Profile page, which holds Profile, Likes and H traits.
+- Keyframes show as diamonds, as in other animation tools.
+
+### Downloads
+
+- Windows: `Renkatsu-0.3.0-windows-x64-setup.exe`, or `Renkatsu-0.3.0-windows-x64-portable.zip`.
+- Linux: `Renkatsu-0.3.0-linux-x86_64-installer` (make it executable with `chmod +x` and run it), or `Renkatsu-0.3.0-linux-x86_64-portable.tar.gz`.
+
+## 0.2.2 - 2026-11-22
+
+Renkatsu 0.2.2 lights maps and characters together. Lamps light the room and the characters in it and cast shadows, characters shade the map they stand on, and CharaStudio's colour filters, fog, depth of field and sun shafts are there to set the mood. A map's furniture can now be moved, and its doors opened.
+
+### Lights
+
+Lights now come in kinds. The character light is the one CharaStudio has: it has its colour, and either stays fixed in the scene at CharaStudio's angle, turned with two angles of its own, or follows the camera. Beside it you can add directional, point and spot lamps from the Add menu. A lamp lights the characters with a soft toon edge, so its light sits on skin and clothes the way the game's shading does, and it lights the map too. Each lamp says whether it lights the map, the characters or both.
+
+Light groups decide which character light reaches which character. Put a character in a group and she takes that group's character light; a group that no character light reaches leaves her lit by the room alone. Lamps can be limited to groups in the same way, so one character can stand in a spotlight while another stays in the dark.
+
+Shadows come from more places now. Characters cast the map sun's shadow on floors and walls, outdoors and wherever a sunbeam falls through a window. Low things keep their shadows too: benches, desks and a character's legs shade the floor right where they stand. A point or spot lamp with Shadows ticked casts its own shadows, a spot along its cone and a point lamp all around it, so a lamp in a dark room throws a character's shadow on the wall behind her, and her hair and skirt shade her. Two lamps cast shadows at once, as CharaStudio allows two added lights; new lamps start without shadows, since each one costs drawing time.
+
+### Maps
+
+Light intensity, under the map's properties, darkens a map for evening and night scenes. The character light follows it unless you unlink it, so lamps are what light a dark room, and a lamp alone can light a character there. Filter decay keeps a dark room's colours from turning deep red as the light goes down; it starts at half.
+
+A map's movable furniture and props are now objects of the scene, under the map in the Outliner, grouped by kind with a count: a classroom has its 25 desks and 25 chairs. Move, turn, scale or hide them, delete them, or copy them with Ctrl+D, and Reset puts a piece back where the map had it. Clicking a piece in the viewport selects it, and a selected piece gets the blue outline a selected character has: if it shows the outline, it can be moved. The doors that open and close in the game, such as the toilet stalls and the shower doors, have an Open switch. With the Play menu's Map objects on and the scene playing, a door swings open or shut; the live stage's moving lights play too.
+
+Mirrors reflect the room and the characters in the eight maps that have them, from the toilets to the love hotel's mirrored wall. The map's own controls have a place of their own: Map mode in the rail, key 5, holds the time of day, Light intensity, Filter decay, fog, sun shafts, the colour filter and walls that hide.
+
+When a character is added to a map, or a map is added to a scene with characters, she stands on the floor where the camera can see her, even in small rooms such as the toilets, and a saved scene opens with a view of her that no desk is in the way of.
+
+### Effects
+
+Every screen effect lives in the Effects folder of the Outliner: ambient occlusion, bloom, the vignette, the colour filter, fog, depth of field and sun shafts. The colour filter has CharaStudio's 17 filters and their blend, or follows the map's time of day, so evening and night tint the whole picture the way the game does.
+
+Fog has presets, Light haze, Rainy day, Thick fog, Morning mist and Dark night, with how far one sees in metres and a ground mist that hangs near the floor; leaves, grass and glass fog with the rest of the room. Depth of field keeps sharp what the camera turns around, and sun shafts pour from the sun when you look towards it.
+
+### Characters and the viewport
+
+Characters take liquid on the skin and the clothes, at the game's levels.
+
+Only lights and cameras show icons in the viewport now, since everything else can be clicked as itself. The icons shrink with distance, fade behind walls and gather into one when crowded, and Ctrl+H hides them. The camera widens to a 50° lens while you move around and comes back to the 23° framing lens when it focuses on something; Alt and the mouse wheel change the lens in use, with a meter like the fly speed's.
+
+### Downloads
+
+- Windows: `Renkatsu-0.2.2-windows-x64-setup.exe`, or `Renkatsu-0.2.2-windows-x64-portable.zip`.
+- Linux: `Renkatsu-0.2.2-linux-x86_64-installer` (make it executable with `chmod +x` and run it), or `Renkatsu-0.2.2-linux-x86_64-portable.tar.gz`.
+
+## 0.2.1 - 2026-11-19
+
+Renkatsu 0.2.1 offers Starter Content: Maps, so the maps of 0.2.0 work without a Koikatsu install.
+
+### Starter Content: Maps
+
+Starter Content: Maps holds the 42 maps of CharaStudio's list with their pictures: the school's classrooms, hallways, toilets, club rooms and staff room, the gym, the pool and the rooftop, and outside the school the park, the church, the train and the rest. They are the game's own vanilla maps, without mods. The download is 1006 MB, and 1.12 GB once installed.
+
+To get it, open Packages at the bottom of the project selector's side menu and click Download next to Starter Content: Maps. A download that breaks off goes on from where it stopped, and the file is checked against its checksum before it is installed. The package is installed once for your user, and every project can use it.
+
+With it installed, the Maps library lists its maps under the package's name. They work as maps from the game do: a map added to a scene is copied into the project as an .rkmap file, with every time of day, so the project keeps opening with its map even if the package is removed later.
+
+If you have Koikatsu and its folder is set, you do not need this package: the library already lists the game's maps.
+
+### Downloads
+
+- Windows: `Renkatsu-0.2.1-windows-x64-setup.exe`, or `Renkatsu-0.2.1-windows-x64-portable.zip`.
+- Linux: `Renkatsu-0.2.1-linux-x86_64-installer` (make it executable with `chmod +x` and run it), or `Renkatsu-0.2.1-linux-x86_64-portable.tar.gz`.
+
+## 0.2.0 - 2026-11-19
+
+Renkatsu 0.2.0 adds maps: a scene can now stand in one of CharaStudio's maps, at any time of day, instead of on a grey backdrop.
+
+### Maps
+
+The Maps library shows the maps of CharaStudio's list, each with its picture, grouped by place: the school, outside and the rest. A search finds a map by its name. Add, Map puts a map object in the scene, and Change map in the viewport bar, or Import from library in Content, picks which map it is. A scene has one map at a time.
+
+Maps are drawn with what the game baked into them: the light and shadow in their lightmaps, the sun's real-time shadows, the sky dome, foliage, reflections from their reflection probes, normal maps and emission. Each map comes in day, evening and night where the game has them, chosen under Time of day in the viewport bar or in Properties. Rooms have walls that step aside when the camera is outside them, so you can look in from any angle, as in CharaStudio. Hide walls in Properties turns that off.
+
+A map you add is copied into the project's Maps folder as one .rkmap file, which holds its meshes, textures, light and picture, for every time of day. The project then opens with its map on a computer without Koikatsu, and an .rkmap file can be imported from disk with Import from file. A map moves and turns with its object, so a scene can be placed anywhere in it.
+
+Maps come from your Koikatsu install. Starter Content: Maps, which brings them without the game, follows in 0.2.1. What maps do not do yet: characters are lit by the scene's key light, not by the map's sun, and they cast no shadows onto the map. Maps from mods are not read yet.
+
+### Placing objects
+
+Snap to floor, or the End key, drops the selection straight down onto what lies below it: the map's floor or furniture, another character, or the ground when there is no map. A character lands on its feet.
+
+Attach, or the P key, puts an object on another object or on one of a character's bones, such as a hand or the head. An attached object follows that bone while animations play, and Detach puts it back on its own where it is. The Outliner shows what is attached to what, and dragging an object onto another in the Outliner attaches it.
+
+Grid, or the G key, draws a grid on the ground, and moves along the scene's axes snap to it. Frame all, Shift and F, frames the whole scene, and the camera can now focus on any object, not only characters.
+
+### Editor
+
+Loading runs in the background. Characters, maps and the game's content load on their own threads while the window stays responsive, with their progress shown.
+
+The home page of the project selector shows news: posts like this one, and every release with its notes. A post opens in full with a click.
+
+When a new version is out, Install Update downloads it, installs it and starts Renkatsu again on its own.
+
+Male characters show in blue in the Outliner, Content and Properties, as a different kind of card. Content shows characters as tiles with a face shot of each. The parts that clothes uncover are drawn, with Uncensor Selector's choices from the card. Extra outfits keep the names the card gives them. Pantyhose and sheer tights are drawn with their own shaders. Texts across the editor are shorter.
+
+### Downloads
+
+- Windows: `Renkatsu-0.2.0-windows-x64-setup.exe`, or `Renkatsu-0.2.0-windows-x64-portable.zip`.
+- Linux: `Renkatsu-0.2.0-linux-x86_64-installer` (make it executable with `chmod +x` and run it), or `Renkatsu-0.2.0-linux-x86_64-portable.tar.gz`.
+
+## 0.1.8 - 2026-11-18
+
+Renkatsu 0.1.8 moves, rotates and scales objects in the viewport, selects them there, and lets every shortcut be changed.
+
+### Gizmos
+
+- Move, Rotate and Scale (W, E, R) draw gizmos in the style of Unreal Engine 5, for every object, lights included.
+- Global or local axes (X), and the pivot (Z): each object's origin or the centre of the selection. These sit in a block beside the tools while a transform tool is active.
+- Several selected objects move, rotate and scale together.
+- A drag along one axis draws a line across the viewport and shows the amount beside the gizmo.
+- Snap (\) works in steps of your own for moving, rotating, scaling and the grid. Ctrl turns snapping around for one drag.
+- One drag is one undo step. Escape or a right click cancels it.
+
+### Selecting
+
+- A click selects what is under the pointer, Ctrl click adds or takes away, and a drag on empty space selects with a box.
+- Lights and other objects without a body have a small icon to click.
+
+### Editor
+
+- Every action has a key. Help, Keyboard shortcuts (F1) lists them and changes them.
+- View, Show inputs (F8) shows the keys you press and what they did in a corner of the viewport.
+- The Content tree and the Outliner show lines for depth and fold every folder that holds others.
+- An empty folder says so, and a project's empty state shows only while it holds nothing.
+- The Card row in Properties picks from the project's cards.
+- The mode rail lists Game and Story, which are not available yet.
+
+### Downloads
+
+- Windows: `Renkatsu-0.1.8-windows-x64-setup.exe`, or `Renkatsu-0.1.8-windows-x64-portable.zip`.
+- Linux: `Renkatsu-0.1.8-linux-x86_64-installer` (make it executable with `chmod +x` and run it), or `Renkatsu-0.1.8-linux-x86_64-portable.tar.gz`.
+
+### Known problems
+
+- Snap to floor and the grid are in the bar but do nothing yet.
+- A selected character is not highlighted in the viewport.
+- Characters cannot be posed by hand yet (FK and IK).
+- Moving and deleting files in Content cannot be undone.
+- Koikatsu Sunshine content is not supported.
+
+Renkatsu is meant for adults. If it is useful to you, you can support it on [Ko-fi](https://ko-fi.com/mihnea8848).
+
+## 0.1.7 - 2026-11-17
+
+Renkatsu 0.1.7 keeps who a character is, not only how it looks.
+
+### Character profiles
+
+- A character in the scene now shows its card's profile in Properties, under
+  pages of its own: name, nickname, personality, voice pitch, birthday, blood
+  type, club and traits; what it likes; and its H traits, with what it refuses
+  and where it is weakest. A male card shows aggressiveness, diligence and
+  kindness in place of the rest.
+- Anything changed there stays in the scene for that character. The card on
+  disk is never written, and each page has its own way back to the card's
+  values.
+- Traits and likes take entries of your own, beyond the game's, marked with a
+  star.
+
+### Animations
+
+- The nine groups the H scenes list sit under one H Animations row in the
+  import window, with their groups and categories a step further in, so
+  CharaStudio's own groups are what the list opens on.
+- Which sheet lists an animation is read from the game's own data, so this
+  works from a Koikatsu folder, from Starter Content and from a mod, and
+  animation files carry it with them.
+
+### Editor
+
+- An empty folder in Content says what belongs in it and offers the two ways
+  to put something there.
+
+### Upgrading
+
+Projects and scenes made with 0.1.6 open unchanged. Starter Content is the
+same download as before; nothing needs reinstalling.
+
+## 0.1.6 - 2026-11-17
+
+Renkatsu 0.1.6 lists the rest of the game's animations and names them in English.
+
+### Animations
+
+- The animation list reads every list Koikatsu ships, not only part of them. With a Koikatsu folder the editor lists 5728 animations instead of 2584, in the same groups and categories CharaStudio puts them in.
+- The names of the new groups, categories and animations are translated like the rest of the list, so nothing shows in Japanese any more.
+- An animation whose bundle the install lacks is still left out, as the game leaves it out.
+
+### Starter Content
+
+- Starter Content: Poses is now Starter Content: Animations & Poses and carries 3860 animations instead of 716, so a PC without Koikatsu gets the same list the game gives.
+- It is a larger download than before: 648 MB, and 898 MB once installed.
+- The package takes the bundles its own list points at, so every animation it lists has a bundle to play.
+
+### Upgrading
+
+The new Starter Content archive is a separate download on the starter-content-1 release. Install it from Window, Packages to get the added animations without a Koikatsu folder. Projects made with 0.1.5 open unchanged.
+
+## 0.1.5 - 2026-11-17
+
+Renkatsu 0.1.5 makes animations part of the project, with an importer that previews them, and adds context menus.
+
+### Animations
+
+- What CharaStudio calls Anime are now Animations, static or moving. Poses is kept for hand made poses, which come with FK and IK.
+- A project keeps its own animations. Content, Animations shows the project's, and when there are none it offers Import from file and Import from package.
+- The importer lists sources (Koikatsu, packages, mods), groups and categories with counts, a search and a static or moving filter, and plays the highlighted animation on the selected character in a live preview.
+- Imported animations are copied into the project as `.rkanim` files, so a project plays them on a PC without the package or Koikatsu.
+- Packages can add their own groups and categories, or add to existing ones by name. See [docs/packages.md](https://github.com/Mihnea8848/renkatsu/blob/main/docs/packages.md).
+- A character's Properties picks its animation from the project's.
+
+### Editor
+
+- Right click menus in Content (rename, duplicate, copy, cut, paste, move, new folder, import here, apply, set as icon, show in file manager, delete) and in the Outliner (focus, apply animation, rename, duplicate, copy, cut, paste, hide, select children, add child folder, unparent, delete). Ctrl click selects several objects. Renamed and moved files stay linked in the scenes that use them.
+- Clothing is in the Character palette, above Outfit. The character's bar keeps Load card and Modules.
+- Number fields take typed values after a click; Enter keeps the value, Escape cancels.
+- Selected text stays readable, and flying the camera is slower.
+
+### Downloads
+
+- Windows: `Renkatsu-0.1.5-windows-x64-setup.exe`, or `Renkatsu-0.1.5-windows-x64-portable.zip`.
+- Linux: `Renkatsu-0.1.5-linux-x86_64-installer` (make it executable with `chmod +x` and run it), or `Renkatsu-0.1.5-linux-x86_64-portable.tar.gz`.
+
+### Known problems
+
+- Characters cannot be posed by hand yet (FK and IK come next).
+- Pushup does not react yet when clothing is toggled.
+- Moving and deleting files in Content cannot be undone.
+- Koikatsu Sunshine content is not supported.
+
+Renkatsu is meant for adults. If it is useful to you, you can support it on [Ko-fi](https://ko-fi.com/mihnea8848).
+
+## 0.1.4 - 2026-11-17
+
+Renkatsu 0.1.4 dresses and poses characters as CharaStudio does.
+
+### Clothing
+
+- Each clothing category (top, bottom, bra, underwear, gloves, pantyhose, socks, shoes) can be on, half off or off, with the game's own rules: which states a piece has, and which pieces pull others along (a one-piece top takes the bottom with it, shoes come off with their heels).
+- A character's Properties has a Clothing section, with all on, all half off and all off. The state is saved with the scene and can be undone.
+
+### Poses and animations
+
+- The game's 716 poses and animations, in CharaStudio's own groups and categories, with a static or dynamic filter. Apply one from Content, Poses, or from a character's Properties, with speed, start and looping.
+- Play, pause and stop now drive the whole scene: animations and physics together.
+- Animation lists from your mods and packages add their own groups and categories, as in CharaStudio.
+
+### Packages
+
+- Starter Content: Poses brings the game's poses and animations without a Koikatsu install (156 MB). Window, Packages offers it.
+- `rk package new` and `rk package build` make your own packages, with zipmods, bundles and cards. See [docs/packages.md](https://github.com/Mihnea8848/renkatsu/blob/main/docs/packages.md).
+
+### Downloads
+
+- Windows: `Renkatsu-0.1.4-windows-x64-setup.exe`, or `Renkatsu-0.1.4-windows-x64-portable.zip`.
+- Linux: `Renkatsu-0.1.4-linux-x86_64-installer` (make it executable with `chmod +x` and run it), or `Renkatsu-0.1.4-linux-x86_64-portable.tar.gz`.
+
+### Known problems
+
+- Characters cannot be posed by hand yet (FK and IK come next), and community pose files cannot be imported yet.
+- Cards that use mods need those mods, which come with a Koikatsu install.
+- Koikatsu Sunshine content is not supported.
+
+Renkatsu is meant for adults. If it is useful to you, you can support it on [Ko-fi](https://ko-fi.com/mihnea8848).
+
+## 0.1.3 - 2026-11-16
+
+Renkatsu 0.1.3 brings the full CharaStudio look without a Koikatsu install, and tells you when a new version is out.
+
+### Fixed
+
+- Without Koikatsu, 0.1.2 drew the CharaStudio look without its colour filter, so characters still looked pale. The colour table comes from the game's Studio files, which Starter Content did not carry. Starter Content: Characters & Clothing 1.1.0 carries them (about 1 MB more).
+- The viewport keeps its plain grey background when the scene has no map. The CharaStudio effects stay on the characters.
+
+### New
+
+- Renkatsu checks GitHub at start for a newer version and shows it in the project selector and the status bar; a click opens the release page. Preferences can turn this off. Nothing about you is sent.
+- The Packages window matches the rest of the editor, with one line per package, its version and size, and an orange note when an update is available.
+- New scenes' key light starts at intensity 0.85.
+- Starter Content's first package is now called Characters & Clothing, since it holds every vanilla clothing item and accessory too.
+
+### Updating
+
+- Install 0.1.3 over 0.1.2 with the installer for your system.
+- If Starter Content 1.0.0 is installed, open Window, Packages and choose Update.
+
+### Downloads
+
+- Windows: `Renkatsu-0.1.3-windows-x64-setup.exe`, or `Renkatsu-0.1.3-windows-x64-portable.zip`.
+- Linux: `Renkatsu-0.1.3-linux-x86_64-installer` (make it executable with `chmod +x` and run it), or `Renkatsu-0.1.3-linux-x86_64-portable.tar.gz`.
+
+Both installers can download Starter Content on the way.
+
+If Renkatsu is useful to you, you can support it on [Ko-fi](https://ko-fi.com/mihnea8848).
+
+## 0.1.2 - 2026-11-16
+
+Renkatsu 0.1.2 makes characters look as they do in CharaStudio, and works without a Koikatsu install.
+
+### The CharaStudio look
+
+CharaStudio puts four screen effects on its camera by default: ambient occlusion, bloom, a colour filter and a vignette. Renkatsu now draws them, ported from the game's own code and shaders with the game's own settings. Characters no longer look pale: on 41 reference cards, pictures match CharaStudio's at 99.0% for the full body and 99.4% for the face, from about 90% before.
+
+### Starter Content
+
+- Starter Content: Characters is Koikatsu's own vanilla character content: every body, face, hair style, clothing item and accessory, with the official updates, and the game's default characters. No mods, community cards, voices or H content.
+- With it, Renkatsu works without Koikatsu: new projects start with Renkatsu-Chan, and characters can be imported from it.
+- Renkatsu Studio offers it in the project selector when there is no Koikatsu folder, and in Window, Packages, where packages are downloaded, checked, updated and removed. It is 795 MB to download, from the [Starter Content 1](https://github.com/Mihnea8848/renkatsu/releases/tag/starter-content-1) release.
+- File, Import from a package and the Content browser's "From a package" import its characters into a project.
+
+### Installers
+
+- Windows: `Renkatsu-0.1.2-windows-x64-setup.exe`. It can download Starter Content during setup. `Renkatsu-0.1.2-windows-x64-portable.zip` runs without installing.
+- Linux: `Renkatsu-0.1.2-linux-x86_64-installer` installs Renkatsu Studio for your user, with an application menu entry, an optional desktop shortcut and an `uninstall.sh`, and can download Starter Content on the way. Make it executable (`chmod +x`) and run it. `Renkatsu-0.1.2-linux-x86_64-portable.tar.gz` holds the same programs with an `install.sh`.
+
+Both include the `rk` command line tools.
+
+### Also
+
+- The project selector and Preferences set the Koikatsu folder, which is optional.
+- Interface text uses Open Sans on every system, and Japanese names draw with a system Japanese font.
+
+### Known problems
+
+- Characters stand in a T-pose. Posing comes next.
+- Cards that use mods need those mods, which come with a Koikatsu install.
+- CharaStudio's depth of field, fog and sun shafts (off by default) are not drawn yet.
+- Koikatsu Sunshine content is not supported.
+
+If Renkatsu is useful to you, you can support it on [Ko-fi](https://ko-fi.com/mihnea8848).
+
+## 0.1.1 - 2026-11-16
+
+Renkatsu 0.1.1 brings Renkatsu Studio, the editor, with installers for Windows and Linux.
+
+### Renkatsu Studio
+
+- A project selector opens first: recent projects as tiles or a list, with each project's icon or a picture of its last scene, its scene and character counts, and New project and Open project.
+- Projects are folders you can move or copy: a readable `<name>.rkproj` file and the folders Characters, Poses, Maps, Items, Scenes, Renders and Mods. New projects can start with Renkatsu-Chan, the game's default character.
+- Importing a card copies it into the project together with every mod it needs, after showing how many mods and how much space that takes. The project's own mods are used when it opens, with Sideloader's rule that the newest version wins.
+- A scene with an Outliner, Properties and a Content browser: several characters, the key light, folders, undo and redo, rename, hide, duplicate and delete. Moving a character or changing its outfit and shoes shows at once.
+- A live viewport that keeps up with the display's refresh rate, with physics, Unity style navigation, and eased focus and reset. Characters are skinned on the GPU.
+- The window draws its own title bar and border, after Unreal Engine 5's dark look.
+
+### Downloads
+
+- Windows: `Renkatsu-0.1.1-windows-x64-setup.exe` installs Renkatsu Studio with a Start menu entry. `Renkatsu-0.1.1-windows-x64-portable.zip` runs without installing.
+- Linux: `Renkatsu-0.1.1-linux-x86_64.AppImage` runs after `chmod +x`. `Renkatsu-0.1.1-linux-x86_64.tar.gz` holds the same programs with `install.sh`, which adds Renkatsu Studio to the application menu.
+
+Both include the `rk` command line tools.
+
+### Koikatsu
+
+Renkatsu runs without Koikatsu. To use Koikatsu characters, choose your Koikatsu folder in the project selector ("Add Koikatsu folder") or in Edit, Preferences. Renkatsu only reads it and never changes it.
+
+### Known problems
+
+- Characters stand in a T-pose. Posing comes next.
+- CharaStudio's screen effects (ambient occlusion, bloom, vignette, colour filter) are not drawn yet, so characters look paler than in the game. This is the main work for 0.1.2.
+- Characters need a Koikatsu install for now.
+- Koikatsu Sunshine content is not supported.
+
+If Renkatsu is useful to you, you can support it on [Ko-fi](https://ko-fi.com/mihnea8848).
+
+## 0.1.0 - 2026-11-16
+
+Characters render from the command line and are compared with
 captures from CharaStudio.
 
 ### Added

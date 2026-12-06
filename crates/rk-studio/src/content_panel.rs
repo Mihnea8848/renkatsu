@@ -31,9 +31,11 @@ pub struct DragFile(pub String);
 fn folder_kind(top: &str) -> (Kind, &'static str) {
     match top {
         project::CHARACTERS => (Kind::Character, "This project has no characters yet"),
+        project::OUTFITS => (Kind::Outfit, "This project has no outfits yet"),
         project::ANIMATIONS => (Kind::Animation, "This project has no animations yet"),
         project::POSES => (Kind::Pose, "This project has no poses yet"),
         crate::maps::MAPS => (Kind::Map, "This project has no maps yet"),
+        project::SOUNDS => (Kind::Sound, "This project has no sounds yet"),
         "Items" => (Kind::Item, "Not available yet"),
         project::SCENES => (Kind::Scene, "This folder is empty"),
         "Renders" => (Kind::Camera, "This project has no renders yet"),
@@ -49,6 +51,8 @@ struct Asks {
     open: Option<String>,
     /// A file to select.
     select: Option<String>,
+    /// The tiles in the order they are shown, for a Shift click's range.
+    order: Vec<String>,
     /// A file or folder to start renaming.
     rename: Option<String>,
     /// The renaming was asked for in the folder tree, so its field shows
@@ -83,6 +87,12 @@ fn import_items(ui: &mut Ui, k: &Look, top: &str, asks: &mut Asks) {
             }
             ui.separator();
         }
+        project::OUTFITS => {
+            if widgets::menu_item(ui, k, icon::DOWNLOAD_SIMPLE, "Import outfit here", "", true) {
+                asks.commands.push(Command::ImportOutfit);
+            }
+            ui.separator();
+        }
         project::ANIMATIONS => {
             if widgets::menu_item(ui, k, icon::FILE, "Import from file here", "", true) {
                 asks.commands.push(Command::ImportAnimationFile);
@@ -98,6 +108,12 @@ fn import_items(ui: &mut Ui, k: &Look, top: &str, asks: &mut Asks) {
             }
             if widgets::menu_item(ui, k, icon::BOOKS, "Import from library", "", true) {
                 asks.commands.push(Command::MapLibrary);
+            }
+            ui.separator();
+        }
+        project::SOUNDS => {
+            if widgets::menu_item(ui, k, icon::FILE, "Import sound here", "", true) {
+                asks.commands.push(Command::ImportSoundFile);
             }
             ui.separator();
         }
@@ -142,9 +158,37 @@ fn folder_menu(ui: &mut Ui, k: &Look, st: &State, folder: &str, asks: &mut Asks)
     }
     if content::changeable(folder) {
         ui.separator();
-        if widgets::menu_item(ui, k, icon::TRASH, "Delete", "", true) {
-            asks.file(FileOp::Delete(folder.to_owned()));
+        let text = delete_label(with_selection(st, folder).len());
+        if widgets::menu_item(ui, k, icon::TRASH, &text, "", true) {
+            for item in with_selection(st, folder) {
+                asks.file(FileOp::Delete(item));
+            }
         }
+    }
+}
+
+/// Whether a tile is selected, noting it in the order the tiles show.
+fn picked(st: &State, rel: &str, asks: &mut Asks) -> bool {
+    asks.order.push(rel.to_owned());
+    st.assets.iter().any(|a| a == rel) || st.asset.as_deref() == Some(Path::new(rel))
+}
+
+/// What an action on `rel` acts on: the whole selection when `rel` is
+/// part of one, else `rel` alone.
+/// The Delete item's name, with how many go when it is more than one.
+fn delete_label(count: usize) -> String {
+    if count > 1 {
+        format!("Delete {count} items")
+    } else {
+        "Delete".to_owned()
+    }
+}
+
+fn with_selection(st: &State, rel: &str) -> Vec<String> {
+    if st.assets.len() > 1 && st.assets.iter().any(|a| a == rel) {
+        st.assets.clone()
+    } else {
+        vec![rel.to_owned()]
     }
 }
 
@@ -171,7 +215,7 @@ fn move_menu(ui: &mut Ui, k: &Look, st: &State, rel: &str, asks: &mut Asks) {
         }
         ui.separator();
         if widgets::menu_item(ui, k, icon::FOLDER_SIMPLE_PLUS, "New folder", "", true) {
-            asks.file(FileOp::NewFolder(content::parent(rel).to_owned()));
+            asks.file(FileOp::IntoNewFolder(with_selection(st, rel)));
         }
     });
 }
@@ -186,6 +230,11 @@ fn file_menu(ui: &mut Ui, k: &Look, st: &State, rel: &str, asks: &mut Asks) {
             asks.commands.push(Command::AddCard(PathBuf::from(rel)));
         }
         project::CHARACTERS => {}
+        project::OUTFITS
+            if png && widgets::menu_item(ui, k, Kind::Outfit.glyph(), "Put on selected character", "", character) =>
+        {
+            asks.commands.push(Command::PutOn(rel.to_owned()));
+        }
         project::POSES
             if is_pose(rel) && widgets::menu_item(ui, k, icon::PLAY, "Apply to selected character", "", character) =>
         {
@@ -221,7 +270,8 @@ fn file_menu(ui: &mut Ui, k: &Look, st: &State, rel: &str, asks: &mut Asks) {
         asks.file(FileOp::SetIcon(rel.to_owned()));
     }
     ui.separator();
-    if widgets::menu_item(ui, k, icon::PENCIL_SIMPLE, "Rename", "", true) {
+    let single = with_selection(st, rel).len() == 1;
+    if widgets::menu_item_why(ui, k, icon::PENCIL_SIMPLE, "Rename", "", single, "One at a time") {
         asks.rename = Some(rel.to_owned());
     }
     if widgets::menu_item(ui, k, icon::COPY, "Duplicate", "", true) {
@@ -244,8 +294,11 @@ fn file_menu(ui: &mut Ui, k: &Look, st: &State, rel: &str, asks: &mut Asks) {
         asks.file(FileOp::Reveal(rel.to_owned()));
     }
     ui.separator();
-    if widgets::menu_item(ui, k, icon::TRASH, "Delete", "", true) {
-        asks.file(FileOp::Delete(rel.to_owned()));
+    let text = delete_label(with_selection(st, rel).len());
+    if widgets::menu_item(ui, k, icon::TRASH, &text, "", true) {
+        for item in with_selection(st, rel) {
+            asks.file(FileOp::Delete(item));
+        }
     }
 }
 
@@ -274,7 +327,7 @@ fn renaming(ui: &mut Ui, k: &Look, st: &mut State, rel: &str, rect: Rect, in_tre
 
 /// What is being dragged over `rect`, when it can be moved into `folder`:
 /// a file or a card of the same project folder.
-fn drop_into(ui: &Ui, k: &Look, rect: Rect, folder: &str, asks: &mut Asks) {
+fn drop_into(ui: &Ui, k: &Look, rect: Rect, folder: &str, selected: &[String], asks: &mut Asks) {
     let dragged = if crate::panels::dragged_over::<DragFile>(ui, rect) {
         egui::DragAndDrop::payload::<DragFile>(ui.ctx()).map(|f| f.0.clone())
     } else if crate::panels::dragged_over::<DragCard>(ui, rect) {
@@ -289,7 +342,22 @@ fn drop_into(ui: &Ui, k: &Look, rect: Rect, folder: &str, asks: &mut Asks) {
     ui.painter()
         .rect_stroke(rect, 0.0, Stroke::new(1.0, k.t.select_bright), StrokeKind::Inside);
     if ui.input(|i| i.pointer.any_released()) {
-        asks.file(FileOp::Move(rel, folder.to_owned()));
+        // A tile of several selected brings the others along, those that
+        // can go there: of the same project folder, not the folder itself
+        // or one it lies in.
+        let all: Vec<String> = if selected.contains(&rel) {
+            selected.to_vec()
+        } else {
+            vec![rel]
+        };
+        for item in all {
+            let fits = content::top(&item) == content::top(folder)
+                && content::parent(&item) != folder
+                && !in_open(folder, &item);
+            if fits {
+                asks.file(FileOp::Move(item, folder.to_owned()));
+            }
+        }
     }
 }
 
@@ -329,6 +397,25 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                     }
                 }
             }
+            project::OUTFITS => {
+                if flat_button(ui, k, Some(icon::DOWNLOAD_SIMPLE), "Import outfit", false, false).clicked() {
+                    asks.commands.push(Command::ImportOutfit);
+                }
+                let outfit = st.asset.clone().filter(|a| slashes(a).to_lowercase().ends_with(".png"));
+                let wear = flat_button(ui, k, Some(Kind::Outfit.glyph()), "Put on", false, false);
+                let wear = if outfit.is_none() {
+                    wear.on_hover_text("No outfit selected")
+                } else if !character_chosen(st) {
+                    wear.on_hover_text("No character selected")
+                } else {
+                    wear
+                };
+                if wear.clicked() && character_chosen(st) {
+                    if let Some(outfit) = outfit {
+                        asks.commands.push(Command::PutOn(slashes(&outfit)));
+                    }
+                }
+            }
             project::ANIMATIONS => animation_tools(ui, k, st, &mut asks),
             crate::maps::MAPS => {
                 if flat_button(ui, k, Some(icon::FILE), "Import from file", false, false).clicked() {
@@ -349,6 +436,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                         asks.commands.push(Command::AddMap(map));
                     }
                 }
+            }
+            project::SOUNDS if flat_button(ui, k, Some(icon::FILE), "Import sound", false, false).clicked() => {
+                asks.commands.push(Command::ImportSoundFile);
             }
             _ => {}
         }
@@ -412,12 +502,14 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     let ground = ui.interact(grid, ui.id().with("content ground"), Sense::click());
     if ground.clicked() {
         st.asset = None;
+        st.assets.clear();
     }
     ground.context_menu(|ui| folder_menu(ui, k, st, &open, &mut asks));
     let mut area = ui.new_child(UiBuilder::new().max_rect(grid));
     area.set_clip_rect(grid.intersect(ui.clip_rect()));
     match top {
         project::CHARACTERS => cards(&mut area, k, st, grid, &open, empty_note, &mut asks),
+        project::OUTFITS => outfits(&mut area, k, st, grid, &open, empty_note, &mut asks),
         project::ANIMATIONS => animations(&mut area, k, st, grid, &open, &mut asks),
         crate::maps::MAPS => maps(&mut area, k, st, grid, &open, &mut asks),
         _ => files(&mut area, k, st, grid, &open, kind, empty_note, &mut asks),
@@ -440,9 +532,32 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     if let Some(folder) = asks.open.take() {
         st.go_to_folder(&folder);
         st.asset = None;
+        st.assets.clear();
     }
     if let Some(rel) = asks.select.take() {
-        st.asset = Some(PathBuf::from(rel));
+        let (ctrl, shift) = ui.input(|i| (i.modifiers.command, i.modifiers.shift));
+        let anchor = st.asset.as_deref().map(slashes);
+        let at = |r: &str| asks.order.iter().position(|o| o == r);
+        match (shift, anchor.as_deref().and_then(at), at(&rel)) {
+            // Shift: everything from the last click to this one.
+            (true, Some(a), Some(b)) => st.assets = asks.order[a.min(b)..=a.max(b)].to_vec(),
+            _ if ctrl => {
+                if st.assets.is_empty() {
+                    st.assets.extend(anchor);
+                }
+                if let Some(i) = st.assets.iter().position(|o| *o == rel) {
+                    st.assets.remove(i);
+                } else {
+                    st.assets.push(rel.clone());
+                }
+            }
+            // A right click on a tile already selected keeps the others.
+            _ if st.assets.contains(&rel) && ui.input(|i| i.pointer.secondary_released()) => {}
+            _ => st.assets = vec![rel.clone()],
+        }
+        if !shift {
+            st.asset = Some(PathBuf::from(rel));
+        }
     }
     if let Some(rel) = asks.rename.take() {
         st.content_renaming = Some((rel.clone(), content::stem(&rel).to_owned()));
@@ -633,7 +748,7 @@ fn folder_row(
         label(&clip, k, Pos2::new(x + 14.0, row.center().y), name, color);
     }
     if !project {
-        drop_into(ui, k, row, rel, asks);
+        drop_into(ui, k, row, rel, &st.assets.clone(), asks);
         let asked = asks.rename.is_some();
         resp.context_menu(|ui| folder_menu(ui, k, st, rel, asks));
         if !asked && asks.rename.is_some() {
@@ -736,8 +851,6 @@ enum Thumb {
     Image(egui::TextureId, Rect),
     /// An icon in the kind's colour.
     Glyph(&'static str, Color32),
-    /// A folder: its icon fills the tile, with no frame.
-    Folder,
 }
 
 /// The side of a tile's square. Every kind shows at this size, as in
@@ -826,19 +939,6 @@ fn draw_tile(
     {
         let p = ui.painter();
         match thumb {
-            Thumb::Folder => {
-                if on || resp.hovered() {
-                    p.rect_filled(picture, k.radius(), if on { t.control } else { t.row_hover });
-                }
-                glyph(
-                    p,
-                    k,
-                    picture.center(),
-                    icon::FOLDER_SIMPLE,
-                    picture.width() * 0.72,
-                    color,
-                );
-            }
             Thumb::Image(id, uv) => {
                 p.rect_filled(picture, 0.0, t.input);
                 p.image(id, picture, uv, Color32::WHITE);
@@ -848,19 +948,17 @@ fn draw_tile(
                 glyph(p, k, picture.center(), g, picture.width() * 0.42, tint);
             }
         }
-        if !matches!(thumb, Thumb::Folder) {
-            // The type colour along the picture's foot, as Unreal's tiles.
-            p.rect_filled(
-                Rect::from_min_max(Pos2::new(picture.left(), picture.bottom() - 2.0), picture.max),
-                0.0,
-                color,
-            );
-            if on {
-                p.rect_stroke(picture, 0.0, Stroke::new(1.0, t.select), StrokeKind::Outside);
-                p.rect_stroke(picture, 0.0, Stroke::new(1.0, t.select), StrokeKind::Inside);
-            } else if resp.hovered() {
-                p.rect_stroke(picture, 0.0, Stroke::new(1.0, t.hover), StrokeKind::Inside);
-            }
+        // The type colour along the picture's foot, as Unreal's tiles.
+        p.rect_filled(
+            Rect::from_min_max(Pos2::new(picture.left(), picture.bottom() - 2.0), picture.max),
+            0.0,
+            color,
+        );
+        if on {
+            p.rect_stroke(picture, 0.0, Stroke::new(1.0, t.select), StrokeKind::Outside);
+            p.rect_stroke(picture, 0.0, Stroke::new(1.0, t.select), StrokeKind::Inside);
+        } else if resp.hovered() {
+            p.rect_stroke(picture, 0.0, Stroke::new(1.0, t.hover), StrokeKind::Inside);
         }
     }
     let name_rect = Rect::from_min_size(
@@ -893,37 +991,72 @@ fn draw_tile(
     }
 }
 
-/// A folder inside the open one, as a tile. A double click opens it, and
-/// files dropped on it go into it.
-fn folder_tile(ui: &mut Ui, k: &Look, st: &mut State, cell: Rect, rel: &str, asks: &mut Asks) {
-    let resp = ui.interact(cell, ui.id().with(("folder tile", rel)), Sense::click());
-    if resp.clicked() || resp.secondary_clicked() {
-        asks.select = Some(rel.to_owned());
+/// The folders inside the open one, as a slim row of chips above its
+/// tiles. A double click opens one, and files dropped on it go into it.
+fn folder_chips(ui: &mut Ui, k: &Look, st: &mut State, inside: &[String], asks: &mut Asks) {
+    if inside.is_empty() {
+        return;
     }
-    if resp.double_clicked() {
-        asks.open = Some(rel.to_owned());
+    let t = &k.t;
+    let (gap, height) = (6.0, k.field());
+    let widths: Vec<f32> = inside
+        .iter()
+        .map(|rel| widgets::flat_width(ui, k, Some(icon::FOLDER_SIMPLE), content::leaf(rel), false))
+        .collect();
+    // The chips' places, going to a new line where the row ends.
+    let left = ui.max_rect().left() + 10.0;
+    let right = ui.max_rect().right() - 10.0;
+    let mut at = Vec2::ZERO;
+    let mut places = Vec::new();
+    for w in &widths {
+        if at.x > 0.0 && left + at.x + w > right {
+            at = Vec2::new(0.0, at.y + height + gap);
+        }
+        places.push(at);
+        at.x += w + gap;
     }
-    let on = st.asset.as_deref() == Some(Path::new(rel));
-    drop_into(ui, k, cell, rel, asks);
-    let text = TileText {
-        rel,
-        name: content::leaf(rel),
-        caption: "Folder",
-        caption_color: None,
-    };
-    draw_tile(
-        ui,
-        k,
-        st,
-        cell,
-        &resp,
-        on,
-        Thumb::Folder,
-        Kind::Folder.color(),
-        text,
-        asks,
-    );
-    resp.context_menu(|ui| folder_menu(ui, k, st, rel, asks));
+    let (space, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), at.y + height + 17.0), Sense::hover());
+    for ((rel, w), at) in inside.iter().zip(&widths).zip(places) {
+        let rect = Rect::from_min_size(Pos2::new(left, space.top() + 8.0) + at, Vec2::new(*w, height));
+        let resp = ui.interact(rect, ui.id().with(("folder chip", rel)), Sense::click_and_drag());
+        if content::changeable(rel) {
+            resp.dnd_set_drag_payload(DragFile(rel.clone()));
+        }
+        if resp.clicked() || resp.secondary_clicked() {
+            asks.select = Some(rel.clone());
+        }
+        if resp.double_clicked() {
+            asks.open = Some(rel.clone());
+        }
+        let on = picked(st, rel, asks);
+        drop_into(ui, k, rect, rel, &st.assets.clone(), asks);
+        let p = ui.painter();
+        let (fill, line) = match (on, resp.hovered()) {
+            (true, _) => (t.select, t.select),
+            (false, true) => (t.control, t.border),
+            _ => (t.input, t.border),
+        };
+        widgets::boxed(p, rect, k.radius(), fill, line);
+        let color = if on { Color32::WHITE } else { t.text };
+        let tint = if on { Color32::WHITE } else { Kind::Folder.color() };
+        glyph(
+            p,
+            k,
+            Pos2::new(rect.left() + 16.0, rect.center().y),
+            icon::FOLDER_SIMPLE,
+            16.0,
+            tint,
+        );
+        label(
+            p,
+            k,
+            Pos2::new(rect.left() + 30.0, rect.center().y),
+            content::leaf(rel),
+            color,
+        );
+        resp.context_menu(|ui| folder_menu(ui, k, st, rel, asks));
+    }
+    hair_h(ui.painter(), space.left(), space.right(), space.bottom() - 1.0, t.line);
 }
 
 /// What lies in the open folder: right inside it, or anywhere below it
@@ -941,6 +1074,7 @@ fn cards(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, empty: &
     let search = st.content_search.trim().to_lowercase();
     let searching = !search.is_empty();
     let inside = if searching { Vec::new() } else { subfolders(st, open) };
+    folder_chips(ui, k, st, &inside, asks);
     let cards: Vec<crate::library::Entry> = st
         .library
         .characters
@@ -973,12 +1107,8 @@ fn cards(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, empty: &
     // Face shots are taken a little darker than the panel they sit on.
     let panel = k.t.panel;
     st.library.backdrop = [panel.r(), panel.g(), panel.b()].map(|c| (f32::from(c) * 0.85).round() as u8);
-    tile_grid(ui, k, "cards", inside.len() + cards.len(), |ui, i, cell| {
-        if let Some(rel) = inside.get(i) {
-            folder_tile(ui, k, st, cell, rel, asks);
-            return;
-        }
-        let card = &cards[i - inside.len()];
+    tile_grid(ui, k, "cards", cards.len(), |ui, i, cell| {
+        let card = &cards[i];
         let rel = slashes(&card.file);
         let name = card.name.as_str();
         let resp = ui
@@ -991,7 +1121,7 @@ fn cards(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, empty: &
         if resp.double_clicked() {
             asks.commands.push(Command::AddCard(card.file.clone()));
         }
-        let on = st.asset.as_ref() == Some(&card.file);
+        let on = picked(st, &rel, asks);
         let thumb = match st.library.thumb(ui.ctx(), &card.path) {
             Some(tex) => Thumb::Image(tex.id(), square_uv(tex.size())),
             None => Thumb::Glyph(kind.glyph(), k.t.hover),
@@ -1008,6 +1138,64 @@ fn cards(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, empty: &
     });
 }
 
+/// The project's outfit files in the open folder, as tiles of their own
+/// pictures under the names they give.
+fn outfits(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, empty: &str, asks: &mut Asks) {
+    let search = st.content_search.trim().to_lowercase();
+    let searching = !search.is_empty();
+    let inside = if searching { Vec::new() } else { subfolders(st, open) };
+    folder_chips(ui, k, st, &inside, asks);
+    let outfits: Vec<crate::library::Outfit> = st
+        .library
+        .outfits
+        .iter()
+        .filter(|o| shown_in(content::parent(&slashes(&o.file)), open, searching))
+        .filter(|o| {
+            !searching || o.name.to_lowercase().contains(&search) || slashes(&o.file).to_lowercase().contains(&search)
+        })
+        .cloned()
+        .collect();
+    if outfits.is_empty() && inside.is_empty() {
+        if searching {
+            note(ui, k, grid, "No outfit matches the search");
+        } else if !bare(st, project::OUTFITS) {
+            centred(ui, k, grid, "This folder is empty");
+        } else {
+            note(ui, k, grid, empty);
+        }
+        return;
+    }
+    let kind = Kind::Outfit;
+    tile_grid(ui, k, "outfits", outfits.len(), |ui, i, cell| {
+        let outfit = &outfits[i];
+        let rel = slashes(&outfit.file);
+        let name = outfit.name.as_str();
+        let resp = ui
+            .interact(cell, ui.id().with(("outfit", &rel)), Sense::click_and_drag())
+            .on_hover_text(format!("{name}\n{rel}"));
+        resp.dnd_set_drag_payload(DragFile(rel.clone()));
+        if resp.clicked() || resp.drag_started() || resp.secondary_clicked() {
+            asks.select = Some(rel.clone());
+        }
+        if resp.double_clicked() && character_chosen(st) {
+            asks.commands.push(Command::PutOn(rel.clone()));
+        }
+        let on = picked(st, &rel, asks);
+        let thumb = match st.library.thumb(ui.ctx(), &outfit.path) {
+            Some(tex) => Thumb::Image(tex.id(), square_uv(tex.size())),
+            None => Thumb::Glyph(kind.glyph(), k.t.hover),
+        };
+        let text = TileText {
+            rel: &rel,
+            name,
+            caption: kind.label(),
+            caption_color: None,
+        };
+        draw_tile(ui, k, st, cell, &resp, on, thumb, kind.color(), text, asks);
+        resp.context_menu(|ui| file_menu(ui, k, st, &rel, asks));
+    });
+}
+
 /// The project's animations in the open folder, as tiles.
 fn animations(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, asks: &mut Asks) {
     let t = &k.t;
@@ -1015,6 +1203,7 @@ fn animations(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, ask
     let searching = !search.is_empty();
     let filter = st.animations.filter;
     let inside = if searching { Vec::new() } else { subfolders(st, open) };
+    folder_chips(ui, k, st, &inside, asks);
     let here: Vec<usize> = (0..st.animations.items.len())
         .filter(|&i| shown_in(st.animations.items[i].folder(), open, searching))
         .collect();
@@ -1075,71 +1264,58 @@ fn animations(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, ask
         note(ui, k, grid, "No animation matches");
         return;
     }
-    let worn = st.doc.selection().and_then(|o| match &o.content {
-        crate::scene::Content::Character { animation, .. } => animation.clone(),
-        _ => None,
-    });
+    let worn = st.doc.selected.and_then(|id| st.doc.scene().animation_at(id, st.clock));
     let worn_rel = worn.as_ref().and_then(|a| st.animations.of(a)).map(|i| i.rel.clone());
-    tile_grid(
-        ui,
-        k,
-        "animations",
-        inside.len() + keyed.len() + shown.len(),
-        |ui, n, cell| {
-            if let Some(rel) = inside.get(n) {
-                folder_tile(ui, k, st, cell, rel, asks);
-                return;
+    tile_grid(ui, k, "animations", keyed.len() + shown.len(), |ui, n, cell| {
+        if let Some(rel) = keyed.get(n) {
+            keys_tile(ui, k, st, cell, rel, asks);
+            return;
+        }
+        let item = st.animations.items[shown[n - keyed.len()]].clone();
+        let resp = ui.interact(cell, ui.id().with(("animation", &item.rel)), Sense::click_and_drag());
+        let on = picked(st, &item.rel, asks);
+        let g = match (item.is_static(), item.link.is_some()) {
+            (_, true) => icon::LINK_SIMPLE,
+            (Some(true), _) => Kind::Pose.glyph(),
+            _ => Kind::Animation.glyph(),
+        };
+        let worn_here = worn_rel.as_deref() == Some(item.rel.as_str());
+        let kind_text = match item.is_static() {
+            Some(true) => "Static",
+            Some(false) => "Moving",
+            None => "Animation",
+        };
+        let text = TileText {
+            rel: &item.rel,
+            name: &item.name,
+            caption: if worn_here { "On the selection" } else { kind_text },
+            caption_color: worn_here.then_some(t.accent),
+        };
+        let thumb = Thumb::Glyph(g, Kind::Animation.color());
+        draw_tile(ui, k, st, cell, &resp, on, thumb, Kind::Animation.color(), text, asks);
+        resp.dnd_set_drag_payload(DragFile(item.rel.clone()));
+        if resp.clicked() || resp.drag_started() || resp.secondary_clicked() {
+            asks.select = Some(item.rel.clone());
+        }
+        if resp.double_clicked() {
+            asks.commands.push(Command::Animate(Some(item.reference())));
+        }
+        resp.context_menu(|ui| file_menu(ui, k, st, &item.rel, asks));
+        let from = item.meta.as_ref().map_or(String::new(), |m| {
+            if m.source.is_empty() {
+                String::new()
+            } else {
+                format!("\nFrom {}", m.source)
             }
-            if let Some(rel) = keyed.get(n - inside.len()) {
-                keys_tile(ui, k, st, cell, rel, asks);
-                return;
-            }
-            let item = st.animations.items[shown[n - inside.len() - keyed.len()]].clone();
-            let resp = ui.interact(cell, ui.id().with(("animation", &item.rel)), Sense::click_and_drag());
-            let on = st.asset.as_deref() == Some(Path::new(&item.rel));
-            let g = match (item.is_static(), item.link.is_some()) {
-                (_, true) => icon::LINK_SIMPLE,
-                (Some(true), _) => Kind::Pose.glyph(),
-                _ => Kind::Animation.glyph(),
-            };
-            let worn_here = worn_rel.as_deref() == Some(item.rel.as_str());
-            let kind_text = match item.is_static() {
-                Some(true) => "Static",
-                Some(false) => "Moving",
-                None => "Animation",
-            };
-            let text = TileText {
-                rel: &item.rel,
-                name: &item.name,
-                caption: if worn_here { "On the selection" } else { kind_text },
-                caption_color: worn_here.then_some(t.accent),
-            };
-            let thumb = Thumb::Glyph(g, Kind::Animation.color());
-            draw_tile(ui, k, st, cell, &resp, on, thumb, Kind::Animation.color(), text, asks);
-            resp.dnd_set_drag_payload(DragFile(item.rel.clone()));
-            if resp.clicked() || resp.drag_started() || resp.secondary_clicked() {
-                asks.select = Some(item.rel.clone());
-            }
-            if resp.double_clicked() {
-                asks.commands.push(Command::Animate(Some(item.reference())));
-            }
-            resp.context_menu(|ui| file_menu(ui, k, st, &item.rel, asks));
-            let from = item.meta.as_ref().map_or(String::new(), |m| {
-                if m.source.is_empty() {
-                    String::new()
-                } else {
-                    format!("\nFrom {}", m.source)
-                }
-            });
-            resp.on_hover_text(format!(
-                "{}\n{}, {}\n{}{from}",
-                item.name,
-                item.category(),
-                item.kind_text(),
-                item.rel
-            ));
-        },
-    );
+        });
+        resp.on_hover_text(format!(
+            "{}\n{}, {}\n{}{from}",
+            item.name,
+            item.category(),
+            item.kind_text(),
+            item.rel
+        ));
+    });
 }
 
 /// The project's maps in the open folder, as tiles of their pictures. A
@@ -1149,6 +1325,7 @@ fn maps(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, asks: &mu
     let search = st.content_search.trim().to_lowercase();
     let searching = !search.is_empty();
     let inside = if searching { Vec::new() } else { subfolders(st, open) };
+    folder_chips(ui, k, st, &inside, asks);
     let maps: Vec<crate::maps::ProjectMap> = crate::maps::in_project(&st.project.root)
         .into_iter()
         .filter(|m| shown_in(m.folder(), open, searching))
@@ -1177,12 +1354,8 @@ fn maps(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, asks: &mu
         crate::scene::Content::Map { map, .. } => Some(slashes(map)),
         _ => None,
     });
-    tile_grid(ui, k, "maps", inside.len() + maps.len(), |ui, i, cell| {
-        if let Some(rel) = inside.get(i) {
-            folder_tile(ui, k, st, cell, rel, asks);
-            return;
-        }
-        let map = &maps[i - inside.len()];
+    tile_grid(ui, k, "maps", maps.len(), |ui, i, cell| {
+        let map = &maps[i];
         let rel = map.file.clone();
         let folder = content::parent(&rel).to_owned();
         let resp = ui
@@ -1194,7 +1367,7 @@ fn maps(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, asks: &mu
         if resp.double_clicked() {
             asks.commands.push(Command::AddMap(PathBuf::from(&rel)));
         }
-        let on = st.asset.as_deref() == Some(Path::new(&rel));
+        let on = picked(st, &rel, asks);
         let picture = map
             .map
             .thumbnail
@@ -1234,6 +1407,7 @@ fn files(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, kind: Ki
     let search = st.content_search.trim().to_lowercase();
     let searching = !search.is_empty();
     let inside = if searching { Vec::new() } else { subfolders(st, open) };
+    folder_chips(ui, k, st, &inside, asks);
     let found: Vec<String> = if searching {
         let mut folders = vec![open.to_owned()];
         folders.extend(
@@ -1259,14 +1433,10 @@ fn files(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, kind: Ki
         }
         return;
     }
-    tile_grid(ui, k, "files", inside.len() + found.len(), |ui, n, cell| {
-        if let Some(rel) = inside.get(n) {
-            folder_tile(ui, k, st, cell, rel, asks);
-            return;
-        }
-        let rel = &found[n - inside.len()];
+    tile_grid(ui, k, "files", found.len(), |ui, n, cell| {
+        let rel = &found[n];
         let resp = ui.interact(cell, ui.id().with(("file", rel)), Sense::click_and_drag());
-        let on = st.asset.as_deref() == Some(Path::new(rel));
+        let on = picked(st, rel, asks);
         let lower = rel.to_lowercase();
         let g = if lower.ends_with(".png") {
             icon::IMAGE
@@ -1276,6 +1446,8 @@ fn files(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, kind: Ki
             Kind::Scene.glyph()
         } else if lower.ends_with(".rkpose") {
             Kind::Pose.glyph()
+        } else if crate::scene_sound::is_sound_file(rel) {
+            icon::WAVEFORM
         } else {
             icon::FILE
         };
@@ -1322,7 +1494,7 @@ fn files(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, kind: Ki
 /// character in the Outliner.
 fn keys_tile(ui: &mut Ui, k: &Look, st: &mut State, cell: Rect, rel: &str, asks: &mut Asks) {
     let resp = ui.interact(cell, ui.id().with(("keys", rel)), Sense::click_and_drag());
-    let on = st.asset.as_deref() == Some(Path::new(rel));
+    let on = picked(st, rel, asks);
     let text = TileText {
         rel,
         name: content::stem(rel),
@@ -1362,6 +1534,12 @@ fn character_chosen(st: &State) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delete_says_how_many_go() {
+        assert_eq!(delete_label(1), "Delete");
+        assert_eq!(delete_label(3), "Delete 3 items");
+    }
 
     #[test]
     fn the_open_folder_shows_what_lies_in_it_and_below() {

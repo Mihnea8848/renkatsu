@@ -31,6 +31,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
+      # cpal's ALSA backend links libasound
+      - name: Sound library
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - name: Version
         id: version
         run: echo "version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "rk-studio") | .version')" >>"$GITHUB_OUTPUT"

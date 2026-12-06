@@ -41,6 +41,10 @@ pub enum CardError {
     OtherGame(&'static str),
     #[error("unknown card marker {0:?}")]
     Marker(String),
+    #[error("version {0} is newer than the game reads")]
+    Newer(String),
+    #[error("version {0:?} is not a version number")]
+    BadVersion(String),
     #[error("block {0} is missing")]
     MissingBlock(&'static str),
     #[error("block {block}: {source}")]
@@ -364,6 +368,24 @@ fn marker_error(marker: String) -> CardError {
     }
 }
 
+/// The newest outfit file version the game loads
+/// (`ChaFileDefine.ChaFileClothesVersion`).
+pub const CLOTHES_VERSION: &str = "0.0.1";
+
+/// A version string as .NET's `Version` reads it: two to four whole
+/// numbers, the missing ones counting as -1 so that 0.0 comes before 0.0.0.
+fn dotnet_version(text: &str) -> Option<[i64; 4]> {
+    let parts: Vec<&str> = text.trim().split('.').collect();
+    if !(2..=4).contains(&parts.len()) {
+        return None;
+    }
+    let mut out = [-1; 4];
+    for (o, p) in out.iter_mut().zip(&parts) {
+        *o = p.trim().parse::<u32>().ok()?.into();
+    }
+    Some(out)
+}
+
 /// A standalone outfit file (`UserData/coordinate/*.png`).
 #[derive(Debug, Clone)]
 pub struct CoordinateFile {
@@ -379,13 +401,18 @@ impl CoordinateFile {
         Self::parse(&std::fs::read(path)?)
     }
 
-    pub fn parse(file: &[u8]) -> Result<Self> {
-        let image_len = png_len(file)?;
-        if image_len >= file.len() {
-            return Err(CardError::NoTrailer);
-        }
-        let mut r = Reader::new(&file[image_len..]);
-        let product_no = r.i32("product number")?;
+    /// The outfit's name, read without its clothes and plugin data.
+    pub fn name_of(path: impl AsRef<Path>) -> Result<String> {
+        let file = std::fs::read(path)?;
+        let image_len = png_len(&file)?;
+        let mut r = Reader::new(file.get(image_len..).ok_or(CardError::NoTrailer)?);
+        Self::head(&mut r)?;
+        r.string("name")
+    }
+
+    /// The product number, marker and version, checked as the game does.
+    fn head(r: &mut Reader) -> Result<String> {
+        let product_no = r.i32("product number").map_err(|_| CardError::NoTrailer)?;
         if product_no > 100 {
             return Err(CardError::Product(product_no));
         }
@@ -394,6 +421,22 @@ impl CoordinateFile {
             return Err(CardError::Marker(marker));
         }
         let version = r.string("version")?;
+        // `ChaFileCoordinate.LoadFile`: a newer file is refused, and one
+        // whose version is not a number throws.
+        match dotnet_version(&version) {
+            Some(v) if v > dotnet_version(CLOTHES_VERSION).unwrap_or_default() => Err(CardError::Newer(version)),
+            Some(_) => Ok(version),
+            None => Err(CardError::BadVersion(version)),
+        }
+    }
+
+    pub fn parse(file: &[u8]) -> Result<Self> {
+        let image_len = png_len(file)?;
+        if image_len >= file.len() {
+            return Err(CardError::NoTrailer);
+        }
+        let mut r = Reader::new(&file[image_len..]);
+        let version = Self::head(&mut r)?;
         let name = r.string("name")?;
         let coordinate = Coordinate::parse_bytes(r.len_bytes("coordinate")?)?;
         // ExtensibleSaveFormat appends: "KKEx", i32 version, i32 length, data.

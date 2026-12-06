@@ -53,6 +53,11 @@ struct Target {
 struct Recipe {
     /// The card on disk.
     card: PathBuf,
+    /// The card the clothes and accessories come from, when not the
+    /// card's own.
+    outfits_from: Option<PathBuf>,
+    /// Outfit files put on, their paths on disk.
+    outfit_files: Vec<crate::scene::OutfitFile>,
     outfit: usize,
     outdoor_shoes: bool,
 }
@@ -78,6 +83,11 @@ struct Actor {
     /// with; whether the eyes are still turning; and when they last moved.
     gaze_next: Option<([f32; 2], f32)>,
     gaze_shown: Option<([f32; 2], f32)>,
+    /// How far the voice opens the mouth this frame, while a line plays
+    /// with lip sync on (`crate::voices`), and what the face was last
+    /// shown with.
+    voice_next: Option<f32>,
+    voice_shown: Option<f32>,
     gazing: bool,
     gaze_clock: std::time::Instant,
     /// Where the head looks (`rk_chara::neck`): the view's camera, and
@@ -89,6 +99,9 @@ struct Actor {
     shaft_line: Option<Vec3>,
     /// The share of its built length the shaft has now.
     shaft_length: f32,
+    /// Where the shaft's end was after its last aim, and the way it
+    /// pointed, for the plugin's movement limit.
+    last_end: Option<(Vec3, Vec3)>,
     /// How far her mouth reaches along a shaft for its depth, in the
     /// world, this frame and as last posed.
     reach_next: Option<Vec3>,
@@ -99,6 +112,18 @@ struct Actor {
     strokes: Option<(ObjectId, u64, [f32; STROKE_SLOTS])>,
     /// Where her mouth was last posed, before her lean.
     bare_mouth: Option<Vec3>,
+    /// Where her vagina and anus entries were last posed, before her hips
+    /// moved for a shaft's depth.
+    bare_holes: [Option<Vec3>; 2],
+    /// How far her hips move along a shaft for its depth, this frame and
+    /// as last posed.
+    hips_next: Option<Vec3>,
+    hips_at: Option<Vec3>,
+    /// The tongue's bones, once looked for, and whether it is out.
+    tongue_chain: Option<Option<[usize; 5]>>,
+    tongue_out: bool,
+    /// Where a shaft in her mouth lies, for a tongue put out under it.
+    tongue_guide: Option<(Vec3, Vec3, Vec3)>,
     /// BetterPenetration's aim of the shaft for this frame, and the one the
     /// character was last posed with.
     aim_job: Option<AimJob>,
@@ -167,12 +192,16 @@ struct Actor {
     outfit_names: std::collections::BTreeMap<usize, String>,
     /// The clothes states the character was last brought to.
     clothes: States,
+    /// Whether each of its accessories shows, as last set.
+    accessories: Vec<bool>,
     /// The liquid levels the skin was last laid with, and whether the
     /// clothes were laid with them too.
     liquid: (rk_chara::siru::Levels, bool),
-    /// The animation of the scene the actor last looked for, by its file
-    /// in the project, bundle, controller and state.
-    pose: Option<[String; 6]>,
+    /// The clip the actor last looked for: the one of the card that shows.
+    pose: Option<ClipKey>,
+    /// The clips of her other cards, read and bound, so that a card that
+    /// comes up plays at once.
+    stash: Vec<Stashed>,
     /// The body height the animation plays at in place of the character's
     /// own: the female's, while it plays the male's half of her H position,
     /// as the main game's H scenes set it.
@@ -185,6 +214,10 @@ struct Actor {
     hand_problems: Vec<(usize, i32)>,
     /// The point of the animation the bones were last posed at.
     phase: Option<f32>,
+    /// What the card that shows blends in from this frame, while it does.
+    blending: Option<Blending>,
+    /// What it blended from when the bones were last posed.
+    blended: Option<Blending>,
     /// Frames the cloth nets still have to settle for while the scene
     /// stands, which they do a few at a time as it is drawn.
     cloth_owed: u32,
@@ -193,6 +226,8 @@ struct Actor {
     /// The edits made by hand the bones were last posed with, and their
     /// bones' nodes.
     layer: Option<rk_chara::pose::Layer>,
+    /// The baked clip's edits at the frame shown, while it poses her.
+    baked: Option<std::collections::BTreeMap<String, rk_chara::pose::BoneEdit>>,
     edits: Vec<(usize, rk_chara::pose::BoneEdit)>,
     /// The bones CharaStudio poses by hand (FK), as found on it.
     fk: Vec<rk_chara::bone_info::FkBone>,
@@ -434,6 +469,116 @@ pub enum Progress {
 /// the GPU.
 const UPLOAD_BUDGET: std::time::Duration = std::time::Duration::from_millis(6);
 
+/// What tells one read clip from another for an actor: its file in the
+/// project, bundle, controller, state and override controller, the H
+/// options, which pick the clips to blend, and the height it plays at.
+type ClipKey = [String; 8];
+
+/// What a card blends in from at a frame (`sequence::Before`): the clip
+/// that showed before and its point, or with none the character at rest,
+/// and the share of the card's own pose.
+#[derive(Debug, Clone, PartialEq)]
+struct Blending {
+    from: Option<(ClipKey, f32)>,
+    weight: f32,
+}
+
+/// The baked keys that pose a character at a time, by bone: the track's,
+/// on the scene's clock, while on; else the shown card's, on its clip's
+/// clock, the point of its pass that shows (`point`, a share of the pass)
+/// times one pass of `pass` seconds. Where the clip is not read, a pass
+/// lasts as long as the keys and wraps.
+fn baked_at(
+    track: Option<&crate::sequence::Track>,
+    shown: Option<crate::sequence::Shown>,
+    time: f32,
+    point: Option<(f32, f32)>,
+) -> Option<std::collections::BTreeMap<String, BoneEdit>> {
+    if let Some(keys) = track.and_then(|t| t.baked_on()) {
+        return Some(rk_chara::keys::pose_at(keys, time));
+    }
+    let shown = shown?;
+    let keys = shown.card.baked_on()?;
+    let seconds = match point {
+        Some((phase, pass)) => phase * pass,
+        None => {
+            let pass = rk_chara::keys::times(keys).last().copied().unwrap_or(0.0);
+            if pass <= 0.0 {
+                0.0
+            } else {
+                let clip = shown.card.clip_in * pass + shown.seconds * shown.card.speed;
+                clip.rem_euclid(pass)
+            }
+        }
+    };
+    Some(rk_chara::keys::pose_at(keys, seconds))
+}
+
+/// The keys of one pass of a clip, from the bones as loaded: at each of
+/// `times` (seconds into the pass), the edit that takes each of `nodes`
+/// from `rest` to where `pose` puts it, thinned to the keys the motion
+/// needs. The bones are left as they were.
+fn sample_keys(
+    scene: &mut rk_chara::scene::Scene,
+    rest: &[Trs],
+    nodes: &[usize],
+    times: &[f32],
+    mut pose: impl FnMut(&mut rk_chara::scene::Scene, f32),
+) -> rk_chara::keys::Keys {
+    use rk_chara::keys::{Ease, Key};
+    let saved: Vec<Trs> = scene.nodes.iter().map(|n| n.local).collect();
+    let mut keys = rk_chara::keys::Keys::new();
+    for &time in times {
+        for &node in nodes {
+            scene.nodes[node].local = rest[node];
+        }
+        pose(scene, time);
+        for &node in nodes {
+            let bone = &scene.nodes[node];
+            keys.entry(bone.name.clone()).or_default().push(Key {
+                time,
+                edit: BoneEdit::baked(rest[node], bone.local),
+                ease: Ease::Linear,
+                handles: None,
+            });
+        }
+    }
+    for (node, local) in scene.nodes.iter_mut().zip(saved) {
+        node.local = local;
+    }
+    keys.values_mut().for_each(rk_chara::keys::thin);
+    keys
+}
+
+/// The times of one pass of `pass` seconds a frame of `fps` apart, its
+/// end the last.
+fn pass_times(pass: f32, fps: f32) -> Vec<f32> {
+    let fps = fps.max(1.0);
+    let frames = (pass * fps - 1e-3).ceil().max(0.0) as usize;
+    (0..=frames).map(|f| (f as f32 / fps).min(pass.max(0.0))).collect()
+}
+
+fn clip_key(clip: &crate::scene::ClipRef, paired_height: Option<f32>) -> ClipKey {
+    [
+        clip.file.clone().unwrap_or_default(),
+        clip.bundle.clone(),
+        clip.controller.clone(),
+        clip.state.clone(),
+        clip.override_bundle.clone(),
+        clip.override_controller.clone(),
+        clip.options.map(|[a, b]| format!("{a} {b}")).unwrap_or_default(),
+        paired_height.map(|h| h.to_string()).unwrap_or_default(),
+    ]
+}
+
+/// A clip kept for a card that does not show now: read and bound, or why
+/// it could not be read.
+struct Stashed {
+    key: ClipKey,
+    playing: Option<Playing>,
+    problem: Option<String>,
+}
+
 /// An animation bound to an actor's bones.
 struct Playing {
     motion: Motion,
@@ -447,15 +592,33 @@ impl Playing {
         !self.motion.loops() && self.motion.duration() <= rk_chara::animations::STATIC_SECONDS
     }
 
-    /// The point of the animation that shows at the scene's time. A static
-    /// pose shows its last frame, which is where the game leaves it.
-    fn phase(&self, pose: &crate::scene::Animation, time: f32) -> f32 {
+    /// How long one pass takes at the animation's own speed: the clips'
+    /// length over the speed the state plays at.
+    fn pass(&self) -> f32 {
+        let speed = self.motion.speed;
+        if speed > 0.0 {
+            self.motion.duration() / speed
+        } else {
+            self.motion.duration()
+        }
+    }
+
+    /// The point of the animation that shows `seconds` into a card. A
+    /// static pose shows its last frame, which is where the game leaves
+    /// it.
+    fn phase(&self, card: &crate::sequence::Card, seconds: f32) -> f32 {
         if self.is_static() {
             return 1.0;
         }
-        self.motion
-            .phase(self.motion.normalized(pose.start, time, pose.speed), pose.force_loop)
+        crate::sequence::Shown { card, seconds }.phase(&self.motion)
     }
+}
+
+/// The layer the onion skin's ghosts are drawn into, as egui shows it.
+struct GhostLayer {
+    size: [u32; 2],
+    view: wgpu::TextureView,
+    id: egui::TextureId,
 }
 
 /// The scene's time for one frame: the transport before and now, the
@@ -544,7 +707,25 @@ impl Actor {
         }
         let motion = self.playing.as_ref().zip(phase).map(|(p, phase)| (&p.bound, phase));
         let motion_on = motion.is_some();
-        self.chara.pose_frame(motion, &self.edits, self.layer.as_ref(), states);
+        // While a card blends in, from the clip that showed before.
+        let (shows, stash) = (self.pose.as_ref(), &self.stash);
+        let playing = self.playing.as_ref();
+        let from = self.blending.as_ref().filter(|_| motion_on).map(|b| {
+            let clip = b.from.as_ref().and_then(|(key, at)| {
+                let p = if shows == Some(key) {
+                    playing
+                } else {
+                    stash.iter().find(|s| s.key == *key)?.playing.as_ref()
+                };
+                Some((&p?.bound, *at))
+            });
+            rk_chara::motion::BlendFrom {
+                motion: clip,
+                weight: b.weight,
+            }
+        });
+        self.chara
+            .pose_frame_from(motion, from, &self.edits, self.layer.as_ref(), states);
         // The head turns after the animation, FK and IK, as the neck's
         // script does in LateUpdate, and before the shaft is aimed at it.
         self.turn_neck(dt, true);
@@ -566,21 +747,55 @@ impl Actor {
             .scene
             .find(self.chara.top, mouth)
             .map(|n| self.chara.scene.world_of(n).w_axis.truncate());
+        for (slot, mode) in [
+            rk_chara::better_penetration::Mode::Vaginal,
+            rk_chara::better_penetration::Mode::Anal,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.bare_holes[slot] = self
+                .chara
+                .scene
+                .find(self.chara.top, mode.entry_bone())
+                .map(|n| self.chara.scene.world_of(n).w_axis.truncate());
+        }
         if let Some(by) = self.reach_at {
             self.reach_mouth(by, motion_on);
         }
+        if let Some(by) = self.hips_at {
+            self.reach_hips(by, motion_on);
+        }
+        self.pose_tongue(motion_on);
         // BetterPenetration aims the shaft over the animation, FK and IK,
         // before the dynamic bones move.
         if let (Some(job), Some(shaft)) = (self.aim_job, self.chara.shaft.as_ref()) {
-            let end = match (&job.body, shaft.points.first()) {
+            let mut end = match (&job.body, shaft.points.first()) {
                 (Some(body), Some(&root)) => {
                     let start = self.chara.scene.world_of(root).w_axis.truncate();
                     body.end(&job, start, shaft.base_length)
                 }
                 _ => job.end,
             };
+            // The plugin's movement limit: the end goes no further from
+            // where it was than the limit allows in this frame's time,
+            // measured along the line it pointed in.
+            let limit = job.settings.limit.unwrap_or(0.0);
+            if let (Some((was, along)), true) = (self.last_end, limit > 0.0 && dt > 0.0) {
+                let cast = end + along * (was - end).dot(along) / along.length().max(1e-6);
+                let most = limit * dt;
+                if cast.distance(was) > most {
+                    end = was + (cast - was).normalize_or_zero() * most;
+                }
+            }
             self.aimed_end = Some(end);
             shaft.aim(&mut self.chara.scene, job.entry, end, &job.settings, job.vaginal);
+            self.last_end = shaft.end.map(|n| {
+                let m = self.chara.scene.world_of(n);
+                (m.w_axis.truncate(), m.z_axis.truncate().normalize_or_zero())
+            });
+        } else {
+            self.last_end = None;
         }
         // A partner's shaft holds the mouth where it last pulled it.
         if let (Some(at), Some(node)) = (self.mouth_at, self.mouth_node()) {
@@ -588,7 +803,14 @@ impl Actor {
         }
         // And her vagina or anus where its stroke pulls them.
         if let Some(pull) = self.hole_at {
-            rk_chara::better_penetration::apply_hole_pull(&mut self.chara.scene, self.chara.top, &pull);
+            use rk_chara::better_penetration as bp;
+            let top = self.chara.top;
+            if bp::has_own_pull_bones(&self.chara.scene, top, pull.mode) {
+                bp::apply_hole_pull(&mut self.chara.scene, top, &pull);
+            } else if let Some(node) = bp::ring_bone(pull.mode).and_then(|n| self.chara.scene.find(top, n)) {
+                let at = bp::ring_pull(&self.chara.scene, node, self.rest[node].pos, &pull);
+                self.chara.scene.nodes[node].local.pos = at;
+            }
         }
     }
 
@@ -609,6 +831,34 @@ impl Actor {
         }
         face.mouth_open = 1.0;
         Some(face)
+    }
+
+    /// Puts the tongue out as far as the face shown asks, over the
+    /// animation's tongue, or the loaded one when no animation writes it.
+    fn pose_tongue(&mut self, animated: bool) {
+        let amount = self.face_shown().map_or(0.0, |f| f.tongue);
+        if amount <= 0.0 && !self.tongue_out {
+            return;
+        }
+        let top = self.chara.top;
+        let chain = *self
+            .tongue_chain
+            .get_or_insert_with(|| rk_chara::tongue::find(&self.chara.scene, top));
+        let Some(chain) = chain else { return };
+        let from = chain.map(|n| {
+            if animated {
+                self.chara.scene.nodes[n].local
+            } else {
+                self.rest[n]
+            }
+        });
+        match self.tongue_guide.filter(|_| self.mouth_held) {
+            Some((entry, along, down)) => {
+                rk_chara::tongue::lay_under(&mut self.chara.scene, &chain, &from, amount, entry, along, down)
+            }
+            None => rk_chara::tongue::put_out(&mut self.chara.scene, &chain, &from, amount),
+        }
+        self.tongue_out = amount > 0.0;
     }
 
     /// Bends her upper body so her mouth goes `by` further, as a person
@@ -674,8 +924,57 @@ impl Actor {
                 scene.nodes[node].local.rot = (parent.inverse() * turn * rot).normalize();
             }
         }
+        // A hand that holds the shaft slides back along it as far as the
+        // mouth comes forward, so the two do not meet; any other hand stays.
+        let shaft = self
+            .tongue_guide
+            .map(|(entry, along, _)| (entry, along.normalize_or_zero()));
         for (nodes, hand, elbow) in arms {
-            keep_hand(scene, nodes, &hand, elbow);
+            let mut goal = hand;
+            if let Some((entry, along)) = shaft {
+                let at = hand.w_axis.truncate() - entry;
+                let ahead = at.dot(along);
+                if ahead > 0.0 && (at - along * ahead).length() < GRIP {
+                    goal.w_axis += by.extend(0.0);
+                }
+            }
+            keep_hand(scene, nodes, &goal, elbow);
+        }
+    }
+
+    /// Moves her hips `by` along a shaft for its depth, as she pushes back
+    /// onto it, while her feet and hands stay where the animation put them:
+    /// each leg and arm turns at the hip or shoulder and the knee or elbow
+    /// to reach its foot or hand again.
+    fn reach_hips(&mut self, by: Vec3, animated: bool) {
+        let top = self.chara.top;
+        let Some(hips) = self.chara.scene.find(top, "cf_j_hips") else {
+            return;
+        };
+        let scene = &mut self.chara.scene;
+        if !animated {
+            scene.nodes[hips].local.pos = self.rest[hips].pos;
+        }
+        let limbs: Vec<([usize; 3], Mat4, Vec3)> = [
+            ("cf_j_thigh00", "cf_j_leg01", "cf_j_leg03"),
+            ("cf_j_arm00", "cf_j_forearm01", "cf_j_hand"),
+        ]
+        .iter()
+        .flat_map(|names| ["L", "R"].map(|side| (names, side)))
+        .filter_map(|((a, b, c), side)| {
+            let bone = |name: &str| scene.find(top, &format!("{name}_{side}"));
+            let nodes = [bone(a)?, bone(b)?, bone(c)?];
+            Some((
+                nodes,
+                scene.world_of(nodes[2]),
+                scene.world_of(nodes[1]).w_axis.truncate(),
+            ))
+        })
+        .collect();
+        let parent = scene.nodes[hips].parent.map_or(Mat4::IDENTITY, |p| scene.world_of(p));
+        scene.nodes[hips].local.pos += parent.inverse().transform_vector3(by);
+        for (nodes, end, bend) in limbs {
+            keep_hand(scene, nodes, &end, bend);
         }
     }
 
@@ -774,18 +1073,19 @@ impl Actor {
         world: Mat4,
         game: &mut dyn FnMut(Load) -> Result<Motion>,
         clock: &Clock,
-        keys: Option<&rk_chara::keys::Keys>,
+        track: Option<&crate::sequence::Track>,
+        on_card: Option<crate::sequence::Shown>,
         patient: bool,
         log: &mut Log,
     ) -> bool {
         let Content::Character {
             simulate,
             clothes,
+            accessories,
             liquid,
             liquid_clothes,
             game_skirts,
             skirt_kinds,
-            animation: pose,
             pose_layer,
             better_penetration,
             ..
@@ -856,7 +1156,8 @@ impl Actor {
                     let bones = rk_chara::better_penetration::pull_bones(pull.mode)
                         .iter()
                         .map(|(n, _)| *n);
-                    for name in bones.chain(inner) {
+                    let ring = rk_chara::better_penetration::ring_bone(pull.mode);
+                    for name in bones.chain(inner).chain(ring) {
                         if let Some(&node) = names.get(name) {
                             self.chara.scene.nodes[node].local = self.rest[node];
                         }
@@ -864,6 +1165,16 @@ impl Actor {
                     again = true;
                 }
             }
+        }
+        // A shaft's depth that moves her hips further, or no longer.
+        let hips = self.hips_next.take();
+        let hips_moved = match (hips, self.hips_at) {
+            (Some(a), Some(b)) => a.distance(b) > STILL,
+            (a, b) => a.is_some() != b.is_some(),
+        };
+        if hips_moved {
+            self.hips_at = hips;
+            again |= clock.now != Playback::Playing;
         }
         // A shaft's depth that reaches her mouth further, or no longer.
         let reach = self.reach_next.take();
@@ -904,6 +1215,15 @@ impl Actor {
             self.clothes = states;
             again = true;
         }
+        // The accessories shown by hand, the rest as Accessory States
+        // shows them for these clothes.
+        let outfit = self.recipe.outfit.min(self.outfits.saturating_sub(1));
+        let shown = accessories_shown(&self.chara.accessories, &states, accessories, outfit);
+        if shown != self.accessories {
+            self.chara.set_accessories(&shown);
+            self.accessories = shown;
+            again = true;
+        }
 
         // Advanced Skirt Physics goes by the outfit; a switch settles the
         // skirts again.
@@ -924,37 +1244,42 @@ impl Actor {
             self.liquid = (*liquid, *liquid_clothes);
         }
 
-        // The H animation options pick the clips to blend, so a change
-        // to them reads the motion again like a change of animation.
-        let key = pose.as_ref().map(|p| {
-            [
-                p.file.clone().unwrap_or_default(),
-                p.bundle.clone(),
-                p.controller.clone(),
-                p.state.clone(),
-                p.options.map(|[a, b]| format!("{a} {b}")).unwrap_or_default(),
-                self.paired_height.map(|h| h.to_string()).unwrap_or_default(),
-            ]
-        });
+        // The card that shows says what plays. The H animation options
+        // pick the clips to blend, so a change to them reads the motion
+        // again like a change of animation.
+        // A card of keys alone has no clip: her bones as loaded, posed
+        // by its keys.
+        let pose = on_card.map(|s| &s.card.clip).filter(|c| !c.is_keyed());
+        let key = pose.map(|p| clip_key(p, self.paired_height));
+        // The clips her cards play; the ones no card plays any more go.
+        let cards = track.map_or(&[][..], |t| &t.cards);
+        let wanted: Vec<(ClipKey, &crate::scene::ClipRef)> = cards
+            .iter()
+            .filter(|c| !c.off && !c.is_keyed())
+            .map(|c| (clip_key(&c.clip, self.paired_height), &c.clip))
+            .collect();
+        self.stash.retain(|s| wanted.iter().any(|(k, _)| *k == s.key));
         if key != self.pose {
-            self.pose = key;
+            // The clip that showed is kept for when its card comes again.
+            if let Some(key) = self.pose.take() {
+                if wanted.iter().any(|(k, _)| *k == key) {
+                    self.stash.push(Stashed {
+                        key,
+                        playing: self.playing.take(),
+                        problem: self.animation_problem.take(),
+                    });
+                }
+            }
+            self.pose = key.clone();
             self.playing = None;
             self.animation_problem = None;
-            if let Some(pose) = pose {
-                match game(Load::Animation) {
-                    Ok(motion) => {
-                        let bound = motion.bind(&motion::Skeleton::of(&self.chara.scene, self.chara.animator));
-                        self.playing = Some(Playing { motion, bound });
-                    }
-                    Err(e) => {
-                        let why = format!("{e:#}");
-                        log.error(format!(
-                            "{}: the animation {} could not be read: {why}",
-                            object.name, pose.name
-                        ));
-                        self.animation_problem = Some(why);
-                    }
-                }
+            if let (Some(key), Some(pose)) = (key, pose) {
+                let kept = match self.stash.iter().position(|s| s.key == key) {
+                    Some(at) => self.stash.swap_remove(at),
+                    None => self.read_clip(key, pose, game, &object.name, log),
+                };
+                self.playing = kept.playing;
+                self.animation_problem = kept.problem;
             }
             // Stiletto's flags go by the animation.
             let named = pose.as_ref().filter(|_| self.playing.is_some());
@@ -966,6 +1291,14 @@ impl Actor {
             self.back_to_rest();
             self.chara.refresh_heels(&states);
             again = true;
+        } else {
+            // One clip of another card is read each frame, ahead of the
+            // cut to it.
+            let known = |k: &ClipKey| self.pose.as_ref() == Some(k) || self.stash.iter().any(|s| s.key == *k);
+            if let Some((key, clip)) = wanted.into_iter().find(|(k, _)| !known(k)) {
+                let read = self.read_clip(key, clip, game, &object.name, log);
+                self.stash.push(read);
+            }
         }
 
         // Edits made by hand: a change poses the character again from
@@ -974,14 +1307,32 @@ impl Actor {
         // pose by hand: the bones' while FK is on, the IK targets' while IK
         // is, and the hands', the face's and the skin effects' always.
         let start = self.chara.face.as_ref().map(|f| f.start).unwrap_or_default();
-        let keyed = keys.filter(|k| !k.is_empty()).map(|k| {
+        let time = match clock.solo {
+            Some((solo, time)) if solo == self.id => time,
+            _ => clock.time,
+        };
+        // The clip baked to keys poses her in the clip's place while it
+        // is on, whatever FK is: each bone's edit over the bone as loaded.
+        let point = on_card.and_then(|at| {
+            let p = self.playing.as_ref()?;
+            Some((p.phase(at.card, at.seconds), p.pass()))
+        });
+        let baked = baked_at(track, on_card, time, point);
+        // The keys of the card that shows, on its own clock, under the
+        // scene's.
+        let pass = on_card.and_then(|at| {
+            let clip = self
+                .playing
+                .as_ref()
+                .map(|p| (p.is_static(), p.motion.loops(), p.pass()));
+            at.card.pass(clip)
+        });
+        let keys = track
+            .map(|t| crate::sequence::keys_shown(t, on_card, time, pass))
+            .unwrap_or_default();
+        let keyed = Some(keys).filter(|k| !k.is_empty()).map(|mut at| {
             let mut l = pose_layer.as_deref().cloned().unwrap_or_default();
-            let time = match clock.solo {
-                Some((solo, time)) if solo == self.id => time,
-                _ => clock.time,
-            };
             let (fk, ik) = (l.fk_on, l.ik_on);
-            let mut at = rk_chara::keys::pose_at(k, time);
             at.retain(|name, _| {
                 rk_chara::channels::Channel::of_key(name).is_some()
                     || if rk_chara::pose::ik_key_target(name).is_some() {
@@ -998,8 +1349,9 @@ impl Actor {
         // else at once, and the cloth nets start again there. An edit by
         // hand moves it a little, and they follow.
         let fresh = again;
-        if layer != self.layer.as_ref() {
+        if layer != self.layer.as_ref() || baked != self.baked {
             self.layer = layer.cloned();
+            self.baked = baked;
             // A bone of CharaStudio's FK table takes its edit while one of
             // its parts is on.
             let fk = &self.fk;
@@ -1007,6 +1359,19 @@ impl Actor {
             self.edits = layer.map_or_else(Vec::new, |l| {
                 l.resolve_parts(&self.chara.scene, self.chara.top, parts_of)
             });
+            // The edits by hand go over the baked clip's as over the clip.
+            if let Some(baked) = &self.baked {
+                let (scene, top) = (&self.chara.scene, self.chara.top);
+                let mut under: std::collections::BTreeMap<usize, rk_chara::pose::BoneEdit> = baked
+                    .iter()
+                    .filter_map(|(name, edit)| Some((scene.find(top, name)?, *edit)))
+                    .collect();
+                for &(node, edit) in &self.edits {
+                    let below = under.entry(node).or_default();
+                    *below = below.then(edit);
+                }
+                self.edits = under.into_iter().collect();
+            }
             self.back_to_rest();
             // The face is blend shapes, set once for the layer.
             let shown = self.face_shown();
@@ -1017,6 +1382,7 @@ impl Actor {
             // Shown open and looking ahead: the blink and the gaze go on again.
             self.blink_rate = 1.0;
             self.gaze_shown = None;
+            self.voice_shown = None;
             let skin = self.layer.as_ref().map(|l| l.skin).unwrap_or_default();
             self.chara.show_skin_effects(&skin);
             again = true;
@@ -1033,6 +1399,7 @@ impl Actor {
             // Shown open and looking ahead: the blink and the gaze go on again.
             self.blink_rate = 1.0;
             self.gaze_shown = None;
+            self.voice_shown = None;
             again |= clock.now != Playback::Playing;
         }
         // The eyes blink and shaking highlights take a new size on the real
@@ -1046,16 +1413,19 @@ impl Actor {
             };
             let shaking = shown.is_some_and(|f| f.shaking);
             let gaze = self.gaze_next;
-            if shaking || rate != self.blink_rate || gaze != self.gaze_shown {
+            let voice = self.voice_next;
+            if shaking || rate != self.blink_rate || gaze != self.gaze_shown || voice != self.voice_shown {
                 self.blink_rate = rate;
                 self.gaze_shown = gaze;
+                self.voice_shown = voice;
                 if let Some(rig) = &self.chara.face {
-                    rig.show_gazing(
+                    rig.show_speaking(
                         &mut self.chara.scene,
                         shown.as_ref(),
                         self.shake_since.elapsed().as_secs_f32(),
                         rate,
                         gaze,
+                        voice,
                     );
                 }
             }
@@ -1086,10 +1456,29 @@ impl Actor {
             }
         }
 
-        let phase = match (&self.playing, pose) {
-            (Some(playing), Some(pose)) => Some(playing.phase(pose, clock.time)),
+        let phase = match (&self.playing, on_card) {
+            (Some(playing), Some(at)) if self.baked.is_none() => Some(playing.phase(at.card, at.seconds)),
             _ => None,
         };
+        // A card that blends in mixes in what showed before it: a clip
+        // not read yet, or a baked card, cuts.
+        let cards = track.map_or(&[][..], |t| &t.cards);
+        self.blending = on_card
+            .filter(|_| phase.is_some())
+            .and_then(|at| crate::sequence::before(cards, at, 1e-3))
+            .and_then(|b| {
+                let from = match b.shown {
+                    Some(s) if s.card.baked_on().is_some() => return None,
+                    Some(s) => {
+                        let p = self.playing_of(s.card)?;
+                        Some((clip_key(&s.card.clip, self.paired_height), p.phase(s.card, s.seconds)))
+                    }
+                    None => None,
+                };
+                Some(Blending { from, weight: b.weight })
+            });
+        let blend_moved = self.blending != self.blended;
+        self.blended = self.blending.clone();
         let running = clock.now == Playback::Playing;
         if running {
             // A frame as the game runs it: the physics puts its bones
@@ -1109,7 +1498,7 @@ impl Actor {
         }
         let lazy = !patient && *simulate && self.chara.physics.has_nets();
         let among = std::mem::take(&mut self.among_changed);
-        if !again && phase == self.phase {
+        if !again && phase == self.phase && !blend_moved {
             let moved = self.place(world, false);
             // Moved onto a chair or a bed, or with a map that came or
             // changed around it, the skirts settle on it.
@@ -1185,6 +1574,46 @@ impl Actor {
         true
     }
 
+    /// Reads a clip and binds it to the actor's bones.
+    fn read_clip(
+        &self,
+        key: ClipKey,
+        clip: &crate::scene::ClipRef,
+        game: &mut dyn FnMut(Load) -> Result<Motion>,
+        name: &str,
+        log: &mut Log,
+    ) -> Stashed {
+        match game(Load::Animation(clip)) {
+            Ok(motion) => {
+                let bound = motion.bind(&motion::Skeleton::of(&self.chara.scene, self.chara.animator));
+                Stashed {
+                    key,
+                    playing: Some(Playing { motion, bound }),
+                    problem: None,
+                }
+            }
+            Err(e) => {
+                let why = format!("{e:#}");
+                log.error(format!("{name}: the animation {} could not be read: {why}", clip.name));
+                Stashed {
+                    key,
+                    playing: None,
+                    problem: Some(why),
+                }
+            }
+        }
+    }
+
+    /// The clip read for a card, when it is: the one that shows or one
+    /// kept for another card.
+    fn playing_of(&self, card: &crate::sequence::Card) -> Option<&Playing> {
+        let key = clip_key(&card.clip, self.paired_height);
+        if self.pose.as_ref() == Some(&key) {
+            return self.playing.as_ref();
+        }
+        self.stash.iter().find(|s| s.key == key)?.playing.as_ref()
+    }
+
     /// Settles the cloth nets for up to `frames` of the frames they are
     /// still owed.
     fn settle_cloth(&mut self, frames: u32) {
@@ -1210,6 +1639,11 @@ impl Live {
     pub fn card_eyes_look(&self, id: ObjectId) -> Option<i32> {
         let chara = &self.actors.iter().find(|a| a.id == id)?.chara;
         chara.gaze.as_ref().map(|_| EYES_AHEAD)
+    }
+
+    /// The main game BetterPenetration's settings, from its config.
+    pub fn body_options(&self) -> rk_chara::body_collision::BodyOptions {
+        self.body_options
     }
 
     /// How far inside her skin her body keeps a shaft, as the game's
@@ -1270,6 +1704,9 @@ fn keep_hand(scene: &mut rk_chara::scene::Scene, [upper, lower, hand]: [usize; 3
 
 /// How many places of an animation's loop a mouth's depth is kept for.
 const STROKE_SLOTS: usize = 32;
+
+/// How near a shaft's line a hand is when it holds the shaft, in metres.
+const GRIP: f32 = 0.06;
 
 /// The furthest a mouth leans past the animation's stroke, in metres.
 const MAX_REACH: f32 = 0.2;
@@ -1476,7 +1913,20 @@ impl Live {
             AimJob {
                 entry,
                 end,
-                settings,
+                settings: {
+                    // What the character leaves to the plugin's config.
+                    let o = &self.body_options;
+                    let mut s = settings;
+                    s.balls_follow = Some(s.balls_follow.unwrap_or(o.rotate_balls));
+                    s.limit = Some(
+                        s.limit
+                            .unwrap_or(if o.limit_correction { o.max_correction } else { 0.0 }),
+                    );
+                    if mode == bp::Mode::Oral && !s.squish_in_mouth.unwrap_or(o.squish_oral_girth) {
+                        s.girth_squish = 0.0;
+                    }
+                    s
+                },
                 vaginal: mode == bp::Mode::Vaginal,
                 body: (settings.body_collision && mode != bp::Mode::Oral)
                     .then(|| {
@@ -1547,7 +1997,7 @@ impl Live {
     /// the state: named in the scene for one played from the game, or
     /// found in CharaStudio's list by the group, category and state its
     /// file was taken from.
-    fn h_position_of(&mut self, project: &Project, a: &crate::scene::Animation) -> Option<(String, String)> {
+    fn h_position_of(&mut self, project: &Project, a: &crate::scene::ClipRef) -> Option<(String, String)> {
         if !a.override_controller.is_empty() {
             return Some((a.override_controller.clone(), a.state.clone()));
         }
@@ -1649,11 +2099,11 @@ impl Live {
     /// half of the same position, as `HActionBase` sets the male's `height`
     /// to the female's body. CharaStudio leaves each at its own, so the two
     /// halves of a pair of different heights miss each other.
-    fn pair_heights(&mut self, scene: &Scene, project: &Project, games: &mut Games, mods: &Path) {
+    fn pair_heights(&mut self, scene: &Scene, time: f32, project: &Project, games: &mut Games, mods: &Path) {
         let halves: Vec<Option<(bool, String)>> = (0..self.actors.len())
-            .map(|i| match scene.get(self.actors[i].id).map(|o| &o.content) {
-                Some(Content::Character { animation: Some(a), .. }) => self.h_half_of(project, a, games, mods),
-                _ => None,
+            .map(|i| match scene.sequence.shown_at(self.actors[i].id, time) {
+                Some(shown) => self.h_half_of(project, &shown.card.clip, games, mods),
+                None => None,
             })
             .collect();
         for i in 0..self.actors.len() {
@@ -1674,7 +2124,7 @@ impl Live {
     fn h_half_of(
         &mut self,
         project: &Project,
-        a: &crate::scene::Animation,
+        a: &crate::scene::ClipRef,
         games: &mut Games,
         mods: &Path,
     ) -> Option<(bool, String)> {
@@ -1891,9 +2341,9 @@ fn face_camera(chara: &rk_chara::Character, set: Pictures) -> Option<Camera> {
 
 /// What an actor asks to have read from the game.
 #[derive(Debug, Clone, Copy)]
-pub enum Load {
-    /// Its animation.
-    Animation,
+pub enum Load<'a> {
+    /// A clip one of its cards plays.
+    Animation(&'a crate::scene::ClipRef),
     /// A hand's pattern, by hand (0 left, 1 right) and number.
     Hand(usize, i32),
 }
@@ -1919,7 +2369,7 @@ fn fk_table(game: &rk_vfs::Game) -> &'static std::collections::BTreeMap<i32, rk_
 /// The animation file of the project that a scene's animation names,
 /// when it names one that is there. A link of Renkatsu 0.1.4 is no such
 /// file: it plays from what is installed.
-pub fn own_file(project: &Project, animation: &crate::scene::Animation) -> Option<PathBuf> {
+pub fn own_file(project: &Project, animation: &crate::scene::ClipRef) -> Option<PathBuf> {
     let file = animation.file.as_deref()?;
     let path = project.resolve(Path::new(file));
     let ours = path
@@ -1928,9 +2378,28 @@ pub fn own_file(project: &Project, animation: &crate::scene::Animation) -> Optio
     (ours && path.is_file()).then_some(path)
 }
 
+/// Whether each accessory of a built character shows: as switched by hand
+/// in the scene, or else as Accessory States shows it at `states`.
+pub fn accessories_shown(
+    built: &rk_chara::accessories::Accessories,
+    states: &States,
+    by_hand: &[crate::scene::AccessoryShown],
+    outfit: usize,
+) -> Vec<bool> {
+    built
+        .list
+        .iter()
+        .zip(built.defaults(states))
+        .map(|(a, default)| crate::scene::accessory_shown(by_hand, outfit, a.slot).unwrap_or(default))
+        .collect()
+}
+
 /// What the Properties panel shows about a built character.
 #[derive(Debug, Clone)]
 pub struct Built {
+    /// The outfit it was built in, and its accessories.
+    pub outfit: usize,
+    pub accessories: rk_chara::accessories::Accessories,
     pub outfits: usize,
     /// The names More Outfits gives the outfits, by outfit number.
     pub outfit_names: std::collections::BTreeMap<usize, String>,
@@ -2002,6 +2471,8 @@ pub struct Live {
     gizmo: GizmoPass,
     /// The layer the grid on the ground is drawn into.
     grid: GridPass,
+    /// The onion skin's layer, while it is on.
+    ghost_layer: Option<GhostLayer>,
     /// The scene's picture keeps its depth, which the grid is drawn
     /// behind.
     pub keep_depth: bool,
@@ -2044,6 +2515,7 @@ impl Live {
         }
         self.gizmo.release(&self.render_state);
         self.grid.release(&self.render_state);
+        self.release_ghosts();
     }
 
     /// Another renderer on the same device with a scene of its own, for a
@@ -2081,6 +2553,7 @@ impl Live {
             outline: None,
             gizmo: GizmoPass::new(&render_state.device),
             grid: GridPass::new(&render_state.device),
+            ghost_layer: None,
             keep_depth: false,
             map_motion: true,
             framed: false,
@@ -2347,6 +2820,352 @@ impl Live {
         Some((found, parts))
     }
 
+    /// A character's clip as keys: at each of `times` the edit that takes
+    /// each bone the clip moves from where it was loaded to where the clip
+    /// has it, thinned to the keys the motion needs. The bones are left
+    /// as they were. None while the clip is not read yet.
+    pub fn bake_clip(
+        &mut self,
+        id: ObjectId,
+        sequence: &crate::sequence::Sequence,
+        times: &[f32],
+    ) -> Option<rk_chara::keys::Keys> {
+        let actor = self.actors.iter_mut().find(|a| a.id == id)?;
+        // Every clip her cards play has to be read, and the bones of all
+        // of them are keyed.
+        let mut nodes: Vec<usize> = Vec::new();
+        for card in sequence.cards(id).iter().filter(|c| !c.off && !c.is_keyed()) {
+            nodes.extend(actor.playing_of(card)?.bound.nodes());
+        }
+        nodes.sort_unstable();
+        nodes.dedup();
+        if nodes.is_empty() {
+            return None;
+        }
+        let (shows_key, paired_height) = (actor.pose.clone(), actor.paired_height);
+        let (shows, stash) = (actor.playing.as_ref(), &actor.stash);
+        let of = |card: &crate::sequence::Card| {
+            let key = clip_key(&card.clip, paired_height);
+            if shows_key.as_ref() == Some(&key) {
+                return shows;
+            }
+            stash.iter().find(|s| s.key == key)?.playing.as_ref()
+        };
+        let chara = &mut actor.chara;
+        let saved: Vec<Trs> = chara.scene.nodes.iter().map(|n| n.local).collect();
+        if let Some(heels) = &chara.heels {
+            heels.reset(&mut chara.scene);
+        }
+        let cards = sequence.cards(id);
+        let near = sequence.near();
+        let keys = sample_keys(&mut chara.scene, &actor.rest, &nodes, times, |scene, time| {
+            let shown = sequence.shown_at(id, time);
+            if let Some((shown, playing)) = shown.and_then(|s| Some((s, of(s.card)?))) {
+                let motion = Some((&playing.bound, playing.phase(shown.card, shown.seconds)));
+                let from = crate::sequence::before(cards, shown, near).and_then(|b| {
+                    let clip = match b.shown {
+                        Some(s) => {
+                            let p = of(s.card)?;
+                            Some((&p.bound, p.phase(s.card, s.seconds)))
+                        }
+                        None => None,
+                    };
+                    Some(rk_chara::motion::BlendFrom {
+                        motion: clip,
+                        weight: b.weight,
+                    })
+                });
+                rk_chara::motion::apply_blended(scene, motion, from);
+            }
+        });
+        for (node, local) in chara.scene.nodes.iter_mut().zip(saved) {
+            node.local = local;
+        }
+        Some(keys)
+    }
+
+    /// One pass of a card's clip as keys of the card's own (its layer's
+    /// baked clip), on the clip's clock: seconds of one pass at the clip's
+    /// own speed, a key a frame of `fps` where the motion does not go
+    /// straight, from the card's clip at the start of a pass. None while
+    /// the clip is not read yet.
+    pub fn bake_card(&mut self, id: ObjectId, card: &crate::sequence::Card, fps: f32) -> Option<rk_chara::keys::Keys> {
+        let actor = self.actors.iter_mut().find(|a| a.id == id)?;
+        let key = clip_key(&card.clip, actor.paired_height);
+        let playing = if actor.pose.as_ref() == Some(&key) {
+            actor.playing.as_ref()
+        } else {
+            actor.stash.iter().find(|s| s.key == key)?.playing.as_ref()
+        }?;
+        let nodes = playing.bound.nodes();
+        if nodes.is_empty() {
+            return None;
+        }
+        let pass = playing.pass();
+        let one = crate::sequence::Card {
+            clip_in: 0.0,
+            speed: 1.0,
+            ..card.clone()
+        };
+        let chara = &mut actor.chara;
+        let saved: Vec<Trs> = chara.scene.nodes.iter().map(|n| n.local).collect();
+        if let Some(heels) = &chara.heels {
+            heels.reset(&mut chara.scene);
+        }
+        let keys = sample_keys(
+            &mut chara.scene,
+            &actor.rest,
+            &nodes,
+            &pass_times(pass, fps),
+            |scene, time| playing.bound.apply(scene, playing.phase(&one, time)),
+        );
+        for (node, local) in chara.scene.nodes.iter_mut().zip(saved) {
+            node.local = local;
+        }
+        Some(keys)
+    }
+
+    /// The onion skin of a built character: her meshes posed as she stands
+    /// at each of `frames`' times, each a ghost of its tint, drawn into a
+    /// layer of `size` pixels that egui lays over the scene's picture of
+    /// that size, and the id egui shows it under. Each ghost is posed by
+    /// her clip or its baked keys with the pose and the keys by hand over
+    /// them; IK, the turning neck, the heels and the physics are left out
+    /// (hair and skirts keep the shape they have now). Her bones are left
+    /// as they were. `None` before the scene was drawn at that size.
+    pub fn paint_ghosts(
+        &mut self,
+        size: [u32; 2],
+        view_proj: Mat4,
+        id: ObjectId,
+        scene: &crate::scene::Scene,
+        frames: &[(f32, [f32; 4])],
+    ) -> Option<egui::TextureId> {
+        let size = [size[0].max(1), size[1].max(1)];
+        if self.target.as_ref().is_none_or(|t| t.size != size) {
+            return None;
+        }
+        let ghosts = self.ghost_poses(id, scene, frames)?;
+        if self.ghost_layer.as_ref().is_none_or(|l| l.size != size) {
+            let device = &self.render_state.device;
+            let view = device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("ghost layer"),
+                    size: wgpu::Extent3d {
+                        width: size[0],
+                        height: size[1],
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: rk_render::ghost::LAYER_FORMAT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default());
+            let mut egui_renderer = self.render_state.renderer.write();
+            let id = match &self.ghost_layer {
+                Some(old) => {
+                    egui_renderer.update_egui_texture_from_wgpu_texture(
+                        device,
+                        &view,
+                        wgpu::FilterMode::Linear,
+                        old.id,
+                    );
+                    old.id
+                }
+                None => egui_renderer.register_native_texture(device, &view, wgpu::FilterMode::Linear),
+            };
+            self.ghost_layer = Some(GhostLayer { size, view, id });
+        }
+        let layer = self.ghost_layer.as_ref().expect("made above");
+        self.renderer
+            .paint_ghosts(&layer.view, size, view_proj, &ghosts)
+            .then_some(layer.id)
+    }
+
+    /// Lets go of the onion skin's layer and of what its ghosts kept on
+    /// the GPU, once the onion skin is off.
+    pub fn release_ghosts(&mut self) {
+        if let Some(layer) = self.ghost_layer.take() {
+            self.render_state.renderer.write().free_texture(&layer.id);
+            self.renderer.forget_ghosts();
+        }
+    }
+
+    /// The ghosts of `paint_ghosts`: her meshes' poses at each time.
+    fn ghost_poses(
+        &mut self,
+        id: ObjectId,
+        scene: &crate::scene::Scene,
+        frames: &[(f32, [f32; 4])],
+    ) -> Option<Vec<rk_render::ghost::Ghost>> {
+        let times: Vec<f32> = frames.iter().map(|(time, _)| *time).collect();
+        let meshes = self.posed_at(id, scene, &times, |body, _, _| rk_render::ghost::meshes(&body.pose()))?;
+        Some(
+            meshes
+                .into_iter()
+                .zip(frames)
+                .map(|(meshes, (_, tint))| rk_render::ghost::Ghost { meshes, tint: *tint })
+                .collect(),
+        )
+    }
+
+    /// Whether a built character's clip is read, so that it poses her.
+    pub fn clip_read(&self, id: ObjectId) -> bool {
+        self.actors
+            .iter()
+            .find(|a| a.id == id)
+            .is_some_and(|a| a.playing.is_some())
+    }
+
+    /// Where bones and IK targets of a built character are in the world
+    /// at each of `times`: for each name, a place a time. A bone's is its
+    /// joint as `posed_at` poses her; an IK target's is where its keys or
+    /// the pose put the target. A name she has not gets no places.
+    pub fn trail_points(
+        &mut self,
+        id: ObjectId,
+        scene: &crate::scene::Scene,
+        names: &[String],
+        times: &[f32],
+    ) -> Option<Vec<Vec<Vec3>>> {
+        let Content::Character { pose_layer, .. } = &scene.get(id)?.content else {
+            return None;
+        };
+        let track = scene.sequence.track(id);
+        let frames = self.posed_at(id, scene, times, |body, top, time| {
+            names
+                .iter()
+                .map(|name| match rk_chara::pose::ik_key_target(name) {
+                    Some(target) => {
+                        let keyed = track
+                            .and_then(|t| t.keys.get(name))
+                            .and_then(|list| rk_chara::keys::sample(list, time))
+                            .map(|edit| edit.pos);
+                        let posed = pose_layer.as_ref().and_then(|l| l.ik.get(target)).map(|t| t.pos);
+                        keyed.or(posed).map(|at| body.world_of(top).transform_point3(at))
+                    }
+                    None => body.find(top, name).map(|node| body.world_of(node).w_axis.truncate()),
+                })
+                .collect::<Vec<Option<Vec3>>>()
+        })?;
+        Some(
+            (0..names.len())
+                .map(|n| frames.iter().filter_map(|frame| frame[n]).collect())
+                .collect(),
+        )
+    }
+
+    /// Poses a built character as she stands at each of `times` and gives
+    /// what `read` makes of her bones there, with her top node and the
+    /// time. She is posed by her clip or its baked keys with the pose and
+    /// the keys by hand over them; IK, the turning neck, the heels and the
+    /// physics are left out. Her bones are left as they were.
+    fn posed_at<T>(
+        &mut self,
+        id: ObjectId,
+        scene: &crate::scene::Scene,
+        times: &[f32],
+        mut read: impl FnMut(&rk_chara::scene::Scene, usize, f32) -> T,
+    ) -> Option<Vec<T>> {
+        let Content::Character { pose_layer, .. } = &scene.get(id)?.content else {
+            return None;
+        };
+        let track = scene.sequence.track(id);
+        let actor = self.actors.iter_mut().find(|a| a.id == id)?;
+        let top = actor.chara.top;
+        // The bones her clips and the edits of the frame shown wrote.
+        let clips = actor
+            .playing
+            .iter()
+            .chain(actor.stash.iter().filter_map(|s| s.playing.as_ref()));
+        let mut written: Vec<usize> = clips.flat_map(|p| p.bound.nodes()).collect();
+        written.extend(actor.edits.iter().map(|&(n, _)| n));
+        // The clip of the card that shows at each time, where it is read.
+        let (shows_key, paired_height) = (actor.pose.clone(), actor.paired_height);
+        let (shows, stash) = (actor.playing.as_ref(), &actor.stash);
+        let playing_of = |card: &crate::sequence::Card| {
+            let key = clip_key(&card.clip, paired_height);
+            if shows_key.as_ref() == Some(&key) {
+                return shows;
+            }
+            stash.iter().find(|s| s.key == key)?.playing.as_ref()
+        };
+        let body = &mut actor.chara.scene;
+        let saved: Vec<Trs> = body.nodes.iter().map(|n| n.local).collect();
+        let fk_on = pose_layer.as_ref().is_some_and(|l| l.fk_on);
+        let bone = |name: &str| {
+            rk_chara::channels::Channel::of_key(name).is_none() && rk_chara::pose::ik_key_target(name).is_none()
+        };
+        let mut out = Vec::new();
+        let cards = scene.sequence.cards(id);
+        let near = scene.sequence.near();
+        for &time in times {
+            let on = scene.sequence.shown_at(id, time);
+            let point = on.and_then(|s| {
+                let p = playing_of(s.card)?;
+                Some((p.phase(s.card, s.seconds), p.pass()))
+            });
+            let baked = baked_at(track, on, time, point);
+            let pass = on.and_then(|s| {
+                let clip = playing_of(s.card).map(|p| (p.is_static(), p.motion.loops(), p.pass()));
+                s.card.pass(clip)
+            });
+            let mut edits: std::collections::BTreeMap<String, BoneEdit> = baked.clone().unwrap_or_default();
+            if fk_on {
+                let mut by_hand = pose_layer.as_ref().map(|l| l.fk.clone()).unwrap_or_default();
+                if let Some(track) = track {
+                    by_hand.extend(
+                        crate::sequence::keys_shown(track, on, time, pass)
+                            .into_iter()
+                            .filter(|(name, _)| bone(name)),
+                    );
+                }
+                for (name, edit) in by_hand {
+                    let below = edits.entry(name).or_default();
+                    *below = below.then(edit);
+                }
+            }
+            let found: Vec<(usize, BoneEdit)> = edits
+                .iter()
+                .filter_map(|(name, edit)| Some((body.find(top, name)?, *edit)))
+                .collect();
+            // From the bones as loaded, where the clip or an edit writes.
+            for &node in written.iter().chain(found.iter().map(|(n, _)| n)) {
+                if node != top {
+                    body.nodes[node].local = actor.rest[node];
+                }
+            }
+            let shown = on.filter(|_| baked.is_none());
+            if let Some((shown, playing)) = shown.and_then(|s| Some((s, playing_of(s.card)?))) {
+                let motion = Some((&playing.bound, playing.phase(shown.card, shown.seconds)));
+                let from = crate::sequence::before(cards, shown, near).and_then(|b| {
+                    let clip = match b.shown {
+                        Some(s) if s.card.baked_on().is_some() => return None,
+                        Some(s) => {
+                            let p = playing_of(s.card)?;
+                            Some((&p.bound, p.phase(s.card, s.seconds)))
+                        }
+                        None => None,
+                    };
+                    Some(rk_chara::motion::BlendFrom {
+                        motion: clip,
+                        weight: b.weight,
+                    })
+                });
+                rk_chara::motion::apply_blended(body, motion, from);
+            }
+            rk_chara::pose::apply(body, &found);
+            out.push(read(body, top, time));
+            for (node, local) in body.nodes.iter_mut().zip(&saved) {
+                node.local = *local;
+            }
+        }
+        Some(out)
+    }
+
     /// Where a built character's bone is and how it is turned: its place
     /// and turn in the world, its parent's turn in the world and its own
     /// turn in its parent, for the Pose tool's gizmo.
@@ -2385,14 +3204,13 @@ impl Live {
 
     pub fn built(&self, id: ObjectId) -> Option<Built> {
         self.actors.iter().find(|a| a.id == id).map(|a| Built {
+            outfit: a.recipe.outfit.min(a.outfits.saturating_sub(1)),
+            accessories: a.chara.accessories.clone(),
             outfits: a.outfits,
             outfit_names: a.outfit_names.clone(),
             warnings: a.chara.warnings.len(),
             worn: a.chara.clothes.worn.clone(),
-            animation: a
-                .playing
-                .as_ref()
-                .map(|p| (p.is_static(), p.motion.loops(), p.motion.duration())),
+            animation: a.playing.as_ref().map(|p| (p.is_static(), p.motion.loops(), p.pass())),
             animation_problem: a.animation_problem.clone(),
             parameters: a.chara.parameters,
             liquid_mask: a.chara.liquid_mask(),
@@ -2400,6 +3218,41 @@ impl Live {
             belly: rk_chara::better_penetration::has_belly(&a.chara.physics, &a.chara.scene),
             pull_bones: rk_chara::better_penetration::has_pull_bones(&a.chara.scene, a.chara.top),
         })
+    }
+
+    /// What a card's clip is once read for a built character: whether it
+    /// holds one pose, whether it loops and how long one pass is.
+    pub fn card_clip(&self, id: ObjectId, card: &crate::sequence::Card) -> Option<(bool, bool, f32)> {
+        let actor = self.actors.iter().find(|a| a.id == id)?;
+        let p = actor.playing_of(card)?;
+        Some((p.is_static(), p.motion.loops(), p.pass()))
+    }
+
+    /// Where a card's clip is `seconds` into the card, once the clip is
+    /// read: the point of a pass that shows (`Playing::phase`), and the
+    /// game's normalized time, whose whole part counts the passes.
+    pub fn card_point(&self, id: ObjectId, card: &crate::sequence::Card, seconds: f32) -> Option<(f32, f32)> {
+        let actor = self.actors.iter().find(|a| a.id == id)?;
+        let p = actor.playing_of(card)?;
+        Some((p.phase(card, seconds), card.normalized(&p.motion, seconds)))
+    }
+
+    /// Where a bone of a built character is in the scene, found by name;
+    /// with no name, the character's root.
+    pub fn bone_position(&self, id: ObjectId, bone: Option<&str>) -> Option<Vec3> {
+        let actor = self.actors.iter().find(|a| a.id == id)?;
+        let scene = &actor.chara.scene;
+        let node = match bone {
+            Some(name) => scene.find(actor.chara.top, name)?,
+            None => actor.chara.top,
+        };
+        Some(scene.world_of(node).w_axis.truncate())
+    }
+
+    /// The H position half a character's animation is, as its controller
+    /// and state, for one CharaStudio lists among the H scenes'.
+    pub fn h_half(&mut self, project: &Project, a: &crate::scene::ClipRef) -> Option<(String, String)> {
+        self.h_position_of(project, a)
     }
 
     /// Why a character could not be built, when it could not.
@@ -2440,6 +3293,8 @@ impl Live {
             .filter_map(|o| match &o.content {
                 Content::Character {
                     card,
+                    outfits_from,
+                    outfit_files,
                     outfit,
                     outdoor_shoes,
                     ..
@@ -2447,6 +3302,14 @@ impl Live {
                     o.id,
                     Recipe {
                         card: project.resolve(card),
+                        outfits_from: outfits_from.as_ref().map(|f| project.resolve(f)),
+                        outfit_files: outfit_files
+                            .iter()
+                            .map(|f| crate::scene::OutfitFile {
+                                file: project.resolve(&f.file),
+                                ..f.clone()
+                            })
+                            .collect(),
                         outfit: *outfit,
                         outdoor_shoes: *outdoor_shoes,
                     },
@@ -2605,15 +3468,15 @@ impl Live {
                 self.h_library = Some(std::sync::Arc::new(rk_chara::animations::Library::read(game)));
             }
         }
-        self.pair_heights(scene, project, games, &mods);
+        self.pair_heights(scene, clock.time, project, games, &mods);
         self.look(scene);
         for i in 0..self.actors.len() {
             if self.actors[i].chara.shaft.is_none() {
                 continue;
             }
-            let position = match scene.get(self.actors[i].id).map(|o| &o.content) {
-                Some(Content::Character { animation: Some(a), .. }) => self.h_position_of(project, a),
-                _ => None,
+            let position = match scene.sequence.shown_at(self.actors[i].id, clock.time) {
+                Some(shown) => self.h_position_of(project, &shown.card.clip),
+                None => None,
             };
             self.actors[i].h_position = position;
         }
@@ -2625,10 +3488,9 @@ impl Live {
         // it. Any oral animation makes its own strokes; a paused one keeps
         // what its loop showed.
         let mut reached: Vec<(ObjectId, Vec3)> = Vec::new();
+        let mut hips: Vec<(ObjectId, Vec3)> = Vec::new();
         for &(him, aim) in &held {
-            if aim.mode != rk_chara::better_penetration::Mode::Oral {
-                continue;
-            }
+            use rk_chara::better_penetration::Mode;
             let (Some(at), Some(her)) = (
                 self.actors.iter().position(|a| a.id == him),
                 self.actors.iter().position(|a| a.id == aim.partner),
@@ -2659,7 +3521,12 @@ impl Live {
                 length.to_bits().hash(&mut h);
                 h.finish()
             };
-            let Some(mouth) = self.actors[her].bare_mouth else {
+            let entry = match aim.mode {
+                Mode::Oral => self.actors[her].bare_mouth,
+                Mode::Vaginal => self.actors[her].bare_holes[0],
+                Mode::Anal => self.actors[her].bare_holes[1],
+            };
+            let Some(mouth) = entry else {
                 continue;
             };
             let base_length = shaft.base_length;
@@ -2687,13 +3554,41 @@ impl Live {
                 continue;
             }
             let more = ((deep - shallowest) / stroke * (bottom - deepest)).clamp(0.0, MAX_REACH);
-            reached.push((aim.partner, -line * more));
+            // Her mouth leans in; for the other two her hips push back.
+            if aim.mode == Mode::Oral {
+                reached.push((aim.partner, -line * more));
+            } else {
+                hips.push((aim.partner, -line * more));
+            }
+        }
+        // The line a tongue put out lies along under a shaft in her mouth:
+        // the mouth's entry, the way out along the shaft, and her chin's way.
+        let mut guides: Vec<(ObjectId, (Vec3, Vec3, Vec3))> = Vec::new();
+        for &(him, aim) in &held {
+            if aim.mode != rk_chara::better_penetration::Mode::Oral {
+                continue;
+            }
+            let (Some(line), Some(her)) = (
+                self.actors.iter().find(|a| a.id == him).and_then(|a| a.shaft_line),
+                self.actors.iter().find(|a| a.id == aim.partner),
+            ) else {
+                continue;
+            };
+            let Some(head) = her.chara.scene.find(her.chara.top, "cf_j_head") else {
+                continue;
+            };
+            let up = her.chara.scene.world_of(head).y_axis.truncate();
+            let along = -line;
+            let down = -(up - along * up.dot(along));
+            guides.push((aim.partner, (aim.entry, along, down)));
         }
         for actor in &mut self.actors {
+            actor.tongue_guide = guides.iter().find(|(id, _)| *id == actor.id).map(|g| g.1);
             if !held.iter().any(|(_, a)| a.partner == actor.id) {
                 actor.strokes = None;
             }
             actor.reach_next = reached.iter().find(|(id, _)| *id == actor.id).map(|r| r.1);
+            actor.hips_next = hips.iter().find(|(id, _)| *id == actor.id).map(|r| r.1);
         }
         let obstacles = self.obstacles();
         for at in order {
@@ -2722,14 +3617,7 @@ impl Live {
             // A map that came or changed has the skirts settle on it.
             actor.among_changed |= actor.chara.physics.set_obstacles(obstacles.clone());
             let Some(object) = scene.get(actor.id) else { continue };
-            let options = match &object.content {
-                Content::Character { animation, .. } => animation.as_ref().and_then(|a| a.options),
-                _ => None,
-            };
-            let mut parameters = actor.chara.parameters.with_options(options);
-            if let Some(height) = actor.paired_height {
-                parameters.height = height;
-            }
+            let (body, paired_height) = (actor.chara.parameters, actor.paired_height);
             let mut read = |what: Load| -> Result<Motion> {
                 if let Load::Hand(side, pattern) = what {
                     let game = games.get(&mods)?;
@@ -2745,13 +3633,13 @@ impl Live {
                         &Default::default(),
                     );
                 }
-                let Content::Character {
-                    animation: Some(animation),
-                    ..
-                } = &object.content
-                else {
+                let Load::Animation(animation) = what else {
                     anyhow::bail!("the character has no animation");
                 };
+                let mut parameters = body.with_options(animation.options);
+                if let Some(height) = paired_height {
+                    parameters.height = height;
+                }
                 // The project's own file first; what is installed plays
                 // an animation the project never copied.
                 if let Some(file) = own_file(project, animation) {
@@ -2773,8 +3661,9 @@ impl Live {
                 )
             };
             let world = scene.world_by(actor.id, &self.poses);
-            let keys = scene.sequence.track(actor.id).map(|t| &t.keys);
-            if actor.update(object, world, &mut read, &clock, keys, self.patient, log) {
+            let track = scene.sequence.track(actor.id);
+            let shown = scene.sequence.shown_at(actor.id, clock.time);
+            if actor.update(object, world, &mut read, &clock, track, shown, self.patient, log) {
                 self.cam.follow(actor.subject(), self.hold_camera);
             }
             // The bones that objects follow, now that they are posed.
@@ -3623,6 +4512,14 @@ impl Live {
         })
     }
 
+    /// How far a character's voice opens her mouth this frame: none
+    /// leaves the mouth as its face sets it.
+    pub fn set_voice(&mut self, id: ObjectId, open: Option<f32>) {
+        if let Some(actor) = self.actors.iter_mut().find(|a| a.id == id) {
+            actor.voice_next = open;
+        }
+    }
+
     /// Seconds until the next blink starts, for the view to wake then
     /// when nothing else draws it.
     pub fn next_blink(&self) -> Option<f32> {
@@ -3657,7 +4554,33 @@ impl Live {
     /// The half of a build that needs no GPU: the card, its bundles,
     /// meshes and textures. It runs on a job's thread.
     fn build(game: &rk_vfs::Game, id: ObjectId, recipe: &Recipe) -> Result<Actor> {
-        let card = rk_card::Card::load(&recipe.card).with_context(|| format!("loading {}", recipe.card.display()))?;
+        let load = |file: &Path| rk_card::Card::load(file).with_context(|| format!("loading {}", file.display()));
+        let mut card = load(&recipe.card)?;
+        if let Some(outfits) = &recipe.outfits_from {
+            card = rk_chara::body_only::body_only(&card, &load(outfits)?);
+        }
+        if !recipe.outfit_files.is_empty() {
+            let files = recipe
+                .outfit_files
+                .iter()
+                .map(|f| {
+                    rk_card::CoordinateFile::load(&f.file).with_context(|| format!("loading {}", f.file.display()))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let loads: Vec<rk_chara::coordinate_file::Load> = recipe
+                .outfit_files
+                .iter()
+                .zip(&files)
+                .map(|(f, file)| rk_chara::coordinate_file::Load {
+                    file,
+                    outfit: f.outfit,
+                    parts: f.parts(),
+                })
+                .collect();
+            rk_chara::coordinate_file::apply(&mut card, &loads, &mut |card, outfit, slot| {
+                rk_chara::coordinate_file::is_hair_accessory(game, card, outfit, slot)
+            });
+        }
         let options = rk_chara::BuildOptions {
             outfit: recipe.outfit.min(card.coordinates.len().saturating_sub(1)),
             outdoor_shoes: recipe.outdoor_shoes,
@@ -3704,10 +4627,13 @@ impl Live {
             outfits: card.coordinates.len(),
             outfit_names: rk_chara::more_outfits::names(&card.ext, card.coordinates.len()),
             clothes: [cs::ON; cs::KINDS],
+            accessories: Vec::new(),
             liquid: ([0; rk_chara::siru::PARTS], true),
             pose: None,
+            stash: Vec::new(),
             paired_height: None,
             layer: None,
+            baked: None,
             edits: Vec::new(),
             playing: None,
             animation_problem: None,
@@ -3720,16 +4646,25 @@ impl Live {
             awake: std::time::Instant::now(),
             gaze_next: None,
             gaze_shown: None,
+            voice_next: None,
+            voice_shown: None,
             gazing: false,
             gaze_clock: std::time::Instant::now(),
             look_at: Vec3::ZERO,
             neck_done: false,
             shaft_line: None,
             shaft_length: 1.0,
+            last_end: None,
             reach_next: None,
             reach_at: None,
             strokes: None,
             bare_mouth: None,
+            bare_holes: [None, None],
+            hips_next: None,
+            hips_at: None,
+            tongue_chain: None,
+            tongue_out: false,
+            tongue_guide: None,
             aim_job: None,
             aim_posed: None,
             guests_next: None,
@@ -3741,6 +4676,8 @@ impl Live {
             mouth_return: 0.0,
             bulge_next: None,
             phase: None,
+            blending: None,
+            blended: None,
             fk,
             warm: false,
             took: 0.0,
@@ -4255,6 +5192,97 @@ fn scene_effects(scene: &Scene, filters: Option<&Filters>, map: MapLook) -> Stud
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_card_baked_to_keys_poses_as_its_clip() {
+        use crate::sequence::{BakedClip, Card, CardLayer, Shown};
+        use rk_chara::motion::Skeleton;
+        use rk_chara::scene::{Scene, Trs};
+        use rk_unityfs::animation::{crc32, AnimationClip, Binding, Target};
+        let mut scene = Scene::default();
+        let root = scene.add_node("anim", None, Trs::default());
+        let stand = Trs {
+            pos: Vec3::new(0.0, 0.9, 0.0),
+            ..Default::default()
+        };
+        let hips = scene.add_node("hips", Some(root), stand);
+        let rest: Vec<Trs> = scene.nodes.iter().map(|n| n.local).collect();
+        // The hips sway over three seconds and come back where they began.
+        let rows = vec![
+            vec![0.0, 0.9, 0.0],
+            vec![0.3, 1.0, 0.0],
+            vec![-0.1, 0.8, 0.05],
+            vec![0.0, 0.9, 0.0],
+        ];
+        let binding = Binding {
+            path: crc32(b"hips"),
+            target: Target::Position,
+        };
+        let clip = AnimationClip::from_parts(vec![binding], vec![], (1.0, rows), vec![], 3.0, true);
+        let motion = Motion::single(clip);
+        let bound = motion.bind(&Skeleton::of(&scene, root));
+        let playing = Playing { motion, bound };
+        let mut card = Card::new(1, 2.0, 5.0, crate::scene::Animation::maker_pose());
+        card.clip_in = 0.25;
+        card.speed = 1.5;
+        let one = Card {
+            clip_in: 0.0,
+            speed: 1.0,
+            ..card.clone()
+        };
+        let pass = playing.pass();
+        let times = pass_times(pass, 30.0);
+        assert_eq!((times.len(), times.last().copied()), (91, Some(3.0)));
+        let keys = sample_keys(&mut scene, &rest, &[hips], &times, |scene, t| {
+            playing.bound.apply(scene, playing.phase(&one, t))
+        });
+        assert!(keys["hips"].len() < times.len(), "thinned");
+        assert_eq!(
+            scene.nodes[hips].local.pos, stand.pos,
+            "the bones are left as they were"
+        );
+        card.layer = Some(CardLayer {
+            length: 0.0,
+            keys: Default::default(),
+            baked: Some(BakedClip { on: true, keys }),
+        });
+        for frame in 0..150 {
+            let seconds = frame as f32 / 30.0;
+            let phase = playing.phase(&card, seconds);
+            playing.bound.apply(&mut scene, phase);
+            let clip = scene.nodes[hips].local.pos;
+            let shown = Shown { card: &card, seconds };
+            for point in [Some((phase, pass)), None] {
+                let edits = baked_at(None, Some(shown), 0.0, point).unwrap();
+                let baked = edits["hips"].on(rest[hips]).pos;
+                // Within a hundredth of a millimetre.
+                assert!((clip - baked).length() < 1e-5, "frame {frame}: {clip} {baked}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_limb_reaches_its_foot_again_after_its_hip_moves() {
+        use rk_chara::scene::{Scene, Trs};
+        let at = |x: f32, y: f32, z: f32| Trs {
+            pos: Vec3::new(x, y, z),
+            ..Default::default()
+        };
+        let mut scene = Scene::default();
+        let hips = scene.add_node("cf_j_hips", None, at(0.0, 1.0, 0.0));
+        let thigh = scene.add_node("cf_j_thigh00_L", Some(hips), at(0.1, 0.0, 0.0));
+        let leg = scene.add_node("cf_j_leg01_L", Some(thigh), at(0.0, -0.45, 0.05));
+        let foot = scene.add_node("cf_j_leg03_L", Some(leg), at(0.0, -0.45, -0.05));
+        let foot_was = scene.world_of(foot);
+        let knee_was = scene.world_of(leg).w_axis.truncate();
+        // The hips move forward and a little down, as for a deeper stroke.
+        scene.nodes[hips].local.pos += Vec3::new(0.0, -0.03, 0.06);
+        keep_hand(&mut scene, [thigh, leg, foot], &foot_was, knee_was);
+        let now = scene.world_of(foot).w_axis.truncate();
+        assert!(now.distance(foot_was.w_axis.truncate()) < 1e-3, "foot at {now}");
+        // The knee still bends forward.
+        assert!(scene.world_of(leg).w_axis.z > now.z, "knee forward");
+    }
 
     #[test]
     fn a_fog_that_shows_turns_the_studios_fog_on() {

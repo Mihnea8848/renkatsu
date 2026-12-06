@@ -92,6 +92,27 @@ pub fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
         .x
 }
 
+/// One line of text from `pos` (its left end, centred on it vertically),
+/// cut short with an ellipsis where it would pass `room` points. Returns
+/// where it was drawn.
+pub fn elided_text(p: &Painter, pos: Pos2, text: &str, font: FontId, color: Color32, room: f32) -> Rect {
+    if room < 1.0 {
+        return Rect::from_min_size(pos, Vec2::ZERO);
+    }
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping {
+        max_width: room,
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('\u{2026}'),
+    };
+    let galley = p.layout_job(job);
+    let at = Pos2::new(pos.x, (pos.y - galley.size().y / 2.0).round());
+    let rect = Rect::from_min_size(at, galley.size());
+    p.galley(at, galley, color);
+    rect
+}
+
 /// A horizontal line one pixel thick.
 pub fn hair_h(p: &Painter, left: f32, right: f32, y: f32, color: Color32) {
     p.rect_filled(
@@ -108,6 +129,49 @@ pub fn hair_v(p: &Painter, x: f32, top: f32, bottom: f32, color: Color32) {
         0.0,
         color,
     );
+}
+
+/// A value that goes where it is asked to over about `seconds`, fast at
+/// first and slowing into the end, rather than jumping. The time follows
+/// egui's animation time, so a style that turns animations off (as
+/// scripted pictures do) gives the value at once.
+pub fn eased(ctx: &egui::Context, id: Id, target: f32, seconds: f32) -> f32 {
+    let lasts = seconds * ctx.global_style().animation_time * 12.0;
+    let now = ctx.input(|i| i.time);
+    let key = id.with("eased");
+    let (from, to, since) = ctx
+        .data(|d| d.get_temp::<(f32, f32, f64)>(key))
+        .unwrap_or((target, target, now));
+    if lasts <= 0.0 {
+        ctx.data_mut(|d| d.insert_temp(key, (target, target, now)));
+        return target;
+    }
+    let along = |at: f64| ((at - since) as f32 / lasts).clamp(0.0, 1.0);
+    let ease = |x: f32| 1.0 - (1.0 - x).powi(3);
+    let current = from + (to - from) * ease(along(now));
+    let (from, to, since) = if to != target {
+        (current, target, now)
+    } else {
+        (from, to, since)
+    };
+    ctx.data_mut(|d| d.insert_temp(key, (from, to, since)));
+    let x = ((now - since) as f32 / lasts).clamp(0.0, 1.0);
+    if x < 1.0 {
+        ctx.request_repaint();
+    }
+    from + (to - from) * ease(x)
+}
+
+/// Puts a value eased by `eased` where it is asked to at once: for what
+/// follows the pointer or the wheel, where a glide would lag.
+pub fn eased_jump(ctx: &egui::Context, id: Id, value: f32) {
+    let now = ctx.input(|i| i.time);
+    ctx.data_mut(|d| d.insert_temp(id.with("eased"), (value, value, now)));
+}
+
+/// `eased` for a switch: 0 off, 1 on, in between while it changes.
+pub fn eased_on(ctx: &egui::Context, id: Id, on: bool, seconds: f32) -> f32 {
+    eased(ctx, id, if on { 1.0 } else { 0.0 }, seconds)
 }
 
 /// A filled box with an outline inside its edge.
@@ -972,9 +1036,11 @@ pub fn check_item(ui: &mut Ui, k: &Look, on: bool, text: &str, keys: &str) -> Re
         valign: egui::Align::Center,
         ..Default::default()
     };
+    // The mark takes the place and size of a menu item's icon, so that
+    // the names of both line up in one menu.
     let mark = if on { k.t.text_bright } else { Color32::TRANSPARENT };
-    job.append(icon::CHECK, 0.0, format(k.icons(12.0), mark));
-    job.append(text, 7.0, format(k.font(), Color32::PLACEHOLDER));
+    job.append(icon::CHECK, 0.0, format(k.icons(14.0), mark));
+    job.append(text, 8.0, format(k.font(), Color32::PLACEHOLDER));
     let mut button = egui::Button::new(job);
     if !keys.is_empty() {
         button = button.shortcut_text(keys);
@@ -1011,6 +1077,28 @@ pub fn menu_item(ui: &mut Ui, k: &Look, icon_glyph: &str, text: &str, keys: &str
         button = button.shortcut_text(keys);
     }
     let clicked = ui.add_enabled(enabled, button).clicked();
+    if clicked {
+        ui.close();
+    }
+    clicked
+}
+
+/// A context menu item as `menu_item` makes it, telling on hover why it
+/// is greyed when it is.
+pub fn menu_item_why(
+    ui: &mut Ui,
+    k: &Look,
+    icon_glyph: &str,
+    text: &str,
+    keys: &str,
+    enabled: bool,
+    why: &str,
+) -> bool {
+    let mut button = egui::Button::new(menu_job(k, icon_glyph, text));
+    if !keys.is_empty() {
+        button = button.shortcut_text(keys);
+    }
+    let clicked = ui.add_enabled(enabled, button).on_disabled_hover_text(why).clicked();
     if clicked {
         ui.close();
     }

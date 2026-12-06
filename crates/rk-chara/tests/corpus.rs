@@ -156,3 +156,51 @@ fn every_studio_colour_filter_loads() {
     tables.dedup();
     assert_eq!(tables.len(), 17, "two filters share a table");
 }
+
+/// CharaStudio's music and the 3D sound items read from the game: 30
+/// tracks, 15 ambient loops, and the game's own effects, each with a
+/// clip that is there and an English name.
+#[test]
+fn studio_music_and_sounds_are_listed() {
+    use rk_chara::studio_sounds::{List, SoundLibrary};
+    let Ok(cfg) = rk_core::Config::load() else { return };
+    let Ok(game) = rk_vfs::Game::open(&cfg) else { return };
+    let library = SoundLibrary::read(&game);
+    let music: Vec<_> = library.of(List::Music).collect();
+    assert_eq!(
+        music.len(),
+        30,
+        "{:?}",
+        music.iter().map(|m| &m.name).collect::<Vec<_>>()
+    );
+    assert_eq!(music[0].name, "Title");
+    let ambience: Vec<_> = library.of(List::Ambience).collect();
+    assert_eq!(ambience.len(), 15);
+    assert!(ambience.iter().any(|a| a.name == "Rain" && a.looping));
+    let effects: Vec<_> = library.of(List::Effects).collect();
+    assert!(effects.iter().any(|e| e.name == "School chime"));
+    // Every name is English: no Japanese left.
+    for sound in &library.sounds {
+        assert!(sound.name.is_ascii() || sound.name == "Café", "{}", sound.name);
+        assert!(
+            game.assets
+                .find(
+                    &sound.clip.bundle,
+                    &sound.clip.name,
+                    Some(rk_unityfs::class::AUDIO_CLIP),
+                    None
+                )
+                .is_some(),
+            "{} has no clip {}",
+            sound.name,
+            sound.clip.name
+        );
+    }
+    eprintln!(
+        "{} music, {} ambience, {} effects, categories {:?}",
+        music.len(),
+        ambience.len(),
+        effects.len(),
+        library.categories_of(List::Effects).len()
+    );
+}

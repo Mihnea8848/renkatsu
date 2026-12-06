@@ -369,3 +369,140 @@ mod tests {
         assert!(for_outfit(&two, 2).is_none());
     }
 }
+
+/// The overlay names that belong to a garment, as CoordinateLoadOption
+/// copies them (`KCOX_CCFCSupport.CopyKCOXData`): the garment's own, the
+/// top's three sub parts and its body and inner masks, the bra's mask.
+/// The colour mask of each name goes with it, as KCOX keys it by the
+/// garment's name too.
+fn garment_names(kind: usize) -> Vec<String> {
+    let mut names: Vec<&str> = vec![MAIN_IDS[kind]];
+    if kind == 0 {
+        names.extend(SUB_IDS);
+    }
+    let mut out: Vec<String> = names.iter().flat_map(|n| [n.to_string(), mask_id(n)]).collect();
+    match kind {
+        0 => out.extend(["BodyMask".to_string(), "InnerMask".to_string()]),
+        2 => out.push("BraMask".to_string()),
+        _ => {}
+    }
+    out
+}
+
+/// An outfit file's clothes overlays into outfit `m.outfit`. A whole load
+/// is KCOX's own (`OnCoordinateBeingLoaded`): the outfit's overlays are
+/// cleared and the file's put in. A partial load moves the overlays of the
+/// garments taken. A card whose overlays are shared by every outfit gets
+/// one set per outfit first.
+pub fn set_outfit(card: &mut ExtData, file: &ExtData, m: &crate::coordinate_file::Merge) {
+    use crate::coordinate_file::{numbered, put_nested, set_numbered, version_of};
+    let theirs = file.get(CLOTHES_KEY).and_then(|p| p.nested("Overlays"));
+    let ours = card.get(CLOTHES_KEY).and_then(|p| p.nested("Overlays"));
+    if theirs.is_none() && ours.is_none() {
+        return;
+    }
+    let mut table = match ours {
+        Some(t) if t.as_map().is_some_and(|m| m.iter().any(|(k, _)| k.as_i64().is_some())) => t,
+        Some(shared) => Value::Map(
+            (0..m.outfits)
+                .map(|o| (Value::from(o as u64), shared.clone()))
+                .collect(),
+        ),
+        None => Value::Map(Vec::new()),
+    };
+    let theirs: Vec<(Value, Value)> = theirs.and_then(|t| t.as_map().cloned()).unwrap_or_default();
+    let mut now: Vec<(Value, Value)> = numbered(&table, m.outfit)
+        .and_then(Value::as_map)
+        .cloned()
+        .unwrap_or_default();
+    if m.whole {
+        now = theirs;
+    } else {
+        let names: Vec<String> = (0..9)
+            .filter(|&k| m.takes_clothing(k))
+            .flat_map(garment_names)
+            .collect();
+        let named = |k: &Value| k.as_str().is_some_and(|k| names.iter().any(|n| n == k));
+        now.retain(|(k, _)| !named(k));
+        now.extend(theirs.into_iter().filter(|(k, _)| named(k)));
+    }
+    set_numbered(&mut table, m.outfit, Some(Value::Map(now)));
+    let version = version_of(file, CLOTHES_KEY, 0);
+    put_nested(card, CLOTHES_KEY, version, "Overlays", Some(table));
+}
+
+#[cfg(test)]
+mod outfit_tests {
+    use super::*;
+    use crate::coordinate_file::{encode, Merge};
+    use rk_card::PluginData;
+
+    fn png() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        image::RgbaImage::new(1, 1)
+            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .unwrap();
+        bytes
+    }
+
+    fn set(names: &[&str]) -> Value {
+        Value::Map(
+            names
+                .iter()
+                .map(|n| ((*n).into(), Value::Array(vec![Value::Binary(png()), false.into()])))
+                .collect(),
+        )
+    }
+
+    fn ext(overlays: Value) -> ExtData {
+        let mut p = PluginData::default();
+        p.data.insert("Overlays".into(), encode(&overlays));
+        let mut ext = ExtData::new();
+        ext.insert(CLOTHES_KEY.into(), p);
+        ext
+    }
+
+    fn names(ext: &ExtData, outfit: usize) -> Vec<String> {
+        let mut n: Vec<String> = clothes(ext, outfit).into_keys().collect();
+        n.sort();
+        n
+    }
+
+    #[test]
+    fn a_shared_set_is_split_and_the_outfit_replaced() {
+        let mut card = ext(set(&["ct_clothesTop", "ct_bra"]));
+        let file = ext(set(&["ct_clothesBot"]));
+        let m = Merge {
+            outfit: 1,
+            outfits: 3,
+            whole: true,
+            clothes: [true; 9],
+            moves: vec![],
+        };
+        set_outfit(&mut card, &file, &m);
+        assert_eq!(names(&card, 0), vec!["ct_bra", "ct_clothesTop"]);
+        assert_eq!(names(&card, 1), vec!["ct_clothesBot"]);
+        assert_eq!(names(&card, 2), vec!["ct_bra", "ct_clothesTop"]);
+    }
+
+    #[test]
+    fn a_garment_takes_its_own_overlays() {
+        let per = Value::Map(vec![(Value::from(0), set(&["ct_clothesTop", "ct_bra", "BraMask"]))]);
+        let mut card = ext(per);
+        let file = ext(set(&["ct_clothesTop", "ct_top_parts_A", "BodyMask", "ct_socks"]));
+        let mut clothes = [false; 9];
+        clothes[0] = true;
+        let m = Merge {
+            outfit: 0,
+            outfits: 1,
+            whole: false,
+            clothes,
+            moves: vec![],
+        };
+        set_outfit(&mut card, &file, &m);
+        assert_eq!(
+            names(&card, 0),
+            vec!["BodyMask", "BraMask", "ct_bra", "ct_clothesTop", "ct_top_parts_A"]
+        );
+    }
+}

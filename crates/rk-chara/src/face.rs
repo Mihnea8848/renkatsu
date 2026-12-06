@@ -359,6 +359,10 @@ pub struct Face {
     /// KK_EyeShaking switches in Studio).
     #[serde(default)]
     pub shaking: bool,
+    /// How far the tongue is out past the lips, from 0 to 1: Renkatsu's
+    /// own, posing the tongue's bones (`crate::tongue`).
+    #[serde(default)]
+    pub tongue: f32,
 }
 
 impl Default for Face {
@@ -377,6 +381,7 @@ impl Default for Face {
             eye_y: 0.0,
             eye_small: 0.0,
             shaking: false,
+            tongue: 0.0,
         }
     }
 }
@@ -541,6 +546,25 @@ impl Rig {
         blink: f32,
         gaze: Option<([f32; 2], f32)>,
     ) {
+        self.show_speaking(scene, face, seconds, blink, gaze, None);
+    }
+
+    /// As `show_gazing`, with the mouth opened by a voice: its open rate
+    /// from the loudness (`crate::voices::LipSync`), which replaces the
+    /// mouth's fixed rate while a line plays with lip sync on
+    /// (`OCIChar.ChangeMouthOpen` sets `FixedRate` to -1 then). The mouth
+    /// then opens from its `OpenMin` to `OpenMax`, which a new status
+    /// sets to 1 (`ChangeHeadAsync` calls `ChangeMouthOpenMax`), and
+    /// Studio loads cards with a new status.
+    pub fn show_speaking(
+        &self,
+        scene: &mut Scene,
+        face: Option<&Face>,
+        seconds: f32,
+        blink: f32,
+        gaze: Option<([f32; 2], f32)>,
+        voice: Option<f32>,
+    ) {
         let (face, eyes_rate) = match face {
             Some(f) => (f, if f.blink { blink } else { Rig::eyes_rate(f) }),
             None if self.start.blink => (&self.start, blink.min(self.start_rate)),
@@ -564,8 +588,13 @@ impl Rig {
         self.show_eye_row(scene, face.eyes);
         self.show_irises(scene, face, seconds, self.gaze_shift(gaze));
         if let Some(part) = &self.mouth {
-            // Studio fixes the mouth at its slider (`FixedRate`).
-            part.show(scene, face.mouth, face.mouth_open.clamp(0.0, 1.0));
+            // Studio fixes the mouth at its slider (`FixedRate`), but
+            // while a voice moves it.
+            let rate = match voice {
+                Some(v) => crate::voices::mouth_rate(part.controller.open_min, 1.0, v),
+                None => face.mouth_open.clamp(0.0, 1.0),
+            };
+            part.show(scene, face.mouth, rate);
         }
         // `UpdateVisible`: tear level n shows the n-th tears.
         for (i, node) in self.tears.iter().enumerate() {
@@ -580,7 +609,7 @@ impl Rig {
             color[3] = 0.2 * face.blush.clamp(0.0, 1.0);
             m.set_color("_overcolor2", color);
         }
-        let out = face.mouth == TONGUE_OUT;
+        let out = face.mouth == TONGUE_OUT || face.tongue > 0.0;
         for (tongue, shown) in self.tongues.iter().zip([!out, out]) {
             for &r in tongue {
                 scene.renderers[r].enabled = shown;

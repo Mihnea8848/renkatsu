@@ -12,14 +12,15 @@
 mod about;
 mod anim_import;
 mod animations;
-mod animator;
 mod bones;
 mod brand;
+mod breath;
 mod camera;
 mod card_import;
 mod chrome;
 mod content;
 mod content_panel;
+mod cues;
 mod design;
 mod dialogs;
 mod gizmo;
@@ -49,6 +50,7 @@ mod profile;
 mod project;
 mod properties;
 mod scene;
+mod scene_sound;
 mod selector;
 mod self_update;
 mod sequence;
@@ -60,6 +62,8 @@ mod surface;
 mod theme;
 mod timeline;
 mod viewport;
+mod voices;
+mod wear;
 mod widgets;
 
 use anyhow::{Context, Result};
@@ -268,8 +272,51 @@ struct Cli {
     /// picture a frame of an animation.
     #[arg(long, hide = true)]
     scene_time: Option<f32>,
+    /// Start with these keys of the selected character selected, each as
+    /// BONE:FRAME, to picture them.
+    #[arg(long, hide = true, value_delimiter = ',')]
+    anim_select: Vec<String>,
+    /// Start with the curves shown in the dope sheet's place.
+    #[arg(long, hide = true)]
+    anim_graph: bool,
+    /// Start with this card of the sequence open in depth, by its number.
+    #[arg(long, hide = true)]
+    anim_open: Option<u32>,
+    /// Start with a new card of keys alone for the selected character at
+    /// the playhead, open in depth.
+    #[arg(long, hide = true)]
+    anim_new: bool,
+    /// Start with auto-key, the onion skin or only the keyed rows on.
+    #[arg(long, hide = true)]
+    anim_auto_key: bool,
+    #[arg(long, hide = true)]
+    anim_onion: bool,
+    /// Start with the motion trail on.
+    #[arg(long, hide = true)]
+    anim_trail: bool,
+    /// The frames either side the onion skin starts with.
+    #[arg(long, hide = true)]
+    anim_onion_frames: Option<u32>,
+    #[arg(long, hide = true)]
+    anim_keyed_only: bool,
+    /// Start with this loop range, as IN,OUT in frames.
+    #[arg(long, hide = true, value_delimiter = ',')]
+    anim_range: Vec<i32>,
+    /// Start with a marker, as FRAME:NAME. May be given several times.
+    #[arg(long, hide = true)]
+    anim_marker: Vec<String>,
+    /// Start with the selected character's clip baked to keys.
+    #[arg(long, hide = true)]
+    anim_bake: bool,
+    /// Start with these rows of the selected character folded the other
+    /// way, by their names: Head, Arms, keys.
+    #[arg(long, hide = true, value_delimiter = ',')]
+    anim_fold: Vec<String>,
+    /// The share of the height the viewport keeps over the bottom panels.
+    #[arg(long, hide = true)]
+    viewport_share: Option<f32>,
     /// Start with the Content panel on this folder, by its place in the
-    /// list (1 is Animations).
+    /// list (2 is Animations).
     #[arg(long, hide = true)]
     folder: Option<usize>,
     /// The transform tool to start with, by name: view, select, move,
@@ -333,6 +380,33 @@ struct Cli {
     /// start, to measure adding a character.
     #[arg(long, hide = true)]
     bench_add: Option<PathBuf>,
+    /// Save the scene and the project once the start is done, to make a
+    /// project to test with.
+    #[arg(long, hide = true)]
+    save: bool,
+    /// Have the selected character say a line of CharaStudio's voice
+    /// library once she is built, as GROUP/CATEGORY/NUMBER, and with
+    /// `@SECONDS` that far into it, to picture her mouth.
+    #[arg(long, hide = true)]
+    voice: Option<String>,
+    /// Key a line of the voice library on the selected character, as
+    /// FRAME:GROUP/CATEGORY/NUMBER, to picture the Voice row. May be given
+    /// several times.
+    #[arg(long, hide = true)]
+    voice_key: Vec<String>,
+}
+
+/// A line of CharaStudio's voice library, as GROUP/CATEGORY/NUMBER.
+fn voice_entry(spec: &str) -> anyhow::Result<scene::VoiceEntry> {
+    let numbers: Vec<i32> = spec.split('/').filter_map(|n| n.trim().parse().ok()).collect();
+    let [group, category, number] = numbers[..] else {
+        anyhow::bail!("{spec}: a line is named as GROUP/CATEGORY/NUMBER");
+    };
+    Ok(scene::VoiceEntry {
+        group,
+        category,
+        number,
+    })
 }
 
 /// Puts a map of CharaStudio's list in the scene, by its number, its
@@ -449,6 +523,8 @@ struct Studio {
     state: State,
     dock: DockState<Panel>,
     bottom: Panel,
+    /// The selected character's clip is to be baked once she is built.
+    bake_pending: bool,
     screenshot: Option<PathBuf>,
     clicks: Vec<Click>,
     /// Text typed once the clicks are done, or once this many are.
@@ -653,6 +729,9 @@ impl Studio {
         state.shortcuts_open = cli.shortcuts;
         state.about_open = cli.about;
         state.scripted = cli.screenshot.is_some();
+        if !state.scripted {
+            state.audio = rk_audio::Engine::new(state.settings.audio_device.clone());
+        }
         state.jobs.wake = Some(cc.egui_ctx.clone());
         state.fetch_feed();
         if let Some(y) = cli.news_scroll {
@@ -763,7 +842,7 @@ impl Studio {
             state.pose_bone = Some(bone.clone());
             state.property_tab = 1;
             state.fk_open = true;
-            state.show_animator = true;
+            state.show_timeline = true;
         }
         state.doc.selected = match cli.select.as_deref() {
             None => first,
@@ -893,10 +972,86 @@ impl Studio {
             state.playback = Playback::Paused;
             state.clock = seconds;
         }
+        // What the Timeline's pictures start with.
+        state.anim.graph = cli.anim_graph;
+        state.anim.auto_key = cli.anim_auto_key;
+        state.anim.onion = cli.anim_onion;
+        state.anim.trail = cli.anim_trail;
+        if let Some(frames) = cli.anim_onion_frames {
+            state.anim.onion_frames = frames.clamp(1, 30) as f32;
+        }
+        state.anim.keyed_only = cli.anim_keyed_only;
+        if let Some(card) = cli.anim_open {
+            timeline::depth::open(&mut state, card);
+        }
+        if let (true, Some(id)) = (cli.anim_new, state.doc.selected) {
+            let at = state.clock;
+            timeline::depth::new_animation(&mut state, id, at);
+        }
+        if !cli.anim_range.is_empty() || !cli.anim_marker.is_empty() {
+            let mut sequence = state.doc.scene().sequence.clone();
+            if let [from, to] = cli.anim_range[..] {
+                sequence.loop_range = Some([from, to]);
+            }
+            for marker in &cli.anim_marker {
+                if let Some((frame, name)) = marker.split_once(':') {
+                    let frame = frame.parse().with_context(|| format!("{frame} is not a frame"))?;
+                    sequence.markers.push(sequence::Marker {
+                        frame,
+                        name: name.to_owned(),
+                    });
+                }
+            }
+            state.doc.edit_sequence(sequence, false);
+        }
+        if let (Some(id), Some(spec)) = (state.doc.selected, &cli.voice) {
+            let (line, into) = spec.split_once('@').unwrap_or((spec, "0"));
+            let into: f32 = into
+                .parse()
+                .with_context(|| format!("{into} is not a number of seconds"))?;
+            state.voices.pending = Some((id, voice_entry(line)?, into));
+        }
+        if let (Some(id), false) = (state.doc.selected, cli.voice_key.is_empty()) {
+            let library = voices::library(&mut state).context("the voice library could not be read")?;
+            let name = state.doc.scene().get(id).map(|o| o.name.clone()).unwrap_or_default();
+            let mut sequence = state.doc.scene().sequence.clone();
+            let fps = sequence.fps;
+            for key in &cli.voice_key {
+                let (frame, line) = key
+                    .split_once(':')
+                    .with_context(|| format!("{key}: a voice key is FRAME:GROUP/CATEGORY/NUMBER"))?;
+                let frame: i32 = frame.parse().with_context(|| format!("{frame} is not a frame"))?;
+                let e = voice_entry(line)?;
+                let line = library
+                    .line(e.group, e.category, e.number)
+                    .with_context(|| format!("the voice library has no line {line}"))?;
+                let key = sequence::VoiceKey {
+                    time: 0.0,
+                    bundle: line.bundle.clone(),
+                    clip: line.clip.clone(),
+                };
+                sequence.track_mut(id, &name).put_voice(key, frame, fps);
+            }
+            state.doc.edit_sequence(sequence, false);
+        }
+        if let Some(id) = state.doc.selected {
+            for key in &cli.anim_select {
+                if let Some((bone, frame)) = key.rsplit_once(':') {
+                    let frame = frame.parse().with_context(|| format!("{frame} is not a frame"))?;
+                    state.anim.selected.insert((id, bone.to_owned(), frame));
+                }
+            }
+            for fold in &cli.anim_fold {
+                state.anim.toggled.insert(format!("{}/{fold}", id.0));
+            }
+        }
         state.animations.refresh(&state.project);
         state.open_folder(project::FOLDERS[cli.folder.unwrap_or(0).min(project::FOLDERS.len() - 1)]);
         if cli.animation_importer {
             state.importer = Some(anim_import::Importer::new(None));
+        }
+        if cli.save && !state.save() {
+            anyhow::bail!("the project could not be saved");
         }
         state.doc.clear_history();
         if (!cli.card.is_empty() || cli.map.is_some()) && state.scripted {
@@ -988,16 +1143,19 @@ impl Studio {
             Bottom::Console => Panel::Console,
             Bottom::Timeline => Panel::Timeline,
         };
+        let bake_pending = cli.anim_bake;
+        let share = cli.viewport_share.unwrap_or(0.75).clamp(0.2, 0.9);
         let state_opening = state.opening.is_some();
         Ok(Studio {
             look,
             state,
             // A picture of the window is always of the default layout.
             dock: match cli.screenshot {
-                None => panels::saved_layout().unwrap_or_else(|| panels::default_layout(bottom)),
-                Some(_) => panels::default_layout(bottom),
+                None => panels::saved_layout().unwrap_or_else(|| panels::default_layout(bottom, share)),
+                Some(_) => panels::default_layout(bottom, share),
             },
             bottom,
+            bake_pending,
             screenshot: cli.screenshot.clone(),
             clicks: cli.click.clone(),
             type_text: cli.type_text.clone(),
@@ -1107,10 +1265,12 @@ impl eframe::App for Studio {
         }
     }
 
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         if self.screenshot.is_some() {
             self.scripted_pointer(raw_input);
         }
+        voices::swallow_outside(&mut self.state, egui::Popup::is_any_open(ctx), raw_input);
+        timeline::sound::swallow_outside(&mut self.state, egui::Popup::is_any_open(ctx), raw_input);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -1205,6 +1365,7 @@ impl eframe::App for Studio {
         dialogs::show(ctx, &k, &mut self.state);
         if !compact {
             jobs::notices(ctx, &k, &mut self.state.jobs);
+            chrome::import_notice(ctx, &k, &mut self.state);
             jobs::wait_window(ctx, &k, &mut self.state.jobs);
         }
         self.startup_splash(ctx, &k);
@@ -1223,6 +1384,30 @@ impl eframe::App for Studio {
                 let _ = self.dock.set_active_tab(tab);
             }
         }
+
+        // The status bar's Console switch opens the Console among the
+        // bottom panels and closes it again.
+        let console = self.dock.find_tab(&Panel::Console);
+        if std::mem::take(&mut self.state.console_asked) {
+            match console {
+                Some(tab) => {
+                    self.dock.remove_tab(tab);
+                }
+                None => {
+                    let beside = [Panel::Content, Panel::Timeline]
+                        .iter()
+                        .find_map(|p| self.dock.find_tab(p));
+                    if let Some(tab) = beside {
+                        self.dock.set_focused_node_and_surface(tab.node_path());
+                    }
+                    panels::open(&mut self.dock, Panel::Console);
+                    if let Some(tab) = self.dock.find_tab(&Panel::Console) {
+                        let _ = self.dock.set_active_tab(tab);
+                    }
+                }
+            }
+        }
+        self.state.console_open = self.dock.find_tab(&Panel::Console).is_some();
 
         // A mirror asked for at the start, once the character is built.
         if self.state.mirror_pending {
@@ -1303,10 +1488,27 @@ impl eframe::App for Studio {
             }
         }
 
-        // Posing by hand was switched on: the Animator panel comes forward.
-        if std::mem::take(&mut self.state.show_animator) {
-            panels::open(&mut self.dock, Panel::Animator);
-            if let Some(tab) = self.dock.find_tab(&Panel::Animator) {
+        // A scripted bake of the selected character's clip, once it plays.
+        if self.bake_pending {
+            if let Some(id) = self.state.doc.selected {
+                self.bake_pending = !timeline::bake(&mut self.state, id);
+            }
+        }
+
+        // A section of Properties was asked for: Properties comes
+        // forward, and opens the section when it draws.
+        if self.state.show_section.is_some() {
+            panels::open(&mut self.dock, Panel::Properties);
+            if let Some(tab) = self.dock.find_tab(&Panel::Properties) {
+                let _ = self.dock.set_active_tab(tab);
+            }
+        }
+
+        // Posing by hand was switched on: the Timeline, which lists her
+        // bones, comes forward.
+        if std::mem::take(&mut self.state.show_timeline) {
+            panels::open(&mut self.dock, Panel::Timeline);
+            if let Some(tab) = self.dock.find_tab(&Panel::Timeline) {
                 let _ = self.dock.set_active_tab(tab);
             }
         }
@@ -1323,7 +1525,12 @@ impl eframe::App for Studio {
                 }
             }
         }
-        if self.state.settings.frame_rate.continuous() || self.state.live.as_ref().is_some_and(live::Live::settling) {
+        // A voice moves the mouth and goes on through its play list.
+        let speaking = self.state.voices.busy(&self.state.audio);
+        if self.state.settings.frame_rate.continuous()
+            || speaking
+            || self.state.live.as_ref().is_some_and(live::Live::settling)
+        {
             ctx.request_repaint();
         } else if let Some(wait) = self.state.live.as_ref().and_then(live::Live::next_blink) {
             // Woken for the next blink.
@@ -1377,7 +1584,7 @@ impl Studio {
             chrome::menu_row(ui, &k, &mut self.state, &mut self.dock, &mut reset)
         });
         if reset {
-            self.dock = panels::default_layout(self.bottom);
+            self.dock = panels::default_layout(self.bottom, 0.75);
             self.state.maximised = false;
         }
         bar("status", k.d.status_height).show(ui, |ui| chrome::status_bar(ui, &k, &mut self.state));
@@ -1421,6 +1628,11 @@ impl Studio {
                     .show_leaf_close_all_buttons(false)
                     .show_leaf_collapse_buttons(false)
                     .show_inside(ui, &mut viewer);
+                let (rects, active) = (
+                    std::mem::take(&mut viewer.tab_rects),
+                    std::mem::take(&mut viewer.active),
+                );
+                panels::spring_tabs(ui.ctx(), &k, &mut self.dock, &rects, &active);
             });
     }
 
@@ -1512,7 +1724,9 @@ impl Studio {
     /// Feeds the scripted clicks and the resting pointer of `--click` and
     /// `--hover` to egui as if they came from the mouse.
     fn scripted_pointer(&self, input: &mut egui::RawInput) {
-        // The real mouse may rest on the window; it must not show in pictures.
+        // The real mouse may rest on the window, and the window may take
+        // the keyboard from what the user types elsewhere (an E turned on
+        // the Rotate tool once); neither must show in pictures.
         input.events.retain(|e| {
             !matches!(
                 e,
@@ -1521,6 +1735,13 @@ impl Studio {
                     | egui::Event::PointerGone
                     | egui::Event::MouseMoved(_)
                     | egui::Event::MouseWheel { .. }
+                    | egui::Event::Key { .. }
+                    | egui::Event::Text(_)
+                    | egui::Event::Copy
+                    | egui::Event::Cut
+                    | egui::Event::Paste(_)
+                    | egui::Event::Ime(_)
+                    | egui::Event::ModifiersChanged(_)
             )
         });
         let step = self.frames.saturating_sub(2);

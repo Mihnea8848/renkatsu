@@ -79,6 +79,28 @@ pub enum Playback {
     Paused,
 }
 
+/// What the status bar says was just done.
+#[derive(Debug, Clone)]
+pub struct Said {
+    pub text: String,
+    pub since: std::time::Instant,
+    /// How many lines the log had when it was said: until another one
+    /// comes, the last is this news.
+    pub lines: usize,
+}
+
+impl Said {
+    /// How long it shows.
+    pub const SECONDS: f32 = 3.0;
+
+    /// How much of it still shows, fading over its last half second;
+    /// `None` once it is gone.
+    pub fn opacity(&self) -> Option<f32> {
+        let left = Self::SECONDS - self.since.elapsed().as_secs_f32();
+        (left > 0.0).then(|| (left / 0.5).min(1.0))
+    }
+}
+
 /// The console's lines: a level (0 information, 1 warning, 2 error), the
 /// time since the editor started and the text.
 pub struct Log {
@@ -141,6 +163,8 @@ pub enum Command {
     MapLibrary,
     /// Pick a map file and copy it into the project.
     ImportMapFile,
+    /// Pick a WAV or Ogg file and copy it into the project's sounds.
+    ImportSoundFile,
     /// Give the selected character an animation, or take its animation
     /// off.
     Animate(Option<crate::scene::Animation>),
@@ -184,6 +208,13 @@ pub enum Command {
     SelectChildren,
     /// Turn the camera to the selection.
     Focus,
+    /// Open the selection's file in Content.
+    ShowInContent,
+    /// Hide every character, item and map but the selection.
+    HideOthers,
+    /// Hide the others and turn the camera to the selection; again, show
+    /// what it hid.
+    Isolate,
     /// Save the scene and the project.
     Save,
     /// Save a copy of the project under another name and work on that.
@@ -193,6 +224,13 @@ pub enum Command {
     OpenProject(Option<PathBuf>),
     /// Pick a card and bring it into the project.
     ImportCard,
+    /// Pick an outfit file and bring it into the project.
+    ImportOutfit,
+    /// Put the project's outfit file, named relative to the project, on
+    /// the selected character's worn outfit, all of it.
+    PutOn(String),
+    /// Pick a card, bring it into the project and put it in the scene.
+    AddFromCard,
     /// Choose cards of the installed packages and bring them into the
     /// project.
     ImportFromPackage,
@@ -218,6 +256,9 @@ pub enum FileOp {
     Delete(String),
     /// Make a folder inside this one, and start naming it.
     NewFolder(String),
+    /// Make a folder beside the first of these, move them all into it,
+    /// and start naming it.
+    IntoNewFolder(Vec<String>),
     Copy(String),
     Cut(String),
     /// Paste what was copied or cut into this folder.
@@ -343,8 +384,8 @@ pub struct State {
     pub ik_open: bool,
     /// The IK target chosen for the gizmo, by its place in the layer.
     pub pose_ik: Option<usize>,
-    /// What the Animator panel's skeleton is searched by.
-    pub animator_search: String,
+    /// What the Timeline's rows are searched by.
+    pub timeline_search: String,
     /// The project that is open; `Project::none()` while the project
     /// selector shows.
     pub project: Project,
@@ -395,8 +436,8 @@ pub struct State {
     pub updating: Option<crate::self_update::Updating>,
     /// The updated program to start once Renkatsu has quit.
     pub restart_into: Option<PathBuf>,
-    /// A key copied, to paste on a bone.
-    pub key_clipboard: Option<rk_chara::pose::BoneEdit>,
+    /// What the Timeline and its slider remember.
+    pub anim: crate::timeline::Anim,
     /// Playing a sequence with keys starts over at its end.
     pub loop_sequence: bool,
     /// The character whose keys play alone, and where they are.
@@ -404,6 +445,17 @@ pub struct State {
     pub solo_time: f32,
     /// The window may close.
     pub quit: bool,
+    /// What was just done, said in the status bar for a moment.
+    pub said: Option<Said>,
+    /// The card imported last, offered for the scene by a notice: its
+    /// name, its file and since when.
+    pub offered: Option<(String, PathBuf, std::time::Instant)>,
+    /// The status bar's Console switch was clicked.
+    pub console_asked: bool,
+    /// The Console is among the docked panels.
+    pub console_open: bool,
+    /// What Isolate hid, to show again when it is chosen again.
+    pub isolated: Vec<ObjectId>,
     /// Folders whose content is folded away in the Outliner.
     pub folded: HashSet<ObjectId>,
     /// The whole scene is folded away in the Outliner.
@@ -412,9 +464,12 @@ pub struct State {
     pub renaming: Option<(ObjectId, String)>,
     /// The Content panel was asked for and should come to the front.
     pub show_content: bool,
-    /// Something asked for the Animator panel: it is opened if it is not
-    /// shown, and brought forward.
-    pub show_animator: bool,
+    /// Something asked for the Timeline: it is opened if it is not shown,
+    /// and brought forward.
+    pub show_timeline: bool,
+    /// A section of Properties was asked for: Properties comes forward,
+    /// and the section opens and scrolls into view.
+    pub show_section: Option<usize>,
     /// The folder open in the Content panel, relative to the project: one
     /// of the project's folders or a folder the user made below one.
     pub subfolder: String,
@@ -469,9 +524,25 @@ pub struct State {
     pub playback: Playback,
     /// Seconds the scene has played since it was last stopped.
     pub clock: f32,
+    /// The sound engine: silent until the editor runs for a person, and
+    /// then opening the speakers with the first sound.
+    pub audio: rk_audio::Engine,
+    /// What the sound engine was last told: whether the scene played, was
+    /// paused or stopped, and the scene's sound settings.
+    audio_seen: (Playback, crate::scene::SceneSound),
+    /// The output devices Preferences lists, read when it opens.
+    pub audio_devices: Option<Vec<rk_audio::OutputDevice>>,
+    /// The sound effects of the H animations that play.
+    pub cues: crate::cues::Cues,
+    /// The characters' voices.
+    pub voices: crate::voices::Voices,
+    /// The scene's own sound rows, as they play.
+    pub scene_sound: crate::scene_sound::SceneSound,
+    /// The window's time the sounds were last moved on at.
+    audio_at: Option<f64>,
 
     /// Properties sections that are open.
-    pub sections: [bool; 23],
+    pub sections: [bool; 26],
     /// Expression presets: Renkatsu's own, then the plugins' from the game
     /// folder under each plugin's name; read when first shown.
     pub expressions: Option<(Vec<Preset>, Vec<PresetGroup>)>,
@@ -497,6 +568,9 @@ pub struct State {
     pub folder: usize,
     /// The file selected in the Content panel, relative to the project.
     pub asset: Option<PathBuf>,
+    /// Everything selected in the Content panel, with Ctrl and Shift
+    /// clicks, relative to the project; `asset` is the last clicked.
+    pub assets: Vec<String>,
     /// Console levels shown: information, warnings, errors.
     pub levels: [bool; 3],
 
@@ -535,6 +609,21 @@ pub struct State {
 }
 
 impl State {
+    /// The files and folders a Content action acts on: the whole selection
+    /// when the chosen item is part of one, else the chosen item alone.
+    /// Only the ones that can be changed.
+    pub fn content_targets(&self) -> Vec<String> {
+        let Some(asset) = self.asset.as_ref().map(|a| a.to_string_lossy().replace('\\', "/")) else {
+            return Vec::new();
+        };
+        let all = if self.assets.len() > 1 && self.assets.contains(&asset) {
+            self.assets.clone()
+        } else {
+            vec![asset]
+        };
+        all.into_iter().filter(|rel| crate::content::changeable(rel)).collect()
+    }
+
     /// The kinds of physics the Play menu's switches hold still.
     pub fn physics_still(&self) -> Vec<rk_chara::physics::Belongs> {
         rk_chara::physics::Belongs::ALL
@@ -597,6 +686,48 @@ impl State {
         self.want_content();
         self.track_packages();
         self.advance_opening();
+        self.sync_sound();
+        // With no device open the sounds play on unheard, so that lines
+        // end and mouths move as they would out loud. A scripted picture
+        // holds them where its start put them, as it holds the scene.
+        if let Some(then) = self.audio_at.replace(now) {
+            if !self.scripted {
+                self.audio.advance((now - then).max(0.0) as f32);
+            }
+        }
+    }
+
+    /// Tells the sound engine what changed since the last frame: the play
+    /// controls (pause holds every sound, stop ends them, loops too) and
+    /// the scene's switch and volumes. By the state each frame rather than
+    /// by the button pressed, as the playback is set in more places than
+    /// the buttons; scrubbing changes neither and starts nothing.
+    pub(crate) fn sync_sound(&mut self) {
+        if let Some(note) = self.audio.poll() {
+            self.log.warn(note);
+        }
+        let run = if crate::timeline::time::playing(self) {
+            Playback::Playing
+        } else {
+            self.playback
+        };
+        let sound = self.doc.scene().sound;
+        let (was_run, was_sound) = self.audio_seen;
+        if sound != was_sound {
+            self.audio.set_enabled(sound.play);
+            self.audio.set_volumes(sound.volumes());
+        }
+        if run != was_run {
+            match run {
+                Playback::Playing => self.audio.resume_all(),
+                Playback::Paused => self.audio.pause_all(),
+                Playback::Stopped => {
+                    self.audio.stop_all();
+                    self.audio.resume_all();
+                }
+            }
+        }
+        self.audio_seen = (run, sound);
     }
 
     /// Has the content of the open project opened by a job, unless it is
@@ -879,7 +1010,7 @@ impl State {
             fk_open: false,
             ik_open: false,
             pose_ik: None,
-            animator_search: String::new(),
+            timeline_search: String::new(),
             library: Library::new(&project),
             project,
             selector: None,
@@ -904,16 +1035,22 @@ impl State {
             update: None,
             updating: None,
             restart_into: None,
-            key_clipboard: None,
+            anim: Default::default(),
             loop_sequence: true,
             solo: None,
             solo_time: 0.0,
             quit: false,
+            said: None,
+            offered: None,
+            console_asked: false,
+            console_open: false,
+            isolated: Vec::new(),
             folded: HashSet::new(),
             scene_folded: false,
             renaming: None,
             show_content: false,
-            show_animator: false,
+            show_timeline: false,
+            show_section: None,
             subfolder: project::FOLDERS[0].to_owned(),
             folder_back: Vec::new(),
             folder_forward: Vec::new(),
@@ -938,11 +1075,18 @@ impl State {
             gizmo: Default::default(),
             playback: Playback::Stopped,
             clock: 0.0,
+            audio: rk_audio::Engine::null(),
+            audio_seen: (Playback::Stopped, Default::default()),
+            audio_devices: None,
+            cues: Default::default(),
+            voices: Default::default(),
+            scene_sound: Default::default(),
+            audio_at: None,
             expressions: None,
             expression_name: String::new(),
             sections: [
                 true, true, true, false, true, true, true, true, true, true, true, true, true, true, true, true, true,
-                true, true, true, true, false, true,
+                true, true, true, true, false, true, true, true, true,
             ],
             property_tab: 0,
             profiles: Default::default(),
@@ -955,6 +1099,7 @@ impl State {
             command_search: String::new(),
             folder: 0,
             asset: None,
+            assets: Vec::new(),
             levels: [true; 3],
             viewport_image: None,
             live: None,
@@ -997,10 +1142,18 @@ impl State {
     }
 
     /// Snaps a character onto another, as an H animation wants the pair.
+    /// The cards of the two that play the halves of one H animation over
+    /// the same time become groups, one position each: one step of the
+    /// history with the snap.
     pub fn snap(&mut self, id: ObjectId, to: ObjectId) {
+        let mut sequence = self.doc.scene().sequence.clone();
+        if crate::timeline::cards::group_halves(self, &mut sequence, id, to) {
+            self.doc.edit_sequence(sequence, true);
+        }
         if self.doc.snap(id, to) {
             self.folded.remove(&to);
         }
+        self.doc.end_gesture();
     }
 
     /// Drops each selected object straight down onto the first surface
@@ -1111,7 +1264,51 @@ impl State {
                     }
                 }
             }
-            Command::Focus => self.focus_pending = selected,
+            Command::Focus => {
+                self.focus_pending = selected.and_then(|id| focus_target(self.doc.scene(), id));
+            }
+            Command::ShowInContent => {
+                let file = selected
+                    .and_then(|id| self.doc.scene().get(id))
+                    .and_then(|o| match &o.content {
+                        Content::Character { card, .. } => Some(card.clone()),
+                        Content::Map { map, .. } => Some(map.clone()),
+                        _ => None,
+                    });
+                if let Some(file) = file {
+                    let rel = file.to_string_lossy().replace('\\', "/");
+                    if let Some((folder, _)) = rel.rsplit_once('/') {
+                        self.open_folder(folder);
+                    }
+                    self.assets = vec![rel];
+                    self.asset = Some(file);
+                    self.show_content = true;
+                }
+            }
+            Command::HideOthers => {
+                let others = self.others();
+                self.doc.set_visible_many(&others, false);
+            }
+            Command::Isolate => {
+                // What it hid and is still hidden: an undo may have shown it.
+                let hidden: Vec<ObjectId> = std::mem::take(&mut self.isolated)
+                    .into_iter()
+                    .filter(|id| self.doc.scene().get(*id).is_some_and(|o| !o.visible))
+                    .collect();
+                if hidden.is_empty() {
+                    let others = self.others();
+                    let hiding: Vec<ObjectId> = others
+                        .into_iter()
+                        .filter(|id| self.doc.scene().get(*id).is_some_and(|o| o.visible))
+                        .collect();
+                    if self.doc.set_visible_many(&hiding, false) {
+                        self.isolated = hiding;
+                    }
+                    self.focus_pending = selected.and_then(|id| focus_target(self.doc.scene(), id));
+                } else {
+                    self.doc.set_visible_many(&hidden, true);
+                }
+            }
             Command::File(op) => self.file_op(op),
             Command::Rename => {
                 // In Content, the file or folder chosen there; elsewhere the
@@ -1126,7 +1323,6 @@ impl State {
                     _ => self.renaming = self.doc.selection().map(|o| (o.id, o.name.clone())),
                 }
             }
-            Command::Add(Kind::Character) => self.show_folder(0),
             Command::Add(Kind::Map) => self.open_map_library(),
             Command::Add(kind) => {
                 if let Some(content) = Content::of_kind(kind) {
@@ -1150,14 +1346,13 @@ impl State {
             Command::AddMap(file) => self.add_map(file),
             Command::MapLibrary => self.open_map_import(),
             Command::Animate(animation) => {
-                if let Some(mut object) = self.doc.selection().cloned() {
-                    if let Content::Character { animation: worn, .. } = &mut object.content {
-                        *worn = animation.map(Box::new);
-                        self.doc.edit(object, false);
-                    }
+                let character = |o: &crate::scene::Object| matches!(o.content, Content::Character { .. });
+                if let Some(id) = self.doc.selection().filter(|o| character(o)).map(|o| o.id) {
+                    self.doc.set_animation(id, self.clock, animation, false);
                 }
             }
             Command::LoadPose(rel) => self.load_pose(&rel),
+            Command::PutOn(rel) => self.put_on(&rel),
             Command::SavePose => self.save_pose(),
             Command::SaveKeys => self.save_keys(),
             Command::LoadKeys(rel) => self.load_keys(&rel),
@@ -1169,10 +1364,13 @@ impl State {
             | Command::NewProject
             | Command::OpenProject(_)
             | Command::ImportCard
+            | Command::ImportOutfit
+            | Command::AddFromCard
             | Command::ImportFromPackage
             | Command::ImportAnimations
             | Command::ImportAnimationFile
             | Command::ImportMapFile
+            | Command::ImportSoundFile
             | Command::Packages
             | Command::ProjectSelector
             | Command::SetIcon
@@ -1209,16 +1407,26 @@ impl State {
             Command::OpenProject(None) => self.request(After::Selector, ctx),
             Command::OpenProject(path) => self.request(After::Open(path), ctx),
             Command::Quit => self.request(After::Quit, ctx),
-            Command::ImportCard => {
+            Command::ImportOutfit => {
+                let outfits = rk_core::Config::load().ok().map(|c| c.userdata().join("coordinate"));
+                self.pick(Pick::Outfit, outfits, ctx);
+            }
+            Command::ImportCard | Command::AddFromCard => {
                 let cards = rk_core::Config::load()
                     .ok()
                     .map(|c| c.userdata().join("chara").join("female"));
-                self.pick(Pick::Card, cards, ctx);
+                let what = if command == Command::AddFromCard {
+                    Pick::SceneCard
+                } else {
+                    Pick::Card
+                };
+                self.pick(what, cards, ctx);
             }
             Command::ImportFromPackage => self.packages.browse(rk_core::Config::load().ok().as_ref()),
             Command::ImportAnimations => self.importer = Some(crate::anim_import::Importer::new(None)),
             Command::ImportAnimationFile => self.pick(Pick::Animation, None, ctx),
             Command::ImportMapFile => self.pick(Pick::Map, None, ctx),
+            Command::ImportSoundFile => self.pick(Pick::Sound, None, ctx),
             Command::Packages => self.packages.open = true,
             other => self.run(other),
         }
@@ -1227,6 +1435,39 @@ impl State {
     /// Whether the scene has changes that are not saved.
     pub fn dirty(&self) -> bool {
         *self.doc.scene() != self.saved
+    }
+
+    /// Says in the status bar what was just done.
+    pub fn say(&mut self, text: impl Into<String>) {
+        self.said = Some(Said {
+            text: text.into(),
+            since: std::time::Instant::now(),
+            lines: self.log.lines.len(),
+        });
+    }
+
+    /// The characters, items and maps that are neither in the selection
+    /// nor above or below something in it.
+    fn others(&self) -> Vec<ObjectId> {
+        let scene = self.doc.scene();
+        let kept = self.doc.selected_all();
+        // Whether `to` is `at` or holds it.
+        let holds = |to: ObjectId, mut at: ObjectId| loop {
+            if at == to {
+                break true;
+            }
+            match scene.get(at).and_then(|o| o.parent) {
+                Some(parent) => at = parent,
+                None => break false,
+            }
+        };
+        scene
+            .objects()
+            .iter()
+            .filter(|o| matches!(o.kind(), Kind::Character | Kind::Item | Kind::Map))
+            .filter(|o| !kept.iter().any(|k| holds(o.id, *k) || holds(*k, o.id)))
+            .map(|o| o.id)
+            .collect()
     }
 
     /// Saves the scene and the project. Returns whether it worked.
@@ -1238,6 +1479,7 @@ impl State {
             Ok(()) => {
                 self.saved = self.doc.scene().clone();
                 self.log.info(format!("Saved {}", self.project.file.name));
+                self.say("Saved");
                 self.take_picture();
                 true
             }
@@ -1318,9 +1560,9 @@ impl State {
             return;
         };
         match what {
-            Pick::Card => self.imports.push_back(Import {
+            Pick::Card | Pick::SceneCard | Pick::Outfit => self.imports.push_back(Import {
                 path,
-                place: false,
+                place: what == Pick::SceneCard,
                 ask: true,
                 name: None,
                 first: false,
@@ -1328,6 +1570,7 @@ impl State {
             Pick::Project => self.open_or_tell(&path),
             Pick::Animation => self.import_animation_file(&path),
             Pick::Map => self.import_map_file(&path),
+            Pick::Sound => self.import_sound_file(&path),
             Pick::Package => self.packages.picked = Some(path),
             Pick::Icon => {
                 let set = match self.selector.as_mut().and_then(|s| s.icon_for.take()) {
@@ -1394,6 +1637,8 @@ impl State {
         self.playback = Playback::Stopped;
         self.clock = 0.0;
         self.folded.clear();
+        self.isolated.clear();
+        self.offered = None;
         self.scene_folded = false;
         self.renaming = None;
         self.asset = None;
@@ -1617,21 +1862,36 @@ impl State {
     /// Brings a card into the project: works out the mods it needs and
     /// either asks about copying them or goes ahead.
     fn begin_import(&mut self, import: Import) {
-        let card = match rk_card::Card::load(&import.path) {
-            Ok(card) => card,
-            Err(e) => {
-                self.log.error(format!(
-                    "{} is not a card that can be read: {e:#}",
-                    import.path.display()
-                ));
-                return;
+        // A card, or an outfit file, whose mods are worked out as those of
+        // a card wearing it.
+        let (card, own_name) = match rk_card::Card::load(&import.path) {
+            Ok(card) => {
+                let name = card.full_name();
+                (card, name)
             }
+            Err(e) => match rk_card::CoordinateFile::load(&import.path) {
+                Ok(file) => (rk_chara::coordinate_file::as_card(&file), file.name),
+                Err(rk_card::CardError::Marker(_)) => {
+                    self.log.error(format!(
+                        "{} is not a card that can be read: {e:#}",
+                        import.path.display()
+                    ));
+                    return;
+                }
+                Err(e) => {
+                    self.log.error(format!(
+                        "{} is not an outfit that can be read: {e:#}",
+                        import.path.display()
+                    ));
+                    return;
+                }
+            },
         };
         let stem = import.path.file_stem().map(|s| s.to_string_lossy().into_owned());
         let title = import
             .name
             .clone()
-            .or_else(|| Some(card.full_name()).filter(|n| !n.trim().is_empty()))
+            .or_else(|| Some(own_name).filter(|n| !n.trim().is_empty()))
             .or(stem)
             .unwrap_or_else(|| "Character".to_owned());
         let mods_dir = self.project.mods_dir();
@@ -1742,6 +2002,18 @@ impl State {
             self.log
                 .warn(format!("{title} names the mod {guid}, which is not installed"));
         }
+        if rk_card::CoordinateFile::name_of(&import.path).is_ok() {
+            match self.project.import_outfit(&import.path) {
+                Ok(file) => {
+                    self.library.refresh(&self.project);
+                    self.log.info(format!("Imported {title} as {file}"));
+                    self.asset = Some(PathBuf::from(file));
+                    self.show_folder(project::OUTFITS);
+                }
+                Err(e) => self.log.error(format!("{title} could not be imported: {e:#}")),
+            }
+            return;
+        }
         let file = match self.project.import_card(&import.path, &title) {
             Ok(file) => file,
             Err(e) => {
@@ -1759,7 +2031,9 @@ impl State {
         if import.place {
             self.add_card(file);
         } else {
-            self.show_folder(0);
+            // A notice offers to put it in the scene.
+            self.offered = Some((title.clone(), file, std::time::Instant::now()));
+            self.show_folder(project::CHARACTERS);
         }
         if import.first {
             // What a new project starts with is where its history starts.
@@ -1770,7 +2044,8 @@ impl State {
 
     /// Brings the Content panel to the front on one of the project's
     /// folders, by its place in `project::FOLDERS`.
-    pub fn show_folder(&mut self, folder: usize) {
+    pub fn show_folder(&mut self, top: &str) {
+        let folder = project::FOLDERS.iter().position(|f| *f == top).unwrap_or(0);
         self.show_content = true;
         if self.folder != folder || content::top(&self.subfolder) != project::FOLDERS[folder] {
             self.open_folder(project::FOLDERS[folder]);
@@ -1815,6 +2090,26 @@ impl State {
 
     /// Gives the selected character a saved pose: its layer, over its
     /// animation or none, as one step of the history.
+    /// Puts an outfit file of the project on the selected character's worn
+    /// outfit, as Studio's outfit list loads one: one step of the history.
+    fn put_on(&mut self, rel: &str) {
+        let Some(mut object) = self
+            .doc
+            .selection()
+            .filter(|o| matches!(o.content, Content::Character { .. }))
+            .cloned()
+        else {
+            return;
+        };
+        let Content::Character { outfit, .. } = object.content else {
+            return;
+        };
+        let file = crate::scene::OutfitFile::whole(outfit, PathBuf::from(rel));
+        if object.content.put_on(file) {
+            self.doc.edit(object, false);
+        }
+    }
+
     fn load_pose(&mut self, rel: &str) {
         let pose = match crate::poses::read(&self.project.root.join(rel)) {
             Ok(p) => p,
@@ -1849,12 +2144,10 @@ impl State {
                 (name, edit)
             })
             .collect();
-        crate::keying::write_many(self, id, keyed, |content| {
-            if let Content::Character {
-                animation, pose_layer, ..
-            } = content
-            {
-                *animation = pose.base.map(Box::new);
+        let at = self.clock;
+        crate::keying::write_many(self, id, keyed, |content, sequence| {
+            sequence.set_animation(id, "", at, pose.base);
+            if let Content::Character { pose_layer, .. } = content {
                 *pose_layer = Some(Box::new(pose.layer)).filter(|l| !l.is_empty());
             }
         });
@@ -1870,13 +2163,10 @@ impl State {
         let Some(object) = self.doc.selection() else {
             return;
         };
-        let Content::Character {
-            animation, pose_layer, ..
-        } = &object.content
-        else {
+        let Content::Character { pose_layer, .. } = &object.content else {
             return;
         };
-        let mut base = animation.as_deref().cloned();
+        let mut base = self.doc.scene().animation_at(object.id, self.clock);
         if let (Some(base), Some(phase)) = (&mut base, self.live.as_ref().and_then(|l| l.phase(object.id))) {
             base.start = phase;
         }
@@ -1925,7 +2215,7 @@ impl State {
             return;
         };
         let file = crate::sequence::KeysFile {
-            format: crate::sequence::FORMAT,
+            format: crate::sequence::KEYS_FORMAT,
             length: sequence.length,
             fps: sequence.fps,
             keys: track.keys.clone(),
@@ -1987,7 +2277,7 @@ impl State {
             }
         }
         let mut sequence = self.doc.scene().sequence.clone();
-        sequence.length = sequence.length.max(file.length);
+        sequence.set_length(sequence.length.max(file.length));
         sequence.track_mut(id, &name).keys = file.keys;
         sequence.tidy();
         self.doc.edit_sequence(sequence, false);
@@ -2110,6 +2400,20 @@ impl State {
         }
     }
 
+    /// Copies a sound file into the project's `Sounds` folder; the sound
+    /// picker, when open, chooses it.
+    pub fn import_sound_file(&mut self, path: &Path) {
+        match crate::scene_sound::import(&self.project, path) {
+            Ok(rel) => {
+                self.log
+                    .info(format!("Imported the sound {}", crate::content::leaf(&rel)));
+                crate::timeline::sound::imported(self, &rel);
+                self.refresh_content();
+            }
+            Err(e) => self.log.error(format!("The sound could not be imported: {e:#}")),
+        }
+    }
+
     pub fn import_animation_file(&mut self, path: &Path) {
         let extension = path
             .extension()
@@ -2174,6 +2478,20 @@ impl State {
                 self.renaming_in_tree = inside != self.subfolder;
                 None
             }),
+            FileOp::IntoNewFolder(items) => (|| {
+                let Some(first) = items.first() else {
+                    return Ok(None);
+                };
+                let beside = content::parent(first).to_owned();
+                let folder = content::new_folder(&self.project, &beside, "New folder")?;
+                let mut moved = content::Moved::default();
+                for item in &items {
+                    moved.0.extend(content::move_into(&mut self.project, item, &folder)?.0);
+                }
+                self.content_renaming = Some((folder.clone(), content::leaf(&folder).to_owned()));
+                self.renaming_in_tree = beside != self.subfolder;
+                Ok(Some(moved))
+            })(),
             FileOp::Copy(rel) => {
                 self.clipboard = Some((rel, false));
                 Ok(None)
@@ -2556,10 +2874,147 @@ fn clear_side(orbit: crate::camera::Orbit, surface: &dyn crate::surface::Surface
     None
 }
 
+/// What Focus on `id` looks at: the object itself, or for a folder what
+/// it holds, a character first, else the first thing in it that is not a
+/// folder. `None` for a folder with nothing to look at.
+pub fn focus_target(scene: &Scene, id: ObjectId) -> Option<ObjectId> {
+    fn walk(scene: &Scene, folder: ObjectId, found: &mut Vec<ObjectId>) {
+        for child in scene.children(Some(folder)) {
+            match scene.get(child).map(|o| o.kind()) {
+                Some(Kind::Folder) => walk(scene, child, found),
+                Some(Kind::Scene | Kind::Animation | Kind::Pose) | None => {}
+                Some(_) => found.push(child),
+            }
+        }
+    }
+    if scene.get(id)?.kind() != Kind::Folder {
+        return Some(id);
+    }
+    let mut found = Vec::new();
+    walk(scene, id, &mut found);
+    let character = found
+        .iter()
+        .find(|c| scene.get(**c).is_some_and(|o| o.kind() == Kind::Character));
+    character.or(found.first()).copied()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::scene::Place;
+
+    #[test]
+    fn focus_on_a_folder_looks_at_what_it_holds() {
+        use crate::scene::MapTime;
+        let mut scene = Scene::new();
+        let empty = scene.add("Empty", Content::Folder, None);
+        let maps = scene.add("Map", Content::Folder, None);
+        let map = scene.add(
+            "Hallway",
+            Content::map(PathBuf::from("Maps/a.rkmap"), MapTime::Day),
+            Some(maps),
+        );
+        let group = scene.add("Group", Content::Folder, None);
+        let inner = scene.add("Inner", Content::Folder, Some(group));
+        let camera = scene.add("Camera", Content::camera(), Some(inner));
+        assert_eq!(focus_target(&scene, empty), None);
+        assert_eq!(focus_target(&scene, maps), Some(map));
+        assert_eq!(focus_target(&scene, group), Some(camera));
+        assert_eq!(focus_target(&scene, camera), Some(camera));
+        let girl = scene.add(
+            "Girl",
+            Content::character(PathBuf::from("Characters/a.png")),
+            Some(group),
+        );
+        assert_eq!(focus_target(&scene, group), Some(girl));
+    }
+
+    #[test]
+    fn hide_others_keeps_the_selection_and_what_holds_it() {
+        use crate::scene::MapTime;
+        let project = Project::create(&scratch("hide-others").join("P"), "P").unwrap();
+        let mut st = State::new(project, Scene::new());
+        let group = st.doc.add_in("Group", Content::Folder, None);
+        let anna = st
+            .doc
+            .add_in("Anna", Content::character("Characters/anna.png".into()), Some(group));
+        let cup = st.doc.add_in("Cup", Content::Item, None);
+        st.run(Command::Attach(anna, None));
+        let bea = st.doc.add_character("Bea", "Characters/bea.png".into());
+        let chair = st.doc.add_in("Chair", Content::Item, None);
+        let map = st
+            .doc
+            .add_in("Hallway", Content::map("Maps/a.rkmap".into(), MapTime::Day), None);
+        let camera = st.doc.add_in("Camera", Content::camera(), None);
+        let visible = |st: &State, id| st.doc.scene().get(id).unwrap().visible;
+        st.doc.selected = Some(anna);
+        st.run(Command::HideOthers);
+        // Characters, items and maps go; what holds Anna, what she holds
+        // and the camera stay.
+        assert!(!visible(&st, bea) && !visible(&st, chair) && !visible(&st, map));
+        assert!(visible(&st, anna) && visible(&st, cup) && visible(&st, group) && visible(&st, camera));
+        // One step of the history, and not a toggle.
+        st.run(Command::HideOthers);
+        assert!(!visible(&st, bea));
+        st.run(Command::Undo);
+        assert!(visible(&st, bea) && visible(&st, chair) && visible(&st, map));
+    }
+
+    #[test]
+    fn isolate_again_shows_only_what_it_hid() {
+        let project = Project::create(&scratch("isolate").join("P"), "P").unwrap();
+        let mut st = State::new(project, Scene::new());
+        let anna = st.doc.add_character("Anna", "Characters/anna.png".into());
+        let bea = st.doc.add_character("Bea", "Characters/bea.png".into());
+        let chair = st.doc.add_in("Chair", Content::Item, None);
+        let cup = st.doc.add_in("Cup", Content::Item, None);
+        let visible = |st: &State, id| st.doc.scene().get(id).unwrap().visible;
+        // The cup was hidden before, and stays hidden.
+        st.doc.set_visible(cup, false);
+        st.doc.selected = Some(anna);
+        st.run(Command::Isolate);
+        assert!(!visible(&st, bea) && !visible(&st, chair));
+        assert_eq!(st.focus_pending, Some(anna));
+        assert_eq!(st.isolated, [bea, chair]);
+        st.run(Command::Isolate);
+        assert!(visible(&st, bea) && visible(&st, chair) && !visible(&st, cup));
+        assert!(st.isolated.is_empty());
+        // Undone, it is shown again: the next Isolate isolates anew.
+        st.run(Command::Isolate);
+        st.run(Command::Undo);
+        assert!(visible(&st, bea));
+        st.run(Command::Isolate);
+        assert!(!visible(&st, bea) && !visible(&st, chair));
+    }
+
+    #[test]
+    fn show_in_content_opens_the_file_s_folder() {
+        let project = Project::create(&scratch("show-in-content").join("P"), "P").unwrap();
+        let mut st = State::new(project, Scene::new());
+        let anna = st.doc.add_character("Anna", "Characters/Girls/anna.png".into());
+        let light = st.doc.add_in("Light", Content::of_kind(Kind::Light).unwrap(), None);
+        st.doc.selected = Some(light);
+        st.run(Command::ShowInContent);
+        assert!(!st.show_content);
+        st.doc.selected = Some(anna);
+        st.run(Command::ShowInContent);
+        assert!(st.show_content);
+        assert_eq!(st.subfolder, "Characters/Girls");
+        assert_eq!(st.assets, ["Characters/Girls/anna.png"]);
+        assert_eq!(st.asset, Some(PathBuf::from("Characters/Girls/anna.png")));
+    }
+
+    #[test]
+    fn the_status_bar_says_a_save_once() {
+        let project = Project::create(&scratch("said").join("P"), "P").unwrap();
+        let mut st = State::new(project, Scene::new());
+        assert!(st.save());
+        let said = st.said.clone().unwrap();
+        assert_eq!(said.text, "Saved");
+        // The log's line of it is the news the Console leaves out.
+        assert_eq!(said.lines, st.log.lines.len());
+        assert!(said.opacity().is_some());
+    }
 
     #[test]
     fn keys_saved_as_an_animation_go_on_another_character() {
@@ -2575,7 +3030,10 @@ mod tests {
             rot: glam::Quat::from_rotation_y(0.4),
             ..Default::default()
         };
-        crate::keying::paste_key(&mut st, anna, "cf_j_neck", neck);
+        // With auto-key on, an edit of a bone without keys sets its key.
+        st.anim.auto_key = true;
+        crate::keying::write(&mut st, anna, "cf_j_neck", neck, false);
+        st.anim.auto_key = false;
         st.run(Command::SaveKeys);
         let rel = "Animations/Anna keys.rkkeys".to_owned();
         assert!(root.join(&rel).is_file());
@@ -2604,6 +3062,71 @@ mod tests {
         dir
     }
 
+    #[test]
+    fn content_actions_take_the_whole_selection() {
+        let mut st = State::new(Project::none(), Scene::new());
+        assert!(st.content_targets().is_empty());
+        st.asset = Some(PathBuf::from("Animations/Run.rkanim"));
+        assert_eq!(st.content_targets(), ["Animations/Run.rkanim"]);
+        // The chosen item is part of a selection: all of it.
+        st.assets = vec!["Animations/Wait.rkanim".into(), "Animations/Run.rkanim".into()];
+        assert_eq!(
+            st.content_targets(),
+            ["Animations/Wait.rkanim", "Animations/Run.rkanim"]
+        );
+        // A chosen item outside the selection acts alone.
+        st.asset = Some(PathBuf::from("Animations/Sit.rkanim"));
+        assert_eq!(st.content_targets(), ["Animations/Sit.rkanim"]);
+        // Top folders cannot be changed.
+        st.asset = Some(PathBuf::from("Animations"));
+        st.assets.clear();
+        assert!(st.content_targets().is_empty());
+    }
+
+    #[test]
+    fn the_play_controls_and_the_scene_reach_the_sound() {
+        use crate::timeline::time::{press, Press};
+        let mut st = State::new(Project::none(), Scene::new());
+        let clip = std::sync::Arc::new(rk_audio::Decoded {
+            rate: 100,
+            channels: 1,
+            samples: vec![0.5; 1000].into(),
+        });
+        let looped = rk_audio::PlayParams::new(rk_audio::Bus::Effects).looping();
+        press(&mut st, Press::Play);
+        st.tick(0.0);
+        let id = st.audio.play(clip.clone(), looped).unwrap();
+        press(&mut st, Press::Pause);
+        st.tick(0.0);
+        assert!(st.audio.is_paused() && st.audio.is_playing(id));
+        press(&mut st, Press::Play);
+        st.tick(0.0);
+        assert!(!st.audio.is_paused());
+        press(&mut st, Press::Stop);
+        st.tick(0.0);
+        assert_eq!(st.audio.active(), 0, "stop ends the loops");
+        // The playback set directly, as the Timeline does, counts too.
+        st.playback = Playback::Playing;
+        st.tick(0.0);
+        st.audio.play(clip.clone(), looped).unwrap();
+        st.playback = Playback::Stopped;
+        st.tick(0.0);
+        assert_eq!(st.audio.active(), 0);
+        // The scene's switch and volumes.
+        let mut sound = st.doc.scene().sound;
+        sound.effects = 0.5;
+        st.doc.edit_sound(sound, false);
+        st.tick(0.0);
+        assert_eq!(st.audio.volumes().effects, 0.5);
+        sound.play = false;
+        st.doc.edit_sound(sound, false);
+        st.tick(0.0);
+        assert!(st.audio.play(clip, looped).is_none());
+        assert!(st.doc.undo());
+        st.tick(0.0);
+        assert!(st.audio.is_enabled());
+    }
+
     /// An editor on a new, empty project.
     fn editor(home: &Path) -> State {
         let mut st = State::new(Project::none(), Scene::new());
@@ -2615,9 +3138,9 @@ mod tests {
     /// The card and the animation file the scene's only character names.
     fn named(st: &State) -> (String, Option<String>) {
         let character = st.doc.scene().objects().iter().find_map(|o| match &o.content {
-            Content::Character { card, animation, .. } => Some((
+            Content::Character { card, .. } => Some((
                 card.to_string_lossy().into_owned(),
-                animation.as_ref().and_then(|a| a.file.clone()),
+                st.doc.scene().animation_at(o.id, 0.0).and_then(|a| a.file.clone()),
             )),
             _ => None,
         });
@@ -2783,7 +3306,8 @@ mod tests {
         st.import_animation_file(&home.join("Spin.rkanim"));
         std::fs::remove_file(home.join("Spin.rkanim")).unwrap();
         assert_eq!(st.asset, Some(PathBuf::from("Animations/Spin.rkanim")));
-        assert_eq!((st.folder, st.subfolder.as_str()), (1, "Animations"));
+        assert_eq!(project::FOLDERS[st.folder], "Animations");
+        assert_eq!(st.subfolder.as_str(), "Animations");
         assert!(std::mem::take(&mut st.show_content));
         // Anything else is refused with a word about what to do.
         st.import_animation_file(&home.join("pack.rkpkg"));
@@ -2862,6 +3386,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    #[test]
+    fn move_into_new_folder_puts_the_items_in_a_folder_beside_them() {
+        let dir = scratch("into-new").join("P");
+        let mut st = State::new(Project::create(&dir, "P").unwrap(), Scene::new());
+        let sub = dir.join("Animations/Sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("a.rkanim"), b"x").unwrap();
+        std::fs::write(sub.join("b.rkanim"), b"x").unwrap();
+        st.run(Command::File(FileOp::IntoNewFolder(vec![
+            "Animations/Sub/a.rkanim".into(),
+            "Animations/Sub/b.rkanim".into(),
+        ])));
+        assert!(sub.join("New folder/a.rkanim").is_file());
+        assert!(sub.join("New folder/b.rkanim").is_file());
+        let (folder, _) = st.content_renaming.clone().expect("named next");
+        assert_eq!(folder, "Animations/Sub/New folder");
+    }
     #[test]
     fn the_outliners_commands_act_on_the_scene() {
         let home = scratch("scene");
