@@ -4,6 +4,10 @@ Each section is also the text of the matching GitHub release.
 
 ## Unreleased
 
+### Fixed
+
+- A scene with no character now takes its colour filter, so a map alone no longer looks pale
+
 ## 0.4.0 - 2026-12-06
 
 Renkatsu 0.4.0 has sound and a Timeline for the whole scene. The game's own sounds, voices and breathing play in the studio. Every animation is now a card that can be moved, trimmed, repeated and opened for editing, beside a sound track for music and ambience. Outfit files, single accessory slots and Replace character make dressing a character quicker.
