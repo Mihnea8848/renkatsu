@@ -6,6 +6,7 @@
 //! device, so tests and offline renders drive it the same as the speakers.
 
 use crate::clip::Decoded;
+use crate::stretch::Stretcher;
 use std::sync::Arc;
 
 /// Samples a source's tap keeps, as many as Unity's `GetOutputData` gives
@@ -103,6 +104,9 @@ pub struct PlayParams {
     pub start: f32,
     /// Plays on while the others are held by a pause.
     pub through_pause: bool,
+    /// Speed alone, at the pitch as recorded (`stretch`): 0.5 lasts
+    /// twice as long. 1 is the clip as it is.
+    pub tempo: f32,
 }
 
 impl PlayParams {
@@ -115,6 +119,7 @@ impl PlayParams {
             spatial: None,
             start: 0.0,
             through_pause: false,
+            tempo: 1.0,
         }
     }
 
@@ -131,32 +136,54 @@ struct Source {
     id: SourceId,
     clip: Arc<Decoded>,
     params: PlayParams,
-    /// Where it is in the clip, in the clip's frames.
+    /// Where it is in the clip, in the clip's frames; in the stretched
+    /// clip's for one with a tempo.
     at: f64,
+    /// What makes the frames of a source with a tempo.
+    stretch: Option<Box<Stretcher>>,
     tap: Box<[f32; TAP]>,
     tap_at: usize,
 }
 
+/// A sample at a fractional frame of what `get` gives by whole frames, by
+/// cubic (Catmull-Rom) interpolation.
+fn cubic(get: impl Fn(i64) -> f32, at: f64) -> f32 {
+    let i = at.floor() as i64;
+    let t = (at - i as f64) as f32;
+    let (p0, p1, p2, p3) = (get(i - 1), get(i), get(i + 1), get(i + 2));
+    p1 + 0.5 * t * (p2 - p0 + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3 + t * (3.0 * (p1 - p2) + p3 - p0)))
+}
+
 impl Source {
-    /// The clip's sample of a channel at a fractional frame, by cubic
-    /// (Catmull-Rom) interpolation. A loop reads across its end; a one-shot
-    /// is silent outside the clip.
-    fn sample(&self, channel: usize, at: f64) -> f32 {
+    /// How many frames it plays before it ends or starts over; a
+    /// stretched loop has no end.
+    fn length(&self) -> f64 {
+        match &self.stretch {
+            Some(s) => s.frames().map_or(f64::INFINITY, |n| n as f64),
+            None => self.clip.frames() as f64,
+        }
+    }
+
+    /// The sample of a channel at a fractional frame. A loop reads across
+    /// its end; a one-shot is silent outside the clip.
+    fn sample(&mut self, channel: usize, at: f64) -> f32 {
+        if let Some(stretch) = self.stretch.as_mut() {
+            stretch.ensure(&self.clip, at.floor() as i64 + 2);
+            return cubic(|k| stretch.at(k, channel), at);
+        }
         let clip = &self.clip;
         let ch = clip.channels.max(1) as usize;
         let n = clip.frames() as i64;
-        let i = at.floor() as i64;
-        let t = (at - i as f64) as f32;
+        let looping = self.params.looping;
         let get = |k: i64| -> f32 {
-            let k = if self.params.looping { k.rem_euclid(n) } else { k };
+            let k = if looping { k.rem_euclid(n) } else { k };
             if k < 0 || k >= n {
                 0.0
             } else {
                 clip.samples[k as usize * ch + channel]
             }
         };
-        let (p0, p1, p2, p3) = (get(i - 1), get(i), get(i + 1), get(i + 2));
-        p1 + 0.5 * t * (p2 - p0 + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3 + t * (3.0 * (p1 - p2) + p3 - p0)))
+        cubic(get, at)
     }
 }
 
@@ -211,6 +238,10 @@ impl Mixer {
         if !params.looping && at >= clip.frames() as f64 {
             return None;
         }
+        // A tempo: the clip is stretched from where it starts, as it plays.
+        let stretch = crate::stretch::stretches(params.tempo)
+            .then(|| Box::new(Stretcher::new(&clip, params.tempo, params.looping, at)));
+        let at = if stretch.is_some() { 0.0 } else { at };
         self.next += 1;
         let id = SourceId(self.next);
         self.sources.push(Source {
@@ -218,6 +249,7 @@ impl Mixer {
             clip,
             params,
             at,
+            stretch,
             tap: Box::new([0.0; TAP]),
             tap_at: 0,
         });
@@ -314,7 +346,7 @@ impl Mixer {
         let frames = out.len() / channels;
         let (volumes, listener, paused) = (self.volumes, self.listener, self.paused);
         for s in self.sources.iter_mut().filter(|s| !paused || s.params.through_pause) {
-            let n = s.clip.frames() as f64;
+            let n = s.length();
             let ch = s.clip.channels.max(1) as usize;
             let step = s.params.pitch.max(0.0) as f64 * s.clip.rate as f64 / rate as f64;
             let bus = volumes.of(s.params.bus) * s.params.gain;
@@ -352,9 +384,12 @@ impl Mixer {
                     s.at -= n;
                 }
             }
+            let at = s.at.floor() as i64;
+            if let Some(stretch) = s.stretch.as_mut() {
+                stretch.forget(at - 1);
+            }
         }
-        self.sources
-            .retain(|s| s.params.looping || s.at < s.clip.frames() as f64);
+        self.sources.retain(|s| s.params.looping || s.at < s.length());
     }
 }
 
@@ -530,6 +565,41 @@ mod tests {
             },
         );
         assert_eq!(run_out(&mut m, 1000), 500);
+    }
+
+    #[test]
+    fn a_tempo_changes_the_length_and_not_the_pitch() {
+        let rate = 48_000;
+        let tone: Vec<f32> = (0..rate)
+            .map(|i| 0.5 * (std::f32::consts::TAU * 440.0 * i as f32 / rate as f32).sin())
+            .collect();
+        let mut m = Mixer::new();
+        let params = PlayParams {
+            tempo: 0.5,
+            ..PlayParams::new(Bus::Effects)
+        };
+        m.play(clip(rate, tone.clone()), params);
+        // In blocks, as a device asks for it.
+        let mut heard = Vec::new();
+        let mut block = vec![0.0; 480];
+        while m.active() > 0 {
+            m.render(&mut block, 1, rate);
+            heard.extend_from_slice(&block);
+        }
+        let seconds = heard.len() as f32 / rate as f32;
+        assert!((seconds - 2.0).abs() < 0.02, "{seconds} s");
+        let made = Decoded {
+            rate,
+            channels: 1,
+            samples: heard.into(),
+        };
+        let hz = crate::stretch::tests::pitch(&made);
+        assert!((hz - 440.0).abs() < 2.0, "{hz} Hz");
+        // A tempo of 1 is the clip as it is, sample for sample.
+        m.play(clip(rate, tone.clone()), PlayParams::new(Bus::Effects));
+        let mut plain = vec![0.0; 1000];
+        m.render(&mut plain, 1, rate);
+        assert!(plain.iter().zip(&tone).all(|(a, b)| (a - b).abs() < 1e-6));
     }
 
     #[test]

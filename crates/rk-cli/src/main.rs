@@ -410,6 +410,10 @@ enum SoundCmd {
         /// The clip's name, such as `khse_04`.
         clip: String,
         out: PathBuf,
+        /// Stretch it to this speed at its own pitch, as a card's sound
+        /// effects are: 0.5 lasts twice as long.
+        #[arg(long, default_value_t = 1.0)]
+        tempo: f32,
     },
     /// Play an H animation of CharaStudio's list on a silent engine and
     /// list the sound effects its position's list fires, with their times;
@@ -447,9 +451,15 @@ enum SoundCmd {
     /// picks by state, with the position's sound effects; with `-o`, also
     /// write what sounds as a WAV file.
     Breath {
-        /// The animations, each as GROUP/CATEGORY/NUMBER, played for an
-        /// equal share of the time.
+        /// The animations, each as GROUP/CATEGORY/NUMBER or
+        /// GROUP/CATEGORY/NUMBER@SPEED, played one after the other as
+        /// cards, each for an equal share of the time.
         animations: Vec<String>,
+        /// Play the sound effects of a card at another speed as recorded,
+        /// as the game does, instead of stretched to the speed at their
+        /// own pitch.
+        #[arg(long)]
+        no_follow: bool,
         /// The personality's number.
         #[arg(long, default_value_t = 0, allow_hyphen_values = true)]
         personality: i64,
@@ -717,8 +727,14 @@ fn main() -> Result<()> {
         } => outfit::run(&card, &file, outfit, clothes, slots, no_accessories, add, keep_hair),
         Cmd::Index => vfs::index(),
         Cmd::Sound {
-            cmd: SoundCmd::Decode { bundle, clip, out },
-        } => sound::decode(&bundle, &clip, &out),
+            cmd:
+                SoundCmd::Decode {
+                    bundle,
+                    clip,
+                    out,
+                    tempo,
+                },
+        } => sound::decode(&bundle, &clip, &out, tempo),
         Cmd::Sound {
             cmd: SoundCmd::Cues {
                 animation,
@@ -740,6 +756,7 @@ fn main() -> Result<()> {
             cmd:
                 SoundCmd::Breath {
                     animations,
+                    no_follow,
                     personality,
                     experience,
                     voice_rate,
@@ -749,6 +766,7 @@ fn main() -> Result<()> {
                 },
         } => sound::breath(
             &animations,
+            !no_follow,
             personality,
             &experience,
             voice_rate,

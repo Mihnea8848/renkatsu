@@ -10,6 +10,7 @@ pub mod clip;
 pub mod fsb5;
 pub mod mixer;
 pub mod output;
+pub mod stretch;
 pub mod vorbis;
 pub mod wav;
 

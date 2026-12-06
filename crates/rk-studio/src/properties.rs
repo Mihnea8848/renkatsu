@@ -1638,7 +1638,7 @@ fn voice_section(
     });
     // Only the female half of an H position breathes.
     if female {
-        let playing = st.cues.halves_played.get(&id).is_some_and(|(half, _)| half.female);
+        let playing = st.cues.halves_played.get(&id).is_some_and(|p| p.half.female);
         let why = (!playing).then_some("Only the female half of an H position breathes");
         row(ui, k, "Breathing", why, |ui, rect| {
             widgets::checkbox(ui, k, rect, ui_id.with("breathing"), &mut settings.breathing, "On");

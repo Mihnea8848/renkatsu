@@ -3028,6 +3028,15 @@ impl Live {
         Some((p.is_static(), p.motion.loops(), p.pass()))
     }
 
+    /// Where a card's clip is `seconds` into the card, once the clip is
+    /// read: the point of a pass that shows (`Playing::phase`), and the
+    /// game's normalized time, whose whole part counts the passes.
+    pub fn card_point(&self, id: ObjectId, card: &crate::sequence::Card, seconds: f32) -> Option<(f32, f32)> {
+        let actor = self.actors.iter().find(|a| a.id == id)?;
+        let p = actor.playing_of(card)?;
+        Some((p.phase(card, seconds), card.normalized(&p.motion, seconds)))
+    }
+
     /// Where a bone of a built character is in the scene, found by name;
     /// with no name, the character's root.
     pub fn bone_position(&self, id: ObjectId, bone: Option<&str>) -> Option<Vec3> {

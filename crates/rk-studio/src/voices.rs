@@ -1041,12 +1041,18 @@ mod tests {
             listed: 0,
             voices: (-1, -1),
         };
-        st.cues.halves_played.insert(id, (half(true), "Idle".to_owned()));
+        let played = |female: bool| crate::cues::Played {
+            half: half(female),
+            state: "Idle".to_owned(),
+            card: 1,
+            pass: 0,
+        };
+        st.cues.halves_played.insert(id, played(true));
         assert_eq!(crate::breath::breathers(&st), [id]);
         // His half does not breathe.
-        st.cues.halves_played.insert(id, (half(false), "Idle".to_owned()));
+        st.cues.halves_played.insert(id, played(false));
         assert!(crate::breath::breathers(&st).is_empty());
-        st.cues.halves_played.insert(id, (half(true), "Idle".to_owned()));
+        st.cues.halves_played.insert(id, played(true));
         // A breath plays in her voice.
         let patterns = Patterns::parse("0\tIdle\t15\t30\t-1\t0\t3\t0\t0\t0\t-1/0\n");
         let breaths = PersonalityBreaths::parse("0\t0\tb\th_ko_00_00_001\tt\t0\t0\t0\t0\t0\t0\n");

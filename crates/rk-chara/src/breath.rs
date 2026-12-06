@@ -886,6 +886,65 @@ mod tests {
         assert!([0, 1].contains(&next.breath.id) && !next.linked);
     }
 
+    /// Three states as cards would bring them one after the other: the
+    /// first and the last breathe breaths 0 and 1 (group 0), the middle
+    /// one 2 and 3 (group 1).
+    const CARDS: &str = "0\tFirst\t15\t30\t0,1,2,3\t0\t1,3\t0,1\t0\t0\t-1/0\r\n\
+        1\tMiddle\t15\t30\t0,1,2,3\t0\t1,3\t2,3\t0\t0\t-1/0\r\n\
+        2\tLast\t15\t30\t0,1,2,3\t0\t1,3\t0,1\t0\t0\t-1/0\r\n";
+
+    #[test]
+    fn a_state_that_changes_picks_from_its_own_row() {
+        let p = Patterns::parse(CARDS);
+        let b = personal();
+        // The breaths picked over a run of frames, each lasting 30 frames,
+        // through First, Middle and First again.
+        let run = |seed: u64| -> Vec<(usize, i32)> {
+            let mut rng = Rng::new(seed);
+            let mut her = Breather::default();
+            let mut picks = Vec::new();
+            let mut until = 0;
+            for i in 0..300usize {
+                let state = ["First", "Middle", "First"][i / 100];
+                if let Some(pick) = her.tick(&frame(&p, &b, state, i < until), &mut rng) {
+                    picks.push((i, pick.breath.id));
+                    until = i + 30;
+                }
+            }
+            picks
+        };
+        let picks = run(11);
+        // A breath of another group cuts in on the frame the state
+        // changes, though the one before still plays.
+        assert!(
+            picks.iter().any(|(i, id)| *i == 100 && [2, 3].contains(id)),
+            "{picks:?}"
+        );
+        assert!(
+            picks.iter().any(|(i, id)| *i == 200 && [0, 1].contains(id)),
+            "{picks:?}"
+        );
+        for (i, id) in &picks {
+            let own: &[i32] = if (100..200).contains(i) { &[2, 3] } else { &[0, 1] };
+            assert!(own.contains(id), "{picks:?}");
+        }
+        // The same seed over the same frames picks the same.
+        assert_eq!(run(11), picks);
+        assert_ne!(run(12), picks);
+        // A state of the same group waits for the breath that plays.
+        let mut rng = Rng::new(5);
+        let mut her = Breather::default();
+        assert!(her.tick(&frame(&p, &b, "First", false), &mut rng).is_some());
+        for _ in 0..20 {
+            assert!(her.tick(&frame(&p, &b, "Last", true), &mut rng).is_none());
+        }
+        assert!(her.tick(&frame(&p, &b, "Last", false), &mut rng).is_some());
+        // A state without a row picks nothing; the breath that plays is
+        // left to end.
+        assert!(her.tick(&frame(&p, &b, "Elsewhere", true), &mut rng).is_none());
+        assert!(her.breathing());
+    }
+
     #[test]
     fn a_line_asked_for_takes_the_mouth_and_breath_waits() {
         let p = Patterns::parse(PATTERNS);

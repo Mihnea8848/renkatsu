@@ -223,6 +223,84 @@ impl Crossing {
     }
 }
 
+/// A stretch of a scene's time that one frame of play covers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Step {
+    pub from: f32,
+    pub to: f32,
+    /// The time did not run on into it: play started here, a seek led
+    /// here, or the loop started over. The loops that sound stop first.
+    pub cut: bool,
+    /// It ends where the loop ends, so what plays in it is what stood
+    /// just before `to`.
+    pub closes: bool,
+}
+
+/// The longest a frame of play lasts, in seconds: a longer way forward
+/// is a seek.
+pub const LONGEST_FRAME: f32 = 0.1;
+
+/// The stretches of time a frame of play covers, from the time of the
+/// last frame that played (`head`; none when play starts, or after the
+/// time was moved by hand) to `now`. Play that ran on gives one stretch.
+/// A time that went back from the end of the loop (`bounds`, its start
+/// and end) to its start gives two: up to the end, and from the start on.
+/// Anything else is a seek: one empty stretch at `now`, in which nothing
+/// is crossed. Renkatsu's rule; the game has no seeks.
+pub fn steps(head: Option<f32>, now: f32, bounds: (f32, f32)) -> Vec<Step> {
+    const EPS: f32 = 1e-4;
+    let seek = vec![Step {
+        from: now,
+        to: now,
+        cut: true,
+        closes: false,
+    }];
+    let Some(head) = head else { return seek };
+    if now + EPS >= head {
+        if now - head > LONGEST_FRAME {
+            return seek;
+        }
+        return vec![Step {
+            from: head.min(now),
+            to: now,
+            cut: false,
+            closes: false,
+        }];
+    }
+    let (start, end) = bounds;
+    let wrapped = head <= end + LONGEST_FRAME && head + LONGEST_FRAME >= end && now + EPS >= start;
+    if !wrapped || now - start > LONGEST_FRAME {
+        return seek;
+    }
+    let mut out = Vec::new();
+    if head < end {
+        out.push(Step {
+            from: head,
+            to: end,
+            cut: false,
+            closes: true,
+        });
+    }
+    out.push(Step {
+        from: start,
+        to: now.max(start),
+        cut: true,
+        closes: false,
+    });
+    out
+}
+
+/// How fast a card's sound effects play at their own pitch: the card's
+/// speed when they follow it, else as recorded (which is what the game
+/// does at any speed). Renkatsu's own switch.
+pub fn tempo(speed: f32, follows: bool) -> f32 {
+    if follows && speed.is_finite() && speed > 0.0 {
+        speed.clamp(rk_audio::stretch::TEMPO_MIN, rk_audio::stretch::TEMPO_MAX)
+    } else {
+        1.0
+    }
+}
+
 /// What plays the cues: a sound engine and where the anchors are.
 pub trait Sink {
     type Id: Copy;
@@ -273,6 +351,44 @@ impl<K: Eq + Hash + Clone, Id: Copy> Player<K, Id> {
         playing: bool,
         sink: &mut S,
     ) -> Vec<&'a SoundCue> {
+        let driver = self.driver(key, name, sink);
+        if !playing {
+            driver.crossing.hold(state, normalized);
+            return Vec::new();
+        }
+        let fired = driver.crossing.play(list, state, normalized);
+        Self::sound(driver, &fired, sink);
+        fired
+    }
+
+    /// One frame of play of the animation `key` plays, from the point
+    /// `old` of its state to the point `now`, whatever the last frame
+    /// was: the game's test (`is_key`) between the two. What plays cards
+    /// uses it: a card starts where its clip is set to start, not at 0,
+    /// and a frame after a seek runs from where the seek led.
+    #[allow(clippy::too_many_arguments)]
+    pub fn cross<'a, S: Sink<Id = Id>>(
+        &mut self,
+        key: K,
+        name: &str,
+        list: &'a CueList,
+        state: &str,
+        old: f32,
+        now: f32,
+        sink: &mut S,
+    ) -> Vec<&'a SoundCue> {
+        let driver = self.driver(key, name, sink);
+        // C#'s `%`, as the game takes it: 1 is 0 again.
+        let (old, now) = (old % 1.0, now % 1.0);
+        let fired: Vec<&SoundCue> = list.of_state(state).filter(|c| is_key(old, now, c.at)).collect();
+        driver.crossing.remember(state, now);
+        Self::sound(driver, &fired, sink);
+        fired
+    }
+
+    /// The animation of a key, started when it is new; a list that
+    /// changed stops the old one's loops and starts afresh.
+    fn driver<S: Sink<Id = Id>>(&mut self, key: K, name: &str, sink: &mut S) -> &mut Driver<Id> {
         let driver = self.drivers.entry(key).or_insert_with(|| Driver {
             list: name.to_owned(),
             crossing: Crossing::new(),
@@ -285,12 +401,13 @@ impl<K: Eq + Hash + Clone, Id: Copy> Player<K, Id> {
             driver.list = name.to_owned();
             driver.crossing = Crossing::new();
         }
-        if !playing {
-            driver.crossing.hold(state, normalized);
-            return Vec::new();
-        }
-        let fired = driver.crossing.play(list, state, normalized);
-        for cue in &fired {
+        driver
+    }
+
+    /// Plays the cues that fired: once, or as the loops they start and
+    /// stop.
+    fn sound<S: Sink<Id = Id>>(driver: &mut Driver<Id>, fired: &[&SoundCue], sink: &mut S) {
+        for cue in fired {
             match cue.kind {
                 CueKind::Once => {
                     sink.play(cue, false);
@@ -309,7 +426,6 @@ impl<K: Eq + Hash + Clone, Id: Copy> Player<K, Id> {
                 }
             }
         }
-        fired
     }
 
     /// Forgets the animations not among `keep`, stopping their loops.
@@ -449,6 +565,9 @@ pub struct EngineSink<'a, F: FnMut(&Anchor) -> [f32; 3]> {
     pub game: &'a Game,
     pub clips: &'a mut Clips,
     pub place: F,
+    /// How fast the sounds play at their own pitch (`rk_audio::stretch`):
+    /// 1 as recorded, which is all the game does.
+    pub tempo: f32,
     /// What could not be played, for the log.
     pub problems: Vec<String>,
 }
@@ -468,6 +587,7 @@ impl<F: FnMut(&Anchor) -> [f32; 3]> Sink for EngineSink<'_, F> {
         let mut params = PlayParams::new(Bus::Effects);
         params.looping = looping;
         params.spatial = Some(game_se_3d((self.place)(&cue.anchor)));
+        params.tempo = self.tempo;
         self.engine.play(clip, params)
     }
 
@@ -509,6 +629,7 @@ pub fn mixdown(
         game,
         clips: &mut clips,
         place,
+        tempo: 1.0,
         problems: Vec::new(),
     };
     let mut player: Player<u8, SourceId> = Player::new();
@@ -773,6 +894,59 @@ mod tests {
         p.stop(&mut r);
         assert_eq!(r.stopped, [1, 2]);
         assert!(p.is_empty());
+    }
+
+    #[test]
+    fn crossing_from_a_given_point() {
+        let l = list();
+        let mut p: Player<u8, u32> = Player::new();
+        let mut rec = Rec::default();
+        // From where a clip is set to start: the key at 0.25 is behind it.
+        assert!(p.cross(0, "l", &l, "OLoop", 0.5, 0.6, &mut rec).is_empty());
+        assert_eq!(ats(&p.cross(0, "l", &l, "OLoop", 0.6, 0.8, &mut rec)), [0.75]);
+        // A key on the start counts; the pass starting over is seen.
+        assert_eq!(ats(&p.cross(0, "l", &l, "OLoop", 0.25, 0.3, &mut rec)), [0.25]);
+        assert_eq!(ats(&p.cross(0, "l", &l, "OLoop", 0.9, 1.3, &mut rec)), [0.25]);
+        // A clip that does not loop, held on its end: 1 is 0, as the
+        // game takes it, and nothing is crossed while it stays.
+        assert_eq!(ats(&p.cross(0, "l", &l, "OLoop", 0.7, 1.0, &mut rec)), [0.75]);
+        assert!(p.cross(0, "l", &l, "OLoop", 1.0, 1.0, &mut rec).is_empty());
+        // An empty stretch crosses nothing, wherever it is.
+        for at in [0.0, 0.25, 0.75] {
+            assert!(p.cross(0, "l", &l, "OLoop", at, at, &mut rec).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_frame_of_play_runs_on_wraps_or_seeks() {
+        let step = |from, to, cut, closes| Step { from, to, cut, closes };
+        let bounds = (2.0, 6.0);
+        // Play starts: nothing behind it.
+        assert_eq!(steps(None, 3.0, bounds), [step(3.0, 3.0, true, false)]);
+        // It runs on.
+        assert_eq!(steps(Some(3.0), 3.02, bounds), [step(3.0, 3.02, false, false)]);
+        // The loop starts over: up to its end, then from its start.
+        assert_eq!(
+            steps(Some(5.99), 2.0, bounds),
+            [step(5.99, 6.0, false, true), step(2.0, 2.0, true, false)]
+        );
+        assert_eq!(
+            steps(Some(5.99), 2.01, bounds),
+            [step(5.99, 6.0, false, true), step(2.0, 2.01, true, false)]
+        );
+        // A seek, back or ahead: one empty stretch.
+        assert_eq!(steps(Some(5.0), 3.0, bounds), [step(3.0, 3.0, true, false)]);
+        assert_eq!(steps(Some(3.0), 5.0, bounds), [step(5.0, 5.0, true, false)]);
+        assert_eq!(steps(Some(5.99), 4.0, bounds), [step(4.0, 4.0, true, false)]);
+    }
+
+    #[test]
+    fn sounds_follow_a_speed_within_what_a_stretch_takes() {
+        assert_eq!(tempo(0.5, true), 0.5);
+        assert_eq!(tempo(0.5, false), 1.0);
+        assert_eq!(tempo(1.0, true), 1.0);
+        assert_eq!(tempo(0.0, true), 1.0);
+        assert_eq!(tempo(100.0, true), rk_audio::stretch::TEMPO_MAX);
     }
 
     #[test]

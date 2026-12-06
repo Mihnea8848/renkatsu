@@ -113,8 +113,9 @@ pub struct Card {
     #[serde(default, skip_serializing_if = "is_false")]
     pub off: bool,
     /// Whether the animation's sound effects are stretched in time to
-    /// the card's speed, at their own pitch. Voices, breathing and the
-    /// scene's sounds never are. Read and written; nothing uses it yet.
+    /// the card's speed, at their own pitch (`rk_audio::stretch`); off,
+    /// they play as recorded, as the game plays them at any speed.
+    /// Voices, breathing and the scene's sounds are never stretched.
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub sound_follows_speed: bool,
     pub clip: ClipRef,

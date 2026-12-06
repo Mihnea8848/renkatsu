@@ -5,15 +5,28 @@ use anyhow::{anyhow, Context, Result};
 use rk_unityfs::class;
 use std::path::Path;
 
-/// Decodes one AudioClip of a bundle to a 16-bit WAV file.
-pub fn decode(bundle: &str, clip: &str, out: &Path) -> Result<()> {
+/// Decodes one AudioClip of a bundle to a 16-bit WAV file, stretched to
+/// `tempo` at its own pitch when that is not 1.
+pub fn decode(bundle: &str, clip: &str, out: &Path, tempo: f32) -> Result<()> {
     let game = rk_vfs::Game::open_user(&[])?;
     let obj = game
         .assets
         .find(bundle, clip, Some(class::AUDIO_CLIP), None)
         .ok_or_else(|| anyhow!("no audio clip {clip} in {bundle}"))?;
     let (header, bytes) = game.assets.audio_bytes(&obj)?;
-    let decoded = rk_audio::decode(&bytes).with_context(|| format!("decoding {clip}"))?;
+    let mut decoded = rk_audio::decode(&bytes).with_context(|| format!("decoding {clip}"))?;
+    if rk_audio::stretch::stretches(tempo) {
+        let started = std::time::Instant::now();
+        let stretched = rk_audio::stretch::stretch(&decoded, tempo);
+        let took = started.elapsed().as_secs_f64() * 1000.0;
+        println!(
+            "stretched to tempo {tempo}: {:.3} s to {:.3} s in {took:.2} ms ({:.2} ms per second made)",
+            decoded.seconds(),
+            stretched.seconds(),
+            took / f64::from(stretched.seconds().max(1e-6))
+        );
+        decoded = stretched;
+    }
     std::fs::write(out, rk_audio::wav::encode(&decoded)).with_context(|| format!("writing {}", out.display()))?;
     // On the 16-bit scale, as FMOD's own decode gives it.
     let (mut peak, mut sum) = (0i32, 0f64);
@@ -225,11 +238,15 @@ pub fn voices(lines: &[String], voice_rate: f32, repeat: &str, seconds: Option<f
 }
 
 /// Plays the female half of H animations one after the other on a silent
-/// engine: her breathing by state through a voice slot, as the game's H
-/// scenes pick it, and the position's sound effects; lists when each
-/// breath starts.
+/// engine, as cards on a track end to end: her breathing by state through
+/// a voice slot, as the game's H scenes pick it, and the position's sound
+/// effects, by each card's speed (`@SPEED` after an animation) and
+/// stretched to it at their own pitch when `follow` is on; lists when
+/// each breath starts.
+#[allow(clippy::too_many_arguments)]
 pub fn breath(
     animations: &[String],
+    follow: bool,
     personality: i64,
     experience: &str,
     voice_rate: f32,
@@ -241,7 +258,7 @@ pub fn breath(
     use rk_chara::breath::{
         personality_name, Breather, Conditions, Experience, Frame, Heroine, Patterns, PersonalityBreaths, Rng,
     };
-    use rk_chara::sound_cues::{Clips, CueList, EngineSink, Player, Who};
+    use rk_chara::sound_cues::{steps, tempo, Clips, CueList, EngineSink, Player, Who};
     use rk_chara::voices::{pitch, VoiceSlot};
     let experience = match experience {
         "first-time" => Experience::FirstTime,
@@ -259,9 +276,13 @@ pub fn breath(
     // Each animation: its state, half, one pass in seconds, the cue list.
     let mut parts = Vec::new();
     for spec in animations {
+        let (spec, speed) = match spec.split_once('@') {
+            Some((spec, speed)) => (spec, speed.parse::<f32>().with_context(|| format!("{speed}: a speed"))?),
+            None => (spec.as_str(), 1.0),
+        };
         let numbers: Vec<i32> = spec.split('/').filter_map(|n| n.parse().ok()).collect();
         let [group, category, number] = numbers[..] else {
-            anyhow::bail!("{spec}: an animation is named as GROUP/CATEGORY/NUMBER");
+            anyhow::bail!("{spec}: an animation is named as GROUP/CATEGORY/NUMBER[@SPEED]");
         };
         let entry = library
             .find(group, category, number)
@@ -286,10 +307,10 @@ pub fn breath(
             CueList::read(&game, &half.sounds)
         };
         println!(
-            "{} ({}, {}): mode {}, position {}, one pass {:.3} s",
+            "{} ({}, {}): mode {}, position {}, one pass {:.3} s, speed {speed}",
             entry.name, entry.override_controller, entry.state, half.position.0, half.listed, pass
         );
-        parts.push((entry.state.clone(), half, pass, motion.loops(), cues));
+        parts.push((entry.state.clone(), half, pass, motion.loops(), cues, speed));
     }
     let name = personality_name(personality);
     let pitch = pitch(voice_rate);
@@ -317,22 +338,48 @@ pub fn breath(
     let share = seconds / parts.len() as f32;
     let (mut samples, mut made, mut effects, mut breaths) = (Vec::new(), 0usize, 0usize, 0usize);
     let mut problems = Vec::new();
+    let mut last = None;
     for frame in 0..=frames {
         let time = frame as f32 / fps;
-        let at = ((time / share) as usize).min(parts.len() - 1);
-        let (state, half, pass, loops, cues) = &parts[at];
-        let since = time - at as f32 * share;
-        let normalized = if *pass > 0.0 { since / pass } else { 0.0 };
-        let normalized = if *loops { normalized } else { normalized.min(1.0) };
         let mut sink = EngineSink {
             engine: &mut engine,
             game: &game,
             clips: &mut clips,
             place,
+            tempo: 1.0,
             problems: Vec::new(),
         };
-        effects += player.tick(0, "list", cues, state, normalized, true, &mut sink).len();
+        // The stretches of time this frame plays, each on the card under
+        // its end, from the card's start when the card started within it.
+        for step in steps(last, time, (0.0, seconds)) {
+            if step.cut {
+                player.stop(&mut sink);
+            }
+            let at = ((step.to / share) as usize).min(parts.len() - 1);
+            let (state, half, pass, loops, cues, speed) = &parts[at];
+            let start = at as f32 * share;
+            let point = |since: f32| {
+                let normalized = if *pass > 0.0 { since * speed / pass } else { 0.0 };
+                if *loops {
+                    normalized.rem_euclid(1.0)
+                } else {
+                    normalized.clamp(0.0, 1.0)
+                }
+            };
+            let (old, now) = (point(step.from.max(start) - start), point(step.to - start));
+            sink.tempo = tempo(*speed, follow);
+            for cue in player.cross(0, &half.sounds, cues, state, old, now, &mut sink) {
+                effects += 1;
+                println!(
+                    "{time:7.3} s  {:<12} sound  {} at {} (tempo {})",
+                    state, cue.clip.name, cue.at, sink.tempo
+                );
+            }
+        }
+        last = Some(time);
         problems.append(&mut sink.problems);
+        let at = ((time / share) as usize).min(parts.len() - 1);
+        let (state, half, ..) = &parts[at];
         let mode = half.position.0;
         let (patterns, personal) = lists.entry(mode).or_insert_with(|| {
             (
