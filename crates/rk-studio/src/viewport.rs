@@ -1633,7 +1633,7 @@ pub fn mirror(st: &mut State, copy: bool) {
     let hands = fk_layer(st).map_or([0, 0], |l| l.hands);
     let swap = !copy && hands[0] != hands[1];
     if !edits.is_empty() || swap {
-        crate::keying::write_many(st, id, edits, |content| {
+        crate::keying::write_many(st, id, edits, |content, _| {
             if let crate::scene::Content::Character {
                 pose_layer: Some(layer),
                 ..
@@ -1665,10 +1665,8 @@ fn pose_menu(ui: &mut Ui, k: &Look, st: &mut State) {
 
 /// Whether the selected character plays an animation.
 fn animated(st: &State) -> bool {
-    matches!(
-        st.doc.selection().map(|o| &o.content),
-        Some(crate::scene::Content::Character { animation: Some(_), .. })
-    )
+    let cards = |id| st.doc.scene().sequence.card_for(id, st.clock).is_some();
+    st.doc.selected.is_some_and(cards)
 }
 
 /// Bakes the selected character's animation into its pose by hand: the
@@ -1682,12 +1680,10 @@ pub fn bake_animation(st: &mut State) {
     };
     // The animation goes and FK comes on with the parts the pose turns; the
     // edits go where each bone's go, its keys or the pose layer.
-    crate::keying::write_many(st, id, found, |content| {
-        if let crate::scene::Content::Character {
-            animation, pose_layer, ..
-        } = content
-        {
-            *animation = None;
+    let at = st.clock;
+    crate::keying::write_many(st, id, found, |content, sequence| {
+        sequence.set_animation(id, "", at, None);
+        if let crate::scene::Content::Character { pose_layer, .. } = content {
             let layer = pose_layer.get_or_insert_with(Default::default);
             layer.fk_on = true;
             for part in parts {
@@ -1714,7 +1710,7 @@ fn reset_bones(st: &mut State, bones: Option<&[String]>) {
         .into_iter()
         .map(|n| (n, rk_chara::pose::BoneEdit::default()))
         .collect();
-    crate::keying::write_many(st, id, edits, |_| {});
+    crate::keying::write_many(st, id, edits, |_, _| {});
 }
 
 /// The FK parts as boxes to tick, one to a row, under the category's
@@ -2408,9 +2404,10 @@ fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
             st.clock = from;
         }
     }
-    // A sequence with keys plays to its end, then starts over or holds.
+    // A sequence that times something plays to its end, then starts
+    // over or holds; whole animations alone play on.
     let sequence = &st.doc.scene().sequence;
-    if st.playback == crate::state::Playback::Playing && !sequence.tracks.is_empty() && st.clock > sequence.length {
+    if st.playback == crate::state::Playback::Playing && sequence.timed() && st.clock > sequence.length {
         if st.loop_sequence {
             st.clock = st.clock.rem_euclid(sequence.length.max(0.01));
         } else {

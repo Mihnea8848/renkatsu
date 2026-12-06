@@ -1254,10 +1254,7 @@ fn animations(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, ask
         note(ui, k, grid, "No animation matches");
         return;
     }
-    let worn = st.doc.selection().and_then(|o| match &o.content {
-        crate::scene::Content::Character { animation, .. } => animation.clone(),
-        _ => None,
-    });
+    let worn = st.doc.selected.and_then(|id| st.doc.scene().animation_at(id, st.clock));
     let worn_rel = worn.as_ref().and_then(|a| st.animations.of(a)).map(|i| i.rel.clone());
     tile_grid(ui, k, "animations", keyed.len() + shown.len(), |ui, n, cell| {
         if let Some(rel) = keyed.get(n) {

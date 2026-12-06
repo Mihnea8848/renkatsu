@@ -16,7 +16,7 @@
 //! game plays a sound whose bone it cannot find at the world's origin, and
 //! so do these.
 
-use crate::scene::{Content, ObjectId};
+use crate::scene::ObjectId;
 use crate::state::{Playback, State};
 use glam::Vec3;
 use rk_audio::SourceId;
@@ -83,17 +83,16 @@ pub fn tick(st: &mut State) {
             right: right.into(),
         });
     }
-    let animated: Vec<(ObjectId, crate::scene::Animation)> = st
+    // Each character's first card, until sounds follow the cards.
+    let animated: Vec<(ObjectId, crate::scene::ClipRef)> = st
         .doc
         .scene()
-        .objects()
+        .sequence
+        .tracks
         .iter()
-        .filter_map(|o| match &o.content {
-            Content::Character { animation: Some(a), .. } if a.file.is_some() || !a.override_controller.is_empty() => {
-                Some((o.id, (**a).clone()))
-            }
-            _ => None,
-        })
+        .filter_map(|t| Some((t.object, &t.cards.first()?.clip)))
+        .filter(|(_, a)| a.file.is_some() || !a.override_controller.is_empty())
+        .map(|(id, a)| (id, a.clone()))
         .collect();
     let game = if animated.is_empty() || st.live.is_none() {
         None

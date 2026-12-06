@@ -8,7 +8,7 @@
 
 use super::time::Span;
 use super::{frame_of, now, Drag, DragKind, KeyRef, Kind, Row};
-use crate::scene::{Content, ObjectId};
+use crate::scene::ObjectId;
 use crate::sequence::{Track, VOICE};
 use crate::state::{Look, State};
 use crate::theme::Theme;
@@ -183,10 +183,9 @@ pub fn lanes(ui: &Ui, k: &Look, st: &State, span: &Span, lanes: &[(Rect, &Row)],
 /// pass, named, dimmed while its baked keys play in its place.
 fn clip(ui: &Ui, k: &Look, st: &State, span: &Span, rect: Rect, id: ObjectId) {
     let t = &k.t;
-    let Some(Content::Character {
-        animation: Some(clip), ..
-    }) = st.doc.scene().get(id).map(|o| &o.content)
-    else {
+    // The card under the playhead, else her first, until cards are drawn
+    // each on its own.
+    let Some(clip) = st.doc.scene().animation_at(id, st.clock) else {
         return;
     };
     let read = st.live.as_ref().and_then(|l| l.built(id)).and_then(|b| b.animation);
@@ -267,10 +266,9 @@ fn clip(ui: &Ui, k: &Look, st: &State, span: &Span, rect: Rect, id: ObjectId) {
 /// scene's start: each cue of the clip's state once a pass, as the clip's
 /// blocks pass, moved with the clip's start and speed.
 pub fn sound_times(st: &State, id: ObjectId, end: f32) -> Vec<f32> {
-    let Some(Content::Character {
-        animation: Some(clip), ..
-    }) = st.doc.scene().get(id).map(|o| &o.content)
-    else {
+    // The card under the playhead, else her first, until cards are drawn
+    // each on its own.
+    let Some(clip) = st.doc.scene().animation_at(id, st.clock) else {
         return Vec::new();
     };
     let (Some(points), Some((fixed, loops, seconds))) = (
@@ -289,10 +287,9 @@ pub fn sound_times(st: &State, id: ObjectId, end: f32) -> Vec<f32> {
 /// The sounds of a character's clip as `sound_times` places them, each
 /// with its sound's name.
 pub fn sound_marks(st: &State, id: ObjectId, end: f32) -> Vec<(f32, String)> {
-    let Some(Content::Character {
-        animation: Some(clip), ..
-    }) = st.doc.scene().get(id).map(|o| &o.content)
-    else {
+    // The card under the playhead, else her first, until cards are drawn
+    // each on its own.
+    let Some(clip) = st.doc.scene().animation_at(id, st.clock) else {
         return Vec::new();
     };
     let (Some(points), Some(names), Some((fixed, loops, seconds))) = (

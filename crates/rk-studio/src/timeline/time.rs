@@ -529,7 +529,7 @@ pub fn length_fields(ui: &mut Ui, k: &Look, st: &mut State) {
     if next_frames.is_some() || next_fps.is_some() {
         let rate = next_fps.unwrap_or(fps.round() as i32).clamp(1, 240) as f32;
         let mut changed = sequence;
-        changed.length = (next_frames.unwrap_or(frames).max(1) as f32 / fps).clamp(0.1, 3600.0);
+        changed.set_length((next_frames.unwrap_or(frames).max(1) as f32 / fps).clamp(0.1, 3600.0));
         changed.fps = rate;
         st.doc.edit_sequence(changed, true);
     }

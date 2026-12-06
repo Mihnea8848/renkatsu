@@ -32,7 +32,6 @@ struct From {
     frames: (i32, i32),
     fps: f32,
     track: Option<Track>,
-    clip: Option<Box<crate::scene::Animation>>,
     pose: Option<Box<rk_chara::pose::Layer>>,
     /// Where she stands, and whether her clip was read yet.
     place: Option<Mat4>,
@@ -89,11 +88,10 @@ pub fn update(st: &mut State) {
         Some([from, to]) => (from, to),
         None => (0, frame_of(sequence.length, fps)),
     };
-    let (clip, pose) = match scene.get(object).map(|o| &o.content) {
-        Some(Content::Character {
-            animation, pose_layer, ..
-        }) => (animation, pose_layer),
-        _ => (&None, &None),
+    // Her cards are of her track, which the trails are compared by.
+    let pose = match scene.get(object).map(|o| &o.content) {
+        Some(Content::Character { pose_layer, .. }) => pose_layer,
+        _ => &None,
     };
     let names = names(st, object);
     let place = st.live.as_ref().and_then(|l| l.ik_space(object));
@@ -108,7 +106,6 @@ pub fn update(st: &mut State) {
             && f.place == place
             && f.clip_read == clip_read
             && f.track.as_ref() == sequence.track(object)
-            && f.clip == *clip
             && f.pose == *pose
     });
     if same {
@@ -120,7 +117,6 @@ pub fn update(st: &mut State) {
         frames,
         fps,
         track: sequence.track(object).cloned(),
-        clip: clip.clone(),
         pose: pose.clone(),
         place,
         clip_read,

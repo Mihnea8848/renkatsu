@@ -47,6 +47,17 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     // The rows edit a copy; a copy that changed goes back to the scene as
     // one step of the history.
     let mut object = before.clone();
+    // What she plays is her card under the playhead, else her first.
+    let animation_before = st.doc.scene().animation_at(before.id, st.clock).map(Box::new);
+    let mut animation = animation_before.clone();
+    // That card, unless it is her one whole animation: how long it is
+    // can be set in passes.
+    let sequence = &st.doc.scene().sequence;
+    let whole = sequence
+        .track(before.id)
+        .is_some_and(|t| t.spanning(sequence.length, sequence.near()).is_some());
+    let part = sequence.card_for(before.id, st.clock).filter(|_| !whole).cloned();
+    let mut repeats_set: Option<(u32, f32, f32)> = None;
     let kind = object.kind();
     let color = st.library.color_of(&object.content);
     // Who a character is: the card's profile, or the one the character
@@ -290,7 +301,8 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         }
         // The Animation page: what the character plays, and the pair it
         // is snapped into.
-        if let Content::Character { animation, .. } = &mut object.content {
+        if matches!(object.content, Content::Character { .. }) {
+            let animation = &mut animation;
             if has(Part::Animation) {
                 key_section(ui, k, st, object.id);
             }
@@ -422,6 +434,25 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                         });
                     }
                     let loops = playing.is_some_and(|(_, loops, _)| loops);
+                    if let (Some(card), Some((false, _, pass)), true) = (&part, playing, loops || p.force_loop) {
+                        row(ui, k, "Repeats", None, |ui, rect| {
+                            let was = card.repeats(pass);
+                            let mut repeats = was;
+                            widgets::slider(
+                                ui,
+                                k,
+                                rect,
+                                id.with("animation repeats"),
+                                &mut repeats,
+                                (0.0, 100.0),
+                                FINE,
+                                2,
+                            );
+                            if repeats != was {
+                                repeats_set = Some((card.id, repeats, pass));
+                            }
+                        });
+                    }
                     let why = still.or(loops.then_some("The animation loops by itself"));
                     if why.is_none() {
                         row(ui, k, "At the end", why, |ui, rect| {
@@ -1282,6 +1313,15 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         let held = ui.input(|i| i.pointer.any_down());
         st.doc.edit(object, held);
     }
+    if animation != animation_before {
+        let held = ui.input(|i| i.pointer.any_down());
+        st.doc.set_animation(before.id, st.clock, animation.map(|a| *a), held);
+    } else if let Some((card, repeats, pass)) = repeats_set {
+        let held = ui.input(|i| i.pointer.any_down());
+        let mut sequence = st.doc.scene().sequence.clone();
+        sequence.set_repeats(card, repeats, pass);
+        st.doc.edit_sequence(sequence, held);
+    }
     if detach || snap == Some(None) {
         st.doc.place_many(&[before.id], Place::Into(None));
     }
@@ -1450,10 +1490,8 @@ fn voice_section(
 /// none for a character playing nothing, or an animation the project
 /// does not own.
 fn animation_meta(st: &State, id: crate::scene::ObjectId) -> Option<&rk_chara::animation_file::Meta> {
-    let Content::Character { animation, .. } = &st.doc.scene().get(id)?.content else {
-        return None;
-    };
-    st.animations.of(animation.as_ref()?)?.meta.as_ref()
+    let card = st.doc.scene().sequence.card_for(id, st.clock)?;
+    st.animations.of(&card.clip)?.meta.as_ref()
 }
 
 /// A field that opens a list: what is chosen and a caret.

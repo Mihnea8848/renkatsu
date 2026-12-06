@@ -197,9 +197,11 @@ struct Actor {
     /// The liquid levels the skin was last laid with, and whether the
     /// clothes were laid with them too.
     liquid: (rk_chara::siru::Levels, bool),
-    /// The animation of the scene the actor last looked for, by its file
-    /// in the project, bundle, controller and state.
-    pose: Option<[String; 6]>,
+    /// The clip the actor last looked for: the one of the card that shows.
+    pose: Option<ClipKey>,
+    /// The clips of her other cards, read and bound, so that a card that
+    /// comes up plays at once.
+    stash: Vec<Stashed>,
     /// The body height the animation plays at in place of the character's
     /// own: the female's, while it plays the male's half of her H position,
     /// as the main game's H scenes set it.
@@ -463,6 +465,32 @@ pub enum Progress {
 /// the GPU.
 const UPLOAD_BUDGET: std::time::Duration = std::time::Duration::from_millis(6);
 
+/// What tells one read clip from another for an actor: its file in the
+/// project, bundle, controller, state and override controller, the H
+/// options, which pick the clips to blend, and the height it plays at.
+type ClipKey = [String; 8];
+
+fn clip_key(clip: &crate::scene::ClipRef, paired_height: Option<f32>) -> ClipKey {
+    [
+        clip.file.clone().unwrap_or_default(),
+        clip.bundle.clone(),
+        clip.controller.clone(),
+        clip.state.clone(),
+        clip.override_bundle.clone(),
+        clip.override_controller.clone(),
+        clip.options.map(|[a, b]| format!("{a} {b}")).unwrap_or_default(),
+        paired_height.map(|h| h.to_string()).unwrap_or_default(),
+    ]
+}
+
+/// A clip kept for a card that does not show now: read and bound, or why
+/// it could not be read.
+struct Stashed {
+    key: ClipKey,
+    playing: Option<Playing>,
+    problem: Option<String>,
+}
+
 /// An animation bound to an actor's bones.
 struct Playing {
     motion: Motion,
@@ -487,14 +515,14 @@ impl Playing {
         }
     }
 
-    /// The point of the animation that shows at the scene's time. A static
-    /// pose shows its last frame, which is where the game leaves it.
-    fn phase(&self, pose: &crate::scene::Animation, time: f32) -> f32 {
+    /// The point of the animation that shows `seconds` into a card. A
+    /// static pose shows its last frame, which is where the game leaves
+    /// it.
+    fn phase(&self, card: &crate::sequence::Card, seconds: f32) -> f32 {
         if self.is_static() {
             return 1.0;
         }
-        self.motion
-            .phase(self.motion.normalized(pose.start, time, pose.speed), pose.force_loop)
+        crate::sequence::Shown { card, seconds }.phase(&self.motion)
     }
 }
 
@@ -940,6 +968,7 @@ impl Actor {
         game: &mut dyn FnMut(Load) -> Result<Motion>,
         clock: &Clock,
         track: Option<&crate::sequence::Track>,
+        on_card: Option<crate::sequence::Shown>,
         patient: bool,
         log: &mut Log,
     ) -> bool {
@@ -951,7 +980,6 @@ impl Actor {
             liquid_clothes,
             game_skirts,
             skirt_kinds,
-            animation: pose,
             pose_layer,
             better_penetration,
             ..
@@ -1110,37 +1138,40 @@ impl Actor {
             self.liquid = (*liquid, *liquid_clothes);
         }
 
-        // The H animation options pick the clips to blend, so a change
-        // to them reads the motion again like a change of animation.
-        let key = pose.as_ref().map(|p| {
-            [
-                p.file.clone().unwrap_or_default(),
-                p.bundle.clone(),
-                p.controller.clone(),
-                p.state.clone(),
-                p.options.map(|[a, b]| format!("{a} {b}")).unwrap_or_default(),
-                self.paired_height.map(|h| h.to_string()).unwrap_or_default(),
-            ]
-        });
+        // The card that shows says what plays. The H animation options
+        // pick the clips to blend, so a change to them reads the motion
+        // again like a change of animation.
+        let pose = on_card.map(|s| &s.card.clip);
+        let key = pose.map(|p| clip_key(p, self.paired_height));
+        // The clips her cards play; the ones no card plays any more go.
+        let cards = track.map_or(&[][..], |t| &t.cards);
+        let wanted: Vec<(ClipKey, &crate::scene::ClipRef)> = cards
+            .iter()
+            .filter(|c| !c.off)
+            .map(|c| (clip_key(&c.clip, self.paired_height), &c.clip))
+            .collect();
+        self.stash.retain(|s| wanted.iter().any(|(k, _)| *k == s.key));
         if key != self.pose {
-            self.pose = key;
+            // The clip that showed is kept for when its card comes again.
+            if let Some(key) = self.pose.take() {
+                if wanted.iter().any(|(k, _)| *k == key) {
+                    self.stash.push(Stashed {
+                        key,
+                        playing: self.playing.take(),
+                        problem: self.animation_problem.take(),
+                    });
+                }
+            }
+            self.pose = key.clone();
             self.playing = None;
             self.animation_problem = None;
-            if let Some(pose) = pose {
-                match game(Load::Animation) {
-                    Ok(motion) => {
-                        let bound = motion.bind(&motion::Skeleton::of(&self.chara.scene, self.chara.animator));
-                        self.playing = Some(Playing { motion, bound });
-                    }
-                    Err(e) => {
-                        let why = format!("{e:#}");
-                        log.error(format!(
-                            "{}: the animation {} could not be read: {why}",
-                            object.name, pose.name
-                        ));
-                        self.animation_problem = Some(why);
-                    }
-                }
+            if let (Some(key), Some(pose)) = (key, pose) {
+                let kept = match self.stash.iter().position(|s| s.key == key) {
+                    Some(at) => self.stash.swap_remove(at),
+                    None => self.read_clip(key, pose, game, &object.name, log),
+                };
+                self.playing = kept.playing;
+                self.animation_problem = kept.problem;
             }
             // Stiletto's flags go by the animation.
             let named = pose.as_ref().filter(|_| self.playing.is_some());
@@ -1152,6 +1183,14 @@ impl Actor {
             self.back_to_rest();
             self.chara.refresh_heels(&states);
             again = true;
+        } else {
+            // One clip of another card is read each frame, ahead of the
+            // cut to it.
+            let known = |k: &ClipKey| self.pose.as_ref() == Some(k) || self.stash.iter().any(|s| s.key == *k);
+            if let Some((key, clip)) = wanted.into_iter().find(|(k, _)| !known(k)) {
+                let read = self.read_clip(key, clip, game, &object.name, log);
+                self.stash.push(read);
+            }
         }
 
         // Edits made by hand: a change poses the character again from
@@ -1297,8 +1336,8 @@ impl Actor {
             }
         }
 
-        let phase = match (&self.playing, pose) {
-            (Some(playing), Some(pose)) if self.baked.is_none() => Some(playing.phase(pose, clock.time)),
+        let phase = match (&self.playing, on_card) {
+            (Some(playing), Some(at)) if self.baked.is_none() => Some(playing.phase(at.card, at.seconds)),
             _ => None,
         };
         let running = clock.now == Playback::Playing;
@@ -1394,6 +1433,46 @@ impl Actor {
         self.settle_cloth(CLOTH_FRAMES);
         self.phase = phase;
         true
+    }
+
+    /// Reads a clip and binds it to the actor's bones.
+    fn read_clip(
+        &self,
+        key: ClipKey,
+        clip: &crate::scene::ClipRef,
+        game: &mut dyn FnMut(Load) -> Result<Motion>,
+        name: &str,
+        log: &mut Log,
+    ) -> Stashed {
+        match game(Load::Animation(clip)) {
+            Ok(motion) => {
+                let bound = motion.bind(&motion::Skeleton::of(&self.chara.scene, self.chara.animator));
+                Stashed {
+                    key,
+                    playing: Some(Playing { motion, bound }),
+                    problem: None,
+                }
+            }
+            Err(e) => {
+                let why = format!("{e:#}");
+                log.error(format!("{name}: the animation {} could not be read: {why}", clip.name));
+                Stashed {
+                    key,
+                    playing: None,
+                    problem: Some(why),
+                }
+            }
+        }
+    }
+
+    /// The clip read for a card, when it is: the one that shows or one
+    /// kept for another card.
+    fn playing_of(&self, card: &crate::sequence::Card) -> Option<&Playing> {
+        let key = clip_key(&card.clip, self.paired_height);
+        if self.pose.as_ref() == Some(&key) {
+            return self.playing.as_ref();
+        }
+        self.stash.iter().find(|s| s.key == key)?.playing.as_ref()
     }
 
     /// Settles the cloth nets for up to `frames` of the frames they are
@@ -1779,7 +1858,7 @@ impl Live {
     /// the state: named in the scene for one played from the game, or
     /// found in CharaStudio's list by the group, category and state its
     /// file was taken from.
-    fn h_position_of(&mut self, project: &Project, a: &crate::scene::Animation) -> Option<(String, String)> {
+    fn h_position_of(&mut self, project: &Project, a: &crate::scene::ClipRef) -> Option<(String, String)> {
         if !a.override_controller.is_empty() {
             return Some((a.override_controller.clone(), a.state.clone()));
         }
@@ -1881,11 +1960,11 @@ impl Live {
     /// half of the same position, as `HActionBase` sets the male's `height`
     /// to the female's body. CharaStudio leaves each at its own, so the two
     /// halves of a pair of different heights miss each other.
-    fn pair_heights(&mut self, scene: &Scene, project: &Project, games: &mut Games, mods: &Path) {
+    fn pair_heights(&mut self, scene: &Scene, time: f32, project: &Project, games: &mut Games, mods: &Path) {
         let halves: Vec<Option<(bool, String)>> = (0..self.actors.len())
-            .map(|i| match scene.get(self.actors[i].id).map(|o| &o.content) {
-                Some(Content::Character { animation: Some(a), .. }) => self.h_half_of(project, a, games, mods),
-                _ => None,
+            .map(|i| match scene.sequence.shown_at(self.actors[i].id, time) {
+                Some(shown) => self.h_half_of(project, &shown.card.clip, games, mods),
+                None => None,
             })
             .collect();
         for i in 0..self.actors.len() {
@@ -1906,7 +1985,7 @@ impl Live {
     fn h_half_of(
         &mut self,
         project: &Project,
-        a: &crate::scene::Animation,
+        a: &crate::scene::ClipRef,
         games: &mut Games,
         mods: &Path,
     ) -> Option<(bool, String)> {
@@ -2123,9 +2202,9 @@ fn face_camera(chara: &rk_chara::Character, set: Pictures) -> Option<Camera> {
 
 /// What an actor asks to have read from the game.
 #[derive(Debug, Clone, Copy)]
-pub enum Load {
-    /// Its animation.
-    Animation,
+pub enum Load<'a> {
+    /// A clip one of its cards plays.
+    Animation(&'a crate::scene::ClipRef),
     /// A hand's pattern, by hand (0 left, 1 right) and number.
     Hand(usize, i32),
 }
@@ -2151,7 +2230,7 @@ fn fk_table(game: &rk_vfs::Game) -> &'static std::collections::BTreeMap<i32, rk_
 /// The animation file of the project that a scene's animation names,
 /// when it names one that is there. A link of Renkatsu 0.1.4 is no such
 /// file: it plays from what is installed.
-pub fn own_file(project: &Project, animation: &crate::scene::Animation) -> Option<PathBuf> {
+pub fn own_file(project: &Project, animation: &crate::scene::ClipRef) -> Option<PathBuf> {
     let file = animation.file.as_deref()?;
     let path = project.resolve(Path::new(file));
     let ours = path
@@ -2609,13 +2688,33 @@ impl Live {
     pub fn bake_clip(
         &mut self,
         id: ObjectId,
-        pose: &crate::scene::Animation,
+        sequence: &crate::sequence::Sequence,
         times: &[f32],
     ) -> Option<rk_chara::keys::Keys> {
         use rk_chara::keys::{Ease, Key};
         let actor = self.actors.iter_mut().find(|a| a.id == id)?;
-        let playing = actor.playing.as_ref()?;
-        let nodes = playing.bound.nodes();
+        // Every clip her cards play has to be read, and the bones of all
+        // of them are keyed.
+        let mut nodes: Vec<usize> = Vec::new();
+        for card in sequence.cards(id).iter().filter(|c| !c.off) {
+            nodes.extend(actor.playing_of(card)?.bound.nodes());
+        }
+        nodes.sort_unstable();
+        nodes.dedup();
+        if nodes.is_empty() {
+            return None;
+        }
+        let stash = std::mem::take(&mut actor.stash);
+        let shows = actor.playing.take();
+        let shows_key = actor.pose.clone();
+        let paired_height = actor.paired_height;
+        let of = |card: &crate::sequence::Card| {
+            let key = clip_key(&card.clip, paired_height);
+            if shows_key.as_ref() == Some(&key) {
+                return shows.as_ref();
+            }
+            stash.iter().find(|s| s.key == key)?.playing.as_ref()
+        };
         let chara = &mut actor.chara;
         let saved: Vec<Trs> = chara.scene.nodes.iter().map(|n| n.local).collect();
         if let Some(heels) = &chara.heels {
@@ -2626,7 +2725,12 @@ impl Live {
             for &node in &nodes {
                 chara.scene.nodes[node].local = actor.rest[node];
             }
-            playing.bound.apply(&mut chara.scene, playing.phase(pose, time));
+            let shown = sequence.shown_at(id, time);
+            if let Some((shown, playing)) = shown.and_then(|s| Some((s, of(s.card)?))) {
+                playing
+                    .bound
+                    .apply(&mut chara.scene, playing.phase(shown.card, shown.seconds));
+            }
             for &node in &nodes {
                 let bone = &chara.scene.nodes[node];
                 keys.entry(bone.name.clone()).or_default().push(Key {
@@ -2641,6 +2745,8 @@ impl Live {
             node.local = local;
         }
         keys.values_mut().for_each(rk_chara::keys::thin);
+        actor.playing = shows;
+        actor.stash = stash;
         Some(keys)
     }
 
@@ -2789,18 +2895,29 @@ impl Live {
         times: &[f32],
         mut read: impl FnMut(&rk_chara::scene::Scene, usize, f32) -> T,
     ) -> Option<Vec<T>> {
-        let Content::Character {
-            animation, pose_layer, ..
-        } = &scene.get(id)?.content
-        else {
+        let Content::Character { pose_layer, .. } = &scene.get(id)?.content else {
             return None;
         };
         let track = scene.sequence.track(id);
         let actor = self.actors.iter_mut().find(|a| a.id == id)?;
         let top = actor.chara.top;
-        // The bones the clip and the edits of the frame shown wrote.
-        let mut written: Vec<usize> = actor.playing.as_ref().map(|p| p.bound.nodes()).unwrap_or_default();
+        // The bones her clips and the edits of the frame shown wrote.
+        let clips = actor
+            .playing
+            .iter()
+            .chain(actor.stash.iter().filter_map(|s| s.playing.as_ref()));
+        let mut written: Vec<usize> = clips.flat_map(|p| p.bound.nodes()).collect();
         written.extend(actor.edits.iter().map(|&(n, _)| n));
+        // The clip of the card that shows at each time, where it is read.
+        let (shows_key, paired_height) = (actor.pose.clone(), actor.paired_height);
+        let (shows, stash) = (actor.playing.as_ref(), &actor.stash);
+        let playing_of = |card: &crate::sequence::Card| {
+            let key = clip_key(&card.clip, paired_height);
+            if shows_key.as_ref() == Some(&key) {
+                return shows;
+            }
+            stash.iter().find(|s| s.key == key)?.playing.as_ref()
+        };
         let body = &mut actor.chara.scene;
         let saved: Vec<Trs> = body.nodes.iter().map(|n| n.local).collect();
         let fk_on = pose_layer.as_ref().is_some_and(|l| l.fk_on);
@@ -2836,8 +2953,9 @@ impl Live {
                     body.nodes[node].local = actor.rest[node];
                 }
             }
-            if let (None, Some(playing), Some(pose)) = (baked, &actor.playing, animation.as_deref()) {
-                playing.bound.apply(body, playing.phase(pose, time));
+            let shown = scene.sequence.shown_at(id, time).filter(|_| baked.is_none());
+            if let Some((shown, playing)) = shown.and_then(|s| Some((s, playing_of(s.card)?))) {
+                playing.bound.apply(body, playing.phase(shown.card, shown.seconds));
             }
             rk_chara::pose::apply(body, &found);
             out.push(read(body, top, time));
@@ -2916,7 +3034,7 @@ impl Live {
 
     /// The H position half a character's animation is, as its controller
     /// and state, for one CharaStudio lists among the H scenes'.
-    pub fn h_half(&mut self, project: &Project, a: &crate::scene::Animation) -> Option<(String, String)> {
+    pub fn h_half(&mut self, project: &Project, a: &crate::scene::ClipRef) -> Option<(String, String)> {
         self.h_position_of(project, a)
     }
 
@@ -3133,15 +3251,15 @@ impl Live {
                 self.h_library = Some(std::sync::Arc::new(rk_chara::animations::Library::read(game)));
             }
         }
-        self.pair_heights(scene, project, games, &mods);
+        self.pair_heights(scene, clock.time, project, games, &mods);
         self.look(scene);
         for i in 0..self.actors.len() {
             if self.actors[i].chara.shaft.is_none() {
                 continue;
             }
-            let position = match scene.get(self.actors[i].id).map(|o| &o.content) {
-                Some(Content::Character { animation: Some(a), .. }) => self.h_position_of(project, a),
-                _ => None,
+            let position = match scene.sequence.shown_at(self.actors[i].id, clock.time) {
+                Some(shown) => self.h_position_of(project, &shown.card.clip),
+                None => None,
             };
             self.actors[i].h_position = position;
         }
@@ -3282,14 +3400,7 @@ impl Live {
             // A map that came or changed has the skirts settle on it.
             actor.among_changed |= actor.chara.physics.set_obstacles(obstacles.clone());
             let Some(object) = scene.get(actor.id) else { continue };
-            let options = match &object.content {
-                Content::Character { animation, .. } => animation.as_ref().and_then(|a| a.options),
-                _ => None,
-            };
-            let mut parameters = actor.chara.parameters.with_options(options);
-            if let Some(height) = actor.paired_height {
-                parameters.height = height;
-            }
+            let (body, paired_height) = (actor.chara.parameters, actor.paired_height);
             let mut read = |what: Load| -> Result<Motion> {
                 if let Load::Hand(side, pattern) = what {
                     let game = games.get(&mods)?;
@@ -3305,13 +3416,13 @@ impl Live {
                         &Default::default(),
                     );
                 }
-                let Content::Character {
-                    animation: Some(animation),
-                    ..
-                } = &object.content
-                else {
+                let Load::Animation(animation) = what else {
                     anyhow::bail!("the character has no animation");
                 };
+                let mut parameters = body.with_options(animation.options);
+                if let Some(height) = paired_height {
+                    parameters.height = height;
+                }
                 // The project's own file first; what is installed plays
                 // an animation the project never copied.
                 if let Some(file) = own_file(project, animation) {
@@ -3334,7 +3445,8 @@ impl Live {
             };
             let world = scene.world_by(actor.id, &self.poses);
             let track = scene.sequence.track(actor.id);
-            if actor.update(object, world, &mut read, &clock, track, self.patient, log) {
+            let shown = scene.sequence.shown_at(actor.id, clock.time);
+            if actor.update(object, world, &mut read, &clock, track, shown, self.patient, log) {
                 self.cam.follow(actor.subject(), self.hold_camera);
             }
             // The bones that objects follow, now that they are posed.
@@ -4301,6 +4413,7 @@ impl Live {
             accessories: Vec::new(),
             liquid: ([0; rk_chara::siru::PARTS], true),
             pose: None,
+            stash: Vec::new(),
             paired_height: None,
             layer: None,
             baked: None,

@@ -1333,11 +1333,9 @@ impl State {
             Command::AddMap(file) => self.add_map(file),
             Command::MapLibrary => self.open_map_import(),
             Command::Animate(animation) => {
-                if let Some(mut object) = self.doc.selection().cloned() {
-                    if let Content::Character { animation: worn, .. } = &mut object.content {
-                        *worn = animation.map(Box::new);
-                        self.doc.edit(object, false);
-                    }
+                let character = |o: &crate::scene::Object| matches!(o.content, Content::Character { .. });
+                if let Some(id) = self.doc.selection().filter(|o| character(o)).map(|o| o.id) {
+                    self.doc.set_animation(id, self.clock, animation, false);
                 }
             }
             Command::LoadPose(rel) => self.load_pose(&rel),
@@ -2130,12 +2128,10 @@ impl State {
                 (name, edit)
             })
             .collect();
-        crate::keying::write_many(self, id, keyed, |content| {
-            if let Content::Character {
-                animation, pose_layer, ..
-            } = content
-            {
-                *animation = pose.base.map(Box::new);
+        let at = self.clock;
+        crate::keying::write_many(self, id, keyed, |content, sequence| {
+            sequence.set_animation(id, "", at, pose.base);
+            if let Content::Character { pose_layer, .. } = content {
                 *pose_layer = Some(Box::new(pose.layer)).filter(|l| !l.is_empty());
             }
         });
@@ -2151,13 +2147,10 @@ impl State {
         let Some(object) = self.doc.selection() else {
             return;
         };
-        let Content::Character {
-            animation, pose_layer, ..
-        } = &object.content
-        else {
+        let Content::Character { pose_layer, .. } = &object.content else {
             return;
         };
-        let mut base = animation.as_deref().cloned();
+        let mut base = self.doc.scene().animation_at(object.id, self.clock);
         if let (Some(base), Some(phase)) = (&mut base, self.live.as_ref().and_then(|l| l.phase(object.id))) {
             base.start = phase;
         }
@@ -2206,7 +2199,7 @@ impl State {
             return;
         };
         let file = crate::sequence::KeysFile {
-            format: crate::sequence::FORMAT,
+            format: crate::sequence::KEYS_FORMAT,
             length: sequence.length,
             fps: sequence.fps,
             keys: track.keys.clone(),
@@ -2268,7 +2261,7 @@ impl State {
             }
         }
         let mut sequence = self.doc.scene().sequence.clone();
-        sequence.length = sequence.length.max(file.length);
+        sequence.set_length(sequence.length.max(file.length));
         sequence.track_mut(id, &name).keys = file.keys;
         sequence.tidy();
         self.doc.edit_sequence(sequence, false);
@@ -3115,9 +3108,9 @@ mod tests {
     /// The card and the animation file the scene's only character names.
     fn named(st: &State) -> (String, Option<String>) {
         let character = st.doc.scene().objects().iter().find_map(|o| match &o.content {
-            Content::Character { card, animation, .. } => Some((
+            Content::Character { card, .. } => Some((
                 card.to_string_lossy().into_owned(),
-                animation.as_ref().and_then(|a| a.file.clone()),
+                st.doc.scene().animation_at(o.id, 0.0).and_then(|a| a.file.clone()),
             )),
             _ => None,
         });

@@ -527,9 +527,18 @@ impl Project {
             let Ok(mut file) = toml::from_str::<SceneFile>(&text) else {
                 continue;
             };
+            // Its cards, in the sequence beside it, name animations too.
+            let beside = path.with_extension(crate::sequence::EXTENSION);
+            let sequence = crate::sequence::Sequence::read(&beside).ok();
+            if let Some(sequence) = &sequence {
+                file.scene.sequence = sequence.clone();
+            }
             if file.scene.retarget(to) {
                 std::fs::write(&path, toml::to_string(&file)?)
                     .with_context(|| format!("writing {}", path.display()))?;
+                if sequence.is_some_and(|s| s != file.scene.sequence) {
+                    file.scene.sequence.write(&beside)?;
+                }
             }
         }
         if changed {
@@ -619,6 +628,9 @@ impl Project {
         if sequence.is_file() {
             file.scene.sequence = crate::sequence::Sequence::read(&sequence)?;
         }
+        // What each character plays is cards; a scene from before them
+        // gives each one card over the whole scene.
+        file.scene.adopt_animations();
         Ok(file.scene)
     }
 
@@ -670,15 +682,16 @@ impl Project {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
+        let written = scene.for_file();
+        let kept = written.sequence.clone();
         let text = toml::to_string(&SceneFile {
             format: FORMAT,
-            scene: scene.clone(),
+            scene: written,
         })?;
         std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
-        // The sequence beside it; a scene with no keys left keeps none.
+        // The sequence beside it; a scene with no keys or cards of its
+        // own keeps none.
         let sequence = path.with_extension(crate::sequence::EXTENSION);
-        let mut kept = scene.sequence.clone();
-        kept.tidy();
         if !kept.tracks.is_empty() {
             kept.write(&sequence)?;
         } else if sequence.is_file() {
@@ -907,6 +920,88 @@ mod tests {
     }
 
     #[test]
+    fn cards_are_saved_so_that_an_older_renkatsu_still_plays_the_scene() {
+        use crate::scene::Animation;
+        use crate::sequence::Card;
+        let home = scratch("cards");
+        let root = home.join("P");
+        let mut project = Project::create(&root, "P").unwrap();
+        // The same objects playing the same cards with the same keys. A
+        // card's number and the order of the tracks are not kept for a
+        // whole animation, which the sequence's file does not hold.
+        let same = |a: &Scene, b: &Scene| {
+            assert_eq!(a.objects(), b.objects());
+            for object in a.objects() {
+                let cards = |s: &Scene| -> Vec<Card> {
+                    let cards = s.sequence.cards(object.id).iter().cloned();
+                    cards.map(|c| Card { id: 0, ..c }).collect()
+                };
+                assert_eq!(cards(a), cards(b));
+                let keys = |s: &Scene| s.sequence.track(object.id).map(|t| t.keys.clone());
+                assert_eq!(keys(a), keys(b));
+            }
+        };
+        let mut scene = Scene::empty();
+        let anna = scene.add("Anna", Content::character("Characters/anna.png".into()), None);
+        let bea = scene.add("Bea", Content::character("Characters/bea.png".into()), None);
+        let mut stand = Animation::maker_pose();
+        stand.speed = 0.5;
+        stand.start = 0.25;
+        let mut walk = Animation::maker_pose();
+        walk.name = "Walk".into();
+        walk.state = "walk".into();
+        // Anna plays one animation over the whole scene, Bea two cards.
+        scene.sequence.set_animation(anna, "Anna", 0.0, Some(stand.clone()));
+        scene
+            .sequence
+            .put_card(bea, "Bea", Card::new(0, 2.0, 3.0, walk.clone()));
+        scene
+            .sequence
+            .put_card(bea, "Bea", Card::new(0, 6.0, 2.0, stand.clone()));
+        project.save_scene(&scene).unwrap();
+        let path = root.join(&project.file.scene);
+        let beside = path.with_extension(crate::sequence::EXTENSION);
+        // The scene's file says what each plays first, as it always did.
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.matches("[objects.animation]").count(), 2, "{text}");
+        assert!(text.contains("speed = 0.5") && text.contains("start = 0.25"), "{text}");
+        assert!(text.contains("name = \"Walk\""), "{text}");
+        // The sequence holds Bea's cards only, and says it is version 2.
+        let cards = std::fs::read_to_string(&beside).unwrap();
+        assert!(cards.starts_with("format = 2"), "{cards}");
+        assert_eq!(cards.matches("[[track]]").count(), 1, "{cards}");
+        assert_eq!(cards.matches("[[track.card]]").count(), 2, "{cards}");
+        let back = project.read_scene_at(&project.file.scene.clone()).unwrap();
+        same(&back, &scene);
+        // With one whole animation each, no sequence is kept at all: the
+        // files are what Renkatsu wrote before cards.
+        let later = scene.sequence.cards(bea)[1].id;
+        scene.sequence.remove_card(later);
+        scene.sequence.remove_card(scene.sequence.cards(bea)[0].id);
+        scene.sequence.set_animation(bea, "Bea", 0.0, Some(walk.clone()));
+        project.save_scene(&scene).unwrap();
+        assert!(!beside.exists());
+        let back = project.read_scene_at(&project.file.scene.clone()).unwrap();
+        same(&back, &scene);
+        assert_eq!(back.animation_at(anna, 0.0), Some(stand));
+        let [card] = back.sequence.cards(bea) else {
+            panic!("one card");
+        };
+        assert_eq!((card.start, card.length, card.clip.clone()), (0.0, 10.0, walk.clip));
+        // Keys beside a whole animation: a version 1 sequence without
+        // cards, and the card comes back from the scene's file.
+        let near = scene.sequence.near();
+        let track = scene.sequence.track_mut(anna, "Anna");
+        rk_chara::keys::set(&mut track.keys, "cf_j_neck", 0.5, Default::default(), near);
+        project.save_scene(&scene).unwrap();
+        let cards = std::fs::read_to_string(&beside).unwrap();
+        assert!(cards.starts_with("format = 1") && !cards.contains("card"), "{cards}");
+        let back = project.read_scene_at(&project.file.scene.clone()).unwrap();
+        same(&back, &scene);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
     fn a_scene_from_before_effects_were_objects_gets_the_four_it_had() {
         let home = scratch("old-effects");
         let root = home.join("P");
@@ -1108,10 +1203,8 @@ mod tests {
         assert!(root.join("Animations/Stand 1.rkpose").is_file());
         assert!(!root.join("Poses/Stand 1.rkpose").exists());
         assert!(root.join("Poses/by hand.dat").is_file(), "only the links move");
-        let Content::Character { animation, .. } = &scene.objects()[0].content else {
-            panic!("Anna is a character");
-        };
-        assert_eq!(animation.as_ref().unwrap().state, "f_tachi_00");
+        let anna = scene.objects()[0].id;
+        assert_eq!(scene.animation_at(anna, 0.0).unwrap().state, "f_tachi_00");
         // Opening again changes nothing, and a save brings the folders back.
         Project::open(&root).unwrap();
         opened.save().unwrap();

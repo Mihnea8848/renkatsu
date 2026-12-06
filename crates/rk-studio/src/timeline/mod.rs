@@ -395,10 +395,9 @@ pub fn rows(st: &State) -> Vec<Row> {
         if !open {
             continue;
         }
-        if let Content::Character {
-            animation: Some(clip), ..
-        } = &object.content
-        {
+        // The card under the playhead, else her first, names the row
+        // until cards are drawn each on its own.
+        if let Some(clip) = st.doc.scene().sequence.card_for(id, st.clock).map(|c| &c.clip) {
             out.push(Row {
                 kind: Kind::Clip,
                 object: id,
@@ -590,10 +589,7 @@ fn clip_replaced(sequence: &crate::sequence::Sequence, id: ObjectId) -> bool {
 
 /// Whether a character plays a clip that is not baked to keys yet.
 fn can_bake(st: &State, id: ObjectId) -> bool {
-    let clip = matches!(
-        st.doc.scene().get(id).map(|o| &o.content),
-        Some(Content::Character { animation: Some(_), .. })
-    );
+    let clip = !st.doc.scene().sequence.cards(id).is_empty();
     clip && st.doc.scene().sequence.track(id).is_none_or(|t| t.baked.is_none())
 }
 
@@ -602,16 +598,13 @@ fn can_bake(st: &State, id: ObjectId) -> bool {
 /// in the clip's place while it is on. The clip's file is not touched.
 /// One step of the history. Returns whether she was built to bake.
 pub fn bake(st: &mut State, id: ObjectId) -> bool {
-    let Some(Content::Character {
-        animation: Some(clip), ..
-    }) = st.doc.scene().get(id).map(|o| o.content.clone())
-    else {
+    if st.doc.scene().sequence.cards(id).is_empty() {
         return true;
-    };
+    }
     let mut sequence = st.doc.scene().sequence.clone();
     let fps = sequence.fps.max(1.0);
     let times: Vec<f32> = (0..=frame_of(sequence.length, fps)).map(|f| f as f32 / fps).collect();
-    let Some(keys) = st.live.as_mut().and_then(|l| l.bake_clip(id, &clip, &times)) else {
+    let Some(keys) = st.live.as_mut().and_then(|l| l.bake_clip(id, &sequence, &times)) else {
         return false;
     };
     let name = st.doc.scene().get(id).map(|o| o.name.clone()).unwrap_or_default();

@@ -991,10 +991,9 @@ pub fn animation_items(
     st: &State,
     of: Option<ObjectId>,
 ) -> Option<Option<crate::scene::Animation>> {
-    let worn = of.and_then(|id| st.doc.scene().get(id)).and_then(|o| match &o.content {
-        crate::scene::Content::Character { animation, .. } => animation.as_ref(),
-        _ => None,
-    });
+    let worn = of
+        .and_then(|id| st.doc.scene().sequence.card_for(id, st.clock))
+        .map(|c| &c.clip);
     let worn_rel = worn.and_then(|a| st.animations.of(a)).map(|i| i.rel.as_str());
     let mut chosen = None;
     // A character is built in the T pose; the maker's pose is always on
@@ -1003,7 +1002,7 @@ pub fn animation_items(
         chosen = Some(None);
         ui.close();
     }
-    let maker = worn.is_some_and(|a| a.file.is_none() && crate::scene::Animation::is_maker_pose(a));
+    let maker = worn.is_some_and(|a| a.file.is_none() && a.is_maker_pose());
     if widgets::check_item(ui, k, maker, "Default pose", "Moving").clicked() {
         chosen = Some(Some(crate::scene::Animation::maker_pose()));
         ui.close();

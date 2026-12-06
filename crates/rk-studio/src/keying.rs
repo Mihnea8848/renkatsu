@@ -100,23 +100,26 @@ pub fn write(st: &mut State, id: ObjectId, bone: &str, edit: BoneEdit, held: boo
 /// history, as `write` gives one: keyed ones at the playhead, the others
 /// in the pose layer. `change` edits the character first, for what goes
 /// with them (an animation taken off, FK switched on).
-pub fn write_many(st: &mut State, id: ObjectId, edits: Vec<(String, BoneEdit)>, change: impl FnOnce(&mut Content)) {
+pub fn write_many(
+    st: &mut State,
+    id: ObjectId,
+    edits: Vec<(String, BoneEdit)>,
+    change: impl FnOnce(&mut Content, &mut crate::sequence::Sequence),
+) {
     let Some(mut object) = st.doc.scene().get(id).cloned() else {
         return;
     };
-    change(&mut object.content);
+    let mut sequence = st.doc.scene().sequence.clone();
+    change(&mut object.content, &mut sequence);
     let Content::Character { pose_layer, .. } = &mut object.content else {
         return;
     };
     let at = now(st);
-    let mut sequence = st.doc.scene().sequence.clone();
     let near = sequence.near();
-    let mut keyed_any = false;
     let layer = pose_layer.get_or_insert_with(Default::default);
     for (bone, edit) in edits {
         if keyed(st, id, &bone) || st.anim.auto_key {
             keys::set(&mut sequence.track_mut(id, &object.name).keys, &bone, at, edit, near);
-            keyed_any = true;
         } else if let Some(target) = rk_chara::pose::ik_key_target(&bone) {
             if let Some(t) = layer.ik.get_mut(target) {
                 *t = rk_chara::pose::IkTarget::of_edit(edit);
@@ -132,9 +135,7 @@ pub fn write_many(st: &mut State, id: ObjectId, edits: Vec<(String, BoneEdit)>, 
     }
     // The character's change and the keys' make one step.
     st.doc.edit(object, true);
-    if keyed_any {
-        st.doc.edit_sequence(sequence, true);
-    }
+    st.doc.edit_sequence(sequence, true);
     st.doc.end_gesture();
 }
 
@@ -397,7 +398,7 @@ mod tests {
             &mut st,
             her,
             vec![(neck.clone(), turned(30.0)), ("cf_j_head".to_owned(), turned(10.0))],
-            |content| {
+            |content, _| {
                 if let Content::Character { pose_layer, .. } = content {
                     pose_layer.get_or_insert_with(Default::default).fk_on = true;
                 }
