@@ -155,7 +155,7 @@ lighting than the game has.
 
 ## Version history
 
-The latest version is 0.3.0, on the
+The latest version is 0.4.0, on the
 [releases page](https://github.com/Mihnea8848/renkatsu/releases).
 
 <details>
@@ -218,6 +218,13 @@ The latest version is 0.3.0, on the
   cloth solver; and Properties are reworked into framed groups with
   sliders. The map's sun turns by hand, directional lamps cast shadows,
   news shows pictures, and updates install themselves.
+- 0.4.0 has sound and a Timeline for the whole scene. The game's sounds,
+  voices with lip sync and breathing play in the studio, and voice lines
+  have English names. Every animation is a card to move, trim, repeat and
+  blend, with pair groups, baking and an in-depth view with keys and
+  curves; slowed cards stretch their sound at the same pitch, and a sound
+  track holds music and ambience. Outfit files, single accessory slots and
+  Replace character make dressing quicker.
 
 </details>
 
