@@ -43,6 +43,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         time::filter(ui, k, st, room);
         super::more_menu(ui, k, st);
     });
+    super::voice::picker(ui.ctx(), k, st);
     let t = &k.t;
     let cells = Cells { row: k.d.row + 6.0 };
     let area = ui.available_rect_before_wrap();
@@ -102,8 +103,14 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                 }
                 if !graphed {
                     let marks = sheet::lanes(ui, k, st, &span, &lanes, KEY);
+                    super::voice::tips(ui, st, &span, &lanes, KEY);
+                    let voices: Vec<(Rect, crate::scene::ObjectId)> = lanes
+                        .iter()
+                        .filter(|(_, r)| r.kind == super::Kind::Voice)
+                        .map(|(rect, r)| (*rect, r.object))
+                        .collect();
                     let over = Rect::from_min_max(Pos2::new(split + 1.0, below.top()), below.max);
-                    sheet::interact(ui, k, st, &span, over, id.with("keys"), &marks, KEY, None);
+                    sheet::interact(ui, k, st, &span, over, id.with("keys"), &marks, KEY, None, &voices);
                 }
             });
     });

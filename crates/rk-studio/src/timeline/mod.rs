@@ -12,6 +12,7 @@ pub mod sheet;
 pub mod time;
 pub mod tracks;
 pub mod trail;
+pub mod voice;
 
 use crate::scene::{Content, ObjectId};
 use crate::sequence::{BAKED, VOICE};
@@ -828,7 +829,8 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
                 handled = true;
             }
         }
-        Kind::Channel | Kind::Sound | Kind::Voice => {}
+        Kind::Voice => handled = voice::row_buttons(ui, k, st, row, id, slot),
+        Kind::Channel | Kind::Sound => {}
         Kind::Layer | Kind::Group => {
             let count: usize = row.marks.iter().map(|(_, names)| names.len()).sum();
             if count > 0 {
@@ -914,6 +916,7 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
                 }
             })
         }
+        Kind::Voice => resp.context_menu(|ui| voice::row_items(ui, k, st, object)),
         Kind::Baked => resp.context_menu(|ui| {
             let shown = st
                 .doc

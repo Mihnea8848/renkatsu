@@ -11,6 +11,7 @@
 use crate::scene::ObjectId;
 use anyhow::{Context, Result};
 use rk_chara::keys::Keys;
+use rk_chara::voices::Repeat;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -87,6 +88,13 @@ pub struct Track {
     /// her voice when playback reaches it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub voice: Vec<VoiceKey>,
+    /// How the lines come round again (`rk_studio::voices::repeats`).
+    #[serde(default, skip_serializing_if = "is_off")]
+    pub voice_repeat: Repeat,
+}
+
+fn is_off(repeat: &Repeat) -> bool {
+    *repeat == Repeat::None
 }
 
 /// The name voice keys go by among a track's keys, where the Timeline
@@ -174,6 +182,7 @@ impl Sequence {
                     keys: Keys::new(),
                     baked: None,
                     voice: Vec::new(),
+                    voice_repeat: Repeat::None,
                 });
                 self.tracks.len() - 1
             }
@@ -190,7 +199,7 @@ impl Sequence {
             }
         }
         self.tracks
-            .retain(|t| !t.keys.is_empty() || t.baked.is_some() || !t.voice.is_empty());
+            .retain(|t| !t.keys.is_empty() || t.baked.is_some() || !t.voice.is_empty() || !is_off(&t.voice_repeat));
     }
 
     /// `seconds` on the nearest frame, within the sequence.

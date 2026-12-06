@@ -18,6 +18,10 @@
 //! plays. When a line ends, `NextVoicePlay` goes on by the list's repeat
 //! mode. While a voice plays with lip sync on, the mouth follows its
 //! loudness (`ChaControl.UpdateBlendShapeVoice`, `FBSAssist.AudioAssist`).
+//!
+//! The game writes its lines in Japanese. Renkatsu names them in English
+//! from `data/voice_lines_en.tsv`, keyed by the FNV-1a 64 hash of the
+//! game's text; a text it does not know keeps the game's words.
 
 use crate::animations::{sheet_rows, Rows};
 use crate::sound_cues::{game_se_3d, ClipRef};
@@ -25,8 +29,8 @@ use rk_audio::{Bus, Decoded, Engine, PlayParams, SourceId};
 use rk_unityfs::class;
 use rk_vfs::Game;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, OnceLock};
 
 /// The bone a voice plays at (`ChaReference.RefObjKey.HeadParent`).
 pub const HEAD: &str = "cf_s_head";
@@ -58,6 +62,52 @@ impl VoiceLine {
             name: self.clip.clone(),
         }
     }
+
+    /// What is said, in English.
+    pub fn english(&self) -> &str {
+        english(&self.text)
+    }
+
+    /// The line as lists show it: its number from 1 and its English.
+    pub fn label(&self) -> String {
+        format!("#{} {}", self.number + 1, self.english())
+    }
+}
+
+/// Renkatsu's English names of the game's lines, by the hash of the
+/// game's text.
+const ENGLISH: &str = include_str!("../data/voice_lines_en.tsv");
+
+/// The FNV-1a 64 hash of a text's UTF-8 bytes, which the English names
+/// are keyed by.
+pub fn fnv1a64(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+fn english_names() -> &'static HashMap<u64, &'static str> {
+    static NAMES: OnceLock<HashMap<u64, &'static str>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        ENGLISH
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| {
+                let (hash, name) = l.split_once('\t')?;
+                Some((u64::from_str_radix(hash.trim(), 16).ok()?, name.trim()))
+            })
+            .collect()
+    })
+}
+
+/// A line's game text in English; a text with no English stays as it is.
+pub fn english(text: &str) -> &str {
+    english_names().get(&fnv1a64(text)).copied().unwrap_or(text)
+}
+
+/// Whether a game text has an English name.
+pub fn has_english(text: &str) -> bool {
+    english_names().contains_key(&fnv1a64(text))
 }
 
 /// CharaStudio's voice library.
@@ -218,6 +268,11 @@ impl VoiceLibrary {
             .range((group, i32::MIN)..=(group, i32::MAX))
             .filter(move |((g, c), _)| self.lines(*g, *c).next().is_some())
             .map(|((_, c), n)| (*c, n.as_str()))
+    }
+
+    /// Every line, by group, category and number.
+    pub fn all(&self) -> impl Iterator<Item = &VoiceLine> {
+        self.lines.values()
     }
 
     /// The line that plays a clip.
@@ -814,6 +869,49 @@ mod tests {
         let line = library.line(0, 0, 0).expect("line 0 of group 0");
         assert!(line.bundle.starts_with("sound/data/pcm/c00/"), "{}", line.bundle);
         assert!(library.group_of(30).is_some());
+    }
+
+    #[test]
+    fn english_names_are_keyed_by_the_fnv_hash_of_the_text() {
+        // The FNV-1a 64 test vectors.
+        assert_eq!(fnv1a64(""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv1a64("a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(fnv1a64("foobar"), 0x8594_4171_f739_67e8);
+        assert!(english_names().len() >= 38);
+        // A text not listed keeps the game's words.
+        assert_eq!(english("not a line"), "not a line");
+        let line = VoiceLine {
+            group: 0,
+            category: 0,
+            number: 4,
+            text: "not a line".to_owned(),
+            bundle: String::new(),
+            clip: String::new(),
+        };
+        assert_eq!(line.label(), "#5 not a line");
+    }
+
+    #[test]
+    fn every_line_of_the_games_library_has_an_english_name() {
+        let Ok(game) = Game::open_user(&[]) else {
+            return;
+        };
+        let library = VoiceLibrary::read(&game);
+        if library.is_empty() {
+            eprintln!("skipped: no voice lists");
+            return;
+        }
+        let missing: Vec<&str> = library
+            .all()
+            .map(|l| l.text.as_str())
+            .filter(|t| !has_english(t))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "{} lines without English: {:?}",
+            missing.len(),
+            &missing[..missing.len().min(5)]
+        );
     }
 
     #[test]

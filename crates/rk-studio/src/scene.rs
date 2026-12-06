@@ -357,12 +357,14 @@ pub struct VoiceEntry {
     pub number: i32,
 }
 
-/// A character's voice player, as CharaStudio keeps it in a scene
-/// (`VoiceCtrl.Save`, `OICharInfo.lipSync`): the play list, what it does
-/// after a line, and whether the mouth follows the voice.
+/// A character's voice, as CharaStudio keeps it in a scene
+/// (`VoiceCtrl.Save`, `OICharInfo.lipSync`): whether the mouth follows
+/// the voice, and her breathing. The lines she says are keys of her
+/// Voice row on the Timeline; an older scene's play list and its repeat
+/// mode are read here and made into those keys (`voices::migrate`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VoiceSettings {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_no_repeat")]
     pub repeat: rk_chara::voices::Repeat,
     #[serde(default = "yes")]
     pub lip_sync: bool,
@@ -376,6 +378,10 @@ pub struct VoiceSettings {
     /// the recordings she breathes with.
     #[serde(default)]
     pub experience: rk_chara::breath::Experience,
+}
+
+fn is_no_repeat(repeat: &rk_chara::voices::Repeat) -> bool {
+    *repeat == rk_chara::voices::Repeat::None
 }
 
 impl Default for VoiceSettings {
@@ -464,8 +470,7 @@ pub enum Content {
         /// none leaves it to the settings' auto-target.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         penetration_target: Option<PenetrationTarget>,
-        /// The voice player's play list and lip sync; none for an empty
-        /// list with lip sync on.
+        /// Her voice's lip sync and breathing; none for the defaults.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         voice: Option<Box<VoiceSettings>>,
     },
@@ -2539,6 +2544,12 @@ impl Document {
         if let Some(object) = self.scene.get_mut(id) {
             object.transform.position = position;
         }
+    }
+
+    /// Changes the scene in the same step of the history as the one
+    /// before: for what an older file is read into.
+    pub fn change_now(&mut self, change: impl FnOnce(&mut Scene)) {
+        change(&mut self.scene);
     }
 
     /// Gives the scene the effects that follow its map, in the same step of

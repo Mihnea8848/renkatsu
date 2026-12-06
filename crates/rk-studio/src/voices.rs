@@ -1,22 +1,30 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! The characters' voices (`rk_chara::voices`): CharaStudio's voice
-//! player with its play list, the lines keyed on the Timeline, and the
-//! mouth that follows the voice.
+//! The characters' voices (`rk_chara::voices`): the lines keyed on a
+//! character's Voice row of the Timeline, and the mouth that follows the
+//! voice.
 //!
 //! Each character has one voice slot. A line plays from her head at the
-//! pitch of her card, and stops the one that played: a line from the play
-//! list, one tried in Properties, or one keyed on the Timeline, which
-//! plays when playback passes its frame. Scrubbing and stepping say
-//! nothing. Pause holds a line, Stop ends it and the play list with it.
+//! pitch of her card, and stops the one that played: a line tried in the
+//! line picker, or one keyed on the Timeline, which plays when playback
+//! passes its frame. Scrubbing and stepping say nothing. Pause holds a
+//! line, Stop ends it.
+//!
+//! The Voice row is CharaStudio's play list on the Timeline: its keys in
+//! order are the list, and a line added without a frame goes right after
+//! the one before ends. The list's repeat mode is the row's: Off says each
+//! line when playback passes it; All loops the row on its own, every line
+//! again each time the row's last line ends; One says the row's last line
+//! again each time it ends. An older scene's play list is made into keys
+//! from the start of the row (`migrate`).
 
 use crate::scene::{Content, ObjectId, VoiceEntry, VoiceSettings};
 use crate::sequence::VoiceKey;
 use crate::state::{Playback, State};
 use rk_chara::breath::Breather;
 use rk_chara::sound_cues::ClipRef;
-use rk_chara::voices::{VoiceLibrary, VoiceLine, VoiceSlot, HEAD};
+use rk_chara::voices::{Repeat, VoiceLibrary, VoiceLine, VoiceSlot, HEAD};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -24,10 +32,34 @@ use std::sync::Arc;
 #[derive(Default)]
 struct Slot {
     voice: VoiceSlot,
-    /// The play list's line that plays, while the list plays.
-    list: Option<usize>,
     /// Her breathing, while she plays an H position.
     breath: Breather,
+}
+
+/// Where the line picker puts the line chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// Right after the row's last line ends.
+    Next,
+    /// On a frame.
+    At(i32),
+    /// In place of the line keyed on a frame.
+    Change(i32),
+}
+
+/// The Timeline's line picker, while it is open.
+#[derive(Debug, Clone)]
+pub struct Picker {
+    pub object: ObjectId,
+    pub target: Target,
+    /// The category shown, and the line chosen in the character's group.
+    pub category: Option<i32>,
+    pub line: Option<i32>,
+    pub search: String,
+    /// Where it opened.
+    pub at: egui::Pos2,
+    /// The pass it opened on, which closes nothing.
+    pub opened: u64,
 }
 
 #[derive(Default)]
@@ -39,8 +71,11 @@ pub struct Voices {
     last: Option<(f32, bool)>,
     /// How the scene played last frame.
     seen: Option<Playback>,
-    /// The line each character's library shows in Properties.
+    /// The line last chosen for each character: its group is the
+    /// personality Properties shows, which the line picker lists.
     pub browse: HashMap<ObjectId, VoiceEntry>,
+    /// The Timeline's line picker, while it is open.
+    pub picker: Option<Picker>,
     /// A line to say once the character is built, and how far into it:
     /// for scripted pictures.
     pub pending: Option<(ObjectId, VoiceEntry, f32)>,
@@ -58,18 +93,14 @@ impl Voices {
         self.library.as_ref().map(|(_, l)| &**l)
     }
 
-    /// The play list's line that plays for a character.
-    pub fn list_index(&self, id: ObjectId) -> Option<usize> {
-        self.slots.get(&id).and_then(|s| s.list)
-    }
-
     /// The line a character says now.
+    #[cfg(test)]
     pub fn playing<'a>(&'a self, id: ObjectId, engine: &rk_audio::Engine) -> Option<&'a ClipRef> {
         self.slots.get(&id)?.voice.playing(engine)
     }
 
-    /// Whether any character says a line, or ended one that her play
-    /// list goes on from, for the view to keep drawing; not in a pause.
+    /// Whether any character says a line, for the view to keep drawing;
+    /// not in a pause.
     pub fn busy(&self, engine: &rk_audio::Engine) -> bool {
         !engine.is_paused() && self.slots.values().any(|s| s.voice.holds())
     }
@@ -87,6 +118,40 @@ pub fn library(st: &mut State) -> Option<Arc<VoiceLibrary>> {
     let library = Arc::new(VoiceLibrary::read(&game));
     st.voices.library = Some((mods, library.clone()));
     Some(library)
+}
+
+/// A group of the library by its personality's name, or its own.
+pub fn group_name(group: i32, own: &str) -> String {
+    usize::try_from(group)
+        .ok()
+        .and_then(|g| crate::profile::PERSONALITIES.get(g))
+        .map_or_else(|| own.to_owned(), |n| (*n).to_owned())
+}
+
+/// The first line of a group's first category.
+pub fn first_of(library: &VoiceLibrary, group: i32) -> Option<VoiceEntry> {
+    let (category, _) = library.categories(group).next()?;
+    let line = library.lines(group, category).next()?;
+    Some(VoiceEntry {
+        group,
+        category,
+        number: line.number,
+    })
+}
+
+/// The group whose lines a character picks from: that of the line last
+/// chosen for her, else her personality's (`personality`, or her card's
+/// when none is given), else the first.
+pub fn group(st: &mut State, id: ObjectId, library: &VoiceLibrary, personality: Option<i64>) -> Option<i32> {
+    let has = |g: i32| library.categories(g).next().is_some();
+    if let Some(e) = st.voices.browse.get(&id).filter(|e| has(e.group)) {
+        return Some(e.group);
+    }
+    let personality = personality.unwrap_or_else(|| personality_and_pitch(st, id).0);
+    library
+        .group_of(personality)
+        .filter(|g| has(*g))
+        .or_else(|| library.groups.keys().copied().find(|g| has(*g)))
 }
 
 /// A character's voice player as the scene has it.
@@ -116,14 +181,13 @@ fn head(st: &State, id: ObjectId) -> Option<[f32; 3]> {
         .map(Into::into)
 }
 
-/// Says a line on a character, stopping what she says and her play
-/// list. Gives whether it started.
+/// Says a line on a character, stopping what she says. Gives whether it
+/// started.
 pub fn say(st: &mut State, id: ObjectId, clip: &ClipRef) -> bool {
     let Some(game) = st.content() else { return false };
     let Some(position) = head(st, id) else { return false };
     let (_, pitch) = personality_and_pitch(st, id);
     let slot = st.voices.slots.entry(id).or_default();
-    slot.list = None;
     match st.cues.clips.get(&game, clip) {
         Ok(Some(decoded)) => {
             let started = slot.voice.play(&mut st.audio, decoded, clip.clone(), pitch, position);
@@ -146,28 +210,10 @@ pub fn say(st: &mut State, id: ObjectId, clip: &ClipRef) -> bool {
     }
 }
 
-/// Plays a character's play list from its line `index` (`VoiceCtrl.Play`).
-pub fn play_list(st: &mut State, id: ObjectId, settings: &VoiceSettings, index: usize) -> bool {
-    let Some(entry) = settings.list.get(index).copied() else {
-        stop(st, id);
-        return false;
-    };
-    let Some(line) = library(st).and_then(|l| l.line(entry.group, entry.category, entry.number).cloned()) else {
-        stop(st, id);
-        return false;
-    };
-    let started = say(st, id, &line.clip_ref());
-    if started {
-        st.voices.slots.entry(id).or_default().list = Some(index);
-    }
-    started
-}
-
-/// Stops what a character says, and her play list.
+/// Stops what a character says.
 pub fn stop(st: &mut State, id: ObjectId) {
     if let Some(slot) = st.voices.slots.get_mut(&id) {
         slot.voice.stop(&mut st.audio);
-        slot.list = None;
         slot.breath.reset();
     }
     crate::breath::forget(st, id);
@@ -176,20 +222,212 @@ pub fn stop(st: &mut State, id: ObjectId) {
     }
 }
 
-/// Keys a line on a character at the playhead, as one step of the
-/// history.
-pub fn add_key(st: &mut State, id: ObjectId, line: &VoiceLine) {
+/// How long a line lasts on a character, at the pitch of her card; none
+/// while its sound cannot be read.
+pub fn line_seconds(st: &mut State, id: ObjectId, clip: &ClipRef) -> Option<f32> {
+    let game = st.content()?;
+    let (_, pitch) = personality_and_pitch(st, id);
+    let decoded = st.cues.clips.get(&game, clip).ok().flatten()?;
+    Some(decoded.seconds() / pitch.max(0.01))
+}
+
+/// The frame right after a row's last line ends: the start for a row
+/// without lines. `seconds` says how long a line lasts.
+pub fn after_last(keys: &[VoiceKey], fps: f32, mut seconds: impl FnMut(&VoiceKey) -> Option<f32>) -> i32 {
+    let fps = fps.max(1.0);
+    keys.iter()
+        .map(|k| {
+            let end = k.time + seconds(k).unwrap_or(0.0);
+            // A frame in, as the clock lands on frames.
+            ((end * fps) - 1e-3).ceil().max((k.time * fps).round() + 1.0) as i32
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// Puts a line on a character's Voice row as one step of the history:
+/// right after the last line, on a frame, or in place of the line on a
+/// frame. The sequence grows to hold the line to its end. Gives the frame.
+pub fn place(st: &mut State, id: ObjectId, line: &VoiceLine, target: Target) -> i32 {
     let name = st.doc.scene().get(id).map(|o| o.name.clone()).unwrap_or_default();
-    let frame = crate::timeline::now(st).round() as i32;
     let mut sequence = st.doc.scene().sequence.clone();
-    let fps = sequence.fps;
+    let fps = sequence.fps.max(1.0);
+    let keys = sequence.track(id).map(|t| t.voice.clone()).unwrap_or_default();
+    let frame = match target {
+        Target::Next => after_last(&keys, fps, |k| line_seconds(st, id, &k.clip_ref())),
+        Target::At(frame) | Target::Change(frame) => frame.max(0),
+    };
     let key = VoiceKey {
         time: 0.0,
         bundle: line.bundle.clone(),
         clip: line.clip.clone(),
     };
+    let lasts = line_seconds(st, id, &line.clip_ref()).unwrap_or(0.0);
     sequence.track_mut(id, &name).put_voice(key, frame, fps);
+    let end = (((frame as f32 / fps + lasts) * fps).ceil() / fps).min(3600.0);
+    if end > sequence.length {
+        sequence.length = end;
+    }
     st.doc.edit_sequence(sequence, false);
+    st.voices.browse.insert(
+        id,
+        VoiceEntry {
+            group: line.group,
+            category: line.category,
+            number: line.number,
+        },
+    );
+    frame
+}
+
+/// How a character's Voice row repeats.
+pub fn repeat_of(st: &State, id: ObjectId) -> Repeat {
+    st.doc
+        .scene()
+        .sequence
+        .track(id)
+        .map_or(Repeat::None, |t| t.voice_repeat)
+}
+
+/// Sets how a character's Voice row repeats, as one step of the history.
+pub fn set_repeat(st: &mut State, id: ObjectId, repeat: Repeat) {
+    let name = st.doc.scene().get(id).map(|o| o.name.clone()).unwrap_or_default();
+    let mut sequence = st.doc.scene().sequence.clone();
+    sequence.track_mut(id, &name).voice_repeat = repeat;
+    st.doc.edit_sequence(sequence, false);
+}
+
+/// How often each of a row's lines comes round again, in seconds, by the
+/// row's repeat mode: All, every line once the row's last line ended;
+/// One, the last line once it ended; none for Off, or a length not known.
+pub fn repeats(
+    keys: &[VoiceKey],
+    repeat: Repeat,
+    mut seconds: impl FnMut(&VoiceKey) -> Option<f32>,
+) -> Vec<Option<f32>> {
+    const SHORTEST: f32 = 0.05;
+    let mut out = vec![None; keys.len()];
+    match repeat {
+        Repeat::None => {}
+        Repeat::All => {
+            let mut end: Option<f32> = Some(0.0);
+            for k in keys {
+                end = end.zip(seconds(k)).map(|(e, s)| e.max(k.time + s));
+            }
+            if let Some(end) = end.filter(|e| *e >= SHORTEST) {
+                out.iter_mut().for_each(|o| *o = Some(end));
+            }
+        }
+        Repeat::One => {
+            if let (Some(last), Some(o)) = (keys.last(), out.last_mut()) {
+                *o = seconds(last).filter(|s| *s >= SHORTEST);
+            }
+        }
+    }
+    out
+}
+
+/// A row's lines in the order an older scene's play list had them, back
+/// to back from `start`: each a frame and its key. A line the library no
+/// longer has is left out; `seconds` says how long a line lasts.
+pub fn list_keys(
+    list: &[VoiceEntry],
+    library: &VoiceLibrary,
+    fps: f32,
+    start: i32,
+    mut seconds: impl FnMut(&VoiceLine) -> Option<f32>,
+) -> Vec<(i32, VoiceKey)> {
+    let fps = fps.max(1.0);
+    let mut frame = start;
+    let mut out = Vec::new();
+    for e in list {
+        let Some(line) = library.line(e.group, e.category, e.number) else {
+            continue;
+        };
+        let key = VoiceKey {
+            time: frame as f32 / fps,
+            bundle: line.bundle.clone(),
+            clip: line.clip.clone(),
+        };
+        let next = after_last(std::slice::from_ref(&key), fps, |_| seconds(line));
+        out.push((frame, key));
+        frame = next;
+    }
+    out
+}
+
+/// Makes the play lists of an older scene into keys of the characters'
+/// Voice rows, after any lines they have, with the list's repeat mode;
+/// in the same step of the history as the one before. Waits for the
+/// voice library.
+pub fn migrate(st: &mut State) {
+    let listed: Vec<(ObjectId, String, VoiceSettings)> = st
+        .doc
+        .scene()
+        .objects()
+        .iter()
+        .filter_map(|o| match &o.content {
+            Content::Character { voice: Some(v), .. } if !v.list.is_empty() => {
+                Some((o.id, o.name.clone(), (**v).clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    if listed.is_empty() {
+        return;
+    }
+    let Some(library) = library(st).filter(|l| !l.is_empty()) else {
+        return;
+    };
+    migrate_lists(st, listed, &library, &mut line_seconds);
+}
+
+/// `migrate` with the library and the lines' lengths given.
+fn migrate_lists(
+    st: &mut State,
+    listed: Vec<(ObjectId, String, VoiceSettings)>,
+    library: &VoiceLibrary,
+    line_seconds: &mut dyn FnMut(&mut State, ObjectId, &ClipRef) -> Option<f32>,
+) {
+    let mut sequence = st.doc.scene().sequence.clone();
+    let fps = sequence.fps.max(1.0);
+    let mut settings_now = Vec::new();
+    for (id, name, mut settings) in listed {
+        let keys = sequence.track(id).map(|t| t.voice.clone()).unwrap_or_default();
+        let start = after_last(&keys, fps, |k| line_seconds(st, id, &k.clip_ref()));
+        let made = list_keys(&settings.list, library, fps, start, |l| {
+            line_seconds(st, id, &l.clip_ref())
+        });
+        let end = made
+            .last()
+            .map(|(f, k)| {
+                let lasts = library
+                    .by_clip(&k.clip_ref())
+                    .and_then(|l| line_seconds(st, id, &l.clip_ref()))
+                    .unwrap_or(0.0);
+                *f as f32 / fps + lasts
+            })
+            .unwrap_or(0.0);
+        let track = sequence.track_mut(id, &name);
+        for (frame, key) in made {
+            track.put_voice(key, frame, fps);
+        }
+        if settings.repeat != Repeat::None {
+            track.voice_repeat = settings.repeat;
+        }
+        sequence.length = sequence.length.max(((end * fps).ceil() / fps).min(3600.0));
+        settings.list.clear();
+        settings.repeat = Repeat::None;
+        settings_now.push((id, settings));
+    }
+    st.doc.change_now(|scene| {
+        scene.sequence = sequence;
+        for (id, settings) in settings_now {
+            if let Some(Content::Character { voice, .. }) = scene.get_mut(id).map(|o| &mut o.content) {
+                *voice = (settings != VoiceSettings::default()).then(|| Box::new(settings));
+            }
+        }
+    });
 }
 
 /// Whether a key at `at` is passed between two frames of playback at
@@ -203,6 +441,32 @@ pub fn crossed(from: f32, now: f32, at: f32, started: bool) -> bool {
         after && at <= now + EPS
     } else {
         after || at <= now + EPS
+    }
+}
+
+/// As `crossed`, for a line that comes round again `every` seconds after
+/// `at`. A time that went back wrapped around the loop from `bounds.1`
+/// to `bounds.0`, and the row's time starts over with it.
+pub fn crossed_every(from: f32, now: f32, at: f32, started: bool, every: Option<f32>, bounds: (f32, f32)) -> bool {
+    const EPS: f32 = 1e-5;
+    let Some(every) = every.filter(|e| *e > EPS) else {
+        return crossed(from, now, at, started);
+    };
+    // Whether a time `at + n * every` lies between `low` and `high`.
+    let between = |low: f32, high: f32, with_low: bool| {
+        if high + EPS < at {
+            return false;
+        }
+        let mut time = at + ((low - at) / every).ceil().max(0.0) * every;
+        if time < low - EPS || (!with_low && time <= low + EPS) {
+            time += every;
+        }
+        time <= high + EPS
+    };
+    if now + EPS >= from {
+        between(from, now, started)
+    } else {
+        between(from, bounds.1, started) || between(bounds.0, now, true)
     }
 }
 
@@ -222,14 +486,25 @@ fn passed(st: &mut State, playing: bool) -> Vec<(ObjectId, ClipRef)> {
         Some((t, false)) => (t, true),
         None => (now, true),
     };
+    // Where playing starts over.
+    let sequence = &st.doc.scene().sequence;
+    let fps = sequence.fps.max(1.0);
+    let bounds = match (only, sequence.loop_range) {
+        (None, Some([a, b])) => (a as f32 / fps, b as f32 / fps),
+        _ => (0.0, sequence.length),
+    };
+    let rows: Vec<(ObjectId, Vec<VoiceKey>, Repeat)> = sequence
+        .tracks
+        .iter()
+        .filter(|t| !t.voice.is_empty() && only.is_none_or(|id| id == t.object))
+        .map(|t| (t.object, t.voice.clone(), t.voice_repeat))
+        .collect();
     let mut out = Vec::new();
-    for track in &st.doc.scene().sequence.tracks {
-        if only.is_some_and(|id| id != track.object) {
-            continue;
-        }
-        for key in &track.voice {
-            if crossed(from, now, key.time, started) {
-                out.push((key.time, track.object, key.clip_ref()));
+    for (object, keys, repeat) in rows {
+        let every = repeats(&keys, repeat, |k| line_seconds(st, object, &k.clip_ref()));
+        for (key, every) in keys.iter().zip(every) {
+            if crossed_every(from, now, key.time, started, every, bounds) {
+                out.push((key.time, object, key.clip_ref()));
             }
         }
     }
@@ -264,12 +539,9 @@ fn breathe(st: &mut State, id: ObjectId, breathes: bool, playing: bool, dt: f32)
     }
     let mut breather = std::mem::take(&mut slot.breath);
     let pick = crate::breath::tick(st, id, &mut breather, speaking, dt);
-    let started = pick.is_some_and(|pick| start_breath(st, id, &pick.breath.clip_ref()));
+    pick.map(|pick| start_breath(st, id, &pick.breath.clip_ref()));
     if let Some(slot) = st.voices.slots.get_mut(&id) {
         slot.breath = breather;
-        if started {
-            slot.list = None;
-        }
     }
 }
 
@@ -301,7 +573,8 @@ pub fn tick(st: &mut State) {
     } else {
         st.playback
     };
-    // A stop ends every line and play list.
+    migrate(st);
+    // A stop ends every line.
     if run == Playback::Stopped && st.voices.seen != Some(Playback::Stopped) {
         let ids: Vec<ObjectId> = st.voices.slots.keys().copied().collect();
         for id in ids {
@@ -349,18 +622,8 @@ pub fn tick(st: &mut State) {
             continue;
         }
         let settings = settings(st, id);
-        let Some(slot) = st.voices.slots.get_mut(&id) else {
-            continue;
-        };
-        // A line that ended: the play list goes on (`NextVoicePlay`).
-        if slot.voice.ended(&st.audio) {
-            if let Some(next) = slot
-                .list
-                .take()
-                .and_then(|i| settings.repeat.next(i, settings.list.len()))
-            {
-                play_list(st, id, &settings, next);
-            }
+        if let Some(slot) = st.voices.slots.get_mut(&id) {
+            slot.voice.ended(&st.audio);
         }
         breathe(st, id, breathers.contains(&id), run == Playback::Playing, dt);
         let position = head(st, id);
@@ -482,7 +745,7 @@ mod tests {
             bundle: "sound/data/pcm/c00/h/00_00.unity3d".to_owned(),
             clip: "h_ko_00_00_011".to_owned(),
         };
-        add_key(&mut st, id, &line);
+        place(&mut st, id, &line, Target::At(60));
         let voice = |st: &State| st.doc.scene().sequence.track(id).map_or(0, |t| t.voice.len());
         assert_eq!(voice(&st), 3);
         let keyed = &st.doc.scene().sequence.track(id).unwrap().voice[2];
@@ -548,7 +811,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_ends_the_line_and_the_play_list() {
+    fn a_stop_ends_the_line() {
         let (mut st, id) = editor();
         let clip = Arc::new(rk_audio::Decoded {
             rate: 22_050,
@@ -558,7 +821,6 @@ mod tests {
         let mut slot = Slot::default();
         let which = key(0.0, "a").clip_ref();
         assert!(slot.voice.play(&mut st.audio, clip, which, 1.0, [0.0; 3]));
-        slot.list = Some(0);
         st.voices.slots.insert(id, slot);
         st.playback = Playback::Playing;
         tick(&mut st);
@@ -568,13 +830,11 @@ mod tests {
         st.tick(0.0);
         st.tick(0.5);
         tick(&mut st);
-        assert_eq!(st.voices.list_index(id), Some(0));
         assert!(st.voices.playing(id, &st.audio).is_some());
         // A stop ends both.
         st.playback = Playback::Stopped;
         st.tick(0.6);
         tick(&mut st);
-        assert_eq!(st.voices.list_index(id), None);
         assert!(st.voices.playing(id, &st.audio).is_none());
         assert_eq!(st.audio.active(), 0);
     }
@@ -673,5 +933,170 @@ mod tests {
         assert_eq!(frames(&st), [0, 45]);
         assert!(st.doc.undo());
         assert_eq!(frames(&st), [0, 45, 60]);
+    }
+
+    /// A library of four lines of group 0, category 1, numbers 0 to 3.
+    fn library_of_four() -> VoiceLibrary {
+        let rows = |cells: &[&[&str]]| -> rk_chara::animations::Rows {
+            cells
+                .iter()
+                .map(|r| r.iter().map(|c| (*c).to_owned()).collect())
+                .collect()
+        };
+        let mut library = VoiceLibrary::default();
+        let mut lines = vec![vec!["n".to_owned()], vec!["h".to_owned()]];
+        for n in 0..4 {
+            let clip = format!("h_ko_00_00_00{n}");
+            lines.push(
+                [
+                    "{n}",
+                    "0",
+                    "1",
+                    "text",
+                    "sound/data/pcm/c00/h/00_00.unity3d",
+                    clip.as_str(),
+                ]
+                .iter()
+                .map(|c| c.replace("{n}", &n.to_string()))
+                .collect(),
+            );
+        }
+        library.add_bundle(
+            Some("00"),
+            &[
+                ("VoiceGroup_00".to_owned(), rows(&[&["n", "name"], &["0", "Sexy"]])),
+                (
+                    "VoiceCategory_00_00".to_owned(),
+                    rows(&[&["n", "name"], &["1", "breath"]]),
+                ),
+                ("Voice_00_01_00".to_owned(), lines),
+            ],
+        );
+        library
+    }
+
+    #[test]
+    fn a_line_added_without_a_frame_goes_after_the_last_one_ends() {
+        let seconds = |k: &VoiceKey| Some(if k.clip.ends_with('0') { 1.5 } else { 0.5 });
+        // None yet: the start.
+        assert_eq!(after_last(&[], 30.0, seconds), 0);
+        // 1.5 s from frame 0 ends on frame 45; 0.5 s from frame 60 on 75.
+        let keys = [key(0.0, "a0"), key(2.0, "a1")];
+        assert_eq!(after_last(&keys[..1], 30.0, seconds), 45);
+        assert_eq!(after_last(&keys, 30.0, seconds), 75);
+        // A line of no known length takes the frame after its own.
+        assert_eq!(after_last(&keys, 30.0, |_| None), 61);
+    }
+
+    #[test]
+    fn the_row_repeats_all_its_lines_or_its_last_one() {
+        let keys = [key(0.0, "a"), key(1.0, "b")];
+        let seconds = |_: &VoiceKey| Some(0.8);
+        assert_eq!(repeats(&keys, Repeat::None, seconds), [None, None]);
+        assert_eq!(repeats(&keys, Repeat::All, seconds), [Some(1.8), Some(1.8)]);
+        assert_eq!(repeats(&keys, Repeat::One, seconds), [None, Some(0.8)]);
+        // A length not known repeats nothing.
+        assert_eq!(repeats(&keys, Repeat::All, |_| None), [None, None]);
+        let bounds = (0.0, 10.0);
+        // All: the first line again at 1.8 and 3.6, not between.
+        assert!(crossed_every(1.79, 1.81, 0.0, false, Some(1.8), bounds));
+        assert!(crossed_every(3.59, 3.61, 0.0, false, Some(1.8), bounds));
+        assert!(!crossed_every(2.0, 3.0, 0.0, false, Some(1.8), bounds));
+        assert!(crossed_every(2.79, 2.81, 1.0, false, Some(1.8), bounds));
+        // Never before the key itself.
+        assert!(!crossed_every(0.4, 0.6, 1.0, false, Some(1.8), bounds));
+        // Playback that starts on a repeat says it.
+        assert!(crossed_every(1.8, 1.8, 0.0, true, Some(1.8), bounds));
+        // Across the loop the row starts over.
+        assert!(crossed_every(9.99, 0.01, 0.0, false, Some(1.8), bounds));
+        assert!(!crossed_every(9.99, 0.01, 0.5, false, Some(1.8), bounds));
+        // Without a repeat, as `crossed`.
+        assert!(!crossed_every(1.79, 1.81, 0.0, false, None, bounds));
+    }
+
+    #[test]
+    fn an_old_play_list_becomes_voice_keys() {
+        // A scene saved with a play list, as the Voice section kept it.
+        let mut old = Scene::new();
+        let id = old.add("Anna", Content::character(PathBuf::from("Characters/a.png")), None);
+        if let Some(Content::Character { voice, .. }) = old.get_mut(id).map(|o| &mut o.content) {
+            let entry = |number| VoiceEntry {
+                group: 0,
+                category: 1,
+                number,
+            };
+            *voice = Some(Box::new(VoiceSettings {
+                repeat: Repeat::All,
+                lip_sync: false,
+                list: vec![entry(2), entry(0), entry(9)],
+                ..Default::default()
+            }));
+        }
+        let text = toml::to_string(&old).unwrap();
+        assert!(
+            text.contains("repeat = \"all\"") && text.contains("number = 9"),
+            "{text}"
+        );
+        let scene: Scene = match toml::from_str(&text) {
+            Ok(scene) => scene,
+            Err(e) => panic!("an old scene reads: {e}"),
+        };
+        let mut st = State::new(Project::none(), scene);
+        let listed: Vec<(ObjectId, String, VoiceSettings)> = vec![(id, "Anna".to_owned(), settings(&st, id))];
+        assert_eq!(listed[0].2.list.len(), 3);
+        let library = library_of_four();
+        // Each line 1 s long: back to back on frames 0 and 30; the line
+        // the library lacks is left out.
+        migrate_lists(&mut st, listed, &library, &mut |_, _, _| Some(1.0));
+        let track = st.doc.scene().sequence.track(id).expect("a Voice row");
+        let keyed: Vec<(i32, &str)> = track
+            .voice
+            .iter()
+            .map(|k| ((k.time * 30.0).round() as i32, k.clip.as_str()))
+            .collect();
+        assert_eq!(keyed, [(0, "h_ko_00_00_002"), (30, "h_ko_00_00_000")]);
+        assert_eq!(track.voice_repeat, Repeat::All);
+        // The list is gone; lip sync stays.
+        let left = settings(&st, id);
+        assert!(left.list.is_empty());
+        assert_eq!(left.repeat, Repeat::None);
+        assert!(!left.lip_sync);
+        // No step of the history, and once only.
+        assert!(!st.doc.can_undo());
+        migrate(&mut st);
+        assert_eq!(st.doc.scene().sequence.track(id).map(|t| t.voice.len()), Some(2));
+        // The row's repeat survives the sequence's file.
+        let text = toml::to_string_pretty(&st.doc.scene().sequence).unwrap();
+        assert!(text.contains("voice_repeat = \"all\""));
+        let back: crate::sequence::Sequence = toml::from_str(&text).unwrap();
+        assert_eq!(back.track(id).map(|t| t.voice_repeat), Some(Repeat::All));
+    }
+
+    #[test]
+    fn placing_a_line_on_a_frame_or_in_place_of_one() {
+        let (mut st, id) = editor();
+        let library = library_of_four();
+        let line = library.line(0, 1, 3).unwrap().clone();
+        assert_eq!(place(&mut st, id, &line, Target::At(90)), 90);
+        // In place of the line on frame 30.
+        assert_eq!(place(&mut st, id, &line, Target::Change(30)), 30);
+        let clips: Vec<&str> = st
+            .doc
+            .scene()
+            .sequence
+            .track(id)
+            .unwrap()
+            .voice
+            .iter()
+            .map(|k| k.clip.as_str())
+            .collect();
+        assert_eq!(clips, ["h_ko_00_00_000", "h_ko_00_00_003", "h_ko_00_00_003"]);
+        // Without the game no length is known: right after the last key.
+        assert_eq!(place(&mut st, id, &line, Target::Next), 91);
+        assert_eq!(st.voices.browse.get(&id).map(|e| e.number), Some(3));
+        set_repeat(&mut st, id, Repeat::One);
+        assert_eq!(repeat_of(&st, id), Repeat::One);
+        assert!(st.doc.undo());
+        assert_eq!(repeat_of(&st, id), Repeat::None);
     }
 }

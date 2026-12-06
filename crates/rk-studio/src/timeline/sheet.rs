@@ -313,13 +313,10 @@ fn voice_names(k: &Look, st: &State, span: &Span, p: &Painter, rect: Rect, row: 
     let Some(track) = st.doc.scene().sequence.track(row.object) else {
         return;
     };
-    let library = st.voices.library_ref();
     let fps = span.fps.max(1.0);
     let xs: Vec<f32> = track.voice.iter().map(|key| span.x(key.time * fps)).collect();
     for (i, key) in track.voice.iter().enumerate() {
-        let text = library
-            .and_then(|l| l.by_clip(&key.clip_ref()))
-            .map_or(key.clip.as_str(), |l| l.text.as_str());
+        let text = super::voice::key_label(st, key);
         let left = xs[i] + 8.0;
         let right = xs.get(i + 1).map_or(rect.right(), |x| x - 8.0);
         if right - left < 12.0 {
@@ -329,7 +326,7 @@ fn voice_names(k: &Look, st: &State, span: &Span, p: &Painter, rect: Rect, row: 
         p.with_clip_rect(clip.intersect(p.clip_rect())).text(
             Pos2::new(left, rect.center().y),
             Align2::LEFT_CENTER,
-            text,
+            &text,
             k.small(),
             k.t.text_dim,
         );
@@ -526,7 +523,8 @@ fn keys_chosen(st: &mut State) {
 /// (Shift adds), a drag from a mark moves the selected keys along the
 /// frames (Alt copies, and the scale switch scales around the playhead),
 /// a drag from empty time selects in a box, and the right button opens
-/// the keys' menu. `reach` is how far from a mark's centre counts.
+/// the keys' menu, with the line picker's items over a Voice row of
+/// `voices`. `reach` is how far from a mark's centre counts.
 #[allow(clippy::too_many_arguments)]
 pub fn interact(
     ui: &mut Ui,
@@ -538,6 +536,7 @@ pub fn interact(
     marks: &[Mark],
     reach: f32,
     curves: Option<&Curves>,
+    voices: &[(Rect, ObjectId)],
 ) {
     let resp = ui.interact(area, id, Sense::click_and_drag());
     let hit = |at: Pos2| {
@@ -713,13 +712,36 @@ pub fn interact(
                 .and_then(|m| m.keys.first())
                 .map(|key| key.2)
                 .unwrap_or_else(|| (span.frame(pos.x).round() as i32).clamp(0, span.frames));
-            ui.data_mut(|d| d.insert_temp(at, (mark.is_some(), frame)));
+            let voice = voices.iter().find(|(r, _)| r.contains(pos)).map(|(_, o)| *o);
+            ui.data_mut(|d| d.insert_temp(at, (mark.is_some(), frame, voice, pos)));
         }
     }
     let all: Vec<KeyRef> = marks.iter().flat_map(|m| m.keys.iter().cloned()).collect();
     resp.context_menu(|ui| {
         ui.set_min_width(190.0);
-        let (on_key, frame): (bool, i32) = ui.data(|d| d.get_temp(at)).unwrap_or((false, 0));
+        let (on_key, frame, voice, pos): (bool, i32, Option<ObjectId>, Pos2) =
+            ui.data(|d| d.get_temp(at)).unwrap_or((false, 0, None, Pos2::ZERO));
+        if let Some(object) = voice {
+            let ctx = ui.ctx().clone();
+            let keyed = on_key && st.anim.selected.contains(&(object, VOICE.to_owned(), frame));
+            let (mark, text, target) = if keyed {
+                (
+                    icon::SWAP,
+                    "Change line".to_owned(),
+                    crate::voices::Target::Change(frame),
+                )
+            } else {
+                (
+                    icon::PLUS,
+                    format!("Add line at {frame}"),
+                    crate::voices::Target::At(frame),
+                )
+            };
+            if widgets::menu_item(ui, k, mark, &text, "", true) {
+                super::voice::open(st, &ctx, object, target, pos);
+            }
+            ui.separator();
+        }
         if on_key {
             key_items(ui, k, st, &all);
         } else {
