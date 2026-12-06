@@ -83,6 +83,11 @@ struct Actor {
     /// with; whether the eyes are still turning; and when they last moved.
     gaze_next: Option<([f32; 2], f32)>,
     gaze_shown: Option<([f32; 2], f32)>,
+    /// How far the voice opens the mouth this frame, while a line plays
+    /// with lip sync on (`crate::voices`), and what the face was last
+    /// shown with.
+    voice_next: Option<f32>,
+    voice_shown: Option<f32>,
     gazing: bool,
     gaze_clock: std::time::Instant,
     /// Where the head looks (`rk_chara::neck`): the view's camera, and
@@ -1218,6 +1223,7 @@ impl Actor {
             // Shown open and looking ahead: the blink and the gaze go on again.
             self.blink_rate = 1.0;
             self.gaze_shown = None;
+            self.voice_shown = None;
             let skin = self.layer.as_ref().map(|l| l.skin).unwrap_or_default();
             self.chara.show_skin_effects(&skin);
             again = true;
@@ -1234,6 +1240,7 @@ impl Actor {
             // Shown open and looking ahead: the blink and the gaze go on again.
             self.blink_rate = 1.0;
             self.gaze_shown = None;
+            self.voice_shown = None;
             again |= clock.now != Playback::Playing;
         }
         // The eyes blink and shaking highlights take a new size on the real
@@ -1247,16 +1254,19 @@ impl Actor {
             };
             let shaking = shown.is_some_and(|f| f.shaking);
             let gaze = self.gaze_next;
-            if shaking || rate != self.blink_rate || gaze != self.gaze_shown {
+            let voice = self.voice_next;
+            if shaking || rate != self.blink_rate || gaze != self.gaze_shown || voice != self.voice_shown {
                 self.blink_rate = rate;
                 self.gaze_shown = gaze;
+                self.voice_shown = voice;
                 if let Some(rig) = &self.chara.face {
-                    rig.show_gazing(
+                    rig.show_speaking(
                         &mut self.chara.scene,
                         shown.as_ref(),
                         self.shake_since.elapsed().as_secs_f32(),
                         rate,
                         gaze,
+                        voice,
                     );
                 }
             }
@@ -4173,6 +4183,14 @@ impl Live {
         })
     }
 
+    /// How far a character's voice opens her mouth this frame: none
+    /// leaves the mouth as its face sets it.
+    pub fn set_voice(&mut self, id: ObjectId, open: Option<f32>) {
+        if let Some(actor) = self.actors.iter_mut().find(|a| a.id == id) {
+            actor.voice_next = open;
+        }
+    }
+
     /// Seconds until the next blink starts, for the view to wake then
     /// when nothing else draws it.
     pub fn next_blink(&self) -> Option<f32> {
@@ -4298,6 +4316,8 @@ impl Live {
             awake: std::time::Instant::now(),
             gaze_next: None,
             gaze_shown: None,
+            voice_next: None,
+            voice_shown: None,
             gazing: false,
             gaze_clock: std::time::Instant::now(),
             look_at: Vec3::ZERO,

@@ -9,7 +9,7 @@
 use super::time::Span;
 use super::{frame_of, now, Drag, DragKind, KeyRef, Kind, Row};
 use crate::scene::{Content, ObjectId};
-use crate::sequence::Track;
+use crate::sequence::{Track, VOICE};
 use crate::state::{Look, State};
 use crate::theme::Theme;
 use crate::widgets::{self, glyph, hair_h};
@@ -114,7 +114,10 @@ pub fn lanes(ui: &Ui, k: &Look, st: &State, span: &Span, lanes: &[(Rect, &Row)],
             sounds(st, span, &p, *rect, row.object);
             continue;
         }
-        let summary = row.kind != Kind::Channel;
+        if row.kind == Kind::Voice {
+            voice_names(k, st, span, &p, *rect, row);
+        }
+        let summary = !matches!(row.kind, Kind::Channel | Kind::Voice);
         // A bone's keys hang on a line from its first to its last.
         if let (false, Some((first, _)), Some((last, _))) = (summary, row.marks.first(), row.marks.last()) {
             if last > first {
@@ -304,6 +307,35 @@ fn sounds(st: &State, span: &Span, p: &Painter, rect: Rect, id: ObjectId) {
     }
 }
 
+/// The lines of a character's Voice row, each named beside its key, as
+/// far as the next key leaves room.
+fn voice_names(k: &Look, st: &State, span: &Span, p: &Painter, rect: Rect, row: &Row) {
+    let Some(track) = st.doc.scene().sequence.track(row.object) else {
+        return;
+    };
+    let library = st.voices.library_ref();
+    let fps = span.fps.max(1.0);
+    let xs: Vec<f32> = track.voice.iter().map(|key| span.x(key.time * fps)).collect();
+    for (i, key) in track.voice.iter().enumerate() {
+        let text = library
+            .and_then(|l| l.by_clip(&key.clip_ref()))
+            .map_or(key.clip.as_str(), |l| l.text.as_str());
+        let left = xs[i] + 8.0;
+        let right = xs.get(i + 1).map_or(rect.right(), |x| x - 8.0);
+        if right - left < 12.0 {
+            continue;
+        }
+        let clip = Rect::from_min_max(Pos2::new(left, rect.top()), Pos2::new(right, rect.bottom()));
+        p.with_clip_rect(clip.intersect(p.clip_rect())).text(
+            Pos2::new(left, rect.center().y),
+            Align2::LEFT_CENTER,
+            text,
+            k.small(),
+            k.t.text_dim,
+        );
+    }
+}
+
 /// The ease the selected keys share.
 pub fn ease_of(st: &State) -> Option<Ease> {
     let mut eases = st
@@ -360,8 +392,22 @@ pub fn retime_held(st: &mut State, to: impl Fn(i32) -> i32, copy: bool, held: bo
         let last = frame_of(sequence.length, fps);
         for track in &mut sequence.tracks {
             let mut lifted = Vec::new();
+            let mut voices = Vec::new();
             let owner = track.object;
             for (_, name, frame) in selected.iter().filter(|key| key.0 == owner) {
+                // A keyed line moves in the track's voice.
+                if name == VOICE {
+                    let Some(at) = track.voice.iter().position(|k| frame_of(k.time, fps) == *frame) else {
+                        continue;
+                    };
+                    let key = if copy {
+                        track.voice[at].clone()
+                    } else {
+                        track.voice.remove(at)
+                    };
+                    voices.push((to(*frame).clamp(0, last), key));
+                    continue;
+                }
                 let Some(list) = track.list_mut(name) else { continue };
                 let Some(at) = list.iter().position(|k| frame_of(k.time, fps) == *frame) else {
                     continue;
@@ -374,6 +420,10 @@ pub fn retime_held(st: &mut State, to: impl Fn(i32) -> i32, copy: bool, held: bo
                     put(list, key, frame, fps);
                     next.insert((track.object, name, frame));
                 }
+            }
+            for (frame, key) in voices.drain(..) {
+                track.put_voice(key, frame, fps);
+                next.insert((track.object, VOICE.to_owned(), frame));
             }
         }
     });
@@ -412,7 +462,9 @@ pub fn delete(st: &mut State) {
     edit(st, false, |sequence, fps| {
         for (object, name, frame) in &selected {
             if let Some(track) = sequence.tracks.iter_mut().find(|t| t.object == *object) {
-                if let Some(list) = track.list_mut(name) {
+                if name == VOICE {
+                    track.voice.retain(|k| frame_of(k.time, fps) != *frame);
+                } else if let Some(list) = track.list_mut(name) {
                     list.retain(|k| frame_of(k.time, fps) != *frame);
                 }
             }
@@ -508,7 +560,13 @@ pub fn interact(
     });
     // A mark picked: its bone becomes the chosen one.
     let pick = |st: &mut State, mark: &Mark| {
-        if let [(object, name, _)] = mark.keys.as_slice() {
+        if let [(object, name, _)] = mark
+            .keys
+            .as_slice()
+            .iter()
+            .filter(|key| key.1 != VOICE)
+            .collect::<Vec<_>>()[..]
+        {
             super::choose(st, *object, name);
         } else if let Some((object, ..)) = mark.keys.first() {
             st.doc.selected = Some(*object);

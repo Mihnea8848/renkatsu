@@ -14,7 +14,7 @@ pub mod tracks;
 pub mod trail;
 
 use crate::scene::{Content, ObjectId};
-use crate::sequence::BAKED;
+use crate::sequence::{BAKED, VOICE};
 use crate::state::{Look, State};
 use crate::widgets::{self, glyph, hair_h};
 use egui::{Color32, Id, Pos2, Rect, Sense, Ui, Vec2};
@@ -178,6 +178,8 @@ pub enum Kind {
     /// The sounds the clip plays, made from the game's list: shown, not
     /// edited.
     Sound,
+    /// The lines a character says, keyed.
+    Voice,
     /// The clip baked to keys of its own, as a layer in its place.
     Baked,
     /// The keys made by hand, as a layer over the clip.
@@ -360,6 +362,20 @@ pub fn rows(st: &State) -> Vec<Row> {
             by.into_iter().collect()
         };
         let all = merged(&mut list.iter().map(|c| &c.1));
+        // A character's keyed lines, in her row and a row of their own.
+        let character = matches!(object.content, Content::Character { .. });
+        let voice_frames: Vec<i32> = track
+            .map(|t| t.voice.iter().map(|k| frame_of(k.time, fps)).collect())
+            .unwrap_or_default();
+        let voice_row = character && found(VOICE, "Voice") && (!st.anim.keyed_only || !voice_frames.is_empty());
+        let mut with_voice = all.clone();
+        if voice_row && !voice_frames.is_empty() {
+            let mut by: BTreeMap<i32, Vec<String>> = with_voice.into_iter().collect();
+            for &frame in &voice_frames {
+                by.entry(frame).or_default().push(VOICE.to_owned());
+            }
+            with_voice = by.into_iter().collect();
+        }
         let kind = object.kind();
         let mut row = Row {
             kind: Kind::Object,
@@ -370,7 +386,7 @@ pub fn rows(st: &State) -> Vec<Row> {
             tint: Some(kind.color()),
             depth: 0,
             open: None,
-            marks: all.clone(),
+            marks: with_voice,
         };
         let open = is_open(st, &row.fold(), alone || st.doc.selected == Some(id));
         row.open = Some(open);
@@ -406,6 +422,19 @@ pub fn rows(st: &State) -> Vec<Row> {
                     marks: Vec::new(),
                 });
             }
+        }
+        if voice_row {
+            out.push(Row {
+                kind: Kind::Voice,
+                object: id,
+                name: VOICE.to_owned(),
+                label: "Voice".to_owned(),
+                glyph: icon::MICROPHONE,
+                tint: None,
+                depth: 1,
+                open: None,
+                marks: voice_frames.iter().map(|&f| (f, vec![VOICE.to_owned()])).collect(),
+            });
         }
         // A layer's rows: the parts of the body with any of `list`, each
         // open into its bones.
@@ -799,7 +828,7 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
                 handled = true;
             }
         }
-        Kind::Channel | Kind::Sound => {}
+        Kind::Channel | Kind::Sound | Kind::Voice => {}
         Kind::Layer | Kind::Group => {
             let count: usize = row.marks.iter().map(|(_, names)| names.len()).sum();
             if count > 0 {
@@ -820,7 +849,7 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
         match row.kind {
             Kind::Object if !folds => st.doc.selected = Some(row.object),
             Kind::Channel => choose(st, row.object, &row.name),
-            Kind::Clip | Kind::Sound => st.doc.selected = Some(row.object),
+            Kind::Clip | Kind::Sound | Kind::Voice => st.doc.selected = Some(row.object),
             _ => {
                 let fold = row.fold();
                 if !st.anim.toggled.remove(&fold) {

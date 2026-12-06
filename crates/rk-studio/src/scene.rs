@@ -349,6 +349,37 @@ pub struct PenetrationTarget {
     pub mode: rk_chara::better_penetration::Mode,
 }
 
+/// A line of CharaStudio's voice library, by its numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceEntry {
+    pub group: i32,
+    pub category: i32,
+    pub number: i32,
+}
+
+/// A character's voice player, as CharaStudio keeps it in a scene
+/// (`VoiceCtrl.Save`, `OICharInfo.lipSync`): the play list, what it does
+/// after a line, and whether the mouth follows the voice.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VoiceSettings {
+    #[serde(default)]
+    pub repeat: rk_chara::voices::Repeat,
+    #[serde(default = "yes")]
+    pub lip_sync: bool,
+    #[serde(default, rename = "line", skip_serializing_if = "Vec::is_empty")]
+    pub list: Vec<VoiceEntry>,
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        VoiceSettings {
+            repeat: Default::default(),
+            lip_sync: true,
+            list: Vec::new(),
+        }
+    }
+}
+
 /// What an object is, with the values only that kind has.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -423,6 +454,10 @@ pub enum Content {
         /// none leaves it to the settings' auto-target.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         penetration_target: Option<PenetrationTarget>,
+        /// The voice player's play list and lip sync; none for an empty
+        /// list with lip sync on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        voice: Option<Box<VoiceSettings>>,
     },
     Light {
         /// What the light lights and how it shines. Scenes of Renkatsu
@@ -599,6 +634,7 @@ impl Content {
             penetration_target: None,
             profile: None,
             light_group: None,
+            voice: None,
         }
     }
 

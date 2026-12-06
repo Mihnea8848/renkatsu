@@ -62,6 +62,7 @@ pub mod sound_cues;
 pub mod stiletto;
 pub mod tongue;
 pub mod uncensor_selector;
+pub mod voices;
 
 pub use build::{build, BuildOptions, Character};
 

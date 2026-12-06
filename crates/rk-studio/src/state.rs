@@ -529,9 +529,13 @@ pub struct State {
     pub audio_devices: Option<Vec<rk_audio::OutputDevice>>,
     /// The sound effects of the H animations that play.
     pub cues: crate::cues::Cues,
+    /// The characters' voices.
+    pub voices: crate::voices::Voices,
+    /// The window's time the sounds were last moved on at.
+    audio_at: Option<f64>,
 
     /// Properties sections that are open.
-    pub sections: [bool; 24],
+    pub sections: [bool; 25],
     /// Expression presets: Renkatsu's own, then the plugins' from the game
     /// folder under each plugin's name; read when first shown.
     pub expressions: Option<(Vec<Preset>, Vec<PresetGroup>)>,
@@ -676,6 +680,14 @@ impl State {
         self.track_packages();
         self.advance_opening();
         self.sync_sound();
+        // With no device open the sounds play on unheard, so that lines
+        // end and mouths move as they would out loud. A scripted picture
+        // holds them where its start put them, as it holds the scene.
+        if let Some(then) = self.audio_at.replace(now) {
+            if !self.scripted {
+                self.audio.advance((now - then).max(0.0) as f32);
+            }
+        }
     }
 
     /// Tells the sound engine what changed since the last frame: the play
@@ -1059,11 +1071,13 @@ impl State {
             audio_seen: (Playback::Stopped, Default::default()),
             audio_devices: None,
             cues: Default::default(),
+            voices: Default::default(),
+            audio_at: None,
             expressions: None,
             expression_name: String::new(),
             sections: [
                 true, true, true, false, true, true, true, true, true, true, true, true, true, true, true, true, true,
-                true, true, true, true, false, true, true,
+                true, true, true, true, false, true, true, true,
             ],
             property_tab: 0,
             profiles: Default::default(),

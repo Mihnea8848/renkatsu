@@ -60,6 +60,7 @@ mod surface;
 mod theme;
 mod timeline;
 mod viewport;
+mod voices;
 mod wear;
 mod widgets;
 
@@ -374,6 +375,29 @@ struct Cli {
     /// project to test with.
     #[arg(long, hide = true)]
     save: bool,
+    /// Have the selected character say a line of CharaStudio's voice
+    /// library once she is built, as GROUP/CATEGORY/NUMBER, and with
+    /// `@SECONDS` that far into it, to picture her mouth.
+    #[arg(long, hide = true)]
+    voice: Option<String>,
+    /// Key a line of the voice library on the selected character, as
+    /// FRAME:GROUP/CATEGORY/NUMBER, to picture the Voice row. May be given
+    /// several times.
+    #[arg(long, hide = true)]
+    voice_key: Vec<String>,
+}
+
+/// A line of CharaStudio's voice library, as GROUP/CATEGORY/NUMBER.
+fn voice_entry(spec: &str) -> anyhow::Result<scene::VoiceEntry> {
+    let numbers: Vec<i32> = spec.split('/').filter_map(|n| n.trim().parse().ok()).collect();
+    let [group, category, number] = numbers[..] else {
+        anyhow::bail!("{spec}: a line is named as GROUP/CATEGORY/NUMBER");
+    };
+    Ok(scene::VoiceEntry {
+        group,
+        category,
+        number,
+    })
 }
 
 /// Puts a map of CharaStudio's list in the scene, by its number, its
@@ -964,6 +988,36 @@ impl Studio {
             }
             state.doc.edit_sequence(sequence, false);
         }
+        if let (Some(id), Some(spec)) = (state.doc.selected, &cli.voice) {
+            let (line, into) = spec.split_once('@').unwrap_or((spec, "0"));
+            let into: f32 = into
+                .parse()
+                .with_context(|| format!("{into} is not a number of seconds"))?;
+            state.voices.pending = Some((id, voice_entry(line)?, into));
+        }
+        if let (Some(id), false) = (state.doc.selected, cli.voice_key.is_empty()) {
+            let library = voices::library(&mut state).context("the voice library could not be read")?;
+            let name = state.doc.scene().get(id).map(|o| o.name.clone()).unwrap_or_default();
+            let mut sequence = state.doc.scene().sequence.clone();
+            let fps = sequence.fps;
+            for key in &cli.voice_key {
+                let (frame, line) = key
+                    .split_once(':')
+                    .with_context(|| format!("{key}: a voice key is FRAME:GROUP/CATEGORY/NUMBER"))?;
+                let frame: i32 = frame.parse().with_context(|| format!("{frame} is not a frame"))?;
+                let e = voice_entry(line)?;
+                let line = library
+                    .line(e.group, e.category, e.number)
+                    .with_context(|| format!("the voice library has no line {line}"))?;
+                let key = sequence::VoiceKey {
+                    time: 0.0,
+                    bundle: line.bundle.clone(),
+                    clip: line.clip.clone(),
+                };
+                sequence.track_mut(id, &name).put_voice(key, frame, fps);
+            }
+            state.doc.edit_sequence(sequence, false);
+        }
         if let Some(id) = state.doc.selected {
             for key in &cli.anim_select {
                 if let Some((bone, frame)) = key.rsplit_once(':') {
@@ -1444,7 +1498,12 @@ impl eframe::App for Studio {
                 }
             }
         }
-        if self.state.settings.frame_rate.continuous() || self.state.live.as_ref().is_some_and(live::Live::settling) {
+        // A voice moves the mouth and goes on through its play list.
+        let speaking = self.state.voices.busy(&self.state.audio);
+        if self.state.settings.frame_rate.continuous()
+            || speaking
+            || self.state.live.as_ref().is_some_and(live::Live::settling)
+        {
             ctx.request_repaint();
         } else if let Some(wait) = self.state.live.as_ref().and_then(live::Live::next_blink) {
             // Woken for the next blink.

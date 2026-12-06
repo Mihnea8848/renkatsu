@@ -185,6 +185,24 @@ impl Engine {
     pub fn render(&self, out: &mut [f32], channels: usize, rate: u32) {
         self.mixer().render(out, channels, rate);
     }
+
+    /// Lets the sounds of an engine with no device open play on for
+    /// `seconds`, unheard, so that they end and their taps fill as they
+    /// would through speakers. An open device plays them itself.
+    pub fn advance(&self, seconds: f32) {
+        const RATE: u32 = 48_000;
+        const BLOCK: usize = 4096;
+        if self.is_open() || seconds <= 0.0 || self.active() == 0 {
+            return;
+        }
+        let mut frames = (seconds.min(60.0) * RATE as f32).round() as usize;
+        let mut block = vec![0.0; BLOCK * 2];
+        while frames > 0 {
+            let n = frames.min(BLOCK);
+            self.render(&mut block[..n * 2], 2, RATE);
+            frames -= n;
+        }
+    }
 }
 
 /// The output devices of the system's default sound host. Empty without
@@ -354,6 +372,26 @@ mod tests {
         ]);
         let ids: Vec<&str> = listed.iter().map(|d| d.id.as_str()).collect();
         assert_eq!(ids, ["alsa:pipewire", "alsa:sysdefault:CARD=PCH", "wasapi:{0.0.0}"]);
+    }
+
+    #[test]
+    fn a_silent_engine_plays_on_by_the_clock() {
+        let mut e = Engine::null();
+        let clip = Arc::new(Decoded {
+            rate: 1000,
+            channels: 1,
+            samples: vec![0.5; 1000].into(),
+        });
+        let id = e.play(clip, PlayParams::new(Bus::Voices)).unwrap();
+        e.advance(0.5);
+        assert!(e.is_playing(id));
+        assert!(e.tap(id).unwrap().iter().all(|s| *s == 0.5), "the tap fills");
+        e.pause_all();
+        e.advance(1.0);
+        assert!(e.is_playing(id), "a pause holds it");
+        e.resume_all();
+        e.advance(0.6);
+        assert!(!e.is_playing(id), "it ends");
     }
 
     #[test]

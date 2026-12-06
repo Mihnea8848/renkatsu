@@ -83,6 +83,32 @@ pub struct Track {
     pub keys: Keys,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baked: Option<BakedClip>,
+    /// The lines the character says, in time order: each plays through
+    /// her voice when playback reaches it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub voice: Vec<VoiceKey>,
+}
+
+/// The name voice keys go by among a track's keys, where the Timeline
+/// works on keys by name.
+pub const VOICE: &str = "voice";
+
+/// A line said at a time: a clip of CharaStudio's voice library.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VoiceKey {
+    /// Seconds from the sequence's start, on a frame.
+    pub time: f32,
+    pub bundle: String,
+    pub clip: String,
+}
+
+impl VoiceKey {
+    pub fn clip_ref(&self) -> rk_chara::sound_cues::ClipRef {
+        rk_chara::sound_cues::ClipRef {
+            bundle: self.bundle.clone(),
+            name: self.clip.clone(),
+        }
+    }
 }
 
 impl Track {
@@ -101,6 +127,15 @@ impl Track {
             Some(bone) => Some(self.baked.as_mut()?.keys.entry(bone.to_owned()).or_default()),
             None => Some(self.keys.entry(name.to_owned()).or_default()),
         }
+    }
+
+    /// Puts a line on a frame, over any line there, in time order.
+    pub fn put_voice(&mut self, mut key: VoiceKey, frame: i32, fps: f32) {
+        let fps = fps.max(1.0);
+        key.time = frame as f32 / fps;
+        self.voice.retain(|k| (k.time * fps).round() as i32 != frame);
+        let at = self.voice.partition_point(|k| k.time < key.time);
+        self.voice.insert(at, key);
     }
 
     /// The baked clip's keys while they pose the character.
@@ -138,6 +173,7 @@ impl Sequence {
                     name: name.to_owned(),
                     keys: Keys::new(),
                     baked: None,
+                    voice: Vec::new(),
                 });
                 self.tracks.len() - 1
             }
@@ -153,7 +189,8 @@ impl Sequence {
                 baked.keys.retain(|_, list| !list.is_empty());
             }
         }
-        self.tracks.retain(|t| !t.keys.is_empty() || t.baked.is_some());
+        self.tracks
+            .retain(|t| !t.keys.is_empty() || t.baked.is_some() || !t.voice.is_empty());
     }
 
     /// `seconds` on the nearest frame, within the sequence.

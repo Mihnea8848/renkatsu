@@ -769,6 +769,7 @@ fn preview_content(st: &State) -> Option<Content> {
             penetration_target: None,
             profile: None,
             light_group: None,
+            voice: None,
         }),
         _ => None,
     };

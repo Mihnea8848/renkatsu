@@ -494,6 +494,11 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
             let show = [has(Part::Hands), has(Part::Face)];
             face_sections(ui, k, st, object.id, &mut object.content, show);
         }
+        // The voice player and the lines to key.
+        if has(Part::Voice) {
+            let personality = shown.as_ref().map(|p| p.personality);
+            voice_section(ui, k, st, object.id, &mut object.content, personality);
+        }
         // The pose made by hand over the animation, while she is posed
         // by hand.
         if has(Part::Bone) {
@@ -1365,6 +1370,247 @@ fn accessory_rows(
     }
 }
 
+/// The character's voice, as CharaStudio's voice player: lip sync, a
+/// line of the voice library chosen by personality and category, tried,
+/// added to the play list or keyed at the playhead, and the play list
+/// with its repeat mode.
+fn voice_section(
+    ui: &mut Ui,
+    k: &Look,
+    st: &mut State,
+    id: crate::scene::ObjectId,
+    content: &mut Content,
+    personality: Option<i64>,
+) {
+    use crate::scene::{VoiceEntry, VoiceSettings};
+    use rk_chara::voices::{category_label, Repeat};
+    let Content::Character { voice, .. } = content else {
+        return;
+    };
+    if !section(ui, k, st, VOICE_SECTION, "Voice") {
+        return;
+    }
+    let ui_id = ui.id().with(("voice", id.0));
+    let mut settings = voice.as_deref().cloned().unwrap_or_default();
+    let built = st.live.as_ref().and_then(|l| l.built(id)).is_some();
+    let waiting = (!built).then_some("The character is not built");
+    row(ui, k, "Lip sync", None, |ui, rect| {
+        widgets::checkbox(ui, k, rect, ui_id.with("lip sync"), &mut settings.lip_sync, "On");
+    });
+    let library = crate::voices::library(st).filter(|l| !l.is_empty());
+    let Some(library) = library else {
+        row(ui, k, "Lines", Some("No voice lists"), |_, _| {});
+        section_end(ui, k);
+        return;
+    };
+    // The line the library shows: the last one chosen, else the first of
+    // the character's personality.
+    let first_of = |group: i32| -> Option<VoiceEntry> {
+        let (category, _) = library.categories(group).next()?;
+        let line = library.lines(group, category).next()?;
+        Some(VoiceEntry {
+            group,
+            category,
+            number: line.number,
+        })
+    };
+    let mut pick = st
+        .voices
+        .browse
+        .get(&id)
+        .copied()
+        .filter(|e| library.line(e.group, e.category, e.number).is_some())
+        .or_else(|| personality.and_then(|p| library.group_of(p)).and_then(first_of))
+        .or_else(|| library.groups.keys().find_map(|g| first_of(*g)));
+    let name_of = |group: i32, own: &str| {
+        usize::try_from(group)
+            .ok()
+            .and_then(|g| profile::PERSONALITIES.get(g))
+            .map_or_else(|| own.to_owned(), |n| (*n).to_owned())
+    };
+    if let Some(e) = pick.as_mut() {
+        let groups: Vec<(i32, String)> = library
+            .groups
+            .iter()
+            .filter(|(g, _)| library.categories(**g).next().is_some())
+            .map(|(g, n)| (*g, name_of(*g, n)))
+            .collect();
+        row(ui, k, "Personality", None, |ui, rect| {
+            let names: Vec<&str> = groups.iter().map(|(_, n)| n.as_str()).collect();
+            let at = groups.iter().position(|(g, _)| *g == e.group).unwrap_or(0);
+            let mut chosen = at;
+            widgets::combo(ui, k, rect, ui_id.with("group"), &mut chosen, &names);
+            if chosen != at {
+                if let Some(first) = first_of(groups[chosen].0) {
+                    *e = first;
+                }
+            }
+        });
+        let categories: Vec<(i32, String)> = library
+            .categories(e.group)
+            .map(|(c, n)| (c, category_label(n)))
+            .collect();
+        row(ui, k, "Category", None, |ui, rect| {
+            let names: Vec<&str> = categories.iter().map(|(_, n)| n.as_str()).collect();
+            let at = categories.iter().position(|(c, _)| *c == e.category).unwrap_or(0);
+            let mut chosen = at;
+            widgets::combo(ui, k, rect, ui_id.with("category"), &mut chosen, &names);
+            if chosen != at {
+                let category = categories[chosen].0;
+                if let Some(line) = library.lines(e.group, category).next() {
+                    *e = VoiceEntry {
+                        group: e.group,
+                        category,
+                        number: line.number,
+                    };
+                }
+            }
+        });
+        let lines: Vec<(i32, String)> = library
+            .lines(e.group, e.category)
+            .map(|l| (l.number, format!("{}  {}", l.number + 1, l.text)))
+            .collect();
+        row(ui, k, "Line", None, |ui, rect| {
+            let names: Vec<&str> = lines.iter().map(|(_, n)| n.as_str()).collect();
+            let at = lines.iter().position(|(n, _)| *n == e.number).unwrap_or(0);
+            let mut chosen = at;
+            widgets::combo(ui, k, rect, ui_id.with("line"), &mut chosen, &names);
+            if let Some((number, _)) = lines.get(chosen) {
+                e.number = *number;
+            }
+        });
+        st.voices.browse.insert(id, *e);
+    }
+    let line = pick.and_then(|e| library.line(e.group, e.category, e.number).cloned());
+    wide_row(ui, k, "Line actions", |ui, rect| {
+        let w = ((rect.width() - 8.0) / 3.0).floor();
+        let cell = |n: usize| {
+            Rect::from_min_size(
+                Pos2::new(rect.left() + n as f32 * (w + 4.0), rect.top()),
+                Vec2::new(w, rect.height()),
+            )
+        };
+        let actions = [
+            (icon::PLAY, "Try", built),
+            (icon::PLUS, "Add", true),
+            (icon::DIAMOND, "Key", true),
+        ];
+        for (n, (mark, name, ready)) in actions.into_iter().enumerate() {
+            let ready = ready && line.is_some();
+            let resp = widgets::action_button(ui, k, cell(n), ui_id.with(("act", n)), Some(mark), name, ready);
+            let Some(line) = line.as_ref().filter(|_| resp.clicked()) else {
+                continue;
+            };
+            match n {
+                0 => {
+                    crate::voices::say(st, id, &line.clip_ref());
+                }
+                1 => settings.list.push(VoiceEntry {
+                    group: line.group,
+                    category: line.category,
+                    number: line.number,
+                }),
+                _ => crate::voices::add_key(st, id, line),
+            }
+        }
+    });
+    sub(ui, k, "Play list");
+    let now = crate::voices::Voices::list_index(&st.voices, id);
+    let mut play = None;
+    let mut remove = None;
+    if settings.list.is_empty() {
+        row(ui, k, "Empty", None, |_, _| {});
+    }
+    for (i, e) in settings.list.iter().enumerate() {
+        let text = library
+            .line(e.group, e.category, e.number)
+            .map_or_else(|| "Missing".to_owned(), |l| l.text.clone());
+        let name = format!("{}", i + 1);
+        row(ui, k, &name, waiting, |ui, rect| {
+            let field = rect.with_max_x(rect.right() - rect.height() - 4.0);
+            let resp = ui.interact(field, ui_id.with(("entry", i)), Sense::click());
+            let p = ui.painter();
+            let on = now == Some(i);
+            let fill = if on {
+                k.t.select_soft
+            } else if resp.hovered() {
+                k.t.hover
+            } else {
+                k.t.control
+            };
+            p.rect_filled(field, k.radius(), fill);
+            if on {
+                glyph(
+                    p,
+                    k,
+                    Pos2::new(field.left() + 11.0, field.center().y),
+                    icon::SPEAKER_HIGH,
+                    12.0,
+                    k.t.text_bright,
+                );
+            }
+            let left = field.left() + if on { 22.0 } else { 8.0 };
+            p.with_clip_rect(field.shrink(1.0)).text(
+                Pos2::new(left, field.center().y),
+                Align2::LEFT_CENTER,
+                &text,
+                k.font(),
+                if on { k.t.text_bright } else { k.t.text },
+            );
+            if resp.clicked() {
+                play = Some(i);
+            }
+            let x = Rect::from_min_size(
+                Pos2::new(rect.right() - rect.height(), rect.top()),
+                Vec2::splat(rect.height()),
+            );
+            let resp = ui.interact(x, ui_id.with(("remove", i)), Sense::click());
+            widgets::icon_cell(ui, k, x, &resp, icon::X, false);
+            if resp.clicked() {
+                remove = Some(i);
+            }
+        });
+    }
+    row(ui, k, "Repeat", None, |ui, rect| {
+        let modes = [Repeat::None, Repeat::All, Repeat::One];
+        let options = [("Off", true), ("All", true), ("One", true)];
+        let chosen = modes.iter().position(|m| *m == settings.repeat);
+        if let Some(i) = choices(ui, k, rect, ui_id.with("repeat"), chosen, &options) {
+            settings.repeat = modes[i];
+        }
+    });
+    let speaking = crate::voices::Voices::playing(&st.voices, id, &st.audio).is_some();
+    wide_row(ui, k, "Play list actions", |ui, rect| {
+        let w = ((rect.width() - 4.0) / 2.0).floor();
+        let left = Rect::from_min_size(rect.min, Vec2::new(w, rect.height()));
+        let right = Rect::from_min_size(
+            Pos2::new(rect.left() + w + 4.0, rect.top()),
+            Vec2::new(w, rect.height()),
+        );
+        let ready = built && !settings.list.is_empty();
+        if widgets::action_button(ui, k, left, ui_id.with("play"), Some(icon::PLAY), "Play", ready).clicked() {
+            play = Some(now.unwrap_or(0));
+        }
+        if widgets::action_button(ui, k, right, ui_id.with("stop"), Some(icon::STOP), "Stop", speaking).clicked() {
+            crate::voices::stop(st, id);
+        }
+    });
+    if let Some(i) = remove {
+        settings.list.remove(i);
+        if now.is_some() {
+            crate::voices::stop(st, id);
+        }
+    }
+    if let Some(i) = play {
+        crate::voices::play_list(st, id, &settings, i);
+    }
+    let next = (settings != VoiceSettings::default()).then(|| Box::new(settings));
+    if next != *voice {
+        *voice = next;
+    }
+    section_end(ui, k);
+}
+
 /// What the project's file says about the animation a character plays;
 /// none for a character playing nothing, or an animation the project
 /// does not own.
@@ -1408,6 +1654,7 @@ pub const HANDS_SECTION: usize = 19;
 pub const FACE_SECTION: usize = 20;
 pub const SKIN_SECTION: usize = 21;
 pub const PENETRATION_SECTION: usize = 22;
+pub const VOICE_SECTION: usize = 24;
 
 /// The hands' patterns and the face, as Studio's hand and face panels set
 /// them: each pattern a picture that opens a grid of the others.
@@ -3036,6 +3283,7 @@ enum Part {
     Pair,
     Hands,
     Face,
+    Voice,
     Bone,
     Profile,
     Liquid,
@@ -3076,7 +3324,7 @@ fn pages_of(object: &crate::scene::Object, profile: bool) -> Vec<Page> {
         page(
             "Animation",
             icon::PERSON_SIMPLE_RUN,
-            &[Animation, Pair, Hands, Face, Bone],
+            &[Animation, Pair, Hands, Face, Voice, Bone],
         ),
         page("Profile", icon::IDENTIFICATION_CARD, &[Profile]),
         page(H_PAGE, icon::DROP, &[Liquid, Skin, Penetration]),

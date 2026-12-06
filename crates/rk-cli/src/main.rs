@@ -423,6 +423,25 @@ enum SoundCmd {
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
+    /// List CharaStudio's voice library, or play a play list of its lines
+    /// as its voice player does, on a silent engine, with the mouth's open
+    /// rate; with `-o`, also write what sounds as a WAV file.
+    Voices {
+        /// The lines, each as GROUP/CATEGORY/NUMBER; none lists the
+        /// groups and categories.
+        lines: Vec<String>,
+        /// The card's voice pitch slider, 0 to 1.
+        #[arg(long, default_value_t = 0.5)]
+        voice_rate: f32,
+        /// What the list does after a line: none, all or one.
+        #[arg(long, default_value = "none")]
+        repeat: String,
+        /// How many seconds to play; by default until the list ends.
+        #[arg(long)]
+        seconds: Option<f32>,
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -682,6 +701,16 @@ fn main() -> Result<()> {
                 out,
             },
         } => sound::cues(&animation, seconds, out.as_deref()),
+        Cmd::Sound {
+            cmd:
+                SoundCmd::Voices {
+                    lines,
+                    voice_rate,
+                    repeat,
+                    seconds,
+                    out,
+                },
+        } => sound::voices(&lines, voice_rate, &repeat, seconds, out.as_deref()),
         Cmd::Package { cmd } => match cmd {
             PackageCmd::StarterCharacters { out, list, part_size } => {
                 package::starter_characters(&out, list, part_size.map(|mb| mb * 1024 * 1024))

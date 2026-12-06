@@ -32,7 +32,8 @@ pub struct Cues {
     /// from.
     halves: Option<(PathBuf, Arc<Halves>)>,
     lists: HashMap<String, Arc<CueList>>,
-    clips: Clips,
+    /// The clips heard, decoded: the effects' and the voices'.
+    pub(crate) clips: Clips,
     player: Player<ObjectId, SourceId>,
     /// The points of the cues of each character's animation that sounds,
     /// in its present state, for the Timeline's Sound row.
