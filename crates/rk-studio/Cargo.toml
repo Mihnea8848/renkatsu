@@ -30,6 +30,7 @@ rk-packages.workspace = true
 rk-chara.workspace = true
 rk-render.workspace = true
 rk-map.workspace = true
+rk-audio = { workspace = true, features = ["device"] }
 
 [dev-dependencies]
 rk-asset.workspace = true

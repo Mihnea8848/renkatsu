@@ -797,8 +797,9 @@ fn check_updates(st: &mut State) {
 /// Unreal 5's play controls, centred in the menu row: flat icon buttons
 /// with no box around them, a soft background only on hover or while
 /// held, thin dividers either side of the group, and which physics moves
-/// behind a vertical three-dot button. Play is green; pause and
-/// stop stay grey while nothing runs, and stop turns red once it does.
+/// and the scene's sound behind a vertical three-dot button. Play is
+/// green; pause and stop stay grey while nothing runs, and stop turns red
+/// once it does.
 /// A character playing alone counts as playing, as in the transports.
 fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
     let t = &k.t;
@@ -818,7 +819,7 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
         st.keys.tip("Play", Action::PlayPause),
         st.keys.tip("Pause", Action::PlayPause),
         st.keys.tip("Stop", Action::Stop),
-        "Physics".to_owned(),
+        "Physics and sound".to_owned(),
     ];
     let mut x = group.left();
     for (i, tip) in tips.into_iter().enumerate() {
@@ -854,7 +855,8 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
                 for dy in [-5.0, 0.0, 5.0] {
                     p.circle_filled(c + Vec2::new(0.0, dy), 1.6, color);
                 }
-                egui::Popup::menu(&resp).show(|ui| {
+                let menu = egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+                menu.show(|ui| {
                     ui.label(egui::RichText::new("Physics").font(k.small()).color(t.text_dim));
                     let names = ["Hair", "Clothes", "Body", "Accessories"];
                     for (i, name) in names.into_iter().enumerate() {
@@ -868,9 +870,68 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
                         st.settings.map_motion = !st.settings.map_motion;
                         st.settings_changed = true;
                     }
+                    ui.separator();
+                    sound_menu(ui, k, st);
                 });
             }
         }
+    }
+}
+
+/// The scene's sound in the play controls' menu: "Play scene sounds"
+/// behind a speaker, then the volumes. Both are the scene's, saved with
+/// it and undone as its other changes.
+fn sound_menu(ui: &mut Ui, k: &Look, st: &mut State) {
+    let t = &k.t;
+    let mut sound = st.doc.scene().sound;
+    ui.label(egui::RichText::new("Sound").font(k.small()).color(t.text_dim));
+    let speaker = if sound.play {
+        icon::SPEAKER_HIGH
+    } else {
+        icon::SPEAKER_SLASH
+    };
+    if widgets::menu_step(ui, k, speaker, "Play scene sounds", "", true) {
+        sound.play = !sound.play;
+    }
+    let rows = [
+        ("Master", &mut sound.master),
+        ("Effects", &mut sound.effects),
+        ("Voices", &mut sound.voices),
+        ("Music", &mut sound.music),
+        ("Ambience", &mut sound.ambience),
+    ];
+    for (i, (name, value)) in rows.into_iter().enumerate() {
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(240.0, k.field() + 4.0), Sense::hover());
+        label(
+            ui.painter(),
+            k,
+            Pos2::new(rect.left() + 21.0, rect.center().y),
+            name,
+            t.text,
+        );
+        let track = Rect::from_min_max(
+            Pos2::new(rect.left() + 96.0, rect.center().y - k.field() / 2.0),
+            Pos2::new(rect.right(), rect.center().y + k.field() / 2.0),
+        );
+        let before = (*value * 100.0).round();
+        let mut percent = before;
+        widgets::slider(
+            ui,
+            k,
+            track,
+            ui.id().with(("volume", i)),
+            &mut percent,
+            (0.0, 100.0),
+            1.0,
+            0,
+        );
+        if percent != before {
+            *value = percent / 100.0;
+        }
+    }
+    if sound != st.doc.scene().sound {
+        let held = ui.input(|i| i.pointer.any_down());
+        st.doc.edit_sound(sound, held);
     }
 }
 

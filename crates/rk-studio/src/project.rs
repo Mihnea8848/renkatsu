@@ -908,6 +908,31 @@ mod tests {
     }
 
     #[test]
+    fn a_scene_keeps_its_sound_and_an_older_one_has_it_on() {
+        let home = scratch("sound");
+        let root = home.join("P");
+        let mut project = Project::create(&root, "P").unwrap();
+        // As a build before sound saved it: no sound in the file.
+        let mut scene = Scene::new();
+        project.save_scene(&scene).unwrap();
+        let path = root.join(&project.file.scene);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("sound"));
+        let read = project.read_scene_at(&project.file.scene.clone()).unwrap();
+        assert_eq!(read.sound, crate::scene::SceneSound::default());
+        assert!(read.sound.play);
+        // Off and quieter, and back.
+        scene.sound.play = false;
+        scene.sound.music = 0.25;
+        scene.sound.master = 0.5;
+        project.save_scene(&scene).unwrap();
+        let text = std::fs::read_to_string(root.join(&project.file.scene)).unwrap();
+        assert!(text.contains("[sound]"), "{text}");
+        let read = project.read_scene_at(&project.file.scene.clone()).unwrap();
+        assert_eq!(read.sound, scene.sound);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
     fn an_older_toml_scene_moves_to_rkscene_when_saved() {
         let home = scratch("old-scene-file");
         let root = home.join("P");

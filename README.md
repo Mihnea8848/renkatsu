@@ -229,6 +229,8 @@ The latest version is 0.3.0, on the
   never changes
 - To build from source, Rust 1.95. `rustup` installs it on its own from
   `rust-toolchain.toml`
+- To build from source on Linux, the ALSA development files too
+  (`libasound2-dev` on Debian and Ubuntu, `alsa-lib` on Arch)
 
 ## Installation
 
@@ -345,6 +347,12 @@ supported yet:
 
 ```sh
 rk audit --count 200 --threads 2
+```
+
+Write one of the game's sounds as a WAV file, to listen to it:
+
+```sh
+rk sound decode sound/data/se/h/00/00_00.unity3d khse_04 khse_04.wav
 ```
 
 </details>

@@ -51,12 +51,19 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
             ui.label(RichText::new("Applies after a restart").color(t.accent));
         }
         ui.add_space(8.0);
+        ui.label(RichText::new("Sound").font(k.bold(k.d.text)).color(t.text_bright));
+        ui.add_space(4.0);
+        sound_device(ui, st);
+        ui.add_space(8.0);
         if ui.button("Open settings folder").clicked() {
             open_settings_folder(st);
         }
         let asks = |s: &crate::settings::Settings| (s.check_updates, s.show_news);
         if asks(&st.settings) != asks(&before) {
             st.fetch_feed();
+        }
+        if st.settings.audio_device != before.audio_device {
+            st.audio.set_device(st.settings.audio_device.clone());
         }
         if st.settings != before && !st.scripted {
             if let Err(e) = st.settings.save() {
@@ -65,6 +72,35 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
         }
     });
     st.preferences_open = open;
+    if !open {
+        st.audio_devices = None;
+    }
+}
+
+/// The output device sound plays through, from the devices the system
+/// had when Preferences opened.
+fn sound_device(ui: &mut egui::Ui, st: &mut State) {
+    let devices = st.audio_devices.get_or_insert_with(rk_audio::output_devices).clone();
+    let chosen = &mut st.settings.audio_device;
+    let shown = match chosen {
+        None => "System default".to_owned(),
+        Some(id) => devices
+            .iter()
+            .find(|d| &d.id == id)
+            .map_or_else(|| id.clone(), |d| d.name.clone()),
+    };
+    ui.horizontal(|ui| {
+        ui.label("Output");
+        egui::ComboBox::from_id_salt("sound output")
+            .selected_text(shown)
+            .width(300.0)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(chosen, None, "System default");
+                for d in &devices {
+                    ui.selectable_value(chosen, Some(d.id.clone()), &d.name);
+                }
+            });
+    });
 }
 
 /// Shows the folder the settings file is kept in, made first when

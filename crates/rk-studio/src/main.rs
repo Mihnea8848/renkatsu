@@ -691,6 +691,9 @@ impl Studio {
         state.shortcuts_open = cli.shortcuts;
         state.about_open = cli.about;
         state.scripted = cli.screenshot.is_some();
+        if !state.scripted {
+            state.audio = rk_audio::Engine::new(state.settings.audio_device.clone());
+        }
         state.jobs.wake = Some(cc.egui_ctx.clone());
         state.fetch_feed();
         if let Some(y) = cli.news_scroll {

@@ -18,6 +18,7 @@ mod package;
 mod pose;
 mod reference;
 mod render;
+mod sound;
 mod state;
 mod ui;
 mod vfs;
@@ -361,10 +362,29 @@ enum Cmd {
         #[command(subcommand)]
         cmd: BundleCmd,
     },
+    /// Decode the game's sounds.
+    Sound {
+        #[command(subcommand)]
+        cmd: SoundCmd,
+    },
     /// Build, install and check packages such as Starter Content.
     Package {
         #[command(subcommand)]
         cmd: PackageCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum SoundCmd {
+    /// Write one audio clip of a bundle as a 16-bit WAV file, to listen
+    /// to it.
+    Decode {
+        /// The bundle's path below `abdata`, such as
+        /// `sound/data/se/h/00/00_00.unity3d`.
+        bundle: String,
+        /// The clip's name, such as `khse_04`.
+        clip: String,
+        out: PathBuf,
     },
 }
 
@@ -605,6 +625,9 @@ fn main() -> Result<()> {
             cmd: CardCmd::Dump { path, ext },
         } => card::dump(&path, ext),
         Cmd::Index => vfs::index(),
+        Cmd::Sound {
+            cmd: SoundCmd::Decode { bundle, clip, out },
+        } => sound::decode(&bundle, &clip, &out),
         Cmd::Package { cmd } => match cmd {
             PackageCmd::StarterCharacters { out, list, part_size } => {
                 package::starter_characters(&out, list, part_size.map(|mb| mb * 1024 * 1024))

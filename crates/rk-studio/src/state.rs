@@ -514,6 +514,14 @@ pub struct State {
     pub playback: Playback,
     /// Seconds the scene has played since it was last stopped.
     pub clock: f32,
+    /// The sound engine: silent until the editor runs for a person, and
+    /// then opening the speakers with the first sound.
+    pub audio: rk_audio::Engine,
+    /// What the sound engine was last told: whether the scene played, was
+    /// paused or stopped, and the scene's sound settings.
+    audio_seen: (Playback, crate::scene::SceneSound),
+    /// The output devices Preferences lists, read when it opens.
+    pub audio_devices: Option<Vec<rk_audio::OutputDevice>>,
 
     /// Properties sections that are open.
     pub sections: [bool; 24],
@@ -660,6 +668,40 @@ impl State {
         self.want_content();
         self.track_packages();
         self.advance_opening();
+        self.sync_sound();
+    }
+
+    /// Tells the sound engine what changed since the last frame: the play
+    /// controls (pause holds every sound, stop ends them, loops too) and
+    /// the scene's switch and volumes. By the state each frame rather than
+    /// by the button pressed, as the playback is set in more places than
+    /// the buttons; scrubbing changes neither and starts nothing.
+    pub(crate) fn sync_sound(&mut self) {
+        if let Some(note) = self.audio.poll() {
+            self.log.warn(note);
+        }
+        let run = if crate::timeline::time::playing(self) {
+            Playback::Playing
+        } else {
+            self.playback
+        };
+        let sound = self.doc.scene().sound;
+        let (was_run, was_sound) = self.audio_seen;
+        if sound != was_sound {
+            self.audio.set_enabled(sound.play);
+            self.audio.set_volumes(sound.volumes());
+        }
+        if run != was_run {
+            match run {
+                Playback::Playing => self.audio.resume_all(),
+                Playback::Paused => self.audio.pause_all(),
+                Playback::Stopped => {
+                    self.audio.stop_all();
+                    self.audio.resume_all();
+                }
+            }
+        }
+        self.audio_seen = (run, sound);
     }
 
     /// Has the content of the open project opened by a job, unless it is
@@ -1006,6 +1048,9 @@ impl State {
             gizmo: Default::default(),
             playback: Playback::Stopped,
             clock: 0.0,
+            audio: rk_audio::Engine::null(),
+            audio_seen: (Playback::Stopped, Default::default()),
+            audio_devices: None,
             expressions: None,
             expression_name: String::new(),
             sections: [
@@ -2933,6 +2978,50 @@ mod tests {
         st.asset = Some(PathBuf::from("Animations"));
         st.assets.clear();
         assert!(st.content_targets().is_empty());
+    }
+
+    #[test]
+    fn the_play_controls_and_the_scene_reach_the_sound() {
+        use crate::timeline::time::{press, Press};
+        let mut st = State::new(Project::none(), Scene::new());
+        let clip = std::sync::Arc::new(rk_audio::Decoded {
+            rate: 100,
+            channels: 1,
+            samples: vec![0.5; 1000].into(),
+        });
+        let looped = rk_audio::PlayParams::new(rk_audio::Bus::Effects).looping();
+        press(&mut st, Press::Play);
+        st.tick(0.0);
+        let id = st.audio.play(clip.clone(), looped).unwrap();
+        press(&mut st, Press::Pause);
+        st.tick(0.0);
+        assert!(st.audio.is_paused() && st.audio.is_playing(id));
+        press(&mut st, Press::Play);
+        st.tick(0.0);
+        assert!(!st.audio.is_paused());
+        press(&mut st, Press::Stop);
+        st.tick(0.0);
+        assert_eq!(st.audio.active(), 0, "stop ends the loops");
+        // The playback set directly, as the Timeline does, counts too.
+        st.playback = Playback::Playing;
+        st.tick(0.0);
+        st.audio.play(clip.clone(), looped).unwrap();
+        st.playback = Playback::Stopped;
+        st.tick(0.0);
+        assert_eq!(st.audio.active(), 0);
+        // The scene's switch and volumes.
+        let mut sound = st.doc.scene().sound;
+        sound.effects = 0.5;
+        st.doc.edit_sound(sound, false);
+        st.tick(0.0);
+        assert_eq!(st.audio.volumes().effects, 0.5);
+        sound.play = false;
+        st.doc.edit_sound(sound, false);
+        st.tick(0.0);
+        assert!(st.audio.play(clip, looped).is_none());
+        assert!(st.doc.undo());
+        st.tick(0.0);
+        assert!(st.audio.is_enabled());
     }
 
     /// An editor on a new, empty project.

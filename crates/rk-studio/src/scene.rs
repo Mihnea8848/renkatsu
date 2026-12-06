@@ -1057,6 +1057,49 @@ pub enum Place {
     After(ObjectId),
 }
 
+/// The scene's sound: "Play scene sounds" and the volumes, each from 0
+/// to 1. A scene saved before sound had them all on and full.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SceneSound {
+    pub play: bool,
+    pub master: f32,
+    pub effects: f32,
+    pub voices: f32,
+    pub music: f32,
+    pub ambience: f32,
+}
+
+impl Default for SceneSound {
+    fn default() -> SceneSound {
+        SceneSound {
+            play: true,
+            master: 1.0,
+            effects: 1.0,
+            voices: 1.0,
+            music: 1.0,
+            ambience: 1.0,
+        }
+    }
+}
+
+impl SceneSound {
+    pub fn is_default(&self) -> bool {
+        *self == SceneSound::default()
+    }
+
+    /// The volumes as the mixer takes them.
+    pub fn volumes(&self) -> rk_audio::Volumes {
+        rk_audio::Volumes {
+            master: self.master,
+            effects: self.effects,
+            voices: self.voices,
+            music: self.music,
+            ambience: self.ambience,
+        }
+    }
+}
+
 /// A scene: its name and its objects. Siblings keep the order they have
 /// in the list.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1069,6 +1112,9 @@ pub struct Scene {
     /// scene has.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub light_groups: Vec<String>,
+    /// Whether the scene's sounds play, and how loud.
+    #[serde(default, skip_serializing_if = "SceneSound::is_default")]
+    pub sound: SceneSound,
     #[serde(skip)]
     poses: Poses,
     /// What changes over time: kept in a file of its own beside the
@@ -1084,6 +1130,7 @@ impl Scene {
             next_id: 1,
             objects: Vec::new(),
             light_groups: Vec::new(),
+            sound: SceneSound::default(),
             poses: Poses::default(),
             sequence: Default::default(),
         }
@@ -2496,6 +2543,20 @@ impl Document {
         }
         self.gesture = held;
         self.scene.sequence = sequence;
+        true
+    }
+
+    /// Replaces the scene's sound settings, as `edit_sequence` does the
+    /// sequence.
+    pub fn edit_sound(&mut self, sound: SceneSound, held: bool) -> bool {
+        if self.scene.sound == sound {
+            return false;
+        }
+        if !self.gesture {
+            self.checkpoint();
+        }
+        self.gesture = held;
+        self.scene.sound = sound;
         true
     }
 
