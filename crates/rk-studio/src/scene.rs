@@ -229,6 +229,27 @@ fn one() -> f32 {
 }
 
 impl ClipRef {
+    /// No clip, under a name: what a card of keys alone holds
+    /// (`crate::sequence::Card::keyed`).
+    pub fn keyed(name: &str) -> ClipRef {
+        ClipRef {
+            name: name.to_owned(),
+            file: None,
+            bundle: String::new(),
+            controller: String::new(),
+            state: String::new(),
+            override_bundle: String::new(),
+            override_controller: String::new(),
+            force_loop: false,
+            options: None,
+        }
+    }
+
+    /// Whether it names no clip: no file and no state of the game's.
+    pub fn is_keyed(&self) -> bool {
+        self.file.is_none() && self.bundle.is_empty() && self.state.is_empty()
+    }
+
     /// Whether this plays the maker's pose.
     pub fn is_maker_pose(&self) -> bool {
         let (bundle, controller, state) = rk_chara::animations::MAKER_POSE;

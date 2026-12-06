@@ -113,7 +113,14 @@ pub const MODES: [Mode; 7] = [
                     (icon::FILM_STRIP, "Pose from animation"),
                 ],
             ),
-            ("Keys", &[(icon::DIAMOND, "Set key"), (icon::TRASH, "Delete key")]),
+            (
+                "Keys",
+                &[
+                    (icon::DIAMOND, "Set key"),
+                    (icon::TRASH, "Delete key"),
+                    (icon::DIAMONDS_FOUR, "New animation"),
+                ],
+            ),
             (
                 "Library",
                 &[

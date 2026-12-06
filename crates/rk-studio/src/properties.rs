@@ -2011,13 +2011,18 @@ impl KeyedValues {
         let layer = layer.cloned().unwrap_or_default();
         let mut shown = layer.clone();
         let mut marks = std::collections::HashMap::new();
-        if let Some(track) = st.doc.scene().sequence.track(id) {
-            let mut at = rk_chara::keys::pose_at(&track.keys, st.clock);
+        // Her track's keys, or those of the card open in depth, on its
+        // clock.
+        let within = crate::keying::within(st, id);
+        let keys = st.doc.scene().sequence.track(id).and_then(|t| t.keys_in(within));
+        if let Some(keys) = keys {
+            let now = crate::keying::now(st);
+            let time = if within.is_some() { now } else { st.clock };
+            let mut at = rk_chara::keys::pose_at(keys, time);
             at.retain(|name, _| Channel::of_key(name).is_some());
             shown.with_keys_from(at, start);
-            let now = crate::keying::now(st);
             let near = st.doc.scene().sequence.near();
-            for (name, list) in &track.keys {
+            for (name, list) in keys {
                 if Channel::of_key(name).is_some() {
                     let here = list.iter().any(|key| (key.time - now).abs() <= near);
                     marks.insert(name.clone(), (true, here));

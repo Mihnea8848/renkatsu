@@ -1247,13 +1247,15 @@ impl Actor {
         // The card that shows says what plays. The H animation options
         // pick the clips to blend, so a change to them reads the motion
         // again like a change of animation.
-        let pose = on_card.map(|s| &s.card.clip);
+        // A card of keys alone has no clip: her bones as loaded, posed
+        // by its keys.
+        let pose = on_card.map(|s| &s.card.clip).filter(|c| !c.is_keyed());
         let key = pose.map(|p| clip_key(p, self.paired_height));
         // The clips her cards play; the ones no card plays any more go.
         let cards = track.map_or(&[][..], |t| &t.cards);
         let wanted: Vec<(ClipKey, &crate::scene::ClipRef)> = cards
             .iter()
-            .filter(|c| !c.off)
+            .filter(|c| !c.off && !c.is_keyed())
             .map(|c| (clip_key(&c.clip, self.paired_height), &c.clip))
             .collect();
         self.stash.retain(|s| wanted.iter().any(|(k, _)| *k == s.key));
@@ -1316,11 +1318,21 @@ impl Actor {
             Some((p.phase(at.card, at.seconds), p.pass()))
         });
         let baked = baked_at(track, on_card, time, point);
-        let keys = track.map(|t| &t.keys);
-        let keyed = keys.filter(|k| !k.is_empty()).map(|k| {
+        // The keys of the card that shows, on its own clock, under the
+        // scene's.
+        let pass = on_card.and_then(|at| {
+            let clip = self
+                .playing
+                .as_ref()
+                .map(|p| (p.is_static(), p.motion.loops(), p.pass()));
+            at.card.pass(clip)
+        });
+        let keys = track
+            .map(|t| crate::sequence::keys_shown(t, on_card, time, pass))
+            .unwrap_or_default();
+        let keyed = Some(keys).filter(|k| !k.is_empty()).map(|mut at| {
             let mut l = pose_layer.as_deref().cloned().unwrap_or_default();
             let (fk, ik) = (l.fk_on, l.ik_on);
-            let mut at = rk_chara::keys::pose_at(k, time);
             at.retain(|name, _| {
                 rk_chara::channels::Channel::of_key(name).is_some()
                     || if rk_chara::pose::ik_key_target(name).is_some() {
@@ -2822,7 +2834,7 @@ impl Live {
         // Every clip her cards play has to be read, and the bones of all
         // of them are keyed.
         let mut nodes: Vec<usize> = Vec::new();
-        for card in sequence.cards(id).iter().filter(|c| !c.off) {
+        for card in sequence.cards(id).iter().filter(|c| !c.off && !c.is_keyed()) {
             nodes.extend(actor.playing_of(card)?.bound.nodes());
         }
         nodes.sort_unstable();
@@ -3097,12 +3109,16 @@ impl Live {
                 Some((p.phase(s.card, s.seconds), p.pass()))
             });
             let baked = baked_at(track, on, time, point);
+            let pass = on.and_then(|s| {
+                let clip = playing_of(s.card).map(|p| (p.is_static(), p.motion.loops(), p.pass()));
+                s.card.pass(clip)
+            });
             let mut edits: std::collections::BTreeMap<String, BoneEdit> = baked.clone().unwrap_or_default();
             if fk_on {
                 let mut by_hand = pose_layer.as_ref().map(|l| l.fk.clone()).unwrap_or_default();
                 if let Some(track) = track {
                     by_hand.extend(
-                        rk_chara::keys::pose_at(&track.keys, time)
+                        crate::sequence::keys_shown(track, on, time, pass)
                             .into_iter()
                             .filter(|(name, _)| bone(name)),
                     );
@@ -5226,6 +5242,7 @@ mod tests {
             "the bones are left as they were"
         );
         card.layer = Some(CardLayer {
+            length: 0.0,
             keys: Default::default(),
             baked: Some(BakedClip { on: true, keys }),
         });

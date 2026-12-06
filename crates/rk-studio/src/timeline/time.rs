@@ -77,9 +77,8 @@ fn follow(ui: &Ui) {
 /// fitting (Home). A zoom asked for by a button glides there; the wheel
 /// and drags follow at once.
 pub fn span(ui: &Ui, st: &mut State, rect: Rect) -> Span {
-    let sequence = &st.doc.scene().sequence;
-    let fps = sequence.fps.max(1.0);
-    let frames = frame_of(sequence.length, fps).max(1);
+    let fps = st.doc.scene().sequence.fps.max(1.0);
+    let frames = super::place(st).last.max(1);
     let fit = ((rect.width() - 2.0 * PAD) / frames as f32).max(0.02);
     let (mut px, mut first) = if st.anim.fit {
         (fit, 0.0)
@@ -364,7 +363,15 @@ pub fn ruler(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, rect: Rect, id:
             ui.data_mut(|d| d.insert_temp(at, frame));
         }
     }
+    // In a card the empty ruler leads back: a double click, or its menu.
+    if scrub.double_clicked() && st.anim.open.is_some() {
+        super::depth::close(st);
+    }
     scrub.context_menu(|ui| {
+        if st.anim.open.is_some() {
+            super::depth::ruler_items(ui, k, st);
+            return;
+        }
         let frame: i32 = ui.data(|d| d.get_temp(at)).unwrap_or(0);
         here_items(ui, k, st, frame);
     });
@@ -411,7 +418,12 @@ pub fn ruler(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, rect: Rect, id:
     }
     // The markers: a flag and its name, to drag along the frames; a right
     // click names it or takes it away.
-    let markers = st.doc.scene().sequence.markers.clone();
+    // The markers are on the scene's clock: not shown in a card.
+    let markers = if st.anim.open.is_some() {
+        Vec::new()
+    } else {
+        st.doc.scene().sequence.markers.clone()
+    };
     let mut next = markers.clone();
     let mut jump = None;
     for (i, marker) in markers.iter().enumerate() {
@@ -497,7 +509,14 @@ pub fn overlay(ui: &Ui, k: &Look, st: &State, span: &Span, ruler: Rect, bottom: 
             );
         }
     }
-    for marker in &st.doc.scene().sequence.markers {
+    // In a card: the part of the pass shown that the card does not play.
+    if let Some(lens) = super::depth::lens(st) {
+        let (from, to) = lens.played();
+        shade(span.x(0.0), span.x(from * span.fps), 50);
+        shade(span.x(to * span.fps) + 1.0, span.x(span.frames as f32) + 1.0, 50);
+    }
+    let markers = &st.doc.scene().sequence.markers;
+    for marker in markers.iter().filter(|_| st.anim.open.is_none()) {
         hair_v(
             &p,
             span.x(marker.frame as f32),
@@ -533,11 +552,13 @@ fn key_frames(st: &State) -> Vec<i32> {
     let sequence = &st.doc.scene().sequence;
     let fps = sequence.fps.max(1.0);
     let own = st.doc.selected.and_then(|id| sequence.track(id));
+    let place = super::place(st);
     let mut frames: Vec<i32> = sequence
         .tracks
         .iter()
         .filter(|t| own.is_none_or(|o| o.object == t.object))
-        .flat_map(|t| rk_chara::keys::times(&t.keys))
+        .filter_map(|t| t.keys_in(place.card(t.object)))
+        .flat_map(rk_chara::keys::times)
         .map(|time| frame_of(time, fps))
         .collect();
     frames.sort_unstable();
@@ -708,16 +729,29 @@ fn caption(ui: &mut Ui, k: &Look, text: &str) {
 pub fn frame_field(ui: &mut Ui, k: &Look, st: &mut State) {
     let here = now(st).round() as i32;
     if let Some(frame) = whole(ui, k, ui.id().with("anim frame"), here, 52.0) {
-        let last = frame_of(st.doc.scene().sequence.length, st.doc.scene().sequence.fps.max(1.0));
+        let last = super::place(st).last;
         go_to(st, frame.clamp(0, last) as f32);
     }
-    let sequence = &st.doc.scene().sequence;
-    let last = frame_of(sequence.length, sequence.fps.max(1.0));
+    let last = super::place(st).last;
     caption(ui, k, &format!("/ {last}"));
 }
 
 /// The sequence's length in frames and its frames a second.
 pub fn length_fields(ui: &mut Ui, k: &Look, st: &mut State) {
+    // In a card: the last frame of its pass, which a card of keys alone
+    // sets and a clip says.
+    if let Some(lens) = super::depth::lens(st) {
+        caption(ui, k, "End");
+        let last = super::place(st).last;
+        let id = ui.id().with("anim pass end");
+        let next = ui
+            .add_enabled_ui(lens.card.is_keyed(), |ui| whole(ui, k, id, last, 52.0))
+            .inner;
+        if let Some(frames) = next {
+            super::depth::set_pass_frames(st, frames);
+        }
+        return;
+    }
     let sequence = st.doc.scene().sequence.clone();
     let fps = sequence.fps.max(1.0);
     let frames = frame_of(sequence.length, fps);
@@ -772,6 +806,13 @@ pub fn switches(ui: &mut Ui, k: &Look, st: &mut State) {
 
 /// The loop range and a marker at the playhead.
 pub fn range_and_marker(ui: &mut Ui, k: &Look, st: &mut State) {
+    // The loop range and the markers are the scene's: a card open in
+    // depth loops its pass.
+    let scene = st.anim.open.is_none();
+    ui.add_enabled_ui(scene, |ui| range_and_marker_of(ui, k, st));
+}
+
+fn range_and_marker_of(ui: &mut Ui, k: &Look, st: &mut State) {
     let on = range(st);
     if icon_button(ui, k, icon::BRACKETS_SQUARE, on.is_some())
         .on_hover_text("Loop range")
@@ -858,6 +899,11 @@ pub fn here_items(ui: &mut Ui, k: &Look, st: &mut State, frame: i32) {
 
 /// The loop range, while playing stays in one.
 pub fn range(st: &State) -> Option<(i32, i32)> {
+    // A card open in depth shows its own clock, which the scene's range
+    // is not on.
+    if st.anim.open.is_some() {
+        return None;
+    }
     st.doc.scene().sequence.loop_range.map(|[from, to]| (from, to))
 }
 

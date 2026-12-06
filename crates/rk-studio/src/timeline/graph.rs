@@ -78,7 +78,8 @@ pub fn plotted(st: &State, object: ObjectId) -> Vec<String> {
     let Some(track) = st.doc.scene().sequence.track(object) else {
         return Vec::new();
     };
-    let keyed = |name: &str| track.list(name).is_some_and(|l| !l.is_empty());
+    let within = super::place(st).card(object);
+    let keyed = |name: &str| track.list_in(within, name).is_some_and(|l| !l.is_empty());
     let mut names: Vec<String> = st
         .anim
         .selected
@@ -128,6 +129,16 @@ fn label(name: &str) -> String {
     crate::bones::pose_label(name.strip_prefix(BAKED).unwrap_or(name))
 }
 
+/// What the curves of `name` are called: its own name, and each axis.
+pub fn legend_of(name: &str) -> (String, Vec<&'static str>) {
+    let axes = match of(name) {
+        Of::Value => vec!["Value"],
+        Of::Place => vec!["Position X", "Position Y", "Position Z"],
+        Of::Turn => vec!["Rotation X", "Rotation Y", "Rotation Z"],
+    };
+    (label(name), axes)
+}
+
 /// Draws the curves of a character's chosen keys in `rect` and takes the
 /// pointer's work on their points and handles.
 pub fn show(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, rect: Rect, object: ObjectId, id: Id) {
@@ -141,7 +152,8 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, rect: Rect, obje
     let curves: Vec<Curve> = names
         .iter()
         .filter_map(|name| {
-            let list = st.doc.scene().sequence.track(object)?.list(name)?;
+            let within = super::place(st).card(object);
+            let list = st.doc.scene().sequence.track(object)?.list_in(within, name)?;
             let mut keys: Vec<(Key, i32, bool)> = list
                 .iter()
                 .map(|key| {
@@ -348,7 +360,8 @@ pub fn drag(st: &mut State, span: &Span, kind: DragKind, at: Pos2, curves: &Curv
     };
     let mut sequence = origin;
     let fps = sequence.fps.max(1.0);
-    let last = frame_of(sequence.length, fps);
+    let place = super::place(st);
+    let last = place.last;
     match kind {
         DragKind::Point { axis } => {
             let by = (span.frame(at.x) - span.frame(from.x)).round() as i32;
@@ -357,8 +370,11 @@ pub fn drag(st: &mut State, span: &Span, kind: DragKind, at: Pos2, curves: &Curv
             for track in &mut sequence.tracks {
                 let mut lifted = Vec::new();
                 let owner = track.object;
+                let within = place.card(owner);
                 for (_, name, frame) in selected.iter().filter(|key| key.0 == owner) {
-                    let Some(list) = track.list_mut(name) else { continue };
+                    let Some(list) = track.list_in_mut(within, name) else {
+                        continue;
+                    };
                     let Some(i) = list.iter().position(|k| frame_of(k.time, fps) == *frame) else {
                         continue;
                     };
@@ -367,7 +383,7 @@ pub fn drag(st: &mut State, span: &Span, kind: DragKind, at: Pos2, curves: &Curv
                     lifted.push((name.clone(), (*frame + by).clamp(0, last), key));
                 }
                 for (name, frame, key) in lifted {
-                    if let Some(list) = track.list_mut(&name) {
+                    if let Some(list) = track.list_in_mut(within, &name) {
                         sheet::put(list, key, frame, fps);
                         next.insert((track.object, name, frame));
                     }
@@ -383,7 +399,7 @@ pub fn drag(st: &mut State, span: &Span, kind: DragKind, at: Pos2, curves: &Curv
                 .tracks
                 .iter_mut()
                 .find(|t| t.object == owner.0)
-                .and_then(|t| t.list_mut(&owner.1))
+                .and_then(|t| t.list_in_mut(place.card(owner.0), &owner.1))
             else {
                 return;
             };

@@ -62,7 +62,7 @@ pub fn key_of(st: &State, (object, name, frame): &KeyRef) -> Option<Key> {
     let fps = sequence.fps.max(1.0);
     sequence
         .track(*object)?
-        .list(name)?
+        .list_in(super::place(st).card(*object), name)?
         .iter()
         .find(|k| frame_of(k.time, fps) == *frame)
         .copied()
@@ -331,9 +331,10 @@ pub(super) fn put(list: &mut Vec<Key>, mut key: Key, frame: i32, fps: f32) {
 /// Gives the selected keys this ease.
 pub fn set_ease(st: &mut State, ease: Ease) {
     let selected = st.anim.selected.clone();
+    let place = super::place(st);
     edit(st, false, |sequence, fps| {
         for (object, name, frame) in &selected {
-            if let Some(key) = key_mut(sequence, &(*object, name.clone(), *frame), fps) {
+            if let Some(key) = key_mut(sequence, place, &(*object, name.clone(), *frame), fps) {
                 key.ease = ease;
             }
         }
@@ -350,12 +351,14 @@ pub fn retime(st: &mut State, to: impl Fn(i32) -> i32, copy: bool) {
 pub fn retime_held(st: &mut State, to: impl Fn(i32) -> i32, copy: bool, held: bool) {
     let selected = st.anim.selected.clone();
     let mut next = BTreeSet::new();
+    let place = super::place(st);
     edit(st, held, |sequence, fps| {
-        let last = frame_of(sequence.length, fps);
+        let last = place.last;
         for track in &mut sequence.tracks {
             let mut lifted = Vec::new();
             let mut voices = Vec::new();
             let owner = track.object;
+            let within = place.card(owner);
             for (_, name, frame) in selected.iter().filter(|key| key.0 == owner) {
                 // A keyed line moves in the track's voice.
                 if name == VOICE {
@@ -370,7 +373,9 @@ pub fn retime_held(st: &mut State, to: impl Fn(i32) -> i32, copy: bool, held: bo
                     voices.push((to(*frame).clamp(0, last), key));
                     continue;
                 }
-                let Some(list) = track.list_mut(name) else { continue };
+                let Some(list) = track.list_in_mut(within, name) else {
+                    continue;
+                };
                 let Some(at) = list.iter().position(|k| frame_of(k.time, fps) == *frame) else {
                     continue;
                 };
@@ -378,7 +383,7 @@ pub fn retime_held(st: &mut State, to: impl Fn(i32) -> i32, copy: bool, held: bo
                 lifted.push((name.clone(), to(*frame).clamp(0, last), key));
             }
             for (name, frame, key) in lifted {
-                if let Some(list) = track.list_mut(&name) {
+                if let Some(list) = track.list_in_mut(within, &name) {
                     put(list, key, frame, fps);
                     next.insert((track.object, name, frame));
                 }
@@ -392,15 +397,16 @@ pub fn retime_held(st: &mut State, to: impl Fn(i32) -> i32, copy: bool, held: bo
     st.anim.selected = next;
 }
 
-/// A key of a sequence, to change it.
+/// A key of a sequence, to change it, where the panel's keys are.
 pub fn key_mut<'a>(
     sequence: &'a mut crate::sequence::Sequence,
+    place: super::Place,
     (object, name, frame): &KeyRef,
     fps: f32,
 ) -> Option<&'a mut Key> {
     let track: &mut Track = sequence.tracks.iter_mut().find(|t| t.object == *object)?;
     track
-        .list_mut(name)?
+        .list_in_mut(place.card(*object), name)?
         .iter_mut()
         .find(|k| frame_of(k.time, fps) == *frame)
 }
@@ -409,9 +415,10 @@ pub fn key_mut<'a>(
 /// drag's step.
 pub fn set_edits(st: &mut State, change: impl Fn(&KeyRef, rk_chara::pose::BoneEdit) -> rk_chara::pose::BoneEdit) {
     let selected = st.anim.selected.clone();
+    let place = super::place(st);
     edit(st, true, |sequence, fps| {
         for at in &selected {
-            if let Some(key) = key_mut(sequence, at, fps) {
+            if let Some(key) = key_mut(sequence, place, at, fps) {
                 key.edit = change(at, key.edit);
             }
         }
@@ -421,12 +428,13 @@ pub fn set_edits(st: &mut State, change: impl Fn(&KeyRef, rk_chara::pose::BoneEd
 /// Deletes the selected keys.
 pub fn delete(st: &mut State) {
     let selected = std::mem::take(&mut st.anim.selected);
+    let place = super::place(st);
     edit(st, false, |sequence, fps| {
         for (object, name, frame) in &selected {
             if let Some(track) = sequence.tracks.iter_mut().find(|t| t.object == *object) {
                 if name == VOICE {
                     track.voice.retain(|k| frame_of(k.time, fps) != *frame);
-                } else if let Some(list) = track.list_mut(name) {
+                } else if let Some(list) = track.list_in_mut(place.card(*object), name) {
                     list.retain(|k| frame_of(k.time, fps) != *frame);
                 }
             }
@@ -458,8 +466,9 @@ pub fn paste(st: &mut State, object: ObjectId, onto: Option<&str>) {
     let one = copied.iter().all(|(name, ..)| *name == copied[0].0);
     let owner = st.doc.scene().get(object).map(|o| o.name.clone()).unwrap_or_default();
     let mut next = BTreeSet::new();
+    let place = super::place(st);
     edit(st, false, |sequence, fps| {
-        let last = frame_of(sequence.length, fps);
+        let last = place.last;
         let track = sequence.track_mut(object, &owner);
         for (name, after, key) in copied {
             let name = match onto {
@@ -467,7 +476,7 @@ pub fn paste(st: &mut State, object: ObjectId, onto: Option<&str>) {
                 _ => name,
             };
             let frame = (here + after).clamp(0, last);
-            if let Some(list) = track.list_mut(&name) {
+            if let Some(list) = track.list_in_mut(place.card(object), &name) {
                 put(list, key, frame, fps);
                 next.insert((object, name, frame));
             }
@@ -880,10 +889,13 @@ fn empty_items(ui: &mut Ui, k: &Look, st: &mut State, frame: i32, all: &[KeyRef]
         ui.close();
     }
     ui.separator();
-    widgets::menu_sub(ui, k, icon::FLAG_PENNANT, "Marker and loop", |ui| {
-        super::time::here_items(ui, k, st, frame)
-    });
-    ui.separator();
+    // The markers and the loop range are the scene's, not a card's.
+    if st.anim.open.is_none() {
+        widgets::menu_sub(ui, k, icon::FLAG_PENNANT, "Marker and loop", |ui| {
+            super::time::here_items(ui, k, st, frame)
+        });
+        ui.separator();
+    }
     if widgets::menu_item(ui, k, icon::SELECTION_ALL, "Select all keys", "", !all.is_empty()) {
         st.anim.selected = all.iter().cloned().collect();
         keys_chosen(st);

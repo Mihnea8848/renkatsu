@@ -6,15 +6,18 @@
 //! the filter; under it the tracks beside their cards and keys, or beside
 //! the selected keys' curves while the Graph switch is on; the zoom in
 //! the corner by the ruler and the bar that scrolls along the bottom.
+//! With a card open in depth (`depth`): the strip of her cards on top,
+//! the card's own clock on the ruler with the pass stepper in its corner,
+//! the card's rows, and the chosen bone's curves docked under them.
 
 use super::time::{self, RULER};
-use super::{cards, graph, sheet, Cells, Kind, Row};
+use super::{cards, depth, graph, sheet, Cells, Kind, Row};
 use crate::panels::toolbar;
 use crate::scene::ObjectId;
 use crate::state::{Look, State};
 use crate::theme::Theme;
 use crate::widgets::{self, hair_h, hair_v, icon_button};
-use egui::{Align2, Pos2, Rect, Ui, UiBuilder, Vec2};
+use egui::{Align2, Id, Pos2, Rect, Ui, UiBuilder, Vec2};
 use egui_phosphor::regular as icon;
 
 /// The list's width.
@@ -55,6 +58,8 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     });
     super::voice::picker(ui.ctx(), k, st);
     super::cards::prune(st);
+    depth::sync(st);
+    keys(ui, st);
     let t = &k.t;
     let cells = Cells { row: k.d.row + 6.0 };
     let area = ui.available_rect_before_wrap();
@@ -65,20 +70,55 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     // The bar that scrolls and zooms along the bottom; the rest above it.
     let bar = Rect::from_min_max(Pos2::new(area.left(), area.bottom() - time::SCROLL), area.max);
     let body = Rect::from_min_max(area.min, Pos2::new(area.right(), bar.top()));
+    let id = ui.id().with("timeline");
+    // A card open in depth: the strip of her cards slides in on top, and
+    // out again when the scene comes back.
+    let inside = st.anim.open.as_ref().map(|o| (o.object, o.card));
+    let last = Id::new("rk timeline depth of");
+    if let Some((object, _)) = inside {
+        ui.data_mut(|d| d.insert_temp(last, object));
+    }
+    let depth_of: Option<crate::scene::ObjectId> = ui.data(|d| d.get_temp(last));
+    let opened = widgets::eased_on(ui.ctx(), id.with("depth"), inside.is_some(), 0.2);
+    let head = (depth::STRIP * opened).round();
+    // What the rows show changed: they fade in.
+    let shows = Id::new("rk timeline depth shows");
+    let fade = id.with("depth fade");
+    if ui.data(|d| d.get_temp::<Option<u32>>(shows)) != Some(inside.map(|(_, c)| c)) {
+        ui.data_mut(|d| d.insert_temp(shows, inside.map(|(_, c)| c)));
+        widgets::eased_jump(ui.ctx(), fade, 1.0);
+    }
+    let fade = widgets::eased(ui.ctx(), fade, 0.0, 0.22);
     let ruler = Rect::from_min_max(
-        Pos2::new(split + 1.0, body.top() + 1.0),
-        Pos2::new(body.right(), body.top() + 1.0 + RULER),
+        Pos2::new(split + 1.0, body.top() + 1.0 + head),
+        Pos2::new(body.right(), body.top() + 1.0 + head + RULER),
     );
     let corner = Rect::from_min_max(Pos2::new(body.left(), ruler.top()), Pos2::new(split, ruler.bottom()));
     p.rect_filled(corner, 0.0, t.header);
     hair_h(&p, corner.left(), corner.right(), corner.bottom() - 1.0, t.divider);
+    if let (Some(object), true) = (depth_of, head >= 1.0) {
+        let top = body.top() + 1.0;
+        let left = Rect::from_min_max(Pos2::new(body.left(), top), Pos2::new(split, top + head));
+        let right = Rect::from_min_max(Pos2::new(split, top), Pos2::new(body.right(), top + head));
+        depth::strip(ui, k, st, left, right, object, id.with("strip"));
+    }
     let timed = Rect::from_min_max(ruler.min, body.max);
     let span = time::span(ui, st, timed);
-    let id = ui.id().with("timeline");
     time::ruler(ui, k, st, &span, ruler, id.with("ruler"));
-    time::zoom_corner(ui, k, st, &span, corner, id.with("zoom"));
+    // In a card the corner's right end steps through its passes.
+    let stepper = widgets::eased_on(ui.ctx(), id.with("stepper"), st.anim.open.is_some(), 0.2);
+    let zoom = Rect::from_min_max(
+        corner.min,
+        Pos2::new(corner.right() - (depth::STEPPER * stepper).round(), corner.bottom()),
+    );
+    time::zoom_corner(ui, k, st, &span, zoom, id.with("zoom"));
+    if st.anim.open.is_some() {
+        let at = Rect::from_min_max(Pos2::new(zoom.right(), corner.top()), corner.max);
+        depth::stepper(ui, k, st, at, id.with("pass"));
+    }
     time::scrollbar(ui, k, st, &span, bar, split, id.with("scroll"));
     let rows = super::rows(st);
+    let lens = depth::lens(st);
     // Rows fold and open with a glide.
     for row in &rows {
         if let Some(open) = row.open {
@@ -87,7 +127,8 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
             st.anim.folding.insert(fold, shown);
         }
     }
-    let below = Rect::from_min_max(Pos2::new(body.left(), ruler.bottom()), body.max);
+    let mut below = Rect::from_min_max(Pos2::new(body.left(), ruler.bottom()), body.max);
+    let whole = below;
     if rows.is_empty() {
         p.text(below.center(), Align2::CENTER_CENTER, "No keys", k.font(), t.text_dim);
         hair_v(&p, split, body.top(), body.bottom(), t.divider);
@@ -101,8 +142,27 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         .filter(|id| rows.iter().any(|r| r.object == *id))
         .unwrap_or(rows[0].object);
     let graphed = st.anim.graph;
+    // In a card the chosen bone's curves dock under its keys, behind a
+    // divider that is dragged to share the height.
+    let docks = lens.is_some() && !graphed && !graph::plotted(st, object).is_empty();
+    let room = (whole.height() - 3.0 * cells.row).max(0.0);
+    let wanted = st
+        .anim
+        .open
+        .as_ref()
+        .map_or(0.0, |o| o.curves)
+        .clamp(60.0f32.min(room), room);
+    let docked = widgets::eased(
+        ui.ctx(),
+        id.with("dock"),
+        if docks { wanted + depth::DIVIDER } else { 0.0 },
+        0.2,
+    )
+    .round();
+    below.max.y -= docked;
+    let dock = Rect::from_min_max(Pos2::new(whole.left(), below.bottom()), whole.max);
     // With Focus on, the rows of the other objects go dim.
-    let focused = st.doc.selected.filter(|_| st.anim.focus);
+    let focused = st.doc.selected.filter(|_| st.anim.focus && lens.is_none());
     let list = if graphed {
         Rect::from_min_max(below.min, Pos2::new(split, below.bottom()))
     } else {
@@ -149,7 +209,11 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                     let marks = sheet::lanes(ui, k, st, &span, &lanes, KEY);
                     let mut drawn = Vec::new();
                     for (rect, row) in lanes.iter().filter(|(_, r)| r.kind == Kind::Clip) {
-                        drawn.extend(cards::draw(ui, k, st, &span, *rect, row.object));
+                        match &lens {
+                            // The open card alone, one pass of it.
+                            Some(lens) => depth::clip_lane(ui, k, st, &span, *rect, lens),
+                            None => drawn.extend(cards::draw(ui, k, st, &span, *rect, row.object)),
+                        }
                     }
                     cards::links(ui, k, st, &span, &drawn);
                     super::voice::tips(ui, st, &span, &lanes, KEY);
@@ -161,7 +225,12 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                             .collect()
                     };
                     let voices = of_kind(Kind::Voice);
-                    let clips = of_kind(Kind::Clip);
+                    // The cards' own menus and drops are the scene's.
+                    let clips = if lens.is_some() {
+                        Vec::new()
+                    } else {
+                        of_kind(Kind::Clip)
+                    };
                     let boxes: Vec<(Rect, u32)> = drawn.iter().map(|d| (d.rect, d.id)).collect();
                     let over = Rect::from_min_max(Pos2::new(split + 1.0, below.top()), below.max);
                     sheet::interact(
@@ -206,6 +275,13 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         let curves = Rect::from_min_max(Pos2::new(split + 1.0, below.top()), below.max);
         graph::show(ui, k, st, &span, curves, object, id.with("graph"));
     }
+    if docked >= 1.0 {
+        docked_curves(ui, k, st, &span, dock, split, object, id.with("dock"));
+    }
+    if fade > 0.004 {
+        let veil = Rect::from_min_max(Pos2::new(body.left(), ruler.top()), body.max);
+        p.rect_filled(veil, 0.0, Theme::glass(t.panel, (230.0 * fade) as u8));
+    }
     cards::drag_frame(ui, st, &span);
     cards::snap_line(
         ui,
@@ -216,4 +292,70 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     );
     hair_v(&p, split, body.top(), body.bottom(), t.divider);
     time::overlay(ui, k, st, &span, ruler, body.bottom());
+}
+
+/// The chosen bone's curves under the keys of a card open in depth: a
+/// divider to drag, the names at the left and the curves over the same
+/// time as the keys.
+#[allow(clippy::too_many_arguments)]
+fn docked_curves(
+    ui: &mut Ui,
+    k: &Look,
+    st: &mut State,
+    span: &time::Span,
+    dock: Rect,
+    split: f32,
+    object: ObjectId,
+    id: egui::Id,
+) {
+    let t = &k.t;
+    let bar = Rect::from_min_max(dock.min, Pos2::new(dock.right(), dock.top() + depth::DIVIDER));
+    let resp = ui
+        .interact(
+            bar.expand2(Vec2::new(0.0, 2.0)),
+            id.with("divider"),
+            egui::Sense::drag(),
+        )
+        .on_hover_cursor(egui::CursorIcon::ResizeVertical);
+    if resp.dragged() {
+        if let Some(open) = &mut st.anim.open {
+            open.curves = (dock.height() - depth::DIVIDER - resp.drag_delta().y).max(60.0);
+            // The divider follows the pointer at once.
+            widgets::eased_jump(ui.ctx(), id, open.curves + depth::DIVIDER);
+        }
+    }
+    let lit = widgets::eased_on(ui.ctx(), id.with("divider lit"), resp.hovered() || resp.dragged(), 0.12);
+    let p = ui.painter().with_clip_rect(dock);
+    p.rect_filled(bar, 0.0, t.header.lerp_to_gamma(t.select, lit));
+    hair_h(&p, bar.left(), bar.right(), bar.top(), t.divider);
+    hair_h(&p, bar.left(), bar.right(), bar.bottom() - 1.0, t.divider);
+    let under = Rect::from_min_max(Pos2::new(dock.left(), bar.bottom()), dock.max);
+    if under.height() < 2.0 {
+        return;
+    }
+    let names = Rect::from_min_max(under.min, Pos2::new(split, under.bottom()));
+    depth::legend(ui, k, st, names, object);
+    let curves = Rect::from_min_max(Pos2::new(split + 1.0, under.top()), under.max);
+    graph::show(ui, k, st, span, curves, object, id.with("graph"));
+}
+
+/// The keys the panel takes itself while it has the focus and nothing is
+/// typed: Enter opens the selected card in depth, Escape goes back to the
+/// scene.
+fn keys(ui: &Ui, st: &mut State) {
+    if st.focus != crate::panels::Panel::Timeline || ui.ctx().memory(|m| m.focused().is_some()) {
+        return;
+    }
+    if egui::Popup::is_any_open(ui.ctx()) || st.anim.drag.is_some() || st.anim.card_drag.is_some() {
+        return;
+    }
+    let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+    if escape && st.anim.open.is_some() {
+        depth::close(st);
+    } else if enter && st.anim.open.is_none() {
+        let mut chosen = st.anim.cards.iter();
+        if let (Some(&id), None) = (chosen.next(), chosen.next()) {
+            depth::open(st, id);
+        }
+    }
 }

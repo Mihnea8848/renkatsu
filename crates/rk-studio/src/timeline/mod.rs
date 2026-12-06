@@ -5,11 +5,14 @@
 //! character's track opens into her cards (`cards`), her clips baked to
 //! keys and the keys by hand, then the parts of her body and their bones;
 //! a folded track shows her cards as thin bars on its line. The Graph
-//! switch shows the selected keys' curves in the sheet's place. What they
-//! share is here: the rows, and what the panel remembers.
+//! switch shows the selected keys' curves in the sheet's place. A card
+//! opens in depth (`depth`): the panel then shows that card alone, on its
+//! own clock, and the keys worked on are its layer's. What they share is
+//! here: the rows, where the keys are, and what the panel remembers.
 
 pub mod card_edit;
 pub mod cards;
+pub mod depth;
 pub mod graph;
 pub mod sheet;
 pub mod time;
@@ -136,6 +139,8 @@ pub struct Anim {
     /// How open each folding row shows while it folds or opens, by what
     /// its fold is remembered by: 0 shut, 1 open.
     pub folding: BTreeMap<String, f32>,
+    /// The card open in depth: the panel shows it alone, on its clock.
+    pub open: Option<depth::Open>,
 }
 
 impl Default for Anim {
@@ -166,6 +171,7 @@ impl Default for Anim {
             snapped: None,
             focus: false,
             folding: BTreeMap::new(),
+            open: None,
         }
     }
 }
@@ -176,13 +182,62 @@ pub fn frame_of(time: f32, fps: f32) -> i32 {
 }
 
 /// The playhead goes to `time`, on the frames, and holds the scene there.
+/// With a card open in depth the time is of its clock, and the scene
+/// goes to where the pass shown is that far in.
 pub fn go_to(st: &mut State, time: f32) {
+    if let Some(lens) = depth::lens(st) {
+        st.clock = lens.scene_time(time);
+        if let Some(open) = &mut st.anim.open {
+            open.pass = lens.index;
+        }
+        st.playback = crate::state::Playback::Paused;
+        return;
+    }
     st.clock = st.doc.scene().sequence.snap(time);
     st.playback = crate::state::Playback::Paused;
 }
 
-/// The playhead's frame, of the character playing alone while one does.
+/// The seconds the panel's time shows: the sequence's length, or one
+/// pass of the card open in depth.
+pub fn length(st: &State) -> f32 {
+    match depth::lens(st) {
+        Some(lens) => lens.pass.seconds,
+        None => st.doc.scene().sequence.length,
+    }
+}
+
+/// Where the keys the panel works on are: on the objects' tracks, or for
+/// the character of the card open in depth, in that card's layer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place {
+    open: Option<(ObjectId, u32)>,
+    /// The last frame of the time shown.
+    pub last: i32,
+}
+
+impl Place {
+    /// The card that holds an object's keys, when one does
+    /// (`Track::list_in`).
+    pub fn card(&self, object: ObjectId) -> Option<u32> {
+        self.open.filter(|(o, _)| *o == object).map(|(_, c)| c)
+    }
+}
+
+/// Where the panel's keys are now.
+pub fn place(st: &State) -> Place {
+    let fps = st.doc.scene().sequence.fps.max(1.0);
+    Place {
+        open: st.anim.open.as_ref().map(|o| (o.object, o.card)),
+        last: frame_of(length(st), fps),
+    }
+}
+
+/// The playhead's frame, of the character playing alone while one does;
+/// with a card open in depth, the frame of its clock.
 pub fn now(st: &State) -> f32 {
+    if let Some(lens) = depth::lens(st) {
+        return lens.frame();
+    }
     let sequence = &st.doc.scene().sequence;
     let time = if st.solo.is_some() { st.solo_time } else { st.clock };
     time.clamp(0.0, sequence.length) * sequence.fps.max(1.0)
@@ -281,7 +336,8 @@ type Listed = (&'static str, String, String, &'static str);
 /// A character's bones, IK targets and values that take keys.
 fn channels(st: &State, id: ObjectId) -> Vec<Listed> {
     use rk_chara::channels::Channel;
-    let keys = st.doc.scene().sequence.track(id).map(|t| &t.keys);
+    let within = place(st).card(id);
+    let keys = st.doc.scene().sequence.track(id).and_then(|t| t.keys_in(within));
     let keyed = |name: &str| keys.is_some_and(|k| k.contains_key(name));
     let mut out = Vec::new();
     for channel in Channel::all() {
@@ -337,17 +393,19 @@ fn is_open(st: &State, fold: &str, starts: bool) -> bool {
 pub fn rows(st: &State) -> Vec<Row> {
     let scene = st.doc.scene();
     let fps = scene.sequence.fps.max(1.0);
+    // A card open in depth: its character's rows alone, its keys.
+    let open = st.anim.open.as_ref().map(|o| (o.object, o.card));
     let mut ids: Vec<ObjectId> = scene
         .sequence
         .tracks
         .iter()
         .map(|t| t.object)
-        .filter(|id| scene.get(*id).is_some())
+        .filter(|id| scene.get(*id).is_some() && open.is_none_or(|(o, _)| o == *id))
         .collect();
     if let Some(chosen) = st
         .doc
         .selection()
-        .filter(|o| matches!(o.content, Content::Character { .. }))
+        .filter(|o| matches!(o.content, Content::Character { .. }) && open.is_none())
     {
         if !ids.contains(&chosen.id) {
             ids.push(chosen.id);
@@ -365,9 +423,11 @@ pub fn rows(st: &State) -> Vec<Row> {
     for id in ids {
         let Some(object) = scene.get(id) else { continue };
         let track = scene.sequence.track(id);
+        let within = open.map(|(_, card)| card);
+        let inside = within.and_then(|card| track?.cards.iter().find(|c| c.id == card));
         let frames = |name: &str| -> Vec<i32> {
             track
-                .and_then(|t| t.list(name))
+                .and_then(|t| t.list_in(within, name))
                 .map(|l| l.iter().map(|k| frame_of(k.time, fps)).collect())
                 .unwrap_or_default()
         };
@@ -377,7 +437,11 @@ pub fn rows(st: &State) -> Vec<Row> {
         let list: Vec<Listed> = channels(st, id)
             .into_iter()
             .filter(|(_, name, label, _)| {
-                found(name, label) && (!st.anim.keyed_only || track.is_some_and(|t| t.keys.contains_key(name)))
+                found(name, label)
+                    && (!st.anim.keyed_only
+                        || track
+                            .and_then(|t| t.keys_in(within))
+                            .is_some_and(|k| k.contains_key(name)))
             })
             .collect();
         let merged = |names: &mut dyn Iterator<Item = &String>| -> Vec<(i32, Vec<String>)> {
@@ -395,7 +459,9 @@ pub fn rows(st: &State) -> Vec<Row> {
         let voice_frames: Vec<i32> = track
             .map(|t| t.voice.iter().map(|k| frame_of(k.time, fps)).collect())
             .unwrap_or_default();
-        let voice_row = character && found(VOICE, "Voice") && (!st.anim.keyed_only || !voice_frames.is_empty());
+        // Her lines are on the scene's clock: not listed in a card.
+        let voice_row =
+            character && within.is_none() && found(VOICE, "Voice") && (!st.anim.keyed_only || !voice_frames.is_empty());
         let mut with_voice = all.clone();
         if voice_row && !voice_frames.is_empty() {
             let mut by: BTreeMap<i32, Vec<String>> = with_voice.into_iter().collect();
@@ -419,8 +485,15 @@ pub fn rows(st: &State) -> Vec<Row> {
         };
         let open = is_open(st, &row.fold(), alone || st.doc.selected == Some(id));
         row.open = Some(open);
-        let folded = opening(&row.fold(), open);
-        out.push(row);
+        let folded = if within.is_some() {
+            1.0
+        } else {
+            opening(&row.fold(), open)
+        };
+        // In a card her own line is the strip of her cards above.
+        if within.is_none() {
+            out.push(row);
+        }
         if folded <= 0.001 {
             continue;
         }
@@ -431,8 +504,12 @@ pub fn rows(st: &State) -> Vec<Row> {
                 kind: Kind::Clip,
                 object: id,
                 name: "clip".to_owned(),
-                label: "Animation".to_owned(),
-                glyph: icon::FILM_REEL,
+                label: inside.map_or("Animation".to_owned(), |c| c.clip.name.clone()),
+                glyph: if inside.is_some_and(|c| c.is_keyed()) {
+                    icon::DIAMONDS_FOUR
+                } else {
+                    icon::FILM_REEL
+                },
                 tint: Some(crate::kinds::Kind::Animation.color()),
                 depth: 1,
                 open: None,
@@ -440,7 +517,7 @@ pub fn rows(st: &State) -> Vec<Row> {
                 shown: 1.0,
             });
             let cards = scene.sequence.cards(id);
-            if cards.iter().any(|c| st.cues.card_points(c.id).is_some()) {
+            if within.is_none() && cards.iter().any(|c| st.cues.card_points(c.id).is_some()) {
                 out.push(Row {
                     kind: Kind::Sound,
                     object: id,
@@ -517,7 +594,11 @@ pub fn rows(st: &State) -> Vec<Row> {
                 }
             }
         };
-        if let Some(baked) = track.and_then(|t| t.baked.as_ref()) {
+        let baked = match inside {
+            Some(card) => card.layer.as_ref().and_then(|l| l.baked.as_ref()),
+            None => track.and_then(|t| t.baked.as_ref()),
+        };
+        if let Some(baked) = baked {
             let list: Vec<Listed> = baked
                 .keys
                 .keys()
@@ -571,6 +652,12 @@ pub fn rows(st: &State) -> Vec<Row> {
             out[at..].iter_mut().for_each(|r| r.shown *= unfolded);
         }
         out[first..].iter_mut().for_each(|r| r.shown *= folded);
+        if within.is_some() {
+            // No line of hers above them: the rows start at the edge.
+            out[first..]
+                .iter_mut()
+                .for_each(|r| r.depth = r.depth.saturating_sub(1));
+        }
     }
     out
 }
@@ -609,6 +696,14 @@ pub fn choose(st: &mut State, object: ObjectId, name: &str) {
     }
 }
 
+/// Whether a character's pose by hand has FK on.
+fn fk_on(st: &State, id: ObjectId) -> bool {
+    matches!(
+        st.doc.scene().get(id).map(|o| &o.content),
+        Some(Content::Character { pose_layer: Some(l), .. }) if l.fk_on
+    )
+}
+
 /// Plays a character's keys alone, or no longer: paused where she is, so
 /// that frame can be edited.
 pub fn toggle_solo(st: &mut State, id: ObjectId) {
@@ -632,8 +727,41 @@ fn clip_replaced(sequence: &crate::sequence::Sequence, id: ObjectId) -> bool {
     track.and_then(|t| t.baked.as_ref()).is_some_and(|b| b.on)
 }
 
-/// Whether a character plays a clip that is not baked to keys yet.
+/// The card open in depth, when it is this character's.
+fn open_card(st: &State, id: ObjectId) -> Option<&crate::sequence::Card> {
+    let card = place(st).card(id)?;
+    st.doc.scene().sequence.card(card).map(|(_, c)| c)
+}
+
+/// Whether the clip of a row plays no more: her baked keys are on, or
+/// those of the card open in depth.
+fn row_replaced(st: &State, id: ObjectId) -> bool {
+    match open_card(st, id) {
+        Some(card) => card.baked_on().is_some(),
+        None => clip_replaced(&st.doc.scene().sequence, id),
+    }
+}
+
+/// Whether the baked keys of a row pose her: her track's, or those of
+/// the card open in depth.
+fn baked_shown(st: &State, id: ObjectId) -> bool {
+    match open_card(st, id) {
+        Some(card) => card.baked_on().is_some(),
+        None => st
+            .doc
+            .scene()
+            .sequence
+            .track(id)
+            .is_some_and(|t| t.baked_on().is_some()),
+    }
+}
+
+/// Whether a character plays a clip that is not baked to keys yet: in
+/// depth, whether the open card's clip is not.
 fn can_bake(st: &State, id: ObjectId) -> bool {
+    if let Some(card) = open_card(st, id) {
+        return !card.is_keyed() && card.layer.as_ref().is_none_or(|l| l.baked.is_none());
+    }
     let clip = !st.doc.scene().sequence.cards(id).is_empty();
     clip && st.doc.scene().sequence.track(id).is_none_or(|t| t.baked.is_none())
 }
@@ -643,6 +771,9 @@ fn can_bake(st: &State, id: ObjectId) -> bool {
 /// in the clip's place while it is on. The clip's file is not touched.
 /// One step of the history. Returns whether she was built to bake.
 pub fn bake(st: &mut State, id: ObjectId) -> bool {
+    if let Some(card) = place(st).card(id) {
+        return cards::bake_card(st, card);
+    }
     if st.doc.scene().sequence.cards(id).is_empty() {
         return true;
     }
@@ -664,10 +795,23 @@ pub fn bake(st: &mut State, id: ObjectId) -> bool {
 /// from `change` takes the layer away.
 fn edit_baked(st: &mut State, id: ObjectId, change: impl FnOnce(&mut crate::sequence::BakedClip) -> bool) {
     let mut sequence = st.doc.scene().sequence.clone();
+    let within = place(st).card(id);
     if let Some(track) = sequence.tracks.iter_mut().find(|t| t.object == id) {
-        if let Some(baked) = track.baked.as_mut() {
-            if !change(baked) {
-                track.baked = None;
+        // The baked clip of the card open in depth, else the track's.
+        let slot = match within {
+            Some(card) => track
+                .cards
+                .iter_mut()
+                .find(|c| c.id == card)
+                .and_then(|c| c.layer.as_mut())
+                .map(|l| &mut l.baked),
+            None => Some(&mut track.baked),
+        };
+        if let Some(slot) = slot {
+            if let Some(baked) = slot.as_mut() {
+                if !change(baked) {
+                    *slot = None;
+                }
             }
         }
     }
@@ -759,7 +903,7 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
     }
     x += 14.0;
     // A clip under its baked keys plays no more, and goes dim.
-    let replaced = matches!(row.kind, Kind::Clip | Kind::Sound) && clip_replaced(&st.doc.scene().sequence, row.object);
+    let replaced = matches!(row.kind, Kind::Clip | Kind::Sound) && row_replaced(st, row.object);
     let (text, faint) = if on {
         (Color32::WHITE, Color32::from_white_alpha(190))
     } else if replaced {
@@ -818,12 +962,7 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
             }
         }
         Kind::Baked => {
-            let shown = st
-                .doc
-                .scene()
-                .sequence
-                .track(row.object)
-                .is_some_and(|t| t.baked_on().is_some());
+            let shown = baked_shown(st, row.object);
             let eye = if shown { icon::EYE } else { icon::EYE_SLASH };
             let tip = if shown { "Play the clip" } else { "Play the baked keys" };
             if row_button(ui, k, slot(0), id.with("baked on"), eye, false, tip) {
@@ -918,6 +1057,20 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
                 sheet::paste(st, object, Some(&name));
                 ui.close();
             }
+            // A bone's or a target's pose, and what hangs from it, onto
+            // its twin.
+            if rk_chara::channels::Channel::of_key(&name).is_none() {
+                let (can, why) = if fk_on(st, object) {
+                    (true, "")
+                } else {
+                    (false, "Forward kinematics is off")
+                };
+                if widgets::menu_item_why(ui, k, icon::COPY_SIMPLE, "Copy to other side", "", can, why) {
+                    choose(st, object, &name);
+                    crate::viewport::mirror(st, true);
+                    ui.close();
+                }
+            }
             ui.separator();
             if widgets::menu_item(ui, k, icon::TRASH, "Delete keys", "", true) {
                 crate::keying::delete_bone_keys(st, object, &name);
@@ -925,7 +1078,14 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
             }
         }),
         Kind::Object | Kind::Clip => resp.context_menu(|ui| {
-            if row.kind == Kind::Clip {
+            if row.kind == Kind::Clip && place(st).card(object).is_some() {
+                // The card open in depth: every bone posed gets a key.
+                let bones = crate::keying::posed(st, object);
+                if widgets::menu_item(ui, k, icon::DIAMOND, "Set keys", "", !bones.is_empty()) {
+                    crate::keying::set_keys(st, object, &bones);
+                    ui.close();
+                }
+            } else if row.kind == Kind::Clip {
                 cards::row_items(ui, k, st, object);
                 ui.separator();
             }
@@ -948,10 +1108,30 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
                 .collect();
             let names: Vec<String> = names.into_iter().filter(|n| !n.starts_with(BAKED)).collect();
             let any = !names.is_empty();
+            let layer = row.kind == Kind::Layer;
             resp.context_menu(|ui| {
-                if widgets::menu_item(ui, k, icon::DIAMOND, "Set keys", "", any) {
-                    crate::keying::set_keys(st, object, &names);
+                // In a card its Keys row keys every bone posed as well.
+                let mut to_key = names.clone();
+                if layer && place(st).card(object).is_some() {
+                    to_key.extend(crate::keying::posed(st, object));
+                    to_key.sort();
+                    to_key.dedup();
+                }
+                if widgets::menu_item(ui, k, icon::DIAMOND, "Set keys", "", !to_key.is_empty()) {
+                    crate::keying::set_keys(st, object, &to_key);
                     ui.close();
+                }
+                if layer {
+                    let (can, why) = if fk_on(st, object) {
+                        (true, "")
+                    } else {
+                        (false, "Forward kinematics is off")
+                    };
+                    if widgets::menu_item_why(ui, k, icon::FLIP_HORIZONTAL, "Mirror pose", "", can, why) {
+                        st.doc.selected = Some(object);
+                        crate::viewport::mirror(st, false);
+                        ui.close();
+                    }
                 }
                 if widgets::menu_item(ui, k, icon::SELECTION_ALL, "Select keys", "", !keys.is_empty()) {
                     st.anim.selected = keys.clone();
@@ -975,12 +1155,7 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
             }
         }),
         Kind::Baked => resp.context_menu(|ui| {
-            let shown = st
-                .doc
-                .scene()
-                .sequence
-                .track(object)
-                .is_some_and(|t| t.baked_on().is_some());
+            let shown = baked_shown(st, object);
             let text = if shown { "Play the clip" } else { "Play the baked keys" };
             if widgets::menu_item(ui, k, if shown { icon::EYE_SLASH } else { icon::EYE }, text, "", true) {
                 edit_baked(st, object, |baked| {

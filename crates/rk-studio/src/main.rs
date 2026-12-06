@@ -278,6 +278,13 @@ struct Cli {
     /// Start with the curves shown in the dope sheet's place.
     #[arg(long, hide = true)]
     anim_graph: bool,
+    /// Start with this card of the sequence open in depth, by its number.
+    #[arg(long, hide = true)]
+    anim_open: Option<u32>,
+    /// Start with a new card of keys alone for the selected character at
+    /// the playhead, open in depth.
+    #[arg(long, hide = true)]
+    anim_new: bool,
     /// Start with auto-key, the onion skin or only the keyed rows on.
     #[arg(long, hide = true)]
     anim_auto_key: bool,
@@ -973,6 +980,13 @@ impl Studio {
             state.anim.onion_frames = frames.clamp(1, 30) as f32;
         }
         state.anim.keyed_only = cli.anim_keyed_only;
+        if let Some(card) = cli.anim_open {
+            timeline::depth::open(&mut state, card);
+        }
+        if let (true, Some(id)) = (cli.anim_new, state.doc.selected) {
+            let at = state.clock;
+            timeline::depth::new_animation(&mut state, id, at);
+        }
         if !cli.anim_range.is_empty() || !cli.anim_marker.is_empty() {
             let mut sequence = state.doc.scene().sequence.clone();
             if let [from, to] = cli.anim_range[..] {

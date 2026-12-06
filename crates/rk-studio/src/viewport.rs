@@ -1413,6 +1413,20 @@ fn palette(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
                     index += 1;
                     continue;
                 }
+                if *name == "New animation" {
+                    // An empty card of keys at the playhead, opened in the
+                    // Timeline to key her bones and targets.
+                    let resp = widgets::tool_row(ui, k, row, id, g, name, false);
+                    if let (true, Some(who)) = (resp.clicked(), st.doc.selected) {
+                        let at = st.clock;
+                        if crate::timeline::depth::new_animation(st, who, at).is_some() {
+                            st.show_timeline = true;
+                        }
+                    }
+                    y += palette_row(k);
+                    index += 1;
+                    continue;
+                }
                 if *name == "Set key" || *name == "Delete key" {
                     // The chosen bone, or every bone the pose has an edit
                     // or a key for, at the playhead.
@@ -1831,6 +1845,7 @@ fn blocked(name: &str, t: &Target) -> Option<&'static str> {
             | "Pose from animation"
             | "Set key"
             | "Delete key"
+            | "New animation"
             | "Load pose"
             | "Save pose"
             | "Reset pose"
@@ -2379,6 +2394,7 @@ fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
     st.clear_start_view();
     st.list_map_pieces();
     let still = st.physics_still();
+    let pass = crate::timeline::depth::play_range(st);
     let Some(live) = st.live.as_mut() else { return };
     live.hold_physics_still(&still);
     let dt = ui.input(|i| i.stable_dt).min(1.0 / 30.0);
@@ -2393,8 +2409,14 @@ fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
         let length = st.doc.scene().sequence.length.max(0.01);
         st.solo_time = (st.solo_time + dt).rem_euclid(length);
     }
-    // Within a loop range, playing starts over at its end.
-    if let (Some([from, to]), true) = (
+    // With a card open in depth, playing stays in the pass shown, which
+    // comes round again so an edit is seen repeating. Else, within a loop
+    // range, playing starts over at its end.
+    if let (Some((from, to)), true) = (pass, st.playback == crate::state::Playback::Playing) {
+        if st.clock >= to || st.clock < from {
+            st.clock = from;
+        }
+    } else if let (Some([from, to]), true) = (
         st.doc.scene().sequence.loop_range,
         st.playback == crate::state::Playback::Playing,
     ) {

@@ -76,13 +76,37 @@ impl After {
 /// The edits made in a card, on the clip's own time (seconds of one pass
 /// at the clip's own speed), so that they come round with every pass.
 /// The baked clip poses her in the clip's place while it is on; the keys
-/// are read and written, and nothing plays them yet.
+/// go over it, under the scene's own keys (`keys_shown`). With `length`
+/// and `keys` it is what a keys file holds (`KeysFile`), so a card's
+/// animation can be saved as one.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct CardLayer {
+    /// Seconds one pass lasts for a card of keys alone (`Card::keyed`),
+    /// which has no clip to say it; 0 for a card with a clip.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub length: f32,
     #[serde(default, skip_serializing_if = "Keys::is_empty")]
     pub keys: Keys,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baked: Option<BakedClip>,
+}
+
+impl CardLayer {
+    /// Whether it says nothing.
+    fn is_empty(&self) -> bool {
+        self.length == 0.0 && self.keys.is_empty() && self.baked.is_none()
+    }
+}
+
+/// One pass of a card's own clock, the time its layer's keys are on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pass {
+    /// Seconds a pass lasts at the clip's own speed.
+    pub seconds: f32,
+    /// It starts over at its end; else its end is held.
+    pub loops: bool,
+    /// Where the card starts in it, in passes (`Card::clip_in`).
+    pub from: f32,
 }
 
 /// A clip on a stretch of a character's track.
@@ -144,8 +168,116 @@ impl Card {
         }
     }
 
+    /// A card of keys alone, with no clip under them: its layer is the
+    /// whole motion, one pass of it `pass` seconds long.
+    pub fn keyed(id: u32, start: f32, length: f32, pass: f32, name: &str) -> Card {
+        let animation = crate::scene::Animation {
+            clip: ClipRef::keyed(name),
+            speed: 1.0,
+            start: 0.0,
+        };
+        Card {
+            layer: Some(CardLayer {
+                length: pass,
+                ..CardLayer::default()
+            }),
+            ..Card::new(id, start, length, animation)
+        }
+    }
+
+    /// Whether it is a card of keys alone.
+    pub fn is_keyed(&self) -> bool {
+        self.clip.is_keyed()
+    }
+
     pub fn end(&self) -> f32 {
         self.start + self.length
+    }
+
+    /// One pass of the card's clock. `clip` is what is known of its clip:
+    /// whether it holds one pose, whether it loops, and the seconds of a
+    /// pass. A card of keys alone repeats its layer's length; a held pose
+    /// has no passes, so its clock is the card's own time, once. None
+    /// for a clip not known yet.
+    pub fn pass(&self, clip: Option<(bool, bool, f32)>) -> Option<Pass> {
+        let speed = self.speed.max(1e-4);
+        if self.is_keyed() {
+            let own = self.layer.as_ref().map_or(0.0, |l| l.length);
+            let seconds = if own > 0.0 { own } else { self.length * speed };
+            return Some(Pass {
+                seconds,
+                loops: true,
+                from: self.clip_in,
+            });
+        }
+        let (fixed, loops, seconds) = clip?;
+        if fixed || seconds <= 0.0 {
+            return Some(Pass {
+                seconds: self.length * speed,
+                loops: false,
+                from: 0.0,
+            });
+        }
+        Some(Pass {
+            seconds,
+            loops: loops || self.clip.force_loop,
+            from: self.clip_in,
+        })
+    }
+
+    /// How many passes the card shows any of.
+    pub fn passes(&self, pass: Pass) -> usize {
+        if !pass.loops || pass.seconds <= 0.0 {
+            return 1;
+        }
+        let end = pass.from + self.length * self.speed / pass.seconds;
+        ((end - 1e-4).ceil() - pass.from.floor()).max(1.0) as usize
+    }
+
+    /// The card's clock `seconds` into the card: which of its passes
+    /// shows, and the seconds into that pass. At the card's end the last
+    /// pass shows its end.
+    pub fn clock(&self, pass: Pass, seconds: f32) -> (usize, f32) {
+        if pass.seconds <= 0.0 {
+            return (0, 0.0);
+        }
+        let at = pass.from + seconds.clamp(0.0, self.length) * self.speed / pass.seconds;
+        if !pass.loops {
+            return (0, at.clamp(0.0, 1.0) * pass.seconds);
+        }
+        let last = self.passes(pass) - 1;
+        let index = ((at - pass.from.floor()).floor().max(0.0) as usize).min(last);
+        (index, self.clock_in(pass, index, seconds))
+    }
+
+    /// The seconds into the pass `index` that show `seconds` into the
+    /// card, held at the pass's ends outside it.
+    pub fn clock_in(&self, pass: Pass, index: usize, seconds: f32) -> f32 {
+        if pass.seconds <= 0.0 {
+            return 0.0;
+        }
+        let at = pass.from + seconds.clamp(0.0, self.length) * self.speed / pass.seconds;
+        let base = if pass.loops {
+            pass.from.floor() + index as f32
+        } else {
+            0.0
+        };
+        ((at - base) * pass.seconds).clamp(0.0, pass.seconds)
+    }
+
+    /// The seconds into the card where its pass `index` is `clock`
+    /// seconds in, kept within the card.
+    pub fn seconds_at(&self, pass: Pass, index: usize, clock: f32) -> f32 {
+        if pass.seconds <= 0.0 {
+            return 0.0;
+        }
+        let base = if pass.loops {
+            pass.from.floor() + index as f32
+        } else {
+            0.0
+        };
+        let at = base + clock.clamp(0.0, pass.seconds) / pass.seconds;
+        ((at - pass.from) * pass.seconds / self.speed.max(1e-4)).clamp(0.0, self.length)
     }
 
     /// The card's clip and how it is played, as one animation.
@@ -266,6 +398,27 @@ pub fn before<'a>(cards: &'a [Card], shown: Shown<'a>, near: f32) -> Option<Befo
     })
 }
 
+/// The keys by hand that pose a character at a time, by bone or value:
+/// the keys of the card that shows, on its own clock (`pass` its pass,
+/// when its clip is known), so they come round with every pass; over
+/// them the track's own, on the scene's clock, where both key a name.
+pub fn keys_shown(
+    track: &Track,
+    shown: Option<Shown>,
+    time: f32,
+    pass: Option<Pass>,
+) -> std::collections::BTreeMap<String, rk_chara::pose::BoneEdit> {
+    let mut at = std::collections::BTreeMap::new();
+    if let (Some(shown), Some(pass)) = (shown, pass) {
+        if let Some(layer) = shown.card.layer.as_ref().filter(|l| !l.keys.is_empty()) {
+            let (_, clock) = shown.card.clock(pass, shown.seconds);
+            at = rk_chara::keys::pose_at(&layer.keys, clock);
+        }
+    }
+    at.extend(rk_chara::keys::pose_at(&track.keys, time));
+    at
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Sequence {
     pub format: u32,
@@ -367,6 +520,48 @@ impl Track {
         match name.strip_prefix(BAKED) {
             Some(bone) => self.baked.as_ref()?.keys.get(bone),
             None => self.keys.get(name),
+        }
+    }
+
+    /// The keys by hand of the track, or of one of its cards (its
+    /// layer's, on the card's clock) when `card` names one.
+    pub fn keys_in(&self, card: Option<u32>) -> Option<&Keys> {
+        match card {
+            Some(id) => Some(&self.cards.iter().find(|c| c.id == id)?.layer.as_ref()?.keys),
+            None => Some(&self.keys),
+        }
+    }
+
+    /// As `keys_in`, to change them; a card without a layer gets one.
+    pub fn keys_in_mut(&mut self, card: Option<u32>) -> Option<&mut Keys> {
+        match card {
+            Some(id) => {
+                let card = self.cards.iter_mut().find(|c| c.id == id)?;
+                Some(&mut card.layer.get_or_insert_with(Default::default).keys)
+            }
+            None => Some(&mut self.keys),
+        }
+    }
+
+    /// As `list`, among the track's keys or one of its cards': the card's
+    /// baked clip for `baked/BONE`, else its layer's keys.
+    pub fn list_in(&self, card: Option<u32>, name: &str) -> Option<&Vec<rk_chara::keys::Key>> {
+        let Some(id) = card else { return self.list(name) };
+        let layer = self.cards.iter().find(|c| c.id == id)?.layer.as_ref()?;
+        match name.strip_prefix(BAKED) {
+            Some(bone) => layer.baked.as_ref()?.keys.get(bone),
+            None => layer.keys.get(name),
+        }
+    }
+
+    /// As `list_in`, to change the keys; a name without keys gets a list.
+    pub fn list_in_mut(&mut self, card: Option<u32>, name: &str) -> Option<&mut Vec<rk_chara::keys::Key>> {
+        let Some(id) = card else { return self.list_mut(name) };
+        let card = self.cards.iter_mut().find(|c| c.id == id)?;
+        let layer = card.layer.get_or_insert_with(Default::default);
+        match name.strip_prefix(BAKED) {
+            Some(bone) => Some(layer.baked.as_mut()?.keys.entry(bone.to_owned()).or_default()),
+            None => Some(layer.keys.entry(name.to_owned()).or_default()),
         }
     }
 
@@ -679,6 +874,17 @@ impl Sequence {
                 card.length = card.length.min(next - card.start);
             }
             track.cards.retain(|c| c.length >= frame * 0.5);
+            for card in &mut track.cards {
+                if let Some(layer) = &mut card.layer {
+                    layer.keys.retain(|_, list| !list.is_empty());
+                    if let Some(baked) = &mut layer.baked {
+                        baked.keys.retain(|_, list| !list.is_empty());
+                    }
+                }
+                if card.layer.as_ref().is_some_and(CardLayer::is_empty) {
+                    card.layer = None;
+                }
+            }
             track.keys.retain(|_, list| !list.is_empty());
             if let Some(baked) = &mut track.baked {
                 baked.keys.retain(|_, list| !list.is_empty());
@@ -1235,6 +1441,7 @@ cf_j_neck = [{ time = 0.0 }, { time = 2.0, rot = [0.0, 0.2588, 0.0, 0.9659], eas
             c.sound_follows_speed = false;
             c.clip.options = Some([0.25, 0.75]);
             c.layer = Some(CardLayer {
+                length: 0.0,
                 keys: Keys::from([(
                     "cf_j_neck".to_owned(),
                     vec![rk_chara::keys::Key::new(0.5, BoneEdit::default())],
@@ -1307,5 +1514,133 @@ cf_j_neck = [{ time = 0.0 }, { time = 2.0, rot = [0.0, 0.2588, 0.0, 0.9659], eas
         assert!((s.snap(1.02) - 31.0 / 30.0).abs() < 1e-6);
         assert_eq!(s.snap(-3.0), 0.0);
         assert_eq!(s.snap(99.0), 10.0);
+    }
+
+    fn turned(degrees: f32) -> rk_chara::pose::BoneEdit {
+        rk_chara::pose::BoneEdit {
+            rot: glam::Quat::from_rotation_y(degrees.to_radians()),
+            ..Default::default()
+        }
+    }
+
+    fn close_to(a: rk_chara::pose::BoneEdit, b: rk_chara::pose::BoneEdit) -> bool {
+        (a.rot.dot(b.rot).abs() - 1.0).abs() < 1e-5
+    }
+
+    #[test]
+    fn a_cards_clock_counts_its_passes() {
+        // A looping clip of 2 s passes at twice its speed, from a quarter
+        // in, for 2.5 s: 5 s of clip, from 0.5 s to 5.5 s of it.
+        let mut card = card(10.0, 2.5, "WLoop");
+        card.speed = 2.0;
+        card.clip_in = 0.25;
+        let pass = card.pass(Some((false, true, 2.0))).unwrap();
+        assert_eq!(pass.seconds, 2.0);
+        assert_eq!(card.passes(pass), 3);
+        let (index, clock) = card.clock(pass, 0.0);
+        assert_eq!(index, 0);
+        assert!((clock - 0.5).abs() < 1e-5);
+        let (index, clock) = card.clock(pass, 1.0);
+        assert_eq!(index, 1);
+        assert!((clock - 0.5).abs() < 1e-5);
+        // The card's end is the last pass's, not a pass after it.
+        let (index, clock) = card.clock(pass, 2.5);
+        assert_eq!(index, 2);
+        assert!((clock - 1.5).abs() < 1e-5);
+        // Back from the clock to the card, within the card.
+        assert!((card.seconds_at(pass, 1, 0.5) - 1.0).abs() < 1e-5);
+        assert_eq!(card.seconds_at(pass, 0, 0.0), 0.0);
+        assert_eq!(card.seconds_at(pass, 2, 2.0), 2.5);
+        // A pass's end shown as its end while it is the pass held.
+        assert!((card.clock_in(pass, 0, 0.75) - 2.0).abs() < 1e-5);
+        // A clip that plays once holds its end; a held pose has the
+        // card's own time, once.
+        let once = card.pass(Some((false, false, 2.0))).unwrap();
+        assert_eq!(card.passes(once), 1);
+        assert_eq!(card.clock(once, 2.0), (0, 2.0));
+        let fixed = card.pass(Some((true, false, 0.03))).unwrap();
+        assert_eq!((fixed.seconds, fixed.loops), (5.0, false));
+        assert!(card.pass(None).is_none(), "a clip not read yet has no clock");
+    }
+
+    #[test]
+    fn keys_in_a_card_come_round_with_every_pass() {
+        let mut s = Sequence::default();
+        let mut card = card(1.0, 6.0, "WLoop");
+        let mut layer = CardLayer::default();
+        rk_chara::keys::set(&mut layer.keys, "cf_j_neck", 0.0, turned(0.0), 0.01);
+        rk_chara::keys::set(&mut layer.keys, "cf_j_neck", 1.0, turned(40.0), 0.01);
+        rk_chara::keys::set(&mut layer.keys, "cf_j_neck", 2.0, turned(0.0), 0.01);
+        card.layer = Some(layer);
+        let id = s.put_card(HER, "Her", card);
+        let pass = s.card(id).unwrap().1.pass(Some((false, true, 2.0)));
+        let track = s.track(HER).unwrap();
+        let at = |t: f32| keys_shown(track, s.shown_at(HER, t), t, pass);
+        // The same pose a pass apart, in each of the three passes.
+        for into in [0.5, 1.0, 1.5] {
+            let first = at(1.0 + into)["cf_j_neck"];
+            for pass in 1..3 {
+                let again = at(1.0 + into + 2.0 * pass as f32)["cf_j_neck"];
+                assert!(close_to(first, again), "{into} in pass {pass}");
+            }
+        }
+        assert!(close_to(at(2.0)["cf_j_neck"], turned(40.0)));
+        assert!(close_to(at(4.0)["cf_j_neck"], turned(40.0)));
+        // Twice as fast, the keys come twice as often.
+        let mut fast = s.clone();
+        fast.set_speed(id, 2.0);
+        let track = fast.track(HER).unwrap();
+        let pose = keys_shown(track, fast.shown_at(HER, 1.5), 1.5, pass);
+        assert!(close_to(pose["cf_j_neck"], turned(40.0)));
+        // Before the clip is known nothing of the card's is posed.
+        assert!(keys_shown(s.track(HER).unwrap(), s.shown_at(HER, 2.0), 2.0, None).is_empty());
+        // A key of the scene on the same bone goes over the card's.
+        let mut over = s.clone();
+        rk_chara::keys::set(
+            &mut over.track_mut(HER, "Her").keys,
+            "cf_j_neck",
+            2.0,
+            turned(-10.0),
+            0.01,
+        );
+        let track = over.track(HER).unwrap();
+        let pose = keys_shown(track, over.shown_at(HER, 2.0), 2.0, pass);
+        assert!(close_to(pose["cf_j_neck"], turned(-10.0)));
+    }
+
+    #[test]
+    fn a_card_of_keys_alone_plays_its_keys() {
+        let mut s = Sequence::default();
+        let mut card = Card::keyed(0, 2.0, 3.0, 1.5, "Wave");
+        assert!(card.is_keyed());
+        let layer = card.layer.as_mut().unwrap();
+        rk_chara::keys::set(&mut layer.keys, "cf_j_arm00_L", 0.0, turned(0.0), 0.01);
+        rk_chara::keys::set(&mut layer.keys, "cf_j_arm00_L", 1.5, turned(60.0), 0.01);
+        let id = s.put_card(HER, "Her", card);
+        let card = s.card(id).unwrap().1.clone();
+        // It needs no clip to know its pass, and repeats it.
+        let pass = card.pass(None).unwrap();
+        assert_eq!((pass.seconds, pass.loops, card.passes(pass)), (1.5, true, 2));
+        let track = s.track(HER).unwrap();
+        let at = |t: f32| keys_shown(track, s.shown_at(HER, t), t, Some(pass))["cf_j_arm00_L"];
+        assert!(close_to(at(2.75), turned(30.0)));
+        assert!(close_to(at(4.25), turned(30.0)));
+        // Its last pose holds after it.
+        assert!(close_to(at(6.0), turned(60.0)));
+        // It is written and read back as it is, and tidying keeps its
+        // layer while it has no keys yet.
+        let text = toml::to_string_pretty(&s.written()).unwrap();
+        let back: Sequence = toml::from_str(&text).unwrap();
+        assert_eq!(back.card(id).unwrap().1, &card);
+        let mut empty = Sequence::default();
+        let id = empty.put_card(HER, "Her", Card::keyed(0, 0.0, 2.0, 2.0, "New"));
+        empty.tidy();
+        assert_eq!(empty.card(id).unwrap().1.layer.as_ref().map(|l| l.length), Some(2.0));
+        // A layer of a clip's card left with nothing goes.
+        let mut bare = Sequence::default();
+        let mut clip_card = self::card(0.0, 2.0, "WLoop");
+        clip_card.layer = Some(CardLayer::default());
+        let id = bare.put_card(HER, "Her", clip_card);
+        assert!(bare.card(id).unwrap().1.layer.is_none());
     }
 }

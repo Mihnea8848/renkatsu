@@ -38,6 +38,14 @@ pub struct Drawn {
 /// What is known of a card's clip: the clip read for it, else what its
 /// file says of itself.
 pub fn clip_of(st: &State, object: ObjectId, card: &Card) -> Option<Clip> {
+    // A card of keys alone: its layer's length, over and over.
+    if card.is_keyed() {
+        return card.pass(None).map(|pass| Clip {
+            pass: pass.seconds,
+            loops: true,
+            fixed: false,
+        });
+    }
     let read = st.live.as_ref().and_then(|l| l.card_clip(object, card));
     let (fixed, loops, pass) = match read {
         Some(read) => read,
@@ -181,6 +189,15 @@ fn hatch(p: &Painter, rect: Rect, color: Color32) {
 }
 
 /// The colour of a card's kind: a clip that moves, or one pose held.
+/// A card's colour: a card of keys alone has its own.
+pub(super) fn tint_of(card: &Card, clip: Option<Clip>) -> Color32 {
+    if card.is_keyed() {
+        crate::kinds::Kind::Light.color()
+    } else {
+        tint(clip)
+    }
+}
+
 fn tint(clip: Option<Clip>) -> Color32 {
     if clip.is_some_and(|c| c.fixed) {
         crate::kinds::Kind::Scene.color()
@@ -237,7 +254,7 @@ pub fn draw(ui: &Ui, k: &Look, st: &State, span: &Span, lane: Rect, object: Obje
         let (x0, x1) = (span.x(from) + 0.5, span.x(to) - 0.5);
         let rect = Rect::from_min_max(Pos2::new(x0, top), Pos2::new(x1.max(x0 + 2.0), bottom));
         let clip = clip_of(st, object, card);
-        let tint = tint(clip);
+        let tint = tint_of(card, clip);
         let dim = card.off || baked;
         let id = card_id(card.id);
         // Its last pose holds until the next card, or the end.
@@ -330,7 +347,9 @@ pub fn draw(ui: &Ui, k: &Look, st: &State, span: &Span, lane: Rect, object: Obje
         let y = rect.center().y;
         // The name stays in sight while the card's start is scrolled off.
         let left = (rect.left() + slant + 4.0).max((lane.left() + 2.0).min(rect.right() - 60.0));
-        let mark = if clip.is_some_and(|c| c.fixed) {
+        let mark = if card.is_keyed() {
+            icon::DIAMONDS_FOUR
+        } else if clip.is_some_and(|c| c.fixed) {
             icon::PAUSE
         } else {
             icon::FILM_REEL
@@ -413,7 +432,7 @@ pub fn bars(ui: &Ui, st: &State, span: &Span, p: &Painter, rect: Rect, object: O
             Pos2::new((span.x(to) - 0.5).max(span.x(from) + 2.0), y + 5.0),
         );
         let alpha = if card.off { 40 } else { 130 };
-        let tint = tint(clip_of(st, object, card));
+        let tint = tint_of(card, clip_of(st, object, card));
         p.rect_filled(bar, 2.0, Theme::glass(tint, alpha));
     }
 }
@@ -519,11 +538,9 @@ pub fn interact(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, drawn: &[Dra
             if resp.clicked() {
                 select(st, card.id, shift);
             }
+            // A double click opens the card in depth.
             if resp.double_clicked() {
-                if let Some((_, c)) = st.doc.scene().sequence.card(card.id) {
-                    let start = c.start;
-                    super::go_to(st, start);
-                }
+                super::depth::open(st, card.id);
             }
             if resp.secondary_clicked() && !st.anim.cards.contains(&card.id) {
                 select(st, card.id, false);
@@ -830,7 +847,7 @@ pub fn group_halves(st: &State, sequence: &mut Sequence, a: ObjectId, b: ObjectI
 /// Bakes one pass of a card's clip to keys of the card's own, which pose
 /// her in the clip's place on that card. One step of the history.
 /// Whether the clip was read to bake.
-fn bake_card(st: &mut State, id: u32) -> bool {
+pub(super) fn bake_card(st: &mut State, id: u32) -> bool {
     let sequence = &st.doc.scene().sequence;
     let fps = sequence.fps.max(1.0);
     let Some((owner, card)) = sequence.card(id).map(|(o, c)| (o, c.clone())) else {
@@ -866,6 +883,11 @@ pub fn card_items(ui: &mut Ui, k: &Look, st: &mut State, id: u32) {
     } else {
         vec![id]
     };
+    if widgets::menu_item(ui, k, icon::ARROW_SQUARE_IN, "Open", "Enter", true) {
+        super::depth::open(st, id);
+        ui.close();
+    }
+    ui.separator();
     let unread = "The animation is not read yet";
     let next = sequence
         .cards(owner)
@@ -982,13 +1004,12 @@ pub fn card_items(ui: &mut Ui, k: &Look, st: &mut State, id: u32) {
                         if let Some(layer) = &mut c.layer {
                             layer.baked = None;
                         }
-                        if c.layer.as_ref().is_some_and(|l| l.keys.is_empty() && l.baked.is_none()) {
-                            c.layer = None;
-                        }
                     }
                 });
             }
         }
+        // A card of keys alone has no clip to bake.
+        None if card.is_keyed() => {}
         None => {
             let (can, why) = if clip.is_none() { (false, unread) } else { (true, "") };
             if widgets::menu_item_why(ui, k, icon::FILM_STRIP, "Bake to keys", "", can, why) && !bake_card(st, id) {
@@ -1070,6 +1091,11 @@ pub fn empty_items(ui: &mut Ui, k: &Look, st: &mut State, object: ObjectId, t: f
                 ui.close();
             }
         });
+        // An empty card of keys, opened to key her bones and targets.
+        if widgets::menu_item(ui, k, icon::DIAMONDS_FOUR, "New animation", "", true) {
+            super::depth::new_animation(st, object, t);
+            ui.close();
+        }
     } else {
         widgets::menu_item_why(ui, k, icon::PLUS, "Add animation here", "", false, "A card is here");
     }
