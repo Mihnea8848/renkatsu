@@ -18,7 +18,7 @@ People without the game will get the sounds as an optional download later, the w
 Three smaller things came with it. An outfit file, a coordinate, can be put on a character whole or by part. Accessories can be changed one slot at a time. And a character can be replaced by another card, entire or only the body, and she keeps her place and her pose.
 """
 pictures = [
-    { file = "images/2026-12-06-sound-menu.jpg", caption = "The sound switch and volumes in the play menu, with a Sound row and a Voice row on the Timeline below", after = 2 },
+    { file = "images/2026-12-06-sound-menu.jpg", caption = "The sound switch and volumes in the play menu", after = 2 },
 ]
 
 [[post]]
