@@ -17,7 +17,7 @@
 //! it is told and stays there), layers beyond the first, curves that are
 //! not a transform's, and inverse kinematics.
 
-use crate::scene::Scene;
+use crate::scene::{Scene, Trs};
 use anyhow::{Context, Result};
 use glam::{Quat, Vec3};
 use rk_unityfs::animation::{crc32, AnimationClip, AnimatorController, Target};
@@ -172,6 +172,60 @@ struct BoundClip {
 }
 
 /// A motion bound to one character's bones.
+/// What a frame blends from: a motion at a point, or with none the bones
+/// as they stand before the frame's motion writes, and the share of the
+/// frame's own pose (0 all the old, 1 all the new).
+#[derive(Clone, Copy)]
+pub struct BlendFrom<'a> {
+    pub motion: Option<(&'a Bound, f32)>,
+    pub weight: f32,
+}
+
+/// The way `t` from `a` to `b` in a bone's own space: place and size in a
+/// straight line, the turn the shortest way round.
+pub fn mix(a: Trs, b: Trs, t: f32) -> Trs {
+    let rot = if a.rot.dot(b.rot) < 0.0 { -b.rot } else { b.rot };
+    Trs {
+        pos: a.pos.lerp(b.pos, t),
+        rot: a.rot.slerp(rot, t).normalize(),
+        scale: a.scale.lerp(b.scale, t),
+    }
+}
+
+/// Writes `motion` at its point to the bones, blended from `from`: each
+/// bone either writes takes the place, turn and size between the two, in
+/// its own space.
+pub fn apply_blended(scene: &mut Scene, motion: Option<(&Bound, f32)>, from: Option<BlendFrom>) {
+    let Some(from) = from.filter(|f| f.weight < 1.0) else {
+        if let Some((motion, phase)) = motion {
+            motion.apply(scene, phase);
+        }
+        return;
+    };
+    let mut nodes: Vec<usize> = motion.map(|(m, _)| m.nodes()).unwrap_or_default();
+    if let Some((m, _)) = from.motion {
+        nodes.extend(m.nodes());
+    }
+    nodes.sort_unstable();
+    nodes.dedup();
+    let locals = |scene: &Scene| -> Vec<Trs> { nodes.iter().map(|&n| scene.nodes[n].local).collect() };
+    let standing = locals(scene);
+    if let Some((m, phase)) = from.motion {
+        m.apply(scene, phase);
+    }
+    let old = locals(scene);
+    for (&n, local) in nodes.iter().zip(&standing) {
+        scene.nodes[n].local = *local;
+    }
+    if let Some((m, phase)) = motion {
+        m.apply(scene, phase);
+    }
+    for (&n, old) in nodes.iter().zip(&old) {
+        let new = scene.nodes[n].local;
+        scene.nodes[n].local = mix(*old, new, from.weight);
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Bound {
     clips: Vec<BoundClip>,
@@ -439,7 +493,6 @@ pub fn load(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::Trs;
     use rk_unityfs::animation::Binding;
 
     /// root / hips / (arm, leg), and the hashes of the paths.
@@ -533,6 +586,43 @@ mod tests {
         motion.bind(&Skeleton::of(&scene, root)).apply(&mut scene, 0.0);
         assert!((scene.nodes[hips].local.pos.x - 2.5).abs() < 1e-6);
         assert_eq!(motion.movement(), 0.0);
+    }
+
+    #[test]
+    fn a_blend_mixes_two_motions_bone_by_bone() {
+        let (mut scene, root, [hips, _, leg]) = skeleton();
+        scene.nodes[leg].local.pos = Vec3::new(9.0, 9.0, 9.0);
+        let skeleton = Skeleton::of(&scene, root);
+        let a = Motion::single(still(1.0, 1.0, true)).bind(&skeleton);
+        let b = Motion::single(still(3.0, 1.0, true)).bind(&skeleton);
+        for (weight, x) in [(0.0, 1.0), (0.25, 1.5), (1.0, 3.0)] {
+            let from = BlendFrom {
+                motion: Some((&a, 0.0)),
+                weight,
+            };
+            apply_blended(&mut scene, Some((&b, 0.0)), Some(from));
+            assert!((scene.nodes[hips].local.pos.x - x).abs() < 1e-6, "{weight}");
+        }
+        // From the bones as they stand, a bone neither writes stays.
+        scene.nodes[hips].local.pos = Vec3::ZERO;
+        let rest = BlendFrom {
+            motion: None,
+            weight: 0.5,
+        };
+        apply_blended(&mut scene, Some((&b, 0.0)), Some(rest));
+        assert!((scene.nodes[hips].local.pos.x - 1.5).abs() < 1e-6);
+        assert_eq!(scene.nodes[leg].local.pos, Vec3::new(9.0, 9.0, 9.0));
+        // Turns go the short way round.
+        let half = Trs {
+            rot: Quat::from_rotation_y(1.0),
+            ..Trs::default()
+        };
+        let other = Trs {
+            rot: -Quat::from_rotation_y(2.0),
+            ..Trs::default()
+        };
+        let mid = mix(half, other, 0.5);
+        assert!(mid.rot.angle_between(Quat::from_rotation_y(1.5)) < 1e-4);
     }
 
     #[test]

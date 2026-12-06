@@ -1137,10 +1137,18 @@ impl State {
     }
 
     /// Snaps a character onto another, as an H animation wants the pair.
+    /// The cards of the two that play the halves of one H animation over
+    /// the same time become groups, one position each: one step of the
+    /// history with the snap.
     pub fn snap(&mut self, id: ObjectId, to: ObjectId) {
+        let mut sequence = self.doc.scene().sequence.clone();
+        if crate::timeline::cards::group_halves(self, &mut sequence, id, to) {
+            self.doc.edit_sequence(sequence, true);
+        }
         if self.doc.snap(id, to) {
             self.folded.remove(&to);
         }
+        self.doc.end_gesture();
     }
 
     /// Drops each selected object straight down onto the first surface

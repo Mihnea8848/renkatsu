@@ -1375,6 +1375,7 @@ enum CardChange {
     Clip(crate::scene::ClipRef),
     Start(f32),
     Length(f32),
+    BlendIn(f32),
     ClipIn(f32),
     Repeats(f32, f32),
     Speed(f32),
@@ -1399,6 +1400,7 @@ impl CardChange {
             CardChange::Clip(clip) => card_edit::replace(sequence, id, clip),
             CardChange::Start(start) => card_edit::move_to(sequence, id, start),
             CardChange::Length(length) => card_edit::set_length(sequence, id, length),
+            CardChange::BlendIn(seconds) => each(sequence, &|c| c.blend_in = seconds.clamp(0.0, c.length)),
             CardChange::ClipIn(at) => each(sequence, &|c| c.clip_in = at),
             CardChange::Repeats(repeats, pass) => sequence.set_repeats(id, repeats, pass),
             CardChange::Speed(speed) => sequence.set_speed(id, speed),
@@ -1465,6 +1467,25 @@ fn card_rows(
             }
         });
     }
+    row(ui, k, "Blend in", None, |ui, rect| {
+        let mut frames = (card.blend_in * fps).round();
+        let was = frames;
+        let field = rect.with_max_x(rect.left() + 76.0);
+        widgets::number_to(
+            ui,
+            k,
+            field,
+            id.with("blend in"),
+            &mut frames,
+            Marker::None,
+            true,
+            0.25,
+            0,
+        );
+        if frames != was {
+            change = Some(CardChange::BlendIn(frames.max(0.0) / fps));
+        }
+    });
     let fixed = clip.is_some_and(|c| c.fixed);
     let still = fixed.then_some("A static animation does not move");
     row(ui, k, "Speed", still, |ui, rect| {

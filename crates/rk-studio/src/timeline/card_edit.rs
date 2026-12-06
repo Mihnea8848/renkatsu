@@ -3,7 +3,9 @@
 
 //! Cards edited by hand, as sums over a sequence: moved, trimmed and
 //! stretched by a drag and snapped to what is near, split, duplicated,
-//! fitted to their passes, added and taken away. No edit lays two cards
+//! fitted to their passes, added and taken away, rippled (what follows on
+//! a row moves with the edit, keys and lines too) and grouped into pairs.
+//! No edit lays two cards
 //! of a track over each other: a card goes as far as the gap it is in
 //! lets it. A drag is made again each frame from the sequence as it was
 //! when it began, so that it ends as one step of the history.
@@ -29,6 +31,8 @@ pub enum Grip {
     Body,
     Start,
     End,
+    /// The top of its left edge: how long it blends in.
+    Blend,
 }
 
 /// A drag of cards.
@@ -44,6 +48,8 @@ pub struct Drag {
     pub copy: bool,
     /// An edge changes the speed and keeps the passes (Alt).
     pub stretch: bool,
+    /// What follows on the rows moves with the edit (Shift).
+    pub ripple: bool,
     /// The sequence as it was when the drag began.
     pub from: Sequence,
     /// Seconds under the pointer when it began.
@@ -197,8 +203,23 @@ pub fn dragged(
     let Some((_, lead)) = going.iter().find(|(_, c)| c.id == drag.lead).or(going.first()).cloned() else {
         return (from.clone(), None);
     };
+    if drag.ripple && !drag.copy && drag.grip != Grip::Blend {
+        return rippled(drag, &lead, &going, want, snaps, reach, clip);
+    }
     let mut sequence = from.clone();
     let (shift, at) = match drag.grip {
+        Grip::Blend => {
+            let edge = lead.start + lead.blend_in;
+            let (snapped, at) = snap(want, &[edge], snaps, reach);
+            let blend = ((lead.blend_in + snapped) * fps).round() / fps;
+            let blend = blend.clamp(0.0, lead.length);
+            for card in sequence.tracks.iter_mut().flat_map(|t| &mut t.cards) {
+                if drag.ids.contains(&card.id) {
+                    card.blend_in = blend.min(card.length);
+                }
+            }
+            (blend - lead.blend_in - snapped, at)
+        }
         Grip::Body => {
             let edges: Vec<f32> = going.iter().flat_map(|(_, c)| [c.start, c.end()]).collect();
             let (snapped, at) = snap(want, &edges, snaps, reach);
@@ -313,6 +334,362 @@ pub fn dragged(
     (sequence, at.filter(|_| shift.abs() < frame * 0.5))
 }
 
+/// The rows a ripple moves and the time on each from which all of it
+/// moves: from `seeds`, every card of a row that starts at or after its
+/// time goes, with the cards of their groups, whose rows then go from
+/// those cards' starts. The cards that go, but none of `skip`.
+pub fn ripple_from(sequence: &Sequence, seeds: &[(ObjectId, f32)], skip: &[u32]) -> (Vec<u32>, Vec<(ObjectId, f32)>) {
+    let slack = 0.25 / sequence.fps.max(1.0);
+    let mut rows: Vec<(ObjectId, f32)> = Vec::new();
+    let earliest = |rows: &mut Vec<(ObjectId, f32)>, object: ObjectId, t: f32| -> bool {
+        match rows.iter_mut().find(|(o, _)| *o == object) {
+            Some((_, at)) if *at <= t + slack => false,
+            Some((_, at)) => {
+                *at = t;
+                true
+            }
+            None => {
+                rows.push((object, t));
+                true
+            }
+        }
+    };
+    for &(object, t) in seeds {
+        earliest(&mut rows, object, t);
+    }
+    loop {
+        let mut ids = Vec::new();
+        for &(object, t) in &rows {
+            let later = sequence.cards(object).iter().filter(|c| c.start >= t - slack);
+            ids.extend(later.map(|c| c.id).filter(|id| !skip.contains(id)));
+        }
+        let ids: Vec<u32> = with_groups(sequence, &ids)
+            .into_iter()
+            .filter(|id| !skip.contains(id))
+            .collect();
+        let mut grew = false;
+        for id in &ids {
+            if let Some((object, card)) = sequence.card(*id) {
+                grew |= earliest(&mut rows, object, card.start);
+            }
+        }
+        if !grew {
+            return (ids, rows);
+        }
+    }
+}
+
+/// How far the cards of `moving` can go back before they meet a card
+/// of their rows that is neither theirs nor one of `skip`, or the start.
+fn room_before(sequence: &Sequence, moving: &[u32], skip: &[u32]) -> f32 {
+    let slack = 0.25 / sequence.fps.max(1.0);
+    let mut room = FAR;
+    for track in &sequence.tracks {
+        let first = track
+            .cards
+            .iter()
+            .filter(|c| moving.contains(&c.id))
+            .map(|c| c.start)
+            .reduce(f32::min);
+        let Some(first) = first else { continue };
+        let before = track
+            .cards
+            .iter()
+            .filter(|c| !moving.contains(&c.id) && !skip.contains(&c.id) && c.end() <= first + slack)
+            .map(|c| c.end())
+            .fold(0.0, f32::max);
+        room = room.min(first - before);
+    }
+    room.max(0.0)
+}
+
+/// Moves the keys and lines of the rows by `by` seconds: on each, those
+/// at or after its time. None goes before the start.
+pub fn shift_keys(sequence: &mut Sequence, rows: &[(ObjectId, f32)], by: f32) {
+    if by == 0.0 {
+        return;
+    }
+    let near = sequence.near();
+    let moved = |time: &mut f32, from: f32| {
+        if *time >= from - near {
+            *time = (*time + by).max(0.0);
+        }
+    };
+    for track in &mut sequence.tracks {
+        let Some(&(_, from)) = rows.iter().find(|(o, _)| *o == track.object) else {
+            continue;
+        };
+        let baked = track.baked.iter_mut().flat_map(|b| b.keys.values_mut());
+        for list in track.keys.values_mut().chain(baked) {
+            list.iter_mut().for_each(|k| moved(&mut k.time, from));
+            list.sort_by(|a, b| a.time.total_cmp(&b.time));
+        }
+        track.voice.iter_mut().for_each(|k| moved(&mut k.time, from));
+        track.voice.sort_by(|a, b| a.time.total_cmp(&b.time));
+    }
+}
+
+/// Takes the keys and lines of the rows from `from` to before `to` away.
+fn cut_keys(sequence: &mut Sequence, rows: &[ObjectId], from: f32, to: f32) {
+    let near = sequence.near();
+    let inside = |time: f32| time >= from - near && time < to - near;
+    for track in sequence.tracks.iter_mut().filter(|t| rows.contains(&t.object)) {
+        let baked = track.baked.iter_mut().flat_map(|b| b.keys.values_mut());
+        for list in track.keys.values_mut().chain(baked) {
+            list.retain(|k| !inside(k.time));
+        }
+        track.voice.retain(|k| !inside(k.time));
+    }
+}
+
+/// The cards and rows a rippling drag moves besides the cards it takes:
+/// for snapping, which leaves them out. Nothing for a drag that does not
+/// ripple.
+pub fn rippling(drag: &Drag) -> (Vec<u32>, Vec<(ObjectId, f32)>) {
+    if !drag.ripple || drag.copy || drag.grip == Grip::Blend {
+        return (Vec::new(), Vec::new());
+    }
+    let going = cards_of(&drag.from, &drag.ids);
+    match drag.grip {
+        Grip::Body => {
+            let seeds: Vec<(ObjectId, f32)> = going.iter().map(|(o, c)| (*o, c.start)).collect();
+            ripple_from(&drag.from, &seeds, &[])
+        }
+        _ => {
+            let seeds: Vec<(ObjectId, f32)> = going.iter().map(|(o, c)| (*o, c.end())).collect();
+            ripple_from(&drag.from, &seeds, &drag.ids)
+        }
+    }
+}
+
+/// A drag with Shift: as `dragged`, and everything after the edit on the
+/// rows it touches, keys and lines too, moves by what the edit moved. A
+/// move takes what follows along; an end trim pushes or pulls it; a start
+/// trim keeps the card's start and the rest closes up behind the part cut.
+fn rippled(
+    drag: &Drag,
+    lead: &Card,
+    going: &[(ObjectId, Card)],
+    want: f32,
+    snaps: &[f32],
+    reach: f32,
+    clip: &dyn Fn(&Card) -> Option<Clip>,
+) -> (Sequence, Option<f32>) {
+    let from = &drag.from;
+    let fps = from.fps.max(1.0);
+    let frame = 1.0 / fps;
+    let (moving, rows) = rippling(drag);
+    match drag.grip {
+        Grip::Body => {
+            let mut ids = drag.ids.clone();
+            ids.extend(moving.iter().filter(|id| !drag.ids.contains(id)));
+            let plain = Drag {
+                ids,
+                ripple: false,
+                ..drag.clone()
+            };
+            let (mut sequence, at) = dragged(&plain, drag.grab + want, snaps, reach, clip);
+            let by = sequence.card(lead.id).map_or(0.0, |(_, c)| c.start) - lead.start;
+            shift_keys(&mut sequence, &rows, by);
+            (sequence, at)
+        }
+        Grip::End => {
+            let (snapped, at) = snap(want, &[lead.end()], snaps, reach);
+            let mut lo = -room_before(from, &moving, &drag.ids);
+            for (_, card) in going {
+                lo = lo.max(card.start + frame - card.end());
+            }
+            let Some(shift) = nearest(&vec![(lo, FAR)], snapped, fps) else {
+                return (from.clone(), None);
+            };
+            let mut sequence = from.clone();
+            for card in sequence.tracks.iter_mut().flat_map(|t| &mut t.cards) {
+                if drag.ids.contains(&card.id) {
+                    let length = (card.length + shift).max(frame);
+                    if drag.stretch && length > 0.0 {
+                        card.speed *= card.length / length;
+                    }
+                    card.length = length;
+                } else if moving.contains(&card.id) {
+                    card.start += shift;
+                }
+            }
+            shift_keys(&mut sequence, &rows, shift);
+            sequence.tidy();
+            (sequence, at.filter(|_| (shift - snapped).abs() < frame * 0.5))
+        }
+        Grip::Start => {
+            // The start stays: what follows comes back by what is cut, so
+            // its end snaps.
+            let (back, at) = snap(-want, &[lead.end()], snaps, reach);
+            let snapped = -back;
+            let mut hi = room_before(from, &moving, &drag.ids);
+            for (_, card) in going {
+                hi = hi.min(card.length - frame);
+            }
+            let Some(shift) = nearest(&vec![(-FAR, hi.max(-FAR))], snapped, fps) else {
+                return (from.clone(), None);
+            };
+            let mut sequence = from.clone();
+            for card in sequence.tracks.iter_mut().flat_map(|t| &mut t.cards) {
+                if drag.ids.contains(&card.id) {
+                    let length = (card.length - shift).max(frame);
+                    if drag.stretch {
+                        card.speed *= card.length / length;
+                    } else {
+                        card.clip_in = clip_in_after(card, clip(card), shift);
+                    }
+                    card.length = length;
+                } else if moving.contains(&card.id) {
+                    card.start -= shift;
+                }
+            }
+            // On the trimmed rows what is after the cut follows the
+            // picture; on the rows the groups bring, what is after their
+            // cards.
+            let mut keys = rows.clone();
+            for (object, card) in going {
+                if let Some(row) = keys.iter_mut().find(|(o, _)| o == object) {
+                    row.1 = card.start + shift.max(0.0);
+                }
+            }
+            shift_keys(&mut sequence, &keys, -shift);
+            sequence.tidy();
+            (sequence, at.filter(|_| (shift - snapped).abs() < frame * 0.5))
+        }
+        Grip::Blend => (from.clone(), None),
+    }
+}
+
+/// Takes cards, and their groups', off the sequence and closes the time
+/// they took on their rows: what follows, keys and lines too, comes back
+/// by their length, as far as the rows the groups bring let it. The keys
+/// and lines in that time go with them.
+pub fn ripple_delete(sequence: &mut Sequence, ids: &[u32]) {
+    let ids = with_groups(sequence, ids);
+    // Each group on its own, the latest first, so that what moves never
+    // comes over a part still to go.
+    let mut clusters: Vec<Vec<u32>> = Vec::new();
+    for id in &ids {
+        if !clusters.iter().any(|c| c.contains(id)) {
+            clusters.push(sequence.with_group(*id));
+        }
+    }
+    let start = |s: &Sequence, c: &Vec<u32>| s.card(c[0]).map_or(0.0, |(_, card)| card.start);
+    clusters.sort_by(|a, b| start(sequence, b).total_cmp(&start(sequence, a)));
+    for cluster in clusters {
+        let going = cards_of(sequence, &cluster);
+        let Some((_, lead)) = going.first().cloned() else {
+            continue;
+        };
+        let seeds: Vec<(ObjectId, f32)> = going.iter().map(|(o, c)| (*o, c.end())).collect();
+        let (moving, rows) = ripple_from(sequence, &seeds, &cluster);
+        let rows_cut: Vec<ObjectId> = going.iter().map(|(o, _)| *o).collect();
+        for track in &mut sequence.tracks {
+            track.cards.retain(|c| !cluster.contains(&c.id));
+        }
+        cut_keys(sequence, &rows_cut, lead.start, lead.end());
+        let by = lead.length.min(room_before(sequence, &moving, &[]));
+        let fps = sequence.fps.max(1.0);
+        let by = (by * fps).round() / fps;
+        for card in sequence.tracks.iter_mut().flat_map(|t| &mut t.cards) {
+            if moving.contains(&card.id) {
+                card.start -= by;
+            }
+        }
+        shift_keys(sequence, &rows, -by);
+        sequence.tidy();
+    }
+}
+
+/// Why cards cannot be made one group: they must be on two rows or
+/// more, one each.
+pub fn group_problem(sequence: &Sequence, ids: &[u32]) -> Option<&'static str> {
+    let mut rows: Vec<ObjectId> = Vec::new();
+    for id in ids {
+        let (object, _) = sequence.card(*id)?;
+        if rows.contains(&object) {
+            return Some("Two of the cards are one character's");
+        }
+        rows.push(object);
+    }
+    (rows.len() < 2).then_some("Select a card of another character too")
+}
+
+/// Takes the groups no other card shares away.
+fn drop_lone_groups(sequence: &mut Sequence) {
+    let all: Vec<u32> = sequence
+        .tracks
+        .iter()
+        .flat_map(|t| &t.cards)
+        .filter_map(|c| c.group)
+        .collect();
+    for card in sequence.tracks.iter_mut().flat_map(|t| &mut t.cards) {
+        if card.group.is_some_and(|g| all.iter().filter(|x| **x == g).count() < 2) {
+            card.group = None;
+        }
+    }
+}
+
+/// Makes cards of several characters one group, a position of a pair:
+/// they take the start, length, clip-in and speed of `lead`, and from
+/// then on move, trim, split and go as one. Whether there was room for
+/// them all on their rows; with none, nothing changes.
+pub fn group(sequence: &mut Sequence, ids: &[u32], lead: u32) -> bool {
+    if group_problem(sequence, ids).is_some() || !ids.contains(&lead) {
+        return false;
+    }
+    let Some((_, lead)) = sequence.card(lead).map(|(o, c)| (o, c.clone())) else {
+        return false;
+    };
+    let slack = 0.25 / sequence.fps.max(1.0);
+    let mut next = sequence.clone();
+    let group = next
+        .tracks
+        .iter()
+        .flat_map(|t| &t.cards)
+        .filter_map(|c| c.group)
+        .max()
+        .unwrap_or(0)
+        + 1;
+    for track in &mut next.tracks {
+        let room = track
+            .cards
+            .iter()
+            .filter(|c| !ids.contains(&c.id))
+            .all(|c| c.end() <= lead.start + slack || c.start >= lead.end() - slack);
+        let mine = track.cards.iter().any(|c| ids.contains(&c.id));
+        if mine && !room {
+            return false;
+        }
+        for card in track.cards.iter_mut().filter(|c| ids.contains(&c.id)) {
+            card.group = Some(group);
+            card.start = lead.start;
+            card.length = lead.length;
+            card.clip_in = lead.clip_in;
+            card.speed = lead.speed;
+            card.off = lead.off;
+        }
+    }
+    drop_lone_groups(&mut next);
+    next.tidy();
+    *sequence = next;
+    true
+}
+
+/// Frees the cards of the groups of `ids`: each moves on its own again.
+pub fn ungroup(sequence: &mut Sequence, ids: &[u32]) {
+    let groups: Vec<u32> = ids
+        .iter()
+        .filter_map(|id| sequence.card(*id).and_then(|(_, c)| c.group))
+        .collect();
+    for card in sequence.tracks.iter_mut().flat_map(|t| &mut t.cards) {
+        if card.group.is_some_and(|g| groups.contains(&g)) {
+            card.group = None;
+        }
+    }
+}
+
 /// Moves a card, and its group's, to start at `start`, or as near as the
 /// gaps let it.
 pub fn move_to(sequence: &mut Sequence, id: u32, start: f32) {
@@ -324,6 +701,7 @@ pub fn move_to(sequence: &mut Sequence, id: u32, start: f32) {
         ids: sequence.with_group(id),
         copy: false,
         stretch: false,
+        ripple: false,
         from: sequence.clone(),
         grab,
     };
@@ -342,6 +720,7 @@ pub fn set_length(sequence: &mut Sequence, id: u32, length: f32) {
         ids: sequence.with_group(id),
         copy: false,
         stretch: false,
+        ripple: false,
         from: sequence.clone(),
         grab,
     };
@@ -359,6 +738,7 @@ pub fn stretch_to(sequence: &mut Sequence, id: u32, end: f32) {
         ids: sequence.with_group(id),
         copy: false,
         stretch: true,
+        ripple: false,
         from: sequence.clone(),
         grab,
     };
@@ -442,6 +822,7 @@ pub fn duplicate(sequence: &mut Sequence, ids: &[u32]) -> Vec<u32> {
             ids: group,
             copy: true,
             stretch: false,
+            ripple: false,
             from: sequence.clone(),
             grab: start,
         };
@@ -503,6 +884,7 @@ pub fn close_gap(sequence: &mut Sequence, object: ObjectId, t: f32) -> bool {
         ids,
         copy: false,
         stretch: false,
+        ripple: false,
         from: sequence.clone(),
         grab: to,
     };
@@ -627,6 +1009,7 @@ mod tests {
             ids: s.with_group(id),
             copy: false,
             stretch: false,
+            ripple: false,
             from: s.clone(),
             grab,
         }
@@ -862,6 +1245,200 @@ mod tests {
             }
             assert!(cards.iter().all(|c| c.start >= 0.0 && c.length > 0.0));
         }
+    }
+
+    /// Her cards at 0..2, 3..5 and 6..8, a key at 1, 4 and 7 and lines
+    /// at 3.5 and 6.5; his card at 3..5 and a key of his at 7.
+    fn row() -> (Sequence, [u32; 3], u32) {
+        use crate::sequence::VoiceKey;
+        let mut s = Sequence {
+            length: 12.0,
+            ..Sequence::default()
+        };
+        let ids = [0.0, 3.0, 6.0].map(|t| s.put_card(HER, "Her", Card::new(0, t, 2.0, animation("Walk"))));
+        let his = s.put_card(HIM, "Him", Card::new(0, 3.0, 2.0, animation("Walk m")));
+        let key = |time: f32| rk_chara::keys::Key {
+            time,
+            edit: Default::default(),
+            ease: rk_chara::keys::Ease::Linear,
+            handles: None,
+        };
+        s.track_mut(HER, "Her")
+            .keys
+            .insert("cf_j_hips".into(), vec![key(1.0), key(4.0), key(7.0)]);
+        s.track_mut(HIM, "Him").keys.insert("cf_j_hips".into(), vec![key(7.0)]);
+        for time in [3.5, 6.5] {
+            s.track_mut(HER, "Her").voice.push(VoiceKey {
+                time,
+                bundle: "b".into(),
+                clip: "c".into(),
+            });
+        }
+        (s, ids, his)
+    }
+
+    fn keys_of(s: &Sequence, object: ObjectId) -> Vec<f32> {
+        s.track(object).unwrap().keys["cf_j_hips"]
+            .iter()
+            .map(|k| k.time)
+            .collect()
+    }
+
+    fn lines_of(s: &Sequence) -> Vec<f32> {
+        s.track(HER).unwrap().voice.iter().map(|k| k.time).collect()
+    }
+
+    fn rippling_drag(s: &Sequence, grip: Grip, id: u32, grab: f32) -> Drag {
+        Drag {
+            ripple: true,
+            ..drag(s, grip, id, grab)
+        }
+    }
+
+    #[test]
+    fn a_ripple_moves_what_follows_on_the_row_keys_and_lines_too() {
+        let (s, [a, b, c], his) = row();
+        // A move of the middle card a second on.
+        let (moved, _) = dragged(&rippling_drag(&s, Grip::Body, b, 3.0), 4.0, &[], 0.0, &|_| None);
+        assert_eq!(span(&moved, a), (0.0, 2.0));
+        assert_eq!(span(&moved, b), (4.0, 6.0));
+        assert_eq!(span(&moved, c), (7.0, 9.0));
+        assert_eq!(keys_of(&moved, HER), [1.0, 5.0, 8.0]);
+        assert_eq!(lines_of(&moved), [4.5, 7.5]);
+        // Another character's row is not touched.
+        assert_eq!(span(&moved, his), (3.0, 5.0));
+        assert_eq!(keys_of(&moved, HIM), [7.0]);
+        // Back, only as far as the card before lets it.
+        let (back, _) = dragged(&rippling_drag(&s, Grip::Body, b, 3.0), 0.0, &[], 0.0, &|_| None);
+        assert_eq!(span(&back, b), (2.0, 4.0));
+        assert_eq!(span(&back, c), (5.0, 7.0));
+        assert_eq!(keys_of(&back, HER), [1.0, 3.0, 6.0]);
+        // The end of the first card pushes the rest.
+        let (pushed, _) = dragged(&rippling_drag(&s, Grip::End, a, 2.0), 2.5, &[], 0.0, &|_| None);
+        assert_eq!(span(&pushed, a), (0.0, 2.5));
+        assert_eq!(span(&pushed, b), (3.5, 5.5));
+        assert_eq!(span(&pushed, c), (6.5, 8.5));
+        assert_eq!(keys_of(&pushed, HER), [1.0, 4.5, 7.5]);
+        // The start of the middle card cut by half a second: it stays where
+        // it starts, and the rest closes up behind it.
+        let (cut, _) = dragged(&rippling_drag(&s, Grip::Start, b, 3.0), 3.5, &[], 0.0, &loops(1.0));
+        assert_eq!(span(&cut, b), (3.0, 4.5));
+        assert!(near(cut.card(b).unwrap().1.clip_in, 0.5));
+        assert_eq!(span(&cut, c), (5.5, 7.5));
+        assert_eq!(keys_of(&cut, HER), [1.0, 3.5, 6.5]);
+        // Without Shift nothing else moves.
+        let (plain, _) = dragged(&drag(&s, Grip::End, a, 2.0), 2.5, &[], 0.0, &|_| None);
+        assert_eq!(span(&plain, b), (3.0, 5.0));
+        assert_eq!(keys_of(&plain, HER), keys_of(&s, HER));
+    }
+
+    #[test]
+    fn a_ripple_takes_the_partners_row_along() {
+        let (mut s, [_, b, c], his) = row();
+        assert!(group(&mut s, &[b, his], b));
+        let (moved, _) = dragged(&rippling_drag(&s, Grip::Body, c, 6.0), 7.0, &[], 0.0, &|_| None);
+        // Only her last card follows; nothing of his is after it.
+        assert_eq!(span(&moved, c), (7.0, 9.0));
+        assert_eq!(span(&moved, his), (3.0, 5.0));
+        // Her middle card is his partner: his row ripples with it.
+        let (moved, _) = dragged(&rippling_drag(&s, Grip::Body, b, 3.0), 4.0, &[], 0.0, &|_| None);
+        assert_eq!(span(&moved, his), (4.0, 6.0));
+        assert_eq!(keys_of(&moved, HIM), [8.0]);
+        assert_eq!(keys_of(&moved, HER), [1.0, 5.0, 8.0]);
+    }
+
+    #[test]
+    fn a_ripple_delete_closes_the_gap_and_is_one_step() {
+        use crate::scene::{Document, Scene};
+        let (s, [a, b, c], his) = row();
+        let mut doc = Document::new(Scene::new());
+        doc.edit_sequence(s.clone(), false);
+        doc.end_gesture();
+        let mut next = s.clone();
+        ripple_delete(&mut next, &[b]);
+        doc.edit_sequence(next, false);
+        let after = &doc.scene().sequence;
+        assert!(after.card(b).is_none());
+        assert_eq!(span(after, a), (0.0, 2.0));
+        assert_eq!(span(after, c), (4.0, 6.0));
+        // The key and the line in its time go with it; what follows comes
+        // back by its length.
+        assert_eq!(keys_of(after, HER), [1.0, 5.0]);
+        assert_eq!(lines_of(after), [4.5]);
+        assert_eq!(span(after, his), (3.0, 5.0));
+        assert!(doc.undo());
+        assert_eq!(doc.scene().sequence, s);
+        // A group goes from both rows, both close up.
+        let (mut s, [_, b, c], his) = row();
+        assert!(group(&mut s, &[b, his], b));
+        ripple_delete(&mut s, &[his]);
+        assert!(s.card(b).is_none() && s.card(his).is_none());
+        assert_eq!(span(&s, c), (4.0, 6.0));
+        assert_eq!(keys_of(&s, HIM), [5.0]);
+    }
+
+    #[test]
+    fn a_group_is_edited_on_both_partners() {
+        let (mut s, [a, b, _], his) = row();
+        // One card a character, two characters or more.
+        assert!(group_problem(&s, &[a, b]).is_some());
+        assert!(group_problem(&s, &[b]).is_some());
+        assert_eq!(group_problem(&s, &[b, his]), None);
+        // Her first card would lie over nothing of his: they line up on it.
+        let mut t = s.clone();
+        assert!(group(&mut t, &[a, his], a));
+        assert_eq!(span(&t, his), (0.0, 2.0));
+        // No room: his card cannot take the time of her last card, where
+        // another of his lies.
+        let (_, [.., c], _) = row();
+        s.put_card(HIM, "Him", Card::new(0, 6.0, 1.0, animation("Sit")));
+        let mut t = s.clone();
+        assert!(!group(&mut t, &[c, his], c));
+        assert_eq!(t, s);
+        assert!(group(&mut s, &[b, his], b));
+        let g = s.card(b).unwrap().1.group;
+        assert!(g.is_some() && g == s.card(his).unwrap().1.group);
+        // Speed and repeats, trim, split, mute and delete: both.
+        s.set_speed(his, 2.0);
+        assert_eq!(s.card(b).unwrap().1.speed, 2.0);
+        assert_eq!(span(&s, b), span(&s, his));
+        s.set_repeats(b, 2.0, 1.0);
+        assert_eq!(span(&s, his), (3.0, 4.0));
+        set_length(&mut s, his, 1.5);
+        assert_eq!(span(&s, b), (3.0, 4.5));
+        let made = split(&mut s, b, 4.0, &loops(1.0));
+        assert_eq!(made.len(), 2);
+        mute(&mut s, &[his], true);
+        assert!(s.card(b).unwrap().1.off);
+        mute(&mut s, &[his], false);
+        // Ungrouped, each goes its own way again.
+        ungroup(&mut s, &[b]);
+        assert!(s.card(b).unwrap().1.group.is_none() && s.card(his).unwrap().1.group.is_none());
+        move_to(&mut s, his, 9.0);
+        assert_eq!(span(&s, b).0, 3.0);
+        // Grouped again and deleted, both go.
+        assert!(group(&mut s, &[b, made[0]], b) || group(&mut s, &[made[1], b], b));
+        let partner = s.with_group(b);
+        delete(&mut s, &[b]);
+        assert!(partner.iter().all(|id| s.card(*id).is_none()));
+    }
+
+    #[test]
+    fn the_top_left_corner_sets_the_blend_in() {
+        let (mut s, [_, b, _], his) = row();
+        assert!(group(&mut s, &[b, his], b));
+        let d = Drag {
+            grip: Grip::Blend,
+            ..drag(&s, Grip::Blend, b, 3.0)
+        };
+        let (blended, _) = dragged(&d, 3.51, &[], 0.0, &|_| None);
+        let blend = |id: u32| blended.card(id).unwrap().1.blend_in;
+        assert!(near(blend(b), 0.5) && near(blend(his), 0.5));
+        // Never past the card's end, never below a cut.
+        let (most, _) = dragged(&d, 9.0, &[], 0.0, &|_| None);
+        assert!(near(most.card(b).unwrap().1.blend_in, 2.0));
+        let (least, _) = dragged(&d, 0.0, &[], 0.0, &|_| None);
+        assert_eq!(least.card(b).unwrap().1.blend_in, 0.0);
     }
 
     #[test]

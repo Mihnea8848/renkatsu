@@ -2477,7 +2477,10 @@ impl Document {
         if self.scene.get(id).is_some_and(snapped) {
             return false;
         }
-        self.checkpoint();
+        // Made with other changes as one gesture, one step with them.
+        if !self.gesture {
+            self.checkpoint();
+        }
         self.scene.place(id, place);
         let Some(object) = self.scene.get_mut(id) else {
             return false;

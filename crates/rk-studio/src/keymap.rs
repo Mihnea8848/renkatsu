@@ -79,6 +79,8 @@ pub enum Action {
     Duplicate,
     Rename,
     Delete,
+    /// Takes the selected cards away and closes the time they took.
+    RippleDelete,
     ToggleHidden,
     Attach,
     Unparent,
@@ -141,7 +143,7 @@ const fn def(action: Action, id: &'static str, name: &'static str, group: Group,
 
 /// Every action. Where two actions share a key, the first one listed
 /// gets it. The defaults follow Unity and Unreal, then Blender.
-pub const ACTIONS: [Def; 61] = [
+pub const ACTIONS: [Def; 62] = [
     def(
         Action::NewProject,
         "new-project",
@@ -174,6 +176,13 @@ pub const ACTIONS: [Def; 61] = [
     def(Action::Duplicate, "duplicate", "Duplicate", Group::Edit, &["Ctrl+D"]),
     def(Action::Rename, "rename", "Rename", Group::Edit, &["F2"]),
     def(Action::Delete, "delete", "Delete", Group::Edit, &["Delete"]),
+    def(
+        Action::RippleDelete,
+        "ripple-delete",
+        "Ripple delete",
+        Group::Edit,
+        &["Shift+Delete"],
+    ),
     def(Action::ToggleHidden, "hide", "Hide or show", Group::Edit, &["H"]),
     def(Action::Attach, "attach", "Attach", Group::Edit, &["P"]),
     def(Action::Unparent, "unparent", "Detach", Group::Edit, &["Alt+P"]),
@@ -782,7 +791,7 @@ impl State {
             A::Packages => self.ask(Command::Packages, ctx),
             A::FocusSearch => crate::chrome::focus_search(ctx),
             // Read where they act, while the right button or a drag is held.
-            A::Fly(_) | A::CancelDrag | A::TurnSun => {}
+            A::Fly(_) | A::CancelDrag | A::TurnSun | A::RippleDelete => {}
         }
     }
 }

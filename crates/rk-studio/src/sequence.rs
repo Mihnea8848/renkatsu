@@ -73,8 +73,10 @@ impl After {
     }
 }
 
-/// The edits made in a card, on the clip's own time, so that they come
-/// round with every pass. Read and written; nothing plays them yet.
+/// The edits made in a card, on the clip's own time (seconds of one pass
+/// at the clip's own speed), so that they come round with every pass.
+/// The baked clip poses her in the clip's place while it is on; the keys
+/// are read and written, and nothing plays them yet.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct CardLayer {
     #[serde(default, skip_serializing_if = "Keys::is_empty")]
@@ -102,7 +104,7 @@ pub struct Card {
     #[serde(default, skip_serializing_if = "After::is_hold")]
     pub after: After,
     /// Seconds the pose blends in from what showed before; 0 is a cut,
-    /// as the game changes states. Read and written; not played yet.
+    /// as the game changes states (`Before`).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub blend_in: f32,
     /// Cards with one group are one position of a pair: they start, last
@@ -176,6 +178,23 @@ impl Card {
         }
     }
 
+    /// The share of the card's own pose `seconds` into it while it blends
+    /// in: from 0 at its start to 1 at the blend's end, eased in and out
+    /// (smoothstep). 1 with no blend, which is a cut.
+    pub fn blend_weight(&self, seconds: f32) -> f32 {
+        if self.blend_in <= 0.0 {
+            return 1.0;
+        }
+        let x = (seconds / self.blend_in).clamp(0.0, 1.0);
+        x * x * (3.0 - 2.0 * x)
+    }
+
+    /// The card's baked clip while it poses her in the clip's place.
+    pub fn baked_on(&self) -> Option<&Keys> {
+        let baked = self.layer.as_ref()?.baked.as_ref()?;
+        baked.on.then_some(&baked.keys)
+    }
+
     /// Nothing but its clip, speed and clip-in is set: what a scene from
     /// before cards says of an animation.
     fn is_bare(&self) -> bool {
@@ -202,6 +221,49 @@ impl Shown<'_> {
     pub fn phase(&self, motion: &rk_chara::motion::Motion) -> f32 {
         self.card.phase(motion, self.seconds)
     }
+}
+
+/// What a card blends in from, at a point of its blend: what showed
+/// before it, and the share of the card's own pose. Renkatsu's own: the
+/// game cuts from one state to the next.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Before<'a> {
+    /// The card before at its point: played on where it ends at the
+    /// card's start (a clip that plays once holds its end), its last pose
+    /// held over a gap. None where the gap left her at rest.
+    pub shown: Option<Shown<'a>>,
+    pub weight: f32,
+}
+
+/// What blends into the card a track shows (`cards` its cards, `shown`
+/// what it shows), while it blends in: nothing past the blend, with no
+/// blend, and for her first card, which nothing showed before.
+pub fn before<'a>(cards: &'a [Card], shown: Shown<'a>, near: f32) -> Option<Before<'a>> {
+    let card = shown.card;
+    if card.blend_in <= 0.0 || shown.seconds >= card.blend_in || shown.seconds < 0.0 {
+        return None;
+    }
+    let earlier = cards
+        .iter()
+        .filter(|c| !c.off && c.id != card.id && c.start < card.start);
+    let last = earlier.max_by(|a, b| a.start.total_cmp(&b.start))?;
+    let shows = if last.end() >= card.start - near {
+        Some(Shown {
+            card: last,
+            seconds: card.start - last.start + shown.seconds,
+        })
+    } else if last.after == After::Hold {
+        Some(Shown {
+            card: last,
+            seconds: last.length,
+        })
+    } else {
+        None
+    };
+    Some(Before {
+        shown: shows,
+        weight: card.blend_weight(shown.seconds),
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -972,6 +1034,74 @@ cf_j_neck = [{ time = 0.0 }, { time = 2.0, rot = [0.0, 0.2588, 0.0, 0.9659], eas
         let first = phase(&s, 5.25, &loops);
         let _ = phase(&s, 1.25, &loops);
         assert_eq!(phase(&s, 5.25, &loops), first);
+    }
+
+    #[test]
+    fn a_card_blends_in_from_what_showed_before() {
+        let mut s = Sequence {
+            length: 10.0,
+            ..Sequence::default()
+        };
+        let first = s.put_card(
+            ObjectId(7),
+            "Her",
+            Card::new(0, 0.0, 2.0, crate::scene::Animation::maker_pose()),
+        );
+        let mut card = Card::new(0, 2.0, 3.0, crate::scene::Animation::maker_pose());
+        card.blend_in = 1.0;
+        let second = s.put_card(ObjectId(7), "Her", card);
+        let cards = s.cards(ObjectId(7));
+        let shown = |seconds: f32| Shown {
+            card: s.card(second).unwrap().1,
+            seconds,
+        };
+        // Smoothstep: none of the new pose at the start, half at the middle,
+        // all at the end, and nothing blends after.
+        let at = |seconds: f32| before(cards, shown(seconds), 1e-3);
+        assert_eq!(at(0.0).unwrap().weight, 0.0);
+        assert!((at(0.5).unwrap().weight - 0.5).abs() < 1e-6);
+        assert!((at(0.25).unwrap().weight - 0.15625).abs() < 1e-6);
+        assert!(at(1.0).is_none());
+        // From the card before, played on past its end.
+        let from = at(0.5).unwrap().shown.unwrap();
+        assert_eq!((from.card.id, from.seconds), (first, 2.5));
+        // No blend is a cut, and the first card has nothing before it.
+        let mut cut = s.card(second).unwrap().1.clone();
+        cut.blend_in = 0.0;
+        assert_eq!(cut.blend_weight(0.0), 1.0);
+        let cut_shown = Shown {
+            card: &cut,
+            seconds: 0.0,
+        };
+        assert!(before(cards, cut_shown, 1e-3).is_none());
+        let mut lead = s.card(first).unwrap().1.clone();
+        lead.blend_in = 1.0;
+        let lead_shown = Shown {
+            card: &lead,
+            seconds: 0.2,
+        };
+        assert!(before(cards, lead_shown, 1e-3).is_none());
+        // Over a gap: the last pose held, or the character at rest.
+        let mut gap = s.clone();
+        crate::timeline::card_edit::move_to(&mut gap, second, 4.0);
+        let cards = gap.cards(ObjectId(7));
+        let after_gap = Shown {
+            card: gap.card(second).unwrap().1,
+            seconds: 0.5,
+        };
+        let held = before(cards, after_gap, 1e-3).unwrap().shown.unwrap();
+        assert_eq!((held.card.id, held.seconds), (first, 2.0));
+        for c in gap.tracks.iter_mut().flat_map(|t| &mut t.cards) {
+            if c.id == first {
+                c.after = After::Rest;
+            }
+        }
+        let cards = gap.cards(ObjectId(7));
+        let after_gap = Shown {
+            card: gap.card(second).unwrap().1,
+            seconds: 0.5,
+        };
+        assert_eq!(before(cards, after_gap, 1e-3).unwrap().shown, None);
     }
 
     #[test]

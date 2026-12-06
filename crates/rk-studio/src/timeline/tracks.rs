@@ -151,6 +151,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                     for (rect, row) in lanes.iter().filter(|(_, r)| r.kind == Kind::Clip) {
                         drawn.extend(cards::draw(ui, k, st, &span, *rect, row.object));
                     }
+                    cards::links(ui, k, st, &span, &drawn);
                     super::voice::tips(ui, st, &span, &lanes, KEY);
                     let of_kind = |kind: Kind| -> Vec<(Rect, ObjectId)> {
                         lanes

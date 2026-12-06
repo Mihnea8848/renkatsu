@@ -3355,6 +3355,19 @@ impl Character {
         layer: Option<&crate::pose::Layer>,
         states: &crate::clothes_state::States,
     ) {
+        self.pose_frame_from(motion, None, edits, layer, states);
+    }
+
+    /// As `pose_frame`, the motion blended from `from` before the hands,
+    /// the edits, IK and the heels go on.
+    pub fn pose_frame_from(
+        &mut self,
+        motion: Option<(&crate::motion::Bound, f32)>,
+        from: Option<crate::motion::BlendFrom>,
+        edits: &[(usize, crate::pose::BoneEdit)],
+        layer: Option<&crate::pose::Layer>,
+        states: &crate::clothes_state::States,
+    ) {
         let ik = layer.filter(|l| l.ik_on);
         if let (Some(rig), Some(_)) = (&self.ik_rig, ik) {
             rig.fix(&mut self.scene);
@@ -3362,9 +3375,7 @@ impl Character {
         if let Some(heels) = &self.heels {
             heels.reset(&mut self.scene);
         }
-        if let Some((motion, phase)) = motion {
-            motion.apply(&mut self.scene, phase);
-        }
+        crate::motion::apply_blended(&mut self.scene, motion, from);
         // The hand patterns over the animation's fingers, held at their
         // first frame: the clips are still to within 0.004, and the game's
         // hand Animator is wherever it got to since the pattern was chosen.

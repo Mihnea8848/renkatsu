@@ -67,7 +67,7 @@ fn playhead(st: &State) -> f32 {
 /// What the edges of cards snap to: the edges of the cards that stay,
 /// the playhead, the markers, the keys and the lines, the start and the
 /// end. Nothing while snapping is off.
-fn snaps(st: &State, going: &[u32]) -> Vec<f32> {
+fn snaps(st: &State, going: &[u32], rippled: &[(ObjectId, f32)]) -> Vec<f32> {
     if !st.anim.snap {
         return Vec::new();
     }
@@ -78,8 +78,14 @@ fn snaps(st: &State, going: &[u32]) -> Vec<f32> {
     for track in &sequence.tracks {
         let cards = track.cards.iter().filter(|c| !going.contains(&c.id));
         out.extend(cards.flat_map(|c| [c.start, c.end()]));
-        out.extend(rk_chara::keys::times(&track.keys));
-        out.extend(track.voice.iter().map(|k| k.time));
+        // The keys and lines a ripple moves along are no mark to snap to.
+        let from = rippled
+            .iter()
+            .find(|(o, _)| *o == track.object)
+            .map_or(f32::MAX, |r| r.1);
+        let staying = |t: &f32| *t < from - sequence.near();
+        out.extend(rk_chara::keys::times(&track.keys).into_iter().filter(staying));
+        out.extend(track.voice.iter().map(|k| k.time).filter(staying));
     }
     out
 }
@@ -196,6 +202,12 @@ fn eased_span(ui: &Ui, card: &Card, fps: f32) -> (f32, f32) {
     (from, to)
 }
 
+/// How much a card is drawn wider than it is while it eases to a new
+/// length.
+fn scale_of(card: &Card, from: f32, to: f32, fps: f32) -> f32 {
+    (to - from) / (card.length * fps).max(1e-3)
+}
+
 /// "×3", or "×2.5" for a part pass.
 fn times(repeats: f32) -> String {
     if (repeats - repeats.round()).abs() < 0.05 {
@@ -254,7 +266,8 @@ pub fn draw(ui: &Ui, k: &Look, st: &State, span: &Span, lane: Rect, object: Obje
             (Theme::glass(tint, lit), Theme::glass(tint, 200), t.text_bright)
         };
         // A blend in: the left edge slants over the time it takes.
-        let slant = (card.blend_in * fps * span.px).min(rect.width() * 0.5);
+        let blend = widgets::eased(ui.ctx(), id.with("blend"), card.blend_in * fps, SETTLE);
+        let slant = (blend * span.px * scale_of(card, from, to, fps)).min(rect.width() * 0.5);
         if slant > 1.0 {
             p.add(egui::Shape::convex_polygon(
                 vec![
@@ -270,7 +283,7 @@ pub fn draw(ui: &Ui, k: &Look, st: &State, span: &Span, lane: Rect, object: Obje
             p.rect_filled(rect, 3.0, fill);
             p.rect_stroke(rect, 3.0, Stroke::new(1.0, line), StrokeKind::Inside);
         }
-        let scale = (to - from) / (card.length * fps).max(1e-3);
+        let scale = scale_of(card, from, to, fps);
         let at_seconds = |s: f32| span.x(from + s * fps * scale);
         // A notch at each pass; where a clip that plays once ends, a line
         // and its last frame held to the card's end.
@@ -366,8 +379,15 @@ pub fn draw(ui: &Ui, k: &Look, st: &State, span: &Span, lane: Rect, object: Obje
             );
         }
         if hover > 0.0 && rect.width() > 2.0 * EDGE + 4.0 {
-            // The handles that trim it.
+            // The corner that sets the blend in.
             let alpha = (220.0 * hover) as u8;
+            let corner = Pos2::new(rect.left() + slant.max(1.0), rect.top() + 1.0);
+            p.add(egui::Shape::convex_polygon(
+                vec![corner, corner + Vec2::new(7.0, 0.0), corner + Vec2::new(0.0, 7.0)],
+                Theme::glass(t.text_bright, alpha),
+                Stroke::NONE,
+            ));
+            // The handles that trim it.
             for x in [rect.left() + 2.0, rect.right() - 5.0] {
                 p.rect_filled(
                     Rect::from_min_max(Pos2::new(x, rect.top() + 4.0), Pos2::new(x + 3.0, rect.bottom() - 4.0)),
@@ -398,6 +418,48 @@ pub fn bars(ui: &Ui, st: &State, span: &Span, p: &Painter, rect: Rect, object: O
     }
 }
 
+/// The link between the cards of a group, a pair's position: a thin
+/// line down from each card to its partner's on the rows below, brighter
+/// while one of them is selected.
+pub fn links(ui: &Ui, k: &Look, st: &State, span: &Span, drawn: &[Drawn]) {
+    let sequence = &st.doc.scene().sequence;
+    let mut groups: Vec<(u32, Vec<(Rect, u32)>)> = Vec::new();
+    for d in drawn {
+        let Some((_, card)) = sequence.card(d.id) else { continue };
+        let Some(group) = card.group else { continue };
+        match groups.iter_mut().find(|(g, _)| *g == group) {
+            Some((_, rects)) => rects.push((d.rect, d.id)),
+            None => groups.push((group, vec![(d.rect, d.id)])),
+        }
+    }
+    let p = ui.painter().with_clip_rect(span.rect.intersect(ui.clip_rect()));
+    let tint = crate::kinds::Kind::Animation.color();
+    for (group, mut rects) in groups {
+        if rects.len() < 2 {
+            continue;
+        }
+        rects.sort_by(|a, b| a.0.top().total_cmp(&b.0.top()));
+        let chosen = rects.iter().any(|(_, id)| st.anim.cards.contains(id));
+        let lit = widgets::eased_on(ui.ctx(), Id::new(("rk timeline link", group)), chosen, 0.15);
+        let color = if lit > 0.0 {
+            Theme::glass(k.t.select_bright, (70.0 + 130.0 * lit) as u8)
+        } else {
+            Theme::glass(tint, 110)
+        };
+        for pair in rects.windows(2) {
+            let (above, below) = (pair[0].0, pair[1].0);
+            let x = above.left().max(below.left()) + 4.0;
+            if x > above.right() - 2.0 || x > below.right() - 2.0 {
+                continue;
+            }
+            hair_v(&p, x, above.bottom(), below.top(), color);
+            for y in [above.bottom(), below.top()] {
+                p.circle_filled(Pos2::new(x + 0.5, y), 1.5, color);
+            }
+        }
+    }
+}
+
 /// The pointer's work on the cards drawn: a click selects (Shift adds or
 /// takes out), a double click goes to the card's start, a drag of the
 /// body moves the selected cards (Alt moves copies), a drag of an edge
@@ -423,7 +485,30 @@ pub fn interact(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, drawn: &[Dra
         let end = ui
             .interact(ends, id.with("end"), Sense::click_and_drag())
             .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
-        for (resp, grip) in [(&body, Grip::Body), (&start, Grip::Start), (&end, Grip::End)] {
+        // The top of the left edge, where it slants, sets the blend in.
+        let slant = st
+            .doc
+            .scene()
+            .sequence
+            .card(card.id)
+            .map_or(0.0, |(_, c)| c.blend_in * fps * span.px);
+        let slant = slant.min(card.rect.width() * 0.5);
+        let corner = Rect::from_min_max(
+            Pos2::new(card.rect.left() + slant - 3.0, card.rect.top() - 2.0),
+            Pos2::new(
+                card.rect.left() + slant + edge + 3.0,
+                card.rect.top() + card.rect.height() * 0.4,
+            ),
+        );
+        let blend = ui
+            .interact(corner, id.with("blend"), Sense::click_and_drag())
+            .on_hover_cursor(egui::CursorIcon::ResizeNwSe);
+        for (resp, grip) in [
+            (&body, Grip::Body),
+            (&start, Grip::Start),
+            (&end, Grip::End),
+            (&blend, Grip::Blend),
+        ] {
             if resp.drag_started_by(egui::PointerButton::Primary) {
                 if !st.anim.cards.contains(&card.id) {
                     select(st, card.id, shift);
@@ -469,7 +554,8 @@ fn begin(st: &mut State, grip: Grip, lead: u32, at: f32, alt: bool) {
         lead,
         ids,
         copy: alt && grip == Grip::Body,
-        stretch: alt && grip != Grip::Body,
+        stretch: alt && matches!(grip, Grip::Start | Grip::End),
+        ripple: false,
         from: sequence,
         grab: at,
     });
@@ -480,14 +566,24 @@ fn begin(st: &mut State, grip: Grip, lead: u32, at: f32, alt: bool) {
 /// pointer takes them, snapped, as part of one step of the history, and
 /// stay when it is let go. Escape calls it off.
 pub fn drag_frame(ui: &Ui, st: &mut State, span: &Span) {
-    let Some(drag) = st.anim.card_drag.clone() else { return };
-    let (down, pos, escape) = ui.input(|i| {
+    let Some(mut drag) = st.anim.card_drag.clone() else {
+        return;
+    };
+    let (down, pos, escape, shift) = ui.input(|i| {
         (
             i.pointer.primary_down(),
             i.pointer.latest_pos(),
             i.key_pressed(egui::Key::Escape),
+            i.modifiers.shift,
         )
     });
+    // Shift held ripples: what follows on the rows moves with the edit.
+    if drag.ripple != shift {
+        drag.ripple = shift;
+        if let Some(d) = &mut st.anim.card_drag {
+            d.ripple = shift;
+        }
+    }
     if escape {
         st.doc.cancel_gesture();
         st.anim.card_drag = None;
@@ -498,8 +594,10 @@ pub fn drag_frame(ui: &Ui, st: &mut State, span: &Span) {
         let fps = drag.from.fps.max(1.0);
         let to = span.frame(pos.x) / fps;
         let reach = REACH / (span.px * fps).max(1e-3);
-        let stays: &[u32] = if drag.copy { &[] } else { &drag.ids };
-        let snaps = snaps(st, stays);
+        let (rippled, rows) = card_edit::rippling(&drag);
+        let mut stays: Vec<u32> = if drag.copy { Vec::new() } else { drag.ids.clone() };
+        stays.extend(rippled);
+        let snaps = snaps(st, &stays, &rows);
         let clip = |c: &Card| clip_by_id(st, &drag.from, c);
         let (next, at) = card_edit::dragged(&drag, to, &snaps, reach, &clip);
         st.anim.snapped = at;
@@ -609,17 +707,146 @@ pub fn drop(ui: &Ui, k: &Look, st: &mut State, span: &Span, lanes: &[(Rect, Obje
     }
     egui::DragAndDrop::clear_payload(ui.ctx());
     let name = st.doc.scene().get(object).map(|o| o.name.clone()).unwrap_or_default();
-    let mut made = None;
-    match under {
+    let mut sequence = st.doc.scene().sequence.clone();
+    let made = match under {
         Some(id) => {
-            edit(st, |s| card_edit::replace(s, id, animation.clip));
-            made = Some(id);
+            card_edit::replace(&mut sequence, id, animation.clip);
+            Some(id)
         }
-        None => edit(st, |s| made = card_edit::add(s, object, &name, t, length, animation)),
+        None => card_edit::add(&mut sequence, object, &name, t, length, animation),
+    };
+    // Half of an H position: the partner takes the other half, the two
+    // cards are one group and the pair is snapped, all one step.
+    let snap = made.and_then(|id| pair_up(st, &mut sequence, id));
+    sequence.tidy();
+    st.doc.end_gesture();
+    st.doc.edit_sequence(sequence, true);
+    if let Some((her, him)) = snap {
+        st.snap(her, him);
     }
+    st.doc.end_gesture();
+    prune(st);
     if let Some(id) = made {
         select(st, id, false);
     }
+}
+
+/// The library's H animation meta of a clip.
+fn h_meta<'a>(st: &'a State, clip: &crate::scene::ClipRef) -> Option<&'a rk_chara::animation_file::Meta> {
+    st.animations.of(clip)?.meta.as_ref().filter(|m| m.h)
+}
+
+/// Whether two clips are the two halves of one H animation.
+fn halves(st: &State, a: &crate::scene::ClipRef, b: &crate::scene::ClipRef) -> bool {
+    h_meta(st, a)
+        .zip(h_meta(st, b))
+        .is_some_and(|(a, b)| crate::animations::same_h_animation(a, b))
+}
+
+/// The other half of an H animation, from the library.
+fn other_half(st: &State, clip: &crate::scene::ClipRef) -> Option<crate::scene::Animation> {
+    let mine = h_meta(st, clip)?;
+    let items = st.animations.items.iter();
+    let item = items.filter(|i| {
+        i.meta
+            .as_ref()
+            .is_some_and(|m| crate::animations::same_h_animation(mine, m))
+    });
+    item.map(|i| i.reference()).next()
+}
+
+/// Whether one character is snapped onto the other, either way.
+fn snapped(st: &State, a: ObjectId, b: ObjectId) -> bool {
+    let scene = st.doc.scene();
+    let onto = |x: ObjectId, y: ObjectId| scene.get(x).is_some_and(|o| o.parent == Some(y) && o.bone.is_none());
+    onto(a, b) || onto(b, a)
+}
+
+/// An H animation's card just put on a character's row makes a position
+/// of the pair: her partner (the character snapped to her or she to, else
+/// the one whose card there plays the other half) plays the other half
+/// over the same time, and the two cards are one group. The partner, when
+/// the pair is still to be snapped.
+fn pair_up(st: &State, sequence: &mut Sequence, id: u32) -> Option<(ObjectId, ObjectId)> {
+    let (her, card) = sequence.card(id).map(|(o, c)| (o, c.clone()))?;
+    h_meta(st, &card.clip)?;
+    let scene = st.doc.scene();
+    let characters: Vec<ObjectId> = scene
+        .objects()
+        .iter()
+        .filter(|o| o.id != her && matches!(o.content, crate::scene::Content::Character { .. }))
+        .map(|o| o.id)
+        .collect();
+    let over = |s: &Sequence, who: ObjectId| -> Option<Card> {
+        let cards = s.cards(who).iter();
+        let mut overlapping = cards.filter(|c| c.start < card.end() && c.end() > card.start);
+        let first = overlapping.clone().find(|c| c.start <= card.start);
+        first.or_else(|| overlapping.next()).cloned()
+    };
+    let him = characters.iter().copied().find(|o| snapped(st, her, *o)).or_else(|| {
+        let plays = |o: &ObjectId| over(sequence, *o).is_some_and(|c| halves(st, &card.clip, &c.clip));
+        characters.iter().copied().find(plays)
+    })?;
+    let his = match over(sequence, him) {
+        Some(c) => {
+            if !halves(st, &card.clip, &c.clip) {
+                let other = other_half(st, &card.clip)?;
+                card_edit::replace(sequence, c.id, other.clip);
+            }
+            c.id
+        }
+        None => {
+            let other = other_half(st, &card.clip)?;
+            let name = scene.get(him).map(|o| o.name.clone()).unwrap_or_default();
+            card_edit::add(sequence, him, &name, card.start, card.length, other)?
+        }
+    };
+    let pair = [id, his];
+    if !card_edit::group(sequence, &pair, id) && !card_edit::group(sequence, &pair, his) {
+        return None;
+    }
+    (!snapped(st, her, him)).then_some((her, him))
+}
+
+/// Makes the cards of a snapped pair that play the two halves of one H
+/// animation over the same time into groups. Whether any was made.
+pub fn group_halves(st: &State, sequence: &mut Sequence, a: ObjectId, b: ObjectId) -> bool {
+    let mut made = false;
+    let mine: Vec<Card> = sequence.cards(a).to_vec();
+    for card in mine {
+        let theirs = sequence.cards(b).iter().find(|c| {
+            c.start < card.end()
+                && c.end() > card.start
+                && (c.group.is_none() || c.group != card.group)
+                && halves(st, &card.clip, &c.clip)
+        });
+        let Some(his) = theirs.map(|c| c.id) else { continue };
+        let pair = [card.id, his];
+        made |= card_edit::group(sequence, &pair, his) || card_edit::group(sequence, &pair, card.id);
+    }
+    made
+}
+
+/// Bakes one pass of a card's clip to keys of the card's own, which pose
+/// her in the clip's place on that card. One step of the history.
+/// Whether the clip was read to bake.
+fn bake_card(st: &mut State, id: u32) -> bool {
+    let sequence = &st.doc.scene().sequence;
+    let fps = sequence.fps.max(1.0);
+    let Some((owner, card)) = sequence.card(id).map(|(o, c)| (o, c.clone())) else {
+        return false;
+    };
+    let Some(keys) = st.live.as_mut().and_then(|l| l.bake_card(owner, &card, fps)) else {
+        return false;
+    };
+    let frames = rk_chara::keys::times(&keys).len();
+    edit(st, |s| {
+        if let Some(c) = s.tracks.iter_mut().flat_map(|t| &mut t.cards).find(|c| c.id == id) {
+            c.layer.get_or_insert_with(Default::default).baked = Some(crate::sequence::BakedClip { on: true, keys });
+        }
+    });
+    st.say(format!("Baked {frames} frames"));
+    true
 }
 
 /// The menu of a card: the cards selected with it, for what acts on
@@ -746,6 +973,29 @@ pub fn card_items(ui: &mut Ui, k: &Look, st: &mut State, id: u32) {
             }
         }
     });
+    // One pass of the clip as keys of the card's own.
+    match card.layer.as_ref().and_then(|l| l.baked.as_ref()) {
+        Some(_) => {
+            if widgets::menu_item(ui, k, icon::X_CIRCLE, "Remove baked keys", "", true) {
+                edit(st, |s| {
+                    if let Some(c) = s.tracks.iter_mut().flat_map(|t| &mut t.cards).find(|c| c.id == id) {
+                        if let Some(layer) = &mut c.layer {
+                            layer.baked = None;
+                        }
+                        if c.layer.as_ref().is_some_and(|l| l.keys.is_empty() && l.baked.is_none()) {
+                            c.layer = None;
+                        }
+                    }
+                });
+            }
+        }
+        None => {
+            let (can, why) = if clip.is_none() { (false, unread) } else { (true, "") };
+            if widgets::menu_item_why(ui, k, icon::FILM_STRIP, "Bake to keys", "", can, why) && !bake_card(st, id) {
+                st.say("The animation is not read yet".to_owned());
+            }
+        }
+    }
     if widgets::check_item(ui, k, card.off, "Mute", "").clicked() {
         let off = !card.off;
         edit(st, |s| card_edit::mute(s, &selected, off));
@@ -757,11 +1007,38 @@ pub fn card_items(ui: &mut Ui, k: &Look, st: &mut State, id: u32) {
             ui.close();
         }
     });
+    // A pair's position: the cards of several characters as one.
+    if card.group.is_some() {
+        if widgets::menu_item(ui, k, icon::LINK_BREAK, "Ungroup", "", true) {
+            edit(st, |s| card_edit::ungroup(s, &selected));
+        }
+    } else {
+        let mut trial = sequence.clone();
+        let why = card_edit::group_problem(&sequence, &selected)
+            .or_else(|| (!card_edit::group(&mut trial, &selected, id)).then_some("No room on a partner's row"));
+        if widgets::menu_item_why(ui, k, icon::LINK_SIMPLE, "Group", "", why.is_none(), why.unwrap_or("")) {
+            edit(st, |s| {
+                card_edit::group(s, &selected, id);
+            });
+        }
+    }
     ui.separator();
     if widgets::menu_item(ui, k, icon::TRASH, "Delete", "Del", true) {
         st.anim.cards = selected.iter().copied().collect();
         delete_selected(st);
     }
+    if widgets::menu_item(ui, k, icon::ARROW_LINE_LEFT, "Ripple delete", "Shift+Del", true) {
+        st.anim.cards = selected.iter().copied().collect();
+        ripple_delete_selected(st);
+    }
+}
+
+/// Takes the selected cards away and closes the time they took on their
+/// rows.
+pub fn ripple_delete_selected(st: &mut State) {
+    let ids: Vec<u32> = st.anim.cards.iter().copied().collect();
+    edit(st, |s| card_edit::ripple_delete(s, &ids));
+    st.anim.cards.clear();
 }
 
 /// The menu of empty time on a character's Animation row, at `t`

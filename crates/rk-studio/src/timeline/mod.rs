@@ -1016,6 +1016,7 @@ pub fn key_action(st: &mut State, action: crate::keymap::Action) -> bool {
                 sheet::delete(st);
             }
         }
+        A::RippleDelete if !st.anim.cards.is_empty() => cards::ripple_delete_selected(st),
         A::Duplicate if !st.anim.cards.is_empty() => cards::duplicate_selected(st),
         A::Delete if !st.anim.selected.is_empty() => sheet::delete(st),
         A::Copy if !st.anim.selected.is_empty() => sheet::copy(st),
