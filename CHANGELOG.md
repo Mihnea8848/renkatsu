@@ -4,43 +4,48 @@ Each section is also the text of the matching GitHub release.
 
 ## Unreleased
 
-### Added
+## 0.4.0 - 2026-12-06
 
-- Sound: the game's own sounds play, decoded from the game files, with a mixer, and a sound switch, volumes and output device in the play controls' menu
-- Animation sound effects, placed by the game's own rules, and a Sound row on the Timeline
-- Voices from CharaStudio's library with lip sync, and a Voice row on the Timeline
-- Breathing that follows the animation's state
-- Voice lines placed on the Timeline, with English names
-- Accessories per slot, so one slot can be changed without touching the rest
-- Replace character, keeping the whole character or only the body, in the same place and pose
-- Outfit (coordinate) files can be put on a character, whole or by part, and imported from the Import menu
-- Timeline tracks, a curve graph, a time slider, baked clips, motion trails for chosen bones and an onion skin of see-through copies of the character
-- Right-click menus in the viewport, the Outliner, the Content panel and the Timeline, with a reason on every entry that cannot be used
-- The Timeline shows the whole scene: every animation is a card, several in a row, with repeats, holds and rests between them, moved, trimmed, stretched and snapped by hand, with card menus and a Card box in Properties
-- Shift ripple edits, pair groups that move both partners together, baking a card into keys, and an optional blend into a card instead of a cut
-- Double-click a card to edit its animation in depth, with its keys and curves; New animation makes a keyed card of your own
-- Animation sound effects and breathing follow the cards, and a slowed card's sound effects stretch to its speed at their own pitch (Follow speed)
-- A scene sound track: music, ambience and sound cards with fades and volume, from the game's lists or imported WAV and Ogg files
-- Timeline zoom slider, fit button and scrollbar, a Focus switch that dims the other rows, folded rows that show their cards, and eased interactions
+Renkatsu 0.4.0 has sound and a Timeline for the whole scene. The game's own sounds, voices and breathing play in the studio. Every animation is now a card that can be moved, trimmed, repeated and opened for editing, beside a sound track for music and ambience. Outfit files, single accessory slots and Replace character make dressing a character quicker.
 
-### Changed
+### Sound
 
-- The Animator panel is gone: a character's bones and IK targets are rows in the Timeline's name column
-- The strip under the viewport is gone; play, pause and stop sit with the other play controls
-- The Renkatsu tab has a wrench icon, and tabs have a sliding underline
-- Menus, names, feedback and layout follow the design round: an Outliner menu, Render and Output naming, feedback in the status bar, a notice when importing, the Console in the status bar, and chips for folders
-- The Menu bar has an Import submenu, shows which panels are open, and has help items
-- Palettes only list tools that work; the rest are greyed out with a reason
-- Play controls have one lead and one state
-- Properties pages have named tabs, an icon for options, hover help, reset buttons and a note when a search finds nothing
-- The key light row says what it does, and F focuses a folder
+Renkatsu now plays the game's own sounds, read straight from the game files. A sound switch, the volumes and the output device are in the play controls' menu. The separate volume rows show only while sound is on.
 
-### Fixed
+Animations make their sound effects where the game places them, and characters breathe in step with what the animation is doing. Voices from CharaStudio's voice library play with lip sync. Each voice line has its own English name, so the list can be read without knowing Japanese. Voice settings stay in Properties with the rest of the character's settings. The lines themselves are placed on the Timeline's Voice row and can repeat.
 
-- Clothes options, sleeves and the skirt bones of tops follow the game
-- A scene that cannot be read is kept instead of being overwritten
-- Right-clicking a row in the Outliner selects it before its menu opens
-- Replaced clips are dimmed in the Timeline, and keys open their page
+### A Timeline for the whole scene
+
+The Timeline now shows the scene from start to finish, with a row for each character and a row for the scene's sound. Every animation is a card. Put several in a row, repeat one, let a card hold its last frame or rest before the next one starts, and move, trim, stretch and snap them by hand. A card can blend into the one before it instead of cutting. Each card has a right-click menu, and the selected card has a Card box in Properties. Animations are added by dragging them from the library onto a row. Scenes from earlier versions open with one card per character, and still open in those versions after being saved.
+
+Hold Shift while editing to push the cards that follow along with the change. Pair groups keep two partners' cards together, so moving one moves both. Bake turns a card into keys of its own, to be changed bone by bone.
+
+Double-click a card to open its animation in depth. The scene's cards stay as a strip along the top, the card's keys sit below, and the chosen bone's curves are docked underneath. New animation starts a keyed card of your own, posed with FK and IK, and it plays on the Timeline like any other card.
+
+Zoom with the slider in the corner, fit the whole scene with one click, and scroll along the bottom. The Focus switch dims every row except the selected object's. A folded row still shows its cards as a thin bar. Drags, folds, popups and menus ease in and out instead of jumping.
+
+### Sound follows the cards
+
+Sound effects and breathing follow the cards they belong to. When a card is slowed down, its sound effects stretch to the new speed and keep their pitch. Follow speed turns this off for a card whose stretched sound you don't like. Voices, breathing and scene sounds always play at their own speed.
+
+The scene sound track holds music, ambience and sound cards, with fades and volume. Take them from the game's lists or import your own WAV and Ogg files.
+
+### Dressing a character
+
+Outfit (coordinate) files can be put on a character whole or one part at a time. They are also in the Import menu. Each accessory slot can be changed on its own, without touching the others. Replace character swaps in another card, either the whole character or only the body, and keeps her place and pose.
+
+### Menus and layout
+
+The viewport, the Outliner, the Content panel and the Timeline have right-click menus. An entry that can't be used says why. The Animator panel has gone: a character's bones and IK targets are now rows in the Timeline. Play, pause and stop moved from the strip under the viewport to the other play controls. The Menu bar has an Import submenu, shows which panels are open, and has help entries. Palettes list only the tools that work. Properties pages have named tabs, hover help and reset buttons.
+
+### Fixes
+
+Clothing options, sleeves and the skirt bones of tops now follow the game. A scene that can't be read is kept, and no longer saved over. Right-clicking a row in the Outliner selects it before its menu opens.
+
+### Downloads
+
+- Windows: `Renkatsu-0.4.0-windows-x64-setup.exe`, or `Renkatsu-0.4.0-windows-x64-portable.zip`.
+- Linux: `Renkatsu-0.4.0-linux-x86_64-installer` (make it executable with `chmod +x` and run it), or `Renkatsu-0.4.0-linux-x86_64-portable.tar.gz`.
 
 ## 0.3.0 - 2026-11-25
 
