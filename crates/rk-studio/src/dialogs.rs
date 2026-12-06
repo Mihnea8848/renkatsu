@@ -104,6 +104,8 @@ pub enum Modal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pick {
     Card,
+    /// A card whose character goes into the scene once imported.
+    SceneCard,
     Project,
     /// The folder a new project goes into.
     Folder,
@@ -117,6 +119,8 @@ pub enum Pick {
     Animation,
     /// A map file to copy into the project.
     Map,
+    /// An outfit file to copy into the project.
+    Outfit,
 }
 
 /// A system file dialog that is open. It runs on a thread of its own, so
@@ -134,6 +138,7 @@ impl Picker {
         std::thread::spawn(move || {
             let mut dialog = rfd::FileDialog::new().set_title(match what {
                 Pick::Card => "Import card",
+                Pick::SceneCard => "Character from a card",
                 Pick::Project => "Open project",
                 Pick::Folder => "Project location",
                 Pick::Icon => "Project icon",
@@ -141,12 +146,14 @@ impl Picker {
                 Pick::Package => "Install package",
                 Pick::Animation => "Import animations",
                 Pick::Map => "Import map",
+                Pick::Outfit => "Import outfit",
             });
             if let Some(dir) = start.filter(|d| d.is_dir()) {
                 dialog = dialog.set_directory(dir);
             }
             let picked = match what {
-                Pick::Card => dialog.add_filter("Koikatsu cards", &["png"]).pick_file(),
+                Pick::Card | Pick::SceneCard => dialog.add_filter("Koikatsu cards", &["png"]).pick_file(),
+                Pick::Outfit => dialog.add_filter("Koikatsu outfits", &["png"]).pick_file(),
                 Pick::Project => dialog
                     .add_filter("Renkatsu projects", &[crate::project::EXTENSION])
                     .pick_file(),

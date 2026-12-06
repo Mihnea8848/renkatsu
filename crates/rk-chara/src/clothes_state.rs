@@ -20,10 +20,15 @@
 //! fully on, and only while the character's own switch for it is on, as
 //! CharaStudio's State panel sets that switch.
 //!
-//! Not followed: the rest of `UpdateVisible` that is not clothing, the
-//! accessory options of a piece (`DrawOption`) and its sleeves
-//! (`DrawSode`), which follow the outfit and not the state, and the
-//! switching of the top's skirt bones (`DB_SKIRT_TOP`).
+//! Three more parts of `UpdateVisible` are applied with the states, though
+//! they do not follow them: `DrawOption` shows the option objects of each
+//! piece (`objOpt01`, `objOpt02`) as the outfit's `hideOpt` flags say,
+//! `DrawSode` shows the one of the top's three sleeve lists its
+//! `sleevesType` picks, and the top's skirt bones (`DB_SKIRT_TOP` and those
+//! of its first two parts) run only while no bottom with skirt bones of
+//! its own is worn, or that bottom is fully off.
+//!
+//! Not followed: the rest of `UpdateVisible` that is not clothing.
 
 use crate::scene::{Instance, Scene};
 
@@ -388,6 +393,33 @@ pub struct Rig {
     /// the `rendNormal01` to `03` of the piece `UpdateClothesSiru` picks
     /// for that kind.
     liquid: [Vec<usize>; KINDS],
+    /// `DrawOption`: for each kind, the objects in `objOpt01` and
+    /// `objOpt02` of the piece's `ChaClothesComponent`, and whether each
+    /// list is shown.
+    options: [[Vec<usize>; 2]; KINDS],
+    options_shown: [[bool; 2]; KINDS],
+    /// `DrawSode`: the objects in the top's `objSleeves01` to `03`, and
+    /// the top's `sleevesType`.
+    sleeves: [Vec<usize>; 3],
+    sleeves_type: i32,
+    /// The `db_skirt` objects of the top and of its first two parts
+    /// (`DB_SKIRT_TOP`, `DB_SKIRT_TOPA`, `DB_SKIRT_TOPB`).
+    skirt_top: Vec<usize>,
+    /// The bottom's `db_skirt` (`DB_SKIRT_BOT`), which is only looked at.
+    skirt_bottom: Option<usize>,
+}
+
+/// `DrawOption`'s two flags for a kind, from the outfit worn: the piece's
+/// own `hideOpt`, except for the bra and the shorts, which take the
+/// outfit's `hideBraOpt` and `hideShortsOpt`. A flag the card lacks is
+/// false (`ChaFileClothes` makes the arrays `new bool[2]`), so shown.
+pub fn options_shown(kind: usize, clothes: &rk_card::Clothes) -> [bool; 2] {
+    let hide: &[bool] = match kind {
+        BRA => &clothes.hide_bra_opt,
+        SHORTS => &clothes.hide_shorts_opt,
+        _ => clothes.parts.get(kind).map_or(&[], |p| &p.hide_opt),
+    };
+    [0, 1].map(|i| !hide.get(i).copied().unwrap_or(false))
 }
 
 impl Rig {
@@ -410,10 +442,12 @@ impl Rig {
                     slot.extend(find(name));
                 }
                 self.worn.top_has_bottom = find("n_bot_a").is_some();
+                self.skirt_top.extend(find("db_skirt"));
             }
             BOTTOM => {
                 self.bottom = ["n_bot_a", "n_bot_b", "n_top_a", "n_top_b"].map(find);
                 self.worn.bottom_has_top = self.bottom[2].is_some();
+                self.skirt_bottom = find("db_skirt");
             }
             BRA => {
                 self.bra = ["n_top_a", "n_top_b", "n_bot_a", "n_bot_b"].map(find);
@@ -435,6 +469,21 @@ impl Rig {
         self.liquid[kind].extend(renderers);
     }
 
+    /// Notes what `DrawOption` switches on a loaded piece: the objects of
+    /// its `objOpt01` and `objOpt02`, and the outfit's flags for them
+    /// (`options_shown`).
+    pub fn add_options(&mut self, kind: usize, objects: [Vec<usize>; 2], shown: [bool; 2]) {
+        self.options[kind] = objects;
+        self.options_shown[kind] = shown;
+    }
+
+    /// Notes what `DrawSode` switches on the top: the objects of its
+    /// `objSleeves01` to `03`, and the top's `sleevesType`.
+    pub fn add_sleeves(&mut self, objects: [Vec<usize>; 3], sleeves_type: i32) {
+        self.sleeves = objects;
+        self.sleeves_type = sleeves_type;
+    }
+
     /// Every renderer that takes the liquid levels.
     pub fn liquid_renderers(&self) -> Vec<usize> {
         self.liquid.iter().flatten().copied().collect()
@@ -445,6 +494,10 @@ impl Rig {
         self.parts.push(inst.root);
         for (slot, name) in self.top.iter_mut().zip(["n_top_a", "n_top_b"]) {
             slot.extend(scene.find(inst.root, name));
+        }
+        // `ChaReference` looks for `db_skirt` in parts A and B only.
+        if part < 2 {
+            self.skirt_top.extend(scene.find(inst.root, "db_skirt"));
         }
         if part == 0 {
             self.add_alpha(scene, inst, &["o_inner_a", "o_inner_b"]);
@@ -514,6 +567,22 @@ impl Rig {
         named(&mut out, &self.shorts, "S_UWB_", &["B_DEF", "B_NUGE", "B_NUGE2"]);
         named(&mut out, &self.pantyhose, "S_PANST_", &["DEF", "NUGE"]);
         out.extend(self.son_node.map(|n| ("S_Son".to_owned(), n)));
+        for (kind, lists) in self.options.iter().enumerate() {
+            for (list, nodes) in lists.iter().enumerate() {
+                for (i, &node) in nodes.iter().enumerate() {
+                    out.push((format!("objOpt0{}[{}]#{i}", list + 1, KIND[kind]), node));
+                }
+            }
+        }
+        for (list, nodes) in self.sleeves.iter().enumerate() {
+            for (i, &node) in nodes.iter().enumerate() {
+                out.push((format!("objSleeves0{}#{i}", list + 1), node));
+            }
+        }
+        for (i, &node) in self.skirt_top.iter().enumerate() {
+            out.push((format!("DB_SKIRT_TOP#{i}"), node));
+        }
+        out.extend(self.skirt_bottom.map(|n| ("DB_SKIRT_BOT".to_owned(), n)));
         out.into_iter()
             .map(|(name, node)| (name, scene.nodes[node].active))
             .collect()
@@ -562,6 +631,26 @@ impl Rig {
             set(*node, on);
         }
         set(self.son_node, shown.son);
+        // `DrawOption` and `DrawSode` follow the outfit, whatever the
+        // states; an option under a hidden object stays hidden.
+        for (lists, flags) in self.options.iter().zip(self.options_shown) {
+            for (nodes, on) in lists.iter().zip(flags) {
+                for &node in nodes {
+                    set(Some(node), on);
+                }
+            }
+        }
+        for (sleeves_type, nodes) in self.sleeves.iter().enumerate() {
+            for &node in nodes {
+                set(Some(node), self.sleeves_type == sleeves_type as i32);
+            }
+        }
+        // The end of `UpdateVisible`: the top's skirt bones run only while
+        // no bottom with its own is worn, or that bottom is fully off.
+        let skirt_top = self.skirt_bottom.is_none() || states[BOTTOM] == OFF;
+        for &node in &self.skirt_top {
+            set(Some(node), skirt_top);
+        }
     }
 
     /// `ChangeAlphaMask` for the top's state.
@@ -961,5 +1050,129 @@ mod tests {
         rig.apply(&mut scene, &states);
         assert_eq!(active(&scene, &top), [true, true, false, true, false]);
         assert_eq!(alpha(&scene, &body, "o_body_a"), Some([1.0, 1.0]));
+    }
+
+    #[test]
+    fn bra_and_shorts_options_come_from_the_outfit() {
+        let part = |hide: &[bool]| rk_card::ClothesPart {
+            hide_opt: hide.to_vec(),
+            ..Default::default()
+        };
+        let clothes = rk_card::Clothes {
+            parts: vec![
+                part(&[false, true]),
+                part(&[true, true]),
+                part(&[true, true]),
+                part(&[true, true]),
+                part(&[]),
+            ],
+            hide_bra_opt: vec![true, false],
+            hide_shorts_opt: vec![false, true],
+            ..Default::default()
+        };
+        assert_eq!(options_shown(TOP, &clothes), [true, false]);
+        assert_eq!(options_shown(BOTTOM, &clothes), [false, false]);
+        // The bra's and the shorts' own flags are not used.
+        assert_eq!(options_shown(BRA, &clothes), [false, true]);
+        assert_eq!(options_shown(SHORTS, &clothes), [true, false]);
+        // Flags an old card lacks are false, so the options show.
+        assert_eq!(options_shown(GLOVES, &clothes), [true, true]);
+        assert_eq!(options_shown(SOCKS, &clothes), [true, true]);
+        assert_eq!(options_shown(BRA, &rk_card::Clothes::default()), [true, true]);
+    }
+
+    #[test]
+    fn options_and_sleeves_follow_the_outfit_not_the_states() {
+        let mut scene = Scene::default();
+        let top_node = scene.add_node("BodyTop", None, Trs::default());
+        let top = prefab(
+            &mut scene,
+            top_node,
+            "ct_top",
+            &["n_top_a", "opt_a", "opt_b", "sode_0", "sode_1", "sode_2"],
+        );
+        let socks = prefab(&mut scene, top_node, "ct_socks", &["opt_a", "opt_b"]);
+        let node = |inst: &Instance, name: &str| scene.find(inst.root, name).unwrap();
+        let (t_a, t_b) = (node(&top, "opt_a"), node(&top, "opt_b"));
+        let sode = ["sode_0", "sode_1", "sode_2"].map(|n| node(&top, n));
+        let (s_a, s_b) = (node(&socks, "opt_a"), node(&socks, "opt_b"));
+        let mut rig = Rig::new(false);
+        rig.worn.state_type[TOP] = Some(0);
+        rig.worn.state_type[SOCKS] = Some(1);
+        rig.add_piece(&scene, TOP, &top);
+        rig.add_piece(&scene, SOCKS, &socks);
+        rig.add_options(TOP, [vec![t_a], vec![t_b]], [true, false]);
+        rig.add_options(SOCKS, [vec![s_a], vec![s_b]], [false, false]);
+        rig.add_sleeves(sode.map(|n| vec![n]), 1);
+
+        let active =
+            |scene: &Scene, nodes: &[usize]| -> Vec<bool> { nodes.iter().map(|&n| scene.nodes[n].active).collect() };
+        let mut states = [ON; KINDS];
+        rig.apply_visibility(&mut scene, &states);
+        assert_eq!(active(&scene, &[t_a, t_b, s_a, s_b]), [true, false, false, false]);
+        // The sleeve type picks one of the three lists.
+        assert_eq!(active(&scene, &sode), [false, true, false]);
+        // A state change leaves them as the outfit says; the option under
+        // a hidden piece stays hidden through the piece.
+        states[TOP] = HALF;
+        states[SOCKS] = OFF;
+        rig.apply_visibility(&mut scene, &states);
+        assert_eq!(active(&scene, &[t_a, t_b, s_a, s_b]), [true, false, false, false]);
+        assert_eq!(active(&scene, &sode), [false, true, false]);
+        assert!(!scene.nodes[socks.root].active);
+        // Sleeve type 0 and 2, and a type out of range shows none.
+        for (t, want) in [(0, [true, false, false]), (2, [false, false, true]), (3, [false; 3])] {
+            rig.add_sleeves(sode.map(|n| vec![n]), t);
+            rig.apply_visibility(&mut scene, &states);
+            assert_eq!(active(&scene, &sode), want);
+        }
+    }
+
+    #[test]
+    fn the_tops_skirt_bones_give_way_to_the_bottoms() {
+        let mut scene = Scene::default();
+        let top_node = scene.add_node("BodyTop", None, Trs::default());
+        let top = prefab(&mut scene, top_node, "ct_top", &["n_top_a", "db_skirt"]);
+        let parts: Vec<Instance> = (0..3)
+            .map(|k| {
+                prefab(
+                    &mut scene,
+                    top_node,
+                    &format!("ct_top_parts_{k}"),
+                    &["n_top_a", "db_skirt"],
+                )
+            })
+            .collect();
+        let bottom = prefab(&mut scene, top_node, "ct_bot", &["n_bot_a", "db_skirt"]);
+        let skirt = |inst: &Instance| scene.find(inst.root, "db_skirt").unwrap();
+        let tops = [skirt(&top), skirt(&parts[0]), skirt(&parts[1])];
+        let (part_c, bot) = (skirt(&parts[2]), skirt(&bottom));
+        let mut rig = Rig::new(false);
+        rig.worn.state_type[TOP] = Some(0);
+        rig.worn.state_type[BOTTOM] = Some(2);
+        rig.add_piece(&scene, TOP, &top);
+        for (k, part) in parts.iter().enumerate() {
+            rig.add_part(&scene, k, part);
+        }
+        let active =
+            |scene: &Scene, nodes: &[usize]| -> Vec<bool> { nodes.iter().map(|&n| scene.nodes[n].active).collect() };
+
+        // No bottom with skirt bones: the top's run.
+        rig.apply_visibility(&mut scene, &[ON; KINDS]);
+        assert_eq!(active(&scene, &tops), [true; 3]);
+
+        rig.add_piece(&scene, BOTTOM, &bottom);
+        let mut states = [ON; KINDS];
+        for state in [ON, HALF, HALF_2] {
+            states[BOTTOM] = state;
+            rig.apply_visibility(&mut scene, &states);
+            assert_eq!(active(&scene, &tops), [false; 3], "bottom state {state}");
+            // The bottom's own are never switched, and part C has none.
+            assert!(scene.nodes[bot].active && scene.nodes[part_c].active);
+        }
+        states[BOTTOM] = OFF;
+        rig.apply_visibility(&mut scene, &states);
+        assert_eq!(active(&scene, &tops), [true; 3]);
+        assert!(scene.nodes[part_c].active);
     }
 }

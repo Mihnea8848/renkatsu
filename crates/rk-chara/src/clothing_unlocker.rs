@@ -81,3 +81,49 @@ mod tests {
         assert_eq!(info_int(false, "Coordinate", Some(2)), Some(2));
     }
 }
+
+/// An outfit file's flag into outfit `m.outfit` (`OnCoordinateBeingLoaded`:
+/// false, then the file's `ClothingUnlockedCoordinate`).
+pub fn set_outfit(card: &mut ExtData, file: &ExtData, m: &crate::coordinate_file::Merge) {
+    use crate::coordinate_file::{put_nested, set_numbered, version_of};
+    let theirs = file
+        .get(KEY)
+        .and_then(|p| p.data.get("ClothingUnlockedCoordinate"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let ours = card.get(KEY).and_then(|p| p.nested("ClothingUnlocked"));
+    if ours.is_none() && !theirs {
+        return;
+    }
+    let mut table = ours.unwrap_or(Value::Map(Vec::new()));
+    set_numbered(&mut table, m.outfit, Some(Value::Boolean(theirs)));
+    put_nested(card, KEY, version_of(file, KEY, 0), "ClothingUnlocked", Some(table));
+}
+
+#[cfg(test)]
+mod outfit_tests {
+    use super::*;
+    use rk_card::PluginData;
+
+    #[test]
+    fn the_flag_follows_the_file() {
+        let mut p = PluginData::default();
+        p.data.insert("ClothingUnlockedCoordinate".into(), Value::Boolean(true));
+        let mut file = ExtData::new();
+        file.insert(KEY.into(), p);
+        let m = crate::coordinate_file::Merge {
+            outfit: 2,
+            outfits: 3,
+            whole: true,
+            clothes: [true; 9],
+            moves: vec![],
+        };
+        let mut card = ExtData::new();
+        set_outfit(&mut card, &file, &m);
+        assert!(unlocked(&card, 2));
+        assert!(!unlocked(&card, 0));
+        // A file without the flag locks the outfit again.
+        set_outfit(&mut card, &ExtData::new(), &m);
+        assert!(!unlocked(&card, 2));
+    }
+}

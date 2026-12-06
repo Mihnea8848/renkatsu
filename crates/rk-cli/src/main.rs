@@ -14,10 +14,12 @@ mod card;
 mod compare;
 mod custom_package;
 mod map;
+mod outfit;
 mod package;
 mod pose;
 mod reference;
 mod render;
+mod sound;
 mod state;
 mod ui;
 mod vfs;
@@ -62,6 +64,30 @@ enum Cmd {
     Card {
         #[command(subcommand)]
         cmd: CardCmd,
+    },
+    /// Put an outfit file on a card's outfit and print what the outfit
+    /// holds before and after.
+    Outfit {
+        card: PathBuf,
+        file: PathBuf,
+        /// The card's outfit that takes the file.
+        #[arg(long, default_value_t = 0)]
+        outfit: usize,
+        /// Only these garments, in the game's order from 0 (top).
+        #[arg(long, value_delimiter = ',')]
+        clothes: Option<Vec<usize>>,
+        /// Only these accessory slots of the file, from 0.
+        #[arg(long, value_delimiter = ',')]
+        slots: Option<Vec<usize>>,
+        /// No accessories.
+        #[arg(long)]
+        no_accessories: bool,
+        /// Accessories go to free slots instead of replacing.
+        #[arg(long)]
+        add: bool,
+        /// Hair accessories stay in their slots (opens the game).
+        #[arg(long)]
+        keep_hair: bool,
     },
     /// Scan the game folder and all zipmods, and print a summary.
     Index,
@@ -361,10 +387,85 @@ enum Cmd {
         #[command(subcommand)]
         cmd: BundleCmd,
     },
+    /// Decode the game's sounds.
+    Sound {
+        #[command(subcommand)]
+        cmd: SoundCmd,
+    },
     /// Build, install and check packages such as Starter Content.
     Package {
         #[command(subcommand)]
         cmd: PackageCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum SoundCmd {
+    /// Write one audio clip of a bundle as a 16-bit WAV file, to listen
+    /// to it.
+    Decode {
+        /// The bundle's path below `abdata`, such as
+        /// `sound/data/se/h/00/00_00.unity3d`.
+        bundle: String,
+        /// The clip's name, such as `khse_04`.
+        clip: String,
+        out: PathBuf,
+    },
+    /// Play an H animation of CharaStudio's list on a silent engine and
+    /// list the sound effects its position's list fires, with their times;
+    /// with `-o`, also write what sounds as a WAV file.
+    Cues {
+        /// The animation, as GROUP/CATEGORY/NUMBER of `rk animation list`.
+        animation: String,
+        /// How many seconds to play.
+        #[arg(long, default_value_t = 10.0)]
+        seconds: f32,
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+    /// List CharaStudio's voice library, or play a play list of its lines
+    /// as its voice player does, on a silent engine, with the mouth's open
+    /// rate; with `-o`, also write what sounds as a WAV file.
+    Voices {
+        /// The lines, each as GROUP/CATEGORY/NUMBER; none lists the
+        /// groups and categories.
+        lines: Vec<String>,
+        /// The card's voice pitch slider, 0 to 1.
+        #[arg(long, default_value_t = 0.5)]
+        voice_rate: f32,
+        /// What the list does after a line: none, all or one.
+        #[arg(long, default_value = "none")]
+        repeat: String,
+        /// How many seconds to play; by default until the list ends.
+        #[arg(long)]
+        seconds: Option<f32>,
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+    /// Play the female half of H animations of CharaStudio's list on a
+    /// silent engine, one after the other, and list the breaths her voice
+    /// picks by state, with the position's sound effects; with `-o`, also
+    /// write what sounds as a WAV file.
+    Breath {
+        /// The animations, each as GROUP/CATEGORY/NUMBER, played for an
+        /// equal share of the time.
+        animations: Vec<String>,
+        /// The personality's number.
+        #[arg(long, default_value_t = 0, allow_hyphen_values = true)]
+        personality: i64,
+        /// first-time, inexperienced, experienced or very.
+        #[arg(long, default_value = "experienced")]
+        experience: String,
+        /// The card's voice pitch slider, 0 to 1.
+        #[arg(long, default_value_t = 0.5)]
+        voice_rate: f32,
+        #[arg(long, default_value_t = 10.0)]
+        seconds: f32,
+        /// Repeats a run's random picks.
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        #[arg(short, long)]
+        out: Option<PathBuf>,
     },
 }
 
@@ -604,7 +705,57 @@ fn main() -> Result<()> {
         Cmd::Card {
             cmd: CardCmd::Dump { path, ext },
         } => card::dump(&path, ext),
+        Cmd::Outfit {
+            card,
+            file,
+            outfit,
+            clothes,
+            slots,
+            no_accessories,
+            add,
+            keep_hair,
+        } => outfit::run(&card, &file, outfit, clothes, slots, no_accessories, add, keep_hair),
         Cmd::Index => vfs::index(),
+        Cmd::Sound {
+            cmd: SoundCmd::Decode { bundle, clip, out },
+        } => sound::decode(&bundle, &clip, &out),
+        Cmd::Sound {
+            cmd: SoundCmd::Cues {
+                animation,
+                seconds,
+                out,
+            },
+        } => sound::cues(&animation, seconds, out.as_deref()),
+        Cmd::Sound {
+            cmd:
+                SoundCmd::Voices {
+                    lines,
+                    voice_rate,
+                    repeat,
+                    seconds,
+                    out,
+                },
+        } => sound::voices(&lines, voice_rate, &repeat, seconds, out.as_deref()),
+        Cmd::Sound {
+            cmd:
+                SoundCmd::Breath {
+                    animations,
+                    personality,
+                    experience,
+                    voice_rate,
+                    seconds,
+                    seed,
+                    out,
+                },
+        } => sound::breath(
+            &animations,
+            personality,
+            &experience,
+            voice_rate,
+            seconds,
+            seed,
+            out.as_deref(),
+        ),
         Cmd::Package { cmd } => match cmd {
             PackageCmd::StarterCharacters { out, list, part_size } => {
                 package::starter_characters(&out, list, part_size.map(|mb| mb * 1024 * 1024))

@@ -2,6 +2,26 @@
 # The format is described in README.md, beside this file.
 
 [[post]]
+date = 2026-12-06
+title = "Renkatsu has sound"
+author = "Mihnea8848"
+summary = "The game's own sounds play in the studio: animation sounds, voices with lip sync and breathing, all placed on the Timeline."
+body = """
+Renkatsu has sound now. The game's own sounds play in the studio, decoded straight from your game files, so nothing is re-encoded and nothing is copied out of them.
+
+Animations bring their sound effects with them, placed by the game's own rules, and they show on a Sound row in the Timeline. Characters have voices from CharaStudio's library, with lip sync, and breathing that follows what the animation is doing. Voice lines are placed on the Timeline like any other key, and they have English names, so you can find the one you mean without guessing.
+
+The play menu, the three dots beside the play controls, has a switch for the scene's sounds and the volumes, and the sound output. Sounds and voices have volumes of their own, so the voices can be turned down without losing the rest.
+
+People without the game will get the sounds as an optional download later, the way Starter Content works for the rest.
+
+Three smaller things came with it. An outfit file, a coordinate, can be put on a character whole or by part. Accessories can be changed one slot at a time. And a character can be replaced by another card, entire or only the body, and she keeps her place and her pose.
+"""
+pictures = [
+    { file = "images/2026-12-06-sound-menu.jpg", caption = "The sound switch and volumes in the play menu", after = 2 },
+]
+
+[[post]]
 date = 2026-11-25
 title = "A new Properties panel"
 author = "Mihnea8848"

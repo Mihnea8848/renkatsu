@@ -7,7 +7,7 @@
 use crate::index::{norm, BundleLoc, Index};
 use anyhow::{anyhow, Context, Result};
 use parking_lot::Mutex;
-use rk_unityfs::objects::Texture2D;
+use rk_unityfs::objects::{AudioClip, Texture2D};
 use rk_unityfs::objects::{ShaderPass, ShaderProp};
 use rk_unityfs::{class, Bundle, ObjectInfo, PPtr, SerializedFile, UObject, UValue};
 use std::collections::HashMap;
@@ -19,6 +19,8 @@ pub struct AssetFile {
     pub vpath: String,
     pub sf: SerializedFile,
     container: Arc<Bundle>,
+    /// Where the bundle is, for the files stored beside it.
+    loc: BundleLoc,
 }
 
 pub struct LoadedBundle {
@@ -212,6 +214,7 @@ impl Assets {
                 vpath: vpath.to_string(),
                 sf,
                 container: bundle.clone(),
+                loc: loc.clone(),
             }));
         }
         let mut names: HashMap<String, Vec<(usize, i64)>> = HashMap::new();
@@ -347,6 +350,84 @@ impl Assets {
             }
         };
         Ok((tex, raw))
+    }
+
+    /// Reads an AudioClip and its sample data as stored: an FSB5 bank, or
+    /// the Ogg stream a few mods put there. The data is in a node of the
+    /// same bundle (`archive:/CAB-…/CAB-….resource`, as voices are) or in
+    /// the `.resource` file beside the bundle (`../abdata/….resource`, as
+    /// effects and music are).
+    pub fn audio_bytes(&self, obj: &ObjRef) -> Result<(AudioClip, Vec<u8>)> {
+        let clip = AudioClip::read(&obj.read()?)?;
+        let r = clip
+            .resource
+            .as_ref()
+            .ok_or_else(|| anyhow!("audio clip {} holds no samples", clip.name))?;
+        let bytes = if r.path.starts_with("archive:") {
+            let node = obj
+                .file
+                .container
+                .node(r.file_name())
+                .ok_or_else(|| anyhow!("audio clip {}: {} not in bundle", clip.name, r.path))?;
+            obj.file.container.read_range(node.offset + r.offset, r.size)?
+        } else {
+            self.beside(&obj.file, &r.path, r.offset, r.size)
+                .with_context(|| format!("audio clip {}", clip.name))?
+        };
+        Ok((clip, bytes))
+    }
+
+    /// Bytes of a file stored beside a bundle, such as its `.resource`:
+    /// by the path below `abdata` the object names, else by its file name
+    /// in the bundle's own folder.
+    fn beside(&self, file: &AssetFile, source: &str, offset: u64, size: u64) -> Result<Vec<u8>> {
+        use std::io::{Seek, SeekFrom};
+        let source = source.replace('\\', "/");
+        let below = source
+            .to_lowercase()
+            .find("abdata/")
+            .map(|i| source[i + "abdata/".len()..].to_owned());
+        let name = source.rsplit('/').next().unwrap_or(&source);
+        let swap_name = |path: &str| match path.rsplit_once('/') {
+            Some((dir, _)) => format!("{dir}/{name}"),
+            None => name.to_owned(),
+        };
+        let loc = &file.loc;
+        let mut bytes = vec![0u8; size as usize];
+        match loc.mod_idx {
+            None => {
+                let root = self
+                    .index
+                    .roots
+                    .get(loc.root as usize)
+                    .ok_or_else(|| anyhow!("{} is in a folder that is not indexed", file.vpath))?;
+                let path = below
+                    .map(|b| root.join(b))
+                    .filter(|p| p.is_file())
+                    .unwrap_or_else(|| root.join(swap_name(&loc.path)));
+                let mut f = std::fs::File::open(&path).with_context(|| format!("opening {}", path.display()))?;
+                f.seek(SeekFrom::Start(offset))?;
+                f.read_exact(&mut bytes)
+                    .with_context(|| format!("reading {}", path.display()))?;
+            }
+            Some(m) => {
+                let zip_path = self.index.game_dir.join(&self.index.mods[m as usize].path);
+                let mut zip = zip::ZipArchive::new(std::fs::File::open(&zip_path)?)?;
+                // The entry the object names, under the folder the bundle's
+                // virtual path starts in, else beside the bundle.
+                let by_vpath = below.and_then(|b| {
+                    let at = loc.path.to_lowercase().rfind(&file.vpath)?;
+                    Some(format!("{}{b}", &loc.path[..at]))
+                });
+                let entry_name = by_vpath
+                    .filter(|n| zip.index_for_name(n).is_some())
+                    .unwrap_or_else(|| swap_name(&loc.path));
+                let mut entry = zip.by_name(&entry_name)?;
+                std::io::copy(&mut (&mut entry).take(offset), &mut std::io::sink())?;
+                entry.read_exact(&mut bytes)?;
+            }
+        }
+        Ok(bytes)
     }
 
     /// Reads a Texture2D and decodes it to RGBA8 (rows bottom-up).

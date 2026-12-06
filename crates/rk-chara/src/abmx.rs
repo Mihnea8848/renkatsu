@@ -135,3 +135,187 @@ pub fn apply(
         local.pos = local.pos * data.length + data.position;
     }
 }
+
+fn mods_of(e: &mut Value) -> Option<&mut Vec<Value>> {
+    match e {
+        Value::Array(a) => match a.get_mut(1) {
+            Some(Value::Array(mods)) => Some(mods),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A modifier that changes nothing (`BoneModifierData.Clear`).
+fn cleared() -> Value {
+    let v3 = |x: f64| Value::Array(vec![x.into(), x.into(), x.into()]);
+    Value::Array(vec![v3(1.0), 1.0.into(), v3(0.0), v3(0.0)])
+}
+
+/// An outfit file's modifiers into outfit `m.outfit`, as
+/// `BoneController.OnCoordinateBeingLoaded` does: the outfit's entry of
+/// every per-outfit modifier is cleared, then each of the file's modifiers
+/// is made per-outfit (`MakeCoordinateSpecific`, copying its shared value
+/// to every outfit) and given the file's value for this outfit. Modifiers
+/// every outfit shares and the file does not name stay.
+pub fn set_outfit(card: &mut ExtData, file: &ExtData, m: &crate::coordinate_file::Merge) {
+    let theirs = crate::body_only::bone_entries(file.get(KEY));
+    let mut ours = crate::body_only::bone_entries(card.get(KEY));
+    if theirs.is_empty() && ours.is_empty() {
+        return;
+    }
+    let key = |e: &Value| -> Option<(String, i64)> {
+        let a = e.as_array()?;
+        Some((
+            a.first()?.as_str()?.to_owned(),
+            a.get(2).and_then(Value::as_i64).unwrap_or(0),
+        ))
+    };
+    for e in &mut ours {
+        if let Some(mods) = mods_of(e).filter(|mods| mods.len() > 1) {
+            if let Some(slot) = mods.get_mut(m.outfit) {
+                *slot = cleared();
+            }
+        }
+    }
+    let count = m.outfits.max(m.outfit + 1);
+    for e in theirs {
+        let (Some((bone, location)), Some(value)) = (
+            key(&e),
+            e.as_array()
+                .and_then(|a| a.get(1))
+                .and_then(Value::as_array)
+                .and_then(|m| m.first())
+                .cloned(),
+        ) else {
+            continue;
+        };
+        let at = match ours
+            .iter()
+            .position(|o| key(o).as_ref() == Some(&(bone.clone(), location)))
+        {
+            Some(at) => at,
+            None => {
+                ours.push(Value::Array(vec![
+                    bone.as_str().into(),
+                    Value::Array(vec![cleared()]),
+                    location.into(),
+                ]));
+                ours.len() - 1
+            }
+        };
+        if let Some(mods) = mods_of(&mut ours[at]) {
+            if mods.len() <= 1 {
+                let shared = mods.first().cloned().unwrap_or_else(cleared);
+                *mods = vec![shared; count];
+            }
+            if mods.len() <= m.outfit {
+                mods.resize(m.outfit + 1, cleared());
+            }
+            mods[m.outfit] = value;
+        }
+    }
+    let version = crate::coordinate_file::version_of(file, KEY, 3).max(card.get(KEY).map_or(0, |p| p.version));
+    let data = card.entry(KEY.into()).or_insert_with(|| rk_card::PluginData {
+        version,
+        ..Default::default()
+    });
+    data.data
+        .insert("boneData".into(), crate::coordinate_file::encode(&Value::Array(ours)));
+}
+
+#[cfg(test)]
+mod outfit_tests {
+    use super::*;
+    use crate::coordinate_file::{encode, Merge};
+    use rk_card::PluginData;
+
+    fn modifier(scale: f64) -> Value {
+        let v3 = |x: f64| Value::Array(vec![x.into(), x.into(), x.into()]);
+        Value::Array(vec![v3(scale), 1.0.into(), v3(0.0), v3(0.0)])
+    }
+
+    fn ext(version: i64, data: Value) -> ExtData {
+        let mut p = PluginData {
+            version,
+            ..Default::default()
+        };
+        p.data.insert("boneData".into(), encode(&data));
+        let mut ext = ExtData::new();
+        ext.insert(KEY.into(), p);
+        ext
+    }
+
+    fn entry(bone: &str, mods: Vec<Value>) -> Value {
+        Value::Array(vec![bone.into(), Value::Array(mods), 1.into()])
+    }
+
+    fn scale(mods: &[BoneModifier], bone: &str, outfit: usize) -> f32 {
+        mods.iter()
+            .find(|m| m.bone == bone)
+            .unwrap()
+            .for_outfit(outfit)
+            .unwrap()
+            .scale
+            .x
+    }
+
+    #[test]
+    fn the_files_modifiers_take_the_outfit() {
+        let card = ext(
+            3,
+            Value::Array(vec![
+                entry("cf_J_Neck", vec![modifier(2.0)]),
+                entry("cf_J_Hand_L", vec![modifier(3.0), modifier(4.0), modifier(5.0)]),
+                entry("cf_J_Foot_L", vec![modifier(6.0)]),
+            ]),
+        );
+        // A version 3 file: a list with one modifier each.
+        let file = ext(
+            3,
+            Value::Array(vec![
+                entry("cf_J_Neck", vec![modifier(9.0)]),
+                entry("cf_J_Head", vec![modifier(8.0)]),
+            ]),
+        );
+        let m = Merge {
+            outfit: 1,
+            outfits: 3,
+            whole: true,
+            clothes: [true; 9],
+            moves: vec![],
+        };
+        let mut merged = card.clone();
+        set_outfit(&mut merged, &file, &m);
+        let mods = read(&merged);
+        // Shared before, per outfit now: the others keep the old value.
+        assert_eq!(scale(&mods, "cf_J_Neck", 0), 2.0);
+        assert_eq!(scale(&mods, "cf_J_Neck", 1), 9.0);
+        assert_eq!(scale(&mods, "cf_J_Neck", 2), 2.0);
+        // A per-outfit modifier the file does not name is cleared there.
+        assert_eq!(scale(&mods, "cf_J_Hand_L", 1), 1.0);
+        assert_eq!(scale(&mods, "cf_J_Hand_L", 2), 5.0);
+        // Shared and not named: stays.
+        assert_eq!(scale(&mods, "cf_J_Foot_L", 1), 6.0);
+        // New in the file: only this outfit has it.
+        assert_eq!(scale(&mods, "cf_J_Head", 1), 8.0);
+        assert_eq!(scale(&mods, "cf_J_Head", 0), 1.0);
+
+        // A version 2 file: bone name to one modifier.
+        let old = ext(2, Value::Map(vec![("cf_J_Neck".into(), modifier(7.0))]));
+        let mut merged = card;
+        set_outfit(&mut merged, &old, &m);
+        let mods = read(&merged);
+        assert!(mods.iter().any(|b| b.bone == "cf_J_Neck" && b.location == 0));
+        assert_eq!(
+            mods.iter()
+                .find(|b| b.bone == "cf_J_Neck" && b.location == 0)
+                .unwrap()
+                .for_outfit(1)
+                .unwrap()
+                .scale
+                .x,
+            7.0
+        );
+    }
+}

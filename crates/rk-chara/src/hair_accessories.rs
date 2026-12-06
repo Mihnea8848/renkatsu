@@ -136,3 +136,94 @@ mod tests {
         assert!((got[1] - 0.2).abs() < 1e-6);
     }
 }
+
+/// An outfit file's settings into outfit `m.outfit`. A whole load replaces
+/// the outfit's table when the file has one (`OnCoordinateBeingLoaded`
+/// leaves it otherwise); a partial load moves each slot's settings with
+/// its accessory (CoordinateLoadOption's `CopyHairAcc`).
+pub fn set_outfit(card: &mut ExtData, file: &ExtData, m: &crate::coordinate_file::Merge) {
+    use crate::coordinate_file::{numbered, put_nested, set_numbered, version_of};
+    let theirs = file.get(KEY).and_then(|p| p.nested("CoordinateHairAccessories"));
+    let mut table = card
+        .get(KEY)
+        .and_then(|p| p.nested("HairAccessories"))
+        .unwrap_or(Value::Map(Vec::new()));
+    let slots = if m.whole {
+        match theirs {
+            Some(t) => t,
+            None => return,
+        }
+    } else {
+        let mut now = numbered(&table, m.outfit).cloned().unwrap_or(Value::Map(Vec::new()));
+        for &(_, to) in &m.moves {
+            set_numbered(&mut now, to, None);
+        }
+        for &(from, to) in &m.moves {
+            if let Some(info) = theirs.as_ref().and_then(|t| numbered(t, from)) {
+                set_numbered(&mut now, to, Some(info.clone()));
+            }
+        }
+        now
+    };
+    if card.get(KEY).is_none() && slots.as_map().is_none_or(|s| s.is_empty()) {
+        return;
+    }
+    set_numbered(&mut table, m.outfit, Some(slots));
+    put_nested(card, KEY, version_of(file, KEY, 0), "HairAccessories", Some(table));
+}
+
+#[cfg(test)]
+mod outfit_tests {
+    use super::*;
+    use crate::coordinate_file::{encode, Merge};
+    use rk_card::PluginData;
+
+    fn info(length: f64) -> Value {
+        Value::Map(vec![("HairLength".into(), length.into())])
+    }
+
+    fn ext(field: &str, v: Value) -> ExtData {
+        let mut p = PluginData::default();
+        p.data.insert(field.into(), encode(&v));
+        let mut ext = ExtData::new();
+        ext.insert(KEY.into(), p);
+        ext
+    }
+
+    #[test]
+    fn settings_follow_their_accessory() {
+        let outfit0 = Value::Map(vec![(Value::from(2), info(0.1)), (Value::from(4), info(0.2))]);
+        let card = ext("HairAccessories", Value::Map(vec![(Value::from(0), outfit0)]));
+        let file = ext(
+            "CoordinateHairAccessories",
+            Value::Map(vec![(Value::from(0), info(0.7))]),
+        );
+        let mut partial = card.clone();
+        let m = Merge {
+            outfit: 0,
+            outfits: 1,
+            whole: false,
+            clothes: [false; 9],
+            moves: vec![(0, 4), (1, 2)],
+        };
+        set_outfit(&mut partial, &file, &m);
+        let got = for_outfit(&partial, 0);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[&4].hair_length, 0.7);
+        // A whole load takes the file's table.
+        let mut whole = card.clone();
+        set_outfit(
+            &mut whole,
+            &file,
+            &Merge {
+                whole: true,
+                ..m.clone()
+            },
+        );
+        assert_eq!(for_outfit(&whole, 0).keys().collect::<Vec<_>>(), vec![&0]);
+        // Without the file's key the table stays.
+        let mut kept = card.clone();
+        set_outfit(&mut kept, &ExtData::new(), &Merge { whole: true, ..m });
+        assert_eq!(for_outfit(&kept, 0).len(), 2);
+    }
+}

@@ -29,6 +29,7 @@ rk-ik = { path = "crates/rk-ik" }
 rk-render = { path = "crates/rk-render" }
 rk-map = { path = "crates/rk-map" }
 rk-asset = { path = "crates/rk-asset" }
+rk-audio = { path = "crates/rk-audio", default-features = false }
 glam = "0.29"
 
 [profile.dev]

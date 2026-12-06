@@ -14,7 +14,6 @@ pub enum Kind {
     Character,
     // A character's parts and scripts are not objects of the scene model
     // yet; their looks are settled here for when they are.
-    #[allow(dead_code)]
     Outfit,
     #[allow(dead_code)]
     Accessory,

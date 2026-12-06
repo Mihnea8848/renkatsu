@@ -119,7 +119,7 @@ impl Entry {
             ),
         };
         let [override_bundle, override_controller] = over;
-        scene::Animation {
+        scene::ClipRef {
             name: self.name.clone(),
             file,
             bundle,
@@ -127,11 +127,10 @@ impl Entry {
             state,
             override_bundle,
             override_controller,
-            speed: 1.0,
-            start: 0.0,
             force_loop: false,
             options: None,
         }
+        .into()
     }
 }
 
@@ -735,6 +734,9 @@ fn preview_content(st: &State) -> Option<Content> {
     let character = |o: &scene::Object| match &o.content {
         Content::Character {
             card,
+            outfits_from,
+            accessories,
+            outfit_files,
             outfit,
             outdoor_shoes,
             clothes,
@@ -743,6 +745,15 @@ fn preview_content(st: &State) -> Option<Content> {
             ..
         } => Some(Content::Character {
             card: st.project.resolve(card),
+            outfits_from: outfits_from.as_ref().map(|f| st.project.resolve(f)),
+            accessories: accessories.clone(),
+            outfit_files: outfit_files
+                .iter()
+                .map(|f| scene::OutfitFile {
+                    file: st.project.resolve(&f.file),
+                    ..f.clone()
+                })
+                .collect(),
             outfit: *outfit,
             outdoor_shoes: *outdoor_shoes,
             simulate: true,
@@ -751,12 +762,13 @@ fn preview_content(st: &State) -> Option<Content> {
             liquid_clothes: *liquid_clothes,
             game_skirts: Vec::new(),
             skirt_kinds: Vec::new(),
-            animation: None,
+            file_animation: None,
             pose_layer: None,
             better_penetration: None,
             penetration_target: None,
             profile: None,
             light_group: None,
+            voice: None,
         }),
         _ => None,
     };
@@ -814,11 +826,8 @@ impl Importer {
             preview.playing = self.highlighted;
             preview.seconds = 0.0;
             let animation = self.highlighted.and_then(|i| self.entries.get(i)).map(Entry::reference);
-            if let Some(Content::Character { animation: worn, .. }) =
-                preview.scene.get_mut(preview.character).map(|o| &mut o.content)
-            {
-                *worn = animation.map(Box::new);
-            }
+            let sequence = &mut preview.scene.sequence;
+            sequence.set_animation(preview.character, "", 0.0, animation);
         } else {
             preview.seconds += dt;
         }
@@ -1615,7 +1624,7 @@ mod tests {
         assert_eq!(found[0].timing.unwrap().seconds, 3.0);
         assert!(matches!(found[0].from, From::File(_)));
         // What it names to a scene is the file itself.
-        assert!(found[0].reference().file.unwrap().ends_with("Spin.rkanim"));
+        assert!(found[0].reference().clip.file.unwrap().ends_with("Spin.rkanim"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

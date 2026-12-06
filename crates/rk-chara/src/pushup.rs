@@ -471,3 +471,86 @@ mod tests {
         assert_eq!(for_outfit(&ext, 0, &base()).unwrap().top, ClothData::new(base()));
     }
 }
+
+/// An outfit file's bra and top settings into outfit `m.outfit`
+/// (`OnCoordinateBeingLoaded`): the file's bra replaces the outfit's, else
+/// it stays; the file's top replaces it, else the outfit's top goes back
+/// to the default; both lose `UseAdvanced`.
+pub fn set_outfit(card: &mut ExtData, file: &ExtData, m: &crate::coordinate_file::Merge) {
+    use crate::coordinate_file::{numbered, put_nested, set_key, set_numbered, version_of};
+    let theirs = |field: &str| -> Option<Value> {
+        match file.get(KEY)?.data.get(field)? {
+            Value::Binary(b) => rmpv::decode::read_value(&mut &b[..]).ok(),
+            _ => None,
+        }
+    };
+    let (bra, top) = (theirs("PushupCoordinate_BraData"), theirs("PushupCoordinate_TopData"));
+    if card.get(KEY).is_none() && bra.is_none() && top.is_none() {
+        return;
+    }
+    let version = version_of(file, KEY, 0);
+    for (field, value) in [("Pushup_BraData", bra), ("Pushup_TopData", top)] {
+        let mut table = card
+            .get(KEY)
+            .and_then(|p| p.nested(field))
+            .unwrap_or(Value::Map(Vec::new()));
+        let kept = numbered(&table, m.outfit).cloned();
+        let entry = match (value, field) {
+            (Some(v), _) => Some(v),
+            (None, "Pushup_BraData") => kept,
+            (None, _) => None,
+        };
+        let entry = entry.map(|mut e| {
+            set_key(&mut e, "UseAdvanced", Value::Boolean(false));
+            e
+        });
+        set_numbered(&mut table, m.outfit, entry);
+        put_nested(card, KEY, version, field, Some(table));
+    }
+}
+
+#[cfg(test)]
+mod outfit_tests {
+    use super::*;
+    use crate::coordinate_file::{encode, Merge};
+    use rk_card::PluginData;
+
+    fn cloth(size: f32) -> Value {
+        Value::Map(vec![
+            ("Size".into(), Value::F32(size)),
+            ("EnablePushup".into(), Value::Boolean(true)),
+            ("UseAdvanced".into(), Value::Boolean(true)),
+        ])
+    }
+
+    fn base() -> BodyData {
+        BodyData::from_body(&[0.5; 40], 0.5, 0.5)
+    }
+
+    #[test]
+    fn the_files_settings_take_the_outfit() {
+        let mut p = PluginData::default();
+        let table = Value::Map(vec![(Value::from(0), cloth(0.1))]);
+        p.data.insert("Pushup_BraData".into(), encode(&table));
+        p.data.insert("Pushup_TopData".into(), encode(&table));
+        let mut card = ExtData::new();
+        card.insert(KEY.into(), p);
+        let mut q = PluginData::default();
+        q.data.insert("PushupCoordinate_BraData".into(), encode(&cloth(0.8)));
+        let mut file = ExtData::new();
+        file.insert(KEY.into(), q);
+        let m = Merge {
+            outfit: 0,
+            outfits: 1,
+            whole: true,
+            clothes: [true; 9],
+            moves: vec![],
+        };
+        set_outfit(&mut card, &file, &m);
+        let o = for_outfit(&card, 0, &base()).unwrap();
+        assert!((o.bra.body.size - 0.8).abs() < 1e-6);
+        assert!(!o.bra.use_advanced);
+        // No top in the file: the default made from the card's bust.
+        assert_eq!(o.top, ClothData::new(base()));
+    }
+}

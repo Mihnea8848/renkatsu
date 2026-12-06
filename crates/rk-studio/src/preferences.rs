@@ -50,9 +50,20 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
             ui.add_space(4.0);
             ui.label(RichText::new("Applies after a restart").color(t.accent));
         }
+        ui.add_space(8.0);
+        ui.label(RichText::new("Sound").font(k.bold(k.d.text)).color(t.text_bright));
+        ui.add_space(4.0);
+        sound_device(ui, st);
+        ui.add_space(8.0);
+        if ui.button("Open settings folder").clicked() {
+            open_settings_folder(st);
+        }
         let asks = |s: &crate::settings::Settings| (s.check_updates, s.show_news);
         if asks(&st.settings) != asks(&before) {
             st.fetch_feed();
+        }
+        if st.settings.audio_device != before.audio_device {
+            st.audio.set_device(st.settings.audio_device.clone());
         }
         if st.settings != before && !st.scripted {
             if let Err(e) = st.settings.save() {
@@ -61,4 +72,48 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
         }
     });
     st.preferences_open = open;
+    if !open {
+        st.audio_devices = None;
+    }
+}
+
+/// The output device sound plays through, from the devices the system
+/// had when Preferences opened.
+fn sound_device(ui: &mut egui::Ui, st: &mut State) {
+    let devices = st.audio_devices.get_or_insert_with(rk_audio::output_devices).clone();
+    let chosen = &mut st.settings.audio_device;
+    let shown = match chosen {
+        None => "System default".to_owned(),
+        Some(id) => devices
+            .iter()
+            .find(|d| &d.id == id)
+            .map_or_else(|| id.clone(), |d| d.name.clone()),
+    };
+    ui.horizontal(|ui| {
+        ui.label("Output");
+        egui::ComboBox::from_id_salt("sound output")
+            .selected_text(shown)
+            .width(300.0)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(chosen, None, "System default");
+                for d in &devices {
+                    ui.selectable_value(chosen, Some(d.id.clone()), &d.name);
+                }
+            });
+    });
+}
+
+/// Shows the folder the settings file is kept in, made first when
+/// nothing was saved yet.
+fn open_settings_folder(st: &mut State) {
+    let Some(dir) = crate::settings::Settings::path().and_then(|p| p.parent().map(|d| d.to_path_buf())) else {
+        st.log.error("No settings folder on this system");
+        return;
+    };
+    let opened = std::fs::create_dir_all(&dir)
+        .map_err(anyhow::Error::from)
+        .and_then(|()| crate::content::reveal(&dir));
+    if let Err(e) = opened {
+        st.log.error(format!("Could not open {}: {e:#}", dir.display()));
+    }
 }

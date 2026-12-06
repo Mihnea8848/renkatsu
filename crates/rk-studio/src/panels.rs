@@ -26,18 +26,16 @@ pub enum Panel {
     Content,
     Console,
     Timeline,
-    Animator,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 7] = [
+    pub const ALL: [Panel; 6] = [
         Panel::Viewport,
         Panel::Outliner,
         Panel::Properties,
         Panel::Content,
         Panel::Console,
         Panel::Timeline,
-        Panel::Animator,
     ];
 
     pub fn title(self) -> &'static str {
@@ -48,7 +46,6 @@ impl Panel {
             Panel::Content => "Content",
             Panel::Console => "Console",
             Panel::Timeline => "Timeline",
-            Panel::Animator => "Animator",
         }
     }
 
@@ -60,7 +57,6 @@ impl Panel {
             Panel::Content => icon::FOLDER_SIMPLE,
             Panel::Console => icon::TERMINAL_WINDOW,
             Panel::Timeline => icon::FILM_STRIP,
-            Panel::Animator => icon::PERSON_ARMS_SPREAD,
         }
     }
 }
@@ -73,8 +69,31 @@ fn layout_path() -> Option<PathBuf> {
 /// The layout the panels were left in, when it was kept and still shows
 /// the viewport.
 pub fn saved_layout() -> Option<DockState<Panel>> {
-    let text = std::fs::read_to_string(layout_path()?).ok()?;
-    let dock: DockState<Panel> = toml::from_str(&text).ok()?;
+    read_layout(&std::fs::read_to_string(layout_path()?).ok()?)
+}
+
+/// A tab of a kept layout: `None` for a panel there is no longer, such as
+/// the Animator.
+struct Kept(Option<Panel>);
+
+impl<'de> serde::Deserialize<'de> for Kept {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(d)?;
+        Ok(Kept(Panel::ALL.into_iter().find(|p| format!("{p:?}") == name)))
+    }
+}
+
+/// A kept layout without the panels there are no longer, when it still
+/// shows the viewport.
+fn read_layout(text: &str) -> Option<DockState<Panel>> {
+    let kept: DockState<Kept> = toml::from_str(text).ok()?;
+    let mut dock = kept.filter_map_tabs(|tab| tab.0);
+    // A group whose shown tab was dropped shows its first.
+    for (_, leaf) in dock.iter_leaves_mut() {
+        if leaf.active.0 >= leaf.tabs.len() {
+            leaf.active = egui_dock::TabIndex(0);
+        }
+    }
     dock.find_tab(&Panel::Viewport).is_some().then_some(dock)
 }
 
@@ -91,14 +110,19 @@ pub fn save_layout(dock: &DockState<Panel>) -> anyhow::Result<()> {
 
 /// Unity's arrangement, with the viewport given as much room as the side
 /// and bottom panels can spare.
-pub fn default_layout(bottom: Panel) -> DockState<Panel> {
+/// `share` is the viewport's share of the height.
+pub fn default_layout(bottom: Panel, share: f32) -> DockState<Panel> {
     let mut state = DockState::new(vec![Panel::Viewport]);
     let surface = state.main_surface_mut();
     let [left, right] = surface.split_right(NodeIndex::root(), 0.795, vec![Panel::Outliner]);
-    surface.split_below(right, 0.44, vec![Panel::Properties]);
-    let tabs = vec![Panel::Content, Panel::Console, Panel::Timeline, Panel::Animator];
+    surface.split_below(right, 0.30, vec![Panel::Properties]);
+    // The Console opens from the status bar.
+    let mut tabs = vec![Panel::Content, Panel::Timeline];
+    if bottom == Panel::Console {
+        tabs.insert(1, Panel::Console);
+    }
     let active = tabs.iter().position(|p| *p == bottom).unwrap_or(0);
-    let [top, below] = surface.split_below(left, 0.75, tabs);
+    let [top, below] = surface.split_below(left, share, tabs);
     let path = |node| egui_dock::NodePath {
         surface: egui_dock::SurfaceIndex::main(),
         node,
@@ -210,8 +234,7 @@ impl TabViewer for Viewer<'_> {
             Panel::Properties => properties::show(ui, k, st),
             Panel::Content => crate::content_panel::show(ui, k, st),
             Panel::Console => console(ui, k, st),
-            Panel::Timeline => crate::timeline::show(ui, k, st),
-            Panel::Animator => crate::animator::show(ui, k, st),
+            Panel::Timeline => crate::timeline::tracks::show(ui, k, st),
         }
     }
 
@@ -336,6 +359,8 @@ struct Row {
 }
 
 /// What a frame of the Outliner asks for, carried out once it is drawn.
+// A few live for one frame, so the size of the largest costs nothing.
+#[allow(clippy::large_enum_variant)]
 enum Act {
     Select(Option<ObjectId>),
     /// Add an object to the selection, or take it out.
@@ -383,23 +408,30 @@ fn rows(st: &State) -> Vec<Row> {
         } else if !object.name.to_lowercase().contains(&search) {
             continue;
         }
-        rows.push(Row {
-            depth,
-            id: Some(id),
-            kind: object.kind(),
-            glyph: object.content.glyph(),
-            label: object.content.label(),
-            color: st.library.color_of(&object.content),
-            name: object.name.clone(),
-            visible: object.visible,
-            shown: scene.shown(id),
-            parent: scene.has_children(id),
-            folded: st.folded.contains(&id),
-            bone: object.bone.as_deref().map(|bone| crate::bones::label(bone).to_owned()),
-            count: pieces_in(scene, id),
-        });
+        rows.extend(object_row(st, depth, id));
     }
     rows
+}
+
+/// The Outliner row of one object.
+fn object_row(st: &State, depth: usize, id: ObjectId) -> Option<Row> {
+    let scene = st.doc.scene();
+    let object = scene.get(id)?;
+    Some(Row {
+        depth,
+        id: Some(id),
+        kind: object.kind(),
+        glyph: object.content.glyph(),
+        label: object.content.label(),
+        color: st.library.color_of(&object.content),
+        name: object.name.clone(),
+        visible: object.visible,
+        shown: scene.shown(id),
+        parent: scene.has_children(id),
+        folded: st.folded.contains(&id),
+        bone: object.bone.as_deref().map(|bone| crate::bones::label(bone).to_owned()),
+        count: pieces_in(scene, id),
+    })
 }
 
 /// How many map pieces a folder holds, when it holds map pieces only.
@@ -510,6 +542,11 @@ fn outliner(ui: &mut Ui, k: &Look, st: &mut State) {
                 }
                 if let Some(id) = row.id {
                     resp.dnd_set_drag_payload(DragObject(id));
+                    // Right-click selects the row first, so its menu acts
+                    // on it (a selection it is part of stays).
+                    if resp.secondary_clicked() {
+                        acts.push(Act::Keep(id));
+                    }
                     if resp.double_clicked() {
                         acts.push(Act::Rename(id));
                     }
@@ -532,6 +569,9 @@ fn outliner(ui: &mut Ui, k: &Look, st: &mut State) {
                             } else if crate::sequence::is_keys(&file.0) {
                                 acts.push(Act::Select(Some(id)));
                                 acts.push(Act::Run(Command::LoadKeys(file.0.clone())));
+                            } else if crate::content::top(&file.0) == crate::project::OUTFITS {
+                                acts.push(Act::Select(Some(id)));
+                                acts.push(Act::Run(Command::PutOn(file.0.clone())));
                             }
                         }
                     }
@@ -732,7 +772,7 @@ fn outliner(ui: &mut Ui, k: &Look, st: &mut State) {
                     }
                 }
             }
-            Act::Run(command) => st.run(command),
+            Act::Run(command) => st.ask(command, ui.ctx()),
         }
     }
 
@@ -757,14 +797,16 @@ fn outliner(ui: &mut Ui, k: &Look, st: &mut State) {
 /// The context menu of an object in the Outliner. Returns what was chosen.
 fn object_menu(ui: &mut Ui, k: &Look, st: &State, row: &Row) -> Option<Command> {
     use crate::keymap::Action;
-    use widgets::menu_item;
+    use widgets::{menu_item, menu_item_why};
     let key = |action: Action| st.keys.text(action);
     let mut command = None;
     let scene = st.doc.scene();
     let folder = row.kind == Kind::Folder;
     let character = row.kind == Kind::Character;
     let inside = row.id.and_then(|id| scene.get(id)).is_some_and(|o| o.parent.is_some());
-    if menu_item(ui, k, icon::CROSSHAIR, "Focus", &key(Action::Focus), !folder) {
+    let focusable = row.id.is_some_and(|id| crate::state::focus_target(scene, id).is_some());
+    let focus = key(Action::Focus);
+    if menu_item_why(ui, k, icon::CROSSHAIR, "Focus", &focus, focusable, "Nothing to focus") {
         command = Some(Command::Focus);
     }
     if character {
@@ -773,6 +815,12 @@ fn object_menu(ui: &mut Ui, k: &Look, st: &State, row: &Row) -> Option<Command> 
                 command = Some(Command::Animate(chosen));
             }
         });
+    }
+    // Only what applies to the row is offered.
+    if matches!(row.kind, Kind::Character | Kind::Map)
+        && menu_item(ui, k, icon::FOLDER_SIMPLE, "Show in Content", "", true)
+    {
+        command = Some(Command::ShowInContent);
     }
     ui.separator();
     if menu_item(ui, k, icon::PENCIL_SIMPLE, "Rename", &key(Action::Rename), true) {
@@ -787,46 +835,53 @@ fn object_menu(ui: &mut Ui, k: &Look, st: &State, row: &Row) -> Option<Command> 
     if menu_item(ui, k, icon::SCISSORS, "Cut", &key(Action::Cut), true) {
         command = Some(Command::Cut);
     }
-    if menu_item(
+    if menu_item_why(
         ui,
         k,
         icon::CLIPBOARD,
         "Paste",
         &key(Action::Paste),
         !st.scene_clipboard.is_empty(),
+        "Nothing copied",
     ) {
         command = Some(Command::Paste);
     }
     ui.separator();
     let eye = if row.visible { icon::EYE_SLASH } else { icon::EYE };
-    if menu_item(
-        ui,
-        k,
-        eye,
-        if row.visible { "Hide" } else { "Show" },
-        &key(Action::ToggleHidden),
-        true,
-    ) {
+    let hide_text = if row.visible { "Hide" } else { "Show" };
+    if menu_item(ui, k, eye, hide_text, &key(Action::ToggleHidden), true) {
         command = Some(Command::ToggleHidden);
     }
-    if menu_item(
-        ui,
-        k,
-        icon::SELECTION_ALL,
-        "Select children",
-        &key(Action::SelectChildren),
-        row.parent,
-    ) {
+    if menu_item(ui, k, icon::EYE_CLOSED, "Hide others", "", true) {
+        command = Some(Command::HideOthers);
+    }
+    let isolated = if st.isolated.is_empty() { "" } else { "On" };
+    if menu_item(ui, k, icon::EYE, "Isolate", isolated, true) {
+        command = Some(Command::Isolate);
+    }
+    ui.separator();
+    if row.parent
+        && menu_item(
+            ui,
+            k,
+            icon::SELECTION_ALL,
+            "Select children",
+            &key(Action::SelectChildren),
+            true,
+        )
+    {
         command = Some(Command::SelectChildren);
     }
-    if menu_item(
-        ui,
-        k,
-        icon::FOLDER_SIMPLE_PLUS,
-        "Add child folder",
-        &key(Action::NewFolder),
-        folder,
-    ) {
+    if folder
+        && menu_item(
+            ui,
+            k,
+            icon::FOLDER_SIMPLE_PLUS,
+            "Add child folder",
+            &key(Action::NewFolder),
+            true,
+        )
+    {
         command = Some(Command::AddChildFolder);
     }
     widgets::menu_sub(ui, k, icon::LINK, "Attach to", |ui| {
@@ -836,14 +891,7 @@ fn object_menu(ui: &mut Ui, k: &Look, st: &State, row: &Row) -> Option<Command> 
             }
         }
     });
-    if menu_item(
-        ui,
-        k,
-        icon::ARROW_BEND_LEFT_UP,
-        "Detach",
-        &key(Action::Unparent),
-        inside,
-    ) {
+    if inside && menu_item(ui, k, icon::ARROW_BEND_LEFT_UP, "Detach", &key(Action::Unparent), true) {
         command = Some(Command::Unparent);
     }
     ui.separator();
@@ -905,7 +953,7 @@ pub fn attach_items(ui: &mut Ui, k: &Look, st: &State, id: ObjectId) -> Option<(
 /// The context menu of the scene's own row.
 fn scene_menu(ui: &mut Ui, k: &Look, st: &State) -> Option<Command> {
     use crate::keymap::Action;
-    use widgets::menu_item;
+    use widgets::{menu_item, menu_item_why};
     let key = |action: Action| st.keys.text(action);
     let mut command = None;
     if menu_item(ui, k, icon::FOLDER_SIMPLE_PLUS, "Add folder", "", true) {
@@ -917,16 +965,17 @@ fn scene_menu(ui: &mut Ui, k: &Look, st: &State) -> Option<Command> {
         }
     }
     if menu_item(ui, k, Kind::Character.glyph(), "Add character from a card", "", true) {
-        command = Some(Command::Add(Kind::Character));
+        command = Some(Command::AddFromCard);
     }
     ui.separator();
-    if menu_item(
+    if menu_item_why(
         ui,
         k,
         icon::CLIPBOARD,
         "Paste",
         &key(Action::Paste),
         !st.scene_clipboard.is_empty(),
+        "Nothing copied",
     ) {
         command = Some(Command::Paste);
     }
@@ -942,10 +991,9 @@ pub fn animation_items(
     st: &State,
     of: Option<ObjectId>,
 ) -> Option<Option<crate::scene::Animation>> {
-    let worn = of.and_then(|id| st.doc.scene().get(id)).and_then(|o| match &o.content {
-        crate::scene::Content::Character { animation, .. } => animation.as_ref(),
-        _ => None,
-    });
+    let worn = of
+        .and_then(|id| st.doc.scene().sequence.card_for(id, st.clock))
+        .map(|c| &c.clip);
     let worn_rel = worn.and_then(|a| st.animations.of(a)).map(|i| i.rel.as_str());
     let mut chosen = None;
     // A character is built in the T pose; the maker's pose is always on
@@ -954,7 +1002,7 @@ pub fn animation_items(
         chosen = Some(None);
         ui.close();
     }
-    let maker = worn.is_some_and(|a| a.file.is_none() && crate::scene::Animation::is_maker_pose(a));
+    let maker = worn.is_some_and(|a| a.file.is_none() && a.is_maker_pose());
     if widgets::check_item(ui, k, maker, "Default pose", "Moving").clicked() {
         chosen = Some(Some(crate::scene::Animation::maker_pose()));
         ui.close();
@@ -999,7 +1047,7 @@ pub fn animation_items(
 /// then the kinds of light and the effects.
 pub fn add_items(ui: &mut Ui, k: &Look, st: &mut State) {
     use crate::scene::{Content, Effect, LightKind};
-    let item = |ui: &mut Ui, glyph: &str, color: Color32, text: &str, on: bool| {
+    let job = |glyph: &str, color: Color32, text: &str| {
         let mut job = egui::text::LayoutJob::default();
         let format = |font, color| egui::TextFormat {
             font_id: font,
@@ -1009,16 +1057,47 @@ pub fn add_items(ui: &mut Ui, k: &Look, st: &mut State) {
         };
         job.append(glyph, 0.0, format(k.icons(15.0), color));
         job.append(text, 8.0, format(k.font(), k.t.text));
-        let resp = ui.add_enabled(on, egui::Button::new(job));
+        job
+    };
+    let item = |ui: &mut Ui, glyph: &str, color: Color32, text: &str, on: bool| {
+        let resp = ui.add_enabled(on, egui::Button::new(job(glyph, color, text)));
         let clicked = resp.on_disabled_hover_text("Not available yet").clicked();
         if clicked {
             ui.close();
         }
         clicked
     };
+    // Adding a map swaps the one the scene stands in.
+    let has_map = st.doc.scene().objects().iter().any(|o| o.kind() == Kind::Map);
     for kind in [Kind::Character, Kind::Item, Kind::Camera, Kind::Map, Kind::Folder] {
-        let text = if kind == Kind::Character {
-            "Character from a card"
+        if kind == Kind::Character {
+            // The project's own characters, then one from a card.
+            let mut chosen = None;
+            ui.menu_button(job(kind.glyph(), kind.color(), kind.label()), |ui| {
+                let characters = &st.library.characters;
+                if characters.is_empty() {
+                    ui.label(egui::RichText::new("No characters yet").color(k.t.text_dim));
+                }
+                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                    for c in characters {
+                        let color = if c.male { Kind::MALE } else { kind.color() };
+                        if item(ui, kind.glyph(), color, &c.name, true) {
+                            chosen = Some(Command::AddCard(c.file.clone()));
+                        }
+                    }
+                });
+                ui.separator();
+                if item(ui, kind.glyph(), kind.color(), "Character from a card", true) {
+                    chosen = Some(Command::AddFromCard);
+                }
+            });
+            if let Some(command) = chosen {
+                st.ask(command, ui.ctx());
+            }
+            continue;
+        }
+        let text = if kind == Kind::Map && has_map {
+            "Change map"
         } else {
             kind.label()
         };
@@ -1117,12 +1196,35 @@ mod tests {
 
     #[test]
     fn a_kept_layout_comes_back_as_it_was() {
-        let mut dock = default_layout(Panel::Content);
+        // The Console opens from the status bar; a layout kept with it
+        // docked still comes back.
+        assert!(default_layout(Panel::Content, 0.75).find_tab(&Panel::Console).is_none());
+        let mut dock = default_layout(Panel::Console, 0.75);
         let console = dock.find_tab(&Panel::Console).unwrap();
         dock.set_active_tab(console).unwrap();
         let text = toml::to_string(&dock).unwrap();
         let back: DockState<Panel> = toml::from_str(&text).unwrap();
         assert_eq!(toml::to_string(&back).unwrap(), text);
         assert!(back.find_tab(&Panel::Viewport).is_some());
+        assert_eq!(toml::to_string(&read_layout(&text).unwrap()).unwrap(), text);
+    }
+
+    #[test]
+    fn a_kept_layout_loses_the_animator() {
+        // The Animator panel is gone: a layout kept with it shown comes
+        // back without it, the group showing its first tab.
+        let text = toml::to_string(&default_layout(Panel::Content, 0.75)).unwrap();
+        let old = text.replace(
+            "\"Content\", \"Timeline\"], active = 0",
+            "\"Content\", \"Timeline\", \"Animator\"], active = 2",
+        );
+        assert_ne!(old, text);
+        let dock = read_layout(&old).unwrap();
+        let (_, leaf) = dock
+            .iter_leaves()
+            .find(|(_, l)| l.tabs.contains(&Panel::Content))
+            .unwrap();
+        assert_eq!(leaf.tabs, [Panel::Content, Panel::Timeline]);
+        assert_eq!(leaf.active.0, 0);
     }
 }

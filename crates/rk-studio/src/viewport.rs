@@ -73,6 +73,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, header: Option<Rect>) {
     if !busy {
         navigate(ui, st, &scene, full);
         turn_sun(ui, st, &scene);
+        scene_context_menu(ui, k, st, &scene, full);
     }
     // A card dragged from the Content panel and let go here joins the scene.
     if dragged_over::<DragCard>(ui, full) {
@@ -85,6 +86,25 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, header: Option<Rect>) {
     }
     if let Some(card) = dropped::<DragCard>(ui, full) {
         st.run(Command::AddCard(card.0.clone()));
+    }
+    // An outfit file let go on a character is put on her.
+    let outfit = egui::DragAndDrop::payload::<crate::content_panel::DragFile>(ui.ctx())
+        .filter(|f| crate::content::top(&f.0) == crate::project::OUTFITS);
+    if let Some(file) = outfit {
+        let pos = ui.input(|i| i.pointer.hover_pos()).filter(|p| full.contains(*p));
+        if let (Some(pos), true) = (pos, ui.input(|i| i.pointer.any_released())) {
+            egui::DragAndDrop::clear_payload(ui.ctx());
+            let character = crate::gizmo::pick_at(st, full, pos).filter(|id| {
+                st.doc
+                    .scene()
+                    .get(*id)
+                    .is_some_and(|o| o.kind() == crate::kinds::Kind::Character)
+            });
+            if let Some(id) = character {
+                st.doc.selected = Some(id);
+                st.run(Command::PutOn(file.0.clone()));
+            }
+        }
     }
     if (scene.clicked() || scene.drag_started()) && !st.palette_pinned {
         st.palette_open = false;
@@ -635,8 +655,12 @@ fn clothing_menu(ui: &mut Ui, k: &Look, st: &mut State) {
             .as_ref()
             .and_then(|live| live.built(object.id))
             .map(|built| built.worn);
+        let built = st.live.as_ref().and_then(|live| live.built(object.id));
         let Content::Character {
-            clothes, outdoor_shoes, ..
+            clothes,
+            outdoor_shoes,
+            accessories,
+            ..
         } = &mut object.content
         else {
             return;
@@ -685,6 +709,89 @@ fn clothing_menu(ui: &mut Ui, k: &Look, st: &mut State) {
             }
         }
         if *clothes != before {
+            // Accessory States sets the accessories bound to what changed.
+            if let Some(b) = &built {
+                let (was, now) = (cs::fitted(&before, &worn), cs::fitted(clothes, &worn));
+                crate::wear::clothes_changed(accessories, &b.accessories, b.outfit, &was, &now);
+            }
+            st.doc.edit(object, false);
+        }
+    }
+}
+
+/// The Accessories menu of the selected character: all on or off, the
+/// Accessory States groups, whose click moves on to the next state as the
+/// plugin's button does, and each accessory, whose click shows or hides
+/// it. The menu stays open.
+fn accessory_menu(ui: &mut Ui, k: &Look, st: &mut State) {
+    use crate::scene::Content;
+    use crate::wear;
+    ui.set_min_width(220.0);
+    let Some(mut object) = st.doc.selection().cloned() else {
+        return;
+    };
+    let before = object.clone();
+    let Some(b) = st.live.as_ref().and_then(|live| live.built(object.id)) else {
+        ui.label(egui::RichText::new("The character is not built").color(k.t.text_dim));
+        return;
+    };
+    let Content::Character {
+        clothes, accessories, ..
+    } = &mut object.content
+    else {
+        return;
+    };
+    let list = &b.accessories;
+    if list.list.is_empty() {
+        ui.label(egui::RichText::new("None worn").color(k.t.text_dim));
+        return;
+    }
+    let states = rk_chara::clothes_state::fitted(clothes, &b.worn);
+    let shown = crate::live::accessories_shown(list, &states, accessories, b.outfit);
+    for (text, on) in [("All on", true), ("All off", false)] {
+        if widgets::menu_step(ui, k, "", text, "", true) {
+            wear::set_all(accessories, list, &states, b.outfit, on);
+        }
+    }
+    ui.separator();
+    for g in &list.groups {
+        let at = wear::group_state(list, &shown, g.kind, g.states.len());
+        let value = at.map_or("", |s| g.states[s].as_str());
+        if widgets::menu_step(ui, k, "", &g.name, value, true) {
+            let next = at.map_or(0, |s| (s + 1) % g.states.len());
+            wear::set_group(accessories, list, &states, b.outfit, g.kind, next as i64);
+        }
+    }
+    if !list.groups.is_empty() {
+        ui.separator();
+    }
+    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+        for (a, on) in list.list.iter().zip(&shown) {
+            let name = wear::slot_name(a.slot, &a.name);
+            if widgets::menu_step(ui, k, "", &name, if *on { "On" } else { "Off" }, true) {
+                wear::set_shown(accessories, list, &states, b.outfit, a.slot, !*on);
+            }
+        }
+    });
+    if object != before {
+        st.doc.edit(object, false);
+    }
+}
+
+/// The project's cards, to replace the selected character's with: where
+/// it stands, what it plays and its pose stay.
+fn replace_menu(ui: &mut Ui, k: &Look, st: &mut State) {
+    use crate::scene::Content;
+    ui.set_min_width(220.0);
+    let Some(mut object) = st.doc.selection().cloned() else {
+        return;
+    };
+    let Content::Character { card, .. } = &object.content else {
+        return;
+    };
+    let card = card.clone();
+    if let Some((file, body_only)) = crate::wear::card_items(ui, k, st, &card) {
+        if crate::wear::replace(st, &mut object, file, body_only) {
             st.doc.edit(object, false);
         }
     }
@@ -722,6 +829,28 @@ fn outfit_menu(ui: &mut Ui, k: &Look, st: &mut State) {
     }
     if object != before {
         st.doc.edit(object, false);
+    }
+}
+
+/// The project's outfit files, to put on the selected character's worn
+/// outfit, whole or in part.
+fn outfit_file_menu(ui: &mut Ui, k: &Look, st: &mut State) {
+    use crate::scene::Content;
+    ui.set_min_width(220.0);
+    let Some(mut object) = st.doc.selection().cloned() else {
+        return;
+    };
+    let Content::Character {
+        outfit, outfit_files, ..
+    } = &object.content
+    else {
+        return;
+    };
+    let (outfit, worn) = (*outfit, outfit_files.iter().any(|f| f.outfit == *outfit));
+    if let Some(pick) = crate::wear::outfit_items(ui, k, st, outfit, worn) {
+        if crate::wear::wear_pick(&mut object, pick, outfit) {
+            st.doc.edit(object, false);
+        }
     }
 }
 
@@ -1164,6 +1293,7 @@ fn palette(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
     let ui = &mut inner;
     let mut y = head.bottom() - scroll;
     let mut index = 0;
+    let target = Target::of(st);
     for (section, tools) in mode.sections {
         ui.painter().text(
             Pos2::new(rect.left() + 12.0, y + 14.0),
@@ -1182,9 +1312,25 @@ fn palette(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
             if let Some(pipeline) = PIPELINES.iter().find(|p| p.tool == *name) {
                 pipeline_row(ui, k, row, id, g, pipeline);
             } else {
-                if LATER_TOOLS.contains(name) {
-                    // Shown, greyed, until they do something.
-                    ui.interact(row, id, Sense::hover()).on_hover_text("Not available yet");
+                if matches!(*name, "Auto key" | "Onion skin" | "Motion trail") {
+                    // The same switches as the Timeline's bar has.
+                    let on = match *name {
+                        "Auto key" => &mut st.anim.auto_key,
+                        "Onion skin" => &mut st.anim.onion,
+                        _ => &mut st.anim.trail,
+                    };
+                    let resp = widgets::tool_row(ui, k, row, id, g, name, *on);
+                    if resp.clicked() {
+                        *on = !*on;
+                    }
+                    y += palette_row(k);
+                    index += 1;
+                    continue;
+                }
+                if let Some(why) = blocked(name, &target) {
+                    // Shown, greyed, until they do something or have
+                    // something to act on.
+                    ui.interact(row, id, Sense::hover()).on_hover_text(why);
                     let faint = Theme::glass(k.t.text_dim, 150);
                     let p = ui.painter();
                     glyph(p, k, Pos2::new(row.left() + 16.0, row.center().y), g, 16.0, faint);
@@ -1229,7 +1375,7 @@ fn palette(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
                     }
                     continue;
                 }
-                if *name == "Expression" || *name == "Hands" {
+                if matches!(*name, "Expression" | "Hands" | "Gaze") {
                     // The values are the character's: they live in the
                     // Animation tab of Properties, which this opens.
                     let resp = widgets::tool_row(ui, k, row, id, g, name, false);
@@ -1241,6 +1387,15 @@ fn palette(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
                             crate::properties::FACE_SECTION
                         };
                         st.sections[section] = true;
+                    }
+                    y += palette_row(k);
+                    index += 1;
+                    continue;
+                }
+                if *name == "Look at camera" {
+                    let resp = widgets::tool_row(ui, k, row, id, g, name, false);
+                    if resp.clicked() {
+                        look_at_camera(st);
                     }
                     y += palette_row(k);
                     index += 1;
@@ -1275,8 +1430,8 @@ fn palette(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
                     index += 1;
                     continue;
                 }
-                if *name == "Bake animation" || *name == "Reset pose" {
-                    let bake = *name == "Bake animation";
+                if *name == "Pose from animation" || *name == "Reset pose" {
+                    let bake = *name == "Pose from animation";
                     let ready = if bake {
                         animated(st)
                     } else {
@@ -1296,7 +1451,12 @@ fn palette(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
                 }
                 // Only the Select mode's rows are states; the others act.
                 let on = st.mode == 0 && st.mode_tool[st.mode] == index;
-                let resp = widgets::tool_row(ui, k, row, id, g, name, on);
+                let mut resp = widgets::tool_row(ui, k, row, id, g, name, on);
+                if *name == "Key light" {
+                    // It adds one only while the scene has none.
+                    let has = st.doc.scene().key_light().is_some();
+                    resp = resp.on_hover_text(if has { "Select the key light" } else { "Add a key light" });
+                }
                 if *name == "Load card" {
                     // The same as the selection bar's Load card.
                     if resp.on_hover_text("Import card").clicked() {
@@ -1309,8 +1469,14 @@ fn palette(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
                         .align(egui::RectAlign::RIGHT_START)
                         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                         .show(|ui| clothing_menu(ui, k, st));
+                } else if *name == "Accessories" {
+                    beside(&resp).show(|ui| accessory_menu(ui, k, st));
+                } else if *name == "Replace" {
+                    beside(&resp).show(|ui| replace_menu(ui, k, st));
                 } else if *name == "Outfit" {
                     beside(&resp).show(|ui| outfit_menu(ui, k, st));
+                } else if *name == "Outfit file" {
+                    beside(&resp).show(|ui| outfit_file_menu(ui, k, st));
                 } else if *name == "Shoes" {
                     beside(&resp).show(|ui| shoes_menu(ui, k, st));
                 } else if *name == "Save pose" {
@@ -1383,7 +1549,7 @@ fn kinematics_category(ui: &mut Ui, k: &Look, st: &mut State, row: Rect, id: egu
     } else if ticked != on {
         edit_fk_layer(st, |l| l.fk_on = ticked);
         st.fk_open = ticked;
-        st.show_animator |= ticked;
+        st.show_timeline |= ticked;
     } else if resp.clicked() && ik {
         st.ik_open = !st.ik_open;
     } else if resp.clicked() {
@@ -1467,7 +1633,7 @@ pub fn mirror(st: &mut State, copy: bool) {
     let hands = fk_layer(st).map_or([0, 0], |l| l.hands);
     let swap = !copy && hands[0] != hands[1];
     if !edits.is_empty() || swap {
-        crate::keying::write_many(st, id, edits, |content| {
+        crate::keying::write_many(st, id, edits, |content, _| {
             if let crate::scene::Content::Character {
                 pose_layer: Some(layer),
                 ..
@@ -1499,10 +1665,8 @@ fn pose_menu(ui: &mut Ui, k: &Look, st: &mut State) {
 
 /// Whether the selected character plays an animation.
 fn animated(st: &State) -> bool {
-    matches!(
-        st.doc.selection().map(|o| &o.content),
-        Some(crate::scene::Content::Character { animation: Some(_), .. })
-    )
+    let cards = |id| st.doc.scene().sequence.card_for(id, st.clock).is_some();
+    st.doc.selected.is_some_and(cards)
 }
 
 /// Bakes the selected character's animation into its pose by hand: the
@@ -1516,12 +1680,10 @@ pub fn bake_animation(st: &mut State) {
     };
     // The animation goes and FK comes on with the parts the pose turns; the
     // edits go where each bone's go, its keys or the pose layer.
-    crate::keying::write_many(st, id, found, |content| {
-        if let crate::scene::Content::Character {
-            animation, pose_layer, ..
-        } = content
-        {
-            *animation = None;
+    let at = st.clock;
+    crate::keying::write_many(st, id, found, |content, sequence| {
+        sequence.set_animation(id, "", at, None);
+        if let crate::scene::Content::Character { pose_layer, .. } = content {
             let layer = pose_layer.get_or_insert_with(Default::default);
             layer.fk_on = true;
             for part in parts {
@@ -1548,7 +1710,7 @@ fn reset_bones(st: &mut State, bones: Option<&[String]>) {
         .into_iter()
         .map(|n| (n, rk_chara::pose::BoneEdit::default()))
         .collect();
-    crate::keying::write_many(st, id, edits, |_| {});
+    crate::keying::write_many(st, id, edits, |_, _| {});
 }
 
 /// The FK parts as boxes to tick, one to a row, under the category's
@@ -1610,15 +1772,98 @@ fn fk_parts(ui: &mut Ui, k: &Look, st: &mut State, area: Rect, layer: &rk_chara:
     }
 }
 
+/// What the selection gives the palette's rows that act on it.
+#[derive(Clone, Copy, Default)]
+struct Target {
+    character: bool,
+    /// Forward kinematics is on for the character.
+    fk_on: bool,
+    /// A bone is chosen.
+    bone: bool,
+    /// There are bones to key: the chosen one, or ones with edits or keys.
+    keyable: bool,
+    animated: bool,
+    /// The pose turns some bone.
+    edits: bool,
+}
+
+impl Target {
+    fn of(st: &State) -> Self {
+        let Some(layer) = fk_layer(st) else {
+            return Self::default();
+        };
+        let keyable = layer.fk_on
+            && st
+                .doc
+                .selected
+                .is_some_and(|id| !crate::keying::bones_to_key(st, id).is_empty());
+        Self {
+            character: true,
+            fk_on: layer.fk_on,
+            bone: st.pose_bone.is_some(),
+            keyable,
+            animated: animated(st),
+            edits: !layer.fk.is_empty(),
+        }
+    }
+}
+
+/// Why a palette row cannot act now, as its hover says, or None when it
+/// can.
+fn blocked(name: &str, t: &Target) -> Option<&'static str> {
+    if LATER_TOOLS.contains(&name) {
+        return Some("Not available yet");
+    }
+    let of_character = matches!(
+        name,
+        "Clothing"
+            | "Accessories"
+            | "Replace"
+            | "Outfit"
+            | "Outfit file"
+            | "Shoes"
+            | "Expression"
+            | "Gaze"
+            | "Hands"
+            | "Look at camera"
+            | "Mirror pose"
+            | "Copy to other side"
+            | "Pose from animation"
+            | "Set key"
+            | "Delete key"
+            | "Load pose"
+            | "Save pose"
+            | "Reset pose"
+            | "Load clip"
+    );
+    if of_character && !t.character {
+        return Some("No character selected");
+    }
+    match name {
+        "Mirror pose" | "Copy to other side" | "Set key" | "Delete key" if !t.fk_on => {
+            Some("Forward kinematics is off")
+        }
+        "Copy to other side" if !t.bone => Some("No bone selected"),
+        "Set key" | "Delete key" if !t.keyable => Some("No bone selected"),
+        "Pose from animation" if !t.animated => Some("No animation"),
+        "Reset pose" if !t.edits => Some("No pose edits"),
+        _ => None,
+    }
+}
+
+/// Turns the selected character's eyes and neck to the camera, as the
+/// Camera choices of Eyes look and Neck look in Properties do (Studio's
+/// look pattern 1), as one step of the history.
+fn look_at_camera(st: &mut State) {
+    edit_fk_layer(st, |l| {
+        l.eyes_look = Some(1);
+        l.neck_look = Some(1);
+    });
+}
+
 /// Tools of the modes that do nothing yet.
-const LATER_TOOLS: [&str; 15] = [
-    "Replace",
+const LATER_TOOLS: [&str; 9] = [
     "Reload",
-    "Accessories",
-    "Gaze",
-    "Look at camera",
-    "Depth of field",
-    "Auto key",
     "Bake physics",
     "New shot from view",
     "Shot list",
@@ -1680,7 +1925,7 @@ fn palette_tool(st: &mut State, name: &str, index: usize) {
                 None => st.run(Command::AddContent(Content::light_of(LightKind::Character))),
             }
         }
-        "Ambient occlusion" | "Bloom" => {
+        "Ambient occlusion" | "Bloom" | "Depth of field" => {
             let found = st
                 .doc
                 .scene()
@@ -1722,7 +1967,14 @@ fn pipeline_row(ui: &mut Ui, k: &Look, row: Rect, id: egui::Id, g: &str, pipelin
 /// Focuses the camera on the selected object and frames it, when the
 /// object is something the viewport draws.
 pub fn focus_selection(st: &mut State) {
-    let Some(focus) = st.doc.selected.and_then(|id| subject(st, id)) else {
+    let Some(id) = st.doc.selected else { return };
+    let Some(focus) = subject(st, id) else {
+        // A folder with nothing to frame, as the Map folder holding only
+        // the map, looks at what it holds, as the Outliner's Focus does.
+        let inside = crate::state::focus_target(st.doc.scene(), id).filter(|&t| t != id);
+        if inside.is_some() {
+            st.focus_pending = inside;
+        }
         return;
     };
     if let Some(live) = st.live.as_mut() {
@@ -2141,9 +2393,21 @@ fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
         let length = st.doc.scene().sequence.length.max(0.01);
         st.solo_time = (st.solo_time + dt).rem_euclid(length);
     }
-    // A sequence with keys plays to its end, then starts over or holds.
+    // Within a loop range, playing starts over at its end.
+    if let (Some([from, to]), true) = (
+        st.doc.scene().sequence.loop_range,
+        st.playback == crate::state::Playback::Playing,
+    ) {
+        let fps = st.doc.scene().sequence.fps.max(1.0);
+        let (from, to) = (from as f32 / fps, to as f32 / fps);
+        if st.clock > to || st.clock < from {
+            st.clock = from;
+        }
+    }
+    // A sequence that times something plays to its end, then starts
+    // over or holds; whole animations alone play on.
     let sequence = &st.doc.scene().sequence;
-    if st.playback == crate::state::Playback::Playing && !sequence.tracks.is_empty() && st.clock > sequence.length {
+    if st.playback == crate::state::Playback::Playing && sequence.timed() && st.clock > sequence.length {
         if st.loop_sequence {
             st.clock = st.clock.rem_euclid(sequence.length.max(0.01));
         } else {
@@ -2190,6 +2454,10 @@ fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
             }
         }
     }
+    // The sounds of the animations, from where they are posed now.
+    crate::cues::tick(st);
+    crate::voices::tick(st);
+    let Some(live) = st.live.as_mut() else { return };
     // A view focused on anything but a character (which follows its own
     // moves) goes with it as it moves.
     let hold = live.hold_camera;
@@ -2218,8 +2486,8 @@ fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
         (full.width() * ppp).round() as u32,
         (full.height() * ppp).round() as u32,
     ];
-    // The grid is drawn behind what this picture shows.
-    live.keep_depth = st.gizmo.grid;
+    // The grid and the onion skin's ghosts lie behind the scene's depth.
+    live.keep_depth = st.gizmo.grid || st.anim.onion;
     live.map_motion = st.settings.map_motion;
     match live.paint(st.doc.scene(), size, [0.22, 0.22, 0.23, 1.0]) {
         Ok(id) => {
@@ -2410,6 +2678,201 @@ fn nav_cursor(ui: &Ui, nav: Nav) {
     painter.text(at, Align2::CENTER_CENTER, nav.glyph(), font, Color32::WHITE);
 }
 
+/// The Viewport's right-click menu: the object under the pointer's, which
+/// selects it first (a selection it is part of stays), or the scene's on
+/// empty space. A right drag still turns the camera.
+fn scene_context_menu(ui: &mut Ui, k: &Look, st: &mut State, scene: &egui::Response, full: Rect) {
+    let target_id = ui.id().with("menu target");
+    if scene.secondary_clicked() {
+        let target = scene
+            .interact_pointer_pos()
+            .and_then(|pos| crate::gizmo::pick_at(st, full, pos));
+        if let Some(id) = target {
+            if !st.doc.is_selected(id) {
+                st.doc.selected = Some(id);
+            }
+        }
+        ui.data_mut(|d| d.insert_temp(target_id, target));
+    }
+    let target: Option<ObjectId> = ui.data(|d| d.get_temp(target_id)).flatten();
+    let ctx = ui.ctx().clone();
+    scene.context_menu(|ui| {
+        ui.set_min_width(200.0);
+        let command = match target {
+            Some(id) => object_menu(ui, k, st, id),
+            None => empty_menu(ui, k, st, &ctx),
+        };
+        if let Some(command) = command {
+            st.run(command);
+            ui.close();
+        }
+    });
+}
+
+/// What the Viewport adds for an object: snapping it down, and the
+/// character's or light's own choices from the bar above.
+fn object_extras(ui: &mut Ui, k: &Look, st: &mut State, id: ObjectId) -> Option<Command> {
+    let kind = st.doc.scene().get(id).map(|o| o.kind())?;
+    let mut command = None;
+    if kind == Kind::Character {
+        let look = |ui: &mut Ui, st: &mut State| {
+            widgets::menu_sub(ui, k, icon::T_SHIRT, "Outfit", |ui| outfit_menu(ui, k, st));
+            widgets::menu_sub(ui, k, icon::SNEAKER, "Shoes", |ui| shoes_menu(ui, k, st));
+            widgets::menu_sub(ui, k, icon::COAT_HANGER, "Clothing", |ui| clothing_menu(ui, k, st));
+        };
+        let animation = |ui: &mut Ui, st: &mut State, command: &mut Option<Command>| {
+            widgets::menu_sub(ui, k, Kind::Animation.glyph(), "Apply animation", |ui| {
+                if let Some(chosen) = crate::panels::animation_items(ui, k, st, Some(id)) {
+                    *command = Some(Command::Animate(chosen));
+                }
+            });
+            if widgets::menu_item(ui, k, icon::FLOPPY_DISK, "Save pose", "", true) {
+                *command = Some(Command::SavePose);
+            }
+        };
+        animation(ui, st, &mut command);
+        look(ui, st);
+    } else if kind == Kind::Light {
+        widgets::menu_sub(ui, k, Kind::Light.glyph(), "Type", |ui| light_type_menu(ui, k, st));
+        widgets::menu_sub(ui, k, icon::CLOUD, "Shadows", |ui| shadows_menu(ui, k, st));
+    }
+    command
+}
+
+/// An object's menu: the Outliner's, with what the Viewport adds.
+fn object_menu(ui: &mut Ui, k: &Look, st: &mut State, id: ObjectId) -> Option<Command> {
+    let key = |st: &State, action: Action| st.keys.text(action);
+    let mut command = None;
+    if widgets::menu_item(ui, k, icon::CROSSHAIR, "Focus", &key(st, Action::Focus), true) {
+        command = Some(Command::Focus);
+    }
+    if widgets::menu_item(
+        ui,
+        k,
+        icon::ARROW_LINE_DOWN,
+        "Snap to floor",
+        &key(st, Action::DropToSurface),
+        true,
+    ) {
+        command = Some(Command::SnapToFloor);
+    }
+    ui.separator();
+    command = object_extras(ui, k, st, id).or(command);
+    ui.separator();
+    command = edit_items(ui, k, st).or(command);
+    ui.separator();
+    command = hierarchy_items(ui, k, st, id).or(command);
+    ui.separator();
+    command = end_items(ui, k, st, id).or(command);
+    command
+}
+
+fn edit_items(ui: &mut Ui, k: &Look, st: &State) -> Option<Command> {
+    let key = |action: Action| st.keys.text(action);
+    let mut command = None;
+    for (g, text, action, c, on) in [
+        (icon::PENCIL_SIMPLE, "Rename", Action::Rename, Command::Rename, true),
+        (icon::COPY, "Duplicate", Action::Duplicate, Command::Duplicate, true),
+        (icon::COPY, "Copy", Action::Copy, Command::Copy, true),
+        (icon::SCISSORS, "Cut", Action::Cut, Command::Cut, true),
+        (
+            icon::CLIPBOARD,
+            "Paste",
+            Action::Paste,
+            Command::Paste,
+            !st.scene_clipboard.is_empty(),
+        ),
+    ] {
+        if widgets::menu_item(ui, k, g, text, &key(action), on) {
+            command = Some(c);
+        }
+    }
+    command
+}
+
+fn hierarchy_items(ui: &mut Ui, k: &Look, st: &State, id: ObjectId) -> Option<Command> {
+    let key = |action: Action| st.keys.text(action);
+    let scene = st.doc.scene();
+    let inside = scene.get(id).is_some_and(|o| o.parent.is_some());
+    let mut command = None;
+    widgets::menu_sub(ui, k, icon::LINK, "Attach to", |ui| {
+        if let Some((to, bone)) = crate::panels::attach_items(ui, k, st, id) {
+            command = Some(Command::Attach(to, bone));
+        }
+    });
+    if widgets::menu_item(
+        ui,
+        k,
+        icon::ARROW_BEND_LEFT_UP,
+        "Detach",
+        &key(Action::Unparent),
+        inside,
+    ) {
+        command = Some(Command::Unparent);
+    }
+    if widgets::menu_item(
+        ui,
+        k,
+        icon::SELECTION_ALL,
+        "Select children",
+        &key(Action::SelectChildren),
+        scene.has_children(id),
+    ) {
+        command = Some(Command::SelectChildren);
+    }
+    command
+}
+
+fn end_items(ui: &mut Ui, k: &Look, st: &State, id: ObjectId) -> Option<Command> {
+    let key = |action: Action| st.keys.text(action);
+    let visible = st.doc.scene().get(id).is_none_or(|o| o.visible);
+    let mut command = None;
+    let eye = if visible { icon::EYE_SLASH } else { icon::EYE };
+    let text = if visible { "Hide" } else { "Show" };
+    if widgets::menu_item(ui, k, eye, text, &key(Action::ToggleHidden), true) {
+        command = Some(Command::ToggleHidden);
+    }
+    if widgets::menu_item(ui, k, icon::TRASH, "Delete", &key(Action::Delete), true) {
+        command = Some(Command::Delete);
+    }
+    command
+}
+
+/// The menu on empty space: adding, pasting and the view.
+fn empty_menu(ui: &mut Ui, k: &Look, st: &mut State, ctx: &egui::Context) -> Option<Command> {
+    let mut command = None;
+    widgets::menu_sub(ui, k, icon::PLUS, "Add", |ui| crate::panels::add_items(ui, k, st));
+    let paste = !st.scene_clipboard.is_empty();
+    if widgets::menu_item(ui, k, icon::CLIPBOARD, "Paste", &st.keys.text(Action::Paste), paste) {
+        command = Some(Command::Paste);
+    }
+    ui.separator();
+    let view = |ui: &mut Ui, st: &mut State| {
+        for (g, text, action) in [
+            (icon::FRAME_CORNERS, "Frame all", Action::FrameAll),
+            (icon::HOUSE, "Reset view", Action::ResetView),
+        ] {
+            if widgets::menu_item(ui, k, g, text, &st.keys.text(action), true) {
+                st.act(action, ctx);
+                ui.close();
+            }
+        }
+        ui.separator();
+        let grid = st.gizmo.grid;
+        if widgets::check_item(ui, k, grid, "Grid", &st.keys.text(Action::ToggleGrid)).clicked() {
+            st.act(Action::ToggleGrid, ctx);
+            ui.close();
+        }
+        let icons = !st.icons_hidden;
+        if widgets::check_item(ui, k, icons, "Object icons", &st.keys.text(Action::ObjectIcons)).clicked() {
+            st.act(Action::ObjectIcons, ctx);
+            ui.close();
+        }
+    };
+    view(ui, st);
+    command
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2438,6 +2901,76 @@ mod tests {
                 effect: Effect::Bloom { .. }
             })
         ));
+    }
+
+    #[test]
+    fn palette_rows_wait_for_what_they_act_on() {
+        let none = Target::default();
+        assert_eq!(blocked("Load card", &none), None);
+        assert_eq!(blocked("Depth of field", &none), None);
+        assert_eq!(blocked("Reload", &none), Some("Not available yet"));
+        for name in [
+            "Gaze",
+            "Outfit",
+            "Replace",
+            "Accessories",
+            "Set key",
+            "Load pose",
+            "Load clip",
+        ] {
+            assert_eq!(blocked(name, &none), Some("No character selected"), "{name}");
+        }
+        let chosen = Target {
+            character: true,
+            ..Target::default()
+        };
+        assert_eq!(blocked("Gaze", &chosen), None);
+        assert_eq!(blocked("Look at camera", &chosen), None);
+        assert_eq!(blocked("Mirror pose", &chosen), Some("Forward kinematics is off"));
+        let fk = Target { fk_on: true, ..chosen };
+        assert_eq!(blocked("Mirror pose", &fk), None);
+        assert_eq!(blocked("Copy to other side", &fk), Some("No bone selected"));
+        assert_eq!(blocked("Set key", &fk), Some("No bone selected"));
+        assert_eq!(blocked("Pose from animation", &fk), Some("No animation"));
+        assert_eq!(blocked("Reset pose", &fk), Some("No pose edits"));
+        let bone = Target {
+            bone: true,
+            keyable: true,
+            ..fk
+        };
+        assert_eq!(blocked("Copy to other side", &bone), None);
+        assert_eq!(blocked("Delete key", &bone), None);
+        // Every greyed name is a row of some mode.
+        let rows: Vec<&str> = crate::modes::MODES
+            .iter()
+            .flat_map(|m| m.sections.iter())
+            .flat_map(|(_, tools)| tools.iter().map(|(_, name)| *name))
+            .collect();
+        assert!(LATER_TOOLS.iter().all(|name| rows.contains(name)));
+    }
+
+    #[test]
+    fn the_palette_acts_on_the_selected_character() {
+        use crate::scene::Content;
+        let mut st = State::new(crate::project::Project::none(), crate::scene::Scene::new());
+        let light = st.doc.add("Fill", Content::light());
+        st.doc.select_many(&[light]);
+        assert!(!Target::of(&st).character);
+        let anna = st.doc.add("Anna", Content::character("anna.png".into()));
+        st.doc.select_many(&[anna]);
+        let t = Target::of(&st);
+        assert!(t.character && !t.fk_on && !t.keyable);
+        look_at_camera(&mut st);
+        let layer = fk_layer(&st).expect("a character");
+        assert_eq!((layer.eyes_look, layer.neck_look), (Some(1), Some(1)));
+        edit_fk_layer(&mut st, |l| l.fk_on = true);
+        st.pose_bone = Some("cf_j_hips".into());
+        let t = Target::of(&st);
+        assert!(t.fk_on && t.bone && t.keyable);
+        // Depth of field is added when the scene has none.
+        palette_tool(&mut st, "Depth of field", 2);
+        let chosen = st.doc.selection().map(|o| o.content.label());
+        assert_eq!(chosen, Some("Depth of field"));
     }
 
     #[test]

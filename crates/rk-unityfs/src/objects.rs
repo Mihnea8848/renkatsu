@@ -705,6 +705,50 @@ pub fn shader_props(o: &UObject) -> Vec<ShaderProp> {
         .collect()
 }
 
+// -------------------------------------------------------------------- audio
+
+/// An AudioClip's header (Unity 5). The samples are not in the object:
+/// `resource` says where they are, an FSB5 bank as FMOD wrote it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AudioClip {
+    pub name: String,
+    pub frequency: u32,
+    pub channels: u32,
+    pub bits_per_sample: u32,
+    /// Seconds.
+    pub length: f32,
+    /// 0 PCM, 1 Vorbis, 2 ADPCM, 3 MP3 as Unity names them; the bank's own
+    /// mode is what decoding goes by.
+    pub compression_format: i32,
+    /// 0 decompress on load, 1 compressed in memory, 2 streaming.
+    pub load_type: i32,
+    pub resource: Option<StreamRef>,
+}
+
+impl AudioClip {
+    pub fn read(o: &UObject) -> Result<Self> {
+        let resource = o.get("m_Resource").and_then(UValue::as_object).and_then(|r| {
+            let size = r.i64("m_Size")? as u64;
+            let path = r.str("m_Source")?;
+            (size > 0 && !path.is_empty()).then(|| StreamRef {
+                path: path.to_string(),
+                offset: r.i64("m_Offset").unwrap_or(0) as u64,
+                size,
+            })
+        });
+        Ok(Self {
+            name: o.str("m_Name").unwrap_or_default().to_string(),
+            frequency: o.i64("m_Frequency").ok_or_else(|| missing("m_Frequency"))? as u32,
+            channels: o.i64("m_Channels").ok_or_else(|| missing("m_Channels"))? as u32,
+            bits_per_sample: o.i64("m_BitsPerSample").unwrap_or(16) as u32,
+            length: o.f32("m_Length").unwrap_or(0.0),
+            compression_format: o.i64("m_CompressionFormat").unwrap_or(-1) as i32,
+            load_type: o.i64("m_LoadType").unwrap_or(0) as i32,
+            resource,
+        })
+    }
+}
+
 // ------------------------------------------------------------------ texture
 
 #[derive(Debug, Clone)]
@@ -729,7 +773,7 @@ pub struct Texture2D {
     pub stream: Option<StreamRef>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamRef {
     pub path: String,
     pub offset: u64,
@@ -868,5 +912,54 @@ impl Texture2D {
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn obj(fields: Vec<(&str, UValue)>) -> UObject {
+        UObject {
+            ty: Arc::from("AudioClip"),
+            fields: fields.into_iter().map(|(n, v)| (Arc::from(n), v)).collect(),
+        }
+    }
+
+    #[test]
+    fn audio_clip_reads_its_resource() {
+        let resource = obj(vec![
+            (
+                "m_Source",
+                UValue::Str("../abdata/sound/data/se/h/00/00_00.resource".into()),
+            ),
+            ("m_Offset", UValue::Int(322_912)),
+            ("m_Size", UValue::Int(26_432)),
+        ]);
+        let o = obj(vec![
+            ("m_Name", UValue::Str("khse_04".into())),
+            ("m_LoadType", UValue::Int(0)),
+            ("m_Channels", UValue::Int(2)),
+            ("m_Frequency", UValue::Int(44_100)),
+            ("m_BitsPerSample", UValue::Int(16)),
+            ("m_Length", UValue::Float(0.531_632_661_819_458)),
+            ("m_Resource", UValue::Object(Box::new(resource))),
+            ("m_CompressionFormat", UValue::Int(1)),
+        ]);
+        let clip = AudioClip::read(&o).unwrap();
+        assert_eq!(
+            (clip.name.as_str(), clip.frequency, clip.channels),
+            ("khse_04", 44_100, 2)
+        );
+        assert!((clip.length - 0.5316).abs() < 1e-4);
+        let r = clip.resource.unwrap();
+        assert_eq!((r.offset, r.size, r.file_name()), (322_912, 26_432, "00_00.resource"));
+        // No samples stored: no resource.
+        let empty = obj(vec![
+            ("m_Channels", UValue::Int(1)),
+            ("m_Frequency", UValue::Int(22_050)),
+        ]);
+        assert!(AudioClip::read(&empty).unwrap().resource.is_none());
     }
 }

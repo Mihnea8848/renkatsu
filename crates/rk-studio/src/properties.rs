@@ -13,7 +13,7 @@ use crate::profile::{self, Profile};
 use crate::scene::MapTime;
 use crate::scene::{Content, Effect, LightKind, Place};
 use crate::state::{Look, State};
-use crate::widgets::{self, glyph, hair_h, hair_v, icon_button, label, Marker};
+use crate::widgets::{self, glyph, hair_h, icon_button, label, Marker};
 use egui::{Align, Align2, Color32, Id, Layout, Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
 use egui_phosphor::regular as icon;
 use std::path::Path;
@@ -47,6 +47,17 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     // The rows edit a copy; a copy that changed goes back to the scene as
     // one step of the history.
     let mut object = before.clone();
+    // What she plays is her card under the playhead, else her first.
+    let animation_before = st.doc.scene().animation_at(before.id, st.clock).map(Box::new);
+    let mut animation = animation_before.clone();
+    // That card, unless it is her one whole animation: how long it is
+    // can be set in passes.
+    let sequence = &st.doc.scene().sequence;
+    let whole = sequence
+        .track(before.id)
+        .is_some_and(|t| t.spanning(sequence.length, sequence.near()).is_some());
+    let part = sequence.card_for(before.id, st.clock).filter(|_| !whole).cloned();
+    let mut repeats_set: Option<(u32, f32, f32)> = None;
     let kind = object.kind();
     let color = st.library.color_of(&object.content);
     // Who a character is: the card's profile, or the one the character
@@ -136,9 +147,16 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     let mut show_maps = false;
     // The Character section's button asked for another card.
     let mut load_card = false;
+    // A card chosen to replace the character's, and whether for the body
+    // and face only.
+    let mut replace_with: Option<(std::path::PathBuf, bool)> = None;
+    // What the outfit file row asked for, and on which outfit.
+    let mut outfit_pick: Option<(crate::wear::OutfitPick, usize)> = None;
 
     let page_shown = pages[st.property_tab];
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        ui.data_mut(|d| d.insert_temp(Id::new(ROWS_SHOWN), 0usize));
+        ui.data_mut(|d| d.remove_temp::<String>(Id::new(SECTION_TITLE)));
         page_title(ui, k, page_shown.name, page_shown.glyph);
         // What the body shows in an H scene. The levels are the game's
         // `siru`: a page of its own, since none of it is of the card.
@@ -181,6 +199,12 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                 // as well; here that can be turned off.
                 row(ui, k, "Clothes", waiting, |ui, rect| {
                     widgets::checkbox(ui, k, rect, id.with("liquid clothes"), liquid_clothes, "Wet");
+                    hover_why(
+                        ui,
+                        rect,
+                        id.with("liquid clothes"),
+                        "Lay the body's levels on the clothes",
+                    );
                 });
                 section_end(ui, k);
             }
@@ -253,6 +277,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                 row(ui, k, "Skirt cloth", None, |ui, rect| {
                     let options = ["Auto", "Tight", "Pleated", "Flowing", "Fixed"];
                     widgets::combo(ui, k, rect, ui.id().with("skirt kind"), &mut chosen, &options);
+                    if chosen == 0 {
+                        hover_why(ui, rect, ui.id().with("skirt kind"), "Guessed from the clothing");
+                    }
                 });
                 let now = chosen.checked_sub(1).map(|i| kinds[i]);
                 if now != was {
@@ -274,7 +301,11 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         }
         // The Animation page: what the character plays, and the pair it
         // is snapped into.
-        if let Content::Character { animation, .. } = &mut object.content {
+        if matches!(object.content, Content::Character { .. }) {
+            let animation = &mut animation;
+            if has(Part::Animation) {
+                key_section(ui, k, st, object.id);
+            }
             if has(Part::Animation) && section(ui, k, st, 6, "Animation") {
                 let playing = built.as_ref().and_then(|b| b.animation);
                 row(ui, k, "Clip", None, |ui, rect| {
@@ -357,16 +388,36 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                     // use for is left out.
                     if !fixed {
                         row(ui, k, "Speed", still, |ui, rect| {
+                            // A speed off 1 gets a way back to it, as a
+                            // turned bone does.
+                            let side = rect.height();
+                            let changed = p.speed != 1.0;
+                            let field = if changed {
+                                Rect::from_min_max(rect.min, Pos2::new(rect.right() - side - 4.0, rect.bottom()))
+                            } else {
+                                rect
+                            };
                             widgets::slider(
                                 ui,
                                 k,
-                                rect,
+                                field,
                                 id.with("animation speed"),
                                 &mut p.speed,
                                 (0.0, 4.0),
                                 FINE,
                                 2,
                             );
+                            if changed {
+                                let at = Pos2::new(field.right() + 4.0, rect.top());
+                                if reset_button(
+                                    ui,
+                                    k,
+                                    Rect::from_min_size(at, Vec2::splat(side)),
+                                    id.with("speed reset"),
+                                ) {
+                                    p.speed = 1.0;
+                                }
+                            }
                         });
                         row(ui, k, "Start offset", still, |ui, rect| {
                             widgets::slider(
@@ -379,9 +430,29 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                                 FINE,
                                 2,
                             );
+                            hover_why(ui, rect, id.with("animation start"), "Part of the clip, 0 to 1");
                         });
                     }
                     let loops = playing.is_some_and(|(_, loops, _)| loops);
+                    if let (Some(card), Some((false, _, pass)), true) = (&part, playing, loops || p.force_loop) {
+                        row(ui, k, "Repeats", None, |ui, rect| {
+                            let was = card.repeats(pass);
+                            let mut repeats = was;
+                            widgets::slider(
+                                ui,
+                                k,
+                                rect,
+                                id.with("animation repeats"),
+                                &mut repeats,
+                                (0.0, 100.0),
+                                FINE,
+                                2,
+                            );
+                            if repeats != was {
+                                repeats_set = Some((card.id, repeats, pass));
+                            }
+                        });
+                    }
                     let why = still.or(loops.then_some("The animation loops by itself"));
                     if why.is_none() {
                         row(ui, k, "At the end", why, |ui, rect| {
@@ -455,6 +526,11 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
             let show = [has(Part::Hands), has(Part::Face)];
             face_sections(ui, k, st, object.id, &mut object.content, show);
         }
+        // The voice player and the lines to key.
+        if has(Part::Voice) {
+            let female = shown.as_ref().is_some_and(|p| !p.male);
+            voice_section(ui, k, st, object.id, &mut object.content, female);
+        }
         // The pose made by hand over the animation, while she is posed
         // by hand.
         if has(Part::Bone) {
@@ -526,9 +602,12 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         match &mut object.content {
             Content::Character {
                 card,
+                outfits_from,
                 outfit,
                 outdoor_shoes,
                 clothes,
+                accessories,
+                outfit_files,
                 light_group,
                 ..
             } => {
@@ -564,23 +643,13 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                         );
                         egui::Popup::menu(&resp).show(|ui| {
                             ui.set_min_width(field.width() - 10.0);
-                            egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-                                for entry in &st.library.characters {
-                                    // The folder tells cards of one name apart.
-                                    let rel = entry.file.to_string_lossy().replace('\\', "/");
-                                    let folder = crate::content::parent(&rel)
-                                        .strip_prefix(crate::project::CHARACTERS)
-                                        .unwrap_or_default()
-                                        .trim_start_matches('/')
-                                        .replace('/', " / ");
-                                    if widgets::check_item(ui, k, entry.file == *card, &entry.name, &folder).clicked() {
-                                        *card = entry.file.clone();
-                                        ui.close();
-                                    }
-                                }
-                            });
+                            replace_with = crate::wear::card_items(ui, k, st, card);
                         });
-                        resp.on_hover_text(card.display().to_string());
+                        let mut hover = card.display().to_string();
+                        if let Some(from) = outfits_from {
+                            hover = format!("{hover}\nClothes: {}", from.display());
+                        }
+                        resp.on_hover_text(hover);
                         let button = Rect::from_min_size(Pos2::new(field.right() + 4.0, rect.top()), Vec2::splat(side));
                         let resp = ui
                             .interact(button, id.with("browse"), Sense::click())
@@ -601,6 +670,42 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                     let waiting = built.is_none().then_some("The character is not built");
                     row(ui, k, "Outfit", waiting, |ui, rect| {
                         widgets::combo(ui, k, rect, id.with("outfit"), outfit, &outfits);
+                    });
+                    row(ui, k, "Outfit file", None, |ui, rect| {
+                        // The file on the worn outfit, a dropdown of the
+                        // project's outfit files.
+                        let worn = crate::wear::worn_name(st, outfit_files, *outfit);
+                        let resp = ui.interact(rect, id.with("outfit file"), Sense::click());
+                        let p = ui.painter();
+                        let fill = if resp.hovered() { k.t.hover } else { k.t.control };
+                        p.rect_filled(rect, k.radius(), fill);
+                        let color = match (&worn, resp.hovered()) {
+                            (_, true) => k.t.text_bright,
+                            (Some(_), false) => k.t.text,
+                            (None, false) => k.t.text_dim,
+                        };
+                        p.with_clip_rect(rect.with_max_x(rect.right() - 22.0)).text(
+                            Pos2::new(rect.left() + 8.0, rect.center().y),
+                            Align2::LEFT_CENTER,
+                            worn.as_deref().unwrap_or("None"),
+                            k.font(),
+                            color,
+                        );
+                        glyph(
+                            p,
+                            k,
+                            Pos2::new(rect.right() - 12.0, rect.center().y + 1.0),
+                            widgets::caret_of(&resp),
+                            10.0,
+                            color,
+                        );
+                        let is_worn = outfit_files.iter().any(|f| f.outfit == *outfit);
+                        egui::Popup::menu(&resp).show(|ui| {
+                            ui.set_min_width(rect.width() - 10.0);
+                            if let Some(pick) = crate::wear::outfit_items(ui, k, st, *outfit, is_worn) {
+                                outfit_pick = Some((pick, *outfit));
+                            }
+                        });
                     });
                     row(ui, k, "Shoes", waiting, |ui, rect| {
                         let mut chosen = usize::from(*outdoor_shoes);
@@ -667,6 +772,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                     });
                     section_end(ui, k);
                 }
+                let clothes_before = *clothes;
                 if has(Part::Clothing) && section(ui, k, st, 5, "Clothing") {
                     use rk_chara::clothes_state as cs;
                     let worn = built.as_ref().map(|b| b.worn.clone());
@@ -743,6 +849,17 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                             );
                         });
                     }
+                    section_end(ui, k);
+                }
+                // The accessories Accessory States binds to a piece that
+                // changed show as their ranges say again.
+                if let Some(b) = built.as_ref().filter(|_| *clothes != clothes_before) {
+                    use rk_chara::clothes_state as cs;
+                    let (was, now) = (cs::fitted(&clothes_before, &b.worn), cs::fitted(clothes, &b.worn));
+                    crate::wear::clothes_changed(accessories, &b.accessories, b.outfit, &was, &now);
+                }
+                if has(Part::Accessories) && section(ui, k, st, 2, "Accessories") {
+                    accessory_rows(ui, k, id, built.as_ref(), clothes, accessories);
                     section_end(ui, k);
                 }
                 if has(Part::Modules) && section(ui, k, st, 3, "Modules") {
@@ -1176,16 +1293,34 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
             object.transform.rotation = [0.0; 3];
             object.transform.scale = [1.0; 3];
         }
+        no_matches(ui, k);
     });
+    // A section asked for that this object does not have: nothing to open.
+    st.show_section = None;
     if let Content::Character { profile, .. } = &mut object.content {
         // Values that are all the card's again are the card's.
         if shown != shown_before {
             *profile = shown.filter(|p| Some(p) != card_profile.as_ref()).map(Box::new);
         }
     }
+    if let Some((file, body_only)) = replace_with {
+        crate::wear::replace(st, &mut object, file, body_only);
+    }
+    if let Some((pick, outfit)) = outfit_pick {
+        crate::wear::wear_pick(&mut object, pick, outfit);
+    }
     if object != before {
         let held = ui.input(|i| i.pointer.any_down());
         st.doc.edit(object, held);
+    }
+    if animation != animation_before {
+        let held = ui.input(|i| i.pointer.any_down());
+        st.doc.set_animation(before.id, st.clock, animation.map(|a| *a), held);
+    } else if let Some((card, repeats, pass)) = repeats_set {
+        let held = ui.input(|i| i.pointer.any_down());
+        let mut sequence = st.doc.scene().sequence.clone();
+        sequence.set_repeats(card, repeats, pass);
+        st.doc.edit_sequence(sequence, held);
     }
     if detach || snap == Some(None) {
         st.doc.place_many(&[before.id], Place::Into(None));
@@ -1197,13 +1332,13 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         st.attach(&[before.id], *to, bone.as_deref());
     }
     if show_cards {
-        st.show_folder(0);
+        st.show_folder(crate::project::CHARACTERS);
     }
     if show_animations {
-        st.show_folder(1);
+        st.show_folder(crate::project::ANIMATIONS);
     }
     if show_maps {
-        st.show_folder(3);
+        st.show_folder(crate::maps::MAPS);
     }
     if let Some(file) = chosen_map {
         st.add_map(std::path::PathBuf::from(file));
@@ -1213,14 +1348,150 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     }
 }
 
+/// The Accessories section's rows: all on or off, the Accessory States
+/// groups, and each slot of the outfit that has an accessory, by name.
+fn accessory_rows(
+    ui: &mut Ui,
+    k: &Look,
+    id: Id,
+    built: Option<&crate::live::Built>,
+    clothes: &rk_chara::clothes_state::States,
+    accessories: &mut Vec<crate::scene::AccessoryShown>,
+) {
+    use crate::wear;
+    let Some(b) = built else {
+        row(ui, k, "All", Some("The character is not built"), |ui, rect| {
+            choices(
+                ui,
+                k,
+                rect,
+                id.with("accessories all"),
+                None,
+                &[("All on", true), ("All off", true)],
+            );
+        });
+        return;
+    };
+    let states = rk_chara::clothes_state::fitted(clothes, &b.worn);
+    let list = &b.accessories;
+    if list.list.is_empty() {
+        row(ui, k, "None worn", None, |_, _| {});
+        return;
+    }
+    let shown = crate::live::accessories_shown(list, &states, accessories, b.outfit);
+    row(ui, k, "All", None, |ui, rect| {
+        let options = [("All on", true), ("All off", true)];
+        let chosen = if shown.iter().all(|s| *s) {
+            Some(0)
+        } else if shown.iter().all(|s| !*s) {
+            Some(1)
+        } else {
+            None
+        };
+        if let Some(i) = choices(ui, k, rect, id.with("accessories all"), chosen, &options) {
+            wear::set_all(accessories, list, &states, b.outfit, i == 0);
+        }
+    });
+    for g in &list.groups {
+        row(ui, k, &g.name, None, |ui, rect| {
+            let options: Vec<(&str, bool)> = g.states.iter().map(|s| (s.as_str(), true)).collect();
+            let chosen = wear::group_state(list, &shown, g.kind, g.states.len());
+            if let Some(i) = choices(ui, k, rect, id.with(("accessory group", g.kind)), chosen, &options) {
+                wear::set_group(accessories, list, &states, b.outfit, g.kind, i as i64);
+            }
+        });
+    }
+    for (a, on) in list.list.iter().zip(&shown) {
+        let name = wear::slot_name(a.slot, &a.name);
+        row(ui, k, &name, None, |ui, rect| {
+            let options = [("On", true), ("Off", true)];
+            let chosen = Some(usize::from(!*on));
+            if let Some(i) = choices(ui, k, rect, id.with(("accessory", a.slot)), chosen, &options) {
+                wear::set_shown(accessories, list, &states, b.outfit, a.slot, i == 0);
+            }
+        });
+    }
+}
+
+/// The character's voice settings: lip sync, her breathing and the
+/// experience she breathes with, and the personality whose lines the
+/// Timeline's line picker lists and whose breaths she breathes. The lines
+/// are picked and placed on her Voice row of the Timeline.
+fn voice_section(
+    ui: &mut Ui,
+    k: &Look,
+    st: &mut State,
+    id: crate::scene::ObjectId,
+    content: &mut Content,
+    female: bool,
+) {
+    use crate::scene::VoiceSettings;
+    use rk_chara::breath::Experience;
+    let Content::Character { voice, .. } = content else {
+        return;
+    };
+    if !section(ui, k, st, VOICE_SECTION, "Voice") {
+        return;
+    }
+    let ui_id = ui.id().with(("voice", id.0));
+    let mut settings = voice.as_deref().cloned().unwrap_or_default();
+    row(ui, k, "Lip sync", None, |ui, rect| {
+        widgets::checkbox(ui, k, rect, ui_id.with("lip sync"), &mut settings.lip_sync, "On");
+    });
+    // Only the female half of an H position breathes.
+    if female {
+        let playing = st.cues.halves_played.get(&id).is_some_and(|(half, _)| half.female);
+        let why = (!playing).then_some("Only the female half of an H position breathes");
+        row(ui, k, "Breathing", why, |ui, rect| {
+            widgets::checkbox(ui, k, rect, ui_id.with("breathing"), &mut settings.breathing, "On");
+        });
+        let why = why.or((!settings.breathing).then_some("Breathing is off"));
+        row(ui, k, "Experience", why, |ui, rect| {
+            let names: Vec<&str> = Experience::ALL.iter().map(|e| e.label()).collect();
+            let mut chosen = settings.experience.level();
+            widgets::combo(ui, k, rect, ui_id.with("experience"), &mut chosen, &names);
+            settings.experience = Experience::ALL[chosen.min(3)];
+        });
+    }
+    // The voice's personality: her own until one is chosen; a male has
+    // none of his own.
+    if let Some(library) = crate::voices::library(st).filter(|l| !l.is_empty()) {
+        let groups: Vec<(i32, String)> = library
+            .groups
+            .iter()
+            .filter(|(g, _)| library.categories(**g).next().is_some())
+            .map(|(g, n)| (*g, crate::voices::group_name(*g, n)))
+            .collect();
+        let current = settings.personality.or_else(|| crate::voices::personality(st, id));
+        row(ui, k, "Personality", None, |ui, rect| {
+            let names: Vec<&str> = groups.iter().map(|(_, n)| n.as_str()).collect();
+            let at = groups
+                .iter()
+                .position(|(g, _)| Some(i64::from(*g)) == current)
+                .unwrap_or(usize::MAX);
+            let mut chosen = at;
+            widgets::combo(ui, k, rect, ui_id.with("group"), &mut chosen, &names);
+            if chosen != at {
+                if let Some((g, _)) = groups.get(chosen) {
+                    settings.personality = Some(i64::from(*g));
+                    st.voices.browse.remove(&id);
+                }
+            }
+        });
+    }
+    let next = (settings != VoiceSettings::default()).then(|| Box::new(settings));
+    if next != *voice {
+        *voice = next;
+    }
+    section_end(ui, k);
+}
+
 /// What the project's file says about the animation a character plays;
 /// none for a character playing nothing, or an animation the project
 /// does not own.
 fn animation_meta(st: &State, id: crate::scene::ObjectId) -> Option<&rk_chara::animation_file::Meta> {
-    let Content::Character { animation, .. } = &st.doc.scene().get(id)?.content else {
-        return None;
-    };
-    st.animations.of(animation.as_ref()?)?.meta.as_ref()
+    let card = st.doc.scene().sequence.card_for(id, st.clock)?;
+    st.animations.of(&card.clip)?.meta.as_ref()
 }
 
 /// A field that opens a list: what is chosen and a caret.
@@ -1250,12 +1521,13 @@ fn drop_field(ui: &mut Ui, k: &Look, rect: Rect, id: Id, text: &str) -> egui::Re
 
 /// The Animation page's sections of the pose made by hand, while the
 /// character is posed by hand: the bone chosen (on its ball or in the
-/// Animator) with its turn over the animation and a way back.
+/// Timeline) with its turn over the animation and a way back.
 /// Section numbers of the hands and the face.
 pub const HANDS_SECTION: usize = 19;
 pub const FACE_SECTION: usize = 20;
 pub const SKIN_SECTION: usize = 21;
 pub const PENETRATION_SECTION: usize = 22;
+pub const VOICE_SECTION: usize = 24;
 
 /// The hands' patterns and the face, as Studio's hand and face panels set
 /// them: each pattern a picture that opens a grid of the others.
@@ -1466,6 +1738,7 @@ fn face_sections(
             Channel::MouthOpen,
             &mut toggled,
         );
+        amount(ui, "Tongue", &mut face.tongue, 1.0, Channel::Tongue, &mut toggled);
         amount(ui, "Blush", &mut face.blush, 1.0, Channel::Blush, &mut toggled);
         row(ui, k, "Tears", waiting, |ui, rect| {
             let (rect, click) = key_mark(ui, k, rect, ui_id.with("tears key"), keyed.mark(Channel::Tears));
@@ -1483,6 +1756,7 @@ fn face_sections(
         face.eye_small = face.eye_small.clamp(0.0, 1.0);
         face.eyes_open = face.eyes_open.clamp(0.0, 1.0);
         face.mouth_open = face.mouth_open.clamp(0.0, 1.0);
+        face.tongue = face.tongue.clamp(0.0, 1.0);
         if face != next.face.unwrap_or(start) {
             next.face = Some(face);
         }
@@ -1565,7 +1839,7 @@ impl KeyedValues {
             if was == now {
                 continue;
             }
-            if self.mark(channel).0 {
+            if self.mark(channel).0 || st.anim.auto_key {
                 crate::keying::write_value(st, id, &channel.key(), now, held);
             } else {
                 channel.set(&mut out, &self.start, now);
@@ -1677,6 +1951,54 @@ fn skin_effects_section(
 /// with its sliders' ranges, and the partner it aims at, which in Studio
 /// NodesConstraints holds. Settings left as the card has them stay the
 /// card's.
+/// The shaft's switches, each the plugin's config until a character sets
+/// its own: the balls turning with the shaft, the girth squishing in a
+/// mouth, and a limit on how fast the shaft's end may move.
+#[allow(clippy::too_many_arguments)]
+fn shaft_switches(
+    ui: &mut Ui,
+    k: &Look,
+    off: Option<&str>,
+    ui_id: Id,
+    balls: &mut Option<bool>,
+    mouth: Option<&mut Option<bool>>,
+    limit: &mut Option<f32>,
+    cfg: &rk_chara::body_collision::BodyOptions,
+) {
+    let mut follow = balls.unwrap_or(cfg.rotate_balls);
+    row(ui, k, "Balls", off, |ui, rect| {
+        widgets::checkbox(ui, k, rect, ui_id.with("balls"), &mut follow, "Follow");
+    });
+    if follow != balls.unwrap_or(cfg.rotate_balls) {
+        *balls = Some(follow);
+    }
+    if let Some(mouth) = mouth {
+        let mut squish = mouth.unwrap_or(cfg.squish_oral_girth);
+        row(ui, k, "In mouth", off, |ui, rect| {
+            widgets::checkbox(ui, k, rect, ui_id.with("in mouth"), &mut squish, "Squish");
+        });
+        if squish != mouth.unwrap_or(cfg.squish_oral_girth) {
+            *mouth = Some(squish);
+        }
+    }
+    let from_cfg = if cfg.limit_correction { cfg.max_correction } else { 0.0 };
+    let was = limit.unwrap_or(from_cfg);
+    let mut on = was > 0.0;
+    row(ui, k, "Limit", off, |ui, rect| {
+        widgets::checkbox(ui, k, rect, ui_id.with("limit"), &mut on, "Movement");
+    });
+    let mut speed = if was > 0.0 { was } else { cfg.max_correction.max(0.05) };
+    if on {
+        row(ui, k, "Max speed", off, |ui, rect| {
+            widgets::slider(ui, k, rect, ui_id.with("max speed"), &mut speed, (0.05, 1.0), FINE, 3);
+        });
+    }
+    let now = if on { speed } else { 0.0 };
+    if (now - was).abs() > f32::EPSILON {
+        *limit = Some(now);
+    }
+}
+
 fn penetration_section(
     ui: &mut Ui,
     k: &Look,
@@ -1811,21 +2133,29 @@ fn penetration_section(
     const SHAFT: u8 = 0;
     const COLLIDERS: u8 = 1;
     const PULL: u8 = 2;
-    let mut sliders: Vec<(u8, &str, &mut f32, f32, f32)> = vec![(SHAFT, "Length", &mut s.length, 0.5, 1.5)];
+    // Shown in the units one thinks in: shares in percent, distances in
+    // millimetres; the plugin's values are kept as they are.
+    let shown = [
+        s.length_squish * 100.0,
+        s.girth_squish * 100.0,
+        s.squish_threshold * 100.0,
+        s.max_push * 1000.0,
+        s.max_pull * 1000.0,
+    ];
+    let [mut shortens, mut thickens, mut squish_from, mut push_in, mut pull_out] = shown;
+    let mut sliders: Vec<(u8, &str, &mut f32, f32, f32, usize)> = vec![(SHAFT, "Length", &mut s.length, 0.5, 1.5, 2)];
     if aimed.is_some() {
         sliders.extend([
-            (SHAFT, "Length squish", &mut s.length_squish, 0.0, 1.0),
-            (SHAFT, "Girth squish", &mut s.girth_squish, 0.0, 2.0),
-            (SHAFT, "Squish threshold", &mut s.squish_threshold, 0.0, 1.0),
-            (SHAFT, "Stiffness", &mut s.stiffness, 0.0, 1.0),
+            (SHAFT, "Shortens (%)", &mut shortens, 0.0, 100.0, 0),
+            (SHAFT, "Thickens (%)", &mut thickens, 0.0, 200.0, 0),
+            (SHAFT, "Squish from (%)", &mut squish_from, 0.0, 100.0, 0),
+            (SHAFT, "Stiffness", &mut s.stiffness, 0.0, 1.0, 2),
+            (SHAFT, "Depth", &mut s.depth, 0.0, 1.0, 2),
         ]);
     }
-    if aimed == Some(Mode::Oral) {
-        sliders.push((SHAFT, "Depth", &mut s.depth, 0.0, 1.0));
-    }
     sliders.extend([
-        (COLLIDERS, "Hit radius", &mut s.collider_radius_scale, 0.5, 1.5),
-        (COLLIDERS, "Hit length", &mut s.collider_length_scale, 0.5, 1.5),
+        (COLLIDERS, "Width", &mut s.collider_radius_scale, 0.5, 1.5, 2),
+        (COLLIDERS, "Reach", &mut s.collider_length_scale, 0.5, 1.5, 2),
     ]);
     let pull_rows = match penetration_target {
         Some(t) => pullable.contains(&t.partner),
@@ -1845,19 +2175,35 @@ fn penetration_section(
     let oral = aimed == Some(Mode::Oral);
     if oral || (pull_rows && s.pull_holes) {
         sliders.extend([
-            (PULL, "Max push", &mut s.max_push, 0.0, 0.3),
-            (PULL, "Max pull", &mut s.max_pull, 0.0, 0.3),
-            (PULL, "Pull rate", &mut s.pull_rate, 0.0, 50.0),
+            (PULL, "Push in (mm)", &mut push_in, 0.0, 10.0, 1),
+            (PULL, "Pull out (mm)", &mut pull_out, 0.0, 20.0, 1),
+            (PULL, "Follow", &mut s.pull_rate, 0.0, 50.0, 1),
             // How fast the mouth returns with no stroke in it, as the
             // plugin does in the main game; 0 holds it as Studio does.
-            (PULL, "Return rate", &mut s.return_rate, 0.0, 1.0),
+            (PULL, "Return", &mut s.return_rate, 0.0, 0.2, 3),
         ]);
     }
+    let cfg = st.live.as_ref().map(|l| l.body_options()).unwrap_or_default();
+    let mut switched = aimed.is_none();
     let mut drawn = [0; 3];
-    for (group, name, value, low, high) in sliders {
+    for (group, name, value, low, high, decimals) in sliders {
+        // The shaft's switches after its sliders.
+        if group != SHAFT && !switched {
+            shaft_switches(
+                ui,
+                k,
+                off,
+                ui_id,
+                &mut s.balls_follow,
+                oral.then_some(&mut s.squish_in_mouth),
+                &mut s.limit,
+                &cfg,
+            );
+            switched = true;
+        }
         // Each group under its name, the pull's after its switches.
         if drawn[usize::from(group)] == 0 {
-            sub(ui, k, ["Shaft", "Colliders", "Pull"][usize::from(group)]);
+            sub(ui, k, ["Shaft", "Contact", "Pull"][usize::from(group)]);
             if group == PULL {
                 if pull_rows {
                     pull_row(ui, &mut s.pull_holes);
@@ -1869,8 +2215,35 @@ fn penetration_section(
         }
         drawn[usize::from(group)] += 1;
         row(ui, k, name, off, |ui, rect| {
-            widgets::slider(ui, k, rect, ui_id.with(name), value, (low, high), FINE, 3);
+            widgets::slider(ui, k, rect, ui_id.with(name), value, (low, high), FINE, decimals);
         });
+    }
+    // Back into the plugin's units, only what was moved.
+    let now = [shortens, thickens, squish_from, push_in, pull_out];
+    let back = [100.0, 100.0, 100.0, 1000.0, 1000.0];
+    let fields = [
+        &mut s.length_squish,
+        &mut s.girth_squish,
+        &mut s.squish_threshold,
+        &mut s.max_push,
+        &mut s.max_pull,
+    ];
+    for (((field, was), now), scale) in fields.into_iter().zip(shown).zip(now).zip(back) {
+        if (now - was).abs() > 1e-4 {
+            *field = now / scale;
+        }
+    }
+    if !switched {
+        shaft_switches(
+            ui,
+            k,
+            off,
+            ui_id,
+            &mut s.balls_follow,
+            oral.then_some(&mut s.squish_in_mouth),
+            &mut s.limit,
+            &cfg,
+        );
     }
     // The pull's switch shows even while the pull is off and has no rows.
     if drawn[usize::from(PULL)] == 0 && pull_rows {
@@ -2261,20 +2634,7 @@ fn pose_sections(ui: &mut Ui, k: &Look, st: &mut State, id: crate::scene::Object
             vec3(ui, k, fields, ui_id.with("rotation"), &mut angles, 0.5);
             if turned {
                 let button = Rect::from_min_size(Pos2::new(fields.right() + 4.0, rect.top()), Vec2::splat(side));
-                let resp = ui
-                    .interact(button, ui_id.with("reset"), Sense::click())
-                    .on_hover_text("Reset");
-                let fill = if resp.hovered() { k.t.hover } else { k.t.control };
-                ui.painter().rect_filled(button, k.radius(), fill);
-                glyph(
-                    ui.painter(),
-                    k,
-                    button.center(),
-                    icon::ARROW_COUNTER_CLOCKWISE,
-                    14.0,
-                    k.t.text,
-                );
-                reset = resp.clicked();
+                reset = reset_button(ui, k, button, ui_id.with("reset"));
             }
         });
         if let Some(name) = name.filter(|_| reset || angles != shown) {
@@ -2284,7 +2644,7 @@ fn pose_sections(ui: &mut Ui, k: &Look, st: &mut State, id: crate::scene::Object
                 rk_chara::scene::euler_deg(angles[0], angles[1], angles[2])
             };
             let edit = rk_chara::pose::BoneEdit { rot, ..edit };
-            if crate::keying::keyed(st, id, &name) {
+            if crate::keying::keyed(st, id, &name) || st.anim.auto_key {
                 crate::keying::write(st, id, &name, edit, false);
             } else {
                 let layer = pose_layer.get_or_insert_with(Default::default);
@@ -2297,6 +2657,157 @@ fn pose_sections(ui: &mut Ui, k: &Look, st: &mut State, id: crate::scene::Object
         }
         section_end(ui, k);
     }
+}
+
+/// Section number of the selected keys.
+pub const KEY_SECTION: usize = 23;
+
+/// The keys selected in the Timeline: their frame, how they go into the
+/// next key and their values. With several selected the first one's show,
+/// and a change goes to all of them: the frame moves them by as much, a
+/// number sets that number on each.
+fn key_section(ui: &mut Ui, k: &Look, st: &mut State, id: crate::scene::ObjectId) {
+    use crate::timeline::{sheet, time, KeyRef};
+    use rk_chara::channels::Channel;
+    let keys: Vec<KeyRef> = st.anim.selected.iter().filter(|key| key.0 == id).cloned().collect();
+    let Some(found) = keys.first().and_then(|key| sheet::key_of(st, key)) else {
+        return;
+    };
+    if !section(ui, k, st, KEY_SECTION, "Key") {
+        return;
+    }
+    let ui_id = ui.id().with("key");
+    let plain = |name: &str| name.strip_prefix(crate::sequence::BAKED).unwrap_or(name).to_owned();
+    row(ui, k, "Channel", None, |ui, rect| {
+        let shown = match keys.as_slice() {
+            [(_, name, _)] => match Channel::of_key(name) {
+                Some(channel) => channel.label(),
+                None => match rk_chara::pose::ik_key_target(name) {
+                    Some(target) => rk_chara::pose::ik_label(target).to_owned(),
+                    None => crate::bones::pose_label(&plain(name)),
+                },
+            },
+            _ => format!("{} keys", keys.len()),
+        };
+        label(
+            ui.painter(),
+            k,
+            Pos2::new(rect.left() + 4.0, rect.center().y),
+            &shown,
+            k.t.text,
+        );
+    });
+    let first = keys.iter().map(|key| key.2).min().unwrap_or(0);
+    let mut frame = first as f32;
+    row(ui, k, "Frame", None, |ui, rect| {
+        let field = rect.with_max_x(rect.left() + 76.0);
+        widgets::number_to(
+            ui,
+            k,
+            field,
+            ui_id.with("frame"),
+            &mut frame,
+            Marker::None,
+            true,
+            0.25,
+            0,
+        );
+    });
+    let by = frame.round() as i32 - first;
+    if by != 0 {
+        sheet::retime_held(st, |f| f + by, false, true);
+    }
+    let eases: Vec<&str> = time::EASES.iter().map(|(_, name, _)| *name).collect();
+    let current = sheet::ease_of(st).and_then(|ease| time::EASES.iter().position(|(e, ..)| *e == ease));
+    let mut chosen = current.unwrap_or(usize::MAX);
+    row(ui, k, "Interpolation", None, |ui, rect| {
+        let text = current.map_or("Mixed", |i| eases[i]);
+        let resp = widgets::dropdown_field(ui, k, rect, ui_id.with("ease"), text);
+        egui::Popup::menu(&resp).show(|ui| {
+            ui.set_min_width(rect.width() - 10.0);
+            for (i, name) in eases.iter().enumerate() {
+                if widgets::check_item(ui, k, Some(i) == current, name, "").clicked() {
+                    chosen = i;
+                    ui.close();
+                }
+            }
+        });
+    });
+    if let Some((ease, ..)) = time::EASES.get(chosen).filter(|_| Some(chosen) != current) {
+        sheet::set_ease(st, *ease);
+    }
+    // The values, where the keys are all values or all bones.
+    let values = keys.iter().all(|key| Channel::of_key(&key.1).is_some());
+    let bones = keys
+        .iter()
+        .all(|key| Channel::of_key(&key.1).is_none() && rk_chara::pose::ik_key_target(&key.1).is_none());
+    if by != 0 {
+        // The keys have just moved: their values show again next frame.
+    } else if values {
+        let was = rk_chara::channels::of_edit(found.edit);
+        let mut value = was;
+        row(ui, k, "Value", None, |ui, rect| {
+            let field = rect.with_max_x(rect.left() + 76.0);
+            widgets::number(ui, k, field, ui_id.with("value"), &mut value, Marker::None, true, 0.01);
+        });
+        if value != was {
+            sheet::set_edits(st, |_, _| rk_chara::channels::as_edit(value));
+        }
+    } else if bones {
+        let angles_of = |edit: &rk_chara::pose::BoneEdit| {
+            let (y, x, z) = edit.rot.to_euler(glam::EulerRot::YXZ);
+            let tidy = |a: f32| if a.abs() < 1e-4 { 0.0 } else { a };
+            [tidy(x.to_degrees()), tidy(y.to_degrees()), tidy(z.to_degrees())]
+        };
+        let shown = angles_of(&found.edit);
+        let mut angles = shown;
+        row(ui, k, "Rotation", None, |ui, rect| {
+            vec3(ui, k, rect, ui_id.with("rotation"), &mut angles, 0.5);
+        });
+        if angles != shown {
+            // Each key takes the angles that changed and keeps its others.
+            sheet::set_edits(st, |_, edit| {
+                let mut own = angles_of(&edit);
+                for axis in 0..3 {
+                    if angles[axis] != shown[axis] {
+                        own[axis] = angles[axis];
+                    }
+                }
+                rk_chara::pose::BoneEdit {
+                    rot: rk_chara::scene::euler_deg(own[0], own[1], own[2]),
+                    ..edit
+                }
+            });
+        }
+    }
+    wide_row(ui, k, "Key actions", |ui, rect| {
+        let w = ((rect.width() - 8.0) / 3.0).floor();
+        let cell = |n: usize| {
+            Rect::from_min_size(
+                Pos2::new(rect.left() + n as f32 * (w + 4.0), rect.top()),
+                Vec2::new(w, rect.height()),
+            )
+        };
+        for (n, (mark, name)) in [
+            (icon::COPY, "Copy"),
+            (icon::CLIPBOARD, "Paste"),
+            (icon::TRASH, "Delete"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let ready = n != 1 || !st.anim.clipboard.is_empty();
+            let resp = widgets::action_button(ui, k, cell(n), ui_id.with(("act", n)), Some(mark), name, ready);
+            if resp.clicked() {
+                match n {
+                    0 => sheet::copy(st),
+                    1 => sheet::paste(st, id, None),
+                    _ => sheet::delete(st),
+                }
+            }
+        }
+    });
+    section_end(ui, k);
 }
 
 /// Who the character is (part 1), what it likes (part 2) or what it is
@@ -2499,6 +3010,7 @@ fn check_grid(ui: &mut Ui, k: &Look, id: Id, grid: Grid, keys: &mut Vec<String>,
     if cells == 0 {
         return;
     }
+    row_shown(ui);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, cells.div_ceil(2) as f32 * h + 16.0), Sense::hover());
     let column = ((width - 2.0 * pad) / 2.0).floor();
     let cell = |i: usize| {
@@ -2595,7 +3107,14 @@ fn choices(
             Vec2::new(w.round(), rect.height() - 2.0),
         );
         left += w;
-        let resp = ui.interact(cell, id.with(i), Sense::click());
+        // A name too long for its cell is cut short, whole on hover.
+        let shown = elided(ui, name, k.font(), cell.width() - 6.0);
+        let mut resp = ui.interact(cell, id.with(i), Sense::click());
+        if !*offered {
+            resp = resp.on_hover_text("Not on this piece");
+        } else if shown != *name {
+            resp = resp.on_hover_text(*name);
+        }
         if resp.clicked() {
             clicked = Some(i);
         }
@@ -2616,7 +3135,7 @@ fn choices(
             k.t.text
         };
         p.with_clip_rect(cell)
-            .text(cell.center(), Align2::CENTER_CENTER, *name, k.font(), color);
+            .text(cell.center(), Align2::CENTER_CENTER, shown, k.font(), color);
     }
     clicked
 }
@@ -2629,6 +3148,7 @@ enum Part {
     Attached,
     Character,
     Clothing,
+    Accessories,
     Modules,
     /// All of a character's physics in one section.
     Physics,
@@ -2636,6 +3156,7 @@ enum Part {
     Pair,
     Hands,
     Face,
+    Voice,
     Bone,
     Profile,
     Liquid,
@@ -2668,15 +3189,19 @@ fn pages_of(object: &crate::scene::Object, profile: bool) -> Vec<Page> {
         )];
     }
     let mut pages = vec![
-        page("Scene", icon::CUBE, &[Transform, Attached, Character, Clothing]),
+        page(
+            "Scene",
+            icon::CUBE,
+            &[Transform, Attached, Character, Clothing, Accessories],
+        ),
         page(
             "Animation",
             icon::PERSON_SIMPLE_RUN,
-            &[Animation, Pair, Hands, Face, Bone],
+            &[Animation, Pair, Hands, Face, Voice, Bone],
         ),
         page("Profile", icon::IDENTIFICATION_CARD, &[Profile]),
         page(H_PAGE, icon::DROP, &[Liquid, Skin, Penetration]),
-        page(RENKATSU_PAGE, icon::BANDAIDS, &[Physics, Modules]),
+        page(RENKATSU_PAGE, icon::WRENCH, &[Physics, Modules]),
     ];
     // A card whose profile could not be read has no page for it.
     if !profile {
@@ -2717,6 +3242,29 @@ fn transform_rows(content: &Content) -> [Option<&'static str>; 3] {
     }
 }
 
+/// A square button with the reset arrow, as at the end of the Rotation
+/// row. Returns whether it was clicked.
+fn reset_button(ui: &mut Ui, k: &Look, button: Rect, id: Id) -> bool {
+    let resp = ui.interact(button, id, Sense::click()).on_hover_text("Reset");
+    let fill = if resp.hovered() { k.t.hover } else { k.t.control };
+    ui.painter().rect_filled(button, k.radius(), fill);
+    glyph(
+        ui.painter(),
+        k,
+        button.center(),
+        icon::ARROW_COUNTER_CLOCKWISE,
+        14.0,
+        k.t.text,
+    );
+    resp.clicked()
+}
+
+/// Tells the pointer `why` over `rect`, on top of what is drawn there,
+/// without taking its clicks or drags.
+fn hover_why(ui: &mut Ui, rect: Rect, id: Id, why: &str) {
+    ui.interact(rect, id.with("why"), Sense::hover()).on_hover_text(why);
+}
+
 /// `text` as it fits into `room`: whole, or cut short with an ellipsis.
 fn elided(ui: &Ui, text: &str, font: egui::FontId, room: f32) -> String {
     if widgets::text_width(ui, text, font.clone()) <= room {
@@ -2733,9 +3281,9 @@ fn elided(ui: &Ui, text: &str, font: egui::FontId, room: f32) -> String {
 }
 
 /// The top of the panel on one line: the selected object's icon, name and
-/// type, then its pages as icons where it has more than one, the search
-/// and the options. The search icon opens the search field on a line of
-/// its own, which stays while it holds text.
+/// type, the search and the options, then its pages on a row of their own
+/// where it has more than one. The search icon opens the search field on
+/// a line of its own, which stays while it holds text.
 #[allow(clippy::too_many_arguments)]
 fn header(
     ui: &mut Ui,
@@ -2777,21 +3325,8 @@ fn header(
             st.property_search.clear();
         }
     }
-    if pages.len() > 1 {
-        right -= 3.0;
-        hair_v(ui.painter(), right, y - 7.0, y + 7.0, t.border);
-        right -= 5.0;
-        for (i, page) in pages.iter().enumerate().rev() {
-            let at = cell(&mut right, side + 2.0);
-            let resp = ui
-                .interact(at, id.with(("page", i)), Sense::click())
-                .on_hover_text(page.name);
-            if resp.clicked() {
-                st.property_tab = i;
-            }
-            widgets::icon_cell(ui, k, at, &resp, page.glyph, st.property_tab == i);
-        }
-    }
+    let tab_row = pages.len() > 1;
+    ui.data_mut(|d| d.insert_temp(Id::new(TAB_ROW), tab_row));
     ui.data_mut(|d| d.insert_temp(open_id, open));
     // The name, cut short where the panel is too narrow for it, and the
     // type where there is room left.
@@ -2814,6 +3349,9 @@ fn header(
     let kind_w = widgets::text_width(ui, kind_label, k.font());
     if shown == name && x + 8.0 + kind_w <= right - 6.0 {
         label(p, k, Pos2::new(x + 8.0, y), kind_label, t.text_dim);
+    }
+    if tab_row {
+        page_tabs(ui, k, st, pages);
     }
     if open {
         let (bar, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), side + 6.0), Sense::hover());
@@ -2842,6 +3380,11 @@ fn page_title(ui: &mut Ui, k: &Look, name: &str, glyph_: &str) {
     if !searched(ui).is_empty() {
         return;
     }
+    // The row of pages names the open one.
+    if ui.data(|d| d.get_temp::<bool>(Id::new(TAB_ROW))).unwrap_or(false) {
+        ui.add_space(2.0);
+        return;
+    }
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), k.d.row + 6.0), Sense::hover());
     let y = rect.center().y + 2.0;
     let x = rect.left() + FRAME_GAP + 4.0;
@@ -2856,10 +3399,175 @@ fn page_title(ui: &mut Ui, k: &Look, name: &str, glyph_: &str) {
     );
 }
 
+/// Whether the pages have a row of their own.
+const TAB_ROW: &str = "property tab row";
+
+/// How long the open page's line takes to slide to another, in seconds.
+const SLIDE: f64 = 0.18;
+
+/// The open page's line on its way from one page to another: its ends
+/// from the row's left, where it set off and where it goes, and when.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Slide {
+    page: usize,
+    from: [f32; 2],
+    to: [f32; 2],
+    start: f64,
+}
+
+impl Slide {
+    /// Its ends at `now`, and whether it still moves.
+    fn at(&self, now: f64) -> ([f32; 2], bool) {
+        let t = ((now - self.start) / SLIDE).clamp(0.0, 1.0) as f32;
+        let e = egui::emath::easing::cubic_out(t);
+        let lerp = |a: f32, b: f32| a + (b - a) * e;
+        (
+            [lerp(self.from[0], self.to[0]), lerp(self.from[1], self.to[1])],
+            t < 1.0,
+        )
+    }
+}
+
+/// The pages on a row of their own under the header. Where the panel is
+/// wide enough, every page has its icon over its name in cells of one
+/// width; narrower, the names stand beside the icons, and only the open
+/// page keeps its name where they do not all fit.
+fn page_tabs(ui: &mut Ui, k: &Look, st: &mut State, pages: &[Page]) {
+    let t = &k.t;
+    let width = ui.available_width() - 2.0 * FRAME_GAP;
+    let n = pages.len() as f32;
+    let widths = |font: egui::FontId| -> Vec<f32> {
+        pages
+            .iter()
+            .map(|page| widgets::text_width(ui, page.name, font.clone()))
+            .collect()
+    };
+    let even = (width - 2.0) / n;
+    let stacked = widths(k.small()).iter().all(|name| name + 6.0 <= even);
+    let font = if stacked { k.small() } else { k.font() };
+    let names = widths(font.clone());
+    // Each page's cell: its width, and whether it shows its name.
+    let cells: Vec<(f32, bool)> = if stacked {
+        vec![(even, true); pages.len()]
+    } else {
+        let full: Vec<f32> = names.iter().map(|name| 30.0 + name + 8.0).collect();
+        let all: f32 = full.iter().sum();
+        if all <= width - 2.0 {
+            let spare = (width - 2.0 - all) / n;
+            full.iter().map(|w| (w + spare, true)).collect()
+        } else {
+            let open = full[st.property_tab].min(width - 2.0 - 26.0 * (n - 1.0));
+            let rest = (width - 2.0 - open) / (n - 1.0);
+            (0..pages.len())
+                .map(|i| {
+                    if i == st.property_tab {
+                        (open, true)
+                    } else {
+                        (rest, false)
+                    }
+                })
+                .collect()
+        }
+    };
+    // Room enough that the open page's line sits clear of its name, as
+    // under a docked panel's tab.
+    let height = if stacked { 48.0 } else { k.field() + 10.0 };
+    let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height + 4.0), Sense::hover());
+    let rect = Rect::from_min_size(Pos2::new(row.left() + FRAME_GAP, row.top()), Vec2::new(width, height));
+    // Tabs on the panel's colour over a hairline, as a docked panel's.
+    hair_h(ui.painter(), rect.left(), rect.right(), rect.bottom() - 1.0, t.line);
+    let mut x = rect.left() + 1.0;
+    let mut line = None;
+    for (i, (page, (w, named))) in pages.iter().zip(cells).enumerate() {
+        let cell = Rect::from_min_max(
+            Pos2::new(x.round(), rect.top() + 1.0),
+            Pos2::new((x + w).round(), rect.bottom() - 1.0),
+        );
+        x += w;
+        let mut resp = ui.interact(cell, ui.id().with(("page tab", i)), Sense::click());
+        if !named {
+            resp = resp.on_hover_text(page.name);
+        }
+        if resp.clicked() {
+            st.property_tab = i;
+        }
+        let on = st.property_tab == i;
+        let p = ui.painter().with_clip_rect(cell);
+        // As a docked panel's tabs mark the open one: a line under it,
+        // drawn once every cell is.
+        if on {
+            line = Some([cell.left() + 10.0 - rect.left(), cell.right() - 10.0 - rect.left()]);
+        } else if resp.hovered() {
+            p.rect_filled(cell, k.radius(), t.row_hover);
+        }
+        let color = if on {
+            t.text_bright
+        } else if resp.hovered() {
+            t.text
+        } else {
+            t.text_dim
+        };
+        let tint = if on { t.select_bright } else { color };
+        let name_w = widgets::text_width(ui, page.name, font.clone());
+        let (icon_at, name_at) = match (stacked, named) {
+            (true, _) => (
+                Pos2::new(cell.center().x, cell.top() + 14.0),
+                Some((Pos2::new(cell.center().x, cell.top() + 31.0), Align2::CENTER_CENTER)),
+            ),
+            (false, true) => {
+                let left = cell.center().x - (22.0 + name_w) / 2.0;
+                (
+                    Pos2::new(left + 8.0, cell.center().y),
+                    Some((Pos2::new(left + 22.0, cell.center().y), Align2::LEFT_CENTER)),
+                )
+            }
+            (false, false) => (cell.center(), None),
+        };
+        glyph(&p, k, icon_at, page.glyph, 16.0, tint);
+        if let Some((at, align)) = name_at {
+            p.text(at, align, page.name, font.clone(), color);
+        }
+    }
+    // The line slides from the page left to the one opened; it keeps up
+    // with the row at once when the panel only changes size.
+    let Some(target) = line else { return };
+    let id = ui.id().with("page tab line");
+    let now = ui.input(|i| i.time);
+    let mut slide = ui.data(|d| d.get_temp::<Slide>(id)).unwrap_or(Slide {
+        page: st.property_tab,
+        from: target,
+        to: target,
+        start: 0.0,
+    });
+    if slide.page != st.property_tab {
+        let (here, _) = slide.at(now);
+        slide = Slide {
+            page: st.property_tab,
+            from: here,
+            to: target,
+            start: now,
+        };
+    } else if slide.to != target {
+        let moving = slide.at(now).1;
+        slide.from = if moving { slide.from } else { target };
+        slide.to = target;
+    }
+    ui.data_mut(|d| d.insert_temp(id, slide));
+    let ([left, right], moving) = slide.at(now);
+    if moving {
+        ui.ctx().request_repaint();
+    }
+    let bar = Rect::from_min_max(
+        Pos2::new(rect.left() + left, rect.bottom() - 4.0),
+        Pos2::new(rect.left() + right, rect.bottom() - 2.0),
+    );
+    ui.painter().with_clip_rect(rect).rect_filled(bar, 0.0, t.select);
+}
+
 /// The button that opens the panel's options: all sections open, or shut.
 fn options_button(ui: &mut Ui, k: &Look, st: &mut State, at: Rect, id: Id) {
     let gear = ui.interact(at, id, Sense::click()).on_hover_text("Options");
-    widgets::icon_cell(ui, k, at, &gear, icon::GEAR_SIX, false);
+    widgets::icon_cell(ui, k, at, &gear, icon::DOTS_THREE, false);
     egui::Popup::menu(&gear).show(|ui| {
         for (text, open) in [("Expand all", true), ("Collapse all", false)] {
             if ui.button(text).clicked() {
@@ -2878,8 +3586,44 @@ fn searched(ui: &Ui) -> String {
     ui.data(|d| d.get_temp::<String>(Id::new(SEARCH))).unwrap_or_default()
 }
 
+/// How many rows this frame's panel has shown, for a search that finds
+/// none to say so.
+const ROWS_SHOWN: &str = "property rows shown";
+
+fn row_shown(ui: &Ui) {
+    ui.data_mut(|d| *d.get_temp_mut_or_default::<usize>(Id::new(ROWS_SHOWN)) += 1);
+}
+
+/// A dim "No matches" when the search hid every row.
+fn no_matches(ui: &mut Ui, k: &Look) {
+    let shown = ui.data(|d| d.get_temp::<usize>(Id::new(ROWS_SHOWN))).unwrap_or(0);
+    if searched(ui).is_empty() || shown > 0 {
+        return;
+    }
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), k.d.row + 1.0), Sense::hover());
+    label(
+        ui.painter(),
+        k,
+        Pos2::new(rect.left() + NAME_LEFT, rect.center().y),
+        "No matches",
+        k.t.text_dim,
+    );
+}
+
 /// Where an open section's frame started, for `section_end` to close it.
 const FRAME: &str = "property section frame";
+/// The title of the section a search is in, lowercase.
+const SECTION_TITLE: &str = "property section title";
+
+/// Whether a row named `name` shows for a search `query`: by its own name
+/// or by its section's title.
+fn matches(ui: &Ui, name: &str, query: &str) -> bool {
+    query.is_empty()
+        || name.to_lowercase().contains(query)
+        || ui
+            .data(|d| d.get_temp::<String>(Id::new(SECTION_TITLE)))
+            .is_some_and(|title| title.contains(query))
+}
 /// How far a section's frame stands in from the panel's edges, and from
 /// the section before it.
 const FRAME_GAP: f32 = 6.0;
@@ -2896,8 +3640,10 @@ fn section(ui: &mut Ui, k: &Look, st: &mut State, index: usize, title: &str) -> 
 /// frame around its title and its rows: a shut one is framed here, an
 /// open one by `section_end`, once its rows are known.
 fn section_header(ui: &mut Ui, k: &Look, st: &mut State, index: usize, title: &str) -> (bool, Option<Rect>) {
-    // While searching, the matching rows stand alone, without sections.
+    // While searching, the matching rows stand alone, without sections;
+    // a section whose title matches shows all its rows.
     if !searched(ui).is_empty() {
+        ui.data_mut(|d| d.insert_temp(Id::new(SECTION_TITLE), title.to_lowercase()));
         return (true, None);
     }
     let t = &k.t;
@@ -2905,6 +3651,12 @@ fn section_header(ui: &mut Ui, k: &Look, st: &mut State, index: usize, title: &s
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), k.d.row + 2.0), Sense::click());
     if resp.clicked() {
         st.sections[index] = !st.sections[index];
+    }
+    // Asked for from elsewhere: open, at the top of the panel.
+    if st.show_section == Some(index) {
+        st.show_section = None;
+        st.sections[index] = true;
+        ui.scroll_to_rect_animation(rect, Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
     }
     let open = st.sections[index];
     let p = ui.painter();
@@ -2965,6 +3717,7 @@ fn section_switch(ui: &mut Ui, k: &Look, st: &mut State, index: usize, title: &s
 /// The end of an open section: space under its rows, and the frame
 /// around all of it.
 fn section_end(ui: &mut Ui, k: &Look) {
+    ui.data_mut(|d| d.remove_temp::<String>(Id::new(SECTION_TITLE)));
     if !searched(ui).is_empty() {
         return;
     }
@@ -3104,8 +3857,7 @@ fn row(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, add: impl FnOnce(&m
 /// A row as `row`, `extra` taller, its name on the first line and its
 /// value growing down from there.
 fn sized_row(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, extra: f32, add: impl FnOnce(&mut Ui, Rect)) {
-    let query = searched(ui);
-    if query.is_empty() || name.to_lowercase().contains(&query) {
+    if matches(ui, name, &searched(ui)) {
         sized_row_shown(ui, k, name, off, extra, add);
     }
 }
@@ -3113,10 +3865,10 @@ fn sized_row(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, extra: f32, a
 /// A line of a section across both columns, for its buttons. `name` is
 /// what a search finds it by.
 fn wide_row(ui: &mut Ui, k: &Look, name: &str, add: impl FnOnce(&mut Ui, Rect)) {
-    let query = searched(ui);
-    if !query.is_empty() && !name.to_lowercase().contains(&query) {
+    if !matches(ui, name, &searched(ui)) {
         return;
     }
+    row_shown(ui);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), k.d.row + 3.0), Sense::hover());
     let (_, to) = value_span(rect.width());
     let line = Rect::from_min_max(
@@ -3127,6 +3879,7 @@ fn wide_row(ui: &mut Ui, k: &Look, name: &str, add: impl FnOnce(&mut Ui, Rect)) 
 }
 
 fn sized_row_shown(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, extra: f32, add: impl FnOnce(&mut Ui, Rect)) {
+    row_shown(ui);
     let t = &k.t;
     let name_color = if off.is_some() { t.text_dim } else { t.text };
     let h = k.d.row + 1.0;

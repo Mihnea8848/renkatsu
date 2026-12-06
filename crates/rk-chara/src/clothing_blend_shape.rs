@@ -148,3 +148,70 @@ mod tests {
         assert_eq!(e.weights, [59.5, 0.0, 20.0, 20.0]);
     }
 }
+
+/// An outfit file's entries into outfit `m.outfit`, when the file has them
+/// (`OnCoordinateBeingLoaded`: the outfit's entries go, the file's come in
+/// with `Coordinate` set to it).
+pub fn set_outfit(card: &mut ExtData, file: &ExtData, m: &crate::coordinate_file::Merge) {
+    use crate::coordinate_file::{put_nested, set_key, version_of};
+    let Some(Value::Array(theirs)) = file.get(KEY).and_then(|p| p.nested("ClothesDataSet")) else {
+        return;
+    };
+    let mut list: Vec<Value> = match card.get(KEY).and_then(|p| p.nested("ClothesDataSet")) {
+        Some(Value::Array(a)) => a,
+        _ => Vec::new(),
+    };
+    list.retain(|e| map_get(e, "Coordinate").and_then(Value::as_i64) != Some(m.outfit as i64));
+    for mut e in theirs {
+        set_key(&mut e, "Coordinate", (m.outfit as i64).into());
+        list.push(e);
+    }
+    put_nested(
+        card,
+        KEY,
+        version_of(file, KEY, 0),
+        "ClothesDataSet",
+        Some(Value::Array(list)),
+    );
+}
+
+#[cfg(test)]
+mod outfit_tests {
+    use super::*;
+    use crate::coordinate_file::{encode, Merge};
+    use rk_card::PluginData;
+
+    fn entry(outfit: i64, category: i64) -> Value {
+        Value::Map(vec![
+            ("Coordinate".into(), outfit.into()),
+            ("Category".into(), category.into()),
+            ("ShapeWeight".into(), Value::Array(vec![1.0.into(); 4])),
+        ])
+    }
+
+    fn ext(list: Vec<Value>) -> ExtData {
+        let mut p = PluginData::default();
+        p.data.insert("ClothesDataSet".into(), encode(&Value::Array(list)));
+        let mut ext = ExtData::new();
+        ext.insert(KEY.into(), p);
+        ext
+    }
+
+    #[test]
+    fn the_files_entries_take_the_outfit() {
+        let mut card = ext(vec![entry(0, 105), entry(1, 105)]);
+        let m = Merge {
+            outfit: 1,
+            outfits: 2,
+            whole: true,
+            clothes: [true; 9],
+            moves: vec![],
+        };
+        set_outfit(&mut card, &ext(vec![entry(0, 106)]), &m);
+        let got: Vec<(i64, i64)> = read(&card).iter().map(|e| (e.coordinate, e.category)).collect();
+        assert_eq!(got, vec![(0, 105), (1, 106)]);
+        // A file without the key leaves the outfit's.
+        set_outfit(&mut card, &ExtData::new(), &m);
+        assert_eq!(read(&card).len(), 2);
+    }
+}

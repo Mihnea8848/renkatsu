@@ -127,3 +127,79 @@ mod tests {
         assert_eq!(other.stiffness, DynamicBoneDef::default().stiffness);
     }
 }
+
+/// An outfit file's edits into outfit `m.outfit` (`OnCoordinateBeingLoaded`:
+/// the outfit's edits go, the file's come in for it). A partial load moves
+/// each slot's edits with its accessory.
+pub fn set_outfit(card: &mut ExtData, file: &ExtData, m: &crate::coordinate_file::Merge) {
+    use crate::coordinate_file::{put_nested, set_key, version_of};
+    const FIELD: &str = "AccessoryDynamicBoneData";
+    let list = |ext: &ExtData| match ext.get(KEY).and_then(|p| p.nested(FIELD)) {
+        Some(Value::Array(a)) => Some(a),
+        _ => None,
+    };
+    let (ours, theirs) = (list(card), list(file));
+    if ours.is_none() && theirs.is_none() {
+        return;
+    }
+    let int = |v: &Value, k: &str| map_get(v, k).and_then(Value::as_u64).unwrap_or(0) as usize;
+    let mut out: Vec<Value> = ours
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|e| int(e, "CoordinateIndex") != m.outfit || !m.replaces(int(e, "Slot")))
+        .collect();
+    for mut e in theirs.unwrap_or_default() {
+        let Some(to) = m.target(int(&e, "Slot")) else { continue };
+        set_key(&mut e, "CoordinateIndex", (m.outfit as u64).into());
+        set_key(&mut e, "Slot", (to as u64).into());
+        out.push(e);
+    }
+    put_nested(card, KEY, version_of(file, KEY, 0), FIELD, Some(Value::Array(out)));
+}
+
+#[cfg(test)]
+mod outfit_tests {
+    use super::*;
+    use crate::coordinate_file::{encode, Merge};
+    use rk_card::PluginData;
+
+    fn edit(outfit: u64, slot: u64, weight: f64) -> Value {
+        Value::Map(vec![
+            ("CoordinateIndex".into(), outfit.into()),
+            ("Slot".into(), slot.into()),
+            ("BoneName".into(), "b".into()),
+            ("Weight".into(), weight.into()),
+        ])
+    }
+
+    fn ext(list: Vec<Value>) -> ExtData {
+        let mut p = PluginData::default();
+        p.data
+            .insert("AccessoryDynamicBoneData".into(), encode(&Value::Array(list)));
+        let mut ext = ExtData::new();
+        ext.insert(KEY.into(), p);
+        ext
+    }
+
+    #[test]
+    fn edits_follow_their_accessory() {
+        let card = ext(vec![edit(0, 1, 0.1), edit(1, 1, 0.2), edit(1, 6, 0.3)]);
+        let file = ext(vec![edit(0, 0, 0.9), edit(0, 2, 0.8)]);
+        let m = Merge {
+            outfit: 1,
+            outfits: 2,
+            whole: false,
+            clothes: [false; 9],
+            moves: vec![(0, 6)],
+        };
+        let mut partial = card.clone();
+        set_outfit(&mut partial, &file, &m);
+        let got: Vec<(usize, Option<f32>)> = for_outfit(&partial, 1).iter().map(|e| (e.slot, e.weight)).collect();
+        assert_eq!(got, vec![(1, Some(0.2)), (6, Some(0.9))]);
+        assert_eq!(for_outfit(&partial, 0).len(), 1);
+        let mut whole = card;
+        set_outfit(&mut whole, &file, &Merge { whole: true, ..m });
+        let slots: Vec<usize> = for_outfit(&whole, 1).iter().map(|e| e.slot).collect();
+        assert_eq!(slots, vec![0, 2]);
+    }
+}

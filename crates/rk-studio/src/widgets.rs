@@ -1017,6 +1017,28 @@ pub fn menu_item(ui: &mut Ui, k: &Look, icon_glyph: &str, text: &str, keys: &str
     clicked
 }
 
+/// A context menu item as `menu_item` makes it, telling on hover why it
+/// is greyed when it is.
+pub fn menu_item_why(
+    ui: &mut Ui,
+    k: &Look,
+    icon_glyph: &str,
+    text: &str,
+    keys: &str,
+    enabled: bool,
+    why: &str,
+) -> bool {
+    let mut button = egui::Button::new(menu_job(k, icon_glyph, text));
+    if !keys.is_empty() {
+        button = button.shortcut_text(keys);
+    }
+    let clicked = ui.add_enabled(enabled, button).on_disabled_hover_text(why).clicked();
+    if clicked {
+        ui.close();
+    }
+    clicked
+}
+
 /// An item of a menu that stays open when it is chosen, with what it is
 /// set to at its right: for values stepped through by clicking.
 pub fn menu_step(ui: &mut Ui, k: &Look, icon_glyph: &str, text: &str, value: &str, enabled: bool) -> bool {

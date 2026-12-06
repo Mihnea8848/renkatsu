@@ -107,9 +107,9 @@ impl PartialEq for Poses {
     }
 }
 
-/// An animation on a character and how it is played. Some animations
-/// hold one pose and some move; both are animations here, as in
-/// CharaStudio's Anime menu.
+/// An animation: a clip of the project or of the game, by where it is.
+/// Some animations hold one pose and some move; both are animations
+/// here, as in CharaStudio's Anime menu.
 ///
 /// The animation is one of the project's own files when `file` names
 /// one. `bundle`, `controller` and `state` say where it came from, a state
@@ -117,7 +117,7 @@ impl PartialEq for Poses {
 /// and are what plays when the project has no file for it: scenes saved
 /// before projects kept their own animations have only these.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Animation {
+pub struct ClipRef {
     /// The name shown.
     pub name: String,
     /// The animation file, relative to the project folder, with forward
@@ -136,12 +136,6 @@ pub struct Animation {
     pub override_bundle: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub override_controller: String,
-    /// How fast it plays; 1 is the animation's own speed.
-    #[serde(default = "one")]
-    pub speed: f32,
-    /// Where it starts, in passes: 0 the first frame, 0.5 half way.
-    #[serde(default)]
-    pub start: f32,
     /// An animation that does not loop starts over at its end instead of
     /// holding its last frame (CharaStudio's option of that name).
     #[serde(default)]
@@ -154,12 +148,51 @@ pub struct Animation {
     pub options: Option<[f32; 2]>,
 }
 
+/// An animation and how it is played: what a card of a character's track
+/// holds (`crate::sequence::Card`), what the library gives and what a
+/// scene from before cards says a character plays.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Animation {
+    #[serde(flatten)]
+    pub clip: ClipRef,
+    /// How fast it plays; 1 is the animation's own speed.
+    #[serde(default = "one")]
+    pub speed: f32,
+    /// Where it starts, in passes: 0 the first frame, 0.5 half way.
+    #[serde(default)]
+    pub start: f32,
+}
+
+impl std::ops::Deref for Animation {
+    type Target = ClipRef;
+
+    fn deref(&self) -> &ClipRef {
+        &self.clip
+    }
+}
+
+impl std::ops::DerefMut for Animation {
+    fn deref_mut(&mut self) -> &mut ClipRef {
+        &mut self.clip
+    }
+}
+
+impl From<ClipRef> for Animation {
+    fn from(clip: ClipRef) -> Animation {
+        Animation {
+            clip,
+            speed: 1.0,
+            start: 0.0,
+        }
+    }
+}
+
 impl Animation {
     /// The pose the game's character maker starts every character in,
     /// played from what is installed.
     pub fn maker_pose() -> Animation {
         let (bundle, controller, state) = rk_chara::animations::MAKER_POSE;
-        Animation {
+        ClipRef {
             name: "Default pose".to_owned(),
             file: None,
             bundle: bundle.to_owned(),
@@ -167,29 +200,16 @@ impl Animation {
             state: state.to_owned(),
             override_bundle: String::new(),
             override_controller: String::new(),
-            speed: 1.0,
-            start: 0.0,
             force_loop: false,
             options: None,
         }
+        .into()
     }
 
-    /// Whether this plays the maker's pose.
-    pub fn is_maker_pose(&self) -> bool {
-        let (bundle, controller, state) = rk_chara::animations::MAKER_POSE;
-        self.bundle == bundle && self.controller == controller && self.state == state
-    }
-}
-
-fn one() -> f32 {
-    1.0
-}
-
-impl Animation {
     /// An entry of the game's list, played as it is from where it is
     /// installed.
     pub fn of(pose: &rk_chara::animations::Entry) -> Animation {
-        Animation {
+        ClipRef {
             name: pose.name.clone(),
             file: None,
             bundle: pose.bundle.clone(),
@@ -197,11 +217,22 @@ impl Animation {
             state: pose.state.clone(),
             override_bundle: pose.override_bundle.clone(),
             override_controller: pose.override_controller.clone(),
-            speed: 1.0,
-            start: 0.0,
             force_loop: false,
             options: None,
         }
+        .into()
+    }
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+impl ClipRef {
+    /// Whether this plays the maker's pose.
+    pub fn is_maker_pose(&self) -> bool {
+        let (bundle, controller, state) = rk_chara::animations::MAKER_POSE;
+        self.bundle == bundle && self.controller == controller && self.state == state
     }
 
     /// The controller whose clips replace the base's, when it names one.
@@ -260,12 +291,149 @@ pub fn choose_skirt_kind(choices: &mut Vec<SkirtChoice>, outfit: usize, kind: Op
     }
 }
 
+/// An accessory slot of an outfit shown or hidden by hand
+/// (`ChaFileStatus.showAccessory`, as CharaStudio's accessory buttons set
+/// it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccessoryShown {
+    pub outfit: usize,
+    pub slot: usize,
+    pub shown: bool,
+}
+
+/// An outfit file put on one of a character's outfits, with what of it
+/// was taken (CoordinateLoadOption's toggles).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutfitFile {
+    /// The card's outfit that took it.
+    pub outfit: usize,
+    /// The file, relative to the project like the card.
+    pub file: PathBuf,
+    /// The garments taken, in the game's order.
+    #[serde(default = "all_clothes")]
+    pub clothes: [bool; 9],
+    #[serde(default)]
+    pub accessories: rk_chara::coordinate_file::Slots,
+    /// Accessories went to free slots instead of replacing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub add: bool,
+    /// Hair accessories stayed in their slots.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_hair: bool,
+}
+
+fn all_clothes() -> [bool; 9] {
+    [true; 9]
+}
+
+impl OutfitFile {
+    /// The whole file on `outfit`, as vanilla Studio loads it.
+    pub fn whole(outfit: usize, file: PathBuf) -> OutfitFile {
+        OutfitFile {
+            outfit,
+            file,
+            clothes: [true; 9],
+            accessories: rk_chara::coordinate_file::Slots::All,
+            add: false,
+            keep_hair: false,
+        }
+    }
+
+    pub fn parts(&self) -> rk_chara::coordinate_file::Parts {
+        rk_chara::coordinate_file::Parts {
+            clothes: self.clothes,
+            accessories: self.accessories.clone(),
+            add: self.add,
+            keep_hair: self.keep_hair,
+        }
+    }
+
+    /// Whether it replaces accessories the outfit wore.
+    fn replaces_accessories(&self) -> bool {
+        !self.add && self.accessories != rk_chara::coordinate_file::Slots::None
+    }
+}
+
+/// Whether the slot of `outfit` was shown or hidden by hand; none leaves
+/// it to the card and Accessory States.
+pub fn accessory_shown(list: &[AccessoryShown], outfit: usize, slot: usize) -> Option<bool> {
+    list.iter()
+        .find(|a| a.outfit == outfit && a.slot == slot)
+        .map(|a| a.shown)
+}
+
+/// Shows or hides the slot of `outfit` by hand, or leaves it to the card
+/// again with none.
+pub fn show_accessory(list: &mut Vec<AccessoryShown>, outfit: usize, slot: usize, shown: Option<bool>) {
+    list.retain(|a| a.outfit != outfit || a.slot != slot);
+    if let Some(shown) = shown {
+        list.push(AccessoryShown { outfit, slot, shown });
+        list.sort_unstable_by_key(|a| (a.outfit, a.slot));
+    }
+}
+
 /// Where a character's shaft goes: a partner, by object, and the place on
 /// her (BetterPenetration's two targets, held to her bones).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PenetrationTarget {
     pub partner: ObjectId,
     pub mode: rk_chara::better_penetration::Mode,
+}
+
+/// A line of CharaStudio's voice library, by its numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceEntry {
+    pub group: i32,
+    pub category: i32,
+    pub number: i32,
+}
+
+/// A character's voice, as CharaStudio keeps it in a scene
+/// (`VoiceCtrl.Save`, `OICharInfo.lipSync`): whether the mouth follows
+/// the voice, and her breathing. The lines she says are keys of her
+/// Voice row on the Timeline; an older scene's play list and its repeat
+/// mode are read here and made into those keys (`voices::migrate`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VoiceSettings {
+    #[serde(default, skip_serializing_if = "is_no_repeat")]
+    pub repeat: rk_chara::voices::Repeat,
+    #[serde(default = "yes")]
+    pub lip_sync: bool,
+    #[serde(default, rename = "line", skip_serializing_if = "Vec::is_empty")]
+    pub list: Vec<VoiceEntry>,
+    /// Breathes by the state of the H position she plays, as the game's H
+    /// scenes do (`rk_chara::breath`).
+    #[serde(default = "yes")]
+    pub breathing: bool,
+    /// The experience the game would take from its save data, which picks
+    /// the recordings she breathes with.
+    #[serde(default)]
+    pub experience: rk_chara::breath::Experience,
+    /// The personality whose lines the line picker lists and whose
+    /// breaths she breathes; none for her own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub personality: Option<i64>,
+    /// Her animation's sounds are muted, from the Sound row's menu.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sounds_off: bool,
+}
+
+fn is_no_repeat(repeat: &rk_chara::voices::Repeat) -> bool {
+    *repeat == rk_chara::voices::Repeat::None
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        VoiceSettings {
+            repeat: Default::default(),
+            lip_sync: true,
+            list: Vec::new(),
+            breathing: true,
+            experience: Default::default(),
+            personality: None,
+            sounds_off: false,
+        }
+    }
 }
 
 /// What an object is, with the values only that kind has.
@@ -276,6 +444,11 @@ pub enum Content {
     Character {
         /// The card the character is built from.
         card: PathBuf,
+        /// The card its clothes and accessories come from, when only the
+        /// body and face were replaced (KK_StudioCharaOnlyLoadBody); none
+        /// for the card's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outfits_from: Option<PathBuf>,
         /// Which of the card's outfits is worn.
         outfit: usize,
         outdoor_shoes: bool,
@@ -295,6 +468,14 @@ pub enum Content {
         /// game.
         #[serde(default = "yes")]
         liquid_clothes: bool,
+        /// Accessories shown or hidden by hand; the others show as the
+        /// card and Accessory States say.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        accessories: Vec<AccessoryShown>,
+        /// Outfit files put on the character, in the order they were
+        /// loaded.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        outfit_files: Vec<OutfitFile>,
         /// The outfits whose skirts move exactly as in CharaStudio; the
         /// others use Advanced Skirt Physics.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -304,11 +485,19 @@ pub enum Content {
         /// clothing. In the order of the outfits.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         skirt_kinds: Vec<SkirtChoice>,
-        /// The animation the character plays or the pose it holds; none
-        /// leaves it as it was built. Scenes of Renkatsu 0.1.4 and older
-        /// call it `pose`.
-        #[serde(default, alias = "pose", skip_serializing_if = "Option::is_none")]
-        animation: Option<Box<Animation>>,
+        /// The animation the scene's file says the character plays, for
+        /// scenes from before cards and for the Renkatsu versions that
+        /// know no cards. In a scene being edited it is always none: what
+        /// she plays is the cards of her track (`Scene::adopt_animations`
+        /// reads it into a card, `Scene::for_file` writes her first card
+        /// back). Scenes of Renkatsu 0.1.4 and older call it `pose`.
+        #[serde(
+            default,
+            rename = "animation",
+            alias = "pose",
+            skip_serializing_if = "Option::is_none"
+        )]
+        file_animation: Option<Box<Animation>>,
         /// The pose made by hand, over the animation or over the
         /// character as built (`rk_chara::pose`); none for no edits.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -329,6 +518,9 @@ pub enum Content {
         /// none leaves it to the settings' auto-target.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         penetration_target: Option<PenetrationTarget>,
+        /// Her voice's lip sync and breathing; none for the defaults.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        voice: Option<Box<VoiceSettings>>,
     },
     Light {
         /// What the light lights and how it shines. Scenes of Renkatsu
@@ -488,6 +680,9 @@ impl Content {
     pub fn character(card: PathBuf) -> Content {
         Content::Character {
             card,
+            outfits_from: None,
+            accessories: Vec::new(),
+            outfit_files: Vec::new(),
             outfit: 0,
             outdoor_shoes: false,
             simulate: true,
@@ -496,13 +691,104 @@ impl Content {
             liquid_clothes: true,
             game_skirts: Vec::new(),
             skirt_kinds: Vec::new(),
-            animation: None,
+            file_animation: None,
             pose_layer: None,
             better_penetration: None,
             penetration_target: None,
             profile: None,
             light_group: None,
+            voice: None,
         }
+    }
+
+    /// Swaps the card of a character for `card`, as CharaStudio's Change
+    /// does (`OCIChar.ChangeChara`): where it stands, what it plays, its
+    /// pose and keys stay. With `body_only` the new card gives the body,
+    /// face and hair only, and the clothes and accessories stay
+    /// (KK_StudioCharaOnlyLoadBody). Who the character is comes from the
+    /// new card either way. Returns whether anything changed.
+    pub fn replace_card(&mut self, new: PathBuf, body_only: bool) -> bool {
+        let Content::Character {
+            card,
+            outfits_from,
+            accessories,
+            outfit_files,
+            profile,
+            ..
+        } = self
+        else {
+            return false;
+        };
+        let worn = outfits_from.clone().unwrap_or_else(|| card.clone());
+        let (from, to) = if body_only {
+            // The clothes of a card replaced by itself are its own.
+            (Some(worn.clone()).filter(|w| *w != new), new)
+        } else {
+            (None, new)
+        };
+        // A whole card reloads its own outfits, outfit files gone.
+        let files_go = !body_only && !outfit_files.is_empty();
+        if *card == to && *outfits_from == from && !files_go {
+            return false;
+        }
+        // Other clothes have other accessories in their slots.
+        if from.as_ref().unwrap_or(&to) != &worn || files_go {
+            accessories.clear();
+        }
+        if files_go {
+            outfit_files.clear();
+        }
+        *card = to;
+        *outfits_from = from;
+        *profile = None;
+        true
+    }
+
+    /// Puts an outfit file on one of the character's outfits. A whole load
+    /// replaces the outfit, so the files put on it before go; partial ones
+    /// stack. Accessories shown or hidden by hand in that outfit are left
+    /// to the card again when the file replaces accessories (the game keeps
+    /// `showAccessory` by slot whatever the slot then holds). Returns
+    /// whether anything changed.
+    pub fn put_on(&mut self, file: OutfitFile) -> bool {
+        let Content::Character {
+            outfit_files,
+            accessories,
+            ..
+        } = self
+        else {
+            return false;
+        };
+        if file.parts().is_whole() {
+            if outfit_files.iter().filter(|f| f.outfit == file.outfit).eq([&file]) {
+                return false;
+            }
+            outfit_files.retain(|f| f.outfit != file.outfit);
+        }
+        if file.replaces_accessories() {
+            accessories.retain(|a| a.outfit != file.outfit);
+        }
+        outfit_files.push(file);
+        true
+    }
+
+    /// Takes every outfit file off an outfit: it is the card's own again.
+    pub fn take_off(&mut self, outfit: usize) -> bool {
+        let Content::Character {
+            outfit_files,
+            accessories,
+            ..
+        } = self
+        else {
+            return false;
+        };
+        let before = outfit_files.len();
+        outfit_files.retain(|f| f.outfit != outfit);
+        if outfit_files.len() == before {
+            return false;
+        }
+        accessories.retain(|a| a.outfit != outfit);
+        true
     }
 
     /// The key light a new scene starts with, a little softer than
@@ -981,6 +1267,49 @@ pub enum Place {
     After(ObjectId),
 }
 
+/// The scene's sound: "Play scene sounds" and the volumes, each from 0
+/// to 1. A scene saved before sound had them all on and full.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SceneSound {
+    pub play: bool,
+    pub master: f32,
+    pub effects: f32,
+    pub voices: f32,
+    pub music: f32,
+    pub ambience: f32,
+}
+
+impl Default for SceneSound {
+    fn default() -> SceneSound {
+        SceneSound {
+            play: true,
+            master: 1.0,
+            effects: 1.0,
+            voices: 1.0,
+            music: 1.0,
+            ambience: 1.0,
+        }
+    }
+}
+
+impl SceneSound {
+    pub fn is_default(&self) -> bool {
+        *self == SceneSound::default()
+    }
+
+    /// The volumes as the mixer takes them.
+    pub fn volumes(&self) -> rk_audio::Volumes {
+        rk_audio::Volumes {
+            master: self.master,
+            effects: self.effects,
+            voices: self.voices,
+            music: self.music,
+            ambience: self.ambience,
+        }
+    }
+}
+
 /// A scene: its name and its objects. Siblings keep the order they have
 /// in the list.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -993,6 +1322,9 @@ pub struct Scene {
     /// scene has.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub light_groups: Vec<String>,
+    /// Whether the scene's sounds play, and how loud.
+    #[serde(default, skip_serializing_if = "SceneSound::is_default")]
+    pub sound: SceneSound,
     #[serde(skip)]
     poses: Poses,
     /// What changes over time: kept in a file of its own beside the
@@ -1008,6 +1340,7 @@ impl Scene {
             next_id: 1,
             objects: Vec::new(),
             light_groups: Vec::new(),
+            sound: SceneSound::default(),
             poses: Poses::default(),
             sequence: Default::default(),
         }
@@ -1565,6 +1898,8 @@ impl Scene {
             content,
             transform,
         });
+        // A character that comes with an animation plays it as a card.
+        self.adopt_animations();
         id
     }
 
@@ -1575,6 +1910,13 @@ impl Scene {
         }
         let gone = self.subtree(id);
         self.objects.retain(|o| !gone.contains(&o.id));
+        // Their cards go with them; keys are kept as before.
+        for track in &mut self.sequence.tracks {
+            if gone.contains(&track.object) {
+                track.cards.clear();
+            }
+        }
+        self.sequence.tidy();
         gone
     }
 
@@ -1602,6 +1944,17 @@ impl Scene {
             copy.name = self.free_name(&copy.name);
             self.objects.push(copy);
         }
+        // A copy plays what the original does: cards of its own, each
+        // with a new number and in no group.
+        for (from, to) in &renamed {
+            let cards = self.sequence.cards(*from).to_vec();
+            let name = self.get(*to).map(|o| o.name.clone()).unwrap_or_default();
+            for mut card in cards {
+                card.id = self.sequence.free_card_id();
+                card.group = None;
+                self.sequence.track_mut(*to, &name).cards.push(card);
+            }
+        }
         let new = renamed[0].1;
         self.place(new, Place::After(id));
         Some(new)
@@ -1628,7 +1981,67 @@ impl Scene {
             copy.name = self.free_name(&copy.name);
             self.objects.push(copy);
         }
+        // A copied character brings its animation as its file would.
+        self.adopt_animations();
         Some(renamed[0].1)
+    }
+
+    /// Reads the animation a scene's file gives a character into a card
+    /// over the whole scene, for each character whose track has no cards
+    /// yet. For scenes from before cards, and for characters pasted in.
+    pub fn adopt_animations(&mut self) {
+        for at in 0..self.objects.len() {
+            let object = &mut self.objects[at];
+            let Content::Character { file_animation, .. } = &mut object.content else {
+                continue;
+            };
+            let Some(animation) = file_animation.take() else {
+                continue;
+            };
+            let (id, name) = (object.id, object.name.clone());
+            if self.sequence.cards(id).is_empty() {
+                let card = crate::sequence::Card::new(0, 0.0, self.sequence.length, *animation);
+                self.sequence.put_card(id, &name, card);
+            }
+        }
+    }
+
+    /// An object as a file holds it: a character with her first card's
+    /// animation.
+    fn with_file_animation(&self, mut object: Object) -> Object {
+        if let Content::Character { file_animation, .. } = &mut object.content {
+            let first = self.sequence.cards(object.id).first();
+            *file_animation = first.map(|c| Box::new(c.animation()));
+        }
+        object
+    }
+
+    /// The scene as its files hold it. Each character's first card is
+    /// written as her animation in the scene's file too, which is all an
+    /// older Renkatsu plays. A character's one whole animation is written
+    /// there only: her track keeps no card for it, so the sequence of a
+    /// scene without other cards stays one an older Renkatsu reads.
+    pub fn for_file(&self) -> Scene {
+        let mut scene = self.clone();
+        scene.objects = self
+            .objects
+            .iter()
+            .map(|o| self.with_file_animation(o.clone()))
+            .collect();
+        let (length, near) = (scene.sequence.length, scene.sequence.near());
+        for track in &mut scene.sequence.tracks {
+            if track.spanning(length, near).is_some() {
+                track.cards.clear();
+            }
+        }
+        scene.sequence.tidy();
+        scene
+    }
+
+    /// The animation a character shows in Properties at a time: her card
+    /// under it, else her first.
+    pub fn animation_at(&self, id: ObjectId, t: f32) -> Option<Animation> {
+        self.sequence.card_for(id, t).map(|c| c.animation())
     }
 
     /// Renames the project files the scene names: `to` gives the new path
@@ -1637,15 +2050,28 @@ impl Scene {
     pub fn retarget(&mut self, to: &dyn Fn(&str) -> Option<String>) -> bool {
         let mut changed = false;
         for object in &mut self.objects {
-            if let Content::Character { card, animation, .. } = &mut object.content {
-                let old = card.to_string_lossy().replace('\\', "/");
-                if let Some(new) = to(&old) {
-                    *card = PathBuf::from(new);
-                    changed = true;
-                }
-                if let Some(file) = animation.as_mut().and_then(|a| a.file.as_mut()) {
+            if let Content::Character {
+                card,
+                outfits_from,
+                outfit_files,
+                file_animation,
+                ..
+            } = &mut object.content
+            {
+                // A scene as its file holds it names her animation here.
+                if let Some(file) = file_animation.as_mut().and_then(|a| a.file.as_mut()) {
                     if let Some(new) = to(file) {
                         *file = new;
+                        changed = true;
+                    }
+                }
+                let files = std::iter::once(card)
+                    .chain(outfits_from.as_mut())
+                    .chain(outfit_files.iter_mut().map(|f| &mut f.file));
+                for file in files {
+                    let old = file.to_string_lossy().replace('\\', "/");
+                    if let Some(new) = to(&old) {
+                        *file = PathBuf::from(new);
                         changed = true;
                     }
                 }
@@ -1654,6 +2080,14 @@ impl Scene {
                 let old = map.to_string_lossy().replace('\\', "/");
                 if let Some(new) = to(&old) {
                     *map = PathBuf::from(new);
+                    changed = true;
+                }
+            }
+        }
+        for card in self.sequence.tracks.iter_mut().flat_map(|t| &mut t.cards) {
+            if let Some(file) = card.clip.file.as_mut() {
+                if let Some(new) = to(file) {
+                    *file = new;
                     changed = true;
                 }
             }
@@ -1668,9 +2102,24 @@ impl Scene {
         self.objects
             .iter()
             .filter(|o| match &o.content {
-                Content::Character { card, animation, .. } => {
+                Content::Character {
+                    card,
+                    outfits_from,
+                    outfit_files,
+                    ..
+                } => {
                     hit(&card.to_string_lossy().replace('\\', "/"))
-                        || animation.as_ref().and_then(|a| a.file.as_deref()).is_some_and(hit)
+                        || outfits_from
+                            .as_ref()
+                            .is_some_and(|f| hit(&f.to_string_lossy().replace('\\', "/")))
+                        || outfit_files
+                            .iter()
+                            .any(|f| hit(&f.file.to_string_lossy().replace('\\', "/")))
+                        || self
+                            .sequence
+                            .cards(o.id)
+                            .iter()
+                            .any(|c| c.clip.file.as_deref().is_some_and(hit))
                 }
                 Content::Map { map, .. } => hit(&map.to_string_lossy().replace('\\', "/")),
                 _ => false,
@@ -1845,7 +2294,10 @@ impl Document {
         } else {
             Vec::new()
         };
-        ids.into_iter().filter_map(|id| self.scene.get(id).cloned()).collect()
+        ids.into_iter()
+            .filter_map(|id| self.scene.get(id).cloned())
+            .map(|o| self.scene.with_file_animation(o))
+            .collect()
     }
 
     /// Pastes copied objects beside the selection and selects the copy.
@@ -2013,21 +2465,15 @@ impl Document {
         if !character(&self.scene, id) || !character(&self.scene, to) || !self.scene.can_place(id, place) {
             return false;
         }
-        let options = match self.scene.get(to).map(|o| &o.content) {
-            Some(Content::Character { animation, .. }) => animation.as_ref().and_then(|a| a.options),
-            _ => None,
-        };
+        // Each takes the options of its first card, and all her cards
+        // take them.
+        let held = |scene: &Scene, id: ObjectId| scene.sequence.cards(id).first().and_then(|c| c.clip.options);
+        let options = held(&self.scene, to);
+        let agrees = self.scene.sequence.cards(id).iter().all(|c| c.clip.options == options);
         // A pair that is snapped already is left alone, so that asking
         // for it again is no step of the history.
-        let snapped = |o: &Object| {
-            o.parent == Some(to)
-                && o.bone.is_none()
-                && o.transform == Transform::default()
-                && match &o.content {
-                    Content::Character { animation, .. } => animation.as_ref().and_then(|a| a.options) == options,
-                    _ => false,
-                }
-        };
+        let snapped =
+            |o: &Object| o.parent == Some(to) && o.bone.is_none() && o.transform == Transform::default() && agrees;
         if self.scene.get(id).is_some_and(snapped) {
             return false;
         }
@@ -2037,12 +2483,12 @@ impl Document {
             return false;
         };
         object.transform = Transform::default();
-        if let Content::Character {
-            animation: Some(animation),
-            ..
-        } = &mut object.content
-        {
-            animation.options = options;
+        for track in &mut self.scene.sequence.tracks {
+            if track.object == id {
+                for card in &mut track.cards {
+                    card.clip.options = options;
+                }
+            }
         }
         true
     }
@@ -2237,6 +2683,12 @@ impl Document {
         }
     }
 
+    /// Changes the scene in the same step of the history as the one
+    /// before: for what an older file is read into.
+    pub fn change_now(&mut self, change: impl FnOnce(&mut Scene)) {
+        change(&mut self.scene);
+    }
+
     /// Gives the scene the effects that follow its map, in the same step of
     /// the history as the one before.
     pub fn add_map_effects(&mut self) {
@@ -2407,6 +2859,46 @@ impl Document {
         true
     }
 
+    /// Sets what a character plays at a time: the card under it, else
+    /// her first, takes the animation, and a character without cards
+    /// gets one over the whole scene. None takes that card away. A step
+    /// of the history as `edit_sequence` makes it.
+    pub fn set_animation(&mut self, id: ObjectId, t: f32, animation: Option<Animation>, held: bool) -> bool {
+        let Some(name) = self.scene.get(id).map(|o| o.name.clone()) else {
+            return false;
+        };
+        let mut sequence = self.scene.sequence.clone();
+        sequence.set_animation(id, &name, t, animation);
+        self.edit_sequence(sequence, held)
+    }
+
+    /// Replaces the scene's sound settings, as `edit_sequence` does the
+    /// sequence.
+    pub fn edit_sound(&mut self, sound: SceneSound, held: bool) -> bool {
+        if self.scene.sound == sound {
+            return false;
+        }
+        if !self.gesture {
+            self.checkpoint();
+        }
+        self.gesture = held;
+        self.scene.sound = sound;
+        true
+    }
+
+    /// Switches the scene's sounds on or off as a step of its own, never
+    /// merged into the step of a drag before it.
+    pub fn switch_sound(&mut self, play: bool) -> bool {
+        let sound = SceneSound {
+            play,
+            ..self.scene.sound
+        };
+        self.end_gesture();
+        let changed = self.edit_sound(sound, false);
+        self.end_gesture();
+        changed
+    }
+
     /// The pointer was let go: the next edit starts a new step.
     pub fn end_gesture(&mut self) {
         self.gesture = false;
@@ -2427,6 +2919,22 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn muting_is_a_step_of_its_own() {
+        let mut doc = Document::new(Scene::new());
+        // A volume dragged and still held, then the sounds switched off.
+        let mut sound = doc.scene().sound;
+        sound.master = 0.5;
+        doc.edit_sound(sound, true);
+        assert!(doc.switch_sound(false));
+        assert!(!doc.scene().sound.play);
+        assert!(doc.undo());
+        assert!(doc.scene().sound.play);
+        assert_eq!(doc.scene().sound.master, 0.5, "the drag's step stays");
+        assert!(doc.undo());
+        assert_eq!(doc.scene().sound.master, 1.0);
+    }
 
     #[test]
     fn a_character_takes_the_brightest_light_of_its_group_or_none() {
@@ -2771,15 +3279,104 @@ mod tests {
 
     /// Gives a character an H animation holding the given options.
     fn with_options(doc: &mut Document, id: ObjectId, options: Option<[f32; 2]>) {
-        let mut edited = doc.scene().get(id).unwrap().clone();
-        if let Content::Character { animation, .. } = &mut edited.content {
-            *animation = Some(Box::new(Animation {
-                name: "Missionary".into(),
-                options,
-                ..Animation::maker_pose()
-            }));
+        let mut animation = Animation::maker_pose();
+        animation.name = "Missionary".into();
+        animation.options = options;
+        doc.set_animation(id, 0.0, Some(animation), false);
+    }
+
+    #[test]
+    fn what_a_character_plays_is_a_card_over_the_whole_scene() {
+        let (mut doc, [_, anna, bea, ..]) = cast();
+        assert_eq!(doc.scene().animation_at(anna, 0.0), None);
+        let mut walk = Animation::maker_pose();
+        walk.name = "Walk".into();
+        walk.speed = 0.5;
+        walk.start = 0.25;
+        assert!(doc.set_animation(anna, 3.0, Some(walk.clone()), false));
+        let [card] = doc.scene().sequence.cards(anna) else {
+            panic!("one card");
+        };
+        assert_eq!((card.start, card.length), (0.0, doc.scene().sequence.length));
+        assert_eq!((card.clip_in, card.speed), (0.25, 0.5));
+        assert_eq!(doc.scene().animation_at(anna, 7.0), Some(walk.clone()));
+        assert!(
+            !doc.set_animation(anna, 3.0, Some(walk.clone()), false),
+            "no change, no step"
+        );
+        // Another animation takes the card's place; none takes it away.
+        let mut sit = walk.clone();
+        sit.name = "Sit".into();
+        sit.speed = 2.0;
+        assert!(doc.set_animation(anna, 3.0, Some(sit.clone()), false));
+        let cards = doc.scene().sequence.cards(anna);
+        assert_eq!((cards.len(), cards[0].length, cards[0].speed), (1, 10.0, 2.0));
+        assert!(doc.set_animation(anna, 3.0, None, false));
+        assert!(doc.scene().sequence.tracks.is_empty());
+        assert!(doc.undo());
+        assert_eq!(doc.scene().animation_at(anna, 0.0), Some(sit));
+        // With several cards, the one under the time is the one set.
+        let mut sequence = doc.scene().sequence.clone();
+        sequence.put_card(bea, "Bea", crate::sequence::Card::new(0, 1.0, 2.0, walk.clone()));
+        let later = sequence.put_card(bea, "Bea", crate::sequence::Card::new(0, 4.0, 2.0, walk.clone()));
+        doc.edit_sequence(sequence, false);
+        let mut run = walk.clone();
+        run.name = "Run".into();
+        assert!(doc.set_animation(bea, 5.0, Some(run), false));
+        let names: Vec<&str> = doc
+            .scene()
+            .sequence
+            .cards(bea)
+            .iter()
+            .map(|c| c.clip.name.as_str())
+            .collect();
+        assert_eq!(names, ["Walk", "Run"]);
+        assert_eq!(doc.scene().sequence.card_at(bea, 5.0).map(|c| c.id), Some(later));
+    }
+
+    #[test]
+    fn copies_bring_their_cards_and_a_deleted_character_takes_hers() {
+        let (mut doc, [_, anna, ..]) = cast();
+        let walk = Animation::maker_pose();
+        let mut sequence = doc.scene().sequence.clone();
+        let mut first = crate::sequence::Card::new(0, 1.0, 2.0, walk.clone());
+        first.group = Some(3);
+        sequence.put_card(anna, "Anna", first);
+        sequence.put_card(anna, "Anna", crate::sequence::Card::new(0, 4.0, 2.0, walk.clone()));
+        doc.edit_sequence(sequence, false);
+        // A duplicate plays the same cards, as cards of its own.
+        let twin = doc.duplicate(anna).unwrap();
+        let (hers, twins) = (doc.scene().sequence.cards(anna), doc.scene().sequence.cards(twin));
+        assert_eq!(twins.len(), 2);
+        for (a, b) in hers.iter().zip(twins) {
+            assert_eq!((a.start, a.length, &a.clip), (b.start, b.length, &b.clip));
+            assert!(a.id != b.id && b.group.is_none());
         }
-        doc.edit(edited, false);
+        // A copy pasted brings the first card's animation over the scene.
+        let copied = doc.copy(anna);
+        let pasted = doc.paste(&copied).unwrap();
+        let [card] = doc.scene().sequence.cards(pasted) else {
+            panic!("one card");
+        };
+        assert_eq!((card.start, card.length), (0.0, 10.0));
+        assert_eq!(card.clip, walk.clip);
+        for object in doc.scene().objects() {
+            assert!(
+                matches!(
+                    &object.content,
+                    Content::Character {
+                        file_animation: None,
+                        ..
+                    }
+                ) || object.kind() != Kind::Character,
+                "the scene being edited keeps animations as cards only"
+            );
+        }
+        // Deleting a character takes her cards, and undo brings them back.
+        assert!(doc.delete(twin));
+        assert!(doc.scene().sequence.cards(twin).is_empty());
+        assert!(doc.undo());
+        assert_eq!(doc.scene().sequence.cards(twin).len(), 2);
     }
 
     #[test]
@@ -2808,16 +3405,15 @@ mod tests {
         let (mut doc, [_, anna, bea, ..]) = cast();
         with_options(&mut doc, anna, Some([0.25, 0.75]));
         with_options(&mut doc, bea, Some([1.0, 1.0]));
-        let was = doc.scene().get(bea).unwrap().clone();
+        let was = doc.scene().clone();
         assert!(doc.snap(bea, anna));
-        let Content::Character { animation, .. } = &doc.scene().get(bea).unwrap().content else {
-            panic!("a character");
-        };
-        assert_eq!(animation.as_ref().unwrap().options, Some([0.25, 0.75]));
+        let options = |doc: &Document| doc.scene().animation_at(bea, 0.0).unwrap().options;
+        assert_eq!(options(&doc), Some([0.25, 0.75]));
         // Asking again changes nothing and leaves no step of the history.
         assert!(!doc.snap(bea, anna));
         assert!(doc.undo());
-        assert_eq!(doc.scene().get(bea).unwrap(), &was);
+        assert_eq!(doc.scene(), &was);
+        assert_eq!(options(&doc), Some([1.0, 1.0]));
     }
 
     #[test]
@@ -3313,19 +3909,17 @@ mod tests {
         let mut edited = doc.scene().get(anna).unwrap().clone();
         edited.transform.rotation = [0.0, 45.0, 0.0];
         edited.visible = false;
-        if let Content::Character { animation, .. } = &mut edited.content {
-            *animation = Some(Box::new(Animation {
-                options: Some([0.25, 0.75]),
-                ..Animation::maker_pose()
-            }));
-        }
         doc.edit(edited, false);
-        let text = toml::to_string(doc.scene()).unwrap();
+        let mut animation = Animation::maker_pose();
+        animation.options = Some([0.25, 0.75]);
+        doc.set_animation(anna, 0.0, Some(animation), false);
+        let text = toml::to_string(&doc.scene().for_file()).unwrap();
         assert!(text.contains("name = \"Anna\""), "{text}");
         assert!(text.contains("kind = \"character\""), "{text}");
         assert!(text.contains("card = \"/cards/anna.png\""), "{text}");
         assert!(text.contains("options = [0.25, 0.75]"), "{text}");
-        let back: Scene = toml::from_str(&text).unwrap();
+        let mut back: Scene = toml::from_str(&text).unwrap();
+        back.adopt_animations();
         assert_eq!(&back, doc.scene());
     }
 
@@ -3333,10 +3927,8 @@ mod tests {
     fn the_maker_pose_is_known_by_what_it_plays() {
         let pose = Animation::maker_pose();
         assert!(pose.is_maker_pose() && pose.file.is_none());
-        let other = Animation {
-            state: "Stand_00_00".into(),
-            ..pose.clone()
-        };
+        let mut other = pose.clone();
+        other.state = "Stand_00_00".into();
         assert!(!other.is_maker_pose());
     }
 
@@ -3435,35 +4027,37 @@ mod tests {
     fn clothes_states_and_the_pose_are_saved_and_undone() {
         let (mut doc, [_, anna, ..]) = cast();
         let pose = Animation {
-            name: "Stand 1".into(),
-            file: Some("Animations/Stand 1.rkanim".into()),
-            bundle: "studio/anime/00.unity3d".into(),
-            controller: "tachi".into(),
-            state: "f_tachi_00".into(),
-            override_bundle: String::new(),
-            override_controller: String::new(),
+            clip: ClipRef {
+                name: "Stand 1".into(),
+                file: Some("Animations/Stand 1.rkanim".into()),
+                bundle: "studio/anime/00.unity3d".into(),
+                controller: "tachi".into(),
+                state: "f_tachi_00".into(),
+                override_bundle: String::new(),
+                override_controller: String::new(),
+                options: None,
+                force_loop: true,
+            },
             speed: 0.5,
             start: 0.25,
-            options: None,
-            force_loop: true,
         };
         let mut edited = doc.scene().get(anna).unwrap().clone();
-        let Content::Character {
-            clothes,
-            animation: worn,
-            ..
-        } = &mut edited.content
-        else {
+        let Content::Character { clothes, .. } = &mut edited.content else {
             panic!("Anna is a character");
         };
         *clothes = [1, 0, 0, 2, 3, 0, 0, 3, 3];
-        *worn = Some(Box::new(pose.clone()));
-        assert!(doc.edit(edited.clone(), false));
-        let text = toml::to_string(doc.scene()).unwrap();
+        // The clothes and the animation make one step, as a pose loaded
+        // from a file does.
+        assert!(doc.edit(edited.clone(), true));
+        assert!(doc.set_animation(anna, 0.0, Some(pose.clone()), true));
+        doc.end_gesture();
+        let text = toml::to_string(&doc.scene().for_file()).unwrap();
         assert!(text.contains("clothes = [1, 0, 0, 2, 3, 0, 0, 3, 3]"), "{text}");
         assert!(text.contains("state = \"f_tachi_00\""), "{text}");
-        let back: Scene = toml::from_str(&text).unwrap();
+        let mut back: Scene = toml::from_str(&text).unwrap();
+        back.adopt_animations();
         assert_eq!(&back, doc.scene());
+        assert_eq!(back.animation_at(anna, 0.0), Some(pose.clone()));
         assert_eq!(back.get(anna).unwrap().content, edited.content);
 
         // A pose made by hand is saved, read back and undone with them.
@@ -3480,19 +4074,20 @@ mod tests {
             *pose_layer = Some(Box::new(layer));
         }
         assert!(doc.edit(posed.clone(), false));
-        let text = toml::to_string(doc.scene()).unwrap();
+        let text = toml::to_string(&doc.scene().for_file()).unwrap();
         assert!(text.contains("[objects.pose_layer.fk.cf_j_arm00_L]"), "{text}");
-        let back: Scene = toml::from_str(&text).unwrap();
+        let mut back: Scene = toml::from_str(&text).unwrap();
+        back.adopt_animations();
         assert_eq!(back.get(anna).unwrap().content, posed.content);
         assert!(doc.undo());
         assert_eq!(doc.scene().get(anna).unwrap().content, edited.content);
 
         // One step back: dressed and as built again.
         assert!(doc.undo());
-        let Content::Character { clothes, animation, .. } = &doc.scene().get(anna).unwrap().content else {
+        let Content::Character { clothes, .. } = &doc.scene().get(anna).unwrap().content else {
             panic!("Anna is a character");
         };
-        assert_eq!((*clothes, animation), ([0; 9], &None));
+        assert_eq!((*clothes, doc.scene().animation_at(anna, 0.0)), ([0; 9], None));
         assert!(doc.redo());
         assert_eq!(doc.scene().get(anna).unwrap().content, edited.content);
 
@@ -3505,12 +4100,13 @@ mod tests {
             .filter(|l| !l.starts_with("force_loop"))
             .collect::<Vec<_>>()
             .join("\n");
-        let read: Scene = toml::from_str(&old).unwrap();
-        let Content::Character { clothes, animation, .. } = &read.get(anna).unwrap().content else {
+        let mut read: Scene = toml::from_str(&old).unwrap();
+        read.adopt_animations();
+        let Content::Character { clothes, .. } = &read.get(anna).unwrap().content else {
             panic!("Anna is a character");
         };
         assert_eq!(*clothes, [0; 9]);
-        let pose = animation.as_ref().unwrap();
+        let pose = read.animation_at(anna, 0.0).unwrap();
         assert_eq!((pose.speed, pose.start, pose.force_loop), (1.0, 0.0, false));
     }
 
@@ -3538,16 +4134,21 @@ controller = "tachi"
 state = "f_tachi_00"
 speed = 0.5
 "#;
-        let scene: Scene = toml::from_str(old).unwrap();
-        let Content::Character { animation, .. } = &scene.objects()[0].content else {
-            panic!("Anna is a character");
-        };
-        let animation = animation.as_ref().unwrap();
+        let mut scene: Scene = toml::from_str(old).unwrap();
+        scene.adopt_animations();
+        let animation = scene.animation_at(ObjectId(1), 0.0).unwrap();
         assert_eq!((animation.name.as_str(), animation.speed), ("Stand 1", 0.5));
         assert_eq!(animation.file, None);
         assert_eq!(animation.state, "f_tachi_00");
-        // It is written back under the new name.
-        let text = toml::to_string(&scene).unwrap();
+        // She plays it as one card over the whole scene.
+        let [card] = scene.sequence.cards(ObjectId(1)) else {
+            panic!("one card");
+        };
+        assert_eq!((card.start, card.length), (0.0, scene.sequence.length));
+        // It is written back under the new name, and no card with it.
+        let written = scene.for_file();
+        assert!(written.sequence.tracks.is_empty());
+        let text = toml::to_string(&written).unwrap();
         assert!(text.contains("[objects.animation]"), "{text}");
         assert!(!text.contains("pose"), "{text}");
     }
@@ -3659,23 +4260,22 @@ kind = "map"
     fn files_that_move_are_followed_through_the_scene_and_its_history() {
         let (mut doc, [_, anna, ..]) = cast();
         let mut edited = doc.scene().get(anna).unwrap().clone();
-        if let Content::Character { card, animation, .. } = &mut edited.content {
+        if let Content::Character { card, .. } = &mut edited.content {
             *card = PathBuf::from("Characters/anna.png");
-            *animation = Some(Box::new(Animation {
-                name: "Sit".into(),
-                file: Some("Animations/Sit.rkanim".into()),
-                bundle: String::new(),
-                controller: String::new(),
-                state: String::new(),
-                override_bundle: String::new(),
-                override_controller: String::new(),
-                speed: 1.0,
-                start: 0.0,
-                options: None,
-                force_loop: false,
-            }));
         }
         doc.edit(edited, false);
+        let sit = ClipRef {
+            name: "Sit".into(),
+            file: Some("Animations/Sit.rkanim".into()),
+            bundle: String::new(),
+            controller: String::new(),
+            state: String::new(),
+            override_bundle: String::new(),
+            override_controller: String::new(),
+            options: None,
+            force_loop: false,
+        };
+        doc.set_animation(anna, 0.0, Some(sit.into()), false);
         doc.rename(anna, "Anna B");
         assert_eq!(doc.scene().uses("Characters/anna.png"), 1);
         assert_eq!(doc.scene().uses("Animations"), 1);
@@ -3688,9 +4288,9 @@ kind = "map"
         assert!(doc.retarget(&moved));
         assert!(!doc.retarget(&moved), "nothing names the old paths any more");
         let paths = |doc: &Document| match &doc.scene().get(anna).unwrap().content {
-            Content::Character { card, animation, .. } => (
+            Content::Character { card, .. } => (
                 card.to_string_lossy().into_owned(),
-                animation.as_ref().and_then(|a| a.file.clone()),
+                doc.scene().animation_at(anna, 0.0).and_then(|a| a.file.clone()),
             ),
             _ => panic!("Anna is a character"),
         };
@@ -3759,5 +4359,246 @@ kind = "map"
         assert_eq!(doc.scene().get(anna).unwrap().parent, Some(folder));
         let child = doc.add_in("Props", Content::Folder, Some(folder));
         assert_eq!(doc.scene().get(child).unwrap().parent, Some(folder));
+    }
+
+    #[test]
+    fn accessories_shown_by_hand_are_saved_per_outfit() {
+        let (mut doc, [_, anna, ..]) = cast();
+        // Nothing switched by hand and no other clothes: neither is written,
+        // so scenes of older versions read the same.
+        let text = toml::to_string(doc.scene()).unwrap();
+        assert!(
+            !text.contains("accessories") && !text.contains("outfits_from"),
+            "{text}"
+        );
+        let mut edited = doc.scene().get(anna).unwrap().clone();
+        let Content::Character { accessories, .. } = &mut edited.content else {
+            panic!("Anna is a character");
+        };
+        show_accessory(accessories, 2, 23, Some(false));
+        show_accessory(accessories, 0, 4, Some(true));
+        show_accessory(accessories, 0, 7, Some(false));
+        show_accessory(accessories, 0, 7, None);
+        assert_eq!(accessory_shown(accessories, 2, 23), Some(false));
+        assert_eq!(accessory_shown(accessories, 0, 23), None);
+        assert_eq!(accessory_shown(accessories, 0, 7), None);
+        assert!(doc.edit(edited.clone(), false));
+        let text = toml::to_string(doc.scene()).unwrap();
+        assert!(text.contains("slot = 23"), "{text}");
+        let back: Scene = toml::from_str(&text).unwrap();
+        assert_eq!(back.get(anna).unwrap().content, edited.content);
+    }
+
+    #[test]
+    fn a_replaced_character_keeps_its_place_pose_and_keys() {
+        let (mut doc, [_, anna, ..]) = cast();
+        let mut edited = doc.scene().get(anna).unwrap().clone();
+        edited.transform.position = [1.5, 0.0, -2.0];
+        edited.transform.rotation = [0.0, 90.0, 0.0];
+        doc.set_animation(anna, 0.0, Some(Animation::maker_pose()), false);
+        if let Content::Character {
+            pose_layer,
+            accessories,
+            profile,
+            clothes,
+            ..
+        } = &mut edited.content
+        {
+            *pose_layer = Some(Box::new(rk_chara::pose::Layer {
+                fk_on: true,
+                ..Default::default()
+            }));
+            show_accessory(accessories, 0, 3, Some(false));
+            *profile = Some(Box::default());
+            clothes[0] = 3;
+        }
+        doc.edit(edited, false);
+        let mut sequence = doc.scene().sequence.clone();
+        sequence
+            .track_mut(anna, "Anna")
+            .keys
+            .insert("cf_j_neck".into(), Vec::new());
+        doc.edit_sequence(sequence, false);
+        let before = doc.scene().clone();
+        let was = before.get(anna).unwrap().clone();
+
+        // Another card: only who she is and her accessories go with the old.
+        let mut edited = was.clone();
+        assert!(edited.content.replace_card(card("cleo"), false));
+        assert!(doc.edit(edited, false));
+        let now = doc.scene().get(anna).unwrap().clone();
+        assert_eq!(now.transform, was.transform);
+        assert_eq!(doc.scene().sequence, before.sequence);
+        let (
+            Content::Character {
+                card: c,
+                outfits_from,
+                pose_layer,
+                accessories,
+                profile,
+                clothes,
+                ..
+            },
+            Content::Character { pose_layer: p0, .. },
+        ) = (&now.content, &was.content)
+        else {
+            panic!("Anna is a character");
+        };
+        assert_eq!((c, outfits_from), (&card("cleo"), &None));
+        assert_eq!(pose_layer, p0);
+        assert!(doc.scene().animation_at(anna, 0.0).is_some());
+        assert!(accessories.is_empty() && profile.is_none());
+        assert_eq!(clothes[0], 3);
+        // One step of the history.
+        assert!(doc.undo());
+        assert_eq!(doc.scene(), &before);
+
+        // The body and face only: she keeps her clothes and accessories.
+        let mut edited = was.clone();
+        assert!(edited.content.replace_card(card("cleo"), true));
+        doc.edit(edited.clone(), false);
+        let Content::Character {
+            card: c,
+            outfits_from,
+            accessories,
+            ..
+        } = &edited.content
+        else {
+            panic!("Anna is a character");
+        };
+        assert_eq!((c, outfits_from), (&card("cleo"), &Some(card("anna"))));
+        assert_eq!(accessory_shown(accessories, 0, 3), Some(false));
+        // Again with a third card: the clothes are still Anna's.
+        assert!(edited.content.replace_card(card("dana"), true));
+        let Content::Character { outfits_from, .. } = &edited.content else {
+            panic!("Anna is a character");
+        };
+        assert_eq!(outfits_from, &Some(card("anna")));
+        // Her own card back, whole: her own clothes again.
+        assert!(edited.content.replace_card(card("anna"), false));
+        assert!(!edited.content.replace_card(card("anna"), true));
+        let Content::Character {
+            outfits_from,
+            accessories,
+            ..
+        } = &edited.content
+        else {
+            panic!("Anna is a character");
+        };
+        assert_eq!(outfits_from, &None);
+        assert_eq!(accessory_shown(accessories, 0, 3), Some(false));
+        let text = toml::to_string(doc.scene()).unwrap();
+        assert!(text.contains("outfits_from = \"/cards/anna.png\""), "{text}");
+        // An empty list of keys is not written; the objects read back whole.
+        let back: Scene = toml::from_str(&text).unwrap();
+        assert_eq!(back.objects(), doc.scene().objects());
+    }
+
+    fn files(content: &Content) -> Vec<OutfitFile> {
+        match content {
+            Content::Character { outfit_files, .. } => outfit_files.clone(),
+            _ => panic!("a character"),
+        }
+    }
+
+    #[test]
+    fn outfit_files_stack_replace_and_round_trip() {
+        use rk_chara::coordinate_file::Slots;
+        let (mut doc, [_, anna, ..]) = cast();
+        let before = doc.scene().clone();
+        let mut edited = doc.scene().get(anna).unwrap().clone();
+        if let Content::Character { accessories, .. } = &mut edited.content {
+            show_accessory(accessories, 1, 4, Some(false));
+            show_accessory(accessories, 2, 4, Some(false));
+        }
+        let uniform = PathBuf::from("Outfits/uniform.png");
+        let swim = PathBuf::from("Outfits/swim.png");
+        // A top added from one file, its accessories added to free slots:
+        // the hand-shown slots stay.
+        let mut top = OutfitFile::whole(1, swim.clone());
+        top.clothes = [false; 9];
+        top.clothes[0] = true;
+        top.add = true;
+        assert!(edited.content.put_on(top.clone()));
+        let Content::Character { accessories, .. } = &edited.content else {
+            panic!()
+        };
+        assert_eq!(accessory_shown(accessories, 1, 4), Some(false));
+        // Accessories replaced: the outfit's hand-shown slots go.
+        let mut accs = OutfitFile::whole(1, uniform.clone());
+        accs.clothes = [false; 9];
+        accs.accessories = Slots::Some(vec![0, 21]);
+        accs.keep_hair = true;
+        assert!(edited.content.put_on(accs.clone()));
+        let Content::Character { accessories, .. } = &edited.content else {
+            panic!()
+        };
+        assert_eq!(accessory_shown(accessories, 1, 4), None);
+        assert_eq!(accessory_shown(accessories, 2, 4), Some(false));
+        assert_eq!(files(&edited.content), vec![top.clone(), accs.clone()]);
+        // A whole load on another outfit leaves these, on this one drops them.
+        assert!(edited.content.put_on(OutfitFile::whole(0, uniform.clone())));
+        assert!(edited.content.put_on(OutfitFile::whole(1, uniform.clone())));
+        assert!(!edited.content.put_on(OutfitFile::whole(1, uniform.clone())));
+        assert_eq!(
+            files(&edited.content),
+            vec![
+                OutfitFile::whole(0, uniform.clone()),
+                OutfitFile::whole(1, uniform.clone())
+            ]
+        );
+        edited.content.put_on(accs.clone());
+        // One step of the history.
+        assert!(doc.edit(edited.clone(), false));
+        let text = toml::to_string(doc.scene()).unwrap();
+        assert!(text.contains("[[objects.outfit_files]]"), "{text}");
+        assert!(text.contains("keep_hair = true") && !text.contains("add = "), "{text}");
+        let back: Scene = toml::from_str(&text).unwrap();
+        assert_eq!(back.get(anna).unwrap().content, edited.content);
+        // The project files the scene names.
+        assert_eq!(doc.scene().uses("Outfits/uniform.png"), 1);
+        assert_eq!(doc.scene().uses("Outfits"), 1);
+        assert_eq!(doc.scene().uses("Outfits/swim.png"), 0);
+        let mut moved = doc.scene().clone();
+        assert!(moved.retarget(&|f| (f == "Outfits/uniform.png").then(|| "Outfits/school.png".to_owned())));
+        assert!(files(&moved.get(anna).unwrap().content)
+            .iter()
+            .all(|f| f.file == std::path::Path::new("Outfits/school.png")));
+        assert!(doc.undo());
+        assert_eq!(doc.scene(), &before);
+
+        // Taken off: the card's own outfit again.
+        assert!(edited.content.take_off(1));
+        assert!(!edited.content.take_off(1));
+        assert_eq!(files(&edited.content), vec![OutfitFile::whole(0, uniform)]);
+    }
+
+    #[test]
+    fn a_replaced_card_drops_outfit_files_unless_body_only() {
+        let (doc, [_, anna, ..]) = cast();
+        let mut edited = doc.scene().get(anna).unwrap().clone();
+        edited
+            .content
+            .put_on(OutfitFile::whole(0, PathBuf::from("Outfits/a.png")));
+        let mut body = edited.clone();
+        assert!(body.content.replace_card(card("cleo"), true));
+        assert_eq!(files(&body.content).len(), 1);
+        // The same card again, whole: its own outfits come back.
+        let mut same = edited.clone();
+        assert!(same.content.replace_card(card("anna"), false));
+        assert!(files(&same.content).is_empty());
+        assert!(!same.content.replace_card(card("anna"), false));
+    }
+
+    #[test]
+    fn old_scenes_without_outfit_files_load() {
+        let (doc, [_, anna, ..]) = cast();
+        let text = toml::to_string(doc.scene()).unwrap();
+        assert!(!text.contains("outfit_files"), "{text}");
+        let back: Scene = toml::from_str(&text).unwrap();
+        assert!(files(&back.get(anna).unwrap().content).is_empty());
+        // A file entry written by hand with only the outfit and the file.
+        let entry: OutfitFile = toml::from_str("outfit = 2\nfile = \"Outfits/a.png\"").unwrap();
+        assert_eq!(entry, OutfitFile::whole(2, PathBuf::from("Outfits/a.png")));
     }
 }

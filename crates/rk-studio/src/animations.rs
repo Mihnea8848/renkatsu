@@ -57,7 +57,7 @@ impl Item {
                 .cloned()
                 .unwrap_or_default()
         };
-        scene::Animation {
+        let clip = scene::ClipRef {
             name: self.name.clone(),
             file: Some(self.rel.clone()),
             bundle: origin(|m| &m.bundle, |l| &l.bundle),
@@ -73,10 +73,13 @@ impl Item {
                 .as_ref()
                 .map(|l| l.override_controller.clone())
                 .unwrap_or_default(),
-            speed: self.link.as_ref().map_or(1.0, |l| l.speed),
-            start: self.link.as_ref().map_or(0.0, |l| l.start),
             force_loop: self.link.as_ref().is_some_and(|l| l.force_loop),
             options: None,
+        };
+        scene::Animation {
+            clip,
+            speed: self.link.as_ref().map_or(1.0, |l| l.speed),
+            start: self.link.as_ref().map_or(0.0, |l| l.start),
         }
     }
 
@@ -153,7 +156,7 @@ impl Shelf {
 
     /// The item a scene's animation names: by its file, or for a scene
     /// that names none, by where the animation came from.
-    pub fn of(&self, animation: &scene::Animation) -> Option<&Item> {
+    pub fn of(&self, animation: &scene::ClipRef) -> Option<&Item> {
         match &animation.file {
             Some(file) => self.find(file),
             None => self.items.iter().find(|i| {
@@ -552,7 +555,8 @@ mod tests {
         // still finds the item.
         let mut shelf = Shelf::default();
         shelf.refresh(&project);
-        let old = scene::Animation { file: None, ..named };
+        let mut old = named;
+        old.file = None;
         assert_eq!(
             shelf.of(&old).map(|i| i.rel.as_str()),
             Some("Animations/Stand 1.rkpose")
@@ -569,8 +573,8 @@ mod tests {
         let item = scan(&project).remove(0);
         let mut scene = Scene::new();
         let mut content = Content::character(PathBuf::from("Characters/anna.png"));
-        if let Content::Character { animation, .. } = &mut content {
-            *animation = Some(Box::new(item.reference()));
+        if let Content::Character { file_animation, .. } = &mut content {
+            *file_animation = Some(Box::new(item.reference()));
         }
         scene.add("Anna", content, None);
         project.save_scene(&scene).unwrap();
@@ -579,10 +583,8 @@ mod tests {
         content::move_into(&mut project, &done.files[0], &folder).unwrap();
         content::rename(&mut project, "Animations/Dances/Spin.rkanim", "Twirl").unwrap();
         let (project, scene, _) = Project::open(&project.root).unwrap();
-        let Content::Character { animation, .. } = &scene.objects().last().unwrap().content else {
-            panic!("no character");
-        };
-        let file = animation.as_ref().unwrap().file.clone().unwrap();
+        let anna = scene.objects().last().unwrap().id;
+        let file = scene.animation_at(anna, 0.0).unwrap().file.clone().unwrap();
         assert_eq!(file, "Animations/Dances/Twirl.rkanim");
         assert!(project.root.join(&file).is_file());
         assert_eq!(scan(&project)[0].name, "Twirl");
