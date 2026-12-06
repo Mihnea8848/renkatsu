@@ -228,17 +228,6 @@ impl TabViewer for Viewer<'_> {
         }
         let header = self.viewport_header(ui);
         let (k, st) = (self.k, &mut *self.st);
-        if *tab == Panel::Viewport {
-            // The time slider keeps a strip under the picture.
-            let full = ui.available_rect_before_wrap();
-            let strip = full.with_min_y(full.bottom() - crate::timeline::slider::HEIGHT);
-            let above = full.with_max_y(strip.top());
-            let mut picture = ui.new_child(egui::UiBuilder::new().max_rect(above));
-            picture.set_clip_rect(above.intersect(ui.clip_rect()));
-            viewport::show(&mut picture, k, st, header);
-            crate::timeline::slider::show(ui, k, st, strip);
-            return;
-        }
         match tab {
             Panel::Viewport => viewport::show(ui, k, st, header),
             Panel::Outliner => outliner(ui, k, st),

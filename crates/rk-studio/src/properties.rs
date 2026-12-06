@@ -2958,7 +2958,7 @@ fn pages_of(object: &crate::scene::Object, profile: bool) -> Vec<Page> {
         ),
         page("Profile", icon::IDENTIFICATION_CARD, &[Profile]),
         page(H_PAGE, icon::DROP, &[Liquid, Skin, Penetration]),
-        page(RENKATSU_PAGE, icon::BANDAIDS, &[Physics, Modules]),
+        page(RENKATSU_PAGE, icon::WRENCH, &[Physics, Modules]),
     ];
     // A card whose profile could not be read has no page for it.
     if !profile {
@@ -3159,23 +3159,30 @@ fn page_title(ui: &mut Ui, k: &Look, name: &str, glyph_: &str) {
 /// Whether the pages have a row of their own.
 const TAB_ROW: &str = "property tab row";
 
-/// The brand's mark as the Renkatsu page's icon, as the title bar draws
-/// it; dimmed while the page is shut.
-fn brand_mark(p: &egui::Painter, k: &Look, center: Pos2, lit: bool) {
-    let rect = Rect::from_center_size(center.round(), Vec2::splat(15.0));
-    let fill = if lit {
-        k.t.accent
-    } else {
-        k.t.accent.gamma_multiply(0.72)
-    };
-    p.rect_filled(rect, 2.0, fill);
-    p.text(
-        rect.center() + Vec2::new(0.5, 0.0),
-        Align2::CENTER_CENTER,
-        "R",
-        k.bold(11.0),
-        k.t.input,
-    );
+/// How long the open page's line takes to slide to another, in seconds.
+const SLIDE: f64 = 0.18;
+
+/// The open page's line on its way from one page to another: its ends
+/// from the row's left, where it set off and where it goes, and when.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Slide {
+    page: usize,
+    from: [f32; 2],
+    to: [f32; 2],
+    start: f64,
+}
+
+impl Slide {
+    /// Its ends at `now`, and whether it still moves.
+    fn at(&self, now: f64) -> ([f32; 2], bool) {
+        let t = ((now - self.start) / SLIDE).clamp(0.0, 1.0) as f32;
+        let e = egui::emath::easing::cubic_out(t);
+        let lerp = |a: f32, b: f32| a + (b - a) * e;
+        (
+            [lerp(self.from[0], self.to[0]), lerp(self.from[1], self.to[1])],
+            t < 1.0,
+        )
+    }
 }
 
 /// The pages on a row of their own under the header. Where the panel is
@@ -3219,12 +3226,15 @@ fn page_tabs(ui: &mut Ui, k: &Look, st: &mut State, pages: &[Page]) {
                 .collect()
         }
     };
-    let height = if stacked { 44.0 } else { k.field() + 4.0 };
+    // Room enough that the open page's line sits clear of its name, as
+    // under a docked panel's tab.
+    let height = if stacked { 48.0 } else { k.field() + 10.0 };
     let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height + 4.0), Sense::hover());
     let rect = Rect::from_min_size(Pos2::new(row.left() + FRAME_GAP, row.top()), Vec2::new(width, height));
     // Tabs on the panel's colour over a hairline, as a docked panel's.
     hair_h(ui.painter(), rect.left(), rect.right(), rect.bottom() - 1.0, t.line);
     let mut x = rect.left() + 1.0;
+    let mut line = None;
     for (i, (page, (w, named))) in pages.iter().zip(cells).enumerate() {
         let cell = Rect::from_min_max(
             Pos2::new(x.round(), rect.top() + 1.0),
@@ -3240,13 +3250,10 @@ fn page_tabs(ui: &mut Ui, k: &Look, st: &mut State, pages: &[Page]) {
         }
         let on = st.property_tab == i;
         let p = ui.painter().with_clip_rect(cell);
-        // As a docked panel's tabs mark the open one: a line under it.
+        // As a docked panel's tabs mark the open one: a line under it,
+        // drawn once every cell is.
         if on {
-            let line = Rect::from_min_max(
-                Pos2::new(cell.left() + 10.0, cell.bottom() - 3.0),
-                Pos2::new(cell.right() - 10.0, cell.bottom() - 1.0),
-            );
-            p.rect_filled(line, 0.0, t.select);
+            line = Some([cell.left() + 10.0 - rect.left(), cell.right() - 10.0 - rect.left()]);
         } else if resp.hovered() {
             p.rect_filled(cell, k.radius(), t.row_hover);
         }
@@ -3273,15 +3280,45 @@ fn page_tabs(ui: &mut Ui, k: &Look, st: &mut State, pages: &[Page]) {
             }
             (false, false) => (cell.center(), None),
         };
-        if page.name == RENKATSU_PAGE {
-            brand_mark(&p, k, icon_at, on || resp.hovered());
-        } else {
-            glyph(&p, k, icon_at, page.glyph, 16.0, tint);
-        }
+        glyph(&p, k, icon_at, page.glyph, 16.0, tint);
         if let Some((at, align)) = name_at {
             p.text(at, align, page.name, font.clone(), color);
         }
     }
+    // The line slides from the page left to the one opened; it keeps up
+    // with the row at once when the panel only changes size.
+    let Some(target) = line else { return };
+    let id = ui.id().with("page tab line");
+    let now = ui.input(|i| i.time);
+    let mut slide = ui.data(|d| d.get_temp::<Slide>(id)).unwrap_or(Slide {
+        page: st.property_tab,
+        from: target,
+        to: target,
+        start: 0.0,
+    });
+    if slide.page != st.property_tab {
+        let (here, _) = slide.at(now);
+        slide = Slide {
+            page: st.property_tab,
+            from: here,
+            to: target,
+            start: now,
+        };
+    } else if slide.to != target {
+        let moving = slide.at(now).1;
+        slide.from = if moving { slide.from } else { target };
+        slide.to = target;
+    }
+    ui.data_mut(|d| d.insert_temp(id, slide));
+    let ([left, right], moving) = slide.at(now);
+    if moving {
+        ui.ctx().request_repaint();
+    }
+    let bar = Rect::from_min_max(
+        Pos2::new(rect.left() + left, rect.bottom() - 4.0),
+        Pos2::new(rect.left() + right, rect.bottom() - 2.0),
+    );
+    ui.painter().with_clip_rect(rect).rect_filled(bar, 0.0, t.select);
 }
 
 /// The button that opens the panel's options: all sections open, or shut.

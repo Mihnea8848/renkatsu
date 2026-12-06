@@ -1239,7 +1239,6 @@ impl State {
                     _ => self.renaming = self.doc.selection().map(|o| (o.id, o.name.clone())),
                 }
             }
-            Command::Add(Kind::Character) => self.show_folder(0),
             Command::Add(Kind::Map) => self.open_map_library(),
             Command::Add(kind) => {
                 if let Some(content) = Content::of_kind(kind) {

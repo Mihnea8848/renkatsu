@@ -4,13 +4,11 @@
 //! The Timeline: the scene's sequence on one clock, a track an object. A
 //! character's track opens into her clip, the clip baked to keys and the
 //! keys by hand, then the parts of her body and their bones; the Graph
-//! switch shows the selected keys' curves in the sheet's place. A thin
-//! slider of the same frames lies under the viewport. What they share is
-//! here: the rows, and what the panel remembers.
+//! switch shows the selected keys' curves in the sheet's place. What they
+//! share is here: the rows, and what the panel remembers.
 
 pub mod graph;
 pub mod sheet;
-pub mod slider;
 pub mod time;
 pub mod tracks;
 pub mod trail;
@@ -83,7 +81,7 @@ impl Drag {
 /// graph began with: each frame the drag is made again from them.
 pub type DragFrom = (crate::sequence::Sequence, BTreeSet<KeyRef>, Pos2);
 
-/// What the Timeline and its slider remember.
+/// What the Timeline remembers.
 pub struct Anim {
     /// The time shown: fitted to the panel, or `px` points a frame from
     /// the frame `first`.
