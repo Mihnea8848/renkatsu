@@ -136,6 +136,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     let mut show_maps = false;
     // The Character section's button asked for another card.
     let mut load_card = false;
+    // A card chosen to replace the character's, and whether for the body
+    // and face only.
+    let mut replace_with: Option<(std::path::PathBuf, bool)> = None;
 
     let page_shown = pages[st.property_tab];
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -560,9 +563,11 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         match &mut object.content {
             Content::Character {
                 card,
+                outfits_from,
                 outfit,
                 outdoor_shoes,
                 clothes,
+                accessories,
                 light_group,
                 ..
             } => {
@@ -598,23 +603,13 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                         );
                         egui::Popup::menu(&resp).show(|ui| {
                             ui.set_min_width(field.width() - 10.0);
-                            egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-                                for entry in &st.library.characters {
-                                    // The folder tells cards of one name apart.
-                                    let rel = entry.file.to_string_lossy().replace('\\', "/");
-                                    let folder = crate::content::parent(&rel)
-                                        .strip_prefix(crate::project::CHARACTERS)
-                                        .unwrap_or_default()
-                                        .trim_start_matches('/')
-                                        .replace('/', " / ");
-                                    if widgets::check_item(ui, k, entry.file == *card, &entry.name, &folder).clicked() {
-                                        *card = entry.file.clone();
-                                        ui.close();
-                                    }
-                                }
-                            });
+                            replace_with = crate::wear::card_items(ui, k, st, card);
                         });
-                        resp.on_hover_text(card.display().to_string());
+                        let mut hover = card.display().to_string();
+                        if let Some(from) = outfits_from {
+                            hover = format!("{hover}\nClothes: {}", from.display());
+                        }
+                        resp.on_hover_text(hover);
                         let button = Rect::from_min_size(Pos2::new(field.right() + 4.0, rect.top()), Vec2::splat(side));
                         let resp = ui
                             .interact(button, id.with("browse"), Sense::click())
@@ -701,6 +696,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                     });
                     section_end(ui, k);
                 }
+                let clothes_before = *clothes;
                 if has(Part::Clothing) && section(ui, k, st, 5, "Clothing") {
                     use rk_chara::clothes_state as cs;
                     let worn = built.as_ref().map(|b| b.worn.clone());
@@ -777,6 +773,17 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                             );
                         });
                     }
+                    section_end(ui, k);
+                }
+                // The accessories Accessory States binds to a piece that
+                // changed show as their ranges say again.
+                if let Some(b) = built.as_ref().filter(|_| *clothes != clothes_before) {
+                    use rk_chara::clothes_state as cs;
+                    let (was, now) = (cs::fitted(&clothes_before, &b.worn), cs::fitted(clothes, &b.worn));
+                    crate::wear::clothes_changed(accessories, &b.accessories, b.outfit, &was, &now);
+                }
+                if has(Part::Accessories) && section(ui, k, st, 2, "Accessories") {
+                    accessory_rows(ui, k, id, built.as_ref(), clothes, accessories);
                     section_end(ui, k);
                 }
                 if has(Part::Modules) && section(ui, k, st, 3, "Modules") {
@@ -1218,6 +1225,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
             *profile = shown.filter(|p| Some(p) != card_profile.as_ref()).map(Box::new);
         }
     }
+    if let Some((file, body_only)) = replace_with {
+        crate::wear::replace(st, &mut object, file, body_only);
+    }
     if object != before {
         let held = ui.input(|i| i.pointer.any_down());
         st.doc.edit(object, held);
@@ -1245,6 +1255,71 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     }
     if load_card {
         st.ask(crate::state::Command::ImportCard, ui.ctx());
+    }
+}
+
+/// The Accessories section's rows: all on or off, the Accessory States
+/// groups, and each slot of the outfit that has an accessory, by name.
+fn accessory_rows(
+    ui: &mut Ui,
+    k: &Look,
+    id: Id,
+    built: Option<&crate::live::Built>,
+    clothes: &rk_chara::clothes_state::States,
+    accessories: &mut Vec<crate::scene::AccessoryShown>,
+) {
+    use crate::wear;
+    let Some(b) = built else {
+        row(ui, k, "All", Some("The character is not built"), |ui, rect| {
+            choices(
+                ui,
+                k,
+                rect,
+                id.with("accessories all"),
+                None,
+                &[("All on", true), ("All off", true)],
+            );
+        });
+        return;
+    };
+    let states = rk_chara::clothes_state::fitted(clothes, &b.worn);
+    let list = &b.accessories;
+    if list.list.is_empty() {
+        row(ui, k, "None worn", None, |_, _| {});
+        return;
+    }
+    let shown = crate::live::accessories_shown(list, &states, accessories, b.outfit);
+    row(ui, k, "All", None, |ui, rect| {
+        let options = [("All on", true), ("All off", true)];
+        let chosen = if shown.iter().all(|s| *s) {
+            Some(0)
+        } else if shown.iter().all(|s| !*s) {
+            Some(1)
+        } else {
+            None
+        };
+        if let Some(i) = choices(ui, k, rect, id.with("accessories all"), chosen, &options) {
+            wear::set_all(accessories, list, &states, b.outfit, i == 0);
+        }
+    });
+    for g in &list.groups {
+        row(ui, k, &g.name, None, |ui, rect| {
+            let options: Vec<(&str, bool)> = g.states.iter().map(|s| (s.as_str(), true)).collect();
+            let chosen = wear::group_state(list, &shown, g.kind, g.states.len());
+            if let Some(i) = choices(ui, k, rect, id.with(("accessory group", g.kind)), chosen, &options) {
+                wear::set_group(accessories, list, &states, b.outfit, g.kind, i as i64);
+            }
+        });
+    }
+    for (a, on) in list.list.iter().zip(&shown) {
+        let name = wear::slot_name(a.slot, &a.name);
+        row(ui, k, &name, None, |ui, rect| {
+            let options = [("On", true), ("Off", true)];
+            let chosen = Some(usize::from(!*on));
+            if let Some(i) = choices(ui, k, rect, id.with(("accessory", a.slot)), chosen, &options) {
+                wear::set_shown(accessories, list, &states, b.outfit, a.slot, i == 0);
+            }
+        });
     }
 }
 
@@ -2911,6 +2986,7 @@ enum Part {
     Attached,
     Character,
     Clothing,
+    Accessories,
     Modules,
     /// All of a character's physics in one section.
     Physics,
@@ -2950,7 +3026,11 @@ fn pages_of(object: &crate::scene::Object, profile: bool) -> Vec<Page> {
         )];
     }
     let mut pages = vec![
-        page("Scene", icon::CUBE, &[Transform, Attached, Character, Clothing]),
+        page(
+            "Scene",
+            icon::CUBE,
+            &[Transform, Attached, Character, Clothing, Accessories],
+        ),
         page(
             "Animation",
             icon::PERSON_SIMPLE_RUN,

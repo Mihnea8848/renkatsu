@@ -636,8 +636,12 @@ fn clothing_menu(ui: &mut Ui, k: &Look, st: &mut State) {
             .as_ref()
             .and_then(|live| live.built(object.id))
             .map(|built| built.worn);
+        let built = st.live.as_ref().and_then(|live| live.built(object.id));
         let Content::Character {
-            clothes, outdoor_shoes, ..
+            clothes,
+            outdoor_shoes,
+            accessories,
+            ..
         } = &mut object.content
         else {
             return;
@@ -686,6 +690,89 @@ fn clothing_menu(ui: &mut Ui, k: &Look, st: &mut State) {
             }
         }
         if *clothes != before {
+            // Accessory States sets the accessories bound to what changed.
+            if let Some(b) = &built {
+                let (was, now) = (cs::fitted(&before, &worn), cs::fitted(clothes, &worn));
+                crate::wear::clothes_changed(accessories, &b.accessories, b.outfit, &was, &now);
+            }
+            st.doc.edit(object, false);
+        }
+    }
+}
+
+/// The Accessories menu of the selected character: all on or off, the
+/// Accessory States groups, whose click moves on to the next state as the
+/// plugin's button does, and each accessory, whose click shows or hides
+/// it. The menu stays open.
+fn accessory_menu(ui: &mut Ui, k: &Look, st: &mut State) {
+    use crate::scene::Content;
+    use crate::wear;
+    ui.set_min_width(220.0);
+    let Some(mut object) = st.doc.selection().cloned() else {
+        return;
+    };
+    let before = object.clone();
+    let Some(b) = st.live.as_ref().and_then(|live| live.built(object.id)) else {
+        ui.label(egui::RichText::new("The character is not built").color(k.t.text_dim));
+        return;
+    };
+    let Content::Character {
+        clothes, accessories, ..
+    } = &mut object.content
+    else {
+        return;
+    };
+    let list = &b.accessories;
+    if list.list.is_empty() {
+        ui.label(egui::RichText::new("None worn").color(k.t.text_dim));
+        return;
+    }
+    let states = rk_chara::clothes_state::fitted(clothes, &b.worn);
+    let shown = crate::live::accessories_shown(list, &states, accessories, b.outfit);
+    for (text, on) in [("All on", true), ("All off", false)] {
+        if widgets::menu_step(ui, k, "", text, "", true) {
+            wear::set_all(accessories, list, &states, b.outfit, on);
+        }
+    }
+    ui.separator();
+    for g in &list.groups {
+        let at = wear::group_state(list, &shown, g.kind, g.states.len());
+        let value = at.map_or("", |s| g.states[s].as_str());
+        if widgets::menu_step(ui, k, "", &g.name, value, true) {
+            let next = at.map_or(0, |s| (s + 1) % g.states.len());
+            wear::set_group(accessories, list, &states, b.outfit, g.kind, next as i64);
+        }
+    }
+    if !list.groups.is_empty() {
+        ui.separator();
+    }
+    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+        for (a, on) in list.list.iter().zip(&shown) {
+            let name = wear::slot_name(a.slot, &a.name);
+            if widgets::menu_step(ui, k, "", &name, if *on { "On" } else { "Off" }, true) {
+                wear::set_shown(accessories, list, &states, b.outfit, a.slot, !*on);
+            }
+        }
+    });
+    if object != before {
+        st.doc.edit(object, false);
+    }
+}
+
+/// The project's cards, to replace the selected character's with: where
+/// it stands, what it plays and its pose stay.
+fn replace_menu(ui: &mut Ui, k: &Look, st: &mut State) {
+    use crate::scene::Content;
+    ui.set_min_width(220.0);
+    let Some(mut object) = st.doc.selection().cloned() else {
+        return;
+    };
+    let Content::Character { card, .. } = &object.content else {
+        return;
+    };
+    let card = card.clone();
+    if let Some((file, body_only)) = crate::wear::card_items(ui, k, st, &card) {
+        if crate::wear::replace(st, &mut object, file, body_only) {
             st.doc.edit(object, false);
         }
     }
@@ -1341,6 +1428,10 @@ fn palette(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
                         .align(egui::RectAlign::RIGHT_START)
                         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                         .show(|ui| clothing_menu(ui, k, st));
+                } else if *name == "Accessories" {
+                    beside(&resp).show(|ui| accessory_menu(ui, k, st));
+                } else if *name == "Replace" {
+                    beside(&resp).show(|ui| replace_menu(ui, k, st));
                 } else if *name == "Outfit" {
                     beside(&resp).show(|ui| outfit_menu(ui, k, st));
                 } else if *name == "Shoes" {
@@ -1687,6 +1778,8 @@ fn blocked(name: &str, t: &Target) -> Option<&'static str> {
     let of_character = matches!(
         name,
         "Clothing"
+            | "Accessories"
+            | "Replace"
             | "Outfit"
             | "Shoes"
             | "Expression"
@@ -1729,10 +1822,8 @@ fn look_at_camera(st: &mut State) {
 }
 
 /// Tools of the modes that do nothing yet.
-const LATER_TOOLS: [&str; 11] = [
-    "Replace",
+const LATER_TOOLS: [&str; 9] = [
     "Reload",
-    "Accessories",
     "Bake physics",
     "New shot from view",
     "Shot list",
@@ -2772,8 +2863,16 @@ mod tests {
         let none = Target::default();
         assert_eq!(blocked("Load card", &none), None);
         assert_eq!(blocked("Depth of field", &none), None);
-        assert_eq!(blocked("Replace", &none), Some("Not available yet"));
-        for name in ["Gaze", "Outfit", "Set key", "Load pose", "Load clip"] {
+        assert_eq!(blocked("Reload", &none), Some("Not available yet"));
+        for name in [
+            "Gaze",
+            "Outfit",
+            "Replace",
+            "Accessories",
+            "Set key",
+            "Load pose",
+            "Load clip",
+        ] {
             assert_eq!(blocked(name, &none), Some("No character selected"), "{name}");
         }
         let chosen = Target {

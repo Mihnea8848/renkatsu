@@ -53,6 +53,9 @@ struct Target {
 struct Recipe {
     /// The card on disk.
     card: PathBuf,
+    /// The card the clothes and accessories come from, when not the
+    /// card's own.
+    outfits_from: Option<PathBuf>,
     outfit: usize,
     outdoor_shoes: bool,
 }
@@ -182,6 +185,8 @@ struct Actor {
     outfit_names: std::collections::BTreeMap<usize, String>,
     /// The clothes states the character was last brought to.
     clothes: States,
+    /// Whether each of its accessories shows, as last set.
+    accessories: Vec<bool>,
     /// The liquid levels the skin was last laid with, and whether the
     /// clothes were laid with them too.
     liquid: (rk_chara::siru::Levels, bool),
@@ -923,6 +928,7 @@ impl Actor {
         let Content::Character {
             simulate,
             clothes,
+            accessories,
             liquid,
             liquid_clothes,
             game_skirts,
@@ -1055,6 +1061,15 @@ impl Actor {
         if states != self.clothes {
             self.chara.set_clothes(&states);
             self.clothes = states;
+            again = true;
+        }
+        // The accessories shown by hand, the rest as Accessory States
+        // shows them for these clothes.
+        let outfit = self.recipe.outfit.min(self.outfits.saturating_sub(1));
+        let shown = accessories_shown(&self.chara.accessories, &states, accessories, outfit);
+        if shown != self.accessories {
+            self.chara.set_accessories(&shown);
+            self.accessories = shown;
             again = true;
         }
 
@@ -2122,9 +2137,28 @@ pub fn own_file(project: &Project, animation: &crate::scene::Animation) -> Optio
     (ours && path.is_file()).then_some(path)
 }
 
+/// Whether each accessory of a built character shows: as switched by hand
+/// in the scene, or else as Accessory States shows it at `states`.
+pub fn accessories_shown(
+    built: &rk_chara::accessories::Accessories,
+    states: &States,
+    by_hand: &[crate::scene::AccessoryShown],
+    outfit: usize,
+) -> Vec<bool> {
+    built
+        .list
+        .iter()
+        .zip(built.defaults(states))
+        .map(|(a, default)| crate::scene::accessory_shown(by_hand, outfit, a.slot).unwrap_or(default))
+        .collect()
+}
+
 /// What the Properties panel shows about a built character.
 #[derive(Debug, Clone)]
 pub struct Built {
+    /// The outfit it was built in, and its accessories.
+    pub outfit: usize,
+    pub accessories: rk_chara::accessories::Accessories,
     pub outfits: usize,
     /// The names More Outfits gives the outfits, by outfit number.
     pub outfit_names: std::collections::BTreeMap<usize, String>,
@@ -2829,6 +2863,8 @@ impl Live {
 
     pub fn built(&self, id: ObjectId) -> Option<Built> {
         self.actors.iter().find(|a| a.id == id).map(|a| Built {
+            outfit: a.recipe.outfit.min(a.outfits.saturating_sub(1)),
+            accessories: a.chara.accessories.clone(),
             outfits: a.outfits,
             outfit_names: a.outfit_names.clone(),
             warnings: a.chara.warnings.len(),
@@ -2884,6 +2920,7 @@ impl Live {
             .filter_map(|o| match &o.content {
                 Content::Character {
                     card,
+                    outfits_from,
                     outfit,
                     outdoor_shoes,
                     ..
@@ -2891,6 +2928,7 @@ impl Live {
                     o.id,
                     Recipe {
                         card: project.resolve(card),
+                        outfits_from: outfits_from.as_ref().map(|f| project.resolve(f)),
                         outfit: *outfit,
                         outdoor_shoes: *outdoor_shoes,
                     },
@@ -4133,7 +4171,11 @@ impl Live {
     /// The half of a build that needs no GPU: the card, its bundles,
     /// meshes and textures. It runs on a job's thread.
     fn build(game: &rk_vfs::Game, id: ObjectId, recipe: &Recipe) -> Result<Actor> {
-        let card = rk_card::Card::load(&recipe.card).with_context(|| format!("loading {}", recipe.card.display()))?;
+        let load = |file: &Path| rk_card::Card::load(file).with_context(|| format!("loading {}", file.display()));
+        let mut card = load(&recipe.card)?;
+        if let Some(outfits) = &recipe.outfits_from {
+            card = rk_chara::body_only::body_only(&card, &load(outfits)?);
+        }
         let options = rk_chara::BuildOptions {
             outfit: recipe.outfit.min(card.coordinates.len().saturating_sub(1)),
             outdoor_shoes: recipe.outdoor_shoes,
@@ -4180,6 +4222,7 @@ impl Live {
             outfits: card.coordinates.len(),
             outfit_names: rk_chara::more_outfits::names(&card.ext, card.coordinates.len()),
             clothes: [cs::ON; cs::KINDS],
+            accessories: Vec::new(),
             liquid: ([0; rk_chara::siru::PARTS], true),
             pose: None,
             paired_height: None,

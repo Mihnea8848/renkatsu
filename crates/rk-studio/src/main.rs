@@ -59,6 +59,7 @@ mod surface;
 mod theme;
 mod timeline;
 mod viewport;
+mod wear;
 mod widgets;
 
 use anyhow::{Context, Result};

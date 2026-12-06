@@ -260,6 +260,34 @@ pub fn choose_skirt_kind(choices: &mut Vec<SkirtChoice>, outfit: usize, kind: Op
     }
 }
 
+/// An accessory slot of an outfit shown or hidden by hand
+/// (`ChaFileStatus.showAccessory`, as CharaStudio's accessory buttons set
+/// it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccessoryShown {
+    pub outfit: usize,
+    pub slot: usize,
+    pub shown: bool,
+}
+
+/// Whether the slot of `outfit` was shown or hidden by hand; none leaves
+/// it to the card and Accessory States.
+pub fn accessory_shown(list: &[AccessoryShown], outfit: usize, slot: usize) -> Option<bool> {
+    list.iter()
+        .find(|a| a.outfit == outfit && a.slot == slot)
+        .map(|a| a.shown)
+}
+
+/// Shows or hides the slot of `outfit` by hand, or leaves it to the card
+/// again with none.
+pub fn show_accessory(list: &mut Vec<AccessoryShown>, outfit: usize, slot: usize, shown: Option<bool>) {
+    list.retain(|a| a.outfit != outfit || a.slot != slot);
+    if let Some(shown) = shown {
+        list.push(AccessoryShown { outfit, slot, shown });
+        list.sort_unstable_by_key(|a| (a.outfit, a.slot));
+    }
+}
+
 /// Where a character's shaft goes: a partner, by object, and the place on
 /// her (BetterPenetration's two targets, held to her bones).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -276,6 +304,11 @@ pub enum Content {
     Character {
         /// The card the character is built from.
         card: PathBuf,
+        /// The card its clothes and accessories come from, when only the
+        /// body and face were replaced (KK_StudioCharaOnlyLoadBody); none
+        /// for the card's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outfits_from: Option<PathBuf>,
         /// Which of the card's outfits is worn.
         outfit: usize,
         outdoor_shoes: bool,
@@ -295,6 +328,10 @@ pub enum Content {
         /// game.
         #[serde(default = "yes")]
         liquid_clothes: bool,
+        /// Accessories shown or hidden by hand; the others show as the
+        /// card and Accessory States say.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        accessories: Vec<AccessoryShown>,
         /// The outfits whose skirts move exactly as in CharaStudio; the
         /// others use Advanced Skirt Physics.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -488,6 +525,8 @@ impl Content {
     pub fn character(card: PathBuf) -> Content {
         Content::Character {
             card,
+            outfits_from: None,
+            accessories: Vec::new(),
             outfit: 0,
             outdoor_shoes: false,
             simulate: true,
@@ -503,6 +542,43 @@ impl Content {
             profile: None,
             light_group: None,
         }
+    }
+
+    /// Swaps the card of a character for `card`, as CharaStudio's Change
+    /// does (`OCIChar.ChangeChara`): where it stands, what it plays, its
+    /// pose and keys stay. With `body_only` the new card gives the body,
+    /// face and hair only, and the clothes and accessories stay
+    /// (KK_StudioCharaOnlyLoadBody). Who the character is comes from the
+    /// new card either way. Returns whether anything changed.
+    pub fn replace_card(&mut self, new: PathBuf, body_only: bool) -> bool {
+        let Content::Character {
+            card,
+            outfits_from,
+            accessories,
+            profile,
+            ..
+        } = self
+        else {
+            return false;
+        };
+        let worn = outfits_from.clone().unwrap_or_else(|| card.clone());
+        let (from, to) = if body_only {
+            // The clothes of a card replaced by itself are its own.
+            (Some(worn.clone()).filter(|w| *w != new), new)
+        } else {
+            (None, new)
+        };
+        if *card == to && *outfits_from == from {
+            return false;
+        }
+        // Other clothes have other accessories in their slots.
+        if from.as_ref().unwrap_or(&to) != &worn {
+            accessories.clear();
+        }
+        *card = to;
+        *outfits_from = from;
+        *profile = None;
+        true
     }
 
     /// The key light a new scene starts with, a little softer than
@@ -1637,11 +1713,19 @@ impl Scene {
     pub fn retarget(&mut self, to: &dyn Fn(&str) -> Option<String>) -> bool {
         let mut changed = false;
         for object in &mut self.objects {
-            if let Content::Character { card, animation, .. } = &mut object.content {
-                let old = card.to_string_lossy().replace('\\', "/");
-                if let Some(new) = to(&old) {
-                    *card = PathBuf::from(new);
-                    changed = true;
+            if let Content::Character {
+                card,
+                outfits_from,
+                animation,
+                ..
+            } = &mut object.content
+            {
+                for file in std::iter::once(card).chain(outfits_from.as_mut()) {
+                    let old = file.to_string_lossy().replace('\\', "/");
+                    if let Some(new) = to(&old) {
+                        *file = PathBuf::from(new);
+                        changed = true;
+                    }
                 }
                 if let Some(file) = animation.as_mut().and_then(|a| a.file.as_mut()) {
                     if let Some(new) = to(file) {
@@ -1668,8 +1752,16 @@ impl Scene {
         self.objects
             .iter()
             .filter(|o| match &o.content {
-                Content::Character { card, animation, .. } => {
+                Content::Character {
+                    card,
+                    outfits_from,
+                    animation,
+                    ..
+                } => {
                     hit(&card.to_string_lossy().replace('\\', "/"))
+                        || outfits_from
+                            .as_ref()
+                            .is_some_and(|f| hit(&f.to_string_lossy().replace('\\', "/")))
                         || animation.as_ref().and_then(|a| a.file.as_deref()).is_some_and(hit)
                 }
                 Content::Map { map, .. } => hit(&map.to_string_lossy().replace('\\', "/")),
@@ -3759,5 +3851,143 @@ kind = "map"
         assert_eq!(doc.scene().get(anna).unwrap().parent, Some(folder));
         let child = doc.add_in("Props", Content::Folder, Some(folder));
         assert_eq!(doc.scene().get(child).unwrap().parent, Some(folder));
+    }
+
+    #[test]
+    fn accessories_shown_by_hand_are_saved_per_outfit() {
+        let (mut doc, [_, anna, ..]) = cast();
+        // Nothing switched by hand and no other clothes: neither is written,
+        // so scenes of older versions read the same.
+        let text = toml::to_string(doc.scene()).unwrap();
+        assert!(
+            !text.contains("accessories") && !text.contains("outfits_from"),
+            "{text}"
+        );
+        let mut edited = doc.scene().get(anna).unwrap().clone();
+        let Content::Character { accessories, .. } = &mut edited.content else {
+            panic!("Anna is a character");
+        };
+        show_accessory(accessories, 2, 23, Some(false));
+        show_accessory(accessories, 0, 4, Some(true));
+        show_accessory(accessories, 0, 7, Some(false));
+        show_accessory(accessories, 0, 7, None);
+        assert_eq!(accessory_shown(accessories, 2, 23), Some(false));
+        assert_eq!(accessory_shown(accessories, 0, 23), None);
+        assert_eq!(accessory_shown(accessories, 0, 7), None);
+        assert!(doc.edit(edited.clone(), false));
+        let text = toml::to_string(doc.scene()).unwrap();
+        assert!(text.contains("slot = 23"), "{text}");
+        let back: Scene = toml::from_str(&text).unwrap();
+        assert_eq!(back.get(anna).unwrap().content, edited.content);
+    }
+
+    #[test]
+    fn a_replaced_character_keeps_its_place_pose_and_keys() {
+        let (mut doc, [_, anna, ..]) = cast();
+        let mut edited = doc.scene().get(anna).unwrap().clone();
+        edited.transform.position = [1.5, 0.0, -2.0];
+        edited.transform.rotation = [0.0, 90.0, 0.0];
+        if let Content::Character {
+            animation,
+            pose_layer,
+            accessories,
+            profile,
+            clothes,
+            ..
+        } = &mut edited.content
+        {
+            *animation = Some(Box::new(Animation::maker_pose()));
+            *pose_layer = Some(Box::new(rk_chara::pose::Layer {
+                fk_on: true,
+                ..Default::default()
+            }));
+            show_accessory(accessories, 0, 3, Some(false));
+            *profile = Some(Box::default());
+            clothes[0] = 3;
+        }
+        doc.edit(edited, false);
+        let mut sequence = doc.scene().sequence.clone();
+        sequence
+            .track_mut(anna, "Anna")
+            .keys
+            .insert("cf_j_neck".into(), Vec::new());
+        doc.edit_sequence(sequence, false);
+        let before = doc.scene().clone();
+        let was = before.get(anna).unwrap().clone();
+
+        // Another card: only who she is and her accessories go with the old.
+        let mut edited = was.clone();
+        assert!(edited.content.replace_card(card("cleo"), false));
+        assert!(doc.edit(edited, false));
+        let now = doc.scene().get(anna).unwrap().clone();
+        assert_eq!(now.transform, was.transform);
+        assert_eq!(doc.scene().sequence, before.sequence);
+        let (
+            Content::Character {
+                card: c,
+                outfits_from,
+                animation,
+                pose_layer,
+                accessories,
+                profile,
+                clothes,
+                ..
+            },
+            Content::Character {
+                animation: a0,
+                pose_layer: p0,
+                ..
+            },
+        ) = (&now.content, &was.content)
+        else {
+            panic!("Anna is a character");
+        };
+        assert_eq!((c, outfits_from), (&card("cleo"), &None));
+        assert_eq!((animation, pose_layer), (a0, p0));
+        assert!(accessories.is_empty() && profile.is_none());
+        assert_eq!(clothes[0], 3);
+        // One step of the history.
+        assert!(doc.undo());
+        assert_eq!(doc.scene(), &before);
+
+        // The body and face only: she keeps her clothes and accessories.
+        let mut edited = was.clone();
+        assert!(edited.content.replace_card(card("cleo"), true));
+        doc.edit(edited.clone(), false);
+        let Content::Character {
+            card: c,
+            outfits_from,
+            accessories,
+            ..
+        } = &edited.content
+        else {
+            panic!("Anna is a character");
+        };
+        assert_eq!((c, outfits_from), (&card("cleo"), &Some(card("anna"))));
+        assert_eq!(accessory_shown(accessories, 0, 3), Some(false));
+        // Again with a third card: the clothes are still Anna's.
+        assert!(edited.content.replace_card(card("dana"), true));
+        let Content::Character { outfits_from, .. } = &edited.content else {
+            panic!("Anna is a character");
+        };
+        assert_eq!(outfits_from, &Some(card("anna")));
+        // Her own card back, whole: her own clothes again.
+        assert!(edited.content.replace_card(card("anna"), false));
+        assert!(!edited.content.replace_card(card("anna"), true));
+        let Content::Character {
+            outfits_from,
+            accessories,
+            ..
+        } = &edited.content
+        else {
+            panic!("Anna is a character");
+        };
+        assert_eq!(outfits_from, &None);
+        assert_eq!(accessory_shown(accessories, 0, 3), Some(false));
+        let text = toml::to_string(doc.scene()).unwrap();
+        assert!(text.contains("outfits_from = \"/cards/anna.png\""), "{text}");
+        // An empty list of keys is not written; the objects read back whole.
+        let back: Scene = toml::from_str(&text).unwrap();
+        assert_eq!(back.objects(), doc.scene().objects());
     }
 }

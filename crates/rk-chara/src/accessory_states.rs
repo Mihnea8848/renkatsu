@@ -46,6 +46,25 @@ pub struct Slot {
 pub struct Coordinate {
     pub slots: Vec<(usize, Slot)>,
     pub names: Vec<i64>,
+    /// `NameData` of each custom group: its name and the names of its
+    /// states, by kind.
+    pub labels: Vec<(i64, Label)>,
+}
+
+/// `NameData`: what a custom group and its states are called.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Label {
+    pub name: String,
+    pub states: Vec<(i64, String)>,
+}
+
+/// A `Dictionary<int, string>` of state names.
+fn state_names(v: Option<&Value>) -> Vec<(i64, String)> {
+    v.map(entries)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|(k, v)| Some((k.as_i64()?, v.as_str()?.to_string())))
+        .collect()
 }
 
 /// `AccStateSync.TriggerProperty`.
@@ -59,10 +78,11 @@ struct Trigger {
 }
 
 /// `AccStateSync.TriggerGroup`, as far as it is used.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Group {
     coordinate: i64,
     kind: i64,
+    label: Label,
 }
 
 /// The conversion threw; the plugin's `OnReload` then ends early and
@@ -118,6 +138,18 @@ fn own(table: &Value, outfit: usize) -> Coordinate {
             .iter()
             .filter_map(|(k, _)| k.as_i64())
             .collect(),
+        labels: map_get(data, "_names")
+            .map(entries)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|(k, v)| {
+                let label = Label {
+                    name: map_get(v, "_name").and_then(Value::as_str).unwrap_or("").to_string(),
+                    states: state_names(map_get(v, "_statenames")),
+                };
+                Some((k.as_i64()?, label))
+            })
+            .collect(),
     }
 }
 
@@ -145,6 +177,10 @@ fn ass_v6(p: &rk_card::PluginData) -> (Vec<Trigger>, Vec<Group>) {
             groups.push(Group {
                 coordinate: int(g, "Coordinate").unwrap_or(0),
                 kind: int(g, "Kind").unwrap_or(0),
+                label: Label {
+                    name: map_get(g, "Label").and_then(Value::as_str).unwrap_or("").to_string(),
+                    states: state_names(map_get(g, "States")),
+                },
             });
         }
     }
@@ -210,9 +246,13 @@ fn ass_old(p: &rk_card::PluginData) -> Result<(Vec<Trigger>, Vec<Group>), Thrown
                 push(9 + at as i64, 1, flag(3)?);
             }
         }
-        groups.extend((0..custom.len()).map(|at| Group {
+        groups.extend(custom.iter().enumerate().map(|(at, name)| Group {
             coordinate: outfit,
             kind: 9 + at as i64,
+            label: Label {
+                name: name.clone(),
+                states: Vec::new(),
+            },
         }));
     }
     Ok((triggers, groups))
@@ -287,6 +327,7 @@ fn convert(triggers: &[Trigger], groups: &[Group]) -> Result<Coordinate, Thrown>
         }
     }
     out.names = groups.iter().map(|g| g.kind).collect();
+    out.labels = groups.iter().map(|g| (g.kind, g.label.clone())).collect();
     Ok(out)
 }
 
@@ -316,7 +357,7 @@ pub fn coordinate(ext: &ExtData, outfit: usize, outfits: usize) -> Coordinate {
     let mut wanted = Coordinate::default();
     for o in 0..outfits {
         let t: Vec<Trigger> = triggers.iter().filter(|t| t.coordinate == o as i64).copied().collect();
-        let g: Vec<Group> = groups.iter().filter(|g| g.coordinate == o as i64).copied().collect();
+        let g: Vec<Group> = groups.iter().filter(|g| g.coordinate == o as i64).cloned().collect();
         match convert(&t, &g) {
             Ok(c) if o == outfit => wanted = c,
             Ok(_) => {}
@@ -335,6 +376,18 @@ fn show_state(state: i64, ranges: &[[i64; 2]]) -> bool {
 /// clothes and custom groups are all in state 0. `shoes` is the status'
 /// shoe type (0 indoor, 1 outdoor), `parts` the number of accessory slots.
 pub fn hidden(coordinate: &Coordinate, shoes: u8, parts: usize) -> Vec<usize> {
+    evaluate(coordinate, shoes, parts, |_| 0)
+        .into_iter()
+        .filter(|(_, show)| !show)
+        .map(|(slot, _)| slot)
+        .collect()
+}
+
+/// What the plugin's `ChangedOutfit` and `Custom_Groups` set each bound
+/// slot to, with `state_of` giving the state of each binding: a clothes
+/// kind's state (0 to 8) or a custom group's. Slots the plugin leaves
+/// alone are not listed.
+pub fn evaluate(coordinate: &Coordinate, shoes: u8, parts: usize, state_of: impl Fn(i64) -> i64) -> Vec<(usize, bool)> {
     let mut out = Vec::new();
     // Each binding is walked on its own and stops at the first slot past
     // the accessory list.
@@ -349,11 +402,23 @@ pub fn hidden(coordinate: &Coordinate, shoes: u8, parts: usize) -> Vec<usize> {
             continue;
         }
         let shoes_match = data.shoe_type == 2 || data.shoe_type == shoes;
-        if !(shoes_match && show_state(0, &data.states)) {
-            out.push(*slot);
-        }
+        out.push((*slot, shoes_match && show_state(state_of(data.binding), &data.states)));
     }
     out
+}
+
+/// `MaxState(binding)`: the highest state a binding's ranges reach, at
+/// least 1; a clothes kind has 3.
+pub fn max_state(coordinate: &Coordinate, binding: i64) -> i64 {
+    if binding < 9 {
+        return 3;
+    }
+    coordinate
+        .slots
+        .iter()
+        .filter(|(_, d)| d.binding == binding)
+        .flat_map(|(_, d)| d.states.iter().map(|r| r[1]))
+        .fold(1, i64::max)
 }
 
 #[cfg(test)]
@@ -417,7 +482,16 @@ mod tests {
             0.into(),
             map(vec![
                 ("_slotinfo".into(), map(vec![(8.into(), slot_v)])),
-                ("_names".into(), map(vec![])),
+                (
+                    "_names".into(),
+                    map(vec![(
+                        9.into(),
+                        map(vec![
+                            ("_name".into(), "Bows".into()),
+                            ("_statenames".into(), map(vec![(1.into(), "Up".into())])),
+                        ]),
+                    )]),
+                ),
             ]),
         )]);
         let mut p = PluginData {
@@ -431,6 +505,17 @@ mod tests {
         ext.insert(ASS_KEY.into(), PluginData::default());
         let c = coordinate(&ext, 0, 7);
         assert_eq!(c.slots, vec![(8, slot(1, &[[1, 3]], 2))]);
+        assert_eq!(c.names, vec![9]);
+        assert_eq!(
+            c.labels,
+            vec![(
+                9,
+                Label {
+                    name: "Bows".into(),
+                    states: vec![(1, "Up".into())],
+                }
+            )]
+        );
         // Shown from half off on: hidden while the bottom is fully on.
         assert_eq!(hidden(&c, 0, 20), vec![8]);
         assert!(coordinate(&ext, 1, 7).slots.is_empty());
@@ -450,6 +535,7 @@ mod tests {
                 (6, slot(0, &[[3, 3]], 2)),
             ],
             names: vec![9],
+            ..Default::default()
         };
         // Slot 4's group has no name and slot 5 no binding: left alone.
         // Slot 30 is past the list and ends the walk of binding 0.

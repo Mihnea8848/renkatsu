@@ -5,6 +5,7 @@
 //! hair, clothes and accessories assembled the way the game does it.
 
 pub mod abmx;
+pub mod accessories;
 pub mod accessory_clothes;
 pub mod accessory_states;
 pub mod ahegao;
@@ -12,6 +13,7 @@ pub mod animation_file;
 pub mod animations;
 pub mod better_penetration;
 pub mod body_collision;
+pub mod body_only;
 pub mod bone_info;
 pub mod build;
 pub mod channels;

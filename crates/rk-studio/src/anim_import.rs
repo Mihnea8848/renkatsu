@@ -735,6 +735,8 @@ fn preview_content(st: &State) -> Option<Content> {
     let character = |o: &scene::Object| match &o.content {
         Content::Character {
             card,
+            outfits_from,
+            accessories,
             outfit,
             outdoor_shoes,
             clothes,
@@ -743,6 +745,8 @@ fn preview_content(st: &State) -> Option<Content> {
             ..
         } => Some(Content::Character {
             card: st.project.resolve(card),
+            outfits_from: outfits_from.as_ref().map(|f| st.project.resolve(f)),
+            accessories: accessories.clone(),
             outfit: *outfit,
             outdoor_shoes: *outdoor_shoes,
             simulate: true,
