@@ -223,3 +223,177 @@ pub fn voices(lines: &[String], voice_rate: f32, repeat: &str, seconds: Option<f
     }
     Ok(())
 }
+
+/// Plays the female half of H animations one after the other on a silent
+/// engine: her breathing by state through a voice slot, as the game's H
+/// scenes pick it, and the position's sound effects; lists when each
+/// breath starts.
+pub fn breath(
+    animations: &[String],
+    personality: i64,
+    experience: &str,
+    voice_rate: f32,
+    seconds: f32,
+    seed: u64,
+    out: Option<&Path>,
+) -> Result<()> {
+    use rk_audio::{Engine, SourceId};
+    use rk_chara::breath::{
+        personality_name, Breather, Conditions, Experience, Frame, Heroine, Patterns, PersonalityBreaths, Rng,
+    };
+    use rk_chara::sound_cues::{Clips, CueList, EngineSink, Player, Who};
+    use rk_chara::voices::{pitch, VoiceSlot};
+    let experience = match experience {
+        "first-time" => Experience::FirstTime,
+        "inexperienced" => Experience::Inexperienced,
+        "experienced" => Experience::Experienced,
+        "very" => Experience::Very,
+        other => anyhow::bail!("{other}: the experience is first-time, inexperienced, experienced or very"),
+    };
+    if animations.is_empty() {
+        anyhow::bail!("name at least one animation as GROUP/CATEGORY/NUMBER");
+    }
+    let game = rk_vfs::Game::open_user(&[])?;
+    let library = rk_chara::animations::Library::read(&game);
+    let halves = rk_chara::dan_look::Halves::read(&game);
+    // Each animation: its state, half, one pass in seconds, the cue list.
+    let mut parts = Vec::new();
+    for spec in animations {
+        let numbers: Vec<i32> = spec.split('/').filter_map(|n| n.parse().ok()).collect();
+        let [group, category, number] = numbers[..] else {
+            anyhow::bail!("{spec}: an animation is named as GROUP/CATEGORY/NUMBER");
+        };
+        let entry = library
+            .find(group, category, number)
+            .ok_or_else(|| anyhow!("CharaStudio's list has no animation {spec}"))?;
+        let half = halves
+            .of(&entry.override_controller)
+            .filter(|h| h.female)
+            .ok_or_else(|| anyhow!("{} is not the female half of an H position", entry.name))?
+            .clone();
+        let motion = rk_chara::motion::load(
+            &game,
+            &entry.bundle,
+            &entry.controller,
+            &entry.state,
+            entry.over(),
+            &Default::default(),
+        )?;
+        let pass = motion.duration() / if motion.speed > 0.0 { motion.speed } else { 1.0 };
+        let cues = if half.sounds.is_empty() {
+            CueList::default()
+        } else {
+            CueList::read(&game, &half.sounds)
+        };
+        println!(
+            "{} ({}, {}): mode {}, position {}, one pass {:.3} s",
+            entry.name, entry.override_controller, entry.state, half.position.0, half.listed, pass
+        );
+        parts.push((entry.state.clone(), half, pass, motion.loops(), cues));
+    }
+    let name = personality_name(personality);
+    let pitch = pitch(voice_rate);
+    let listener = rk_audio::Listener {
+        position: [0.0, 1.0, 1.5],
+        right: [1.0, 0.0, 0.0],
+    };
+    let head = [0.1, 1.0, 0.0];
+    let place = |a: &rk_chara::sound_cues::Anchor| match a.who {
+        Who::Male => [-0.1, 0.8, 0.0],
+        Who::Female => [0.1, 0.8, 0.0],
+        Who::Map => [0.0; 3],
+    };
+    let mut engine = Engine::null();
+    engine.set_listener(listener);
+    let mut clips = Clips::default();
+    let mut player: Player<u8, SourceId> = Player::new();
+    let mut slot = VoiceSlot::default();
+    let mut her = Breather::default();
+    let mut rng = Rng::new(seed);
+    let mut lists: std::collections::HashMap<i32, (Patterns, PersonalityBreaths)> = Default::default();
+    let fps = 60.0;
+    let rate = 48_000;
+    let frames = (seconds * fps).round() as usize;
+    let share = seconds / parts.len() as f32;
+    let (mut samples, mut made, mut effects, mut breaths) = (Vec::new(), 0usize, 0usize, 0usize);
+    let mut problems = Vec::new();
+    for frame in 0..=frames {
+        let time = frame as f32 / fps;
+        let at = ((time / share) as usize).min(parts.len() - 1);
+        let (state, half, pass, loops, cues) = &parts[at];
+        let since = time - at as f32 * share;
+        let normalized = if *pass > 0.0 { since / pass } else { 0.0 };
+        let normalized = if *loops { normalized } else { normalized.min(1.0) };
+        let mut sink = EngineSink {
+            engine: &mut engine,
+            game: &game,
+            clips: &mut clips,
+            place,
+            problems: Vec::new(),
+        };
+        effects += player.tick(0, "list", cues, state, normalized, true, &mut sink).len();
+        problems.append(&mut sink.problems);
+        let mode = half.position.0;
+        let (patterns, personal) = lists.entry(mode).or_insert_with(|| {
+            (
+                Patterns::read(&game, mode),
+                PersonalityBreaths::read(&game, &name, mode),
+            )
+        });
+        let f = Frame {
+            patterns,
+            breaths: personal,
+            state,
+            position: half.listed,
+            conditions: Conditions::scene(half.voices),
+            heroine: Heroine::of(experience),
+            speaking: slot.is_playing(&engine),
+            dt: 1.0 / fps,
+        };
+        if let Some(pick) = her.tick(&f, &mut rng) {
+            match clips.get(&game, &pick.breath.clip_ref()) {
+                Ok(Some(clip)) => {
+                    let length = clip.seconds() / pitch;
+                    if slot.play(&mut engine, clip, pick.breath.clip_ref(), pitch, head) {
+                        breaths += 1;
+                        println!(
+                            "{time:7.3} s  {:<12} breath {:>3} (group {}, column {}{}) {} {:.2} s  {}",
+                            state,
+                            pick.breath.id,
+                            pick.breath.group,
+                            pick.column,
+                            if pick.linked { ", linked" } else { "" },
+                            pick.breath.clip,
+                            length,
+                            pick.breath.text
+                        );
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => problems.push(e),
+            }
+        }
+        let until = (((frame + 1) as f64 / fps as f64) * rate as f64).round() as usize;
+        let until = until.min((seconds as f64 * rate as f64).round() as usize);
+        if until > made {
+            let mut block = vec![0.0; (until - made) * 2];
+            engine.render(&mut block, 2, rate);
+            samples.extend_from_slice(&block);
+            made = until;
+        }
+    }
+    for p in &problems {
+        eprintln!("{p}");
+    }
+    println!("{breaths} breaths and {effects} sound effects in {seconds} s ({name}, {experience:?}, pitch {pitch:.4})");
+    if let Some(out) = out {
+        let mix = rk_audio::Decoded {
+            rate,
+            channels: 2,
+            samples: samples.into(),
+        };
+        std::fs::write(out, rk_audio::wav::encode(&mix)).with_context(|| format!("writing {}", out.display()))?;
+        println!("wrote {}", out.display());
+    }
+    Ok(())
+}

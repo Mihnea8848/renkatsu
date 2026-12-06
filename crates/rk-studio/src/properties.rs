@@ -497,7 +497,8 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         // The voice player and the lines to key.
         if has(Part::Voice) {
             let personality = shown.as_ref().map(|p| p.personality);
-            voice_section(ui, k, st, object.id, &mut object.content, personality);
+            let female = shown.as_ref().is_some_and(|p| !p.male);
+            voice_section(ui, k, st, object.id, &mut object.content, personality, female);
         }
         // The pose made by hand over the animation, while she is posed
         // by hand.
@@ -1381,6 +1382,7 @@ fn voice_section(
     id: crate::scene::ObjectId,
     content: &mut Content,
     personality: Option<i64>,
+    female: bool,
 ) {
     use crate::scene::{VoiceEntry, VoiceSettings};
     use rk_chara::voices::{category_label, Repeat};
@@ -1397,6 +1399,24 @@ fn voice_section(
     row(ui, k, "Lip sync", None, |ui, rect| {
         widgets::checkbox(ui, k, rect, ui_id.with("lip sync"), &mut settings.lip_sync, "On");
     });
+    // Only the female half of an H position breathes.
+    if female {
+        use rk_chara::breath::Experience;
+        row(ui, k, "Breathing", None, |ui, rect| {
+            // The switch as wide as its word, the experience the rest.
+            let w = 64.0_f32.min((rect.width() / 2.0).floor());
+            let left = Rect::from_min_size(rect.min, Vec2::new(w, rect.height()));
+            let right = Rect::from_min_size(
+                Pos2::new(rect.left() + w + 4.0, rect.top()),
+                Vec2::new(rect.width() - w - 4.0, rect.height()),
+            );
+            widgets::checkbox(ui, k, left, ui_id.with("breathing"), &mut settings.breathing, "On");
+            let names: Vec<&str> = Experience::ALL.iter().map(|e| e.label()).collect();
+            let mut chosen = settings.experience.level();
+            widgets::combo(ui, k, right, ui_id.with("experience"), &mut chosen, &names);
+            settings.experience = Experience::ALL[chosen.min(3)];
+        });
+    }
     let library = crate::voices::library(st).filter(|l| !l.is_empty());
     let Some(library) = library else {
         row(ui, k, "Lines", Some("No voice lists"), |_, _| {});

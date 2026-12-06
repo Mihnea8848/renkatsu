@@ -442,6 +442,31 @@ enum SoundCmd {
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
+    /// Play the female half of H animations of CharaStudio's list on a
+    /// silent engine, one after the other, and list the breaths her voice
+    /// picks by state, with the position's sound effects; with `-o`, also
+    /// write what sounds as a WAV file.
+    Breath {
+        /// The animations, each as GROUP/CATEGORY/NUMBER, played for an
+        /// equal share of the time.
+        animations: Vec<String>,
+        /// The personality's number.
+        #[arg(long, default_value_t = 0, allow_hyphen_values = true)]
+        personality: i64,
+        /// first-time, inexperienced, experienced or very.
+        #[arg(long, default_value = "experienced")]
+        experience: String,
+        /// The card's voice pitch slider, 0 to 1.
+        #[arg(long, default_value_t = 0.5)]
+        voice_rate: f32,
+        #[arg(long, default_value_t = 10.0)]
+        seconds: f32,
+        /// Repeats a run's random picks.
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -711,6 +736,26 @@ fn main() -> Result<()> {
                     out,
                 },
         } => sound::voices(&lines, voice_rate, &repeat, seconds, out.as_deref()),
+        Cmd::Sound {
+            cmd:
+                SoundCmd::Breath {
+                    animations,
+                    personality,
+                    experience,
+                    voice_rate,
+                    seconds,
+                    seed,
+                    out,
+                },
+        } => sound::breath(
+            &animations,
+            personality,
+            &experience,
+            voice_rate,
+            seconds,
+            seed,
+            out.as_deref(),
+        ),
         Cmd::Package { cmd } => match cmd {
             PackageCmd::StarterCharacters { out, list, part_size } => {
                 package::starter_characters(&out, list, part_size.map(|mb| mb * 1024 * 1024))

@@ -91,6 +91,9 @@ const LOOK_AT: usize = 19;
 /// `HSceneProc.CreateAllAnimationList` reads the row.
 const FEMALE_CONTROLLER: usize = 27;
 const FILE_SE: usize = 35;
+/// The voice kinds of the position's first and second female, as
+/// `main,sub` (`numMainVoiceID`, `numSubVoiceID`); empty for none.
+const VOICE_IDS: usize = 50;
 
 /// One half of an H position, found by its controller.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +105,20 @@ pub struct Half {
     pub position: (i32, i32),
     /// The position's sound effect list (`fileSe`), empty for none.
     pub sounds: String,
+    /// The id the game's voice and breath lists know the position by: its
+    /// own, or for a position AnimationLoader adds, its donor's.
+    pub listed: i32,
+    /// The voice kinds of its first and second female (`numMainVoiceID`,
+    /// `numSubVoiceID`), -1 for none.
+    pub voices: (i32, i32),
+}
+
+/// What `Halves` keeps of one `AnimationInfo` row.
+struct Row {
+    male: String,
+    female: String,
+    sounds: String,
+    voices: (i32, i32),
 }
 
 /// Each H position's halves by controller (lowercase), and the sound
@@ -134,20 +151,31 @@ impl Halves {
     ) -> Halves {
         // A later row of the same mode and id replaces the earlier one, as
         // the game finds the position by id before it reads the row.
-        let mut by_id: HashMap<(i32, i32), (String, String, String)> = HashMap::new();
+        let mut by_id: HashMap<(i32, i32), Row> = HashMap::new();
         for mode in 0..10 {
             for row in rows(&text(&format!("AnimationInfo_{mode:02}"))) {
                 let cell = |i: usize| row.get(i).map(|c| c.trim()).unwrap_or_default().to_owned();
                 if let Ok(id) = cell(ID).parse::<i32>() {
+                    // `main,sub`, both read as numbers, or none.
+                    let voices = cell(VOICE_IDS);
+                    let voices = match voices.split(',').collect::<Vec<_>>()[..] {
+                        [main, sub] => (main.trim().parse().unwrap_or(0), sub.trim().parse().unwrap_or(0)),
+                        _ => (-1, -1),
+                    };
                     by_id.insert(
                         (mode, id),
-                        (cell(MALE_CONTROLLER), cell(FEMALE_CONTROLLER), cell(FILE_SE)),
+                        Row {
+                            male: cell(MALE_CONTROLLER),
+                            female: cell(FEMALE_CONTROLLER),
+                            sounds: cell(FILE_SE),
+                            voices,
+                        },
                     );
                 }
             }
         }
         let mut halves = HashMap::new();
-        let mut put = |position: (i32, i32), male: &str, female: &str, sounds: &str, replace: bool| {
+        let mut put = |position: (i32, i32), listed: i32, male: &str, female: &str, row: &Row, replace: bool| {
             for (controller, is_female) in [(male, false), (female, true)] {
                 let key = controller.to_ascii_lowercase();
                 if controller.is_empty() || !replace && halves.contains_key(&key) {
@@ -156,20 +184,22 @@ impl Halves {
                 let half = Half {
                     female: is_female,
                     position,
-                    sounds: sounds.to_owned(),
+                    sounds: row.sounds.clone(),
+                    listed,
+                    voices: row.voices,
                 };
                 halves.insert(key, half);
             }
         };
         let mut ids: Vec<_> = by_id.iter().collect();
         ids.sort_by_key(|(k, _)| **k);
-        for (&position, (male, female, sounds)) in ids {
-            put(position, male, female, sounds, true);
+        for (&position, row) in ids {
+            put(position, position.1, &row.male, &row.female, row, true);
         }
         for (i, (mode, male, female, donor)) in added.into_iter().enumerate() {
-            if let Some((_, _, sounds)) = by_id.get(&(mode, donor)) {
+            if let Some(row) = by_id.get(&(mode, donor)) {
                 // The game's own rows win over an added position's.
-                put((mode, -1 - i as i32), male, female, sounds, false);
+                put((mode, -1 - i as i32), donor, male, female, row, false);
             }
         }
         Halves(halves)
@@ -313,6 +343,9 @@ mod tests {
             cells[MALE_CONTROLLER] = male;
             cells[FEMALE_CONTROLLER] = female;
             cells[FILE_SE] = se;
+            if id == "0" {
+                cells[VOICE_IDS] = "1,0";
+            }
             cells.join("\t")
         };
         let text = |name: &str| match name {
@@ -338,6 +371,9 @@ mod tests {
         // own controllers keep theirs.
         let added = halves.of("khs_f_n98").unwrap();
         assert_eq!(added.sounds, "se_khs_n01");
+        // The lists know it by its donor's id; the game's by their own.
+        assert_eq!((added.listed, her.listed), (1, 0));
+        assert_eq!((her.voices, added.voices), ((1, 0), (-1, -1)));
         assert_eq!(halves.of("khs_m_n98").unwrap().position, added.position);
         assert_eq!(halves.of("khs_m_00").unwrap().sounds, "se_khs_n00");
         assert!(halves.of("mixamo").is_none());

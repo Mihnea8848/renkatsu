@@ -20,7 +20,7 @@ use crate::scene::{Content, ObjectId};
 use crate::state::{Playback, State};
 use glam::Vec3;
 use rk_audio::SourceId;
-use rk_chara::dan_look::Halves;
+use rk_chara::dan_look::{Half, Halves};
 use rk_chara::sound_cues::{Anchor, Clips, CueList, EngineSink, Player, Sink, SoundCue, Who};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -38,6 +38,9 @@ pub struct Cues {
     /// The points of the cues of each character's animation that sounds,
     /// in its present state, for the Timeline's Sound row.
     shown: HashMap<ObjectId, Vec<f32>>,
+    /// The half of an H position each character plays, and the state,
+    /// with sounds or without: what the breathing reads.
+    pub(crate) halves_played: HashMap<ObjectId, (Half, String)>,
     /// What was already said in the log.
     said: HashSet<String>,
 }
@@ -102,10 +105,14 @@ pub fn tick(st: &mut State) {
     let halves = st.cues.halves.as_ref().map(|(_, h)| h.clone()).unwrap_or_default();
     let Some(live) = st.live.as_mut() else { return };
     let mut sounding = Vec::new();
+    st.cues.halves_played.clear();
     for (id, a) in &animated {
         let Some((controller, state)) = live.h_half(&st.project, a) else {
             continue;
         };
+        if let Some(half) = halves.of(&controller) {
+            st.cues.halves_played.insert(*id, (half.clone(), state.clone()));
+        }
         let Some(half) = halves.of(&controller).filter(|h| !h.sounds.is_empty()) else {
             continue;
         };
@@ -194,6 +201,7 @@ pub fn tick(st: &mut State) {
 fn forget(st: &mut State) {
     let cues = &mut st.cues;
     cues.shown.clear();
+    cues.halves_played.clear();
     if !cues.player.is_empty() {
         cues.player.stop(&mut Stop(&mut st.audio));
     }

@@ -368,6 +368,14 @@ pub struct VoiceSettings {
     pub lip_sync: bool,
     #[serde(default, rename = "line", skip_serializing_if = "Vec::is_empty")]
     pub list: Vec<VoiceEntry>,
+    /// Breathes by the state of the H position she plays, as the game's H
+    /// scenes do (`rk_chara::breath`).
+    #[serde(default = "yes")]
+    pub breathing: bool,
+    /// The experience the game would take from its save data, which picks
+    /// the recordings she breathes with.
+    #[serde(default)]
+    pub experience: rk_chara::breath::Experience,
 }
 
 impl Default for VoiceSettings {
@@ -376,6 +384,8 @@ impl Default for VoiceSettings {
             repeat: Default::default(),
             lip_sync: true,
             list: Vec::new(),
+            breathing: true,
+            experience: Default::default(),
         }
     }
 }

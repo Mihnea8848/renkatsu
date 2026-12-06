@@ -14,6 +14,7 @@
 use crate::scene::{Content, ObjectId, VoiceEntry, VoiceSettings};
 use crate::sequence::VoiceKey;
 use crate::state::{Playback, State};
+use rk_chara::breath::Breather;
 use rk_chara::sound_cues::ClipRef;
 use rk_chara::voices::{VoiceLibrary, VoiceLine, VoiceSlot, HEAD};
 use std::collections::{HashMap, HashSet};
@@ -25,6 +26,8 @@ struct Slot {
     voice: VoiceSlot,
     /// The play list's line that plays, while the list plays.
     list: Option<usize>,
+    /// Her breathing, while she plays an H position.
+    breath: Breather,
 }
 
 #[derive(Default)]
@@ -43,6 +46,10 @@ pub struct Voices {
     pub pending: Option<(ObjectId, VoiceEntry, f32)>,
     /// What was already said in the log.
     said: HashSet<String>,
+    /// The lists the characters breathe by.
+    pub(crate) breathing: crate::breath::Breathing,
+    /// The scene's time last frame the breathing saw.
+    breath_clock: Option<f32>,
 }
 
 impl Voices {
@@ -118,7 +125,13 @@ pub fn say(st: &mut State, id: ObjectId, clip: &ClipRef) -> bool {
     let slot = st.voices.slots.entry(id).or_default();
     slot.list = None;
     match st.cues.clips.get(&game, clip) {
-        Ok(Some(decoded)) => slot.voice.play(&mut st.audio, decoded, clip.clone(), pitch, position),
+        Ok(Some(decoded)) => {
+            let started = slot.voice.play(&mut st.audio, decoded, clip.clone(), pitch, position);
+            if started {
+                slot.breath.line();
+            }
+            started
+        }
         Ok(None) => {
             slot.voice.stop(&mut st.audio);
             false
@@ -155,7 +168,9 @@ pub fn stop(st: &mut State, id: ObjectId) {
     if let Some(slot) = st.voices.slots.get_mut(&id) {
         slot.voice.stop(&mut st.audio);
         slot.list = None;
+        slot.breath.reset();
     }
+    crate::breath::forget(st, id);
     if let Some(live) = st.live.as_mut() {
         live.set_voice(id, None);
     }
@@ -226,6 +241,59 @@ fn passed(st: &mut State, playing: bool) -> Vec<(ObjectId, ClipRef)> {
     out.into_iter().map(|(_, id, clip)| (id, clip)).collect()
 }
 
+/// One frame of a character's breathing: while the scene plays, the next
+/// breath when her mouth is free; a breath that plays stops once she no
+/// longer breathes (the switch turned off, or another animation).
+fn breathe(st: &mut State, id: ObjectId, breathes: bool, playing: bool, dt: f32) {
+    let Some(slot) = st.voices.slots.get_mut(&id) else {
+        return;
+    };
+    let speaking = slot.voice.is_playing(&st.audio);
+    if !breathes {
+        if slot.breath.breathing() {
+            if speaking {
+                slot.voice.stop(&mut st.audio);
+            }
+            slot.breath.reset();
+            crate::breath::forget(st, id);
+        }
+        return;
+    }
+    if !playing {
+        return;
+    }
+    let mut breather = std::mem::take(&mut slot.breath);
+    let pick = crate::breath::tick(st, id, &mut breather, speaking, dt);
+    let started = pick.is_some_and(|pick| start_breath(st, id, &pick.breath.clip_ref()));
+    if let Some(slot) = st.voices.slots.get_mut(&id) {
+        slot.breath = breather;
+        if started {
+            slot.list = None;
+        }
+    }
+}
+
+/// Plays a breath in a character's voice, stopping what plays there.
+fn start_breath(st: &mut State, id: ObjectId, clip: &ClipRef) -> bool {
+    let Some(game) = st.content() else { return false };
+    let Some(position) = head(st, id) else { return false };
+    let (_, pitch) = personality_and_pitch(st, id);
+    let decoded = match st.cues.clips.get(&game, clip) {
+        Ok(Some(d)) => d,
+        Ok(None) => return false,
+        Err(e) => {
+            if st.voices.said.insert(e.clone()) {
+                st.log.warn(e);
+            }
+            return false;
+        }
+    };
+    let Some(slot) = st.voices.slots.get_mut(&id) else {
+        return false;
+    };
+    slot.voice.play(&mut st.audio, decoded, clip.clone(), pitch, position)
+}
+
 /// One frame of the voices, after the characters were posed for it.
 pub fn tick(st: &mut State) {
     let run = if crate::timeline::time::playing(st) {
@@ -255,6 +323,20 @@ pub fn tick(st: &mut State) {
     for (id, clip) in passed(st, run == Playback::Playing) {
         say(st, id, &clip);
     }
+    // Those who breathe have a voice slot.
+    let breathers = crate::breath::breathers(st);
+    for id in &breathers {
+        st.voices.slots.entry(*id).or_default();
+    }
+    let clock = match st.solo {
+        Some(_) => st.solo_time,
+        None => st.clock,
+    };
+    let dt = st
+        .voices
+        .breath_clock
+        .replace(clock)
+        .map_or(0.0, |then| (clock - then).clamp(0.0, 0.25));
     let ids: Vec<ObjectId> = st.voices.slots.keys().copied().collect();
     for id in ids {
         let here = matches!(
@@ -280,6 +362,7 @@ pub fn tick(st: &mut State) {
                 play_list(st, id, &settings, next);
             }
         }
+        breathe(st, id, breathers.contains(&id), run == Playback::Playing, dt);
         let position = head(st, id);
         let Some(slot) = st.voices.slots.get_mut(&id) else {
             continue;
@@ -419,6 +502,8 @@ mod tests {
             *voice = Some(Box::new(VoiceSettings {
                 repeat: rk_chara::voices::Repeat::All,
                 lip_sync: false,
+                breathing: false,
+                experience: rk_chara::breath::Experience::FirstTime,
                 list: vec![
                     VoiceEntry {
                         group: 0,
@@ -492,6 +577,77 @@ mod tests {
         assert_eq!(st.voices.list_index(id), None);
         assert!(st.voices.playing(id, &st.audio).is_none());
         assert_eq!(st.audio.active(), 0);
+    }
+
+    #[test]
+    fn breathing_follows_the_switch_and_the_female_half() {
+        use rk_chara::breath::{Conditions, Experience, Frame, Heroine, Patterns, PersonalityBreaths, Rng};
+        use rk_chara::dan_look::Half;
+        let (mut st, id) = editor();
+        let half = |female: bool| Half {
+            female,
+            position: (2, 0),
+            sounds: String::new(),
+            listed: 0,
+            voices: (-1, -1),
+        };
+        st.cues.halves_played.insert(id, (half(true), "Idle".to_owned()));
+        assert_eq!(crate::breath::breathers(&st), [id]);
+        // His half does not breathe.
+        st.cues.halves_played.insert(id, (half(false), "Idle".to_owned()));
+        assert!(crate::breath::breathers(&st).is_empty());
+        st.cues.halves_played.insert(id, (half(true), "Idle".to_owned()));
+        // A breath plays in her voice.
+        let patterns = Patterns::parse("0\tIdle\t15\t30\t-1\t0\t3\t0\t0\t0\t-1/0\n");
+        let breaths = PersonalityBreaths::parse("0\t0\tb\th_ko_00_00_001\tt\t0\t0\t0\t0\t0\t0\n");
+        let mut slot = Slot::default();
+        let frame = Frame {
+            patterns: &patterns,
+            breaths: &breaths,
+            state: "Idle",
+            position: 0,
+            conditions: Conditions::scene((-1, -1)),
+            heroine: Heroine::of(Experience::FirstTime),
+            speaking: false,
+            dt: 0.0,
+        };
+        let pick = slot.breath.tick(&frame, &mut Rng::new(1)).unwrap();
+        let clip = Arc::new(rk_audio::Decoded {
+            rate: 22_050,
+            channels: 1,
+            samples: vec![0.3; 22_050].into(),
+        });
+        assert!(slot
+            .voice
+            .play(&mut st.audio, clip, pick.breath.clip_ref(), 1.0, [0.0; 3]));
+        st.voices.slots.insert(id, slot);
+        // Not playing (a scrub, a pause): it neither stops nor picks.
+        breathe(&mut st, id, true, false, 0.0);
+        assert!(st.voices.playing(id, &st.audio).is_some());
+        // The switch off: the breath stops.
+        let mut edited = st.doc.scene().get(id).unwrap().clone();
+        if let Content::Character { voice, .. } = &mut edited.content {
+            *voice = Some(Box::new(VoiceSettings {
+                breathing: false,
+                ..Default::default()
+            }));
+        }
+        st.doc.edit(edited, false);
+        assert!(crate::breath::breathers(&st).is_empty());
+        breathe(&mut st, id, false, true, 0.0);
+        assert!(st.voices.playing(id, &st.audio).is_none());
+        // A line someone asked for is never stopped by it.
+        let line = key(0.0, "line").clip_ref();
+        let clip = Arc::new(rk_audio::Decoded {
+            rate: 22_050,
+            channels: 1,
+            samples: vec![0.3; 22_050].into(),
+        });
+        let slot = st.voices.slots.get_mut(&id).unwrap();
+        assert!(slot.voice.play(&mut st.audio, clip, line, 1.0, [0.0; 3]));
+        slot.breath.line();
+        breathe(&mut st, id, false, true, 0.0);
+        assert!(st.voices.playing(id, &st.audio).is_some());
     }
 
     #[test]

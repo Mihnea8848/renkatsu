@@ -14,6 +14,7 @@ mod anim_import;
 mod animations;
 mod bones;
 mod brand;
+mod breath;
 mod camera;
 mod card_import;
 mod chrome;
