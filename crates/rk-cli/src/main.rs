@@ -411,6 +411,18 @@ enum SoundCmd {
         clip: String,
         out: PathBuf,
     },
+    /// Play an H animation of CharaStudio's list on a silent engine and
+    /// list the sound effects its position's list fires, with their times;
+    /// with `-o`, also write what sounds as a WAV file.
+    Cues {
+        /// The animation, as GROUP/CATEGORY/NUMBER of `rk animation list`.
+        animation: String,
+        /// How many seconds to play.
+        #[arg(long, default_value_t = 10.0)]
+        seconds: f32,
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -663,6 +675,13 @@ fn main() -> Result<()> {
         Cmd::Sound {
             cmd: SoundCmd::Decode { bundle, clip, out },
         } => sound::decode(&bundle, &clip, &out),
+        Cmd::Sound {
+            cmd: SoundCmd::Cues {
+                animation,
+                seconds,
+                out,
+            },
+        } => sound::cues(&animation, seconds, out.as_deref()),
         Cmd::Package { cmd } => match cmd {
             PackageCmd::StarterCharacters { out, list, part_size } => {
                 package::starter_characters(&out, list, part_size.map(|mb| mb * 1024 * 1024))

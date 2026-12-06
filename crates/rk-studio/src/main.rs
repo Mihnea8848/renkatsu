@@ -19,6 +19,7 @@ mod card_import;
 mod chrome;
 mod content;
 mod content_panel;
+mod cues;
 mod design;
 mod dialogs;
 mod gizmo;
@@ -369,6 +370,10 @@ struct Cli {
     /// start, to measure adding a character.
     #[arg(long, hide = true)]
     bench_add: Option<PathBuf>,
+    /// Save the scene and the project once the start is done, to make a
+    /// project to test with.
+    #[arg(long, hide = true)]
+    save: bool,
 }
 
 /// Puts a map of CharaStudio's list in the scene, by its number, its
@@ -974,6 +979,9 @@ impl Studio {
         state.open_folder(project::FOLDERS[cli.folder.unwrap_or(0).min(project::FOLDERS.len() - 1)]);
         if cli.animation_importer {
             state.importer = Some(anim_import::Importer::new(None));
+        }
+        if cli.save && !state.save() {
+            anyhow::bail!("the project could not be saved");
         }
         state.doc.clear_history();
         if (!cli.card.is_empty() || cli.map.is_some()) && state.scripted {

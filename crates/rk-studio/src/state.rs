@@ -527,6 +527,8 @@ pub struct State {
     audio_seen: (Playback, crate::scene::SceneSound),
     /// The output devices Preferences lists, read when it opens.
     pub audio_devices: Option<Vec<rk_audio::OutputDevice>>,
+    /// The sound effects of the H animations that play.
+    pub cues: crate::cues::Cues,
 
     /// Properties sections that are open.
     pub sections: [bool; 24],
@@ -1056,6 +1058,7 @@ impl State {
             audio: rk_audio::Engine::null(),
             audio_seen: (Playback::Stopped, Default::default()),
             audio_devices: None,
+            cues: Default::default(),
             expressions: None,
             expression_name: String::new(),
             sections: [

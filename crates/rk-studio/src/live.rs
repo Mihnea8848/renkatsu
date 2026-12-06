@@ -471,6 +471,17 @@ impl Playing {
         !self.motion.loops() && self.motion.duration() <= rk_chara::animations::STATIC_SECONDS
     }
 
+    /// How long one pass takes at the animation's own speed: the clips'
+    /// length over the speed the state plays at.
+    fn pass(&self) -> f32 {
+        let speed = self.motion.speed;
+        if speed > 0.0 {
+            self.motion.duration() / speed
+        } else {
+            self.motion.duration()
+        }
+    }
+
     /// The point of the animation that shows at the scene's time. A static
     /// pose shows its last frame, which is where the game leaves it.
     fn phase(&self, pose: &crate::scene::Animation, time: f32) -> f32 {
@@ -2871,10 +2882,7 @@ impl Live {
             outfit_names: a.outfit_names.clone(),
             warnings: a.chara.warnings.len(),
             worn: a.chara.clothes.worn.clone(),
-            animation: a
-                .playing
-                .as_ref()
-                .map(|p| (p.is_static(), p.motion.loops(), p.motion.duration())),
+            animation: a.playing.as_ref().map(|p| (p.is_static(), p.motion.loops(), p.pass())),
             animation_problem: a.animation_problem.clone(),
             parameters: a.chara.parameters,
             liquid_mask: a.chara.liquid_mask(),
@@ -2882,6 +2890,24 @@ impl Live {
             belly: rk_chara::better_penetration::has_belly(&a.chara.physics, &a.chara.scene),
             pull_bones: rk_chara::better_penetration::has_pull_bones(&a.chara.scene, a.chara.top),
         })
+    }
+
+    /// Where a bone of a built character is in the scene, found by name;
+    /// with no name, the character's root.
+    pub fn bone_position(&self, id: ObjectId, bone: Option<&str>) -> Option<Vec3> {
+        let actor = self.actors.iter().find(|a| a.id == id)?;
+        let scene = &actor.chara.scene;
+        let node = match bone {
+            Some(name) => scene.find(actor.chara.top, name)?,
+            None => actor.chara.top,
+        };
+        Some(scene.world_of(node).w_axis.truncate())
+    }
+
+    /// The H position half a character's animation is, as its controller
+    /// and state, for one CharaStudio lists among the H scenes'.
+    pub fn h_half(&mut self, project: &Project, a: &crate::scene::Animation) -> Option<(String, String)> {
+        self.h_position_of(project, a)
     }
 
     /// Why a character could not be built, when it could not.

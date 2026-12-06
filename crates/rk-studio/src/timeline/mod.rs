@@ -175,6 +175,9 @@ pub enum Kind {
     Object,
     /// The premade clip a character plays.
     Clip,
+    /// The sounds the clip plays, made from the game's list: shown, not
+    /// edited.
+    Sound,
     /// The clip baked to keys of its own, as a layer in its place.
     Baked,
     /// The keys made by hand, as a layer over the clip.
@@ -390,6 +393,19 @@ pub fn rows(st: &State) -> Vec<Row> {
                 open: None,
                 marks: Vec::new(),
             });
+            if st.cues.points(id).is_some_and(|p| !p.is_empty()) {
+                out.push(Row {
+                    kind: Kind::Sound,
+                    object: id,
+                    name: "sound".to_owned(),
+                    label: "Sound".to_owned(),
+                    glyph: icon::SPEAKER_HIGH,
+                    tint: None,
+                    depth: 2,
+                    open: None,
+                    marks: Vec::new(),
+                });
+            }
         }
         // A layer's rows: the parts of the body with any of `list`, each
         // open into its bones.
@@ -667,7 +683,7 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
     }
     x += 14.0;
     // A clip under its baked keys plays no more, and goes dim.
-    let replaced = row.kind == Kind::Clip && clip_replaced(&st.doc.scene().sequence, row.object);
+    let replaced = matches!(row.kind, Kind::Clip | Kind::Sound) && clip_replaced(&st.doc.scene().sequence, row.object);
     let (text, faint) = if on {
         (Color32::WHITE, Color32::from_white_alpha(190))
     } else if replaced {
@@ -783,7 +799,7 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
                 handled = true;
             }
         }
-        Kind::Channel => {}
+        Kind::Channel | Kind::Sound => {}
         Kind::Layer | Kind::Group => {
             let count: usize = row.marks.iter().map(|(_, names)| names.len()).sum();
             if count > 0 {
@@ -804,7 +820,7 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
         match row.kind {
             Kind::Object if !folds => st.doc.selected = Some(row.object),
             Kind::Channel => choose(st, row.object, &row.name),
-            Kind::Clip => st.doc.selected = Some(row.object),
+            Kind::Clip | Kind::Sound => st.doc.selected = Some(row.object),
             _ => {
                 let fold = row.fold();
                 if !st.anim.toggled.remove(&fold) {

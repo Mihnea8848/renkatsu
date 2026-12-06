@@ -13,6 +13,7 @@ rk-core.workspace = true
 rk-card.workspace = true
 rk-unityfs.workspace = true
 rk-vfs.workspace = true
+rk-audio.workspace = true
 rk-ik.workspace = true
 rmpv.workspace = true
 rayon.workspace = true

@@ -2457,6 +2457,9 @@ fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
             }
         }
     }
+    // The sounds of the animations, from where they are posed now.
+    crate::cues::tick(st);
+    let Some(live) = st.live.as_mut() else { return };
     // A view focused on anything but a character (which follows its own
     // moves) goes with it as it moves.
     let hold = live.hold_camera;

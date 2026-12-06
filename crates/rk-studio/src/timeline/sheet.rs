@@ -110,6 +110,10 @@ pub fn lanes(ui: &Ui, k: &Look, st: &State, span: &Span, lanes: &[(Rect, &Row)],
             clip(ui, k, st, span, *rect, row.object);
             continue;
         }
+        if row.kind == Kind::Sound {
+            sounds(st, span, &p, *rect, row.object);
+            continue;
+        }
         let summary = row.kind != Kind::Channel;
         // A bone's keys hang on a line from its first to its last.
         if let (false, Some((first, _)), Some((last, _))) = (summary, row.marks.first(), row.marks.last()) {
@@ -250,6 +254,53 @@ fn clip(ui: &Ui, k: &Look, st: &State, span: &Span, rect: Rect, id: ObjectId) {
         }
         from = to;
         n += 1;
+    }
+}
+
+/// Where the sounds of a character's clip fall, in seconds from the
+/// scene's start: each cue of the clip's state once a pass, as the clip's
+/// blocks pass, moved with the clip's start and speed.
+pub fn sound_times(st: &State, id: ObjectId, end: f32) -> Vec<f32> {
+    let Some(Content::Character {
+        animation: Some(clip), ..
+    }) = st.doc.scene().get(id).map(|o| &o.content)
+    else {
+        return Vec::new();
+    };
+    let (Some(points), Some((fixed, loops, seconds))) = (
+        st.cues.points(id),
+        st.live.as_ref().and_then(|l| l.built(id)).and_then(|b| b.animation),
+    ) else {
+        return Vec::new();
+    };
+    if fixed {
+        return Vec::new();
+    }
+    let pass = seconds / clip.speed.abs().max(0.01);
+    rk_chara::sound_cues::times(points, clip.start, pass, loops || clip.force_loop, end)
+}
+
+/// The sounds a clip plays, as ticks in the row under it. They are made
+/// from the game's list each time, so they cannot be picked or moved.
+fn sounds(st: &State, span: &Span, p: &Painter, rect: Rect, id: ObjectId) {
+    let off = st
+        .doc
+        .scene()
+        .sequence
+        .track(id)
+        .is_some_and(|t| t.baked_on().is_some());
+    let tint = crate::kinds::Kind::Animation.color();
+    let color = if off {
+        Theme::glass(tint, 70)
+    } else {
+        Theme::glass(tint, 230)
+    };
+    let fps = span.fps.max(1.0);
+    let tick = (rect.height() * 0.5).max(6.0);
+    for time in sound_times(st, id, span.frames as f32 / fps) {
+        let x = span.x(time * fps).round() + 0.5;
+        let bar = Rect::from_center_size(Pos2::new(x, rect.center().y), Vec2::new(2.0, tick));
+        p.rect_filled(bar, 1.0, color);
     }
 }
 
