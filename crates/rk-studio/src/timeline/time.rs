@@ -17,6 +17,12 @@ use rk_chara::keys::Ease;
 pub const PAD: f32 = 14.0;
 /// The ruler's height.
 pub const RULER: f32 = 24.0;
+/// The height of the bar along the bottom that scrolls and zooms.
+pub const SCROLL: f32 = 18.0;
+/// The most points a frame takes.
+const MOST: f32 = 80.0;
+/// How long the shown time takes to glide to a zoom asked for.
+const GLIDE: f32 = 0.2;
 
 /// The frames a panel shows across `rect`.
 #[derive(Debug, Clone, Copy)]
@@ -55,9 +61,21 @@ impl Span {
     }
 }
 
+/// What the shown time is eased by.
+fn glide_id() -> Id {
+    Id::new("rk timeline span")
+}
+
+/// The next shown time follows at once, without a glide: for a drag
+/// that scrolls or zooms.
+fn follow(ui: &Ui) {
+    ui.data_mut(|d| d.insert_temp(glide_id().with("follow"), true));
+}
+
 /// The frames shown across `rect`, after this frame's zooming (Ctrl and
 /// the wheel), panning (the middle button, or the wheel sideways) and
-/// fitting (Home).
+/// fitting (Home). A zoom asked for by a button glides there; the wheel
+/// and drags follow at once.
 pub fn span(ui: &Ui, st: &mut State, rect: Rect) -> Span {
     let sequence = &st.doc.scene().sequence;
     let fps = sequence.fps.max(1.0);
@@ -94,14 +112,195 @@ pub fn span(ui: &Ui, st: &mut State, rect: Rect) -> Span {
             st.anim.fit = false;
             st.anim.px = px;
             st.anim.first = first;
+            follow(ui);
         }
     }
+    let ctx = ui.ctx();
+    let id = glide_id();
+    if ui.data_mut(|d| d.remove_temp::<bool>(id.with("follow"))).is_some() {
+        widgets::eased_jump(ctx, id.with("px"), px);
+        widgets::eased_jump(ctx, id.with("first"), first);
+    }
+    let px = widgets::eased(ctx, id.with("px"), px, GLIDE);
+    let first = widgets::eased(ctx, id.with("first"), first, GLIDE);
     Span {
         rect,
         px,
         first,
         fps,
         frames,
+    }
+}
+
+/// The frames that fill the lanes at `px` points a frame.
+fn shown_frames(span: &Span, px: f32) -> f32 {
+    (span.rect.width() - 2.0 * PAD) / px.max(1e-3)
+}
+
+/// Zooms to `px` points a frame, the playhead staying where it is when
+/// it shows, else the middle of the time shown.
+fn zoom_to(st: &mut State, span: &Span, px: f32) {
+    let fit = (shown_frames(span, 1.0) / span.frames as f32).max(0.02);
+    let px = px.clamp(fit * 0.5, MOST);
+    let here = now(st);
+    let x = span.x(here);
+    let (anchor, at) = if x >= span.rect.left() && x <= span.rect.right() {
+        (here, x)
+    } else {
+        let mid = span.rect.center().x;
+        (span.frame(mid), mid)
+    };
+    st.anim.fit = false;
+    st.anim.px = px;
+    st.anim.first = anchor - (at - span.rect.left() - PAD) / px;
+}
+
+/// The zoom in the corner beside the ruler: a button that fits the
+/// scene, and a slider between minus and plus that scales the time.
+pub fn zoom_corner(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, corner: Rect, id: Id) {
+    let t = &k.t;
+    let cy = corner.center().y - 1.0;
+    let p = ui.painter().with_clip_rect(corner);
+    let fit_at = Rect::from_center_size(Pos2::new(corner.left() + 16.0, cy), Vec2::splat(20.0));
+    let fit = ui.interact(fit_at, id.with("fit"), Sense::click()).on_hover_text("Fit");
+    widgets::icon_cell(ui, k, fit_at, &fit, icon::ARROWS_OUT_LINE_HORIZONTAL, st.anim.fit);
+    if fit.clicked() {
+        st.anim.fit = true;
+    }
+    hair_v(
+        &p,
+        corner.left() + 31.0,
+        corner.top() + 5.0,
+        corner.bottom() - 6.0,
+        t.border,
+    );
+    let least = (shown_frames(span, 1.0) / span.frames as f32).max(0.02) * 0.5;
+    let reach = (MOST / least).ln().max(1e-3);
+    let along = |px: f32| ((px / least).ln() / reach).clamp(0.0, 1.0);
+    let px_at = |u: f32| least * (u.clamp(0.0, 1.0) * reach).exp();
+    for (x, mark, step) in [
+        (corner.left() + 46.0, icon::MINUS, 1.0 / 1.4),
+        (corner.right() - 15.0, icon::PLUS, 1.4),
+    ] {
+        let at = Rect::from_center_size(Pos2::new(x, cy), Vec2::splat(18.0));
+        let resp = ui.interact(at, id.with(mark), Sense::click());
+        let color = if resp.hovered() { t.text_bright } else { t.text_dim };
+        glyph(&p, k, at.center(), mark, 11.0, color);
+        if resp.clicked() {
+            zoom_to(st, span, span.px * step);
+        }
+    }
+    let track = Rect::from_min_max(
+        Pos2::new(corner.left() + 60.0, corner.top()),
+        Pos2::new(corner.right() - 30.0, corner.bottom() - 2.0),
+    );
+    if track.width() < 12.0 {
+        return;
+    }
+    let resp = ui
+        .interact(track, id.with("slider"), Sense::click_and_drag())
+        .on_hover_text("Zoom");
+    if let Some(at) = resp.interact_pointer_pos().filter(|_| resp.dragged() || resp.clicked()) {
+        let u = (at.x - track.left() - 4.0) / (track.width() - 8.0);
+        zoom_to(st, span, px_at(u));
+        if resp.dragged() {
+            follow(ui);
+        }
+    }
+    // The shared slider's track, its handle where the zoom is.
+    let y = track.center().y.round();
+    let x = (track.left() + 4.0 + along(span.px) * (track.width() - 8.0)).round();
+    let groove = Rect::from_min_max(Pos2::new(track.left(), y - 2.0), Pos2::new(track.right(), y + 2.0));
+    widgets::boxed(&p, groove, 1.0, t.input, t.border);
+    p.rect_filled(
+        Rect::from_min_max(Pos2::new(groove.left() + 1.0, y - 1.0), Pos2::new(x, y + 1.0)),
+        0.0,
+        t.text_dim,
+    );
+    let lit = widgets::eased_on(ui.ctx(), id.with("lit"), resp.hovered() || resp.dragged(), 0.12);
+    p.rect_filled(
+        Rect::from_center_size(Pos2::new(x, y), Vec2::new(8.0, 14.0)),
+        2.0,
+        t.text.lerp_to_gamma(t.text_bright, lit),
+    );
+}
+
+/// The bar along the bottom: the time shown as a thumb in the whole
+/// scene, dragged to scroll, its ends dragged to zoom; a click beside it
+/// goes there, a double click fits the scene.
+pub fn scrollbar(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, bar: Rect, split: f32, id: Id) {
+    let t = &k.t;
+    let p = ui.painter().with_clip_rect(bar);
+    p.rect_filled(bar, 0.0, t.header);
+    hair_h(&p, bar.left(), bar.right(), bar.top(), t.divider);
+    let y = bar.center().y + 0.5;
+    let groove = Rect::from_min_max(Pos2::new(split + 6.0, y - 6.0), Pos2::new(bar.right() - 6.0, y + 6.0));
+    if groove.width() < 30.0 {
+        return;
+    }
+    widgets::boxed(&p, groove, 3.0, t.input, t.border);
+    let seen = shown_frames(span, span.px);
+    let (from, to) = (span.first, span.first + seen);
+    let (low, high) = (from.min(0.0), to.max(span.frames as f32));
+    let whole = (high - low).max(1.0);
+    let inner = groove.shrink(1.0);
+    let x_of = |f: f32| inner.left() + (f - low) / whole * inner.width();
+    let thumb = Rect::from_min_max(
+        Pos2::new(x_of(from), inner.top()),
+        Pos2::new(x_of(to).max(x_of(from) + 18.0), inner.bottom()),
+    );
+    let grip = 8.0f32.min(thumb.width() / 3.0);
+    let ends = [
+        Rect::from_min_max(thumb.min, Pos2::new(thumb.left() + grip, thumb.bottom())),
+        Rect::from_min_max(Pos2::new(thumb.right() - grip, thumb.top()), thumb.max),
+    ];
+    let back = ui.interact(groove, id.with("groove"), Sense::click());
+    let body = ui.interact(thumb, id.with("thumb"), Sense::click_and_drag());
+    let left = ui
+        .interact(ends[0], id.with("from"), Sense::drag())
+        .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+    let right = ui
+        .interact(ends[1], id.with("to"), Sense::drag())
+        .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+    let per = whole / inner.width().max(1.0);
+    let room = shown_frames(span, 1.0);
+    if body.dragged() {
+        st.anim.fit = false;
+        st.anim.px = span.px;
+        st.anim.first = span.first + body.drag_delta().x * per;
+        follow(ui);
+    }
+    for (resp, start) in [(&left, true), (&right, false)] {
+        if resp.dragged() {
+            let moved = resp.drag_delta().x * per;
+            let (a, b) = if start { (from + moved, to) } else { (from, to + moved) };
+            if b - a >= 2.0 {
+                st.anim.fit = false;
+                st.anim.px = (room / (b - a)).clamp(0.02, MOST);
+                st.anim.first = a;
+                follow(ui);
+            }
+        }
+    }
+    if body.double_clicked() {
+        st.anim.fit = true;
+    } else if back.clicked() {
+        if let Some(at) = back.interact_pointer_pos() {
+            let centre = low + (at.x - inner.left()) / inner.width() * whole;
+            st.anim.fit = false;
+            st.anim.px = span.px;
+            st.anim.first = centre - seen / 2.0;
+        }
+    }
+    let lit = widgets::eased_on(
+        ui.ctx(),
+        id.with("lit"),
+        body.hovered() || body.dragged() || left.hovered() || right.hovered() || left.dragged() || right.dragged(),
+        0.12,
+    );
+    p.rect_filled(thumb, 2.0, t.control.lerp_to_gamma(t.hover, lit));
+    for end in ends {
+        p.rect_filled(end, 2.0, t.text_dim.lerp_to_gamma(t.text, lit));
     }
 }
 

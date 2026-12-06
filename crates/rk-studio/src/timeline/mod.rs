@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
 //! The Timeline: the scene's sequence on one clock, a track an object. A
-//! character's track opens into her clip, the clip baked to keys and the
-//! keys by hand, then the parts of her body and their bones; the Graph
+//! character's track opens into her cards (`cards`), her clips baked to
+//! keys and the keys by hand, then the parts of her body and their bones;
+//! a folded track shows her cards as thin bars on its line. The Graph
 //! switch shows the selected keys' curves in the sheet's place. What they
 //! share is here: the rows, and what the panel remembers.
 
+pub mod card_edit;
+pub mod cards;
 pub mod graph;
 pub mod sheet;
 pub mod time;
@@ -122,6 +125,17 @@ pub struct Anim {
     /// The row chosen in the list when it is not the posed bone's own: a
     /// value's or a baked bone's, with the bone chosen when it was.
     pub value: Option<(String, Option<String>)>,
+    /// The cards selected, by their numbers.
+    pub cards: BTreeSet<u32>,
+    /// The drag of cards under way.
+    pub card_drag: Option<card_edit::Drag>,
+    /// The time the dragged cards last snapped to.
+    pub snapped: Option<f32>,
+    /// The rows of the objects other than the selected one go dim.
+    pub focus: bool,
+    /// How open each folding row shows while it folds or opens, by what
+    /// its fold is remembered by: 0 shut, 1 open.
+    pub folding: BTreeMap<String, f32>,
 }
 
 impl Default for Anim {
@@ -147,6 +161,11 @@ impl Default for Anim {
             scale: false,
             clipboard: Vec::new(),
             value: None,
+            cards: BTreeSet::new(),
+            card_drag: None,
+            snapped: None,
+            focus: false,
+            folding: BTreeMap::new(),
         }
     }
 }
@@ -204,6 +223,9 @@ pub struct Row {
     /// Whether it is open, for a row that folds.
     pub open: Option<bool>,
     pub marks: Vec<(i32, Vec<String>)>,
+    /// How much of its height shows: less than 1 while the row above it
+    /// folds or opens.
+    pub shown: f32,
 }
 
 impl Row {
@@ -333,6 +355,11 @@ pub fn rows(st: &State) -> Vec<Row> {
     }
     let needle = st.timeline_search.trim().to_lowercase();
     let narrowed = !needle.is_empty() || st.anim.keyed_only;
+    // How open a folding row shows: eased by the panel while it changes.
+    let opening = |fold: &str, open: bool| {
+        let to = if open { 1.0 } else { 0.0 };
+        st.anim.folding.get(fold).copied().unwrap_or(to)
+    };
     let alone = ids.len() == 1;
     let mut out = Vec::new();
     for id in ids {
@@ -388,28 +415,32 @@ pub fn rows(st: &State) -> Vec<Row> {
             depth: 0,
             open: None,
             marks: with_voice,
+            shown: 1.0,
         };
         let open = is_open(st, &row.fold(), alone || st.doc.selected == Some(id));
         row.open = Some(open);
+        let folded = opening(&row.fold(), open);
         out.push(row);
-        if !open {
+        if folded <= 0.001 {
             continue;
         }
-        // The card under the playhead, else her first, names the row
-        // until cards are drawn each on its own.
-        if let Some(clip) = st.doc.scene().sequence.card_for(id, st.clock).map(|c| &c.clip) {
+        let first = out.len();
+        // Her cards, each on its own, on one row; their sounds under it.
+        if character {
             out.push(Row {
                 kind: Kind::Clip,
                 object: id,
                 name: "clip".to_owned(),
-                label: clip.name.clone(),
+                label: "Animation".to_owned(),
                 glyph: icon::FILM_REEL,
-                tint: None,
+                tint: Some(crate::kinds::Kind::Animation.color()),
                 depth: 1,
                 open: None,
                 marks: Vec::new(),
+                shown: 1.0,
             });
-            if st.cues.points(id).is_some_and(|p| !p.is_empty()) {
+            let cards = scene.sequence.cards(id);
+            if cards.iter().any(|c| st.cues.card_points(c.id).is_some()) {
                 out.push(Row {
                     kind: Kind::Sound,
                     object: id,
@@ -424,6 +455,7 @@ pub fn rows(st: &State) -> Vec<Row> {
                     depth: 2,
                     open: None,
                     marks: Vec::new(),
+                    shown: 1.0,
                 });
             }
         }
@@ -438,6 +470,7 @@ pub fn rows(st: &State) -> Vec<Row> {
                 depth: 1,
                 open: None,
                 marks: voice_frames.iter().map(|&f| (f, vec![VOICE.to_owned()])).collect(),
+                shown: 1.0,
             });
         }
         // A layer's rows: the parts of the body with any of `list`, each
@@ -459,11 +492,13 @@ pub fn rows(st: &State) -> Vec<Row> {
                     depth: 2,
                     open: None,
                     marks,
+                    shown: 1.0,
                 };
                 let open = narrowed || is_open(st, &head.fold(), starts_open && !head.marks.is_empty());
                 head.open = Some(open);
+                let unfolded = if narrowed { 1.0 } else { opening(&head.fold(), open) };
                 out.push(head);
-                if !open {
+                if unfolded <= 0.001 {
                     continue;
                 }
                 for (_, name, label, mark) in members {
@@ -477,6 +512,7 @@ pub fn rows(st: &State) -> Vec<Row> {
                         depth: 3,
                         open: None,
                         marks: frames(name).into_iter().map(|f| (f, vec![name.clone()])).collect(),
+                        shown: unfolded,
                     });
                 }
             }
@@ -501,12 +537,16 @@ pub fn rows(st: &State) -> Vec<Row> {
                 depth: 1,
                 open: None,
                 marks: merged(&mut list.iter().map(|c| &c.1)),
+                shown: 1.0,
             };
             let open = is_open(st, &layer.fold(), false);
             layer.open = Some(open);
+            let unfolded = opening(&layer.fold(), open);
             out.push(layer);
-            if open {
+            if unfolded > 0.001 {
+                let at = out.len();
                 groups(&mut out, &list, BAKED, false);
+                out[at..].iter_mut().for_each(|r| r.shown *= unfolded);
             }
         }
         let mut layer = Row {
@@ -519,13 +559,18 @@ pub fn rows(st: &State) -> Vec<Row> {
             depth: 1,
             open: None,
             marks: all,
+            shown: 1.0,
         };
         let open = is_open(st, &layer.fold(), true);
         layer.open = Some(open);
+        let unfolded = opening(&layer.fold(), open);
         out.push(layer);
-        if open {
+        if unfolded > 0.001 {
+            let at = out.len();
             groups(&mut out, &list, "", true);
+            out[at..].iter_mut().for_each(|r| r.shown *= unfolded);
         }
+        out[first..].iter_mut().for_each(|r| r.shown *= folded);
     }
     out
 }
@@ -683,12 +728,16 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
         _ => false,
     };
     let p = ui.painter().with_clip_rect(rect);
+    let hover = widgets::eased_on(ui.ctx(), id.with("hover"), resp.hovered(), 0.12);
+    let rest = match row.kind {
+        Kind::Group | Kind::Layer | Kind::Baked => Color32::from_white_alpha(5),
+        _ => Color32::TRANSPARENT,
+    };
     let fill = match row.kind {
         _ if on => Some(t.select),
         Kind::Object => Some(t.header),
-        _ if resp.hovered() => Some(t.row_hover),
-        Kind::Group | Kind::Layer | Kind::Baked => Some(Color32::from_white_alpha(5)),
-        _ => None,
+        _ if hover > 0.0 => Some(rest.lerp_to_gamma(t.row_hover, hover)),
+        _ => Some(rest),
     };
     if let Some(fill) = fill {
         p.rect_filled(rect, 0.0, fill);
@@ -876,6 +925,10 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
             }
         }),
         Kind::Object | Kind::Clip => resp.context_menu(|ui| {
+            if row.kind == Kind::Clip {
+                cards::row_items(ui, k, st, object);
+                ui.separator();
+            }
             if widgets::menu_item(ui, k, icon::DIAMONDS_FOUR, "Bake to keys", "", can_bake(st, object)) {
                 bake(st, object);
                 ui.close();
@@ -957,6 +1010,13 @@ pub fn key_action(st: &mut State, action: crate::keymap::Action) -> bool {
         return false;
     }
     match action {
+        A::Delete if !st.anim.cards.is_empty() => {
+            cards::delete_selected(st);
+            if !st.anim.selected.is_empty() {
+                sheet::delete(st);
+            }
+        }
+        A::Duplicate if !st.anim.cards.is_empty() => cards::duplicate_selected(st),
         A::Delete if !st.anim.selected.is_empty() => sheet::delete(st),
         A::Copy if !st.anim.selected.is_empty() => sheet::copy(st),
         A::Paste if !st.anim.clipboard.is_empty() => {

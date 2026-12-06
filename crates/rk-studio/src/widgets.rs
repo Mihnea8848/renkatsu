@@ -110,6 +110,49 @@ pub fn hair_v(p: &Painter, x: f32, top: f32, bottom: f32, color: Color32) {
     );
 }
 
+/// A value that goes where it is asked to over about `seconds`, fast at
+/// first and slowing into the end, rather than jumping. The time follows
+/// egui's animation time, so a style that turns animations off (as
+/// scripted pictures do) gives the value at once.
+pub fn eased(ctx: &egui::Context, id: Id, target: f32, seconds: f32) -> f32 {
+    let lasts = seconds * ctx.global_style().animation_time * 12.0;
+    let now = ctx.input(|i| i.time);
+    let key = id.with("eased");
+    let (from, to, since) = ctx
+        .data(|d| d.get_temp::<(f32, f32, f64)>(key))
+        .unwrap_or((target, target, now));
+    if lasts <= 0.0 {
+        ctx.data_mut(|d| d.insert_temp(key, (target, target, now)));
+        return target;
+    }
+    let along = |at: f64| ((at - since) as f32 / lasts).clamp(0.0, 1.0);
+    let ease = |x: f32| 1.0 - (1.0 - x).powi(3);
+    let current = from + (to - from) * ease(along(now));
+    let (from, to, since) = if to != target {
+        (current, target, now)
+    } else {
+        (from, to, since)
+    };
+    ctx.data_mut(|d| d.insert_temp(key, (from, to, since)));
+    let x = ((now - since) as f32 / lasts).clamp(0.0, 1.0);
+    if x < 1.0 {
+        ctx.request_repaint();
+    }
+    from + (to - from) * ease(x)
+}
+
+/// Puts a value eased by `eased` where it is asked to at once: for what
+/// follows the pointer or the wheel, where a glide would lag.
+pub fn eased_jump(ctx: &egui::Context, id: Id, value: f32) {
+    let now = ctx.input(|i| i.time);
+    ctx.data_mut(|d| d.insert_temp(id.with("eased"), (value, value, now)));
+}
+
+/// `eased` for a switch: 0 off, 1 on, in between while it changes.
+pub fn eased_on(ctx: &egui::Context, id: Id, on: bool, seconds: f32) -> f32 {
+    eased(ctx, id, if on { 1.0 } else { 0.0 }, seconds)
+}
+
 /// A filled box with an outline inside its edge.
 pub fn boxed(p: &Painter, rect: Rect, radius: f32, fill: Color32, outline: Color32) {
     p.rect_filled(rect, radius, fill);

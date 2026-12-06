@@ -3020,6 +3020,14 @@ impl Live {
         })
     }
 
+    /// What a card's clip is once read for a built character: whether it
+    /// holds one pose, whether it loops and how long one pass is.
+    pub fn card_clip(&self, id: ObjectId, card: &crate::sequence::Card) -> Option<(bool, bool, f32)> {
+        let actor = self.actors.iter().find(|a| a.id == id)?;
+        let p = actor.playing_of(card)?;
+        Some((p.is_static(), p.motion.loops(), p.pass()))
+    }
+
     /// Where a bone of a built character is in the scene, found by name;
     /// with no name, the character's root.
     pub fn bone_position(&self, id: ObjectId, bone: Option<&str>) -> Option<Vec3> {

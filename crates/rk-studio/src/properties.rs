@@ -58,6 +58,10 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         .is_some_and(|t| t.spanning(sequence.length, sequence.near()).is_some());
     let part = sequence.card_for(before.id, st.clock).filter(|_| !whole).cloned();
     let mut repeats_set: Option<(u32, f32, f32)> = None;
+    // A card of hers selected on the Timeline: the Animation section
+    // shows it in place of what plays at the playhead.
+    let chosen_card = crate::timeline::cards::shown_card(st, before.id);
+    let mut card_change: Option<(u32, CardChange)> = None;
     let kind = object.kind();
     let color = st.library.color_of(&object.content);
     // Who a character is: the card's profile, or the one the character
@@ -306,158 +310,170 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
             if has(Part::Animation) {
                 key_section(ui, k, st, object.id);
             }
-            if has(Part::Animation) && section(ui, k, st, 6, "Animation") {
-                let playing = built.as_ref().and_then(|b| b.animation);
-                row(ui, k, "Clip", None, |ui, rect| {
-                    let side = rect.height();
-                    let field = Rect::from_min_max(rect.min, Pos2::new(rect.right() - side - 4.0, rect.bottom()));
-                    // A dropdown of the project's animations, by the
-                    // folders the user keeps them in, and none.
-                    let resp = ui.interact(field, id.with("animation"), Sense::click());
-                    let p = ui.painter();
-                    let fill = if resp.hovered() { k.t.hover } else { k.t.control };
-                    p.rect_filled(field, k.radius(), fill);
-                    let color = if resp.hovered() { k.t.text_bright } else { k.t.text };
-                    let name = animation.as_ref().map_or("T-pose", |a| a.name.as_str());
-                    p.with_clip_rect(field.with_max_x(field.right() - 22.0)).text(
-                        Pos2::new(field.left() + 8.0, field.center().y),
-                        Align2::LEFT_CENTER,
-                        name,
-                        k.font(),
-                        color,
-                    );
-                    glyph(
-                        p,
-                        k,
-                        Pos2::new(field.right() - 12.0, field.center().y + 1.0),
-                        widgets::caret_of(&resp),
-                        10.0,
-                        color,
-                    );
-                    egui::Popup::menu(&resp).show(|ui| {
-                        ui.set_min_width(field.width() - 10.0);
-                        if let Some(chosen) = crate::panels::animation_items(ui, k, st, Some(before.id)) {
-                            *animation = chosen.map(Box::new);
+            let title = if chosen_card.is_some() { "Card" } else { "Animation" };
+            if has(Part::Animation) && section(ui, k, st, 6, title) {
+                if let Some(card) = &chosen_card {
+                    card_change = card_rows(ui, k, st, id, before.id, card, &mut show_animations);
+                } else {
+                    let playing = built.as_ref().and_then(|b| b.animation);
+                    row(ui, k, "Clip", None, |ui, rect| {
+                        let side = rect.height();
+                        let field = Rect::from_min_max(rect.min, Pos2::new(rect.right() - side - 4.0, rect.bottom()));
+                        // A dropdown of the project's animations, by the
+                        // folders the user keeps them in, and none.
+                        let resp = ui.interact(field, id.with("animation"), Sense::click());
+                        let p = ui.painter();
+                        let fill = if resp.hovered() { k.t.hover } else { k.t.control };
+                        p.rect_filled(field, k.radius(), fill);
+                        let color = if resp.hovered() { k.t.text_bright } else { k.t.text };
+                        let name = animation.as_ref().map_or("T-pose", |a| a.name.as_str());
+                        p.with_clip_rect(field.with_max_x(field.right() - 22.0)).text(
+                            Pos2::new(field.left() + 8.0, field.center().y),
+                            Align2::LEFT_CENTER,
+                            name,
+                            k.font(),
+                            color,
+                        );
+                        glyph(
+                            p,
+                            k,
+                            Pos2::new(field.right() - 12.0, field.center().y + 1.0),
+                            widgets::caret_of(&resp),
+                            10.0,
+                            color,
+                        );
+                        egui::Popup::menu(&resp).show(|ui| {
+                            ui.set_min_width(field.width() - 10.0);
+                            if let Some(chosen) = crate::panels::animation_items(ui, k, st, Some(before.id)) {
+                                *animation = chosen.map(Box::new);
+                            }
+                        });
+                        if let Some(a) = animation.as_ref() {
+                            let from = match &a.file {
+                                Some(file) => file.clone(),
+                                None => format!("{} of {} in {}", a.state, a.controller, a.bundle),
+                            };
+                            resp.on_hover_text(from);
+                        }
+                        let at = Rect::from_min_size(Pos2::new(field.right() + 4.0, rect.top()), Vec2::splat(side));
+                        let browse = ui
+                            .interact(at, id.with("browse animations"), Sense::click())
+                            .on_hover_text("Show in Content");
+                        let fill = if browse.hovered() { k.t.hover } else { k.t.control };
+                        ui.painter().rect_filled(at, k.radius(), fill);
+                        glyph(ui.painter(), k, at.center(), icon::FOLDER_OPEN, 14.0, k.t.text);
+                        if browse.clicked() {
+                            show_animations = true;
                         }
                     });
-                    if let Some(a) = animation.as_ref() {
-                        let from = match &a.file {
-                            Some(file) => file.clone(),
-                            None => format!("{} of {} in {}", a.state, a.controller, a.bundle),
-                        };
-                        resp.on_hover_text(from);
+                    if let Some(why) = built.as_ref().and_then(|b| b.animation_problem.clone()) {
+                        row(ui, k, "Problem", None, |ui, rect| {
+                            ui.interact(rect, id.with("animation problem"), Sense::hover())
+                                .on_hover_text(&why);
+                            let text = format!("Could not be read: {why}");
+                            label(&ui.painter().with_clip_rect(rect), k, rect.left_center(), &text, t.stop);
+                        });
                     }
-                    let at = Rect::from_min_size(Pos2::new(field.right() + 4.0, rect.top()), Vec2::splat(side));
-                    let browse = ui
-                        .interact(at, id.with("browse animations"), Sense::click())
-                        .on_hover_text("Show in Content");
-                    let fill = if browse.hovered() { k.t.hover } else { k.t.control };
-                    ui.painter().rect_filled(at, k.radius(), fill);
-                    glyph(ui.painter(), k, at.center(), icon::FOLDER_OPEN, 14.0, k.t.text);
-                    if browse.clicked() {
-                        show_animations = true;
-                    }
-                });
-                if let Some(why) = built.as_ref().and_then(|b| b.animation_problem.clone()) {
-                    row(ui, k, "Problem", None, |ui, rect| {
-                        ui.interact(rect, id.with("animation problem"), Sense::hover())
-                            .on_hover_text(&why);
-                        let text = format!("Could not be read: {why}");
-                        label(&ui.painter().with_clip_rect(rect), k, rect.left_center(), &text, t.stop);
-                    });
-                }
-                if let Some(p) = animation.as_mut() {
-                    let fixed = playing.is_some_and(|(fixed, ..)| fixed);
-                    row(ui, k, "Motion", None, |ui, rect| {
-                        let text = match playing {
-                            None => "Not read".to_owned(),
-                            Some((true, ..)) => "Static".to_owned(),
-                            Some((_, true, seconds)) => format!("Loops every {seconds:.1} s"),
-                            Some((_, false, seconds)) => format!("Plays {seconds:.1} s once"),
-                        };
-                        label(
-                            &ui.painter().with_clip_rect(rect),
-                            k,
-                            rect.left_center(),
-                            &text,
-                            t.text_dim,
-                        );
-                    });
-                    let still = fixed.then_some("A static animation does not move");
-                    // What a static animation, or one that loops, has no
-                    // use for is left out.
-                    if !fixed {
-                        row(ui, k, "Speed", still, |ui, rect| {
-                            // A speed off 1 gets a way back to it, as a
-                            // turned bone does.
-                            let side = rect.height();
-                            let changed = p.speed != 1.0;
-                            let field = if changed {
-                                Rect::from_min_max(rect.min, Pos2::new(rect.right() - side - 4.0, rect.bottom()))
-                            } else {
-                                rect
+                    if let Some(p) = animation.as_mut() {
+                        let fixed = playing.is_some_and(|(fixed, ..)| fixed);
+                        row(ui, k, "Motion", None, |ui, rect| {
+                            let text = match playing {
+                                None => "Not read".to_owned(),
+                                Some((true, ..)) => "Static".to_owned(),
+                                Some((_, true, seconds)) => format!("Loops every {seconds:.1} s"),
+                                Some((_, false, seconds)) => format!("Plays {seconds:.1} s once"),
                             };
-                            widgets::slider(
-                                ui,
+                            label(
+                                &ui.painter().with_clip_rect(rect),
                                 k,
-                                field,
-                                id.with("animation speed"),
-                                &mut p.speed,
-                                (0.0, 4.0),
-                                FINE,
-                                2,
+                                rect.left_center(),
+                                &text,
+                                t.text_dim,
                             );
-                            if changed {
-                                let at = Pos2::new(field.right() + 4.0, rect.top());
-                                if reset_button(
+                        });
+                        let still = fixed.then_some("A static animation does not move");
+                        // What a static animation, or one that loops, has no
+                        // use for is left out.
+                        if !fixed {
+                            row(ui, k, "Speed", still, |ui, rect| {
+                                // A speed off 1 gets a way back to it, as a
+                                // turned bone does.
+                                let side = rect.height();
+                                let changed = p.speed != 1.0;
+                                let field = if changed {
+                                    Rect::from_min_max(rect.min, Pos2::new(rect.right() - side - 4.0, rect.bottom()))
+                                } else {
+                                    rect
+                                };
+                                widgets::slider(
                                     ui,
                                     k,
-                                    Rect::from_min_size(at, Vec2::splat(side)),
-                                    id.with("speed reset"),
-                                ) {
-                                    p.speed = 1.0;
+                                    field,
+                                    id.with("animation speed"),
+                                    &mut p.speed,
+                                    (0.0, 4.0),
+                                    FINE,
+                                    2,
+                                );
+                                if changed {
+                                    let at = Pos2::new(field.right() + 4.0, rect.top());
+                                    if reset_button(
+                                        ui,
+                                        k,
+                                        Rect::from_min_size(at, Vec2::splat(side)),
+                                        id.with("speed reset"),
+                                    ) {
+                                        p.speed = 1.0;
+                                    }
                                 }
-                            }
-                        });
-                        row(ui, k, "Start offset", still, |ui, rect| {
-                            widgets::slider(
-                                ui,
-                                k,
-                                rect,
-                                id.with("animation start"),
-                                &mut p.start,
-                                (0.0, 1.0),
-                                FINE,
-                                2,
-                            );
-                            hover_why(ui, rect, id.with("animation start"), "Part of the clip, 0 to 1");
-                        });
-                    }
-                    let loops = playing.is_some_and(|(_, loops, _)| loops);
-                    if let (Some(card), Some((false, _, pass)), true) = (&part, playing, loops || p.force_loop) {
-                        row(ui, k, "Repeats", None, |ui, rect| {
-                            let was = card.repeats(pass);
-                            let mut repeats = was;
-                            widgets::slider(
-                                ui,
-                                k,
-                                rect,
-                                id.with("animation repeats"),
-                                &mut repeats,
-                                (0.0, 100.0),
-                                FINE,
-                                2,
-                            );
-                            if repeats != was {
-                                repeats_set = Some((card.id, repeats, pass));
-                            }
-                        });
-                    }
-                    let why = still.or(loops.then_some("The animation loops by itself"));
-                    if why.is_none() {
-                        row(ui, k, "At the end", why, |ui, rect| {
-                            widgets::checkbox(ui, k, rect, id.with("animation loop"), &mut p.force_loop, "Start over");
-                        });
+                            });
+                            row(ui, k, "Start offset", still, |ui, rect| {
+                                widgets::slider(
+                                    ui,
+                                    k,
+                                    rect,
+                                    id.with("animation start"),
+                                    &mut p.start,
+                                    (0.0, 1.0),
+                                    FINE,
+                                    2,
+                                );
+                                hover_why(ui, rect, id.with("animation start"), "Part of the clip, 0 to 1");
+                            });
+                        }
+                        let loops = playing.is_some_and(|(_, loops, _)| loops);
+                        if let (Some(card), Some((false, _, pass)), true) = (&part, playing, loops || p.force_loop) {
+                            row(ui, k, "Repeats", None, |ui, rect| {
+                                let was = card.repeats(pass);
+                                let mut repeats = was;
+                                widgets::slider(
+                                    ui,
+                                    k,
+                                    rect,
+                                    id.with("animation repeats"),
+                                    &mut repeats,
+                                    (0.0, 100.0),
+                                    FINE,
+                                    2,
+                                );
+                                if repeats != was {
+                                    repeats_set = Some((card.id, repeats, pass));
+                                }
+                            });
+                        }
+                        let why = still.or(loops.then_some("The animation loops by itself"));
+                        if why.is_none() {
+                            row(ui, k, "At the end", why, |ui, rect| {
+                                widgets::checkbox(
+                                    ui,
+                                    k,
+                                    rect,
+                                    id.with("animation loop"),
+                                    &mut p.force_loop,
+                                    "Start over",
+                                );
+                            });
+                        }
                     }
                 }
                 section_end(ui, k);
@@ -1313,7 +1329,13 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         let held = ui.input(|i| i.pointer.any_down());
         st.doc.edit(object, held);
     }
-    if animation != animation_before {
+    if let Some((card, change)) = card_change {
+        let held = ui.input(|i| i.pointer.any_down());
+        let mut sequence = st.doc.scene().sequence.clone();
+        change.apply(&mut sequence, card);
+        sequence.tidy();
+        st.doc.edit_sequence(sequence, held);
+    } else if animation != animation_before {
         let held = ui.input(|i| i.pointer.any_down());
         st.doc.set_animation(before.id, st.clock, animation.map(|a| *a), held);
     } else if let Some((card, repeats, pass)) = repeats_set {
@@ -1346,6 +1368,182 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     if load_card {
         st.ask(crate::state::Command::ImportCard, ui.ctx());
     }
+}
+
+/// A change made in the Card box.
+enum CardChange {
+    Clip(crate::scene::ClipRef),
+    Start(f32),
+    Length(f32),
+    ClipIn(f32),
+    Repeats(f32, f32),
+    Speed(f32),
+    After(crate::sequence::After),
+    SoundFollows(bool),
+    StartOver(bool),
+}
+
+impl CardChange {
+    /// Makes the change to a card, and its group's.
+    fn apply(self, sequence: &mut crate::sequence::Sequence, id: u32) {
+        use crate::timeline::card_edit;
+        let ids = sequence.with_group(id);
+        let each = |sequence: &mut crate::sequence::Sequence, f: &dyn Fn(&mut crate::sequence::Card)| {
+            for card in sequence.tracks.iter_mut().flat_map(|t| &mut t.cards) {
+                if ids.contains(&card.id) {
+                    f(card);
+                }
+            }
+        };
+        match self {
+            CardChange::Clip(clip) => card_edit::replace(sequence, id, clip),
+            CardChange::Start(start) => card_edit::move_to(sequence, id, start),
+            CardChange::Length(length) => card_edit::set_length(sequence, id, length),
+            CardChange::ClipIn(at) => each(sequence, &|c| c.clip_in = at),
+            CardChange::Repeats(repeats, pass) => sequence.set_repeats(id, repeats, pass),
+            CardChange::Speed(speed) => sequence.set_speed(id, speed),
+            CardChange::After(after) => each(sequence, &|c| c.after = after),
+            CardChange::SoundFollows(on) => each(sequence, &|c| c.sound_follows_speed = on),
+            CardChange::StartOver(on) => each(sequence, &|c| c.clip.force_loop = on),
+        }
+    }
+}
+
+/// The Card box: a card selected on the Timeline, its clip, where and
+/// how long it plays, its passes and speed, what the gap after it shows
+/// and whether its sounds follow its speed. Gives the change made.
+fn card_rows(
+    ui: &mut Ui,
+    k: &Look,
+    st: &mut State,
+    id: Id,
+    object: crate::scene::ObjectId,
+    card: &crate::sequence::Card,
+    show_animations: &mut bool,
+) -> Option<(u32, CardChange)> {
+    let mut change = None;
+    let clip = crate::timeline::cards::clip_of(st, object, card);
+    let fps = st.doc.scene().sequence.fps.max(1.0);
+    let id = id.with(("card", card.id));
+    row(ui, k, "Clip", None, |ui, rect| {
+        let side = rect.height();
+        let field = Rect::from_min_max(rect.min, Pos2::new(rect.right() - side - 4.0, rect.bottom()));
+        let resp = drop_field(ui, k, field, id.with("clip"), &card.clip.name);
+        egui::Popup::menu(&resp).show(|ui| {
+            ui.set_min_width(field.width() - 10.0);
+            if let Some(Some(chosen)) = crate::panels::animation_items(ui, k, st, Some(object)) {
+                change = Some(CardChange::Clip(chosen.clip));
+            }
+        });
+        if let Some(file) = &card.clip.file {
+            resp.on_hover_text(file);
+        }
+        let at = Rect::from_min_size(Pos2::new(field.right() + 4.0, rect.top()), Vec2::splat(side));
+        let browse = ui
+            .interact(at, id.with("browse"), Sense::click())
+            .on_hover_text("Show in Content");
+        let fill = if browse.hovered() { k.t.hover } else { k.t.control };
+        ui.painter().rect_filled(at, k.radius(), fill);
+        glyph(ui.painter(), k, at.center(), icon::FOLDER_OPEN, 14.0, k.t.text);
+        if browse.clicked() {
+            *show_animations = true;
+        }
+    });
+    for (name, seconds, start) in [("Start", card.start, true), ("Length", card.length, false)] {
+        row(ui, k, name, None, |ui, rect| {
+            let mut frames = (seconds * fps).round();
+            let was = frames;
+            let field = rect.with_max_x(rect.left() + 76.0);
+            widgets::number_to(ui, k, field, id.with(name), &mut frames, Marker::None, true, 0.25, 0);
+            if frames != was {
+                let seconds = frames.max(if start { 0.0 } else { 1.0 }) / fps;
+                change = Some(if start {
+                    CardChange::Start(seconds)
+                } else {
+                    CardChange::Length(seconds)
+                });
+            }
+        });
+    }
+    let fixed = clip.is_some_and(|c| c.fixed);
+    let still = fixed.then_some("A static animation does not move");
+    row(ui, k, "Speed", still, |ui, rect| {
+        let mut speed = card.speed;
+        let side = rect.height();
+        let changed = card.speed != 1.0;
+        let field = if changed {
+            Rect::from_min_max(rect.min, Pos2::new(rect.right() - side - 4.0, rect.bottom()))
+        } else {
+            rect
+        };
+        widgets::slider(ui, k, field, id.with("speed"), &mut speed, (0.0, 4.0), FINE, 2);
+        if changed {
+            let at = Pos2::new(field.right() + 4.0, rect.top());
+            if reset_button(
+                ui,
+                k,
+                Rect::from_min_size(at, Vec2::splat(side)),
+                id.with("speed reset"),
+            ) {
+                speed = 1.0;
+            }
+        }
+        if speed != card.speed && speed > 0.0 {
+            change = Some(CardChange::Speed(speed));
+        }
+    });
+    row(ui, k, "Start offset", still, |ui, rect| {
+        let mut at = card.clip_in;
+        widgets::slider(ui, k, rect, id.with("clip in"), &mut at, (0.0, 1.0), FINE, 2);
+        if at != card.clip_in {
+            change = Some(CardChange::ClipIn(at));
+        }
+    });
+    let loops = clip.filter(|c| c.loops && !c.fixed && c.pass > 0.0);
+    let why = match clip {
+        None => Some("The animation is not read yet"),
+        Some(_) if fixed => still,
+        Some(_) if loops.is_none() => Some("The animation plays once"),
+        _ => None,
+    };
+    row(ui, k, "Repeats", why, |ui, rect| {
+        let pass = loops.map_or(0.0, |c| c.pass);
+        let was = if pass > 0.0 { card.repeats(pass) } else { 1.0 };
+        let mut repeats = was;
+        widgets::slider(ui, k, rect, id.with("repeats"), &mut repeats, (0.0, 100.0), FINE, 2);
+        if repeats != was && repeats > 0.0 && pass > 0.0 {
+            change = Some(CardChange::Repeats(repeats, pass));
+        }
+    });
+    let plays_once = clip.is_some_and(|c| !c.fixed) && clip.is_some_and(|c| !c.loops || card.clip.force_loop);
+    if plays_once {
+        row(ui, k, "At the end", None, |ui, rect| {
+            let mut on = card.clip.force_loop;
+            widgets::checkbox(ui, k, rect, id.with("start over"), &mut on, "Start over");
+            if on != card.clip.force_loop {
+                change = Some(CardChange::StartOver(on));
+            }
+        });
+    }
+    row(ui, k, "After", None, |ui, rect| {
+        use crate::sequence::After;
+        let mut chosen = usize::from(card.after == After::Rest);
+        widgets::segmented(ui, k, rect, id.with("after"), &mut chosen, &["Hold", "Rest"]);
+        let after = if chosen == 1 { After::Rest } else { After::Hold };
+        if after != card.after {
+            change = Some(CardChange::After(after));
+        }
+    });
+    let sounds = st.cues.card_points(card.id).is_some();
+    let quiet = (!sounds).then_some("The animation has no sounds");
+    row(ui, k, "Sounds", quiet, |ui, rect| {
+        let mut on = card.sound_follows_speed;
+        widgets::checkbox(ui, k, rect, id.with("follow"), &mut on, "Follow speed");
+        if on != card.sound_follows_speed {
+            change = Some(CardChange::SoundFollows(on));
+        }
+    });
+    change.map(|c| (card.id, c))
 }
 
 /// The Accessories section's rows: all on or off, the Accessory States

@@ -160,7 +160,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, rect: Rect, obje
         .collect();
     if curves.is_empty() {
         p.text(rect.center(), Align2::CENTER_CENTER, "No keys", k.font(), t.text_dim);
-        sheet::interact(ui, k, st, span, rect, id, &[], 6.0, None, &[]);
+        sheet::interact(ui, k, st, span, rect, id, &[], 6.0, None, &[], &[], &[]);
         return;
     }
     // The curves, a point each few pixels, and the reach of their values.
@@ -335,7 +335,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, rect: Rect, obje
     // The points come first, so that a key is picked before a handle
     // that lies on it.
     marks.sort_by_key(|m| matches!(m.point, Some(Point::Handle { .. })));
-    sheet::interact(ui, k, st, span, rect, id, &marks, 6.0, Some(&curves), &[]);
+    sheet::interact(ui, k, st, span, rect, id, &marks, 6.0, Some(&curves), &[], &[], &[]);
 }
 
 /// A drag of the graph, made again from how the keys were when it began:

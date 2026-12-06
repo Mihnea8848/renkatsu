@@ -12,7 +12,7 @@ use crate::scene::ObjectId;
 use crate::sequence::{Track, VOICE};
 use crate::state::{Look, State};
 use crate::theme::Theme;
-use crate::widgets::{self, glyph, hair_h};
+use crate::widgets::{self, hair_h};
 use egui::{Align2, Color32, Id, Painter, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use rk_chara::keys::{Ease, Key};
@@ -95,6 +95,10 @@ pub fn lanes(ui: &Ui, k: &Look, st: &State, span: &Span, lanes: &[(Rect, &Row)],
         match row.kind {
             Kind::Object => {
                 p.rect_filled(*rect, 0.0, Theme::glass(t.header, 150));
+                // A folded character's cards, as thin bars on her line.
+                if row.open == Some(false) {
+                    super::cards::bars(ui, st, span, &p, *rect, row.object);
+                }
             }
             Kind::Group | Kind::Layer | Kind::Baked => {
                 p.rect_filled(*rect, 0.0, Color32::from_white_alpha(5));
@@ -106,8 +110,8 @@ pub fn lanes(ui: &Ui, k: &Look, st: &State, span: &Span, lanes: &[(Rect, &Row)],
         }
         hair_h(&p, rect.left(), rect.right(), rect.bottom() - 1.0, t.line);
         let y = rect.center().y;
+        // The cards are drawn over the lanes, by `cards::draw`.
         if row.kind == Kind::Clip {
-            clip(ui, k, st, span, *rect, row.object);
             continue;
         }
         if row.kind == Kind::Sound {
@@ -179,146 +183,24 @@ pub fn lanes(ui: &Ui, k: &Look, st: &State, span: &Span, lanes: &[(Rect, &Row)],
     marks
 }
 
-/// The clip a character plays, as a strip under her keys: a block each
-/// pass, named, dimmed while its baked keys play in its place.
-fn clip(ui: &Ui, k: &Look, st: &State, span: &Span, rect: Rect, id: ObjectId) {
-    let t = &k.t;
-    // The card under the playhead, else her first, until cards are drawn
-    // each on its own.
-    let Some(clip) = st.doc.scene().animation_at(id, st.clock) else {
-        return;
-    };
-    let read = st.live.as_ref().and_then(|l| l.built(id)).and_then(|b| b.animation);
-    let (fixed, loops, seconds) = read.unwrap_or((false, true, 0.0));
-    let end = span.frames as f32;
-    let pass = if fixed || seconds <= 0.0 {
-        end
-    } else {
-        (seconds / clip.speed.abs().max(0.01) * span.fps).max(1.0)
-    };
-    let off = st
-        .doc
-        .scene()
-        .sequence
-        .track(id)
-        .is_some_and(|t| t.baked_on().is_some());
-    let tint = crate::kinds::Kind::Animation.color();
-    let (fill, line, text) = if off {
-        (Theme::glass(tint, 22), Theme::glass(tint, 70), t.text_dim)
-    } else {
-        (Theme::glass(tint, 70), Theme::glass(tint, 200), t.text_bright)
-    };
-    let p = ui.painter().with_clip_rect(rect.intersect(span.rect));
-    let mut from = -(clip.start.rem_euclid(1.0)) * pass;
-    let mut n = 0;
-    while from < end && n < 2000 {
-        let to = if loops || clip.force_loop {
-            from + pass
-        } else {
-            end.max(from + pass)
-        };
-        let block = Rect::from_min_max(
-            Pos2::new(span.x(from.max(0.0)), rect.top() + 3.0),
-            Pos2::new(span.x(to.min(end)), rect.bottom() - 4.0),
-        );
-        if block.width() > 2.0 && block.right() > rect.left() && block.left() < rect.right() {
-            let block = block.shrink2(Vec2::new(0.5, 0.0));
-            p.rect_filled(block, 3.0, fill);
-            p.rect_stroke(block, 3.0, Stroke::new(1.0, line), egui::StrokeKind::Inside);
-            let inner = p.with_clip_rect(block.shrink2(Vec2::new(4.0, 0.0)).intersect(span.rect));
-            let mark = if n == 0 { icon::FILM_REEL } else { icon::REPEAT };
-            glyph(
-                &inner,
-                k,
-                Pos2::new(block.left() + 12.0, block.center().y),
-                mark,
-                12.0,
-                text,
-            );
-            if n == 0 {
-                inner.text(
-                    Pos2::new(block.left() + 22.0, block.center().y),
-                    Align2::LEFT_CENTER,
-                    &clip.name,
-                    k.small(),
-                    text,
-                );
-            }
-            if !(loops || clip.force_loop) && to > from + pass {
-                // Past its end the clip holds its last frame.
-                let hold = span.x(from + pass);
-                p.rect_filled(
-                    Rect::from_min_max(
-                        Pos2::new(hold, block.top() + 1.0),
-                        Pos2::new(hold + 1.0, block.bottom() - 1.0),
-                    ),
-                    0.0,
-                    line,
-                );
-            }
-        }
-        from = to;
-        n += 1;
-    }
-}
-
-/// Where the sounds of a character's clip fall, in seconds from the
-/// scene's start: each cue of the clip's state once a pass, as the clip's
-/// blocks pass, moved with the clip's start and speed.
+/// Where the sounds of a character's cards fall, in seconds from the
+/// scene's start, up to `end`.
 pub fn sound_times(st: &State, id: ObjectId, end: f32) -> Vec<f32> {
-    // The card under the playhead, else her first, until cards are drawn
-    // each on its own.
-    let Some(clip) = st.doc.scene().animation_at(id, st.clock) else {
-        return Vec::new();
-    };
-    let (Some(points), Some((fixed, loops, seconds))) = (
-        st.cues.points(id),
-        st.live.as_ref().and_then(|l| l.built(id)).and_then(|b| b.animation),
-    ) else {
-        return Vec::new();
-    };
-    if fixed {
-        return Vec::new();
-    }
-    let pass = seconds / clip.speed.abs().max(0.01);
-    rk_chara::sound_cues::times(points, clip.start, pass, loops || clip.force_loop, end)
+    sound_marks(st, id, end).into_iter().map(|(t, _)| t).collect()
 }
 
-/// The sounds of a character's clip as `sound_times` places them, each
-/// with its sound's name.
+/// The sounds of a character's cards as `cards::sound_marks` places
+/// them, each with its sound's name, up to `end`.
 pub fn sound_marks(st: &State, id: ObjectId, end: f32) -> Vec<(f32, String)> {
-    // The card under the playhead, else her first, until cards are drawn
-    // each on its own.
-    let Some(clip) = st.doc.scene().animation_at(id, st.clock) else {
-        return Vec::new();
-    };
-    let (Some(points), Some(names), Some((fixed, loops, seconds))) = (
-        st.cues.points(id),
-        st.cues.point_names(id),
-        st.live.as_ref().and_then(|l| l.built(id)).and_then(|b| b.animation),
-    ) else {
-        return Vec::new();
-    };
-    if fixed {
-        return Vec::new();
-    }
-    let pass = seconds / clip.speed.abs().max(0.01);
-    let mut out: Vec<(f32, String)> = points
-        .iter()
-        .zip(names)
-        .flat_map(|(at, name)| {
-            rk_chara::sound_cues::times(&[*at], clip.start, pass, loops || clip.force_loop, end)
-                .into_iter()
-                .map(move |t| (t, name.clone()))
-        })
-        .collect();
-    out.sort_by(|a, b| a.0.total_cmp(&b.0));
-    out
+    let mut marks = super::cards::sound_marks(st, id);
+    marks.retain(|(t, _)| *t <= end);
+    marks
 }
 
-/// The sounds a clip plays, as ticks in the row under it. They are made
-/// from the game's list each time, so they cannot be picked or moved;
-/// they go dim while the clip's baked keys play or her sounds are muted.
+/// The sounds her cards' clips play, as ticks in the row under them.
+/// They are made from the game's list each time, so they cannot be
+/// picked or moved; they go dim while her baked keys play or her sounds
+/// are muted.
 fn sounds(st: &State, span: &Span, p: &Painter, rect: Rect, id: ObjectId) {
     let off = st
         .doc
@@ -607,7 +489,9 @@ fn keys_chosen(st: &mut State) {
 /// frames (Alt copies, and the scale switch scales around the playhead),
 /// a drag from empty time selects in a box, and the right button opens
 /// the keys' menu, with the line picker's items over a Voice row of
-/// `voices`. `reach` is how far from a mark's centre counts.
+/// `voices` and the empty time's items of the cards over an Animation row
+/// of `clips`. A box takes in the `cards` it meets as well. `reach` is
+/// how far from a mark's centre counts.
 #[allow(clippy::too_many_arguments)]
 pub fn interact(
     ui: &mut Ui,
@@ -620,6 +504,8 @@ pub fn interact(
     reach: f32,
     curves: Option<&Curves>,
     voices: &[(Rect, ObjectId)],
+    clips: &[(Rect, ObjectId)],
+    cards: &[(Rect, u32)],
 ) {
     let resp = ui.interact(area, id, Sense::click_and_drag());
     let hit = |at: Pos2| {
@@ -663,6 +549,7 @@ pub fn interact(
                 if !handle && !mark.keys.iter().all(|key| st.anim.selected.contains(key)) {
                     if !shift {
                         st.anim.selected.clear();
+                        st.anim.cards.clear();
                     }
                     st.anim.selected.extend(mark.keys.iter().cloned());
                 }
@@ -693,6 +580,7 @@ pub fn interact(
             None => {
                 if !shift {
                     st.anim.selected.clear();
+                    st.anim.cards.clear();
                 }
                 st.anim.drag = Some(Drag {
                     kind: DragKind::Select(from),
@@ -735,6 +623,17 @@ pub fn interact(
                 for mark in marks.iter().filter(|m| reach.contains(m.at)) {
                     st.anim.selected.extend(mark.keys.iter().cloned());
                 }
+                let met: Vec<u32> = cards
+                    .iter()
+                    .filter(|(r, _)| r.intersects(reach))
+                    .map(|(_, c)| *c)
+                    .collect();
+                if let Some(first) = met.first() {
+                    if let Some((object, _)) = st.doc.scene().sequence.card(*first) {
+                        st.doc.selected = Some(object);
+                    }
+                }
+                st.anim.cards.extend(met);
                 keys_chosen(st);
             }
             DragKind::Move { copy } => {
@@ -762,12 +661,16 @@ pub fn interact(
                 } else {
                     if !shift {
                         st.anim.selected.clear();
+                        st.anim.cards.clear();
                     }
                     st.anim.selected.extend(mark.keys.iter().cloned());
                     pick(st, mark);
                 }
             }
-            None if !shift => st.anim.selected.clear(),
+            None if !shift => {
+                st.anim.selected.clear();
+                st.anim.cards.clear();
+            }
             None => {}
         }
     }
@@ -796,7 +699,10 @@ pub fn interact(
                 .map(|key| key.2)
                 .unwrap_or_else(|| (span.frame(pos.x).round() as i32).clamp(0, span.frames));
             let voice = voices.iter().find(|(r, _)| r.contains(pos)).map(|(r, o)| (*o, *r));
+            let clip = clips.iter().find(|(r, _)| r.contains(pos)).map(|(_, o)| *o);
+            let time = span.frame(pos.x).max(0.0) / span.fps.max(1.0);
             ui.data_mut(|d| d.insert_temp(at, (mark.is_some(), frame, voice, pos)));
+            ui.data_mut(|d| d.insert_temp(at.with("clip"), (clip, time)));
         }
     }
     let all: Vec<KeyRef> = marks.iter().flat_map(|m| m.keys.iter().cloned()).collect();
@@ -804,6 +710,11 @@ pub fn interact(
         ui.set_min_width(190.0);
         let (on_key, frame, voice, pos): (bool, i32, Option<(ObjectId, Rect)>, Pos2) =
             ui.data(|d| d.get_temp(at)).unwrap_or((false, 0, None, Pos2::ZERO));
+        let (clip, time): (Option<ObjectId>, f32) = ui.data(|d| d.get_temp(at.with("clip"))).unwrap_or((None, 0.0));
+        if let (Some(object), false) = (clip, on_key) {
+            super::cards::empty_items(ui, k, st, object, time);
+            return;
+        }
         if let Some((object, lane)) = voice {
             let ctx = ui.ctx().clone();
             let keyed = on_key && st.anim.selected.contains(&(object, VOICE.to_owned(), frame));
