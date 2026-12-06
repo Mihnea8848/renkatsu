@@ -99,7 +99,11 @@ pub fn tick(
         return None;
     }
     let (half, state) = breathes(st, id)?;
-    let (personality, _) = crate::voices::personality_and_pitch(st, id);
+    // The voice's personality, as chosen in the scene, else her own.
+    let personality = match crate::voices::personality(st, id) {
+        Some(p) => p,
+        None => crate::voices::personality_and_pitch(st, id).0,
+    };
     let game = st.content()?;
     let mode = half.position.0;
     let key = (personality, mode);

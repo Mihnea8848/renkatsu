@@ -36,8 +36,10 @@ pub struct Cues {
     pub(crate) clips: Clips,
     player: Player<ObjectId, SourceId>,
     /// The points of the cues of each character's animation that sounds,
-    /// in its present state, for the Timeline's Sound row.
+    /// in its present state, for the Timeline's Sound row, each with the
+    /// name of its sound.
     shown: HashMap<ObjectId, Vec<f32>>,
+    names: HashMap<ObjectId, Vec<String>>,
     /// The half of an H position each character plays, and the state,
     /// with sounds or without: what the breathing reads.
     pub(crate) halves_played: HashMap<ObjectId, (Half, String)>,
@@ -50,6 +52,11 @@ impl Cues {
     /// plays: none for a character whose animation has no sounds.
     pub fn points(&self, id: ObjectId) -> Option<&[f32]> {
         self.shown.get(&id).map(|v| v.as_slice())
+    }
+
+    /// The names of the sounds at `points`, in the same order.
+    pub fn point_names(&self, id: ObjectId) -> Option<&[String]> {
+        self.names.get(&id).map(|v| v.as_slice())
     }
 }
 
@@ -125,12 +132,18 @@ pub fn tick(st: &mut State) {
             phase: live.phase(*id),
         });
     }
+    let muted: HashSet<ObjectId> = sounding
+        .iter()
+        .map(|s| s.id)
+        .filter(|id| crate::voices::settings(st, *id).sounds_off)
+        .collect();
     let drives = |s: &Sounding| s.female || !sounding.iter().any(|o| o.female && o.position == s.position);
     let drivers: Vec<&Sounding> = sounding.iter().filter(|s| drives(s)).collect();
     let live = st.live.as_ref().expect("checked above");
     let cues = &mut st.cues;
     let mut problems = Vec::new();
     cues.shown.clear();
+    cues.names.clear();
     let mut kept = Vec::new();
     for d in &drivers {
         let list = cues
@@ -143,7 +156,13 @@ pub fn tick(st: &mut State) {
             })
             .clone();
         cues.shown.insert(d.id, list.of_state(&d.state).map(|c| c.at).collect());
+        cues.names
+            .insert(d.id, list.of_state(&d.state).map(|c| c.clip.name.clone()).collect());
         let Some(phase) = d.phase else { continue };
+        // Her sounds muted: the row still shows them, and nothing plays.
+        if muted.contains(&d.id) {
+            continue;
+        }
         // Her partner: the nearest male playing the same position.
         let root = |id: ObjectId| live.bone_position(id, None).unwrap_or_default();
         let partner = sounding
@@ -201,6 +220,7 @@ pub fn tick(st: &mut State) {
 fn forget(st: &mut State) {
     let cues = &mut st.cues;
     cues.shown.clear();
+    cues.names.clear();
     cues.halves_played.clear();
     if !cues.player.is_empty() {
         cues.player.stop(&mut Stop(&mut st.audio));

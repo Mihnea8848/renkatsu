@@ -99,6 +99,10 @@ pub struct PlayParams {
     pub pitch: f32,
     pub looping: bool,
     pub spatial: Option<Spatial>,
+    /// Where it starts, in seconds of the clip as recorded.
+    pub start: f32,
+    /// Plays on while the others are held by a pause.
+    pub through_pause: bool,
 }
 
 impl PlayParams {
@@ -109,6 +113,8 @@ impl PlayParams {
             pitch: 1.0,
             looping: false,
             spatial: None,
+            start: 0.0,
+            through_pause: false,
         }
     }
 
@@ -201,13 +207,17 @@ impl Mixer {
         if self.disabled || clip.frames() == 0 {
             return None;
         }
+        let at = f64::from(params.start.max(0.0)) * f64::from(clip.rate);
+        if !params.looping && at >= clip.frames() as f64 {
+            return None;
+        }
         self.next += 1;
         let id = SourceId(self.next);
         self.sources.push(Source {
             id,
             clip,
             params,
-            at: 0.0,
+            at,
             tap: Box::new([0.0; TAP]),
             tap_at: 0,
         });
@@ -294,15 +304,16 @@ impl Mixer {
     }
 
     /// Mixes the next `out.len() / channels` frames at `rate` into `out`,
-    /// which is overwritten. Silent while paused.
+    /// which is overwritten. While paused only the sources that play
+    /// through a pause sound.
     pub fn render(&mut self, out: &mut [f32], channels: usize, rate: u32) {
         out.fill(0.0);
-        if self.paused || channels == 0 || rate == 0 {
+        if channels == 0 || rate == 0 {
             return;
         }
         let frames = out.len() / channels;
-        let (volumes, listener) = (self.volumes, self.listener);
-        for s in &mut self.sources {
+        let (volumes, listener, paused) = (self.volumes, self.listener, self.paused);
+        for s in self.sources.iter_mut().filter(|s| !paused || s.params.through_pause) {
             let n = s.clip.frames() as f64;
             let ch = s.clip.channels.max(1) as usize;
             let step = s.params.pitch.max(0.0) as f64 * s.clip.rate as f64 / rate as f64;
@@ -452,6 +463,49 @@ mod tests {
         );
         m.render(&mut buf, 1, 100);
         assert!((buf[1] - 0.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_source_starts_into_its_clip_and_one_plays_through_a_pause() {
+        let mut m = Mixer::new();
+        let ramp: Vec<f32> = (0..100).map(|i| i as f32).collect();
+        // Half a second into a clip of 100 frames a second: frame 50 on.
+        let held = m
+            .play(
+                clip(100, ramp.clone()),
+                PlayParams {
+                    start: 0.5,
+                    ..PlayParams::new(Bus::Effects)
+                },
+            )
+            .unwrap();
+        let mut buf = vec![0.0; 3];
+        m.render(&mut buf, 1, 100);
+        assert_eq!(buf, [50.0, 51.0, 52.0]);
+        // Past its end it does not start.
+        let late = PlayParams {
+            start: 2.0,
+            ..PlayParams::new(Bus::Effects)
+        };
+        assert!(m.play(clip(100, ramp.clone()), late).is_none());
+        // Paused: only the one that plays through it sounds.
+        m.pause_all();
+        let free = m
+            .play(
+                clip(100, vec![1.0; 3]),
+                PlayParams {
+                    through_pause: true,
+                    ..PlayParams::new(Bus::Voices)
+                },
+            )
+            .unwrap();
+        m.render(&mut buf, 1, 100);
+        assert_eq!(buf, [1.0; 3]);
+        // The held one waits; the free one played out.
+        assert!(m.is_playing(held) && !m.is_playing(free));
+        m.resume_all();
+        m.render(&mut buf, 1, 100);
+        assert_eq!(buf, [53.0, 54.0, 55.0]);
     }
 
     #[test]

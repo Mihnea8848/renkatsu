@@ -416,7 +416,11 @@ pub fn rows(st: &State) -> Vec<Row> {
                     object: id,
                     name: "sound".to_owned(),
                     label: "Sound".to_owned(),
-                    glyph: icon::SPEAKER_HIGH,
+                    glyph: if crate::voices::settings(st, id).sounds_off {
+                        icon::SPEAKER_SLASH
+                    } else {
+                        icon::SPEAKER_HIGH
+                    },
                     tint: None,
                     depth: 2,
                     open: None,
@@ -829,7 +833,7 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
                 handled = true;
             }
         }
-        Kind::Voice => handled = voice::row_buttons(ui, k, st, row, id, slot),
+        Kind::Voice => handled = voice::row_buttons(ui, k, st, row, rect, id, slot),
         Kind::Channel | Kind::Sound => {}
         Kind::Layer | Kind::Group => {
             let count: usize = row.marks.iter().map(|(_, names)| names.len()).sum();
@@ -916,7 +920,14 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
                 }
             })
         }
-        Kind::Voice => resp.context_menu(|ui| voice::row_items(ui, k, st, object)),
+        Kind::Voice => resp.context_menu(|ui| voice::row_items(ui, k, st, object, rect)),
+        Kind::Sound => resp.context_menu(|ui| {
+            let off = crate::voices::settings(st, object).sounds_off;
+            if widgets::check_item(ui, k, off, "Mute sounds", "").clicked() {
+                crate::voices::set_sounds_off(st, object, !off);
+                ui.close();
+            }
+        }),
         Kind::Baked => resp.context_menu(|ui| {
             let shown = st
                 .doc

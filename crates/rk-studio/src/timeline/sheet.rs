@@ -115,11 +115,14 @@ pub fn lanes(ui: &Ui, k: &Look, st: &State, span: &Span, lanes: &[(Rect, &Row)],
             continue;
         }
         if row.kind == Kind::Voice {
+            voice_lengths(k, st, span, &p, *rect, row, r);
             voice_names(k, st, span, &p, *rect, row);
         }
         let summary = !matches!(row.kind, Kind::Channel | Kind::Voice);
-        // A bone's keys hang on a line from its first to its last.
-        if let (false, Some((first, _)), Some((last, _))) = (summary, row.marks.first(), row.marks.last()) {
+        // A bone's keys hang on a line from its first to its last; a
+        // line's own length shows instead.
+        let bone = row.kind == Kind::Channel;
+        if let (true, Some((first, _)), Some((last, _))) = (bone, row.marks.first(), row.marks.last()) {
             if last > first {
                 p.rect_filled(
                     Rect::from_min_max(
@@ -283,15 +286,50 @@ pub fn sound_times(st: &State, id: ObjectId, end: f32) -> Vec<f32> {
     rk_chara::sound_cues::times(points, clip.start, pass, loops || clip.force_loop, end)
 }
 
+/// The sounds of a character's clip as `sound_times` places them, each
+/// with its sound's name.
+pub fn sound_marks(st: &State, id: ObjectId, end: f32) -> Vec<(f32, String)> {
+    let Some(Content::Character {
+        animation: Some(clip), ..
+    }) = st.doc.scene().get(id).map(|o| &o.content)
+    else {
+        return Vec::new();
+    };
+    let (Some(points), Some(names), Some((fixed, loops, seconds))) = (
+        st.cues.points(id),
+        st.cues.point_names(id),
+        st.live.as_ref().and_then(|l| l.built(id)).and_then(|b| b.animation),
+    ) else {
+        return Vec::new();
+    };
+    if fixed {
+        return Vec::new();
+    }
+    let pass = seconds / clip.speed.abs().max(0.01);
+    let mut out: Vec<(f32, String)> = points
+        .iter()
+        .zip(names)
+        .flat_map(|(at, name)| {
+            rk_chara::sound_cues::times(&[*at], clip.start, pass, loops || clip.force_loop, end)
+                .into_iter()
+                .map(move |t| (t, name.clone()))
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out
+}
+
 /// The sounds a clip plays, as ticks in the row under it. They are made
-/// from the game's list each time, so they cannot be picked or moved.
+/// from the game's list each time, so they cannot be picked or moved;
+/// they go dim while the clip's baked keys play or her sounds are muted.
 fn sounds(st: &State, span: &Span, p: &Painter, rect: Rect, id: ObjectId) {
     let off = st
         .doc
         .scene()
         .sequence
         .track(id)
-        .is_some_and(|t| t.baked_on().is_some());
+        .is_some_and(|t| t.baked_on().is_some())
+        || crate::voices::settings(st, id).sounds_off;
     let tint = crate::kinds::Kind::Animation.color();
     let color = if off {
         Theme::glass(tint, 70)
@@ -304,6 +342,54 @@ fn sounds(st: &State, span: &Span, p: &Painter, rect: Rect, id: ObjectId) {
         let x = span.x(time * fps).round() + 0.5;
         let bar = Rect::from_center_size(Pos2::new(x, rect.center().y), Vec2::new(2.0, tick));
         p.rect_filled(bar, 1.0, color);
+    }
+}
+
+/// How long each line of a character's Voice row lasts, as a faint band
+/// from its key, and where the row's repeat says it again, as dim marks.
+fn voice_lengths(k: &Look, st: &State, span: &Span, p: &Painter, rect: Rect, row: &Row, r: f32) {
+    let Some(track) = st.doc.scene().sequence.track(row.object) else {
+        return;
+    };
+    let fps = span.fps.max(1.0);
+    let tint = crate::kinds::Kind::Animation.color();
+    let seconds = |key: &crate::sequence::VoiceKey| crate::voices::known_seconds(st, row.object, &key.clip_ref());
+    let half = (rect.height() * 0.3).round();
+    let band = |from: f32, lasts: f32| {
+        Rect::from_min_max(
+            Pos2::new(span.x(from * fps), rect.center().y - half),
+            Pos2::new(span.x((from + lasts) * fps), rect.center().y + half),
+        )
+    };
+    // A line is heard until it ends or the next one stops it.
+    for (i, key) in track.voice.iter().enumerate() {
+        if let Some(lasts) = seconds(key) {
+            let next = track.voice.get(i + 1).map_or(f32::MAX, |k| k.time - key.time);
+            p.rect_filled(band(key.time, lasts.min(next)), 3.0, Theme::glass(tint, 38));
+        }
+    }
+    // The repeats, as far as the sequence goes.
+    let every = crate::voices::repeats(&track.voice, track.voice_repeat, seconds);
+    let end = st.doc.scene().sequence.length;
+    for (key, every) in track.voice.iter().zip(every) {
+        let Some(every) = every else { continue };
+        let mut time = key.time + every;
+        let mut n = 0;
+        while time <= end && n < 2000 {
+            if let Some(lasts) = seconds(key) {
+                p.rect_filled(band(time, lasts), 3.0, Theme::glass(tint, 16));
+            }
+            let at = Pos2::new(span.x(time * fps) + 0.5, rect.center().y);
+            diamond(
+                p,
+                at,
+                r - 1.5,
+                Theme::glass(k.t.text_dim, 70),
+                Theme::glass(k.t.text_dim, 120),
+            );
+            time += every;
+            n += 1;
+        }
     }
 }
 
@@ -712,16 +798,16 @@ pub fn interact(
                 .and_then(|m| m.keys.first())
                 .map(|key| key.2)
                 .unwrap_or_else(|| (span.frame(pos.x).round() as i32).clamp(0, span.frames));
-            let voice = voices.iter().find(|(r, _)| r.contains(pos)).map(|(_, o)| *o);
+            let voice = voices.iter().find(|(r, _)| r.contains(pos)).map(|(r, o)| (*o, *r));
             ui.data_mut(|d| d.insert_temp(at, (mark.is_some(), frame, voice, pos)));
         }
     }
     let all: Vec<KeyRef> = marks.iter().flat_map(|m| m.keys.iter().cloned()).collect();
     resp.context_menu(|ui| {
         ui.set_min_width(190.0);
-        let (on_key, frame, voice, pos): (bool, i32, Option<ObjectId>, Pos2) =
+        let (on_key, frame, voice, pos): (bool, i32, Option<(ObjectId, Rect)>, Pos2) =
             ui.data(|d| d.get_temp(at)).unwrap_or((false, 0, None, Pos2::ZERO));
-        if let Some(object) = voice {
+        if let Some((object, lane)) = voice {
             let ctx = ui.ctx().clone();
             let keyed = on_key && st.anim.selected.contains(&(object, VOICE.to_owned(), frame));
             let (mark, text, target) = if keyed {
@@ -738,7 +824,7 @@ pub fn interact(
                 )
             };
             if widgets::menu_item(ui, k, mark, &text, "", true) {
-                super::voice::open(st, &ctx, object, target, pos);
+                super::voice::open(st, &ctx, object, target, pos, lane);
             }
             ui.separator();
         }
@@ -763,15 +849,39 @@ fn set_key_at(st: &mut State, frame: i32) {
 /// the selection.
 fn key_items(ui: &mut Ui, k: &Look, st: &mut State, all: &[KeyRef]) {
     let any = !st.anim.selected.is_empty();
-    widgets::menu_sub(ui, k, icon::BEZIER_CURVE, "Interpolation", |ui| {
-        let current = ease_of(st);
-        for (ease, name, _) in super::time::EASES {
-            if widgets::check_item(ui, k, current == Some(ease), name, "").clicked() {
-                set_ease(st, ease);
-                ui.close();
+    // A line has no curve: its keys alone take no interpolation.
+    let lines_only = any && st.anim.selected.iter().all(|key| key.1 == VOICE);
+    ui.add_enabled_ui(!lines_only, |ui| {
+        widgets::menu_sub(ui, k, icon::BEZIER_CURVE, "Interpolation", |ui| {
+            let current = ease_of(st);
+            for (ease, name, _) in super::time::EASES {
+                if widgets::check_item(ui, k, current == Some(ease), name, "").clicked() {
+                    set_ease(st, ease);
+                    ui.close();
+                }
             }
-        }
+        });
     });
+    // A line selected alone can be tried.
+    let mut lines = st.anim.selected.iter().filter(|key| key.1 == VOICE);
+    let line = match (lines.next(), lines.next()) {
+        (Some((object, _, frame)), None) => super::voice::key_at(st, *object, *frame).map(|key| (*object, key)),
+        _ => None,
+    };
+    if let Some((object, key)) = line {
+        let blocked = super::voice::try_blocked(st, object);
+        if widgets::menu_item_why(
+            ui,
+            k,
+            icon::PLAY,
+            "Try line",
+            "",
+            blocked.is_none(),
+            blocked.unwrap_or(""),
+        ) {
+            crate::voices::try_line(st, object, &key.clip_ref());
+        }
+    }
     let first = st.anim.selected.iter().map(|key| key.2).min();
     if widgets::menu_item(ui, k, icon::CROSSHAIR, "Go to key", "", first.is_some()) {
         if let Some(frame) = first {

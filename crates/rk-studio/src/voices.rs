@@ -34,6 +34,9 @@ struct Slot {
     voice: VoiceSlot,
     /// Her breathing, while she plays an H position.
     breath: Breather,
+    /// The line plays through a pause: one tried while the scene was
+    /// paused.
+    free: bool,
 }
 
 /// Where the line picker puts the line chosen.
@@ -56,10 +59,18 @@ pub struct Picker {
     pub category: Option<i32>,
     pub line: Option<i32>,
     pub search: String,
-    /// Where it opened.
+    /// The search the list was last narrowed by.
+    pub searched: String,
+    /// Where it opened: its left edge, and the row it belongs to, which
+    /// it keeps clear of.
     pub at: egui::Pos2,
-    /// The pass it opened on, which closes nothing.
+    pub row: egui::Rect,
+    /// The pass it opened on.
     pub opened: u64,
+    /// Where it was drawn last, for a press outside it to close it.
+    pub rect: Option<egui::Rect>,
+    /// The chosen line is to be scrolled into view.
+    pub reveal: bool,
 }
 
 #[derive(Default)]
@@ -71,8 +82,8 @@ pub struct Voices {
     last: Option<(f32, bool)>,
     /// How the scene played last frame.
     seen: Option<Playback>,
-    /// The line last chosen for each character: its group is the
-    /// personality Properties shows, which the line picker lists.
+    /// The line last chosen for each character, which the line picker
+    /// opens on.
     pub browse: HashMap<ObjectId, VoiceEntry>,
     /// The Timeline's line picker, while it is open.
     pub picker: Option<Picker>,
@@ -85,6 +96,11 @@ pub struct Voices {
     pub(crate) breathing: crate::breath::Breathing,
     /// The scene's time last frame the breathing saw.
     breath_clock: Option<f32>,
+    /// The voice pitch of each character with keyed lines, for the lines'
+    /// lengths on the Timeline.
+    pitches: HashMap<ObjectId, f32>,
+    /// The button whose press closed the line picker, until it is let go.
+    swallowing: Option<egui::PointerButton>,
 }
 
 impl Voices {
@@ -100,9 +116,10 @@ impl Voices {
     }
 
     /// Whether any character says a line, for the view to keep drawing;
-    /// not in a pause.
+    /// in a pause only a line tried there.
     pub fn busy(&self, engine: &rk_audio::Engine) -> bool {
-        !engine.is_paused() && self.slots.values().any(|s| s.voice.holds())
+        let paused = engine.is_paused();
+        self.slots.values().any(|s| s.voice.holds() && (!paused || s.free))
     }
 }
 
@@ -128,30 +145,59 @@ pub fn group_name(group: i32, own: &str) -> String {
         .map_or_else(|| own.to_owned(), |n| (*n).to_owned())
 }
 
-/// The first line of a group's first category.
-pub fn first_of(library: &VoiceLibrary, group: i32) -> Option<VoiceEntry> {
-    let (category, _) = library.categories(group).next()?;
-    let line = library.lines(group, category).next()?;
-    Some(VoiceEntry {
-        group,
-        category,
-        number: line.number,
-    })
-}
-
-/// The group whose lines a character picks from: that of the line last
-/// chosen for her, else her personality's (`personality`, or her card's
-/// when none is given), else the first.
-pub fn group(st: &mut State, id: ObjectId, library: &VoiceLibrary, personality: Option<i64>) -> Option<i32> {
+/// The group whose lines a character picks from: her voice's
+/// personality's (`personality`), else the first.
+pub fn group(st: &mut State, id: ObjectId, library: &VoiceLibrary) -> Option<i32> {
     let has = |g: i32| library.categories(g).next().is_some();
-    if let Some(e) = st.voices.browse.get(&id).filter(|e| has(e.group)) {
-        return Some(e.group);
-    }
-    let personality = personality.unwrap_or_else(|| personality_and_pitch(st, id).0);
-    library
-        .group_of(personality)
+    personality(st, id)
+        .and_then(|p| library.group_of(p))
         .filter(|g| has(*g))
         .or_else(|| library.groups.keys().copied().find(|g| has(*g)))
+}
+
+/// The personality a character's voice has: the one chosen in the scene,
+/// else her own (as the scene's profile or her card has it). A male has
+/// none until one is chosen.
+pub fn personality(st: &mut State, id: ObjectId) -> Option<i64> {
+    if let Some(chosen) = settings(st, id).personality {
+        return Some(chosen);
+    }
+    let (card, own) = match st.doc.scene().get(id).map(|o| &o.content) {
+        Some(Content::Character { card, profile, .. }) => (card.clone(), profile.clone()),
+        _ => return None,
+    };
+    let card = st.profile(&card);
+    if card.as_ref().is_some_and(|c| c.male) {
+        return None;
+    }
+    own.map(|p| p.personality).or_else(|| card.map(|c| c.personality))
+}
+
+/// Changes a character's voice settings as one step of the history.
+fn edit_settings(st: &mut State, id: ObjectId, change: impl FnOnce(&mut VoiceSettings)) {
+    let Some(mut object) = st.doc.scene().get(id).cloned() else {
+        return;
+    };
+    let Content::Character { voice, .. } = &mut object.content else {
+        return;
+    };
+    let mut settings = voice.as_deref().cloned().unwrap_or_default();
+    change(&mut settings);
+    *voice = (settings != VoiceSettings::default()).then(|| Box::new(settings));
+    st.doc.edit(object, false);
+}
+
+/// Chooses the personality of a character's voice, as one step of the
+/// history: the line picker lists its lines, and she breathes with it.
+pub fn set_personality(st: &mut State, id: ObjectId, personality: i64) {
+    edit_settings(st, id, |s| s.personality = Some(personality));
+    st.voices.browse.remove(&id);
+}
+
+/// Mutes or unmutes the sounds of a character's animation, as one step of
+/// the history.
+pub fn set_sounds_off(st: &mut State, id: ObjectId, off: bool) {
+    edit_settings(st, id, |s| s.sounds_off = off);
 }
 
 /// A character's voice player as the scene has it.
@@ -184,15 +230,35 @@ fn head(st: &State, id: ObjectId) -> Option<[f32; 3]> {
 /// Says a line on a character, stopping what she says. Gives whether it
 /// started.
 pub fn say(st: &mut State, id: ObjectId, clip: &ClipRef) -> bool {
+    say_from(st, id, clip, 0.0, false)
+}
+
+/// Tries a line on a character, as the line picker's Try does: in a pause
+/// it plays all the same, the rest of the scene held.
+pub fn try_line(st: &mut State, id: ObjectId, clip: &ClipRef) -> bool {
+    let free = st.audio.is_paused();
+    say_from(st, id, clip, 0.0, free)
+}
+
+/// Says a line on a character `into` seconds of the scene into it, and
+/// through a pause when `free`.
+fn say_from(st: &mut State, id: ObjectId, clip: &ClipRef, into: f32, free: bool) -> bool {
     let Some(game) = st.content() else { return false };
     let Some(position) = head(st, id) else { return false };
     let (_, pitch) = personality_and_pitch(st, id);
     let slot = st.voices.slots.entry(id).or_default();
     match st.cues.clips.get(&game, clip) {
         Ok(Some(decoded)) => {
-            let started = slot.voice.play(&mut st.audio, decoded, clip.clone(), pitch, position);
+            let params = rk_audio::PlayParams {
+                // The scene's seconds go by at her pitch in the clip.
+                start: into.max(0.0) * pitch,
+                through_pause: free,
+                ..rk_chara::voices::voice_params(pitch, position)
+            };
+            let started = slot.voice.play_from(&mut st.audio, decoded, clip.clone(), params);
             if started {
                 slot.breath.line();
+                slot.free = free;
             }
             started
         }
@@ -227,8 +293,51 @@ pub fn stop(st: &mut State, id: ObjectId) {
 pub fn line_seconds(st: &mut State, id: ObjectId, clip: &ClipRef) -> Option<f32> {
     let game = st.content()?;
     let (_, pitch) = personality_and_pitch(st, id);
-    let decoded = st.cues.clips.get(&game, clip).ok().flatten()?;
-    Some(decoded.seconds() / pitch.max(0.01))
+    let seconds = st.cues.clips.seconds(&game, clip)?;
+    Some(seconds / pitch.max(0.01))
+}
+
+/// How long a keyed line lasts, once the voices read it: for drawing.
+pub fn known_seconds(st: &State, id: ObjectId, clip: &ClipRef) -> Option<f32> {
+    let pitch = st.voices.pitches.get(&id).copied().unwrap_or(1.0);
+    Some(st.cues.clips.known_seconds(clip)? / pitch.max(0.01))
+}
+
+/// Reads the lengths of the keyed lines, for `known_seconds`.
+fn know_lengths(st: &mut State) {
+    let rows: Vec<(ObjectId, Vec<ClipRef>)> = st
+        .doc
+        .scene()
+        .sequence
+        .tracks
+        .iter()
+        .filter(|t| !t.voice.is_empty())
+        .map(|t| (t.object, t.voice.iter().map(VoiceKey::clip_ref).collect()))
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    let Some(game) = st.content() else { return };
+    for (id, clips) in rows {
+        let (_, pitch) = personality_and_pitch(st, id);
+        st.voices.pitches.insert(id, pitch);
+        for clip in &clips {
+            st.cues.clips.seconds(&game, clip);
+        }
+    }
+}
+
+/// The frame of the line under the playhead, else of the one selected.
+pub fn line_at_playhead(st: &State, id: ObjectId) -> Option<i32> {
+    let sequence = &st.doc.scene().sequence;
+    let fps = sequence.fps.max(1.0);
+    let keys = &sequence.track(id)?.voice;
+    let now = crate::timeline::now(st) / fps;
+    // The last line started by now, while it lasts, or the one keyed here.
+    let last = keys.iter().rev().find(|k| k.time <= now + 0.5 / fps)?;
+    let lasts = known_seconds(st, id, &last.clip_ref()).unwrap_or(0.0);
+    let here = crate::timeline::frame_of(last.time, fps) == (now * fps).round() as i32;
+    (here || now < last.time + lasts).then(|| crate::timeline::frame_of(last.time, fps))
 }
 
 /// The frame right after a row's last line ends: the start for a row
@@ -265,10 +374,15 @@ pub fn place(st: &mut State, id: ObjectId, line: &VoiceLine, target: Target) -> 
     let lasts = line_seconds(st, id, &line.clip_ref()).unwrap_or(0.0);
     sequence.track_mut(id, &name).put_voice(key, frame, fps);
     let end = (((frame as f32 / fps + lasts) * fps).ceil() / fps).min(3600.0);
-    if end > sequence.length {
+    let grew = end > sequence.length;
+    if grew {
         sequence.length = end;
     }
     st.doc.edit_sequence(sequence, false);
+    if grew {
+        st.log
+            .info(format!("End moved to frame {} for the line", (end * fps).round()));
+    }
     st.voices.browse.insert(
         id,
         VoiceEntry {
@@ -470,9 +584,36 @@ pub fn crossed_every(from: f32, now: f32, at: f32, started: bool, every: Option<
     }
 }
 
+/// The line a row says at `now` when playback starts there: of the lines
+/// started by then (a repeat counting as a start, `every`), the last one,
+/// while it lasts (`seconds`). Gives its index and how far into it `now`
+/// is. A line that starts right at `now` is left to `crossed`.
+pub fn under(keys: &[VoiceKey], now: f32, every: &[Option<f32>], seconds: &[Option<f32>]) -> Option<(usize, f32)> {
+    const EPS: f32 = 1e-4;
+    let mut last: Option<(usize, f32)> = None;
+    for (i, key) in keys.iter().enumerate() {
+        if now + EPS < key.time {
+            continue;
+        }
+        let start = match every.get(i).copied().flatten().filter(|e| *e > EPS) {
+            Some(e) => key.time + ((now + EPS - key.time) / e).floor() * e,
+            None => key.time,
+        };
+        if last.is_none_or(|(_, s)| start >= s) {
+            last = Some((i, start));
+        }
+    }
+    let (i, start) = last?;
+    let into = now - start;
+    let lasts = seconds.get(i).copied().flatten()?;
+    (into > EPS && into < lasts).then_some((i, into))
+}
+
 /// The keyed lines playback passed this frame, by character, in time
-/// order. Only while the scene plays: a scrub or a step passes none.
-fn passed(st: &mut State, playing: bool) -> Vec<(ObjectId, ClipRef)> {
+/// order, each with how far into it to start: when playback starts in the
+/// middle of a line, that line from there first. Only while the scene
+/// plays: a scrub or a step passes none.
+fn passed(st: &mut State, playing: bool) -> Vec<(ObjectId, ClipRef, f32)> {
     let (now, only) = match st.solo {
         Some(id) => (st.solo_time, Some(id)),
         None => (st.clock, None),
@@ -500,8 +641,16 @@ fn passed(st: &mut State, playing: bool) -> Vec<(ObjectId, ClipRef)> {
         .map(|t| (t.object, t.voice.clone(), t.voice_repeat))
         .collect();
     let mut out = Vec::new();
+    let mut middle = Vec::new();
     for (object, keys, repeat) in rows {
-        let every = repeats(&keys, repeat, |k| line_seconds(st, object, &k.clip_ref()));
+        let lengths: Vec<Option<f32>> = keys.iter().map(|k| line_seconds(st, object, &k.clip_ref())).collect();
+        let at = |k: &VoiceKey| keys.iter().position(|x| std::ptr::eq(x, k)).and_then(|i| lengths[i]);
+        let every = repeats(&keys, repeat, at);
+        if started {
+            if let Some((i, into)) = under(&keys, now, &every, &lengths) {
+                middle.push((object, keys[i].clip_ref(), into));
+            }
+        }
         for (key, every) in keys.iter().zip(every) {
             if crossed_every(from, now, key.time, started, every, bounds) {
                 out.push((key.time, object, key.clip_ref()));
@@ -513,7 +662,8 @@ fn passed(st: &mut State, playing: bool) -> Vec<(ObjectId, ClipRef)> {
         let rank = |t: f32| (now < from && t <= now, t);
         rank(a.0).partial_cmp(&rank(b.0)).unwrap_or(std::cmp::Ordering::Equal)
     });
-    out.into_iter().map(|(_, id, clip)| (id, clip)).collect()
+    middle.extend(out.into_iter().map(|(_, id, clip)| (id, clip, 0.0)));
+    middle
 }
 
 /// One frame of a character's breathing: while the scene plays, the next
@@ -563,7 +713,43 @@ fn start_breath(st: &mut State, id: ObjectId, clip: &ClipRef) -> bool {
     let Some(slot) = st.voices.slots.get_mut(&id) else {
         return false;
     };
+    slot.free = false;
     slot.voice.play(&mut st.audio, decoded, clip.clone(), pitch, position)
+}
+
+/// A press outside the open line picker closes it and goes no further, so
+/// that it does not reach what lies under the picker; its release is kept
+/// back too. Runs on the window's input, before anything reads it. A
+/// press while a menu of the picker is open is left to the menu.
+pub fn swallow_outside(st: &mut State, menus_open: bool, input: &mut egui::RawInput) {
+    let rect = st.voices.picker.as_ref().and_then(|p| p.rect);
+    let swallowing = &mut st.voices.swallowing;
+    let mut close = false;
+    input.events.retain(|e| match e {
+        egui::Event::PointerButton {
+            pos,
+            button,
+            pressed: true,
+            ..
+        } => match rect {
+            Some(r) if !menus_open && !r.contains(*pos) => {
+                *swallowing = Some(*button);
+                close = true;
+                false
+            }
+            _ => true,
+        },
+        egui::Event::PointerButton {
+            button, pressed: false, ..
+        } if *swallowing == Some(*button) => {
+            *swallowing = None;
+            false
+        }
+        _ => true,
+    });
+    if close {
+        st.voices.picker = None;
+    }
 }
 
 /// One frame of the voices, after the characters were posed for it.
@@ -574,6 +760,7 @@ pub fn tick(st: &mut State) {
         st.playback
     };
     migrate(st);
+    know_lengths(st);
     // A stop ends every line.
     if run == Playback::Stopped && st.voices.seen != Some(Playback::Stopped) {
         let ids: Vec<ObjectId> = st.voices.slots.keys().copied().collect();
@@ -593,8 +780,8 @@ pub fn tick(st: &mut State) {
             }
         }
     }
-    for (id, clip) in passed(st, run == Playback::Playing) {
-        say(st, id, &clip);
+    for (id, clip, into) in passed(st, run == Playback::Playing) {
+        say_from(st, id, &clip, into, false);
     }
     // Those who breathe have a voice slot.
     let breathers = crate::breath::breathers(st);
@@ -688,8 +875,8 @@ mod tests {
         (st, id)
     }
 
-    fn clips(passed: &[(ObjectId, ClipRef)]) -> Vec<&str> {
-        passed.iter().map(|(_, c)| c.name.as_str()).collect()
+    fn clips(passed: &[(ObjectId, ClipRef, f32)]) -> Vec<&str> {
+        passed.iter().map(|(_, c, _)| c.name.as_str()).collect()
     }
 
     #[test]
@@ -705,6 +892,7 @@ mod tests {
         st.clock = 1.01;
         let said = passed(&mut st, true);
         assert_eq!(clips(&said), ["h_ko_00_00_008"]);
+        assert_eq!(said[0].2, 0.0, "a line crossed starts at its start");
         assert_eq!(said[0].0, id);
         // A scrub back over both says nothing, nor does a step forward.
         for t in [0.8, 0.0, 0.2, 1.2] {
@@ -730,7 +918,7 @@ mod tests {
         st.solo_time = 0.0;
         let said = passed(&mut st, true);
         assert_eq!(clips(&said), ["h_ko_30_00_000"]);
-        assert!(said.iter().all(|(who, _)| *who != id));
+        assert!(said.iter().all(|(who, ..)| *who != id));
     }
 
     #[test]
@@ -767,6 +955,8 @@ mod tests {
                 lip_sync: false,
                 breathing: false,
                 experience: rk_chara::breath::Experience::FirstTime,
+                personality: Some(7),
+                sounds_off: true,
                 list: vec![
                     VoiceEntry {
                         group: 0,
@@ -1098,5 +1288,103 @@ mod tests {
         assert_eq!(repeat_of(&st, id), Repeat::One);
         assert!(st.doc.undo());
         assert_eq!(repeat_of(&st, id), Repeat::None);
+    }
+
+    #[test]
+    fn playback_that_starts_inside_a_line_says_it_from_there() {
+        let keys = [key(0.0, "a"), key(2.0, "b"), key(3.0, "c")];
+        let lengths = [Some(1.5), Some(0.5), Some(4.0)];
+        let none = [None, None, None];
+        // Half a second into the first line.
+        assert_eq!(under(&keys, 0.5, &none, &lengths), Some((0, 0.5)));
+        // Past its end, and before the next: silence.
+        assert_eq!(under(&keys, 1.8, &none, &lengths), None);
+        // Right on a key: left to the key itself.
+        assert_eq!(under(&keys, 2.0, &none, &lengths), None);
+        // A later line stops an earlier one: at 3.2 the third, not the
+        // first's long tail.
+        let long = [Some(9.0), Some(0.5), Some(4.0)];
+        let (i, into) = under(&keys, 3.2, &none, &long).unwrap();
+        assert_eq!(i, 2);
+        assert!((into - 0.2).abs() < 1e-5);
+        // A repeat counts as a start: the first again every 5 s.
+        let every = [Some(5.0), None, None];
+        let lone = [key(0.0, "a")];
+        let (i, into) = under(&lone, 5.25, &every[..1], &lengths[..1]).unwrap();
+        assert_eq!(i, 0);
+        assert!((into - 0.25).abs() < 1e-4);
+        // A line of no known length says nothing.
+        assert_eq!(under(&keys, 0.5, &none, &none), None);
+    }
+
+    #[test]
+    fn playback_starting_mid_line_passes_it_with_its_offset_and_a_scrub_none() {
+        let (mut st, _) = editor();
+        // Without the game no length is known, so nothing starts mid-line;
+        // a scrub stays silent and a start on a key says it from its start.
+        st.clock = 0.5;
+        assert!(passed(&mut st, false).is_empty());
+        assert!(passed(&mut st, true).is_empty());
+        st.clock = 1.0;
+        assert!(passed(&mut st, false).is_empty());
+        let said = passed(&mut st, true);
+        assert_eq!(clips(&said), ["h_ko_00_00_008"]);
+        assert_eq!(said[0].2, 0.0);
+    }
+
+    #[test]
+    fn the_voices_personality_is_saved_and_undone() {
+        let (mut st, id) = editor();
+        // A card that cannot be read: none of its own.
+        assert_eq!(personality(&mut st, id), None);
+        set_personality(&mut st, id, 7);
+        assert_eq!(personality(&mut st, id), Some(7));
+        assert_eq!(settings(&st, id).personality, Some(7));
+        let text = toml::to_string(st.doc.scene()).unwrap();
+        assert!(text.contains("personality = 7"), "{text}");
+        let back: Scene = toml::from_str(&text).unwrap();
+        match back.get(id).map(|o| &o.content) {
+            Some(Content::Character { voice: Some(v), .. }) => assert_eq!(v.personality, Some(7)),
+            other => panic!("no voice settings read back: {other:?}"),
+        }
+        // The picker lists its group.
+        let library = library_of_four();
+        set_personality(&mut st, id, 0);
+        assert_eq!(group(&mut st, id, &library), Some(0));
+        assert!(st.doc.undo());
+        assert_eq!(personality(&mut st, id), Some(7));
+        assert!(st.doc.undo());
+        assert_eq!(personality(&mut st, id), None);
+        // Muting her sounds is a step of its own, and saved.
+        set_sounds_off(&mut st, id, true);
+        assert!(settings(&st, id).sounds_off);
+        assert!(toml::to_string(st.doc.scene()).unwrap().contains("sounds_off = true"));
+        assert!(st.doc.undo());
+        assert!(!settings(&st, id).sounds_off);
+    }
+
+    #[test]
+    fn a_line_tried_in_a_pause_plays_through_it() {
+        let (mut st, id) = editor();
+        let clip = Arc::new(rk_audio::Decoded {
+            rate: 22_050,
+            channels: 1,
+            samples: vec![0.3; 22_050].into(),
+        });
+        st.audio.pause_all();
+        let mut slot = Slot::default();
+        let params = rk_audio::PlayParams {
+            through_pause: true,
+            ..rk_chara::voices::voice_params(1.0, [0.0; 3])
+        };
+        assert!(slot
+            .voice
+            .play_from(&mut st.audio, clip, key(0.0, "a").clip_ref(), params));
+        slot.free = true;
+        st.voices.slots.insert(id, slot);
+        // The view keeps drawing for it, and it moves on in the pause.
+        assert!(st.voices.busy(&st.audio));
+        st.audio.advance(2.0);
+        assert!(st.voices.playing(id, &st.audio).is_none());
     }
 }

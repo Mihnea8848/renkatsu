@@ -357,6 +357,9 @@ pub struct Clips {
     cache: ClipCache,
     /// Clips that could not be read, said once.
     failed: HashSet<String>,
+    /// How long clips last, in seconds as recorded, read from their
+    /// headers without decoding them; none for one that cannot be read.
+    lengths: HashMap<String, Option<f32>>,
 }
 
 impl Default for Clips {
@@ -365,6 +368,7 @@ impl Default for Clips {
         Clips {
             cache: ClipCache::new(64 << 20),
             failed: HashSet::new(),
+            lengths: HashMap::new(),
         }
     }
 }
@@ -394,6 +398,30 @@ impl Clips {
                 Err(format!("The sound {} could not be read: {e}", clip.name))
             }
         }
+    }
+
+    /// How long a clip lasts, in seconds as recorded: from the clip's own
+    /// object, so that a list of lines can show their lengths without
+    /// decoding each.
+    pub fn seconds(&mut self, game: &Game, clip: &ClipRef) -> Option<f32> {
+        let key = clip.key();
+        if let Some(known) = self.lengths.get(&key) {
+            return *known;
+        }
+        let read = game
+            .assets
+            .find(&clip.bundle, &clip.name, Some(class::AUDIO_CLIP), None)
+            .and_then(|obj| obj.read().ok())
+            .and_then(|o| rk_unityfs::objects::AudioClip::read(&o).ok())
+            .map(|c| c.length)
+            .filter(|s| s.is_finite() && *s > 0.0);
+        self.lengths.insert(key, read);
+        read
+    }
+
+    /// A clip's length once `seconds` read it.
+    pub fn known_seconds(&self, clip: &ClipRef) -> Option<f32> {
+        self.lengths.get(&clip.key()).copied().flatten()
     }
 
     /// Decodes a list's clips ahead of its first cue.

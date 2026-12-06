@@ -298,20 +298,24 @@ impl VoiceLibrary {
     }
 }
 
-/// A category's name in English, by the words the game builds it from;
-/// a name with words not known stays as it is.
+/// A category's name in English, by the words the game builds it from:
+/// what she does, then how experienced she is in the words of the
+/// Experience row (`breath::Experience`), as "Caress · Inexperienced".
+/// Every category is of breaths, which goes unsaid. A name with words
+/// not known stays as it is.
 pub fn category_label(name: &str) -> String {
+    use crate::breath::Experience;
     // Every category of the game's lists is made of these.
-    const WORDS: [(&str, &str); 9] = [
-        ("汎用", "General "),
-        ("呼吸", "breath "),
-        ("愛撫", "caress "),
-        ("奉仕", "service "),
-        ("挿入", "insertion "),
-        ("不慣れ", "inexperienced "),
-        ("慣れ", "experienced "),
-        ("淫乱", "lewd "),
-        ("Ｈ", "H "),
+    const WORDS: [(&str, Option<&str>); 9] = [
+        ("汎用", Some("General")),
+        ("呼吸", None),
+        ("愛撫", Some("Caress")),
+        ("奉仕", Some("Service")),
+        ("挿入", Some("Insertion")),
+        ("不慣れ", Some("")),
+        ("慣れ", Some("")),
+        ("淫乱", Some("")),
+        ("Ｈ", None),
     ];
     let plain: String = name
         .chars()
@@ -321,25 +325,34 @@ pub fn category_label(name: &str) -> String {
             c => c,
         })
         .collect();
-    let mut out = String::new();
+    let mut what: Vec<String> = Vec::new();
+    let mut level: Option<Experience> = None;
     let mut rest = plain.trim();
     while !rest.is_empty() {
         if let Some((word, english)) = WORDS.iter().find(|(w, _)| rest.starts_with(w)) {
-            out.push_str(english);
+            match *word {
+                "不慣れ" => level = Some(Experience::Inexperienced),
+                "慣れ" => level = Some(Experience::Experienced),
+                "淫乱" => level = Some(Experience::Very),
+                _ => what.extend(english.map(str::to_owned)),
+            }
             rest = &rest[word.len()..];
         } else if rest.starts_with(|c: char| c.is_ascii()) {
-            let c = rest.chars().next().unwrap_or(' ');
-            out.push(c);
-            rest = &rest[c.len_utf8()..];
+            let end = rest.find(|c: char| !c.is_ascii()).unwrap_or(rest.len());
+            what.extend(rest[..end].split_whitespace().map(str::to_owned));
+            rest = &rest[end..];
         } else {
             return name.to_owned();
         }
     }
-    let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut chars = out.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => name.to_owned(),
+    let what = if what.is_empty() {
+        "Breath".to_owned()
+    } else {
+        what.join(" ")
+    };
+    match level {
+        Some(level) => format!("{what} · {}", level.label()),
+        None => what,
     }
 }
 
@@ -442,8 +455,14 @@ impl VoiceSlot {
         pitch: f32,
         position: [f32; 3],
     ) -> bool {
+        self.play_from(engine, clip, which, voice_params(pitch, position))
+    }
+
+    /// As `play`, with the line's own playing: where in it it starts, and
+    /// whether it plays through a pause.
+    pub fn play_from(&mut self, engine: &mut Engine, clip: Arc<Decoded>, which: ClipRef, params: PlayParams) -> bool {
         self.stop(engine);
-        match engine.play(clip, voice_params(pitch, position)) {
+        match engine.play(clip, params) {
             Some(id) => {
                 self.playing = Some((id, which));
                 true
@@ -718,9 +737,11 @@ mod tests {
 
     #[test]
     fn categories_read_in_english() {
-        assert_eq!(category_label("汎用呼吸"), "General breath");
-        assert_eq!(category_label("Ｈ呼吸愛撫不慣れ"), "H breath caress inexperienced");
-        assert_eq!(category_label("Ｈ呼吸挿入慣れ"), "H breath insertion experienced");
+        assert_eq!(category_label("汎用呼吸"), "General");
+        assert_eq!(category_label("Ｈ呼吸愛撫不慣れ"), "Caress · Inexperienced");
+        assert_eq!(category_label("Ｈ呼吸挿入慣れ"), "Insertion · Experienced");
+        assert_eq!(category_label("Ｈ呼吸奉仕淫乱"), "Service · Very experienced");
+        assert_eq!(category_label("Ｈ呼吸"), "Breath");
         assert_eq!(category_label("未知の言葉"), "未知の言葉");
     }
 

@@ -1250,10 +1250,11 @@ impl eframe::App for Studio {
         }
     }
 
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         if self.screenshot.is_some() {
             self.scripted_pointer(raw_input);
         }
+        voices::swallow_outside(&mut self.state, egui::Popup::is_any_open(ctx), raw_input);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -1478,6 +1479,15 @@ impl eframe::App for Studio {
             }
         }
 
+        // A section of Properties was asked for: Properties comes
+        // forward, and opens the section when it draws.
+        if self.state.show_section.is_some() {
+            panels::open(&mut self.dock, Panel::Properties);
+            if let Some(tab) = self.dock.find_tab(&Panel::Properties) {
+                let _ = self.dock.set_active_tab(tab);
+            }
+        }
+
         // Posing by hand was switched on: the Timeline, which lists her
         // bones, comes forward.
         if std::mem::take(&mut self.state.show_timeline) {
@@ -1693,7 +1703,9 @@ impl Studio {
     /// Feeds the scripted clicks and the resting pointer of `--click` and
     /// `--hover` to egui as if they came from the mouse.
     fn scripted_pointer(&self, input: &mut egui::RawInput) {
-        // The real mouse may rest on the window; it must not show in pictures.
+        // The real mouse may rest on the window, and the window may take
+        // the keyboard from what the user types elsewhere (an E turned on
+        // the Rotate tool once); neither must show in pictures.
         input.events.retain(|e| {
             !matches!(
                 e,
@@ -1702,6 +1714,13 @@ impl Studio {
                     | egui::Event::PointerGone
                     | egui::Event::MouseMoved(_)
                     | egui::Event::MouseWheel { .. }
+                    | egui::Event::Key { .. }
+                    | egui::Event::Text(_)
+                    | egui::Event::Copy
+                    | egui::Event::Cut
+                    | egui::Event::Paste(_)
+                    | egui::Event::Ime(_)
+                    | egui::Event::ModifiersChanged(_)
             )
         });
         let step = self.frames.saturating_sub(2);

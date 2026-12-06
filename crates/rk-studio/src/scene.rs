@@ -378,6 +378,13 @@ pub struct VoiceSettings {
     /// the recordings she breathes with.
     #[serde(default)]
     pub experience: rk_chara::breath::Experience,
+    /// The personality whose lines the line picker lists and whose
+    /// breaths she breathes; none for her own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub personality: Option<i64>,
+    /// Her animation's sounds are muted, from the Sound row's menu.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sounds_off: bool,
 }
 
 fn is_no_repeat(repeat: &rk_chara::voices::Repeat) -> bool {
@@ -392,6 +399,8 @@ impl Default for VoiceSettings {
             list: Vec::new(),
             breathing: true,
             experience: Default::default(),
+            personality: None,
+            sounds_off: false,
         }
     }
 }
@@ -2736,6 +2745,19 @@ impl Document {
         true
     }
 
+    /// Switches the scene's sounds on or off as a step of its own, never
+    /// merged into the step of a drag before it.
+    pub fn switch_sound(&mut self, play: bool) -> bool {
+        let sound = SceneSound {
+            play,
+            ..self.scene.sound
+        };
+        self.end_gesture();
+        let changed = self.edit_sound(sound, false);
+        self.end_gesture();
+        changed
+    }
+
     /// The pointer was let go: the next edit starts a new step.
     pub fn end_gesture(&mut self) {
         self.gesture = false;
@@ -2756,6 +2778,22 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn muting_is_a_step_of_its_own() {
+        let mut doc = Document::new(Scene::new());
+        // A volume dragged and still held, then the sounds switched off.
+        let mut sound = doc.scene().sound;
+        sound.master = 0.5;
+        doc.edit_sound(sound, true);
+        assert!(doc.switch_sound(false));
+        assert!(!doc.scene().sound.play);
+        assert!(doc.undo());
+        assert!(doc.scene().sound.play);
+        assert_eq!(doc.scene().sound.master, 0.5, "the drag's step stays");
+        assert!(doc.undo());
+        assert_eq!(doc.scene().sound.master, 1.0);
+    }
 
     #[test]
     fn a_character_takes_the_brightest_light_of_its_group_or_none() {

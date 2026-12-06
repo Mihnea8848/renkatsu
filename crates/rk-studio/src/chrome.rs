@@ -806,7 +806,10 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
     let cell = Vec2::new(30.0, k.d.row + 2.0);
     let dots_w = 20.0;
     let gap = 2.0;
-    let size = Vec2::new(cell.x * 3.0 + gap * 3.0 + dots_w, cell.y);
+    // A small crossed speaker beside the dots while the scene is muted.
+    let muted = !st.doc.scene().sound.play;
+    let mute_w = if muted { 16.0 } else { 0.0 };
+    let size = Vec2::new(cell.x * 3.0 + gap * 3.0 + dots_w + mute_w, cell.y);
     let group = Rect::from_min_size((center - size / 2.0).round(), size);
     let running = playing(st) || st.playback != Playback::Stopped;
     {
@@ -855,7 +858,17 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
                 for dy in [-5.0, 0.0, 5.0] {
                     p.circle_filled(c + Vec2::new(0.0, dy), 1.6, color);
                 }
+                if muted {
+                    let at = Rect::from_min_size(Pos2::new(rect.right(), rect.top()), Vec2::new(mute_w, rect.height()));
+                    glyph(p, k, at.center(), icon::SPEAKER_SLASH, 12.0, idle);
+                    ui.interact(at, ui.id().with("muted"), Sense::hover())
+                        .on_hover_text("Scene sounds are off");
+                }
                 let menu = egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+                // The devices are asked for again each time the menu opens.
+                if !menu.is_open() && !st.preferences_open {
+                    st.audio_devices = None;
+                }
                 menu.show(|ui| {
                     ui.label(egui::RichText::new("Physics").font(k.small()).color(t.text_dim));
                     let names = ["Hair", "Clothes", "Body", "Accessories"];
@@ -878,60 +891,123 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
     }
 }
 
-/// The scene's sound in the play controls' menu: "Play scene sounds"
-/// behind a speaker, then the volumes. Both are the scene's, saved with
-/// it and undone as its other changes.
+/// The scene's sound in the play controls' menu: "Play scene sounds" as
+/// a check item, the volumes (folded away while the sounds are off, and
+/// greyed where nothing in the scene plays on them yet), and the output
+/// device, the same
+/// as Preferences sets. The switch and the volumes are the scene's, saved
+/// with it and undone as its other changes; the switch is a step of its
+/// own.
 fn sound_menu(ui: &mut Ui, k: &Look, st: &mut State) {
     let t = &k.t;
     let mut sound = st.doc.scene().sound;
     ui.label(egui::RichText::new("Sound").font(k.small()).color(t.text_dim));
-    let speaker = if sound.play {
-        icon::SPEAKER_HIGH
-    } else {
-        icon::SPEAKER_SLASH
-    };
-    if widgets::menu_step(ui, k, speaker, "Play scene sounds", "", true) {
+    let switched = widgets::check_item(ui, k, sound.play, "Play scene sounds", "").clicked();
+    if switched {
         sound.play = !sound.play;
     }
-    let rows = [
-        ("Master", &mut sound.master),
-        ("Effects", &mut sound.effects),
-        ("Voices", &mut sound.voices),
-        ("Music", &mut sound.music),
-        ("Ambience", &mut sound.ambience),
-    ];
-    for (i, (name, value)) in rows.into_iter().enumerate() {
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(240.0, k.field() + 4.0), Sense::hover());
-        label(
-            ui.painter(),
-            k,
-            Pos2::new(rect.left() + 21.0, rect.center().y),
-            name,
-            t.text,
-        );
-        let track = Rect::from_min_max(
-            Pos2::new(rect.left() + 96.0, rect.center().y - k.field() / 2.0),
-            Pos2::new(rect.right(), rect.center().y + k.field() / 2.0),
-        );
-        let before = (*value * 100.0).round();
-        let mut percent = before;
-        widgets::slider(
-            ui,
-            k,
-            track,
-            ui.id().with(("volume", i)),
-            &mut percent,
-            (0.0, 100.0),
-            1.0,
-            0,
-        );
-        if percent != before {
-            *value = percent / 100.0;
+    let off = (!sound.play).then_some("Scene sounds are off");
+    // The volumes fold away while the sounds are off, and unfold again.
+    let id = ui.id().with("volumes");
+    let open = ui.ctx().animate_bool_with_time(id, sound.play, 0.18);
+    if open > 0.0 {
+        let width = 254.0;
+        let full = ui
+            .data(|d| d.get_temp::<f32>(id))
+            .unwrap_or(5.0 * (k.field() + 4.0) + 4.0 + 5.0 * ui.spacing().item_spacing.y);
+        let (shown, _) = ui.allocate_exact_size(Vec2::new(width, (full * open).round()), Sense::hover());
+        let mut rows_ui =
+            ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(shown.min, Vec2::new(width, full))));
+        rows_ui.set_clip_rect(shown.intersect(ui.clip_rect()));
+        let ui = &mut rows_ui;
+        let rows = [
+            ("Master", &mut sound.master, None),
+            ("Sounds", &mut sound.effects, None),
+            ("Voices", &mut sound.voices, None),
+            // Nothing plays music or ambience yet.
+            ("Music", &mut sound.music, Some("No music in the scene")),
+            ("Ambience", &mut sound.ambience, Some("No ambience in the scene")),
+        ];
+        for (i, (name, value, unused)) in rows.into_iter().enumerate() {
+            // Master stands apart from the volumes it scales.
+            if i == 1 {
+                ui.add_space(4.0);
+            }
+            let why = off.or(unused);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(width, k.field() + 4.0), Sense::hover());
+            let color = if why.is_some() { t.text_dim } else { t.text };
+            label(
+                ui.painter(),
+                k,
+                Pos2::new(rect.left() + 21.0, rect.center().y),
+                name,
+                color,
+            );
+            let track = Rect::from_min_max(
+                Pos2::new(rect.left() + 96.0, rect.center().y - k.field() / 2.0),
+                Pos2::new(rect.right() - 14.0, rect.center().y + k.field() / 2.0),
+            );
+            label(
+                ui.painter(),
+                k,
+                Pos2::new(track.right() + 3.0, rect.center().y),
+                "%",
+                t.text_dim,
+            );
+            let before = (*value * 100.0).round();
+            let mut percent = before;
+            let mut slot = ui.new_child(UiBuilder::new().max_rect(track));
+            if why.is_some() {
+                slot.disable();
+            }
+            widgets::slider(
+                &mut slot,
+                k,
+                track,
+                ui.id().with(("volume", i)),
+                &mut percent,
+                (0.0, 100.0),
+                1.0,
+                0,
+            );
+            if let Some(why) = why {
+                ui.interact(track, ui.id().with(("volume off", i)), Sense::hover())
+                    .on_hover_text(why);
+            }
+            if percent != before && why.is_none() {
+                *value = percent / 100.0;
+            }
         }
+        let used = ui.min_rect().height();
+        ui.data_mut(|d| d.insert_temp(id, used));
     }
-    if sound != st.doc.scene().sound {
+    widgets::menu_sub(ui, k, icon::SPEAKER_HIFI, "Output", |ui| output_items(ui, k, st));
+    if switched {
+        st.doc.switch_sound(sound.play);
+    } else if sound != st.doc.scene().sound {
         let held = ui.input(|i| i.pointer.any_down());
         st.doc.edit_sound(sound, held);
+    }
+}
+
+/// The output devices sound can play through, as Preferences, Sound,
+/// Output offers them: the system's default first.
+fn output_items(ui: &mut Ui, k: &Look, st: &mut State) {
+    let devices = st.audio_devices.get_or_insert_with(rk_audio::output_devices).clone();
+    let mut chosen = st.settings.audio_device.clone();
+    if widgets::check_item(ui, k, chosen.is_none(), "System default", "").clicked() {
+        chosen = None;
+    }
+    for d in &devices {
+        if widgets::check_item(ui, k, chosen.as_ref() == Some(&d.id), &d.name, "").clicked() {
+            chosen = Some(d.id.clone());
+        }
+    }
+    if chosen != st.settings.audio_device {
+        st.settings.audio_device = chosen.clone();
+        st.audio.set_device(chosen);
+        st.settings_changed = true;
+        ui.close();
     }
 }
 

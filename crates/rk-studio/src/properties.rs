@@ -145,6 +145,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     let page_shown = pages[st.property_tab];
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.data_mut(|d| d.insert_temp(Id::new(ROWS_SHOWN), 0usize));
+        ui.data_mut(|d| d.remove_temp::<String>(Id::new(SECTION_TITLE)));
         page_title(ui, k, page_shown.name, page_shown.glyph);
         // What the body shows in an H scene. The levels are the game's
         // `siru`: a page of its own, since none of it is of the card.
@@ -496,9 +497,8 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         }
         // The voice player and the lines to key.
         if has(Part::Voice) {
-            let personality = shown.as_ref().map(|p| p.personality);
             let female = shown.as_ref().is_some_and(|p| !p.male);
-            voice_section(ui, k, st, object.id, &mut object.content, personality, female);
+            voice_section(ui, k, st, object.id, &mut object.content, female);
         }
         // The pose made by hand over the animation, while she is posed
         // by hand.
@@ -1264,6 +1264,8 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         }
         no_matches(ui, k);
     });
+    // A section asked for that this object does not have: nothing to open.
+    st.show_section = None;
     if let Content::Character { profile, .. } = &mut object.content {
         // Values that are all the card's again are the card's.
         if shown != shown_before {
@@ -1371,8 +1373,9 @@ fn accessory_rows(
     }
 }
 
-/// The character's voice settings: lip sync, her breathing, and the
-/// personality whose lines the Timeline's line picker lists. The lines
+/// The character's voice settings: lip sync, her breathing and the
+/// experience she breathes with, and the personality whose lines the
+/// Timeline's line picker lists and whose breaths she breathes. The lines
 /// are picked and placed on her Voice row of the Timeline.
 fn voice_section(
     ui: &mut Ui,
@@ -1380,10 +1383,10 @@ fn voice_section(
     st: &mut State,
     id: crate::scene::ObjectId,
     content: &mut Content,
-    personality: Option<i64>,
     female: bool,
 ) {
     use crate::scene::VoiceSettings;
+    use rk_chara::breath::Experience;
     let Content::Character { voice, .. } = content else {
         return;
     };
@@ -1397,24 +1400,21 @@ fn voice_section(
     });
     // Only the female half of an H position breathes.
     if female {
-        use rk_chara::breath::Experience;
-        row(ui, k, "Breathing", None, |ui, rect| {
-            // The switch as wide as its word, the experience the rest.
-            let w = 64.0_f32.min((rect.width() / 2.0).floor());
-            let left = Rect::from_min_size(rect.min, Vec2::new(w, rect.height()));
-            let right = Rect::from_min_size(
-                Pos2::new(rect.left() + w + 4.0, rect.top()),
-                Vec2::new(rect.width() - w - 4.0, rect.height()),
-            );
-            widgets::checkbox(ui, k, left, ui_id.with("breathing"), &mut settings.breathing, "On");
+        let playing = st.cues.halves_played.get(&id).is_some_and(|(half, _)| half.female);
+        let why = (!playing).then_some("Only the female half of an H position breathes");
+        row(ui, k, "Breathing", why, |ui, rect| {
+            widgets::checkbox(ui, k, rect, ui_id.with("breathing"), &mut settings.breathing, "On");
+        });
+        let why = why.or((!settings.breathing).then_some("Breathing is off"));
+        row(ui, k, "Experience", why, |ui, rect| {
             let names: Vec<&str> = Experience::ALL.iter().map(|e| e.label()).collect();
             let mut chosen = settings.experience.level();
-            widgets::combo(ui, k, right, ui_id.with("experience"), &mut chosen, &names);
+            widgets::combo(ui, k, rect, ui_id.with("experience"), &mut chosen, &names);
             settings.experience = Experience::ALL[chosen.min(3)];
         });
     }
-    // The personality whose lines the line picker lists: the last line
-    // chosen's, else the character's own.
+    // The voice's personality: her own until one is chosen; a male has
+    // none of his own.
     if let Some(library) = crate::voices::library(st).filter(|l| !l.is_empty()) {
         let groups: Vec<(i32, String)> = library
             .groups
@@ -1422,15 +1422,19 @@ fn voice_section(
             .filter(|(g, _)| library.categories(**g).next().is_some())
             .map(|(g, n)| (*g, crate::voices::group_name(*g, n)))
             .collect();
-        let current = crate::voices::group(st, id, &library, personality);
+        let current = settings.personality.or_else(|| crate::voices::personality(st, id));
         row(ui, k, "Personality", None, |ui, rect| {
             let names: Vec<&str> = groups.iter().map(|(_, n)| n.as_str()).collect();
-            let at = groups.iter().position(|(g, _)| Some(*g) == current).unwrap_or(0);
+            let at = groups
+                .iter()
+                .position(|(g, _)| Some(i64::from(*g)) == current)
+                .unwrap_or(usize::MAX);
             let mut chosen = at;
             widgets::combo(ui, k, rect, ui_id.with("group"), &mut chosen, &names);
             if chosen != at {
-                if let Some(first) = crate::voices::first_of(&library, groups[chosen].0) {
-                    st.voices.browse.insert(id, first);
+                if let Some((g, _)) = groups.get(chosen) {
+                    settings.personality = Some(i64::from(*g));
+                    st.voices.browse.remove(&id);
                 }
             }
         });
@@ -3570,6 +3574,18 @@ fn no_matches(ui: &mut Ui, k: &Look) {
 
 /// Where an open section's frame started, for `section_end` to close it.
 const FRAME: &str = "property section frame";
+/// The title of the section a search is in, lowercase.
+const SECTION_TITLE: &str = "property section title";
+
+/// Whether a row named `name` shows for a search `query`: by its own name
+/// or by its section's title.
+fn matches(ui: &Ui, name: &str, query: &str) -> bool {
+    query.is_empty()
+        || name.to_lowercase().contains(query)
+        || ui
+            .data(|d| d.get_temp::<String>(Id::new(SECTION_TITLE)))
+            .is_some_and(|title| title.contains(query))
+}
 /// How far a section's frame stands in from the panel's edges, and from
 /// the section before it.
 const FRAME_GAP: f32 = 6.0;
@@ -3586,8 +3602,10 @@ fn section(ui: &mut Ui, k: &Look, st: &mut State, index: usize, title: &str) -> 
 /// frame around its title and its rows: a shut one is framed here, an
 /// open one by `section_end`, once its rows are known.
 fn section_header(ui: &mut Ui, k: &Look, st: &mut State, index: usize, title: &str) -> (bool, Option<Rect>) {
-    // While searching, the matching rows stand alone, without sections.
+    // While searching, the matching rows stand alone, without sections;
+    // a section whose title matches shows all its rows.
     if !searched(ui).is_empty() {
+        ui.data_mut(|d| d.insert_temp(Id::new(SECTION_TITLE), title.to_lowercase()));
         return (true, None);
     }
     let t = &k.t;
@@ -3595,6 +3613,12 @@ fn section_header(ui: &mut Ui, k: &Look, st: &mut State, index: usize, title: &s
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), k.d.row + 2.0), Sense::click());
     if resp.clicked() {
         st.sections[index] = !st.sections[index];
+    }
+    // Asked for from elsewhere: open, at the top of the panel.
+    if st.show_section == Some(index) {
+        st.show_section = None;
+        st.sections[index] = true;
+        ui.scroll_to_rect_animation(rect, Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
     }
     let open = st.sections[index];
     let p = ui.painter();
@@ -3655,6 +3679,7 @@ fn section_switch(ui: &mut Ui, k: &Look, st: &mut State, index: usize, title: &s
 /// The end of an open section: space under its rows, and the frame
 /// around all of it.
 fn section_end(ui: &mut Ui, k: &Look) {
+    ui.data_mut(|d| d.remove_temp::<String>(Id::new(SECTION_TITLE)));
     if !searched(ui).is_empty() {
         return;
     }
@@ -3794,8 +3819,7 @@ fn row(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, add: impl FnOnce(&m
 /// A row as `row`, `extra` taller, its name on the first line and its
 /// value growing down from there.
 fn sized_row(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, extra: f32, add: impl FnOnce(&mut Ui, Rect)) {
-    let query = searched(ui);
-    if query.is_empty() || name.to_lowercase().contains(&query) {
+    if matches(ui, name, &searched(ui)) {
         sized_row_shown(ui, k, name, off, extra, add);
     }
 }
@@ -3803,8 +3827,7 @@ fn sized_row(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, extra: f32, a
 /// A line of a section across both columns, for its buttons. `name` is
 /// what a search finds it by.
 fn wide_row(ui: &mut Ui, k: &Look, name: &str, add: impl FnOnce(&mut Ui, Rect)) {
-    let query = searched(ui);
-    if !query.is_empty() && !name.to_lowercase().contains(&query) {
+    if !matches(ui, name, &searched(ui)) {
         return;
     }
     row_shown(ui);

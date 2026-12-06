@@ -465,6 +465,9 @@ pub struct State {
     /// Something asked for the Timeline: it is opened if it is not shown,
     /// and brought forward.
     pub show_timeline: bool,
+    /// A section of Properties was asked for: Properties comes forward,
+    /// and the section opens and scrolls into view.
+    pub show_section: Option<usize>,
     /// The folder open in the Content panel, relative to the project: one
     /// of the project's folders or a folder the user made below one.
     pub subfolder: String,
@@ -1043,6 +1046,7 @@ impl State {
             renaming: None,
             show_content: false,
             show_timeline: false,
+            show_section: None,
             subfolder: project::FOLDERS[0].to_owned(),
             folder_back: Vec::new(),
             folder_forward: Vec::new(),
