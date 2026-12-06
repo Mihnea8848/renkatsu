@@ -447,6 +447,7 @@ the KK_SkinEffects plugin and are under GPL-3.0 as well.
 The interface font, Open Sans, is under the SIL Open Font License 1.1, in
 [LICENSES/OFL-1.1.txt](LICENSES/OFL-1.1.txt).
 
-The Renkatsu repository holds no game files. Starter Content, a separate
+The Renkatsu repository holds no game files, apart from four small
+headers needed to decode the game's sounds. Starter Content, a separate
 download, carries Koikatsu's own vanilla character content, animations,
 maps and default characters, without mods, community cards or voices.
