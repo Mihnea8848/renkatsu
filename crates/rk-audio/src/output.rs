@@ -168,6 +168,11 @@ impl Engine {
         self.mixer().set_position(id, position);
     }
 
+    /// Changes a source's gain and window as it plays (`Mixer::reshape`).
+    pub fn reshape(&self, id: SourceId, gain: f32, envelope: Option<crate::Envelope>) {
+        self.mixer().reshape(id, gain, envelope);
+    }
+
     pub fn is_playing(&self, id: SourceId) -> bool {
         self.mixer().is_playing(id)
     }

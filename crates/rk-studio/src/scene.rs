@@ -2112,11 +2112,18 @@ impl Scene {
                     changed = true;
                 }
             }
+            if let Some(crate::sequence::SoundSource::File(file)) = card.sound.as_mut().map(|s| &mut s.source) {
+                if let Some(new) = to(file) {
+                    *file = new;
+                    changed = true;
+                }
+            }
         }
         changed
     }
 
-    /// How many objects name a project file, or a file below a folder.
+    /// How many objects and sound cards name a project file, or a file
+    /// below a folder.
     pub fn uses(&self, path: &str) -> usize {
         let below = format!("{path}/");
         let hit = |file: &str| file == path || file.starts_with(&below);
@@ -2146,6 +2153,14 @@ impl Scene {
                 _ => false,
             })
             .count()
+            + crate::sequence::SoundRow::ALL
+                .into_iter()
+                .flat_map(|row| self.sequence.sounds(row))
+                .filter(|c| {
+                    matches!(c.sound.as_ref().map(|s| &s.source),
+                        Some(crate::sequence::SoundSource::File(file)) if hit(file))
+                })
+                .count()
     }
 
     /// Whether an object may be moved to a place: the target must exist,

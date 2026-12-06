@@ -121,6 +121,8 @@ pub enum Pick {
     Map,
     /// An outfit file to copy into the project.
     Outfit,
+    /// A sound file to copy into the project.
+    Sound,
 }
 
 /// A system file dialog that is open. It runs on a thread of its own, so
@@ -147,6 +149,7 @@ impl Picker {
                 Pick::Animation => "Import animations",
                 Pick::Map => "Import map",
                 Pick::Outfit => "Import outfit",
+                Pick::Sound => "Import sound",
             });
             if let Some(dir) = start.filter(|d| d.is_dir()) {
                 dialog = dialog.set_directory(dir);
@@ -154,6 +157,7 @@ impl Picker {
             let picked = match what {
                 Pick::Card | Pick::SceneCard => dialog.add_filter("Koikatsu cards", &["png"]).pick_file(),
                 Pick::Outfit => dialog.add_filter("Koikatsu outfits", &["png"]).pick_file(),
+                Pick::Sound => dialog.add_filter("Sounds", &crate::scene_sound::EXTENSIONS).pick_file(),
                 Pick::Project => dialog
                     .add_filter("Renkatsu projects", &[crate::project::EXTENSION])
                     .pick_file(),

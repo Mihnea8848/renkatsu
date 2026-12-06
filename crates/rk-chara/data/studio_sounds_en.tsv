@@ -1,0 +1,121 @@
+# Renkatsu's English names for CharaStudio's music and sound lists, keyed by the FNV-1a 64 hash (hex) of the game text in UTF-8,
+# and for the game's sound effects, keyed by their clip names.
+dc980cc07d0e1eb5	Title
+8ced2837f1702fb6	Out and about
+88cbe0003fe8e6c6	Evening in town
+091470b873e46d57	Character maker
+624c86e8ffc7d345	Conversation
+a1f18da826deca9f	First meeting
+a8c42c4c2039fb59	Talking with a lover
+bf61fde49da6166c	Anger
+17a1ebbe98b38e22	H scene (calm)
+eb96bc052db771b8	H scene (in the mood)
+bfa69e30b3026947	H scene (peeping)
+7f69ac84e3c40e35	Melancholy
+a4e2daa50d68e7e1	Confession / memory
+5c2aea9b31bb5c33	Date (cheerful)
+cc53f5bf349a663f	Home (morning)
+f41784e2ecf97d11	Home (night)
+2fc77b7f1fc210e0	System menu
+2065bcead81f7da4	Club room
+f770093597852d18	Everyday
+87f4694b7251b747	Sunset
+b6bd953613dcc320	Memories
+83174245bf5d28d5	Ending song, arrangement 1
+83173f45bf5d23bc	Ending song, arrangement 2
+cf01298da71db9f3	Talking with a cool girl
+c0bb17be02cd1bfa	Talking with a lively girl
+08da0b8f15188eab	Park in the morning
+eee1b79c33b37128	Café
+7f74521d99563021	System screen
+765e63c1380659ed	Aozora Adventure
+669f6f01081a0fac	Running Dreamer
+c61f8056893d215d	Ambient
+618cc18e8ea45153	Whirring
+ad7e1b64ce7f465c	Rain
+5c10918a40e78a05	Vibrator
+24500195f026f1ce	Massager
+a6f784c0f03eda57	Running water
+e9862ebed1cc8635	Running water (strong)
+c9a261c377412c23	Dog barking
+be9f26c8d3ca70f8	Birdsong
+7dc3c31b9d9eceae	Wind
+7a6aafad7b30e246	Rustling trees
+dca6f69bfa461b0a	Phone ringing
+62515c0b776f15c2	Summer evening
+2359eadd9942c624	Extractor fan
+a4bf6f539b4b70ad	Insects
+90bcacdb9b37e089	Campfire
+b827185818e7652f	Moans 1
+b827195818e766e2	Moans 2
+dd64bc7157e1a948	Oral 1
+dd64bf7157e1ae61	Oral 2
+se_basket_pass	Basketball pass
+se_basket_shoot	Basketball shot
+se_clap_rhythm	Clapping in rhythm
+se_dakishimeru1	Hug 1
+se_dakishimeru2	Hug 2
+se_dokidoki	Heartbeat
+se_don	Thump
+se_door1_close	Door closes 1
+se_door1_open	Door opens 1
+se_door2_close	Door closes 2
+se_door2_open	Door opens 2
+se_dosa1	Flop
+se_dosun	Heavy thud
+se_gaya1	Crowd chatter 1
+se_gaya2	Crowd chatter 2
+se_gaya3	Crowd chatter 3
+se_hakushu	Applause
+se_haraheri	Stomach growl
+se_home_chime	Doorbell
+se_kansei1	Cheering 1
+se_kansei2	Cheering 2
+se_kinuzure1	Rustling clothes 1
+se_kinuzure2	Rustling clothes 2
+se_knock	Knock
+se_kyudo1	Archery 1
+se_kyudo2	Archery 2
+se_kyudo3	Archery 3
+se_locker_close	Locker closes
+se_locker_open	Locker opens
+se_op_gaya	Crowd chatter 4
+se_pachin	Slap
+se_park_chime	Park chime
+se_poka	Bonk
+se_poyon	Boing
+se_run_ground	Running outside
+se_run_rouka	Running in a hallway
+se_school_chime	School chime
+se_shock	Shock
+se_splash	Splash
+se_taore	Collapse
+se_tel	Phone 1
+se_tennis_hit1	Tennis hit 1
+se_tennis_hit2	Tennis hit 2
+se_tennis_miss	Tennis miss
+se_tennis_serve	Tennis serve
+se_tennis_smash	Tennis smash
+se_tennis_swing	Tennis swing
+se_whistle	Whistle
+se_alarm	Alarm clock
+se_car_starting	Car starting
+se_cat	Cat
+se_coaster_00	Roller coaster 1
+se_coaster_01	Roller coaster 2
+se_coaster_02	Roller coaster 3
+se_dog_00	Dog 1
+se_dog_01	Dog 2
+se_dog_02	Dog 3
+se_dog_03	Dog 4
+se_dog_04	Dog 5
+se_door_we	Door 3
+se_engine	Engine
+se_glass	Glass
+se_page	Page turning
+se_polishing	Polishing
+se_shutter	Camera shutter
+se_surprise	Surprise
+se_tel_01	Phone 2
+se_train	Train
+se_weddingbell	Wedding bells

@@ -92,6 +92,42 @@ impl Default for Listener {
     }
 }
 
+/// A window of time a source plays in, with fades at its ends: a card
+/// of the scene's sound tracks. The times are seconds of the window,
+/// which go by as the output plays, at any pitch or tempo.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Envelope {
+    /// Where in the window the source starts: playback started inside it.
+    pub at: f32,
+    /// Seconds the window lasts; the source ends at its end.
+    pub length: f32,
+    /// Seconds it takes to rise from silence at the window's start.
+    pub fade_in: f32,
+    /// Seconds it takes to fall to silence at the window's end.
+    pub fade_out: f32,
+}
+
+impl Envelope {
+    /// The gain at `t` seconds of the window: a straight rise over the
+    /// fade in and fall over the fade out, 0 outside it.
+    pub fn gain(&self, t: f32) -> f32 {
+        if t < 0.0 || t >= self.length {
+            return 0.0;
+        }
+        let rise = if self.fade_in > 0.0 {
+            (t / self.fade_in).min(1.0)
+        } else {
+            1.0
+        };
+        let fall = if self.fade_out > 0.0 {
+            ((self.length - t) / self.fade_out).min(1.0)
+        } else {
+            1.0
+        };
+        rise * fall
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlayParams {
     pub bus: Bus,
@@ -107,6 +143,8 @@ pub struct PlayParams {
     /// Speed alone, at the pitch as recorded (`stretch`): 0.5 lasts
     /// twice as long. 1 is the clip as it is.
     pub tempo: f32,
+    /// The window it plays in, when it has one.
+    pub envelope: Option<Envelope>,
 }
 
 impl PlayParams {
@@ -120,6 +158,7 @@ impl PlayParams {
             start: 0.0,
             through_pause: false,
             tempo: 1.0,
+            envelope: None,
         }
     }
 
@@ -143,6 +182,10 @@ struct Source {
     stretch: Option<Box<Stretcher>>,
     tap: Box<[f32; TAP]>,
     tap_at: usize,
+    /// Frames it has played at the output's rate, for its envelope.
+    played: u64,
+    /// Its window is over.
+    done: bool,
 }
 
 /// A sample at a fractional frame of what `get` gives by whole frames, by
@@ -238,6 +281,9 @@ impl Mixer {
         if !params.looping && at >= clip.frames() as f64 {
             return None;
         }
+        if params.envelope.is_some_and(|e| e.at >= e.length) {
+            return None;
+        }
         // A tempo: the clip is stretched from where it starts, as it plays.
         let stretch = crate::stretch::stretches(params.tempo)
             .then(|| Box::new(Stretcher::new(&clip, params.tempo, params.looping, at)));
@@ -252,6 +298,8 @@ impl Mixer {
             stretch,
             tap: Box::new([0.0; TAP]),
             tap_at: 0,
+            played: 0,
+            done: false,
         });
         Some(id)
     }
@@ -318,6 +366,14 @@ impl Mixer {
         self.sources.iter().any(|s| s.id == id)
     }
 
+    /// Changes a source's gain and window as it plays; where it is stays.
+    pub fn reshape(&mut self, id: SourceId, gain: f32, envelope: Option<Envelope>) {
+        if let Some(s) = self.sources.iter_mut().find(|s| s.id == id) {
+            s.params.gain = gain;
+            s.params.envelope = envelope;
+        }
+    }
+
     /// How many sources play or wait in a pause.
     pub fn active(&self) -> usize {
         self.sources.len()
@@ -354,10 +410,23 @@ impl Mixer {
                 Some(sp) => place(sp, &listener),
                 None => (1.0, 1.0, 1.0),
             };
+            let envelope = s.params.envelope;
             for f in 0..frames {
                 if !s.params.looping && s.at >= n {
                     break;
                 }
+                let shape = match &envelope {
+                    Some(e) => {
+                        let t = e.at as f64 + s.played as f64 / rate as f64;
+                        if t >= e.length as f64 {
+                            s.done = true;
+                            break;
+                        }
+                        e.gain(t as f32)
+                    }
+                    None => 1.0,
+                };
+                s.played += 1;
                 let (l, r) = if ch == 1 {
                     let m = s.sample(0, s.at);
                     (m, m)
@@ -373,11 +442,12 @@ impl Mixer {
                     (l, r)
                 };
                 let o = &mut out[f * channels..(f + 1) * channels];
+                let gain = bus * shape;
                 if channels == 1 {
-                    o[0] += 0.5 * (l + r) * bus;
+                    o[0] += 0.5 * (l + r) * gain;
                 } else {
-                    o[0] += l * bus;
-                    o[1] += r * bus;
+                    o[0] += l * gain;
+                    o[1] += r * gain;
                 }
                 s.at += step;
                 if s.params.looping && s.at >= n {
@@ -389,7 +459,8 @@ impl Mixer {
                 stretch.forget(at - 1);
             }
         }
-        self.sources.retain(|s| s.params.looping || s.at < s.length());
+        self.sources
+            .retain(|s| !s.done && (s.params.looping || s.at < s.length()));
     }
 }
 
@@ -418,6 +489,49 @@ mod tests {
             n += 1;
         }
         n
+    }
+
+    #[test]
+    fn an_envelope_fades_its_ends_and_ends_the_source() {
+        let mut m = Mixer::new();
+        // A loop of ones in a window of 1 s, half a second of fade in and
+        // a quarter of fade out, rendered at 100 frames a second.
+        let envelope = Envelope {
+            at: 0.0,
+            length: 1.0,
+            fade_in: 0.5,
+            fade_out: 0.25,
+        };
+        let params = PlayParams {
+            envelope: Some(envelope),
+            ..PlayParams::new(Bus::Music).looping()
+        };
+        m.play(ones(100, 10), params).unwrap();
+        let mut out = vec![0.0f32; 150];
+        m.render(&mut out, 1, 100);
+        assert!(out[0].abs() < 1e-6, "silent at the start");
+        assert!((out[25] - 0.5).abs() < 1e-3, "half way up: {}", out[25]);
+        assert!((out[60] - 1.0).abs() < 1e-3);
+        assert!((out[90] - 0.4).abs() < 1e-3, "falling: {}", out[90]);
+        assert!(out[100..].iter().all(|s| *s == 0.0), "nothing past the window");
+        assert_eq!(m.active(), 0, "a loop ends with its window");
+        // Started inside the window: the gain where it starts.
+        let mut m = Mixer::new();
+        let params = PlayParams {
+            envelope: Some(Envelope { at: 0.25, ..envelope }),
+            ..PlayParams::new(Bus::Music).looping()
+        };
+        m.play(ones(100, 10), params).unwrap();
+        let mut out = vec![0.0f32; 100];
+        m.render(&mut out, 1, 100);
+        assert!((out[0] - 0.5).abs() < 1e-3);
+        assert!(out[75..].iter().all(|s| *s == 0.0));
+        // Started past its end: nothing.
+        let params = PlayParams {
+            envelope: Some(Envelope { at: 1.0, ..envelope }),
+            ..PlayParams::new(Bus::Music)
+        };
+        assert!(Mixer::new().play(ones(100, 10), params).is_none());
     }
 
     #[test]

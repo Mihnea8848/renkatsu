@@ -31,8 +31,11 @@ pub enum Grip {
     Body,
     Start,
     End,
-    /// The top of its left edge: how long it blends in.
+    /// The top of its left edge: how long it blends in (a sound card's
+    /// fade in).
     Blend,
+    /// The top of a sound card's right edge: how long it fades out.
+    Fade,
 }
 
 /// A drag of cards.
@@ -203,7 +206,7 @@ pub fn dragged(
     let Some((_, lead)) = going.iter().find(|(_, c)| c.id == drag.lead).or(going.first()).cloned() else {
         return (from.clone(), None);
     };
-    if drag.ripple && !drag.copy && drag.grip != Grip::Blend {
+    if drag.ripple && !drag.copy && !matches!(drag.grip, Grip::Blend | Grip::Fade) {
         return rippled(drag, &lead, &going, want, snaps, reach, clip);
     }
     let mut sequence = from.clone();
@@ -219,6 +222,22 @@ pub fn dragged(
                 }
             }
             (blend - lead.blend_in - snapped, at)
+        }
+        Grip::Fade => {
+            let was = lead.sound.as_ref().map_or(0.0, |s| s.fade_out);
+            let edge = lead.end() - was;
+            let (snapped, at) = snap(want, &[edge], snaps, reach);
+            let fade = ((was - snapped) * fps).round() / fps;
+            let fade = fade.clamp(0.0, lead.length);
+            for card in sequence.tracks.iter_mut().flat_map(|t| &mut t.cards) {
+                if drag.ids.contains(&card.id) {
+                    let length = card.length;
+                    if let Some(sound) = &mut card.sound {
+                        sound.fade_out = fade.min(length);
+                    }
+                }
+            }
+            (was - fade - snapped, at)
         }
         Grip::Body => {
             let edges: Vec<f32> = going.iter().flat_map(|(_, c)| [c.start, c.end()]).collect();
@@ -446,7 +465,7 @@ fn cut_keys(sequence: &mut Sequence, rows: &[ObjectId], from: f32, to: f32) {
 /// for snapping, which leaves them out. Nothing for a drag that does not
 /// ripple.
 pub fn rippling(drag: &Drag) -> (Vec<u32>, Vec<(ObjectId, f32)>) {
-    if !drag.ripple || drag.copy || drag.grip == Grip::Blend {
+    if !drag.ripple || drag.copy || matches!(drag.grip, Grip::Blend | Grip::Fade) {
         return (Vec::new(), Vec::new());
     }
     let going = cards_of(&drag.from, &drag.ids);
@@ -557,7 +576,7 @@ fn rippled(
             sequence.tidy();
             (sequence, at.filter(|_| (shift - snapped).abs() < frame * 0.5))
         }
-        Grip::Blend => (from.clone(), None),
+        Grip::Blend | Grip::Fade => (from.clone(), None),
     }
 }
 
@@ -783,6 +802,10 @@ pub fn split(sequence: &mut Sequence, id: u32, t: f32, clip: &dyn Fn(&Card) -> O
             second.blend_in = 0.0;
             second.group = card.group.map(|_| group);
             card.length = t - card.start;
+            // A sound fades out at the end of the second part alone.
+            if let Some(sound) = &mut card.sound {
+                sound.fade_out = 0.0;
+            }
             made.push(second.id);
             parts.push(second);
         }

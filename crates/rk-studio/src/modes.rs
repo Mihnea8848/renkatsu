@@ -277,5 +277,6 @@ pub fn actions(kind: Kind) -> &'static [Action] {
             (icon::FLIP_HORIZONTAL, "Mirror", false),
         ],
         Kind::Script => &[(icon::PENCIL_SIMPLE, "Open", false), (icon::PLAY, "Run", false)],
+        Kind::Sound => &[],
     }
 }

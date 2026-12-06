@@ -61,6 +61,7 @@ pub mod skin_effects;
 pub mod slider_unlocker;
 pub mod sound_cues;
 pub mod stiletto;
+pub mod studio_sounds;
 pub mod tongue;
 pub mod uncensor_selector;
 pub mod voices;

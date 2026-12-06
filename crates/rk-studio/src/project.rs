@@ -54,6 +54,8 @@ pub const ANIMATIONS: &str = "Animations";
 /// made by hand go.
 pub const POSES: &str = "Poses";
 pub const SCENES: &str = "Scenes";
+/// Sound files the scene's sound rows play (`crate::scene_sound`).
+pub const SOUNDS: &str = crate::scene_sound::SOUNDS;
 /// The extension of a scene file.
 pub const SCENE_EXTENSION: &str = "rkscene";
 /// The extension scenes had before they had one of their own.
@@ -63,12 +65,13 @@ pub(crate) const MODS: &str = "Mods";
 pub const OLD_LINK: &str = "rkpose";
 /// Folders every project has, as the Content browser shows them: the ones
 /// in use and the ones kept for later.
-pub const FOLDERS: [&str; 9] = [
+pub const FOLDERS: [&str; 10] = [
     CHARACTERS,
     OUTFITS,
     ANIMATIONS,
     POSES,
     crate::maps::MAPS,
+    SOUNDS,
     "Items",
     SCENES,
     "Renders",

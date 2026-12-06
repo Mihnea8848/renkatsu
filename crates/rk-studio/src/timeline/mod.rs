@@ -15,13 +15,14 @@ pub mod cards;
 pub mod depth;
 pub mod graph;
 pub mod sheet;
+pub mod sound;
 pub mod time;
 pub mod tracks;
 pub mod trail;
 pub mod voice;
 
 use crate::scene::{Content, ObjectId};
-use crate::sequence::{BAKED, VOICE};
+use crate::sequence::{SoundRow, BAKED, SOUND_GROUP, VOICE};
 use crate::state::{Look, State};
 use crate::widgets::{self, glyph, hair_h};
 use egui::{Color32, Id, Pos2, Rect, Sense, Ui, Vec2};
@@ -232,6 +233,13 @@ pub fn place(st: &State) -> Place {
     }
 }
 
+/// The playhead on the scene's clock, in seconds, on a frame.
+pub fn playhead(st: &State) -> f32 {
+    let sequence = &st.doc.scene().sequence;
+    let fps = sequence.fps.max(1.0);
+    (st.clock.clamp(0.0, sequence.length) * fps).round() / fps
+}
+
 /// The playhead's frame, of the character playing alone while one does;
 /// with a card open in depth, the frame of its clock.
 pub fn now(st: &State) -> f32 {
@@ -263,6 +271,10 @@ pub enum Kind {
     Group,
     /// A bone, an IK target or a value.
     Channel,
+    /// The scene's own sound: the head of its rows.
+    SoundGroup,
+    /// One of the scene's sound rows: Music, Ambience or Sounds.
+    SoundLine,
 }
 
 /// A row: what it is, and its keys by frame, each with the bones and
@@ -288,6 +300,7 @@ impl Row {
     pub fn fold(&self) -> String {
         match self.kind {
             Kind::Object => self.object.0.to_string(),
+            Kind::SoundGroup => "sound".to_owned(),
             _ => format!("{}/{}", self.object.0, self.name),
         }
     }
@@ -659,6 +672,50 @@ pub fn rows(st: &State) -> Vec<Row> {
                 .for_each(|r| r.depth = r.depth.saturating_sub(1));
         }
     }
+    // The scene's own sound, under the objects: its group, and a row for
+    // each kind of sound it plays.
+    if open.is_none() {
+        let mut head = Row {
+            kind: Kind::SoundGroup,
+            object: SOUND_GROUP,
+            name: String::new(),
+            label: "Sound".to_owned(),
+            glyph: icon::SPEAKER_HIGH,
+            tint: Some(sound::tint()),
+            depth: 0,
+            open: None,
+            marks: Vec::new(),
+            shown: 1.0,
+        };
+        let unfolded = is_open(st, &head.fold(), true);
+        head.open = Some(unfolded);
+        let folded = opening(&head.fold(), unfolded);
+        out.push(head);
+        for (row, on) in SoundRow::ALL.into_iter().zip(sound::wanted(st)) {
+            let comes = st
+                .anim
+                .folding
+                .get(&sound::shown_key(row))
+                .copied()
+                .unwrap_or(if on { 1.0 } else { 0.0 });
+            let shown = comes * folded;
+            if shown <= 0.001 {
+                continue;
+            }
+            out.push(Row {
+                kind: Kind::SoundLine,
+                object: row.object(),
+                name: row.name().to_owned(),
+                label: row.name().to_owned(),
+                glyph: sound::row_glyph(row),
+                tint: Some(sound::tint()),
+                depth: 1,
+                open: None,
+                marks: Vec::new(),
+                shown,
+            });
+        }
+    }
     out
 }
 
@@ -831,7 +888,7 @@ pub struct Cells {
 impl Cells {
     /// A row's height: taller for an object's, the head of its track.
     pub fn height(&self, row: &Row) -> f32 {
-        if row.kind == Kind::Object {
+        if matches!(row.kind, Kind::Object | Kind::SoundGroup) {
             self.row + 6.0
         } else {
             self.row
@@ -879,14 +936,15 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
     };
     let fill = match row.kind {
         _ if on => Some(t.select),
-        Kind::Object => Some(t.header),
+        Kind::Object | Kind::SoundGroup => Some(t.header),
         _ if hover > 0.0 => Some(rest.lerp_to_gamma(t.row_hover, hover)),
         _ => Some(rest),
     };
     if let Some(fill) = fill {
         p.rect_filled(rect, 0.0, fill);
     }
-    if row.kind == Kind::Object {
+    let head = matches!(row.kind, Kind::Object | Kind::SoundGroup);
+    if head {
         // A track's head: the object's colour down its left edge.
         p.rect_filled(
             Rect::from_min_max(rect.min, Pos2::new(rect.left() + 3.0, rect.bottom())),
@@ -908,19 +966,19 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
         (Color32::WHITE, Color32::from_white_alpha(190))
     } else if replaced {
         (t.text_dim, t.text_dim)
-    } else if matches!(row.kind, Kind::Object) {
+    } else if head {
         (t.text_bright, t.text)
     } else {
         (t.text, t.text_dim)
     };
     if !row.glyph.is_empty() {
-        let size = if row.kind == Kind::Object { 15.0 } else { 13.0 };
+        let size = if head { 15.0 } else { 13.0 };
         let tint = row.tint.filter(|_| !replaced).unwrap_or(faint);
         glyph(&p, k, Pos2::new(x + 6.0, y), row.glyph, size, tint);
         x += 18.0;
     }
     let font = match row.kind {
-        Kind::Object | Kind::Group | Kind::Layer | Kind::Baked => k.bold(k.d.text),
+        Kind::Object | Kind::SoundGroup | Kind::Group | Kind::Layer | Kind::Baked => k.bold(k.d.text),
         _ => k.font(),
     };
     p.text(Pos2::new(x, y), egui::Align2::LEFT_CENTER, &row.label, font, text);
@@ -1015,6 +1073,23 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
             }
         }
         Kind::Voice => handled = voice::row_buttons(ui, k, st, row, rect, id, slot),
+        Kind::SoundGroup | Kind::SoundLine => {
+            let line = SoundRow::of(row.object);
+            let tip = if line.is_some() {
+                "Add sound at end"
+            } else {
+                "Add sound"
+            };
+            if row_button(ui, k, slot(0), id.with("add sound"), icon::PLUS, false, tip) {
+                let target = match line {
+                    Some(_) => sound::Target::Next,
+                    None => sound::Target::At(playhead(st)),
+                };
+                let ctx = ui.ctx().clone();
+                sound::open(st, &ctx, line, target, Pos2::new(rect.right() + 8.0, rect.top()), rect);
+                handled = true;
+            }
+        }
         Kind::Channel | Kind::Sound => {}
         Kind::Layer | Kind::Group => {
             let count: usize = row.marks.iter().map(|(_, names)| names.len()).sum();
@@ -1037,6 +1112,7 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
             Kind::Object if !folds => st.doc.selected = Some(row.object),
             Kind::Channel => choose(st, row.object, &row.name),
             Kind::Clip | Kind::Sound | Kind::Voice => st.doc.selected = Some(row.object),
+            Kind::SoundLine => {}
             _ => {
                 let fold = row.fold();
                 if !st.anim.toggled.remove(&fold) {
@@ -1147,6 +1223,40 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
             })
         }
         Kind::Voice => resp.context_menu(|ui| voice::row_items(ui, k, st, object, rect)),
+        Kind::SoundGroup | Kind::SoundLine => resp.context_menu(|ui| {
+            let line = SoundRow::of(object);
+            let at = playhead(st);
+            let fps = st.doc.scene().sequence.fps.max(1.0);
+            let text = format!("Add sound at {}", (at * fps).round() as i32);
+            if widgets::menu_item(ui, k, icon::PLUS, &text, "", true) {
+                let ctx = ui.ctx().clone();
+                sound::open(
+                    st,
+                    &ctx,
+                    line,
+                    sound::Target::At(at),
+                    Pos2::new(rect.right() + 8.0, rect.top()),
+                    rect,
+                );
+                ui.close();
+            }
+            if let Some(line) = line {
+                if widgets::menu_item(ui, k, icon::ARROW_LINE_RIGHT, "Add sound at end", "", true) {
+                    let ctx = ui.ctx().clone();
+                    sound::open(
+                        st,
+                        &ctx,
+                        Some(line),
+                        sound::Target::Next,
+                        Pos2::new(rect.right() + 8.0, rect.top()),
+                        rect,
+                    );
+                    ui.close();
+                }
+                ui.separator();
+                sound::row_items(ui, k, st, line);
+            }
+        }),
         Kind::Sound => resp.context_menu(|ui| {
             let off = crate::voices::settings(st, object).sounds_off;
             if widgets::check_item(ui, k, off, "Mute sounds", "").clicked() {

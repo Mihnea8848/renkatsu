@@ -15,6 +15,12 @@
 //! CharaStudio holds one animation per character. The game fixes only
 //! the time inside a clip (`Motion::normalized`) and that states change
 //! by a cut.
+//!
+//! The scene's own sound is on scene-level tracks: Music, Ambience and
+//! Sounds (`SoundRow`), cards of a sound each (`SoundClip`), held as
+//! tracks of objects the scene does not have, so that every edit of
+//! cards works on them too. Their file keeps them apart (`[[sound]]`).
+//! A sound card plays at its own speed always.
 
 use crate::scene::{ClipRef, ObjectId};
 use anyhow::{Context, Result};
@@ -54,6 +60,92 @@ fn is_false(value: &bool) -> bool {
 
 fn is_true(value: &bool) -> bool {
     *value
+}
+
+fn is_one(value: &f32) -> bool {
+    *value == 1.0
+}
+
+/// The scene's own rows of sounds, each a track of cards that play on a
+/// bus of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SoundRow {
+    Music,
+    Ambience,
+    Sounds,
+}
+
+/// The line of the Sound group on the Timeline, which the rows fold
+/// under: an object the scene does not have, as the rows are.
+pub const SOUND_GROUP: ObjectId = ObjectId(u64::MAX - 8);
+
+impl SoundRow {
+    pub const ALL: [SoundRow; 3] = [SoundRow::Music, SoundRow::Ambience, SoundRow::Sounds];
+
+    /// The object its track is of.
+    pub fn object(self) -> ObjectId {
+        ObjectId(u64::MAX - 1 - self as u64)
+    }
+
+    /// The row whose track an object's is.
+    pub fn of(object: ObjectId) -> Option<SoundRow> {
+        SoundRow::ALL.into_iter().find(|r| r.object() == object)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SoundRow::Music => "Music",
+            SoundRow::Ambience => "Ambience",
+            SoundRow::Sounds => "Sounds",
+        }
+    }
+
+    /// The volume of the scene it plays at.
+    pub fn bus(self) -> rk_audio::Bus {
+        match self {
+            SoundRow::Music => rk_audio::Bus::Music,
+            SoundRow::Ambience => rk_audio::Bus::Ambience,
+            SoundRow::Sounds => rk_audio::Bus::Effects,
+        }
+    }
+}
+
+/// Where a sound card's sound is.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SoundSource {
+    /// A clip of the game's, as CharaStudio's lists name it
+    /// (`rk_chara::studio_sounds`).
+    Game { bundle: String, clip: String },
+    /// A file of the project's `Sounds` folder, relative to the project
+    /// with forward slashes.
+    File(String),
+}
+
+impl SoundSource {
+    /// What it is known by in a cache.
+    pub fn key(&self) -> String {
+        match self {
+            SoundSource::Game { bundle, clip } => format!("{bundle}/{clip}"),
+            SoundSource::File(file) => format!("file:{file}"),
+        }
+    }
+}
+
+/// What a card of the scene's sound rows plays and how: its sound,
+/// whether it starts over at its end (else it plays once and is silent
+/// for the rest of the card), its volume and the seconds it fades out
+/// over. It fades in over the card's `blend_in`; `clip_in` is where in
+/// the sound it starts, in seconds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SoundClip {
+    pub source: SoundSource,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub looping: bool,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub volume: f32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fade_out: f32,
 }
 
 /// What a character shows in the gap after a card, until the next one.
@@ -147,6 +239,10 @@ pub struct Card {
     pub clip: ClipRef,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layer: Option<CardLayer>,
+    /// The sound of a card of the scene's sound rows; none for a
+    /// character's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<SoundClip>,
 }
 
 impl Card {
@@ -165,6 +261,35 @@ impl Card {
             sound_follows_speed: true,
             clip: animation.clip,
             layer: None,
+            sound: None,
+        }
+    }
+
+    /// A card of a sound named `name` from `start` for `length` seconds.
+    pub fn sound(id: u32, start: f32, length: f32, name: &str, sound: SoundClip) -> Card {
+        let animation = crate::scene::Animation {
+            clip: ClipRef::keyed(name),
+            speed: 1.0,
+            start: 0.0,
+        };
+        Card {
+            sound: Some(sound),
+            ..Card::new(id, start, length, animation)
+        }
+    }
+
+    /// Whether it is a card of the scene's sound rows.
+    pub fn is_sound(&self) -> bool {
+        self.sound.is_some()
+    }
+
+    /// The window a sound card plays in, from `at` seconds into it.
+    pub fn envelope(&self, at: f32) -> rk_audio::Envelope {
+        rk_audio::Envelope {
+            at,
+            length: self.length,
+            fade_in: self.blend_in,
+            fade_out: self.sound.as_ref().map_or(0.0, |s| s.fade_out),
         }
     }
 
@@ -187,7 +312,7 @@ impl Card {
 
     /// Whether it is a card of keys alone.
     pub fn is_keyed(&self) -> bool {
-        self.clip.is_keyed()
+        self.sound.is_none() && self.clip.is_keyed()
     }
 
     pub fn end(&self) -> f32 {
@@ -336,6 +461,7 @@ impl Card {
             && !self.off
             && self.sound_follows_speed
             && self.layer.is_none()
+            && self.sound.is_none()
     }
 }
 
@@ -420,6 +546,7 @@ pub fn keys_shown(
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "SequenceFile", into = "SequenceFile")]
 pub struct Sequence {
     pub format: u32,
     /// Seconds it lasts.
@@ -436,6 +563,170 @@ pub struct Sequence {
     /// Named frames, in order.
     #[serde(default, rename = "marker", skip_serializing_if = "Vec::is_empty")]
     pub markers: Vec<Marker>,
+}
+
+/// A sequence as its file holds it: the tracks of the scene's objects,
+/// and its sound rows apart from them.
+#[derive(Serialize, Deserialize)]
+struct SequenceFile {
+    format: u32,
+    #[serde(default = "ten")]
+    length: f32,
+    #[serde(default = "thirty")]
+    fps: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    loop_range: Option<[i32; 2]>,
+    #[serde(default, rename = "track", skip_serializing_if = "Vec::is_empty")]
+    tracks: Vec<Track>,
+    #[serde(default, rename = "sound", skip_serializing_if = "Vec::is_empty")]
+    sounds: Vec<SoundTrackFile>,
+    #[serde(default, rename = "marker", skip_serializing_if = "Vec::is_empty")]
+    markers: Vec<Marker>,
+}
+
+/// A sound row in the file.
+#[derive(Serialize, Deserialize)]
+struct SoundTrackFile {
+    row: SoundRow,
+    #[serde(default, rename = "card", skip_serializing_if = "Vec::is_empty")]
+    cards: Vec<SoundCardFile>,
+}
+
+/// A sound card in the file: a clip of the game's by `bundle` and
+/// `clip`, or a project's `file`.
+#[derive(Serialize, Deserialize)]
+struct SoundCardFile {
+    id: u32,
+    start: f32,
+    length: f32,
+    /// Seconds into the sound it starts at.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    clip_in: f32,
+    name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    bundle: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    clip: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<String>,
+    #[serde(default, rename = "loop", skip_serializing_if = "is_false")]
+    looping: bool,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    volume: f32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    fade_in: f32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    fade_out: f32,
+    #[serde(default, skip_serializing_if = "is_false")]
+    off: bool,
+}
+
+impl From<SequenceFile> for Sequence {
+    fn from(file: SequenceFile) -> Sequence {
+        let mut tracks: Vec<Track> = file
+            .tracks
+            .into_iter()
+            .filter(|t| SoundRow::of(t.object).is_none() && t.object != SOUND_GROUP)
+            .collect();
+        for sound in file.sounds {
+            let cards = sound.cards.into_iter().map(|c| {
+                let source = match c.file {
+                    Some(file) => SoundSource::File(file),
+                    None => SoundSource::Game {
+                        bundle: c.bundle,
+                        clip: c.clip,
+                    },
+                };
+                let clip = SoundClip {
+                    source,
+                    looping: c.looping,
+                    volume: c.volume,
+                    fade_out: c.fade_out,
+                };
+                Card {
+                    clip_in: c.clip_in,
+                    blend_in: c.fade_in,
+                    off: c.off,
+                    ..Card::sound(c.id, c.start, c.length, &c.name, clip)
+                }
+            });
+            let row = sound.row;
+            match tracks.iter_mut().find(|t| t.object == row.object()) {
+                Some(track) => track.cards.extend(cards),
+                None => tracks.push(Track {
+                    object: row.object(),
+                    name: row.name().to_owned(),
+                    cards: cards.collect(),
+                    keys: Keys::new(),
+                    baked: None,
+                    voice: Vec::new(),
+                    voice_repeat: Repeat::None,
+                }),
+            }
+        }
+        Sequence {
+            format: file.format,
+            length: file.length,
+            fps: file.fps,
+            loop_range: file.loop_range,
+            tracks,
+            markers: file.markers,
+        }
+    }
+}
+
+impl From<Sequence> for SequenceFile {
+    fn from(sequence: Sequence) -> SequenceFile {
+        let mut tracks = Vec::new();
+        let mut sounds = Vec::new();
+        for track in sequence.tracks {
+            let Some(row) = SoundRow::of(track.object) else {
+                if track.object != SOUND_GROUP {
+                    tracks.push(track);
+                }
+                continue;
+            };
+            let cards: Vec<SoundCardFile> = track
+                .cards
+                .into_iter()
+                .filter_map(|c| {
+                    let sound = c.sound?;
+                    let (bundle, clip, file) = match sound.source {
+                        SoundSource::Game { bundle, clip } => (bundle, clip, None),
+                        SoundSource::File(file) => (String::new(), String::new(), Some(file)),
+                    };
+                    Some(SoundCardFile {
+                        id: c.id,
+                        start: c.start,
+                        length: c.length,
+                        clip_in: c.clip_in,
+                        name: c.clip.name,
+                        bundle,
+                        clip,
+                        file,
+                        looping: sound.looping,
+                        volume: sound.volume,
+                        fade_in: c.blend_in,
+                        fade_out: sound.fade_out,
+                        off: c.off,
+                    })
+                })
+                .collect();
+            if !cards.is_empty() {
+                sounds.push(SoundTrackFile { row, cards });
+            }
+        }
+        sounds.sort_by_key(|s| s.row as u8);
+        SequenceFile {
+            format: sequence.format,
+            length: sequence.length,
+            fps: sequence.fps,
+            loop_range: sequence.loop_range,
+            tracks,
+            sounds,
+            markers: sequence.markers,
+        }
+    }
 }
 
 /// A named frame of the sequence.
@@ -734,6 +1025,18 @@ impl Sequence {
         self.tracks
             .iter()
             .any(|t| !t.only_cards() || (!t.cards.is_empty() && t.spanning(self.length, near).is_none()))
+    }
+
+    /// The cards of one of the scene's sound rows, in time order.
+    pub fn sounds(&self, row: SoundRow) -> &[Card] {
+        self.cards(row.object())
+    }
+
+    /// Whether any card of a sound row plays on a bus.
+    pub fn uses_bus(&self, bus: rk_audio::Bus) -> bool {
+        SoundRow::ALL
+            .into_iter()
+            .any(|r| r.bus() == bus && self.sounds(r).iter().any(|c| !c.off))
     }
 
     /// Puts a card on an object's track and returns its number. The cards
@@ -1060,10 +1363,67 @@ cf_j_neck = [{ time = 0.0 }, { time = 2.0, rot = [0.0, 0.2588, 0.0, 0.9659], eas
         );
         // Written again it says nothing an older Renkatsu would not know.
         let written = toml::to_string_pretty(&read).unwrap();
-        for new in ["handles", "marker", "loop_range", "baked", "ease_in", "bezier"] {
+        for new in [
+            "handles",
+            "marker",
+            "loop_range",
+            "baked",
+            "ease_in",
+            "bezier",
+            "[[sound",
+        ] {
             assert!(!written.contains(new), "{new} in {written}");
         }
         assert_eq!(toml::from_str::<Sequence>(&written).unwrap(), read);
+    }
+
+    #[test]
+    fn sound_cards_are_written_as_the_scene_s_rows_and_read_back() {
+        let mut s = Sequence {
+            length: 20.0,
+            ..Sequence::default()
+        };
+        let music = SoundClip {
+            source: SoundSource::Game {
+                bundle: "sound/data/bgm/bgm_00.unity3d".to_owned(),
+                clip: "bgm_00".to_owned(),
+            },
+            looping: true,
+            volume: 0.8,
+            fade_out: 2.0,
+        };
+        let mut card = Card::sound(0, 1.0, 15.0, "Title", music);
+        card.blend_in = 3.0;
+        card.clip_in = 4.5;
+        s.put_card(SoundRow::Music.object(), "Music", card);
+        let chime = SoundClip {
+            source: SoundSource::File("Sounds/door.wav".to_owned()),
+            looping: false,
+            volume: 1.0,
+            fade_out: 0.0,
+        };
+        let mut door = Card::sound(0, 6.0, 1.5, "door", chime);
+        door.off = true;
+        s.put_card(SoundRow::Sounds.object(), "Sounds", door);
+        s.tidy();
+        let written = toml::to_string_pretty(&s).unwrap();
+        for line in [
+            "[[sound]]",
+            "row = \"music\"",
+            "row = \"sounds\"",
+            "[[sound.card]]",
+            "file = \"Sounds/door.wav\"",
+            "loop = true",
+        ] {
+            assert!(written.contains(line), "{line} not in {written}");
+        }
+        assert!(!written.contains("[[track]]"), "{written}");
+        let read: Sequence = toml::from_str(&written).unwrap();
+        assert_eq!(read, s);
+        assert_eq!(read.sounds(SoundRow::Music)[0].sound.as_ref().unwrap().fade_out, 2.0);
+        assert!(read.sounds(SoundRow::Sounds)[0].off);
+        assert!(read.uses_bus(rk_audio::Bus::Music));
+        assert!(!read.uses_bus(rk_audio::Bus::Ambience));
     }
 
     #[test]

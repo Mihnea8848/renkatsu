@@ -920,13 +920,16 @@ fn sound_menu(ui: &mut Ui, k: &Look, st: &mut State) {
             ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(shown.min, Vec2::new(width, full))));
         rows_ui.set_clip_rect(shown.intersect(ui.clip_rect()));
         let ui = &mut rows_ui;
+        // Music and ambience come alive once a sound card plays them.
+        let sequence = &st.doc.scene().sequence;
+        let music = (!sequence.uses_bus(rk_audio::Bus::Music)).then_some("No music in the scene");
+        let ambience = (!sequence.uses_bus(rk_audio::Bus::Ambience)).then_some("No ambience in the scene");
         let rows = [
             ("Master", &mut sound.master, None),
             ("Sounds", &mut sound.effects, None),
             ("Voices", &mut sound.voices, None),
-            // Nothing plays music or ambience yet.
-            ("Music", &mut sound.music, Some("No music in the scene")),
-            ("Ambience", &mut sound.ambience, Some("No ambience in the scene")),
+            ("Music", &mut sound.music, music),
+            ("Ambience", &mut sound.ambience, ambience),
         ];
         for (i, (name, value, unused)) in rows.into_iter().enumerate() {
             // Master stands apart from the volumes it scales.

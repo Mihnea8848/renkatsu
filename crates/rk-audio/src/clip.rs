@@ -32,9 +32,13 @@ impl Decoded {
 }
 
 /// Decodes an AudioClip's sample data as stored: an FSB5 bank (Vorbis or
-/// 16-bit PCM), or a plain Ogg Vorbis stream. FMOD's IMA ADPCM, which only
-/// some map and ambience clips use, is refused for now.
+/// 16-bit PCM), or a plain Ogg Vorbis stream; and a WAV file, as a
+/// project's own sounds may be. FMOD's IMA ADPCM, which only some map and
+/// ambience clips use, is refused for now.
 pub fn decode(bytes: &[u8]) -> Result<Decoded> {
+    if bytes.starts_with(b"RIFF") {
+        return crate::wav::decode(bytes);
+    }
     if bytes.starts_with(b"OggS") {
         let (channels, rate, samples) = crate::vorbis::decode_ogg(bytes)?;
         return Ok(Decoded {

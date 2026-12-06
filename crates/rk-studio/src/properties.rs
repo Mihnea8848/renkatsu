@@ -34,6 +34,9 @@ const ANGLE: f32 = 0.5;
 pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     let t = &k.t;
     let Some(before) = st.doc.selection().cloned() else {
+        if sound_card_page(ui, k, st) {
+            return;
+        }
         let rect = ui.available_rect_before_wrap();
         ui.painter().text(
             rect.center_top() + Vec2::new(0.0, 40.0),
@@ -1565,6 +1568,118 @@ fn card_rows(
         }
     });
     change.map(|c| (card.id, c))
+}
+
+/// The section of a sound card of the scene.
+pub const SOUND_SECTION: usize = 25;
+
+/// A sound card selected on the Timeline: its sound, where it sits, how
+/// it starts and ends and how loud it plays. Returns whether one is.
+fn sound_card_page(ui: &mut Ui, k: &Look, st: &mut State) -> bool {
+    use crate::timeline::{card_edit, sound};
+    let Some((line, card)) = sound::selected_card(st) else {
+        return false;
+    };
+    let Some(clip) = card.sound.clone() else {
+        return false;
+    };
+    let fps = st.doc.scene().sequence.fps.max(1.0);
+    let seconds = crate::scene_sound::known_seconds(st, &clip.source);
+    let id = Id::new(("rk sound card", card.id));
+    let mut start = card.start;
+    let mut length = card.length;
+    let mut edited = card.clone();
+    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        page_title(ui, k, &card.clip.name, sound::row_glyph(line));
+        if !section(ui, k, st, SOUND_SECTION, line.name()) {
+            return;
+        }
+        row(ui, k, "Sound", None, |ui, rect| {
+            let resp = drop_field(ui, k, rect, id.with("sound"), &card.clip.name);
+            if resp.clicked() {
+                let ctx = ui.ctx().clone();
+                let at = Pos2::new(rect.left(), rect.bottom() + 4.0);
+                sound::open(st, &ctx, Some(line), sound::Target::Change(card.id), at, rect);
+            }
+            if let crate::sequence::SoundSource::File(file) = &clip.source {
+                resp.on_hover_text(file);
+            }
+        });
+        for (name, value, least) in [("Start", &mut start, 0.0), ("Length", &mut length, 1.0)] {
+            row(ui, k, name, None, |ui, rect| {
+                let mut frames = (*value * fps).round();
+                let was = frames;
+                let field = rect.with_max_x(rect.left() + 76.0);
+                widgets::number_to(ui, k, field, id.with(name), &mut frames, Marker::None, true, 0.25, 0);
+                if frames != was {
+                    *value = frames.max(least) / fps;
+                }
+            });
+        }
+        let past = seconds.map_or(card.clip_in + card.length, |s| s.max(card.clip_in));
+        row(ui, k, "Start offset", None, |ui, rect| {
+            widgets::slider(
+                ui,
+                k,
+                rect,
+                id.with("clip in"),
+                &mut edited.clip_in,
+                (0.0, past),
+                FINE,
+                2,
+            );
+        });
+        let sound = edited.sound.as_mut().expect("a sound card");
+        row(ui, k, "At the end", None, |ui, rect| {
+            widgets::checkbox(ui, k, rect, id.with("loop"), &mut sound.looping, "Start over");
+        });
+        row(ui, k, "Volume", None, |ui, rect| {
+            let mut percent = (sound.volume * 100.0).round();
+            widgets::slider(ui, k, rect, id.with("volume"), &mut percent, (0.0, 100.0), 0.5, 0);
+            sound.volume = (percent / 100.0).clamp(0.0, 1.0);
+        });
+        for (name, value) in [("Fade in", &mut edited.blend_in), ("Fade out", &mut sound.fade_out)] {
+            row(ui, k, name, None, |ui, rect| {
+                let mut frames = (*value * fps).round();
+                let was = frames;
+                let field = rect.with_max_x(rect.left() + 76.0);
+                widgets::number_to(ui, k, field, id.with(name), &mut frames, Marker::None, true, 0.25, 0);
+                if frames != was {
+                    *value = (frames.max(0.0) / fps).min(card.length);
+                }
+            });
+        }
+        row(ui, k, "Mute", None, |ui, rect| {
+            widgets::checkbox(ui, k, rect, id.with("mute"), &mut edited.off, "Silent");
+        });
+        section_end(ui, k);
+    });
+    let moved = start != card.start || length != card.length;
+    if edited == card && !moved {
+        return true;
+    }
+    let held = ui.input(|i| i.pointer.any_down());
+    let mut sequence = st.doc.scene().sequence.clone();
+    if let Some(found) = sequence
+        .tracks
+        .iter_mut()
+        .flat_map(|t| &mut t.cards)
+        .find(|c| c.id == card.id)
+    {
+        found.clip_in = edited.clip_in.max(0.0);
+        found.blend_in = edited.blend_in;
+        found.off = edited.off;
+        found.sound = edited.sound.clone();
+    }
+    if start != card.start {
+        card_edit::move_to(&mut sequence, card.id, start);
+    }
+    if length != card.length {
+        card_edit::set_length(&mut sequence, card.id, length);
+    }
+    sequence.tidy();
+    st.doc.edit_sequence(sequence, held);
+    true
 }
 
 /// The Accessories section's rows: all on or off, the Accessory States

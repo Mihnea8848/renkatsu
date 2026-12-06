@@ -50,6 +50,7 @@ mod profile;
 mod project;
 mod properties;
 mod scene;
+mod scene_sound;
 mod selector;
 mod self_update;
 mod sequence;
@@ -1269,6 +1270,7 @@ impl eframe::App for Studio {
             self.scripted_pointer(raw_input);
         }
         voices::swallow_outside(&mut self.state, egui::Popup::is_any_open(ctx), raw_input);
+        timeline::sound::swallow_outside(&mut self.state, egui::Popup::is_any_open(ctx), raw_input);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

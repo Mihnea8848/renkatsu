@@ -163,6 +163,8 @@ pub enum Command {
     MapLibrary,
     /// Pick a map file and copy it into the project.
     ImportMapFile,
+    /// Pick a WAV or Ogg file and copy it into the project's sounds.
+    ImportSoundFile,
     /// Give the selected character an animation, or take its animation
     /// off.
     Animate(Option<crate::scene::Animation>),
@@ -534,11 +536,13 @@ pub struct State {
     pub cues: crate::cues::Cues,
     /// The characters' voices.
     pub voices: crate::voices::Voices,
+    /// The scene's own sound rows, as they play.
+    pub scene_sound: crate::scene_sound::SceneSound,
     /// The window's time the sounds were last moved on at.
     audio_at: Option<f64>,
 
     /// Properties sections that are open.
-    pub sections: [bool; 25],
+    pub sections: [bool; 26],
     /// Expression presets: Renkatsu's own, then the plugins' from the game
     /// folder under each plugin's name; read when first shown.
     pub expressions: Option<(Vec<Preset>, Vec<PresetGroup>)>,
@@ -1076,12 +1080,13 @@ impl State {
             audio_devices: None,
             cues: Default::default(),
             voices: Default::default(),
+            scene_sound: Default::default(),
             audio_at: None,
             expressions: None,
             expression_name: String::new(),
             sections: [
                 true, true, true, false, true, true, true, true, true, true, true, true, true, true, true, true, true,
-                true, true, true, true, false, true, true, true,
+                true, true, true, true, false, true, true, true, true,
             ],
             property_tab: 0,
             profiles: Default::default(),
@@ -1365,6 +1370,7 @@ impl State {
             | Command::ImportAnimations
             | Command::ImportAnimationFile
             | Command::ImportMapFile
+            | Command::ImportSoundFile
             | Command::Packages
             | Command::ProjectSelector
             | Command::SetIcon
@@ -1420,6 +1426,7 @@ impl State {
             Command::ImportAnimations => self.importer = Some(crate::anim_import::Importer::new(None)),
             Command::ImportAnimationFile => self.pick(Pick::Animation, None, ctx),
             Command::ImportMapFile => self.pick(Pick::Map, None, ctx),
+            Command::ImportSoundFile => self.pick(Pick::Sound, None, ctx),
             Command::Packages => self.packages.open = true,
             other => self.run(other),
         }
@@ -1563,6 +1570,7 @@ impl State {
             Pick::Project => self.open_or_tell(&path),
             Pick::Animation => self.import_animation_file(&path),
             Pick::Map => self.import_map_file(&path),
+            Pick::Sound => self.import_sound_file(&path),
             Pick::Package => self.packages.picked = Some(path),
             Pick::Icon => {
                 let set = match self.selector.as_mut().and_then(|s| s.icon_for.take()) {
@@ -2389,6 +2397,20 @@ impl State {
         match crate::maps::copy_in(&self.project, path) {
             Ok((_, name)) => self.log.info(format!("Imported the map {name}")),
             Err(e) => self.log.error(format!("The map could not be imported: {e:#}")),
+        }
+    }
+
+    /// Copies a sound file into the project's `Sounds` folder; the sound
+    /// picker, when open, chooses it.
+    pub fn import_sound_file(&mut self, path: &Path) {
+        match crate::scene_sound::import(&self.project, path) {
+            Ok(rel) => {
+                self.log
+                    .info(format!("Imported the sound {}", crate::content::leaf(&rel)));
+                crate::timeline::sound::imported(self, &rel);
+                self.refresh_content();
+            }
+            Err(e) => self.log.error(format!("The sound could not be imported: {e:#}")),
         }
     }
 

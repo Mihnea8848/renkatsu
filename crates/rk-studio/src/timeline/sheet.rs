@@ -100,6 +100,13 @@ pub fn lanes(ui: &Ui, k: &Look, st: &State, span: &Span, lanes: &[(Rect, &Row)],
                     super::cards::bars(ui, st, span, &p, *rect, row.object);
                 }
             }
+            Kind::SoundGroup => {
+                p.rect_filled(*rect, 0.0, Theme::glass(t.header, 150));
+                // Folded, the scene's sound cards as thin bars on its line.
+                if row.open == Some(false) {
+                    super::sound::bars(ui, st, span, &p, *rect);
+                }
+            }
             Kind::Group | Kind::Layer | Kind::Baked => {
                 p.rect_filled(*rect, 0.0, Color32::from_white_alpha(5));
             }
@@ -111,7 +118,7 @@ pub fn lanes(ui: &Ui, k: &Look, st: &State, span: &Span, lanes: &[(Rect, &Row)],
         hair_h(&p, rect.left(), rect.right(), rect.bottom() - 1.0, t.line);
         let y = rect.center().y;
         // The cards are drawn over the lanes, by `cards::draw`.
-        if row.kind == Kind::Clip {
+        if matches!(row.kind, Kind::Clip | Kind::SoundGroup | Kind::SoundLine) {
             continue;
         }
         if row.kind == Kind::Sound {
@@ -498,7 +505,7 @@ fn keys_chosen(st: &mut State) {
 /// frames (Alt copies, and the scale switch scales around the playhead),
 /// a drag from empty time selects in a box, and the right button opens
 /// the keys' menu, with the line picker's items over a Voice row of
-/// `voices` and the empty time's items of the cards over an Animation row
+/// `voices` and the empty time's items of the cards over an Animation or sound row
 /// of `clips`. A box takes in the `cards` it meets as well. `reach` is
 /// how far from a mark's centre counts.
 #[allow(clippy::too_many_arguments)]
@@ -708,7 +715,7 @@ pub fn interact(
                 .map(|key| key.2)
                 .unwrap_or_else(|| (span.frame(pos.x).round() as i32).clamp(0, span.frames));
             let voice = voices.iter().find(|(r, _)| r.contains(pos)).map(|(r, o)| (*o, *r));
-            let clip = clips.iter().find(|(r, _)| r.contains(pos)).map(|(_, o)| *o);
+            let clip = clips.iter().find(|(r, _)| r.contains(pos)).map(|(r, o)| (*o, *r));
             let time = span.frame(pos.x).max(0.0) / span.fps.max(1.0);
             ui.data_mut(|d| d.insert_temp(at, (mark.is_some(), frame, voice, pos)));
             ui.data_mut(|d| d.insert_temp(at.with("clip"), (clip, time)));
@@ -719,9 +726,13 @@ pub fn interact(
         ui.set_min_width(190.0);
         let (on_key, frame, voice, pos): (bool, i32, Option<(ObjectId, Rect)>, Pos2) =
             ui.data(|d| d.get_temp(at)).unwrap_or((false, 0, None, Pos2::ZERO));
-        let (clip, time): (Option<ObjectId>, f32) = ui.data(|d| d.get_temp(at.with("clip"))).unwrap_or((None, 0.0));
-        if let (Some(object), false) = (clip, on_key) {
-            super::cards::empty_items(ui, k, st, object, time);
+        let (clip, time): (Option<(ObjectId, Rect)>, f32) =
+            ui.data(|d| d.get_temp(at.with("clip"))).unwrap_or((None, 0.0));
+        if let (Some((object, lane)), false) = (clip, on_key) {
+            match crate::sequence::SoundRow::of(object) {
+                Some(row) => super::sound::empty_items(ui, k, st, row, time, pos, lane),
+                None => super::cards::empty_items(ui, k, st, object, time),
+            }
             return;
         }
         if let Some((object, lane)) = voice {

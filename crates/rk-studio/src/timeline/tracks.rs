@@ -57,6 +57,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         super::more_menu(ui, k, st);
     });
     super::voice::picker(ui.ctx(), k, st);
+    super::sound::picker(ui.ctx(), k, st);
     super::cards::prune(st);
     depth::sync(st);
     keys(ui, st);
@@ -117,6 +118,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         depth::stepper(ui, k, st, at, id.with("pass"));
     }
     time::scrollbar(ui, k, st, &span, bar, split, id.with("scroll"));
+    super::sound::ease_rows(ui.ctx(), st, id);
     let rows = super::rows(st);
     let lens = depth::lens(st);
     // Rows fold and open with a glide.
@@ -140,7 +142,24 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         .doc
         .selected
         .filter(|id| rows.iter().any(|r| r.object == *id))
+        .or_else(|| rows.iter().map(|r| r.object).find(|o| st.doc.scene().get(*o).is_some()))
         .unwrap_or(rows[0].object);
+    // Only the scene's sound, none of it used: the rows say so beneath.
+    let bare = rows
+        .iter()
+        .all(|r| matches!(r.kind, Kind::SoundGroup | Kind::SoundLine));
+    if bare && rows.len() == 1 {
+        p.text(
+            Pos2::new(
+                below.center().x,
+                below.top() + (below.height() + cells.height(&rows[0])) / 2.0,
+            ),
+            Align2::CENTER_CENTER,
+            "No keys",
+            k.font(),
+            t.text_dim,
+        );
+    }
     let graphed = st.anim.graph;
     // In a card the chosen bone's curves dock under its keys, behind a
     // divider that is dragged to share the height.
@@ -215,6 +234,11 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                             None => drawn.extend(cards::draw(ui, k, st, &span, *rect, row.object)),
                         }
                     }
+                    for (rect, row) in lanes.iter().filter(|(_, r)| r.kind == Kind::SoundLine) {
+                        if let Some(line) = crate::sequence::SoundRow::of(row.object) {
+                            drawn.extend(super::sound::draw(ui, k, st, &span, *rect, line));
+                        }
+                    }
                     cards::links(ui, k, st, &span, &drawn);
                     super::voice::tips(ui, st, &span, &lanes, KEY);
                     let of_kind = |kind: Kind| -> Vec<(Rect, ObjectId)> {
@@ -231,6 +255,8 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                     } else {
                         of_kind(Kind::Clip)
                     };
+                    let mut empties = clips.clone();
+                    empties.extend(of_kind(Kind::SoundLine));
                     let boxes: Vec<(Rect, u32)> = drawn.iter().map(|d| (d.rect, d.id)).collect();
                     let over = Rect::from_min_max(Pos2::new(split + 1.0, below.top()), below.max);
                     sheet::interact(
@@ -244,7 +270,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                         KEY,
                         None,
                         &voices,
-                        &clips,
+                        &empties,
                         &boxes,
                     );
                     cards::interact(ui, k, st, &span, &drawn);
@@ -264,6 +290,17 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                             }),
                     );
                     cards::drop(ui, k, st, &span, &targets);
+                    // A sound from Content lands on a sound row, or on the
+                    // group's line for the Sounds row.
+                    let sounds: Vec<(Rect, crate::sequence::SoundRow)> = lanes
+                        .iter()
+                        .filter_map(|(rect, r)| match r.kind {
+                            Kind::SoundLine => crate::sequence::SoundRow::of(r.object).map(|l| (*rect, l)),
+                            Kind::SoundGroup => Some((*rect, crate::sequence::SoundRow::Sounds)),
+                            _ => None,
+                        })
+                        .collect();
+                    super::sound::drop(ui, k, st, &span, &sounds);
                 }
                 let veil = ui.painter().with_clip_rect(ui.clip_rect());
                 for (rect, dim) in veils {

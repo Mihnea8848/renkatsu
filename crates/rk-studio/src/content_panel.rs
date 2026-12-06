@@ -35,6 +35,7 @@ fn folder_kind(top: &str) -> (Kind, &'static str) {
         project::ANIMATIONS => (Kind::Animation, "This project has no animations yet"),
         project::POSES => (Kind::Pose, "This project has no poses yet"),
         crate::maps::MAPS => (Kind::Map, "This project has no maps yet"),
+        project::SOUNDS => (Kind::Sound, "This project has no sounds yet"),
         "Items" => (Kind::Item, "Not available yet"),
         project::SCENES => (Kind::Scene, "This folder is empty"),
         "Renders" => (Kind::Camera, "This project has no renders yet"),
@@ -107,6 +108,12 @@ fn import_items(ui: &mut Ui, k: &Look, top: &str, asks: &mut Asks) {
             }
             if widgets::menu_item(ui, k, icon::BOOKS, "Import from library", "", true) {
                 asks.commands.push(Command::MapLibrary);
+            }
+            ui.separator();
+        }
+        project::SOUNDS => {
+            if widgets::menu_item(ui, k, icon::FILE, "Import sound here", "", true) {
+                asks.commands.push(Command::ImportSoundFile);
             }
             ui.separator();
         }
@@ -429,6 +436,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                         asks.commands.push(Command::AddMap(map));
                     }
                 }
+            }
+            project::SOUNDS if flat_button(ui, k, Some(icon::FILE), "Import sound", false, false).clicked() => {
+                asks.commands.push(Command::ImportSoundFile);
             }
             _ => {}
         }
@@ -1436,6 +1446,8 @@ fn files(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, kind: Ki
             Kind::Scene.glyph()
         } else if lower.ends_with(".rkpose") {
             Kind::Pose.glyph()
+        } else if crate::scene_sound::is_sound_file(rel) {
+            icon::WAVEFORM
         } else {
             icon::FILE
         };

@@ -31,6 +31,8 @@ pub enum Kind {
     Pose,
     #[allow(dead_code)]
     Script,
+    /// A sound of the scene's own sound rows.
+    Sound,
 }
 
 impl Kind {
@@ -50,6 +52,7 @@ impl Kind {
             Kind::Animation => [0x5c, 0xa8, 0x98],
             Kind::Pose => [0x6c, 0xa0, 0xb4],
             Kind::Script => [0x84, 0x84, 0xc0],
+            Kind::Sound => [0x96, 0x7e, 0xc8],
         };
         Color32::from_rgb(r, g, b)
     }
@@ -73,6 +76,7 @@ impl Kind {
             Kind::Animation => icon::PERSON_SIMPLE_RUN,
             Kind::Pose => icon::PERSON_ARMS_SPREAD,
             Kind::Script => icon::CODE,
+            Kind::Sound => icon::SPEAKER_HIGH,
         }
     }
 
@@ -105,6 +109,7 @@ impl Kind {
             Kind::Animation => "Animation",
             Kind::Pose => "Pose",
             Kind::Script => "Script",
+            Kind::Sound => "Sound",
         }
     }
 }

@@ -38,6 +38,9 @@ pub struct Drawn {
 /// What is known of a card's clip: the clip read for it, else what its
 /// file says of itself.
 pub fn clip_of(st: &State, object: ObjectId, card: &Card) -> Option<Clip> {
+    if card.is_sound() {
+        return sound_clip(card);
+    }
     // A card of keys alone: its layer's length, over and over.
     if card.is_keyed() {
         return card.pass(None).map(|pass| Clip {
@@ -58,6 +61,17 @@ pub fn clip_of(st: &State, object: ObjectId, card: &Card) -> Option<Clip> {
         pass,
         loops: loops || card.clip.force_loop,
         fixed,
+    })
+}
+
+/// What the edits know of a sound card's sound: a pass of one second
+/// that does not start over, so that its clip-in is in seconds and a
+/// trim keeps the sound under the rest of the card.
+pub fn sound_clip(card: &Card) -> Option<Clip> {
+    card.is_sound().then_some(Clip {
+        pass: 1.0,
+        loops: false,
+        fixed: false,
     })
 }
 
@@ -138,8 +152,14 @@ pub fn select(st: &mut State, id: u32, shift: bool) {
         st.anim.cards.insert(id);
     }
     if let Some((object, _)) = st.doc.scene().sequence.card(id) {
-        st.doc.selected = Some(object);
-        st.property_tab = 1;
+        // A sound card is the scene's, not an object's: Properties shows
+        // the card alone.
+        if crate::sequence::SoundRow::of(object).is_some() {
+            st.doc.selected = None;
+        } else {
+            st.doc.selected = Some(object);
+            st.property_tab = 1;
+        }
     }
 }
 
@@ -207,12 +227,12 @@ fn tint(clip: Option<Clip>) -> Color32 {
 }
 
 /// The id a card's eased looks are kept by.
-fn card_id(id: u32) -> Id {
+pub(super) fn card_id(id: u32) -> Id {
     Id::new(("rk timeline card", id))
 }
 
 /// Where a card shows, in frames, eased to where it is.
-fn eased_span(ui: &Ui, card: &Card, fps: f32) -> (f32, f32) {
+pub(super) fn eased_span(ui: &Ui, card: &Card, fps: f32) -> (f32, f32) {
     let id = card_id(card.id);
     let from = widgets::eased(ui.ctx(), id.with("from"), card.start * fps, SETTLE);
     let to = widgets::eased(ui.ctx(), id.with("to"), card.end() * fps, SETTLE);
@@ -221,7 +241,7 @@ fn eased_span(ui: &Ui, card: &Card, fps: f32) -> (f32, f32) {
 
 /// How much a card is drawn wider than it is while it eases to a new
 /// length.
-fn scale_of(card: &Card, from: f32, to: f32, fps: f32) -> f32 {
+pub(super) fn scale_of(card: &Card, from: f32, to: f32, fps: f32) -> f32 {
     (to - from) / (card.length * fps).max(1e-3)
 }
 
@@ -504,14 +524,12 @@ pub fn interact(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, drawn: &[Dra
         let end = ui
             .interact(ends, id.with("end"), Sense::click_and_drag())
             .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
-        // The top of the left edge, where it slants, sets the blend in.
-        let slant = st
-            .doc
-            .scene()
-            .sequence
-            .card(card.id)
-            .map_or(0.0, |(_, c)| c.blend_in * fps * span.px);
-        let slant = slant.min(card.rect.width() * 0.5);
+        // The top of the left edge, where it slants, sets the blend in;
+        // a sound card's top right corner its fade out.
+        let this = st.doc.scene().sequence.card(card.id).map(|(_, c)| c.clone());
+        let sound = this.as_ref().and_then(|c| c.sound.clone());
+        let slant = this.as_ref().map_or(0.0, |c| c.blend_in * fps * span.px);
+        let slant = slant.min(card.rect.width() * if sound.is_some() { 1.0 } else { 0.5 });
         let corner = Rect::from_min_max(
             Pos2::new(card.rect.left() + slant - 3.0, card.rect.top() - 2.0),
             Pos2::new(
@@ -522,12 +540,28 @@ pub fn interact(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, drawn: &[Dra
         let blend = ui
             .interact(corner, id.with("blend"), Sense::click_and_drag())
             .on_hover_cursor(egui::CursorIcon::ResizeNwSe);
-        for (resp, grip) in [
+        let fade = sound.as_ref().map(|s| {
+            let out = (s.fade_out * fps * span.px).min(card.rect.width());
+            let corner = Rect::from_min_max(
+                Pos2::new(card.rect.right() - out - edge - 3.0, card.rect.top() - 2.0),
+                Pos2::new(
+                    card.rect.right() - out + 3.0,
+                    card.rect.top() + card.rect.height() * 0.4,
+                ),
+            );
+            ui.interact(corner, id.with("fade out"), Sense::click_and_drag())
+                .on_hover_cursor(egui::CursorIcon::ResizeNeSw)
+        });
+        let mut grips = vec![
             (&body, Grip::Body),
             (&start, Grip::Start),
             (&end, Grip::End),
             (&blend, Grip::Blend),
-        ] {
+        ];
+        if let Some(fade) = &fade {
+            grips.push((fade, Grip::Fade));
+        }
+        for (resp, grip) in grips {
             if resp.drag_started_by(egui::PointerButton::Primary) {
                 if !st.anim.cards.contains(&card.id) {
                     select(st, card.id, shift);
@@ -538,16 +572,38 @@ pub fn interact(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, drawn: &[Dra
             if resp.clicked() {
                 select(st, card.id, shift);
             }
-            // A double click opens the card in depth.
+            // A double click opens the card in depth; a sound card's
+            // sound in the picker, to change it.
             if resp.double_clicked() {
-                super::depth::open(st, card.id);
+                match &sound {
+                    Some(_) => {
+                        let row = this
+                            .as_ref()
+                            .and_then(|c| st.doc.scene().sequence.card(c.id))
+                            .map(|(o, _)| o);
+                        let ctx = ui.ctx().clone();
+                        super::sound::open(
+                            st,
+                            &ctx,
+                            row.and_then(crate::sequence::SoundRow::of),
+                            super::sound::Target::Change(card.id),
+                            Pos2::new(card.rect.left(), card.rect.bottom()),
+                            card.rect,
+                        );
+                    }
+                    None => super::depth::open(st, card.id),
+                }
             }
             if resp.secondary_clicked() && !st.anim.cards.contains(&card.id) {
                 select(st, card.id, false);
             }
             resp.context_menu(|ui| {
                 ui.set_min_width(200.0);
-                card_items(ui, k, st, card.id);
+                if sound.is_some() {
+                    super::sound::card_items(ui, k, st, card.id, card.rect);
+                } else {
+                    card_items(ui, k, st, card.id);
+                }
             });
         }
     }
@@ -571,7 +627,10 @@ fn begin(st: &mut State, grip: Grip, lead: u32, at: f32, alt: bool) {
         lead,
         ids,
         copy: alt && grip == Grip::Body,
-        stretch: alt && matches!(grip, Grip::Start | Grip::End),
+        // A sound card is never stretched.
+        stretch: alt
+            && matches!(grip, Grip::Start | Grip::End)
+            && sequence.card(lead).is_some_and(|(_, c)| !c.is_sound()),
         ripple: false,
         from: sequence,
         grab: at,

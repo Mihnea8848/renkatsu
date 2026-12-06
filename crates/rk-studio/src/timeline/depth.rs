@@ -119,6 +119,7 @@ pub fn lens_of(open: &Open, card: &Card, pass: Pass, clock: f32, fps: f32) -> Le
         card: Card {
             layer: None,
             clip: card.clip.clone(),
+            sound: None,
             ..*card
         },
         edited: card.layer.is_some(),
@@ -155,6 +156,10 @@ pub fn open(st: &mut State, id: u32) {
     let Some((object, card)) = sequence.card(id).map(|(o, c)| (o, c.clone())) else {
         return;
     };
+    // A sound card has no animation to open.
+    if card.is_sound() {
+        return;
+    }
     if st.anim.open.as_ref().is_some_and(|o| o.card == id) {
         return;
     }
