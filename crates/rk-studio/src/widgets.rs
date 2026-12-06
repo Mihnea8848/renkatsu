@@ -92,6 +92,27 @@ pub fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
         .x
 }
 
+/// One line of text from `pos` (its left end, centred on it vertically),
+/// cut short with an ellipsis where it would pass `room` points. Returns
+/// where it was drawn.
+pub fn elided_text(p: &Painter, pos: Pos2, text: &str, font: FontId, color: Color32, room: f32) -> Rect {
+    if room < 1.0 {
+        return Rect::from_min_size(pos, Vec2::ZERO);
+    }
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping {
+        max_width: room,
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('\u{2026}'),
+    };
+    let galley = p.layout_job(job);
+    let at = Pos2::new(pos.x, (pos.y - galley.size().y / 2.0).round());
+    let rect = Rect::from_min_size(at, galley.size());
+    p.galley(at, galley, color);
+    rect
+}
+
 /// A horizontal line one pixel thick.
 pub fn hair_h(p: &Painter, left: f32, right: f32, y: f32, color: Color32) {
     p.rect_filled(
@@ -1015,9 +1036,11 @@ pub fn check_item(ui: &mut Ui, k: &Look, on: bool, text: &str, keys: &str) -> Re
         valign: egui::Align::Center,
         ..Default::default()
     };
+    // The mark takes the place and size of a menu item's icon, so that
+    // the names of both line up in one menu.
     let mark = if on { k.t.text_bright } else { Color32::TRANSPARENT };
-    job.append(icon::CHECK, 0.0, format(k.icons(12.0), mark));
-    job.append(text, 7.0, format(k.font(), Color32::PLACEHOLDER));
+    job.append(icon::CHECK, 0.0, format(k.icons(14.0), mark));
+    job.append(text, 8.0, format(k.font(), Color32::PLACEHOLDER));
     let mut button = egui::Button::new(job);
     if !keys.is_empty() {
         button = button.shortcut_text(keys);

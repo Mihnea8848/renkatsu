@@ -148,8 +148,10 @@ pub fn lens(st: &State) -> Option<Lens> {
 }
 
 /// Opens a card in depth, or switches to it from another: the panel
-/// shows it alone, the playhead comes into it, and its character is the
-/// one worked on.
+/// shows it alone, the playhead stays where it is when it is inside the
+/// card and comes into it when not, and its character is the one worked
+/// on. A card of keys alone puts the editor in the Pose mode, with
+/// forward kinematics on, so that her bones and their keys show.
 pub fn open(st: &mut State, id: u32) {
     let sequence = &st.doc.scene().sequence;
     let frame = 1.0 / sequence.fps.max(1.0);
@@ -180,7 +182,13 @@ pub fn open(st: &mut State, id: u32) {
     st.anim.card_drag = None;
     st.anim.cards = [id].into_iter().collect();
     st.doc.selected = Some(object);
-    st.solo = None;
+    // A character playing alone hands her time to the scene's playhead.
+    if st.solo.take().is_some() {
+        st.clock = st.solo_time;
+    }
+    if card.is_keyed() {
+        pose_by_hand(st, object);
+    }
     // The playhead comes into the card.
     let end = (card.end() - frame).max(card.start);
     if st.clock < card.start || st.clock > card.end() {
@@ -190,6 +198,24 @@ pub fn open(st: &mut State, id: u32) {
         }
     }
     sync(st);
+}
+
+/// The Pose mode, and forward kinematics on for a character whose pose by
+/// hand has it off: what keying her bones in a card needs.
+fn pose_by_hand(st: &mut State, object: ObjectId) {
+    if let Some(pose) = crate::modes::MODES.iter().position(|m| m.name == "Pose") {
+        if st.mode != pose {
+            st.mode = pose;
+            st.palette_open = true;
+        }
+    }
+    let fk = matches!(
+        st.doc.scene().get(object).map(|o| &o.content),
+        Some(Content::Character { pose_layer: Some(l), .. }) if l.fk_on
+    );
+    if !fk && st.doc.selected == Some(object) {
+        crate::viewport::edit_fk_layer(st, |l| l.fk_on = true);
+    }
 }
 
 /// Goes back to the scene: its time as it was shown, the playhead on a
@@ -275,6 +301,17 @@ pub fn new_animation(st: &mut State, object: ObjectId, t: f32) -> Option<u32> {
     let owner = st.doc.scene().get(object).map(|o| o.name.clone()).unwrap_or_default();
     let id = sequence.put_card(object, &owner, card);
     st.doc.end_gesture();
+    // Forward kinematics comes on in the same step, for her bones' keys
+    // to show and pose her.
+    if let Some(mut her) = st.doc.scene().get(object).cloned() {
+        if let Content::Character { pose_layer, .. } = &mut her.content {
+            let layer = pose_layer.get_or_insert_with(Default::default);
+            if !layer.fk_on {
+                layer.fk_on = true;
+                st.doc.edit(her, true);
+            }
+        }
+    }
     st.doc.edit_sequence(sequence, false);
     st.clock = t;
     if st.playback != Playback::Paused {
@@ -356,8 +393,11 @@ pub fn strip(ui: &mut Ui, k: &Look, st: &mut State, left: Rect, right: Rect, obj
     let t = &k.t;
     let whole = left.union(right);
     let p = ui.painter().with_clip_rect(whole);
-    p.rect_filled(whole, 0.0, t.header);
-    hair_h(&p, whole.left(), whole.right(), whole.bottom() - 1.0, t.divider);
+    // A tone of its own and a divider under it: the scene's time here, the
+    // card's on the ruler below, never read as one.
+    p.rect_filled(whole, 0.0, t.well);
+    hair_h(&p, whole.left(), whole.right(), whole.bottom() - 2.0, t.divider);
+    hair_h(&p, whole.left(), whole.right(), whole.bottom() - 1.0, t.border);
     if whole.height() < 4.0 {
         return;
     }
@@ -415,7 +455,7 @@ pub fn strip(ui: &mut Ui, k: &Look, st: &mut State, left: Rect, right: Rect, obj
     let end = cards.iter().map(Card::end).fold(sequence.length, f32::max).max(0.1);
     let lane = Rect::from_min_max(
         Pos2::new(right.left() + 8.0, whole.bottom() - STRIP + 5.0),
-        Pos2::new(right.right() - 8.0, whole.bottom() - 6.0),
+        Pos2::new(right.right() - 8.0, whole.bottom() - 7.0),
     );
     if lane.width() < 20.0 {
         return;
@@ -457,14 +497,17 @@ pub fn strip(ui: &mut Ui, k: &Look, st: &mut State, left: Rect, right: Rect, obj
             icon::FILM_REEL
         };
         glyph(&inner, k, Pos2::new(rect.left() + 11.0, y), mark, 11.0, ink);
-        inner.text(
+        let edited = card.layer.as_ref().is_some_and(|l| !l.keys.is_empty()) && rect.width() > 70.0;
+        let room = rect.right() - 4.0 - (rect.left() + 20.0) - if edited { 16.0 } else { 0.0 };
+        widgets::elided_text(
+            &inner,
             Pos2::new(rect.left() + 20.0, y),
-            Align2::LEFT_CENTER,
             &card.clip.name,
             k.small(),
             ink,
+            room,
         );
-        if card.layer.as_ref().is_some_and(|l| !l.keys.is_empty()) && rect.width() > 70.0 {
+        if edited {
             glyph(
                 &inner,
                 k,
@@ -711,6 +754,39 @@ mod tests {
     }
 
     #[test]
+    fn opening_keeps_a_playhead_inside_the_card_and_brings_one_outside_in() {
+        // Inside the card (1 s to 7 s): it stays.
+        let (mut st, her, id) = keyed_scene();
+        st.clock = 5.25;
+        open(&mut st, id);
+        assert_eq!(st.clock, 5.25);
+        close(&mut st);
+        // Before it: to its start.
+        st.clock = 0.5;
+        open(&mut st, id);
+        assert_eq!(st.clock, 1.0);
+        close(&mut st);
+        // Playing alone, her own time is where it was.
+        st.clock = 0.2;
+        st.solo = Some(her);
+        st.solo_time = 3.0;
+        open(&mut st, id);
+        assert_eq!((st.solo, st.clock), (None, 3.0));
+    }
+
+    #[test]
+    fn a_card_of_keys_opens_in_the_pose_mode_with_fk_on() {
+        let (mut st, her, id) = keyed_scene();
+        open(&mut st, id);
+        assert_eq!(crate::modes::MODES[st.mode].name, "Pose");
+        let fk = matches!(
+            st.doc.scene().get(her).map(|o| &o.content),
+            Some(Content::Character { pose_layer: Some(l), .. }) if l.fk_on
+        );
+        assert!(fk);
+    }
+
+    #[test]
     fn edits_in_depth_go_to_the_card_and_undo() {
         let (mut st, her, id) = keyed_scene();
         // A key of the scene, made before the card is opened.
@@ -754,7 +830,9 @@ mod tests {
         assert!(layer_keys(&st, id).is_empty());
         sync(&mut st);
         assert!(st.anim.open.is_some(), "the card is still there");
-        // The card itself undone: the view goes back to the scene.
+        // Forward kinematics, which opening the card of keys switched on,
+        // and the card itself undone: the view goes back to the scene.
+        st.doc.undo();
         st.doc.undo();
         st.doc.undo();
         assert!(st.doc.scene().sequence.card(id).is_none());

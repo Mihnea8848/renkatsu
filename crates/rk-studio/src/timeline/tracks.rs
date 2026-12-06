@@ -25,6 +25,30 @@ const NAMES: f32 = 270.0;
 /// A key's half size.
 const KEY: f32 = 6.5;
 
+/// The least width the bar's search keeps; the bar's other parts give
+/// way first.
+const SEARCH_LEAST: f32 = 150.0;
+
+/// How the bar fits a narrow panel: whether the End and fps captions
+/// show, and whether the loop range, the scale and Graph switches and
+/// Focus sit in the bar or in its ··· menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fit {
+    pub captions: bool,
+    pub tools: bool,
+}
+
+/// How the bar fits `room` points left after the transport, the frame
+/// and the switches, where the tools that may move take `tools`, the
+/// captions `captions` and the rest of the right end `rest`.
+pub fn fit(room: f32, tools: f32, captions: f32, rest: f32) -> Fit {
+    let need = rest + SEARCH_LEAST;
+    Fit {
+        captions: room >= need + tools + captions,
+        tools: room >= need + tools,
+    }
+}
+
 /// Draws the panel.
 pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     toolbar(ui, k, |ui| {
@@ -32,29 +56,42 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         time::frame_field(ui, k, st);
         time::gap(ui, k);
         time::switches(ui, k, st);
-        time::gap(ui, k);
-        time::range_and_marker(ui, k, st);
-        time::gap(ui, k);
-        time::scale_switch(ui, k, st);
-        if icon_button(ui, k, icon::CHART_LINE, st.anim.graph)
-            .on_hover_text("Graph")
-            .clicked()
-        {
-            st.anim.graph = !st.anim.graph;
-        }
-        time::gap(ui, k);
-        if icon_button(ui, k, icon::CROSSHAIR_SIMPLE, st.anim.focus)
-            .on_hover_text("Focus")
-            .clicked()
-        {
-            st.anim.focus = !st.anim.focus;
+        let f = k.field();
+        let space = ui.spacing().item_spacing.x;
+        let divider = 9.0 + space;
+        let range = time::range(st).map_or(0.0, |_| 2.0 * (40.0 + space));
+        let tools = 3.0 * divider + 5.0 * (f + space) + range;
+        let captions = ["End", "fps"]
+            .iter()
+            .map(|c| widgets::text_width(ui, c, k.font()) + 4.0 + space)
+            .sum::<f32>();
+        let rest = (52.0 + 40.0 + 2.0 * space) + divider + 2.0 * (f + space) + space + 8.0;
+        let fits = fit(ui.available_width(), tools, captions, rest);
+        if fits.tools {
+            time::gap(ui, k);
+            time::range_and_marker(ui, k, st);
+            time::gap(ui, k);
+            time::scale_switch(ui, k, st);
+            if icon_button(ui, k, icon::CHART_LINE, st.anim.graph)
+                .on_hover_text("Graph")
+                .clicked()
+            {
+                st.anim.graph = !st.anim.graph;
+            }
+            time::gap(ui, k);
+            if icon_button(ui, k, icon::SELECTION_FOREGROUND, st.anim.focus)
+                .on_hover_text("Focus")
+                .clicked()
+            {
+                st.anim.focus = !st.anim.focus;
+            }
         }
         ui.add_space((ui.available_width() - 420.0).max(4.0));
-        time::length_fields(ui, k, st);
+        time::length_fields(ui, k, st, fits.captions);
         time::gap(ui, k);
-        let room = (ui.available_width() - 2.0 * k.field() - 8.0).max(60.0);
+        let room = (ui.available_width() - 2.0 * f - 8.0).max(60.0);
         time::filter(ui, k, st, room);
-        super::more_menu(ui, k, st);
+        super::more_menu(ui, k, st, !fits.tools);
     });
     super::voice::picker(ui.ctx(), k, st);
     super::sound::picker(ui.ctx(), k, st);
@@ -119,6 +156,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     }
     time::scrollbar(ui, k, st, &span, bar, split, id.with("scroll"));
     super::sound::ease_rows(ui.ctx(), st, id);
+    super::follow_selection(st);
     let rows = super::rows(st);
     let lens = depth::lens(st);
     // Rows fold and open with a glide.
@@ -195,6 +233,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
             .show(ui, |ui| {
                 let mut lanes: Vec<(Rect, &Row)> = Vec::new();
                 let mut veils: Vec<(Rect, f32)> = Vec::new();
+                // Each track's head and how far down its rows reach, for the
+                // head to stay in sight while its rows scroll under it.
+                let mut heads: Vec<(&Row, Rect, f32)> = Vec::new();
                 for row in &rows {
                     let height = (cells.height(row) * row.shown).round();
                     if height < 1.0 {
@@ -202,6 +243,11 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                     }
                     let size = Vec2::new(ui.available_width(), height);
                     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                    if matches!(row.kind, Kind::Object | Kind::SoundGroup) {
+                        heads.push((row, rect, rect.bottom()));
+                    } else if let Some(head) = heads.last_mut() {
+                        head.2 = rect.bottom();
+                    }
                     let away = focused.is_some_and(|f| f != row.object);
                     let dim = widgets::eased_on(ui.ctx(), id.with(("dim", row.object.0)), away, 0.2);
                     if !ui.is_rect_visible(rect) {
@@ -306,6 +352,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                 for (rect, dim) in veils {
                     veil.rect_filled(rect, 0.0, Theme::glass(t.panel, (185.0 * dim) as u8));
                 }
+                sticky_head(ui, k, st, &heads, split, graphed);
             });
     });
     if graphed {
@@ -329,6 +376,31 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     );
     hair_v(&p, split, body.top(), body.bottom(), t.divider);
     time::overlay(ui, k, st, &span, ruler, body.bottom());
+}
+
+/// The head of the track whose rows are scrolled under the top: drawn
+/// again at the top, over them, until its last row pushes it up and away.
+fn sticky_head(ui: &mut Ui, k: &Look, st: &mut State, heads: &[(&Row, Rect, f32)], split: f32, graphed: bool) {
+    let top = ui.clip_rect().top();
+    let Some(&(row, rect, bottom)) = heads
+        .iter()
+        .find(|(_, r, b)| r.top() < top - 0.5 && *b > top + r.height())
+    else {
+        return;
+    };
+    let y = top.min(bottom - rect.height());
+    let pinned = Rect::from_min_size(Pos2::new(rect.left(), y), rect.size());
+    let p = ui.painter().with_clip_rect(ui.clip_rect());
+    p.rect_filled(pinned, 0.0, k.t.panel);
+    if !graphed {
+        let lane = Rect::from_min_max(Pos2::new(split + 1.0, pinned.top()), pinned.max);
+        p.rect_filled(lane, 0.0, Theme::glass(k.t.header, 150));
+    }
+    hair_h(&p, pinned.left(), pinned.right(), pinned.bottom() - 1.0, k.t.divider);
+    let name = Rect::from_min_max(pinned.min, Pos2::new(split, pinned.bottom()));
+    let mut cell = ui.new_child(UiBuilder::new().id_salt("rk timeline sticky head").max_rect(name));
+    cell.set_clip_rect(name.intersect(ui.clip_rect()));
+    super::name_cell(&mut cell, k, st, row, name);
 }
 
 /// The chosen bone's curves under the keys of a card open in depth: a
@@ -394,5 +466,41 @@ fn keys(ui: &Ui, st: &mut State) {
         if let (Some(&id), None) = (chosen.next(), chosen.next()) {
             depth::open(st, id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bar_gives_way_before_its_search_does() {
+        // Tools 200, captions 50, the rest of the right end 200.
+        let all = fit(800.0, 200.0, 50.0, 200.0);
+        assert_eq!(
+            all,
+            Fit {
+                captions: true,
+                tools: true
+            }
+        );
+        // The captions go first, then the tools move to the ··· menu.
+        assert_eq!(
+            fit(560.0, 200.0, 50.0, 200.0),
+            Fit {
+                captions: false,
+                tools: true
+            }
+        );
+        assert_eq!(
+            fit(400.0, 200.0, 50.0, 200.0),
+            Fit {
+                captions: false,
+                tools: false
+            }
+        );
+        // Whatever goes, the search keeps its least width.
+        let room: f32 = 560.0;
+        assert!(room - 200.0 - 200.0 >= SEARCH_LEAST);
     }
 }

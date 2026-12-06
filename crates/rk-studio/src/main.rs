@@ -1628,6 +1628,11 @@ impl Studio {
                     .show_leaf_close_all_buttons(false)
                     .show_leaf_collapse_buttons(false)
                     .show_inside(ui, &mut viewer);
+                let (rects, active) = (
+                    std::mem::take(&mut viewer.tab_rects),
+                    std::mem::take(&mut viewer.active),
+                );
+                panels::spring_tabs(ui.ctx(), &k, &mut self.dock, &rects, &active);
             });
     }
 

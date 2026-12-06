@@ -108,7 +108,7 @@ pub fn lanes(ui: &Ui, k: &Look, st: &State, span: &Span, lanes: &[(Rect, &Row)],
                 }
             }
             Kind::Group | Kind::Layer | Kind::Baked => {
-                p.rect_filled(*rect, 0.0, Color32::from_white_alpha(5));
+                p.rect_filled(*rect, 0.0, Theme::glass(t.header, 110));
             }
             _ if i % 2 == 1 => {
                 p.rect_filled(*rect, 0.0, Color32::from_black_alpha(22));

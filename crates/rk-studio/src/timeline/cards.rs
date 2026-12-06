@@ -25,8 +25,11 @@ const SETTLE: f32 = 0.14;
 const EDGE: f32 = 6.0;
 /// The points within which an edge snaps.
 const REACH: f32 = 8.0;
-/// A card narrower than this shows only its name.
-const NARROW: f32 = 70.0;
+/// The least of a card's name that stays in sight before the marks at
+/// its right end give way.
+const NAME_KEPT: f32 = 36.0;
+/// The room a mark at a card's right end takes.
+const MARK: f32 = 15.0;
 
 /// A card as drawn this frame.
 #[derive(Debug, Clone, Copy)]
@@ -140,7 +143,8 @@ pub fn prune(st: &mut State) {
 
 /// Selects a card: alone, or with Shift added to the selection or taken
 /// out of it. Its character becomes the selected object, and Properties
-/// shows the card.
+/// shows the card: on the page the user is on when that page can, else
+/// on the Animation page.
 pub fn select(st: &mut State, id: u32, shift: bool) {
     if shift {
         if !st.anim.cards.remove(&id) {
@@ -158,7 +162,9 @@ pub fn select(st: &mut State, id: u32, shift: bool) {
             st.doc.selected = None;
         } else {
             st.doc.selected = Some(object);
-            st.property_tab = 1;
+            if !crate::properties::shows_cards(st) {
+                st.property_tab = crate::properties::ANIMATION_PAGE;
+            }
         }
     }
 }
@@ -245,13 +251,66 @@ pub(super) fn scale_of(card: &Card, from: f32, to: f32, fps: f32) -> f32 {
     (to - from) / (card.length * fps).max(1e-3)
 }
 
-/// "×3", or "×2.5" for a part pass.
-fn times(repeats: f32) -> String {
-    if (repeats - repeats.round()).abs() < 0.05 {
-        format!("\u{00d7}{}", repeats.round() as i32)
-    } else {
-        format!("\u{00d7}{repeats:.1}")
+/// "×3", or "×2.5" and "×2.25" for a part pass: two places at most, as
+/// Properties shows the repeats, and none that end in a nought.
+pub(super) fn times(repeats: f32) -> String {
+    let text = format!("{repeats:.2}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    format!("\u{00d7}{text}")
+}
+
+/// Where the parts of a card's label go along it: the name from `left`,
+/// and from `right` leftwards the repeat label (`times`, its width, when
+/// it has one) then `marks` small marks, each only while the name keeps
+/// `NAME_KEPT` points (or all of itself, when shorter) clear of it.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Label {
+    /// How far the name may run before it is cut short.
+    pub name_room: f32,
+    /// The right end of the repeat label, when it shows.
+    pub times_at: Option<f32>,
+    /// The centre of each mark that shows, in the order given.
+    pub marks: Vec<f32>,
+}
+
+pub(super) fn label_layout(left: f32, right: f32, name_w: f32, times: Option<f32>, marks: usize) -> Label {
+    let kept = left + name_w.min(NAME_KEPT);
+    let mut x = right;
+    let mut times_at = None;
+    let mut shown = Vec::new();
+    let mut room = true;
+    if let Some(w) = times {
+        if x - w - 4.0 >= kept {
+            times_at = Some(x);
+            x -= w + 9.0;
+        } else {
+            room = false;
+        }
     }
+    for _ in 0..marks {
+        if !room || x - MARK + 3.0 < kept {
+            break;
+        }
+        shown.push(x - 5.0);
+        x -= MARK;
+    }
+    // The name runs up to what shows at the right, or to the end.
+    let end = if times_at.is_some() || !shown.is_empty() {
+        x + 2.0
+    } else {
+        right + 3.0
+    };
+    Label {
+        name_room: (end - left).max(0.0),
+        times_at,
+        marks: shown,
+    }
+}
+
+/// How long a pass's notch at the top and at the bottom of a card `height`
+/// high is, so that it stays clear of a name `text` high in its middle.
+pub(super) fn notch_length(height: f32, text: f32) -> f32 {
+    ((height - text) * 0.5 - 1.5).clamp(2.0, 4.0)
 }
 
 /// Draws a character's cards in the lane of her Animation row, and the
@@ -322,6 +381,7 @@ pub fn draw(ui: &Ui, k: &Look, st: &State, span: &Span, lane: Rect, object: Obje
         }
         let scale = scale_of(card, from, to, fps);
         let at_seconds = |s: f32| span.x(from + s * fps * scale);
+        let notch = notch_length(rect.height(), k.small().size);
         // A notch at each pass; where a clip that plays once ends, a line
         // and its last frame held to the card's end.
         let mut repeats = 1.0;
@@ -339,8 +399,8 @@ pub fn draw(ui: &Ui, k: &Look, st: &State, span: &Span, lane: Rect, object: Obje
                     }
                     if s > 0.5 / fps {
                         let x = at_seconds(s);
-                        hair_v(&p, x, rect.top() + 1.0, rect.top() + 5.0, line);
-                        hair_v(&p, x, rect.bottom() - 5.0, rect.bottom() - 1.0, line);
+                        hair_v(&p, x, rect.top() + 1.0, rect.top() + 1.0 + notch, line);
+                        hair_v(&p, x, rect.bottom() - 1.0 - notch, rect.bottom() - 1.0, line);
                     }
                     k_ += 1.0;
                     n_ += 1;
@@ -362,11 +422,12 @@ pub fn draw(ui: &Ui, k: &Look, st: &State, span: &Span, lane: Rect, object: Obje
                 }
             }
         }
-        // The name at the left, what it holds at the right.
+        // The name at the left, what it holds at the right; each end stays
+        // in sight while that end of the card is scrolled off.
         let inner = p.with_clip_rect(rect.shrink2(Vec2::new(2.0, 0.0)).intersect(p.clip_rect()));
         let y = rect.center().y;
-        // The name stays in sight while the card's start is scrolled off.
         let left = (rect.left() + slant + 4.0).max((lane.left() + 2.0).min(rect.right() - 60.0));
+        let right = rect.right().min(lane.right()) - 7.0;
         let mark = if card.is_keyed() {
             icon::DIAMONDS_FOUR
         } else if clip.is_some_and(|c| c.fixed) {
@@ -375,38 +436,43 @@ pub fn draw(ui: &Ui, k: &Look, st: &State, span: &Span, lane: Rect, object: Obje
             icon::FILM_REEL
         };
         glyph(&inner, k, Pos2::new(left + 7.0, y), mark, 12.0, text);
-        let name_end = inner
-            .text(
-                Pos2::new(left + 17.0, y),
-                Align2::LEFT_CENTER,
-                &card.clip.name,
-                k.small(),
-                text,
-            )
-            .right();
-        if rect.width() >= NARROW {
-            let mut x = rect.right() - 7.0;
-            if repeats > 1.05 {
-                let at = inner.text(Pos2::new(x, y), Align2::RIGHT_CENTER, times(repeats), k.small(), text);
-                x = at.left() - 9.0;
-            }
-            let sounds = st.cues.card_points(card.id).is_some();
-            let speaker = if muted_sounds {
-                icon::SPEAKER_SLASH
-            } else {
-                icon::SPEAKER_HIGH
-            };
-            for (has, mark) in [
-                (card.off, icon::EYE_SLASH),
-                (sounds, speaker),
-                (card.layer.is_some(), icon::PENCIL_SIMPLE),
-                (card.group.is_some(), icon::LINK_SIMPLE),
-            ] {
-                if has && x - 8.0 > name_end {
-                    glyph(&inner, k, Pos2::new(x - 5.0, y), mark, 11.0, Theme::glass(text, 190));
-                    x -= 15.0;
-                }
-            }
+        let sounds = st.cues.card_points(card.id).is_some();
+        let speaker = if muted_sounds {
+            icon::SPEAKER_SLASH
+        } else {
+            icon::SPEAKER_HIGH
+        };
+        let marks: Vec<&str> = [
+            (card.off, icon::EYE_SLASH),
+            (sounds, speaker),
+            (card.layer.is_some(), icon::PENCIL_SIMPLE),
+            (card.group.is_some(), icon::LINK_SIMPLE),
+        ]
+        .into_iter()
+        .filter_map(|(has, mark)| has.then_some(mark))
+        .collect();
+        let times_text = (repeats > 1.005).then(|| times(repeats));
+        let width = |s: &str| p.layout_no_wrap(s.to_owned(), k.small(), text).size().x;
+        let label = label_layout(
+            left + 17.0,
+            right,
+            width(&card.clip.name),
+            times_text.as_deref().map(width),
+            marks.len(),
+        );
+        widgets::elided_text(
+            &inner,
+            Pos2::new(left + 17.0, y),
+            &card.clip.name,
+            k.small(),
+            text,
+            label.name_room,
+        );
+        if let (Some(at), Some(t_)) = (label.times_at, &times_text) {
+            inner.text(Pos2::new(at, y), Align2::RIGHT_CENTER, t_, k.small(), text);
+        }
+        for (x, mark) in label.marks.iter().zip(&marks) {
+            glyph(&inner, k, Pos2::new(*x, y), mark, 11.0, Theme::glass(text, 190));
         }
         if chosen > 0.0 {
             let alpha = (255.0 * chosen) as u8;
@@ -500,10 +566,11 @@ pub fn links(ui: &Ui, k: &Look, st: &State, span: &Span, drawn: &[Drawn]) {
 }
 
 /// The pointer's work on the cards drawn: a click selects (Shift adds or
-/// takes out), a double click goes to the card's start, a drag of the
-/// body moves the selected cards (Alt moves copies), a drag of an edge
-/// trims (Alt stretches the speed instead), and the right button opens
-/// the card's menu.
+/// takes out), a double click opens an animation card in depth and
+/// brings a sound card's Properties forward, a drag of the body moves the
+/// selected cards (Alt moves copies), a drag of an edge trims (Alt
+/// stretches the speed instead), a drag of a top corner sets the blend
+/// or the fades, and the right button opens the card's menu.
 pub fn interact(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, drawn: &[Drawn]) {
     let fps = st.doc.scene().sequence.fps.max(1.0);
     let (shift, alt, origin) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt, i.pointer.press_origin()));
@@ -539,7 +606,8 @@ pub fn interact(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, drawn: &[Dra
         );
         let blend = ui
             .interact(corner, id.with("blend"), Sense::click_and_drag())
-            .on_hover_cursor(egui::CursorIcon::ResizeNwSe);
+            .on_hover_cursor(egui::CursorIcon::ResizeNwSe)
+            .on_hover_text(if sound.is_some() { "Fade in" } else { "Blend in" });
         let fade = sound.as_ref().map(|s| {
             let out = (s.fade_out * fps * span.px).min(card.rect.width());
             let corner = Rect::from_min_max(
@@ -551,6 +619,7 @@ pub fn interact(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, drawn: &[Dra
             );
             ui.interact(corner, id.with("fade out"), Sense::click_and_drag())
                 .on_hover_cursor(egui::CursorIcon::ResizeNeSw)
+                .on_hover_text("Fade out")
         });
         let mut grips = vec![
             (&body, Grip::Body),
@@ -572,24 +641,14 @@ pub fn interact(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, drawn: &[Dra
             if resp.clicked() {
                 select(st, card.id, shift);
             }
-            // A double click opens the card in depth; a sound card's
-            // sound in the picker, to change it.
+            // A double click opens the card in depth; a sound card's is
+            // selected and its Properties come forward (its sound changes
+            // from its menu and its Sound field).
             if resp.double_clicked() {
                 match &sound {
                     Some(_) => {
-                        let row = this
-                            .as_ref()
-                            .and_then(|c| st.doc.scene().sequence.card(c.id))
-                            .map(|(o, _)| o);
-                        let ctx = ui.ctx().clone();
-                        super::sound::open(
-                            st,
-                            &ctx,
-                            row.and_then(crate::sequence::SoundRow::of),
-                            super::sound::Target::Change(card.id),
-                            Pos2::new(card.rect.left(), card.rect.bottom()),
-                            card.rect,
-                        );
+                        select(st, card.id, false);
+                        st.show_section = Some(crate::properties::SOUND_SECTION);
                     }
                     None => super::depth::open(st, card.id),
                 }
@@ -1131,7 +1190,15 @@ pub fn empty_items(ui: &mut Ui, k: &Look, st: &mut State, object: ObjectId, t: f
     let name = st.doc.scene().get(object).map(|o| o.name.clone()).unwrap_or_default();
     if gap.is_some() {
         widgets::menu_sub(ui, k, icon::PLUS, "Add animation here", |ui| {
-            if let Some(Some(chosen)) = crate::panels::animation_items(ui, k, st, Some(object)) {
+            // With none in the project yet, the way to the library.
+            if st.animations.items.is_empty() {
+                if widgets::menu_item(ui, k, icon::BOOKS, "Import from library", "", true) {
+                    let ctx = ui.ctx().clone();
+                    st.ask(crate::state::Command::ImportAnimations, &ctx);
+                }
+                ui.separator();
+            }
+            if let Some(Some(chosen)) = crate::panels::animation_choices(ui, k, st, Some(object)) {
                 let clip = st
                     .animations
                     .of(&chosen.clip)
@@ -1157,6 +1224,7 @@ pub fn empty_items(ui: &mut Ui, k: &Look, st: &mut State, object: ObjectId, t: f
         }
     } else {
         widgets::menu_item_why(ui, k, icon::PLUS, "Add animation here", "", false, "A card is here");
+        widgets::menu_item_why(ui, k, icon::DIAMONDS_FOUR, "New animation", "", false, "A card is here");
     }
     let mut trial = sequence.clone();
     let (can, why) = match gap {
@@ -1227,4 +1295,62 @@ pub fn sound_marks(st: &State, object: ObjectId) -> Vec<(f32, String)> {
     }
     out.sort_by(|a, b| a.0.total_cmp(&b.0));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeats_read_with_two_places_at_most() {
+        assert_eq!(times(3.0), "\u{00d7}3");
+        assert_eq!(times(2.5), "\u{00d7}2.5");
+        assert_eq!(times(2.25), "\u{00d7}2.25");
+        assert_eq!(times(2.2), "\u{00d7}2.2");
+        assert_eq!(times(2.999), "\u{00d7}3");
+    }
+
+    #[test]
+    fn a_narrow_card_cuts_its_name_and_drops_its_marks_first() {
+        // Room for all: the repeats at the right end, two marks before
+        // them, the name up to the marks.
+        let wide = label_layout(10.0, 300.0, 80.0, Some(20.0), 2);
+        assert_eq!(wide.times_at, Some(300.0));
+        assert_eq!(wide.marks.len(), 2);
+        assert!(wide.name_room >= 80.0);
+        assert!(10.0 + wide.name_room <= wide.marks[1] - 5.0);
+        // Narrow: the marks and then the repeats give way, never the
+        // first points of the name.
+        let narrow = label_layout(10.0, 70.0, 80.0, Some(20.0), 2);
+        assert_eq!(narrow.times_at, Some(70.0));
+        assert!(narrow.marks.is_empty());
+        assert!(10.0 + narrow.name_room <= 70.0 - 20.0);
+        let tight = label_layout(10.0, 50.0, 80.0, Some(20.0), 2);
+        assert_eq!((tight.times_at, tight.marks.len()), (None, 0));
+        // Alone, the name takes the card to its end and is cut there.
+        assert!((tight.name_room - 43.0).abs() < 1e-3);
+        // A short name lets the marks stay closer.
+        let short = label_layout(10.0, 60.0, 20.0, None, 2);
+        assert_eq!(short.marks.len(), 2);
+        assert!(short.marks[1] - 5.0 >= 30.0);
+    }
+
+    #[test]
+    fn the_marks_keep_to_the_visible_end_of_a_card() {
+        // A card that runs past the panel: its right end is the panel's.
+        let rect_right = 2000.0_f32;
+        let lane_right = 800.0_f32;
+        let right = rect_right.min(lane_right) - 7.0;
+        let label = label_layout(100.0, right, 60.0, Some(18.0), 1);
+        assert_eq!(label.times_at, Some(793.0));
+    }
+
+    #[test]
+    fn pass_notches_stay_clear_of_the_name() {
+        // A card 19 points high with a name 11 high in its middle.
+        let notch = notch_length(19.0, 11.0);
+        assert!(1.0 + notch <= (19.0 - 11.0) / 2.0);
+        assert_eq!(notch_length(40.0, 11.0), 4.0);
+        assert_eq!(notch_length(12.0, 11.0), 2.0);
+    }
 }

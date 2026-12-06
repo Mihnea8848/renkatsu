@@ -657,6 +657,9 @@ pub fn handle(ctx: &egui::Context, st: &mut State) {
         return;
     }
     let flying = ctx.input(|i| i.pointer.secondary_down());
+    // An empty search of the sound picker has nothing to undo: undo and
+    // redo go through it to the scene.
+    let undo_through = st.scene_sound.picker.as_ref().is_some_and(|p| p.search.is_empty());
     for (chord, repeat) in presses {
         let def = st.keys.find(chord).filter(|def| {
             // Typing keeps every key but those of the File menu; a held
@@ -667,9 +670,8 @@ pub fn handle(ctx: &egui::Context, st: &mut State) {
             if def.group == Group::Fly || def.action == Action::CancelDrag {
                 return false;
             }
-            (!typing || def.group == Group::File)
-                && (!repeat || matches!(def.action, Action::Undo | Action::Redo))
-                && !(flying && plain)
+            let undo = matches!(def.action, Action::Undo | Action::Redo);
+            (!typing || def.group == Group::File || undo && undo_through) && (!repeat || undo) && !(flying && plain)
         });
         match def {
             Some(def) => {

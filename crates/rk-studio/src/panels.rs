@@ -293,6 +293,59 @@ impl Viewer<'_> {
     }
 }
 
+/// How long something dragged waits over a tab before the tab opens.
+const SPRING: f64 = 0.5;
+
+/// Spring-loaded tabs: something dragged (a file from Content, say) and
+/// held over the tab of a panel that is not shown opens that panel after
+/// a moment, so the drag can go on into it. The tab fills as it waits.
+pub fn spring_tabs(
+    ctx: &egui::Context,
+    k: &Look,
+    dock: &mut DockState<Panel>,
+    rects: &[(Panel, Rect)],
+    active: &[Panel],
+) {
+    let id = egui::Id::new("rk spring tab");
+    let pointer = ctx.input(|i| i.pointer.hover_pos());
+    let dragging = egui::DragAndDrop::has_any_payload(ctx);
+    let over = pointer
+        .filter(|_| dragging)
+        .and_then(|at| {
+            rects
+                .iter()
+                .find(|(panel, r)| r.contains(at) && !active.contains(panel))
+        })
+        .copied();
+    let now = ctx.input(|i| i.time);
+    let waiting: Option<(Panel, f64)> = ctx.data(|d| d.get_temp(id));
+    let since = match (over, waiting) {
+        (Some((panel, _)), Some((was, since))) if was == panel => since,
+        (Some((panel, _)), _) => {
+            ctx.data_mut(|d| d.insert_temp(id, (panel, now)));
+            now
+        }
+        (None, _) => {
+            ctx.data_mut(|d| d.remove::<(Panel, f64)>(id));
+            return;
+        }
+    };
+    let Some((panel, rect)) = over else { return };
+    let along = ((now - since) / SPRING).clamp(0.0, 1.0) as f32;
+    // The tab fills from the left while it waits.
+    let fill = Rect::from_min_max(rect.min, Pos2::new(rect.left() + rect.width() * along, rect.max.y));
+    ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id))
+        .rect_filled(fill, 0.0, crate::theme::Theme::glass(k.t.select, 70));
+    if along >= 1.0 {
+        if let Some(tab) = dock.find_tab(&panel) {
+            let _ = dock.set_active_tab(tab);
+        }
+        ctx.data_mut(|d| d.remove::<(Panel, f64)>(id));
+    } else {
+        ctx.request_repaint();
+    }
+}
+
 /// A row of controls across the top of a panel. Returns its rectangle.
 pub fn toolbar(ui: &mut Ui, k: &Look, add: impl FnOnce(&mut Ui)) -> Rect {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), k.d.row + 10.0), Sense::hover());
@@ -991,6 +1044,28 @@ pub fn animation_items(
     st: &State,
     of: Option<ObjectId>,
 ) -> Option<Option<crate::scene::Animation>> {
+    animation_list(ui, k, st, of, true)
+}
+
+/// The animations as `animation_items` lists them, without its line for
+/// a project that has none: for a menu that offers the way to the
+/// library in its place.
+pub fn animation_choices(
+    ui: &mut Ui,
+    k: &Look,
+    st: &State,
+    of: Option<ObjectId>,
+) -> Option<Option<crate::scene::Animation>> {
+    animation_list(ui, k, st, of, false)
+}
+
+fn animation_list(
+    ui: &mut Ui,
+    k: &Look,
+    st: &State,
+    of: Option<ObjectId>,
+    say_none: bool,
+) -> Option<Option<crate::scene::Animation>> {
     let worn = of
         .and_then(|id| st.doc.scene().sequence.card_for(id, st.clock))
         .map(|c| &c.clip);
@@ -1013,8 +1088,10 @@ pub fn animation_items(
         let _ = widgets::check_item(ui, k, true, &text, "");
     }
     if st.animations.items.is_empty() {
-        ui.separator();
-        ui.label(egui::RichText::new("This project has no animations yet").color(k.t.text_dim));
+        if say_none {
+            ui.separator();
+            ui.label(egui::RichText::new("This project has no animations yet").color(k.t.text_dim));
+        }
         return chosen;
     }
     egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {

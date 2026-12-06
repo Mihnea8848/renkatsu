@@ -24,6 +24,7 @@ pub mod voice;
 use crate::scene::{Content, ObjectId};
 use crate::sequence::{SoundRow, BAKED, SOUND_GROUP, VOICE};
 use crate::state::{Look, State};
+use crate::theme::Theme;
 use crate::widgets::{self, glyph, hair_h};
 use egui::{Color32, Id, Pos2, Rect, Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
@@ -142,6 +143,11 @@ pub struct Anim {
     pub folding: BTreeMap<String, f32>,
     /// The card open in depth: the panel shows it alone, on its clock.
     pub open: Option<depth::Open>,
+    /// The objects whose rows opened as they were selected: they stay
+    /// open, whatever is selected after, until folded by hand.
+    pub met: BTreeSet<ObjectId>,
+    /// The object selected when the rows were last listed.
+    pub was_selected: Option<ObjectId>,
 }
 
 impl Default for Anim {
@@ -173,6 +179,8 @@ impl Default for Anim {
             focus: false,
             folding: BTreeMap::new(),
             open: None,
+            met: BTreeSet::new(),
+            was_selected: None,
         }
     }
 }
@@ -293,6 +301,8 @@ pub struct Row {
     /// How much of its height shows: less than 1 while the row above it
     /// folds or opens.
     pub shown: f32,
+    /// Its height against a row's: less than 1 for an empty sound row.
+    pub thick: f32,
 }
 
 impl Row {
@@ -400,6 +410,21 @@ fn is_open(st: &State, fold: &str, starts: bool) -> bool {
     starts != st.anim.toggled.contains(fold)
 }
 
+/// Before the rows are listed: an object just selected opens her rows,
+/// and they stay open when the selection moves on (to another object, a
+/// sound card or nothing), until her fold is clicked.
+pub fn follow_selection(st: &mut State) {
+    let now = st.doc.selected;
+    if now == st.anim.was_selected {
+        return;
+    }
+    st.anim.was_selected = now;
+    if let Some(id) = now {
+        st.anim.met.insert(id);
+        st.anim.toggled.remove(&id.0.to_string());
+    }
+}
+
 /// The rows of the scene's keys: each object with keys and the selected
 /// character, opened into her clip, its baked keys and the keys by hand,
 /// each layer into the parts of her body and their bones.
@@ -495,8 +520,10 @@ pub fn rows(st: &State) -> Vec<Row> {
             open: None,
             marks: with_voice,
             shown: 1.0,
+            thick: 1.0,
         };
-        let open = is_open(st, &row.fold(), alone || st.doc.selected == Some(id));
+        let starts = alone || st.doc.selected == Some(id) || st.anim.met.contains(&id);
+        let open = is_open(st, &row.fold(), starts);
         row.open = Some(open);
         let folded = if within.is_some() {
             1.0
@@ -528,6 +555,7 @@ pub fn rows(st: &State) -> Vec<Row> {
                 open: None,
                 marks: Vec::new(),
                 shown: 1.0,
+                thick: 1.0,
             });
             let cards = scene.sequence.cards(id);
             if within.is_none() && cards.iter().any(|c| st.cues.card_points(c.id).is_some()) {
@@ -546,6 +574,7 @@ pub fn rows(st: &State) -> Vec<Row> {
                     open: None,
                     marks: Vec::new(),
                     shown: 1.0,
+                    thick: 1.0,
                 });
             }
         }
@@ -561,6 +590,7 @@ pub fn rows(st: &State) -> Vec<Row> {
                 open: None,
                 marks: voice_frames.iter().map(|&f| (f, vec![VOICE.to_owned()])).collect(),
                 shown: 1.0,
+                thick: 1.0,
             });
         }
         // A layer's rows: the parts of the body with any of `list`, each
@@ -583,6 +613,7 @@ pub fn rows(st: &State) -> Vec<Row> {
                     open: None,
                     marks,
                     shown: 1.0,
+                    thick: 1.0,
                 };
                 let open = narrowed || is_open(st, &head.fold(), starts_open && !head.marks.is_empty());
                 head.open = Some(open);
@@ -603,6 +634,7 @@ pub fn rows(st: &State) -> Vec<Row> {
                         open: None,
                         marks: frames(name).into_iter().map(|f| (f, vec![name.clone()])).collect(),
                         shown: unfolded,
+                        thick: 1.0,
                     });
                 }
             }
@@ -632,6 +664,7 @@ pub fn rows(st: &State) -> Vec<Row> {
                 open: None,
                 marks: merged(&mut list.iter().map(|c| &c.1)),
                 shown: 1.0,
+                thick: 1.0,
             };
             let open = is_open(st, &layer.fold(), false);
             layer.open = Some(open);
@@ -654,6 +687,7 @@ pub fn rows(st: &State) -> Vec<Row> {
             open: None,
             marks: all,
             shown: 1.0,
+            thick: 1.0,
         };
         let open = is_open(st, &layer.fold(), true);
         layer.open = Some(open);
@@ -686,22 +720,23 @@ pub fn rows(st: &State) -> Vec<Row> {
             open: None,
             marks: Vec::new(),
             shown: 1.0,
+            thick: 1.0,
         };
         let unfolded = is_open(st, &head.fold(), true);
         head.open = Some(unfolded);
         let folded = opening(&head.fold(), unfolded);
         out.push(head);
-        for (row, on) in SoundRow::ALL.into_iter().zip(sound::wanted(st)) {
-            let comes = st
+        // Each of its rows shows while it is open: thin while empty.
+        for (row, full) in SoundRow::ALL.into_iter().zip(sound::wanted(st)) {
+            if folded <= 0.001 {
+                break;
+            }
+            let full = st
                 .anim
                 .folding
                 .get(&sound::shown_key(row))
                 .copied()
-                .unwrap_or(if on { 1.0 } else { 0.0 });
-            let shown = comes * folded;
-            if shown <= 0.001 {
-                continue;
-            }
+                .unwrap_or(if full { 1.0 } else { 0.0 });
             out.push(Row {
                 kind: Kind::SoundLine,
                 object: row.object(),
@@ -712,7 +747,8 @@ pub fn rows(st: &State) -> Vec<Row> {
                 depth: 1,
                 open: None,
                 marks: Vec::new(),
-                shown,
+                shown: folded,
+                thick: sound::THIN + (1.0 - sound::THIN) * full,
             });
         }
     }
@@ -891,7 +927,7 @@ impl Cells {
         if matches!(row.kind, Kind::Object | Kind::SoundGroup) {
             self.row + 6.0
         } else {
-            self.row
+            (self.row * row.thick).round()
         }
     }
 }
@@ -931,7 +967,7 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
     let p = ui.painter().with_clip_rect(rect);
     let hover = widgets::eased_on(ui.ctx(), id.with("hover"), resp.hovered(), 0.12);
     let rest = match row.kind {
-        Kind::Group | Kind::Layer | Kind::Baked => Color32::from_white_alpha(5),
+        Kind::Group | Kind::Layer | Kind::Baked => Theme::glass(t.header, 110),
         _ => Color32::TRANSPARENT,
     };
     let fill = match row.kind {
@@ -963,7 +999,7 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
     // A clip under its baked keys plays no more, and goes dim.
     let replaced = matches!(row.kind, Kind::Clip | Kind::Sound) && row_replaced(st, row.object);
     let (text, faint) = if on {
-        (Color32::WHITE, Color32::from_white_alpha(190))
+        (t.text_bright, Theme::glass(t.text_bright, 190))
     } else if replaced {
         (t.text_dim, t.text_dim)
     } else if head {
@@ -1075,11 +1111,7 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
         Kind::Voice => handled = voice::row_buttons(ui, k, st, row, rect, id, slot),
         Kind::SoundGroup | Kind::SoundLine => {
             let line = SoundRow::of(row.object);
-            let tip = if line.is_some() {
-                "Add sound at end"
-            } else {
-                "Add sound"
-            };
+            let tip = if line.is_some() { "Add at end" } else { "Add sound" };
             if row_button(ui, k, slot(0), id.with("add sound"), icon::PLUS, false, tip) {
                 let target = match line {
                     Some(_) => sound::Target::Next,
@@ -1223,38 +1255,23 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
             })
         }
         Kind::Voice => resp.context_menu(|ui| voice::row_items(ui, k, st, object, rect)),
+        // A row adds at the playhead or at its end; the group, the same
+        // for each of its rows.
         Kind::SoundGroup | Kind::SoundLine => resp.context_menu(|ui| {
-            let line = SoundRow::of(object);
-            let at = playhead(st);
-            let fps = st.doc.scene().sequence.fps.max(1.0);
-            let text = format!("Add sound at {}", (at * fps).round() as i32);
-            if widgets::menu_item(ui, k, icon::PLUS, &text, "", true) {
-                let ctx = ui.ctx().clone();
-                sound::open(
-                    st,
-                    &ctx,
-                    line,
-                    sound::Target::At(at),
-                    Pos2::new(rect.right() + 8.0, rect.top()),
-                    rect,
-                );
-                ui.close();
-            }
-            if let Some(line) = line {
-                if widgets::menu_item(ui, k, icon::ARROW_LINE_RIGHT, "Add sound at end", "", true) {
-                    let ctx = ui.ctx().clone();
-                    sound::open(
-                        st,
-                        &ctx,
-                        Some(line),
-                        sound::Target::Next,
-                        Pos2::new(rect.right() + 8.0, rect.top()),
-                        rect,
-                    );
-                    ui.close();
+            let at = Pos2::new(rect.right() + 8.0, rect.top());
+            match SoundRow::of(object) {
+                Some(line) => {
+                    sound_add_items(ui, k, st, line, at, rect);
+                    ui.separator();
+                    sound::row_items(ui, k, st, line);
                 }
-                ui.separator();
-                sound::row_items(ui, k, st, line);
+                None => {
+                    for line in SoundRow::ALL {
+                        widgets::menu_sub(ui, k, sound::row_glyph(line), line.name(), |ui| {
+                            sound_add_items(ui, k, st, line, at, rect);
+                        });
+                    }
+                }
             }
         }),
         Kind::Sound => resp.context_menu(|ui| {
@@ -1282,6 +1299,22 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
         }),
         _ => None,
     };
+}
+
+/// A sound row's ways to add a sound: at the playhead, or after its last
+/// card. `at` and `anchor` place the picker.
+fn sound_add_items(ui: &mut Ui, k: &Look, st: &mut State, line: SoundRow, at: Pos2, anchor: Rect) {
+    let here = playhead(st);
+    for (mark, text, target) in [
+        (icon::PLUS, "Add at playhead", sound::Target::At(here)),
+        (icon::ARROW_LINE_RIGHT, "Add at end", sound::Target::Next),
+    ] {
+        if widgets::menu_item(ui, k, mark, text, "", true) {
+            let ctx = ui.ctx().clone();
+            sound::open(st, &ctx, Some(line), target, at, anchor);
+            ui.close();
+        }
+    }
 }
 
 /// What the keys take from the keyboard while the Timeline has the
@@ -1322,8 +1355,10 @@ pub fn key_action(st: &mut State, action: crate::keymap::Action) -> bool {
     true
 }
 
-/// The ··· menu of a character's keys: baked, saved, loaded and cleared.
-pub fn more_menu(ui: &mut Ui, k: &Look, st: &mut State) {
+/// The ··· menu of a character's keys: baked, saved, loaded and cleared;
+/// with the bar's tools first while the bar is too narrow for them
+/// (`tools`).
+pub fn more_menu(ui: &mut Ui, k: &Look, st: &mut State, tools: bool) {
     let character = st
         .doc
         .selection()
@@ -1344,14 +1379,20 @@ pub fn more_menu(ui: &mut Ui, k: &Look, st: &mut State) {
         rels
     };
     let more = ui
-        .add_enabled_ui(character.is_some(), |ui| {
+        .add_enabled_ui(character.is_some() || tools, |ui| {
             widgets::icon_button(ui, k, icon::DOTS_THREE, false)
         })
         .inner;
-    let Some(id) = character else { return };
     egui::Popup::menu(&more)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
+            if tools {
+                tool_items(ui, k, st);
+                if character.is_some() {
+                    ui.separator();
+                }
+            }
+            let Some(id) = character else { return };
             if widgets::menu_item(ui, k, icon::DIAMONDS_FOUR, "Bake to keys", "", can_bake(st, id)) {
                 bake(st, id);
                 ui.close();
@@ -1380,6 +1421,46 @@ pub fn more_menu(ui: &mut Ui, k: &Look, st: &mut State) {
         });
 }
 
+/// The bar's tools as menu items, for a bar too narrow to hold them: the
+/// loop range, a marker, scaling around the playhead, Graph and Focus.
+fn tool_items(ui: &mut Ui, k: &Look, st: &mut State) {
+    let scene = st.anim.open.is_none();
+    let why = "A card is open";
+    let ranged = time::range(st).is_some();
+    let range = ui
+        .add_enabled_ui(scene, |ui| {
+            widgets::check_item(ui, k, ranged, "Loop range", "").on_disabled_hover_text(why)
+        })
+        .inner;
+    if range.clicked() {
+        let sequence = &st.doc.scene().sequence;
+        let last = frame_of(sequence.length, sequence.fps.max(1.0));
+        let mut changed = sequence.clone();
+        changed.loop_range = if ranged { None } else { Some([0, last]) };
+        st.doc.edit_sequence(changed, false);
+        ui.close();
+    }
+    if widgets::menu_item_why(ui, k, icon::FLAG_PENNANT, "Add marker", "", scene, why) {
+        let here = now(st).round() as i32;
+        time::add_marker(st, here);
+    }
+    let switches = [
+        (st.anim.scale, "Scale around playhead"),
+        (st.anim.graph, "Graph"),
+        (st.anim.focus, "Focus"),
+    ];
+    for (n, (on, name)) in switches.into_iter().enumerate() {
+        if widgets::check_item(ui, k, on, name, "").clicked() {
+            match n {
+                0 => st.anim.scale = !on,
+                1 => st.anim.graph = !on,
+                _ => st.anim.focus = !on,
+            }
+            ui.close();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1397,6 +1478,44 @@ mod tests {
         assert!(clip_replaced(&sequence, id));
         sequence.track_mut(id, "Girl").baked.as_mut().unwrap().on = false;
         assert!(!clip_replaced(&sequence, id));
+    }
+
+    #[test]
+    fn a_character_opened_by_her_selection_stays_open() {
+        use crate::project::Project;
+        use crate::scene::Scene;
+        let mut st = State::new(Project::none(), Scene::new());
+        let her = st.doc.add_character("Her", "Characters/her.png".into());
+        let him = st.doc.add_character("Him", "Characters/him.png".into());
+        let mut sequence = st.doc.scene().sequence.clone();
+        for (id, name) in [(her, "Her"), (him, "Him")] {
+            sequence.put_card(id, name, crate::sequence::Card::keyed(0, 0.0, 1.0, 1.0, "Wave"));
+        }
+        st.doc.edit_sequence(sequence, false);
+        let open = |st: &State, id: ObjectId| {
+            rows(st)
+                .iter()
+                .find(|r| r.kind == Kind::Object && r.object == id)
+                .and_then(|r| r.open)
+        };
+        st.doc.selected = Some(her);
+        follow_selection(&mut st);
+        assert_eq!(open(&st, her), Some(true));
+        // A sound card selected, or nothing: she stays open.
+        st.doc.selected = None;
+        follow_selection(&mut st);
+        assert_eq!(open(&st, her), Some(true));
+        // Another selected: both are open.
+        st.doc.selected = Some(him);
+        follow_selection(&mut st);
+        assert_eq!((open(&st, her), open(&st, him)), (Some(true), Some(true)));
+        // Folded by hand she stays folded, until she is selected again.
+        st.anim.toggled.insert(her.0.to_string());
+        follow_selection(&mut st);
+        assert_eq!(open(&st, her), Some(false));
+        st.doc.selected = Some(her);
+        follow_selection(&mut st);
+        assert_eq!(open(&st, her), Some(true));
     }
 
     #[test]

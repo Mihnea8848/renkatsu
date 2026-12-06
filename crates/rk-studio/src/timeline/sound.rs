@@ -113,12 +113,19 @@ pub struct Item {
     pub category: String,
     pub looping: bool,
     pub volume: f32,
+    /// One of the voice loops of a personality, listed under its name.
+    pub voice: bool,
 }
 
 /// Opens the picker for a row (none: the group's, which follows the
 /// list), beside `anchor` on the screen with its left edge at `at`.
 pub fn open(st: &mut State, ctx: &egui::Context, row: Option<SoundRow>, target: Target, at: Pos2, anchor: Rect) {
-    let last = st.scene_sound.picker.as_ref().map(|p| p.tab);
+    let last = st
+        .scene_sound
+        .picker
+        .as_ref()
+        .map(|p| p.tab)
+        .or(st.scene_sound.last_tab);
     let changed = match target {
         Target::Change(id) => st.doc.scene().sequence.card(id).and_then(|(o, c)| {
             let row = SoundRow::of(o)?;
@@ -152,6 +159,20 @@ pub fn open(st: &mut State, ctx: &egui::Context, row: Option<SoundRow>, target: 
     });
 }
 
+/// The personality whose voice loops a 3D sound category holds: the
+/// first thirty from 41, the later ones where the game's expansions put
+/// them.
+fn personality_of(category: i32) -> Option<usize> {
+    let p = match category {
+        41..=70 => category - 41,
+        88..=91 => category - 58,
+        97..=100 => category - 63,
+        103 => 38,
+        _ => return None,
+    };
+    Some(p as usize)
+}
+
 /// The sounds of a list, in order.
 fn items(st: &mut State, tab: Tab) -> Vec<Item> {
     match tab {
@@ -162,12 +183,13 @@ fn items(st: &mut State, tab: Tab) -> Vec<Item> {
             library
                 .of(list)
                 .map(|s| {
-                    let category = match s.category {
+                    let personality = personality_of(s.category);
+                    let category = match personality {
                         // The voice loops of each personality, by its name.
-                        c @ 41..=79 => crate::profile::PERSONALITIES
-                            .get((c - 41) as usize)
+                        Some(p) => crate::profile::PERSONALITIES
+                            .get(p)
                             .map_or_else(String::new, |n| (*n).to_owned()),
-                        c => library.categories.get(&c).cloned().unwrap_or_default(),
+                        None => library.categories.get(&s.category).cloned().unwrap_or_default(),
                     };
                     Item {
                         source: SoundSource::Game {
@@ -178,6 +200,7 @@ fn items(st: &mut State, tab: Tab) -> Vec<Item> {
                         category,
                         looping: s.looping,
                         volume: s.volume,
+                        voice: personality.is_some(),
                     }
                 })
                 .collect()
@@ -196,6 +219,7 @@ fn items(st: &mut State, tab: Tab) -> Vec<Item> {
                         category: folder,
                         looping: false,
                         volume: 1.0,
+                        voice: false,
                         source: SoundSource::File(rel),
                     }
                 })
@@ -293,25 +317,46 @@ fn place(st: &mut State, row: SoundRow, target: Target, item: &Item) -> Option<u
     made
 }
 
-/// What the picker's place button says.
-fn place_name(target: Target, fps: f32) -> String {
+/// What the picker's place button says, with the playhead at `here`
+/// seconds.
+fn place_name(target: Target, fps: f32, here: f32) -> String {
     match target {
         Target::Next => "Add at end".to_owned(),
+        Target::At(t) if ((t - here) * fps).abs() < 0.5 => "Add at playhead".to_owned(),
         Target::At(t) => format!("Add at {}", (t * fps).round() as i32),
         Target::Change(_) => "Change".to_owned(),
     }
 }
 
+/// What a category of a list is called in the picker: the game's name
+/// for it, but one that is the list's own name reads "General".
+fn category_name(tab: Tab, name: &str) -> String {
+    let list = TABS.iter().find(|(t, _)| *t == tab).map_or("", |(_, n)| *n);
+    if name.is_empty() {
+        SOUNDS.to_owned()
+    } else if name.eq_ignore_ascii_case(list) {
+        "General".to_owned()
+    } else {
+        name.to_owned()
+    }
+}
+
 /// A row of the picker's lists: its name, and its length at the right.
-fn list_row(ui: &mut Ui, k: &Look, text: &str, after: &str, right: &str, on: bool, id: Id) -> (Rect, egui::Response) {
+/// The voice picker's rows are these too.
+pub(super) fn list_row(
+    ui: &mut Ui,
+    k: &Look,
+    text: &str,
+    after: &str,
+    right: &str,
+    on: bool,
+    id: Id,
+) -> (Rect, egui::Response) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), k.d.row), Sense::hover());
     let resp = ui.interact(rect, id, Sense::click());
     let hover = widgets::eased_on(ui.ctx(), id.with("hover"), resp.hovered(), 0.12);
-    let fill = if on {
-        k.t.select
-    } else {
-        Theme::glass(k.t.hover, (255.0 * hover) as u8)
-    };
+    let chosen = widgets::eased_on(ui.ctx(), id.with("on"), on, 0.12);
+    let fill = Theme::glass(k.t.hover, (255.0 * hover) as u8).lerp_to_gamma(k.t.select, chosen);
     ui.painter().rect_filled(rect, k.radius(), fill);
     let (color, dim) = if on {
         (k.t.text_bright, k.t.text)
@@ -348,6 +393,45 @@ fn list_row(ui: &mut Ui, k: &Look, text: &str, after: &str, right: &str, on: boo
         );
     }
     (rect, resp)
+}
+
+/// A row's play mark, which tries its sound: it eases in while the row
+/// is chosen or under the pointer, and lights under the pointer. Gives
+/// the mark's response. `why` greys it with the reason.
+pub(super) fn play_mark(ui: &mut Ui, k: &Look, row: Rect, id: Id, shown: bool, why: Option<&str>) -> egui::Response {
+    let mark = Rect::from_center_size(
+        Pos2::new(row.right() - row.height() / 2.0, row.center().y),
+        Vec2::splat(row.height()),
+    );
+    let play = ui
+        .interact(mark, id.with("try"), Sense::click())
+        .on_hover_text(why.unwrap_or("Try"));
+    let can = why.is_none();
+    let seen = widgets::eased_on(ui.ctx(), id.with("mark"), shown || play.hovered(), 0.12);
+    let lit = widgets::eased_on(ui.ctx(), id.with("mark lit"), can && play.hovered(), 0.12);
+    if lit > 0.0 {
+        ui.painter().rect_filled(
+            mark.shrink(2.0),
+            k.radius(),
+            Theme::glass(k.t.control, (255.0 * lit) as u8),
+        );
+    }
+    if seen > 0.0 {
+        let ink = if can {
+            k.t.text.lerp_to_gamma(k.t.text_bright, lit)
+        } else {
+            k.t.text_dim
+        };
+        glyph(
+            ui.painter(),
+            k,
+            mark.center(),
+            icon::PLAY,
+            12.0,
+            Theme::glass(ink, (255.0 * seen) as u8),
+        );
+    }
+    play
 }
 
 /// A search that changed the list chooses its first sound, unless the
@@ -417,12 +501,17 @@ pub fn picker(ctx: &egui::Context, k: &Look, st: &mut State) {
         return;
     };
     let all = items(st, pk.tab);
+    // The categories, the personalities' voice loops after the rest.
     let mut categories: Vec<String> = Vec::new();
+    let mut voices: Vec<String> = Vec::new();
     for item in &all {
-        if !categories.contains(&item.category) {
-            categories.push(item.category.clone());
+        let list = if item.voice { &mut voices } else { &mut categories };
+        if !list.contains(&item.category) {
+            list.push(item.category.clone());
         }
     }
+    let first_voice = categories.len();
+    categories.extend(voices);
     if pk.category.as_ref().is_none_or(|c| !categories.contains(c)) {
         pk.category = pk
             .chosen
@@ -470,6 +559,8 @@ pub fn picker(ctx: &egui::Context, k: &Look, st: &mut State) {
     let trying = scene_sound::trying(st);
     let first_pass = ctx.cumulative_pass_nr() <= pk.opened + 1;
     let fps = st.doc.scene().sequence.fps.max(1.0);
+    let here = super::playhead(st);
+    let mut search_id = None;
     let id = Id::new("sound picker");
     let size = ctx
         .memory(|m| m.area_rect(id))
@@ -477,7 +568,6 @@ pub fn picker(ctx: &egui::Context, k: &Look, st: &mut State) {
     let screen = ctx.content_rect();
     let bounds = screen.with_max_y(screen.bottom() - k.d.status_height);
     let pos = super::voice::placement(size, pk.at.x, pk.anchor, bounds);
-    let menus_open = egui::Popup::is_any_open(ctx);
     // It eases in where it opens.
     let shown_at = widgets::eased_on(ctx, id.with(("in", pk.opened)), true, 0.15);
     let shown_area = egui::Area::new(id)
@@ -489,14 +579,37 @@ pub fn picker(ctx: &egui::Context, k: &Look, st: &mut State) {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_width(WIDTH);
                 ui.spacing_mut().item_spacing.y = 6.0;
+                // The search, the list to show and the way to bring a file
+                // into the project's sounds, on every list.
                 let (head, _) = ui.allocate_exact_size(Vec2::new(WIDTH, k.field()), Sense::hover());
-                let search_rect = Rect::from_min_size(head.min, Vec2::new(WIDTH - CATEGORIES - 6.0, head.height()));
-                let combo = Rect::from_min_max(Pos2::new(head.right() - CATEGORIES, head.top()), head.max);
+                let import_w = 96.0;
+                let at = Rect::from_min_max(Pos2::new(head.right() - import_w, head.top()), head.max);
+                if widgets::action_button(
+                    ui,
+                    k,
+                    at,
+                    id.with("import"),
+                    Some(icon::DOWNLOAD_SIMPLE),
+                    "Import",
+                    true,
+                )
+                .clicked()
+                {
+                    import = true;
+                }
+                let combo = Rect::from_min_max(
+                    Pos2::new(at.left() - 4.0 - (CATEGORIES - import_w - 4.0).max(120.0), head.top()),
+                    Pos2::new(at.left() - 4.0, head.bottom()),
+                );
+                let search_rect = Rect::from_min_max(head.min, Pos2::new(combo.left() - 6.0, head.bottom()));
                 let mut field = ui.new_child(UiBuilder::new().max_rect(search_rect));
                 let search = widgets::search(&mut field, k, &mut pk.search, "Search", search_rect.width());
-                if first_pass || (!menus_open && !search.has_focus()) {
+                // It takes the keys as it opens; after that only a click
+                // puts them there, so that undo reaches the scene.
+                if first_pass {
                     search.request_focus();
                 }
+                search_id = Some(search.id);
                 let names: Vec<&str> = TABS.iter().map(|(_, n)| *n).collect();
                 let at = TABS.iter().position(|(t, _)| *t == pk.tab).unwrap_or(0);
                 let mut picked = at;
@@ -521,10 +634,26 @@ pub fn picker(ctx: &egui::Context, k: &Look, st: &mut State) {
                     .auto_shrink(false)
                     .show(&mut child, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        for name in &categories {
+                        for (n, name) in categories.iter().enumerate() {
+                            // The personalities' voice loops under a heading
+                            // of their own.
+                            if n == first_voice {
+                                if n > 0 {
+                                    ui.add_space(4.0);
+                                }
+                                let (rect, _) =
+                                    ui.allocate_exact_size(Vec2::new(ui.available_width(), k.d.row), Sense::hover());
+                                ui.painter().text(
+                                    Pos2::new(rect.left() + 8.0, rect.center().y),
+                                    Align2::LEFT_CENTER,
+                                    "Personalities",
+                                    k.small(),
+                                    k.t.text_dim,
+                                );
+                            }
                             let on = wanted.is_empty() && pk.category.as_ref() == Some(name);
-                            let shown_name = if name.is_empty() { SOUNDS } else { name.as_str() };
-                            if list_row(ui, k, shown_name, "", "", on, id.with(("category", name)))
+                            let shown_name = category_name(pk.tab, name);
+                            if list_row(ui, k, &shown_name, "", "", on, id.with(("category", name)))
                                 .1
                                 .clicked()
                             {
@@ -553,31 +682,22 @@ pub fn picker(ctx: &egui::Context, k: &Look, st: &mut State) {
                         for item in &shown {
                             let on = Some(&item.source) == pk.chosen.as_ref();
                             let row_id = id.with(("sound", item.source.key()));
-                            let category = if wanted.is_empty() { "" } else { item.category.as_str() };
+                            let category = if wanted.is_empty() {
+                                String::new()
+                            } else {
+                                category_name(pk.tab, &item.category)
+                            };
                             let next = Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), k.d.row));
                             let length = if ui.is_rect_visible(next) {
                                 length_text(scene_sound::seconds(st, &item.source))
                             } else {
                                 String::new()
                             };
-                            let (rect, resp) = list_row(ui, k, &item.name, category, &length, on, row_id);
+                            let (rect, resp) = list_row(ui, k, &item.name, &category, &length, on, row_id);
                             if on && pk.reveal {
                                 ui.scroll_to_rect(rect, Some(egui::Align::Center));
                             }
-                            let mark = Rect::from_center_size(
-                                Pos2::new(rect.right() - rect.height() / 2.0, rect.center().y),
-                                Vec2::splat(rect.height()),
-                            );
-                            let play = ui
-                                .interact(mark, row_id.with("try"), Sense::click())
-                                .on_hover_text("Try");
-                            if on || resp.hovered() || play.hovered() {
-                                if play.hovered() {
-                                    ui.painter().rect_filled(mark.shrink(2.0), k.radius(), k.t.control);
-                                }
-                                let tint = if play.hovered() { k.t.text_bright } else { k.t.text };
-                                glyph(ui.painter(), k, mark.center(), icon::PLAY, 12.0, tint);
-                            }
+                            let play = play_mark(ui, k, rect, row_id, on || resp.hovered(), None);
                             if resp.clicked() || resp.double_clicked() || play.clicked() {
                                 pk.chosen = Some(item.source.clone());
                             }
@@ -590,26 +710,26 @@ pub fn picker(ctx: &egui::Context, k: &Look, st: &mut State) {
                         }
                     });
                 let (foot, _) = ui.allocate_exact_size(Vec2::new(WIDTH, k.field()), Sense::hover());
-                let w = 120.0;
-                let put = Rect::from_min_size(Pos2::new(foot.right() - w, foot.top()), Vec2::new(w, foot.height()));
+                let w: f32 = 120.0;
+                // The place button is as wide as its longest name, so it
+                // keeps one width as the playhead moves.
+                let name = place_name(pk.target, fps, here);
+                let wide = [name.as_str(), "Add at playhead"]
+                    .iter()
+                    .map(|t| {
+                        ui.painter()
+                            .layout_no_wrap((*t).to_owned(), k.font(), k.t.text)
+                            .size()
+                            .x
+                    })
+                    .fold(0.0, f32::max);
+                let put_w = w.max((wide + 20.0 + 20.0).ceil());
+                let put = Rect::from_min_size(
+                    Pos2::new(foot.right() - put_w, foot.top()),
+                    Vec2::new(put_w, foot.height()),
+                );
                 let test =
                     Rect::from_min_size(Pos2::new(put.left() - 4.0 - w, foot.top()), Vec2::new(w, foot.height()));
-                if pk.tab == Tab::Project {
-                    let at = Rect::from_min_size(foot.min, Vec2::new(w, foot.height()));
-                    if widgets::action_button(
-                        ui,
-                        k,
-                        at,
-                        id.with("import"),
-                        Some(icon::DOWNLOAD_SIMPLE),
-                        "Import",
-                        true,
-                    )
-                    .clicked()
-                    {
-                        import = true;
-                    }
-                }
                 let ready = chosen.is_some();
                 let (mark, text) = if trying {
                     (icon::STOP, "Stop")
@@ -627,7 +747,6 @@ pub fn picker(ctx: &egui::Context, k: &Look, st: &mut State) {
                     Target::Change(_) => icon::SWAP,
                     _ => icon::PLUS,
                 };
-                let name = place_name(pk.target, fps);
                 if widgets::action_button(ui, k, put, id.with("place"), Some(mark), &name, ready).clicked() {
                     place_item = chosen.clone();
                 }
@@ -644,13 +763,15 @@ pub fn picker(ctx: &egui::Context, k: &Look, st: &mut State) {
     if import {
         st.ask(crate::state::Command::ImportSoundFile, ctx);
     }
+    // Added, the card is selected and the picker stays for the next; the
+    // keys go back to the scene, for undo.
     if let Some(item) = place_item {
-        if let Some(made) = place(st, pk.row, pk.target, &item) {
-            if let Target::At(_) = pk.target {
-                pk.target = Target::Change(made);
-            }
+        place(st, pk.row, pk.target, &item);
+        if let Some(search) = search_id {
+            ctx.memory_mut(|m| m.surrender_focus(search));
         }
     }
+    st.scene_sound.last_tab = Some(pk.tab);
     let close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     if close {
         scene_sound::stop_trial(st);
@@ -738,6 +859,7 @@ pub fn draw(ui: &Ui, k: &Look, st: &State, span: &Span, lane: Rect, row: SoundRo
         // Where the sound starts over, or where one played once ends.
         if let Some(seconds) = scene_sound::known_seconds(st, &sound.source).filter(|s| *s > 0.0) {
             let at = |s: f32| span.x(from + s * fps * scale);
+            let notch = cards::notch_length(rect.height(), k.small().size);
             if sound.looping {
                 let room = seconds * fps * span.px;
                 let mut k_ = (card.clip_in / seconds).floor() + 1.0;
@@ -749,8 +871,8 @@ pub fn draw(ui: &Ui, k: &Look, st: &State, span: &Span, lane: Rect, row: SoundRo
                     }
                     if s > 0.5 / fps {
                         let x = at(s);
-                        hair_v(&p, x, rect.top() + 1.0, rect.top() + 5.0, line);
-                        hair_v(&p, x, rect.bottom() - 5.0, rect.bottom() - 1.0, line);
+                        hair_v(&p, x, rect.top() + 1.0, rect.top() + 1.0 + notch, line);
+                        hair_v(&p, x, rect.bottom() - 1.0 - notch, rect.bottom() - 1.0, line);
                     }
                     k_ += 1.0;
                     n += 1;
@@ -768,35 +890,42 @@ pub fn draw(ui: &Ui, k: &Look, st: &State, span: &Span, lane: Rect, row: SoundRo
                 }
             }
         }
+        // The name at the left, its volume and marks at the right, each end
+        // in sight while that end is scrolled off; the name cut short
+        // before them, and they give way before the name does.
         let inner = p.with_clip_rect(rect.shrink2(Vec2::new(2.0, 0.0)).intersect(p.clip_rect()));
         let y = rect.center().y;
         let left =
             (rect.left() + fade_in.min(rect.width() * 0.5) + 4.0).max((lane.left() + 2.0).min(rect.right() - 60.0));
+        let right = (rect.right() - fade_out.min(rect.width() * 0.3)).min(lane.right()) - 7.0;
         glyph(&inner, k, Pos2::new(left + 7.0, y), row_glyph(row), 12.0, text);
-        let name_end = inner
-            .text(
-                Pos2::new(left + 17.0, y),
-                Align2::LEFT_CENTER,
-                &card.clip.name,
-                k.small(),
-                text,
-            )
-            .right();
-        if rect.width() >= 70.0 {
-            let mut x = rect.right() - 7.0 - fade_out.min(rect.width() * 0.3);
-            if (sound.volume - 1.0).abs() > 0.005 {
-                let label = format!("{}%", (sound.volume * 100.0).round() as i32);
-                if x - 30.0 > name_end {
-                    let at = inner.text(Pos2::new(x, y), Align2::RIGHT_CENTER, label, k.small(), text);
-                    x = at.left() - 9.0;
-                }
-            }
-            for (has, mark) in [(card.off, icon::EYE_SLASH), (sound.looping, icon::REPEAT)] {
-                if has && x - 8.0 > name_end {
-                    glyph(&inner, k, Pos2::new(x - 5.0, y), mark, 11.0, Theme::glass(text, 190));
-                    x -= 15.0;
-                }
-            }
+        let volume =
+            ((sound.volume - 1.0).abs() > 0.005).then(|| format!("{}%", (sound.volume * 100.0).round() as i32));
+        let marks: Vec<&str> = [(card.off, icon::EYE_SLASH), (sound.looping, icon::REPEAT)]
+            .into_iter()
+            .filter_map(|(has, mark)| has.then_some(mark))
+            .collect();
+        let width = |s: &str| p.layout_no_wrap(s.to_owned(), k.small(), text).size().x;
+        let label = cards::label_layout(
+            left + 17.0,
+            right,
+            width(&card.clip.name),
+            volume.as_deref().map(width),
+            marks.len(),
+        );
+        widgets::elided_text(
+            &inner,
+            Pos2::new(left + 17.0, y),
+            &card.clip.name,
+            k.small(),
+            text,
+            label.name_room,
+        );
+        if let (Some(at), Some(v)) = (label.times_at, &volume) {
+            inner.text(Pos2::new(at, y), Align2::RIGHT_CENTER, v, k.small(), text);
+        }
+        for (x, mark) in label.marks.iter().zip(&marks) {
+            glyph(&inner, k, Pos2::new(*x, y), mark, 11.0, Theme::glass(text, 190));
         }
         if chosen > 0.0 {
             p.rect_stroke(
@@ -1011,6 +1140,7 @@ pub fn drop(ui: &Ui, k: &Look, st: &mut State, span: &Span, lanes: &[(Rect, Soun
         category: String::new(),
         looping: false,
         volume: 1.0,
+        voice: false,
         source: source.clone(),
     };
     let seconds = scene_sound::seconds(st, &source);
@@ -1066,8 +1196,12 @@ pub fn selected_card(st: &State) -> Option<(SoundRow, Card)> {
     })
 }
 
-/// Which of the sound rows show: those with cards, and all three while a
-/// sound is being chosen or dragged in from Content.
+/// The share of its height an empty sound row keeps.
+pub const THIN: f32 = 0.62;
+
+/// Which of the sound rows show at their full height: those with cards,
+/// and all three while a sound is being chosen or dragged in from
+/// Content. The others show thin.
 pub fn wanted(st: &State) -> [bool; 3] {
     let choosing = st.scene_sound.picker.is_some() || st.scene_sound.dragging;
     let sequence = &st.doc.scene().sequence;
@@ -1079,14 +1213,14 @@ pub fn shown_key(row: SoundRow) -> String {
     format!("sound row/{}", row.name())
 }
 
-/// Eases the sound rows in and out as they come and go, before the rows
-/// are listed.
+/// Eases the sound rows between thin and full as they empty and fill,
+/// before the rows are listed.
 pub fn ease_rows(ctx: &egui::Context, st: &mut State, id: Id) {
     st.scene_sound.dragging = dragging_sound(ctx);
     for (row, on) in SoundRow::ALL.into_iter().zip(wanted(st)) {
         let key = shown_key(row);
-        let shown = widgets::eased_on(ctx, id.with(("sound row", key.as_str())), on, 0.18);
-        st.anim.folding.insert(key, shown);
+        let full = widgets::eased_on(ctx, id.with(("sound row", key.as_str())), on, 0.18);
+        st.anim.folding.insert(key, full);
     }
 }
 
@@ -1101,6 +1235,22 @@ mod tests {
     use super::*;
     use crate::sequence::Sequence;
 
+    #[test]
+    fn every_personality_has_its_voice_loops_category() {
+        assert_eq!(personality_of(41), Some(0));
+        assert_eq!(personality_of(70), Some(29));
+        assert_eq!(personality_of(88), Some(30));
+        assert_eq!(personality_of(91), Some(33));
+        assert_eq!(personality_of(97), Some(34));
+        assert_eq!(personality_of(100), Some(37));
+        assert_eq!(personality_of(103), Some(38));
+        assert_eq!(personality_of(40), None);
+        assert_eq!(personality_of(-1), None);
+        assert_eq!(personality_of(80), None);
+        let last = crate::profile::PERSONALITIES.len() - 1;
+        assert_eq!(crate::profile::PERSONALITIES[last], "Meticulous");
+    }
+
     fn item(looping: bool) -> Item {
         Item {
             source: SoundSource::Game {
@@ -1111,6 +1261,7 @@ mod tests {
             category: String::new(),
             looping,
             volume: 0.8,
+            voice: false,
         }
     }
 
@@ -1144,11 +1295,62 @@ mod tests {
         assert_eq!((card.start, card.clip.name.as_str()), (0.0, "bell"));
     }
 
+    fn state() -> State {
+        State::new(crate::project::Project::none(), crate::scene::Scene::new())
+    }
+
+    #[test]
+    fn a_rows_plus_opens_its_list_and_the_groups_the_last_one() {
+        let mut st = state();
+        let ctx = egui::Context::default();
+        let at = (Pos2::ZERO, Rect::NOTHING);
+        open(&mut st, &ctx, Some(SoundRow::Music), Target::Next, at.0, at.1);
+        assert_eq!(st.scene_sound.picker.as_ref().unwrap().tab, Tab::Game(List::Music));
+        open(&mut st, &ctx, Some(SoundRow::Ambience), Target::Next, at.0, at.1);
+        assert_eq!(st.scene_sound.picker.as_ref().unwrap().tab, Tab::Game(List::Ambience));
+        // Closed on the project's list, the group's + opens on it again.
+        st.scene_sound.picker = None;
+        st.scene_sound.last_tab = Some(Tab::Project);
+        open(&mut st, &ctx, None, Target::At(0.0), at.0, at.1);
+        let pk = st.scene_sound.picker.as_ref().unwrap();
+        assert_eq!((pk.tab, pk.row, pk.free), (Tab::Project, SoundRow::Sounds, true));
+        // With no list shown yet, the effects.
+        st.scene_sound.picker = None;
+        st.scene_sound.last_tab = None;
+        open(&mut st, &ctx, None, Target::At(0.0), at.0, at.1);
+        assert_eq!(st.scene_sound.picker.as_ref().unwrap().tab, Tab::Game(List::Effects));
+    }
+
+    #[test]
+    fn adding_selects_the_new_card_and_the_next_add_goes_after_it() {
+        let mut st = state();
+        let target = Target::At(0.0);
+        let first = place(&mut st, SoundRow::Sounds, target, &item(false)).unwrap();
+        assert_eq!(st.anim.cards.iter().copied().collect::<Vec<_>>(), vec![first]);
+        // The button still adds, at the same place: after the card there.
+        assert_eq!(place_name(target, 30.0, 0.0), "Add at playhead");
+        let second = place(&mut st, SoundRow::Sounds, target, &item(false)).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(st.anim.cards.iter().copied().collect::<Vec<_>>(), vec![second]);
+        let sequence = &st.doc.scene().sequence;
+        assert!(sequence.card(second).unwrap().1.start >= sequence.card(first).unwrap().1.end() - 1e-4);
+        // Each add is a step of its own.
+        st.doc.undo();
+        assert!(st.doc.scene().sequence.card(second).is_none());
+        assert!(st.doc.scene().sequence.card(first).is_some());
+    }
+
     #[test]
     fn the_place_button_and_lengths_read_as_they_should() {
-        assert_eq!(place_name(Target::Next, 30.0), "Add at end");
-        assert_eq!(place_name(Target::At(2.0), 30.0), "Add at 60");
-        assert_eq!(place_name(Target::Change(3), 30.0), "Change");
+        assert_eq!(place_name(Target::Next, 30.0, 0.0), "Add at end");
+        assert_eq!(place_name(Target::At(0.0), 30.0, 0.0), "Add at playhead");
+        assert_eq!(place_name(Target::At(2.0), 30.0, 2.0), "Add at playhead");
+        assert_eq!(place_name(Target::At(2.0), 30.0, 0.0), "Add at 60");
+        assert_eq!(place_name(Target::Change(3), 30.0, 0.0), "Change");
+        // A category named as its list is the list's general one.
+        assert_eq!(category_name(Tab::Game(List::Effects), "Effects"), "General");
+        assert_eq!(category_name(Tab::Game(List::Effects), "Pure"), "Pure");
+        assert_eq!(category_name(Tab::Project, ""), SOUNDS);
         assert_eq!(length_text(Some(5.04)), "5.0 s");
         assert_eq!(length_text(Some(125.0)), "2:05");
         assert_eq!(length_text(None), "");

@@ -10,8 +10,8 @@ use crate::scene::ObjectId;
 use crate::sequence::VOICE;
 use crate::state::{Look, State};
 use crate::voices::{Picker, Target};
-use crate::widgets::{self, glyph};
-use egui::{Align2, Id, Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
+use crate::widgets;
+use egui::{Id, Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
 use egui_phosphor::regular as icon;
 use rk_chara::voices::{category_label, Repeat, VoiceLine};
 
@@ -263,51 +263,9 @@ pub fn tips(ui: &mut Ui, st: &State, span: &Span, lanes: &[(Rect, &Row)], reach:
     }
 }
 
-/// A row of the picker's lists: a name, a dim word after it and a dim
-/// one at its right, filled while chosen or under the pointer.
+/// A row of the picker's lists: the sound picker's, eased as they are.
 fn list_row(ui: &mut Ui, k: &Look, text: &str, after: &str, right: &str, on: bool, id: Id) -> (Rect, egui::Response) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), k.d.row), Sense::hover());
-    let resp = ui.interact(rect, id, Sense::click());
-    if on || resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, k.radius(), if on { k.t.select } else { k.t.hover });
-    }
-    let (color, dim) = if on {
-        (k.t.text_bright, k.t.text)
-    } else {
-        (k.t.text, k.t.text_dim)
-    };
-    let p = ui.painter();
-    // The right end leaves room for a play mark.
-    let mut end = rect.right() - rect.height() - 4.0;
-    if !right.is_empty() {
-        let at = p.text(
-            Pos2::new(end, rect.center().y),
-            Align2::RIGHT_CENTER,
-            right,
-            k.small(),
-            dim,
-        );
-        end = at.left() - 8.0;
-    }
-    let names = p.with_clip_rect(Rect::from_min_max(rect.min, Pos2::new(end, rect.bottom())).shrink(1.0));
-    let name = names.text(
-        Pos2::new(rect.left() + 8.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        text,
-        k.font(),
-        color,
-    );
-    if !after.is_empty() {
-        names.text(
-            Pos2::new(name.right() + 8.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            after,
-            k.small(),
-            dim,
-        );
-    }
-    (rect, resp)
+    super::sound::list_row(ui, k, text, after, right, on, id)
 }
 
 /// A line's length as the picker shows it.
@@ -530,24 +488,7 @@ pub fn picker(ctx: &egui::Context, k: &Look, st: &mut State) {
                                 ui.scroll_to_rect(rect, Some(egui::Align::Center));
                             }
                             // Its play mark, under the pointer or while chosen.
-                            let mark = Rect::from_center_size(
-                                Pos2::new(rect.right() - rect.height() / 2.0, rect.center().y),
-                                Vec2::splat(rect.height()),
-                            );
-                            let play = ui
-                                .interact(mark, row_id.with("try"), Sense::click())
-                                .on_hover_text(blocked.unwrap_or("Try"));
-                            if on || resp.hovered() || play.hovered() {
-                                let tint = match (blocked.is_none(), play.hovered()) {
-                                    (false, _) => k.t.text_dim,
-                                    (true, true) => k.t.text_bright,
-                                    (true, false) => k.t.text,
-                                };
-                                if blocked.is_none() && play.hovered() {
-                                    ui.painter().rect_filled(mark.shrink(2.0), k.radius(), k.t.control);
-                                }
-                                glyph(ui.painter(), k, mark.center(), icon::PLAY, 12.0, tint);
-                            }
+                            let play = super::sound::play_mark(ui, k, rect, row_id, on || resp.hovered(), blocked);
                             let wide = ui.painter().layout_no_wrap(label.clone(), k.font(), k.t.text).size().x
                                 > rect.width() - rect.height() - 60.0;
                             if wide && !play.hovered() {

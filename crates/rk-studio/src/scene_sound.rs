@@ -431,6 +431,9 @@ pub struct SceneSound {
     said: HashSet<String>,
     /// The Timeline's sound picker, while it is open.
     pub picker: Option<crate::timeline::sound::Picker>,
+    /// The list the picker showed last, for the Sound group's + to open
+    /// on.
+    pub last_tab: Option<crate::timeline::sound::Tab>,
     /// Whether a sound file is being dragged from Content.
     pub dragging: bool,
 }

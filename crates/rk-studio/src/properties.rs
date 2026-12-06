@@ -467,14 +467,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                         let why = still.or(loops.then_some("The animation loops by itself"));
                         if why.is_none() {
                             row(ui, k, "At the end", why, |ui, rect| {
-                                widgets::checkbox(
-                                    ui,
-                                    k,
-                                    rect,
-                                    id.with("animation loop"),
-                                    &mut p.force_loop,
-                                    "Start over",
-                                );
+                                let mut chosen = usize::from(p.force_loop);
+                                widgets::segmented(ui, k, rect, id.with("animation loop"), &mut chosen, &END_CHOICES);
+                                p.force_loop = chosen == 1;
                             });
                         }
                     }
@@ -1385,6 +1380,8 @@ enum CardChange {
     After(crate::sequence::After),
     SoundFollows(bool),
     StartOver(bool),
+    /// The card's group broken up: each card goes its own way.
+    Ungroup,
 }
 
 impl CardChange {
@@ -1410,6 +1407,7 @@ impl CardChange {
             CardChange::After(after) => each(sequence, &|c| c.after = after),
             CardChange::SoundFollows(on) => each(sequence, &|c| c.sound_follows_speed = on),
             CardChange::StartOver(on) => each(sequence, &|c| c.clip.force_loop = on),
+            CardChange::Ungroup => card_edit::ungroup(sequence, &[id]),
         }
     }
 }
@@ -1542,8 +1540,9 @@ fn card_rows(
     let plays_once = clip.is_some_and(|c| !c.fixed) && clip.is_some_and(|c| !c.loops || card.clip.force_loop);
     if plays_once {
         row(ui, k, "At the end", None, |ui, rect| {
-            let mut on = card.clip.force_loop;
-            widgets::checkbox(ui, k, rect, id.with("start over"), &mut on, "Start over");
+            let mut chosen = usize::from(card.clip.force_loop);
+            widgets::segmented(ui, k, rect, id.with("start over"), &mut chosen, &END_CHOICES);
+            let on = chosen == 1;
             if on != card.clip.force_loop {
                 change = Some(CardChange::StartOver(on));
             }
@@ -1558,6 +1557,26 @@ fn card_rows(
             change = Some(CardChange::After(after));
         }
     });
+    // The cards it moves with: whose they are, and the way to break up.
+    let partners = group_partners(st, card.id);
+    if !partners.is_empty() {
+        row(ui, k, "Group", None, |ui, rect| {
+            let w = widgets::text_width(ui, "Ungroup", k.font()).ceil() + 18.0;
+            let field = rect.with_max_x(rect.right() - w - 4.0);
+            let names = partners.join(", ");
+            widgets::value_box(ui, k, field, &names);
+            let button = rect.with_min_x(field.right() + 4.0);
+            let resp = ui.interact(button, id.with("ungroup"), Sense::click());
+            let lit = widgets::eased_on(ui.ctx(), id.with("ungroup lit"), resp.hovered(), 0.12);
+            ui.painter()
+                .rect_filled(button, k.radius(), k.t.control.lerp_to_gamma(k.t.hover, lit));
+            ui.painter()
+                .text(button.center(), Align2::CENTER_CENTER, "Ungroup", k.font(), k.t.text);
+            if resp.clicked() {
+                change = Some(CardChange::Ungroup);
+            }
+        });
+    }
     let sounds = st.cues.card_points(card.id).is_some();
     let quiet = (!sounds).then_some("The animation has no sounds");
     row(ui, k, "Sounds", quiet, |ui, rect| {
@@ -1573,8 +1592,75 @@ fn card_rows(
 /// The section of a sound card of the scene.
 pub const SOUND_SECTION: usize = 25;
 
+/// The place of a character's Animation page, which holds the Card box.
+pub const ANIMATION_PAGE: usize = 1;
+
+/// Whether Properties shows a card selected on the Timeline where it is:
+/// on the Animation page, or with a search, which shows every page.
+pub fn shows_cards(st: &State) -> bool {
+    st.property_tab == ANIMATION_PAGE || !st.property_search.trim().is_empty()
+}
+
+/// The names of the characters whose cards are in a card's group, but
+/// its own; none for a card in no group.
+pub fn group_partners(st: &State, id: u32) -> Vec<String> {
+    let sequence = &st.doc.scene().sequence;
+    let Some((owner, card)) = sequence.card(id) else {
+        return Vec::new();
+    };
+    if card.group.is_none() {
+        return Vec::new();
+    }
+    let mut names = Vec::new();
+    for other in sequence.with_group(id) {
+        let Some((who, _)) = sequence.card(other) else { continue };
+        if who == owner {
+            continue;
+        }
+        let name = st.doc.scene().get(who).map(|o| o.name.clone()).unwrap_or_default();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// What a card does at the end of its clip or sound: it stops there, or
+/// starts over.
+const END_CHOICES: [&str; 2] = ["Stop", "Loop"];
+
+/// A time as a whole number of frames in a short field. Gives the frames
+/// typed or dragged to, when they changed.
+fn frames_field(ui: &mut Ui, k: &Look, rect: Rect, id: Id, seconds: f32, fps: f32) -> Option<f32> {
+    let mut frames = frames_of(seconds, fps);
+    let was = frames;
+    let field = rect.with_max_x(rect.left() + 76.0);
+    widgets::number_to(ui, k, field, id, &mut frames, Marker::None, true, 0.25, 0);
+    (frames != was).then_some(frames)
+}
+
+/// Seconds as the whole frames a field shows.
+fn frames_of(seconds: f32, fps: f32) -> f32 {
+    (seconds * fps).round()
+}
+
+/// A percentage from 0 to 100 as a slider, "%" after its number, as the
+/// scene's volumes show it.
+fn percent_slider(ui: &mut Ui, k: &Look, rect: Rect, id: Id, percent: &mut f32) {
+    let track = rect.with_max_x(rect.right() - 14.0);
+    label(
+        ui.painter(),
+        k,
+        Pos2::new(track.right() + 3.0, rect.center().y),
+        "%",
+        k.t.text_dim,
+    );
+    widgets::slider(ui, k, track, id, percent, (0.0, 100.0), 0.5, 0);
+}
+
 /// A sound card selected on the Timeline: its sound, where it sits, how
-/// it starts and ends and how loud it plays. Returns whether one is.
+/// it starts and ends and how loud it plays, every time in frames.
+/// Returns whether one is.
 fn sound_card_page(ui: &mut Ui, k: &Look, st: &mut State) -> bool {
     use crate::timeline::{card_edit, sound};
     let Some((line, card)) = sound::selected_card(st) else {
@@ -1589,9 +1675,24 @@ fn sound_card_page(ui: &mut Ui, k: &Look, st: &mut State) -> bool {
     let mut start = card.start;
     let mut length = card.length;
     let mut edited = card.clone();
+    let page = [Page {
+        name: line.name(),
+        glyph: sound::row_glyph(line),
+        parts: &[],
+    }];
+    header(
+        ui,
+        k,
+        st,
+        sound::row_glyph(line),
+        "Sound card",
+        sound::tint(),
+        &card.clip.name,
+        &page,
+    );
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        page_title(ui, k, &card.clip.name, sound::row_glyph(line));
-        if !section(ui, k, st, SOUND_SECTION, line.name()) {
+        page_title(ui, k, line.name(), sound::row_glyph(line));
+        if !section(ui, k, st, SOUND_SECTION, "Card") {
             return;
         }
         row(ui, k, "Sound", None, |ui, rect| {
@@ -1605,52 +1706,42 @@ fn sound_card_page(ui: &mut Ui, k: &Look, st: &mut State) -> bool {
                 resp.on_hover_text(file);
             }
         });
-        for (name, value, least) in [("Start", &mut start, 0.0), ("Length", &mut length, 1.0)] {
+        // Where it starts, how long it is and where in its sound it
+        // starts, in frames as the rest.
+        let past = seconds.map_or(card.clip_in + card.length, |s| s.max(card.clip_in));
+        for (name, value, least, most) in [
+            ("Start", &mut start, 0.0, f32::MAX),
+            ("Length", &mut length, 1.0, f32::MAX),
+            ("Start offset", &mut edited.clip_in, 0.0, (past * fps).round()),
+        ] {
             row(ui, k, name, None, |ui, rect| {
-                let mut frames = (*value * fps).round();
-                let was = frames;
-                let field = rect.with_max_x(rect.left() + 76.0);
-                widgets::number_to(ui, k, field, id.with(name), &mut frames, Marker::None, true, 0.25, 0);
-                if frames != was {
-                    *value = frames.max(least) / fps;
+                if let Some(frames) = frames_field(ui, k, rect, id.with(name), *value, fps) {
+                    *value = frames.clamp(least, most) / fps;
                 }
             });
         }
-        let past = seconds.map_or(card.clip_in + card.length, |s| s.max(card.clip_in));
-        row(ui, k, "Start offset", None, |ui, rect| {
-            widgets::slider(
-                ui,
-                k,
-                rect,
-                id.with("clip in"),
-                &mut edited.clip_in,
-                (0.0, past),
-                FINE,
-                2,
-            );
-        });
         let sound = edited.sound.as_mut().expect("a sound card");
         row(ui, k, "At the end", None, |ui, rect| {
-            widgets::checkbox(ui, k, rect, id.with("loop"), &mut sound.looping, "Start over");
+            let mut chosen = usize::from(sound.looping);
+            widgets::segmented(ui, k, rect, id.with("loop"), &mut chosen, &END_CHOICES);
+            sound.looping = chosen == 1;
         });
         row(ui, k, "Volume", None, |ui, rect| {
             let mut percent = (sound.volume * 100.0).round();
-            widgets::slider(ui, k, rect, id.with("volume"), &mut percent, (0.0, 100.0), 0.5, 0);
+            percent_slider(ui, k, rect, id.with("volume"), &mut percent);
             sound.volume = (percent / 100.0).clamp(0.0, 1.0);
         });
         for (name, value) in [("Fade in", &mut edited.blend_in), ("Fade out", &mut sound.fade_out)] {
             row(ui, k, name, None, |ui, rect| {
-                let mut frames = (*value * fps).round();
-                let was = frames;
-                let field = rect.with_max_x(rect.left() + 76.0);
-                widgets::number_to(ui, k, field, id.with(name), &mut frames, Marker::None, true, 0.25, 0);
-                if frames != was {
+                if let Some(frames) = frames_field(ui, k, rect, id.with(name), *value, fps) {
                     *value = (frames.max(0.0) / fps).min(card.length);
                 }
             });
         }
         row(ui, k, "Mute", None, |ui, rect| {
-            widgets::checkbox(ui, k, rect, id.with("mute"), &mut edited.off, "Silent");
+            let side = rect.height().min(18.0);
+            let mark = Rect::from_min_size(rect.min, Vec2::new(side, rect.height()));
+            widgets::checkbox(ui, k, mark, id.with("mute"), &mut edited.off, "");
         });
         section_end(ui, k);
     });
@@ -4277,5 +4368,43 @@ fn vec3(ui: &mut Ui, k: &Look, rect: Rect, id: Id, values: &mut [f32; 3], speed:
             Vec2::new(w, rect.height()),
         );
         widgets::number(ui, k, cell, id.with(i), value, Marker::Bar(k.t.axis[i]), true, speed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::Project;
+    use crate::scene::Scene;
+    use crate::sequence::Card;
+
+    #[test]
+    fn a_cards_group_row_names_her_partners_and_ungroups() {
+        let mut st = State::new(Project::none(), Scene::new());
+        let her = st.doc.add_character("Her", "Characters/her.png".into());
+        let him = st.doc.add_character("Him", "Characters/him.png".into());
+        let mut sequence = st.doc.scene().sequence.clone();
+        let mine = sequence.put_card(her, "Her", Card::keyed(0, 0.0, 2.0, 2.0, "Hold"));
+        let his = sequence.put_card(him, "Him", Card::keyed(0, 0.0, 2.0, 2.0, "Hold"));
+        st.doc.edit_sequence(sequence, false);
+        assert!(group_partners(&st, mine).is_empty(), "no group, no row");
+        let mut sequence = st.doc.scene().sequence.clone();
+        assert!(crate::timeline::card_edit::group(&mut sequence, &[mine, his], mine));
+        st.doc.edit_sequence(sequence, false);
+        assert_eq!(group_partners(&st, mine), vec!["Him".to_owned()]);
+        assert_eq!(group_partners(&st, his), vec!["Her".to_owned()]);
+        let mut sequence = st.doc.scene().sequence.clone();
+        CardChange::Ungroup.apply(&mut sequence, mine);
+        assert!(sequence.card(mine).unwrap().1.group.is_none());
+        assert!(sequence.card(his).unwrap().1.group.is_none());
+    }
+
+    #[test]
+    fn a_sound_cards_times_are_whole_frames() {
+        // Its start offset is seconds into its sound, shown as frames as
+        // its start and length are.
+        assert_eq!(frames_of(0.5, 30.0), 15.0);
+        assert_eq!(frames_of(1.0 / 30.0 * 7.0, 30.0), 7.0);
+        assert_eq!(frames_of(2.0, 24.0), 48.0);
     }
 }

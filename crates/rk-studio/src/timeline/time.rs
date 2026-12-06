@@ -706,6 +706,11 @@ fn play_and_stop(ui: &mut Ui, k: &Look, st: &mut State) {
 /// changed.
 fn whole(ui: &mut Ui, k: &Look, id: Id, value: i32, width: f32) -> Option<i32> {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, k.field()), Sense::hover());
+    whole_in(ui, k, rect, id, value)
+}
+
+/// A whole number in a field over `rect`, claimed already.
+fn whole_in(ui: &mut Ui, k: &Look, rect: Rect, id: Id, value: i32) -> Option<i32> {
     let mut shown = value as f32;
     widgets::number_to(ui, k, rect, id, &mut shown, widgets::Marker::None, true, 0.25, 0);
     let next = shown.round() as i32;
@@ -736,16 +741,32 @@ pub fn frame_field(ui: &mut Ui, k: &Look, st: &mut State) {
     caption(ui, k, &format!("/ {last}"));
 }
 
-/// The sequence's length in frames and its frames a second.
-pub fn length_fields(ui: &mut Ui, k: &Look, st: &mut State) {
+/// The sequence's length in frames and its frames a second, with their
+/// captions while `captions` (else the fields name themselves on hover).
+pub fn length_fields(ui: &mut Ui, k: &Look, st: &mut State, captions: bool) {
+    // A field and its caption, or its name on hover where there is no
+    // room for the caption.
+    let field = |ui: &mut Ui, id: Id, value: i32, width: f32, name: &str, after: bool| {
+        if captions && !after {
+            caption(ui, k, name);
+        }
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, k.field()), Sense::hover());
+        let next = whole_in(ui, k, rect, id, value);
+        if captions && after {
+            caption(ui, k, name);
+        }
+        if !captions {
+            ui.interact(rect, id.with("name"), Sense::hover()).on_hover_text(name);
+        }
+        next
+    };
     // In a card: the last frame of its pass, which a card of keys alone
     // sets and a clip says.
     if let Some(lens) = super::depth::lens(st) {
-        caption(ui, k, "End");
         let last = super::place(st).last;
         let id = ui.id().with("anim pass end");
         let next = ui
-            .add_enabled_ui(lens.card.is_keyed(), |ui| whole(ui, k, id, last, 52.0))
+            .add_enabled_ui(lens.card.is_keyed(), |ui| field(ui, id, last, 52.0, "End", false))
             .inner;
         if let Some(frames) = next {
             super::depth::set_pass_frames(st, frames);
@@ -755,10 +776,8 @@ pub fn length_fields(ui: &mut Ui, k: &Look, st: &mut State) {
     let sequence = st.doc.scene().sequence.clone();
     let fps = sequence.fps.max(1.0);
     let frames = frame_of(sequence.length, fps);
-    caption(ui, k, "End");
-    let next_frames = whole(ui, k, ui.id().with("anim end"), frames, 52.0);
-    let next_fps = whole(ui, k, ui.id().with("anim fps"), fps.round() as i32, 40.0);
-    caption(ui, k, "fps");
+    let next_frames = field(ui, ui.id().with("anim end"), frames, 52.0, "End", false);
+    let next_fps = field(ui, ui.id().with("anim fps"), fps.round() as i32, 40.0, "fps", true);
     if next_frames.is_some() || next_fps.is_some() {
         let rate = next_fps.unwrap_or(fps.round() as i32).clamp(1, 240) as f32;
         let mut changed = sequence;
