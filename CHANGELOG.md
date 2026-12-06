@@ -6,7 +6,7 @@ Each section is also the text of the matching GitHub release.
 
 ### Added
 
-- Sound: the game's own sounds play, decoded from the game files, with a mixer, scene volumes, and a speaker and volumes in the play controls' menu
+- Sound: the game's own sounds play, decoded from the game files, with a mixer, and a sound switch, volumes and output device in the play controls' menu
 - Animation sound effects, placed by the game's own rules, and a Sound row on the Timeline
 - Voices from CharaStudio's library with lip sync, and a Voice row on the Timeline
 - Breathing that follows the animation's state
@@ -16,6 +16,12 @@ Each section is also the text of the matching GitHub release.
 - Outfit (coordinate) files can be put on a character, whole or by part, and imported from the Import menu
 - Timeline tracks, a curve graph, a time slider, baked clips, motion trails for chosen bones and an onion skin of see-through copies of the character
 - Right-click menus in the viewport, the Outliner, the Content panel and the Timeline, with a reason on every entry that cannot be used
+- The Timeline shows the whole scene: every animation is a card, several in a row, with repeats, holds and rests between them, moved, trimmed, stretched and snapped by hand, with card menus and a Card box in Properties
+- Shift ripple edits, pair groups that move both partners together, baking a card into keys, and an optional blend into a card instead of a cut
+- Double-click a card to edit its animation in depth, with its keys and curves; New animation makes a keyed card of your own
+- Animation sound effects and breathing follow the cards, and a slowed card's sound effects stretch to its speed at their own pitch (Follow speed)
+- A scene sound track: music, ambience and sound cards with fades and volume, from the game's lists or imported WAV and Ogg files
+- Timeline zoom slider, fit button and scrollbar, a Focus switch that dims the other rows, folded rows that show their cards, and eased interactions
 
 ### Changed
 
