@@ -34,9 +34,22 @@ pub(crate) const SHRUNK: egui::TextureOptions = egui::TextureOptions {
 /// Time spent loading thumbnails in one frame.
 const BUDGET: Duration = Duration::from_millis(6);
 
+/// An outfit file of the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outfit {
+    /// The file relative to the project, as scenes name it.
+    pub file: PathBuf,
+    /// The name the file gives the outfit, else its file name.
+    pub name: String,
+    /// The file on disk.
+    pub path: PathBuf,
+}
+
 pub struct Library {
     /// The project's characters, by name.
     pub characters: Vec<Entry>,
+    /// The project's outfit files, by name.
+    pub outfits: Vec<Outfit>,
     /// Thumbnails by card; `None` for a card whose picture did not load.
     thumbs: HashMap<PathBuf, Option<TextureHandle>>,
     /// When this frame's thumbnail loading began.
@@ -69,6 +82,7 @@ impl Library {
     pub fn new(project: &Project) -> Library {
         let mut library = Library {
             characters: Vec::new(),
+            outfits: Vec::new(),
             thumbs: HashMap::new(),
             loading_since: None,
             eager: false,
@@ -99,8 +113,26 @@ impl Library {
             })
             .collect();
         self.characters.sort_by_key(|c| crate::content::natural(&c.name));
-        let characters = &self.characters;
-        self.thumbs.retain(|path, _| characters.iter().any(|c| c.path == *path));
+        self.outfits = project
+            .outfits()
+            .into_iter()
+            .map(|file| {
+                let path = project.resolve(Path::new(&file));
+                let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                Outfit {
+                    name: rk_card::CoordinateFile::name_of(&path)
+                        .ok()
+                        .filter(|n| !n.trim().is_empty())
+                        .unwrap_or(stem),
+                    path,
+                    file: PathBuf::from(file),
+                }
+            })
+            .collect();
+        self.outfits.sort_by_key(|o| crate::content::natural(&o.name));
+        let (characters, outfits) = (&self.characters, &self.outfits);
+        self.thumbs
+            .retain(|path, _| characters.iter().any(|c| c.path == *path) || outfits.iter().any(|o| o.path == *path));
     }
 
     /// A new frame: the thumbnail loading starts over, and the cards whose

@@ -222,6 +222,11 @@ pub enum Command {
     OpenProject(Option<PathBuf>),
     /// Pick a card and bring it into the project.
     ImportCard,
+    /// Pick an outfit file and bring it into the project.
+    ImportOutfit,
+    /// Put the project's outfit file, named relative to the project, on
+    /// the selected character's worn outfit, all of it.
+    PutOn(String),
     /// Pick a card, bring it into the project and put it in the scene.
     AddFromCard,
     /// Choose cards of the installed packages and bring them into the
@@ -1315,6 +1320,7 @@ impl State {
                 }
             }
             Command::LoadPose(rel) => self.load_pose(&rel),
+            Command::PutOn(rel) => self.put_on(&rel),
             Command::SavePose => self.save_pose(),
             Command::SaveKeys => self.save_keys(),
             Command::LoadKeys(rel) => self.load_keys(&rel),
@@ -1326,6 +1332,7 @@ impl State {
             | Command::NewProject
             | Command::OpenProject(_)
             | Command::ImportCard
+            | Command::ImportOutfit
             | Command::AddFromCard
             | Command::ImportFromPackage
             | Command::ImportAnimations
@@ -1367,6 +1374,10 @@ impl State {
             Command::OpenProject(None) => self.request(After::Selector, ctx),
             Command::OpenProject(path) => self.request(After::Open(path), ctx),
             Command::Quit => self.request(After::Quit, ctx),
+            Command::ImportOutfit => {
+                let outfits = rk_core::Config::load().ok().map(|c| c.userdata().join("coordinate"));
+                self.pick(Pick::Outfit, outfits, ctx);
+            }
             Command::ImportCard | Command::AddFromCard => {
                 let cards = rk_core::Config::load()
                     .ok()
@@ -1515,7 +1526,7 @@ impl State {
             return;
         };
         match what {
-            Pick::Card | Pick::SceneCard => self.imports.push_back(Import {
+            Pick::Card | Pick::SceneCard | Pick::Outfit => self.imports.push_back(Import {
                 path,
                 place: what == Pick::SceneCard,
                 ask: true,
@@ -1816,21 +1827,36 @@ impl State {
     /// Brings a card into the project: works out the mods it needs and
     /// either asks about copying them or goes ahead.
     fn begin_import(&mut self, import: Import) {
-        let card = match rk_card::Card::load(&import.path) {
-            Ok(card) => card,
-            Err(e) => {
-                self.log.error(format!(
-                    "{} is not a card that can be read: {e:#}",
-                    import.path.display()
-                ));
-                return;
+        // A card, or an outfit file, whose mods are worked out as those of
+        // a card wearing it.
+        let (card, own_name) = match rk_card::Card::load(&import.path) {
+            Ok(card) => {
+                let name = card.full_name();
+                (card, name)
             }
+            Err(e) => match rk_card::CoordinateFile::load(&import.path) {
+                Ok(file) => (rk_chara::coordinate_file::as_card(&file), file.name),
+                Err(rk_card::CardError::Marker(_)) => {
+                    self.log.error(format!(
+                        "{} is not a card that can be read: {e:#}",
+                        import.path.display()
+                    ));
+                    return;
+                }
+                Err(e) => {
+                    self.log.error(format!(
+                        "{} is not an outfit that can be read: {e:#}",
+                        import.path.display()
+                    ));
+                    return;
+                }
+            },
         };
         let stem = import.path.file_stem().map(|s| s.to_string_lossy().into_owned());
         let title = import
             .name
             .clone()
-            .or_else(|| Some(card.full_name()).filter(|n| !n.trim().is_empty()))
+            .or_else(|| Some(own_name).filter(|n| !n.trim().is_empty()))
             .or(stem)
             .unwrap_or_else(|| "Character".to_owned());
         let mods_dir = self.project.mods_dir();
@@ -1941,6 +1967,18 @@ impl State {
             self.log
                 .warn(format!("{title} names the mod {guid}, which is not installed"));
         }
+        if rk_card::CoordinateFile::name_of(&import.path).is_ok() {
+            match self.project.import_outfit(&import.path) {
+                Ok(file) => {
+                    self.library.refresh(&self.project);
+                    self.log.info(format!("Imported {title} as {file}"));
+                    self.asset = Some(PathBuf::from(file));
+                    self.show_folder(project::OUTFITS);
+                }
+                Err(e) => self.log.error(format!("{title} could not be imported: {e:#}")),
+            }
+            return;
+        }
         let file = match self.project.import_card(&import.path, &title) {
             Ok(file) => file,
             Err(e) => {
@@ -1960,7 +1998,7 @@ impl State {
         } else {
             // A notice offers to put it in the scene.
             self.offered = Some((title.clone(), file, std::time::Instant::now()));
-            self.show_folder(0);
+            self.show_folder(project::CHARACTERS);
         }
         if import.first {
             // What a new project starts with is where its history starts.
@@ -1971,7 +2009,8 @@ impl State {
 
     /// Brings the Content panel to the front on one of the project's
     /// folders, by its place in `project::FOLDERS`.
-    pub fn show_folder(&mut self, folder: usize) {
+    pub fn show_folder(&mut self, top: &str) {
+        let folder = project::FOLDERS.iter().position(|f| *f == top).unwrap_or(0);
         self.show_content = true;
         if self.folder != folder || content::top(&self.subfolder) != project::FOLDERS[folder] {
             self.open_folder(project::FOLDERS[folder]);
@@ -2016,6 +2055,26 @@ impl State {
 
     /// Gives the selected character a saved pose: its layer, over its
     /// animation or none, as one step of the history.
+    /// Puts an outfit file of the project on the selected character's worn
+    /// outfit, as Studio's outfit list loads one: one step of the history.
+    fn put_on(&mut self, rel: &str) {
+        let Some(mut object) = self
+            .doc
+            .selection()
+            .filter(|o| matches!(o.content, Content::Character { .. }))
+            .cloned()
+        else {
+            return;
+        };
+        let Content::Character { outfit, .. } = object.content else {
+            return;
+        };
+        let file = crate::scene::OutfitFile::whole(outfit, PathBuf::from(rel));
+        if object.content.put_on(file) {
+            self.doc.edit(object, false);
+        }
+    }
+
     fn load_pose(&mut self, rel: &str) {
         let pose = match crate::poses::read(&self.project.root.join(rel)) {
             Ok(p) => p,
@@ -3203,7 +3262,8 @@ mod tests {
         st.import_animation_file(&home.join("Spin.rkanim"));
         std::fs::remove_file(home.join("Spin.rkanim")).unwrap();
         assert_eq!(st.asset, Some(PathBuf::from("Animations/Spin.rkanim")));
-        assert_eq!((st.folder, st.subfolder.as_str()), (1, "Animations"));
+        assert_eq!(project::FOLDERS[st.folder], "Animations");
+        assert_eq!(st.subfolder.as_str(), "Animations");
         assert!(std::mem::take(&mut st.show_content));
         // Anything else is refused with a word about what to do.
         st.import_animation_file(&home.join("pack.rkpkg"));

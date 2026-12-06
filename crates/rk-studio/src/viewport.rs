@@ -87,6 +87,25 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, header: Option<Rect>) {
     if let Some(card) = dropped::<DragCard>(ui, full) {
         st.run(Command::AddCard(card.0.clone()));
     }
+    // An outfit file let go on a character is put on her.
+    let outfit = egui::DragAndDrop::payload::<crate::content_panel::DragFile>(ui.ctx())
+        .filter(|f| crate::content::top(&f.0) == crate::project::OUTFITS);
+    if let Some(file) = outfit {
+        let pos = ui.input(|i| i.pointer.hover_pos()).filter(|p| full.contains(*p));
+        if let (Some(pos), true) = (pos, ui.input(|i| i.pointer.any_released())) {
+            egui::DragAndDrop::clear_payload(ui.ctx());
+            let character = crate::gizmo::pick_at(st, full, pos).filter(|id| {
+                st.doc
+                    .scene()
+                    .get(*id)
+                    .is_some_and(|o| o.kind() == crate::kinds::Kind::Character)
+            });
+            if let Some(id) = character {
+                st.doc.selected = Some(id);
+                st.run(Command::PutOn(file.0.clone()));
+            }
+        }
+    }
     if (scene.clicked() || scene.drag_started()) && !st.palette_pinned {
         st.palette_open = false;
     }
@@ -813,6 +832,28 @@ fn outfit_menu(ui: &mut Ui, k: &Look, st: &mut State) {
     }
 }
 
+/// The project's outfit files, to put on the selected character's worn
+/// outfit, whole or in part.
+fn outfit_file_menu(ui: &mut Ui, k: &Look, st: &mut State) {
+    use crate::scene::Content;
+    ui.set_min_width(220.0);
+    let Some(mut object) = st.doc.selection().cloned() else {
+        return;
+    };
+    let Content::Character {
+        outfit, outfit_files, ..
+    } = &object.content
+    else {
+        return;
+    };
+    let (outfit, worn) = (*outfit, outfit_files.iter().any(|f| f.outfit == *outfit));
+    if let Some(pick) = crate::wear::outfit_items(ui, k, st, outfit, worn) {
+        if crate::wear::wear_pick(&mut object, pick, outfit) {
+            st.doc.edit(object, false);
+        }
+    }
+}
+
 /// Which pair of shoes the selected character wears. The game keeps a
 /// state for each pair and shows the one the scene asks for.
 fn shoes_menu(ui: &mut Ui, k: &Look, st: &mut State) {
@@ -1434,6 +1475,8 @@ fn palette(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
                     beside(&resp).show(|ui| replace_menu(ui, k, st));
                 } else if *name == "Outfit" {
                     beside(&resp).show(|ui| outfit_menu(ui, k, st));
+                } else if *name == "Outfit file" {
+                    beside(&resp).show(|ui| outfit_file_menu(ui, k, st));
                 } else if *name == "Shoes" {
                     beside(&resp).show(|ui| shoes_menu(ui, k, st));
                 } else if *name == "Save pose" {
@@ -1781,6 +1824,7 @@ fn blocked(name: &str, t: &Target) -> Option<&'static str> {
             | "Accessories"
             | "Replace"
             | "Outfit"
+            | "Outfit file"
             | "Shoes"
             | "Expression"
             | "Gaze"

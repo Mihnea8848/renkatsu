@@ -737,6 +737,7 @@ fn preview_content(st: &State) -> Option<Content> {
             card,
             outfits_from,
             accessories,
+            outfit_files,
             outfit,
             outdoor_shoes,
             clothes,
@@ -747,6 +748,13 @@ fn preview_content(st: &State) -> Option<Content> {
             card: st.project.resolve(card),
             outfits_from: outfits_from.as_ref().map(|f| st.project.resolve(f)),
             accessories: accessories.clone(),
+            outfit_files: outfit_files
+                .iter()
+                .map(|f| scene::OutfitFile {
+                    file: st.project.resolve(&f.file),
+                    ..f.clone()
+                })
+                .collect(),
             outfit: *outfit,
             outdoor_shoes: *outdoor_shoes,
             simulate: true,

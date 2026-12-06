@@ -551,3 +551,237 @@ mod tests {
         assert_eq!(m.render_queue, 2500);
     }
 }
+
+/// The lists MaterialEditor saves, each entry with an object type, an
+/// outfit and a slot.
+const LISTS: [&str; 8] = [
+    "RendererPropertyList",
+    "MaterialNamePropertyList",
+    "MaterialFloatPropertyList",
+    "MaterialKeywordPropertyList",
+    "MaterialColorPropertyList",
+    "MaterialTexturePropertyList",
+    "MaterialShaderList",
+    "MaterialCopyList",
+];
+
+fn texture_dictionary(ext: &ExtData) -> Vec<(i64, Vec<u8>)> {
+    let Some(Value::Binary(b)) = ext.get(KEY).and_then(|p| p.data.get("TextureDictionary")) else {
+        return Vec::new();
+    };
+    match rmpv::decode::read_value(&mut &b[..]) {
+        Ok(Value::Map(m)) => m
+            .into_iter()
+            .filter_map(|(k, v)| match (k.as_i64(), v) {
+                (Some(id), Value::Binary(bytes)) => Some((id, bytes)),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// An outfit file's entries into outfit `m.outfit`, as
+/// `LoadCoordinateExtSaveData` does: the card's clothing and accessory
+/// entries of that outfit go, the file's come in with their textures
+/// numbered after the card's (`SetAndGetTextureID` shares equal ones). A
+/// partial load moves only the entries of the garments and slots taken,
+/// accessories renumbered to where they went (CoordinateLoadOption's
+/// `MaterialEditor_CCCFCSupport`, which does this for five of the lists;
+/// here every list goes with its part).
+pub fn set_outfit(card: &mut ExtData, file: &ExtData, m: &crate::coordinate_file::Merge) {
+    use crate::coordinate_file::{put_nested, set_key, version_of};
+    let n = m.outfit as i64;
+    let int = |e: &Value, k: &str| map_get(e, k).and_then(Value::as_i64);
+    // Whether an entry of the card's outfit gives way to the file's.
+    let replaced = |e: &Value| match int(e, "ObjectType") {
+        Some(1) => m.takes_clothing(int(e, "Slot").unwrap_or(0) as usize),
+        Some(2) => m.replaces(int(e, "Slot").unwrap_or(0) as usize),
+        _ => false,
+    };
+    // The card's slot for a file entry, if it is taken.
+    let target = |e: &Value| -> Option<i64> {
+        let slot = int(e, "Slot").unwrap_or(0);
+        match int(e, "ObjectType") {
+            Some(1) => m.takes_clothing(slot as usize).then_some(slot),
+            Some(2) => m.target(slot as usize).map(|t| t as i64),
+            _ => None,
+        }
+    };
+
+    let mut dictionary = texture_dictionary(card);
+    let mut ids: HashMap<i64, i64> = HashMap::new();
+    for (id, bytes) in texture_dictionary(file) {
+        let new = match dictionary.iter().find(|(_, b)| *b == bytes) {
+            Some((there, _)) => *there,
+            None => {
+                let next = dictionary.iter().map(|(i, _)| i + 1).max().unwrap_or(0);
+                dictionary.push((next, bytes));
+                next
+            }
+        };
+        ids.insert(id, new);
+    }
+    let version = version_of(file, KEY, 0);
+    let list_of = |ext: &ExtData, key: &str| match ext.get(KEY).and_then(|p| p.nested(key)) {
+        Some(Value::Array(a)) => Some(a),
+        _ => None,
+    };
+    for key in LISTS {
+        let (ours, theirs) = (list_of(card, key), list_of(file, key));
+        if ours.is_none() && theirs.is_none() {
+            continue;
+        }
+        let mut list: Vec<Value> = ours
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| int(e, "CoordinateIndex").unwrap_or(0) != n || !replaced(e))
+            .collect();
+        for mut e in theirs.unwrap_or_default() {
+            let Some(slot) = target(&e) else { continue };
+            set_key(&mut e, "CoordinateIndex", n.into());
+            set_key(&mut e, "Slot", slot.into());
+            if let Some(id) = int(&e, "TexID") {
+                if let Some(new) = ids.get(&id) {
+                    set_key(&mut e, "TexID", (*new).into());
+                }
+            }
+            list.push(e);
+        }
+        put_nested(card, KEY, version, key, Some(Value::Array(list)));
+    }
+    if !dictionary.is_empty() {
+        let map = Value::Map(
+            dictionary
+                .into_iter()
+                .map(|(id, b)| (Value::from(id), Value::Binary(b)))
+                .collect(),
+        );
+        put_nested(card, KEY, version, "TextureDictionary", Some(map));
+    }
+}
+
+#[cfg(test)]
+mod outfit_tests {
+    use super::*;
+    use crate::coordinate_file::{encode, Merge};
+    use rk_card::PluginData;
+
+    fn entry(kind: i64, outfit: i64, slot: i64, tex: Option<i64>) -> Value {
+        let mut pairs: Vec<(Value, Value)> = vec![
+            ("ObjectType".into(), kind.into()),
+            ("CoordinateIndex".into(), outfit.into()),
+            ("Slot".into(), slot.into()),
+            ("MaterialName".into(), "m".into()),
+            ("Property".into(), "MainTex".into()),
+        ];
+        if let Some(t) = tex {
+            pairs.push(("TexID".into(), t.into()));
+        }
+        Value::Map(pairs)
+    }
+
+    fn ext(list: Vec<Value>, textures: Vec<(i64, Vec<u8>)>) -> ExtData {
+        let mut p = PluginData::default();
+        p.data
+            .insert("MaterialTexturePropertyList".into(), encode(&Value::Array(list)));
+        let dict = Value::Map(
+            textures
+                .into_iter()
+                .map(|(i, b)| (Value::from(i), Value::Binary(b)))
+                .collect(),
+        );
+        p.data.insert("TextureDictionary".into(), encode(&dict));
+        let mut ext = ExtData::new();
+        ext.insert(KEY.into(), p);
+        ext
+    }
+
+    fn entries(ext: &ExtData) -> Vec<(i64, i64, i64, Option<i64>)> {
+        let Some(Value::Array(list)) = ext[KEY].nested("MaterialTexturePropertyList") else {
+            return Vec::new();
+        };
+        let int = |e: &Value, k: &str| map_get(e, k).and_then(Value::as_i64);
+        list.iter()
+            .map(|e| {
+                (
+                    int(e, "ObjectType").unwrap(),
+                    int(e, "CoordinateIndex").unwrap(),
+                    int(e, "Slot").unwrap(),
+                    int(e, "TexID"),
+                )
+            })
+            .collect()
+    }
+
+    fn card() -> ExtData {
+        ext(
+            vec![
+                entry(1, 0, 0, Some(0)),
+                entry(1, 1, 0, Some(0)),
+                entry(1, 1, 1, None),
+                entry(2, 1, 3, None),
+                entry(3, 0, 0, None),
+            ],
+            vec![(0, vec![1, 2])],
+        )
+    }
+
+    fn file() -> ExtData {
+        ext(
+            vec![entry(1, 0, 0, Some(0)), entry(2, 0, 0, Some(1)), entry(2, 0, 5, None)],
+            vec![(0, vec![1, 2]), (1, vec![9])],
+        )
+    }
+
+    #[test]
+    fn a_whole_load_swaps_the_outfits_clothing_and_accessories() {
+        let mut card = card();
+        let m = Merge {
+            outfit: 1,
+            outfits: 2,
+            whole: true,
+            clothes: [true; 9],
+            moves: vec![],
+        };
+        set_outfit(&mut card, &file(), &m);
+        assert_eq!(
+            entries(&card),
+            vec![
+                (1, 0, 0, Some(0)),
+                (3, 0, 0, None),
+                // The same picture is shared, a new one numbered after.
+                (1, 1, 0, Some(0)),
+                (2, 1, 0, Some(1)),
+                (2, 1, 5, None),
+            ]
+        );
+        assert_eq!(texture_dictionary(&card), vec![(0, vec![1, 2]), (1, vec![9])]);
+    }
+
+    #[test]
+    fn a_partial_load_moves_its_parts_only() {
+        let mut card = card();
+        let mut clothes = [false; 9];
+        clothes[1] = true;
+        let m = Merge {
+            outfit: 1,
+            outfits: 2,
+            whole: false,
+            clothes,
+            moves: vec![(0, 3)],
+        };
+        set_outfit(&mut card, &file(), &m);
+        // The bottom's entry goes (the file has none for it), the top
+        // stays; the file's slot 0 lands on slot 3 and slot 5 is not taken.
+        assert_eq!(
+            entries(&card),
+            vec![
+                (1, 0, 0, Some(0)),
+                (1, 1, 0, Some(0)),
+                (3, 0, 0, None),
+                (2, 1, 3, Some(1))
+            ]
+        );
+    }
+}

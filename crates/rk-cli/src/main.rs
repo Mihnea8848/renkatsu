@@ -14,6 +14,7 @@ mod card;
 mod compare;
 mod custom_package;
 mod map;
+mod outfit;
 mod package;
 mod pose;
 mod reference;
@@ -63,6 +64,30 @@ enum Cmd {
     Card {
         #[command(subcommand)]
         cmd: CardCmd,
+    },
+    /// Put an outfit file on a card's outfit and print what the outfit
+    /// holds before and after.
+    Outfit {
+        card: PathBuf,
+        file: PathBuf,
+        /// The card's outfit that takes the file.
+        #[arg(long, default_value_t = 0)]
+        outfit: usize,
+        /// Only these garments, in the game's order from 0 (top).
+        #[arg(long, value_delimiter = ',')]
+        clothes: Option<Vec<usize>>,
+        /// Only these accessory slots of the file, from 0.
+        #[arg(long, value_delimiter = ',')]
+        slots: Option<Vec<usize>>,
+        /// No accessories.
+        #[arg(long)]
+        no_accessories: bool,
+        /// Accessories go to free slots instead of replacing.
+        #[arg(long)]
+        add: bool,
+        /// Hair accessories stay in their slots (opens the game).
+        #[arg(long)]
+        keep_hair: bool,
     },
     /// Scan the game folder and all zipmods, and print a summary.
     Index,
@@ -624,6 +649,16 @@ fn main() -> Result<()> {
         Cmd::Card {
             cmd: CardCmd::Dump { path, ext },
         } => card::dump(&path, ext),
+        Cmd::Outfit {
+            card,
+            file,
+            outfit,
+            clothes,
+            slots,
+            no_accessories,
+            add,
+            keep_hair,
+        } => outfit::run(&card, &file, outfit, clothes, slots, no_accessories, add, keep_hair),
         Cmd::Index => vfs::index(),
         Cmd::Sound {
             cmd: SoundCmd::Decode { bundle, clip, out },

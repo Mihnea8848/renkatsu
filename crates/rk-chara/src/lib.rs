@@ -22,6 +22,7 @@ pub mod clothing_blend_shape;
 pub mod clothing_unlocker;
 pub mod colliders;
 pub mod compose;
+pub mod coordinate_file;
 pub mod copy_body_material;
 pub mod dan_look;
 pub mod dbde;

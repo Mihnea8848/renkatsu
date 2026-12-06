@@ -125,6 +125,11 @@ fn own(table: &Value, outfit: usize) -> Coordinate {
     let Some((_, data)) = entries(table).iter().find(|(k, _)| k.as_u64() == Some(outfit as u64)) else {
         return Coordinate::default();
     };
+    own_one(data)
+}
+
+/// One `CoordinateData`.
+fn own_one(data: &Value) -> Coordinate {
     Coordinate {
         slots: map_get(data, "_slotinfo")
             .map(entries)
@@ -421,6 +426,102 @@ pub fn max_state(coordinate: &Coordinate, binding: i64) -> i64 {
         .fold(1, i64::max)
 }
 
+/// A `CoordinateData` as the plugin stores it.
+fn to_own(c: &Coordinate) -> Value {
+    let slots = c
+        .slots
+        .iter()
+        .map(|(slot, d)| {
+            let states = d
+                .states
+                .iter()
+                .map(|r| Value::Array(vec![r[0].into(), r[1].into()]))
+                .collect();
+            let v = Value::Map(vec![
+                ("_binding".into(), d.binding.into()),
+                ("_state".into(), Value::Array(states)),
+                ("_shoetype".into(), i64::from(d.shoe_type).into()),
+                ("_parented".into(), d.parented.into()),
+            ]);
+            (Value::from(*slot as u64), v)
+        })
+        .collect();
+    let names = c
+        .names
+        .iter()
+        .map(|kind| {
+            let label = c
+                .labels
+                .iter()
+                .find(|(k, _)| k == kind)
+                .map(|(_, l)| l.clone())
+                .unwrap_or_default();
+            let states = label
+                .states
+                .iter()
+                .map(|(i, n)| (Value::from(*i), n.as_str().into()))
+                .collect();
+            let v = Value::Map(vec![
+                ("_name".into(), label.name.as_str().into()),
+                ("_statenames".into(), Value::Map(states)),
+            ]);
+            (Value::from(*kind), v)
+        })
+        .collect();
+    Value::Map(vec![
+        ("_slotinfo".into(), Value::Map(slots)),
+        ("_names".into(), Value::Map(names)),
+    ])
+}
+
+/// What an outfit file's data makes the outfit (`OnCoordinateBeingLoaded`):
+/// the plugin's own data, else AccStateSync's version 6 lists converted;
+/// `None` when the file has neither. The plugin's version 0 data and
+/// AccStateSync's older outfit data are not read.
+fn file_coordinate(file: &ExtData) -> Option<Coordinate> {
+    if let Some(p) = file.get(KEY) {
+        return Some(match p.version {
+            1 => p.nested("CoordinateData").map(|d| own_one(&d)).unwrap_or_default(),
+            _ => Coordinate::default(),
+        });
+    }
+    let p = file.get(ASS_KEY)?;
+    if p.version != 6 {
+        return Some(Coordinate::default());
+    }
+    let (triggers, groups) = ass_v6(p);
+    Some(convert(&triggers, &groups).unwrap_or_default())
+}
+
+/// An outfit file's data into outfit `m.outfit`. The outfit's data is
+/// cleared and the file's read (`OnCoordinateBeingLoaded`). As the card's
+/// own data, where there is any, wins over AccStateSync's for every outfit,
+/// the card's data is written as the plugin's own for all of them.
+pub fn set_outfit(card: &mut ExtData, file: &ExtData, m: &crate::coordinate_file::Merge) {
+    let theirs = file_coordinate(file);
+    if theirs.is_none() && !card.contains_key(KEY) && !card.contains_key(ASS_KEY) {
+        return;
+    }
+    let outfits = m.outfits.max(m.outfit + 1);
+    let mut theirs = theirs;
+    let table = Value::Map(
+        (0..outfits)
+            .map(|o| {
+                let c = if o == m.outfit {
+                    theirs.take().unwrap_or_default()
+                } else {
+                    coordinate(card, o, outfits)
+                };
+                (Value::from(o as u64), to_own(&c))
+            })
+            .collect(),
+    );
+    let data = card.entry(KEY.into()).or_default();
+    data.version = 1;
+    data.data
+        .insert("CoordinateData".into(), crate::coordinate_file::encode(&table));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -622,5 +723,111 @@ mod tests {
         );
         assert_eq!(c.names, vec![9]);
         assert_eq!(hidden(&c, 0, 20), vec![4]);
+    }
+}
+
+#[cfg(test)]
+mod outfit_tests {
+    use super::*;
+    use crate::coordinate_file::{encode, Merge};
+    use rk_card::PluginData;
+
+    fn sample() -> Coordinate {
+        Coordinate {
+            slots: vec![
+                (
+                    3,
+                    Slot {
+                        binding: 9,
+                        states: vec![[0, 0]],
+                        shoe_type: 2,
+                        parented: false,
+                    },
+                ),
+                (
+                    24,
+                    Slot {
+                        binding: 1,
+                        states: vec![[1, 3]],
+                        shoe_type: 0,
+                        parented: true,
+                    },
+                ),
+            ],
+            names: vec![9],
+            labels: vec![(
+                9,
+                Label {
+                    name: "Ribbon".into(),
+                    states: vec![(0, "On".into()), (1, "Off".into())],
+                },
+            )],
+        }
+    }
+
+    fn merge(outfit: usize) -> Merge {
+        Merge {
+            outfit,
+            outfits: 3,
+            whole: true,
+            clothes: [true; 9],
+            moves: vec![],
+        }
+    }
+
+    #[test]
+    fn own_data_round_trips_and_takes_the_outfit() {
+        assert_eq!(own_one(&to_own(&sample())), sample());
+        // A file with the plugin's own data, slots above twenty included.
+        let mut p = PluginData {
+            version: 1,
+            ..Default::default()
+        };
+        p.data.insert("CoordinateData".into(), encode(&to_own(&sample())));
+        let mut file = ExtData::new();
+        file.insert(KEY.into(), p);
+        let mut card = ExtData::new();
+        set_outfit(&mut card, &file, &merge(1));
+        assert_eq!(coordinate(&card, 1, 3), sample());
+        assert_eq!(coordinate(&card, 0, 3), Coordinate::default());
+        // A file without data clears the outfit.
+        set_outfit(&mut card, &ExtData::new(), &merge(1));
+        assert_eq!(coordinate(&card, 1, 3), Coordinate::default());
+    }
+
+    #[test]
+    fn a_cards_accstatesync_data_is_kept_for_the_other_outfits() {
+        let trigger = |coordinate: i64, slot: i64, state: i64, visible: bool| {
+            Value::Map(vec![
+                ("Coordinate".into(), coordinate.into()),
+                ("Slot".into(), slot.into()),
+                ("RefKind".into(), 0.into()),
+                ("RefState".into(), state.into()),
+                ("Visible".into(), visible.into()),
+            ])
+        };
+        let list: Vec<Value> = (0..4)
+            .flat_map(|s| [trigger(0, 5, s, s == 0), trigger(2, 6, s, s < 2)])
+            .collect();
+        let mut p = PluginData {
+            version: 6,
+            ..Default::default()
+        };
+        p.data.insert("TriggerPropertyList".into(), encode(&Value::Array(list)));
+        let mut card = ExtData::new();
+        card.insert(ASS_KEY.into(), p.clone());
+        let before = [coordinate(&card, 0, 3), coordinate(&card, 2, 3)];
+        // The file's AccStateSync lists, for the middle outfit.
+        let file_list: Vec<Value> = (0..4).map(|s| trigger(0, 7, s, s == 3)).collect();
+        let mut q = p;
+        q.data
+            .insert("TriggerPropertyList".into(), encode(&Value::Array(file_list)));
+        let mut file = ExtData::new();
+        file.insert(ASS_KEY.into(), q);
+        set_outfit(&mut card, &file, &merge(1));
+        assert_eq!([coordinate(&card, 0, 3), coordinate(&card, 2, 3)], before);
+        let middle = coordinate(&card, 1, 3);
+        assert_eq!(middle.slots.len(), 1);
+        assert_eq!(middle.slots[0].0, 7);
     }
 }

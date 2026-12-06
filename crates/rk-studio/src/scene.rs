@@ -270,6 +270,59 @@ pub struct AccessoryShown {
     pub shown: bool,
 }
 
+/// An outfit file put on one of a character's outfits, with what of it
+/// was taken (CoordinateLoadOption's toggles).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutfitFile {
+    /// The card's outfit that took it.
+    pub outfit: usize,
+    /// The file, relative to the project like the card.
+    pub file: PathBuf,
+    /// The garments taken, in the game's order.
+    #[serde(default = "all_clothes")]
+    pub clothes: [bool; 9],
+    #[serde(default)]
+    pub accessories: rk_chara::coordinate_file::Slots,
+    /// Accessories went to free slots instead of replacing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub add: bool,
+    /// Hair accessories stayed in their slots.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_hair: bool,
+}
+
+fn all_clothes() -> [bool; 9] {
+    [true; 9]
+}
+
+impl OutfitFile {
+    /// The whole file on `outfit`, as vanilla Studio loads it.
+    pub fn whole(outfit: usize, file: PathBuf) -> OutfitFile {
+        OutfitFile {
+            outfit,
+            file,
+            clothes: [true; 9],
+            accessories: rk_chara::coordinate_file::Slots::All,
+            add: false,
+            keep_hair: false,
+        }
+    }
+
+    pub fn parts(&self) -> rk_chara::coordinate_file::Parts {
+        rk_chara::coordinate_file::Parts {
+            clothes: self.clothes,
+            accessories: self.accessories.clone(),
+            add: self.add,
+            keep_hair: self.keep_hair,
+        }
+    }
+
+    /// Whether it replaces accessories the outfit wore.
+    fn replaces_accessories(&self) -> bool {
+        !self.add && self.accessories != rk_chara::coordinate_file::Slots::None
+    }
+}
+
 /// Whether the slot of `outfit` was shown or hidden by hand; none leaves
 /// it to the card and Accessory States.
 pub fn accessory_shown(list: &[AccessoryShown], outfit: usize, slot: usize) -> Option<bool> {
@@ -332,6 +385,10 @@ pub enum Content {
         /// card and Accessory States say.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         accessories: Vec<AccessoryShown>,
+        /// Outfit files put on the character, in the order they were
+        /// loaded.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        outfit_files: Vec<OutfitFile>,
         /// The outfits whose skirts move exactly as in CharaStudio; the
         /// others use Advanced Skirt Physics.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -527,6 +584,7 @@ impl Content {
             card,
             outfits_from: None,
             accessories: Vec::new(),
+            outfit_files: Vec::new(),
             outfit: 0,
             outdoor_shoes: false,
             simulate: true,
@@ -555,6 +613,7 @@ impl Content {
             card,
             outfits_from,
             accessories,
+            outfit_files,
             profile,
             ..
         } = self
@@ -568,16 +627,68 @@ impl Content {
         } else {
             (None, new)
         };
-        if *card == to && *outfits_from == from {
+        // A whole card reloads its own outfits, outfit files gone.
+        let files_go = !body_only && !outfit_files.is_empty();
+        if *card == to && *outfits_from == from && !files_go {
             return false;
         }
         // Other clothes have other accessories in their slots.
-        if from.as_ref().unwrap_or(&to) != &worn {
+        if from.as_ref().unwrap_or(&to) != &worn || files_go {
             accessories.clear();
+        }
+        if files_go {
+            outfit_files.clear();
         }
         *card = to;
         *outfits_from = from;
         *profile = None;
+        true
+    }
+
+    /// Puts an outfit file on one of the character's outfits. A whole load
+    /// replaces the outfit, so the files put on it before go; partial ones
+    /// stack. Accessories shown or hidden by hand in that outfit are left
+    /// to the card again when the file replaces accessories (the game keeps
+    /// `showAccessory` by slot whatever the slot then holds). Returns
+    /// whether anything changed.
+    pub fn put_on(&mut self, file: OutfitFile) -> bool {
+        let Content::Character {
+            outfit_files,
+            accessories,
+            ..
+        } = self
+        else {
+            return false;
+        };
+        if file.parts().is_whole() {
+            if outfit_files.iter().filter(|f| f.outfit == file.outfit).eq([&file]) {
+                return false;
+            }
+            outfit_files.retain(|f| f.outfit != file.outfit);
+        }
+        if file.replaces_accessories() {
+            accessories.retain(|a| a.outfit != file.outfit);
+        }
+        outfit_files.push(file);
+        true
+    }
+
+    /// Takes every outfit file off an outfit: it is the card's own again.
+    pub fn take_off(&mut self, outfit: usize) -> bool {
+        let Content::Character {
+            outfit_files,
+            accessories,
+            ..
+        } = self
+        else {
+            return false;
+        };
+        let before = outfit_files.len();
+        outfit_files.retain(|f| f.outfit != outfit);
+        if outfit_files.len() == before {
+            return false;
+        }
+        accessories.retain(|a| a.outfit != outfit);
         true
     }
 
@@ -1763,11 +1874,15 @@ impl Scene {
             if let Content::Character {
                 card,
                 outfits_from,
+                outfit_files,
                 animation,
                 ..
             } = &mut object.content
             {
-                for file in std::iter::once(card).chain(outfits_from.as_mut()) {
+                let files = std::iter::once(card)
+                    .chain(outfits_from.as_mut())
+                    .chain(outfit_files.iter_mut().map(|f| &mut f.file));
+                for file in files {
                     let old = file.to_string_lossy().replace('\\', "/");
                     if let Some(new) = to(&old) {
                         *file = PathBuf::from(new);
@@ -1802,6 +1917,7 @@ impl Scene {
                 Content::Character {
                     card,
                     outfits_from,
+                    outfit_files,
                     animation,
                     ..
                 } => {
@@ -1809,6 +1925,9 @@ impl Scene {
                         || outfits_from
                             .as_ref()
                             .is_some_and(|f| hit(&f.to_string_lossy().replace('\\', "/")))
+                        || outfit_files
+                            .iter()
+                            .any(|f| hit(&f.file.to_string_lossy().replace('\\', "/")))
                         || animation.as_ref().and_then(|a| a.file.as_deref()).is_some_and(hit)
                 }
                 Content::Map { map, .. } => hit(&map.to_string_lossy().replace('\\', "/")),
@@ -4050,5 +4169,113 @@ kind = "map"
         // An empty list of keys is not written; the objects read back whole.
         let back: Scene = toml::from_str(&text).unwrap();
         assert_eq!(back.objects(), doc.scene().objects());
+    }
+
+    fn files(content: &Content) -> Vec<OutfitFile> {
+        match content {
+            Content::Character { outfit_files, .. } => outfit_files.clone(),
+            _ => panic!("a character"),
+        }
+    }
+
+    #[test]
+    fn outfit_files_stack_replace_and_round_trip() {
+        use rk_chara::coordinate_file::Slots;
+        let (mut doc, [_, anna, ..]) = cast();
+        let before = doc.scene().clone();
+        let mut edited = doc.scene().get(anna).unwrap().clone();
+        if let Content::Character { accessories, .. } = &mut edited.content {
+            show_accessory(accessories, 1, 4, Some(false));
+            show_accessory(accessories, 2, 4, Some(false));
+        }
+        let uniform = PathBuf::from("Outfits/uniform.png");
+        let swim = PathBuf::from("Outfits/swim.png");
+        // A top added from one file, its accessories added to free slots:
+        // the hand-shown slots stay.
+        let mut top = OutfitFile::whole(1, swim.clone());
+        top.clothes = [false; 9];
+        top.clothes[0] = true;
+        top.add = true;
+        assert!(edited.content.put_on(top.clone()));
+        let Content::Character { accessories, .. } = &edited.content else {
+            panic!()
+        };
+        assert_eq!(accessory_shown(accessories, 1, 4), Some(false));
+        // Accessories replaced: the outfit's hand-shown slots go.
+        let mut accs = OutfitFile::whole(1, uniform.clone());
+        accs.clothes = [false; 9];
+        accs.accessories = Slots::Some(vec![0, 21]);
+        accs.keep_hair = true;
+        assert!(edited.content.put_on(accs.clone()));
+        let Content::Character { accessories, .. } = &edited.content else {
+            panic!()
+        };
+        assert_eq!(accessory_shown(accessories, 1, 4), None);
+        assert_eq!(accessory_shown(accessories, 2, 4), Some(false));
+        assert_eq!(files(&edited.content), vec![top.clone(), accs.clone()]);
+        // A whole load on another outfit leaves these, on this one drops them.
+        assert!(edited.content.put_on(OutfitFile::whole(0, uniform.clone())));
+        assert!(edited.content.put_on(OutfitFile::whole(1, uniform.clone())));
+        assert!(!edited.content.put_on(OutfitFile::whole(1, uniform.clone())));
+        assert_eq!(
+            files(&edited.content),
+            vec![
+                OutfitFile::whole(0, uniform.clone()),
+                OutfitFile::whole(1, uniform.clone())
+            ]
+        );
+        edited.content.put_on(accs.clone());
+        // One step of the history.
+        assert!(doc.edit(edited.clone(), false));
+        let text = toml::to_string(doc.scene()).unwrap();
+        assert!(text.contains("[[objects.outfit_files]]"), "{text}");
+        assert!(text.contains("keep_hair = true") && !text.contains("add = "), "{text}");
+        let back: Scene = toml::from_str(&text).unwrap();
+        assert_eq!(back.get(anna).unwrap().content, edited.content);
+        // The project files the scene names.
+        assert_eq!(doc.scene().uses("Outfits/uniform.png"), 1);
+        assert_eq!(doc.scene().uses("Outfits"), 1);
+        assert_eq!(doc.scene().uses("Outfits/swim.png"), 0);
+        let mut moved = doc.scene().clone();
+        assert!(moved.retarget(&|f| (f == "Outfits/uniform.png").then(|| "Outfits/school.png".to_owned())));
+        assert!(files(&moved.get(anna).unwrap().content)
+            .iter()
+            .all(|f| f.file == std::path::Path::new("Outfits/school.png")));
+        assert!(doc.undo());
+        assert_eq!(doc.scene(), &before);
+
+        // Taken off: the card's own outfit again.
+        assert!(edited.content.take_off(1));
+        assert!(!edited.content.take_off(1));
+        assert_eq!(files(&edited.content), vec![OutfitFile::whole(0, uniform)]);
+    }
+
+    #[test]
+    fn a_replaced_card_drops_outfit_files_unless_body_only() {
+        let (doc, [_, anna, ..]) = cast();
+        let mut edited = doc.scene().get(anna).unwrap().clone();
+        edited
+            .content
+            .put_on(OutfitFile::whole(0, PathBuf::from("Outfits/a.png")));
+        let mut body = edited.clone();
+        assert!(body.content.replace_card(card("cleo"), true));
+        assert_eq!(files(&body.content).len(), 1);
+        // The same card again, whole: its own outfits come back.
+        let mut same = edited.clone();
+        assert!(same.content.replace_card(card("anna"), false));
+        assert!(files(&same.content).is_empty());
+        assert!(!same.content.replace_card(card("anna"), false));
+    }
+
+    #[test]
+    fn old_scenes_without_outfit_files_load() {
+        let (doc, [_, anna, ..]) = cast();
+        let text = toml::to_string(doc.scene()).unwrap();
+        assert!(!text.contains("outfit_files"), "{text}");
+        let back: Scene = toml::from_str(&text).unwrap();
+        assert!(files(&back.get(anna).unwrap().content).is_empty());
+        // A file entry written by hand with only the outfit and the file.
+        let entry: OutfitFile = toml::from_str("outfit = 2\nfile = \"Outfits/a.png\"").unwrap();
+        assert_eq!(entry, OutfitFile::whole(2, PathBuf::from("Outfits/a.png")));
     }
 }

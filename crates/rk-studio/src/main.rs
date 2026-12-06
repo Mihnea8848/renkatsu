@@ -305,7 +305,7 @@ struct Cli {
     #[arg(long, hide = true)]
     viewport_share: Option<f32>,
     /// Start with the Content panel on this folder, by its place in the
-    /// list (1 is Animations).
+    /// list (2 is Animations).
     #[arg(long, hide = true)]
     folder: Option<usize>,
     /// The transform tool to start with, by name: view, select, move,

@@ -359,6 +359,8 @@ struct Row {
 }
 
 /// What a frame of the Outliner asks for, carried out once it is drawn.
+// A few live for one frame, so the size of the largest costs nothing.
+#[allow(clippy::large_enum_variant)]
 enum Act {
     Select(Option<ObjectId>),
     /// Add an object to the selection, or take it out.
@@ -567,6 +569,9 @@ fn outliner(ui: &mut Ui, k: &Look, st: &mut State) {
                             } else if crate::sequence::is_keys(&file.0) {
                                 acts.push(Act::Select(Some(id)));
                                 acts.push(Act::Run(Command::LoadKeys(file.0.clone())));
+                            } else if crate::content::top(&file.0) == crate::project::OUTFITS {
+                                acts.push(Act::Select(Some(id)));
+                                acts.push(Act::Run(Command::PutOn(file.0.clone())));
                             }
                         }
                     }

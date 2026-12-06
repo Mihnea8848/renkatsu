@@ -31,6 +31,7 @@ pub struct DragFile(pub String);
 fn folder_kind(top: &str) -> (Kind, &'static str) {
     match top {
         project::CHARACTERS => (Kind::Character, "This project has no characters yet"),
+        project::OUTFITS => (Kind::Outfit, "This project has no outfits yet"),
         project::ANIMATIONS => (Kind::Animation, "This project has no animations yet"),
         project::POSES => (Kind::Pose, "This project has no poses yet"),
         crate::maps::MAPS => (Kind::Map, "This project has no maps yet"),
@@ -82,6 +83,12 @@ fn import_items(ui: &mut Ui, k: &Look, top: &str, asks: &mut Asks) {
             }
             if widgets::menu_item(ui, k, icon::BOOKS, "Import from library", "", true) {
                 asks.commands.push(Command::ImportFromPackage);
+            }
+            ui.separator();
+        }
+        project::OUTFITS => {
+            if widgets::menu_item(ui, k, icon::DOWNLOAD_SIMPLE, "Import outfit here", "", true) {
+                asks.commands.push(Command::ImportOutfit);
             }
             ui.separator();
         }
@@ -216,6 +223,11 @@ fn file_menu(ui: &mut Ui, k: &Look, st: &State, rel: &str, asks: &mut Asks) {
             asks.commands.push(Command::AddCard(PathBuf::from(rel)));
         }
         project::CHARACTERS => {}
+        project::OUTFITS
+            if png && widgets::menu_item(ui, k, Kind::Outfit.glyph(), "Put on selected character", "", character) =>
+        {
+            asks.commands.push(Command::PutOn(rel.to_owned()));
+        }
         project::POSES
             if is_pose(rel) && widgets::menu_item(ui, k, icon::PLAY, "Apply to selected character", "", character) =>
         {
@@ -378,6 +390,25 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                     }
                 }
             }
+            project::OUTFITS => {
+                if flat_button(ui, k, Some(icon::DOWNLOAD_SIMPLE), "Import outfit", false, false).clicked() {
+                    asks.commands.push(Command::ImportOutfit);
+                }
+                let outfit = st.asset.clone().filter(|a| slashes(a).to_lowercase().ends_with(".png"));
+                let wear = flat_button(ui, k, Some(Kind::Outfit.glyph()), "Put on", false, false);
+                let wear = if outfit.is_none() {
+                    wear.on_hover_text("No outfit selected")
+                } else if !character_chosen(st) {
+                    wear.on_hover_text("No character selected")
+                } else {
+                    wear
+                };
+                if wear.clicked() && character_chosen(st) {
+                    if let Some(outfit) = outfit {
+                        asks.commands.push(Command::PutOn(slashes(&outfit)));
+                    }
+                }
+            }
             project::ANIMATIONS => animation_tools(ui, k, st, &mut asks),
             crate::maps::MAPS => {
                 if flat_button(ui, k, Some(icon::FILE), "Import from file", false, false).clicked() {
@@ -468,6 +499,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     area.set_clip_rect(grid.intersect(ui.clip_rect()));
     match top {
         project::CHARACTERS => cards(&mut area, k, st, grid, &open, empty_note, &mut asks),
+        project::OUTFITS => outfits(&mut area, k, st, grid, &open, empty_note, &mut asks),
         project::ANIMATIONS => animations(&mut area, k, st, grid, &open, &mut asks),
         crate::maps::MAPS => maps(&mut area, k, st, grid, &open, &mut asks),
         _ => files(&mut area, k, st, grid, &open, kind, empty_note, &mut asks),
@@ -1092,6 +1124,64 @@ fn cards(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, empty: &
         };
         let color = if card.male { Kind::MALE } else { kind.color() };
         draw_tile(ui, k, st, cell, &resp, on, thumb, color, text, asks);
+        resp.context_menu(|ui| file_menu(ui, k, st, &rel, asks));
+    });
+}
+
+/// The project's outfit files in the open folder, as tiles of their own
+/// pictures under the names they give.
+fn outfits(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, empty: &str, asks: &mut Asks) {
+    let search = st.content_search.trim().to_lowercase();
+    let searching = !search.is_empty();
+    let inside = if searching { Vec::new() } else { subfolders(st, open) };
+    folder_chips(ui, k, st, &inside, asks);
+    let outfits: Vec<crate::library::Outfit> = st
+        .library
+        .outfits
+        .iter()
+        .filter(|o| shown_in(content::parent(&slashes(&o.file)), open, searching))
+        .filter(|o| {
+            !searching || o.name.to_lowercase().contains(&search) || slashes(&o.file).to_lowercase().contains(&search)
+        })
+        .cloned()
+        .collect();
+    if outfits.is_empty() && inside.is_empty() {
+        if searching {
+            note(ui, k, grid, "No outfit matches the search");
+        } else if !bare(st, project::OUTFITS) {
+            centred(ui, k, grid, "This folder is empty");
+        } else {
+            note(ui, k, grid, empty);
+        }
+        return;
+    }
+    let kind = Kind::Outfit;
+    tile_grid(ui, k, "outfits", outfits.len(), |ui, i, cell| {
+        let outfit = &outfits[i];
+        let rel = slashes(&outfit.file);
+        let name = outfit.name.as_str();
+        let resp = ui
+            .interact(cell, ui.id().with(("outfit", &rel)), Sense::click_and_drag())
+            .on_hover_text(format!("{name}\n{rel}"));
+        resp.dnd_set_drag_payload(DragFile(rel.clone()));
+        if resp.clicked() || resp.drag_started() || resp.secondary_clicked() {
+            asks.select = Some(rel.clone());
+        }
+        if resp.double_clicked() && character_chosen(st) {
+            asks.commands.push(Command::PutOn(rel.clone()));
+        }
+        let on = picked(st, &rel, asks);
+        let thumb = match st.library.thumb(ui.ctx(), &outfit.path) {
+            Some(tex) => Thumb::Image(tex.id(), square_uv(tex.size())),
+            None => Thumb::Glyph(kind.glyph(), k.t.hover),
+        };
+        let text = TileText {
+            rel: &rel,
+            name,
+            caption: kind.label(),
+            caption_color: None,
+        };
+        draw_tile(ui, k, st, cell, &resp, on, thumb, kind.color(), text, asks);
         resp.context_menu(|ui| file_menu(ui, k, st, &rel, asks));
     });
 }

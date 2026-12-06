@@ -96,7 +96,7 @@ fn merge_resolver(body: Option<&PluginData>, outfits: Option<&PluginData>) -> Op
 }
 
 /// ABMX's bone entries as `[name, modifiers, location]` lists.
-fn bone_entries(data: Option<&PluginData>) -> Vec<Value> {
+pub(crate) fn bone_entries(data: Option<&PluginData>) -> Vec<Value> {
     match data.and_then(|d| d.lz4("boneData")) {
         Some(Value::Array(items)) => items,
         // The oldest layout: one modifier per bone, shared by the outfits.

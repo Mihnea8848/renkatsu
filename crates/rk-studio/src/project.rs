@@ -47,6 +47,8 @@ pub const FORMAT: u32 = 4;
 /// The extension of the project file.
 pub const EXTENSION: &str = "rkproj";
 pub const CHARACTERS: &str = "Characters";
+/// Outfit files (the game's `UserData/coordinate`).
+pub const OUTFITS: &str = "Outfits";
 pub const ANIMATIONS: &str = "Animations";
 /// Where Renkatsu 0.1.4 kept its links to animations, and where poses
 /// made by hand go.
@@ -61,8 +63,9 @@ pub(crate) const MODS: &str = "Mods";
 pub const OLD_LINK: &str = "rkpose";
 /// Folders every project has, as the Content browser shows them: the ones
 /// in use and the ones kept for later.
-pub const FOLDERS: [&str; 8] = [
+pub const FOLDERS: [&str; 9] = [
     CHARACTERS,
+    OUTFITS,
     ANIMATIONS,
     POSES,
     crate::maps::MAPS,
@@ -776,7 +779,39 @@ impl Project {
     /// card with the same file name gets a number. Returns the card's path
     /// relative to the project. The project file is not written.
     pub fn import_card(&mut self, source: &Path, name: &str) -> Result<String> {
-        let dir = self.root.join(CHARACTERS);
+        let file = self.copy_in(source, CHARACTERS)?;
+        if !self.file.characters.iter().any(|c| c.file == file) {
+            self.file.characters.push(Character {
+                file: file.clone(),
+                name: name.to_owned(),
+            });
+        }
+        Ok(file)
+    }
+
+    /// Copies an outfit file into the project's outfits, as cards are
+    /// copied. Returns its path relative to the project.
+    pub fn import_outfit(&mut self, source: &Path) -> Result<String> {
+        self.copy_in(source, OUTFITS)
+    }
+
+    /// The outfit files the project owns, relative to it, by file name.
+    pub fn outfits(&self) -> Vec<String> {
+        if self.is_none() {
+            return Vec::new();
+        }
+        let mut files = Vec::new();
+        files_below(&self.root.join(OUTFITS), &mut files);
+        files.retain(|p| is_card(p));
+        files.sort_by(|a, b| by_name(a, b));
+        files.iter().filter_map(|f| relative_to(&self.root, f)).collect()
+    }
+
+    /// Copies a PNG file into a folder of the project. A file that is
+    /// already there, byte for byte, is not copied again; another with the
+    /// same name gets a number.
+    fn copy_in(&self, source: &Path, folder: &str) -> Result<String> {
+        let dir = self.root.join(folder);
         std::fs::create_dir_all(&dir)?;
         let bytes = std::fs::read(source).with_context(|| format!("reading {}", source.display()))?;
         let stem = source.file_stem().unwrap_or_default().to_string_lossy().into_owned();
@@ -797,14 +832,7 @@ impl Project {
                 }
             }
         }
-        let file = relative(CHARACTERS, &file);
-        if !self.file.characters.iter().any(|c| c.file == file) {
-            self.file.characters.push(Character {
-                file: file.clone(),
-                name: name.to_owned(),
-            });
-        }
-        Ok(file)
+        Ok(relative(folder, &file))
     }
 
     /// The characters the project owns: every card in its characters
@@ -1292,5 +1320,32 @@ mod tests {
         );
         assert_eq!(documents_of("XDG_DOCUMENTS_DIR=\"$HOME/\"", home), None);
         assert_eq!(documents_of("", home), None);
+    }
+
+    #[test]
+    fn outfit_files_are_copied_like_cards() {
+        let home = scratch("outfits");
+        let mut project = Project::create(&home.join("P"), "P").unwrap();
+        assert!(home.join("P").join(OUTFITS).is_dir());
+        std::fs::create_dir_all(home.join("other")).unwrap();
+        std::fs::write(home.join("Swim.png"), b"outfit").unwrap();
+        std::fs::write(home.join("other/Swim.png"), b"another").unwrap();
+        assert_eq!(
+            project.import_outfit(&home.join("Swim.png")).unwrap(),
+            "Outfits/Swim.png"
+        );
+        // The same bytes again are not copied twice; a namesake gets a number.
+        assert_eq!(
+            project.import_outfit(&home.join("Swim.png")).unwrap(),
+            "Outfits/Swim.png"
+        );
+        assert_eq!(
+            project.import_outfit(&home.join("other/Swim.png")).unwrap(),
+            "Outfits/Swim 2.png"
+        );
+        assert_eq!(project.outfits(), vec!["Outfits/Swim 2.png", "Outfits/Swim.png"]);
+        // They are no characters.
+        assert!(project.file.characters.is_empty());
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

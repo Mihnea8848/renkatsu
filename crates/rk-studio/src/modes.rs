@@ -91,6 +91,7 @@ pub const MODES: [Mode; 7] = [
                 &[
                     (icon::COAT_HANGER, "Clothing"),
                     (icon::T_SHIRT, "Outfit"),
+                    (icon::FILE_ARROW_DOWN, "Outfit file"),
                     (icon::SNEAKER, "Shoes"),
                     (icon::DIAMOND, "Accessories"),
                 ],

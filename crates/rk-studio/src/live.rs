@@ -56,6 +56,8 @@ struct Recipe {
     /// The card the clothes and accessories come from, when not the
     /// card's own.
     outfits_from: Option<PathBuf>,
+    /// Outfit files put on, their paths on disk.
+    outfit_files: Vec<crate::scene::OutfitFile>,
     outfit: usize,
     outdoor_shoes: bool,
 }
@@ -2921,6 +2923,7 @@ impl Live {
                 Content::Character {
                     card,
                     outfits_from,
+                    outfit_files,
                     outfit,
                     outdoor_shoes,
                     ..
@@ -2929,6 +2932,13 @@ impl Live {
                     Recipe {
                         card: project.resolve(card),
                         outfits_from: outfits_from.as_ref().map(|f| project.resolve(f)),
+                        outfit_files: outfit_files
+                            .iter()
+                            .map(|f| crate::scene::OutfitFile {
+                                file: project.resolve(&f.file),
+                                ..f.clone()
+                            })
+                            .collect(),
                         outfit: *outfit,
                         outdoor_shoes: *outdoor_shoes,
                     },
@@ -4175,6 +4185,28 @@ impl Live {
         let mut card = load(&recipe.card)?;
         if let Some(outfits) = &recipe.outfits_from {
             card = rk_chara::body_only::body_only(&card, &load(outfits)?);
+        }
+        if !recipe.outfit_files.is_empty() {
+            let files = recipe
+                .outfit_files
+                .iter()
+                .map(|f| {
+                    rk_card::CoordinateFile::load(&f.file).with_context(|| format!("loading {}", f.file.display()))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let loads: Vec<rk_chara::coordinate_file::Load> = recipe
+                .outfit_files
+                .iter()
+                .zip(&files)
+                .map(|(f, file)| rk_chara::coordinate_file::Load {
+                    file,
+                    outfit: f.outfit,
+                    parts: f.parts(),
+                })
+                .collect();
+            rk_chara::coordinate_file::apply(&mut card, &loads, &mut |card, outfit, slot| {
+                rk_chara::coordinate_file::is_hair_accessory(game, card, outfit, slot)
+            });
         }
         let options = rk_chara::BuildOptions {
             outfit: recipe.outfit.min(card.coordinates.len().saturating_sub(1)),

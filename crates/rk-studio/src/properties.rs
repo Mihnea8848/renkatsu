@@ -139,6 +139,8 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     // A card chosen to replace the character's, and whether for the body
     // and face only.
     let mut replace_with: Option<(std::path::PathBuf, bool)> = None;
+    // What the outfit file row asked for, and on which outfit.
+    let mut outfit_pick: Option<(crate::wear::OutfitPick, usize)> = None;
 
     let page_shown = pages[st.property_tab];
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -568,6 +570,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                 outdoor_shoes,
                 clothes,
                 accessories,
+                outfit_files,
                 light_group,
                 ..
             } => {
@@ -630,6 +633,42 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                     let waiting = built.is_none().then_some("The character is not built");
                     row(ui, k, "Outfit", waiting, |ui, rect| {
                         widgets::combo(ui, k, rect, id.with("outfit"), outfit, &outfits);
+                    });
+                    row(ui, k, "Outfit file", None, |ui, rect| {
+                        // The file on the worn outfit, a dropdown of the
+                        // project's outfit files.
+                        let worn = crate::wear::worn_name(st, outfit_files, *outfit);
+                        let resp = ui.interact(rect, id.with("outfit file"), Sense::click());
+                        let p = ui.painter();
+                        let fill = if resp.hovered() { k.t.hover } else { k.t.control };
+                        p.rect_filled(rect, k.radius(), fill);
+                        let color = match (&worn, resp.hovered()) {
+                            (_, true) => k.t.text_bright,
+                            (Some(_), false) => k.t.text,
+                            (None, false) => k.t.text_dim,
+                        };
+                        p.with_clip_rect(rect.with_max_x(rect.right() - 22.0)).text(
+                            Pos2::new(rect.left() + 8.0, rect.center().y),
+                            Align2::LEFT_CENTER,
+                            worn.as_deref().unwrap_or("None"),
+                            k.font(),
+                            color,
+                        );
+                        glyph(
+                            p,
+                            k,
+                            Pos2::new(rect.right() - 12.0, rect.center().y + 1.0),
+                            widgets::caret_of(&resp),
+                            10.0,
+                            color,
+                        );
+                        let is_worn = outfit_files.iter().any(|f| f.outfit == *outfit);
+                        egui::Popup::menu(&resp).show(|ui| {
+                            ui.set_min_width(rect.width() - 10.0);
+                            if let Some(pick) = crate::wear::outfit_items(ui, k, st, *outfit, is_worn) {
+                                outfit_pick = Some((pick, *outfit));
+                            }
+                        });
                     });
                     row(ui, k, "Shoes", waiting, |ui, rect| {
                         let mut chosen = usize::from(*outdoor_shoes);
@@ -1228,6 +1267,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     if let Some((file, body_only)) = replace_with {
         crate::wear::replace(st, &mut object, file, body_only);
     }
+    if let Some((pick, outfit)) = outfit_pick {
+        crate::wear::wear_pick(&mut object, pick, outfit);
+    }
     if object != before {
         let held = ui.input(|i| i.pointer.any_down());
         st.doc.edit(object, held);
@@ -1242,13 +1284,13 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         st.attach(&[before.id], *to, bone.as_deref());
     }
     if show_cards {
-        st.show_folder(0);
+        st.show_folder(crate::project::CHARACTERS);
     }
     if show_animations {
-        st.show_folder(1);
+        st.show_folder(crate::project::ANIMATIONS);
     }
     if show_maps {
-        st.show_folder(3);
+        st.show_folder(crate::maps::MAPS);
     }
     if let Some(file) = chosen_map {
         st.add_map(std::path::PathBuf::from(file));
