@@ -12,6 +12,7 @@ use crate::kinds::Kind;
 use crate::profile::{self, Profile};
 use crate::scene::MapTime;
 use crate::scene::{Content, Effect, LightKind, Place};
+use crate::scene_keys::Prop;
 use crate::state::{Look, State};
 use crate::widgets::{self, glyph, hair_h, icon_button, label, Marker};
 use egui::{Align, Align2, Color32, Id, Layout, Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
@@ -50,6 +51,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     // The rows edit a copy; a copy that changed goes back to the scene as
     // one step of the history.
     let mut object = before.clone();
+    // The object's values that take keys, and the diamonds clicked.
+    let marks = PropMarks::read(st, before.id);
+    let mut toggled_props: Vec<Prop> = Vec::new();
     // What she plays is her card under the playhead, else her first.
     let animation_before = st.doc.scene().animation_at(before.id, st.clock).map(Box::new);
     let mut animation = animation_before.clone();
@@ -550,6 +554,11 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         if has(Part::Bone) {
             pose_sections(ui, k, st, object.id, &mut object.content);
         }
+        // The keys selected on the Timeline: a character's are on her
+        // Animation page.
+        if kind != Kind::Character && has(Part::Transform) && marks.any() {
+            key_section(ui, k, st, object.id);
+        }
         // A character light is turned by its angles alone.
         let chara_light = matches!(
             object.content,
@@ -565,20 +574,33 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         let placed = !matches!(kind, Kind::Folder | Kind::Effect) && !chara_light;
         let any_row = off.iter().any(Option::is_none);
         if has(Part::Transform) && placed && any_row && section(ui, k, st, 0, "Transform") {
+            let props = [Prop::Position, Prop::Rotation, Prop::Scale].map(|p| p.of(&object));
+            let keyed = props.iter().any(|&p| p);
+            key_column(ui, keyed);
             let transform = &mut object.transform;
             let values = [
-                ("Position", &mut transform.position, FINE),
-                ("Rotation", &mut transform.rotation, ANGLE),
-                ("Scale", &mut transform.scale, FINE),
+                (Prop::Position, &mut transform.position, FINE),
+                (Prop::Rotation, &mut transform.rotation, ANGLE),
+                (Prop::Scale, &mut transform.scale, FINE),
             ];
-            for (i, (name, value, speed)) in values.into_iter().enumerate() {
+            for (i, (prop, value, speed)) in values.into_iter().enumerate() {
                 if off[i].is_some() {
                     continue;
                 }
-                row(ui, k, name, off[i], |ui, rect| {
+                row(ui, k, prop.label(), off[i], |ui, rect| {
+                    let rect = if props[i] {
+                        let (rect, click) = key_mark(ui, k, rect, id.with(("transform key", i)), marks.of(prop));
+                        if click {
+                            toggled_props.push(prop);
+                        }
+                        rect
+                    } else {
+                        rect
+                    };
                     vec3(ui, k, rect, id.with(("transform", i)), value, speed);
                 });
             }
+            key_column(ui, false);
             section_end(ui, k);
         }
         // An effect has no place to follow; a map's own just belongs to it.
@@ -901,6 +923,15 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                 with_map,
             } => {
                 if has(Part::Own) && section(ui, k, st, 1, "Light") {
+                    key_column(ui, true);
+                    // A value's key diamond, at the end of its row.
+                    let mut keyed = |ui: &mut Ui, rect: Rect, prop: Prop| {
+                        let (rect, click) = key_mark(ui, k, rect, id.with((prop.key(), "key")), marks.of(prop));
+                        if click {
+                            toggled_props.push(prop);
+                        }
+                        rect
+                    };
                     row(ui, k, "Type", None, |ui, rect| {
                         let mut chosen = LightKind::ALL.iter().position(|l| l == light).unwrap_or(0);
                         let names = LightKind::ALL.map(|l| l.label());
@@ -908,6 +939,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                         *light = LightKind::ALL[chosen];
                     });
                     row(ui, k, "Colour", None, |ui, rect| {
+                        let rect = keyed(ui, rect, Prop::Color);
                         widgets::color_field(ui, k, rect, id.with("colour"), color);
                     });
                     if *light == LightKind::Character {
@@ -918,6 +950,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                             *from_camera = chosen == 1;
                         });
                         row(ui, k, "Angles", None, |ui, rect| {
+                            let rect = keyed(ui, rect, Prop::Angles);
                             let half = (rect.width() - 4.0) / 2.0;
                             for (i, letter) in ["X", "Y"].into_iter().enumerate() {
                                 let cell = Rect::from_min_size(
@@ -943,6 +976,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                         });
                     }
                     row(ui, k, "Intensity", None, |ui, rect| {
+                        let rect = keyed(ui, rect, Prop::Intensity);
                         widgets::slider(ui, k, rect, id.with("intensity"), intensity, (0.0, 8.0), FINE, 2);
                     });
                     if *light == LightKind::Character {
@@ -952,12 +986,14 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                     }
                     if matches!(light, LightKind::Point | LightKind::Spot) {
                         row(ui, k, "Range", None, |ui, rect| {
+                            let rect = keyed(ui, rect, Prop::Range);
                             widgets::number(ui, k, rect, id.with("range"), range, Marker::None, true, FINE);
                             *range = range.max(0.0);
                         });
                     }
                     if *light == LightKind::Spot {
                         row(ui, k, "Spot angle", None, |ui, rect| {
+                            let rect = keyed(ui, rect, Prop::SpotAngle);
                             widgets::slider(ui, k, rect, id.with("cone"), spot_angle, (1.0, 179.0), ANGLE, 2);
                         });
                     }
@@ -994,6 +1030,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                     row(ui, k, "Shadows", None, |ui, rect| {
                         widgets::checkbox(ui, k, rect, id.with("shadows"), shadows, "Cast");
                     });
+                    key_column(ui, false);
                     section_end(ui, k);
                 }
             }
@@ -1326,6 +1363,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     if object != before {
         let held = ui.input(|i| i.pointer.any_down());
         st.doc.edit(object, held);
+    }
+    for prop in toggled_props {
+        crate::keying::toggle_prop(st, before.id, prop);
     }
     if let Some((card, change)) = card_change {
         let held = ui.input(|i| i.pointer.any_down());
@@ -2058,6 +2098,10 @@ fn face_sections(
             "Eyes look",
             waiting.or(card_look.is_none().then_some("No eye look")),
             |ui, rect| {
+                let (rect, click) = key_mark(ui, k, rect, ui_id.with("eyes look key"), keyed.mark(Channel::EyesLook));
+                if click {
+                    toggled.push(Channel::EyesLook);
+                }
                 let patterns = [0, 1, 3, crate::live::EYES_ON_OBJECT];
                 let options = [("Front", true), ("Camera", true), ("Away", true), ("Object", true)];
                 let now = next.eyes_look.or(card_look).unwrap_or(0);
@@ -2085,6 +2129,10 @@ fn face_sections(
                 .map_or(0, |i| i + 1);
             let mut chosen = at;
             row(ui, k, "Look at", waiting, |ui, rect| {
+                let (rect, click) = key_mark(ui, k, rect, ui_id.with("look at key"), keyed.mark(Channel::EyesTarget));
+                if click {
+                    toggled.push(Channel::EyesTarget);
+                }
                 widgets::combo(ui, k, rect, ui_id.with("look at"), &mut chosen, &names);
             });
             if chosen != at {
@@ -2100,6 +2148,10 @@ fn face_sections(
             "Neck look",
             waiting.or(card_neck.is_none().then_some("No neck look")),
             |ui, rect| {
+                let (rect, click) = key_mark(ui, k, rect, ui_id.with("neck look key"), keyed.mark(Channel::NeckLook));
+                if click {
+                    toggled.push(Channel::NeckLook);
+                }
                 let patterns = [0, 1, 3, 4];
                 let options = [("Front", true), ("Camera", true), ("Anim", true), ("Fixed", true)];
                 let now = next.neck_look.or(card_neck).unwrap_or(0);
@@ -2265,9 +2317,6 @@ impl KeyedValues {
     ) {
         use rk_chara::channels::Channel;
         let mut out = self.layer.clone();
-        out.eyes_look = next.eyes_look;
-        out.neck_look = next.neck_look;
-        out.eyes_target = next.eyes_target;
         for channel in Channel::all() {
             let (was, now) = (channel.get(&self.shown, &self.start), channel.get(next, &self.start));
             if was == now {
@@ -2289,6 +2338,38 @@ impl KeyedValues {
         if out != self.layer {
             *pose_layer = (!out.is_empty()).then(|| Box::new(out));
         }
+    }
+}
+
+/// Each of an object's values that take keys (`crate::scene_keys`):
+/// whether it has keys, and one at the playhead.
+struct PropMarks(std::collections::HashMap<Prop, (bool, bool)>);
+
+impl PropMarks {
+    fn read(st: &State, id: crate::scene::ObjectId) -> Self {
+        let sequence = &st.doc.scene().sequence;
+        let (now, near) = (sequence.snap(st.clock), sequence.near());
+        let marks = sequence
+            .track(id)
+            .map(|t| {
+                Prop::ALL
+                    .into_iter()
+                    .filter_map(|p| {
+                        let list = t.keys.get(p.key()).filter(|l| !l.is_empty())?;
+                        Some((p, (true, list.iter().any(|k| (k.time - now).abs() <= near))))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        PropMarks(marks)
+    }
+
+    fn of(&self, prop: Prop) -> (bool, bool) {
+        self.0.get(&prop).copied().unwrap_or_default()
+    }
+
+    fn any(&self) -> bool {
+        !self.0.is_empty()
     }
 }
 
@@ -3116,6 +3197,7 @@ fn key_section(ui: &mut Ui, k: &Look, st: &mut State, id: crate::scene::ObjectId
         let shown = match keys.as_slice() {
             [(_, name, _)] => match Channel::of_key(name) {
                 Some(channel) => channel.label(),
+                None if Prop::of_key(name).is_some() => Prop::of_key(name).map_or("", |p| p.label()).to_owned(),
                 None => match rk_chara::pose::ik_key_target(name) {
                     Some(target) => rk_chara::pose::ik_label(target).to_owned(),
                     None => crate::bones::pose_label(&plain(name)),
@@ -3171,10 +3253,22 @@ fn key_section(ui: &mut Ui, k: &Look, st: &mut State, id: crate::scene::ObjectId
         sheet::set_ease(st, *ease);
     }
     // The values, where the keys are all values or all bones.
-    let values = keys.iter().all(|key| Channel::of_key(&key.1).is_some());
-    let bones = keys
+    // An object's amount reads as a value, its turn as a bone's, and its
+    // place, size or colour as three numbers.
+    let prop = |name: &str| Prop::of_key(name);
+    let values = keys.iter().all(|key| {
+        Channel::of_key(&key.1).is_some()
+            || matches!(prop(&key.1), Some(Prop::Intensity | Prop::Range | Prop::SpotAngle))
+    });
+    let bones = keys.iter().all(|key| {
+        prop(&key.1) == Some(Prop::Rotation)
+            || Channel::of_key(&key.1).is_none()
+                && rk_chara::pose::ik_key_target(&key.1).is_none()
+                && prop(&key.1).is_none()
+    });
+    let vectors = keys
         .iter()
-        .all(|key| Channel::of_key(&key.1).is_none() && rk_chara::pose::ik_key_target(&key.1).is_none());
+        .all(|key| matches!(prop(&key.1), Some(Prop::Position | Prop::Scale | Prop::Color)));
     if by != 0 {
         // The keys have just moved: their values show again next frame.
     } else if values {
@@ -3186,6 +3280,27 @@ fn key_section(ui: &mut Ui, k: &Look, st: &mut State, id: crate::scene::ObjectId
         });
         if value != was {
             sheet::set_edits(st, |_, _| rk_chara::channels::as_edit(value));
+        }
+    } else if vectors {
+        let shown = found.edit.pos.to_array();
+        let mut numbers = shown;
+        row(ui, k, "Value", None, |ui, rect| {
+            vec3(ui, k, rect, ui_id.with("vector"), &mut numbers, FINE);
+        });
+        if numbers != shown {
+            // Each key takes the numbers that changed and keeps its others.
+            sheet::set_edits(st, |_, edit| {
+                let mut own = edit.pos.to_array();
+                for axis in 0..3 {
+                    if numbers[axis] != shown[axis] {
+                        own[axis] = numbers[axis];
+                    }
+                }
+                rk_chara::pose::BoneEdit {
+                    pos: glam::Vec3::from(own),
+                    ..edit
+                }
+            });
         }
     } else if bones {
         let angles_of = |edit: &rk_chara::pose::BoneEdit| {

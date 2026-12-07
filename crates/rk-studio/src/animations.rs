@@ -176,10 +176,12 @@ impl Shelf {
                         && library.category_label(e.group, e.category) == meta.category
                 })
             };
-            let controller = match halves.of(&meta.controller) {
-                Some(_) => Some(meta.controller.clone()),
-                None => listed().map(|e| e.position_controller().to_owned()),
-            };
+            // The list first: it names an AnimationLoader half by its bundle
+            // too, as mods reuse controller names.
+            let controller = listed()
+                .map(|e| e.position_controller().into_owned())
+                .filter(|c| halves.of(c).is_some())
+                .or_else(|| halves.of(&meta.controller).map(|_| meta.controller.clone()));
             if let Some(pairing) = controller.and_then(|c| halves.pairing(&c)) {
                 meta.position = pairing.position;
                 meta.partner = pairing.partner;

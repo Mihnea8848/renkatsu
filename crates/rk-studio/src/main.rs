@@ -52,6 +52,7 @@ mod profile;
 mod project;
 mod properties;
 mod scene;
+mod scene_keys;
 mod scene_sound;
 mod selector;
 mod self_update;

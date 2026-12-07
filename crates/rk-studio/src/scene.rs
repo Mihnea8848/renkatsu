@@ -1787,6 +1787,12 @@ impl Scene {
         })
     }
 
+    /// The objects to change in place, with the sequence that drives them
+    /// (`crate::scene_keys::drive`).
+    pub fn objects_driven(&mut self) -> (&mut [Object], &crate::sequence::Sequence) {
+        (&mut self.objects, &self.sequence)
+    }
+
     pub fn objects(&self) -> &[Object] {
         &self.objects
     }
@@ -2332,6 +2338,14 @@ pub struct Document {
     /// A value is being dragged: its further changes belong to the step
     /// already recorded.
     gesture: bool,
+    /// The time an edit of an object's keyed value sets its key at
+    /// (`crate::scene_keys`): the playhead, on its frame.
+    key_time: f32,
+    /// Auto key: an edit of a selected object's value sets its key even
+    /// when it has none.
+    auto_key: bool,
+    /// The time the objects were last driven by their keys.
+    driven_at: Option<f32>,
 }
 
 impl Document {
@@ -2344,11 +2358,35 @@ impl Document {
             undo: Vec::new(),
             redo: Vec::new(),
             gesture: false,
+            key_time: 0.0,
+            auto_key: false,
+            driven_at: None,
         }
     }
 
     pub fn scene(&self) -> &Scene {
         &self.scene
+    }
+
+    /// Gives the objects their keys' values at `time`, as playing shows
+    /// them (`crate::scene_keys::drive`). No step of the history: the keys
+    /// are what is kept, and the values follow them.
+    pub fn drive(&mut self, time: f32) -> bool {
+        self.driven_at = Some(time);
+        crate::scene_keys::drive(&mut self.scene, time)
+    }
+
+    /// Drives the objects at the playhead `clock`, and has an edit set its
+    /// keys there, on its frame, by itself with `auto`.
+    pub fn drive_at(&mut self, clock: f32, auto: bool) -> bool {
+        self.key_time = self.scene.sequence.snap(clock);
+        self.auto_key = auto;
+        self.drive(clock)
+    }
+
+    /// The time the objects were last driven at.
+    pub fn driven_at(&self) -> Option<f32> {
+        self.driven_at
     }
 
     /// Everything selected: the selection first, then what was added to
@@ -2967,6 +3005,11 @@ impl Document {
             self.checkpoint();
         }
         self.gesture = held;
+        // A keyed value edited sets its key at the playhead, in the same
+        // step.
+        let auto = self.auto_key && self.is_selected(edited.id);
+        let (key_time, was) = (self.key_time, &self.scene.objects[at]);
+        crate::scene_keys::key_edit(&mut self.scene.sequence, was, &edited, key_time, auto);
         // The tree is not edited this way.
         let (parent, bone) = (self.scene.objects[at].parent, self.scene.objects[at].bone.clone());
         self.scene.objects[at] = Object { parent, bone, ..edited };

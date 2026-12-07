@@ -158,7 +158,7 @@ fn copy_partner(st: &mut State, rel: &str) -> Option<String> {
             state: entry.state.clone(),
             over: [entry.override_bundle.clone(), entry.override_controller.clone()],
         },
-        half: halves.pairing(entry.position_controller()),
+        half: halves.pairing(&entry.position_controller()),
     };
     let folder = crate::content::parent(rel).to_owned();
     let done = crate::animations::import(&st.project, Some(&game), &[pick], &folder, false);

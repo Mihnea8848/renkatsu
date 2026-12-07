@@ -1339,12 +1339,13 @@ impl Actor {
             let mut l = pose_layer.as_deref().cloned().unwrap_or_default();
             let (fk, ik) = (l.fk_on, l.ik_on);
             at.retain(|name, _| {
-                rk_chara::channels::Channel::of_key(name).is_some()
-                    || if rk_chara::pose::ik_key_target(name).is_some() {
-                        ik
-                    } else {
-                        fk
-                    }
+                !crate::scene_keys::is_scene_key(name)
+                    && (rk_chara::channels::Channel::of_key(name).is_some()
+                        || if rk_chara::pose::ik_key_target(name).is_some() {
+                            ik
+                        } else {
+                            fk
+                        })
             });
             l.with_keys_from(at, &start);
             l
@@ -1999,15 +2000,31 @@ impl Live {
         bp::nearest_place(tip, shaft.base_length, held.map(|h| (h.partner, h.mode)), &places)
     }
 
-    /// The H position an animation is of, as the male's controller and
-    /// the state: named in the scene for one played from the game, or
-    /// found in CharaStudio's list by the group, category and state its
-    /// file was taken from.
+    /// The H position an animation is of, as the controller that names
+    /// its half and the state the H scenes' lists name: named in the scene
+    /// for one played from the game, or found in CharaStudio's list by the
+    /// group, category and state its file was taken from. A clip of a
+    /// position AnimationLoader adds is under its donor's state, as the H
+    /// scenes play it.
     fn h_position_of(&mut self, project: &Project, a: &crate::scene::ClipRef) -> Option<(String, String)> {
         if !a.override_controller.is_empty() {
             return Some((a.override_controller.clone(), a.state.clone()));
         }
-        let file = own_file(project, a)?;
+        // The state the H scenes' lists name, for a clip of a position
+        // AnimationLoader adds.
+        let h_state = |library: Option<&rk_chara::animations::Library>, controller: &str, state: &str| {
+            library.map_or(state, |l| l.h_state(controller, state)).to_owned()
+        };
+        let Some(file) = own_file(project, a) else {
+            // One played from the game: AnimationLoader's halves are named
+            // by their own bundle and controller.
+            let library = self.h_library.as_deref()?;
+            let key = rk_chara::dan_look::added_key(&a.bundle, &a.controller);
+            return library.is_added_position(&key).then(|| {
+                let state = h_state(Some(library), &key, &a.state);
+                (key, state)
+            });
+        };
         if let Some(known) = self.h_positions.get(&file) {
             return known.clone();
         }
@@ -2016,11 +2033,13 @@ impl Live {
             if !meta.h {
                 return None;
             }
+            let library = self.h_library.as_deref();
             // A file that names its half says it itself.
             if !meta.position.is_empty() {
-                return Some((meta.position.clone(), meta.state.clone()));
+                let state = h_state(library, &meta.position, &meta.state);
+                return Some((meta.position.clone(), state));
             }
-            let library = self.h_library.as_ref()?;
+            let library = library?;
             library
                 .entries
                 .iter()
@@ -2034,7 +2053,11 @@ impl Live {
                             category == meta.category || category == format!("{}: {}", meta.group, meta.category)
                         }
                 })
-                .map(|e| (e.position_controller().to_owned(), e.state.clone()))
+                .map(|e| {
+                    let controller = e.position_controller().into_owned();
+                    let state = h_state(Some(library), &controller, &e.state);
+                    (controller, state)
+                })
         })();
         // Not cached before the list is read, so that it is tried again.
         if self.h_library.is_some() {
@@ -3118,7 +3141,9 @@ impl Live {
         let saved: Vec<Trs> = body.nodes.iter().map(|n| n.local).collect();
         let fk_on = pose_layer.as_ref().is_some_and(|l| l.fk_on);
         let bone = |name: &str| {
-            rk_chara::channels::Channel::of_key(name).is_none() && rk_chara::pose::ik_key_target(name).is_none()
+            rk_chara::channels::Channel::of_key(name).is_none()
+                && rk_chara::pose::ik_key_target(name).is_none()
+                && !crate::scene_keys::is_scene_key(name)
         };
         let mut out = Vec::new();
         let cards = scene.sequence.cards(id);

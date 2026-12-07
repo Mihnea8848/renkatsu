@@ -6,7 +6,8 @@
 //! bone edit (`crate::keys::Key`), under a name of its own (`face/mouth`,
 //! `hand/left`, `skin/WetBody`). Patterns, levels and switches hold from
 //! one key to the next, since a value between two patterns means nothing;
-//! amounts ease as bones do.
+//! amounts ease as bones do. Where she looks (`look/eyes`, `look/neck`,
+//! `look/target`) holds too: a pattern, or -1 for the card's.
 
 use crate::face::Face;
 use crate::pose::{BoneEdit, Layer};
@@ -28,11 +29,20 @@ pub enum Channel {
     SmallIrises,
     Shaking,
     Tongue,
+    /// Studio's eye look pattern (`Layer::eyes_look`).
+    EyesLook,
+    /// Studio's neck look pattern (`Layer::neck_look`).
+    NeckLook,
+    /// The object the eyes follow, by its id (`Layer::eyes_target`).
+    EyesTarget,
     /// A hand's pattern, 0 left and 1 right.
     Hand(usize),
     /// A skin effect, by its place in `crate::skin_effects::EFFECTS`.
     Skin(usize),
 }
+
+/// Where she looks, in its order.
+pub const LOOK: [Channel; 3] = [Channel::EyesLook, Channel::EyesTarget, Channel::NeckLook];
 
 /// The face's values in their order.
 pub const FACE: [Channel; 13] = [
@@ -58,6 +68,9 @@ impl Channel {
             Channel::Hand(0) => "hand/left".into(),
             Channel::Hand(_) => "hand/right".into(),
             Channel::Skin(i) => format!("skin/{}", crate::skin_effects::EFFECTS.get(i).map_or("", |e| e.key)),
+            Channel::EyesLook => "look/eyes".into(),
+            Channel::NeckLook => "look/neck".into(),
+            Channel::EyesTarget => "look/target".into(),
             face => format!("face/{}", face.face_name()),
         }
     }
@@ -77,7 +90,7 @@ impl Channel {
             Channel::EyeRoll => "eye_roll",
             Channel::SmallIrises => "small_irises",
             Channel::Shaking => "shaking",
-            Channel::Hand(_) | Channel::Skin(_) => "",
+            Channel::Hand(_) | Channel::Skin(_) | Channel::EyesLook | Channel::NeckLook | Channel::EyesTarget => "",
         }
     }
 
@@ -89,6 +102,9 @@ impl Channel {
         match name {
             "hand/left" => return Some(Channel::Hand(0)),
             "hand/right" => return Some(Channel::Hand(1)),
+            "look/eyes" => return Some(Channel::EyesLook),
+            "look/neck" => return Some(Channel::NeckLook),
+            "look/target" => return Some(Channel::EyesTarget),
             _ => {}
         }
         let skin = name.strip_prefix("skin/")?;
@@ -127,6 +143,9 @@ impl Channel {
             Channel::EyeRoll => "Eye roll".into(),
             Channel::SmallIrises => "Small irises".into(),
             Channel::Shaking => "Shaking".into(),
+            Channel::EyesLook => "Eyes look".into(),
+            Channel::NeckLook => "Neck look".into(),
+            Channel::EyesTarget => "Look at".into(),
             Channel::Hand(0) => "Left hand".into(),
             Channel::Hand(_) => "Right hand".into(),
             Channel::Skin(i) => crate::skin_effects::EFFECTS.get(i).map_or("Skin", |e| e.name).into(),
@@ -138,6 +157,13 @@ impl Channel {
     pub fn get(self, layer: &Layer, start: &Face) -> f32 {
         let face = layer.face.unwrap_or(*start);
         let flag = |b: bool| if b { 1.0 } else { 0.0 };
+        let or_card = |v: Option<i64>| v.map_or(-1.0, |v| v as f32);
+        match self {
+            Channel::EyesLook => return or_card(layer.eyes_look.map(i64::from)),
+            Channel::NeckLook => return or_card(layer.neck_look.map(i64::from)),
+            Channel::EyesTarget => return or_card(layer.eyes_target.map(|t| t as i64)),
+            _ => {}
+        }
         match self {
             Channel::Eyebrows => face.eyebrows as f32,
             Channel::Eyes => face.eyes as f32,
@@ -154,6 +180,7 @@ impl Channel {
             Channel::Shaking => flag(face.shaking),
             Channel::Hand(side) => layer.hands.get(side).copied().unwrap_or(0) as f32,
             Channel::Skin(i) => layer.skin.get(i).copied().map_or(0.0, f32::from),
+            Channel::EyesLook | Channel::NeckLook | Channel::EyesTarget => -1.0,
         }
     }
 
@@ -172,6 +199,13 @@ impl Channel {
             }
             return;
         }
+        let pattern = (whole >= 0).then_some(whole);
+        match self {
+            Channel::EyesLook => return layer.eyes_look = pattern,
+            Channel::NeckLook => return layer.neck_look = pattern,
+            Channel::EyesTarget => return layer.eyes_target = pattern.map(|t| t as u64),
+            _ => {}
+        }
         let face = layer.face.get_or_insert(*start);
         match self {
             Channel::Eyebrows => face.eyebrows = whole,
@@ -187,14 +221,15 @@ impl Channel {
             Channel::EyeRoll => face.eye_y = value,
             Channel::SmallIrises => face.eye_small = value,
             Channel::Shaking => face.shaking = whole != 0,
-            Channel::Hand(_) | Channel::Skin(_) => {}
+            Channel::Hand(_) | Channel::Skin(_) | Channel::EyesLook | Channel::NeckLook | Channel::EyesTarget => {}
         }
     }
 
-    /// Every value that takes keys, the face first, then the hands and the
-    /// skin effects.
+    /// Every value that takes keys, the face first, then where she looks,
+    /// the hands and the skin effects.
     pub fn all() -> Vec<Channel> {
         let mut all = FACE.to_vec();
+        all.extend(LOOK);
         all.extend([Channel::Hand(0), Channel::Hand(1)]);
         all.extend((0..crate::skin_effects::EFFECTS.len()).map(Channel::Skin));
         all
@@ -260,5 +295,18 @@ mod tests {
     fn patterns_hold_and_amounts_ease() {
         assert!(Channel::Mouth.held() && Channel::Skin(3).held() && Channel::Blink.held());
         assert!(!Channel::MouthOpen.held() && !Channel::Blush.held());
+        assert!(LOOK.iter().all(|c| c.held()));
+    }
+
+    #[test]
+    fn where_she_looks_is_a_pattern_or_the_cards() {
+        let start = Face::default();
+        let mut layer = Layer::default();
+        assert_eq!(Channel::EyesLook.get(&layer, &start), -1.0);
+        Channel::EyesLook.set(&mut layer, &start, 2.0);
+        Channel::EyesTarget.set(&mut layer, &start, 7.0);
+        assert_eq!((layer.eyes_look, layer.eyes_target), (Some(2), Some(7)));
+        Channel::EyesLook.set(&mut layer, &start, -1.0);
+        assert_eq!(layer.eyes_look, None, "-1 is the card's again");
     }
 }

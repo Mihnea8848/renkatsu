@@ -77,6 +77,10 @@ pub fn keyed(st: &State, id: ObjectId, bone: &str) -> bool {
 /// The edit a bone shows: its keys' at the playhead, or the pose layer's.
 /// An IK target (`ik/LeftHand`) shows its place and turn as an edit.
 pub fn shown(st: &State, id: ObjectId, bone: &str) -> BoneEdit {
+    // An object's value shows as its keys drive it.
+    if let Some(prop) = crate::scene_keys::Prop::of_key(bone) {
+        return st.doc.scene().get(id).map(|o| prop.get(o)).unwrap_or_default();
+    }
     if let Some(edit) = track(st, id)
         .and_then(|t| t.keys.get(bone))
         .and_then(|list| keys::sample_named(bone, list, st.clock))
@@ -202,7 +206,7 @@ pub fn keyed_bones(st: &State, id: ObjectId) -> Vec<String> {
     keys_of(st, id)
         .map(|k| {
             k.keys()
-                .filter(|b| rk_chara::pose::ik_key_target(b).is_none())
+                .filter(|b| rk_chara::pose::ik_key_target(b).is_none() && !crate::scene_keys::is_scene_key(b))
                 .cloned()
                 .collect()
         })
@@ -215,14 +219,34 @@ pub fn set_keys(st: &mut State, id: ObjectId, bones: &[String]) {
     let edits: Vec<(String, BoneEdit)> = bones.iter().map(|b| (b.clone(), shown(st, id, b))).collect();
     let mut sequence = st.doc.scene().sequence.clone();
     let near = sequence.near();
+    let scene_at = sequence.snap(st.clock);
     let name = st.doc.scene().get(id).map(|o| o.name.clone()).unwrap_or_default();
-    let Some(all) = sequence.track_mut(id, &name).keys_in_mut(card) else {
-        return;
-    };
-    for (bone, edit) in edits {
-        keys::set(all, &bone, at, edit, near);
+    // An object's values are on the scene's clock, never in a card.
+    let (objects, bones): (Vec<_>, Vec<_>) = edits.into_iter().partition(|(b, _)| crate::scene_keys::is_scene_key(b));
+    let track = sequence.track_mut(id, &name);
+    for (bone, edit) in objects {
+        keys::set(&mut track.keys, &bone, scene_at, edit, near);
+    }
+    if let Some(all) = track.keys_in_mut(card) {
+        for (bone, edit) in bones {
+            keys::set(all, &bone, at, edit, near);
+        }
     }
     st.doc.edit_sequence(sequence, false);
+}
+
+/// Sets an object value's key at the playhead with the value it shows,
+/// or takes it away when it has one there, as one step.
+pub fn toggle_prop(st: &mut State, id: ObjectId, prop: crate::scene_keys::Prop) {
+    let at = st.doc.scene().sequence.snap(st.clock);
+    let has = track(st, id)
+        .and_then(|t| t.keys.get(prop.key()))
+        .is_some_and(|l| l.iter().any(|k| (k.time - at).abs() <= st.doc.scene().sequence.near()));
+    if has {
+        delete_key_at(st, id, prop.key(), at);
+    } else {
+        set_keys(st, id, &[prop.key().to_owned()]);
+    }
 }
 
 /// Takes away the keys of `bones` at the playhead, as one step. Returns
@@ -251,9 +275,20 @@ pub fn delete_keys(st: &mut State, id: ObjectId, bones: &[String]) -> bool {
 /// Changes a character's keys as one step of the history; `change`
 /// returns whether it changed anything.
 fn change_keys(st: &mut State, id: ObjectId, change: impl FnOnce(&mut keys::Keys, f32) -> bool) -> bool {
+    let card = within(st, id);
+    change_keys_in(st, id, card, change)
+}
+
+/// Changes the keys of a character's track, or of the card `card`, as one
+/// step of the history.
+fn change_keys_in(
+    st: &mut State,
+    id: ObjectId,
+    card: Option<u32>,
+    change: impl FnOnce(&mut keys::Keys, f32) -> bool,
+) -> bool {
     let mut sequence = st.doc.scene().sequence.clone();
     let near = sequence.near();
-    let card = within(st, id);
     let Some(track) = sequence.tracks.iter_mut().find(|t| t.object == id) else {
         return false;
     };
@@ -269,12 +304,14 @@ fn change_keys(st: &mut State, id: ObjectId, change: impl FnOnce(&mut keys::Keys
 
 /// Takes away a bone's key at `time`.
 pub fn delete_key_at(st: &mut State, id: ObjectId, bone: &str, time: f32) {
-    change_keys(st, id, |all, near| keys::remove(all, bone, time, near));
+    let card = within(st, id).filter(|_| !crate::scene_keys::is_scene_key(bone));
+    change_keys_in(st, id, card, |all, near| keys::remove(all, bone, time, near));
 }
 
 /// Takes away every key of a bone.
 pub fn delete_bone_keys(st: &mut State, id: ObjectId, bone: &str) {
-    change_keys(st, id, |all, _| all.remove(bone).is_some());
+    let card = within(st, id).filter(|_| !crate::scene_keys::is_scene_key(bone));
+    change_keys_in(st, id, card, |all, _| all.remove(bone).is_some());
 }
 
 /// Takes away every key of a character.
@@ -329,7 +366,7 @@ pub fn posed(st: &State, id: ObjectId) -> Vec<String> {
         _ => Vec::new(),
     };
     if let Some(k) = keys_of(st, id) {
-        bones.extend(k.keys().cloned());
+        bones.extend(k.keys().filter(|b| !crate::scene_keys::is_scene_key(b)).cloned());
     }
     bones.sort();
     bones.dedup();

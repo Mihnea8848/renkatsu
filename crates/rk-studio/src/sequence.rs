@@ -1198,7 +1198,7 @@ impl Sequence {
 
     /// The sequence as it is written: version 1 without cards, so that
     /// an older Renkatsu still reads it.
-    fn written(&self) -> Sequence {
+    pub(crate) fn written(&self) -> Sequence {
         let cards = self.tracks.iter().any(|t| !t.cards.is_empty());
         Sequence {
             format: if cards { FORMAT } else { 1 },

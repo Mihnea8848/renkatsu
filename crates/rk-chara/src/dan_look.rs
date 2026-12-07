@@ -55,6 +55,25 @@ pub fn list_text(game: &Game, folder: &str, file: &str) -> String {
     out
 }
 
+/// What a half of a position AnimationLoader adds is known by: its bundle
+/// and its controller (lowercase), joined by `|`. Mods ship controllers of
+/// one name in different bundles (KPlug's deepthroat and Omega's footjob
+/// are both `khh_m_92`), and the H scenes keep them apart, as each is a
+/// position of its own (`ExtendList`); none for a half without a
+/// controller.
+pub fn added_key(bundle: &str, controller: &str) -> String {
+    if controller.is_empty() {
+        return String::new();
+    }
+    format!("{}|{}", rk_vfs::index::norm(bundle), controller.to_ascii_lowercase())
+}
+
+/// The controller an [`added_key`] names, or the key itself when it is a
+/// bare controller.
+pub fn controller_of(key: &str) -> &str {
+    key.rsplit('|').next().unwrap_or(key)
+}
+
 /// The cells of a table's rows, tab-separated (`GlobalMethod.GetListString`).
 pub fn rows(text: &str) -> impl Iterator<Item = Vec<&str>> {
     text.split('\n')
@@ -85,7 +104,8 @@ pub fn penetrates(state: &str, top_stick: bool, has_target: bool) -> bool {
 /// The aims of every H position, by the male's controller.
 #[derive(Debug, Default, Clone)]
 pub struct Aims {
-    /// Male controller (lowercase) to its look-at file (lowercase).
+    /// Male controller (lowercase) to its look-at file (lowercase), empty
+    /// for a position the game knows without one.
     files: HashMap<String, String>,
     /// Look-at file to each state's look-at bone, empty for none, and
     /// whether the shaft's tip is held at it (`bTopStick`).
@@ -218,23 +238,31 @@ pub struct Halves(HashMap<String, Half>);
 
 impl Halves {
     pub fn read(game: &Game) -> Halves {
-        let added = rk_vfs::animation_loader::load(&game.assets.index);
-        Self::from_tables(
-            |file| list_text(game, "h/list/", file),
-            added.iter().map(|p| {
+        let added: Vec<(i32, String, String, i32)> = rk_vfs::animation_loader::load(&game.assets.index)
+            .iter()
+            .map(|p| {
                 (
                     p.mode,
-                    p.controller_male.as_str(),
-                    p.controller_female.as_str(),
+                    added_key(&p.path_male, &p.controller_male),
+                    added_key(&p.path_female, &p.controller_female),
                     p.donor,
                 )
-            }),
+            })
+            .collect();
+        Self::from_tables(
+            |file| list_text(game, "h/list/", file),
+            added
+                .iter()
+                .map(|(m, male, female, d)| (*m, male.as_str(), female.as_str(), *d)),
         )
     }
 
     /// From the tables as `text` gives them by name, and the positions
     /// AnimationLoader adds as (mode, male controller, female controller,
-    /// donor id), which take their donor's list.
+    /// donor id), which take their donor's list. A controller given as an
+    /// [`added_key`] is known by that key, and by its bare name too where
+    /// no row of the game's and no earlier position has that name, as the
+    /// files of animations taken before the keys name it.
     pub fn from_tables<'a>(
         text: impl Fn(&str) -> String,
         added: impl IntoIterator<Item = (i32, &'a str, &'a str, i32)>,
@@ -320,6 +348,14 @@ impl Halves {
             if let Some(row) = by_id.get(&(mode, donor)) {
                 // The game's own rows win over an added position's.
                 put((mode, -1 - i as i32), donor, male, female, row, false);
+                put(
+                    (mode, -1 - i as i32),
+                    donor,
+                    controller_of(male),
+                    controller_of(female),
+                    row,
+                    false,
+                );
             }
         }
         Halves(halves)
@@ -340,10 +376,12 @@ impl Halves {
     /// row or the same AnimationLoader position.
     pub fn partner(&self, controller: &str) -> Option<&str> {
         let mine = self.of(controller)?;
+        // An added position's partner by the same kind of name.
+        let keyed = controller.contains('|');
         let mut theirs: Vec<&String> = self
             .0
             .iter()
-            .filter(|(_, h)| h.position == mine.position && h.female != mine.female)
+            .filter(|(c, h)| h.position == mine.position && h.female != mine.female && c.contains('|') == keyed)
             .map(|(c, _)| c)
             .collect();
         // One row names one partner; sorted so that a clash ends the same
@@ -374,15 +412,20 @@ impl Halves {
 
 impl Aims {
     pub fn read(game: &Game) -> Aims {
-        let added = rk_vfs::animation_loader::load(&game.assets.index);
+        let added: Vec<(i32, String, i32)> = rk_vfs::animation_loader::load(&game.assets.index)
+            .iter()
+            .map(|p| (p.mode, added_key(&p.path_male, &p.controller_male), p.donor))
+            .collect();
         Self::from_tables(
             |file| list_text(game, "h/list/", file),
-            added.iter().map(|p| (p.mode, p.controller_male.as_str(), p.donor)),
+            added.iter().map(|(m, c, d)| (*m, c.as_str(), *d)),
         )
     }
 
     /// From the tables as `text` gives them by name, and the positions
-    /// AnimationLoader adds as (mode, male controller, donor id).
+    /// AnimationLoader adds as (mode, male controller, donor id); a
+    /// controller given as an [`added_key`] is known by it and, where the
+    /// name is free, by its bare name, as for [`Halves::from_tables`].
     pub fn from_tables<'a>(
         text: impl Fn(&str) -> String,
         added: impl IntoIterator<Item = (i32, &'a str, i32)>,
@@ -400,22 +443,31 @@ impl Aims {
                 if let Ok(id) = cell(ID).parse::<i32>() {
                     by_id.insert((mode, id), file.to_ascii_lowercase());
                 }
-                if !controller.is_empty() && !file.is_empty() {
-                    aims.files
-                        .insert(controller.to_ascii_lowercase(), file.to_ascii_lowercase());
+                // A row without a file is a position whose shaft the game
+                // never aims; a controller another row gives a file keeps it.
+                if !controller.is_empty() {
+                    let file = file.to_ascii_lowercase();
+                    let known = aims.files.entry(controller.to_ascii_lowercase()).or_default();
+                    if !file.is_empty() {
+                        *known = file;
+                    }
                 }
             }
         }
         for (mode, controller, donor) in added {
-            if let Some(file) = by_id.get(&(mode, donor)).filter(|f| !f.is_empty()) {
-                aims.files
-                    .entry(controller.to_ascii_lowercase())
-                    .or_insert_with(|| file.clone());
+            if let Some(file) = by_id.get(&(mode, donor)) {
+                for key in [controller, controller_of(controller)] {
+                    if !key.is_empty() {
+                        aims.files
+                            .entry(key.to_ascii_lowercase())
+                            .or_insert_with(|| file.clone());
+                    }
+                }
             }
         }
         let files: Vec<String> = aims.files.values().cloned().collect();
         for file in files {
-            if aims.states.contains_key(&file) {
+            if file.is_empty() || aims.states.contains_key(&file) {
                 continue;
             }
             // Motion, female, look-at bone, top stick, ... (`Lookat_dan.LoadList`,
@@ -437,9 +489,15 @@ impl Aims {
 
     /// Where the position whose male plays `controller` aims at `state`:
     /// `None` when the game does not know the position, `Some(None)` when
-    /// it knows it and the shaft is not in her there.
+    /// it knows it and the shaft is not in her there, as in every state of
+    /// a position without a look-at file (a handjob, a footjob): there
+    /// `Lookat_dan` has no target and BetterPenetration leaves the shaft
+    /// as the animation holds it (`AdjustDanToTargetNull`).
     pub fn aim(&self, controller: &str, state: &str) -> Option<Option<Mode>> {
         let file = self.files.get(&controller.to_ascii_lowercase())?;
+        if file.is_empty() {
+            return Some(None);
+        }
         let Some((bone, stick)) = self.states.get(file)?.get(state) else {
             return Some(None);
         };
@@ -518,7 +576,11 @@ mod tests {
         assert_eq!(aims.aim("khs_m_00", "Pull"), Some(None));
         assert_eq!(aims.aim("khs_m_02", "A_WLoop"), Some(Some(Mode::Anal)));
         assert_eq!(aims.aim("khh_m_07", "WLoop"), Some(Some(Mode::Oral)));
-        assert_eq!(aims.aim("khh_m_00", "WLoop"), None, "a handjob has no look-at file");
+        assert_eq!(
+            aims.aim("khh_m_00", "WLoop"),
+            Some(None),
+            "a handjob has no look-at file: known, never aimed"
+        );
         // BetterPenetration's gate: the tip held at her or "IN" in the name.
         assert_eq!(aims.aim("khh_m_07", "Lick_Loop"), Some(None), "a lick does not go in");
         assert_eq!(aims.aim("khh_m_07", "IN_Loop"), Some(Some(Mode::Oral)));
@@ -535,7 +597,9 @@ mod tests {
         assert!(!penetrates("WLoop", true, false), "a held tip with no target");
         // AnimationLoader's positions take their donor's file.
         assert_eq!(aims.aim("khs_m_n98", "A_WLoop"), Some(Some(Mode::Anal)));
-        assert_eq!(aims.aim("khh_m_x", "WLoop"), None, "its donor has no file");
+        assert_eq!(aims.aim("khh_m_x", "WLoop"), Some(None), "its donor has no file");
+        let gone = Aims::from_tables(tables, [(1, "khh_m_y", 99)]);
+        assert_eq!(gone.aim("khh_m_y", "WLoop"), None, "a donor the game lacks");
         assert_eq!(aims.aim("mixamo", "Take 001"), None);
     }
 

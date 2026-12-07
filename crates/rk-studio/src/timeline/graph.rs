@@ -26,9 +26,20 @@ enum Of {
     Value,
     Place,
     Turn,
+    /// An object's numbers as they are (`crate::scene_keys`): a place in
+    /// metres, a size, a colour or two angles.
+    Axes(usize),
 }
 
 fn of(name: &str) -> Of {
+    use crate::scene_keys::Prop;
+    if let Some(prop) = Prop::of_key(name) {
+        return match prop {
+            Prop::Rotation => Of::Turn,
+            Prop::Intensity | Prop::Range | Prop::SpotAngle => Of::Value,
+            other => Of::Axes(other.axes().len()),
+        };
+    }
     if rk_chara::channels::Channel::of_key(name).is_some() {
         Of::Value
     } else if rk_chara::pose::ik_key_target(name).is_some() {
@@ -44,6 +55,7 @@ fn numbers(what: Of, edit: &BoneEdit) -> Vec<f32> {
     match what {
         Of::Value => vec![rk_chara::channels::of_edit(*edit)],
         Of::Place => (edit.pos * 100.0).to_array().to_vec(),
+        Of::Axes(n) => edit.pos.to_array()[..n.min(3)].to_vec(),
         Of::Turn => {
             let (y, x, z) = edit.rot.to_euler(glam::EulerRot::YXZ);
             vec![x.to_degrees(), y.to_degrees(), z.to_degrees()]
@@ -65,6 +77,14 @@ fn nudged(what: Of, edit: BoneEdit, axis: usize, by: f32) -> BoneEdit {
             pos: glam::Vec3::new(now[0], now[1], now[2]) / 100.0,
             ..edit
         },
+        Of::Axes(_) => {
+            let mut pos = edit.pos.to_array();
+            pos[..now.len()].copy_from_slice(&now);
+            BoneEdit {
+                pos: glam::Vec3::from(pos),
+                ..edit
+            }
+        }
         Of::Turn => BoneEdit {
             rot: rk_chara::scene::euler_deg(now[0], now[1], now[2]),
             ..edit
@@ -123,6 +143,9 @@ fn label(name: &str) -> String {
     if let Some(channel) = Channel::of_key(name) {
         return channel.label();
     }
+    if let Some(prop) = crate::scene_keys::Prop::of_key(name) {
+        return prop.label().to_owned();
+    }
     if let Some(target) = rk_chara::pose::ik_key_target(name) {
         return rk_chara::pose::ik_label(target).to_owned();
     }
@@ -131,8 +154,11 @@ fn label(name: &str) -> String {
 
 /// What the curves of `name` are called: its own name, and each axis.
 pub fn legend_of(name: &str) -> (String, Vec<&'static str>) {
+    if let Some(prop) = crate::scene_keys::Prop::of_key(name) {
+        return (label(name), prop.axes().to_vec());
+    }
     let axes = match of(name) {
-        Of::Value => vec!["Value"],
+        Of::Value | Of::Axes(_) => vec!["Value"],
         Of::Place => vec!["Position X", "Position Y", "Position Z"],
         Of::Turn => vec!["Rotation X", "Rotation Y", "Rotation Z"],
     };
@@ -204,7 +230,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, rect: Rect, obje
             lines.push((color, points));
         }
     }
-    let least = if curves.iter().all(|c| c.1 == Of::Value) {
+    let least = if curves.iter().all(|c| matches!(c.1, Of::Value | Of::Axes(_))) {
         1.0
     } else {
         10.0
@@ -312,7 +338,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, rect: Rect, obje
     // What the curves are of, and each axis in its colour.
     let first = &curves[0];
     let what = match first.1 {
-        Of::Value => "",
+        Of::Value | Of::Axes(_) => "",
         Of::Place => "Position",
         Of::Turn => "Rotation",
     };
@@ -330,8 +356,15 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, rect: Rect, obje
             t.text_bright,
         )
         .right();
+    let letters = match first.1 {
+        Of::Axes(n) if crate::scene_keys::Prop::of_key(&first.0) == Some(crate::scene_keys::Prop::Color) => {
+            &["R", "G", "B"][..n.min(3)]
+        }
+        Of::Axes(n) => &["X", "Y", "Z"][..n.min(3)],
+        _ => &["X", "Y", "Z"][..],
+    };
     if first.1 != Of::Value {
-        for (axis, letter) in ["X", "Y", "Z"].into_iter().enumerate() {
+        for (axis, letter) in letters.iter().copied().enumerate() {
             x = p
                 .text(
                     egui::pos2(x + 12.0, rect.top() + 12.0),

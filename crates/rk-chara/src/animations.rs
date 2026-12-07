@@ -149,12 +149,16 @@ impl Entry {
 
     /// The controller that names the H position this is a half of: the
     /// override's for the H scenes' own animations, whose base controller
-    /// a whole category shares, else its own, as for AnimationLoader's.
-    pub fn position_controller(&self) -> &str {
-        if self.override_controller.is_empty() {
-            &self.controller
+    /// a whole category shares; for AnimationLoader's, in its groups, its
+    /// bundle and controller as one key ([`crate::dan_look::added_key`]),
+    /// as mods reuse controller names; else its own.
+    pub fn position_controller(&self) -> std::borrow::Cow<'_, str> {
+        if !self.override_controller.is_empty() {
+            self.override_controller.as_str().into()
+        } else if self.h && is_al_group(self.group) {
+            crate::dan_look::added_key(&self.bundle, &self.controller).into()
         } else {
-            &self.override_controller
+            self.controller.as_str().into()
         }
     }
 
@@ -174,6 +178,11 @@ pub struct Library {
     timed: usize,
     groups: BTreeMap<i32, String>,
     categories: BTreeMap<(i32, i32), String>,
+    /// For each half of a position AnimationLoader adds, by its
+    /// [`crate::dan_look::added_key`] and, where the name is free, its
+    /// bare controller (lowercase), the state the H scenes play each of
+    /// its clips under (see [`Library::h_state`]).
+    h_states: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// A category of a group that has animations, for a list of folders.
@@ -555,6 +564,7 @@ impl Library {
             .map(|(m, p)| (mod_source(index, m), p))
             .collect();
         library.add_animation_loader(&added, &installed);
+        library.h_states = al_h_states(game, added.iter().map(|(_, p)| p));
         if installed(MAKER_POSE.0) {
             library.entries.push(maker_pose(
                 source_of(&game.assets.index, MAKER_POSE.0).unwrap_or_default(),
@@ -562,6 +572,27 @@ impl Library {
         }
         library.entries.sort_by_key(|p| (p.group, p.category, p.number));
         library
+    }
+
+    /// The state the H scenes play `state` of `controller` under, which
+    /// their lists of sounds, breaths, faces and look-at targets name: for
+    /// a clip of a position AnimationLoader adds, its donor's state that
+    /// plays it (`WLoop` for `M_WLoop1`, `M_OUT_Start` for `L_OUT_Start`);
+    /// else `state` itself, as the H scenes' own animations in CharaStudio
+    /// are named by those states already.
+    /// `controller` is as [`Entry::position_controller`] gives it.
+    pub fn h_state<'a>(&'a self, controller: &str, state: &'a str) -> &'a str {
+        self.h_states
+            .get(&controller.to_ascii_lowercase())
+            .and_then(|m| m.get(state))
+            .map_or(state, String::as_str)
+    }
+
+    /// Whether `controller` (an [`crate::dan_look::added_key`] or a bare
+    /// name) plays a half of a position AnimationLoader adds, whose donor
+    /// the game has.
+    pub fn is_added_position(&self, controller: &str) -> bool {
+        self.h_states.contains_key(&controller.to_ascii_lowercase())
     }
 
     /// How many animations have their timing.
@@ -672,7 +703,7 @@ impl Library {
     /// male and female controller of a position, never by names.
     pub fn partner_of(&self, halves: &crate::dan_look::Halves, index: usize) -> Option<usize> {
         let mine = self.entries.get(index).filter(|e| e.h)?;
-        let pairing = halves.pairing(mine.position_controller())?;
+        let pairing = halves.pairing(&mine.position_controller())?;
         self.entries.iter().position(|e| {
             e.h && e.state == mine.state && e.position_controller().eq_ignore_ascii_case(&pairing.partner)
         })
@@ -689,7 +720,7 @@ impl Library {
         }
         let mut out = Vec::new();
         for (i, e) in self.entries.iter().enumerate().filter(|(_, e)| e.h) {
-            let Some(pairing) = halves.pairing(e.position_controller()).filter(|p| p.female) else {
+            let Some(pairing) = halves.pairing(&e.position_controller()).filter(|p| p.female) else {
                 continue;
             };
             if let Some(&his) = by_half.get(&(pairing.partner.clone(), e.state.as_str())) {
@@ -728,6 +759,80 @@ impl Library {
     }
 }
 
+/// For each controller of the positions AnimationLoader adds (lowercase),
+/// the state of the H scenes each of its clips plays under.
+///
+/// AnimationLoader's position is a deep copy of its donor's row
+/// (`ExtendList`), so the H scene loads the donor's base controller,
+/// `AnimationInfo` cells 11 and 12 for the male and 22 and 23 for the
+/// female, and puts the position's clips into it by their names
+/// (`SwapAnimation`, `SetupAnimatorOverrideController`). A clip so plays
+/// under the base state whose blend tree names it, the state the scene's
+/// lists know. A position whose donor the game lacks is left out, as
+/// AnimationLoader leaves it out of the H scenes.
+fn al_h_states<'a>(
+    game: &Game,
+    positions: impl Iterator<Item = &'a rk_vfs::animation_loader::Position>,
+) -> BTreeMap<String, BTreeMap<String, String>> {
+    use crate::dan_look::{list_text, rows};
+    let mut out = BTreeMap::new();
+    // Each mode's rows by id, a later row replacing an earlier one: the
+    // base bundle and controller of the male and of the female.
+    let mut tables: BTreeMap<i32, BTreeMap<i32, [(String, String); 2]>> = BTreeMap::new();
+    // Each base controller's clips to their states.
+    let mut bases: BTreeMap<(String, String), BTreeMap<String, String>> = BTreeMap::new();
+    for p in positions {
+        let table = tables.entry(p.mode).or_insert_with(|| {
+            let text = list_text(game, "h/list/", &format!("AnimationInfo_{:02}", p.mode));
+            let mut by_id = BTreeMap::new();
+            for row in rows(&text) {
+                let cell = |i: usize| row.get(i).map(|c| c.trim()).unwrap_or_default().to_owned();
+                if let Ok(id) = cell(1).parse::<i32>() {
+                    by_id.insert(id, [(cell(11), cell(12)), (cell(22), cell(23))]);
+                }
+            }
+            by_id
+        });
+        let Some(row) = table.get(&p.donor) else {
+            continue;
+        };
+        for (bundle, controller, base) in [
+            (&p.path_male, &p.controller_male, &row[0]),
+            (&p.path_female, &p.controller_female, &row[1]),
+        ] {
+            if controller.is_empty() || base.1.is_empty() {
+                continue;
+            }
+            let states = bases
+                .entry(base.clone())
+                .or_insert_with(|| base_states(game, &base.0, &base.1).unwrap_or_default());
+            out.insert(crate::dan_look::added_key(bundle, controller), states.clone());
+            out.entry(controller.to_ascii_lowercase())
+                .or_insert_with(|| states.clone());
+        }
+    }
+    out
+}
+
+/// A controller's clips by name to the first state whose blend tree
+/// names each.
+fn base_states(game: &Game, bundle: &str, controller: &str) -> Option<BTreeMap<String, String>> {
+    let object = game
+        .assets
+        .find(bundle, controller, Some(class::ANIMATOR_CONTROLLER), None)?;
+    let read = rk_unityfs::animation::AnimatorController::read(&object.read().ok()?).ok()?;
+    let mut out = BTreeMap::new();
+    for state in &read.states {
+        for index in state.clip_indices() {
+            let Some(clip) = read.clips.get(index).and_then(|p| game.assets.deref(&object.file, *p)) else {
+                continue;
+            };
+            out.entry(clip.name()).or_insert_with(|| state.name.clone());
+        }
+    }
+    Some(out)
+}
+
 /// The group AnimationLoader puts a mode's positions in for a sex (0 the
 /// male, 1 the female), as its `EModeGroups` numbers them; none for the
 /// modes and sexes it has no group for.
@@ -744,6 +849,11 @@ pub fn al_group(mode: i32, sex: u8) -> Option<i32> {
         (5, 1) => 1006,
         _ => return None,
     })
+}
+
+/// Whether a group is one of those AnimationLoader puts its positions in.
+pub fn is_al_group(group: i32) -> bool {
+    (998..=1006).contains(&group)
 }
 
 /// The clips AnimationLoader lists for a position of a mode, as its
@@ -1865,13 +1975,86 @@ mod tests {
         assert_eq!(library.partner_of(&halves, at(her)), Some(at(his)));
         let (mut female, mut paired) = (0, 0);
         for (i, e) in library.entries.iter().enumerate().filter(|(_, e)| e.h) {
-            if halves.of(e.position_controller()).is_some_and(|h| h.female) {
+            if halves.of(&e.position_controller()).is_some_and(|h| h.female) {
                 female += 1;
                 paired += usize::from(library.partner_of(&halves, i).is_some());
             }
         }
         eprintln!("{paired} of {female} female H halves have their partner");
         assert!(paired * 10 >= female * 9, "{paired} of {female}");
+    }
+
+    #[test]
+    fn animation_loader_positions_play_under_their_donors_states() {
+        use crate::better_penetration::Mode;
+        let Ok(game) = Game::open_user(&[]) else {
+            return;
+        };
+        let library = Library::read(&game);
+        let named = |group: i32, name: &str| {
+            library
+                .entries
+                .iter()
+                .find(|e| e.group == group && library.category_label(e.group, e.category) == name)
+        };
+        let Some(her) = named(1000, "Standing Penis Massage") else {
+            eprintln!("skipped: KPlug is not installed");
+            return;
+        };
+        // Her clips play under the states of her donor's base controller.
+        let c = &*her.position_controller();
+        assert!(c.contains('|') && library.is_added_position(c));
+        assert_eq!(library.h_state(c, "M_WLoop1"), "WLoop");
+        assert_eq!(library.h_state(c, "S_SLoop2"), "SLoop");
+        assert_eq!(library.h_state(c, "L_OUT_Start"), "M_OUT_Start");
+        assert_eq!(library.h_state(c, "L_OUT_A"), "OUT_A");
+        assert_eq!(library.h_state("khh_f_00", "M_WLoop1"), "M_WLoop1", "not an added one");
+        // So the donor's sounds and breaths find their rows.
+        let halves = crate::dan_look::Halves::read(&game);
+        let half = halves.of(c).expect("her half");
+        let list = crate::sound_cues::CueList::read(&game, &half.sounds);
+        assert!(
+            list.of_state(library.h_state(c, "M_WLoop1")).next().is_some(),
+            "{}",
+            half.sounds
+        );
+        let patterns = crate::breath::Patterns::read(&game, 1);
+        assert!(patterns.of_state(library.h_state(c, "M_WLoop1")).is_some());
+        // A footjob's donor has no look-at file: the game never aims it.
+        let aims = crate::dan_look::Aims::read(&game);
+        let feet: Vec<&Entry> = library
+            .entries
+            .iter()
+            .filter(|e| e.group == 999 && e.number == 0)
+            .filter(|e| library.category_label(e.group, e.category).contains("Footjob"))
+            .collect();
+        assert!(!feet.is_empty());
+        for e in feet {
+            let key = e.position_controller();
+            let state = library.h_state(&key, "M_WLoop1");
+            assert_eq!(aims.aim(&key, state), Some(None), "{e:?}");
+        }
+        // A deepthroat's donor aims into her mouth in its loops, and one
+        // whose controller another mod's position also names keeps its own.
+        for name in ["Deepthroat", "Forced Deepthroat", "Forced Deepthroat Sitting"] {
+            let him = named(999, name).expect("KPlug's deepthroats");
+            let key = him.position_controller();
+            for (clip, mode) in [
+                ("M_WLoop1", Some(Mode::Oral)),
+                ("L_IN_Loop", Some(Mode::Oral)),
+                ("M_Idle", None),
+            ] {
+                let state = library.h_state(&key, clip);
+                assert_eq!(aims.aim(&key, state), Some(mode), "{name}: {clip} as {state}");
+            }
+            let her = library
+                .entries
+                .iter()
+                .position(|e| e.group == 1000 && library.category_label(e.group, e.category) == name)
+                .unwrap();
+            let his = library.partner_of(&halves, her).map(|i| &library.entries[i]);
+            assert_eq!(his.map(|e| e.bundle.as_str()), Some(him.bundle.as_str()), "{name}");
+        }
     }
 
     #[test]
@@ -1888,7 +2071,12 @@ mod tests {
             "AnimationInfo_01" => row("0", "khh_m_00", "khh_f_00"),
             _ => String::new(),
         };
-        let halves = crate::dan_look::Halves::from_tables(text, [(1, "Standing massage_m", "Standing massage_f", 0)]);
+        let p = al_position("Standing massage", 1, 0, 1, true);
+        let (male, female) = (
+            crate::dan_look::added_key(&p.path_male, &p.controller_male),
+            crate::dan_look::added_key(&p.path_female, &p.controller_female),
+        );
+        let halves = crate::dan_look::Halves::from_tables(text, [(1, male.as_str(), female.as_str(), 0)]);
         let h_entry = |group: i32, over: &str, state: &str, name: &str| Entry {
             group,
             category: 0,

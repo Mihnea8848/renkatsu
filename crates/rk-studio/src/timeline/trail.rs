@@ -48,7 +48,8 @@ pub struct Trails {
 /// The bones and IK targets that get a trail: the chosen one, and those of
 /// the selected keys. Values of the face and the hands have no place.
 fn names(st: &State, object: ObjectId) -> Vec<String> {
-    let placed = |name: &str| rk_chara::channels::Channel::of_key(name).is_none();
+    let placed =
+        |name: &str| rk_chara::channels::Channel::of_key(name).is_none() && !crate::scene_keys::is_scene_key(name);
     let plain = |name: &str| name.strip_prefix(BAKED).unwrap_or(name).to_owned();
     let mut names: Vec<String> = super::chosen(st).iter().map(|n| plain(n)).collect();
     names.extend(
