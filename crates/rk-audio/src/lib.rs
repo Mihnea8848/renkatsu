@@ -15,7 +15,7 @@ pub mod vorbis;
 pub mod wav;
 
 pub use clip::{decode, ClipCache, Decoded};
-pub use mixer::{Bus, Envelope, Listener, Mixer, PlayParams, Rolloff, SourceId, Spatial, Volumes};
+pub use mixer::{Bus, Envelope, Listener, Mixer, Placement, PlayParams, Rolloff, SourceId, Spatial, Volumes};
 pub use output::{output_devices, Engine, OutputDevice};
 
 #[derive(Debug, thiserror::Error)]

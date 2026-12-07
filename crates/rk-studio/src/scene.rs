@@ -1344,8 +1344,39 @@ pub enum Place {
     After(ObjectId),
 }
 
-/// The scene's sound: "Play scene sounds" and the volumes, each from 0
-/// to 1. A scene saved before sound had them all on and full.
+/// How the scene's positioned sounds (voices, breath, the animations'
+/// sounds) are placed around the camera: "3D sound" in the sound menu.
+/// `Game` follows Unity's AudioSource settings as the game has them;
+/// `Improved` is Renkatsu's own (`rk_audio::Placement`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoundPlacement {
+    Game,
+    #[default]
+    Improved,
+}
+
+impl SoundPlacement {
+    pub const ALL: [SoundPlacement; 2] = [SoundPlacement::Game, SoundPlacement::Improved];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SoundPlacement::Game => "Game",
+            SoundPlacement::Improved => "Improved",
+        }
+    }
+
+    pub fn mixer(self) -> rk_audio::Placement {
+        match self {
+            SoundPlacement::Game => rk_audio::Placement::Game,
+            SoundPlacement::Improved => rk_audio::Placement::Improved,
+        }
+    }
+}
+
+/// The scene's sound: "Play scene sounds", the volumes, each from 0 to
+/// 1, and how sounds are placed. A scene saved before sound had them all
+/// on and full; one saved before the placement gets the improved one.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SceneSound {
@@ -1355,6 +1386,7 @@ pub struct SceneSound {
     pub voices: f32,
     pub music: f32,
     pub ambience: f32,
+    pub placement: SoundPlacement,
 }
 
 impl Default for SceneSound {
@@ -1366,6 +1398,7 @@ impl Default for SceneSound {
             voices: 1.0,
             music: 1.0,
             ambience: 1.0,
+            placement: SoundPlacement::default(),
         }
     }
 }
@@ -3029,6 +3062,22 @@ mod tests {
         assert_eq!(doc.scene().sound.master, 0.5, "the drag's step stays");
         assert!(doc.undo());
         assert_eq!(doc.scene().sound.master, 1.0);
+    }
+
+    #[test]
+    fn sound_placement_reads_back_and_old_scenes_get_the_improved_one() {
+        // Saved before the placement: the improved one.
+        let old: SceneSound = toml::from_str("play = true\nmaster = 0.5\n").unwrap();
+        assert_eq!(old.placement, SoundPlacement::Improved);
+        assert_eq!(old.master, 0.5);
+        let game = SceneSound {
+            placement: SoundPlacement::Game,
+            ..SceneSound::default()
+        };
+        let text = toml::to_string(&game).unwrap();
+        assert!(text.contains("placement = \"game\""), "{text}");
+        assert_eq!(toml::from_str::<SceneSound>(&text).unwrap(), game);
+        assert_eq!(SoundPlacement::Game.mixer(), rk_audio::Placement::Game);
     }
 
     #[test]

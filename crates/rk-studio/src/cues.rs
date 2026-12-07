@@ -181,6 +181,7 @@ pub fn tick(st: &mut State) {
         st.audio.set_listener(rk_audio::Listener {
             position: camera.eye.into(),
             right: right.into(),
+            forward: forward.into(),
         });
     }
     let played = |a: &crate::scene::ClipRef| a.file.is_some() || !a.override_controller.is_empty();

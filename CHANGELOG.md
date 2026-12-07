@@ -7,6 +7,7 @@ Each section is also the text of the matching GitHub release.
 ### Added
 
 - H positions added by AnimationLoader packs are in the animation library, grouped as CharaStudio groups them, including positions only free H lists hold
+- 3D sound: Improved, the new default, places voices and sound effects where they are, nearer louder and with the cues of a head for both ears; Game keeps the game's own placement
 - An H position applies as a pair: drop either half on a character and the partner takes the other half, as a pair group; hold Alt to drop only one half
 
 ### Changed

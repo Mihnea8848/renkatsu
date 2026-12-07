@@ -8,7 +8,7 @@
 //! is lost.
 
 use crate::clip::Decoded;
-use crate::mixer::{Listener, Mixer, PlayParams, SourceId, Volumes, TAP};
+use crate::mixer::{Listener, Mixer, Placement, PlayParams, SourceId, Volumes, TAP};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// An output device as Preferences lists it.
@@ -162,6 +162,16 @@ impl Engine {
 
     pub fn set_listener(&self, listener: Listener) {
         self.mixer().set_listener(listener);
+    }
+
+    /// Places positioned sources as the game does or Renkatsu's own way
+    /// (`Mixer::set_placement`).
+    pub fn set_placement(&self, placement: Placement) {
+        self.mixer().set_placement(placement);
+    }
+
+    pub fn placement(&self) -> Placement {
+        self.mixer().placement()
     }
 
     pub fn set_position(&self, id: SourceId, position: [f32; 3]) {

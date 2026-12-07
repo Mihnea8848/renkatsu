@@ -531,8 +531,9 @@ pub struct State {
     /// then opening the speakers with the first sound.
     pub audio: rk_audio::Engine,
     /// What the sound engine was last told: whether the scene played, was
-    /// paused or stopped, and the scene's sound settings.
-    audio_seen: (Playback, crate::scene::SceneSound),
+    /// paused or stopped, and the scene's sound settings (none before the
+    /// first frame, so the first one tells them).
+    audio_seen: (Playback, Option<crate::scene::SceneSound>),
     /// The output devices Preferences lists, read when it opens.
     pub audio_devices: Option<Vec<rk_audio::OutputDevice>>,
     /// The sound effects of the H animations that play.
@@ -716,9 +717,10 @@ impl State {
         };
         let sound = self.doc.scene().sound;
         let (was_run, was_sound) = self.audio_seen;
-        if sound != was_sound {
+        if Some(sound) != was_sound {
             self.audio.set_enabled(sound.play);
             self.audio.set_volumes(sound.volumes());
+            self.audio.set_placement(sound.placement.mixer());
         }
         if run != was_run {
             match run {
@@ -730,7 +732,7 @@ impl State {
                 }
             }
         }
-        self.audio_seen = (run, sound);
+        self.audio_seen = (run, Some(sound));
     }
 
     /// Has the content of the open project opened by a job, unless it is
@@ -1080,7 +1082,7 @@ impl State {
             playback: Playback::Stopped,
             clock: 0.0,
             audio: rk_audio::Engine::null(),
-            audio_seen: (Playback::Stopped, Default::default()),
+            audio_seen: (Playback::Stopped, None),
             audio_devices: None,
             cues: Default::default(),
             voices: Default::default(),
@@ -3133,6 +3135,11 @@ mod tests {
         st.doc.edit_sound(sound, false);
         st.tick(0.0);
         assert_eq!(st.audio.volumes().effects, 0.5);
+        assert_eq!(st.audio.placement(), rk_audio::Placement::Improved);
+        sound.placement = crate::scene::SoundPlacement::Game;
+        st.doc.edit_sound(sound, false);
+        st.tick(0.0);
+        assert_eq!(st.audio.placement(), rk_audio::Placement::Game);
         sound.play = false;
         st.doc.edit_sound(sound, false);
         st.tick(0.0);

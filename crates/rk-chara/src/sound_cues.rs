@@ -1074,6 +1074,7 @@ mod tests {
         let listener = rk_audio::Listener {
             position: [0.0, 1.0, 1.5],
             right: [1.0, 0.0, 0.0],
+            ..rk_audio::Listener::default()
         };
         let (fired, samples, problems) = mixdown(
             &game,
