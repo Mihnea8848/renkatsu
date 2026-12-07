@@ -4,6 +4,10 @@ Each section is also the text of the matching GitHub release.
 
 ## Unreleased
 
+### Added
+
+- Her shoes come off while a footjob position plays on her Timeline card, as AnimationLoader takes them off, and come back when the card ends or the scene stops; her saved clothing is left as it was.
+
 ## 0.4.1 - 2026-12-07
 
 Renkatsu 0.4.1 brings the H positions that mods add into the library, applies a position to both partners in one drop, and lets you pick the game's own voice lines for a scene, in English.

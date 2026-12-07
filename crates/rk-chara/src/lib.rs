@@ -35,6 +35,7 @@ pub mod eye_control;
 pub mod eyelook;
 pub mod face;
 pub mod fbbik;
+pub mod foot_job;
 pub mod foreground;
 pub mod game_voices;
 pub mod gaze;

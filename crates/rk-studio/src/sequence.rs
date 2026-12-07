@@ -1010,6 +1010,15 @@ impl Sequence {
         }
     }
 
+    /// Whether an object's shoes are off at a time, while the scene plays
+    /// or is paused: under a card whose clip `takes_off` (a footjob
+    /// position, as AnimationLoader takes the heroine's shoes off for
+    /// one). Before and after the card, and once the scene stops, they
+    /// are as the scene has them.
+    pub fn shoes_off(&self, object: ObjectId, t: f32, stopped: bool, takes_off: impl FnOnce(&ClipRef) -> bool) -> bool {
+        !stopped && self.card_at(object, t).is_some_and(|c| takes_off(&c.clip))
+    }
+
     /// The card Properties shows for an object at a time: the one under
     /// it, else her first.
     pub fn card_for(&self, object: ObjectId, t: f32) -> Option<&Card> {
@@ -1535,6 +1544,20 @@ cf_j_neck = [{ time = 0.0 }, { time = 2.0, rot = [0.0, 0.2588, 0.0, 0.9659], eas
         assert_eq!(s.card_for(HER, 5.0).map(|c| c.id), Some(walk));
         assert_eq!(s.card_for(HER, 9.0).map(|c| c.id), Some(stand));
         assert_eq!(s.card_for(HIM, 9.0), None);
+    }
+
+    #[test]
+    fn a_footjob_card_takes_the_shoes_off_for_its_time_alone() {
+        let (s, _, _) = two_cards();
+        let feet = |c: &ClipRef| c.state == "Walk";
+        let off = |t: f32, stopped: bool| s.shoes_off(HER, t, stopped, feet);
+        assert!(!off(2.0, false), "another card");
+        assert!(off(4.0, false));
+        assert!(off(5.9, false));
+        assert!(!off(6.0, false), "its end gives them back");
+        assert!(!off(6.5, false), "nor while its last pose is held");
+        assert!(!off(5.0, true), "a stop gives them back");
+        assert!(!s.shoes_off(HIM, 5.0, false, feet), "her card alone");
     }
 
     #[test]

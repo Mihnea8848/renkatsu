@@ -238,6 +238,16 @@ pub fn set_all(states: &mut States, worn: &Worn, state: u8) {
     }
 }
 
+/// The states with the shoes off, as AnimationLoader takes them off for a
+/// footjob position (`SetClothesState(7, 3, true)`): the indoor pair off
+/// takes the outdoor pair along, so whichever is worn goes. The states
+/// given stay as they are.
+pub fn with_shoes_off(states: &States, worn: &Worn) -> States {
+    let mut out = *states;
+    set_state(&mut out, worn, SHOES_INDOOR, OFF, true);
+    out
+}
+
 /// States read from a file, made to fit what is worn: every kind is set
 /// again in turn (`UpdateClothesStateAll`).
 pub fn fitted(states: &States, worn: &Worn) -> States {
@@ -861,6 +871,22 @@ mod tests {
         set_state(&mut s, &w, SHOES_INDOOR, OFF, true);
         set_state(&mut s, &w, SHOES_INDOOR, ON, true);
         assert_eq!((s[SHOES_INDOOR], s[SHOES_OUTDOOR]), (ON, OFF));
+    }
+
+    #[test]
+    fn shoes_off_takes_either_pair_and_leaves_the_states_given() {
+        let saved = [ON, HALF, ON, ON, ON, ON, ON, ON, ON];
+        // Indoor shoes alone, then both pairs.
+        let mut indoor = worn([0, 0, 0, 0, 1, 1, 1, 1, 1]);
+        indoor.state_type[SHOES_OUTDOOR] = None;
+        for w in [indoor, worn([0, 0, 0, 0, 1, 1, 1, 1, 1])] {
+            let off = with_shoes_off(&saved, &w);
+            assert_eq!((off[SHOES_INDOOR], off[SHOES_OUTDOOR]), (OFF, OFF));
+            assert_eq!(off[..SHOES_INDOOR], saved[..SHOES_INDOOR], "the rest as they were");
+            assert!(!shown(&off, &w, false, true).objects[SHOES_INDOOR]);
+            assert!(!shown(&off, &w, true, true).objects[SHOES_OUTDOOR]);
+        }
+        assert_eq!(saved[SHOES_INDOOR], ON, "the saved states unchanged");
     }
 
     #[test]
