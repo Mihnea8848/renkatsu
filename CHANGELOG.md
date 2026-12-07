@@ -4,6 +4,10 @@ Each section is also the text of the matching GitHub release.
 
 ## Unreleased
 
+### Fixed
+
+- Positions from AnimationLoader packs play their sounds and breathing, footjobs no longer bend the shaft aside, and deepthroats aim into her mouth; packs that share a controller name no longer mix up
+
 ## 0.4.1 - 2026-12-07
 
 Renkatsu 0.4.1 brings the H positions that mods add into the library, applies a position to both partners in one drop, and lets you pick the game's own voice lines for a scene, in English.

@@ -526,7 +526,7 @@ pub fn listed(
             },
             timing: e.timing,
             listed: Some(i),
-            half: halves.filter(|_| e.h).and_then(|h| h.pairing(e.position_controller())),
+            half: halves.filter(|_| e.h).and_then(|h| h.pairing(&e.position_controller())),
             partner: None,
             mode: None,
         }
@@ -537,7 +537,7 @@ pub fn listed(
         for (her, his) in library.pairs(halves) {
             if takes(her) && takes(his) {
                 let mode = halves
-                    .of(library.entries[her].position_controller())
+                    .of(&library.entries[her].position_controller())
                     .map(|h| h.position.0);
                 out.push(Entry {
                     group: POSITIONS.to_owned(),
@@ -1917,7 +1917,9 @@ mod tests {
             "AnimationInfo_01" => row("0", "khh_m_00", "khh_f_00"),
             _ => String::new(),
         };
-        let halves = rk_chara::dan_look::Halves::from_tables(text, [(1, "khh_m_60", "khh_f_60", 0)]);
+        let male = "anim_imports/kplug/male/01_40.unity3d|khh_m_60";
+        let female = "anim_imports/kplug/female/01_40.unity3d|khh_f_60";
+        let halves = rk_chara::dan_look::Halves::from_tables(text, [(1, male, female, 0)]);
         let position = Position {
             mode: 1,
             controller_male: "khh_m_60".into(),
@@ -1958,10 +1960,7 @@ mod tests {
             })
             .collect();
         assert_eq!(controllers, ["khh_f_60", "khh_m_60"]);
-        assert!(picks[1]
-            .half
-            .as_ref()
-            .is_some_and(|h| !h.female && h.partner == "khh_f_60"));
+        assert!(picks[1].half.as_ref().is_some_and(|h| !h.female && h.partner == female));
         // Under the H scenes' row, beside the halves' own groups.
         let mut unfolded = HashSet::new();
         unfolded.insert("group h scenes".to_owned());

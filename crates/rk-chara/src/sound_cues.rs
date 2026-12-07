@@ -1038,7 +1038,11 @@ mod tests {
         let linked = library
             .entries
             .iter()
-            .filter(|e| e.h && halves.of(e.position_controller()).is_some_and(|h| !h.sounds.is_empty()))
+            .filter(|e| {
+                e.h && halves
+                    .of(&e.position_controller())
+                    .is_some_and(|h| !h.sounds.is_empty())
+            })
             .count();
         let h = library.entries.iter().filter(|e| e.h).count();
         eprintln!("{linked} of {h} H animations have a list");
