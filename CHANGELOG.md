@@ -4,6 +4,23 @@ Each section is also the text of the matching GitHub release.
 
 ## Unreleased
 
+## 0.4.2 - 2026-12-08
+
+Renkatsu 0.4.2 makes the positions that mods add fit characters of every height, as the game fits them, and takes her shoes off for footjobs.
+
+### Positions fit every height
+
+A position from an AnimationLoader pack comes as several clips made for short, middle and tall characters, and the game blends them by her height for both partners. Renkatsu now plays them the same way. Each such position is listed once more as the game plays it, beside the separate clips CharaStudio lists, and the Positions group and the paired drop use the blended one. Her feet now meet him in footjobs, and in deepthroats the two sit at the right height. Positions already copied into a project still play the single clip they were made from; drop the position in again from Positions to get the blended one.
+
+### Shoes off for footjobs
+
+While a footjob position plays on her Timeline card, her shoes come off, as AnimationLoader takes them off in the game. They come back when the card ends or the scene stops, and her saved clothing is left as it was.
+
+### Downloads
+
+- Windows: `Renkatsu-0.4.2-windows-x64-setup.exe`, or `Renkatsu-0.4.2-windows-x64-portable.zip`.
+- Linux: `Renkatsu-0.4.2-linux-x86_64-installer` (make it executable with `chmod +x` and run it), or `Renkatsu-0.4.2-linux-x86_64-portable.tar.gz`.
+
 ## 0.4.1 - 2026-12-07
 
 Renkatsu 0.4.1 brings the H positions that mods add into the library, applies a position to both partners in one drop, and lets you pick the game's own voice lines for a scene, in English.

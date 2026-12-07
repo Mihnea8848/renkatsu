@@ -142,10 +142,11 @@ fn copy_partner(st: &mut State, rel: &str) -> Option<String> {
         Some(live) => live.h_library(&game),
         None => std::sync::Arc::new(rk_chara::animations::Library::read(&game)),
     };
-    let entry = library
-        .entries
-        .iter()
-        .find(|e| e.h && e.state == meta.state && e.position_controller().eq_ignore_ascii_case(&pairing.partner))?;
+    let entry = library.entries.iter().find(|e| {
+        e.h && e.state == meta.state
+            && e.blended() == meta.blended()
+            && e.position_controller().eq_ignore_ascii_case(&pairing.partner)
+    })?;
     let pick = crate::animations::Pick {
         name: entry.name.clone(),
         group: library.group_name(entry.group),

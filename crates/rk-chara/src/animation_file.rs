@@ -114,6 +114,17 @@ impl Meta {
         })
     }
 
+    /// Whether it is a half of a position AnimationLoader adds taken as
+    /// the H scenes play it, out of the donor's base controller, rather
+    /// than one clip out of the position's own: its half is named by a
+    /// bundle and controller ([`crate::dan_look::added_key`]) that are
+    /// not the ones it was taken out of.
+    pub fn blended(&self) -> bool {
+        self.h
+            && self.position.contains('|')
+            && !crate::dan_look::added_key(&self.bundle, &self.controller).eq_ignore_ascii_case(&self.position)
+    }
+
     fn set(&mut self, key: &str, value: String) {
         match key {
             "name" => self.name = value,
@@ -442,6 +453,24 @@ mod tests {
 
     fn stored() -> Stored {
         sample("Walk 1", 1.5, true)
+    }
+
+    #[test]
+    fn a_half_taken_as_the_h_scenes_play_it_is_told_from_its_clips() {
+        let half = |bundle: &str, controller: &str, position: &str| Meta {
+            bundle: bundle.to_owned(),
+            controller: controller.to_owned(),
+            position: position.to_owned(),
+            h: true,
+            ..Default::default()
+        };
+        let key = crate::dan_look::added_key("mods/F.unity3d", "khh_f_87");
+        // Out of the donor's base controller.
+        assert!(half("h/anim/female/01_00_00.unity3d", "khh_f_base", &key).blended());
+        // One clip out of the position's own controller.
+        assert!(!half("mods/F.unity3d", "khh_f_87", &key).blended());
+        // The H scenes' own.
+        assert!(!half("h/anim/female/01_00_00.unity3d", "khh_f_base", "khh_f_42").blended());
     }
 
     #[test]

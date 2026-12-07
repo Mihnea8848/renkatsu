@@ -138,12 +138,12 @@ pub fn licks<'a>(states: impl IntoIterator<Item = (&'a str, &'a str)>) -> bool {
 
 /// The `AnimationInfo` columns read here: the position's id, the male's
 /// own controller and its look-at file (`HSceneProc.CreateAllAnimationList`).
-const ID: usize = 1;
+pub(crate) const ID: usize = 1;
 const MALE_CONTROLLER: usize = 15;
 const LOOK_AT: usize = 19;
 /// The female's own controller and her sound effect list (`fileSe`), as
 /// `HSceneProc.CreateAllAnimationList` reads the row.
-const FEMALE_CONTROLLER: usize = 27;
+pub(crate) const FEMALE_CONTROLLER: usize = 27;
 const FILE_SE: usize = 35;
 /// The voice kinds of the position's first and second female, as
 /// `main,sub` (`numMainVoiceID`, `numSubVoiceID`); empty for none.

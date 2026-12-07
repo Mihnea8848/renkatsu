@@ -119,6 +119,10 @@ struct Actor {
     /// as last posed.
     hips_next: Option<Vec3>,
     hips_at: Option<Vec3>,
+    /// Her shoes are off this frame, as AnimationLoader takes them off
+    /// for a footjob position: over the scene's clothes states, never
+    /// saved in them.
+    shoes_off: bool,
     /// The tongue's bones, once looked for, and whether it is out.
     tongue_chain: Option<Option<[usize; 5]>>,
     tongue_out: bool,
@@ -1213,8 +1217,12 @@ impl Actor {
             }
         }
 
-        // The states the scene asks for, as far as the outfit has them.
-        let states = cs::fitted(clothes, &self.chara.clothes.worn);
+        // The states the scene asks for, as far as the outfit has them,
+        // with the shoes off while a footjob position plays.
+        let mut states = cs::fitted(clothes, &self.chara.clothes.worn);
+        if self.shoes_off {
+            states = cs::with_shoes_off(&states, &self.chara.clothes.worn);
+        }
         if states != self.clothes {
             self.chara.set_clothes(&states);
             self.clothes = states;
@@ -2007,6 +2015,11 @@ impl Live {
     /// position AnimationLoader adds is under its donor's state, as the H
     /// scenes play it.
     fn h_position_of(&mut self, project: &Project, a: &crate::scene::ClipRef) -> Option<(String, String)> {
+        // A position AnimationLoader adds, played as the H scenes do: its
+        // half is the top layer of the override, under the base's state.
+        if let Some((bundle, controller)) = rk_chara::motion::added_layer(&a.override_bundle, &a.override_controller) {
+            return Some((rk_chara::dan_look::added_key(bundle, controller), a.state.clone()));
+        }
         if !a.override_controller.is_empty() {
             return Some((a.override_controller.clone(), a.state.clone()));
         }
@@ -2127,6 +2140,39 @@ impl Live {
         }
     }
 
+    /// Whose shoes are off this frame: a character's whose card under the
+    /// clock plays her half of a position on AnimationLoader's footjob
+    /// list, while the scene plays or is paused. The list and, for it,
+    /// CharaStudio's list are read the first time a card plays.
+    fn shoes_off(&mut self, scene: &Scene, clock: &Clock, project: &Project, games: &mut Games, mods: &Path) {
+        let stopped = clock.now == Playback::Stopped;
+        let under = |a: &Actor| scene.sequence.card_at(a.id, clock.time).is_some();
+        if !stopped && self.foot_jobs.is_none() && self.actors.iter().any(under) {
+            let read = games.get(mods).ok().and_then(|game| {
+                let config = rk_core::Config::load().ok()?;
+                Some(rk_chara::foot_job::FootJobs::read(game, &config.game_dir))
+            });
+            let feet = read.unwrap_or_default();
+            if !feet.is_empty() && self.h_library.is_none() {
+                if let Ok(game) = games.get(mods) {
+                    self.h_library = Some(std::sync::Arc::new(rk_chara::animations::Library::read(game)));
+                }
+            }
+            self.foot_jobs = Some(std::sync::Arc::new(feet));
+        }
+        let feet = self.foot_jobs.clone().filter(|f| !f.is_empty());
+        for i in 0..self.actors.len() {
+            let off = feet.as_ref().is_some_and(|feet| {
+                let id = self.actors[i].id;
+                scene.sequence.shoes_off(id, clock.time, stopped, |clip| {
+                    self.h_position_of(project, clip)
+                        .is_some_and(|(controller, _)| feet.takes_shoes_off(&controller))
+                })
+            });
+            self.actors[i].shoes_off = off;
+        }
+    }
+
     /// The heights H pairs play at: a character playing the male's half of
     /// an H position plays it at the height of the one playing the female's
     /// half of the same position, as `HActionBase` sets the male's `height`
@@ -2175,7 +2221,7 @@ impl Live {
         let library = self.h_library.clone()?;
         let half = |group: &str, category: &str| {
             let category = category.rsplit(": ").next().unwrap_or(category).to_owned();
-            (group.starts_with("Female"), category)
+            (rk_chara::animations::is_female_group(group), category)
         };
         let found = match &file {
             Some(f) => rk_chara::animation_file::read_meta(f)
@@ -2478,6 +2524,9 @@ pub struct Live {
     /// config in the game folder, read with the H positions.
     body_options: rk_chara::body_collision::BodyOptions,
     h_library: Option<std::sync::Arc<rk_chara::animations::Library>>,
+    /// The halves of the positions AnimationLoader takes her shoes off
+    /// for, read once a card plays.
+    foot_jobs: Option<std::sync::Arc<rk_chara::foot_job::FootJobs>>,
     h_positions: std::collections::HashMap<std::path::PathBuf, Option<(String, String)>>,
     /// The half and the position of each animation file an H pair plays,
     /// once found.
@@ -2575,6 +2624,7 @@ impl Live {
             dan_aims: None,
             body_options: Default::default(),
             h_library: None,
+            foot_jobs: None,
             h_positions: Default::default(),
             h_halves: Default::default(),
             smooth_edges: true,
@@ -3518,6 +3568,7 @@ impl Live {
             }
         }
         self.pair_heights(scene, clock.time, project, games, &mods);
+        self.shoes_off(scene, &clock, project, games, &mods);
         self.look(scene);
         for i in 0..self.actors.len() {
             if self.actors[i].chara.shaft.is_none() {
@@ -4759,6 +4810,7 @@ impl Live {
             mouth_next: None,
             mouth_return: 0.0,
             bulge_next: None,
+            shoes_off: false,
             phase: None,
             blending: None,
             blended: None,
