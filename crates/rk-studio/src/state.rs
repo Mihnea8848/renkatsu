@@ -165,6 +165,9 @@ pub enum Command {
     ImportMapFile,
     /// Pick a WAV or Ogg file and copy it into the project's sounds.
     ImportSoundFile,
+    /// Open the Voice lines library, to copy the game's lines into the
+    /// project's sounds.
+    GameVoices,
     /// Give the selected character an animation, or take its animation
     /// off.
     Animate(Option<crate::scene::Animation>),
@@ -427,6 +430,13 @@ pub struct State {
     pub imports: VecDeque<Import>,
     /// The Maps library, while it is open.
     pub map_library: Option<crate::map_library::Shelf>,
+    /// The Voice lines library, while it is open.
+    pub game_voices: Option<crate::game_voices::VoiceShelf>,
+    /// The game's voice lines, once read, and the content they were read
+    /// from.
+    pub game_voice_index: Option<(PathBuf, std::sync::Arc<rk_chara::game_voices::GameVoiceIndex>)>,
+    /// The install's English for the voice lines.
+    pub translations: crate::translations::Job,
     /// The editor runs from a script: it asks nothing and leaves the
     /// user's settings as they are.
     pub scripted: bool,
@@ -491,6 +501,9 @@ pub struct State {
     pub scene_clipboard: Vec<crate::scene::Object>,
     /// The window that imports animations, while it shows.
     pub importer: Option<crate::anim_import::Importer>,
+    /// An H position dropped on a character, while a list asks who plays
+    /// the other half.
+    pub pair_pick: Option<crate::pair_drop::Pending>,
     /// The project's characters, for the Content panel.
     pub library: Library,
     pub log: Log,
@@ -528,8 +541,9 @@ pub struct State {
     /// then opening the speakers with the first sound.
     pub audio: rk_audio::Engine,
     /// What the sound engine was last told: whether the scene played, was
-    /// paused or stopped, and the scene's sound settings.
-    audio_seen: (Playback, crate::scene::SceneSound),
+    /// paused or stopped, and the scene's sound settings (none before the
+    /// first frame, so the first one tells them).
+    audio_seen: (Playback, Option<crate::scene::SceneSound>),
     /// The output devices Preferences lists, read when it opens.
     pub audio_devices: Option<Vec<rk_audio::OutputDevice>>,
     /// The sound effects of the H animations that play.
@@ -713,9 +727,10 @@ impl State {
         };
         let sound = self.doc.scene().sound;
         let (was_run, was_sound) = self.audio_seen;
-        if sound != was_sound {
+        if Some(sound) != was_sound {
             self.audio.set_enabled(sound.play);
             self.audio.set_volumes(sound.volumes());
+            self.audio.set_placement(sound.placement.mixer());
         }
         if run != was_run {
             match run {
@@ -727,7 +742,7 @@ impl State {
                 }
             }
         }
-        self.audio_seen = (run, sound);
+        self.audio_seen = (run, Some(sound));
     }
 
     /// Has the content of the open project opened by a job, unless it is
@@ -1031,6 +1046,9 @@ impl State {
             picker: None,
             imports: VecDeque::new(),
             map_library: None,
+            game_voices: None,
+            game_voice_index: None,
+            translations: Default::default(),
             scripted: false,
             update: None,
             updating: None,
@@ -1060,6 +1078,7 @@ impl State {
             clipboard: None,
             scene_clipboard: Vec::new(),
             importer: None,
+            pair_pick: None,
             log: Log::new(),
             mode: 0,
             mode_tool: [0, 0, 1, 0, 0, 0, 0],
@@ -1076,7 +1095,7 @@ impl State {
             playback: Playback::Stopped,
             clock: 0.0,
             audio: rk_audio::Engine::null(),
-            audio_seen: (Playback::Stopped, Default::default()),
+            audio_seen: (Playback::Stopped, None),
             audio_devices: None,
             cues: Default::default(),
             voices: Default::default(),
@@ -1311,15 +1330,25 @@ impl State {
             }
             Command::File(op) => self.file_op(op),
             Command::Rename => {
-                // In Content, the file or folder chosen there; elsewhere the
-                // selected object.
+                // In Content, the file or folder chosen there (a map is not
+                // renamed, as its menu says), or with none chosen the open
+                // folder, in the tree; elsewhere the selected object.
                 let asset = self.asset.as_ref().map(|a| a.to_string_lossy().replace('\\', "/"));
+                let in_content = self.focus == crate::panels::Panel::Content;
+                let is_map = |rel: &str| rel.to_lowercase().ends_with(&format!(".{}", crate::maps::EXTENSION));
                 match asset {
-                    Some(rel) if self.focus == crate::panels::Panel::Content && content::changeable(&rel) => {
+                    Some(rel) if in_content && content::changeable(&rel) && !is_map(&rel) => {
                         let name = content::stem(&rel).to_owned();
                         self.content_renaming = Some((rel, name));
                         self.renaming_in_tree = false;
                     }
+                    None if in_content && content::changeable(&self.subfolder) => {
+                        let open = self.subfolder.clone();
+                        let name = content::leaf(&open).to_owned();
+                        self.content_renaming = Some((open, name));
+                        self.renaming_in_tree = true;
+                    }
+                    _ if in_content => {}
                     _ => self.renaming = self.doc.selection().map(|o| (o.id, o.name.clone())),
                 }
             }
@@ -1345,6 +1374,7 @@ impl State {
             Command::AddCard(card) => self.add_card(card),
             Command::AddMap(file) => self.add_map(file),
             Command::MapLibrary => self.open_map_import(),
+            Command::GameVoices => self.game_voices = Some(crate::game_voices::VoiceShelf::open(self)),
             Command::Animate(animation) => {
                 let character = |o: &crate::scene::Object| matches!(o.content, Content::Character { .. });
                 if let Some(id) = self.doc.selection().filter(|o| character(o)).map(|o| o.id) {
@@ -2427,6 +2457,7 @@ impl State {
                 source: String::new(),
                 h: None,
                 from: crate::animations::From::File(path.to_owned()),
+                half: None,
             };
             self.import_animations(&[pick], false);
         } else if extension == "zipmod" || extension == "zip" {
@@ -3118,6 +3149,11 @@ mod tests {
         st.doc.edit_sound(sound, false);
         st.tick(0.0);
         assert_eq!(st.audio.volumes().effects, 0.5);
+        assert_eq!(st.audio.placement(), rk_audio::Placement::Improved);
+        sound.placement = crate::scene::SoundPlacement::Game;
+        st.doc.edit_sound(sound, false);
+        st.tick(0.0);
+        assert_eq!(st.audio.placement(), rk_audio::Placement::Game);
         sound.play = false;
         st.doc.edit_sound(sound, false);
         st.tick(0.0);
@@ -3233,6 +3269,83 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    /// Draws the Content panel for a few frames, then types `name` over
+    /// what the rename field holds and presses Enter.
+    fn type_a_name(st: &mut State, name: &str) {
+        let k = Look {
+            t: crate::theme::THEME,
+            d: crate::design::Design::D.spec(),
+        };
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        let frame = |st: &mut State, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| crate::content_panel::show(ui, &k, st))
+                .textures_delta
+                .clear();
+        };
+        for _ in 0..6 {
+            frame(st, Vec::new());
+        }
+        let key = |key, modifiers| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        frame(
+            st,
+            vec![
+                key(egui::Key::A, egui::Modifiers::COMMAND),
+                egui::Event::Text(name.to_owned()),
+            ],
+        );
+        frame(st, vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+        frame(st, Vec::new());
+    }
+
+    #[test]
+    fn files_and_folders_are_renamed_in_the_content_panel() {
+        let home = scratch("rename-ui");
+        let mut st = editor(&home);
+        let root = st.project.root.clone();
+        std::fs::write(root.join("Mods/a.zipmod"), b"mod").unwrap();
+        st.open_folder("Mods");
+        st.refresh_content();
+        st.focus = crate::panels::Panel::Content;
+        // A file chosen, then F2: named on its tile.
+        st.asset = Some(PathBuf::from("Mods/a.zipmod"));
+        st.run(Command::Rename);
+        type_a_name(&mut st, "b");
+        assert!(root.join("Mods/b.zipmod").is_file());
+        assert!(st.content_renaming.is_none());
+        // A new folder in the open one: named on its tile.
+        st.run(Command::File(FileOp::NewFolder("Mods".into())));
+        assert!(!st.renaming_in_tree);
+        type_a_name(&mut st, "Old");
+        assert!(root.join("Mods/Old").is_dir());
+        // The folder's own menu, as its tile: Rename.
+        st.content_renaming = Some(("Mods/Old".into(), "Old".into()));
+        st.renaming_in_tree = false;
+        type_a_name(&mut st, "Older");
+        assert!(root.join("Mods/Older").is_dir());
+        // With nothing chosen, F2 names the open folder in the tree, and
+        // leaves the scene's selection alone.
+        st.open_folder("Mods/Older");
+        st.asset = None;
+        st.run(Command::Rename);
+        assert!(st.renaming.is_none());
+        assert!(st.renaming_in_tree);
+        type_a_name(&mut st, "Kept");
+        assert!(root.join("Mods/Kept").is_dir());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     #[test]
     fn delete_acts_in_the_panel_last_worked_in() {
         let home = scratch("delete-focus");
@@ -3288,6 +3401,117 @@ mod tests {
             .filter(|o| o.name == "Characters")
             .count();
         assert_eq!(folders, 1);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_dropped_half_of_a_position_gives_the_partner_the_other_half() {
+        use crate::pair_drop::{dropped, finish, Place};
+        let home = scratch("pair");
+        let mut st = editor(&home);
+        let mut cards = Vec::new();
+        for name in ["anna", "ben", "carl"] {
+            std::fs::write(home.join(format!("{name}.png")), b"card").unwrap();
+            cards.push(st.project.import_card(&home.join(format!("{name}.png")), name).unwrap());
+        }
+        st.project.save().unwrap();
+        st.refresh_content();
+        // The two halves of one position, each naming the other, and a
+        // half of another position named the same.
+        for (file, position, partner, female) in [
+            ("Insertion F", "khs_f_00", "khs_m_00", true),
+            ("Insertion M", "khs_m_00", "khs_f_00", false),
+            ("Insertion", "khs_m_01", "khs_f_01", false),
+        ] {
+            let mut half = rk_chara::animation_file::sample(file, 2.0, true);
+            half.meta.h = true;
+            half.meta.state = "WLoop".into();
+            (half.meta.position, half.meta.partner, half.meta.female) = (position.into(), partner.into(), female);
+            half.write(&home.join(format!("{file}.rkanim"))).unwrap();
+            st.import_animation_file(&home.join(format!("{file}.rkanim")));
+        }
+        for card in &cards {
+            st.run(Command::AddCard(PathBuf::from(card)));
+        }
+        for c in &mut st.library.characters {
+            c.male = c.name != "anna";
+        }
+        let id = |name: &str| st.doc.scene().objects().iter().find(|o| o.name == name).unwrap().id;
+        let (anna, ben, carl) = (id("anna"), id("ben"), id("carl"));
+        let played = |st: &State, who: ObjectId| {
+            let sequence = &st.doc.scene().sequence;
+            sequence
+                .cards(who)
+                .first()
+                .map(|c| (c.clip.file.clone().unwrap_or_default(), c.group))
+        };
+
+        // Two men: a list asks which plays his half, and nothing is done
+        // before.
+        let female = "Animations/Insertion F.rkanim";
+        let made = dropped(
+            &mut st,
+            anna,
+            female,
+            Place::Playhead(0.0),
+            egui::Pos2::ZERO,
+            false,
+            false,
+        );
+        assert_eq!(made, None);
+        let pending = st.pair_pick.take().expect("a list asks who");
+        assert_eq!(pending.candidates, [ben, carl]);
+        assert_eq!(played(&st, anna), None);
+        let folder = st.doc.scene().get(anna).unwrap().parent;
+        finish(
+            &mut st,
+            pending.target,
+            pending.place,
+            pending.mine,
+            Some((carl, pending.theirs)),
+        );
+        let (hers, group) = played(&st, anna).unwrap();
+        let (his, his_group) = played(&st, carl).unwrap();
+        assert_eq!((hers.as_str(), his.as_str()), (female, "Animations/Insertion M.rkanim"));
+        assert!(group.is_some() && group == his_group, "one group");
+        assert_eq!(played(&st, ben), None);
+        // One step of the history takes both back, and the snap.
+        assert_eq!(st.doc.scene().get(anna).unwrap().parent, Some(carl));
+        st.doc.undo();
+        assert_eq!((played(&st, anna), played(&st, carl)), (None, None));
+        assert_eq!(st.doc.scene().get(anna).unwrap().parent, folder);
+
+        // Her half let go on a man: he gets his, she hers, without asking,
+        // as she is the only woman.
+        dropped(
+            &mut st,
+            ben,
+            female,
+            Place::Playhead(0.0),
+            egui::Pos2::ZERO,
+            false,
+            false,
+        )
+        .unwrap();
+        assert!(st.pair_pick.is_none());
+        assert_eq!(played(&st, ben).unwrap().0, "Animations/Insertion M.rkanim");
+        assert_eq!(played(&st, anna).unwrap().0, female);
+        // Alt drops the half alone.
+        st.doc.undo();
+        dropped(
+            &mut st,
+            ben,
+            female,
+            Place::Playhead(0.0),
+            egui::Pos2::ZERO,
+            true,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            (played(&st, ben).unwrap().0.as_str(), played(&st, anna)),
+            (female, None)
+        );
         let _ = std::fs::remove_dir_all(&home);
     }
 

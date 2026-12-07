@@ -87,10 +87,17 @@ pub struct Entry {
     pub timing: Option<Timing>,
     /// Its place in CharaStudio's list, for the ones that come from it.
     listed: Option<usize>,
+    /// For a half of an H position, how its partner is found.
+    pub half: Option<rk_chara::dan_look::Pairing>,
+    /// For a whole H position, listed once for the pair: her half and
+    /// his, as their own groups list them.
+    pub partner: Option<Box<[Entry; 2]>>,
+    /// For a whole H position, its H mode (`rk_chara::dan_look::mode_label`).
+    pub mode: Option<i32>,
 }
 
 impl Entry {
-    fn pick(&self) -> Pick {
+    pub fn pick(&self) -> Pick {
         Pick {
             name: self.name.clone(),
             group: self.group.clone(),
@@ -98,6 +105,16 @@ impl Entry {
             source: self.source_name.clone(),
             h: Some(self.h),
             from: self.from.clone(),
+            half: self.half.clone(),
+        }
+    }
+
+    /// What importing it copies: the animation, or both halves of a
+    /// position, each under the group and category it is listed in.
+    pub fn picks(&self) -> Vec<Pick> {
+        match &self.partner {
+            Some(halves) => halves.iter().map(Entry::pick).collect(),
+            None => vec![self.pick()],
         }
     }
 
@@ -138,6 +155,10 @@ impl Entry {
 /// the tree instead of nine spread through CharaStudio's own.
 pub const H_GROUPS: &str = "H Animations";
 
+/// The group under the H scenes' row that lists each H position once, for
+/// both halves.
+pub const POSITIONS: &str = "Positions";
+
 /// What of the list shows: a source, a group and a category, each or all.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Shown {
@@ -152,6 +173,8 @@ pub struct Shown {
 pub enum GroupChoice {
     One(String),
     H,
+    /// The positions of one H mode.
+    Mode(i32),
 }
 
 impl GroupChoice {
@@ -159,6 +182,7 @@ impl GroupChoice {
         match self {
             GroupChoice::One(name) => same_name(name, &entry.group),
             GroupChoice::H => entry.h,
+            GroupChoice::Mode(mode) => entry.group == POSITIONS && entry.mode == Some(*mode),
         }
     }
 }
@@ -327,7 +351,11 @@ pub fn tree(entries: &[Entry], shown: &Shown, unfolded: &HashSet<String>, source
         });
         if open {
             for branch in named(&h) {
-                rows.extend(group_rows(&branch, 1, &shown.source, unfolded));
+                if branch.name == POSITIONS {
+                    rows.extend(position_rows(&branch, &h, &shown.source, unfolded));
+                } else {
+                    rows.extend(group_rows(&branch, 1, &shown.source, unfolded));
+                }
             }
         }
     }
@@ -373,6 +401,70 @@ fn group_rows(branch: &Branch, depth: usize, source: &Option<SourceChoice>, unfo
     rows
 }
 
+/// The positions' rows: the group, its H modes a step further in while it
+/// is unfolded, and each mode's categories a step further again.
+fn position_rows(
+    branch: &Branch,
+    h: &[&Entry],
+    source: &Option<SourceChoice>,
+    unfolded: &HashSet<String>,
+) -> Vec<Node> {
+    let mut rows = group_rows(
+        &Branch {
+            categories: Vec::new(),
+            ..branch.clone()
+        },
+        1,
+        source,
+        unfolded,
+    );
+    if !unfolded.contains(&rows[0].key) {
+        return rows;
+    }
+    let positions: Vec<&Entry> = h.iter().copied().filter(|e| e.group == POSITIONS).collect();
+    let mut modes: Vec<i32> = positions.iter().filter_map(|e| e.mode).collect();
+    modes.sort_unstable();
+    modes.dedup();
+    for mode in modes {
+        let of_mode: Vec<&Entry> = positions.iter().copied().filter(|e| e.mode == Some(mode)).collect();
+        let key = format!("mode positions {mode}");
+        let group = Some(GroupChoice::Mode(mode));
+        rows.push(Node {
+            depth: 2,
+            label: rk_chara::dan_look::mode_label(mode).to_owned(),
+            count: of_mode.len(),
+            shows: Shown {
+                source: source.clone(),
+                group: group.clone(),
+                category: None,
+            },
+            parent: true,
+            key: key.clone(),
+            caption: false,
+        });
+        if !unfolded.contains(&key) {
+            continue;
+        }
+        let tree = rk_chara::animations::tree_of(of_mode.iter().map(|e| (POSITIONS, e.category.as_str())));
+        for (category, count) in tree.iter().flat_map(|b| &b.categories) {
+            rows.push(Node {
+                depth: 3,
+                key: format!("category {key} {}", category.to_lowercase()),
+                shows: Shown {
+                    source: source.clone(),
+                    group: group.clone(),
+                    category: Some(category.clone()),
+                },
+                label: category.clone(),
+                count: *count,
+                parent: false,
+                caption: false,
+            });
+        }
+    }
+    rows
+}
+
 /// The entries that show, as indices: what the tree, the filter (all,
 /// static, moving) and the search leave. The search looks at names in
 /// English and as listed, and at group and category names.
@@ -398,18 +490,31 @@ pub fn matching(entries: &[Entry], shown: &Shown, filter: usize, search: &str) -
 }
 
 /// The entries of CharaStudio's list as read from what is installed, with
-/// the sources' names as they show. `only` keeps one source's.
-pub fn listed(library: &Library, only: Option<&Source>, name_of: &dyn Fn(&Source) -> String) -> Vec<Entry> {
-    library
-        .entries
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| only.is_none_or(|o| *o == e.source))
-        .map(|(i, e)| Entry {
+/// the sources' names as they show. `only` keeps one source's. With the
+/// H positions' `halves`, each half knows its partner, and each position
+/// whose two halves are both listed is listed once more as a whole, in
+/// [`POSITIONS`] under her half's category.
+pub fn listed(
+    library: &Library,
+    only: Option<&Source>,
+    name_of: &dyn Fn(&Source) -> String,
+    halves: Option<&rk_chara::dan_look::Halves>,
+) -> Vec<Entry> {
+    // The names in English, worked out once for each group and category.
+    let mut names: std::collections::HashMap<(i32, i32), (String, String)> = std::collections::HashMap::new();
+    for e in &library.entries {
+        names
+            .entry((e.group, e.category))
+            .or_insert_with(|| (library.group_name(e.group), library.category_label(e.group, e.category)));
+    }
+    let entry = |i: usize| {
+        let e = &library.entries[i];
+        let (group, category) = names[&(e.group, e.category)].clone();
+        Entry {
             name: e.name.clone(),
             original: e.original.clone(),
-            group: library.group_name(e.group),
-            category: library.category_label(e.group, e.category),
+            group,
+            category,
             h: e.h,
             source_name: name_of(&e.source),
             source: e.source.clone(),
@@ -421,8 +526,29 @@ pub fn listed(library: &Library, only: Option<&Source>, name_of: &dyn Fn(&Source
             },
             timing: e.timing,
             listed: Some(i),
-        })
-        .collect()
+            half: halves.filter(|_| e.h).and_then(|h| h.pairing(e.position_controller())),
+            partner: None,
+            mode: None,
+        }
+    };
+    let takes = |i: usize| only.is_none_or(|o| *o == library.entries[i].source);
+    let mut out: Vec<Entry> = (0..library.entries.len()).filter(|&i| takes(i)).map(entry).collect();
+    if let Some(halves) = halves {
+        for (her, his) in library.pairs(halves) {
+            if takes(her) && takes(his) {
+                let mode = halves
+                    .of(library.entries[her].position_controller())
+                    .map(|h| h.position.0);
+                out.push(Entry {
+                    group: POSITIONS.to_owned(),
+                    partner: Some(Box::new([entry(her), entry(his)])),
+                    mode,
+                    ..entry(her)
+                });
+            }
+        }
+    }
+    out
 }
 
 /// The animation files a package brings in its `animations` folder: the
@@ -447,8 +573,11 @@ pub fn package_files(dir: &Path, id: &str, name: &str) -> Vec<Entry> {
             source: Source::Package(id.to_owned()),
             source_name: name.to_owned(),
             timing: Some(file.meta.timing()),
+            half: file.meta.pairing(),
             from: From::File(file.path),
             listed: None,
+            partner: None,
+            mode: None,
         })
         .collect()
 }
@@ -501,6 +630,77 @@ pub struct Importer {
     /// The sources as the dropdown lists them, with how many entries
     /// they were worked out from.
     sources: Option<(usize, Vec<Node>)>,
+    /// The list as a job makes it, while it does.
+    loading: Option<crate::jobs::Handle<Loaded>>,
+}
+
+/// What the job that makes the list hands back.
+struct Loaded {
+    game: std::sync::Arc<rk_vfs::Game>,
+    library: Library,
+    entries: Vec<Entry>,
+}
+
+/// What the list was made from, for the next opening to take it again.
+#[derive(Debug, Clone, PartialEq)]
+struct ListKey {
+    mods: PathBuf,
+    only: Option<PathBuf>,
+    /// The installed packages' ids and folders.
+    packages: Vec<(String, PathBuf)>,
+}
+
+/// The list as it was last made, until what is installed changes.
+static LISTED: std::sync::Mutex<Option<(ListKey, Library, Vec<Entry>)>> = std::sync::Mutex::new(None);
+
+/// The library and the entries of everything installed, or of one
+/// zipmod (`only`): the last ones made from the same, or made now.
+/// `packages` are the installed packages' ids, names and folders.
+fn list_all(
+    game: &rk_vfs::Game,
+    key: &ListKey,
+    only: Option<&Path>,
+    packages: &[(String, String, PathBuf)],
+) -> (Library, Vec<Entry>) {
+    if let Some((_, library, entries)) = LISTED
+        .lock()
+        .ok()
+        .as_deref()
+        .and_then(|c| c.as_ref())
+        .filter(|c| c.0 == *key)
+    {
+        return (library.clone(), entries.clone());
+    }
+    let library = Library::read(game);
+    let name_of = |source: &Source| match source {
+        Source::Package(id) => packages
+            .iter()
+            .find(|p| p.0 == *id)
+            .map_or_else(|| id.clone(), |p| p.1.clone()),
+        other => other.label().to_owned(),
+    };
+    let only = only.map(|file| {
+        let info = rk_vfs::index::mod_info(file);
+        Source::Mod(info.map_or_else(String::new, |m| if m.name.trim().is_empty() { m.guid } else { m.name }))
+    });
+    let halves = rk_chara::dan_look::Halves::read(game);
+    let mut entries = listed(&library, only.as_ref(), &name_of, Some(&halves));
+    if only.is_none() {
+        for (id, name, dir) in packages {
+            entries.extend(package_files(dir, id, name));
+        }
+    }
+    if let Ok(mut cache) = LISTED.lock() {
+        *cache = Some((key.clone(), library.clone(), entries.clone()));
+    }
+    (library, entries)
+}
+
+/// Forgets the list made last, for what is installed changed.
+fn forget_listed() {
+    if let Ok(mut cache) = LISTED.lock() {
+        *cache = None;
+    }
 }
 
 /// What the tree and the list depend on.
@@ -527,8 +727,8 @@ impl Importer {
             unfolded,
             entries: self.entries.len(),
             // The list is worked out again as lengths arrive, but not for
-            // every one of them.
-            timed: self.library.as_ref().map_or(0, |l| {
+            // every one of them, and only when it is filtered by them.
+            timed: self.library.as_ref().filter(|_| self.filter != 0).map_or(0, |l| {
                 if l.timed() == l.entries.len() {
                     usize::MAX
                 } else {
@@ -571,6 +771,7 @@ impl Importer {
             preview_problem: None,
             view: None,
             sources: None,
+            loading: None,
         }
     }
 
@@ -584,7 +785,9 @@ impl Importer {
         self.problem = None;
         self.view = None;
         self.sources = None;
+        self.loading = None;
         self.games.reset();
+        forget_listed();
     }
 
     /// Reads the list when it is not read yet, and takes the animations'
@@ -607,34 +810,69 @@ impl Importer {
             Some(project) => (project, &mut self.games),
             None => (&st.project, &mut st.games),
         };
-        let game = match games.shared(&project.mods_dir()) {
+        let mods = project.mods_dir();
+        if self.library.is_none() {
+            // The list is made on a thread, or taken from the last opening,
+            // so the window opens at once.
+            if self.loading.is_none() {
+                let installed = &st.packages.installed;
+                let packages: Vec<(String, String, PathBuf)> = installed
+                    .iter()
+                    .map(|row| {
+                        let id = row.package.manifest.id.clone();
+                        let name = package_name(installed, &id);
+                        (id, name, row.package.dir.clone())
+                    })
+                    .collect();
+                let key = ListKey {
+                    mods: mods.clone(),
+                    only: self.only.clone(),
+                    packages: packages.iter().map(|p| (p.0.clone(), p.2.clone())).collect(),
+                };
+                let (ready, only) = (games.ready(&mods), self.only.clone());
+                let open = mods.clone();
+                self.loading =
+                    Some(
+                        st.jobs
+                            .start("Reading the animations", crate::jobs::Show::Quiet, false, move |_| {
+                                let game = match ready {
+                                    Some(game) => game,
+                                    None => std::sync::Arc::new(rk_vfs::Game::open_user(&[open])?),
+                                };
+                                let (library, entries) = list_all(&game, &key, only.as_deref(), &packages);
+                                Ok(Loaded { game, library, entries })
+                            }),
+                    );
+            }
+            let loading = self.loading.as_ref().expect("started above");
+            let done = if st.scripted {
+                // A scripted picture waits for the list.
+                Some(loading.wait())
+            } else {
+                loading.try_take()
+            };
+            match done {
+                None => return true,
+                Some(Err(e)) => {
+                    self.loading = None;
+                    self.problem = Some(format!("{e:#}"));
+                    return false;
+                }
+                Some(Ok(loaded)) => {
+                    self.loading = None;
+                    games.adopt(&mods, loaded.game);
+                    self.entries = loaded.entries;
+                    self.library = Some(loaded.library);
+                }
+            }
+        }
+        let game = match games.shared(&mods) {
             Ok(game) => game,
             Err(e) => {
                 self.problem = Some(format!("{e:#}"));
                 return false;
             }
         };
-        if self.library.is_none() {
-            let library = Library::read(&game);
-            let installed = &st.packages.installed;
-            let name_of = |source: &Source| match source {
-                Source::Package(id) => package_name(installed, id),
-                other => other.label().to_owned(),
-            };
-            let only = self.only.as_ref().map(|file| {
-                let info = rk_vfs::index::mod_info(file);
-                Source::Mod(info.map_or_else(String::new, |m| if m.name.trim().is_empty() { m.guid } else { m.name }))
-            });
-            self.entries = listed(&library, only.as_ref(), &name_of);
-            if self.only.is_none() {
-                for row in installed {
-                    let id = &row.package.manifest.id;
-                    self.entries
-                        .extend(package_files(&row.package.dir, id, &package_name(installed, id)));
-                }
-            }
-            self.library = Some(library);
-        }
         let library = self.library.as_mut().expect("read above");
         let before = library.timed();
         let done = if st.scripted {
@@ -670,7 +908,7 @@ impl Importer {
         let picks: Vec<Pick> = wanted
             .iter()
             .filter_map(|&i| self.entries.get(i))
-            .map(Entry::pick)
+            .flat_map(Entry::picks)
             .collect();
         match &self.stand_in {
             // A picked zipmod is read through the window's own content.
@@ -896,7 +1134,9 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
     }
     let reading = w.advance(st);
     if reading {
-        ctx.request_repaint();
+        // The lengths show as they arrive, a few times a second; the
+        // list's spinner turns on its own.
+        ctx.request_repaint_after(std::time::Duration::from_millis(120));
     }
     let typing = ctx.egui_wants_keyboard_input();
     let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !typing;
@@ -922,7 +1162,9 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(search));
                 widgets::search(&mut child, k, &mut w.search, "Search", 260.0);
             }
-            if w.entries.is_empty() {
+            if w.entries.is_empty() && w.loading.is_some() {
+                crate::jobs::spinner(ui, ui.painter(), body.center(), 9.0, t.select_bright);
+            } else if w.entries.is_empty() {
                 let c = body.center();
                 let (title, text) = match (&w.problem, &w.only) {
                     (Some(problem), _) => ("The animations could not be read", Some(problem.clone())),
@@ -1227,7 +1469,9 @@ fn list_pane(ui: &mut Ui, k: &Look, w: &mut Importer, area: Rect, reading: bool,
                     glyph(p, k, mark.center(), icon::CHECK, 10.0, color);
                 }
                 let fixed = entry.timing.map(|timing| timing.is_static());
-                let g = if fixed == Some(true) {
+                let g = if entry.partner.is_some() {
+                    icon::USERS
+                } else if fixed == Some(true) {
                     crate::kinds::Kind::Pose.glyph()
                 } else {
                     crate::kinds::Kind::Animation.glyph()
@@ -1237,7 +1481,11 @@ fn list_pane(ui: &mut Ui, k: &Look, w: &mut Importer, area: Rect, reading: bool,
                 let tint = if lit {
                     Color32::WHITE
                 } else {
-                    crate::kinds::Kind::Animation.color()
+                    // A half of an H position takes the colour of the
+                    // character who plays it.
+                    entry.half.as_ref().map_or(crate::kinds::Kind::Animation.color(), |h| {
+                        crate::kinds::Kind::half_color(h.female)
+                    })
                 };
                 glyph(p, k, Pos2::new(row.left() + 44.0, y), g, 14.0, tint);
                 let kind_w = 170.0;
@@ -1399,6 +1647,9 @@ mod tests {
             timing: Some(Timing { seconds, loops: false }),
             listed: None,
             h: false,
+            half: None,
+            partner: None,
+            mode: None,
         }
     }
 
@@ -1594,6 +1845,129 @@ mod tests {
         assert_eq!(names(&foreplay.shows), ["Stand 1", "Chair 1"]);
         let character = rows.iter().find(|n| n.label == "Character").unwrap();
         assert_eq!(names(&character.shows), ["Stand 1", "Walk 1"]);
+    }
+
+    #[test]
+    fn positions_are_grouped_by_their_h_mode_then_category() {
+        let position = |name: &str, category: &str, mode: i32| Entry {
+            mode: Some(mode),
+            ..h_entry(name, POSITIONS, category, 2.0)
+        };
+        let all = vec![
+            position("Lick 1", "Chair", 1),
+            position("Missionary", "Bed", 2),
+            position("Kiss", "Stand", 0),
+            position("Lick 2", "Chair", 1),
+            position("Hand", "Stand", 1),
+        ];
+        let mut unfolded = HashSet::new();
+        unfolded.insert("group h scenes".to_owned());
+        unfolded.insert(format!("group {}", POSITIONS.to_lowercase()));
+        let rows = tree(&all, &Shown::default(), &unfolded, false);
+        // The modes in the game's order, folded, with nothing of the
+        // categories beside them.
+        assert_eq!(
+            &labels(&rows)[1..],
+            [
+                (0, H_GROUPS, 5),
+                (1, POSITIONS, 5),
+                (2, "Caress", 1),
+                (2, "Service", 3),
+                (2, "Intercourse", 1),
+            ]
+        );
+        unfolded.insert("mode positions 1".to_owned());
+        let rows = tree(&all, &Shown::default(), &unfolded, false);
+        assert_eq!(
+            &labels(&rows)[4..],
+            [
+                (2, "Service", 3),
+                (3, "Chair", 2),
+                (3, "Stand", 1),
+                (2, "Intercourse", 1)
+            ]
+        );
+        let names = |shown: &Shown| -> Vec<&str> {
+            matching(&all, shown, 0, "")
+                .into_iter()
+                .map(|i| all[i].name.as_str())
+                .collect()
+        };
+        let service = rows.iter().find(|n| n.label == "Service").unwrap();
+        assert_eq!(names(&service.shows), ["Lick 1", "Lick 2", "Hand"]);
+        let stand = rows.iter().find(|n| n.label == "Stand" && n.depth == 3).unwrap();
+        assert_eq!(
+            names(&stand.shows),
+            ["Hand"],
+            "the Stand of Service alone, not of Caress"
+        );
+    }
+
+    #[test]
+    fn a_position_is_listed_once_for_both_halves() {
+        use rk_vfs::animation_loader::Position;
+        let row = |id: &str, male: &str, female: &str| {
+            let mut cells = vec![""; 60];
+            cells[1] = id;
+            cells[15] = male;
+            cells[27] = female;
+            cells.join("\t")
+        };
+        let text = |name: &str| match name {
+            "AnimationInfo_01" => row("0", "khh_m_00", "khh_f_00"),
+            _ => String::new(),
+        };
+        let halves = rk_chara::dan_look::Halves::from_tables(text, [(1, "khh_m_60", "khh_f_60", 0)]);
+        let position = Position {
+            mode: 1,
+            controller_male: "khh_m_60".into(),
+            controller_female: "khh_f_60".into(),
+            donor: 0,
+            path_male: "anim_imports/kplug/male/01_40.unity3d".into(),
+            path_female: "anim_imports/kplug/female/01_40.unity3d".into(),
+            name: "Standing Penis Massage".into(),
+            studio_id: 1,
+            kind_houshi: 0,
+            guid: "kpluganim".into(),
+        };
+        let mut library = Library::default();
+        library.add_animation_loader(&[(Source::Mod("KPlug".into()), position)], &|_| true);
+        library.entries.sort_by_key(|p| (p.group, p.category, p.number));
+        let entries = listed(&library, None, &|s| s.label().to_owned(), Some(&halves));
+        // Thirty clips a half, and each pair once more.
+        assert_eq!(entries.len(), 30 * 3);
+        let pairs: Vec<&Entry> = entries.iter().filter(|e| e.group == POSITIONS).collect();
+        assert_eq!(pairs.len(), 30);
+        let pair = pairs.iter().find(|e| e.name == "M_WLoop1").unwrap();
+        assert_eq!(pair.category, "Standing Penis Massage");
+        assert!(pair.h && pair.half.as_ref().is_some_and(|h| h.female));
+        let picks = pair.picks();
+        assert_eq!(picks.len(), 2, "importing it copies both halves");
+        assert_eq!(
+            (picks[0].group.as_str(), picks[1].group.as_str()),
+            ("AL F houshi", "AL M houshi")
+        );
+        let controllers: Vec<&str> = picks
+            .iter()
+            .map(|p| match &p.from {
+                From::Installed { controller, state, .. } => {
+                    assert_eq!(state, "M_WLoop1");
+                    controller.as_str()
+                }
+                From::File(_) => "",
+            })
+            .collect();
+        assert_eq!(controllers, ["khh_f_60", "khh_m_60"]);
+        assert!(picks[1]
+            .half
+            .as_ref()
+            .is_some_and(|h| !h.female && h.partner == "khh_f_60"));
+        // Under the H scenes' row, beside the halves' own groups.
+        let mut unfolded = HashSet::new();
+        unfolded.insert("group h scenes".to_owned());
+        let rows = tree(&entries, &Shown::default(), &unfolded, false);
+        let groups: Vec<&str> = rows.iter().filter(|n| n.depth == 1).map(|n| n.label.as_str()).collect();
+        assert_eq!(groups, ["AL M houshi", "AL F houshi", POSITIONS]);
     }
 
     #[test]

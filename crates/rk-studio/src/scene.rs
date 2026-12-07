@@ -418,8 +418,8 @@ pub struct VoiceEntry {
 pub struct VoiceSettings {
     #[serde(default, skip_serializing_if = "is_no_repeat")]
     pub repeat: rk_chara::voices::Repeat,
-    #[serde(default = "yes")]
-    pub lip_sync: bool,
+    #[serde(default)]
+    pub lip_sync: LipSync,
     #[serde(default, rename = "line", skip_serializing_if = "Vec::is_empty")]
     pub list: Vec<VoiceEntry>,
     /// Breathes by the state of the H position she plays, as the game's H
@@ -439,6 +439,62 @@ pub struct VoiceSettings {
     pub sounds_off: bool,
 }
 
+/// Whether the mouth follows the voice. Auto follows it but while her
+/// card is half of an oral H position, where the shaft holds her mouth.
+/// A scene saved when this was a yes or no reads `true` as Auto, the
+/// default it had, and `false` as Off.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LipSync {
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+impl LipSync {
+    pub const ALL: [LipSync; 3] = [LipSync::Auto, LipSync::On, LipSync::Off];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LipSync::Auto => "Auto",
+            LipSync::On => "On",
+            LipSync::Off => "Off",
+        }
+    }
+
+    /// Whether the mouth follows the voice, for a character whose card is
+    /// or is not half of an oral position.
+    pub fn follows(self, oral: bool) -> bool {
+        match self {
+            LipSync::Auto => !oral,
+            LipSync::On => true,
+            LipSync::Off => false,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for LipSync {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Saved {
+            Old(bool),
+            Named(String),
+        }
+        match Saved::deserialize(d)? {
+            Saved::Old(true) => Ok(LipSync::Auto),
+            Saved::Old(false) => Ok(LipSync::Off),
+            Saved::Named(name) => match name.as_str() {
+                "auto" => Ok(LipSync::Auto),
+                "on" => Ok(LipSync::On),
+                "off" => Ok(LipSync::Off),
+                _ => Err(serde::de::Error::unknown_variant(&name, &["auto", "on", "off"])),
+            },
+        }
+    }
+}
+
 fn is_no_repeat(repeat: &rk_chara::voices::Repeat) -> bool {
     *repeat == rk_chara::voices::Repeat::None
 }
@@ -447,7 +503,7 @@ impl Default for VoiceSettings {
     fn default() -> Self {
         VoiceSettings {
             repeat: Default::default(),
-            lip_sync: true,
+            lip_sync: LipSync::Auto,
             list: Vec::new(),
             breathing: true,
             experience: Default::default(),
@@ -1288,8 +1344,39 @@ pub enum Place {
     After(ObjectId),
 }
 
-/// The scene's sound: "Play scene sounds" and the volumes, each from 0
-/// to 1. A scene saved before sound had them all on and full.
+/// How the scene's positioned sounds (voices, breath, the animations'
+/// sounds) are placed around the camera: "3D sound" in the sound menu.
+/// `Game` follows Unity's AudioSource settings as the game has them;
+/// `Improved` is Renkatsu's own (`rk_audio::Placement`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoundPlacement {
+    Game,
+    #[default]
+    Improved,
+}
+
+impl SoundPlacement {
+    pub const ALL: [SoundPlacement; 2] = [SoundPlacement::Game, SoundPlacement::Improved];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SoundPlacement::Game => "Game",
+            SoundPlacement::Improved => "Improved",
+        }
+    }
+
+    pub fn mixer(self) -> rk_audio::Placement {
+        match self {
+            SoundPlacement::Game => rk_audio::Placement::Game,
+            SoundPlacement::Improved => rk_audio::Placement::Improved,
+        }
+    }
+}
+
+/// The scene's sound: "Play scene sounds", the volumes, each from 0 to
+/// 1, and how sounds are placed. A scene saved before sound had them all
+/// on and full; one saved before the placement gets the improved one.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SceneSound {
@@ -1299,6 +1386,7 @@ pub struct SceneSound {
     pub voices: f32,
     pub music: f32,
     pub ambience: f32,
+    pub placement: SoundPlacement,
 }
 
 impl Default for SceneSound {
@@ -1310,6 +1398,7 @@ impl Default for SceneSound {
             voices: 1.0,
             music: 1.0,
             ambience: 1.0,
+            placement: SoundPlacement::default(),
         }
     }
 }
@@ -2976,6 +3065,22 @@ mod tests {
     }
 
     #[test]
+    fn sound_placement_reads_back_and_old_scenes_get_the_improved_one() {
+        // Saved before the placement: the improved one.
+        let old: SceneSound = toml::from_str("play = true\nmaster = 0.5\n").unwrap();
+        assert_eq!(old.placement, SoundPlacement::Improved);
+        assert_eq!(old.master, 0.5);
+        let game = SceneSound {
+            placement: SoundPlacement::Game,
+            ..SceneSound::default()
+        };
+        let text = toml::to_string(&game).unwrap();
+        assert!(text.contains("placement = \"game\""), "{text}");
+        assert_eq!(toml::from_str::<SceneSound>(&text).unwrap(), game);
+        assert_eq!(SoundPlacement::Game.mixer(), rk_audio::Placement::Game);
+    }
+
+    #[test]
     fn a_character_takes_the_brightest_light_of_its_group_or_none() {
         let mut scene = Scene::empty();
         let key = scene.add("Key light", Content::light(), None);
@@ -4639,5 +4744,25 @@ kind = "map"
         // A file entry written by hand with only the outfit and the file.
         let entry: OutfitFile = toml::from_str("outfit = 2\nfile = \"Outfits/a.png\"").unwrap();
         assert_eq!(entry, OutfitFile::whole(2, PathBuf::from("Outfits/a.png")));
+    }
+
+    #[test]
+    fn lip_sync_saved_as_yes_or_no_reads_as_auto_or_off() {
+        let read = |text: &str| toml::from_str::<VoiceSettings>(text).unwrap().lip_sync;
+        // Scenes from before the three choices: yes was the default.
+        assert_eq!(read("lip_sync = true"), LipSync::Auto);
+        assert_eq!(read("lip_sync = false"), LipSync::Off);
+        assert_eq!(read(""), LipSync::Auto);
+        for choice in LipSync::ALL {
+            let saved = VoiceSettings {
+                lip_sync: choice,
+                ..Default::default()
+            };
+            assert_eq!(read(&toml::to_string(&saved).unwrap()), choice);
+        }
+        assert!(toml::from_str::<VoiceSettings>("lip_sync = \"sometimes\"").is_err());
+        // Auto follows the voice but in an oral position.
+        assert!(LipSync::Auto.follows(false) && !LipSync::Auto.follows(true));
+        assert!(LipSync::On.follows(true) && !LipSync::Off.follows(false));
     }
 }

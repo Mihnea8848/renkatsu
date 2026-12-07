@@ -158,17 +158,44 @@ pub(crate) fn under<'a>(sequence: &'a Sequence, object: ObjectId, step: &Step) -
     Some((card, from, to))
 }
 
+/// The H positions' halves of what is installed, read once for the
+/// project's mods and kept with the cues'; none while the content is not
+/// open.
+pub fn halves(st: &mut State) -> Option<Arc<Halves>> {
+    let mods = st.project.mods_dir();
+    if st.cues.halves.as_ref().is_none_or(|(at, _)| *at != mods) {
+        let game = st.content()?;
+        st.cues.halves = Some((mods, Arc::new(Halves::read(&game))));
+        st.cues.lists.clear();
+    }
+    st.cues.halves.as_ref().map(|(_, h)| h.clone())
+}
+
+/// The ears of a camera. The view is left-handed (`look_at_lh`), so its
+/// right is up x forward: screen-right is the right ear.
+fn listener(camera: &rk_render::Camera) -> rk_audio::Listener {
+    let forward = (camera.target - camera.eye).normalize_or_zero();
+    let right = camera.up.cross(forward).normalize_or(Vec3::X);
+    rk_audio::Listener {
+        position: camera.eye.into(),
+        right: right.into(),
+        forward: forward.into(),
+    }
+}
+
+/// Tells the view which characters lick now, for their faces.
+pub fn lick_faces(st: &mut State) {
+    let played = &st.cues.halves_played;
+    if let Some(live) = st.live.as_mut() {
+        live.set_licking(|id| played.get(&id).is_some_and(|p| p.half.licks_in(&p.state)));
+    }
+}
+
 /// One frame of the cues, after the characters were posed for it: the
 /// play controls play them, a pause holds them, a stop ends them.
 pub fn tick(st: &mut State) {
     if let Some(live) = st.live.as_ref() {
-        let camera = live.cam.orbit.camera();
-        let forward = (camera.target - camera.eye).normalize_or_zero();
-        let right = forward.cross(camera.up).normalize_or(Vec3::X);
-        st.audio.set_listener(rk_audio::Listener {
-            position: camera.eye.into(),
-            right: right.into(),
-        });
+        st.audio.set_listener(listener(&live.cam.orbit.camera()));
     }
     let played = |a: &crate::scene::ClipRef| a.file.is_some() || !a.override_controller.is_empty();
     let any = st
@@ -410,6 +437,75 @@ mod tests {
     use crate::scene::ClipRef;
     use crate::sequence::After;
     use rk_chara::motion::Motion;
+
+    /// A click from `at`, heard by `camera`'s ears: the left and right
+    /// channels.
+    fn heard_by(camera: &rk_render::Camera, at: Vec3, placement: rk_audio::Placement) -> (Vec<f32>, Vec<f32>) {
+        use rk_audio::{Bus, Decoded, Mixer, PlayParams, Rolloff, Spatial};
+        let mut m = Mixer::new();
+        m.set_placement(placement);
+        m.set_listener(listener(camera));
+        let mut click = vec![0.0f32; 4800];
+        click[100] = 1.0;
+        let clip = Arc::new(Decoded {
+            rate: 48_000,
+            channels: 1,
+            samples: click.into(),
+        });
+        m.play(
+            clip,
+            PlayParams {
+                spatial: Some(Spatial {
+                    position: at.into(),
+                    min_distance: 1.0,
+                    max_distance: 500.0,
+                    rolloff: Rolloff::Logarithmic,
+                }),
+                ..PlayParams::new(Bus::Voices)
+            },
+        );
+        let mut out = vec![0.0; 4800 * 2];
+        m.render(&mut out, 2, 48_000);
+        (
+            out.iter().step_by(2).copied().collect(),
+            out.iter().skip(1).step_by(2).copied().collect(),
+        )
+    }
+
+    #[test]
+    fn a_sound_on_screen_left_is_in_the_left_ear() {
+        let peak = |s: &[f32]| s.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        let onset = |s: &[f32]| s.iter().position(|x| x.abs() > 1e-3).unwrap();
+        for yaw in [0.0f32, 0.7, 1.9, -2.5, 3.1] {
+            for pitch in [0.0f32, 0.4, -0.3] {
+                let orbit = crate::camera::Orbit {
+                    target: Vec3::new(0.2, 1.1, -0.4),
+                    yaw,
+                    pitch,
+                    distance: 2.5,
+                    fov_y_deg: 23.0,
+                };
+                let camera = orbit.camera();
+                // A point the renderer's view puts left of the centre.
+                let view = glam::Mat4::look_at_lh(camera.eye, camera.target, camera.up);
+                let at = view.inverse().transform_point3(Vec3::new(-1.0, 0.0, 1.5));
+                let clip = glam::Mat4::perspective_lh(23f32.to_radians(), 1.6, 0.05, 50.0) * view;
+                assert!(clip.project_point3(at).x < 0.0, "{yaw} {pitch}");
+                for placement in [rk_audio::Placement::Game, rk_audio::Placement::Improved] {
+                    let (l, r) = heard_by(&camera, at, placement);
+                    assert!(
+                        peak(&l) > 1.2 * peak(&r),
+                        "{placement:?} {yaw} {pitch}: {} {}",
+                        peak(&l),
+                        peak(&r)
+                    );
+                    if placement == rk_audio::Placement::Improved {
+                        assert!(onset(&l) < onset(&r), "{yaw} {pitch}: {} {}", onset(&l), onset(&r));
+                    }
+                }
+            }
+        }
+    }
 
     const HER: ObjectId = ObjectId(7);
 

@@ -23,6 +23,7 @@ mod content_panel;
 mod cues;
 mod design;
 mod dialogs;
+mod game_voices;
 mod gizmo;
 mod gizmo_pass;
 mod grid_pass;
@@ -43,6 +44,7 @@ mod mods;
 mod mugshot;
 mod news_pictures;
 mod packages;
+mod pair_drop;
 mod panels;
 mod poses;
 mod preferences;
@@ -61,6 +63,7 @@ mod state;
 mod surface;
 mod theme;
 mod timeline;
+mod translations;
 mod viewport;
 mod voices;
 mod wear;
@@ -369,6 +372,9 @@ struct Cli {
     /// Start with the Maps library open, to picture it.
     #[arg(long, hide = true)]
     map_library: bool,
+    /// Start with the Voice lines library open, to picture it.
+    #[arg(long, hide = true)]
+    voice_library: bool,
     /// Start with a news post, once opened, scrolled down by this many
     /// points, to picture its pictures.
     #[arg(long, hide = true)]
@@ -914,6 +920,8 @@ impl Studio {
         if !cli.import_animation.is_empty() {
             let game = state.games.get(&state.project.mods_dir())?;
             let library = rk_chara::animations::Library::read(game);
+            let halves = rk_chara::dan_look::Halves::read(game);
+            let entries = anim_import::listed(&library, None, &|s| s.label().to_owned(), Some(&halves));
             let mut picks = Vec::new();
             for spec in &cli.import_animation {
                 let numbers: Vec<i32> = spec.split('/').filter_map(|n| n.parse().ok()).collect();
@@ -922,7 +930,6 @@ impl Studio {
                     [group, category, number] => (group, category, Some(number)),
                     _ => anyhow::bail!("{spec}: an animation is named as GROUP/CATEGORY/NUMBER"),
                 };
-                let entries = anim_import::listed(&library, None, &|s| s.label().to_owned());
                 picks.extend(
                     library
                         .entries
@@ -931,14 +938,7 @@ impl Studio {
                         .filter(|(e, _)| {
                             (e.group, e.category) == (group, category) && number.is_none_or(|n| n == e.number)
                         })
-                        .map(|(_, entry)| animations::Pick {
-                            name: entry.name.clone(),
-                            group: entry.group.clone(),
-                            category: entry.category.clone(),
-                            source: entry.source_name.clone(),
-                            h: Some(entry.h),
-                            from: entry.from.clone(),
-                        }),
+                        .map(|(_, entry)| entry.pick()),
                 );
             }
             let t0 = std::time::Instant::now();
@@ -1103,6 +1103,9 @@ impl Studio {
         state.title_bar = cli.title_bar;
         if cli.map_library {
             state.open_map_library();
+        }
+        if cli.voice_library {
+            state.game_voices = Some(game_voices::VoiceShelf::open(&mut state));
         }
         state.map_scroll = cli.map_scroll;
         if let Some(path) = &cli.viewport_image {
@@ -1360,7 +1363,9 @@ impl eframe::App for Studio {
         packages::show(ctx, &k, &mut self.state);
         card_import::show(ctx, &k, &mut self.state);
         map_library::show(ctx, &k, &mut self.state);
+        game_voices::show(ctx, &k, &mut self.state);
         anim_import::show(ctx, &k, &mut self.state);
+        pair_drop::show(ctx, &k, &mut self.state);
         self.enter(ctx, &k);
         dialogs::show(ctx, &k, &mut self.state);
         if !compact {

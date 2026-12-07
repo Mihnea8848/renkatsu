@@ -343,7 +343,7 @@ fn category_name(tab: Tab, name: &str) -> String {
 
 /// A row of the picker's lists: its name, and its length at the right.
 /// The voice picker's rows are these too.
-pub(super) fn list_row(
+pub(crate) fn list_row(
     ui: &mut Ui,
     k: &Look,
     text: &str,
@@ -398,7 +398,7 @@ pub(super) fn list_row(
 /// A row's play mark, which tries its sound: it eases in while the row
 /// is chosen or under the pointer, and lights under the pointer. Gives
 /// the mark's response. `why` greys it with the reason.
-pub(super) fn play_mark(ui: &mut Ui, k: &Look, row: Rect, id: Id, shown: bool, why: Option<&str>) -> egui::Response {
+pub(crate) fn play_mark(ui: &mut Ui, k: &Look, row: Rect, id: Id, shown: bool, why: Option<&str>) -> egui::Response {
     let mark = Rect::from_center_size(
         Pos2::new(row.right() - row.height() / 2.0, row.center().y),
         Vec2::splat(row.height()),

@@ -544,7 +544,7 @@ fn cache_path(game_dir: &Path) -> PathBuf {
 }
 
 /// A cache file for this game folder: `<kind>-<hash of the path>.bin`.
-pub(crate) fn cache_file(game_dir: &Path, kind: &str) -> PathBuf {
+pub fn cache_file(game_dir: &Path, kind: &str) -> PathBuf {
     let base = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))

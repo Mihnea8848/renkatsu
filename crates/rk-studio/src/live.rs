@@ -154,6 +154,11 @@ struct Actor {
     /// it; as of this frame and the last one.
     mouth_held: bool,
     mouth_held_next: bool,
+    /// Her half of a licking position is in a lick state, where the game's
+    /// H faces put her tongue out with the mouth open; as shown, and as
+    /// the cues last said.
+    licking: bool,
+    licking_next: bool,
     /// The finger bones whose colliders push vaginas, and this character's
     /// vagina dynamic bones they push.
     fingers: Vec<usize>,
@@ -444,9 +449,6 @@ struct Pending {
 /// What a build job hands back.
 struct Prepared {
     actor: Actor,
-    /// The colour tables of Studio's colour filters, when the build was
-    /// asked to look for them.
-    filters: Option<Filters>,
 }
 
 /// Studio's colour filters by their number (`SceneInfo.aceNo`).
@@ -820,13 +822,16 @@ impl Actor {
     /// face as it was loaded.
     fn face_shown(&self) -> Option<rk_chara::face::Face> {
         let own = self.layer.as_ref().and_then(|l| l.face);
-        if !self.mouth_held {
+        if !self.mouth_held && !self.licking {
             return own;
         }
         let mut face = own.or_else(|| self.chara.face.as_ref().map(|r| r.start))?;
-        // A tongue put out stays out, licking the shaft; any other mouth
+        // A lick puts the tongue out, as the game's licking faces do; a
+        // tongue put out stays out, licking the shaft; any other mouth
         // holds it.
-        if face.mouth != rk_chara::face::TONGUE_OUT {
+        if self.licking {
+            face.mouth = rk_chara::face::TONGUE_OUT;
+        } else if face.mouth != rk_chara::face::TONGUE_OUT {
             face.mouth = rk_chara::face::HOLDING_MOUTH;
         }
         face.mouth_open = 1.0;
@@ -1389,8 +1394,9 @@ impl Actor {
         }
         // A shaft come into the mouth or gone from it shows the face again.
         let held = std::mem::take(&mut self.mouth_held_next);
-        if held != self.mouth_held {
+        if held != self.mouth_held || self.licking_next != self.licking {
             self.mouth_held = held;
+            self.licking = self.licking_next;
             let shown = self.face_shown();
             if let Some(face) = &self.chara.face {
                 face.show(&mut self.chara.scene, shown.as_ref());
@@ -2007,10 +2013,14 @@ impl Live {
         }
         let found = (|| {
             let meta = rk_chara::animation_file::read_meta(&file).ok()?;
-            let library = self.h_library.as_ref()?;
             if !meta.h {
                 return None;
             }
+            // A file that names its half says it itself.
+            if !meta.position.is_empty() {
+                return Some((meta.position.clone(), meta.state.clone()));
+            }
+            let library = self.h_library.as_ref()?;
             library
                 .entries
                 .iter()
@@ -2024,7 +2034,7 @@ impl Live {
                             category == meta.category || category == format!("{}: {}", meta.group, meta.category)
                         }
                 })
-                .map(|e| (e.override_controller.clone(), e.state.clone()))
+                .map(|e| (e.position_controller().to_owned(), e.state.clone()))
         })();
         // Not cached before the list is read, so that it is tried again.
         if self.h_library.is_some() {
@@ -2148,7 +2158,11 @@ impl Live {
             Some(f) => rk_chara::animation_file::read_meta(f)
                 .ok()
                 .filter(|m| m.h)
-                .map(|m| half(&m.group, &m.category)),
+                .map(|m| match m.pairing() {
+                    // A file that names its half says whose it is.
+                    Some(p) => (p.female, half(&m.group, &m.category).1),
+                    None => half(&m.group, &m.category),
+                }),
             None => library
                 .entries
                 .iter()
@@ -2486,6 +2500,9 @@ pub struct Live {
     /// The colour tables of Studio's colour filters, once they were looked
     /// for in the game; empty when the game has none.
     filters: Option<Filters>,
+    /// The job reading `filters`, apart from any character: a scene of a
+    /// map alone takes its colour filter too.
+    reading_luts: Option<Handle<Filters>>,
     /// Where the bones are that objects are attached to, as of the last
     /// frame followed.
     poses: Poses,
@@ -2559,6 +2576,7 @@ impl Live {
             framed: false,
             view_checked: true,
             filters: None,
+            reading_luts: None,
             poses: Poses::default(),
             map: MapState::default(),
         })
@@ -2582,6 +2600,9 @@ impl Live {
         self.framed = false;
         self.view_checked = false;
         self.filters = None;
+        if let Some(reading) = self.reading_luts.take() {
+            reading.progress.cancel();
+        }
         if let Some(pending) = self.map.pending.take() {
             pending.handle.progress.cancel();
         }
@@ -3249,6 +3270,14 @@ impl Live {
         Some(scene.world_of(node).w_axis.truncate())
     }
 
+    /// CharaStudio's list, which the H halves of older files are found in,
+    /// read once.
+    pub fn h_library(&mut self, game: &rk_vfs::Game) -> std::sync::Arc<rk_chara::animations::Library> {
+        self.h_library
+            .get_or_insert_with(|| std::sync::Arc::new(rk_chara::animations::Library::read(game)))
+            .clone()
+    }
+
     /// The H position half a character's animation is, as its controller
     /// and state, for one CharaStudio lists among the H scenes'.
     pub fn h_half(&mut self, project: &Project, a: &crate::scene::ClipRef) -> Option<(String, String)> {
@@ -3381,7 +3410,6 @@ impl Live {
                     None => continue,
                 }
             };
-            let want_filters = self.filters.is_none();
             let theirs = recipe.clone();
             // A build that is waited for shows nowhere.
             let show = if self.patient { Show::Quiet } else { self.show_builds };
@@ -3389,8 +3417,7 @@ impl Live {
                 let started = std::time::Instant::now();
                 let mut actor = Self::build(&game, id, &theirs)?;
                 actor.took = started.elapsed().as_secs_f32();
-                let filters = want_filters.then(|| rk_chara::build::color_filters(&game));
-                Ok(Prepared { actor, filters })
+                Ok(Prepared { actor })
             });
             jobs.name_when_done(&format!("Loaded {name}"));
             self.pending.push(Pending {
@@ -3414,10 +3441,7 @@ impl Live {
             };
             let Pending { id, recipe, name, .. } = self.pending.remove(0);
             match result {
-                Ok(Prepared { mut actor, filters }) => {
-                    if self.filters.is_none() {
-                        self.filters = filters;
-                    }
+                Ok(Prepared { mut actor }) => {
                     let file = recipe.card.file_name().unwrap_or_default().to_string_lossy();
                     log.info(format!("Loaded {name} from {file} in {:.1} s", actor.took));
                     for warning in &actor.chara.warnings {
@@ -3872,11 +3896,37 @@ impl Live {
         }
         self.make_pictures();
         self.follow_map(scene, project, jobs, log);
+        self.follow_color_filters(project, games, jobs);
         self.follow_map_filters(project, games, jobs);
         self.send_doors(scene, &clock);
         // Map objects that do not move stand at their first frame.
         self.pose_map(if self.map_motion { clock.time } else { 0.0 });
         self.place_pieces(scene);
+    }
+
+    /// Reads the colour tables of Studio's colour filters from the game,
+    /// once per project, whether or not the scene has a character.
+    fn follow_color_filters(&mut self, project: &Project, games: &mut Games, jobs: &mut Jobs) {
+        if self.filters.is_some() {
+            return;
+        }
+        if self.reading_luts.is_none() {
+            let Some(game) = games.ready(&project.mods_dir()) else {
+                return;
+            };
+            let handle = jobs.start("Reading the colour filters", Show::Quiet, false, move |_| {
+                Ok(rk_chara::build::color_filters(&game))
+            });
+            self.reading_luts = Some(handle);
+        }
+        let done = self
+            .reading_luts
+            .as_ref()
+            .and_then(|h| if self.patient { Some(h.wait()) } else { h.try_take() });
+        if let Some(result) = done {
+            self.reading_luts = None;
+            self.filters = Some(result.unwrap_or_default());
+        }
     }
 
     /// Reads which colour filter each time of day of the set map takes,
@@ -4514,6 +4564,13 @@ impl Live {
 
     /// How far a character's voice opens her mouth this frame: none
     /// leaves the mouth as its face sets it.
+    /// Whether each character licks now (`Half::licks_in`), for her face.
+    pub fn set_licking(&mut self, licking: impl Fn(ObjectId) -> bool) {
+        for actor in &mut self.actors {
+            actor.licking_next = licking(actor.id);
+        }
+    }
+
     pub fn set_voice(&mut self, id: ObjectId, open: Option<f32>) {
         if let Some(actor) = self.actors.iter_mut().find(|a| a.id == id) {
             actor.voice_next = open;
@@ -4607,6 +4664,8 @@ impl Live {
             male: card.sex() == 0,
             mouth_held: false,
             mouth_held_next: false,
+            licking: false,
+            licking_next: false,
             hole_bones,
             fingers,
             vagina,

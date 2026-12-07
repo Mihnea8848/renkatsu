@@ -101,6 +101,12 @@ pub struct Voices {
     pitches: HashMap<ObjectId, f32>,
     /// The button whose press closed the line picker, until it is let go.
     swallowing: Option<egui::PointerButton>,
+    /// The project's imported game lines (`game_voices`), read when the
+    /// line picker opens.
+    imported: Option<Vec<(String, rk_chara::game_voices::VoiceTags)>>,
+    /// Imported lines' sounds, decoded, and how long they last.
+    files: Option<rk_audio::ClipCache>,
+    file_lengths: HashMap<String, Option<f32>>,
 }
 
 impl Voices {
@@ -113,6 +119,18 @@ impl Voices {
     #[cfg(test)]
     pub fn playing<'a>(&'a self, id: ObjectId, engine: &rk_audio::Engine) -> Option<&'a ClipRef> {
         self.slots.get(&id)?.voice.playing(engine)
+    }
+
+    /// Forgets the project's imported lines, to read them again.
+    pub fn forget_imported(&mut self) {
+        self.imported = None;
+        self.file_lengths.clear();
+        self.files = None;
+    }
+
+    /// The project's imported lines, as last read.
+    pub fn imported_ref(&self) -> &[(String, rk_chara::game_voices::VoiceTags)] {
+        self.imported.as_deref().unwrap_or_default()
     }
 
     /// Whether any character says a line, for the view to keep drawing;
@@ -200,6 +218,16 @@ pub fn set_sounds_off(st: &mut State, id: ObjectId, off: bool) {
     edit_settings(st, id, |s| s.sounds_off = off);
 }
 
+/// Whether the character's card at the scene's time is the female half of
+/// an oral H position: one whose look-at file aims the shaft at her mouth
+/// in some state (`rk_chara::dan_look`).
+pub fn oral_now(st: &State, id: ObjectId) -> bool {
+    st.cues
+        .halves_played
+        .get(&id)
+        .is_some_and(|p| p.half.female && p.half.oral)
+}
+
 /// A character's voice player as the scene has it.
 pub fn settings(st: &State, id: ObjectId) -> VoiceSettings {
     match st.doc.scene().get(id).map(|o| &o.content) {
@@ -217,6 +245,58 @@ pub fn personality_and_pitch(st: &mut State, id: ObjectId) -> (i64, f32) {
     let profile = own.map(|p| *p).or_else(|| st.profile(&card)).unwrap_or_default();
     // The profile keeps the card's slider in whole percent.
     (profile.personality, rk_chara::voices::pitch(profile.pitch / 100.0))
+}
+
+/// Whether a keyed line is a sound file of the project, an imported game
+/// line, rather than a clip of the game: its bundle is empty and its clip
+/// is the file's path in the project.
+pub fn is_file(clip: &ClipRef) -> bool {
+    clip.bundle.is_empty()
+}
+
+/// The project's imported game lines, read once until forgotten.
+pub fn imported(st: &mut State) -> &[(String, rk_chara::game_voices::VoiceTags)] {
+    if st.voices.imported.is_none() {
+        crate::translations::ensure(st);
+        let found = if st.project.is_none() {
+            Vec::new()
+        } else {
+            crate::game_voices::imported(&st.project.root)
+        };
+        st.voices.imported = Some(found);
+    }
+    st.voices.imported_ref()
+}
+
+/// A sound file of the project, decoded once and kept while it is heard.
+fn file_clip(st: &mut State, rel: &str) -> Result<Option<Arc<rk_audio::Decoded>>, String> {
+    if st.project.is_none() {
+        return Ok(None);
+    }
+    let path = st.project.root.join(rel);
+    let cache = st
+        .voices
+        .files
+        .get_or_insert_with(|| rk_audio::ClipCache::new(32 << 20));
+    cache
+        .get_or_load(rel, || {
+            let bytes = std::fs::read(&path).map_err(|e| rk_audio::Error::Format(e.to_string()))?;
+            rk_audio::decode(&bytes)
+        })
+        .map(Some)
+        .map_err(|e| format!("The sound {rel} could not be read: {e}"))
+}
+
+/// How long a sound file of the project lasts, from its headers.
+fn file_seconds(st: &mut State, rel: &str) -> Option<f32> {
+    if let Some(known) = st.voices.file_lengths.get(rel) {
+        return *known;
+    }
+    let found = std::fs::read(st.project.root.join(rel))
+        .ok()
+        .and_then(|b| crate::scene_sound::file_seconds(&b));
+    st.voices.file_lengths.insert(rel.to_owned(), found);
+    found
 }
 
 /// Where a character's head is, which her voice plays from.
@@ -243,11 +323,16 @@ pub fn try_line(st: &mut State, id: ObjectId, clip: &ClipRef) -> bool {
 /// Says a line on a character `into` seconds of the scene into it, and
 /// through a pause when `free`.
 fn say_from(st: &mut State, id: ObjectId, clip: &ClipRef, into: f32, free: bool) -> bool {
-    let Some(game) = st.content() else { return false };
+    let got = if is_file(clip) {
+        file_clip(st, &clip.name)
+    } else {
+        let Some(game) = st.content() else { return false };
+        st.cues.clips.get(&game, clip)
+    };
     let Some(position) = head(st, id) else { return false };
     let (_, pitch) = personality_and_pitch(st, id);
     let slot = st.voices.slots.entry(id).or_default();
-    match st.cues.clips.get(&game, clip) {
+    match got {
         Ok(Some(decoded)) => {
             let params = rk_audio::PlayParams {
                 // The scene's seconds go by at her pitch in the clip.
@@ -291,16 +376,25 @@ pub fn stop(st: &mut State, id: ObjectId) {
 /// How long a line lasts on a character, at the pitch of her card; none
 /// while its sound cannot be read.
 pub fn line_seconds(st: &mut State, id: ObjectId, clip: &ClipRef) -> Option<f32> {
-    let game = st.content()?;
+    let seconds = if is_file(clip) {
+        file_seconds(st, &clip.name)?
+    } else {
+        let game = st.content()?;
+        st.cues.clips.seconds(&game, clip)?
+    };
     let (_, pitch) = personality_and_pitch(st, id);
-    let seconds = st.cues.clips.seconds(&game, clip)?;
     Some(seconds / pitch.max(0.01))
 }
 
 /// How long a keyed line lasts, once the voices read it: for drawing.
 pub fn known_seconds(st: &State, id: ObjectId, clip: &ClipRef) -> Option<f32> {
     let pitch = st.voices.pitches.get(&id).copied().unwrap_or(1.0);
-    Some(st.cues.clips.known_seconds(clip)? / pitch.max(0.01))
+    let seconds = if is_file(clip) {
+        st.voices.file_lengths.get(&clip.name).copied().flatten()?
+    } else {
+        st.cues.clips.known_seconds(clip)?
+    };
+    Some(seconds / pitch.max(0.01))
 }
 
 /// Reads the lengths of the keyed lines, for `known_seconds`.
@@ -317,12 +411,20 @@ fn know_lengths(st: &mut State) {
     if rows.is_empty() {
         return;
     }
-    let Some(game) = st.content() else { return };
+    // Imported lines are named from their files' tags.
+    if rows.iter().any(|(_, clips)| clips.iter().any(is_file)) {
+        imported(st);
+    }
+    let game = st.content();
     for (id, clips) in rows {
         let (_, pitch) = personality_and_pitch(st, id);
         st.voices.pitches.insert(id, pitch);
         for clip in &clips {
-            st.cues.clips.seconds(&game, clip);
+            if is_file(clip) {
+                file_seconds(st, &clip.name);
+            } else if let Some(game) = &game {
+                st.cues.clips.seconds(game, clip);
+            }
         }
     }
 }
@@ -809,6 +911,7 @@ pub fn tick(st: &mut State) {
             continue;
         }
         let settings = settings(st, id);
+        let follows = settings.lip_sync.follows(oral_now(st, id));
         if let Some(slot) = st.voices.slots.get_mut(&id) {
             slot.voice.ended(&st.audio);
         }
@@ -820,7 +923,7 @@ pub fn tick(st: &mut State) {
         if let Some(position) = position {
             slot.voice.follow(&st.audio, position);
         }
-        let open = slot.voice.lip(&st.audio, settings.lip_sync);
+        let open = slot.voice.lip(&st.audio, follows);
         if let Some(live) = st.live.as_mut() {
             live.set_voice(id, open);
         }
@@ -952,7 +1055,7 @@ mod tests {
         if let Content::Character { voice, .. } = &mut edited.content {
             *voice = Some(Box::new(VoiceSettings {
                 repeat: rk_chara::voices::Repeat::All,
-                lip_sync: false,
+                lip_sync: crate::scene::LipSync::Off,
                 breathing: false,
                 experience: rk_chara::breath::Experience::FirstTime,
                 personality: Some(7),
@@ -1030,6 +1133,40 @@ mod tests {
     }
 
     #[test]
+    fn auto_lip_sync_is_off_while_her_card_is_an_oral_position() {
+        use crate::scene::LipSync;
+        use rk_chara::dan_look::Half;
+        let (mut st, id) = editor();
+        let played = |female: bool, oral: bool| crate::cues::Played {
+            half: Half {
+                female,
+                position: (1, 7),
+                sounds: String::new(),
+                listed: 7,
+                voices: (-1, -1),
+                oral,
+                lick_states: Vec::new(),
+            },
+            state: "WLoop".to_owned(),
+            card: 1,
+            pass: 0,
+        };
+        let follows = |st: &State| settings(st, id).lip_sync.follows(oral_now(st, id));
+        assert_eq!(settings(&st, id).lip_sync, LipSync::Auto);
+        assert!(follows(&st), "no card");
+        st.cues.halves_played.insert(id, played(true, true));
+        assert!(!follows(&st), "her half of a blowjob");
+        st.cues.halves_played.insert(id, played(false, true));
+        assert!(follows(&st), "his half leaves his mouth free");
+        st.cues.halves_played.insert(id, played(true, false));
+        assert!(follows(&st), "a position that is not oral");
+        // On follows the voice even then.
+        st.cues.halves_played.insert(id, played(true, true));
+        edit_settings(&mut st, id, |s| s.lip_sync = LipSync::On);
+        assert!(follows(&st));
+    }
+
+    #[test]
     fn breathing_follows_the_switch_and_the_female_half() {
         use rk_chara::breath::{Conditions, Experience, Frame, Heroine, Patterns, PersonalityBreaths, Rng};
         use rk_chara::dan_look::Half;
@@ -1040,6 +1177,8 @@ mod tests {
             sounds: String::new(),
             listed: 0,
             voices: (-1, -1),
+            oral: false,
+            lick_states: Vec::new(),
         };
         let played = |female: bool| crate::cues::Played {
             half: half(female),
@@ -1223,7 +1362,7 @@ mod tests {
             };
             *voice = Some(Box::new(VoiceSettings {
                 repeat: Repeat::All,
-                lip_sync: false,
+                lip_sync: crate::scene::LipSync::Off,
                 list: vec![entry(2), entry(0), entry(9)],
                 ..Default::default()
             }));
@@ -1256,7 +1395,7 @@ mod tests {
         let left = settings(&st, id);
         assert!(left.list.is_empty());
         assert_eq!(left.repeat, Repeat::None);
-        assert!(!left.lip_sync);
+        assert_eq!(left.lip_sync, crate::scene::LipSync::Off);
         // No step of the history, and once only.
         assert!(!st.doc.can_undo());
         migrate(&mut st);

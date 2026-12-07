@@ -38,6 +38,59 @@ pub fn encode(clip: &Decoded) -> Vec<u8> {
     b
 }
 
+/// The clip as a WAV file's bytes with `tags` after the samples, as
+/// `KEY=value` lines in the comment of a `LIST` `INFO` chunk.
+pub fn encode_tagged(clip: &Decoded, tags: &[(&str, &str)]) -> Vec<u8> {
+    let mut b = encode(clip);
+    if tags.is_empty() {
+        return b;
+    }
+    let mut text: String = tags
+        .iter()
+        .map(|(k, v)| format!("{}={}\n", k.to_ascii_uppercase(), v.replace('\n', " ")))
+        .collect();
+    text.push('\0');
+    if text.len() % 2 == 1 {
+        text.push('\0');
+    }
+    let size = 4 + 8 + text.len() as u32;
+    b.extend_from_slice(b"LIST");
+    b.extend_from_slice(&size.to_le_bytes());
+    b.extend_from_slice(b"INFOICMT");
+    b.extend_from_slice(&(text.len() as u32).to_le_bytes());
+    b.extend_from_slice(text.as_bytes());
+    let riff = b.len() as u32 - 8;
+    b[4..8].copy_from_slice(&riff.to_le_bytes());
+    b
+}
+
+/// The tags `encode_tagged` wrote, keys upper case.
+pub fn tags(b: &[u8]) -> Vec<(String, String)> {
+    let mut at = 12;
+    while at + 8 <= b.len() {
+        let size = u32::from_le_bytes([b[at + 4], b[at + 5], b[at + 6], b[at + 7]]) as usize;
+        let body = &b[at + 8..(at + 8 + size).min(b.len())];
+        if &b[at..at + 4] == b"LIST" && body.starts_with(b"INFO") {
+            let mut i = 4;
+            while i + 8 <= body.len() {
+                let n = u32::from_le_bytes([body[i + 4], body[i + 5], body[i + 6], body[i + 7]]) as usize;
+                let text = &body[i + 8..(i + 8 + n).min(body.len())];
+                if &body[i..i + 4] == b"ICMT" {
+                    return String::from_utf8_lossy(text)
+                        .trim_end_matches('\0')
+                        .lines()
+                        .filter_map(|l| l.split_once('='))
+                        .map(|(k, v)| (k.to_ascii_uppercase(), v.to_owned()))
+                        .collect();
+                }
+                i += 8 + n + (n & 1);
+            }
+        }
+        at += 8 + size + (size & 1);
+    }
+    Vec::new()
+}
+
 /// Reads a WAV file's samples. Formats other than PCM and float, and
 /// files without a `fmt ` or `data` chunk, are refused.
 pub fn decode(b: &[u8]) -> Result<Decoded> {
@@ -112,6 +165,25 @@ pub fn decode(b: &[u8]) -> Result<Decoded> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tags_ride_after_the_samples() {
+        let clip = Decoded {
+            rate: 8000,
+            channels: 1,
+            samples: vec![0.0, 0.5, -0.5].into(),
+        };
+        let b = encode_tagged(&clip, &[("title", "声"), ("origin", "x/y")]);
+        assert_eq!(decode(&b).unwrap().samples.len(), 3);
+        assert_eq!(
+            tags(&b),
+            [
+                ("TITLE".to_owned(), "声".to_owned()),
+                ("ORIGIN".to_owned(), "x/y".to_owned())
+            ]
+        );
+        assert!(tags(&encode(&clip)).is_empty());
+    }
 
     #[test]
     fn what_is_written_reads_back() {

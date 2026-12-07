@@ -61,6 +61,13 @@ pub struct Meta {
     pub loops: bool,
     /// The H scenes list it, rather than CharaStudio's own menu.
     pub h: bool,
+    /// For a half of an H position, how its partner is found: the
+    /// controller naming its half, its partner's, and whether it is the
+    /// female's. Empty for the rest, and in files of Renkatsu 0.4.0 and
+    /// before.
+    pub position: String,
+    pub partner: String,
+    pub female: bool,
 }
 
 impl Meta {
@@ -77,7 +84,7 @@ impl Meta {
     }
 
     fn pairs(&self) -> Vec<(&'static str, String)> {
-        vec![
+        let mut out = vec![
             ("name", self.name.clone()),
             ("group", self.group.clone()),
             ("category", self.category.clone()),
@@ -88,7 +95,23 @@ impl Meta {
             ("seconds", self.seconds.to_string()),
             ("loops", self.loops.to_string()),
             ("h", self.h.to_string()),
-        ]
+        ];
+        if !self.position.is_empty() {
+            out.push(("position", self.position.clone()));
+            out.push(("partner", self.partner.clone()));
+            out.push(("female", self.female.to_string()));
+        }
+        out
+    }
+
+    /// How the partner half is found, for a half of an H position whose
+    /// file says.
+    pub fn pairing(&self) -> Option<crate::dan_look::Pairing> {
+        (self.h && !self.position.is_empty()).then(|| crate::dan_look::Pairing {
+            position: self.position.clone(),
+            partner: self.partner.clone(),
+            female: self.female,
+        })
     }
 
     fn set(&mut self, key: &str, value: String) {
@@ -103,6 +126,9 @@ impl Meta {
             "seconds" => self.seconds = value.parse().unwrap_or(0.0),
             "loops" => self.loops = value == "true",
             "h" => self.h = value == "true",
+            "position" => self.position = value,
+            "partner" => self.partner = value,
+            "female" => self.female = value == "true",
             // A key of a later version.
             _ => {}
         }
@@ -427,6 +453,16 @@ mod tests {
         let bytes = first.to_bytes();
         let back = Stored::from_bytes(&bytes).unwrap();
         assert_eq!(back.meta, first.meta);
+        assert_eq!(back.meta.pairing(), None, "not a half of a position");
+        // A half of an H position keeps how its partner is found.
+        let mut half = stored();
+        half.meta.h = true;
+        half.meta.position = "khs_f_00".into();
+        half.meta.partner = "khs_m_00".into();
+        half.meta.female = true;
+        let back = Stored::from_bytes(&half.to_bytes()).unwrap();
+        assert_eq!(back.meta, half.meta);
+        assert!(back.meta.pairing().is_some_and(|p| p.female && p.partner == "khs_m_00"));
         // Every body gets its own blend out of the file.
         for (height, seconds) in [(0.0, 1.0), (0.5, 1.5), (1.0, 2.0)] {
             let parameters = Parameters {

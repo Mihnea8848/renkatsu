@@ -155,7 +155,7 @@ lighting than the game has.
 
 ## Version history
 
-The latest version is 0.4.0, on the
+The latest version is 0.4.1, on the
 [releases page](https://github.com/Mihnea8848/renkatsu/releases).
 
 <details>
@@ -225,6 +225,10 @@ The latest version is 0.4.0, on the
   curves; slowed cards stretch their sound at the same pitch, and a sound
   track holds music and ambience. Outfit files, single accessory slots and
   Replace character make dressing quicker.
+- 0.4.1 lists the H positions mods add and applies a position to both
+  partners in one drop, imports the game's own voice lines with English
+  from the install's translation packs, opens licking positions' mouths,
+  and adds an Improved 3D sound.
 
 </details>
 

@@ -1861,7 +1861,11 @@ fn voice_section(
     let ui_id = ui.id().with(("voice", id.0));
     let mut settings = voice.as_deref().cloned().unwrap_or_default();
     row(ui, k, "Lip sync", None, |ui, rect| {
-        widgets::checkbox(ui, k, rect, ui_id.with("lip sync"), &mut settings.lip_sync, "On");
+        use crate::scene::LipSync;
+        let names = LipSync::ALL.map(LipSync::label);
+        let mut chosen = LipSync::ALL.iter().position(|l| *l == settings.lip_sync).unwrap_or(0);
+        widgets::segmented(ui, k, rect, ui_id.with("lip sync"), &mut chosen, &names);
+        settings.lip_sync = LipSync::ALL[chosen.min(2)];
     });
     // Only the female half of an H position breathes.
     if female {

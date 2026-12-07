@@ -76,11 +76,12 @@ pub struct Spatial {
 }
 
 /// Where the sound is heard from: the camera, with its right-hand
-/// direction for the pan.
+/// direction for the pan and the direction it looks in.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Listener {
     pub position: [f32; 3],
     pub right: [f32; 3],
+    pub forward: [f32; 3],
 }
 
 impl Default for Listener {
@@ -88,8 +89,25 @@ impl Default for Listener {
         Listener {
             position: [0.0; 3],
             right: [1.0, 0.0, 0.0],
+            forward: [0.0, 0.0, -1.0],
         }
     }
+}
+
+/// How positioned sources are placed around the listener.
+///
+/// `Game` follows Unity's AudioSource settings as the game has them: the
+/// source's rolloff and an equal-power pan between the two speakers.
+/// `Improved` is Renkatsu's own: an inverse-distance fade as loud as
+/// the game at 1 m and up to twice as loud closer, so a few steps of the
+/// camera are heard, and the cues of a head for
+/// both ears (the time and level difference, the far ear's shadow and a
+/// duller sound from behind), so a voice comes from where she is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Placement {
+    #[default]
+    Game,
+    Improved,
 }
 
 /// A window of time a source plays in, with fades at its ends: a card
@@ -186,6 +204,8 @@ struct Source {
     played: u64,
     /// Its window is over.
     done: bool,
+    /// Its ears, for a positioned source placed by `Placement::Improved`.
+    ears: Option<Box<Binaural>>,
 }
 
 /// A sample at a fractional frame of what `get` gives by whole frames, by
@@ -230,23 +250,38 @@ impl Source {
     }
 }
 
-/// Gain and left/right weights of a positioned source.
-fn place(s: &Spatial, l: &Listener) -> (f32, f32, f32) {
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// Where a source is from the listener, and how far.
+fn offset(s: &Spatial, l: &Listener) -> ([f32; 3], f32) {
     let d = [
         s.position[0] - l.position[0],
         s.position[1] - l.position[1],
         s.position[2] - l.position[2],
     ];
-    let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    (d, dot(d, d).sqrt())
+}
+
+/// The source's gain at `dist`, by its rolloff.
+fn rolloff(s: &Spatial, dist: f32) -> f32 {
     let min = s.min_distance.max(1e-4);
     let max = s.max_distance.max(min);
-    let gain = match s.rolloff {
+    match s.rolloff {
         Rolloff::Logarithmic => min / dist.clamp(min, max),
         Rolloff::Linear if max <= min => (dist <= min) as u8 as f32,
         Rolloff::Linear => ((max - dist) / (max - min)).clamp(0.0, 1.0),
-    };
+    }
+}
+
+/// Gain and left/right weights of a positioned source, placed as the game
+/// does (`Placement::Game`).
+fn place(s: &Spatial, l: &Listener) -> (f32, f32, f32) {
+    let (d, dist) = offset(s, l);
+    let gain = rolloff(s, dist);
     let pan = if dist > 1e-4 {
-        ((d[0] * l.right[0] + d[1] * l.right[1] + d[2] * l.right[2]) / dist).clamp(-1.0, 1.0)
+        (dot(d, l.right) / dist).clamp(-1.0, 1.0)
     } else {
         0.0
     };
@@ -255,11 +290,150 @@ fn place(s: &Spatial, l: &Listener) -> (f32, f32, f32) {
     (gain, angle.cos(), angle.sin())
 }
 
+/// Up to this distance `Placement::Improved` is as loud as the game;
+/// beyond it, half as loud at twice it, and never louder than the game.
+const NEAR: f32 = 1.0;
+/// The radius of a head and the speed of sound, for the time difference
+/// between the ears (Woodworth's model: at most 0.66 ms, from the side).
+const HEAD_RADIUS: f32 = 0.0875;
+const SPEED_OF_SOUND: f32 = 343.0;
+/// Frames of an ear's delay line: the time difference at 192 kHz fits.
+const LINE: usize = 256;
+/// Frames every ear is behind its source, for the interpolation to read
+/// ahead of what was written.
+const LATENCY: f32 = 2.0;
+/// Level the far ear loses from the side (about 5 dB); the near ear keeps
+/// the game's centred level, so no side is louder than the game.
+const FAR_EAR: f32 = 0.45;
+/// The far ear's low-pass from the side (the head's shadow).
+const SHADOW_HZ: f32 = 1200.0;
+/// The highs from behind: above `BACK_HZ`, down by `BACK_CUT` straight
+/// behind (about 4 dB).
+const BACK_HZ: f32 = 3000.0;
+const BACK_CUT: f32 = 0.35;
+/// How quickly the ears follow a move, in seconds: the levels and the
+/// filters, then the delays, which are slower so a move bends no pitch.
+const GLIDE: f32 = 0.02;
+const DELAY_GLIDE: f32 = 0.04;
+
+/// The coefficient of a one-pole low-pass at `hz`.
+fn one_pole(hz: f32, rate: f32) -> f32 {
+    1.0 - (-std::f32::consts::TAU * hz / rate).exp()
+}
+
+/// What `Placement::Improved` does to each ear (left, right): its gain,
+/// its delay in frames and its low-pass, and the highs left from behind.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Ears {
+    gain: [f32; 2],
+    delay: [f32; 2],
+    shadow: [f32; 2],
+    back: f32,
+}
+
+impl Ears {
+    fn of(s: &Spatial, l: &Listener, rate: f32) -> Ears {
+        let (d, dist) = offset(s, l);
+        // The game's level up to NEAR, inverse distance beyond it, and
+        // never past the source's own fade.
+        let gain = rolloff(s, dist).min(rolloff(s, NEAR) * NEAR / dist.max(NEAR));
+        let (side, front) = if dist > 1e-4 {
+            (
+                (dot(d, l.right) / dist).clamp(-1.0, 1.0),
+                (dot(d, l.forward) / dist).clamp(-1.0, 1.0),
+            )
+        } else {
+            (0.0, 1.0)
+        };
+        let lateral = side.abs();
+        let theta = lateral.asin();
+        let itd = HEAD_RADIUS / SPEED_OF_SOUND * (theta + theta.sin()) * rate;
+        // The ear away from the source: the left for one on the right.
+        let far = usize::from(side <= 0.0);
+        let near = 1 - far;
+        // Centred, each ear as the game's equal-power pan gives it.
+        let base = std::f32::consts::FRAC_1_SQRT_2 * gain;
+        let mut ears = Ears {
+            gain: [0.0; 2],
+            delay: [LATENCY; 2],
+            shadow: [1.0; 2],
+            back: 1.0 - BACK_CUT * (-front).max(0.0),
+        };
+        ears.gain[near] = base;
+        ears.gain[far] = base * (1.0 - FAR_EAR * lateral);
+        ears.delay[far] = (LATENCY + itd).min((LINE - 3) as f32);
+        ears.shadow[far] = 1.0 - (1.0 - one_pole(SHADOW_HZ, rate)) * lateral;
+        ears
+    }
+}
+
+/// A positioned source's two ears for `Placement::Improved`: a delay line,
+/// the filters and where the ears are as they glide to a new place. Made
+/// when the source starts, so the audio callback allocates nothing.
+struct Binaural {
+    line: [f32; LINE],
+    at: usize,
+    now: Ears,
+    primed: bool,
+    /// The low-pass the highs from behind are split off by.
+    back_lp: f32,
+    /// The ears' low-passes.
+    lp: [f32; 2],
+}
+
+impl Binaural {
+    fn new() -> Binaural {
+        Binaural {
+            line: [0.0; LINE],
+            at: 0,
+            now: Ears::default(),
+            primed: false,
+            back_lp: 0.0,
+            lp: [0.0; 2],
+        }
+    }
+
+    /// Starts again from silence, at the next place it is given.
+    fn reset(&mut self) {
+        *self = Binaural::new();
+    }
+
+    /// One frame of mono in, the two ears out, gliding toward `to` by `k`
+    /// (`kd` for the delays).
+    fn step(&mut self, x: f32, to: &Ears, k: f32, kd: f32, back_a: f32) -> (f32, f32) {
+        if !self.primed {
+            self.now = *to;
+            self.primed = true;
+        }
+        let n = &mut self.now;
+        for e in 0..2 {
+            n.gain[e] += k * (to.gain[e] - n.gain[e]);
+            n.shadow[e] += k * (to.shadow[e] - n.shadow[e]);
+            n.delay[e] += kd * (to.delay[e] - n.delay[e]);
+        }
+        n.back += k * (to.back - n.back);
+        self.back_lp += back_a * (x - self.back_lp);
+        let x = self.back_lp + n.back * (x - self.back_lp);
+        self.line[self.at] = x;
+        let mut out = [0.0; 2];
+        for (e, o) in out.iter_mut().enumerate() {
+            let line = &self.line;
+            let at = self.at as f64 - f64::from(n.delay[e]);
+            let y = cubic(|i| line[(i & (LINE as i64 - 1)) as usize], at);
+            self.lp[e] += n.shadow[e] * (y - self.lp[e]);
+            *o = self.lp[e] * n.gain[e];
+        }
+        self.at = (self.at + 1) % LINE;
+        (out[0], out[1])
+    }
+}
+
 #[derive(Default)]
 pub struct Mixer {
     sources: Vec<Source>,
     volumes: Volumes,
     listener: Listener,
+    placement: Placement,
     paused: bool,
     /// The scene's "Play scene sounds": off, nothing starts.
     disabled: bool,
@@ -300,6 +474,7 @@ impl Mixer {
             tap_at: 0,
             played: 0,
             done: false,
+            ears: params.spatial.is_some().then(|| Box::new(Binaural::new())),
         });
         Some(id)
     }
@@ -348,6 +523,20 @@ impl Mixer {
 
     pub fn set_listener(&mut self, listener: Listener) {
         self.listener = listener;
+    }
+
+    /// Places positioned sources as the game does or Renkatsu's own way.
+    pub fn set_placement(&mut self, placement: Placement) {
+        if placement != self.placement {
+            self.placement = placement;
+            for ears in self.sources.iter_mut().filter_map(|s| s.ears.as_mut()) {
+                ears.reset();
+            }
+        }
+    }
+
+    pub fn placement(&self) -> Placement {
+        self.placement
     }
 
     /// Moves a positioned source.
@@ -401,14 +590,23 @@ impl Mixer {
         }
         let frames = out.len() / channels;
         let (volumes, listener, paused) = (self.volumes, self.listener, self.paused);
+        let improved = self.placement == Placement::Improved;
+        let hz = rate as f32;
+        let k = 1.0 - (-1.0 / (GLIDE * hz)).exp();
+        let kd = 1.0 - (-1.0 / (DELAY_GLIDE * hz)).exp();
+        let back_a = one_pole(BACK_HZ, hz);
         for s in self.sources.iter_mut().filter(|s| !paused || s.params.through_pause) {
             let n = s.length();
             let ch = s.clip.channels.max(1) as usize;
             let step = s.params.pitch.max(0.0) as f64 * s.clip.rate as f64 / rate as f64;
             let bus = volumes.of(s.params.bus) * s.params.gain;
             let (place_gain, wl, wr) = match &s.params.spatial {
-                Some(sp) => place(sp, &listener),
-                None => (1.0, 1.0, 1.0),
+                Some(sp) if !improved => place(sp, &listener),
+                _ => (1.0, 1.0, 1.0),
+            };
+            let to = match &s.params.spatial {
+                Some(sp) if improved => Ears::of(sp, &listener, hz),
+                _ => Ears::default(),
             };
             let envelope = s.params.envelope;
             for f in 0..frames {
@@ -435,11 +633,13 @@ impl Mixer {
                 };
                 s.tap[s.tap_at] = l * s.params.gain;
                 s.tap_at = (s.tap_at + 1) % TAP;
-                let (l, r) = if s.params.spatial.is_some() {
-                    let m = 0.5 * (l + r) * place_gain;
-                    (m * wl, m * wr)
-                } else {
-                    (l, r)
+                let (l, r) = match (&s.params.spatial, s.ears.as_mut()) {
+                    (Some(_), Some(ears)) if improved => ears.step(0.5 * (l + r), &to, k, kd, back_a),
+                    (Some(_), _) => {
+                        let m = 0.5 * (l + r) * place_gain;
+                        (m * wl, m * wr)
+                    }
+                    _ => (l, r),
                 };
                 let o = &mut out[f * channels..(f + 1) * channels];
                 let gain = bus * shape;
@@ -794,5 +994,164 @@ mod tests {
             &Listener::default(),
         );
         assert!((g - 0.5).abs() < 1e-6);
+    }
+
+    const RATE: u32 = 48_000;
+
+    /// The game's placement of voices and the animations' sounds.
+    fn voice_at(position: [f32; 3]) -> Spatial {
+        Spatial {
+            position,
+            min_distance: 1.0,
+            max_distance: 500.0,
+            rolloff: Rolloff::Logarithmic,
+        }
+    }
+
+    /// Renders `samples` (mono, at `RATE`) from `position` to stereo by
+    /// `placement`; gives the left and right ears.
+    fn heard(placement: Placement, position: [f32; 3], samples: Vec<f32>) -> (Vec<f32>, Vec<f32>) {
+        let mut m = Mixer::new();
+        m.set_placement(placement);
+        let frames = samples.len();
+        m.play(
+            clip(RATE, samples),
+            PlayParams {
+                spatial: Some(voice_at(position)),
+                ..PlayParams::new(Bus::Voices)
+            },
+        );
+        let mut out = vec![0.0; frames * 2];
+        m.render(&mut out, 2, RATE);
+        (
+            out.iter().step_by(2).copied().collect(),
+            out.iter().skip(1).step_by(2).copied().collect(),
+        )
+    }
+
+    fn rms(s: &[f32]) -> f32 {
+        (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt()
+    }
+
+    fn sine(hz: f32, frames: usize) -> Vec<f32> {
+        (0..frames)
+            .map(|i| (std::f32::consts::TAU * hz * i as f32 / RATE as f32).sin())
+            .collect()
+    }
+
+    #[test]
+    fn game_placement_keeps_the_old_gains() {
+        assert_eq!(Mixer::new().placement(), Placement::Game);
+        for position in [[0.5, 0.0, 0.0], [0.0, 0.0, -2.0], [-3.0, 1.0, 4.0], [0.0; 3]] {
+            let (l, r) = heard(Placement::Game, position, vec![1.0; 64]);
+            let (gain, wl, wr) = place(&voice_at(position), &Listener::default());
+            assert!(l.iter().all(|&x| x == gain * wl), "{position:?}: {l:?}");
+            assert!(r.iter().all(|&x| x == gain * wr), "{position:?}: {r:?}");
+        }
+    }
+
+    #[test]
+    fn improved_is_never_louder_than_the_game() {
+        let level = |placement, p: [f32; 3]| {
+            let (l, r) = heard(placement, p, vec![1.0; 4800]);
+            (rms(&l[2400..]), rms(&r[2400..]))
+        };
+        for z in [0.01, 0.1, 0.3, 0.5, NEAR, 1.5, 2.0, 4.0, 10.0, 100.0] {
+            // In front: as loud as the game up to NEAR, never louder.
+            let (gl, gr) = level(Placement::Game, [0.0, 0.0, -z]);
+            let (il, ir) = level(Placement::Improved, [0.0, 0.0, -z]);
+            assert!(il <= gl * 1.001 && ir <= gr * 1.001, "{z}: {il} {ir} vs {gl} {gr}");
+            if z <= NEAR {
+                assert!((il - gl).abs() < 0.01 * gl, "{z}: {il} vs {gl}");
+            }
+            // To a side, no ear above the game's centred level.
+            for p in [[z, 0.0, 0.0], [-z, 0.0, 0.0], [z, 0.0, z], [-z, 0.3, -z]] {
+                let dist = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+                let centred = rolloff(&voice_at(p), dist) * std::f32::consts::FRAC_1_SQRT_2;
+                let (l, r) = level(Placement::Improved, p);
+                assert!(
+                    l <= centred * 1.001 && r <= centred * 1.001,
+                    "{p:?}: {l} {r} vs {centred}"
+                );
+            }
+        }
+        // Beyond NEAR it still fades with distance.
+        let (near, _) = level(Placement::Improved, [0.0, 0.0, -1.0]);
+        let (far, _) = level(Placement::Improved, [0.0, 0.0, -2.0]);
+        assert!((far - 0.5 * near).abs() < 0.01 * near, "{near} {far}");
+    }
+
+    #[test]
+    fn the_far_ear_hears_later() {
+        // A click on the right: the right ear first, the left by the
+        // whole time difference of a head.
+        let mut click = vec![0.0; 1200];
+        click[600] = 1.0;
+        let peak = |s: &[f32]| (0..s.len()).max_by(|&a, &b| s[a].abs().total_cmp(&s[b].abs())).unwrap();
+        let (l, r) = heard(Placement::Improved, [1.0, 0.0, 0.0], click.clone());
+        let itd = HEAD_RADIUS / SPEED_OF_SOUND * (std::f32::consts::FRAC_PI_2 + 1.0) * RATE as f32;
+        let late = peak(&l) as f32 - peak(&r) as f32;
+        assert!((late - itd).abs() <= 1.5, "{late} frames, want {itd}");
+        // On the left, the other way round.
+        let (l, r) = heard(Placement::Improved, [-1.0, 0.0, 0.0], click);
+        assert!(peak(&r) > peak(&l) + 20);
+    }
+
+    #[test]
+    fn the_head_shadows_the_highs_of_the_far_ear_and_from_behind() {
+        let side = |hz| {
+            let (l, r) = heard(Placement::Improved, [1.0, 0.0, 0.0], sine(hz, 9600));
+            rms(&l[4800..]) / rms(&r[4800..])
+        };
+        let (low, high) = (side(200.0), side(8000.0));
+        assert!(high < 0.6 * low, "far over near: {low} at 200 Hz, {high} at 8 kHz");
+        // Straight ahead both ears hear the same.
+        let (l, r) = heard(Placement::Improved, [0.0, 0.0, -1.0], sine(8000.0, 9600));
+        assert!((rms(&l[4800..]) - rms(&r[4800..])).abs() < 1e-4);
+        // Behind, the highs are duller than in front.
+        let (behind, _) = heard(Placement::Improved, [0.0, 0.0, 1.0], sine(8000.0, 9600));
+        assert!(rms(&behind[4800..]) < 0.8 * rms(&l[4800..]));
+    }
+
+    #[test]
+    fn improved_has_no_nan_at_the_listener() {
+        for placement in [Placement::Game, Placement::Improved] {
+            let (l, r) = heard(placement, [0.0; 3], sine(440.0, 2000));
+            assert!(l.iter().chain(&r).all(|x| x.is_finite()));
+            assert!(rms(&l) > 0.1);
+        }
+    }
+
+    #[test]
+    fn a_move_glides_without_steps() {
+        // A steady tone at the right ear, then she is behind on the left
+        // and far away in one frame: the ears glide there.
+        let mut m = Mixer::new();
+        m.set_placement(Placement::Improved);
+        let id = m
+            .play(
+                ones(RATE, 48_000),
+                PlayParams {
+                    spatial: Some(voice_at([0.2, 0.0, 0.0])),
+                    ..PlayParams::new(Bus::Voices)
+                },
+            )
+            .unwrap();
+        let mut out = vec![0.0; 2 * 4800];
+        m.render(&mut out, 2, RATE);
+        let mut last = [out[out.len() - 2], out[out.len() - 1]];
+        assert!(last[1] > 0.5, "{last:?}");
+        m.set_position(id, [-3.0, 0.0, 2.0]);
+        let mut biggest = 0.0f32;
+        for _ in 0..20 {
+            let mut block = vec![0.0; 2 * 480];
+            m.render(&mut block, 2, RATE);
+            for f in block.chunks(2) {
+                biggest = biggest.max((f[0] - last[0]).abs()).max((f[1] - last[1]).abs());
+                last = [f[0], f[1]];
+            }
+        }
+        assert!(biggest < 4e-3, "a step of {biggest}");
+        assert!(last[1] < 0.2, "it got there: {last:?}");
     }
 }

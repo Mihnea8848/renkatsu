@@ -106,6 +106,28 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, header: Option<Rect>) {
             }
         }
     }
+    // An animation of the project let go on a character: an H position's
+    // half brings its partner the other half.
+    let animation = egui::DragAndDrop::payload::<crate::content_panel::DragFile>(ui.ctx())
+        .filter(|f| st.animations.find(&f.0).is_some());
+    if let Some(file) = animation {
+        let pos = ui.input(|i| i.pointer.hover_pos()).filter(|p| full.contains(*p));
+        if let (Some(pos), true) = (pos, ui.input(|i| i.pointer.any_released())) {
+            egui::DragAndDrop::clear_payload(ui.ctx());
+            let character = crate::gizmo::pick_at(st, full, pos).filter(|id| {
+                st.doc
+                    .scene()
+                    .get(*id)
+                    .is_some_and(|o| o.kind() == crate::kinds::Kind::Character)
+            });
+            if let Some(id) = character {
+                st.doc.selected = Some(id);
+                let alone = ui.input(|i| i.modifiers.alt);
+                let place = crate::pair_drop::Place::Playhead(st.clock);
+                crate::pair_drop::dropped(st, id, &file.0, place, pos, alone, false);
+            }
+        }
+    }
     if (scene.clicked() || scene.drag_started()) && !st.palette_pinned {
         st.palette_open = false;
     }
@@ -2478,6 +2500,7 @@ fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
     }
     // The sounds of the animations, from where they are posed now.
     crate::cues::tick(st);
+    crate::cues::lick_faces(st);
     crate::voices::tick(st);
     crate::scene_sound::tick(st);
     let Some(live) = st.live.as_mut() else { return };

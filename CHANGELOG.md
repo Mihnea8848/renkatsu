@@ -4,6 +4,31 @@ Each section is also the text of the matching GitHub release.
 
 ## Unreleased
 
+## 0.4.1 - 2026-12-07
+
+Renkatsu 0.4.1 brings the H positions that mods add into the library, applies a position to both partners in one drop, and lets you pick the game's own voice lines for a scene, in English.
+
+### Positions from mods, applied as a pair
+
+H positions added by AnimationLoader packs are now in the animation library, grouped as CharaStudio groups them, including the positions that only free H lists hold. The library's Positions group lists each position once, sorted by type: caress, service, intercourse and the rest. Drop either half of a position on a character and her partner takes the other half; the two cards become a pair group on the Timeline. Hold Alt to drop only one half. Import from library now opens at once and reads its list in the background.
+
+Licking positions open her mouth and show her tongue as the game does, and the shaft stays as animated instead of bending toward her mouth. Lip sync has a new Auto setting, the default, which keeps her mouth to the animation during oral positions.
+
+### The game's voice lines
+
+Import voice lines lists every line of the game's personalities, from the H scenes and from everyday scenes, sorted by situation. Search them, listen to them and copy the ones you want into the project, where they go on the Timeline's Voice row and lip sync like any voice. The lines show in English, taken from the translation packs already in your Koikatsu install.
+
+### Sound and fixes
+
+3D sound has a new Improved setting, the default: voices and sound effects fade with distance and carry the cues of a head for both ears, so a voice comes from where she is. Game keeps the game's own placement. Sound to the left is heard on the left again; the sides were swapped.
+
+Folders in the Content panel show as tiles like everything else, and renaming them works again. Female and male halves of H positions show in their characters' colours. A map with no character in the scene takes its colour filter again instead of looking pale.
+
+### Downloads
+
+- Windows: `Renkatsu-0.4.1-windows-x64-setup.exe`, or `Renkatsu-0.4.1-windows-x64-portable.zip`.
+- Linux: `Renkatsu-0.4.1-linux-x86_64-installer` (make it executable with `chmod +x` and run it), or `Renkatsu-0.4.1-linux-x86_64-portable.tar.gz`.
+
 ## 0.4.0 - 2026-12-06
 
 Renkatsu 0.4.0 has sound and a Timeline for the whole scene. The game's own sounds, voices and breathing play in the studio. Every animation is now a card that can be moved, trimmed, repeated and opened for editing, beside a sound track for music and ambience. Outfit files, single accessory slots and Replace character make dressing a character quicker.

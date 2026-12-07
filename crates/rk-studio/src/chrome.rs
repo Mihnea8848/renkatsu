@@ -11,6 +11,7 @@ use crate::keymap::Action;
 use crate::kinds::Kind;
 use crate::modes::{MODES, PIPELINES, TOOLS};
 use crate::panels::{self, Panel};
+use crate::scene::SoundPlacement;
 use crate::state::{Command, Look, Playback, Rail, State};
 use crate::timeline::time::{play_shape, playing, press, Press};
 use crate::viewport::{self, RailShape};
@@ -643,6 +644,7 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
                         ("From library", String::new(), Command::ImportFromPackage),
                         ("Animations from a file", String::new(), Command::ImportAnimationFile),
                         ("Animations from library", String::new(), Command::ImportAnimations),
+                        ("Voice lines", String::new(), Command::GameVoices),
                     ] {
                         if item(ui, text, &keys).clicked() {
                             chosen = Some(command);
@@ -893,11 +895,11 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
 
 /// The scene's sound in the play controls' menu: "Play scene sounds" as
 /// a check item, the volumes (folded away while the sounds are off, and
-/// greyed where nothing in the scene plays on them yet), and the output
-/// device, the same
-/// as Preferences sets. The switch and the volumes are the scene's, saved
-/// with it and undone as its other changes; the switch is a step of its
-/// own.
+/// greyed where nothing in the scene plays on them yet), "3D sound" (how
+/// positioned sounds are placed, folded with the volumes), and the
+/// output device, the same as Preferences sets. The switch, the volumes
+/// and the placement are the scene's, saved with it and undone as its
+/// other changes; the switch is a step of its own.
 fn sound_menu(ui: &mut Ui, k: &Look, st: &mut State) {
     let t = &k.t;
     let mut sound = st.doc.scene().sound;
@@ -914,7 +916,7 @@ fn sound_menu(ui: &mut Ui, k: &Look, st: &mut State) {
         let width = 254.0;
         let full = ui
             .data(|d| d.get_temp::<f32>(id))
-            .unwrap_or(5.0 * (k.field() + 4.0) + 4.0 + 5.0 * ui.spacing().item_spacing.y);
+            .unwrap_or(6.0 * (k.field() + 4.0) + 8.0 + 6.0 * ui.spacing().item_spacing.y);
         let (shown, _) = ui.allocate_exact_size(Vec2::new(width, (full * open).round()), Sense::hover());
         let mut rows_ui =
             ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(shown.min, Vec2::new(width, full))));
@@ -980,6 +982,34 @@ fn sound_menu(ui: &mut Ui, k: &Look, st: &mut State) {
             if percent != before && why.is_none() {
                 *value = percent / 100.0;
             }
+        }
+        // How positioned sounds are placed: the game's way or Renkatsu's.
+        ui.add_space(4.0);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, k.field() + 4.0), Sense::hover());
+        let color = if off.is_some() { t.text_dim } else { t.text };
+        label(
+            ui.painter(),
+            k,
+            Pos2::new(rect.left() + 21.0, rect.center().y),
+            "3D sound",
+            color,
+        );
+        let choice = Rect::from_min_max(
+            Pos2::new(rect.left() + 96.0, rect.center().y - k.field() / 2.0),
+            Pos2::new(rect.right() - 14.0, rect.center().y + k.field() / 2.0),
+        );
+        let options = SoundPlacement::ALL.map(SoundPlacement::label);
+        let mut chosen = SoundPlacement::ALL
+            .iter()
+            .position(|p| *p == sound.placement)
+            .unwrap_or(1);
+        let mut slot = ui.new_child(UiBuilder::new().max_rect(choice));
+        if off.is_some() {
+            slot.disable();
+        }
+        widgets::segmented(&mut slot, k, choice, ui.id().with("3d sound"), &mut chosen, &options);
+        if off.is_none() {
+            sound.placement = SoundPlacement::ALL[chosen];
         }
         let used = ui.min_rect().height();
         ui.data_mut(|d| d.insert_temp(id, used));

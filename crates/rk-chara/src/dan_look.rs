@@ -18,7 +18,7 @@
 use crate::better_penetration::Mode;
 use rk_unityfs::{class, UObject};
 use rk_vfs::Game;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A table's text from every bundle under `folder` that has one, in the
 /// bundles' order (`GlobalMethod.LoadAllListText`).
@@ -73,13 +73,47 @@ pub fn mode_of(look_at: &str) -> Option<Mode> {
     }
 }
 
+/// Whether BetterPenetration takes the shaft as in her at a state
+/// (`DanAgent.SetupNewDanTarget`): the state holds its tip at a look-at
+/// bone she has, or the state's name holds "IN", case as written. Out of
+/// her, as in a lick or a pull out, the plugin does not bend the shaft
+/// into her.
+pub fn penetrates(state: &str, top_stick: bool, has_target: bool) -> bool {
+    (top_stick && has_target) || state.contains("IN")
+}
+
 /// The aims of every H position, by the male's controller.
 #[derive(Debug, Default, Clone)]
 pub struct Aims {
     /// Male controller (lowercase) to its look-at file (lowercase).
     files: HashMap<String, String>,
-    /// Look-at file to each state's look-at bone, empty for none.
-    states: HashMap<String, HashMap<String, String>>,
+    /// Look-at file to each state's look-at bone, empty for none, and
+    /// whether the shaft's tip is held at it (`bTopStick`).
+    states: HashMap<String, HashMap<String, (String, bool)>>,
+    /// Look-at files of licking positions, whose head-targeted states do
+    /// not aim (see `licks`).
+    licking: HashSet<String>,
+}
+
+/// Whether a look-at file is a licking position's: it looks at her head
+/// in some state, yet no head-targeted state has "IN" in its name.
+///
+/// A deliberate departure from BetterPenetration. The game's tables mark
+/// the lick loops as top-stuck to `k_f_head_00` (`dan_khh_05`, `_21`,
+/// `_22`, `_30`), so the plugin bends the shaft into her mouth while she
+/// licks it, which looks wrong. Every blowjob table has a head-targeted
+/// `IN_Loop` and keeps aiming.
+pub fn licks<'a>(states: impl IntoIterator<Item = (&'a str, &'a str)>) -> bool {
+    let mut head = false;
+    for (state, bone) in states {
+        if mode_of(bone) == Some(Mode::Oral) {
+            if state.contains("IN") {
+                return false;
+            }
+            head = true;
+        }
+    }
+    head
 }
 
 /// The `AnimationInfo` columns read here: the position's id, the male's
@@ -94,6 +128,24 @@ const FILE_SE: usize = 35;
 /// The voice kinds of the position's first and second female, as
 /// `main,sub` (`numMainVoiceID`, `numSubVoiceID`); empty for none.
 const VOICE_IDS: usize = 50;
+
+/// What an H mode (`HFlag.EMode`, the number of its `AnimationInfo`
+/// list) is called, as the voice lists' situations name them.
+pub fn mode_label(mode: i32) -> &'static str {
+    match mode {
+        0 => "Caress",
+        1 => "Service",
+        2 => "Intercourse",
+        3 => "Masturbation",
+        4 => "Peeping",
+        5 => "Lesbian",
+        6 => "Two-girl service",
+        7 => "Two-girl intercourse",
+        8 => "Two-partner service",
+        9 => "Two-partner intercourse",
+        _ => "Other",
+    }
+}
 
 /// One half of an H position, found by its controller.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +163,42 @@ pub struct Half {
     /// The voice kinds of its first and second female (`numMainVoiceID`,
     /// `numSubVoiceID`), -1 for none.
     pub voices: (i32, i32),
+    /// Its look-at file aims the shaft at her mouth in some state.
+    pub oral: bool,
+    /// For a licking position (`licks`), the states (lowercase) whose
+    /// look-at row is her head: the lick loops, where the game's H faces
+    /// put her tongue out with the mouth open (`HFaceList` mouth 21,
+    /// `openMinMouth` 1, the "舐めループ" faces). Empty for any other.
+    pub lick_states: Vec<String>,
+}
+
+impl Half {
+    /// Whether her half licks the shaft in `state`.
+    pub fn licks_in(&self, state: &str) -> bool {
+        self.female && self.lick_states.iter().any(|s| s.eq_ignore_ascii_case(state))
+    }
+}
+
+/// What one half of an H position knows of the pair, from the game's
+/// data alone: the controller that names its half (for CharaStudio's H
+/// entries the override's, which `AnimationInfo` lists), its partner's
+/// and whether it is the female's half. Two halves are a pair when each
+/// names the other.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pairing {
+    pub position: String,
+    pub partner: String,
+    pub female: bool,
+}
+
+impl Pairing {
+    /// Whether two halves are the two halves of one position.
+    pub fn pairs_with(&self, other: &Pairing) -> bool {
+        self.female != other.female
+            && !self.position.is_empty()
+            && self.position.eq_ignore_ascii_case(&other.partner)
+            && other.position.eq_ignore_ascii_case(&self.partner)
+    }
 }
 
 /// What `Halves` keeps of one `AnimationInfo` row.
@@ -119,6 +207,8 @@ struct Row {
     female: String,
     sounds: String,
     voices: (i32, i32),
+    oral: bool,
+    lick_states: Vec<String>,
 }
 
 /// Each H position's halves by controller (lowercase), and the sound
@@ -152,6 +242,31 @@ impl Halves {
         // A later row of the same mode and id replaces the earlier one, as
         // the game finds the position by id before it reads the row.
         let mut by_id: HashMap<(i32, i32), Row> = HashMap::new();
+        // Each look-at file, read once, to whether a state aims at her
+        // mouth, and the lick states of a licking position's.
+        let mut oral_files: HashMap<String, (bool, Vec<String>)> = HashMap::new();
+        let mut oral = |file: &str| {
+            let file = file.to_ascii_lowercase();
+            if file.is_empty() {
+                return (false, Vec::new());
+            }
+            oral_files
+                .entry(file)
+                .or_insert_with_key(|file| {
+                    let table = text(file);
+                    let states: Vec<(String, String)> = rows(&table)
+                        .filter_map(|row| Some((row.first()?.trim().to_owned(), row.get(2)?.trim().to_owned())))
+                        .collect();
+                    let head: Vec<String> = states
+                        .iter()
+                        .filter(|(_, bone)| mode_of(bone) == Some(Mode::Oral))
+                        .map(|(state, _)| state.to_ascii_lowercase())
+                        .collect();
+                    let lick = licks(states.iter().map(|(s, b)| (s.as_str(), b.as_str())));
+                    (!head.is_empty(), if lick { head } else { Vec::new() })
+                })
+                .clone()
+        };
         for mode in 0..10 {
             for row in rows(&text(&format!("AnimationInfo_{mode:02}"))) {
                 let cell = |i: usize| row.get(i).map(|c| c.trim()).unwrap_or_default().to_owned();
@@ -162,6 +277,7 @@ impl Halves {
                         [main, sub] => (main.trim().parse().unwrap_or(0), sub.trim().parse().unwrap_or(0)),
                         _ => (-1, -1),
                     };
+                    let (oral, lick_states) = oral(&cell(LOOK_AT));
                     by_id.insert(
                         (mode, id),
                         Row {
@@ -169,6 +285,8 @@ impl Halves {
                             female: cell(FEMALE_CONTROLLER),
                             sounds: cell(FILE_SE),
                             voices,
+                            oral,
+                            lick_states,
                         },
                     );
                 }
@@ -187,6 +305,8 @@ impl Halves {
                     sounds: row.sounds.clone(),
                     listed,
                     voices: row.voices,
+                    oral: row.oral,
+                    lick_states: row.lick_states.clone(),
                 };
                 halves.insert(key, half);
             }
@@ -215,6 +335,34 @@ impl Halves {
         self.0.get(&controller.to_ascii_lowercase())
     }
 
+    /// Who plays the other half of the position a controller plays: the
+    /// partner's controller (lowercase), from the same `AnimationInfo`
+    /// row or the same AnimationLoader position.
+    pub fn partner(&self, controller: &str) -> Option<&str> {
+        let mine = self.of(controller)?;
+        let mut theirs: Vec<&String> = self
+            .0
+            .iter()
+            .filter(|(_, h)| h.position == mine.position && h.female != mine.female)
+            .map(|(c, _)| c)
+            .collect();
+        // One row names one partner; sorted so that a clash ends the same
+        // way every time.
+        theirs.sort();
+        theirs.first().map(|c| c.as_str())
+    }
+
+    /// What a half of an H position keeps to find its partner, for the
+    /// position controller it plays.
+    pub fn pairing(&self, controller: &str) -> Option<Pairing> {
+        let half = self.of(controller)?;
+        Some(Pairing {
+            position: controller.to_ascii_lowercase(),
+            partner: self.partner(controller)?.to_owned(),
+            female: half.female,
+        })
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -239,6 +387,8 @@ impl Aims {
         text: impl Fn(&str) -> String,
         added: impl IntoIterator<Item = (i32, &'a str, i32)>,
     ) -> Aims {
+        // AnimationLoader's positions take their donor's look-at file, so
+        // also whether it licks.
         let mut aims = Aims::default();
         // Each mode's positions by id, for the donors.
         let mut by_id: HashMap<(i32, i32), String> = HashMap::new();
@@ -268,11 +418,18 @@ impl Aims {
             if aims.states.contains_key(&file) {
                 continue;
             }
-            // Motion, female, look-at bone, ... (`Lookat_dan.LoadList`).
+            // Motion, female, look-at bone, top stick, ... (`Lookat_dan.LoadList`,
+            // which takes the stick for a "1" only).
             let table = text(&file);
-            let states = rows(&table)
-                .filter_map(|row| Some((row.first()?.trim().to_owned(), row.get(2)?.trim().to_owned())))
+            let states: HashMap<String, (String, bool)> = rows(&table)
+                .filter_map(|row| {
+                    let stick = row.get(3).is_some_and(|c| c.trim() == "1");
+                    Some((row.first()?.trim().to_owned(), (row.get(2)?.trim().to_owned(), stick)))
+                })
                 .collect();
+            if licks(states.iter().map(|(s, (b, _))| (s.as_str(), b.as_str()))) {
+                aims.licking.insert(file.clone());
+            }
             aims.states.insert(file, states);
         }
         aims
@@ -283,8 +440,14 @@ impl Aims {
     /// it knows it and the shaft is not in her there.
     pub fn aim(&self, controller: &str, state: &str) -> Option<Option<Mode>> {
         let file = self.files.get(&controller.to_ascii_lowercase())?;
-        let bone = self.states.get(file)?.get(state);
-        Some(bone.and_then(|b| mode_of(b)))
+        let Some((bone, stick)) = self.states.get(file)?.get(state) else {
+            return Some(None);
+        };
+        let mode = mode_of(bone);
+        if mode == Some(Mode::Oral) && self.licking.contains(file) {
+            return Some(None);
+        }
+        Some(mode.filter(|_| penetrates(state, *stick, mode.is_some())))
     }
 
     /// How many positions it knows.
@@ -311,10 +474,37 @@ mod tests {
             cells.join("\t")
         };
         match name {
-            "AnimationInfo_01" => [row("0", "khh_m_00", ""), row("7", "khh_m_07", "dan_khh_07")].join("\r\n"),
+            "AnimationInfo_01" => [
+                row("0", "khh_m_00", ""),
+                row("5", "khh_m_05", "dan_khh_05"),
+                row("7", "khh_m_07", "dan_khh_07"),
+            ]
+            .join("\r\n"),
             "AnimationInfo_02" => [row("0", "khs_m_00", "dan_khs_00"), row("2", "khs_m_02", "dan_khs_02")].join("\r\n"),
-            "dan_khh_07" => "Idle\t0\t\t0\r\nWLoop\t0\tk_f_head_00\t1\t0\r\n".into(),
-            "dan_khs_00" => "Idle\t0\t\t0\r\nWLoop\t0\tk_f_kokan_00\t1\t0\r\nPull\t0\t\t0\r\n".into(),
+            "dan_khh_07" => [
+                "Idle\t0\t\t0",
+                "WLoop\t0\tk_f_head_00\t1\t0",
+                // A lick: her mouth looked at, the tip not held there.
+                "Lick_Loop\t0\tk_f_head_00\t0\t0",
+                "IN_Loop\t0\tk_f_head_00\t0\t0",
+            ]
+            .join("\r\n"),
+            // A licking position: its lick loops top-stuck to her head, as
+            // the game's tables have them, with no "IN" state.
+            "dan_khh_05" => [
+                "Idle\t0\t\t0",
+                "SLoop\t0\tk_f_head_00\t1\t0",
+                "WLoop\t0\tk_f_head_00\t1\t0",
+                "OLoop\t0\tk_f_head_00\t1\t0",
+            ]
+            .join("\r\n"),
+            "dan_khs_00" => [
+                "Idle\t0\t\t0",
+                "WLoop\t0\tk_f_kokan_00\t1\t0",
+                "Pull\t0\t\t0",
+                "M_OUT_Loop\t0\tk_f_kokan_00\t0\t0",
+            ]
+            .join("\r\n"),
             "dan_khs_02" => "A_WLoop\t0\tk_f_ana_00\t1\t0\r\nWLoop\t0\tk_f_kokan_00\t1\t0\r\n".into(),
             _ => String::new(),
         }
@@ -322,13 +512,27 @@ mod tests {
 
     #[test]
     fn each_state_aims_where_the_games_file_says() {
-        let aims = Aims::from_tables(tables, [(2, "khs_m_n98", 2), (1, "khh_m_x", 0)]);
+        let aims = Aims::from_tables(tables, [(2, "khs_m_n98", 2), (1, "khh_m_x", 0), (1, "khh_m_lick", 5)]);
         assert_eq!(aims.aim("khs_m_00", "WLoop"), Some(Some(Mode::Vaginal)));
         assert_eq!(aims.aim("KHS_M_00", "Idle"), Some(None), "out of her while idle");
         assert_eq!(aims.aim("khs_m_00", "Pull"), Some(None));
         assert_eq!(aims.aim("khs_m_02", "A_WLoop"), Some(Some(Mode::Anal)));
         assert_eq!(aims.aim("khh_m_07", "WLoop"), Some(Some(Mode::Oral)));
         assert_eq!(aims.aim("khh_m_00", "WLoop"), None, "a handjob has no look-at file");
+        // BetterPenetration's gate: the tip held at her or "IN" in the name.
+        assert_eq!(aims.aim("khh_m_07", "Lick_Loop"), Some(None), "a lick does not go in");
+        assert_eq!(aims.aim("khh_m_07", "IN_Loop"), Some(Some(Mode::Oral)));
+        assert_eq!(aims.aim("khs_m_00", "M_OUT_Loop"), Some(None), "out of her to finish");
+        // Renkatsu's own rule: a licking position does not aim at her mouth.
+        assert_eq!(aims.aim("khh_m_05", "SLoop"), Some(None), "a lick");
+        assert_eq!(aims.aim("khh_m_05", "WLoop"), Some(None));
+        assert_eq!(aims.aim("khh_m_lick", "SLoop"), Some(None), "its donor licks");
+        assert!(licks([("SLoop", "k_f_head_00")]));
+        assert!(!licks([("SLoop", "k_f_head_00"), ("IN_Loop", "k_f_head_00")]));
+        assert!(!licks([("WLoop", "k_f_kokan_00")]), "not at her head");
+        assert!(penetrates("Drink_IN", false, false));
+        assert!(!penetrates("Insert", false, true), "the case as written");
+        assert!(!penetrates("WLoop", true, false), "a held tip with no target");
         // AnimationLoader's positions take their donor's file.
         assert_eq!(aims.aim("khs_m_n98", "A_WLoop"), Some(Some(Mode::Anal)));
         assert_eq!(aims.aim("khh_m_x", "WLoop"), None, "its donor has no file");
@@ -380,6 +584,42 @@ mod tests {
     }
 
     #[test]
+    fn a_position_is_oral_by_its_look_at_file() {
+        let row = |id: &str, male: &str, female: &str, look: &str| {
+            let mut cells = vec![""; 40];
+            cells[ID] = id;
+            cells[MALE_CONTROLLER] = male;
+            cells[LOOK_AT] = look;
+            cells[FEMALE_CONTROLLER] = female;
+            cells.join("\t")
+        };
+        let text = |name: &str| match name {
+            "AnimationInfo_01" => [
+                row("0", "khh_m_00", "khh_f_00", ""),
+                row("7", "khh_m_07", "khh_f_07", "dan_khh_07"),
+                row("11", "khh_m_11", "khh_f_11", "dan_khh_11"),
+                row("5", "khh_m_05", "khh_f_05", "dan_khh_05"),
+            ]
+            .join("\r\n"),
+            "dan_khh_05" => "Idle\t0\t\t0\r\nWLoop\t0\tk_f_head_00\t1\t0\r\nM_OUT_Loop\t0\tk_f_head_00\t1\t0".into(),
+            "dan_khh_07" => "Idle\t0\t\t0\r\nWLoop\t0\tk_f_head_00\t1\t0\r\nIN_Loop\t0\tk_f_head_00\t1\t0".into(),
+            "dan_khh_11" => "WLoop\t0\tk_f_spine03_03\t1\t0".into(),
+            _ => String::new(),
+        };
+        let halves = Halves::from_tables(text, [(1, "khh_m_x", "khh_f_x", 7)]);
+        assert!(halves.of("khh_f_07").unwrap().oral, "in every state of it");
+        assert!(halves.of("khh_m_07").unwrap().oral);
+        assert!(!halves.of("khh_f_00").unwrap().oral, "a handjob");
+        assert!(!halves.of("khh_f_11").unwrap().oral, "a titjob");
+        assert!(halves.of("khh_f_x").unwrap().oral, "its donor's");
+        assert!(halves.of("khh_f_07").unwrap().lick_states.is_empty(), "a blowjob");
+        assert!(halves.of("khh_f_05").unwrap().licks_in("WLoop"));
+        assert!(halves.of("khh_f_05").unwrap().licks_in("m_out_loop"));
+        assert!(!halves.of("khh_f_05").unwrap().licks_in("Idle"));
+        assert!(!halves.of("khh_m_05").unwrap().licks_in("WLoop"), "his half");
+    }
+
+    #[test]
     fn the_games_positions_read() {
         let Ok(game) = Game::open_user(&[]) else {
             return;
@@ -390,6 +630,19 @@ mod tests {
             return;
         }
         eprintln!("{} positions aim", aims.len());
+        let mut licking: Vec<_> = aims.licking.iter().collect();
+        licking.sort();
+        eprintln!("licking: {licking:?}");
+        for file in [
+            "dan_khh_07",
+            "dan_khh_08",
+            "dan_khh_15",
+            "dan_khh_24",
+            "dan_khh_31",
+            "dan_khh_39",
+        ] {
+            assert!(!aims.licking.contains(file), "{file} is a blowjob");
+        }
         assert_eq!(aims.aim("khs_m_00", "WLoop"), Some(Some(Mode::Vaginal)));
         assert_eq!(aims.aim("khs_m_02", "A_WLoop"), Some(Some(Mode::Anal)));
         assert_eq!(aims.aim("khh_m_07", "WLoop"), Some(Some(Mode::Oral)));

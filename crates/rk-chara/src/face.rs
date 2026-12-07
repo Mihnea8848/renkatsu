@@ -589,9 +589,16 @@ impl Rig {
         self.show_irises(scene, face, seconds, self.gaze_shift(gaze));
         if let Some(part) = &self.mouth {
             // Studio fixes the mouth at its slider (`FixedRate`), but
-            // while a voice moves it.
+            // while a voice moves it. A mouth with the tongue out or a
+            // shaft in it keeps its opening as the least (the H faces'
+            // `openMinMouth`), so a voice never closes it.
+            let least = if face.mouth == TONGUE_OUT || face.mouth == HOLDING_MOUTH {
+                part.controller.open_min.max(face.mouth_open.clamp(0.0, 1.0))
+            } else {
+                part.controller.open_min
+            };
             let rate = match voice {
-                Some(v) => crate::voices::mouth_rate(part.controller.open_min, 1.0, v),
+                Some(v) => crate::voices::mouth_rate(least, 1.0, v),
                 None => face.mouth_open.clamp(0.0, 1.0),
             };
             part.show(scene, face.mouth, rate);

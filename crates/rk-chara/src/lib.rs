@@ -36,6 +36,7 @@ pub mod eyelook;
 pub mod face;
 pub mod fbbik;
 pub mod foreground;
+pub mod game_voices;
 pub mod gaze;
 pub mod hair_accessories;
 pub mod hand_pattern;
@@ -63,6 +64,7 @@ pub mod sound_cues;
 pub mod stiletto;
 pub mod studio_sounds;
 pub mod tongue;
+pub mod translations;
 pub mod uncensor_selector;
 pub mod voices;
 

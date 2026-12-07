@@ -841,25 +841,12 @@ pub fn drop(ui: &Ui, k: &Look, st: &mut State, span: &Span, lanes: &[(Rect, Obje
         return;
     }
     egui::DragAndDrop::clear_payload(ui.ctx());
-    let name = st.doc.scene().get(object).map(|o| o.name.clone()).unwrap_or_default();
-    let mut sequence = st.doc.scene().sequence.clone();
-    let made = match under {
-        Some(id) => {
-            card_edit::replace(&mut sequence, id, animation.clip);
-            Some(id)
-        }
-        None => card_edit::add(&mut sequence, object, &name, t, length, animation),
-    };
     // Half of an H position: the partner takes the other half, the two
-    // cards are one group and the pair is snapped, all one step.
-    let snap = made.and_then(|id| pair_up(st, &mut sequence, id));
-    sequence.tidy();
-    st.doc.end_gesture();
-    st.doc.edit_sequence(sequence, true);
-    if let Some((her, him)) = snap {
-        st.snap(her, him);
-    }
-    st.doc.end_gesture();
+    // cards are one group and the pair is snapped, all one step. Alt drops
+    // the half alone.
+    let alone = ui.input(|i| i.modifiers.alt);
+    let place = crate::pair_drop::Place::At { t, length, under };
+    let made = crate::pair_drop::dropped(st, object, &file.0, place, pos, alone, true);
     prune(st);
     if let Some(id) = made {
         select(st, id, false);
@@ -876,71 +863,6 @@ fn halves(st: &State, a: &crate::scene::ClipRef, b: &crate::scene::ClipRef) -> b
     h_meta(st, a)
         .zip(h_meta(st, b))
         .is_some_and(|(a, b)| crate::animations::same_h_animation(a, b))
-}
-
-/// The other half of an H animation, from the library.
-fn other_half(st: &State, clip: &crate::scene::ClipRef) -> Option<crate::scene::Animation> {
-    let mine = h_meta(st, clip)?;
-    let items = st.animations.items.iter();
-    let item = items.filter(|i| {
-        i.meta
-            .as_ref()
-            .is_some_and(|m| crate::animations::same_h_animation(mine, m))
-    });
-    item.map(|i| i.reference()).next()
-}
-
-/// Whether one character is snapped onto the other, either way.
-fn snapped(st: &State, a: ObjectId, b: ObjectId) -> bool {
-    let scene = st.doc.scene();
-    let onto = |x: ObjectId, y: ObjectId| scene.get(x).is_some_and(|o| o.parent == Some(y) && o.bone.is_none());
-    onto(a, b) || onto(b, a)
-}
-
-/// An H animation's card just put on a character's row makes a position
-/// of the pair: her partner (the character snapped to her or she to, else
-/// the one whose card there plays the other half) plays the other half
-/// over the same time, and the two cards are one group. The partner, when
-/// the pair is still to be snapped.
-fn pair_up(st: &State, sequence: &mut Sequence, id: u32) -> Option<(ObjectId, ObjectId)> {
-    let (her, card) = sequence.card(id).map(|(o, c)| (o, c.clone()))?;
-    h_meta(st, &card.clip)?;
-    let scene = st.doc.scene();
-    let characters: Vec<ObjectId> = scene
-        .objects()
-        .iter()
-        .filter(|o| o.id != her && matches!(o.content, crate::scene::Content::Character { .. }))
-        .map(|o| o.id)
-        .collect();
-    let over = |s: &Sequence, who: ObjectId| -> Option<Card> {
-        let cards = s.cards(who).iter();
-        let mut overlapping = cards.filter(|c| c.start < card.end() && c.end() > card.start);
-        let first = overlapping.clone().find(|c| c.start <= card.start);
-        first.or_else(|| overlapping.next()).cloned()
-    };
-    let him = characters.iter().copied().find(|o| snapped(st, her, *o)).or_else(|| {
-        let plays = |o: &ObjectId| over(sequence, *o).is_some_and(|c| halves(st, &card.clip, &c.clip));
-        characters.iter().copied().find(plays)
-    })?;
-    let his = match over(sequence, him) {
-        Some(c) => {
-            if !halves(st, &card.clip, &c.clip) {
-                let other = other_half(st, &card.clip)?;
-                card_edit::replace(sequence, c.id, other.clip);
-            }
-            c.id
-        }
-        None => {
-            let other = other_half(st, &card.clip)?;
-            let name = scene.get(him).map(|o| o.name.clone()).unwrap_or_default();
-            card_edit::add(sequence, him, &name, card.start, card.length, other)?
-        }
-    };
-    let pair = [id, his];
-    if !card_edit::group(sequence, &pair, id) && !card_edit::group(sequence, &pair, his) {
-        return None;
-    }
-    (!snapped(st, her, him)).then_some((her, him))
 }
 
 /// Makes the cards of a snapped pair that play the two halves of one H

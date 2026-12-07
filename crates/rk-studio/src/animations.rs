@@ -42,6 +42,13 @@ impl Item {
         content::parent(&self.rel)
     }
 
+    /// For a half of an H position, whether it is the female's, as the
+    /// file says (or as `Shelf::resolve` worked out); `None` for anything
+    /// else.
+    pub fn female(&self) -> Option<bool> {
+        self.meta.as_ref().and_then(Meta::pairing).map(|p| p.female)
+    }
+
     /// Whether it holds one pose; `None` when that is not known.
     pub fn is_static(&self) -> Option<bool> {
         self.meta.as_ref().map(Meta::is_static)
@@ -102,26 +109,20 @@ impl Item {
     }
 }
 
-/// Whether two of the project's animations are the two halves of one of
-/// the H scenes' animations, the one a female character plays and the
-/// one a male character plays.
+/// Whether two of the project's animations are the two halves of one H
+/// position, the one a female character plays and the one a male
+/// character plays, in the same state.
 ///
-/// CharaStudio keeps the H scenes' animations in its one list, keyed by
-/// group, category and number, and lists each of them once per sex: the
-/// female and the male list sit in groups of their own and hold the same
-/// categories under the same numbers, each entry under the same name,
-/// with only the controller differing (`khs_f_base` against
-/// `khs_m_base`). So the two halves of one animation are the entries
-/// that share a category and a name and differ in their group.
-///
-/// Checked against the installed lists: Female and Male H service hold
-/// the same 363 category, number and name triples, Female and Male H
-/// insertion the same 864, and no name is used twice inside a category.
-/// The groups whose halves sit in categories of their own instead, the
-/// threesome and darkness lists, are not paired this way; there the
-/// character is picked by hand.
+/// This goes by the game's data alone, which each file keeps (see
+/// [`Meta::pairing`]): the H scenes' `AnimationInfo` rows name the
+/// female's and the male's controller of each position, and
+/// AnimationLoader's manifests the two of each position they add. Names
+/// are never compared: the H scenes' lists name a dozen different
+/// positions' entries alike. Files of Renkatsu 0.4.0 and before carry no
+/// pairing; [`Shelf::resolve`] works it out for them from what is
+/// installed.
 pub fn same_h_animation(a: &Meta, b: &Meta) -> bool {
-    a.h && b.h && a.group != b.group && a.category == b.category && a.name == b.name
+    a.state == b.state && a.pairing().zip(b.pairing()).is_some_and(|(a, b)| a.pairs_with(&b))
 }
 
 /// How an animation of some length reads in a list.
@@ -152,6 +153,51 @@ impl Shelf {
 
     pub fn find(&self, rel: &str) -> Option<&Item> {
         self.items.iter().find(|i| i.rel == rel)
+    }
+
+    /// Works out how the halves of H positions find their partners, for
+    /// the files that do not say (those of Renkatsu 0.4.0 and before),
+    /// from what is installed: the controller an AnimationLoader half
+    /// plays names its half itself; an H scenes' half shares its base
+    /// controller with its whole category, and is found in CharaStudio's
+    /// list by where it was taken from to name the override's. Only in
+    /// memory; the files stay as they are.
+    pub fn resolve(&mut self, halves: &rk_chara::dan_look::Halves, library: Option<&rk_chara::animations::Library>) {
+        for item in &mut self.items {
+            let Some(meta) = item.meta.as_mut().filter(|m| m.h && m.position.is_empty()) else {
+                continue;
+            };
+            let listed = || {
+                let library = library?;
+                library.entries.iter().find(|e| {
+                    e.h && (e.bundle.as_str(), e.controller.as_str(), e.state.as_str())
+                        == (meta.bundle.as_str(), meta.controller.as_str(), meta.state.as_str())
+                        && library.group_name(e.group) == meta.group
+                        && library.category_label(e.group, e.category) == meta.category
+                })
+            };
+            let controller = match halves.of(&meta.controller) {
+                Some(_) => Some(meta.controller.clone()),
+                None => listed().map(|e| e.position_controller().to_owned()),
+            };
+            if let Some(pairing) = controller.and_then(|c| halves.pairing(&c)) {
+                meta.position = pairing.position;
+                meta.partner = pairing.partner;
+                meta.female = pairing.female;
+            }
+        }
+    }
+
+    /// The project's file that plays the other half of an H position: the
+    /// one in the same folder first.
+    pub fn partner(&self, item: &Item) -> Option<&Item> {
+        let mine = item.meta.as_ref()?;
+        let mut theirs = self
+            .items
+            .iter()
+            .filter(|i| i.meta.as_ref().is_some_and(|m| same_h_animation(mine, m)));
+        let first = theirs.clone().find(|i| i.folder() == item.folder());
+        first.or_else(|| theirs.next())
     }
 
     /// The item a scene's animation names: by its file, or for a scene
@@ -233,6 +279,9 @@ pub struct Pick {
     /// `None` keeps what the animation file says itself.
     pub h: Option<bool>,
     pub from: From,
+    /// For a half of an H position, how its partner is found; `None`
+    /// keeps what the file says.
+    pub half: Option<rk_chara::dan_look::Pairing>,
 }
 
 /// What an import did.
@@ -273,6 +322,11 @@ fn stored(game: Option<&rk_vfs::Game>, pick: &Pick) -> Result<Stored> {
     fill(&mut stored.meta.source, &pick.source);
     if let Some(h) = pick.h {
         stored.meta.h = h;
+    }
+    if let Some(half) = &pick.half {
+        stored.meta.position = half.position.clone();
+        stored.meta.partner = half.partner.clone();
+        stored.meta.female = half.female;
     }
     Ok(stored)
 }
@@ -371,6 +425,7 @@ pub fn copy_in(project: &mut Project, game: &rk_vfs::Game, item: &Item) -> Resul
         category: String::new(),
         source: String::new(),
         h: None,
+        half: None,
         from: From::Installed {
             bundle: link.bundle.clone(),
             controller: link.controller.clone(),
@@ -394,34 +449,86 @@ mod tests {
         dir
     }
 
-    /// One entry of CharaStudio's list, as its file records it.
-    fn listed(group: &str, category: &str, name: &str, h: bool) -> Meta {
+    /// A half of an H position, as its file records it.
+    fn half(state: &str, position: &str, partner: &str, female: bool) -> Meta {
         Meta {
-            name: name.to_owned(),
-            group: group.to_owned(),
-            category: category.to_owned(),
-            h,
+            name: "Insertion".to_owned(),
+            group: "Female H insertion".to_owned(),
+            category: "Missionary".to_owned(),
+            state: state.to_owned(),
+            h: true,
+            position: position.to_owned(),
+            partner: partner.to_owned(),
+            female,
             ..Default::default()
         }
     }
 
     #[test]
-    fn the_two_halves_of_an_h_animation_share_a_category_and_a_name() {
-        let female = listed("Female H insertion", "Missionary", "Insertion", true);
-        let male = listed("Male H insertion", "Missionary", "Insertion", true);
+    fn the_two_halves_of_an_h_animation_name_each_other() {
+        let female = half("WLoop", "khs_f_00", "khs_m_00", true);
+        let male = half("WLoop", "khs_m_00", "khs_f_00", false);
         assert!(same_h_animation(&female, &male));
         assert!(same_h_animation(&male, &female));
         // The same half twice is one character, not a pair.
         assert!(!same_h_animation(&female, &female));
-        // Another number of the same category, and another category.
-        let other = listed("Male H insertion", "Missionary", "Weak loop", true);
-        assert!(!same_h_animation(&female, &other));
-        let elsewhere = listed("Male H insertion", "Cowgirl", "Insertion", true);
-        assert!(!same_h_animation(&female, &elsewhere));
-        // CharaStudio's own animations are never a pair, whatever they
-        // are called.
-        let studio = listed("Character", "Basic", "Stand", false);
-        assert!(!same_h_animation(&studio, &listed("Studio", "Basic", "Stand", false)));
+        // Another state of the pair, and another position named alike.
+        assert!(!same_h_animation(
+            &female,
+            &half("SLoop", "khs_m_00", "khs_f_00", false)
+        ));
+        assert!(!same_h_animation(
+            &female,
+            &half("WLoop", "khs_m_01", "khs_f_01", false)
+        ));
+        // A file that does not say is no pair, whatever it is called.
+        let old = Meta {
+            position: String::new(),
+            ..male.clone()
+        };
+        assert!(!same_h_animation(&female, &old));
+        // CharaStudio's own animations are never a pair.
+        let studio = Meta { h: false, ..male };
+        assert!(!same_h_animation(&female, &studio));
+    }
+
+    #[test]
+    fn older_files_learn_their_partner_from_what_is_installed() {
+        let row = |id: &str, male: &str, female: &str| {
+            let mut cells = vec![""; 60];
+            cells[1] = id;
+            cells[15] = male;
+            cells[27] = female;
+            cells.join("\t")
+        };
+        let text = |name: &str| match name {
+            "AnimationInfo_01" => row("0", "khh_m_00", "khh_f_00"),
+            _ => String::new(),
+        };
+        let halves = rk_chara::dan_look::Halves::from_tables(text, [(1, "al_m", "al_f", 0)]);
+        let old = |name: &str, controller: &str| Item {
+            rel: format!("Animations/{name}.rkanim"),
+            name: name.to_owned(),
+            meta: Some(Meta {
+                controller: controller.to_owned(),
+                state: "M_WLoop1".to_owned(),
+                h: true,
+                ..Default::default()
+            }),
+            link: None,
+        };
+        let mut shelf = Shelf {
+            items: vec![old("Hers", "al_f"), old("His", "AL_M"), old("Base", "khh_f_base")],
+            filter: 0,
+        };
+        assert!(shelf.partner(&shelf.items[0]).is_none(), "the files do not say");
+        shelf.resolve(&halves, None);
+        let his = shelf.partner(&shelf.items[0]).map(|i| i.name.as_str());
+        assert_eq!(his, Some("His"));
+        assert!(shelf.items[0].meta.as_ref().unwrap().female);
+        // A base controller a whole category shares names no half without
+        // CharaStudio's list.
+        assert!(shelf.items[2].meta.as_ref().unwrap().position.is_empty());
     }
 
     /// A package's animation file on disk, to import.
@@ -435,6 +542,7 @@ mod tests {
             source: "Dance pack".into(),
             h: None,
             from: From::File(path),
+            half: None,
         }
     }
 

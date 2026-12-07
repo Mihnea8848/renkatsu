@@ -85,6 +85,7 @@ pub fn cues(animation: &str, seconds: f32, out: Option<&Path>) -> Result<()> {
     let listener = rk_audio::Listener {
         position: [0.0, 1.0, 1.5],
         right: [1.0, 0.0, 0.0],
+        ..rk_audio::Listener::default()
     };
     // Without the characters, his bones a little to the left of hers.
     let place = |a: &rk_chara::sound_cues::Anchor| match a.who {
@@ -179,6 +180,7 @@ pub fn voices(lines: &[String], voice_rate: f32, repeat: &str, seconds: Option<f
     let listener = rk_audio::Listener {
         position: [0.0, 1.4, 1.0],
         right: [1.0, 0.0, 0.0],
+        ..rk_audio::Listener::default()
     };
     let rate = 48_000;
     let run = mixdown(
@@ -317,6 +319,7 @@ pub fn breath(
     let listener = rk_audio::Listener {
         position: [0.0, 1.0, 1.5],
         right: [1.0, 0.0, 0.0],
+        ..rk_audio::Listener::default()
     };
     let head = [0.1, 1.0, 0.0];
     let place = |a: &rk_chara::sound_cues::Anchor| match a.who {

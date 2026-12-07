@@ -1038,7 +1038,7 @@ mod tests {
         let linked = library
             .entries
             .iter()
-            .filter(|e| e.h && halves.of(&e.override_controller).is_some_and(|h| !h.sounds.is_empty()))
+            .filter(|e| e.h && halves.of(e.position_controller()).is_some_and(|h| !h.sounds.is_empty()))
             .count();
         let h = library.entries.iter().filter(|e| e.h).count();
         eprintln!("{linked} of {h} H animations have a list");
@@ -1074,6 +1074,7 @@ mod tests {
         let listener = rk_audio::Listener {
             position: [0.0, 1.0, 1.5],
             right: [1.0, 0.0, 0.0],
+            ..rk_audio::Listener::default()
         };
         let (fired, samples, problems) = mixdown(
             &game,

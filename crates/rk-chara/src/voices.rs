@@ -956,6 +956,7 @@ mod tests {
         let listener = rk_audio::Listener {
             position: [0.0, 1.4, 1.0],
             right: [1.0, 0.0, 0.0],
+            ..rk_audio::Listener::default()
         };
         let seconds = clip.seconds() / pitch(0.5) + 1.0;
         let run = mixdown(

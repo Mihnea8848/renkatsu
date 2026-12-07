@@ -326,6 +326,15 @@ impl Games {
         Ok(self.game.as_ref().expect("opened above"))
     }
 
+    /// Takes content a thread opened with the zipmods of `mods_dir`,
+    /// unless the same is open already.
+    pub fn adopt(&mut self, mods_dir: &Path, game: std::sync::Arc<Game>) {
+        if self.game.is_none() || self.mods != mods_dir {
+            self.game = Some(game);
+            self.mods = mods_dir.to_owned();
+        }
+    }
+
     /// The content with the zipmods of `mods_dir`, when it is open.
     pub fn ready(&self, mods_dir: &Path) -> Option<std::sync::Arc<Game>> {
         self.game.clone().filter(|_| self.mods == mods_dir)
