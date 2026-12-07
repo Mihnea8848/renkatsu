@@ -2015,6 +2015,11 @@ impl Live {
     /// position AnimationLoader adds is under its donor's state, as the H
     /// scenes play it.
     fn h_position_of(&mut self, project: &Project, a: &crate::scene::ClipRef) -> Option<(String, String)> {
+        // A position AnimationLoader adds, played as the H scenes do: its
+        // half is the top layer of the override, under the base's state.
+        if let Some((bundle, controller)) = rk_chara::motion::added_layer(&a.override_bundle, &a.override_controller) {
+            return Some((rk_chara::dan_look::added_key(bundle, controller), a.state.clone()));
+        }
         if !a.override_controller.is_empty() {
             return Some((a.override_controller.clone(), a.state.clone()));
         }
@@ -2216,7 +2221,7 @@ impl Live {
         let library = self.h_library.clone()?;
         let half = |group: &str, category: &str| {
             let category = category.rsplit(": ").next().unwrap_or(category).to_owned();
-            (group.starts_with("Female"), category)
+            (rk_chara::animations::is_female_group(group), category)
         };
         let found = match &file {
             Some(f) => rk_chara::animation_file::read_meta(f)

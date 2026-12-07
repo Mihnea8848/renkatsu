@@ -8,6 +8,10 @@ Each section is also the text of the matching GitHub release.
 
 - Her shoes come off while a footjob position plays on her Timeline card, as AnimationLoader takes them off, and come back when the card ends or the scene stops; her saved clothing is left as it was.
 
+### Fixed
+
+- Positions that AnimationLoader adds now fit characters of any height: each is also listed as the game plays it, blending its small, middle and large clips by her height for both partners, and the Positions group and the paired drop use these. Before, a pair played one clip made for a single height, so in footjobs her feet missed him and in deepthroats the two sat at the wrong height. Animations already copied into a project are single clips still; drop the position in again from Positions.
+
 ## 0.4.1 - 2026-12-07
 
 Renkatsu 0.4.1 brings the H positions that mods add into the library, applies a position to both partners in one drop, and lets you pick the game's own voice lines for a scene, in English.

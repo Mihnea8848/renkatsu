@@ -434,27 +434,77 @@ pub fn resolve(
 /// plays its neighbour's motion.
 pub type Override<'a> = Option<(&'a str, &'a str)>;
 
+/// What parts the layers of an override: a position AnimationLoader adds
+/// plays over its donor's own override, so its bundle and its controller
+/// each name the donor's first and the position's after this mark.
+pub const LAYER: char = '>';
+
+/// An override of two layers as one: `under` (the donor's, which may be
+/// empty) below `top`.
+pub fn layered(under: (&str, &str), top: (&str, &str)) -> (String, String) {
+    (
+        format!("{}{LAYER}{}", under.0, top.0),
+        format!("{}{LAYER}{}", under.1, top.1),
+    )
+}
+
+/// The layers of an override, the lowest first, each a bundle and a
+/// controller; an empty layer is left out.
+pub fn layers(over: Override<'_>) -> Vec<(&str, &str)> {
+    let Some((bundles, controllers)) = over else {
+        return Vec::new();
+    };
+    bundles
+        .split(LAYER)
+        .zip(controllers.split(LAYER))
+        .filter(|(b, c)| !b.is_empty() && !c.is_empty())
+        .collect()
+}
+
+/// The top layer of a layered override, which names the half of the
+/// position AnimationLoader adds; none for a plain override.
+pub fn added_layer<'a>(bundle: &'a str, controller: &'a str) -> Option<(&'a str, &'a str)> {
+    let (_, b) = bundle.rsplit_once(LAYER)?;
+    let (_, c) = controller.rsplit_once(LAYER)?;
+    Some((b, c))
+}
+
+/// One name to one thing from several layers of them, the lowest first:
+/// a later layer's replaces an earlier one's of the same name.
+pub(crate) fn stack<T>(layers: impl IntoIterator<Item = Vec<(String, T)>>) -> BTreeMap<String, T> {
+    let mut out = BTreeMap::new();
+    for layer in layers {
+        out.extend(layer);
+    }
+    out
+}
+
 /// The clips of `over` by their name, which replace the base
 /// controller's clips of the same name. This is what the game's
 /// `Illusion.Utils.Animator.SetupAnimatorOverrideController` does: it
 /// builds an override controller over the base and assigns every clip of
-/// the second controller by name.
+/// the second controller by name. AnimationLoader does the same once
+/// more over the result (`SwapAnim.SetupAnimatorOverrideController`):
+/// the clips its controller has replace the donor's by name and the
+/// donor's stay for the rest, which the layers of `over` say.
 pub(crate) fn replacements(game: &Game, over: Override) -> Result<BTreeMap<String, ObjRef>> {
-    let mut out = BTreeMap::new();
-    let Some((bundle, controller)) = over.filter(|(b, c)| !b.is_empty() && !c.is_empty()) else {
-        return Ok(out);
-    };
-    let object = game
-        .assets
-        .find(bundle, controller, Some(class::ANIMATOR_CONTROLLER), None)
-        .with_context(|| format!("no animator controller {controller} in {bundle}"))?;
-    let read = AnimatorController::read(&object.read()?)?;
-    for pointer in &read.clips {
-        if let Some(clip) = game.assets.deref(&object.file, *pointer) {
-            out.insert(clip.name(), clip);
-        }
+    let mut read = Vec::new();
+    for (bundle, controller) in layers(over) {
+        let object = game
+            .assets
+            .find(bundle, controller, Some(class::ANIMATOR_CONTROLLER), None)
+            .with_context(|| format!("no animator controller {controller} in {bundle}"))?;
+        let controller = AnimatorController::read(&object.read()?)?;
+        read.push(
+            controller
+                .clips
+                .iter()
+                .filter_map(|pointer| game.assets.deref(&object.file, *pointer))
+                .map(|clip| (clip.name(), clip))
+                .collect(),
+        );
     }
-    Ok(out)
+    Ok(stack(read))
 }
 
 /// Loads a state of a controller from the game's files, as
@@ -623,6 +673,83 @@ mod tests {
         };
         let mid = mix(half, other, 0.5);
         assert!(mid.rot.angle_between(Quat::from_rotation_y(1.5)) < 1e-4);
+    }
+
+    #[test]
+    fn an_override_of_two_layers_keeps_the_lower_where_the_top_has_none() {
+        let (bundle, controller) = layered(("h/donor.unity3d", "khh_f_42"), ("mod/f.unity3d", "khh_f_87"));
+        let over = Some((bundle.as_str(), controller.as_str()));
+        assert_eq!(
+            layers(over),
+            [("h/donor.unity3d", "khh_f_42"), ("mod/f.unity3d", "khh_f_87")]
+        );
+        assert_eq!(added_layer(&bundle, &controller), Some(("mod/f.unity3d", "khh_f_87")));
+        // A donor without an override of its own leaves the one layer,
+        // still marked as an added position's.
+        let (bundle, controller) = layered(("", ""), ("mod/f.unity3d", "khh_f_87"));
+        assert_eq!(layers(Some((&bundle, &controller))), [("mod/f.unity3d", "khh_f_87")]);
+        assert_eq!(added_layer(&bundle, &controller), Some(("mod/f.unity3d", "khh_f_87")));
+        // A plain override is one layer and names no added position.
+        assert_eq!(layers(Some(("h/a.unity3d", "khh_f_00"))), [("h/a.unity3d", "khh_f_00")]);
+        assert_eq!(added_layer("h/a.unity3d", "khh_f_00"), None);
+        assert!(layers(None).is_empty() && layers(Some(("", ""))).is_empty());
+        // By name, the top layer's clip wins and the lower one's stays
+        // for a name the top lacks.
+        let clip = |n: &str, of: &str| (n.to_owned(), of.to_owned());
+        let stacked = stack([
+            vec![clip("M_Idle", "donor"), clip("SM_Idle", "donor")],
+            vec![clip("M_Idle", "added")],
+        ]);
+        assert_eq!(stacked["M_Idle"], "added");
+        assert_eq!(stacked["SM_Idle"], "donor");
+    }
+
+    #[test]
+    fn a_position_blends_its_height_clips_by_the_body() {
+        use rk_unityfs::animation::{Blend, BlendNode, Parameter, State};
+        // The H scenes' base state: the small, middle and large clips at
+        // heights 0, 0.5 and 1 (`khh_f_base`'s `Idle`).
+        let height = crc32(b"height");
+        let controller = AnimatorController {
+            name: "khh_f_base".into(),
+            states: vec![State {
+                name: "Idle".into(),
+                speed: 1.0,
+                nodes: vec![
+                    BlendNode {
+                        blend: Blend::Simple1D {
+                            parameter: height,
+                            children: vec![(1, 0.0), (2, 0.5), (3, 1.0)],
+                        },
+                    },
+                    BlendNode { blend: Blend::Clip(0) },
+                    BlendNode { blend: Blend::Clip(1) },
+                    BlendNode { blend: Blend::Clip(2) },
+                ],
+                transitions: 0,
+                loops: true,
+            }],
+            clips: Vec::new(),
+            parameters: vec![Parameter {
+                name: "height".into(),
+                id: height,
+                default: 0.5,
+            }],
+        };
+        let weights = |h: f32| -> Vec<(usize, f32)> {
+            let mut asked = Vec::new();
+            let parameters = Parameters::of(&[h]);
+            let motion = resolve(&controller, "Idle", &parameters, &mut |i| {
+                asked.push(i);
+                Ok(Arc::new(still(i as f32, 1.0, true)))
+            })
+            .unwrap();
+            asked.into_iter().zip(motion.clips.iter().map(|c| c.1)).collect()
+        };
+        // A body between small and middle plays half of each.
+        assert_eq!(weights(0.25), [(0, 0.5), (1, 0.5)]);
+        assert_eq!(weights(0.5).iter().find(|w| w.1 > 0.0), Some(&(1, 1.0)));
+        assert_eq!(weights(1.0).iter().find(|w| w.1 > 0.0), Some(&(2, 1.0)));
     }
 
     #[test]

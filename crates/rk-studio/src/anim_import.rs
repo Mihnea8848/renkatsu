@@ -1933,14 +1933,30 @@ mod tests {
             guid: "kpluganim".into(),
         };
         let mut library = Library::default();
-        library.add_animation_loader(&[(Source::Mod("KPlug".into()), position)], &|_| true);
+        // The donor's row: the base controller both halves' states are in.
+        let base = |_: &Position, sex: u8| {
+            let s = if sex == 0 { "m" } else { "f" };
+            let clips = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<String>>();
+            Some(rk_chara::animations::AlBase {
+                bundle: format!("h/anim/{s}.unity3d"),
+                controller: format!("khh_{s}_base"),
+                over: (format!("h/anim/{s}.unity3d"), format!("khh_{s}_00")),
+                states: vec![
+                    ("Idle".to_owned(), clips(&["S_Idle", "M_Idle", "L_Idle"])),
+                    ("WLoop".to_owned(), clips(&["S_WLoop1", "M_WLoop1", "L_WLoop1"])),
+                ],
+            })
+        };
+        library.add_animation_loader(&[(Source::Mod("KPlug".into()), position)], &|_| true, &base);
         library.entries.sort_by_key(|p| (p.group, p.category, p.number));
         let entries = listed(&library, None, &|s| s.label().to_owned(), Some(&halves));
-        // Thirty clips a half, and each pair once more.
-        assert_eq!(entries.len(), 30 * 3);
+        // Thirty clips and two states a half, and each pair of states once
+        // more: a whole position plays as the H scenes play it, blended by
+        // her height, not one clip of one height.
+        assert_eq!(entries.len(), (30 + 2) * 2 + 2);
         let pairs: Vec<&Entry> = entries.iter().filter(|e| e.group == POSITIONS).collect();
-        assert_eq!(pairs.len(), 30);
-        let pair = pairs.iter().find(|e| e.name == "M_WLoop1").unwrap();
+        assert_eq!(pairs.len(), 2);
+        let pair = pairs.iter().find(|e| e.name == "WLoop").unwrap();
         assert_eq!(pair.category, "Standing Penis Massage");
         assert!(pair.h && pair.half.as_ref().is_some_and(|h| h.female));
         let picks = pair.picks();
@@ -1949,17 +1965,25 @@ mod tests {
             (picks[0].group.as_str(), picks[1].group.as_str()),
             ("AL F houshi", "AL M houshi")
         );
-        let controllers: Vec<&str> = picks
+        let controllers: Vec<(&str, &str)> = picks
             .iter()
             .map(|p| match &p.from {
-                From::Installed { controller, state, .. } => {
-                    assert_eq!(state, "M_WLoop1");
-                    controller.as_str()
+                From::Installed {
+                    controller,
+                    state,
+                    over,
+                    ..
+                } => {
+                    assert_eq!(state, "WLoop");
+                    (controller.as_str(), over[1].as_str())
                 }
-                From::File(_) => "",
+                From::File(_) => ("", ""),
             })
             .collect();
-        assert_eq!(controllers, ["khh_f_60", "khh_m_60"]);
+        assert_eq!(
+            controllers,
+            [("khh_f_base", "khh_f_00>khh_f_60"), ("khh_m_base", "khh_m_00>khh_m_60")]
+        );
         assert!(picks[1].half.as_ref().is_some_and(|h| !h.female && h.partner == female));
         // Under the H scenes' row, beside the halves' own groups.
         let mut unfolded = HashSet::new();
