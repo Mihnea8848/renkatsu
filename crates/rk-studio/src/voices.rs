@@ -257,6 +257,7 @@ pub fn is_file(clip: &ClipRef) -> bool {
 /// The project's imported game lines, read once until forgotten.
 pub fn imported(st: &mut State) -> &[(String, rk_chara::game_voices::VoiceTags)] {
     if st.voices.imported.is_none() {
+        crate::translations::ensure(st);
         let found = if st.project.is_none() {
             Vec::new()
         } else {

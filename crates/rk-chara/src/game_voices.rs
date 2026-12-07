@@ -100,6 +100,12 @@ impl Line {
     pub fn english(&self) -> Option<&str> {
         crate::voices::has_english(&self.text).then(|| crate::voices::english(&self.text))
     }
+
+    /// What is said in English: Renkatsu's own, else the install's
+    /// translation when given.
+    pub fn english_with<'a>(&'a self, tr: Option<&'a crate::translations::Translations>) -> Option<&'a str> {
+        self.english().or_else(|| tr.and_then(|t| t.of_line(self)))
+    }
 }
 
 /// The lines of one situation, in the game's order.

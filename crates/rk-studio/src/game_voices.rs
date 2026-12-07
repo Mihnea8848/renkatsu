@@ -21,6 +21,7 @@ use crate::state::{Look, State};
 use crate::widgets::{self, hair_v};
 use egui::{Align2, Pos2, Rect, Ui, Vec2};
 use rk_chara::game_voices::{GameVoiceIndex, Line, Source, VoiceTags};
+use rk_chara::translations::Translations;
 use rk_vfs::Game;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -97,7 +98,7 @@ pub struct View {
 }
 
 /// The lines a view holds, that a search leaves.
-pub fn shown(index: &GameVoiceIndex, view: View, search: &str) -> Vec<Pick> {
+pub fn shown(index: &GameVoiceIndex, view: View, search: &str, tr: Option<&Translations>) -> Vec<Pick> {
     let wanted = search.trim().to_lowercase();
     let mut out = Vec::new();
     for (pi, p) in index.personalities.iter().enumerate() {
@@ -116,7 +117,9 @@ pub fn shown(index: &GameVoiceIndex, view: View, search: &str) -> Vec<Pick> {
                     let hit = wanted.is_empty()
                         || line.text.to_lowercase().contains(&wanted)
                         || line.clip.to_lowercase().contains(&wanted)
-                        || line.english().is_some_and(|e| e.to_lowercase().contains(&wanted));
+                        || line
+                            .english_with(tr)
+                            .is_some_and(|e| e.to_lowercase().contains(&wanted));
                     if hit {
                         out.push(Pick {
                             personality: pi,
@@ -153,7 +156,7 @@ pub struct VoiceShelf {
     pub search: String,
     /// The lines that show, for the view and search they were made for.
     shown: Vec<Pick>,
-    shown_for: Option<(View, String)>,
+    shown_for: Option<(View, String, bool)>,
     pub chosen: HashSet<Pick>,
     /// Where a Shift click's range starts.
     anchor: Option<Pick>,
@@ -241,15 +244,15 @@ impl VoiceShelf {
     }
 
     /// The lines that show, made again when the view or search changed.
-    fn refresh_shown(&mut self) {
-        let key = (self.view, self.search.trim().to_lowercase());
+    fn refresh_shown(&mut self, tr: Option<&Translations>) {
+        let key = (self.view, self.search.trim().to_lowercase(), tr.is_some());
         if self.shown_for.as_ref() == Some(&key) {
             return;
         }
         self.shown = self
             .index
             .as_ref()
-            .map(|i| shown(i, self.view, &self.search))
+            .map(|i| shown(i, self.view, &self.search, tr))
             .unwrap_or_default();
         self.shown_for = Some(key);
     }
@@ -362,11 +365,12 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
         return;
     };
     let t = k.t;
-    if shelf.advance(st) {
+    crate::translations::ensure(st);
+    if shelf.advance(st) || st.translations.pending() {
         ctx.request_repaint();
     }
     let reading = shelf.incoming.is_some();
-    shelf.refresh_shown();
+    shelf.refresh_shown(st.translations.get().as_deref());
     let picks = shelf.to_import();
     shelf.measure(&picks);
     if shelf.measure.incoming.is_some() {
@@ -590,6 +594,7 @@ fn toggle<T: Eq + std::hash::Hash>(set: &mut HashSet<T>, key: T) {
 /// spans several. Gives the line to try.
 fn lines_pane(ui: &mut Ui, k: &Look, st: &State, shelf: &mut VoiceShelf, area: Rect) -> Option<Line> {
     let index = shelf.index.clone()?;
+    let translations = st.translations.get();
     let t = k.t;
     let rect = area.shrink(6.0);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
@@ -614,7 +619,7 @@ fn lines_pane(ui: &mut Ui, k: &Look, st: &State, shelf: &mut VoiceShelf, area: R
             ui.spacing_mut().item_spacing.y = 0.0;
             for pick in &shelf.shown[range] {
                 let Some(line) = pick.line(&index) else { continue };
-                let words = line.english().unwrap_or(&line.text);
+                let words = line.english_with(translations.as_deref()).unwrap_or(&line.text);
                 let after = if several {
                     let p = &index.personalities[pick.personality];
                     let s = &p.situations(pick.source)[pick.situation];
@@ -856,23 +861,23 @@ mod tests {
     #[test]
     fn views_and_searches_narrow_the_lines() {
         let index = index();
-        assert_eq!(shown(&index, View::default(), "").len(), 4);
+        assert_eq!(shown(&index, View::default(), "", None).len(), 4);
         let c00 = View {
             personality: Some(0),
             source: None,
             situation: None,
         };
-        assert_eq!(shown(&index, c00, "").len(), 3);
+        assert_eq!(shown(&index, c00, "", None).len(), 3);
         let caress = View {
             source: Some(Source::H),
             situation: Some(1),
             ..c00
         };
-        let got = shown(&index, caress, "");
+        let got = shown(&index, caress, "", None);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].line(&index).unwrap().clip, "c");
-        assert_eq!(shown(&index, View::default(), "ねぇ").len(), 2);
-        assert_eq!(shown(&index, c00, "おはよう").len(), 0);
+        assert_eq!(shown(&index, View::default(), "ねぇ", None).len(), 2);
+        assert_eq!(shown(&index, c00, "おはよう", None).len(), 0);
     }
 
     #[test]
@@ -892,7 +897,7 @@ mod tests {
             trial: None,
             measure: Measure::default(),
         };
-        shelf.refresh_shown();
+        shelf.refresh_shown(None);
         let all = shelf.shown.clone();
         // Nothing chosen: every line that shows goes.
         assert_eq!(shelf.to_import(), all);
@@ -914,7 +919,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         let project = crate::project::Project::create(&home.join("P"), "P").unwrap();
         let index = index();
-        let pick = shown(&index, View::default(), "おはよう")[0];
+        let pick = shown(&index, View::default(), "おはよう", None)[0];
         let tags = pick.tags(&index).unwrap();
         assert_eq!(tags.personality_name, "School nurse");
         let stem = target(&tags);

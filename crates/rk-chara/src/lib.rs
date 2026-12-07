@@ -64,6 +64,7 @@ pub mod sound_cues;
 pub mod stiletto;
 pub mod studio_sounds;
 pub mod tongue;
+pub mod translations;
 pub mod uncensor_selector;
 pub mod voices;
 

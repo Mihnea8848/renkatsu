@@ -6,6 +6,7 @@ Each section is also the text of the matching GitHub release.
 
 ### Added
 
+- Voice lines show English from the translations already in the Koikatsu install (read once, not shipped), in the library, its search and the Timeline voice picker
 - H positions added by AnimationLoader packs are in the animation library, grouped as CharaStudio groups them, including positions only free H lists hold
 - 3D sound: Improved, the new default, places voices and sound effects where they are, nearer louder and with the cues of a head for both ears; Game keeps the game's own placement
 - Import voice lines: the game's own lines, from H scenes and everyday scenes, for every personality, with their text, searched, heard and copied into the project to place on the Timeline
@@ -20,6 +21,10 @@ Each section is also the text of the matching GitHub release.
 
 ### Fixed
 
+- Sound placed to the left is heard on the left again; it was swapped
+- Improved 3D sound is never louder than the game's placement
+- Licking positions open her mouth and show her tongue, as the game does
+- Import from library opens at once, with a spinner while it reads, and its Positions are grouped by type
 - A scene with no character now takes its colour filter, so a map alone no longer looks pale
 - Renaming a folder in the Content panel works again, from its menu, F2 or a new folder; F2 with nothing chosen renames the open folder
 

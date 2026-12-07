@@ -435,6 +435,8 @@ pub struct State {
     /// The game's voice lines, once read, and the content they were read
     /// from.
     pub game_voice_index: Option<(PathBuf, std::sync::Arc<rk_chara::game_voices::GameVoiceIndex>)>,
+    /// The install's English for the voice lines.
+    pub translations: crate::translations::Job,
     /// The editor runs from a script: it asks nothing and leaves the
     /// user's settings as they are.
     pub scripted: bool,
@@ -1046,6 +1048,7 @@ impl State {
             map_library: None,
             game_voices: None,
             game_voice_index: None,
+            translations: Default::default(),
             scripted: false,
             update: None,
             updating: None,

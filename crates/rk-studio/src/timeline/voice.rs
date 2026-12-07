@@ -138,7 +138,13 @@ pub fn key_label(st: &State, key: &crate::sequence::VoiceKey) -> String {
             .find(|(rel, _)| *rel == key.clip)
             .map_or_else(
                 || crate::content::stem(&key.clip).to_owned(),
-                |(_, t)| t.english().to_owned(),
+                |(_, t)| {
+                    let own = rk_chara::voices::has_english(&t.text).then(|| t.english());
+                    let tr = st.translations.get();
+                    own.or_else(|| tr.as_deref().and_then(|tr| tr.of_tags(t)))
+                        .unwrap_or(&t.text)
+                        .to_owned()
+                },
             );
     }
     st.voices

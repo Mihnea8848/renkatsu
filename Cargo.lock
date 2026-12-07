@@ -3132,6 +3132,7 @@ dependencies = [
  "roxmltree",
  "serde",
  "toml",
+ "zip",
 ]
 
 [[package]]

@@ -63,6 +63,7 @@ mod state;
 mod surface;
 mod theme;
 mod timeline;
+mod translations;
 mod viewport;
 mod voices;
 mod wear;
