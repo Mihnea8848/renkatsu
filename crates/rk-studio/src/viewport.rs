@@ -2459,6 +2459,9 @@ fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
             st.playback = crate::state::Playback::Paused;
         }
     }
+    // The objects' keys at the clock, after the clock moved and before
+    // the characters follow the scene.
+    st.doc.drive_at(st.clock, st.anim.auto_key);
     live.follow(
         st.doc.scene(),
         &st.project,

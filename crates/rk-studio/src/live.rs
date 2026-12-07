@@ -1339,12 +1339,13 @@ impl Actor {
             let mut l = pose_layer.as_deref().cloned().unwrap_or_default();
             let (fk, ik) = (l.fk_on, l.ik_on);
             at.retain(|name, _| {
-                rk_chara::channels::Channel::of_key(name).is_some()
-                    || if rk_chara::pose::ik_key_target(name).is_some() {
-                        ik
-                    } else {
-                        fk
-                    }
+                !crate::scene_keys::is_scene_key(name)
+                    && (rk_chara::channels::Channel::of_key(name).is_some()
+                        || if rk_chara::pose::ik_key_target(name).is_some() {
+                            ik
+                        } else {
+                            fk
+                        })
             });
             l.with_keys_from(at, &start);
             l
@@ -3140,7 +3141,9 @@ impl Live {
         let saved: Vec<Trs> = body.nodes.iter().map(|n| n.local).collect();
         let fk_on = pose_layer.as_ref().is_some_and(|l| l.fk_on);
         let bone = |name: &str| {
-            rk_chara::channels::Channel::of_key(name).is_none() && rk_chara::pose::ik_key_target(name).is_none()
+            rk_chara::channels::Channel::of_key(name).is_none()
+                && rk_chara::pose::ik_key_target(name).is_none()
+                && !crate::scene_keys::is_scene_key(name)
         };
         let mut out = Vec::new();
         let cards = scene.sequence.cards(id);

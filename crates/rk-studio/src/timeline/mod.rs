@@ -322,7 +322,19 @@ impl Row {
 }
 
 /// The parts of the body the bones and values are listed under.
-pub const GROUPS: [&str; 9] = ["Face", "Head", "Torso", "Arms", "Hands", "Legs", "IK", "Skin", "Other"];
+pub const GROUPS: [&str; 11] = [
+    "Transform",
+    "Light",
+    "Face",
+    "Head",
+    "Torso",
+    "Arms",
+    "Hands",
+    "Legs",
+    "IK",
+    "Skin",
+    "Other",
+];
 
 /// The part of the body a bone belongs to.
 pub fn part(bone: &str) -> &'static str {
@@ -356,13 +368,43 @@ pub fn part(bone: &str) -> &'static str {
 /// among the keys, the name shown and its icon.
 type Listed = (&'static str, String, String, &'static str);
 
-/// A character's bones, IK targets and values that take keys.
+/// An object's values that take keys, as rows: where it is, and a
+/// light's own (`crate::scene_keys`).
+fn props(st: &State, id: ObjectId) -> Vec<Listed> {
+    use crate::scene_keys::Prop;
+    let Some(object) = st.doc.scene().get(id) else {
+        return Vec::new();
+    };
+    Prop::all_of(object)
+        .into_iter()
+        .map(|p| {
+            let mark = match p {
+                Prop::Position => icon::ARROWS_OUT_CARDINAL,
+                Prop::Rotation => icon::ARROWS_CLOCKWISE,
+                Prop::Scale => icon::ARROWS_OUT,
+                _ => icon::SLIDERS_HORIZONTAL,
+            };
+            (p.group(), p.key().to_owned(), p.label().to_owned(), mark)
+        })
+        .collect()
+}
+
+/// A character's bones, IK targets and values that take keys, and where
+/// she is; another object's values.
 fn channels(st: &State, id: ObjectId) -> Vec<Listed> {
     use rk_chara::channels::Channel;
     let within = place(st).card(id);
+    let character = matches!(
+        st.doc.scene().get(id).map(|o| &o.content),
+        Some(Content::Character { .. })
+    );
+    if !character {
+        return props(st, id);
+    }
     let keys = st.doc.scene().sequence.track(id).and_then(|t| t.keys_in(within));
     let keyed = |name: &str| keys.is_some_and(|k| k.contains_key(name));
-    let mut out = Vec::new();
+    // Where she is goes on the scene's clock, never in a card.
+    let mut out = if within.is_none() { props(st, id) } else { Vec::new() };
     for channel in Channel::all() {
         let (group, label) = match channel {
             Channel::Hand(0) => ("Hands", "Left hand pattern".to_owned()),
@@ -397,7 +439,9 @@ fn channels(st: &State, id: ObjectId) -> Vec<Listed> {
     }
     // Keys of bones the built character does not list still show.
     for name in keys.into_iter().flat_map(|k| k.keys()) {
-        let bone = Channel::of_key(name).is_none() && rk_chara::pose::ik_key_target(name).is_none();
+        let bone = Channel::of_key(name).is_none()
+            && rk_chara::pose::ik_key_target(name).is_none()
+            && !crate::scene_keys::is_scene_key(name);
         if bone && !listed.contains(name) {
             out.push((part(name), name.clone(), crate::bones::pose_label(name), icon::BONE));
         }
@@ -440,11 +484,11 @@ pub fn rows(st: &State) -> Vec<Row> {
         .map(|t| t.object)
         .filter(|id| scene.get(*id).is_some() && open.is_none_or(|(o, _)| o == *id))
         .collect();
-    if let Some(chosen) = st
-        .doc
-        .selection()
-        .filter(|o| matches!(o.content, Content::Character { .. }) && open.is_none())
-    {
+    if let Some(chosen) = st.doc.selection().filter(|o| {
+        let keyable =
+            matches!(o.content, Content::Character { .. }) || crate::scene_keys::Prop::ALL.iter().any(|p| p.of(o));
+        keyable && open.is_none()
+    }) {
         if !ids.contains(&chosen.id) {
             ids.push(chosen.id);
         }
@@ -676,6 +720,14 @@ pub fn rows(st: &State) -> Vec<Row> {
                 out[at..].iter_mut().for_each(|r| r.shown *= unfolded);
             }
         }
+        // Another object's values stand right under it.
+        if !character {
+            let at = out.len();
+            groups(&mut out, &list, "", true);
+            out[at..].iter_mut().for_each(|r| r.depth -= 1);
+            out[first..].iter_mut().for_each(|r| r.shown *= folded);
+            continue;
+        }
         let mut layer = Row {
             kind: Kind::Layer,
             object: id,
@@ -774,7 +826,7 @@ pub fn choose(st: &mut State, object: ObjectId, name: &str) {
     if let Some(target) = rk_chara::pose::ik_key_target(name) {
         st.pose_ik = Some(target);
         st.pose_bone = None;
-    } else if rk_chara::channels::Channel::of_key(name).is_some() {
+    } else if rk_chara::channels::Channel::of_key(name).is_some() || crate::scene_keys::is_scene_key(name) {
         st.pose_ik = None;
         st.anim.value = Some((name.to_owned(), st.pose_bone.clone()));
     } else {
@@ -1167,7 +1219,7 @@ pub fn name_cell(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, rect: Rect) {
             }
             // A bone's or a target's pose, and what hangs from it, onto
             // its twin.
-            if rk_chara::channels::Channel::of_key(&name).is_none() {
+            if rk_chara::channels::Channel::of_key(&name).is_none() && !crate::scene_keys::is_scene_key(&name) {
                 let (can, why) = if fk_on(st, object) {
                     (true, "")
                 } else {

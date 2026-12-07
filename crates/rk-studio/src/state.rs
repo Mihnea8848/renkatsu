@@ -403,7 +403,7 @@ pub struct State {
     /// The scene being edited, with the selection and the undo history.
     pub doc: Document,
     /// The scene as it was last saved, to tell unsaved changes by.
-    saved: Scene,
+    pub(crate) saved: Scene,
     /// The game's files, opened with the project's mods.
     pub games: Games,
     /// The work that runs off the window's thread.
@@ -1462,9 +1462,17 @@ impl State {
         }
     }
 
-    /// Whether the scene has changes that are not saved.
+    /// Whether the scene has changes that are not saved. The values its
+    /// keys drive count as the keys say, wherever the playhead is.
     pub fn dirty(&self) -> bool {
-        *self.doc.scene() != self.saved
+        match self.doc.driven_at() {
+            Some(time) if crate::scene_keys::any(&self.saved) => {
+                let mut saved = self.saved.clone();
+                crate::scene_keys::drive(&mut saved, time);
+                *self.doc.scene() != saved
+            }
+            _ => *self.doc.scene() != self.saved,
+        }
     }
 
     /// Says in the status bar what was just done.
@@ -2166,6 +2174,7 @@ impl State {
             .map(|t| t.keys.keys().cloned().collect::<Vec<_>>())
             .unwrap_or_default()
             .into_iter()
+            .filter(|name| !crate::scene_keys::is_scene_key(name))
             .map(|name| {
                 let edit = match rk_chara::pose::ik_key_target(&name) {
                     Some(target) => pose.layer.ik.get(target).map(|t| t.as_edit()).unwrap_or_default(),
