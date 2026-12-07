@@ -18,7 +18,7 @@
 use crate::better_penetration::Mode;
 use rk_unityfs::{class, UObject};
 use rk_vfs::Game;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A table's text from every bundle under `folder` that has one, in the
 /// bundles' order (`GlobalMethod.LoadAllListText`).
@@ -90,6 +90,30 @@ pub struct Aims {
     /// Look-at file to each state's look-at bone, empty for none, and
     /// whether the shaft's tip is held at it (`bTopStick`).
     states: HashMap<String, HashMap<String, (String, bool)>>,
+    /// Look-at files of licking positions, whose head-targeted states do
+    /// not aim (see `licks`).
+    licking: HashSet<String>,
+}
+
+/// Whether a look-at file is a licking position's: it looks at her head
+/// in some state, yet no head-targeted state has "IN" in its name.
+///
+/// A deliberate departure from BetterPenetration. The game's tables mark
+/// the lick loops as top-stuck to `k_f_head_00` (`dan_khh_05`, `_21`,
+/// `_22`, `_30`), so the plugin bends the shaft into her mouth while she
+/// licks it, which looks wrong. Every blowjob table has a head-targeted
+/// `IN_Loop` and keeps aiming.
+pub fn licks<'a>(states: impl IntoIterator<Item = (&'a str, &'a str)>) -> bool {
+    let mut head = false;
+    for (state, bone) in states {
+        if mode_of(bone) == Some(Mode::Oral) {
+            if state.contains("IN") {
+                return false;
+            }
+            head = true;
+        }
+    }
+    head
 }
 
 /// The `AnimationInfo` columns read here: the position's id, the male's
@@ -315,6 +339,8 @@ impl Aims {
         text: impl Fn(&str) -> String,
         added: impl IntoIterator<Item = (i32, &'a str, i32)>,
     ) -> Aims {
+        // AnimationLoader's positions take their donor's look-at file, so
+        // also whether it licks.
         let mut aims = Aims::default();
         // Each mode's positions by id, for the donors.
         let mut by_id: HashMap<(i32, i32), String> = HashMap::new();
@@ -347,12 +373,15 @@ impl Aims {
             // Motion, female, look-at bone, top stick, ... (`Lookat_dan.LoadList`,
             // which takes the stick for a "1" only).
             let table = text(&file);
-            let states = rows(&table)
+            let states: HashMap<String, (String, bool)> = rows(&table)
                 .filter_map(|row| {
                     let stick = row.get(3).is_some_and(|c| c.trim() == "1");
                     Some((row.first()?.trim().to_owned(), (row.get(2)?.trim().to_owned(), stick)))
                 })
                 .collect();
+            if licks(states.iter().map(|(s, (b, _))| (s.as_str(), b.as_str()))) {
+                aims.licking.insert(file.clone());
+            }
             aims.states.insert(file, states);
         }
         aims
@@ -367,6 +396,9 @@ impl Aims {
             return Some(None);
         };
         let mode = mode_of(bone);
+        if mode == Some(Mode::Oral) && self.licking.contains(file) {
+            return Some(None);
+        }
         Some(mode.filter(|_| penetrates(state, *stick, mode.is_some())))
     }
 
@@ -394,7 +426,12 @@ mod tests {
             cells.join("\t")
         };
         match name {
-            "AnimationInfo_01" => [row("0", "khh_m_00", ""), row("7", "khh_m_07", "dan_khh_07")].join("\r\n"),
+            "AnimationInfo_01" => [
+                row("0", "khh_m_00", ""),
+                row("5", "khh_m_05", "dan_khh_05"),
+                row("7", "khh_m_07", "dan_khh_07"),
+            ]
+            .join("\r\n"),
             "AnimationInfo_02" => [row("0", "khs_m_00", "dan_khs_00"), row("2", "khs_m_02", "dan_khs_02")].join("\r\n"),
             "dan_khh_07" => [
                 "Idle\t0\t\t0",
@@ -402,6 +439,15 @@ mod tests {
                 // A lick: her mouth looked at, the tip not held there.
                 "Lick_Loop\t0\tk_f_head_00\t0\t0",
                 "IN_Loop\t0\tk_f_head_00\t0\t0",
+            ]
+            .join("\r\n"),
+            // A licking position: its lick loops top-stuck to her head, as
+            // the game's tables have them, with no "IN" state.
+            "dan_khh_05" => [
+                "Idle\t0\t\t0",
+                "SLoop\t0\tk_f_head_00\t1\t0",
+                "WLoop\t0\tk_f_head_00\t1\t0",
+                "OLoop\t0\tk_f_head_00\t1\t0",
             ]
             .join("\r\n"),
             "dan_khs_00" => [
@@ -418,7 +464,7 @@ mod tests {
 
     #[test]
     fn each_state_aims_where_the_games_file_says() {
-        let aims = Aims::from_tables(tables, [(2, "khs_m_n98", 2), (1, "khh_m_x", 0)]);
+        let aims = Aims::from_tables(tables, [(2, "khs_m_n98", 2), (1, "khh_m_x", 0), (1, "khh_m_lick", 5)]);
         assert_eq!(aims.aim("khs_m_00", "WLoop"), Some(Some(Mode::Vaginal)));
         assert_eq!(aims.aim("KHS_M_00", "Idle"), Some(None), "out of her while idle");
         assert_eq!(aims.aim("khs_m_00", "Pull"), Some(None));
@@ -429,6 +475,13 @@ mod tests {
         assert_eq!(aims.aim("khh_m_07", "Lick_Loop"), Some(None), "a lick does not go in");
         assert_eq!(aims.aim("khh_m_07", "IN_Loop"), Some(Some(Mode::Oral)));
         assert_eq!(aims.aim("khs_m_00", "M_OUT_Loop"), Some(None), "out of her to finish");
+        // Renkatsu's own rule: a licking position does not aim at her mouth.
+        assert_eq!(aims.aim("khh_m_05", "SLoop"), Some(None), "a lick");
+        assert_eq!(aims.aim("khh_m_05", "WLoop"), Some(None));
+        assert_eq!(aims.aim("khh_m_lick", "SLoop"), Some(None), "its donor licks");
+        assert!(licks([("SLoop", "k_f_head_00")]));
+        assert!(!licks([("SLoop", "k_f_head_00"), ("IN_Loop", "k_f_head_00")]));
+        assert!(!licks([("WLoop", "k_f_kokan_00")]), "not at her head");
         assert!(penetrates("Drink_IN", false, false));
         assert!(!penetrates("Insert", false, true), "the case as written");
         assert!(!penetrates("WLoop", true, false), "a held tip with no target");
@@ -522,6 +575,19 @@ mod tests {
             return;
         }
         eprintln!("{} positions aim", aims.len());
+        let mut licking: Vec<_> = aims.licking.iter().collect();
+        licking.sort();
+        eprintln!("licking: {licking:?}");
+        for file in [
+            "dan_khh_07",
+            "dan_khh_08",
+            "dan_khh_15",
+            "dan_khh_24",
+            "dan_khh_31",
+            "dan_khh_39",
+        ] {
+            assert!(!aims.licking.contains(file), "{file} is a blowjob");
+        }
         assert_eq!(aims.aim("khs_m_00", "WLoop"), Some(Some(Mode::Vaginal)));
         assert_eq!(aims.aim("khs_m_02", "A_WLoop"), Some(Some(Mode::Anal)));
         assert_eq!(aims.aim("khh_m_07", "WLoop"), Some(Some(Mode::Oral)));

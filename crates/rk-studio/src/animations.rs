@@ -42,6 +42,13 @@ impl Item {
         content::parent(&self.rel)
     }
 
+    /// For a half of an H position, whether it is the female's, as the
+    /// file says (or as `Shelf::resolve` worked out); `None` for anything
+    /// else.
+    pub fn female(&self) -> Option<bool> {
+        self.meta.as_ref().and_then(Meta::pairing).map(|p| p.female)
+    }
+
     /// Whether it holds one pose; `None` when that is not known.
     pub fn is_static(&self) -> Option<bool> {
         self.meta.as_ref().map(Meta::is_static)

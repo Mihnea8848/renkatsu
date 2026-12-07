@@ -6,17 +6,20 @@ Each section is also the text of the matching GitHub release.
 
 ### Added
 
-- H positions added by AnimationLoader packs are in the animation library, grouped as CharaStudio groups them, including positions only free H lists
+- H positions added by AnimationLoader packs are in the animation library, grouped as CharaStudio groups them, including positions only free H lists hold
 - An H position applies as a pair: drop either half on a character and the partner takes the other half, as a pair group; hold Alt to drop only one half
 
 ### Changed
 
 - Lip sync has an Auto setting, the new default, which keeps her mouth still during oral positions
-- The shaft only aims into a partner in the states BetterPenetration treats as penetrating
+- The shaft only aims into a partner in the states BetterPenetration treats as penetrating, and never during licking positions
+- Folders in the Content panel show as tiles, like everything else there
+- Female and male halves of H positions show in their characters' colours in the Content panel and the animation library
 
 ### Fixed
 
 - A scene with no character now takes its colour filter, so a map alone no longer looks pale
+- Renaming a folder in the Content panel works again, from its menu, F2 or a new folder; F2 with nothing chosen renames the open folder
 
 ## 0.4.0 - 2026-12-06
 

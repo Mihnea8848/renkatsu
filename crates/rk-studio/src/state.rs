@@ -1315,15 +1315,25 @@ impl State {
             }
             Command::File(op) => self.file_op(op),
             Command::Rename => {
-                // In Content, the file or folder chosen there; elsewhere the
-                // selected object.
+                // In Content, the file or folder chosen there (a map is not
+                // renamed, as its menu says), or with none chosen the open
+                // folder, in the tree; elsewhere the selected object.
                 let asset = self.asset.as_ref().map(|a| a.to_string_lossy().replace('\\', "/"));
+                let in_content = self.focus == crate::panels::Panel::Content;
+                let is_map = |rel: &str| rel.to_lowercase().ends_with(&format!(".{}", crate::maps::EXTENSION));
                 match asset {
-                    Some(rel) if self.focus == crate::panels::Panel::Content && content::changeable(&rel) => {
+                    Some(rel) if in_content && content::changeable(&rel) && !is_map(&rel) => {
                         let name = content::stem(&rel).to_owned();
                         self.content_renaming = Some((rel, name));
                         self.renaming_in_tree = false;
                     }
+                    None if in_content && content::changeable(&self.subfolder) => {
+                        let open = self.subfolder.clone();
+                        let name = content::leaf(&open).to_owned();
+                        self.content_renaming = Some((open, name));
+                        self.renaming_in_tree = true;
+                    }
+                    _ if in_content => {}
                     _ => self.renaming = self.doc.selection().map(|o| (o.id, o.name.clone())),
                 }
             }
@@ -3235,6 +3245,83 @@ mod tests {
         st.go_to_folder("Characters");
         st.folder_history(false);
         assert_eq!(st.subfolder, "Characters");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Draws the Content panel for a few frames, then types `name` over
+    /// what the rename field holds and presses Enter.
+    fn type_a_name(st: &mut State, name: &str) {
+        let k = Look {
+            t: crate::theme::THEME,
+            d: crate::design::Design::D.spec(),
+        };
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        let frame = |st: &mut State, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| crate::content_panel::show(ui, &k, st))
+                .textures_delta
+                .clear();
+        };
+        for _ in 0..6 {
+            frame(st, Vec::new());
+        }
+        let key = |key, modifiers| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        frame(
+            st,
+            vec![
+                key(egui::Key::A, egui::Modifiers::COMMAND),
+                egui::Event::Text(name.to_owned()),
+            ],
+        );
+        frame(st, vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+        frame(st, Vec::new());
+    }
+
+    #[test]
+    fn files_and_folders_are_renamed_in_the_content_panel() {
+        let home = scratch("rename-ui");
+        let mut st = editor(&home);
+        let root = st.project.root.clone();
+        std::fs::write(root.join("Mods/a.zipmod"), b"mod").unwrap();
+        st.open_folder("Mods");
+        st.refresh_content();
+        st.focus = crate::panels::Panel::Content;
+        // A file chosen, then F2: named on its tile.
+        st.asset = Some(PathBuf::from("Mods/a.zipmod"));
+        st.run(Command::Rename);
+        type_a_name(&mut st, "b");
+        assert!(root.join("Mods/b.zipmod").is_file());
+        assert!(st.content_renaming.is_none());
+        // A new folder in the open one: named on its tile.
+        st.run(Command::File(FileOp::NewFolder("Mods".into())));
+        assert!(!st.renaming_in_tree);
+        type_a_name(&mut st, "Old");
+        assert!(root.join("Mods/Old").is_dir());
+        // The folder's own menu, as its tile: Rename.
+        st.content_renaming = Some(("Mods/Old".into(), "Old".into()));
+        st.renaming_in_tree = false;
+        type_a_name(&mut st, "Older");
+        assert!(root.join("Mods/Older").is_dir());
+        // With nothing chosen, F2 names the open folder in the tree, and
+        // leaves the scene's selection alone.
+        st.open_folder("Mods/Older");
+        st.asset = None;
+        st.run(Command::Rename);
+        assert!(st.renaming.is_none());
+        assert!(st.renaming_in_tree);
+        type_a_name(&mut st, "Kept");
+        assert!(root.join("Mods/Kept").is_dir());
         let _ = std::fs::remove_dir_all(&home);
     }
 

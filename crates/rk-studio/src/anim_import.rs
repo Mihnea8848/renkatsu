@@ -1282,7 +1282,11 @@ fn list_pane(ui: &mut Ui, k: &Look, w: &mut Importer, area: Rect, reading: bool,
                 let tint = if lit {
                     Color32::WHITE
                 } else {
-                    crate::kinds::Kind::Animation.color()
+                    // A half of an H position takes the colour of the
+                    // character who plays it.
+                    entry.half.as_ref().map_or(crate::kinds::Kind::Animation.color(), |h| {
+                        crate::kinds::Kind::half_color(h.female)
+                    })
                 };
                 glyph(p, k, Pos2::new(row.left() + 44.0, y), g, 14.0, tint);
                 let kind_w = 170.0;

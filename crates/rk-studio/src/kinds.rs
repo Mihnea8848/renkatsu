@@ -61,6 +61,16 @@ impl Kind {
     /// is another type than a woman's.
     pub const MALE: Color32 = Color32::from_rgb(0x6c, 0x8e, 0xc8);
 
+    /// The colour of a half of an H position: the character colour for
+    /// the female's, its blue twin for the male's, as their cards show.
+    pub fn half_color(female: bool) -> Color32 {
+        if female {
+            Kind::Character.color()
+        } else {
+            Kind::MALE
+        }
+    }
+
     pub fn glyph(self) -> &'static str {
         match self {
             Kind::Scene => icon::GLOBE_HEMISPHERE_WEST,
