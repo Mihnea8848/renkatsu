@@ -1144,6 +1144,7 @@ mod tests {
                 listed: 7,
                 voices: (-1, -1),
                 oral,
+                lick_states: Vec::new(),
             },
             state: "WLoop".to_owned(),
             card: 1,
@@ -1176,6 +1177,7 @@ mod tests {
             listed: 0,
             voices: (-1, -1),
             oral: false,
+            lick_states: Vec::new(),
         };
         let played = |female: bool| crate::cues::Played {
             half: half(female),

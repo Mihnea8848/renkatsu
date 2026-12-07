@@ -129,6 +129,24 @@ const FILE_SE: usize = 35;
 /// `main,sub` (`numMainVoiceID`, `numSubVoiceID`); empty for none.
 const VOICE_IDS: usize = 50;
 
+/// What an H mode (`HFlag.EMode`, the number of its `AnimationInfo`
+/// list) is called, as the voice lists' situations name them.
+pub fn mode_label(mode: i32) -> &'static str {
+    match mode {
+        0 => "Caress",
+        1 => "Service",
+        2 => "Intercourse",
+        3 => "Masturbation",
+        4 => "Peeping",
+        5 => "Lesbian",
+        6 => "Two-girl service",
+        7 => "Two-girl intercourse",
+        8 => "Two-partner service",
+        9 => "Two-partner intercourse",
+        _ => "Other",
+    }
+}
+
 /// One half of an H position, found by its controller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Half {
@@ -147,6 +165,18 @@ pub struct Half {
     pub voices: (i32, i32),
     /// Its look-at file aims the shaft at her mouth in some state.
     pub oral: bool,
+    /// For a licking position (`licks`), the states (lowercase) whose
+    /// look-at row is her head: the lick loops, where the game's H faces
+    /// put her tongue out with the mouth open (`HFaceList` mouth 21,
+    /// `openMinMouth` 1, the "舐めループ" faces). Empty for any other.
+    pub lick_states: Vec<String>,
+}
+
+impl Half {
+    /// Whether her half licks the shaft in `state`.
+    pub fn licks_in(&self, state: &str) -> bool {
+        self.female && self.lick_states.iter().any(|s| s.eq_ignore_ascii_case(state))
+    }
 }
 
 /// What one half of an H position knows of the pair, from the game's
@@ -178,6 +208,7 @@ struct Row {
     sounds: String,
     voices: (i32, i32),
     oral: bool,
+    lick_states: Vec<String>,
 }
 
 /// Each H position's halves by controller (lowercase), and the sound
@@ -211,16 +242,30 @@ impl Halves {
         // A later row of the same mode and id replaces the earlier one, as
         // the game finds the position by id before it reads the row.
         let mut by_id: HashMap<(i32, i32), Row> = HashMap::new();
-        // Each look-at file, read once, to whether a state aims at her mouth.
-        let mut oral_files: HashMap<String, bool> = HashMap::new();
+        // Each look-at file, read once, to whether a state aims at her
+        // mouth, and the lick states of a licking position's.
+        let mut oral_files: HashMap<String, (bool, Vec<String>)> = HashMap::new();
         let mut oral = |file: &str| {
             let file = file.to_ascii_lowercase();
             if file.is_empty() {
-                return false;
+                return (false, Vec::new());
             }
-            *oral_files.entry(file).or_insert_with_key(|file| {
-                rows(&text(file)).any(|row| row.get(2).and_then(|b| mode_of(b.trim())) == Some(Mode::Oral))
-            })
+            oral_files
+                .entry(file)
+                .or_insert_with_key(|file| {
+                    let table = text(file);
+                    let states: Vec<(String, String)> = rows(&table)
+                        .filter_map(|row| Some((row.first()?.trim().to_owned(), row.get(2)?.trim().to_owned())))
+                        .collect();
+                    let head: Vec<String> = states
+                        .iter()
+                        .filter(|(_, bone)| mode_of(bone) == Some(Mode::Oral))
+                        .map(|(state, _)| state.to_ascii_lowercase())
+                        .collect();
+                    let lick = licks(states.iter().map(|(s, b)| (s.as_str(), b.as_str())));
+                    (!head.is_empty(), if lick { head } else { Vec::new() })
+                })
+                .clone()
         };
         for mode in 0..10 {
             for row in rows(&text(&format!("AnimationInfo_{mode:02}"))) {
@@ -232,6 +277,7 @@ impl Halves {
                         [main, sub] => (main.trim().parse().unwrap_or(0), sub.trim().parse().unwrap_or(0)),
                         _ => (-1, -1),
                     };
+                    let (oral, lick_states) = oral(&cell(LOOK_AT));
                     by_id.insert(
                         (mode, id),
                         Row {
@@ -239,7 +285,8 @@ impl Halves {
                             female: cell(FEMALE_CONTROLLER),
                             sounds: cell(FILE_SE),
                             voices,
-                            oral: oral(&cell(LOOK_AT)),
+                            oral,
+                            lick_states,
                         },
                     );
                 }
@@ -259,6 +306,7 @@ impl Halves {
                     listed,
                     voices: row.voices,
                     oral: row.oral,
+                    lick_states: row.lick_states.clone(),
                 };
                 halves.insert(key, half);
             }
@@ -550,9 +598,11 @@ mod tests {
                 row("0", "khh_m_00", "khh_f_00", ""),
                 row("7", "khh_m_07", "khh_f_07", "dan_khh_07"),
                 row("11", "khh_m_11", "khh_f_11", "dan_khh_11"),
+                row("5", "khh_m_05", "khh_f_05", "dan_khh_05"),
             ]
             .join("\r\n"),
-            "dan_khh_07" => "Idle\t0\t\t0\r\nWLoop\t0\tk_f_head_00\t1\t0".into(),
+            "dan_khh_05" => "Idle\t0\t\t0\r\nWLoop\t0\tk_f_head_00\t1\t0\r\nM_OUT_Loop\t0\tk_f_head_00\t1\t0".into(),
+            "dan_khh_07" => "Idle\t0\t\t0\r\nWLoop\t0\tk_f_head_00\t1\t0\r\nIN_Loop\t0\tk_f_head_00\t1\t0".into(),
             "dan_khh_11" => "WLoop\t0\tk_f_spine03_03\t1\t0".into(),
             _ => String::new(),
         };
@@ -562,6 +612,11 @@ mod tests {
         assert!(!halves.of("khh_f_00").unwrap().oral, "a handjob");
         assert!(!halves.of("khh_f_11").unwrap().oral, "a titjob");
         assert!(halves.of("khh_f_x").unwrap().oral, "its donor's");
+        assert!(halves.of("khh_f_07").unwrap().lick_states.is_empty(), "a blowjob");
+        assert!(halves.of("khh_f_05").unwrap().licks_in("WLoop"));
+        assert!(halves.of("khh_f_05").unwrap().licks_in("m_out_loop"));
+        assert!(!halves.of("khh_f_05").unwrap().licks_in("Idle"));
+        assert!(!halves.of("khh_m_05").unwrap().licks_in("WLoop"), "his half");
     }
 
     #[test]

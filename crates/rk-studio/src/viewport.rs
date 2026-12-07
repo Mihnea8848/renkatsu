@@ -2500,6 +2500,7 @@ fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
     }
     // The sounds of the animations, from where they are posed now.
     crate::cues::tick(st);
+    crate::cues::lick_faces(st);
     crate::voices::tick(st);
     crate::scene_sound::tick(st);
     let Some(live) = st.live.as_mut() else { return };

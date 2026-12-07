@@ -290,11 +290,9 @@ fn place(s: &Spatial, l: &Listener) -> (f32, f32, f32) {
     (gain, angle.cos(), angle.sin())
 }
 
-/// The distance `Placement::Improved` is as loud as the game at: twice
-/// as loud at half of it, half as loud at twice it.
+/// Up to this distance `Placement::Improved` is as loud as the game;
+/// beyond it, half as loud at twice it, and never louder than the game.
 const NEAR: f32 = 1.0;
-/// How much louder than at `NEAR` a sound gets close up (+6 dB).
-const MAX_BOOST: f32 = 2.0;
 /// The radius of a head and the speed of sound, for the time difference
 /// between the ears (Woodworth's model: at most 0.66 ms, from the side).
 const HEAD_RADIUS: f32 = 0.0875;
@@ -304,9 +302,9 @@ const LINE: usize = 256;
 /// Frames every ear is behind its source, for the interpolation to read
 /// ahead of what was written.
 const LATENCY: f32 = 2.0;
-/// Level of the near ear and of the far ear from the side.
-const NEAR_EAR: f32 = 0.2;
-const FAR_EAR: f32 = 0.3;
+/// Level the far ear loses from the side (about 5 dB); the near ear keeps
+/// the game's centred level, so no side is louder than the game.
+const FAR_EAR: f32 = 0.45;
 /// The far ear's low-pass from the side (the head's shadow).
 const SHADOW_HZ: f32 = 1200.0;
 /// The highs from behind: above `BACK_HZ`, down by `BACK_CUT` straight
@@ -336,9 +334,9 @@ struct Ears {
 impl Ears {
     fn of(s: &Spatial, l: &Listener, rate: f32) -> Ears {
         let (d, dist) = offset(s, l);
-        // Inverse distance, the game's level at NEAR, at most MAX_BOOST
-        // louder close up, and never past the source's own fade far away.
-        let gain = (rolloff(s, NEAR) * NEAR / dist.max(NEAR / MAX_BOOST)).min(MAX_BOOST * rolloff(s, dist));
+        // The game's level up to NEAR, inverse distance beyond it, and
+        // never past the source's own fade.
+        let gain = rolloff(s, dist).min(rolloff(s, NEAR) * NEAR / dist.max(NEAR));
         let (side, front) = if dist > 1e-4 {
             (
                 (dot(d, l.right) / dist).clamp(-1.0, 1.0),
@@ -361,7 +359,7 @@ impl Ears {
             shadow: [1.0; 2],
             back: 1.0 - BACK_CUT * (-front).max(0.0),
         };
-        ears.gain[near] = base * (1.0 + NEAR_EAR * lateral);
+        ears.gain[near] = base;
         ears.gain[far] = base * (1.0 - FAR_EAR * lateral);
         ears.delay[far] = (LATENCY + itd).min((LINE - 3) as f32);
         ears.shadow[far] = 1.0 - (1.0 - one_pole(SHADOW_HZ, rate)) * lateral;
@@ -1053,22 +1051,34 @@ mod tests {
     }
 
     #[test]
-    fn improved_is_louder_near_than_far_and_as_loud_as_the_game_at_a_metre() {
-        let level = |placement, z: f32| {
-            let (l, r) = heard(placement, [0.0, 0.0, -z], vec![1.0; 4800]);
-            rms(&l[2400..]).max(rms(&r[2400..]))
+    fn improved_is_never_louder_than_the_game() {
+        let level = |placement, p: [f32; 3]| {
+            let (l, r) = heard(placement, p, vec![1.0; 4800]);
+            (rms(&l[2400..]), rms(&r[2400..]))
         };
-        let (near, far) = (level(Placement::Improved, 0.5), level(Placement::Improved, 2.0));
-        assert!(near > 3.5 * far, "{near} {far}");
-        let game_near = level(Placement::Game, NEAR);
-        let improved_near = level(Placement::Improved, NEAR);
-        assert!(
-            (improved_near - game_near).abs() < 0.02 * game_near,
-            "{improved_near} {game_near}"
-        );
-        for z in [0.01, 0.1, 0.3] {
-            assert!(level(Placement::Improved, z) <= MAX_BOOST * game_near * 1.25, "{z}");
+        for z in [0.01, 0.1, 0.3, 0.5, NEAR, 1.5, 2.0, 4.0, 10.0, 100.0] {
+            // In front: as loud as the game up to NEAR, never louder.
+            let (gl, gr) = level(Placement::Game, [0.0, 0.0, -z]);
+            let (il, ir) = level(Placement::Improved, [0.0, 0.0, -z]);
+            assert!(il <= gl * 1.001 && ir <= gr * 1.001, "{z}: {il} {ir} vs {gl} {gr}");
+            if z <= NEAR {
+                assert!((il - gl).abs() < 0.01 * gl, "{z}: {il} vs {gl}");
+            }
+            // To a side, no ear above the game's centred level.
+            for p in [[z, 0.0, 0.0], [-z, 0.0, 0.0], [z, 0.0, z], [-z, 0.3, -z]] {
+                let dist = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+                let centred = rolloff(&voice_at(p), dist) * std::f32::consts::FRAC_1_SQRT_2;
+                let (l, r) = level(Placement::Improved, p);
+                assert!(
+                    l <= centred * 1.001 && r <= centred * 1.001,
+                    "{p:?}: {l} {r} vs {centred}"
+                );
+            }
         }
+        // Beyond NEAR it still fades with distance.
+        let (near, _) = level(Placement::Improved, [0.0, 0.0, -1.0]);
+        let (far, _) = level(Placement::Improved, [0.0, 0.0, -2.0]);
+        assert!((far - 0.5 * near).abs() < 0.01 * near, "{near} {far}");
     }
 
     #[test]

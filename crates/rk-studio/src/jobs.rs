@@ -583,7 +583,7 @@ fn bar(p: &egui::Painter, k: &Look, rect: Rect, fraction: f32) {
 }
 
 /// A ring with a gap that turns while work runs.
-fn spinner(ui: &Ui, p: &egui::Painter, center: Pos2, radius: f32, color: Color32) {
+pub(crate) fn spinner(ui: &Ui, p: &egui::Painter, center: Pos2, radius: f32, color: Color32) {
     // A style without animations, as scripted pictures have, holds it still.
     let turning = ui.ctx().global_style().animation_time > 0.0;
     let start = if turning {

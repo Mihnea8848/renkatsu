@@ -154,6 +154,11 @@ struct Actor {
     /// it; as of this frame and the last one.
     mouth_held: bool,
     mouth_held_next: bool,
+    /// Her half of a licking position is in a lick state, where the game's
+    /// H faces put her tongue out with the mouth open; as shown, and as
+    /// the cues last said.
+    licking: bool,
+    licking_next: bool,
     /// The finger bones whose colliders push vaginas, and this character's
     /// vagina dynamic bones they push.
     fingers: Vec<usize>,
@@ -817,13 +822,16 @@ impl Actor {
     /// face as it was loaded.
     fn face_shown(&self) -> Option<rk_chara::face::Face> {
         let own = self.layer.as_ref().and_then(|l| l.face);
-        if !self.mouth_held {
+        if !self.mouth_held && !self.licking {
             return own;
         }
         let mut face = own.or_else(|| self.chara.face.as_ref().map(|r| r.start))?;
-        // A tongue put out stays out, licking the shaft; any other mouth
+        // A lick puts the tongue out, as the game's licking faces do; a
+        // tongue put out stays out, licking the shaft; any other mouth
         // holds it.
-        if face.mouth != rk_chara::face::TONGUE_OUT {
+        if self.licking {
+            face.mouth = rk_chara::face::TONGUE_OUT;
+        } else if face.mouth != rk_chara::face::TONGUE_OUT {
             face.mouth = rk_chara::face::HOLDING_MOUTH;
         }
         face.mouth_open = 1.0;
@@ -1386,8 +1394,9 @@ impl Actor {
         }
         // A shaft come into the mouth or gone from it shows the face again.
         let held = std::mem::take(&mut self.mouth_held_next);
-        if held != self.mouth_held {
+        if held != self.mouth_held || self.licking_next != self.licking {
             self.mouth_held = held;
+            self.licking = self.licking_next;
             let shown = self.face_shown();
             if let Some(face) = &self.chara.face {
                 face.show(&mut self.chara.scene, shown.as_ref());
@@ -4555,6 +4564,13 @@ impl Live {
 
     /// How far a character's voice opens her mouth this frame: none
     /// leaves the mouth as its face sets it.
+    /// Whether each character licks now (`Half::licks_in`), for her face.
+    pub fn set_licking(&mut self, licking: impl Fn(ObjectId) -> bool) {
+        for actor in &mut self.actors {
+            actor.licking_next = licking(actor.id);
+        }
+    }
+
     pub fn set_voice(&mut self, id: ObjectId, open: Option<f32>) {
         if let Some(actor) = self.actors.iter_mut().find(|a| a.id == id) {
             actor.voice_next = open;
@@ -4648,6 +4664,8 @@ impl Live {
             male: card.sex() == 0,
             mouth_held: false,
             mouth_held_next: false,
+            licking: false,
+            licking_next: false,
             hole_bones,
             fingers,
             vagina,
