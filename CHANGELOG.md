@@ -4,10 +4,6 @@ Each section is also the text of the matching GitHub release.
 
 ## Unreleased
 
-### Fixed
-
-- Positions from AnimationLoader packs play their sounds and breathing, footjobs no longer bend the shaft aside, and deepthroats aim into her mouth; packs that share a controller name no longer mix up
-
 ## 0.4.1 - 2026-12-07
 
 Renkatsu 0.4.1 brings the H positions that mods add into the library, applies a position to both partners in one drop, and lets you pick the game's own voice lines for a scene, in English.
@@ -16,11 +12,17 @@ Renkatsu 0.4.1 brings the H positions that mods add into the library, applies a 
 
 H positions added by AnimationLoader packs are now in the animation library, grouped as CharaStudio groups them, including the positions that only free H lists hold. The library's Positions group lists each position once, sorted by type: caress, service, intercourse and the rest. Drop either half of a position on a character and her partner takes the other half; the two cards become a pair group on the Timeline. Hold Alt to drop only one half. Import from library now opens at once and reads its list in the background.
 
+Positions from AnimationLoader packs play as the game plays them: with their sounds and breathing, footjobs without bending the shaft aside, and deepthroats aimed into her mouth. Packs that happen to share a controller name no longer mix up.
+
 Licking positions open her mouth and show her tongue as the game does, and the shaft stays as animated instead of bending toward her mouth. Lip sync has a new Auto setting, the default, which keeps her mouth to the animation during oral positions.
 
 ### The game's voice lines
 
 Import voice lines lists every line of the game's personalities, from the H scenes and from everyday scenes, sorted by situation. Search them, listen to them and copy the ones you want into the project, where they go on the Timeline's Voice row and lip sync like any voice. The lines show in English, taken from the translation packs already in your Koikatsu install.
+
+### More keys
+
+More of a scene can be keyed on the Timeline: the position, rotation and scale of characters, items, map pieces and cameras; where a character looks, with her eyes and her neck, and at what; and a light's intensity, colour, range, spot angle and the character light's angles. They take keys from the same small diamond as the rest, ease the same ways, and show as rows and curves on the Timeline.
 
 ### Sound and fixes
 
