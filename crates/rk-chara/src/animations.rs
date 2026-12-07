@@ -147,6 +147,17 @@ impl Entry {
         self.timing.map(|t| t.is_static())
     }
 
+    /// The controller that names the H position this is a half of: the
+    /// override's for the H scenes' own animations, whose base controller
+    /// a whole category shares, else its own, as for AnimationLoader's.
+    pub fn position_controller(&self) -> &str {
+        if self.override_controller.is_empty() {
+            &self.controller
+        } else {
+            &self.override_controller
+        }
+    }
+
     /// The controller whose clips replace the base's, for the animations
     /// whose list names one.
     pub fn over(&self) -> crate::motion::Override<'_> {
@@ -392,6 +403,81 @@ impl Library {
         }
     }
 
+    /// Adds the positions AnimationLoader brings, as its own patch of
+    /// `Studio.Info.LoadExcelDataCoroutine` lists them: for each H mode a
+    /// group per sex, `AL M <mode>` and `AL F <mode>`, under the numbers
+    /// of its `EModeGroups`; in it a category per position, numbered by
+    /// its `StudioId` and named by its `AnimationName` (else its
+    /// controller); in that one animation per clip of the mode's fixed
+    /// list (`AnimationClips.Clips`, by service kind for houshi), played
+    /// from the sex's bundle and controller. A position with no bundle or
+    /// controller for a sex is not in that sex's group, and a mode
+    /// without a list of clips gives no animations, as there.
+    ///
+    /// CharaStudio leaves out the positions without a `StudioId`, which
+    /// only the H scenes list; Renkatsu lists them too, in the same
+    /// groups, under category numbers after the ones in use, as it does a
+    /// position whose `StudioId` another already took.
+    pub fn add_animation_loader(
+        &mut self,
+        positions: &[(Source, rk_vfs::animation_loader::Position)],
+        installed: &dyn Fn(&str) -> bool,
+    ) {
+        use rk_vfs::animation_loader::MODES;
+        // Where Renkatsu's own numbers for categories start.
+        const OWN: i32 = 100_000;
+        for sex in [0u8, 1] {
+            for (mode, &mode_name) in MODES.iter().enumerate() {
+                let Some(group) = al_group(mode as i32, sex) else {
+                    continue;
+                };
+                let mut next = OWN;
+                let mut taken: Vec<i32> = Vec::new();
+                let mut listed = false;
+                for (source, p) in positions.iter().filter(|(_, p)| p.mode == mode as i32) {
+                    let (bundle, controller) = match sex {
+                        0 => (&p.path_male, &p.controller_male),
+                        _ => (&p.path_female, &p.controller_female),
+                    };
+                    if bundle.is_empty() || controller.is_empty() || !installed(bundle) {
+                        continue;
+                    }
+                    let category = if p.studio_id >= 0 && !taken.contains(&p.studio_id) {
+                        p.studio_id
+                    } else {
+                        next += 1;
+                        next - 1
+                    };
+                    taken.push(category);
+                    let name = if p.name.is_empty() { controller } else { &p.name };
+                    self.categories.insert((group, category), name.clone());
+                    listed = true;
+                    for (number, clip) in al_clips(p.mode, p.kind_houshi).iter().enumerate() {
+                        self.entries.push(Entry {
+                            group,
+                            category,
+                            number: number as i32,
+                            original: (*clip).to_owned(),
+                            name: (*clip).to_owned(),
+                            bundle: bundle.clone(),
+                            controller: controller.clone(),
+                            state: (*clip).to_owned(),
+                            override_bundle: String::new(),
+                            override_controller: String::new(),
+                            timing: None,
+                            source: source.clone(),
+                            h: true,
+                        });
+                    }
+                }
+                if listed {
+                    let sex = if sex == 0 { "M" } else { "F" };
+                    self.groups.insert(group, format!("AL {sex} {mode_name}"));
+                }
+            }
+        }
+    }
+
     /// Reads the list from everything that is installed: the sheets in
     /// the `studio/info` bundles of the game, of the packages and of mods,
     /// then the list files mods bring as CSV, each mod's folders in turn.
@@ -462,6 +548,13 @@ impl Library {
             let listed = mod_idx.map_or(Source::Game, |i| mod_source(&game.assets.index, i));
             library.add_bundle(None, &sheets, &listed, &installed);
         }
+        // The positions AnimationLoader adds.
+        let index = &game.assets.index;
+        let added: Vec<(Source, rk_vfs::animation_loader::Position)> = rk_vfs::animation_loader::load_by_mod(index)
+            .into_iter()
+            .map(|(m, p)| (mod_source(index, m), p))
+            .collect();
+        library.add_animation_loader(&added, &installed);
         if installed(MAKER_POSE.0) {
             library.entries.push(maker_pose(
                 source_of(&game.assets.index, MAKER_POSE.0).unwrap_or_default(),
@@ -573,6 +666,39 @@ impl Library {
         tree_of(named.iter().map(|(g, c)| (g.as_str(), c.as_str())))
     }
 
+    /// The animation that plays the other half of the H position the one
+    /// at `index` is a half of, in the same state: found by the game's
+    /// data, `AnimationInfo`'s pairs of controllers and AnimationLoader's
+    /// male and female controller of a position, never by names.
+    pub fn partner_of(&self, halves: &crate::dan_look::Halves, index: usize) -> Option<usize> {
+        let mine = self.entries.get(index).filter(|e| e.h)?;
+        let pairing = halves.pairing(mine.position_controller())?;
+        self.entries.iter().position(|e| {
+            e.h && e.state == mine.state && e.position_controller().eq_ignore_ascii_case(&pairing.partner)
+        })
+    }
+
+    /// Every pair of halves of an H position in the list, as the indices
+    /// of her half and his, by the same data as [`Library::partner_of`].
+    pub fn pairs(&self, halves: &crate::dan_look::Halves) -> Vec<(usize, usize)> {
+        let mut by_half: std::collections::HashMap<(String, &str), usize> = std::collections::HashMap::new();
+        for (i, e) in self.entries.iter().enumerate().filter(|(_, e)| e.h) {
+            by_half
+                .entry((e.position_controller().to_ascii_lowercase(), e.state.as_str()))
+                .or_insert(i);
+        }
+        let mut out = Vec::new();
+        for (i, e) in self.entries.iter().enumerate().filter(|(_, e)| e.h) {
+            let Some(pairing) = halves.pairing(e.position_controller()).filter(|p| p.female) else {
+                continue;
+            };
+            if let Some(&his) = by_half.get(&(pairing.partner.clone(), e.state.as_str())) {
+                out.push((i, his));
+            }
+        }
+        out
+    }
+
     /// The animation CharaStudio has under these numbers.
     pub fn find(&self, group: i32, category: i32, number: i32) -> Option<&Entry> {
         self.entries
@@ -601,6 +727,294 @@ impl Library {
         out
     }
 }
+
+/// The group AnimationLoader puts a mode's positions in for a sex (0 the
+/// male, 1 the female), as its `EModeGroups` numbers them; none for the
+/// modes and sexes it has no group for.
+pub fn al_group(mode: i32, sex: u8) -> Option<i32> {
+    Some(match (mode, sex) {
+        (0, 1) => 998,
+        (1, 0) => 999,
+        (1, 1) => 1000,
+        (2, 0) => 1001,
+        (2, 1) => 1002,
+        (3, 1) => 1003,
+        (4, 0) => 1004,
+        (4, 1) => 1005,
+        (5, 1) => 1006,
+        _ => return None,
+    })
+}
+
+/// The clips AnimationLoader lists for a position of a mode, as its
+/// `AnimationClips.Clips` has them: by service kind for houshi (hand,
+/// mouth, breasts), one list for sonyu, none for the other modes.
+pub fn al_clips(mode: i32, kind_houshi: i32) -> &'static [&'static str] {
+    match (mode, kind_houshi) {
+        (1, 0) | (1, 2) => AL_HAND,
+        (1, 1) => AL_MOUTH,
+        (2, _) => AL_SONYU,
+        _ => &[],
+    }
+}
+
+/// `AnimationClips.Clips["houshi-Hand"]`, the same as `"houshi-Breasts"`.
+const AL_HAND: &[&str] = &[
+    "L_Idle",
+    "L_OLoop",
+    "L_OUT_A",
+    "L_OUT_Loop",
+    "L_OUT_Start",
+    "L_SLoop1",
+    "L_SLoop2",
+    "L_Stop_Idle",
+    "L_WLoop1",
+    "L_WLoop2",
+    "M_Idle",
+    "M_OLoop",
+    "M_OUT_A",
+    "M_OUT_Loop",
+    "M_OUT_Start",
+    "M_SLoop1",
+    "M_SLoop2",
+    "M_Stop_Idle",
+    "M_WLoop1",
+    "M_WLoop2",
+    "S_Idle",
+    "S_OLoop",
+    "S_OUT_A",
+    "S_OUT_Loop",
+    "S_OUT_Start",
+    "S_SLoop1",
+    "S_SLoop2",
+    "S_Stop_Idle",
+    "S_WLoop1",
+    "S_WLoop2",
+];
+
+/// `AnimationClips.Clips["houshi-Mouth"]`.
+const AL_MOUTH: &[&str] = &[
+    "L_Drink",
+    "L_Drink_A",
+    "L_Drink_IN",
+    "L_Idle",
+    "L_IN_Loop",
+    "L_IN_Start",
+    "L_OLoop",
+    "L_Oral_Idle",
+    "L_Oral_Idle_IN",
+    "L_OUT_A",
+    "L_OUT_Loop",
+    "L_OUT_Start",
+    "L_SLoop1",
+    "L_SLoop2",
+    "L_Stop_Idle",
+    "L_Vomit",
+    "L_Vomit_A",
+    "L_Vomit_IN",
+    "L_WLoop1",
+    "L_WLoop2",
+    "M_Drink",
+    "M_Drink_A",
+    "M_Drink_IN",
+    "M_Idle",
+    "M_IN_Loop",
+    "M_IN_Start",
+    "M_OLoop",
+    "M_Oral_Idle",
+    "M_Oral_Idle_IN",
+    "M_OUT_A",
+    "M_OUT_Loop",
+    "M_OUT_Start",
+    "M_SLoop1",
+    "M_SLoop2",
+    "M_Stop_Idle",
+    "M_Vomit",
+    "M_Vomit_A",
+    "M_Vomit_IN",
+    "M_WLoop1",
+    "M_WLoop2",
+    "S_Drink",
+    "S_Drink_A",
+    "S_Drink_IN",
+    "S_Idle",
+    "S_IN_Loop",
+    "S_IN_Start",
+    "S_OLoop",
+    "S_Oral_Idle",
+    "S_Oral_Idle_IN",
+    "S_OUT_A",
+    "S_OUT_Loop",
+    "S_OUT_Start",
+    "S_SLoop1",
+    "S_SLoop2",
+    "S_Stop_Idle",
+    "S_Vomit",
+    "S_Vomit_A",
+    "S_Vomit_IN",
+    "S_WLoop1",
+    "S_WLoop2",
+];
+
+/// `AnimationClips.Clips["sonyu"]`.
+const AL_SONYU: &[&str] = &[
+    "L_Drop",
+    "L_Idle",
+    "L_IN_A",
+    "L_Insert",
+    "L_InsertIdle",
+    "L_M_IN_Loop",
+    "L_M_IN_Start",
+    "L_M_OUT_Loop",
+    "L_M_OUT_Start",
+    "L_OLoop",
+    "L_OUT_A",
+    "L_Pull",
+    "L_SF_IN_Loop",
+    "L_SF_IN_Start",
+    "L_SLoop1",
+    "L_SLoop2",
+    "L_SS_IN_A",
+    "L_SS_IN_Loop",
+    "L_SS_IN_Start",
+    "L_WF_IN_Loop",
+    "L_WF_IN_Start",
+    "L_WLoop1",
+    "L_WLoop2",
+    "L_WS_IN_A",
+    "L_WS_IN_Loop",
+    "L_WS_IN_Start",
+    "M_Drop",
+    "M_Idle",
+    "M_IN_A",
+    "M_Insert",
+    "M_InsertIdle",
+    "M_M_IN_Loop",
+    "M_M_IN_Start",
+    "M_M_OUT_Loop",
+    "M_M_OUT_Start",
+    "M_OLoop",
+    "M_OUT_A",
+    "M_Pull",
+    "M_SF_IN_Loop",
+    "M_SF_IN_Start",
+    "M_SLoop1",
+    "M_SLoop2",
+    "M_SS_IN_A",
+    "M_SS_IN_Loop",
+    "M_SS_IN_Start",
+    "M_WF_IN_Loop",
+    "M_WF_IN_Start",
+    "M_WLoop1",
+    "M_WLoop2",
+    "M_WS_IN_A",
+    "M_WS_IN_Loop",
+    "M_WS_IN_Start",
+    "S_Drop",
+    "S_Idle",
+    "S_IN_A",
+    "S_Insert",
+    "S_InsertIdle",
+    "S_M_IN_Loop",
+    "S_M_IN_Start",
+    "S_M_OUT_Loop",
+    "S_M_OUT_Start",
+    "S_OLoop",
+    "S_OUT_A",
+    "S_Pull",
+    "S_SF_IN_Loop",
+    "S_SF_IN_Start",
+    "S_SLoop1",
+    "S_SLoop2",
+    "S_SS_IN_A",
+    "S_SS_IN_Loop",
+    "S_SS_IN_Start",
+    "S_WF_IN_Loop",
+    "S_WF_IN_Start",
+    "S_WLoop1",
+    "S_WLoop2",
+    "S_WS_IN_A",
+    "S_WS_IN_Loop",
+    "S_WS_IN_Start",
+    "L_A_Drop",
+    "L_A_Idle",
+    "L_A_IN_A",
+    "L_A_Insert",
+    "L_A_InsertIdle",
+    "L_A_M_IN_Loop",
+    "L_A_M_IN_Start",
+    "L_A_M_OUT_A",
+    "L_A_M_OUT_Loop",
+    "L_A_M_OUT_Start",
+    "L_A_OLoop",
+    "L_A_Pull",
+    "L_A_SF_IN_Loop",
+    "L_A_SF_IN_Start",
+    "L_A_SLoop1",
+    "L_A_SLoop2",
+    "L_A_SS_IN_A",
+    "L_A_SS_IN_Loop",
+    "L_A_SS_IN_Start",
+    "L_A_WF_IN_Loop",
+    "L_A_WF_IN_Start",
+    "L_A_WLoop1",
+    "L_A_WLoop2",
+    "L_A_WS_IN_A",
+    "L_A_WS_IN_Loop",
+    "L_A_WS_IN_Start",
+    "M_A_Drop",
+    "M_A_Idle",
+    "M_A_IN_A",
+    "M_A_Insert",
+    "M_A_InsertIdle",
+    "M_A_M_IN_Loop",
+    "M_A_M_IN_Start",
+    "M_A_M_OUT_A",
+    "M_A_M_OUT_Loop",
+    "M_A_M_OUT_Start",
+    "M_A_OLoop",
+    "M_A_Pull",
+    "M_A_SF_IN_Loop",
+    "M_A_SF_IN_Start",
+    "M_A_SLoop1",
+    "M_A_SLoop2",
+    "M_A_SS_IN_A",
+    "M_A_SS_IN_Loop",
+    "M_A_SS_IN_Start",
+    "M_A_WF_IN_Loop",
+    "M_A_WF_IN_Start",
+    "M_A_WLoop1",
+    "M_A_WLoop2",
+    "M_A_WS_IN_A",
+    "M_A_WS_IN_Loop",
+    "M_A_WS_IN_Start",
+    "S_A_Drop",
+    "S_A_Idle",
+    "S_A_IN_A",
+    "S_A_Insert",
+    "S_A_InsertIdle",
+    "S_A_M_IN_Loop",
+    "S_A_M_IN_Start",
+    "S_A_M_OUT_A",
+    "S_A_M_OUT_Loop",
+    "S_A_M_OUT_Start",
+    "S_A_OLoop",
+    "S_A_Pull",
+    "S_A_SF_IN_Loop",
+    "S_A_SF_IN_Start",
+    "S_A_SLoop1",
+    "S_A_SLoop2",
+    "S_A_SS_IN_A",
+    "S_A_SS_IN_Loop",
+    "S_A_SS_IN_Start",
+    "S_A_WF_IN_Loop",
+    "S_A_WF_IN_Start",
+    "S_A_WLoop1",
+    "S_A_WLoop2",
+    "S_A_WS_IN_A",
+    "S_A_WS_IN_Loop",
+    "S_A_WS_IN_Start",
+];
 
 /// A sheet from rows of cells, for tests.
 pub fn sheet(rows: &[&[&str]]) -> Rows {
@@ -1323,5 +1737,210 @@ mod tests {
             }]
         );
         assert_eq!(library.find(900, 1, 0).unwrap().source.label(), "dance-pack");
+    }
+
+    fn al_position(name: &str, mode: i32, kind: i32, studio_id: i32, male: bool) -> rk_vfs::animation_loader::Position {
+        rk_vfs::animation_loader::Position {
+            mode,
+            controller_male: if male { format!("{name}_m") } else { String::new() },
+            controller_female: format!("{name}_f"),
+            donor: 0,
+            path_male: if male {
+                format!("anim_imports/{name}/male.unity3d")
+            } else {
+                String::new()
+            },
+            path_female: format!("anim_imports/{name}/female.unity3d"),
+            name: name.to_owned(),
+            studio_id,
+            kind_houshi: kind,
+            guid: "pack".to_owned(),
+        }
+    }
+
+    #[test]
+    fn animation_loader_positions_list_as_its_studio_groups() {
+        let pack = Source::Mod("Pack".into());
+        let positions: Vec<(Source, rk_vfs::animation_loader::Position)> = [
+            al_position("Standing massage", 1, 0, 1, true),
+            al_position("Kneeling", 1, 1, 2, true),
+            al_position("Wall", 2, 0, 1, true),
+            // Only the H scenes list it, and another takes its number.
+            al_position("Free", 2, 0, -1, true),
+            al_position("Clash", 2, 0, 1, true),
+            // No clips for the mode, and a missing bundle.
+            al_position("Lesbian", 5, 0, 3, false),
+            al_position("Gone", 2, 0, 9, true),
+        ]
+        .into_iter()
+        .map(|p| (pack.clone(), p))
+        .collect();
+        let mut library = Library::default();
+        library.add_animation_loader(&positions, &|b| !b.contains("Gone"));
+        library.entries.sort_by_key(|p| (p.group, p.category, p.number));
+        let groups: Vec<(i32, String, usize)> = library.groups();
+        assert_eq!(
+            groups,
+            [
+                (999, "AL M houshi".to_owned(), 30 + 60),
+                (1000, "AL F houshi".to_owned(), 30 + 60),
+                (1001, "AL M sonyu".to_owned(), 3 * 156),
+                (1002, "AL F sonyu".to_owned(), 3 * 156),
+            ]
+        );
+        // The category is the Studio id, named by the position.
+        assert_eq!(library.category_label(1000, 1), "Standing massage");
+        assert_eq!(library.category_label(1000, 2), "Kneeling");
+        let her = library.find(1000, 1, 0).unwrap();
+        assert_eq!(
+            (her.state.as_str(), her.controller.as_str(), her.bundle.as_str(), her.h),
+            (
+                "L_Idle",
+                "Standing massage_f",
+                "anim_imports/Standing massage/female.unity3d",
+                true
+            )
+        );
+        assert_eq!(library.find(999, 1, 29).unwrap().state, "S_WLoop2");
+        assert_eq!(library.find(999, 1, 29).unwrap().controller, "Standing massage_m");
+        // The mouth's own list.
+        assert_eq!(library.find(1000, 2, 0).unwrap().state, "L_Drink");
+        // Free H's own and the clash get numbers of their own after.
+        assert_eq!(library.category_label(1002, 1), "Wall");
+        assert_eq!(library.category_label(1002, 100_000), "Free");
+        assert_eq!(library.category_label(1002, 100_001), "Clash");
+        assert_eq!(library.find(1002, 100_000, 155).unwrap().state, "S_A_WS_IN_Start");
+        assert_eq!(library.find(1002, 1, 0).unwrap().source, pack);
+    }
+
+    #[test]
+    fn the_installed_animation_loader_positions_list_and_play() {
+        let Ok(game) = Game::open_user(&[]) else {
+            return;
+        };
+        let library = Library::read(&game);
+        let Some(her) = library.entries.iter().find(|e| {
+            e.group == 1000
+                && library.category_label(e.group, e.category) == "Standing Penis Massage"
+                && e.state == "M_WLoop1"
+        }) else {
+            eprintln!("skipped: KPlug is not installed");
+            return;
+        };
+        let feet = library
+            .entries
+            .iter()
+            .filter(|e| e.group == 1000 && e.number == 0)
+            .filter(|e| library.category_label(e.group, e.category).contains("Footjob"))
+            .count();
+        assert!(feet >= 3, "{feet} footjob positions");
+        let his = library
+            .entries
+            .iter()
+            .find(|e| e.group == 999 && e.category == her.category && e.state == her.state)
+            .expect("his half");
+        for half in [her, his] {
+            let motion = crate::motion::load(
+                &game,
+                &half.bundle,
+                &half.controller,
+                &half.state,
+                None,
+                &Library::TIMING_BODY,
+            )
+            .unwrap_or_else(|e| panic!("{half:?}: {e:#}"));
+            assert!(motion.duration() > 0.1 && motion.loops(), "{half:?}");
+        }
+        // Positions only the H scenes list, Omega's.
+        let free = library
+            .entries
+            .iter()
+            .filter(|e| e.group == 1002 && e.category >= 100_000)
+            .count();
+        eprintln!("{free} animations of positions without a Studio id");
+        // The halves pair by the game's data, AnimationLoader's and the H
+        // scenes' own.
+        let halves = crate::dan_look::Halves::read(&game);
+        let at = |e: &Entry| library.entries.iter().position(|x| x == e).unwrap();
+        assert_eq!(library.partner_of(&halves, at(her)), Some(at(his)));
+        let (mut female, mut paired) = (0, 0);
+        for (i, e) in library.entries.iter().enumerate().filter(|(_, e)| e.h) {
+            if halves.of(e.position_controller()).is_some_and(|h| h.female) {
+                female += 1;
+                paired += usize::from(library.partner_of(&halves, i).is_some());
+            }
+        }
+        eprintln!("{paired} of {female} female H halves have their partner");
+        assert!(paired * 10 >= female * 9, "{paired} of {female}");
+    }
+
+    #[test]
+    fn the_halves_of_a_position_are_paired_by_the_games_data() {
+        let row = |id: &str, male: &str, female: &str| {
+            let mut cells = vec![""; 60];
+            cells[1] = id;
+            cells[15] = male;
+            cells[27] = female;
+            cells.join("\t")
+        };
+        let text = |name: &str| match name {
+            "AnimationInfo_02" => [row("0", "khs_m_00", "khs_f_00"), row("1", "khs_m_01", "khs_f_01")].join("\r\n"),
+            "AnimationInfo_01" => row("0", "khh_m_00", "khh_f_00"),
+            _ => String::new(),
+        };
+        let halves = crate::dan_look::Halves::from_tables(text, [(1, "Standing massage_m", "Standing massage_f", 0)]);
+        let h_entry = |group: i32, over: &str, state: &str, name: &str| Entry {
+            group,
+            category: 0,
+            number: 0,
+            original: name.to_owned(),
+            name: name.to_owned(),
+            bundle: "h/anim.unity3d".to_owned(),
+            controller: if group % 2 == 0 { "khs_f_base" } else { "khs_m_base" }.to_owned(),
+            state: state.to_owned(),
+            override_bundle: "h/over.unity3d".to_owned(),
+            override_controller: over.to_owned(),
+            timing: None,
+            source: Source::Game,
+            h: true,
+        };
+        let mut library = Library {
+            entries: vec![
+                h_entry(2, "khs_f_00", "WLoop", "Insertion"),
+                // Named the same, in the same state, but another position.
+                h_entry(3, "khs_m_01", "WLoop", "Insertion"),
+                h_entry(3, "khs_m_00", "SLoop", "Strong"),
+                h_entry(3, "khs_m_00", "WLoop", "Weak"),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            library.partner_of(&halves, 0),
+            Some(3),
+            "by the controllers, not the names"
+        );
+        assert_eq!(library.partner_of(&halves, 3), Some(0));
+        assert_eq!(library.partner_of(&halves, 2), None, "she has no strong loop here");
+        assert_eq!(library.pairs(&halves), [(0, 3)]);
+        let pairing = halves.pairing("KHS_F_00").unwrap();
+        assert!(pairing.female && pairing.partner == "khs_m_00");
+        assert!(pairing.pairs_with(&halves.pairing("khs_m_00").unwrap()));
+        assert!(!pairing.pairs_with(&halves.pairing("khs_m_01").unwrap()));
+        assert!(!pairing.pairs_with(&pairing));
+        // AnimationLoader's halves pair by the controllers of one position.
+        let start = library.entries.len();
+        let positions = vec![(Source::Game, al_position("Standing massage", 1, 0, 1, true))];
+        library.add_animation_loader(&positions, &|_| true);
+        let her = (start..library.entries.len())
+            .find(|&i| library.entries[i].group == 1000 && library.entries[i].state == "M_WLoop1")
+            .unwrap();
+        let his = library.partner_of(&halves, her).unwrap();
+        assert_eq!(
+            (library.entries[his].group, library.entries[his].state.as_str()),
+            (999, "M_WLoop1")
+        );
+        // Not an H animation: no partner.
+        library.entries[0].h = false;
+        assert_eq!(library.partner_of(&halves, 0), None);
     }
 }

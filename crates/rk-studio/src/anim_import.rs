@@ -87,10 +87,15 @@ pub struct Entry {
     pub timing: Option<Timing>,
     /// Its place in CharaStudio's list, for the ones that come from it.
     listed: Option<usize>,
+    /// For a half of an H position, how its partner is found.
+    pub half: Option<rk_chara::dan_look::Pairing>,
+    /// For a whole H position, listed once for the pair: her half and
+    /// his, as their own groups list them.
+    pub partner: Option<Box<[Entry; 2]>>,
 }
 
 impl Entry {
-    fn pick(&self) -> Pick {
+    pub fn pick(&self) -> Pick {
         Pick {
             name: self.name.clone(),
             group: self.group.clone(),
@@ -98,6 +103,16 @@ impl Entry {
             source: self.source_name.clone(),
             h: Some(self.h),
             from: self.from.clone(),
+            half: self.half.clone(),
+        }
+    }
+
+    /// What importing it copies: the animation, or both halves of a
+    /// position, each under the group and category it is listed in.
+    pub fn picks(&self) -> Vec<Pick> {
+        match &self.partner {
+            Some(halves) => halves.iter().map(Entry::pick).collect(),
+            None => vec![self.pick()],
         }
     }
 
@@ -137,6 +152,10 @@ impl Entry {
 /// The row the H scenes' groups sit under, so that they are one thing in
 /// the tree instead of nine spread through CharaStudio's own.
 pub const H_GROUPS: &str = "H Animations";
+
+/// The group under the H scenes' row that lists each H position once, for
+/// both halves.
+pub const POSITIONS: &str = "Positions";
 
 /// What of the list shows: a source, a group and a category, each or all.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -398,14 +417,19 @@ pub fn matching(entries: &[Entry], shown: &Shown, filter: usize, search: &str) -
 }
 
 /// The entries of CharaStudio's list as read from what is installed, with
-/// the sources' names as they show. `only` keeps one source's.
-pub fn listed(library: &Library, only: Option<&Source>, name_of: &dyn Fn(&Source) -> String) -> Vec<Entry> {
-    library
-        .entries
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| only.is_none_or(|o| *o == e.source))
-        .map(|(i, e)| Entry {
+/// the sources' names as they show. `only` keeps one source's. With the
+/// H positions' `halves`, each half knows its partner, and each position
+/// whose two halves are both listed is listed once more as a whole, in
+/// [`POSITIONS`] under her half's category.
+pub fn listed(
+    library: &Library,
+    only: Option<&Source>,
+    name_of: &dyn Fn(&Source) -> String,
+    halves: Option<&rk_chara::dan_look::Halves>,
+) -> Vec<Entry> {
+    let entry = |i: usize| {
+        let e = &library.entries[i];
+        Entry {
             name: e.name.clone(),
             original: e.original.clone(),
             group: library.group_name(e.group),
@@ -421,8 +445,24 @@ pub fn listed(library: &Library, only: Option<&Source>, name_of: &dyn Fn(&Source
             },
             timing: e.timing,
             listed: Some(i),
-        })
-        .collect()
+            half: halves.filter(|_| e.h).and_then(|h| h.pairing(e.position_controller())),
+            partner: None,
+        }
+    };
+    let takes = |i: usize| only.is_none_or(|o| *o == library.entries[i].source);
+    let mut out: Vec<Entry> = (0..library.entries.len()).filter(|&i| takes(i)).map(entry).collect();
+    if let Some(halves) = halves {
+        for (her, his) in library.pairs(halves) {
+            if takes(her) && takes(his) {
+                out.push(Entry {
+                    group: POSITIONS.to_owned(),
+                    partner: Some(Box::new([entry(her), entry(his)])),
+                    ..entry(her)
+                });
+            }
+        }
+    }
+    out
 }
 
 /// The animation files a package brings in its `animations` folder: the
@@ -447,8 +487,10 @@ pub fn package_files(dir: &Path, id: &str, name: &str) -> Vec<Entry> {
             source: Source::Package(id.to_owned()),
             source_name: name.to_owned(),
             timing: Some(file.meta.timing()),
+            half: file.meta.pairing(),
             from: From::File(file.path),
             listed: None,
+            partner: None,
         })
         .collect()
 }
@@ -625,7 +667,8 @@ impl Importer {
                 let info = rk_vfs::index::mod_info(file);
                 Source::Mod(info.map_or_else(String::new, |m| if m.name.trim().is_empty() { m.guid } else { m.name }))
             });
-            self.entries = listed(&library, only.as_ref(), &name_of);
+            let halves = rk_chara::dan_look::Halves::read(&game);
+            self.entries = listed(&library, only.as_ref(), &name_of, Some(&halves));
             if self.only.is_none() {
                 for row in installed {
                     let id = &row.package.manifest.id;
@@ -670,7 +713,7 @@ impl Importer {
         let picks: Vec<Pick> = wanted
             .iter()
             .filter_map(|&i| self.entries.get(i))
-            .map(Entry::pick)
+            .flat_map(Entry::picks)
             .collect();
         match &self.stand_in {
             // A picked zipmod is read through the window's own content.
@@ -1227,7 +1270,9 @@ fn list_pane(ui: &mut Ui, k: &Look, w: &mut Importer, area: Rect, reading: bool,
                     glyph(p, k, mark.center(), icon::CHECK, 10.0, color);
                 }
                 let fixed = entry.timing.map(|timing| timing.is_static());
-                let g = if fixed == Some(true) {
+                let g = if entry.partner.is_some() {
+                    icon::USERS
+                } else if fixed == Some(true) {
                     crate::kinds::Kind::Pose.glyph()
                 } else {
                     crate::kinds::Kind::Animation.glyph()
@@ -1399,6 +1444,8 @@ mod tests {
             timing: Some(Timing { seconds, loops: false }),
             listed: None,
             h: false,
+            half: None,
+            partner: None,
         }
     }
 
@@ -1594,6 +1641,73 @@ mod tests {
         assert_eq!(names(&foreplay.shows), ["Stand 1", "Chair 1"]);
         let character = rows.iter().find(|n| n.label == "Character").unwrap();
         assert_eq!(names(&character.shows), ["Stand 1", "Walk 1"]);
+    }
+
+    #[test]
+    fn a_position_is_listed_once_for_both_halves() {
+        use rk_vfs::animation_loader::Position;
+        let row = |id: &str, male: &str, female: &str| {
+            let mut cells = vec![""; 60];
+            cells[1] = id;
+            cells[15] = male;
+            cells[27] = female;
+            cells.join("\t")
+        };
+        let text = |name: &str| match name {
+            "AnimationInfo_01" => row("0", "khh_m_00", "khh_f_00"),
+            _ => String::new(),
+        };
+        let halves = rk_chara::dan_look::Halves::from_tables(text, [(1, "khh_m_60", "khh_f_60", 0)]);
+        let position = Position {
+            mode: 1,
+            controller_male: "khh_m_60".into(),
+            controller_female: "khh_f_60".into(),
+            donor: 0,
+            path_male: "anim_imports/kplug/male/01_40.unity3d".into(),
+            path_female: "anim_imports/kplug/female/01_40.unity3d".into(),
+            name: "Standing Penis Massage".into(),
+            studio_id: 1,
+            kind_houshi: 0,
+            guid: "kpluganim".into(),
+        };
+        let mut library = Library::default();
+        library.add_animation_loader(&[(Source::Mod("KPlug".into()), position)], &|_| true);
+        library.entries.sort_by_key(|p| (p.group, p.category, p.number));
+        let entries = listed(&library, None, &|s| s.label().to_owned(), Some(&halves));
+        // Thirty clips a half, and each pair once more.
+        assert_eq!(entries.len(), 30 * 3);
+        let pairs: Vec<&Entry> = entries.iter().filter(|e| e.group == POSITIONS).collect();
+        assert_eq!(pairs.len(), 30);
+        let pair = pairs.iter().find(|e| e.name == "M_WLoop1").unwrap();
+        assert_eq!(pair.category, "Standing Penis Massage");
+        assert!(pair.h && pair.half.as_ref().is_some_and(|h| h.female));
+        let picks = pair.picks();
+        assert_eq!(picks.len(), 2, "importing it copies both halves");
+        assert_eq!(
+            (picks[0].group.as_str(), picks[1].group.as_str()),
+            ("AL F houshi", "AL M houshi")
+        );
+        let controllers: Vec<&str> = picks
+            .iter()
+            .map(|p| match &p.from {
+                From::Installed { controller, state, .. } => {
+                    assert_eq!(state, "M_WLoop1");
+                    controller.as_str()
+                }
+                From::File(_) => "",
+            })
+            .collect();
+        assert_eq!(controllers, ["khh_f_60", "khh_m_60"]);
+        assert!(picks[1]
+            .half
+            .as_ref()
+            .is_some_and(|h| !h.female && h.partner == "khh_f_60"));
+        // Under the H scenes' row, beside the halves' own groups.
+        let mut unfolded = HashSet::new();
+        unfolded.insert("group h scenes".to_owned());
+        let rows = tree(&entries, &Shown::default(), &unfolded, false);
+        let groups: Vec<&str> = rows.iter().filter(|n| n.depth == 1).map(|n| n.label.as_str()).collect();
+        assert_eq!(groups, ["AL M houshi", "AL F houshi", POSITIONS]);
     }
 
     #[test]

@@ -491,6 +491,9 @@ pub struct State {
     pub scene_clipboard: Vec<crate::scene::Object>,
     /// The window that imports animations, while it shows.
     pub importer: Option<crate::anim_import::Importer>,
+    /// An H position dropped on a character, while a list asks who plays
+    /// the other half.
+    pub pair_pick: Option<crate::pair_drop::Pending>,
     /// The project's characters, for the Content panel.
     pub library: Library,
     pub log: Log,
@@ -1060,6 +1063,7 @@ impl State {
             clipboard: None,
             scene_clipboard: Vec::new(),
             importer: None,
+            pair_pick: None,
             log: Log::new(),
             mode: 0,
             mode_tool: [0, 0, 1, 0, 0, 0, 0],
@@ -2427,6 +2431,7 @@ impl State {
                 source: String::new(),
                 h: None,
                 from: crate::animations::From::File(path.to_owned()),
+                half: None,
             };
             self.import_animations(&[pick], false);
         } else if extension == "zipmod" || extension == "zip" {
@@ -3288,6 +3293,117 @@ mod tests {
             .filter(|o| o.name == "Characters")
             .count();
         assert_eq!(folders, 1);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_dropped_half_of_a_position_gives_the_partner_the_other_half() {
+        use crate::pair_drop::{dropped, finish, Place};
+        let home = scratch("pair");
+        let mut st = editor(&home);
+        let mut cards = Vec::new();
+        for name in ["anna", "ben", "carl"] {
+            std::fs::write(home.join(format!("{name}.png")), b"card").unwrap();
+            cards.push(st.project.import_card(&home.join(format!("{name}.png")), name).unwrap());
+        }
+        st.project.save().unwrap();
+        st.refresh_content();
+        // The two halves of one position, each naming the other, and a
+        // half of another position named the same.
+        for (file, position, partner, female) in [
+            ("Insertion F", "khs_f_00", "khs_m_00", true),
+            ("Insertion M", "khs_m_00", "khs_f_00", false),
+            ("Insertion", "khs_m_01", "khs_f_01", false),
+        ] {
+            let mut half = rk_chara::animation_file::sample(file, 2.0, true);
+            half.meta.h = true;
+            half.meta.state = "WLoop".into();
+            (half.meta.position, half.meta.partner, half.meta.female) = (position.into(), partner.into(), female);
+            half.write(&home.join(format!("{file}.rkanim"))).unwrap();
+            st.import_animation_file(&home.join(format!("{file}.rkanim")));
+        }
+        for card in &cards {
+            st.run(Command::AddCard(PathBuf::from(card)));
+        }
+        for c in &mut st.library.characters {
+            c.male = c.name != "anna";
+        }
+        let id = |name: &str| st.doc.scene().objects().iter().find(|o| o.name == name).unwrap().id;
+        let (anna, ben, carl) = (id("anna"), id("ben"), id("carl"));
+        let played = |st: &State, who: ObjectId| {
+            let sequence = &st.doc.scene().sequence;
+            sequence
+                .cards(who)
+                .first()
+                .map(|c| (c.clip.file.clone().unwrap_or_default(), c.group))
+        };
+
+        // Two men: a list asks which plays his half, and nothing is done
+        // before.
+        let female = "Animations/Insertion F.rkanim";
+        let made = dropped(
+            &mut st,
+            anna,
+            female,
+            Place::Playhead(0.0),
+            egui::Pos2::ZERO,
+            false,
+            false,
+        );
+        assert_eq!(made, None);
+        let pending = st.pair_pick.take().expect("a list asks who");
+        assert_eq!(pending.candidates, [ben, carl]);
+        assert_eq!(played(&st, anna), None);
+        let folder = st.doc.scene().get(anna).unwrap().parent;
+        finish(
+            &mut st,
+            pending.target,
+            pending.place,
+            pending.mine,
+            Some((carl, pending.theirs)),
+        );
+        let (hers, group) = played(&st, anna).unwrap();
+        let (his, his_group) = played(&st, carl).unwrap();
+        assert_eq!((hers.as_str(), his.as_str()), (female, "Animations/Insertion M.rkanim"));
+        assert!(group.is_some() && group == his_group, "one group");
+        assert_eq!(played(&st, ben), None);
+        // One step of the history takes both back, and the snap.
+        assert_eq!(st.doc.scene().get(anna).unwrap().parent, Some(carl));
+        st.doc.undo();
+        assert_eq!((played(&st, anna), played(&st, carl)), (None, None));
+        assert_eq!(st.doc.scene().get(anna).unwrap().parent, folder);
+
+        // Her half let go on a man: he gets his, she hers, without asking,
+        // as she is the only woman.
+        dropped(
+            &mut st,
+            ben,
+            female,
+            Place::Playhead(0.0),
+            egui::Pos2::ZERO,
+            false,
+            false,
+        )
+        .unwrap();
+        assert!(st.pair_pick.is_none());
+        assert_eq!(played(&st, ben).unwrap().0, "Animations/Insertion M.rkanim");
+        assert_eq!(played(&st, anna).unwrap().0, female);
+        // Alt drops the half alone.
+        st.doc.undo();
+        dropped(
+            &mut st,
+            ben,
+            female,
+            Place::Playhead(0.0),
+            egui::Pos2::ZERO,
+            true,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            (played(&st, ben).unwrap().0.as_str(), played(&st, anna)),
+            (female, None)
+        );
         let _ = std::fs::remove_dir_all(&home);
     }
 

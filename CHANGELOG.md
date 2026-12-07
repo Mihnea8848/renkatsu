@@ -4,6 +4,11 @@ Each section is also the text of the matching GitHub release.
 
 ## Unreleased
 
+### Added
+
+- H positions added by AnimationLoader packs are in the animation library, grouped as CharaStudio groups them, including positions only free H lists
+- An H position applies as a pair: drop either half on a character and the partner takes the other half, as a pair group; hold Alt to drop only one half
+
 ### Changed
 
 - Lip sync has an Auto setting, the new default, which keeps her mouth still during oral positions

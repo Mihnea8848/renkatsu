@@ -427,6 +427,9 @@ enum Act {
     Renamed(ObjectId, String),
     Move(ObjectId, Place),
     Run(Command),
+    /// An animation of the project let go on a character, where, and
+    /// whether alone (Alt held).
+    Animate(ObjectId, String, Pos2, bool),
 }
 
 /// The Outliner's rows: the scene, then its objects in tree order, without
@@ -613,9 +616,11 @@ fn outliner(ui: &mut Ui, k: &Look, st: &mut State) {
                     // character.
                     if row.kind == Kind::Character {
                         if let Some(file) = resp.dnd_release_payload::<crate::content_panel::DragFile>() {
-                            if let Some(item) = st.animations.find(&file.0) {
+                            if st.animations.find(&file.0).is_some() {
                                 acts.push(Act::Select(Some(id)));
-                                acts.push(Act::Run(Command::Animate(Some(item.reference()))));
+                                let at = ui.input(|i| i.pointer.interact_pos()).unwrap_or(rect.center());
+                                let alone = ui.input(|i| i.modifiers.alt);
+                                acts.push(Act::Animate(id, file.0.clone(), at, alone));
                             } else if file.0.to_lowercase().ends_with(".rkpose") {
                                 acts.push(Act::Select(Some(id)));
                                 acts.push(Act::Run(Command::LoadPose(file.0.clone())));
@@ -826,6 +831,10 @@ fn outliner(ui: &mut Ui, k: &Look, st: &mut State) {
                 }
             }
             Act::Run(command) => st.ask(command, ui.ctx()),
+            Act::Animate(id, rel, at, alone) => {
+                let place = crate::pair_drop::Place::Playhead(st.clock);
+                crate::pair_drop::dropped(st, id, &rel, place, at, alone, false);
+            }
         }
     }
 

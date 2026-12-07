@@ -125,6 +125,28 @@ pub struct Half {
     pub oral: bool,
 }
 
+/// What one half of an H position knows of the pair, from the game's
+/// data alone: the controller that names its half (for CharaStudio's H
+/// entries the override's, which `AnimationInfo` lists), its partner's
+/// and whether it is the female's half. Two halves are a pair when each
+/// names the other.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pairing {
+    pub position: String,
+    pub partner: String,
+    pub female: bool,
+}
+
+impl Pairing {
+    /// Whether two halves are the two halves of one position.
+    pub fn pairs_with(&self, other: &Pairing) -> bool {
+        self.female != other.female
+            && !self.position.is_empty()
+            && self.position.eq_ignore_ascii_case(&other.partner)
+            && other.position.eq_ignore_ascii_case(&self.partner)
+    }
+}
+
 /// What `Halves` keeps of one `AnimationInfo` row.
 struct Row {
     male: String,
@@ -239,6 +261,34 @@ impl Halves {
     /// The half of an H position a controller plays.
     pub fn of(&self, controller: &str) -> Option<&Half> {
         self.0.get(&controller.to_ascii_lowercase())
+    }
+
+    /// Who plays the other half of the position a controller plays: the
+    /// partner's controller (lowercase), from the same `AnimationInfo`
+    /// row or the same AnimationLoader position.
+    pub fn partner(&self, controller: &str) -> Option<&str> {
+        let mine = self.of(controller)?;
+        let mut theirs: Vec<&String> = self
+            .0
+            .iter()
+            .filter(|(_, h)| h.position == mine.position && h.female != mine.female)
+            .map(|(c, _)| c)
+            .collect();
+        // One row names one partner; sorted so that a clash ends the same
+        // way every time.
+        theirs.sort();
+        theirs.first().map(|c| c.as_str())
+    }
+
+    /// What a half of an H position keeps to find its partner, for the
+    /// position controller it plays.
+    pub fn pairing(&self, controller: &str) -> Option<Pairing> {
+        let half = self.of(controller)?;
+        Some(Pairing {
+            position: controller.to_ascii_lowercase(),
+            partner: self.partner(controller)?.to_owned(),
+            female: half.female,
+        })
     }
 
     pub fn len(&self) -> usize {

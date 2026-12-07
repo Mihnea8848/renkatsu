@@ -158,6 +158,19 @@ pub(crate) fn under<'a>(sequence: &'a Sequence, object: ObjectId, step: &Step) -
     Some((card, from, to))
 }
 
+/// The H positions' halves of what is installed, read once for the
+/// project's mods and kept with the cues'; none while the content is not
+/// open.
+pub fn halves(st: &mut State) -> Option<Arc<Halves>> {
+    let mods = st.project.mods_dir();
+    if st.cues.halves.as_ref().is_none_or(|(at, _)| *at != mods) {
+        let game = st.content()?;
+        st.cues.halves = Some((mods, Arc::new(Halves::read(&game))));
+        st.cues.lists.clear();
+    }
+    st.cues.halves.as_ref().map(|(_, h)| h.clone())
+}
+
 /// One frame of the cues, after the characters were posed for it: the
 /// play controls play them, a pause holds them, a stop ends them.
 pub fn tick(st: &mut State) {

@@ -2004,10 +2004,14 @@ impl Live {
         }
         let found = (|| {
             let meta = rk_chara::animation_file::read_meta(&file).ok()?;
-            let library = self.h_library.as_ref()?;
             if !meta.h {
                 return None;
             }
+            // A file that names its half says it itself.
+            if !meta.position.is_empty() {
+                return Some((meta.position.clone(), meta.state.clone()));
+            }
+            let library = self.h_library.as_ref()?;
             library
                 .entries
                 .iter()
@@ -2021,7 +2025,7 @@ impl Live {
                             category == meta.category || category == format!("{}: {}", meta.group, meta.category)
                         }
                 })
-                .map(|e| (e.override_controller.clone(), e.state.clone()))
+                .map(|e| (e.position_controller().to_owned(), e.state.clone()))
         })();
         // Not cached before the list is read, so that it is tried again.
         if self.h_library.is_some() {
@@ -2145,7 +2149,11 @@ impl Live {
             Some(f) => rk_chara::animation_file::read_meta(f)
                 .ok()
                 .filter(|m| m.h)
-                .map(|m| half(&m.group, &m.category)),
+                .map(|m| match m.pairing() {
+                    // A file that names its half says whose it is.
+                    Some(p) => (p.female, half(&m.group, &m.category).1),
+                    None => half(&m.group, &m.category),
+                }),
             None => library
                 .entries
                 .iter()
@@ -3251,6 +3259,14 @@ impl Live {
             None => actor.chara.top,
         };
         Some(scene.world_of(node).w_axis.truncate())
+    }
+
+    /// CharaStudio's list, which the H halves of older files are found in,
+    /// read once.
+    pub fn h_library(&mut self, game: &rk_vfs::Game) -> std::sync::Arc<rk_chara::animations::Library> {
+        self.h_library
+            .get_or_insert_with(|| std::sync::Arc::new(rk_chara::animations::Library::read(game)))
+            .clone()
     }
 
     /// The H position half a character's animation is, as its controller

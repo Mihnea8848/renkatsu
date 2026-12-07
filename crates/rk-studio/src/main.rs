@@ -43,6 +43,7 @@ mod mods;
 mod mugshot;
 mod news_pictures;
 mod packages;
+mod pair_drop;
 mod panels;
 mod poses;
 mod preferences;
@@ -914,6 +915,8 @@ impl Studio {
         if !cli.import_animation.is_empty() {
             let game = state.games.get(&state.project.mods_dir())?;
             let library = rk_chara::animations::Library::read(game);
+            let halves = rk_chara::dan_look::Halves::read(game);
+            let entries = anim_import::listed(&library, None, &|s| s.label().to_owned(), Some(&halves));
             let mut picks = Vec::new();
             for spec in &cli.import_animation {
                 let numbers: Vec<i32> = spec.split('/').filter_map(|n| n.parse().ok()).collect();
@@ -922,7 +925,6 @@ impl Studio {
                     [group, category, number] => (group, category, Some(number)),
                     _ => anyhow::bail!("{spec}: an animation is named as GROUP/CATEGORY/NUMBER"),
                 };
-                let entries = anim_import::listed(&library, None, &|s| s.label().to_owned());
                 picks.extend(
                     library
                         .entries
@@ -931,14 +933,7 @@ impl Studio {
                         .filter(|(e, _)| {
                             (e.group, e.category) == (group, category) && number.is_none_or(|n| n == e.number)
                         })
-                        .map(|(_, entry)| animations::Pick {
-                            name: entry.name.clone(),
-                            group: entry.group.clone(),
-                            category: entry.category.clone(),
-                            source: entry.source_name.clone(),
-                            h: Some(entry.h),
-                            from: entry.from.clone(),
-                        }),
+                        .map(|(_, entry)| entry.pick()),
                 );
             }
             let t0 = std::time::Instant::now();
@@ -1361,6 +1356,7 @@ impl eframe::App for Studio {
         card_import::show(ctx, &k, &mut self.state);
         map_library::show(ctx, &k, &mut self.state);
         anim_import::show(ctx, &k, &mut self.state);
+        pair_drop::show(ctx, &k, &mut self.state);
         self.enter(ctx, &k);
         dialogs::show(ctx, &k, &mut self.state);
         if !compact {
