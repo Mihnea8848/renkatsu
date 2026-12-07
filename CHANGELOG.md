@@ -4,29 +4,30 @@ Each section is also the text of the matching GitHub release.
 
 ## Unreleased
 
-### Added
+## 0.4.1 - 2026-12-07
 
-- Voice lines show English from the translations already in the Koikatsu install (read once, not shipped), in the library, its search and the Timeline voice picker
-- H positions added by AnimationLoader packs are in the animation library, grouped as CharaStudio groups them, including positions only free H lists hold
-- 3D sound: Improved, the new default, places voices and sound effects where they are, nearer louder and with the cues of a head for both ears; Game keeps the game's own placement
-- Import voice lines: the game's own lines, from H scenes and everyday scenes, for every personality, with their text, searched, heard and copied into the project to place on the Timeline
-- An H position applies as a pair: drop either half on a character and the partner takes the other half, as a pair group; hold Alt to drop only one half
+Renkatsu 0.4.1 brings the H positions that mods add into the library, applies a position to both partners in one drop, and lets you pick the game's own voice lines for a scene, in English.
 
-### Changed
+### Positions from mods, applied as a pair
 
-- Lip sync has an Auto setting, the new default, which keeps her mouth still during oral positions
-- The shaft only aims into a partner in the states BetterPenetration treats as penetrating, and never during licking positions
-- Folders in the Content panel show as tiles, like everything else there
-- Female and male halves of H positions show in their characters' colours in the Content panel and the animation library
+H positions added by AnimationLoader packs are now in the animation library, grouped as CharaStudio groups them, including the positions that only free H lists hold. The library's Positions group lists each position once, sorted by type: caress, service, intercourse and the rest. Drop either half of a position on a character and her partner takes the other half; the two cards become a pair group on the Timeline. Hold Alt to drop only one half. Import from library now opens at once and reads its list in the background.
 
-### Fixed
+Licking positions open her mouth and show her tongue as the game does, and the shaft stays as animated instead of bending toward her mouth. Lip sync has a new Auto setting, the default, which keeps her mouth to the animation during oral positions.
 
-- Sound placed to the left is heard on the left again; it was swapped
-- Improved 3D sound is never louder than the game's placement
-- Licking positions open her mouth and show her tongue, as the game does
-- Import from library opens at once, with a spinner while it reads, and its Positions are grouped by type
-- A scene with no character now takes its colour filter, so a map alone no longer looks pale
-- Renaming a folder in the Content panel works again, from its menu, F2 or a new folder; F2 with nothing chosen renames the open folder
+### The game's voice lines
+
+Import voice lines lists every line of the game's personalities, from the H scenes and from everyday scenes, sorted by situation. Search them, listen to them and copy the ones you want into the project, where they go on the Timeline's Voice row and lip sync like any voice. The lines show in English, taken from the translation packs already in your Koikatsu install.
+
+### Sound and fixes
+
+3D sound has a new Improved setting, the default: voices and sound effects fade with distance and carry the cues of a head for both ears, so a voice comes from where she is. Game keeps the game's own placement. Sound to the left is heard on the left again; the sides were swapped.
+
+Folders in the Content panel show as tiles like everything else, and renaming them works again. Female and male halves of H positions show in their characters' colours. A map with no character in the scene takes its colour filter again instead of looking pale.
+
+### Downloads
+
+- Windows: `Renkatsu-0.4.1-windows-x64-setup.exe`, or `Renkatsu-0.4.1-windows-x64-portable.zip`.
+- Linux: `Renkatsu-0.4.1-linux-x86_64-installer` (make it executable with `chmod +x` and run it), or `Renkatsu-0.4.1-linux-x86_64-portable.tar.gz`.
 
 ## 0.4.0 - 2026-12-06
 
