@@ -200,6 +200,16 @@ pub fn set_sounds_off(st: &mut State, id: ObjectId, off: bool) {
     edit_settings(st, id, |s| s.sounds_off = off);
 }
 
+/// Whether the character's card at the scene's time is the female half of
+/// an oral H position: one whose look-at file aims the shaft at her mouth
+/// in some state (`rk_chara::dan_look`).
+pub fn oral_now(st: &State, id: ObjectId) -> bool {
+    st.cues
+        .halves_played
+        .get(&id)
+        .is_some_and(|p| p.half.female && p.half.oral)
+}
+
 /// A character's voice player as the scene has it.
 pub fn settings(st: &State, id: ObjectId) -> VoiceSettings {
     match st.doc.scene().get(id).map(|o| &o.content) {
@@ -809,6 +819,7 @@ pub fn tick(st: &mut State) {
             continue;
         }
         let settings = settings(st, id);
+        let follows = settings.lip_sync.follows(oral_now(st, id));
         if let Some(slot) = st.voices.slots.get_mut(&id) {
             slot.voice.ended(&st.audio);
         }
@@ -820,7 +831,7 @@ pub fn tick(st: &mut State) {
         if let Some(position) = position {
             slot.voice.follow(&st.audio, position);
         }
-        let open = slot.voice.lip(&st.audio, settings.lip_sync);
+        let open = slot.voice.lip(&st.audio, follows);
         if let Some(live) = st.live.as_mut() {
             live.set_voice(id, open);
         }
@@ -952,7 +963,7 @@ mod tests {
         if let Content::Character { voice, .. } = &mut edited.content {
             *voice = Some(Box::new(VoiceSettings {
                 repeat: rk_chara::voices::Repeat::All,
-                lip_sync: false,
+                lip_sync: crate::scene::LipSync::Off,
                 breathing: false,
                 experience: rk_chara::breath::Experience::FirstTime,
                 personality: Some(7),
@@ -1030,6 +1041,39 @@ mod tests {
     }
 
     #[test]
+    fn auto_lip_sync_is_off_while_her_card_is_an_oral_position() {
+        use crate::scene::LipSync;
+        use rk_chara::dan_look::Half;
+        let (mut st, id) = editor();
+        let played = |female: bool, oral: bool| crate::cues::Played {
+            half: Half {
+                female,
+                position: (1, 7),
+                sounds: String::new(),
+                listed: 7,
+                voices: (-1, -1),
+                oral,
+            },
+            state: "WLoop".to_owned(),
+            card: 1,
+            pass: 0,
+        };
+        let follows = |st: &State| settings(st, id).lip_sync.follows(oral_now(st, id));
+        assert_eq!(settings(&st, id).lip_sync, LipSync::Auto);
+        assert!(follows(&st), "no card");
+        st.cues.halves_played.insert(id, played(true, true));
+        assert!(!follows(&st), "her half of a blowjob");
+        st.cues.halves_played.insert(id, played(false, true));
+        assert!(follows(&st), "his half leaves his mouth free");
+        st.cues.halves_played.insert(id, played(true, false));
+        assert!(follows(&st), "a position that is not oral");
+        // On follows the voice even then.
+        st.cues.halves_played.insert(id, played(true, true));
+        edit_settings(&mut st, id, |s| s.lip_sync = LipSync::On);
+        assert!(follows(&st));
+    }
+
+    #[test]
     fn breathing_follows_the_switch_and_the_female_half() {
         use rk_chara::breath::{Conditions, Experience, Frame, Heroine, Patterns, PersonalityBreaths, Rng};
         use rk_chara::dan_look::Half;
@@ -1040,6 +1084,7 @@ mod tests {
             sounds: String::new(),
             listed: 0,
             voices: (-1, -1),
+            oral: false,
         };
         let played = |female: bool| crate::cues::Played {
             half: half(female),
@@ -1223,7 +1268,7 @@ mod tests {
             };
             *voice = Some(Box::new(VoiceSettings {
                 repeat: Repeat::All,
-                lip_sync: false,
+                lip_sync: crate::scene::LipSync::Off,
                 list: vec![entry(2), entry(0), entry(9)],
                 ..Default::default()
             }));
@@ -1256,7 +1301,7 @@ mod tests {
         let left = settings(&st, id);
         assert!(left.list.is_empty());
         assert_eq!(left.repeat, Repeat::None);
-        assert!(!left.lip_sync);
+        assert_eq!(left.lip_sync, crate::scene::LipSync::Off);
         // No step of the history, and once only.
         assert!(!st.doc.can_undo());
         migrate(&mut st);

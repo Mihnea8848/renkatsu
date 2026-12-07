@@ -4,6 +4,11 @@ Each section is also the text of the matching GitHub release.
 
 ## Unreleased
 
+### Changed
+
+- Lip sync has an Auto setting, the new default, which keeps her mouth still during oral positions
+- The shaft only aims into a partner in the states BetterPenetration treats as penetrating
+
 ### Fixed
 
 - A scene with no character now takes its colour filter, so a map alone no longer looks pale
