@@ -81,7 +81,7 @@ pub fn decode_fsb(data: &[u8], channels: u16, rate: u32, frames: u64, crc: u32) 
 }
 
 /// The packets of an Ogg stream's first logical stream, in order.
-fn ogg_packets(b: &[u8]) -> Result<Vec<Vec<u8>>> {
+pub(crate) fn ogg_packets(b: &[u8]) -> Result<Vec<Vec<u8>>> {
     let mut packets = Vec::new();
     let mut part = Vec::new();
     let mut serial = None;
@@ -128,8 +128,18 @@ pub fn decode_ogg(b: &[u8]) -> Result<(u16, u32, Vec<f32>)> {
         (ident.blocksize_0, ident.blocksize_1),
     )
     .map_err(vorbis_error)?;
-    let samples = decode_packets(&ident, &setup, packets[3..].iter().map(Vec::as_slice), None)?;
+    // The last page's granule position is the stream's length, which cuts
+    // the last block where the sound ends.
+    let frames = last_granule(b);
+    let samples = decode_packets(&ident, &setup, packets[3..].iter().map(Vec::as_slice), frames)?;
     Ok((ident.audio_channels as u16, ident.audio_sample_rate, samples))
+}
+
+/// The granule position of an Ogg stream's last page, when it has one.
+fn last_granule(b: &[u8]) -> Option<u64> {
+    let last = b.windows(4).rposition(|w| w == b"OggS")?;
+    let granule = u64::from_le_bytes(b.get(last + 6..last + 14)?.try_into().ok()?);
+    (granule != u64::MAX && granule > 0).then_some(granule)
 }
 
 #[cfg(test)]

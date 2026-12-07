@@ -96,6 +96,7 @@ impl ProjectForm {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Modal {
     Import(PendingImport),
+    VoiceImport(crate::game_voices::PendingVoices),
     Unsaved(After),
     Project(ProjectForm),
 }
@@ -302,6 +303,27 @@ fn import(ui: &mut Ui, k: &Look, pending: &mut PendingImport) -> Choice {
     }
 }
 
+/// Asks before copying many voice lines into the project, as a card's
+/// mods are asked for: how many and how much.
+fn voice_import(ui: &mut Ui, k: &Look, pending: &crate::game_voices::PendingVoices) -> Choice {
+    heading(ui, k, "Import voice lines");
+    let n = pending.lines.len();
+    ui.label(format!(
+        "This copies {} into the project: {}.",
+        if n == 1 {
+            "1 line".to_owned()
+        } else {
+            format!("{n} lines")
+        },
+        size_text(pending.bytes)
+    ));
+    match buttons(ui, &[("Cancel", true), ("Import", true)]) {
+        Some(0) => Choice::Cancel,
+        Some(_) => Choice::Accept,
+        None => Choice::Wait,
+    }
+}
+
 fn unsaved(ui: &mut Ui, k: &Look, scene: &str) -> Choice {
     heading(ui, k, "Unsaved changes");
     ui.label(format!("Save the changes to {scene}?"));
@@ -376,6 +398,7 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
         ui.set_width(WIDTH);
         match &mut modal {
             Modal::Import(pending) => import(ui, k, pending),
+            Modal::VoiceImport(pending) => voice_import(ui, k, pending),
             Modal::Unsaved(_) => unsaved(ui, k, &scene),
             Modal::Project(form) => project_form(ui, k, form),
         }
@@ -394,6 +417,7 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
             st.modal = Some(modal);
         }
         (Choice::Accept, Modal::Import(pending)) => st.confirm_import(pending),
+        (Choice::Accept, Modal::VoiceImport(pending)) => crate::game_voices::start_import(st, pending),
         (Choice::Accept, Modal::Unsaved(after)) => {
             if st.save() {
                 st.proceed(after, ctx);

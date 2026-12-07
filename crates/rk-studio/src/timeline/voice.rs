@@ -15,6 +15,25 @@ use egui::{Id, Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
 use egui_phosphor::regular as icon;
 use rk_chara::voices::{category_label, Repeat, VoiceLine};
 
+/// The category the project's imported game lines show under.
+pub const IMPORTED: i32 = -1;
+
+/// The project's imported game lines as lines of the picker, in `group`.
+fn imported_lines(st: &mut State, group: i32) -> Vec<VoiceLine> {
+    crate::voices::imported(st)
+        .iter()
+        .enumerate()
+        .map(|(n, (rel, tags))| VoiceLine {
+            group,
+            category: IMPORTED,
+            number: n as i32,
+            text: tags.text.clone(),
+            bundle: String::new(),
+            clip: rel.clone(),
+        })
+        .collect()
+}
+
 /// The picker's width, its lists' height and its categories' width.
 const WIDTH: f32 = 620.0;
 const LISTS: f32 = 300.0;
@@ -26,10 +45,17 @@ const GAP: f32 = 4.0;
 /// the screen, its left edge at `at`: on the line keyed there for
 /// `Change`, else on the line last chosen.
 pub fn open(st: &mut State, ctx: &egui::Context, object: ObjectId, target: Target, at: Pos2, row: Rect) {
+    // The project's imported lines as they are now.
+    st.voices.forget_imported();
     let mut chosen = st.voices.browse.get(&object).map(|e| (e.category, e.number));
     if let Target::Change(frame) = target {
         let keyed = key_at(st, object, frame);
-        if let Some(line) = keyed.and_then(|k| st.voices.library_ref()?.by_clip(&k.clip_ref()).cloned()) {
+        let group = st.voices.browse.get(&object).map_or(0, |e| e.group);
+        let line = keyed.and_then(|k| match crate::voices::is_file(&k.clip_ref()) {
+            true => imported_lines(st, group).into_iter().find(|l| l.clip == k.clip),
+            false => st.voices.library_ref()?.by_clip(&k.clip_ref()).cloned(),
+        });
+        if let Some(line) = line {
             chosen = Some((line.category, line.number));
             st.voices.browse.insert(
                 object,
@@ -104,6 +130,17 @@ pub fn selected_key(st: &State, object: ObjectId) -> Option<i32> {
 /// The name of a keyed line: its number and English, or its clip's name
 /// while the library does not have it.
 pub fn key_label(st: &State, key: &crate::sequence::VoiceKey) -> String {
+    if crate::voices::is_file(&key.clip_ref()) {
+        return st
+            .voices
+            .imported_ref()
+            .iter()
+            .find(|(rel, _)| *rel == key.clip)
+            .map_or_else(
+                || crate::content::stem(&key.clip).to_owned(),
+                |(_, t)| t.english().to_owned(),
+            );
+    }
     st.voices
         .library_ref()
         .and_then(|l| l.by_clip(&key.clip_ref()))
@@ -331,14 +368,23 @@ pub fn picker(ctx: &egui::Context, k: &Look, st: &mut State) {
     let Some(mut pk) = st.voices.picker.clone() else {
         return;
     };
-    let library = crate::voices::library(st).filter(|l| !l.is_empty());
-    let group = library
-        .as_ref()
-        .filter(|_| st.doc.scene().get(pk.object).is_some())
-        .and_then(|l| crate::voices::group(st, pk.object, l));
-    let (Some(library), Some(group)) = (library, group) else {
+    let library = crate::voices::library(st).unwrap_or_default();
+    let here = st.doc.scene().get(pk.object).is_some();
+    let group = match library.is_empty() {
+        false => crate::voices::group(st, pk.object, &library),
+        true => Some(0),
+    };
+    let imported = group.map(|g| imported_lines(st, g)).unwrap_or_default();
+    let group = group.filter(|_| here && (!library.is_empty() || !imported.is_empty()));
+    let Some(group) = group else {
         st.voices.picker = None;
         return;
+    };
+    let lines_of = |c: i32| -> Vec<&VoiceLine> {
+        match c {
+            IMPORTED => imported.iter().collect(),
+            c => library.lines(group, c).collect(),
+        }
     };
     let groups: Vec<(i32, String)> = library
         .groups
@@ -347,7 +393,10 @@ pub fn picker(ctx: &egui::Context, k: &Look, st: &mut State) {
         .map(|(g, n)| (*g, crate::voices::group_name(*g, n)))
         .collect();
     let personality = crate::voices::personality(st, pk.object);
-    let categories: Vec<(i32, String)> = library.categories(group).map(|(c, n)| (c, category_label(n))).collect();
+    let mut categories: Vec<(i32, String)> = library.categories(group).map(|(c, n)| (c, category_label(n))).collect();
+    if !imported.is_empty() {
+        categories.push((IMPORTED, "Imported".to_owned()));
+    }
     if !categories.iter().any(|(c, _)| Some(*c) == pk.category) {
         pk.category = categories.first().map(|c| c.0);
         pk.line = None;
@@ -356,22 +405,17 @@ pub fn picker(ctx: &egui::Context, k: &Look, st: &mut State) {
     let has_line = pk
         .category
         .zip(pk.line)
-        .is_some_and(|(c, n)| library.line(group, c, n).is_some());
+        .is_some_and(|(c, n)| lines_of(c).iter().any(|l| l.number == n));
     if !has_line {
-        pk.line = pk
-            .category
-            .and_then(|c| library.lines(group, c).next())
-            .map(|l| l.number);
+        pk.line = pk.category.and_then(|c| lines_of(c).first().map(|l| l.number));
     }
     let wanted = pk.search.trim().to_lowercase();
     let shown: Vec<&VoiceLine> = if wanted.is_empty() {
-        pk.category
-            .map(|c| library.lines(group, c).collect())
-            .unwrap_or_default()
+        pk.category.map(lines_of).unwrap_or_default()
     } else {
         categories
             .iter()
-            .flat_map(|(c, _)| library.lines(group, *c))
+            .flat_map(|(c, _)| lines_of(*c))
             .filter(|l| l.label().to_lowercase().contains(&wanted) || l.text.to_lowercase().contains(&wanted))
             .collect()
     };
@@ -447,7 +491,7 @@ pub fn picker(ctx: &egui::Context, k: &Look, st: &mut State) {
                             let on = wanted.is_empty() && pk.category == Some(*c);
                             if list_row(ui, k, name, "", "", on, id.with(("category", *c))).1.clicked() {
                                 pk.category = Some(*c);
-                                pk.line = library.lines(group, *c).next().map(|l| l.number);
+                                pk.line = lines_of(*c).first().map(|l| l.number);
                                 pk.search.clear();
                                 pk.searched.clear();
                             }

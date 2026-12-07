@@ -115,6 +115,9 @@ fn import_items(ui: &mut Ui, k: &Look, top: &str, asks: &mut Asks) {
             if widgets::menu_item(ui, k, icon::FILE, "Import sound here", "", true) {
                 asks.commands.push(Command::ImportSoundFile);
             }
+            if widgets::menu_item(ui, k, icon::MICROPHONE, "Import voice lines", "", true) {
+                asks.commands.push(Command::GameVoices);
+            }
             ui.separator();
         }
         _ => {}
@@ -437,8 +440,13 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                     }
                 }
             }
-            project::SOUNDS if flat_button(ui, k, Some(icon::FILE), "Import sound", false, false).clicked() => {
-                asks.commands.push(Command::ImportSoundFile);
+            project::SOUNDS => {
+                if flat_button(ui, k, Some(icon::FILE), "Import sound", false, false).clicked() {
+                    asks.commands.push(Command::ImportSoundFile);
+                }
+                if flat_button(ui, k, Some(icon::MICROPHONE), "Voice lines", false, false).clicked() {
+                    asks.commands.push(Command::GameVoices);
+                }
             }
             _ => {}
         }

@@ -23,6 +23,7 @@ mod content_panel;
 mod cues;
 mod design;
 mod dialogs;
+mod game_voices;
 mod gizmo;
 mod gizmo_pass;
 mod grid_pass;
@@ -370,6 +371,9 @@ struct Cli {
     /// Start with the Maps library open, to picture it.
     #[arg(long, hide = true)]
     map_library: bool,
+    /// Start with the Voice lines library open, to picture it.
+    #[arg(long, hide = true)]
+    voice_library: bool,
     /// Start with a news post, once opened, scrolled down by this many
     /// points, to picture its pictures.
     #[arg(long, hide = true)]
@@ -1099,6 +1103,9 @@ impl Studio {
         if cli.map_library {
             state.open_map_library();
         }
+        if cli.voice_library {
+            state.game_voices = Some(game_voices::VoiceShelf::open(&mut state));
+        }
         state.map_scroll = cli.map_scroll;
         if let Some(path) = &cli.viewport_image {
             let (texture, corner) = load_texture(&cc.egui_ctx, path)?;
@@ -1355,6 +1362,7 @@ impl eframe::App for Studio {
         packages::show(ctx, &k, &mut self.state);
         card_import::show(ctx, &k, &mut self.state);
         map_library::show(ctx, &k, &mut self.state);
+        game_voices::show(ctx, &k, &mut self.state);
         anim_import::show(ctx, &k, &mut self.state);
         pair_drop::show(ctx, &k, &mut self.state);
         self.enter(ctx, &k);

@@ -644,6 +644,7 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
                         ("From library", String::new(), Command::ImportFromPackage),
                         ("Animations from a file", String::new(), Command::ImportAnimationFile),
                         ("Animations from library", String::new(), Command::ImportAnimations),
+                        ("Voice lines", String::new(), Command::GameVoices),
                     ] {
                         if item(ui, text, &keys).clicked() {
                             chosen = Some(command);

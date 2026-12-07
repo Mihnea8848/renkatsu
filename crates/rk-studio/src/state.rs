@@ -165,6 +165,9 @@ pub enum Command {
     ImportMapFile,
     /// Pick a WAV or Ogg file and copy it into the project's sounds.
     ImportSoundFile,
+    /// Open the Voice lines library, to copy the game's lines into the
+    /// project's sounds.
+    GameVoices,
     /// Give the selected character an animation, or take its animation
     /// off.
     Animate(Option<crate::scene::Animation>),
@@ -427,6 +430,11 @@ pub struct State {
     pub imports: VecDeque<Import>,
     /// The Maps library, while it is open.
     pub map_library: Option<crate::map_library::Shelf>,
+    /// The Voice lines library, while it is open.
+    pub game_voices: Option<crate::game_voices::VoiceShelf>,
+    /// The game's voice lines, once read, and the content they were read
+    /// from.
+    pub game_voice_index: Option<(PathBuf, std::sync::Arc<rk_chara::game_voices::GameVoiceIndex>)>,
     /// The editor runs from a script: it asks nothing and leaves the
     /// user's settings as they are.
     pub scripted: bool,
@@ -1036,6 +1044,8 @@ impl State {
             picker: None,
             imports: VecDeque::new(),
             map_library: None,
+            game_voices: None,
+            game_voice_index: None,
             scripted: false,
             update: None,
             updating: None,
@@ -1361,6 +1371,7 @@ impl State {
             Command::AddCard(card) => self.add_card(card),
             Command::AddMap(file) => self.add_map(file),
             Command::MapLibrary => self.open_map_import(),
+            Command::GameVoices => self.game_voices = Some(crate::game_voices::VoiceShelf::open(self)),
             Command::Animate(animation) => {
                 let character = |o: &crate::scene::Object| matches!(o.content, Content::Character { .. });
                 if let Some(id) = self.doc.selection().filter(|o| character(o)).map(|o| o.id) {
