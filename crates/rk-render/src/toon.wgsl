@@ -634,9 +634,11 @@ fn aicomi_luma(c: vec3<f32>) -> f32 {
 // What AiComi gives _Shadow_color and _Shadow_power. The game copies a
 // character's saved skin shadow colour into _Shadow_color (Material.SetColor,
 // so linearised; the alpha stays) and its saved shadow depth into
-// _Shadow_power. A Koikatsu card saves neither, so it takes the values most
-// of AiComi's preset characters carry: (0.901, 0, 0, 0.922) and 0.539.
-const AICOMI_SHADOW_COLOR: vec4<f32> = vec4<f32>(0.78966, 0.0, 0.0, 0.922393084);
+// _Shadow_power. A Koikatsu card saves neither. The colour is the body
+// material's own (1, 0.467, 0.467, 0.596): most preset characters carry a
+// stronger red, (0.901, 0, 0, 0.922), which on Koikatsu skin reads too red.
+// The depth is the one most presets carry.
+const AICOMI_SHADOW_COLOR: vec4<f32> = vec4<f32>(1.0, 0.184475, 0.184475, 0.596078455);
 const AICOMI_SHADOW_POWER: f32 = 0.538979053;
 
 // n, view, l: unit vectors in the world. `shade` is Koikatsu's skin shade,
