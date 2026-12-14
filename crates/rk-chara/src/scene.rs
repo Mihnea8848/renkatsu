@@ -629,6 +629,10 @@ pub struct DrawMesh<'a> {
     pub base_tangents: Option<Vec<[f32; 4]>>,
     /// The mesh's place on the GPU solver's cloth, for a skirt on it.
     pub drape: Option<crate::physics::drape::Dress>,
+    /// The mesh's object space in the world (`unity_ObjectToWorld`): a
+    /// skinned mesh's root bone, as Unity draws skinned meshes, else the
+    /// renderer's own node.
+    pub object: Mat4,
 }
 
 /// How a posed mesh's vertices reach the world.
@@ -819,6 +823,11 @@ impl Scene {
                     normal: matrix.inverse().transpose(),
                 }
             };
+            let object = if matches!(skinning, Skinning::Bones { .. }) {
+                world[r.root_bone.unwrap_or(r.node)]
+            } else {
+                world[r.node]
+            };
             let bounds = r.bounds.map(|b| b.transformed(world[r.root_bone.unwrap_or(r.node)]));
             let push = self.push_out.as_ref().and_then(|push| {
                 let skirt_slots: Vec<bool> = r
@@ -862,6 +871,7 @@ impl Scene {
                 push,
                 base_tangents: None,
                 drape: None,
+                object,
             }
         }
     }

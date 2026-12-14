@@ -596,6 +596,10 @@ fn xk_skin(i: VsOut, front: bool) -> vec4<f32> {
     let lit = drawn * ramp;
     let mode = xk_rim_mode(lit);
     d = mix(d, rim.color, rim.amount * m.ext[6].z * mode);
+    // AiComi's edge tint, fresnel edge and backlight, in the skin's shade.
+    let factor = clamp(xk_factor(tint) * xk_shadow_alpha(m.shadow), vec3<f32>(0.0), vec3<f32>(1.0));
+    let ac = aicomi_skin(nn.n, view, l, d, factor, att, front, object_position(i.world));
+    let albedo = d * ac.edge;
 
     // Shine from the detail mask's red channel, shifted with the view.
     let shift = (m.ext[18].x - 1.0) * 0.800000012;
@@ -606,7 +610,7 @@ fn xk_skin(i: VsOut, front: bool) -> vec4<f32> {
     let glow = strength_s * core * spec_rgba.rgb;
     var soft = min((shine - core) * strength_s, dot(glow, vec3<f32>(0.300000012, 0.589999974, 0.109999999)));
     soft = min(min(lit, soft), dm.a);
-    let textured = d * (soft * warm + 1.0) + glow;
+    let textured = albedo * (soft * warm + 1.0) + glow;
 
     // Plain highlight, used when the material switches the textured one
     // off: in the light's colour unless _UseLightColorSpecular is off.
@@ -619,11 +623,10 @@ fn xk_skin(i: VsOut, front: bool) -> vec4<f32> {
     plain = select(plain, xk_ramp(plain), m.ext[4].w != 0.0);
     let plain_rgb = select(spec_rgba.rgb, g.light_color.rgb, m.ext[16].w != 0.0) * spec_rgba.a;
     let off = m.ext[18].w;
-    let base = off * (plain * plain_rgb + d) + clamp(textured * (1.0 - off), vec3<f32>(0.0), vec3<f32>(1.0));
+    let base = off * (plain * plain_rgb + albedo) + clamp(textured * (1.0 - off), vec3<f32>(0.0), vec3<f32>(1.0));
 
-    let factor = clamp(xk_factor(tint) * xk_shadow_alpha(m.shadow), vec3<f32>(0.0), vec3<f32>(1.0));
     let light = xk_light();
-    let body = mix(base * factor, base, lit) * max(light, g.ambient_shadow.rgb) * mix(factor, vec3<f32>(1.0), drawn);
+    let body = mix(base * factor, base, lit) * max(light, g.ambient_shadow.rgb) * mix(factor, vec3<f32>(1.0), drawn) * ac.fresnel;
 
     // Lines painted into the masks.
     let ink = factor * d * ((1.0 - dm.g) * 0.5 + 0.5);
@@ -633,7 +636,7 @@ fn xk_skin(i: VsOut, front: bool) -> vec4<f32> {
     var keep = pow((1.0 - g.params.x) * 0.800000012 + 0.200000003, lm.g);
     keep = min((1.0 - lm.r * strength) * 0.5 + 0.5, keep);
     keep = m.p1.x * (keep - 1.0) + 1.0;
-    let rgb = xk_shadow_hsv(xk_saturation(mix(line_rgb, body, keep)), lit);
+    let rgb = xk_shadow_hsv(xk_saturation(mix(line_rgb, body + ac.back, keep)), lit);
     return vec4<f32>(xk_finish(i, rgb, rim, mode), 1.0);
 }
 
