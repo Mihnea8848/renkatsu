@@ -11,6 +11,8 @@
 //! What Ren'Py does with Python while parsing (`IF`, evaluating
 //! `translate strings` text) is not done: parsing never runs Python.
 
+use std::sync::Arc;
+
 use crate::ast::*;
 use crate::lexer::{Lexer, PyExpr, TripleString};
 use crate::source::Diagnostic;
@@ -80,6 +82,7 @@ pub fn parse_file(ast: &mut Ast, registry: &Registry, file: &ScriptFile) -> Pars
         top.push(p.ast.push(loc, NodeKind::Return { expr: None }));
     }
     p.ast.chain_block(&top, None);
+    crate::ids::assign_ids(p.ast, &top, &file.name);
     ParsedFile {
         top,
         diagnostics: p.diagnostics,
@@ -99,6 +102,7 @@ impl Parser<'_> {
             file: l.file().clone(),
             line: l.number(),
             span: l.line_span(),
+            text: Arc::from(l.text()),
         }
     }
 

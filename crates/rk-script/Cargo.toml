@@ -7,6 +7,7 @@ publish = false
 description = "The story script: Ren'Py's script language for Renkatsu"
 
 [dependencies]
+sha2 = "0.11"
 
 [dev-dependencies]
 serde_json.workspace = true

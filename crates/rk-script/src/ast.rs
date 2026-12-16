@@ -12,6 +12,7 @@
 use std::sync::Arc;
 
 use crate::blocks::Line;
+use crate::ids::StmtId;
 use crate::lexer::PyExpr;
 use crate::source::Span;
 
@@ -27,6 +28,8 @@ pub struct Loc {
     pub line: u32,
     /// Its first logical line in the source.
     pub span: Span,
+    /// That line's text, without indentation or comments.
+    pub text: Arc<str>,
 }
 
 /// Python code to run with `exec`, as a `$` line or a `python:` block.
@@ -332,6 +335,8 @@ pub struct Node {
     /// The first node of the statement this node is part of, for
     /// statements that make several nodes, such as a named menu.
     pub statement_start: Option<NodeId>,
+    /// The id saves name it by; set once the file is read.
+    pub id: StmtId,
 }
 
 /// The nodes of one or more files.
@@ -349,6 +354,7 @@ impl Ast {
             next: None,
             rollback: Rollback::Normal,
             statement_start: None,
+            id: StmtId::default(),
         });
         id
     }

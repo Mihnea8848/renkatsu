@@ -10,14 +10,18 @@
 //! cut out, never parsed here.
 //!
 //! The parser ([`parser`]) turns blocks into statement nodes ([`ast`]),
-//! with the statements a [`Registry`] knows.
+//! with the statements a [`Registry`] knows, and gives each one an id
+//! ([`ids`]) that saves use. A [`Script`] holds a project's files, with
+//! one label namespace over all of them, and checks them ([`Script::lint`]).
 
 pub mod ast;
 pub mod blocks;
+pub mod ids;
 pub mod lexer;
 pub mod lines;
 pub mod parser;
 pub mod renkatsu;
+pub mod script;
 pub mod source;
 pub mod statements;
 
@@ -25,8 +29,10 @@ use std::sync::Arc;
 
 pub use ast::{Ast, Node, NodeId, NodeKind};
 pub use blocks::Line;
+pub use ids::StmtId;
 pub use lexer::{Lexer, PyExpr};
 pub use parser::{parse_file, ParsedFile};
+pub use script::Script;
 pub use source::{Diagnostic, Span};
 pub use statements::Registry;
 
