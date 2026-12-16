@@ -12,21 +12,6 @@ use crate::widgets::{self, glyph, hair_h, hair_v, Marker};
 use egui::{Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
 use egui_phosphor::regular as icon;
 
-/// How a page's rows are set out, of the two offered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum SettingsLook {
-    /// In a boxed section, as the Properties panel has them.
-    Boxed,
-    /// Divided by lines, with no box.
-    Lined,
-}
-
-static LOOK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
-pub fn set_look(look: SettingsLook) {
-    LOOK.store(look as u8, std::sync::atomic::Ordering::Relaxed);
-}
-
 /// The window's pages: name and icon.
 const PAGES: [(&str, &str); 4] = [
     ("Game", icon::GAME_CONTROLLER),
@@ -37,8 +22,8 @@ const PAGES: [(&str, &str); 4] = [
 
 /// The page list's width, and the body's height, the same on every page.
 const LIST: f32 = 176.0;
-const HEIGHT: f32 = 260.0;
-/// The window's margins, as `widgets::window` sets them.
+const HEIGHT: f32 = 440.0;
+/// The window's margins, as `widgets::modal_window` sets them.
 const MARGIN: Vec2 = Vec2::new(18.0, 14.0);
 
 pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
@@ -49,9 +34,11 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
     let mut open = true;
     let before = st.project.file.clone();
     let scenes = st.project.scenes();
-    widgets::window(ctx, k, "Project Settings", 640.0, &mut open, |ui| {
-        pages(ui, k, st, &scenes)
+    let mut chosen = st.project_settings_page;
+    widgets::modal_window(ctx, k, "Project Settings", 640.0, &mut open, |ui| {
+        paged(ui, k, &PAGES, &mut chosen, |ui, i| page(ui, k, st, i, &scenes));
     });
+    st.project_settings_page = chosen;
     st.project_settings_open = open;
     if st.project.file != before && !st.scripted {
         if let Err(e) = st.project.save() {
@@ -61,20 +48,20 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
 }
 
 /// One page's rows.
-fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String], lined: bool) {
+fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
     let id = ui.id().with(("project settings", page));
     let file = &mut st.project.file;
     let game = &mut file.game;
     match page {
         0 => {
-            text_row(ui, k, lined, id, "Version", &mut game.version);
-            text_row(ui, k, lined, id, "Save folder", &mut game.save_folder);
-            ruled(ui, k, lined, "Start scene", None, |ui, rect| {
+            text_row(ui, k, id, "Version", &mut game.version);
+            text_row(ui, k, id, "Save folder", &mut game.save_folder);
+            ruled(ui, k, "Start scene", None, |ui, rect| {
                 scene_field(ui, k, rect, id.with("start"), game, &file.scene, scenes);
             });
         }
         1 => {
-            ruled(ui, k, lined, "Size", None, |ui, rect| {
+            ruled(ui, k, "Size", None, |ui, rect| {
                 let half = (rect.width() - 4.0) / 2.0;
                 for (i, (value, low)) in game.window.iter_mut().zip([320, 240]).enumerate() {
                     let cell = Rect::from_min_size(
@@ -84,16 +71,16 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String], l
                     whole(ui, k, cell, id.with(("size", i)), value, low, 7680);
                 }
             });
-            ruled(ui, k, lined, "Full screen", None, |ui, rect| {
+            ruled(ui, k, "Full screen", None, |ui, rect| {
                 widgets::checkbox(ui, k, rect, id.with("full"), &mut game.fullscreen, "At start");
             });
         }
         2 => {
-            ruled(ui, k, lined, "Text speed", None, |ui, rect| {
+            ruled(ui, k, "Text speed", None, |ui, rect| {
                 whole(ui, k, rect, id.with("speed"), &mut game.text_speed, 0, 400);
             });
             for (i, name) in ["Music", "Sounds", "Voices"].into_iter().enumerate() {
-                ruled(ui, k, lined, name, None, |ui, rect| {
+                ruled(ui, k, name, None, |ui, rect| {
                     let mut shown = game.volumes[i] as f32;
                     widgets::slider(ui, k, rect, id.with(name), &mut shown, (0.0, 100.0), 1.0, 0);
                     game.volumes[i] = shown.round().clamp(0.0, 100.0) as u32;
@@ -101,7 +88,7 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String], l
             }
         }
         _ => {
-            ruled(ui, k, lined, "Zipmods", None, |ui, rect| {
+            ruled(ui, k, "Zipmods", None, |ui, rect| {
                 let on = &mut file.ask_before_copying_mods;
                 widgets::checkbox(ui, k, rect, id.with("mods"), on, "Ask before copying");
             });
@@ -109,8 +96,8 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String], l
     }
 }
 
-fn text_row(ui: &mut Ui, k: &Look, lined: bool, id: egui::Id, name: &str, value: &mut String) {
-    ruled(ui, k, lined, name, None, |ui, rect| {
+fn text_row(ui: &mut Ui, k: &Look, id: egui::Id, name: &str, value: &mut String) {
+    ruled(ui, k, name, None, |ui, rect| {
         if let Some(typed) = widgets::text_field(ui, k, rect, id.with(name), value, "") {
             let typed = typed.trim();
             if !typed.is_empty() {
@@ -120,13 +107,14 @@ fn text_row(ui: &mut Ui, k: &Look, lined: bool, id: egui::Id, name: &str, value:
     });
 }
 
-/// A row of the page, with a line under it when the rows are lined.
-fn ruled(ui: &mut Ui, k: &Look, lined: bool, name: &str, off: Option<&str>, add: impl FnOnce(&mut Ui, Rect)) {
+/// A row of a settings page, with room above and below it and a line
+/// under it.
+pub(crate) fn ruled(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, add: impl FnOnce(&mut Ui, Rect)) {
+    ui.add_space(4.0);
     row(ui, k, name, off, add);
-    if lined {
-        let r = ui.max_rect();
-        hair_h(ui.painter(), r.left(), r.right(), ui.cursor().top(), k.t.line);
-    }
+    ui.add_space(4.0);
+    let r = ui.max_rect();
+    hair_h(ui.painter(), r.left(), r.right(), ui.cursor().top(), k.t.line);
 }
 
 /// A whole number in a number field, kept between `low` and `high`.
@@ -166,27 +154,34 @@ fn scene_field(
     });
 }
 
-/// The pages listed at the left, on the darker well, and the chosen
-/// page's rows at the right.
-fn pages(ui: &mut Ui, k: &Look, st: &mut State, scenes: &[String]) {
+/// A settings window's body: its pages listed at the left on the darker
+/// well, with their icons, and the chosen page's title and rows, drawn by
+/// `body`, at the right. The body keeps one height on every page.
+pub(crate) fn paged(
+    ui: &mut Ui,
+    k: &Look,
+    pages: &[(&str, &str)],
+    chosen: &mut usize,
+    body: impl FnOnce(&mut Ui, usize),
+) {
     let t = &k.t;
-    let (body, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), HEIGHT), Sense::hover());
+    let (area, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), HEIGHT), Sense::hover());
     // The list reaches the window's edges, below its title.
     let list = Rect::from_min_max(
-        body.min - MARGIN,
-        Pos2::new(body.left() + LIST, body.bottom() + MARGIN.y),
+        area.min - MARGIN,
+        Pos2::new(area.left() + LIST, area.bottom() + MARGIN.y),
     );
     let p = ui.painter();
     p.rect_filled(list, 0.0, t.well);
     hair_v(p, list.right(), list.top(), list.bottom(), t.line);
     let tall = k.d.row + 8.0;
-    for (i, (title, sign)) in PAGES.into_iter().enumerate() {
+    for (i, (title, sign)) in pages.iter().enumerate() {
         let item = Rect::from_min_size(
-            Pos2::new(list.left() + 8.0, body.top() + i as f32 * (tall + 2.0)),
+            Pos2::new(list.left() + 8.0, area.top() + i as f32 * (tall + 2.0)),
             Vec2::new(list.width() - 16.0, tall),
         );
         let resp = ui.interact(item, ui.id().with(("page", i)), Sense::click());
-        let on = st.project_settings_page == i;
+        let on = *chosen == i;
         let p = ui.painter();
         if on {
             p.rect_filled(item, k.radius(), t.select);
@@ -198,17 +193,17 @@ fn pages(ui: &mut Ui, k: &Look, st: &mut State, scenes: &[String]) {
         let color = if on { t.text_bright } else { t.text };
         widgets::label(p, k, Pos2::new(item.left() + 32.0, item.center().y), title, color);
         if resp.clicked() {
-            st.project_settings_page = i;
+            *chosen = i;
         }
     }
-    let shown = st.project_settings_page.min(PAGES.len() - 1);
-    let right = Rect::from_min_max(Pos2::new(list.right() + 16.0, body.top()), body.max);
+    let shown = (*chosen).min(pages.len() - 1);
+    let right = Rect::from_min_max(Pos2::new(list.right() + 16.0, area.top()), area.max);
     let mut page_ui = ui.new_child(UiBuilder::new().max_rect(right));
     let ui = &mut page_ui;
     ui.spacing_mut().item_spacing.y = 0.0;
-    // The page's title, its icon before it.
+    // The page's title, its icon before it, over the first line.
     let (head, _) = ui.allocate_exact_size(Vec2::new(right.width(), k.d.row + 10.0), Sense::hover());
-    let (title, sign) = PAGES[shown];
+    let (title, sign) = pages[shown];
     glyph(
         ui.painter(),
         k,
@@ -225,25 +220,6 @@ fn pages(ui: &mut Ui, k: &Look, st: &mut State, scenes: &[String]) {
         t.text_bright,
     );
     ui.add_space(6.0);
-    let top = ui.cursor().top();
-    let boxed = LOOK.load(std::sync::atomic::Ordering::Relaxed) == 0;
-    if boxed {
-        ui.add_space(5.0);
-    }
-    page(ui, k, st, shown, scenes, !boxed);
-    if boxed {
-        ui.add_space(5.0);
-        let frame = Rect::from_min_max(
-            Pos2::new(right.left(), top),
-            Pos2::new(right.right(), ui.cursor().top()),
-        );
-        ui.painter().rect_stroke(
-            frame,
-            k.radius(),
-            egui::Stroke::new(1.0, t.border),
-            egui::StrokeKind::Inside,
-        );
-    } else {
-        hair_h(ui.painter(), right.left(), right.right(), top, t.line);
-    }
+    hair_h(ui.painter(), right.left(), right.right(), ui.cursor().top(), t.line);
+    body(ui, shown);
 }

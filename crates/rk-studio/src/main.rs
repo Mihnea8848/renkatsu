@@ -224,9 +224,12 @@ struct Cli {
     /// Every flag's space shows faintly.
     #[arg(long)]
     flag_spaces: bool,
-    /// The Project Settings window opens, its rows set out one of two ways.
-    #[arg(long, value_enum)]
-    project_settings: Option<project_settings::SettingsLook>,
+    /// The Project Settings window opens, at a page.
+    #[arg(long)]
+    project_settings: Option<usize>,
+    /// Preferences open, at a page.
+    #[arg(long)]
+    preferences: Option<usize>,
     /// Start with the viewport taking the whole window.
     #[arg(long)]
     maximised: bool,
@@ -787,9 +790,13 @@ impl Studio {
         state.palette_open = cli.palette_open;
         state.overlays_hidden = cli.overlays_hidden;
         state.settings.flag_spaces |= cli.flag_spaces;
-        if let Some(look) = cli.project_settings {
-            project_settings::set_look(look);
+        if let Some(page) = cli.project_settings {
+            state.project_settings_page = page;
             state.project_settings_open = true;
+        }
+        if let Some(page) = cli.preferences {
+            state.preferences_page = page;
+            state.preferences_open = true;
         }
         state.maximised = cli.maximised;
         if cli.rail_icons {

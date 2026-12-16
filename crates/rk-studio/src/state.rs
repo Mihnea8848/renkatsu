@@ -617,6 +617,7 @@ pub struct State {
     /// The Project Settings window is open, at its page.
     pub project_settings_open: bool,
     pub project_settings_page: usize,
+    pub preferences_page: usize,
     /// The keys of every action: the defaults with the user's changes.
     pub keys: crate::keymap::Keymap,
     pub shortcuts_open: bool,
@@ -1145,6 +1146,7 @@ impl State {
             preferences_open: false,
             project_settings_open: false,
             project_settings_page: 0,
+            preferences_page: 0,
             keys: Default::default(),
             shortcuts_open: false,
             about_open: false,
