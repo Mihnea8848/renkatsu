@@ -89,15 +89,25 @@
 //                         (ChangeCullingMode(0)). The third part is another
 //                         culling mode: 1 or -1 let the map's key light
 //                         reach the character too. The maker's own light is
-//                         off. The character stands at the map's origin.
+//                         off. The character stands at the map's entry
+//                         spot when the table MapStand has one (the cafe),
+//                         else at the map's origin.
 //                         bg does not apply. A later line without map
 //                         unloads it and restores the maker.
 //   at=x,y,z[:yaw]        the character stands here, turned by yaw degrees,
 //                         instead of at the origin facing +z (a map's
 //                         origin can be inside furniture). Moving shakes
 //                         hair and clothes: use it on the line that settles.
-//   nodof                 on a map: depth of field off (without it the map
-//                         profile's own setting; the maker has it off)
+//   dof                   on a map: depth of field as the map profile has
+//                         it, which is what the walking camera shows.
+//                         Without it depth of field is off: in a
+//                         conversation the character is drawn by
+//                         camera_chara, whose volume (Global Volume Camera,
+//                         profile VP_HighADV, priority 999) switches it
+//                         off, so the character is never blurred. The
+//                         blur play puts on the map behind her (camera_env,
+//                         VP_HighADV_env) is not drawn; the json lists it.
+//                         nodof is accepted and changes nothing.
 //   maps[=methods]        no pictures: writes out/maps.json (map ids, names,
 //                         bundles, camera light per map, the time zones).
 //                         =methods also writes out/methods.txt, the code
@@ -165,7 +175,7 @@ namespace Renkatsu
         public bool HasAt;
         public Vector3 At;
         public float AtYaw;
-        public bool HasLight, HasBg, KeepUi, PoseReloaded, Freeze, FreezeTime, NoDither, Dump, Hdr, NoDof, Maps, Methods;
+        public bool HasLight, HasBg, KeepUi, PoseReloaded, Freeze, FreezeTime, NoDither, Dump, Hdr, NoDof, Dof, Maps, Methods;
         public string Map, Zone;
         public int Cull;
         public Vector3 LightDir, Bg;
@@ -191,6 +201,7 @@ namespace Renkatsu
                     case "dump": c.Dump = true; break;
                     case "hdr": c.Hdr = true; break;
                     case "nodof": c.NoDof = true; break;
+                    case "dof": c.Dof = true; break;
                     case "maps": c.Maps = true; c.Methods = v == "methods"; break;
                     case "map":
                         c.Map = seg[0].Trim(); c.Zone = seg.Length > 1 && seg[1].Trim().Length > 0 ? seg[1].Trim() : null;
@@ -510,6 +521,12 @@ namespace Renkatsu
                 return;
             }
             SetMap(c, maker);
+            if (c.Map != null && !c.HasAt && MapStand(FindMap(c.Map), out Vector3 stand, out float standYaw))
+            {
+                c.HasAt = true;
+                c.At = stand;
+                c.AtYaw = standYaw;
+            }
             if (c.HasAt || moved)
             {
                 Vector3 place = c.HasAt ? c.At : Vector3.zero;
@@ -573,6 +590,38 @@ namespace Renkatsu
         // The maker's camera only draws layers 5, 10 and 11.
         private const int ExploreCameraMask = 7315;
         private const int DefaultZone = 2;
+
+        // Where the character stands on a map when the line has no at=.
+        // The cafe: the Spot "from" (id 1) of the gateway link_00 in
+        // env/ap/000_00.unity3d, ap_003_00/root/link, where the player
+        // stands after coming in (AC.Scene.Explore.ActionPointContainer
+        // .GetPlayerPoint). Position and yaw are relative to the
+        // container's "root" object, which sits at (-33, 0, -20): the
+        // seat points under it then fall on the map's sofas.
+        private static bool MapStand(int id, out Vector3 at, out float yaw)
+        {
+            at = Vector3.zero;
+            yaw = 0f;
+            if (id != 3) return false;
+            at = new Vector3(-2.157f, 0f, 2.703f);
+            yaw = 165.15f;
+            return true;
+        }
+
+        // Depth of field in a conversation, from the Explore scene (level8):
+        // camera_env (layers 4, 11, 12, volume layer 1) draws the map with
+        // "Global Volume Camera env" (priority 999, VP_HighADV_env), then
+        // camera_chara (layer 10, volume layer 3) draws the character with
+        // "Global Volume Camera" (priority 999, VP_HighADV) over the map
+        // profile. Values are the overrides of the two profiles in
+        // sharedassets8.assets. Captures use one camera, so only the
+        // character's side is applied.
+        private const string ConversationDof =
+            "{\"character_camera\": {\"camera\": \"camera_chara\", \"volume\": \"Global Volume Camera\", \"profile\": \"VP_HighADV\", \"priority\": 999, \"depth_of_field\": false, \"applied\": true}"
+            + ", \"map_camera\": {\"camera\": \"camera_env\", \"volume\": \"Global Volume Camera env\", \"profile\": \"VP_HighADV_env\", \"priority\": 999, \"depth_of_field\": true"
+            + ", \"focus_mode\": \"FixedDistance\", \"distance\": 2, \"camera_settings\": \"Real\", \"focal_length_real\": 60, \"f_stop\": 20, \"image_sensor_height\": 4"
+            + ", \"foreground_blur\": true, \"foreground_distance\": 0, \"bokeh\": true, \"bokeh_threshold\": 0.3, \"bokeh_intensity\": 0.3, \"max_brightness\": 3, \"max_blur_radius\": 2, \"max_distance\": 0.99"
+            + ", \"applied\": false}}";
         private static int mapId = -1, mapZone = -1, mapCull, makerMask;
         private static bool mapDof;
         private static string mapZoneAsked = "";
@@ -631,7 +680,7 @@ namespace Renkatsu
             int id = FindMap(c.Map);
             if (id < 0) { errors.Add(c.Name + ": unknown map " + c.Map); return; }
             int zone = ZoneOf(c);
-            bool dof = !c.NoDof;
+            bool dof = c.Dof && !c.NoDof;
             mapZoneAsked = c.Zone ?? "";
             mapCull = c.Cull;
             if (id == mapId)
@@ -1717,12 +1766,12 @@ namespace Renkatsu
             var densities = e._fogDensities;
             for (int i = 0; densities != null && i < densities.Length; i++) s.Append(i == 0 ? "" : ", ").Append(F(densities[i]));
             s.Append("]},\n\"depth_of_field\": {\"asked\": ").Append(B(mapDof)).Append(", \"game_setting\": ").Append(B(Manager.Config.GraphicData != null && Manager.Config.GraphicData.DepthOfField));
-            s.Append(", \"values\": \"volume_stack, Beautify depthOfField*\"},\n\"volumes\": [");
+            s.Append(", \"map_profile\": ").Append(B(mapDof)).Append(", \"values\": \"volume_stack, Beautify depthOfField*\", \"conversation\": ").Append(ConversationDof).Append("},\n\"volumes\": [");
             var volumes = e._volumes;
             for (int i = 0; volumes != null && i < volumes.Count; i++)
             {
                 Volume v = volumes[i];
-                s.Append(i == 0 ? "" : ", ").Append(v != null ? "{\"name\": " + Str(v.name) + ", \"profile\": " + Str(v.profileRef != null ? v.profileRef.name : "") + ", \"priority\": " + F(v.priority) + "}" : "null");
+                s.Append(i == 0 ? "" : ", ").Append(v != null ? "{\"name\": " + Str(v.name) + ", \"profile\": " + Str(v.profileRef != null ? v.profileRef.name : "") + ", \"priority\": " + F(v.priority) + ", \"layer\": " + v.gameObject.layer + "}" : "null");
             }
             s.Append("],\n\"reflection_probes\": [");
             first = true;
