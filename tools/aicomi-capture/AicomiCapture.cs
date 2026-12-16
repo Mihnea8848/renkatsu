@@ -98,16 +98,22 @@
 //                         instead of at the origin facing +z (a map's
 //                         origin can be inside furniture). Moving shakes
 //                         hair and clothes: use it on the line that settles.
-//   dof                   on a map: depth of field as the map profile has
-//                         it, which is what the walking camera shows.
-//                         Without it depth of field is off: in a
-//                         conversation the character is drawn by
-//                         camera_chara, whose volume (Global Volume Camera,
-//                         profile VP_HighADV, priority 999) switches it
-//                         off, so the character is never blurred. The
-//                         blur play puts on the map behind her (camera_env,
-//                         VP_HighADV_env) is not drawn; the json lists it.
-//                         nodof is accepted and changes nothing.
+//   onecam                on a map: the earlier way, one camera (the
+//                         maker's, with the walking camera's mask) and the
+//                         map's volume, depth of field off. Without it the
+//                         picture is drawn as a conversation is: through
+//                         Manager.CameraStack's base camera with camera_env
+//                         (the map, its own volume VP_HighADV_env with depth
+//                         of field) and camera_chara (the character, the
+//                         map's volume under VP_HighADV, depth of field off)
+//                         stacked on it; <view>.chara.png is the character's
+//                         layer alone over magenta.
+//   warm=20               draws before the saved one, so Beautify's eased
+//                         focus distance has arrived (20 on the stack, 0
+//                         with onecam)
+//   dof                   with onecam: depth of field as the map profile
+//                         has it, which is what the walking camera shows
+//   nodof                 on the stack: depth of field off in every volume
 //   maps[=methods]        no pictures: writes out/maps.json (map ids, names,
 //                         bundles, camera light per map, the time zones).
 //                         =methods also writes out/methods.txt, the code
@@ -175,7 +181,8 @@ namespace Renkatsu
         public bool HasAt;
         public Vector3 At;
         public float AtYaw;
-        public bool HasLight, HasBg, KeepUi, PoseReloaded, Freeze, FreezeTime, NoDither, Dump, Hdr, NoDof, Dof, Maps, Methods;
+        public bool HasLight, HasBg, KeepUi, PoseReloaded, Freeze, FreezeTime, NoDither, Dump, Hdr, NoDof, Dof, OneCam, Maps, Methods;
+        public int Warm = -1;
         public string Map, Zone;
         public int Cull;
         public Vector3 LightDir, Bg;
@@ -202,6 +209,8 @@ namespace Renkatsu
                     case "hdr": c.Hdr = true; break;
                     case "nodof": c.NoDof = true; break;
                     case "dof": c.Dof = true; break;
+                    case "onecam": c.OneCam = true; break;
+                    case "warm": c.Warm = int.Parse(v); break;
                     case "maps": c.Maps = true; c.Methods = v == "methods"; break;
                     case "map":
                         c.Map = seg[0].Trim(); c.Zone = seg.Length > 1 && seg[1].Trim().Length > 0 ? seg[1].Trim() : null;
@@ -680,7 +689,8 @@ namespace Renkatsu
             int id = FindMap(c.Map);
             if (id < 0) { errors.Add(c.Name + ": unknown map " + c.Map); return; }
             int zone = ZoneOf(c);
-            bool dof = c.Dof && !c.NoDof;
+            bool dof = c.OneCam ? c.Dof && !c.NoDof : !c.NoDof;
+            mapOneCam = c.OneCam;
             mapZoneAsked = c.Zone ?? "";
             mapCull = c.Cull;
             if (id == mapId)
@@ -688,8 +698,12 @@ namespace Renkatsu
                 // Manager.Environment.ChangeTimeZone: lights, ambient, fog
                 // colour, sky and reflection probes of the other time zone.
                 if (zone != mapZone) { Env.ChangeTimeZone(zone); mapZone = zone; }
-                if (OnMap) LightCharacter(maker.MainCamera);
-                if (dof != mapDof) ApplyDof(dof, maker);
+                if (OnMap)
+                {
+                    LightCharacter(maker.MainCamera);
+                    if (mapOneCam) DropRig(); else BuildRig(maker);
+                    ApplyDof(dof, maker);
+                }
                 return;
             }
             if (mapId >= 0)
@@ -732,6 +746,7 @@ namespace Renkatsu
                 makerMask = cam.cullingMask;
                 cam.cullingMask = ExploreCameraMask;
             }
+            if (mapOneCam) DropRig(); else BuildRig(maker);
             ApplyDof(dof, maker);
             AicomiCapture.Logger.LogMessage("on map " + mapId + ", time zone " + mapZone);
         }
@@ -749,8 +764,357 @@ namespace Renkatsu
             Env.Entity.ChangeCullingMode(mapCull);
         }
 
+
+        // ---- The conversation's camera stack ----
+        // In a conversation the game draws through Manager.CameraStack's
+        // base camera with three overlays, added by
+        // CommunicationUI.ChangeCameraStacking: _envCamera (index 0),
+        // _uiCamera (1), _charaCamera (2); CameraStack.LateUpdate copies
+        // the first one's position and rotation to the base camera. The
+        // two cameras and their volumes are rebuilt here with the values
+        // of the Explore scene (level8, Communication/root/
+        // camera_communication): Camera and UniversalAdditionalCameraData
+        // of camera_env and camera_chara, both on layer 5 at the same
+        // place, and the volumes "Global Volume Camera env" (layer 1) and
+        // "Global Volume Camera" (layer 3), global, priority 999, weight 1.
+        // The profiles VP_HighADV_env and VP_HighADV (sharedassets8.assets)
+        // hold one Beautify component each; the tables below are its
+        // overridden parameters, name=value as raw bits (b: bool, i: 32
+        // bit float, int, enum or layer mask). The UI camera is left out.
+        private static GameObject rigRoot;
+        private static Camera rigEnv, rigChara, rigBase;
+        private static Volume rigEnvVolume, rigCharaVolume;
+        private static bool mapOneCam, rigLive;
+        private static string rigNote = "";
+
+        private const string HighAdv =
+            "disabled=b0;compareMode=b0;flipY=b0;hideInSceneView=b0;turboMode=b0;directWrite=b0;"
+            + "ignoreDepthTexture=b0;downsampling=b0;optimizeBuildBeautifyAuto=b0;stripBeautifyTonemapping=b0;"
+            + "stripBeautifyTonemappingACESFitted=b0;stripBeautifyTonemappingAGX=b0;stripBeautifySharpen=b0;"
+            + "stripBeautifyDithering=b0;stripBeautifyEdgeAA=b0;stripBeautifyLUT=b0;stripBeautifyLUT3D=b0;"
+            + "stripBeautifyColorTweaks=b0;stripBeautifyBloom=b0;stripBeautifyLensDirt=b0;"
+            + "stripBeautifyChromaticAberration=b0;stripBeautifyDoF=b0;stripBeautifyDoFTransparentSupport=b0;"
+            + "stripBeautifyEyeAdaptation=b0;stripBeautifyPurkinje=b0;stripBeautifyVignetting=b0;"
+            + "stripBeautifyOutline=b0;stripBeautifyNightVision=b0;stripBeautifyThermalVision=b1;"
+            + "stripBeautifyFrame=b0;optimizeBuildUnityPPSAuto=b0;stripUnityFilmGrain=b0;stripUnityDithering=b0;"
+            + "stripUnityTonemapping=b0;stripUnityBloom=b0;stripUnityChromaticAberration=b0;stripUnityDistortion=b0;"
+            + "stripUnityDebugVariants=b0;antialiasDepthThreshold=i3727c5ac;bloomIntensity=i40400000;"
+            + "bloomThreshold=i3fa00000;bloomMaxBrightness=i3fc00000;bloomDepthAtten=i3c23d70a;"
+            + "bloomNearAtten=i40200000;bloomExclusionLayerMask=i400;bloomAntiflicker=b1;"
+            + "anamorphicFlaresIntensity=i0;anamorphicFlaresMaxBrightness=i0;sunFlaresIntensity=i0;depthOfField=b0;"
+            + "depthOfFieldFocusMode=i2;depthOfFieldDistance=i40a00000;depthOfFieldCameraSettings=i1;"
+            + "depthOfFieldFocalLength=i3dae147b;depthOfFieldFocalLengthReal=i42700000;depthOfFieldFStop=i41a00000;"
+            + "depthOfFieldImageSensorHeight=i40800000;depthOfFieldTransparentSupport=b1;"
+            + "depthOfFieldTransparentLayerMask=i400;depthOfFieldAlphaTestSupport=b1;"
+            + "depthOfFieldAlphaTestLayerMask=i400;depthOfFieldForegroundBlur=b1;depthOfFieldForegroundBlurHQ=b1;"
+            + "depthOfFieldForegroundBlurHQSpread=i40a00000;depthOfFieldForegroundDistance=i42480000;"
+            + "depthOfFieldBokeh=b1;depthOfFieldBokehComposition=i1;depthOfFieldBokehThreshold=i3e99999a;"
+            + "depthOfFieldBokehIntensity=i3e99999a;depthOfFieldDownsampling=i1;depthOfFieldMaxBrightness=i40400000;"
+            + "depthOfFieldMaxBlurRadius=i40000000;depthOfFieldResolutionInvariant=b1;"
+            + "depthOfFieldMaxDistance=i3f7d70a4;eyeAdaptationMinExposure=i3efae148;"
+            + "eyeAdaptationMaxExposure=i424c6666;eyeAdaptationSpeedToLight=i3f800000;"
+            + "eyeAdaptationSpeedToDark=i3f800000;eyeAdaptationMeteringMode=i0;"
+            + "eyeAdaptationMinCameraDistance=i40e00000;outline=b0;blurIntensity=i0;";
+        private const string HighAdvEnv =
+            "disabled=b0;compareMode=b0;flipY=b0;hideInSceneView=b0;turboMode=b0;directWrite=b0;"
+            + "ignoreDepthTexture=b0;downsampling=b0;optimizeBuildBeautifyAuto=b0;stripBeautifyTonemapping=b0;"
+            + "stripBeautifyTonemappingACESFitted=b0;stripBeautifyTonemappingAGX=b0;stripBeautifySharpen=b0;"
+            + "stripBeautifyDithering=b0;stripBeautifyEdgeAA=b0;stripBeautifyLUT=b0;stripBeautifyLUT3D=b0;"
+            + "stripBeautifyColorTweaks=b0;stripBeautifyBloom=b0;stripBeautifyLensDirt=b0;"
+            + "stripBeautifyChromaticAberration=b0;stripBeautifyDoF=b0;stripBeautifyDoFTransparentSupport=b0;"
+            + "stripBeautifyEyeAdaptation=b0;stripBeautifyPurkinje=b0;stripBeautifyVignetting=b0;"
+            + "stripBeautifyOutline=b0;stripBeautifyNightVision=b0;stripBeautifyThermalVision=b1;"
+            + "stripBeautifyFrame=b0;optimizeBuildUnityPPSAuto=b0;stripUnityFilmGrain=b0;stripUnityDithering=b0;"
+            + "stripUnityTonemapping=b0;stripUnityBloom=b0;stripUnityChromaticAberration=b0;stripUnityDistortion=b0;"
+            + "stripUnityDebugVariants=b0;antialiasDepthThreshold=i3727c5ac;bloomIntensity=i40400000;"
+            + "bloomThreshold=i3f99999a;bloomConservativeThreshold=b1;bloomMaxBrightness=i3fa66666;"
+            + "bloomDepthAtten=i41200000;bloomNearAtten=i3f800000;bloomExclusionLayerMask=i400;bloomAntiflicker=b1;"
+            + "anamorphicFlaresIntensity=i0;anamorphicFlaresMaxBrightness=i0;sunFlaresIntensity=i0;depthOfField=b1;"
+            + "depthOfFieldFocusMode=i0;depthOfFieldDistance=i40000000;depthOfFieldCameraSettings=i1;"
+            + "depthOfFieldFocalLength=i3dae147b;depthOfFieldFocalLengthReal=i42700000;depthOfFieldFStop=i41a00000;"
+            + "depthOfFieldImageSensorHeight=i40800000;depthOfFieldTransparentSupport=b1;"
+            + "depthOfFieldTransparentLayerMask=i400;depthOfFieldAlphaTestSupport=b1;"
+            + "depthOfFieldAlphaTestLayerMask=i400;depthOfFieldForegroundBlur=b1;depthOfFieldForegroundBlurHQ=b1;"
+            + "depthOfFieldForegroundBlurHQSpread=i40a00000;depthOfFieldForegroundDistance=i0;depthOfFieldBokeh=b1;"
+            + "depthOfFieldBokehComposition=i1;depthOfFieldBokehThreshold=i3e99999a;"
+            + "depthOfFieldBokehIntensity=i3e99999a;depthOfFieldDownsampling=i1;depthOfFieldMaxBrightness=i40400000;"
+            + "depthOfFieldMaxBlurRadius=i40000000;depthOfFieldResolutionInvariant=b1;"
+            + "depthOfFieldMaxDistance=i3f7d70a4;eyeAdaptationMinExposure=i3efae148;"
+            + "eyeAdaptationMaxExposure=i424c6666;eyeAdaptationSpeedToLight=i3f800000;"
+            + "eyeAdaptationSpeedToDark=i3f800000;eyeAdaptationMeteringMode=i0;"
+            + "eyeAdaptationMinCameraDistance=i40e00000;outline=b0;blurIntensity=i0;";
+
+        private static void BuildRig(HumanCustom maker)
+        {
+            if (rigRoot != null) return;
+            rigRoot = new GameObject("renkatsu camera_communication");
+            SceneManager.MoveGameObjectToScene(rigRoot, maker.gameObject.scene);
+            rigEnv = RigCamera("camera_env", 6160, 10000f, 1 << 1);
+            rigChara = RigCamera("camera_chara", 1024, 1000f, 1 << 3);
+            rigEnvVolume = RigVolume("Global Volume Camera env", 1, "VP_HighADV_env", HighAdvEnv, rigEnv.transform);
+            rigCharaVolume = RigVolume("Global Volume Camera", 3, "VP_HighADV", HighAdv, rigChara.transform);
+            // AC.InstantVolume.Add, the component both volumes carry: the
+            // map then switches their bloom, depth of field and vignette
+            // with the graphics settings, as it does for its own profile.
+            Env.Entity.AddVolume(rigEnvVolume, rigEnvVolume.sharedProfile);
+            Env.Entity.AddVolume(rigCharaVolume, rigCharaVolume.sharedProfile);
+            rigRoot.SetActive(false);
+        }
+
+        private static void DropRig()
+        {
+            if (rigRoot == null) return;
+            try
+            {
+                if (Env.Entity != null)
+                {
+                    Env.Entity.RemoveVolume(rigEnvVolume, rigEnvVolume.sharedProfile);
+                    Env.Entity.RemoveVolume(rigCharaVolume, rigCharaVolume.sharedProfile);
+                }
+            }
+            catch (Exception ex) { errors.Add("camera stack: volumes not removed: " + ex.Message); }
+            Destroy(rigEnvVolume.sharedProfile); Destroy(rigCharaVolume.sharedProfile);
+            Destroy(rigRoot);
+            rigRoot = null; rigEnv = null; rigChara = null; rigEnvVolume = null; rigCharaVolume = null;
+        }
+
+        private static Camera RigCamera(string name, int mask, float far, int volumeMask)
+        {
+            GameObject go = new GameObject(name);
+            go.layer = 5;
+            go.transform.SetParent(rigRoot.transform, false);
+            Camera cam = go.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.Skybox;
+            cam.backgroundColor = new Color(0.19215687f, 0.3019608f, 0.4745098f, 0f);
+            cam.nearClipPlane = 0.3f; cam.farClipPlane = far; cam.fieldOfView = 23f;
+            cam.cullingMask = mask; cam.depth = 0f;
+            cam.allowHDR = true; cam.allowMSAA = true; cam.useOcclusionCulling = true;
+            UniversalAdditionalCameraData d = cam.GetUniversalAdditionalCameraData();
+            d.renderType = CameraRenderType.Overlay;
+            d.renderShadows = true;
+            d.requiresDepthOption = CameraOverrideOption.UsePipelineSettings;
+            d.requiresColorOption = CameraOverrideOption.UsePipelineSettings;
+            d.SetRenderer(0);
+            d.volumeLayerMask = volumeMask;
+            d.volumeTrigger = null;
+            d.renderPostProcessing = true;
+            d.antialiasing = AntialiasingMode.None;
+            d.antialiasingQuality = AntialiasingQuality.High;
+            d.stopNaN = false; d.dithering = false; d.allowXRRendering = true;
+            return cam;
+        }
+
+        private static Volume RigVolume(string name, int layer, string profileName, string table, Transform parent)
+        {
+            GameObject go = new GameObject(name);
+            go.layer = layer;
+            go.transform.SetParent(parent, false);
+            Volume v = go.AddComponent<Volume>();
+            v.isGlobal = true; v.priority = 999f; v.weight = 1f; v.blendDistance = 0f;
+            VolumeProfile p = ScriptableObject.CreateInstance(Il2CppInterop.Runtime.Il2CppType.Of<VolumeProfile>()).Cast<VolumeProfile>();
+            p.name = profileName;
+            VolumeComponent comp = p.Add(Il2CppInterop.Runtime.Il2CppType.Of<global::Beautify.Universal.Beautify>(), false);
+            comp.active = true;
+            Il2CppType type = comp.GetIl2CppType();
+            int set = 0;
+            foreach (string entry in table.Split(';'))
+            {
+                if (entry.Length == 0) continue;
+                int eq = entry.IndexOf('=');
+                string field = entry.Substring(0, eq);
+                Il2CppSystem.Reflection.FieldInfo info = type.GetField(field, Il2CppFlags.Public | Il2CppFlags.Instance);
+                Il2CppSystem.Object boxed = info != null ? info.GetValue(comp) : null;
+                VolumeParameter prm = boxed != null ? boxed.TryCast<VolumeParameter>() : null;
+                IntPtr value = prm != null ? Il2CppInterop.Runtime.IL2CPP.GetIl2CppField(Il2CppInterop.Runtime.IL2CPP.il2cpp_object_get_class(prm.Pointer), "m_Value") : IntPtr.Zero;
+                if (value == IntPtr.Zero) { errors.Add(profileName + ": no parameter " + field); continue; }
+                int offset = (int)Il2CppInterop.Runtime.IL2CPP.il2cpp_field_get_offset(value);
+                uint bits = Convert.ToUInt32(entry.Substring(eq + 2), 16);
+                if (entry[eq + 1] == 'b') Marshal.WriteByte(prm.Pointer, offset, (byte)bits);
+                else Marshal.WriteInt32(prm.Pointer, offset, unchecked((int)bits));
+                prm.overrideState = true;
+                set++;
+            }
+            v.sharedProfile = p;
+            AicomiCapture.Logger.LogMessage(profileName + ": " + set + " overrides");
+            return v;
+        }
+
+        // What the cameras stacked and switched before a stacked picture,
+        // to put back after it.
+        private static readonly List<Camera> rigStackOff = new List<Camera>();
+        private static readonly List<Volume> rigVolumesOff = new List<Volume>();
+        private static Vector3 rigBasePos;
+        private static Quaternion rigBaseRot;
+        private static float rigScaleWas;
+        private static bool rigSwitcherWas, rigSwitcherObjectWas, rigAdded;
+
+        private static bool RigOn()
+        {
+            rigNote = "";
+            global::Manager.CameraStack stack = SingletonInitializer<global::Manager.CameraStack>._instance;
+            rigBase = stack != null ? stack.BaseCamera : null;
+            if (rigBase == null) { errors.Add("camera stack: no base camera, one camera used"); return false; }
+            UniversalAdditionalCameraData baseData = rigBase.GetUniversalAdditionalCameraData();
+            rigStackOff.Clear();
+            if (baseData.cameraStack != null)
+                foreach (Camera stacked in baseData.cameraStack)
+                    if (stacked != null && stacked.enabled) { stacked.enabled = false; rigStackOff.Add(stacked); rigNote += "stacked before: " + stacked.name + "; "; }
+            rigBasePos = rigBase.transform.position; rigBaseRot = rigBase.transform.rotation;
+            // The maker's own volume is not there in play.
+            rigVolumesOff.Clear();
+            foreach (Volume v in FindObjectsOfType<Volume>())
+                if (v.enabled && v.gameObject.scene.handle == rigRoot.scene.handle) { v.enabled = false; rigVolumesOff.Add(v); rigNote += "volume off: " + v.name + "; "; }
+            rigRoot.SetActive(true);
+            bool env = stack.Add(rigEnv, 0), chara = stack.Add(rigChara, 2);
+            rigAdded = true;
+            if (!env || !chara) rigNote += "CameraStack.Add returned " + env + ", " + chara + "; ";
+            // CommunicationUI.Open: SetActiveAntialiasingSwitcher(true),
+            // which sets the pipeline's render scale for the graphics
+            // setting's anti-aliasing mode.
+            rigScaleWas = UniversalRenderPipeline.asset.renderScale;
+            try
+            {
+                var switcher = stack._antiAliasingSwitcher;
+                if (switcher != null)
+                {
+                    rigSwitcherWas = switcher.enabled; rigSwitcherObjectWas = switcher.gameObject.activeSelf;
+                    stack.SetActiveAntialiasingSwitcher(true);
+                }
+                else rigNote += "no anti-aliasing switcher; ";
+            }
+            catch (Exception ex) { rigNote += "anti-aliasing switcher: " + ex.Message + "; "; }
+            rigLive = true;
+            return true;
+        }
+
+        private static void RigOff()
+        {
+            if (!rigAdded) return;
+            rigAdded = false; rigLive = false;
+            global::Manager.CameraStack stack = SingletonInitializer<global::Manager.CameraStack>._instance;
+            try
+            {
+                stack.Remove(rigEnv); stack.Remove(rigChara);
+                var switcher = stack._antiAliasingSwitcher;
+                if (switcher != null)
+                {
+                    if (switcher.gameObject.activeSelf != rigSwitcherObjectWas) switcher.gameObject.SetActive(rigSwitcherObjectWas);
+                    if (switcher.enabled != rigSwitcherWas) switcher.enabled = rigSwitcherWas;
+                }
+            }
+            catch (Exception ex) { errors.Add("camera stack: not fully restored: " + ex.Message); }
+            UniversalRenderPipeline.asset.renderScale = rigScaleWas;
+            foreach (Camera stacked in rigStackOff) stacked.enabled = true;
+            rigStackOff.Clear();
+            foreach (Volume v in rigVolumesOff) if (v != null) v.enabled = true;
+            rigVolumesOff.Clear();
+            if (rigBase != null) rigBase.transform.SetPositionAndRotation(rigBasePos, rigBaseRot);
+            if (rigRoot != null) rigRoot.SetActive(false);
+        }
+
+        private static string CameraJson(Camera cam)
+        {
+            UniversalAdditionalCameraData d = cam.GetUniversalAdditionalCameraData();
+            StringBuilder s = new StringBuilder("{\"name\": ").Append(Str(cam.name)).Append(", \"layer\": ").Append(cam.gameObject.layer);
+            s.Append(", \"active\": ").Append(B(cam.gameObject.activeInHierarchy)).Append(", \"enabled\": ").Append(B(cam.enabled));
+            s.Append(", \"clear\": ").Append(Str(cam.clearFlags.ToString())).Append(", \"culling_mask\": ").Append(cam.cullingMask);
+            s.Append(", \"fov\": ").Append(F(cam.fieldOfView)).Append(", \"near\": ").Append(F(cam.nearClipPlane)).Append(", \"far\": ").Append(F(cam.farClipPlane));
+            s.Append(", \"depth\": ").Append(F(cam.depth)).Append(", \"hdr\": ").Append(B(cam.allowHDR)).Append(", \"msaa\": ").Append(B(cam.allowMSAA));
+            s.Append(", \"position\": ").Append(V(cam.transform.position)).Append(", \"rotation\": ").Append(Q(cam.transform.rotation));
+            s.Append(", \"render_type\": ").Append(Str(d.renderType.ToString())).Append(", \"post_processing\": ").Append(B(d.renderPostProcessing));
+            s.Append(", \"antialiasing\": ").Append(Str(d.antialiasing.ToString())).Append(", \"antialiasing_quality\": ").Append(Str(d.antialiasingQuality.ToString()));
+            s.Append(", \"stop_nan\": ").Append(B(d.stopNaN)).Append(", \"dithering\": ").Append(B(d.dithering)).Append(", \"clear_depth\": ").Append(B(d.clearDepth));
+            s.Append(", \"shadows\": ").Append(B(d.renderShadows)).Append(", \"depth_texture\": ").Append(Str(d.requiresDepthOption.ToString()));
+            s.Append(", \"opaque_texture\": ").Append(Str(d.requiresColorOption.ToString())).Append(", \"volume_mask\": ").Append(d.volumeLayerMask.value);
+            s.Append(", \"volume_trigger\": ").Append(Str(d.volumeTrigger != null ? d.volumeTrigger.name : ""));
+            s.Append(", \"renderer\": ").Append(Str(d.scriptableRenderer != null ? d.scriptableRenderer.GetIl2CppType().Name : "")).Append(", \"features\": [");
+            bool first = true;
+            if (d.scriptableRenderer != null)
+                foreach (ScriptableRendererFeature f in d.scriptableRenderer.rendererFeatures)
+                {
+                    if (f == null) continue;
+                    s.Append(first ? "" : ", ").Append(Str(f.name + (f.isActive ? "" : " (off)")));
+                    first = false;
+                }
+            s.Append("], \"stack\": [");
+            first = true;
+            if (d.renderType == CameraRenderType.Base && d.cameraStack != null)
+                foreach (Camera stacked in d.cameraStack)
+                {
+                    if (stacked == null) continue;
+                    s.Append(first ? "" : ", ").Append(Str(stacked.name + (stacked.isActiveAndEnabled ? "" : " (off)")));
+                    first = false;
+                }
+            return s.Append("]").ToString();
+        }
+
+        // The blend of volumes a camera gets (URP updates it per camera of
+        // a stack, from that camera's volume layer mask and trigger).
+        private static string StackJson(Camera cam, UniversalAdditionalCameraData data)
+        {
+            StringBuilder s = new StringBuilder("[");
+            VolumeManager.instance.Update(data.volumeTrigger != null ? data.volumeTrigger : cam.transform, data.volumeLayerMask);
+            var stack = VolumeManager.instance.stack.components.GetEnumerator();
+            bool first = true;
+            while (stack.MoveNext())
+            {
+                s.Append(first ? "\n" : ",\n").Append(Component(stack.Current.Value, false));
+                first = false;
+            }
+            return s.Append("]").ToString();
+        }
+
+        // The settings of the Beautify renderer feature: which cameras it
+        // runs for is decided there.
+        private static string FeatureJson(Camera cam)
+        {
+            StringBuilder s = new StringBuilder("{");
+            UniversalAdditionalCameraData d = cam.GetUniversalAdditionalCameraData();
+            bool first = true;
+            if (d.scriptableRenderer != null)
+                foreach (ScriptableRendererFeature f in d.scriptableRenderer.rendererFeatures)
+                {
+                    if (f == null || !f.GetIl2CppType().Name.Contains("Beautify")) continue;
+                    Il2CppType type = f.GetIl2CppType();
+                    s.Append("\"type\": ").Append(Str(type.FullName));
+                    foreach (Il2CppSystem.Reflection.FieldInfo field in type.GetFields(Il2CppFlags.Public | Il2CppFlags.NonPublic | Il2CppFlags.Instance))
+                    {
+                        Il2CppType ft = field.FieldType;
+                        if (!ft.IsPrimitive && !ft.IsEnum && ft.FullName != "UnityEngine.LayerMask" && ft.FullName != "UnityEngine.Rendering.Universal.RenderPassEvent") continue;
+                        Il2CppSystem.Object boxed = field.GetValue(f);
+                        string text = boxed != null ? boxed.ToString() : "";
+                        if (ft.FullName == "UnityEngine.LayerMask" && boxed != null) text = boxed.Unbox<LayerMask>().value.ToString(CultureInfo.InvariantCulture);
+                        s.Append(", ").Append(Str(field.Name)).Append(": ").Append(Str(text));
+                    }
+                    first = false;
+                    break;
+                }
+            if (first) s.Append("\"type\": \"\"");
+            return s.Append("}").ToString();
+        }
+
+        private static string RigJson(int warm)
+        {
+            StringBuilder s = new StringBuilder("\"camera_stack\": {\"mode\": ").Append(Str(rigLive ? "stack" : "one_camera"));
+            if (!rigLive) return s.Append(", \"note\": \"the maker's camera with the Explore walking camera's mask and the map's volume\"}").ToString();
+            s.Append(", \"source\": \"CommunicationUI.ChangeCameraStacking, Manager.CameraStack; level8 camera_communication; sharedassets8 VP_HighADV, VP_HighADV_env\"");
+            s.Append(", \"left_out\": \"index 1, the conversation's UI camera\", \"note\": ").Append(Str(rigNote));
+            s.Append(", \"render_scale\": ").Append(F(UniversalRenderPipeline.asset.renderScale)).Append(", \"render_scale_before\": ").Append(F(rigScaleWas));
+            s.Append(", \"warm_draws\": ").Append(warm);
+            s.Append(",\n\"base\": ").Append(CameraJson(rigBase)).Append("}");
+            s.Append(",\n\"map_camera\": ").Append(CameraJson(rigEnv)).Append(", \"volume\": {\"name\": ").Append(Str(rigEnvVolume.name)).Append(", \"layer\": ").Append(rigEnvVolume.gameObject.layer);
+            s.Append(", \"priority\": ").Append(F(rigEnvVolume.priority)).Append(", \"profile\": ").Append(Str(rigEnvVolume.sharedProfile.name)).Append("}");
+            s.Append(", \"volume_stack\": ").Append(StackJson(rigEnv, rigEnv.GetUniversalAdditionalCameraData())).Append("}");
+            s.Append(",\n\"character_camera\": ").Append(CameraJson(rigChara)).Append(", \"volume\": {\"name\": ").Append(Str(rigCharaVolume.name)).Append(", \"layer\": ").Append(rigCharaVolume.gameObject.layer);
+            s.Append(", \"priority\": ").Append(F(rigCharaVolume.priority)).Append(", \"profile\": ").Append(Str(rigCharaVolume.sharedProfile.name)).Append("}");
+            s.Append(", \"volume_stack\": \"the top-level volume_stack\"}");
+            s.Append(",\n\"beautify_feature\": ").Append(FeatureJson(rigChara)).Append("}");
+            return s.ToString();
+        }
+
         private static void LeaveMap(HumanCustom maker)
         {
+            DropRig();
             Scene own = maker.gameObject.scene;
             Scene map = Env.Entity != null ? Env.Entity.gameObject.scene : own;
             if (own.IsValid()) SceneManager.SetActiveScene(own);
@@ -857,7 +1221,8 @@ namespace Renkatsu
                 {
                     IntPtr image = Il2CppInterop.Runtime.IL2CPP.il2cpp_assembly_get_image(assemblies[a]);
                     string imageName = Marshal.PtrToStringAnsi(Il2CppInterop.Runtime.IL2CPP.il2cpp_image_get_name(image));
-                    if (imageName != "Assembly-CSharp.dll" && imageName != "ILGLib.dll" && imageName != "UnityEngine.CoreModule.dll") continue;
+                    if (imageName != "Assembly-CSharp.dll" && imageName != "ILGLib.dll" && imageName != "UnityEngine.CoreModule.dll"
+                        && imageName != "Unity.RenderPipelines.Universal.Runtime.dll" && imageName != "Unity.RenderPipelines.Core.Runtime.dll") continue;
                     uint classes = Il2CppInterop.Runtime.IL2CPP.il2cpp_image_get_class_count(image);
                     for (uint k = 0; k < classes; k++)
                     {
@@ -947,6 +1312,11 @@ namespace Renkatsu
             AicomiCapture.Logger.LogMessage(on ? "freeze: physics stopped, " + frozen.Count + " components off" + (time ? ", game time stopped" : "") : "freeze: released");
         }
 
+        private static List<UniversalAdditionalCameraData> rigPosts;
+        private static List<bool> rigPostWas, rigDitherWas;
+        private static int shootWarm;
+        private const int StackWarm = 20;
+
         private static void Shoot(Case c)
         {
             HumanCustom maker = SingletonInitializer<HumanCustom>._instance;
@@ -984,16 +1354,43 @@ namespace Renkatsu
             bool onMap = OnMap;
             if (onMap) LightCharacter(cam);
             Light key = KeyLight();
-            Quaternion keyRot = key != null ? key.transform.rotation : Quaternion.identity;
+            // Local: on a map the light hangs under an object that follows the
+            // camera, so a world rotation put back while that object is still
+            // at a view's place would turn the light for every later line.
+            Quaternion keyRot = key != null ? key.transform.localRotation : Quaternion.identity;
             float keyPower = key != null ? key.intensity : 0f;
             Place(c, human, cam, aspect);
+            // On a map the picture goes through the conversation's camera
+            // stack unless the line says onecam.
+            bool stacked = false;
+            var posts = new List<UniversalAdditionalCameraData>();
             try
             {
+                stacked = onMap && !mapOneCam && rigRoot != null && RigOn();
+                // Beautify eases its focus distance towards the profile's on
+                // every draw (BeautifyRenderPass.UpdateDepthOfFieldData: lerp
+                // by focus speed x Time.unscaledDeltaTime x 30, at most 1), so
+                // a first draw is out of focus. Play reaches the profile's
+                // distance within a few frames; 20 draws get as close as
+                // the picture can show.
+                int warm = c.Warm >= 0 ? c.Warm : stacked ? StackWarm : 0;
+                shootWarm = warm;
+                posts.Add(data);
+                if (stacked)
+                {
+                    posts.Add(rigBase.GetUniversalAdditionalCameraData());
+                    posts.Add(rigEnv.GetUniversalAdditionalCameraData());
+                    posts.Add(rigChara.GetUniversalAdditionalCameraData());
+                }
+                var postWas = new List<bool>();
+                var ditherWas = new List<bool>();
+                foreach (UniversalAdditionalCameraData d in posts) { postWas.Add(d.renderPostProcessing); ditherWas.Add(d.dithering); }
+                rigPosts = posts; rigPostWas = postWas; rigDitherWas = ditherWas;
                 if (data.cameraStack != null)
-                    foreach (Camera stacked in data.cameraStack)
-                        if (stacked != null && stacked.enabled) { stacked.enabled = false; stackOff.Add(stacked); }
+                    foreach (Camera inStack in data.cameraStack)
+                        if (inStack != null && inStack.enabled) { inStack.enabled = false; stackOff.Add(inStack); }
                 if (!c.KeepUi) cam.cullingMask = mask & ~(1 << UiLayer);
-                if (c.NoDither) data.dithering = false;
+                if (c.NoDither) foreach (UniversalAdditionalCameraData d in posts) d.dithering = false;
                 if (c.HasBg && !onMap) { cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(c.Bg.x, c.Bg.y, c.Bg.z, 1f); }
                 if (key != null && c.LightPower >= 0f) key.intensity = c.LightPower;
                 // Each view is placed and drawn inside this one call, so the
@@ -1013,21 +1410,51 @@ namespace Renkatsu
                     cam.aspect = aspect;
                     v.WorldToCamera = cam.worldToCameraMatrix; v.Projection = cam.projectionMatrix;
                     cam.ResetAspect();
+                    Camera draw = cam;
+                    if (stacked)
+                    {
+                        // Both cameras sit at one place in the scene; the
+                        // base camera gets the same (CameraStack.LateUpdate).
+                        rigRoot.transform.SetPositionAndRotation(v.Position, v.Rotation);
+                        rigBase.transform.SetPositionAndRotation(v.Position, v.Rotation);
+                        rigEnv.fieldOfView = v.Fov; rigChara.fieldOfView = v.Fov;
+                        rigChara.aspect = aspect;
+                        v.WorldToCamera = rigChara.worldToCameraMatrix; v.Projection = rigChara.projectionMatrix;
+                        rigChara.ResetAspect();
+                        draw = rigBase;
+                    }
 
                     string shot = outBase + "." + v.Name;
-                    Render(cam, c, msaa, shot + ".game.png");
-                    if (c.Hdr) RenderHdr(cam, c, msaa, shot + ".game.rgbah");
-                    data.renderPostProcessing = false;
-                    Render(cam, c, msaa, shot + ".nopost.png");
-                    if (c.Hdr) RenderHdr(cam, c, msaa, shot + ".nopost.rgbah");
-                    foreach (ScriptableRendererFeature f in data.scriptableRenderer.rendererFeatures)
+                    for (int i = 0; i < warm; i++) Render(draw, c, msaa, null);
+                    Render(draw, c, msaa, shot + ".game.png");
+                    if (c.Hdr) RenderHdr(draw, c, msaa, shot + ".game.rgbah");
+                    foreach (UniversalAdditionalCameraData d in posts) d.renderPostProcessing = false;
+                    Render(draw, c, msaa, shot + ".nopost.png");
+                    if (c.Hdr) RenderHdr(draw, c, msaa, shot + ".nopost.rgbah");
+                    foreach (UniversalAdditionalCameraData d in posts)
                     {
-                        if (f != null && f.isActive) { f.SetActive(false); off.Add(f); }
+                        if (d.scriptableRenderer == null) continue;
+                        foreach (ScriptableRendererFeature f in d.scriptableRenderer.rendererFeatures)
+                        {
+                            if (f != null && f.isActive) { f.SetActive(false); off.Add(f); }
+                        }
                     }
-                    Render(cam, c, msaa, shot + ".plain.png");
+                    Render(draw, c, msaa, shot + ".plain.png");
                     foreach (ScriptableRendererFeature f in off) f.SetActive(true);
                     off.Clear();
-                    data.renderPostProcessing = post;
+                    if (stacked)
+                    {
+                        // The character camera's layer alone, without
+                        // post-processing, over magenta: tells which pixels
+                        // of the picture are the character.
+                        CameraClearFlags baseClear = rigBase.clearFlags; Color baseColor = rigBase.backgroundColor;
+                        rigEnv.enabled = false;
+                        rigBase.clearFlags = CameraClearFlags.SolidColor; rigBase.backgroundColor = new Color(1f, 0f, 1f, 1f);
+                        Render(draw, c, 1, shot + ".chara.png");
+                        rigBase.clearFlags = baseClear; rigBase.backgroundColor = baseColor;
+                        rigEnv.enabled = true;
+                    }
+                    for (int i = 0; i < posts.Count; i++) posts[i].renderPostProcessing = postWas[i];
                 }
                 // Written last, with post-processing and features back on, so
                 // the shader globals are those of the last game picture's set-up.
@@ -1042,12 +1469,20 @@ namespace Renkatsu
             finally
             {
                 foreach (ScriptableRendererFeature f in off) f.SetActive(true);
-                foreach (Camera stacked in stackOff) stacked.enabled = true;
+                foreach (Camera stackedCamera in stackOff) stackedCamera.enabled = true;
                 data.renderPostProcessing = post;
                 data.dithering = dither;
+                if (rigPosts != null)
+                    for (int i = 0; i < rigPosts.Count && i < rigPostWas.Count; i++)
+                    {
+                        if (rigPosts[i] == null) continue;
+                        rigPosts[i].renderPostProcessing = rigPostWas[i]; rigPosts[i].dithering = rigDitherWas[i];
+                    }
+                rigPosts = null;
+                RigOff();
                 cam.clearFlags = clear; cam.backgroundColor = background;
                 cam.cullingMask = mask; cam.fieldOfView = fov; t.position = pos; t.rotation = rot;
-                if (key != null) { key.transform.rotation = keyRot; key.intensity = keyPower; }
+                if (key != null) { key.transform.localRotation = keyRot; key.intensity = keyPower; }
                 if (onMap && Env.CameraLight != null) Env.CameraLight.Update();
             }
         }
@@ -1220,6 +1655,7 @@ namespace Renkatsu
             {
                 cam.targetTexture = rt;
                 cam.Render();
+                if (path == null) return;
                 Graphics.Blit(rt, ldr);
                 RenderTexture.active = ldr;
                 tex.ReadPixels(new Rect(0, 0, c.Width, c.Height), 0, 0, false);
@@ -1642,16 +2078,9 @@ namespace Renkatsu
                 s.Append("]}");
                 first = false;
             }
-            s.Append("],\n\"volume_stack\": [");
-            VolumeManager.instance.Update(data.volumeTrigger != null ? data.volumeTrigger : cam.transform, data.volumeLayerMask);
-            var stack = VolumeManager.instance.stack.components.GetEnumerator();
-            first = true;
-            while (stack.MoveNext())
-            {
-                s.Append(first ? "\n" : ",\n").Append(Component(stack.Current.Value, false));
-                first = false;
-            }
-            s.Append("],\n\"characters\": [");
+            // On a stacked map picture: the character camera's blend.
+            s.Append("],\n\"volume_stack\": ").Append(rigLive ? StackJson(rigChara, rigChara.GetUniversalAdditionalCameraData()) : StackJson(cam, data));
+            s.Append(",\n\"characters\": [");
             for (int i = 0; i < Human._list.Count; i++)
             {
                 s.Append(i == 0 ? "\n" : ",\n").Append(Character(Human._list[i]));
@@ -1700,6 +2129,7 @@ namespace Renkatsu
             s.Append(", \"time_zone\": ").Append(mapZone).Append(", \"time_zone_name\": ").Append(Str(((global::AC.User.TimeZones)mapZone).ToString()));
             s.Append(", \"time_zone_asked\": ").Append(Str(mapZoneAsked)).Append(", \"entity_time_zone\": ").Append(e.TimeZone);
             s.Append(", \"mode\": ").Append(Env.Mode);
+            s.Append(",\n").Append(RigJson(shootWarm));
             s.Append(", \"character_at\": ").Append(V(Human._list.Count > 0 ? Human._list[0].transform.position : Vector3.zero));
             s.Append(", \"camera_mask\": ").Append(cam.cullingMask).Append(", \"camera_mask_source\": \"level8 ExploreScene Camera\"");
             s.Append(", \"maker_light\": ");
@@ -1766,7 +2196,7 @@ namespace Renkatsu
             var densities = e._fogDensities;
             for (int i = 0; densities != null && i < densities.Length; i++) s.Append(i == 0 ? "" : ", ").Append(F(densities[i]));
             s.Append("]},\n\"depth_of_field\": {\"asked\": ").Append(B(mapDof)).Append(", \"game_setting\": ").Append(B(Manager.Config.GraphicData != null && Manager.Config.GraphicData.DepthOfField));
-            s.Append(", \"map_profile\": ").Append(B(mapDof)).Append(", \"values\": \"volume_stack, Beautify depthOfField*\", \"conversation\": ").Append(ConversationDof).Append("},\n\"volumes\": [");
+            s.Append(", \"map_profile\": ").Append(B(mapDof)).Append(", \"values\": \"volume_stack, Beautify depthOfField*\", \"conversation\": ").Append(ConversationDof.Replace("\"applied\": false", "\"applied\": " + B(rigLive))).Append("},\n\"volumes\": [");
             var volumes = e._volumes;
             for (int i = 0; volumes != null && i < volumes.Count; i++)
             {
