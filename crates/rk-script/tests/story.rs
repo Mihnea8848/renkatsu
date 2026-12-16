@@ -67,6 +67,7 @@ fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) 
                 story.reply(reply);
             }
             Event::RolledBack => out.push("rolled back".into()),
+            Event::Saved(_) | Event::Loaded { .. } => unreachable!("no saves here"),
             Event::Ended { commands } => {
                 show(commands, &mut out);
                 out.push("ended".into());

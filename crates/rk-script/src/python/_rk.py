@@ -15,9 +15,14 @@ moved the same way.
 import ast
 import sys
 import traceback
+import threading
 import types
 
 import _rk_wrap
+
+# Held while sys.modules names a story's stores: making a store, and
+# pickling, which finds classes through sys.modules.
+store_modules_lock = threading.RLock()
 
 # The names of the script files that code was compiled from, to tell
 # script frames apart from library frames in a traceback.
@@ -62,7 +67,8 @@ def new_store(name):
     keeps its variables."""
     store = types.ModuleType(name)
     store.__dict__["__builtins__"] = __builtins__
-    sys.modules[name] = store
+    with store_modules_lock:
+        sys.modules[name] = store
     return store
 
 

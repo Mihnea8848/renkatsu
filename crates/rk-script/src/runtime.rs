@@ -25,12 +25,13 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use pyo3::prelude::*;
-use pyo3::types::{PyCFunction, PyList, PyModule, PyTuple};
+use pyo3::types::{PyBytes, PyCFunction, PyList, PyModule, PyTuple};
 
 use crate::ast::{Arguments, NodeId, NodeKind, ParamKind, Signature, Value};
 use crate::ids::StmtId;
 use crate::lexer::PyExpr;
 use crate::py::{rollback_error, stop_error, PyError, PyFailure, PyRuntime};
+use crate::save::{SaveFile, SaveMeta};
 use crate::script::Script;
 
 /// Something the host shows. It is sent with the next interaction.
@@ -70,6 +71,14 @@ pub enum Event {
     /// The story went back. What was shown since is gone: the host clears
     /// its view, and the next interaction's commands show it again.
     RolledBack,
+    /// The answer to [`Reply::Save`]: the save file, or why it could not
+    /// be made (a store variable that can not be pickled, say). The story
+    /// still waits for its reply.
+    Saved(Result<Vec<u8>, String>),
+    /// A loaded story found where to go on. Anything but
+    /// [`LoadFallback::Exact`] means the script changed since the save:
+    /// tell the player.
+    Loaded { fallback: LoadFallback },
     /// The game ended.
     Ended { commands: Vec<Command> },
     /// An error in the script stopped the story.
@@ -84,8 +93,31 @@ pub enum Reply {
     /// Goes back to the last checkpoint, as the player's rollback does.
     /// When there is nowhere to go, the same interaction comes again.
     Rollback,
+    /// Makes a save of the story as it is now; [`Event::Saved`] brings it.
+    /// The story then waits for another reply.
+    Save,
     /// Ends the story.
     Stop,
+}
+
+/// Where a loaded story goes on, when its statement is gone from the
+/// script.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadFallback {
+    /// At the statement it was saved in.
+    Exact,
+    /// At the newest earlier place in its rollback log that still exists.
+    Earlier,
+    /// At the start of the label it was saved in.
+    LabelStart,
+    /// At the project's `config.load_failed_label`.
+    FailedLabel,
+}
+
+/// How a story starts.
+enum Start {
+    New,
+    Load(SaveFile),
 }
 
 /// A running story, seen from the host.
@@ -98,11 +130,22 @@ pub struct Story {
 impl Story {
     /// Starts a new game of `script` on a new thread.
     pub fn start(script: Arc<Script>) -> Story {
+        Story::spawn(script, Start::New)
+    }
+
+    /// Loads a save of `script` on a new thread. The first event is
+    /// [`Event::Loaded`], or [`Event::Failed`] if the save does not load.
+    /// The error is for a file that is not a save at all.
+    pub fn load(script: Arc<Script>, save: &[u8]) -> Result<Story, String> {
+        Ok(Story::spawn(script, Start::Load(SaveFile::from_bytes(save)?)))
+    }
+
+    fn spawn(script: Arc<Script>, start: Start) -> Story {
         let (events_tx, events) = channel();
         let (replies, replies_rx) = channel();
         let thread = std::thread::Builder::new()
             .name("story".into())
-            .spawn(move || story_thread(script, events_tx, replies_rx))
+            .spawn(move || story_thread(script, events_tx, replies_rx, start))
             .expect("could not start the story thread");
         Story {
             events,
@@ -192,18 +235,53 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
         let Some(replies) = replies else {
             return Err(stop_error(py));
         };
-        match py.detach(move || replies.lock().unwrap().recv()) {
-            Ok(Reply::Stop) | Err(_) => return Err(stop_error(py)),
-            Ok(Reply::Rollback) => {
-                let renpy = py.import("renpy")?;
-                if renpy.getattr("can_rollback")?.call0()?.is_truthy()? {
-                    return Err(rollback_error(py));
+        loop {
+            let replies = replies.clone();
+            match py.detach(move || replies.lock().unwrap().recv()) {
+                Ok(Reply::Stop) | Err(_) => return Err(stop_error(py)),
+                Ok(Reply::Save) => {
+                    let save = make_save(py);
+                    with_host(|h| h.events.send(Event::Saved(save)))?.ok();
                 }
-                // Nowhere to go back to: ask again.
+                Ok(Reply::Rollback) => {
+                    let renpy = py.import("renpy")?;
+                    if renpy.getattr("can_rollback")?.call0()?.is_truthy()? {
+                        return Err(rollback_error(py));
+                    }
+                    // Nowhere to go back to: ask again.
+                    break;
+                }
+                Ok(reply) => return Ok(reply),
             }
-            Ok(reply) => return Ok(reply),
         }
     }
+}
+
+/// A save of the story waiting on this thread.
+fn make_save(py: Python<'_>) -> Result<Vec<u8>, String> {
+    let state: Vec<u8> = py
+        .import("renpy")
+        .and_then(|r| r.getattr("_save"))
+        .and_then(|f| f.call0())
+        .and_then(|b| b.extract())
+        .map_err(|e| format!("The game could not be saved: {e}"))?;
+    let (statement, line) = with_host(|h| {
+        let line = h
+            .script
+            .node(&h.at)
+            .map(|n| h.script.ast.get(n).loc.text.to_string())
+            .unwrap_or_default();
+        (h.at.clone(), line)
+    })
+    .map_err(|e| e.to_string())?;
+    let python = py.version_info();
+    let meta = SaveMeta {
+        statement,
+        line,
+        renkatsu: env!("CARGO_PKG_VERSION").into(),
+        python: format!("{}.{}.{}", python.major, python.minor, python.patch),
+    };
+    Ok(SaveFile { meta, state }.to_bytes())
 }
 
 /// The `_rk_host` module: what `renpy` calls to reach the host.
@@ -281,7 +359,7 @@ pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
     Ok(())
 }
 
-fn story_thread(script: Arc<Script>, events: Sender<Event>, replies: Receiver<Reply>) {
+fn story_thread(script: Arc<Script>, events: Sender<Event>, replies: Receiver<Reply>, start: Start) {
     HOST.set(Some(Host {
         script: script.clone(),
         events: events.clone(),
@@ -312,7 +390,10 @@ fn story_thread(script: Arc<Script>, events: Sender<Event>, replies: Receiver<Re
         defaults: Vec::new(),
         init_phase: false,
     };
-    let result = runner.init().and_then(|()| runner.new_game());
+    let result = runner.init().and_then(|()| match start {
+        Start::New => runner.new_game(),
+        Start::Load(save) => runner.load_game(save),
+    });
     let commands = take_commands();
     let event = match result {
         Ok(()) => Some(Event::Ended { commands }),
@@ -386,22 +467,85 @@ impl Runner {
         Ok(())
     }
 
-    fn new_game(&mut self) -> Result<(), PyError> {
+    /// Runs the default statements. At the start of a game all of them;
+    /// after a load, those that have not run (new in the script).
+    fn defaults(&mut self, start: bool) -> Result<(), PyError> {
         let script = self.script.clone();
         for &id in &self.defaults.clone() {
             let NodeKind::Default { store, name, expr } = &script.ast.get(id).kind else {
                 continue;
             };
             self.rt.with(&expr.file, expr.line, |py| {
-                let value = self.rt.eval_in(py, expr)?;
                 let namespace = self.rt.namespace(py, store)?;
-                self.rt
-                    .renpy(py)?
-                    .getattr("_set_default")?
-                    .call1((namespace, name, value))?;
+                let renpy = self.rt.renpy(py)?;
+                if !start
+                    && !renpy
+                        .getattr("_needs_default")?
+                        .call1((&namespace, name))?
+                        .is_truthy()?
+                {
+                    return Ok(());
+                }
+                let value = self.rt.eval_in(py, expr)?;
+                renpy.getattr("_set_default")?.call1((namespace, name, value))?;
                 Ok(())
             })?;
         }
+        Ok(())
+    }
+
+    /// Goes on from a save.
+    fn load_game(&mut self, save: SaveFile) -> Result<(), PyError> {
+        let script = self.script.clone();
+        let file = script.files.first().map(|f| f.name.to_string()).unwrap_or_default();
+        let (how, (current, stack)): (String, (String, Vec<Option<String>>)) = self.rt.with(&file, 0, |py| {
+            let state = PyBytes::new(py, &save.state);
+            self.rt
+                .renpy(py)?
+                .getattr("_load")?
+                .call1((state, save.meta.statement.as_str()))?
+                .extract()
+        })?;
+        let fallback = match how.as_str() {
+            "exact" => LoadFallback::Exact,
+            "earlier" => LoadFallback::Earlier,
+            "label" => LoadFallback::LabelStart,
+            _ => LoadFallback::FailedLabel,
+        };
+        let current = script.node(&StmtId::new(&current)).ok_or_else(|| {
+            PyError::Failure(PyFailure {
+                file: file.clone(),
+                line: 0,
+                message: format!("The save goes on at {current}, which is not in the script."),
+                traceback: String::new(),
+            })
+        })?;
+        // A call whose return place is gone is dropped.
+        self.stack = stack
+            .iter()
+            .filter_map(|r| match r {
+                Some(id) => script.node(&StmtId::new(id)).map(|n| Frame { return_to: Some(n) }),
+                None => Some(Frame { return_to: None }),
+            })
+            .collect();
+        with_host(|h| h.events.send(Event::Loaded { fallback })).ok();
+        self.defaults(false)?;
+        let first = match script.label("after_load") {
+            Some(after) => {
+                self.stack.push(Frame {
+                    return_to: Some(current),
+                });
+                self.renpy_call0("_push_dynamic", after)?;
+                after
+            }
+            None => current,
+        };
+        self.run(first)
+    }
+
+    fn new_game(&mut self) -> Result<(), PyError> {
+        let script = self.script.clone();
+        self.defaults(true)?;
         let Some(start) = script.label("start") else {
             return Err(PyError::Failure(PyFailure {
                 file: script.files.first().map(|f| f.name.to_string()).unwrap_or_default(),

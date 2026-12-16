@@ -56,7 +56,14 @@ class _Context(object):
         self.defaults_set = { k : set(v) for k, v in defaults_set.items() }
 
 
-_MISSING = object()
+class _Missing(object):
+    """A variable that was not there. Saves keep it as this one value."""
+
+    def __reduce__(self):
+        return "_MISSING"
+
+
+_MISSING = _Missing()
 
 
 # Control exceptions. They derive from BaseException, so that a script's
@@ -143,6 +150,88 @@ def _rollback(checkpoints, force, greedy):
     # Record what the current statement changed, as renpy.rollback does.
     log.complete()
     return log.rollback(checkpoints, force=force, greedy=greedy)
+
+
+def _save():
+    """The pickled state of this thread's story."""
+    import _rk_save
+    return _rk_save.save(_context())
+
+
+def _label_of(stmt_id):
+    """The label part of a statement id, as StmtId::label gives it."""
+    parts = stmt_id.rsplit(":", 2)
+    if len(parts) == 3:
+        return parts[0]
+    return None
+
+
+def _load(data, saved_id):
+    """
+    Loads a save into this thread's story, whose init has run. Returns how
+    it found where to go on ("exact", "earlier", "label" or
+    "failed_label") and the loop's state there.
+    """
+
+    import _rk_save
+
+    context = _context()
+    store = context.store
+
+    roots, log = _rk_save.load(data, store)
+    log.attach(context, _rk_host.has_statement, context.rng)
+    context.log = log
+    _rk_revertable.current.log = log
+    log.track(store)
+
+    for key, value in roots.items():
+        if not isinstance(key, str) or "." not in key:
+            continue
+        store_name, _, name = key.rpartition(".")
+        if store_name == store.__name__:
+            module = store
+        elif store_name.startswith(store.__name__ + "."):
+            module = _namespace(store, store_name)
+        else:
+            continue
+        if not isinstance(module, types.ModuleType):
+            continue
+        tracker = log.trackers[module.__name__]
+        tracker.ever_been_changed.add(name)
+        if value is _rk_rollback.deleted:
+            module.__dict__.pop(name, None)
+        else:
+            module.__dict__[name] = value
+
+    # Exact when the place the newest entry starts at is still there.
+    newest = log.log[-1].current if log.log else None
+    greedy = store.__dict__.get("_greedy_rollback", True)
+    state = log.rollback(0, force=True, greedy=greedy, on_load=True)
+    if state is not None:
+        return ("exact" if state[0] == newest else "earlier", state)
+
+    label = _label_of(saved_id)
+    if label is None and _rk_host.has_label(saved_id):
+        label = saved_id
+    if label is not None and _rk_host.has_label(label):
+        state = log.rollback_to_label(label, _label_of)
+        if state is not None:
+            return ("label", state)
+
+    failed = getattr(store.__dict__.get("config", None), "load_failed_label", None)
+    if callable(failed):
+        failed = failed()
+    if failed and _rk_host.has_label(failed):
+        state = log.rollback_to_failed(failed)
+        if state is not None:
+            return ("failed_label", state)
+
+    raise Exception("Couldn't find a place to stop rolling back. Perhaps the script changed in an incompatible way?")
+
+
+def _needs_default(module, name):
+    """Whether a default statement has not yet set `name`, after a load."""
+    return name not in _context().defaults_set.get(module.__name__, ())
 
 
 class _Random(object):
@@ -301,6 +390,10 @@ def _set_default(store_module, name, value):
         raise Exception("%s.%s is being given a default a second time." % (store_module.__name__, name))
     done.add(name)
     setattr(store_module, name, value)
+    # Saved from now on, as setting a store item does in Ren'Py, even if
+    # it is only ever changed in place.
+    context.log.track(store_module)
+    context.log.trackers[store_module.__name__].ever_been_changed.add(name)
 
 
 def _define(namespace, name, index, operator, value):

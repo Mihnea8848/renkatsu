@@ -131,6 +131,21 @@ class Rollback(object):
         self.not_greedy = False
         self.checkpointing_suspended = log.checkpointing_suspended
 
+    # What a save keeps of an entry. Loading sets these and nothing else.
+    FIELDS = (
+        "context", "objects", "random", "forward", "stores", "delta_ebc", "retain_after_load",
+        "checkpoint", "hard_checkpoint", "not_greedy", "checkpointing_suspended",
+    )
+
+    def __getstate__(self):
+        return { k : getattr(self, k) for k in self.FIELDS }
+
+    def __setstate__(self, state):
+        if not isinstance(state, dict):
+            raise TypeError("bad rollback entry in a save")
+        for k in self.FIELDS:
+            setattr(self, k, state.get(k, None))
+
     @property
     def current(self):
         """The id of the statement the entry began at."""
@@ -200,6 +215,41 @@ class RollbackLog(object):
         self.retain_after_load_flag = False
         self.did_interaction = True
         self.force_checkpoint = False
+
+    # What a save keeps of the log. The rest belongs to the running story,
+    # and load() sets it (attach).
+    FIELDS = (
+        "log", "current", "rollback_limit", "rollback_block", "checkpointing_suspended",
+        "forward", "rolled_forward", "retain_after_load_flag", "did_interaction", "force_checkpoint",
+    )
+
+    def __getstate__(self):
+        return { k : getattr(self, k) for k in self.FIELDS }
+
+    def __setstate__(self, state):
+        if not isinstance(state, dict):
+            raise TypeError("bad rollback log in a save")
+        for k in self.FIELDS:
+            setattr(self, k, state.get(k, None))
+        self.python_context = None
+        self.has_statement = None
+        self.rng = None
+        self.trackers = { }
+        self.mutated = { }
+
+    def attach(self, python_context, has_statement, rng):
+        """Makes a loaded log the log of a running story."""
+        self.python_context = python_context
+        self.has_statement = has_statement
+        self.rng = rng
+        if not isinstance(self.log, list) or not all(isinstance(rb, Rollback) for rb in self.log):
+            raise TypeError("bad rollback log in a save")
+        if self.current is not None and not isinstance(self.current, Rollback):
+            raise TypeError("bad rollback log in a save")
+        if not isinstance(self.forward, list):
+            self.forward = [ ]
+        self.rollback_limit = int(self.rollback_limit or 0)
+        self.rollback_block = int(self.rollback_block or 0)
 
     def track(self, module):
         """Records changes to the store `module` from now on."""
@@ -461,3 +511,69 @@ class RollbackLog(object):
         self.log.append(self.current)
 
         return state
+
+    # Renkatsu's fallbacks for a save whose statement is gone, after
+    # rollback(0, on_load=True) found none that exists.
+
+    def _pop_reverting(self, count):
+        """Reverts and drops the newest `count` entries, newest first.
+        Returns the oldest of them."""
+
+        rb = None
+        for _i in range(count):
+            rb = self.log.pop()
+            if rb.hard_checkpoint:
+                if self.rollback_limit:
+                    self.rollback_limit -= 1
+                elif self.rollback_block:
+                    self.rollback_block -= 1
+            rb.rollback(self)
+        return rb
+
+    def _restart(self, rb, state, python):
+        self.python_context.restore(python)
+        del self.forward[:]
+        self.mutated.clear()
+        self.begin_stores()
+        self.current = Rollback(self, state)
+        self.log.append(self.current)
+        return state
+
+    def rollback_to_label(self, label, label_of):
+        """
+        Goes back to the oldest entry of the newest run of entries in
+        `label`, and returns the state to start `label` from with it. With
+        no entry in `label` (it was reached with no answer since the last
+        entry began), goes back to the newest entry: its state is the one
+        from before the label. None if the log is empty.
+        """
+
+        def in_label(rb):
+            return rb.current == label or label_of(rb.current) == label
+
+        count = 0
+        while count < len(self.log) and in_label(self.log[-1 - count]):
+            count += 1
+
+        if not self.log:
+            return None
+
+        count = max(count, 1)
+
+        rb = self._pop_reverting(count)
+        state, python = rb.context
+        return self._restart(rb, (label, state[1]), python)
+
+    def rollback_to_failed(self, label):
+        """
+        As Ren'Py's load_failed: reverts the newest entry, empties the call
+        stack, and returns the state to start `label` from.
+        """
+
+        if not self.log:
+            return None
+
+        rb = self._pop_reverting(1)
+        state, python = rb.context
+        dynamic_stack, defaults_set = python
+        return self._restart(rb, (label, []), (dynamic_stack[:1], defaults_set))

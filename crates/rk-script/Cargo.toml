@@ -8,7 +8,5 @@ description = "The story script: Ren'Py's script language for Renkatsu"
 
 [dependencies]
 pyo3 = { version = "0.30", default-features = false }
-sha2 = "0.11"
-
-[dev-dependencies]
 serde_json.workspace = true
+sha2 = "0.11"
