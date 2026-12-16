@@ -3231,6 +3231,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rk-script"
+version = "0.4.2"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "rk-studio"
 version = "0.4.2"
 dependencies = [

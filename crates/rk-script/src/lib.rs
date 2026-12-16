@@ -1,0 +1,54 @@
+// Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+
+//! The story script. `.rks` files follow Ren'Py's script language exactly,
+//! plus Renkatsu's own statements.
+//!
+//! Reading a file takes Ren'Py's three passes: logical lines
+//! ([`lines`]), indented blocks ([`blocks`]), then a cursor over each
+//! block ([`lexer`]) that the statement parsers use. Python text is only
+//! cut out, never parsed here.
+
+pub mod blocks;
+pub mod lexer;
+pub mod lines;
+pub mod source;
+
+use std::sync::Arc;
+
+pub use blocks::Line;
+pub use lexer::{Lexer, PyExpr};
+pub use source::{Diagnostic, Span};
+
+/// One script file, split into its blocks of lines.
+#[derive(Debug)]
+pub struct ScriptFile {
+    /// The file's name as the project shows it, such as `Story/start.rks`.
+    pub name: Arc<str>,
+    pub source: Arc<str>,
+    /// The lines at the top level, each with its block.
+    pub lines: Vec<Line>,
+    /// Errors found while splitting. The lines that had none are kept.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl ScriptFile {
+    /// Splits `source` into logical lines and blocks.
+    pub fn read(name: &str, source: &str) -> ScriptFile {
+        let name: Arc<str> = Arc::from(name);
+        let mut diagnostics = Vec::new();
+        let logical = lines::logical_lines(&name, source, &mut diagnostics);
+        let lines = blocks::group(&name, logical, &mut diagnostics);
+        ScriptFile {
+            name,
+            source: Arc::from(source),
+            lines,
+            diagnostics,
+        }
+    }
+
+    /// A cursor over the top-level block.
+    pub fn lexer(&self) -> Lexer<'_> {
+        Lexer::new(self.name.clone(), &self.lines)
+    }
+}
