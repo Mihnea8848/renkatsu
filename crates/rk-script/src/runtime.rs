@@ -20,12 +20,13 @@
 //!   Python end in the same place; `[name]` in the text is interpolated.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyCFunction, PyList, PyModule, PyTuple};
+use pyo3::types::{PyBytes, PyCFunction, PyDict, PyList, PyModule, PyTuple};
 
 use crate::ast::{Arguments, NodeId, NodeKind, ParamKind, Signature, Value};
 use crate::ids::StmtId;
@@ -39,17 +40,29 @@ use crate::trust::Trusted;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     /// A line shown without waiting, such as a menu's caption.
-    Say { who: Option<String>, what: String },
+    Say {
+        who: Option<String>,
+        what: String,
+        properties: Properties,
+    },
     /// A statement for the host to carry out, such as `show`, `play` or a
     /// Renkatsu statement: its name and its line.
     Statement { id: StmtId, name: String, line: String },
 }
 
+/// A say line's display properties: the character's, then the line's own
+/// (`e "Hi." (what_color="#f00")`), as name and Python repr.
+pub type Properties = Vec<(String, String)>;
+
 /// What the story waits for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Interaction {
     /// A line of dialogue. Reply with [`Reply::Continue`].
-    Say { who: Option<String>, what: String },
+    Say {
+        who: Option<String>,
+        what: String,
+        properties: Properties,
+    },
     /// A choice. Reply with [`Reply::Choose`] and an index.
     Menu { choices: Vec<String> },
     /// A pause, until a click or for `seconds`. Reply with
@@ -62,12 +75,17 @@ pub enum Interaction {
 pub enum Event {
     /// The story waits for a [`Reply`]. `at` is the statement it waits in.
     /// After a rollback, `roll_forward` is the answer the player gave here
-    /// before, if this is the same place.
+    /// before, if this is the same place. When `fixed`, the script fixed
+    /// rollback (`renpy.fix_rollback()`): that answer is the only one, and
+    /// any other is taken as it. `transition` is the expression of a say
+    /// line's `with`, to show this interaction with.
     Interact {
         at: StmtId,
         commands: Vec<Command>,
         interaction: Interaction,
         roll_forward: Option<Reply>,
+        fixed: bool,
+        transition: Option<String>,
     },
     /// The story went back. What was shown since is gone: the host clears
     /// its view, and the next interaction's commands show it again.
@@ -94,6 +112,9 @@ pub enum Reply {
     /// Goes back to the last checkpoint, as the player's rollback does.
     /// When there is nowhere to go, the same interaction comes again.
     Rollback,
+    /// Goes forward again with the answer given here before a rollback
+    /// (`roll_forward`). Without one, the same interaction comes again.
+    RollForward,
     /// Makes a save of the story as it is now; [`Event::Saved`] brings it.
     /// The story then waits for another reply.
     Save,
@@ -115,6 +136,14 @@ pub enum LoadFallback {
     FailedLabel,
 }
 
+/// How a story runs, apart from its script.
+#[derive(Clone, Debug, Default)]
+pub struct StoryOptions {
+    /// Where `persistent` is kept between runs. None keeps it only while
+    /// the story runs.
+    pub persistent: Option<PathBuf>,
+}
+
 /// How a story starts.
 enum Start {
     New,
@@ -131,23 +160,23 @@ pub struct Story {
 impl Story {
     /// Starts a new game of `script` on a new thread. This runs the
     /// project's Python, so it needs the user's trust.
-    pub fn start(script: Arc<Script>, _trust: &Trusted) -> Story {
-        Story::spawn(script, Start::New)
+    pub fn start(script: Arc<Script>, _trust: &Trusted, options: StoryOptions) -> Story {
+        Story::spawn(script, Start::New, options)
     }
 
     /// Loads a save of `script` on a new thread. The first event is
     /// [`Event::Loaded`], or [`Event::Failed`] if the save does not load.
     /// The error is for a file that is not a save at all.
-    pub fn load(script: Arc<Script>, save: &[u8], _trust: &Trusted) -> Result<Story, String> {
-        Ok(Story::spawn(script, Start::Load(SaveFile::from_bytes(save)?)))
+    pub fn load(script: Arc<Script>, save: &[u8], _trust: &Trusted, options: StoryOptions) -> Result<Story, String> {
+        Ok(Story::spawn(script, Start::Load(SaveFile::from_bytes(save)?), options))
     }
 
-    fn spawn(script: Arc<Script>, start: Start) -> Story {
+    fn spawn(script: Arc<Script>, start: Start, options: StoryOptions) -> Story {
         let (events_tx, events) = channel();
         let (replies, replies_rx) = channel();
         let thread = std::thread::Builder::new()
             .name("story".into())
-            .spawn(move || story_thread(script, events_tx, replies_rx, start))
+            .spawn(move || story_thread(script, events_tx, replies_rx, start, options))
             .expect("could not start the story thread");
         Story {
             events,
@@ -182,6 +211,8 @@ struct Host {
     replies: Arc<Mutex<Receiver<Reply>>>,
     commands: Vec<Command>,
     at: StmtId,
+    /// A say line's `with`, for its interaction.
+    transition: Option<String>,
 }
 
 thread_local! {
@@ -224,6 +255,9 @@ fn roll_forward(value: &Bound<'_, PyAny>) -> Option<Reply> {
 /// lock, so other threads can run Python meanwhile.
 fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>) -> PyResult<Reply> {
     let roll_forward = roll_forward(forward);
+    let renpy = py.import("renpy")?;
+    let fixed = roll_forward.is_some() && renpy.getattr("in_fixed_rollback")?.call0()?.is_truthy()?;
+    let mut transition = with_host(|h| h.transition.take())?;
     loop {
         let replies = with_host(|h| {
             let event = Event::Interact {
@@ -231,6 +265,8 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
                 commands: std::mem::take(&mut h.commands),
                 interaction: interaction.clone(),
                 roll_forward: roll_forward.clone(),
+                fixed,
+                transition: transition.take(),
             };
             h.events.send(event).ok().map(|_| h.replies.clone())
         })?;
@@ -243,16 +279,28 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
                 Ok(Reply::Stop) | Err(_) => return Err(stop_error(py)),
                 Ok(Reply::Save) => {
                     let save = make_save(py);
-                    with_host(|h| h.events.send(Event::Saved(save)))?.ok();
+                    with_host(|h| {
+                        let _ = h.events.send(Event::Saved(save));
+                    })?;
                 }
                 Ok(Reply::Rollback) => {
-                    let renpy = py.import("renpy")?;
                     if renpy.getattr("can_rollback")?.call0()?.is_truthy()? {
                         return Err(rollback_error(py));
                     }
                     // Nowhere to go back to: ask again.
                     break;
                 }
+                Ok(Reply::RollForward) => match &roll_forward {
+                    Some(reply) => {
+                        renpy.getattr("_rolled_forward")?.call0()?;
+                        return Ok(reply.clone());
+                    }
+                    // Nothing to roll forward to: ask again.
+                    None => break,
+                },
+                // In fixed rollback the answer is the one given before, as
+                // Ren'Py's ui.interact returns it.
+                Ok(_) if fixed => return Ok(roll_forward.clone().unwrap()),
                 Ok(reply) => return Ok(reply),
             }
         }
@@ -294,10 +342,15 @@ pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
         PyCFunction::new_closure(py, Some(c"say"), None, |args: &Bound<'_, PyTuple>, _| -> PyResult<()> {
             let who: Option<String> = args.get_item(0)?.extract()?;
             let what: String = args.get_item(1)?.extract()?;
+            let properties: Properties = args.get_item(4)?.extract()?;
             if args.get_item(2)?.is_truthy()? {
-                interact(args.py(), Interaction::Say { who, what }, &args.get_item(3)?)?;
+                interact(
+                    args.py(),
+                    Interaction::Say { who, what, properties },
+                    &args.get_item(3)?,
+                )?;
             } else {
-                push_command(Command::Say { who, what });
+                push_command(Command::Say { who, what, properties });
             }
             Ok(())
         })?,
@@ -361,13 +414,20 @@ pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
     Ok(())
 }
 
-fn story_thread(script: Arc<Script>, events: Sender<Event>, replies: Receiver<Reply>, start: Start) {
+fn story_thread(
+    script: Arc<Script>,
+    events: Sender<Event>,
+    replies: Receiver<Reply>,
+    start: Start,
+    options: StoryOptions,
+) {
     HOST.set(Some(Host {
         script: script.clone(),
         events: events.clone(),
         replies: Arc::new(Mutex::new(replies)),
         commands: Vec::new(),
         at: StmtId::default(),
+        transition: None,
     }));
     let rt = match PyRuntime::new() {
         Ok(rt) => rt,
@@ -392,10 +452,17 @@ fn story_thread(script: Arc<Script>, events: Sender<Event>, replies: Receiver<Re
         defaults: Vec::new(),
         init_phase: false,
     };
-    let result = runner.init().and_then(|()| match start {
-        Start::New => runner.new_game(),
-        Start::Load(save) => runner.load_game(save),
-    });
+    let persistent = options.persistent.as_ref().map(|p| p.to_string_lossy().into_owned());
+    let result = runner
+        .renpy_call("_load_persistent", vec![persistent])
+        .and_then(|()| runner.init())
+        .and_then(|()| match start {
+            Start::New => runner.new_game(),
+            Start::Load(save) => runner.load_game(save),
+        });
+    // Persistent data is kept however the story ended.
+    let saved = runner.renpy_call("save_persistent", vec![]);
+    let result = result.and(saved);
     let commands = take_commands();
     let event = match result {
         Ok(()) => Some(Event::Ended { commands }),
@@ -530,7 +597,10 @@ impl Runner {
                 None => Some(Frame { return_to: None }),
             })
             .collect();
-        with_host(|h| h.events.send(Event::Loaded { fallback })).ok();
+        with_host(|h| {
+            let _ = h.events.send(Event::Loaded { fallback });
+        })
+        .ok();
         self.defaults(false)?;
         let first = match script.label("after_load") {
             Some(after) => {
@@ -565,6 +635,20 @@ impl Runner {
             None => start,
         };
         self.run(first)
+    }
+
+    /// Calls a function of the `renpy` module, outside any statement.
+    fn renpy_call(&self, name: &str, args: Vec<Option<String>>) -> Result<(), PyError> {
+        let file = self
+            .script
+            .files
+            .first()
+            .map(|f| f.name.to_string())
+            .unwrap_or_default();
+        self.rt.with(&file, 0, |py| {
+            self.rt.renpy(py)?.getattr(name)?.call1(PyTuple::new(py, args)?)?;
+            Ok(())
+        })
     }
 
     fn renpy_call0(&self, name: &str, at: NodeId) -> Result<(), PyError> {
@@ -620,7 +704,10 @@ impl Runner {
                     match self.rollback(checkpoints, force, greedy, id)? {
                         Some(to) => {
                             take_commands();
-                            with_host(|h| h.events.send(Event::RolledBack)).ok();
+                            with_host(|h| {
+                                let _ = h.events.send(Event::RolledBack);
+                            })
+                            .ok();
                             Some(to)
                         }
                         // Nowhere to go back to: run the statement again.
@@ -723,14 +810,46 @@ impl Runner {
         let loc = &node.loc;
         match &node.kind {
             NodeKind::Say {
-                who, what, interact, ..
+                who,
+                what,
+                interact,
+                with,
+                arguments,
+                ..
             } => {
+                let arguments = match arguments {
+                    Some(a) => Some(self.arguments(a, &loc.file, loc.line)?),
+                    None => None,
+                };
+                // `with`: the transition the line is shown with, if it is
+                // not None or False.
+                if let Some(with) = with {
+                    let shown = self
+                        .rt
+                        .with(&with.file, with.line, |py| self.rt.eval_in(py, with)?.is_truthy())?;
+                    if shown {
+                        with_host(|h| h.transition = Some(with.text.trim().to_string())).ok();
+                    }
+                }
                 self.rt.with(&loc.file, loc.line, |py| {
                     let who = match who {
                         Some(w) => self.rt.eval_in(py, w)?,
                         None => py.None().into_bound(py),
                     };
-                    self.rt.renpy(py)?.getattr("say")?.call1((who, what, *interact))?;
+                    let (args, kwargs) = match &arguments {
+                        Some((a, k)) => (a.bind(py).clone(), k.bind(py).clone()),
+                        None => (PyTuple::empty(py).into_any(), PyDict::new(py).into_any()),
+                    };
+                    let kwargs = kwargs.cast_into::<PyDict>()?;
+                    if !kwargs.contains("interact")? {
+                        kwargs.set_item("interact", *interact)?;
+                    }
+                    let mut all = vec![who, what.into_pyobject(py)?.into_any()];
+                    all.extend(args.try_iter()?.collect::<PyResult<Vec<_>>>()?);
+                    self.rt
+                        .renpy(py)?
+                        .getattr("say")?
+                        .call(PyTuple::new(py, all)?, Some(&kwargs))?;
                     Ok(())
                 })?;
                 Ok(next)

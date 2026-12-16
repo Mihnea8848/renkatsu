@@ -127,3 +127,24 @@ fn errors_name_the_script_line() {
         "File \"game/a.rks\", line 19: NameError: name 'not_defined' is not defined"
     );
 }
+
+#[test]
+fn expressions_may_span_lines() {
+    let (rt, _script) = load();
+    let expr = |text: &str| rk_script::PyExpr {
+        text: text.into(),
+        file: "game/a.rks".into(),
+        line: 1,
+        span: Default::default(),
+    };
+    // As Ren'Py's quote_eval: line ends outside strings join the lines,
+    // and a triple-quoted string keeps its newline.
+    assert!(rt
+        .eval_bool(&expr("1 +\n2 == 3"))
+        .map_err(|e| e.into_failure().unwrap())
+        .unwrap());
+    assert!(rt
+        .eval_bool(&expr("'''a\nb''' == 'a' + chr(10) + 'b'"))
+        .map_err(|e| e.into_failure().unwrap())
+        .unwrap());
+}

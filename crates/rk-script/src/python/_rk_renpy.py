@@ -10,6 +10,8 @@ its story (the store, the dynamic stack) is in `_state`, which is local to
 that thread. Waiting for the player goes to `_rk_host`, made in Rust.
 """
 
+import os
+import sys
 import threading
 import types
 
@@ -39,6 +41,10 @@ class _Context(object):
         self.dynamic_stack = [{}]
         # The names each store gave a default to, by store name.
         self.defaults_set = {}
+        # The loop's latest (statement, return stack), from _begin.
+        self.last_state = ("", [])
+        # Where persistent data is saved; None to not save it.
+        self.persistent_file = None
         self.rng = _rk_revertable.DetRandom()
         self.log = _rk_rollback.RollbackLog(self, _rk_host.has_statement, self.rng)
         self.log.track(store)
@@ -107,6 +113,20 @@ def _interacted(data, keep_rollback=False, hard=True):
     log.checkpoint(data, keep_rollback=keep_rollback, hard=hard)
 
 
+def fix_rollback():
+    """Stops the player changing answers given before this statement."""
+    _context().log.fix_rollback()
+
+
+def in_fixed_rollback():
+    return _context().log.in_fixed_rollback()
+
+
+def _rolled_forward():
+    """The player rolled forward: the answer was the one kept."""
+    _context().log.rolled_forward = True
+
+
 def roll_forward_info():
     """What the player answered here before rolling back, or None."""
     return _context().log.forward_info()
@@ -142,7 +162,11 @@ def rollback(force=False, checkpoints=1, greedy=True):
 
 
 def _begin(state):
-    _context().log.begin(state)
+    context = _context()
+    # The latest state, for saves: the log's entries only have the state
+    # where each entry began.
+    context.last_state = state
+    context.log.begin(state)
 
 
 def _rollback(checkpoints, force, greedy):
@@ -155,7 +179,9 @@ def _rollback(checkpoints, force, greedy):
 def _save():
     """The pickled state of this thread's story."""
     import _rk_save
-    return _rk_save.save(_context())
+    data = _rk_save.save(_context())
+    save_persistent()
+    return data
 
 
 def _label_of(stmt_id):
@@ -178,7 +204,7 @@ def _load(data, saved_id):
     context = _context()
     store = context.store
 
-    roots, log = _rk_save.load(data, store)
+    roots, log, last_state = _rk_save.load(data, store)
     log.attach(context, _rk_host.has_statement, context.rng)
     context.log = log
     _rk_revertable.current.log = log
@@ -214,7 +240,7 @@ def _load(data, saved_id):
     if label is None and _rk_host.has_label(saved_id):
         label = saved_id
     if label is not None and _rk_host.has_label(label):
-        state = log.rollback_to_label(label, _label_of)
+        state = log.rollback_to_label(label, _label_of, last_state)
         if state is not None:
             return ("label", state)
 
@@ -231,6 +257,8 @@ def _load(data, saved_id):
 
 def _needs_default(module, name):
     """Whether a default statement has not yet set `name`, after a load."""
+    if not isinstance(module, types.ModuleType):
+        return getattr(module, name, None) is None
     return name not in _context().defaults_set.get(module.__name__, ())
 
 
@@ -303,7 +331,7 @@ def _pop_dynamic():
             d[name] = value
 
 
-def say(who, what, interact=True, **kwargs):
+def say(who, what, *args, **kwargs):
     """Shows `what` said by `who`: a Character, a name or None for the
     narrator."""
 
@@ -311,7 +339,7 @@ def say(who, what, interact=True, **kwargs):
         who = _context().store.__dict__.get("narrator", narrator)
     elif isinstance(who, str):
         who = Character(who, kind=_context().store.__dict__.get("name_only", None))
-    who(what, interact=interact, **kwargs)
+    who(what, *args, **kwargs)
 
 
 def display_menu(items, interact=True, **kwargs):
@@ -385,6 +413,12 @@ def _set_default(store_module, name, value):
     """The default statement, at the start of a game."""
 
     context = _context()
+    if not isinstance(store_module, types.ModuleType):
+        # `default persistent.x = ...` fills the field only while it has
+        # no value, so it never undoes what an earlier run kept.
+        if getattr(store_module, name, None) is None:
+            setattr(store_module, name, value)
+        return
     done = context.defaults_set.setdefault(store_module.__name__, set())
     if name in done:
         raise Exception("%s.%s is being given a default a second time." % (store_module.__name__, name))
@@ -440,6 +474,11 @@ class Character(object):
         return Character(name if name is not None else self.name, kind=self, **properties)
 
     def __call__(self, what, interact=True, **kwargs):
+        # The line's own properties (`e "Hi." (what_color="#f00")`) over the
+        # character's, as text for the host.
+        properties = dict(self.properties)
+        properties.update(kwargs)
+        properties = [ (k, repr(v)) for k, v in sorted(properties.items()) ]
         store = _context().store
         name = self.name
         if self.dynamic and name is not None:
@@ -448,10 +487,10 @@ class Character(object):
             name = _rk_subst.substitute(name, store)[0]
         what = _rk_subst.substitute(what, store)[0]
         if interact:
-            _rk_host.say(name, what, True, roll_forward_info())
+            _rk_host.say(name, what, True, roll_forward_info(), properties)
             _interacted(True)
         else:
-            _rk_host.say(name, what, False, None)
+            _rk_host.say(name, what, False, None, properties)
 
     def __repr__(self):
         return "<Character %r>" % (self.name,)
@@ -461,13 +500,74 @@ narrator = Character(None)
 name_only = Character(None)
 
 
-class _Persistent(object):
-    """`persistent`: missing fields are None. Not kept between runs yet."""
+class Persistent(object):
+    """`persistent`: kept between runs of the story. Missing fields are
+    None."""
 
     def __getattr__(self, name):
-        if name.startswith("__"):
-            raise AttributeError(name)
+        if name.startswith("__") and name.endswith("__"):
+            raise AttributeError("Persistent object has no attribute %r" % name)
         return None
+
+    def __getstate__(self):
+        return self.__dict__
+
+    def __setstate__(self, data):
+        if not isinstance(data, dict):
+            raise TypeError("bad persistent data")
+        self.__dict__.update(data)
+
+    def _hasattr(self, field_name):
+        return field_name in self.__dict__
+
+    def _clear(self, progress=False):
+        """Forgets every field that does not start with an underscore."""
+        for i in list(self.__dict__):
+            if i[0] != "_":
+                del self.__dict__[i]
+
+
+def _load_persistent(filename):
+    """
+    Reads the persistent data of this thread's story from `filename`, and
+    keeps the name to save to. Data that does not load is left alone and
+    not saved over; the reason goes to stderr.
+    """
+
+    context = _context()
+    persistent = None
+
+    if filename and os.path.exists(filename):
+        try:
+            import _rk_save
+            with open(filename, "rb") as f:
+                persistent = _rk_save.load_persistent(f.read())
+        except Exception as e:
+            sys.stderr.write("Persistent data in %s was not loaded: %s\n" % (filename, e))
+            filename = None
+
+    context.persistent_file = filename
+    context.store.__dict__["persistent"] = persistent if persistent is not None else Persistent()
+
+
+def save_persistent():
+    """Saves the persistent data now. It is also saved with each save
+    and when the story ends."""
+
+    context = _context()
+    filename = context.persistent_file
+    if not filename:
+        return
+
+    import _rk_save
+    data = _rk_save.dumps(context, context.store.__dict__["persistent"])
+
+    directory = os.path.dirname(filename)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    with open(filename + ".new", "wb") as f:
+        f.write(data)
+    os.replace(filename + ".new", filename)
 
 
 def _translate(s):
@@ -479,6 +579,8 @@ def _fill_store(d):
     types that roll back, under the names Python code uses."""
 
     R = _rk_revertable
+    d["NoRollback"] = _rk_rollback.NoRollback
+    d["SlottedNoRollback"] = _rk_rollback.SlottedNoRollback
     d["python_list"] = d["_list"] = list
     d["python_dict"] = d["_dict"] = dict
     d["python_object"] = d["_object"] = object
@@ -514,7 +616,7 @@ def _start(store):
     d["Character"] = Character
     d["narrator"] = narrator
     d["name_only"] = name_only
-    d["persistent"] = _Persistent()
+    d["persistent"] = Persistent()
     d["_"] = _translate
     d["__"] = _translate
     d["_return"] = None

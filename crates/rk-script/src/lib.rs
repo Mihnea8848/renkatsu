@@ -37,7 +37,7 @@ pub use ids::StmtId;
 pub use lexer::{Lexer, PyExpr};
 pub use parser::{parse_file, ParsedFile};
 pub use py::{PyError, PyFailure, PyRuntime};
-pub use runtime::{Command, Event, Interaction, LoadFallback, Reply, Story};
+pub use runtime::{Command, Event, Interaction, LoadFallback, Properties, Reply, Story, StoryOptions};
 pub use save::{SaveFile, SaveMeta};
 pub use script::Script;
 pub use source::{Diagnostic, Span};

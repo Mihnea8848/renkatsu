@@ -54,7 +54,7 @@ SAFE.update(_names(_rk_revertable, [
     "RevertableList", "RevertableDict", "RevertableDefaultDict", "RevertableSet",
     "RevertableObject", "MultiRevertable", "CompressedList", "RollbackRandom", "DetRandom",
 ]))
-SAFE.update(_names(_rk_rollback, [ "Rollback", "RollbackLog", "StoreDeleted" ]))
+SAFE.update(_names(_rk_rollback, [ "Rollback", "RollbackLog", "StoreDeleted", "NoRollback", "SlottedNoRollback" ]))
 
 # Things a save may name but not call.
 VALUES = { }
@@ -64,6 +64,7 @@ VALUES.update(_names(_rk_rollback, [ "deleted" ]))
 def _add_renpy_names():
     import renpy
     SAFE[("renpy", "Character")] = renpy.Character
+    SAFE[("renpy", "Persistent")] = renpy.Persistent
     VALUES[("renpy", "_MISSING")] = renpy._MISSING
 
 
@@ -167,6 +168,28 @@ def _store_tree(store):
     return rv
 
 
+def dumps(context, value):
+    """Pickles `value`, finding the story's classes in its stores."""
+
+    import _rk
+    import sys
+
+    with _rk.store_modules_lock:
+        # Pickle finds classes through sys.modules: make it this story's
+        # stores while pickling.
+        stores = _store_tree(context.store)
+        old = { name : sys.modules.get(name, None) for name in stores }
+        sys.modules.update(stores)
+        try:
+            return pickle.dumps(value, protocol=PROTOCOL)
+        finally:
+            for name, module in old.items():
+                if module is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = module
+
+
 def save(context):
     """Returns the pickled state of the story whose context is given."""
 
@@ -181,27 +204,26 @@ def save(context):
             else:
                 roots[store_name + "." + name] = _rk_rollback.deleted
 
-    import _rk
+    # Drop the old states of objects nothing can reach any more, as
+    # Ren'Py's freeze does. The current entry is not purged.
+    log.purge_unreachable(roots)
+    log.current.purged = False
 
-    with _rk.store_modules_lock:
-        # Pickle finds classes through sys.modules: make it this story's
-        # stores while pickling.
-        stores = _store_tree(context.store)
-        import sys
-        old = { name : sys.modules.get(name, None) for name in stores }
-        sys.modules.update(stores)
-        try:
-            return pickle.dumps((roots, log), protocol=PROTOCOL)
-        finally:
-            for name, module in old.items():
-                if module is None:
-                    sys.modules.pop(name, None)
-                else:
-                    sys.modules[name] = module
+    # The loop's state at the save, with the whole call stack.
+    return dumps(context, (roots, log, context.last_state))
+
+
+def _is_state(state):
+    return (isinstance(state, tuple) and len(state) == 2 and isinstance(state[0], str)
+            and isinstance(state[1], list) and all(i is None or isinstance(i, str) for i in state[1]))
 
 
 def load(data, store):
-    """Unpickles a save with the restricted unpickler. Returns (roots, log)."""
+    """
+    Unpickles a save with the restricted unpickler. Returns (roots, log,
+    state), where state is the loop's (statement, return stack) at the
+    save.
+    """
 
     if not SAFE.get(("renpy", "Character")):
         _add_renpy_names()
@@ -209,8 +231,26 @@ def load(data, store):
     unpickler = RestrictedUnpickler(data, _store_tree(store))
     value = unpickler.load()
 
-    if (not isinstance(value, tuple) or len(value) != 2 or not isinstance(value[0], dict)
-            or not isinstance(value[1], _rk_rollback.RollbackLog)):
+    if (not isinstance(value, tuple) or len(value) != 3 or not isinstance(value[0], dict)
+            or not isinstance(value[1], _rk_rollback.RollbackLog) or not _is_state(value[2])):
         raise UnsafeSave("this is not a Renkatsu save")
+
+    return value
+
+
+def load_persistent(data):
+    """
+    Unpickles persistent data. It is read before the story's init code
+    runs, so it may hold only the types in SAFE.
+    """
+
+    if not SAFE.get(("renpy", "Character")):
+        _add_renpy_names()
+
+    value = RestrictedUnpickler(data, { }).load()
+
+    import renpy
+    if not isinstance(value, renpy.Persistent):
+        raise UnsafeSave("this is not Renkatsu persistent data")
 
     return value

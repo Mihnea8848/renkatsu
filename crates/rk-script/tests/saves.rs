@@ -6,7 +6,9 @@
 
 use std::sync::Arc;
 
-use rk_script::{Event, Interaction, Registry, Reply, SaveFile, SaveMeta, Script, StmtId, Story, Trusted};
+use rk_script::{
+    Event, Interaction, Registry, Reply, SaveFile, SaveMeta, Script, StmtId, Story, StoryOptions, Trusted,
+};
 
 fn trusted() -> Trusted {
     Trusted::assume("tests")
@@ -28,7 +30,7 @@ fn drive(story: Story, replies: &[Reply]) -> (Vec<String>, Vec<Vec<u8>>) {
         match event {
             Event::Interact { interaction, .. } => {
                 out.push(match interaction {
-                    Interaction::Say { who, what } => format!("{}: {what}", who.as_deref().unwrap_or("-")),
+                    Interaction::Say { who, what, .. } => format!("{}: {what}", who.as_deref().unwrap_or("-")),
                     Interaction::Menu { choices } => format!("menu {choices:?}"),
                     Interaction::Pause { .. } => "pause".into(),
                 });
@@ -52,13 +54,20 @@ fn drive(story: Story, replies: &[Reply]) -> (Vec<String>, Vec<Vec<u8>>) {
 fn save_after(text: &str, before: usize) -> Vec<u8> {
     let mut replies = vec![Reply::Continue; before];
     replies.extend([Reply::Save, Reply::Stop]);
-    let (_, saves) = drive(Story::start(script(text), &trusted()), &replies);
+    let (_, saves) = drive(
+        Story::start(script(text), &trusted(), StoryOptions::default()),
+        &replies,
+    );
     assert_eq!(saves.len(), 1);
     saves.into_iter().next().unwrap()
 }
 
 fn load(text: &str, save: &[u8]) -> Vec<String> {
-    drive(Story::load(script(text), save, &trusted()).unwrap(), &[]).0
+    drive(
+        Story::load(script(text), save, &trusted(), StoryOptions::default()).unwrap(),
+        &[],
+    )
+    .0
 }
 
 const STORY: &str = r#"init python:
@@ -89,7 +98,7 @@ label trip:
 
 #[test]
 fn a_loaded_save_goes_on_where_it_was_saved() {
-    let (full, _) = drive(Story::start(script(STORY), &trusted()), &[]);
+    let (full, _) = drive(Story::start(script(STORY), &trusted(), StoryOptions::default()), &[]);
     // Saved at "Still away.", inside the call.
     let save = save_after(STORY, 2);
     let meta = SaveFile::from_bytes(&save).unwrap().meta;
@@ -97,8 +106,15 @@ fn a_loaded_save_goes_on_where_it_was_saved() {
     assert_eq!(meta.python, "3.12.16");
     let loaded = load(STORY, &save);
     assert_eq!(loaded[0], "loaded Exact");
-    // The rest plays as it did, the call returning to "Home.".
-    assert_eq!(loaded[1..], full[2..], "{loaded:?}");
+    // The rest plays as it did, the call returning to "Home.". A set's
+    // order can differ between runs.
+    let same = |lines: &[String]| -> Vec<String> {
+        lines
+            .iter()
+            .map(|l| l.replace("{'trip', 'start'}", "{'start', 'trip'}"))
+            .collect()
+    };
+    assert_eq!(same(&loaded[1..]), same(&full[2..]), "{loaded:?}");
     // Ren'Py shows a set made in script code this way too.
     assert!(
         loaded[2].starts_with("-: Home. 111 ['key', 'map'] RevertableSet({"),
@@ -111,7 +127,7 @@ fn a_loaded_save_goes_on_where_it_was_saved() {
 fn rollback_works_after_a_load() {
     let save = save_after(STORY, 2);
     let (out, _) = drive(
-        Story::load(script(STORY), &save, &trusted()).unwrap(),
+        Story::load(script(STORY), &save, &trusted(), StoryOptions::default()).unwrap(),
         &[Reply::Rollback],
     );
     assert_eq!(
@@ -223,5 +239,38 @@ fn a_save_can_not_run_code() {
         assert_eq!(out.len(), 1, "{out:?}");
         assert!(out[0].contains(message), "{out:?}");
     }
-    assert!(Story::load(script(text), b"not a save", &trusted()).is_err());
+    assert!(Story::load(script(text), b"not a save", &trusted(), StoryOptions::default()).is_err());
+}
+
+#[test]
+fn a_called_label_starting_again_still_returns() {
+    let text = "label start:\n    \"A.\"\n    jump hub\nlabel hub:\n    call sub\n    \"Back in hub.\"\n    return\nlabel sub:\n    $ y = 1\n    \"In sub. [y]\"\n    return\n";
+    let save = save_after(text, 1);
+    // `start` is gone, and `sub` was rewritten: `sub` starts again, inside
+    // the call made in `hub`.
+    let edited = "label hub:\n    call sub\n    \"Back in hub.\"\n    return\nlabel sub:\n    $ y = 2\n    \"In sub. [y]\"\n    return\n";
+    assert_eq!(
+        load(edited, &save),
+        ["loaded LabelStart", "-: In sub. 2", "-: Back in hub.", "ended"]
+    );
+}
+
+#[test]
+fn saves_drop_changes_only_no_rollback_objects_reach() {
+    // `holder` does not roll back, so neither does its list once a save
+    // has dropped the list's old states, as in Ren'Py. Loading goes back to
+    // the start of the append lines: they run again, and only `mine` was
+    // put back first. The append made after the load is new, so rollback
+    // undoes that one.
+    let text = "init python:\n    class Holder(NoRollback):\n        def __init__(self):\n            self.items = []\ndefault holder = Holder()\ndefault mine = []\nlabel start:\n    \"A. [holder.items] [mine]\"\n    $ holder.items.append(1)\n    $ mine.append(1)\n    \"B. [holder.items] [mine]\"\n";
+    let save = save_after(text, 1);
+    let out = drive(
+        Story::load(script(text), &save, &trusted(), StoryOptions::default()).unwrap(),
+        &[Reply::Rollback],
+    )
+    .0;
+    assert_eq!(
+        out[..4],
+        ["loaded Exact", "-: B. [1, 1] [1]", "rolled back", "-: A. [1] []"]
+    );
 }

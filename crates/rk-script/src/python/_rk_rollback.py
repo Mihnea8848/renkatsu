@@ -2,8 +2,8 @@
 # the player can go back.
 #
 # Ported from Ren'Py's renpy/rollback.py (Ren'Py 8.3.4): the Rollback and
-# RollbackLog classes, with the parts that drive Ren'Py's display, audio,
-# fixed rollback, reachability purging and context stack left out. A
+# RollbackLog classes and the reachability code, with the parts that drive
+# Ren'Py's display, audio and context stack left out. A
 # Rollback's context is (state, python), where `state` comes from the Rust
 # story loop (the statement id and the return stack) and `python` is a
 # copy of the story's Python context. StoreTracker is the part of
@@ -32,6 +32,9 @@
 # OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 # WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+import io
+import types
+
 import _rk_revertable
 
 # Ren'Py's config values that this file reads.
@@ -46,6 +49,96 @@ class StoreDeleted(object):
 
 
 deleted = StoreDeleted()
+
+
+class SlottedNoRollback(object):
+    """
+    Instances of classes inheriting from this class do not participate in
+    rollback, and have no dictionary, so they can use __slots__.
+    """
+
+    __slots__ = ()
+
+
+class NoRollback(SlottedNoRollback):
+    """
+    Instances of this class, and classes inheriting from it, do not
+    participate in rollback. Objects reachable through one only do if they
+    are reachable through other paths.
+    """
+
+
+NOROLLBACK_TYPES = (types.ModuleType, SlottedNoRollback, io.IOBase, type)
+
+
+def reached(obj, reachable, wait):
+    """
+    Marks `obj` and everything reachable from it. `reachable` maps id(obj)
+    to obj.
+    """
+
+    if wait:
+        wait()
+
+    idobj = id(obj)
+
+    if idobj in reachable:
+        return
+
+    reachable[idobj] = obj
+
+    if isinstance(obj, NOROLLBACK_TYPES):
+        return
+
+    try:
+        nosave = getattr(obj, "nosave", None)
+
+        if nosave is not None:
+            nosave = getattr(obj, "noreach", nosave)
+
+            for k, v in vars(obj).items():
+                if k not in nosave:
+                    reached(v, reachable, wait)
+        else:
+            for v in vars(obj).values():
+                reached(v, reachable, wait)
+    except Exception:
+        pass
+
+    # Below this, we only consider containers with a defined size.
+    try:
+        if (not len(obj)) or isinstance(obj, str):
+            return
+    except Exception:
+        return
+
+    try:
+        # Treat as iterable.
+        for v in obj.__iter__():
+            reached(v, reachable, wait)
+    except Exception:
+        pass
+
+    try:
+        # Treat as dict.
+        for v in obj.values():
+            reached(v, reachable, wait)
+    except Exception:
+        pass
+
+
+def reached_vars(roots, python_context, reachable, wait):
+    """
+    Marks everything reachable from the store variables in `roots` and
+    from the story's Python context.
+    """
+
+    for v in roots.values():
+        reached(v, reachable, wait)
+
+    for d in python_context.dynamic_stack:
+        for v in d.values():
+            reached(v, reachable, wait)
 
 
 def find_changes(old, new):
@@ -130,12 +223,71 @@ class Rollback(object):
         self.hard_checkpoint = False
         self.not_greedy = False
         self.checkpointing_suspended = log.checkpointing_suspended
+        self.purged = False
 
     # What a save keeps of an entry. Loading sets these and nothing else.
     FIELDS = (
         "context", "objects", "random", "forward", "stores", "delta_ebc", "retain_after_load",
-        "checkpoint", "hard_checkpoint", "not_greedy", "checkpointing_suspended",
+        "checkpoint", "hard_checkpoint", "not_greedy", "checkpointing_suspended", "purged",
     )
+
+    def purge_unreachable(self, reachable, wait):
+        """
+        Adds objects that are reachable from the store of this rollback to
+        the set of reachable objects, and purges information that is stored
+        about totally unreachable objects. Returns True if this is the
+        first time this method has been called, or False if it has already
+        been called once before.
+        """
+
+        if self.purged:
+            return False
+
+        self.purged = True
+
+        # Add objects reachable from the stores. (Objects that might be
+        # unreachable at the moment.)
+        for changes in self.stores.values():
+            for _k, v in changes.items():
+                if v is not deleted:
+                    reached(v, reachable, wait)
+
+        # Add in objects reachable through the context.
+        for d in self.context[1][0]:
+            for v in d.values():
+                reached(v, reachable, wait)
+
+        # Purge object update information for unreachable objects.
+        new_objects = [ ]
+
+        objects_changed = True
+        seen = set()
+
+        while objects_changed:
+
+            objects_changed = False
+
+            for o, rb in self.objects:
+
+                id_o = id(o)
+
+                if id_o in seen or id_o not in reachable:
+                    continue
+
+                seen.add(id_o)
+
+                if isinstance(o, NOROLLBACK_TYPES):
+                    continue
+
+                objects_changed = True
+
+                new_objects.append((o, rb))
+                reached(rb, reachable, wait)
+
+        del self.objects[:]
+        self.objects.extend(new_objects)
+
+        return True
 
     def __getstate__(self):
         return { k : getattr(self, k) for k in self.FIELDS }
@@ -208,6 +360,8 @@ class RollbackLog(object):
         self.mutated = { }
         self.rollback_limit = 0
         self.rollback_block = 0
+        self.rollback_is_fixed = False
+        self.fixed_rollback_boundary = None
         self.checkpointing_suspended = False
         self.forward = [ ]
         self.rolled_forward = False
@@ -221,6 +375,7 @@ class RollbackLog(object):
     FIELDS = (
         "log", "current", "rollback_limit", "rollback_block", "checkpointing_suspended",
         "forward", "rolled_forward", "retain_after_load_flag", "did_interaction", "force_checkpoint",
+        "rollback_is_fixed", "fixed_rollback_boundary",
     )
 
     def __getstate__(self):
@@ -296,6 +451,16 @@ class RollbackLog(object):
                     self.rollback_block -= 1
                 else:
                     self.rollback_limit -= 1
+
+        # check for the end of fixed rollback
+        if len(self.log) >= 2:
+            if self.log[-2].current == self.fixed_rollback_boundary:
+                self.rollback_is_fixed = False
+
+        # A lack of rollback data in fixed rollback mode ends rollback.
+        if self.rollback_is_fixed and not self.forward:
+            self.fixed_rollback_boundary = self.current.current
+            self.rollback_is_fixed = False
 
         self.current = Rollback(self, state)
         self.current.retain_after_load = self.retain_after_load_flag
@@ -389,7 +554,17 @@ class RollbackLog(object):
             else:
                 self.current.hard_checkpoint = hard
 
-        if data is not None:
+        if self.in_fixed_rollback() and self.forward:
+            # use data from the forward stack
+            fwd_name, fwd_data = self.forward[0]
+            if self.current.current == fwd_name:
+                self.current.forward = fwd_data
+                self.forward.pop(0)
+            else:
+                self.current.forward = data
+                del self.forward[:]
+
+        elif data is not None:
             if self.forward:
 
                 fwd_name, fwd_data = self.forward[0]
@@ -403,6 +578,36 @@ class RollbackLog(object):
                     del self.forward[:]
 
             self.current.forward = data
+
+    def in_fixed_rollback(self):
+        return self.rollback_is_fixed
+
+    def fix_rollback(self):
+        if not self.rollback_is_fixed and len(self.log) > 1:
+            self.fixed_rollback_boundary = self.log[-2].current
+
+        self.force_checkpoint = True
+
+    def purge_unreachable(self, roots, wait=None):
+        """
+        Purges objects that are unreachable from the roots from the object
+        rollback lists inside the Rollback entries. This should be called
+        immediately after complete(), so that there are no changes queued
+        up.
+        """
+
+        reachable = { }
+
+        reached_vars(roots, self.python_context, reachable, wait)
+
+        revlog = self.log[:]
+        revlog.reverse()
+
+        for i in revlog:
+            if not i.purge_unreachable(reachable, wait):
+                break
+
+        reachable.clear()
 
     def suspend_checkpointing(self, flag):
         self.checkpointing_suspended = flag
@@ -488,6 +693,9 @@ class RollbackLog(object):
         for rb in revlog:
             rb.rollback(self)
 
+            if (rb.current == self.fixed_rollback_boundary) and (rb.current):
+                self.rollback_is_fixed = True
+
             if rb.forward is not None:
                 self.forward.insert(0, (rb.current, rb.forward))
 
@@ -539,13 +747,15 @@ class RollbackLog(object):
         self.log.append(self.current)
         return state
 
-    def rollback_to_label(self, label, label_of):
+    def rollback_to_label(self, label, label_of, last_state):
         """
         Goes back to the oldest entry of the newest run of entries in
         `label`, and returns the state to start `label` from with it. With
         no entry in `label` (it was reached with no answer since the last
-        entry began), goes back to the newest entry: its state is the one
-        from before the label. None if the log is empty.
+        entry began), goes back to the newest entry: its variables are the
+        ones from before the label, and the return stack is the one at the
+        save (`last_state`), so a called label still returns to its caller.
+        None if the log is empty.
         """
 
         def in_label(rb):
@@ -558,11 +768,19 @@ class RollbackLog(object):
         if not self.log:
             return None
 
-        count = max(count, 1)
+        if count:
+            rb = self._pop_reverting(count)
+            state, python = rb.context
+            return self._restart(rb, (label, state[1]), python)
 
-        rb = self._pop_reverting(count)
-        state, python = rb.context
-        return self._restart(rb, (label, state[1]), python)
+        rb = self._pop_reverting(1)
+        _state, (dynamic_stack, defaults_set) = rb.context
+        stack = list(last_state[1])
+        # One dynamic scope per call, as the call statement pushes.
+        dynamic_stack = [ dict(d) for d in dynamic_stack[:len(stack) + 1] ]
+        while len(dynamic_stack) < len(stack) + 1:
+            dynamic_stack.append({ })
+        return self._restart(rb, (label, stack), (dynamic_stack, defaults_set))
 
     def rollback_to_failed(self, label):
         """

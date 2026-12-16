@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use rk_script::{Command, Event, Interaction, Registry, Reply, Script, Story, Trusted};
+use rk_script::{Command, Event, Interaction, Registry, Reply, Script, Story, StoryOptions, Trusted};
 
 /// Plays `files` to the end, choosing menu items from `choices` in turn,
 /// and returns what happened, one line per thing shown.
@@ -32,12 +32,12 @@ fn play_replies(files: &[(&str, &str)], replies: &[Reply]) -> Vec<String> {
 fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) -> Vec<String> {
     let script = Script::load(files.iter().copied(), &Registry::renkatsu());
     assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
-    let story = Story::start(Arc::new(script), &trusted());
+    let story = Story::start(Arc::new(script), &trusted(), StoryOptions::default());
     let mut out = Vec::new();
     let show = |commands: Vec<Command>, out: &mut Vec<String>| {
         for c in commands {
             out.push(match c {
-                Command::Say { who, what } => format!("show {}: {what}", who.as_deref().unwrap_or("-")),
+                Command::Say { who, what, .. } => format!("show {}: {what}", who.as_deref().unwrap_or("-")),
                 Command::Statement { name, line, .. } => format!("{name}: {line}"),
             });
         }
@@ -49,23 +49,39 @@ fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) 
                 interaction,
                 at,
                 roll_forward,
+                fixed,
+                transition,
             } => {
                 assert!(!at.is_empty());
                 show(commands, &mut out);
                 let reply = answer(&interaction);
                 let mut line = match &interaction {
-                    Interaction::Say { who, what } => format!("say {}: {what}", who.as_deref().unwrap_or("-")),
+                    Interaction::Say { who, what, properties } => {
+                        let mut line = format!("say {}: {what}", who.as_deref().unwrap_or("-"));
+                        for (k, v) in properties {
+                            line += &format!(" {k}={v}");
+                        }
+                        line
+                    }
                     Interaction::Menu { choices } => match &reply {
                         Reply::Choose(i) => format!("menu {choices:?} -> {i}"),
                         _ => format!("menu {choices:?}"),
                     },
                     Interaction::Pause { seconds } => format!("pause {seconds:?}"),
                 };
+                if let Some(t) = transition {
+                    line += &format!(" with {t}");
+                }
                 if let Some(was) = roll_forward {
                     line += &format!(" (was {was:?})");
                 }
-                if reply == Reply::Rollback {
-                    line += " <- back";
+                if fixed {
+                    line += " fixed";
+                }
+                match reply {
+                    Reply::Rollback => line += " <- back",
+                    Reply::RollForward => line += " -> forward",
+                    _ => {}
                 }
                 out.push(line);
                 story.reply(reply);
@@ -260,7 +276,7 @@ fn the_host_can_stop_a_story() {
         [("game/script.rks", "label start:\n    while True:\n        \"Again.\"\n")],
         &Registry::renpy(),
     );
-    let story = Story::start(Arc::new(script), &trusted());
+    let story = Story::start(Arc::new(script), &trusted(), StoryOptions::default());
     for _ in 0..3 {
         assert!(matches!(story.next_event(), Some(Event::Interact { .. })));
         story.reply(Reply::Continue);
@@ -404,4 +420,136 @@ fn random_numbers_repeat_after_rollback() {
     // The same number. No roll-forward mark: answering normally at "Start."
     // drops the roll-forward list, as in Ren'Py.
     assert_eq!(out[4], first, "{out:?}");
+}
+
+#[test]
+fn fixed_rollback_keeps_the_answers_given() {
+    let script = r#"label start:
+    menu:
+        "A":
+            "Chose A."
+        "B":
+            "Chose B."
+    $ renpy.fix_rollback()
+    "After."
+"#;
+    use Reply::*;
+    let out = play_replies(
+        &[("game/script.rks", script)],
+        &[Choose(0), Continue, Rollback, Rollback, Choose(1), Continue, Continue],
+    );
+    let expected = [
+        "menu [\"A\", \"B\"] -> 0",
+        "say -: Chose A.",
+        "say -: After. <- back",
+        "rolled back",
+        "say -: Chose A. (was Continue) fixed <- back",
+        "rolled back",
+        // B is clicked, but the answer is fixed: A again.
+        "menu [\"A\", \"B\"] -> 1 (was Choose(0)) fixed",
+        "say -: Chose A. (was Continue) fixed",
+        "say -: After.",
+        "ended",
+    ];
+    assert_eq!(out, expected);
+}
+
+#[test]
+fn the_host_can_roll_forward() {
+    let script = "label start:\n    \"A.\"\n    menu:\n        \"X\":\n            pass\n        \"Y\":\n            pass\n    \"C.\"\n";
+    use Reply::*;
+    let out = play_replies(
+        &[("game/script.rks", script)],
+        &[
+            Continue,
+            Choose(1),
+            Rollback,
+            Rollback,
+            RollForward,
+            RollForward,
+            RollForward,
+            Continue,
+        ],
+    );
+    let expected = [
+        "say -: A.",
+        "menu [\"X\", \"Y\"] -> 1",
+        "say -: C. <- back",
+        "rolled back",
+        "menu [\"X\", \"Y\"] (was Choose(1)) <- back",
+        "rolled back",
+        "say -: A. (was Continue) -> forward",
+        // Forward again with the answer kept: Y.
+        "menu [\"X\", \"Y\"] (was Choose(1)) -> forward",
+        // Nothing kept here: asked again.
+        "say -: C. -> forward",
+        "say -: C.",
+        "ended",
+    ];
+    assert_eq!(out, expected);
+}
+
+#[test]
+fn say_lines_take_arguments_and_a_transition() {
+    let script = r##"define e = Character("Eileen", who_color="#f00")
+define dissolve = "the dissolve object"
+label start:
+    e "Hi." with dissolve
+    e "Green." (what_color="#0f0")
+    "Quiet." (interact=False)
+    "Shown."
+    "Plain." with None
+"##;
+    let out = play(&[("game/script.rks", script)], &[]);
+    let expected = [
+        "say Eileen: Hi. who_color='#f00' with dissolve",
+        "say Eileen: Green. what_color='#0f0' who_color='#f00'",
+        "show -: Quiet.",
+        "say -: Shown.",
+        "say -: Plain.",
+        "ended",
+    ];
+    assert_eq!(out, expected);
+}
+
+#[test]
+fn persistent_data_is_kept_between_runs() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("rk-persistent-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("persistent");
+    let script = r#"default persistent.runs = 0
+label start:
+    $ persistent.runs += 1
+    $ persistent.names = ["run"] * persistent.runs
+    "Run [persistent.runs]. [persistent.names]"
+"#;
+    let run = || {
+        let script = Script::load([("game/script.rks", script)], &Registry::renkatsu());
+        let options = StoryOptions {
+            persistent: Some(file.clone()),
+        };
+        let story = Story::start(Arc::new(script), &trusted(), options);
+        let mut said = Vec::new();
+        while let Some(event) = story.next_event() {
+            match event {
+                Event::Interact {
+                    interaction: Interaction::Say { what, .. },
+                    ..
+                } => {
+                    said.push(what);
+                    story.reply(Reply::Continue);
+                }
+                Event::Ended { .. } => break,
+                other => panic!("{other:?}"),
+            }
+        }
+        said
+    };
+    assert_eq!(run(), ["Run 1. ['run']"]);
+    assert_eq!(run(), ["Run 2. ['run', 'run']"]);
+    // Data that does not load starts afresh, and is not saved over.
+    std::fs::write(&file, b"cos\nsystem\n(S'echo pwned'\ntR.").unwrap();
+    assert_eq!(run(), ["Run 1. ['run']"]);
+    assert_eq!(std::fs::read(&file).unwrap(), b"cos\nsystem\n(S'echo pwned'\ntR.");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

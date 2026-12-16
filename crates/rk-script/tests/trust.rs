@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use rk_script::{py, Event, Registry, Reply, Script, Story, Trusted};
+use rk_script::{py, Event, Registry, Reply, Script, Story, StoryOptions, Trusted};
 
 #[test]
 fn reading_a_project_runs_no_python_and_running_it_does() {
@@ -27,7 +27,7 @@ fn reading_a_project_runs_no_python_and_running_it_does() {
     assert!(!marker.exists(), "reading a project ran its Python");
 
     // Running it, trusted, does run it: the check above can fail.
-    let story = Story::start(Arc::new(script), &Trusted::assume("tests"));
+    let story = Story::start(Arc::new(script), &Trusted::assume("tests"), StoryOptions::default());
     assert!(matches!(story.next_event(), Some(Event::Interact { .. })));
     story.reply(Reply::Stop);
     drop(story);

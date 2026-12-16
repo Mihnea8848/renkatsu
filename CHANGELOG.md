@@ -22,7 +22,7 @@ A new project starts from a template: Studio scene (the default character and a 
 
 ### Story scripts (groundwork)
 
-The engine for story scripts is in place, with nothing in the editor yet. It reads Ren'Py's script language exactly, plus Renkatsu's own statements, and runs its Python with a real Python 3.12 that ships with Renkatsu. Stories can roll back and save, as in Ren'Py, and a save made before the script changed still loads. A project's Python runs only once its folder is trusted, and a save can not run code.
+The engine for story scripts is in place, with nothing in the editor yet. It reads Ren'Py's script language exactly, plus Renkatsu's own statements, and runs its Python with a real Python 3.12 that ships with Renkatsu. Stories can roll back, roll forward and save, as in Ren'Py, including fixed rollback, and a save made before the script changed still loads. `persistent` data is kept between runs. A project's Python runs only once its folder is trusted, and a save can not run code.
 
 ## 0.4.2 - 2026-12-08
 

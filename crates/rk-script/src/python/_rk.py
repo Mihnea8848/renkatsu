@@ -37,7 +37,7 @@ def compile_code(source, filename, lineno, mode, hide=False):
     script_files.add(filename)
     source = source.replace("\r", "")
     if mode == "eval":
-        source = source.strip()
+        source = _rk_wrap.quote_eval(source.strip())
     try:
         tree = compile(source, filename, mode, ast.PyCF_ONLY_AST, True)
     except SyntaxError as e:
