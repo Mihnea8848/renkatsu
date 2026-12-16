@@ -25,6 +25,9 @@ fn main() {
     let home = home.trim();
     // Where the Python standard library is, for builds run in place.
     println!("cargo:rustc-env=RK_PYTHON_HOME={home}");
+    // For the build scripts of programs that link this crate: link
+    // arguments given here reach only this crate's own tests.
+    println!("cargo:home={home}");
 
     match env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
         "linux" => println!("cargo:rustc-link-arg=-Wl,-rpath,{home}/lib"),

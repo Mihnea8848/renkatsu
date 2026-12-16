@@ -3184,6 +3184,7 @@ dependencies = [
  "rk-map",
  "rk-packages",
  "rk-render",
+ "rk-script",
  "rk-unityfs",
  "rk-vfs",
  "rmpv",

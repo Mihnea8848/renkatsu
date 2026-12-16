@@ -82,6 +82,14 @@ pub fn start() -> Result<(), String> {
     STARTED.get_or_init(|| unsafe { start_at(&python_home()) }).clone()
 }
 
+/// Starts Python and gives its folder and version, for a check that a
+/// release finds the Python it ships.
+pub fn info() -> Result<(PathBuf, String), String> {
+    start()?;
+    let version = Python::attach(|_| Python::version_str().to_string());
+    Ok((python_home(), version))
+}
+
 #[cfg(windows)]
 fn wide(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
