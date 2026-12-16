@@ -49,7 +49,7 @@ fn run(rt: &PyRuntime, script: &Script, text: &str) -> Result<(), rk_script::PyF
         NodeKind::Python { code, hide, store } => Some((code, *hide, store)),
         _ => None,
     });
-    rt.exec(code, hide, store)
+    rt.exec(code, hide, store).map_err(|e| e.into_failure().unwrap())
 }
 
 /// Evaluates the first condition of the if statement on the line `text`.
@@ -58,7 +58,7 @@ fn condition(rt: &PyRuntime, script: &Script, text: &str) -> Result<bool, rk_scr
         NodeKind::If { entries } => entries[0].0.as_ref(),
         _ => None,
     });
-    rt.eval_bool(expr)
+    rt.eval_bool(expr).map_err(|e| e.into_failure().unwrap())
 }
 
 fn load() -> (PyRuntime, Script) {

@@ -63,7 +63,7 @@ impl Script {
 
     /// The nodes in reading order: file by file, each statement before
     /// the blocks inside it.
-    fn reading_order(&self) -> Vec<NodeId> {
+    pub(crate) fn reading_order(&self) -> Vec<NodeId> {
         fn walk(ast: &Ast, block: &[NodeId], out: &mut Vec<NodeId>) {
             for id in block {
                 out.push(*id);

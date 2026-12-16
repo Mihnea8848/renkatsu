@@ -66,8 +66,9 @@ def sub_store(store, name):
     full = store.__name__
     for part in name.split(".")[1:]:
         full += "." + part
+        # An object already there, such as `persistent`, is used as is.
         child = getattr(module, part, None)
-        if not isinstance(child, types.ModuleType):
+        if child is None:
             child = new_store(full)
             setattr(module, part, child)
         module = child

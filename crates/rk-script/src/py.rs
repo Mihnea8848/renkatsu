@@ -128,45 +128,171 @@ unsafe fn start_at(home: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The helpers in python/_rk.py, loaded once: loading them again would
-/// run them again in the same module, and empty its state.
-static HELPERS: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
+/// The Python modules Renkatsu adds, loaded once per process: loading
+/// one again would run it again in the same module and empty its state.
+struct Helpers {
+    /// python/_rk.py: compiling and describing errors.
+    rk: Py<PyModule>,
+    /// python/_rk_renpy.py, as the module `renpy`.
+    renpy: Py<PyModule>,
+    jump: Py<PyAny>,
+    call: Py<PyAny>,
+    stop: Py<PyAny>,
+}
+
+static HELPERS: PyOnceLock<Helpers> = PyOnceLock::new();
+
+fn load_module<'py>(py: Python<'py>, source: &str, file: &CStr, name: &CStr) -> PyResult<Bound<'py, PyModule>> {
+    PyModule::from_code(py, &CString::new(source).unwrap(), file, name)
+}
+
+fn helpers(py: Python<'_>) -> PyResult<&Helpers> {
+    HELPERS.get_or_try_init(py, || {
+        crate::runtime::host_module(py)?;
+        let rk = load_module(py, include_str!("python/_rk.py"), c"_rk.py", c"_rk")?;
+        load_module(py, include_str!("python/_rk_subst.py"), c"_rk_subst.py", c"_rk_subst")?;
+        let renpy = load_module(py, include_str!("python/_rk_renpy.py"), c"renpy.py", c"renpy")?;
+        Ok(Helpers {
+            rk: rk.unbind(),
+            jump: renpy.getattr("JumpException")?.unbind(),
+            call: renpy.getattr("CallException")?.unbind(),
+            stop: renpy.getattr("_StopStory")?.unbind(),
+            renpy: renpy.unbind(),
+        })
+    })
+}
+
+/// The exception that stops a story when the host asks.
+pub(crate) fn stop_error(py: Python<'_>) -> PyErr {
+    match helpers(py) {
+        Ok(h) => match h.stop.bind(py).call0() {
+            Ok(value) => PyErr::from_value(value),
+            Err(e) => e,
+        },
+        Err(e) => e,
+    }
+}
+
+/// Why Python code did not run to its end.
+#[derive(Debug)]
+pub enum PyError {
+    /// An error in the code.
+    Failure(PyFailure),
+    /// `renpy.jump`.
+    Jump(String),
+    /// `renpy.call`.
+    Call {
+        label: String,
+        args: Py<PyAny>,
+        kwargs: Py<PyAny>,
+        from_current: bool,
+    },
+    /// The host stopped the story.
+    Stop,
+}
+
+impl PyError {
+    /// The error in the code, if that is what this is.
+    pub fn into_failure(self) -> Option<PyFailure> {
+        match self {
+            PyError::Failure(f) => Some(f),
+            _ => None,
+        }
+    }
+}
+
+impl From<PyFailure> for PyError {
+    fn from(f: PyFailure) -> PyError {
+        PyError::Failure(f)
+    }
+}
+
+impl fmt::Display for PyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PyError::Failure(e) => e.fmt(f),
+            PyError::Jump(l) => write!(f, "jump to {l}"),
+            PyError::Call { label, .. } => write!(f, "call of {label}"),
+            PyError::Stop => f.write_str("stopped"),
+        }
+    }
+}
 
 type CodeKey = (String, u32, &'static str, bool, String);
 
-/// A story's Python: its store and the code compiled for it.
+/// Keeps this thread's Python thread state alive while it lives.
+///
+/// Without it, every `Python::attach` on a thread that Python did not
+/// start makes a new thread state and deletes it after, and with it the
+/// thread's `threading.local` values, where `renpy` finds its story.
+struct KeepThreadState {
+    gstate: ffi::PyGILState_STATE,
+    saved: *mut ffi::PyThreadState,
+}
+
+impl KeepThreadState {
+    /// Call it without the interpreter lock.
+    fn new() -> KeepThreadState {
+        unsafe {
+            let gstate = ffi::PyGILState_Ensure();
+            // Keep the thread state, but let go of the lock.
+            let saved = match gstate {
+                ffi::PyGILState_STATE::PyGILState_UNLOCKED => ffi::PyEval_SaveThread(),
+                _ => std::ptr::null_mut(),
+            };
+            KeepThreadState { gstate, saved }
+        }
+    }
+}
+
+impl Drop for KeepThreadState {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.saved.is_null() {
+                ffi::PyEval_RestoreThread(self.saved);
+            }
+            ffi::PyGILState_Release(self.gstate);
+        }
+    }
+}
+
+/// A story's Python: its store and the code compiled for it. It belongs
+/// to the thread that made it.
 pub struct PyRuntime {
-    helpers: Py<PyModule>,
     store: Py<PyAny>,
     builtins: Py<PyModule>,
     cache: Mutex<HashMap<CodeKey, Py<PyAny>>>,
+    // Last, so that it goes after the fields above.
+    _thread: KeepThreadState,
 }
 
 impl PyRuntime {
-    /// Starts Python if it has not started, and makes a new `store`.
-    /// Only one runtime's store is `sys.modules["store"]`: the newest.
+    /// Starts Python if it has not started, and makes a new `store` for a
+    /// story on this thread: `renpy` functions called on this thread use
+    /// it. Only the newest runtime's store is `sys.modules["store"]`.
     pub fn new() -> Result<PyRuntime, String> {
         start()?;
-        Python::attach(|py| {
-            let helpers = HELPERS
-                .get_or_try_init(py, || {
-                    let source = CString::new(include_str!("python/_rk.py")).unwrap();
-                    PyModule::from_code(py, &source, c"_rk.py", c"_rk").map(Bound::unbind)
-                })?
-                .bind(py)
-                .clone();
-            let store = helpers.getattr("new_store")?.call1(("store",))?;
-            Ok(PyRuntime {
-                builtins: py.import("builtins")?.unbind(),
-                helpers: helpers.unbind(),
-                store: store.unbind(),
-                cache: Mutex::new(HashMap::new()),
-            })
+        let thread = KeepThreadState::new();
+        let (store, builtins) = Python::attach(|py| -> PyResult<_> {
+            let h = helpers(py)?;
+            let store = h.rk.bind(py).getattr("new_store")?.call1(("store",))?;
+            h.renpy.bind(py).getattr("_start")?.call1((&store,))?;
+            Ok((store.unbind(), py.import("builtins")?.unbind()))
         })
-        .map_err(|e: PyErr| format!("Python's helpers did not load: {e}"))
+        .map_err(|e| format!("Python's helpers did not load: {e}"))?;
+        // Made here, without the lock, so that `thread` is never dropped
+        // while PyO3 holds it.
+        Ok(PyRuntime {
+            store,
+            builtins,
+            cache: Mutex::new(HashMap::new()),
+            _thread: thread,
+        })
     }
 
-    fn compile<'py>(
+    /// Compiles code that starts on `line` of `file`; `mode` is "exec" or
+    /// "eval".
+    pub(crate) fn compile<'py>(
         &self,
         py: Python<'py>,
         source: &str,
@@ -179,8 +305,8 @@ impl PyRuntime {
         if let Some(code) = self.cache.lock().unwrap().get(&key) {
             return Ok(code.bind(py).clone());
         }
-        let code = self
-            .helpers
+        let code = helpers(py)?
+            .rk
             .bind(py)
             .getattr("compile_code")?
             .call1((source, file, line, mode, hide))?;
@@ -188,22 +314,58 @@ impl PyRuntime {
         Ok(code)
     }
 
-    /// The `__dict__` of the store named `name` (`store` or `store.x`).
-    fn globals<'py>(&self, py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyAny>> {
+    /// The store named `name` (`store` or `store.x`), made if needed.
+    pub(crate) fn namespace<'py>(&self, py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyAny>> {
         let store = self.store.bind(py);
-        let module = if name == "store" {
-            store.clone()
-        } else {
-            self.helpers.bind(py).getattr("sub_store")?.call1((store, name))?
+        if name == "store" {
+            return Ok(store.clone());
+        }
+        helpers(py)?.rk.bind(py).getattr("sub_store")?.call1((store, name))
+    }
+
+    /// The `renpy` module.
+    pub(crate) fn renpy<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyModule>> {
+        Ok(helpers(py)?.renpy.bind(py).clone())
+    }
+
+    /// Turns a Python exception into a PyError, placed at `file`, `line`
+    /// unless a script frame says otherwise.
+    pub(crate) fn error(&self, py: Python<'_>, error: PyErr, file: &str, line: u32) -> PyError {
+        let Ok(h) = helpers(py) else {
+            return PyError::Failure(self.failure(py, error, file, line));
         };
-        module.getattr("__dict__")
+        let value = error.value(py);
+        if error.is_instance(py, h.stop.bind(py)) {
+            return PyError::Stop;
+        }
+        if error.is_instance(py, h.jump.bind(py)) {
+            let label = value
+                .getattr("args")
+                .and_then(|a| a.get_item(0))
+                .and_then(|l| l.extract::<String>());
+            if let Ok(label) = label {
+                return PyError::Jump(label);
+            }
+        }
+        if error.is_instance(py, h.call.bind(py)) {
+            let get = || -> PyResult<PyError> {
+                Ok(PyError::Call {
+                    label: value.getattr("label")?.extract()?,
+                    args: value.getattr("args_")?.unbind(),
+                    kwargs: value.getattr("kwargs")?.unbind(),
+                    from_current: value.getattr("from_current")?.is_truthy()?,
+                })
+            };
+            if let Ok(call) = get() {
+                return call;
+            }
+        }
+        PyError::Failure(self.failure(py, error, file, line))
     }
 
     fn failure(&self, py: Python<'_>, error: PyErr, file: &str, line: u32) -> PyFailure {
-        let described = self
-            .helpers
-            .bind(py)
-            .getattr("describe")
+        let described = helpers(py)
+            .and_then(|h| h.rk.bind(py).getattr("describe"))
             .and_then(|d| d.call1((error.value(py), file, line)))
             .and_then(|r| r.extract::<(String, u32, String, String)>());
         match described {
@@ -222,23 +384,24 @@ impl PyRuntime {
         }
     }
 
+    /// Runs `f` with the interpreter lock, turning a Python exception into
+    /// a PyError placed at `file`, `line`.
+    pub fn with<R>(&self, file: &str, line: u32, f: impl FnOnce(Python<'_>) -> PyResult<R>) -> Result<R, PyError> {
+        Python::attach(|py| f(py).map_err(|e| self.error(py, e, file, line)))
+    }
+
     /// Runs a `$` line or a `python:` block in the store named `store`.
-    pub fn exec(&self, code: &PyCode, hide: bool, store: &str) -> Result<(), PyFailure> {
-        Python::attach(|py| {
-            let run = || -> PyResult<()> {
-                let compiled = self.compile(py, &code.source, &code.file, code.line, "exec", hide)?;
-                self.builtins
-                    .bind(py)
-                    .getattr("exec")?
-                    .call1((compiled, self.globals(py, store)?))?;
-                Ok(())
-            };
-            run().map_err(|e| self.failure(py, e, &code.file, code.line))
+    pub fn exec(&self, code: &PyCode, hide: bool, store: &str) -> Result<(), PyError> {
+        self.with(&code.file, code.line, |py| {
+            let compiled = self.compile(py, &code.source, &code.file, code.line, "exec", hide)?;
+            let globals = self.namespace(py, store)?.getattr("__dict__")?;
+            self.builtins.bind(py).getattr("exec")?.call1((compiled, globals))?;
+            Ok(())
         })
     }
 
     /// Runs Python code from text, as at the start of a file.
-    pub fn exec_source(&self, source: &str, file: &str, line: u32) -> Result<(), PyFailure> {
+    pub fn exec_source(&self, source: &str, file: &str, line: u32) -> Result<(), PyError> {
         self.exec(
             &PyCode {
                 source: source.into(),
@@ -251,29 +414,20 @@ impl PyRuntime {
     }
 
     /// The value of an expression, in the store.
-    pub fn eval(&self, expr: &PyExpr) -> Result<Py<PyAny>, PyFailure> {
-        Python::attach(|py| self.eval_bound(py, expr).map(Bound::unbind))
+    pub(crate) fn eval_in<'py>(&self, py: Python<'py>, expr: &PyExpr) -> PyResult<Bound<'py, PyAny>> {
+        let compiled = self.compile(py, &expr.text, &expr.file, expr.line, "eval", false)?;
+        let globals = self.store.bind(py).getattr("__dict__")?;
+        self.builtins.bind(py).getattr("eval")?.call1((compiled, globals))
     }
 
-    fn eval_bound<'py>(&self, py: Python<'py>, expr: &PyExpr) -> Result<Bound<'py, PyAny>, PyFailure> {
-        let run = || -> PyResult<Bound<'py, PyAny>> {
-            let compiled = self.compile(py, &expr.text, &expr.file, expr.line, "eval", false)?;
-            self.builtins
-                .bind(py)
-                .getattr("eval")?
-                .call1((compiled, self.globals(py, "store")?))
-        };
-        run().map_err(|e| self.failure(py, e, &expr.file, expr.line))
+    /// The value of an expression, in the store.
+    pub fn eval(&self, expr: &PyExpr) -> Result<Py<PyAny>, PyError> {
+        self.with(&expr.file, expr.line, |py| self.eval_in(py, expr).map(Bound::unbind))
     }
 
     /// Whether a condition is true, as Python's `bool()` says.
-    pub fn eval_bool(&self, expr: &PyExpr) -> Result<bool, PyFailure> {
-        Python::attach(|py| {
-            let value = self.eval_bound(py, expr)?;
-            value
-                .is_truthy()
-                .map_err(|e| self.failure(py, e, &expr.file, expr.line))
-        })
+    pub fn eval_bool(&self, expr: &PyExpr) -> Result<bool, PyError> {
+        self.with(&expr.file, expr.line, |py| self.eval_in(py, expr)?.is_truthy())
     }
 
     /// The `repr()` of an expression, or the error as text. For tests and
@@ -285,9 +439,12 @@ impl PyRuntime {
             line: 1,
             span: Default::default(),
         };
-        Python::attach(|py| match self.eval_bound(py, &expr) {
-            Ok(v) => v.repr().map(|r| r.to_string()).unwrap_or_else(|e| e.to_string()),
-            Err(e) => e.message,
-        })
+        match self.with("<repr>", 1, |py| Ok(self.eval_in(py, &expr)?.repr()?.to_string())) {
+            Ok(r) => r,
+            Err(e) => e
+                .into_failure()
+                .map(|f| f.message)
+                .unwrap_or_else(|| "control exception".into()),
+        }
     }
 }
