@@ -18,7 +18,7 @@ Edit, Project Settings sets how the project plays as a game: its version, save f
 
 ### Templates
 
-A new project starts from a template: Studio scene (the default character and a key light) or Blank (one scene with the key light). File, Add template adds a template's scenes and files to the open project and opens its first scene; files the project has already are kept. Templates of your own go in a `templates` folder beside the settings file: a folder with a `template.toml` naming its scenes and game settings, the files it copies, and an optional `preview.png`.
+A new project starts from a template: Studio scene (the default character and a key light) or Blank (one scene with the key light). File, Add template opens a window listing the templates; Add puts a template's scenes and files in the open project and opens its first scene; files the project has already are kept. Templates of your own go in a `templates` folder beside the settings file: a folder with a `template.toml` naming its scenes and game settings, the files it copies, and an optional `preview.png`.
 
 ## 0.4.2 - 2026-12-08
 

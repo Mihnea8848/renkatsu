@@ -228,9 +228,9 @@ struct Cli {
     /// The Project Settings window opens, at a page.
     #[arg(long)]
     project_settings: Option<usize>,
-    /// How Add template is offered, and its window open for a picture.
-    #[arg(long, value_enum)]
-    add_template: Option<templates::AddLook>,
+    /// The Add template window opens.
+    #[arg(long)]
+    add_template: bool,
     /// Preferences open, at a page.
     #[arg(long)]
     preferences: Option<usize>,
@@ -798,10 +798,7 @@ impl Studio {
             state.project_settings_page = page;
             state.project_settings_open = true;
         }
-        if let Some(look) = cli.add_template {
-            templates::set_add_look(look);
-            state.add_template_open = look == templates::AddLook::Window;
-        }
+        state.add_template_open = cli.add_template;
         if let Some(page) = cli.preferences {
             state.preferences_page = page;
             state.preferences_open = true;

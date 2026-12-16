@@ -85,29 +85,6 @@ impl Template {
     }
 }
 
-/// Where "Add template" is offered, of the two looks offered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum AddLook {
-    /// A submenu of the File menu.
-    Menu,
-    /// A window of its own, opened from the File menu.
-    Window,
-}
-
-static ADD_LOOK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
-pub fn set_add_look(look: AddLook) {
-    ADD_LOOK.store(look as u8, std::sync::atomic::Ordering::Relaxed);
-}
-
-pub fn add_look() -> AddLook {
-    if ADD_LOOK.load(std::sync::atomic::Ordering::Relaxed) == 1 {
-        AddLook::Window
-    } else {
-        AddLook::Menu
-    }
-}
-
 /// The Add template window: each template with its description and an
 /// Add button.
 pub fn show_window(ctx: &egui::Context, k: &crate::state::Look, st: &mut crate::state::State) {
