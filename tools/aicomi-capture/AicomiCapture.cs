@@ -39,6 +39,9 @@
 //                         units above and below it, from the front turned
 //                         by yaw and pitch (degrees)
 //   cam=n:x,y,z:x,y,z[:fov]  a picture named n from a place towards a point
+//   fov=45                field of view of the framed pictures (view, zoom)
+//                         instead of the maker's 23; the camera then
+//                         stands closer, which small rooms need
 //   res=1800x2800         picture size (900x1400 without it); drawn at that
 //                         size, whatever the window's size
 //   msaa=1                samples per pixel of the picture (8 without it)
@@ -72,6 +75,34 @@
 //   hdr                   also writes <name>.<view>.{game,nopost}.rgbah: the
 //                         picture drawn into a linear half-float target, raw
 //                         RGBA rows from the bottom up (not tone-clamped)
+//   map=1[:Afternoon[:0]] put the maker's character on a map (id or English
+//                         name, see `maps`) at a time zone (name or number
+//                         of AC.User.TimeZones; Afternoon without it). The
+//                         map is loaded by the game's own loader,
+//                         Manager.Environment.Load, into the maker, and
+//                         lit as the game lights a character in a
+//                         conversation (CommunicationUI.Open and
+//                         ChangeCameraStacking): the map's camera-bound
+//                         character light on and tied to the capture
+//                         camera (RefreshCameraLight(true, camera, true)),
+//                         the map's own key light off the character
+//                         (ChangeCullingMode(0)). The third part is another
+//                         culling mode: 1 or -1 let the map's key light
+//                         reach the character too. The maker's own light is
+//                         off. The character stands at the map's origin.
+//                         bg does not apply. A later line without map
+//                         unloads it and restores the maker.
+//   at=x,y,z[:yaw]        the character stands here, turned by yaw degrees,
+//                         instead of at the origin facing +z (a map's
+//                         origin can be inside furniture). Moving shakes
+//                         hair and clothes: use it on the line that settles.
+//   nodof                 on a map: depth of field off (without it the map
+//                         profile's own setting; the maker has it off)
+//   maps[=methods]        no pictures: writes out/maps.json (map ids, names,
+//                         bundles, camera light per map, the time zones).
+//                         =methods also writes out/methods.txt, the code
+//                         address of every method of the game assembly, for
+//                         reading GameAssembly.dll with a disassembler.
 // The views are "body" and "face" unless the line asks for others.
 // Ctrl+Shift+F9 takes one view, "seen", from where the camera is.
 //
@@ -85,6 +116,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using BepInEx;
 using BepInEx.Logging;
@@ -96,6 +128,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
+using Env = Manager.Environment;
 using Il2CppType = Il2CppSystem.Type;
 using Il2CppFlags = Il2CppSystem.Reflection.BindingFlags;
 
@@ -129,9 +162,14 @@ namespace Renkatsu
     internal class Case
     {
         public string Card, Label = "", Name;
-        public bool HasLight, HasBg, KeepUi, PoseReloaded, Freeze, FreezeTime, NoDither, Dump, Hdr;
+        public bool HasAt;
+        public Vector3 At;
+        public float AtYaw;
+        public bool HasLight, HasBg, KeepUi, PoseReloaded, Freeze, FreezeTime, NoDither, Dump, Hdr, NoDof, Maps, Methods;
+        public string Map, Zone;
+        public int Cull;
         public Vector3 LightDir, Bg;
-        public float LightPower = -1f, Time, Wait, WaitedSeconds;
+        public float LightPower = -1f, Time, Wait, WaitedSeconds, Fov;
         public int Pose = -1, Width = 900, Height = 1400, Settle = 60, WaitedFrames, Msaa = 8, FreezeFrames = 30;
         public int[] Face, Look;
         public List<View> Views = new List<View>();
@@ -152,6 +190,12 @@ namespace Renkatsu
                     case "nodither": c.NoDither = true; break;
                     case "dump": c.Dump = true; break;
                     case "hdr": c.Hdr = true; break;
+                    case "nodof": c.NoDof = true; break;
+                    case "maps": c.Maps = true; c.Methods = v == "methods"; break;
+                    case "map":
+                        c.Map = seg[0].Trim(); c.Zone = seg.Length > 1 && seg[1].Trim().Length > 0 ? seg[1].Trim() : null;
+                        c.Cull = seg.Length > 2 ? int.Parse(seg[2], CultureInfo.InvariantCulture) : 0;
+                        break;
                     case "bg": c.HasBg = true; c.Bg = Vec(v); break;
                     case "settle": c.Settle = int.Parse(v); break;
                     case "freeze":
@@ -161,6 +205,8 @@ namespace Renkatsu
                         break;
                     case "wait": c.Wait = Num(v); break;
                     case "msaa": c.Msaa = int.Parse(v); break;
+                    case "fov": c.Fov = Num(v); break;
+                    case "at": c.HasAt = true; c.At = Vec(seg[0]); c.AtYaw = seg.Length > 1 ? Num(seg[1]) : 0f; break;
                     case "res": c.Width = int.Parse(v.Split('x')[0]); c.Height = int.Parse(v.Split('x')[1]); break;
                     case "face": c.Face = Array.ConvertAll(v.Split(','), int.Parse); break;
                     case "look": c.Look = Array.ConvertAll(v.Split(','), int.Parse); break;
@@ -267,6 +313,20 @@ namespace Renkatsu
                     startTime = Time.realtimeSinceStartup;
                     if (!current.Freeze) Freeze(false);
                     Prepare(current);
+                    if (current.Maps) current = null;
+                }
+                else if (current != null && pendingReady != null)
+                {
+                    // A map is loading or unloading: the case starts to
+                    // settle once that is over.
+                    bool late = Time.realtimeSinceStartup - pendingSince > 90f;
+                    if (!late && !pendingReady()) return;
+                    if (late) errors.Add(current.Name + ": " + pendingWhat + " did not finish in 90 s");
+                    Action then = pendingThen;
+                    pendingReady = null; pendingThen = null;
+                    if (!late && then != null) then();
+                    startFrame = Time.frameCount;
+                    startTime = Time.realtimeSinceStartup;
                 }
                 else if (current != null && Time.frameCount - startFrame >= current.Settle && Time.realtimeSinceStartup - startTime >= current.Wait)
                 {
@@ -290,6 +350,7 @@ namespace Renkatsu
             catch (Exception ex)
             {
                 current = null;
+                pendingReady = null; pendingThen = null;
                 AicomiCapture.Logger.LogError("capture failed: " + ex);
                 errors.Add("capture failed: " + ex.Message);
             }
@@ -439,6 +500,23 @@ namespace Renkatsu
             HumanCustom maker = SingletonInitializer<HumanCustom>._instance;
             Human human = maker != null ? maker.Human : null;
             if (human == null) { errors.Add(c.Name + ": not in the character maker"); return; }
+            if (c.Maps)
+            {
+                string dir = Path.Combine(Root, "out");
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, "maps.json"), MapList(), new UTF8Encoding(false));
+                if (c.Methods) WriteMethods(Path.Combine(dir, "methods.txt"));
+                AicomiCapture.Logger.LogMessage("map list written");
+                return;
+            }
+            SetMap(c, maker);
+            if (c.HasAt || moved)
+            {
+                Vector3 place = c.HasAt ? c.At : Vector3.zero;
+                Quaternion turn = Quaternion.Euler(0f, c.HasAt ? c.AtYaw : 0f, 0f);
+                if (human.transform.position != place || human.transform.rotation != turn) human.transform.SetPositionAndRotation(place, turn);
+                moved = c.HasAt;
+            }
             if (c.Card != null)
             {
                 string path = Path.IsPathRooted(c.Card) ? c.Card : Path.Combine(Path.GetDirectoryName(Application.dataPath), "UserData", "chara", "female", c.Card);
@@ -476,7 +554,9 @@ namespace Renkatsu
                     lookTarget = new GameObject("RenkatsuLookTarget");
                     DontDestroyOnLoad(lookTarget);
                 }
-                lookTarget.transform.position = new Vector3(0f, 1.4f, 10f);
+                // 10 units in front of the character, at eye height.
+                Vector3 ahead = new Vector3(0f, 1.4f, 10f);
+                lookTarget.transform.position = c.HasAt ? c.At + Quaternion.Euler(0f, c.AtYaw, 0f) * ahead : ahead;
                 human.face.ChangeLookEyesPtn(c.Look[0]);
                 human.face.ChangeLookNeckPtn(c.Look[1], 1f);
                 var eyes = human.face.eyeLookCtrl;
@@ -485,6 +565,282 @@ namespace Renkatsu
                 if (neck != null) neck.Target = lookTarget.transform;
             }
         }
+
+        // ---- Maps. The game's own loader does the work; what the capture
+        // adds is named here.
+        // The culling mask of the camera that draws maps in play
+        // (level8, ExploreScene "Camera": layers 0, 1, 4, 7, 10, 11, 12).
+        // The maker's camera only draws layers 5, 10 and 11.
+        private const int ExploreCameraMask = 7315;
+        private const int DefaultZone = 2;
+        private static int mapId = -1, mapZone = -1, mapCull, makerMask;
+        private static bool mapDof;
+        private static string mapZoneAsked = "";
+        private static Light makerLight;
+        private static bool makerLightWas;
+        private static Func<bool> pendingReady;
+        private static Action pendingThen;
+        private static float pendingSince;
+        private static string pendingWhat;
+
+        private static bool OnMap { get { return mapId >= 0 && Env.Entity != null; } }
+
+        private static void Pending(string what, Func<bool> ready, Action then)
+        {
+            pendingWhat = what; pendingReady = ready; pendingThen = then; pendingSince = Time.realtimeSinceStartup;
+        }
+
+        // A map by id or by its English or Japanese name; -1 when unknown.
+        private static int FindMap(string text)
+        {
+            var contents = Env._contents;
+            if (contents == null) return -1;
+            int id;
+            if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out id)) return contents.ContainsKey(id) ? id : -1;
+            string want = text.Replace(" ", "");
+            for (id = 0; id < 1000; id++)
+            {
+                if (!contents.ContainsKey(id)) continue;
+                Env.Content c = contents.GetValueOrDefault(id);
+                if (c == null) continue;
+                if (string.Equals((c.NameUS ?? "").Replace(" ", ""), want, StringComparison.OrdinalIgnoreCase) || (c.Name ?? "") == text) return id;
+            }
+            return -1;
+        }
+
+        // A time zone of AC.User.TimeZones by number or name.
+        private static int ZoneOf(Case c)
+        {
+            if (string.IsNullOrEmpty(c.Zone)) return DefaultZone;
+            int n;
+            if (int.TryParse(c.Zone, NumberStyles.Integer, CultureInfo.InvariantCulture, out n)) return n;
+            global::AC.User.TimeZones zone;
+            if (Enum.TryParse(c.Zone, true, out zone)) return (int)zone;
+            errors.Add(c.Name + ": unknown time zone " + c.Zone);
+            return DefaultZone;
+        }
+
+        // Puts the maker on the line's map, or back in its own scene.
+        private static void SetMap(Case c, HumanCustom maker)
+        {
+            if (c.Map == null)
+            {
+                if (mapId >= 0) LeaveMap(maker);
+                return;
+            }
+            int id = FindMap(c.Map);
+            if (id < 0) { errors.Add(c.Name + ": unknown map " + c.Map); return; }
+            int zone = ZoneOf(c);
+            bool dof = !c.NoDof;
+            mapZoneAsked = c.Zone ?? "";
+            mapCull = c.Cull;
+            if (id == mapId)
+            {
+                // Manager.Environment.ChangeTimeZone: lights, ambient, fog
+                // colour, sky and reflection probes of the other time zone.
+                if (zone != mapZone) { Env.ChangeTimeZone(zone); mapZone = zone; }
+                if (OnMap) LightCharacter(maker.MainCamera);
+                if (dof != mapDof) ApplyDof(dof, maker);
+                return;
+            }
+            if (mapId >= 0)
+            {
+                LeaveMap(maker);
+                if (pendingReady != null) pendingThen = () => { RestoreFog(); LoadMap(id, zone, dof, maker); };
+                else LoadMap(id, zone, dof, maker);
+            }
+            else LoadMap(id, zone, dof, maker);
+        }
+
+        private static void LoadMap(int id, int zone, bool dof, HumanCustom maker)
+        {
+            var g = Manager.Config.GraphicData;
+            if (g != null && savedEffects != null) g.DepthOfField = dof;
+            if (!fogSaved)
+            {
+                fogSaved = true;
+                makerFog = RenderSettings.fog; makerFogMode = RenderSettings.fogMode;
+                makerFogColor = RenderSettings.fogColor; makerFogDensity = RenderSettings.fogDensity;
+            }
+            // The loader the game's scenes use: loads the map scene on top
+            // of the current one, with its lights, sky, volume, reflection
+            // probes and the camera light prefab of the map.
+            Env.Load(id, FadeCanvas.Fade.None, true, zone, false);
+            mapId = id; mapZone = zone;
+            Pending("loading map " + id, () => Env.Entity != null && !Env.IsLoading && Env.CurrentID == id, () => EnterMap(dof, maker));
+        }
+
+        private static void EnterMap(bool dof, HumanCustom maker)
+        {
+            Camera cam = maker.MainCamera;
+            LightCharacter(cam);
+            if (makerLight == null)
+            {
+                foreach (Light l in cam.GetComponentsInChildren<Light>(true))
+                    if (l.transform.parent == cam.transform) { makerLight = l; break; }
+                if (makerLight != null) { makerLightWas = makerLight.enabled; makerLight.enabled = false; }
+                else errors.Add("the maker's light was not found; it may still be on");
+                makerMask = cam.cullingMask;
+                cam.cullingMask = ExploreCameraMask;
+            }
+            ApplyDof(dof, maker);
+            AicomiCapture.Logger.LogMessage("on map " + mapId + ", time zone " + mapZone);
+        }
+
+        // The two calls the game makes when a conversation opens on a map
+        // (CommunicationUI.ChangeCameraStacking and Open). The first turns
+        // the map's character light (AC.TimeZoneOfLight) on, makes it follow
+        // the camera and sets it as the scene's sun; the second takes the
+        // characters' layer out of the map's own key light (mode 0, the
+        // first of AC.EnvironmentLight._overrideLayers). Repeated after a
+        // time zone change, which brings another light of each kind.
+        private static void LightCharacter(Camera cam)
+        {
+            Env.RefreshCameraLight(true, cam.transform, true);
+            Env.Entity.ChangeCullingMode(mapCull);
+        }
+
+        private static void LeaveMap(HumanCustom maker)
+        {
+            Scene own = maker.gameObject.scene;
+            Scene map = Env.Entity != null ? Env.Entity.gameObject.scene : own;
+            if (own.IsValid()) SceneManager.SetActiveScene(own);
+            bool unloading = map.IsValid() && map.handle != own.handle;
+            if (unloading) SceneManager.UnloadSceneAsync(map);
+            Env._currentID = -1;
+            mapId = -1; mapZone = -1;
+            if (makerLight != null)
+            {
+                makerLight.enabled = makerLightWas;
+                makerLight = null;
+                maker.MainCamera.cullingMask = makerMask;
+            }
+            ApplyDof(false, maker);
+            AicomiCapture.Logger.LogMessage("left the map");
+            if (unloading) Pending("unloading the map", () => !map.IsValid() || !map.isLoaded, RestoreFog);
+            else RestoreFog();
+        }
+
+        // While the map unloads, its component still switches the fog of
+        // the active scene, by then the maker's again (seen: the maker's
+        // fog came back on). Put back once the map is gone.
+        private static bool fogSaved, makerFog;
+        private static FogMode makerFogMode;
+        private static Color makerFogColor;
+        private static float makerFogDensity;
+
+        private static void RestoreFog()
+        {
+            if (!fogSaved) return;
+            fogSaved = false;
+            RenderSettings.fog = makerFog; RenderSettings.fogMode = makerFogMode;
+            RenderSettings.fogColor = makerFogColor; RenderSettings.fogDensity = makerFogDensity;
+        }
+
+        // Depth of field through the game's own switches: on a map
+        // AC.EnvironmentComponent.BeautifySettingCache.Set(bloom, dof,
+        // vignette), which the game calls with its graphics settings; in
+        // the maker CameraEffect.Update. On means "as the profile has it".
+        private static void ApplyDof(bool on, HumanCustom maker)
+        {
+            var g = Manager.Config.GraphicData;
+            if (g == null) return;
+            if (savedEffects != null) g.DepthOfField = on;
+            else on = on && g.DepthOfField;
+            if (OnMap)
+            {
+                mapDof = on;
+                var caches = Env.Entity._beautify;
+                if (caches == null || caches.Count == 0) { errors.Add("map " + mapId + ": no Beautify settings to switch depth of field on"); return; }
+                for (int i = 0; i < caches.Count; i++) caches[i].Set(g.Bloom, on, g.Vignette);
+            }
+            else if (savedEffects != null && maker._cameraEffect != null) maker._cameraEffect.Update(g);
+        }
+
+        private static string Bundle(AssetBundleData d)
+        {
+            return d == null || string.IsNullOrEmpty(d.Bundle) ? "null" : "{\"bundle\": " + Str(d.Bundle) + ", \"asset\": " + Str(d.Asset) + "}";
+        }
+
+        // out/maps.json: Manager.Environment's tables as loaded.
+        private static string MapList()
+        {
+            StringBuilder s = new StringBuilder("{\n\"time_zones\": [");
+            bool first = true;
+            foreach (global::AC.User.TimeZones z in Enum.GetValues(typeof(global::AC.User.TimeZones)))
+            {
+                s.Append(first ? "" : ", ").Append("{\"id\": ").Append((int)z).Append(", \"name\": ").Append(Str(z.ToString())).Append("}");
+                first = false;
+            }
+            s.Append("],\n\"default_time_zone\": ").Append(DefaultZone).Append(",\n\"maps\": [");
+            var contents = Env._contents;
+            var lights = Env._cameraLightBundles;
+            first = true;
+            for (int id = 0; contents != null && id < 1000; id++)
+            {
+                if (!contents.ContainsKey(id)) continue;
+                Env.Content c = contents.GetValueOrDefault(id);
+                if (c == null) continue;
+                s.Append(first ? "\n" : ",\n").Append("{\"id\": ").Append(id).Append(", \"name_us\": ").Append(Str(c.NameUS)).Append(", \"name\": ").Append(Str(c.Name));
+                s.Append(", \"outdoor\": ").Append(B(c.IsOutdoor)).Append(", \"default_area\": ").Append(c.DefaultArea);
+                s.Append(", \"scene\": ").Append(Bundle(c.MainAB)).Append(", \"sky\": ").Append(Bundle(c.SkyAB)).Append(", \"navmesh\": ").Append(Bundle(c.NavMeshAB));
+                s.Append(", \"camera_light\": ").Append(lights != null && lights.ContainsKey(id) ? Bundle(lights.GetValueOrDefault(id)) : "null").Append("}");
+                first = false;
+            }
+            if (contents == null) errors.Add("maps: the game's map table is not loaded");
+            return s.Append("\n]\n}\n").ToString();
+        }
+
+        // out/methods.txt: "rva token Namespace.Class::Method/params" for
+        // every method of the game's own assemblies, read from the running
+        // game, so GameAssembly.dll can be read with a disassembler.
+#pragma warning disable CA1416
+        private static unsafe void WriteMethods(string file)
+        {
+            long gameBase = 0;
+            foreach (System.Diagnostics.ProcessModule module in System.Diagnostics.Process.GetCurrentProcess().Modules)
+                if (module.ModuleName == "GameAssembly.dll") { gameBase = (long)module.BaseAddress; break; }
+            using (StreamWriter w = new StreamWriter(file, false, new UTF8Encoding(false)))
+            {
+                uint count = 0;
+                IntPtr* assemblies = Il2CppInterop.Runtime.IL2CPP.il2cpp_domain_get_assemblies(Il2CppInterop.Runtime.IL2CPP.il2cpp_domain_get(), ref count);
+                for (uint a = 0; a < count; a++)
+                {
+                    IntPtr image = Il2CppInterop.Runtime.IL2CPP.il2cpp_assembly_get_image(assemblies[a]);
+                    string imageName = Marshal.PtrToStringAnsi(Il2CppInterop.Runtime.IL2CPP.il2cpp_image_get_name(image));
+                    if (imageName != "Assembly-CSharp.dll" && imageName != "ILGLib.dll" && imageName != "UnityEngine.CoreModule.dll") continue;
+                    uint classes = Il2CppInterop.Runtime.IL2CPP.il2cpp_image_get_class_count(image);
+                    for (uint k = 0; k < classes; k++)
+                    {
+                        IntPtr klass = Il2CppInterop.Runtime.IL2CPP.il2cpp_image_get_class(image, k);
+                        if (klass == IntPtr.Zero) continue;
+                        string name = Marshal.PtrToStringAnsi(Il2CppInterop.Runtime.IL2CPP.il2cpp_class_get_name(klass));
+                        IntPtr outer = klass;
+                        for (IntPtr d = Il2CppInterop.Runtime.IL2CPP.il2cpp_class_get_declaring_type(klass); d != IntPtr.Zero; d = Il2CppInterop.Runtime.IL2CPP.il2cpp_class_get_declaring_type(d))
+                        {
+                            name = Marshal.PtrToStringAnsi(Il2CppInterop.Runtime.IL2CPP.il2cpp_class_get_name(d)) + "+" + name;
+                            outer = d;
+                        }
+                        string space = Marshal.PtrToStringAnsi(Il2CppInterop.Runtime.IL2CPP.il2cpp_class_get_namespace(outer));
+                        if (!string.IsNullOrEmpty(space)) name = space + "." + name;
+                        IntPtr iter = IntPtr.Zero, method;
+                        while ((method = Il2CppInterop.Runtime.IL2CPP.il2cpp_class_get_methods(klass, ref iter)) != IntPtr.Zero)
+                        {
+                            long code = (long)(*(IntPtr*)method);
+                            if (code == 0) continue;
+                            w.Write((code - gameBase).ToString("x", CultureInfo.InvariantCulture));
+                            w.Write(' ');
+                            w.Write(Il2CppInterop.Runtime.IL2CPP.il2cpp_method_get_token(method));
+                            w.Write(' ');
+                            w.Write(name + "::" + Marshal.PtrToStringAnsi(Il2CppInterop.Runtime.IL2CPP.il2cpp_method_get_name(method)) + "/" + Il2CppInterop.Runtime.IL2CPP.il2cpp_method_get_param_count(method));
+                            w.Write('\n');
+                        }
+                    }
+                    w.Flush();
+                }
+            }
+        }
+#pragma warning restore CA1416
 
         // The directional light that reaches the characters' layer: the
         // scene's sun if it does, else the strongest.
@@ -500,7 +856,7 @@ namespace Renkatsu
             return best;
         }
 
-        private static bool listed;
+        private static bool listed, moved;
 
         // freeze=K: stop the physics once the case has settled (MagicaCloth
         // time scale 0, DynamicBone off), then wait K frames before the shot.
@@ -554,9 +910,6 @@ namespace Renkatsu
             Transform t = cam.transform;
             Vector3 pos = t.position; Quaternion rot = t.rotation; float fov = cam.fieldOfView; int mask = cam.cullingMask;
             CameraClearFlags clear = cam.clearFlags; Color background = cam.backgroundColor;
-            Light key = KeyLight();
-            Quaternion keyRot = key != null ? key.transform.rotation : Quaternion.identity;
-            float keyPower = key != null ? key.intensity : 0f;
             UniversalAdditionalCameraData data = cam.GetUniversalAdditionalCameraData();
             bool post = data.renderPostProcessing, dither = data.dithering;
             List<ScriptableRendererFeature> off = new List<ScriptableRendererFeature>();
@@ -579,6 +932,11 @@ namespace Renkatsu
                 }
                 foreach (var kv in seen) AicomiCapture.Logger.LogMessage("component: " + kv.Key + " x" + kv.Value);
             }
+            bool onMap = OnMap;
+            if (onMap) LightCharacter(cam);
+            Light key = KeyLight();
+            Quaternion keyRot = key != null ? key.transform.rotation : Quaternion.identity;
+            float keyPower = key != null ? key.intensity : 0f;
             Place(c, human, cam, aspect);
             try
             {
@@ -587,7 +945,7 @@ namespace Renkatsu
                         if (stacked != null && stacked.enabled) { stacked.enabled = false; stackOff.Add(stacked); }
                 if (!c.KeepUi) cam.cullingMask = mask & ~(1 << UiLayer);
                 if (c.NoDither) data.dithering = false;
-                if (c.HasBg) { cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(c.Bg.x, c.Bg.y, c.Bg.z, 1f); }
+                if (c.HasBg && !onMap) { cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(c.Bg.x, c.Bg.y, c.Bg.z, 1f); }
                 if (key != null && c.LightPower >= 0f) key.intensity = c.LightPower;
                 // Each view is placed and drawn inside this one call, so the
                 // game's own camera scripts cannot move it in between.
@@ -595,6 +953,10 @@ namespace Renkatsu
                 {
                     if (!v.Placed) continue;
                     t.position = v.Position; t.rotation = v.Rotation; cam.fieldOfView = v.Fov;
+                    // On a map the character light follows the camera in its
+                    // own Update (AC.TimeZoneOfLight); run it now that the
+                    // camera stands where this picture is taken from.
+                    if (onMap && Env.CameraLight != null) Env.CameraLight.Update();
                     // The maker's light hangs under the camera: set its world
                     // direction after the camera has moved.
                     if (c.HasLight && key != null) key.transform.rotation = Quaternion.LookRotation(c.LightDir);
@@ -637,6 +999,7 @@ namespace Renkatsu
                 cam.clearFlags = clear; cam.backgroundColor = background;
                 cam.cullingMask = mask; cam.fieldOfView = fov; t.position = pos; t.rotation = rot;
                 if (key != null) { key.transform.rotation = keyRot; key.intensity = keyPower; }
+                if (onMap && Env.CameraLight != null) Env.CameraLight.Update();
             }
         }
 
@@ -660,7 +1023,7 @@ namespace Renkatsu
             }
             foreach (View v in c.Views)
             {
-                v.Fov = v.Fov > 0f ? v.Fov : fov;
+                v.Fov = v.Fov > 0f ? v.Fov : c.Fov > 0f ? c.Fov : fov;
                 if (v.Kind == "seen")
                 {
                     v.Position = cam.transform.position; v.Rotation = cam.transform.rotation; v.Fov = fov;
@@ -1182,15 +1545,12 @@ namespace Renkatsu
             }
             s.Append("]},\n\"lights\": [");
             first = true;
+            Vector3 chest = Vector3.up;
+            if (Human._list.Count > 0 && Human._list[0].body != null && Human._list[0].body.rendBody != null) chest = Human._list[0].body.rendBody.bounds.center;
             foreach (Light l in FindObjectsOfType<Light>())
             {
                 if (!l.isActiveAndEnabled) continue;
-                s.Append(first ? "\n" : ",\n").Append("{\"name\": ").Append(Str(l.name)).Append(", \"type\": ").Append(Str(l.type.ToString()));
-                s.Append(", \"key\": ").Append(B(l == key)).Append(", \"color\": ").Append(C(l.color)).Append(", \"intensity\": ").Append(F(l.intensity));
-                s.Append(", \"direction\": ").Append(V(l.transform.forward)).Append(", \"position\": ").Append(V(l.transform.position));
-                s.Append(", \"shadows\": ").Append(Str(l.shadows.ToString())).Append(", \"shadow_strength\": ").Append(F(l.shadowStrength));
-                s.Append(", \"culling_mask\": ").Append(l.cullingMask).Append(", \"range\": ").Append(F(l.range));
-                s.Append(", \"parent\": ").Append(Str(l.transform.parent != null ? l.transform.parent.name : "")).Append("}");
+                s.Append(first ? "\n" : ",\n").Append(LightJson(l, key, chest));
                 first = false;
             }
             s.Append("],\n\"globals\": {");
@@ -1211,7 +1571,9 @@ namespace Renkatsu
             s.Append(", \"skybox\": ").Append(Str(RenderSettings.skybox != null ? RenderSettings.skybox.name : ""));
             s.Append(", \"sun\": ").Append(Str(RenderSettings.sun != null ? RenderSettings.sun.name : ""));
             s.Append(", \"fog\": ").Append(B(RenderSettings.fog)).Append(", \"fog_color\": ").Append(C(RenderSettings.fogColor));
-            s.Append(", \"fog_density\": ").Append(F(RenderSettings.fogDensity)).Append("},\n");
+            s.Append(", \"fog_density\": ").Append(F(RenderSettings.fogDensity)).Append(", \"fog_mode\": ").Append(Str(RenderSettings.fogMode.ToString()));
+            s.Append(", \"reflection_mode\": ").Append(Str(RenderSettings.defaultReflectionMode.ToString())).Append("},\n");
+            if (OnMap) s.Append(MapJson(cam, chest)).Append(",\n");
 
             // The volumes in the scene, then the blend the camera really got.
             s.Append("\"volumes\": [");
@@ -1249,6 +1611,134 @@ namespace Renkatsu
             return s.ToString();
         }
 
+        // One light. reaches_character: its mask has the characters' layer
+        // and, for point and spot lights, the character's chest is in range
+        // (the spot cone is not tested).
+        private static string LightJson(Light l, Light key, Vector3 chest)
+        {
+            StringBuilder s = new StringBuilder();
+            float distance = (l.transform.position - chest).magnitude;
+            bool layer = (l.cullingMask & (1 << CharaLayer)) != 0;
+            s.Append("{\"name\": ").Append(Str(l.name)).Append(", \"type\": ").Append(Str(l.type.ToString()));
+            s.Append(", \"key\": ").Append(B(l == key)).Append(", \"color\": ").Append(C(l.color)).Append(", \"intensity\": ").Append(F(l.intensity));
+            s.Append(", \"direction\": ").Append(V(l.transform.forward)).Append(", \"position\": ").Append(V(l.transform.position));
+            s.Append(", \"shadows\": ").Append(Str(l.shadows.ToString())).Append(", \"shadow_strength\": ").Append(F(l.shadowStrength));
+            s.Append(", \"shadow_bias\": ").Append(F(l.shadowBias)).Append(", \"shadow_normal_bias\": ").Append(F(l.shadowNormalBias));
+            s.Append(", \"culling_mask\": ").Append(l.cullingMask).Append(", \"range\": ").Append(F(l.range)).Append(", \"spot_angle\": ").Append(F(l.spotAngle));
+            s.Append(", \"distance_to_character\": ").Append(F(distance));
+            s.Append(", \"reaches_character\": ").Append(B(layer && (l.type == LightType.Directional || distance <= l.range)));
+            s.Append(", \"parent\": ").Append(Str(l.transform.parent != null ? l.transform.parent.name : "")).Append(", \"path\": ").Append(Str(PathOf(l.transform))).Append("}");
+            return s.ToString();
+        }
+
+        private static string PathOf(Transform t)
+        {
+            string path = "";
+            for (int n = 0; t != null && n < 12; t = t.parent, n++) path = "/" + t.name + path;
+            return path;
+        }
+
+        // The map the character stands on, as Manager.Environment and
+        // AC.EnvironmentComponent hold it.
+        private static string MapJson(Camera cam, Vector3 chest)
+        {
+            StringBuilder s = new StringBuilder("\"map\": {");
+            global::AC.EnvironmentComponent e = Env.Entity;
+            Env.Content content = Env._contents != null ? Env._contents.GetValueOrDefault(mapId) : null;
+            s.Append("\"id\": ").Append(mapId).Append(", \"current_id\": ").Append(Env.CurrentID);
+            if (content != null) s.Append(", \"name_us\": ").Append(Str(content.NameUS)).Append(", \"name\": ").Append(Str(content.Name)).Append(", \"scene\": ").Append(Bundle(content.MainAB)).Append(", \"outdoor\": ").Append(B(content.IsOutdoor));
+            s.Append(", \"loaded_scene\": ").Append(Str(e.gameObject.scene.name)).Append(", \"loader\": \"Manager.Environment.Load from the character maker\"");
+            s.Append(", \"time_zone\": ").Append(mapZone).Append(", \"time_zone_name\": ").Append(Str(((global::AC.User.TimeZones)mapZone).ToString()));
+            s.Append(", \"time_zone_asked\": ").Append(Str(mapZoneAsked)).Append(", \"entity_time_zone\": ").Append(e.TimeZone);
+            s.Append(", \"mode\": ").Append(Env.Mode);
+            s.Append(", \"character_at\": ").Append(V(Human._list.Count > 0 ? Human._list[0].transform.position : Vector3.zero));
+            s.Append(", \"camera_mask\": ").Append(cam.cullingMask).Append(", \"camera_mask_source\": \"level8 ExploreScene Camera\"");
+            s.Append(", \"maker_light\": ");
+            if (makerLight != null) s.Append("{\"name\": ").Append(Str(makerLight.name)).Append(", \"enabled\": ").Append(B(makerLight.enabled)).Append("}");
+            else s.Append("null");
+
+            // The camera-bound character light.
+            global::AC.TimeZoneOfLight cl = Env.CameraLight;
+            var lights = Env._cameraLightBundles;
+            s.Append(",\n\"camera_light\": ");
+            if (cl == null) s.Append("null");
+            else
+            {
+                s.Append("{\"name\": ").Append(Str(cl.name)).Append(", \"bundle\": ").Append(lights != null && lights.ContainsKey(mapId) ? Bundle(lights.GetValueOrDefault(mapId)) : "null");
+                s.Append(", \"target\": ").Append(Str(cl.Target != null ? PathOf(cl.Target) : "")).Append(", \"position\": ").Append(V(cl.transform.position)).Append(", \"rotation\": ").Append(Q(cl.transform.rotation));
+                s.Append(", \"is_sun\": ").Append(B(cl.CurrentLight != null && cl.CurrentLight == RenderSettings.sun)).Append(", \"time_zones\": [");
+                var roots = cl._rootTimeZones;
+                for (int i = 0; roots != null && i < roots.Length; i++)
+                {
+                    GameObject root = roots[i];
+                    Light l = root != null ? root.GetComponentInChildren<Light>(true) : null;
+                    s.Append(i == 0 ? "" : ", ").Append("{\"name\": ").Append(Str(root != null ? root.name : "")).Append(", \"active\": ").Append(B(root != null && root.activeInHierarchy));
+                    if (l != null) s.Append(", \"color\": ").Append(C(l.color)).Append(", \"intensity\": ").Append(F(l.intensity)).Append(", \"culling_mask\": ").Append(l.cullingMask).Append(", \"local_direction\": ").Append(V(l.transform.localRotation * Vector3.forward));
+                    s.Append("}");
+                }
+                s.Append("], \"light\": ").Append(cl.CurrentLight != null ? LightJson(cl.CurrentLight, null, chest) : "null").Append("}");
+            }
+
+            // The map's own key light per time zone and its layer masks.
+            // ChangeCullingMode(mode) gives the active one override_layers[mode],
+            // or its own mask back for -1.
+            global::AC.EnvironmentLight active = e.LightComponent;
+            s.Append(",\n\"culling_mode\": ").Append(mapCull).Append(", \"map_key_light\": ");
+            s.Append(active != null && active.Light != null ? LightJson(active.Light, null, chest) : "null").Append(", \"time_zone_lights\": [");
+            var zones = e._timeZoneLights;
+            for (int i = 0; zones != null && i < zones.Length; i++)
+            {
+                global::AC.EnvironmentLight el = zones[i];
+                s.Append(i == 0 ? "\n" : ",\n");
+                if (el == null) { s.Append("null"); continue; }
+                s.Append("{\"path\": ").Append(Str(PathOf(el.transform))).Append(", \"active\": ").Append(B(el.gameObject.activeInHierarchy)).Append(", \"override_layers\": [");
+                var layers = el._overrideLayers;
+                for (int k = 0; layers != null && k < layers.Length; k++) s.Append(k == 0 ? "" : ", ").Append(layers[k].value);
+                s.Append("], \"original_mask\": ");
+                // Unset until the light's Start has run.
+                string own = "null";
+                try { var original = el._originalLightCullingMask; if (original != null && original.HasValue) own = original.Value.ToString(CultureInfo.InvariantCulture); }
+                catch (Exception) { }
+                s.Append(own);
+                Light l = el.Light;
+                s.Append(", \"light\": ").Append(l != null ? LightJson(l, null, chest) : "null").Append("}");
+            }
+            s.Append("],\n\"layer_names\": {");
+            bool first = true;
+            for (int i = 0; i < 32; i++)
+            {
+                string layer = LayerMask.LayerToName(i);
+                if (string.IsNullOrEmpty(layer)) continue;
+                s.Append(first ? "" : ", ").Append("\"").Append(i).Append("\": ").Append(Str(layer));
+                first = false;
+            }
+            s.Append("},\n\"fog\": {\"on\": ").Append(B(RenderSettings.fog)).Append(", \"mode\": ").Append(Str(RenderSettings.fogMode.ToString())).Append(", \"color\": ").Append(C(RenderSettings.fogColor));
+            s.Append(", \"density\": ").Append(F(RenderSettings.fogDensity)).Append(", \"densities_per_time_zone\": [");
+            var densities = e._fogDensities;
+            for (int i = 0; densities != null && i < densities.Length; i++) s.Append(i == 0 ? "" : ", ").Append(F(densities[i]));
+            s.Append("]},\n\"depth_of_field\": {\"asked\": ").Append(B(mapDof)).Append(", \"game_setting\": ").Append(B(Manager.Config.GraphicData != null && Manager.Config.GraphicData.DepthOfField));
+            s.Append(", \"values\": \"volume_stack, Beautify depthOfField*\"},\n\"volumes\": [");
+            var volumes = e._volumes;
+            for (int i = 0; volumes != null && i < volumes.Count; i++)
+            {
+                Volume v = volumes[i];
+                s.Append(i == 0 ? "" : ", ").Append(v != null ? "{\"name\": " + Str(v.name) + ", \"profile\": " + Str(v.profileRef != null ? v.profileRef.name : "") + ", \"priority\": " + F(v.priority) + "}" : "null");
+            }
+            s.Append("],\n\"reflection_probes\": [");
+            first = true;
+            foreach (ReflectionProbe p in FindObjectsOfType<ReflectionProbe>())
+            {
+                if (!p.isActiveAndEnabled) continue;
+                s.Append(first ? "\n" : ",\n").Append("{\"path\": ").Append(Str(PathOf(p.transform))).Append(", \"mode\": ").Append(Str(p.mode.ToString()));
+                s.Append(", \"intensity\": ").Append(F(p.intensity)).Append(", \"box_projection\": ").Append(B(p.boxProjection)).Append(", \"importance\": ").Append(p.importance);
+                s.Append(", \"blend_distance\": ").Append(F(p.blendDistance)).Append(", \"position\": ").Append(V(p.transform.position)).Append(", \"center\": ").Append(V(p.center)).Append(", \"size\": ").Append(V(p.size));
+                s.Append(", \"culling_mask\": ").Append(p.cullingMask).Append(", \"texture\": ").Append(Str(p.texture != null ? p.texture.name : ""));
+                s.Append(", \"contains_character\": ").Append(B(p.bounds.Contains(chest))).Append("}");
+                first = false;
+            }
+            return s.Append("]}").ToString();
+        }
+
         // How the picture was taken: what was fixed, and what was only
         // recorded because the plugin cannot control it.
         private static string Conditions(Camera cam, UniversalAdditionalCameraData data, Case c, Light key)
@@ -1257,9 +1747,10 @@ namespace Renkatsu
             s.Append("\"autopilot\": ").Append(B(autopilot));
             s.Append(", \"picture\": {\"format\": \"png\", \"bits\": 8, \"color_space\": \"sRGB\", \"rendered_at\": [").Append(c.Width).Append(", ").Append(c.Height);
             s.Append("], \"scaled\": false, \"screen\": [").Append(Screen.width).Append(", ").Append(Screen.height).Append("]}");
-            s.Append(", \"light_mode\": ").Append(Str(c.HasLight ? "fixed_world" : "maker_camera_light"));
+            s.Append(", \"light_mode\": ").Append(Str(c.HasLight ? "fixed_world" : OnMap ? "map_camera_light" : "maker_camera_light"));
+            s.Append(", \"maker_light_off\": ").Append(B(makerLight != null && !makerLight.enabled));
             s.Append(", \"key_light\": ").Append(Str(key != null ? key.name : ""));
-            s.Append(", \"backdrop\": ").Append(Str(c.HasBg ? "solid " + C(new Color(c.Bg.x, c.Bg.y, c.Bg.z, 1f)) : (c.KeepUi ? "maker backdrop (UI layer kept)" : "camera clear " + cam.clearFlags)));
+            s.Append(", \"backdrop\": ").Append(Str(OnMap ? "map" : c.HasBg ? "solid " + C(new Color(c.Bg.x, c.Bg.y, c.Bg.z, 1f)) : (c.KeepUi ? "maker backdrop (UI layer kept)" : "camera clear " + cam.clearFlags)));
             s.Append(", \"ui_layer_hidden\": ").Append(B(!c.KeepUi));
             s.Append(", \"dithering\": ").Append(B(!c.NoDither && data.dithering)).Append(", \"frozen\": ").Append(Str(!c.Freeze ? "no" : c.FreezeTime ? "physics and time" : "physics")).Append(", \"waited_frames\": ").Append(c.WaitedFrames).Append(", \"waited_seconds\": ").Append(F(c.WaitedSeconds)).Append(", \"pose\": ").Append(c.Pose).Append(", \"pose_time\": ").Append(F(c.Time));
             HumanCustom maker = SingletonInitializer<HumanCustom>._instance;
