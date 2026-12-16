@@ -662,6 +662,15 @@ impl Project {
         file.scene.map_file().map(Path::to_owned)
     }
 
+    /// The flags a gateway can arrive at in a scene file.
+    pub fn arrivals_at(&self, relative: &str) -> Vec<String> {
+        std::fs::read_to_string(self.root.join(relative))
+            .ok()
+            .and_then(|text| toml::from_str::<SceneFile>(&text).ok())
+            .map(|file| file.scene.arrivals())
+            .unwrap_or_default()
+    }
+
     /// The name a scene goes by: its file's name without the extension.
     pub fn scene_name(relative: &str) -> &str {
         let leaf = relative.rsplit('/').next().unwrap_or(relative);

@@ -1372,6 +1372,7 @@ impl State {
                         Kind::Folder => "Folder",
                         Kind::Light => "Light",
                         Kind::Camera => "Camera",
+                        Kind::Flag => "Flag",
                         _ => "Item",
                     };
                     let id = self.doc.add(name, content);

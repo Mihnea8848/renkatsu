@@ -8,6 +8,10 @@ Each section is also the text of the matching GitHub release.
 
 A project now holds many scenes. The open scene's name at the start of the viewport's header row lists them, and so does File, Open scene. In Content, New scene makes one in the open folder, a double-click or Open opens it, and Delete asks first. Scene tiles show the picture of their map. The project opens with the scene that was open last. When a scene is renamed, moved, copied or deleted in Content, its Timeline goes with it, and the open scene cannot be deleted.
 
+### Flags
+
+Flags mark the places a game uses: Player start, Hotspot, Action spot, Gateway, Trigger area and Camera spot, all in Add, Flags. They show only in the editor, as an icon and, for hotspots, gateways and trigger areas, a box or sphere. Properties sets what each kind needs: a hotspot's caption and mark, the scene and flag a gateway leads to, whether a trigger area acts once, a camera spot's lens. Timeline markers now have a kind too: Cue, Section, Loop or Signal, set from the marker's right-click menu.
+
 ## 0.4.2 - 2026-12-08
 
 Renkatsu 0.4.2 makes the positions that mods add fit characters of every height, as the game fits them, and takes her shoes off for footjobs.

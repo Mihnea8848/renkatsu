@@ -1202,6 +1202,12 @@ pub fn add_items(ui: &mut Ui, k: &Look, st: &mut State) {
             st.run(Command::AddContent(Content::light_of(light)));
         }
     }
+    heading(ui, "Flags");
+    for flag in crate::scene::FlagKind::ALL {
+        if item(ui, flag.glyph(), Kind::Flag.color(), flag.label(), true) {
+            st.run(Command::AddContent(Content::flag(flag)));
+        }
+    }
     heading(ui, "Effects");
     for effect in Effect::all() {
         if item(ui, effect.glyph(), Kind::Effect.color(), effect.label(), effect.drawn()) {

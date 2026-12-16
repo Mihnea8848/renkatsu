@@ -59,6 +59,17 @@ pub enum Tabs {
     Underline,
 }
 
+/// How a flag's space shows in the viewport, of the three offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum FlagLook {
+    /// An outline while the flag is selected.
+    Selected,
+    /// A faint outline always, brighter while selected.
+    Always,
+    /// A faint tinted fill always, outlined while selected.
+    Filled,
+}
+
 /// Where the modes, their tools and the selection bar are placed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Overlays {

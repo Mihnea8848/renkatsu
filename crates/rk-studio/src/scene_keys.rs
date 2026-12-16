@@ -115,12 +115,12 @@ impl Prop {
         match self {
             Prop::Position => {
                 placed
-                    || matches!(object.content, Content::Camera { .. })
+                    || matches!(object.content, Content::Camera { .. } | Content::Flag { .. })
                     || matches!(light, Some(LightKind::Point | LightKind::Spot))
             }
             Prop::Rotation => {
                 placed
-                    || matches!(object.content, Content::Camera { .. })
+                    || matches!(object.content, Content::Camera { .. } | Content::Flag { .. })
                     || light.is_some_and(|l| l != LightKind::Character)
             }
             Prop::Scale => placed,

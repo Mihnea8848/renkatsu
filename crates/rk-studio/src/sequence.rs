@@ -734,6 +734,56 @@ impl From<Sequence> for SequenceFile {
 pub struct Marker {
     pub frame: i32,
     pub name: String,
+    /// What the frame means to a story; older files have plain cues.
+    #[serde(default, skip_serializing_if = "MarkerKind::is_cue")]
+    pub kind: MarkerKind,
+}
+
+/// What a marker means to a story that plays the sequence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarkerKind {
+    /// A note for whoever edits the sequence.
+    #[default]
+    Cue,
+    /// The start of a part a story plays: up to the next section.
+    Section,
+    /// A part that repeats until the story goes on.
+    Loop,
+    /// A moment a story can wait for.
+    Signal,
+}
+
+impl MarkerKind {
+    pub const ALL: [MarkerKind; 4] = [
+        MarkerKind::Cue,
+        MarkerKind::Section,
+        MarkerKind::Loop,
+        MarkerKind::Signal,
+    ];
+
+    fn is_cue(&self) -> bool {
+        *self == MarkerKind::Cue
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            MarkerKind::Cue => "Cue",
+            MarkerKind::Section => "Section",
+            MarkerKind::Loop => "Loop",
+            MarkerKind::Signal => "Signal",
+        }
+    }
+
+    pub fn glyph(self) -> &'static str {
+        use egui_phosphor::regular as icon;
+        match self {
+            MarkerKind::Cue => icon::FLAG_PENNANT,
+            MarkerKind::Section => icon::BOOKMARK_SIMPLE,
+            MarkerKind::Loop => icon::REPEAT,
+            MarkerKind::Signal => icon::BELL_SIMPLE,
+        }
+    }
 }
 
 fn yes() -> bool {
@@ -1446,6 +1496,12 @@ cf_j_neck = [{ time = 0.0 }, { time = 2.0, rot = [0.0, 0.2588, 0.0, 0.9659], eas
         s.markers.push(Marker {
             frame: 30,
             name: "Lean".to_owned(),
+            kind: MarkerKind::Cue,
+        });
+        s.markers.push(Marker {
+            frame: 60,
+            name: "Door slams".to_owned(),
+            kind: MarkerKind::Signal,
         });
         let turn = BoneEdit {
             rot: glam::Quat::from_rotation_y(0.4),
@@ -1478,9 +1534,12 @@ cf_j_neck = [{ time = 0.0 }, { time = 2.0, rot = [0.0, 0.2588, 0.0, 0.9659], eas
             "loop_range",
             "Lean",
             "baked",
+            "kind = \"signal\"",
         ] {
             assert!(written.contains(new), "{new} not in {written}");
         }
+        // A cue, as every marker was before kinds, writes no kind.
+        assert_eq!(written.matches("kind = ").count(), 1, "{written}");
         let read: Sequence = toml::from_str(&written).unwrap();
         assert_eq!(read, s);
         assert_eq!(read.tracks[0].list("baked/cf_j_hips").map(Vec::len), Some(1));

@@ -441,7 +441,7 @@ pub fn ruler(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, rect: Rect, id:
             &p,
             k,
             Pos2::new(x + 8.0, rect.top() + 9.0),
-            icon::FLAG_PENNANT,
+            marker.kind.glyph(),
             12.0,
             t.accent,
         );
@@ -456,6 +456,13 @@ pub fn ruler(ui: &mut Ui, k: &Look, st: &mut State, span: &Span, rect: Rect, id:
         resp.context_menu(|ui| {
             ui.set_min_width(160.0);
             ui.add(egui::TextEdit::singleline(&mut next[i].name).desired_width(150.0));
+            ui.separator();
+            for kind in crate::sequence::MarkerKind::ALL {
+                if widgets::check_item(ui, k, next[i].kind == kind, kind.label(), "").clicked() {
+                    next[i].kind = kind;
+                    ui.close();
+                }
+            }
             ui.separator();
             if widgets::menu_item(ui, k, icon::TRASH, "Delete marker", "", true) {
                 next[i].frame = -1;
@@ -876,7 +883,11 @@ pub fn add_marker(st: &mut State, here: i32) {
     edit(st, false, |sequence| {
         if !sequence.markers.iter().any(|m| m.frame == here) {
             let name = format!("Marker {}", sequence.markers.len() + 1);
-            sequence.markers.push(crate::sequence::Marker { frame: here, name });
+            sequence.markers.push(crate::sequence::Marker {
+                frame: here,
+                name,
+                kind: Default::default(),
+            });
             sequence.markers.sort_by_key(|m| m.frame);
         }
     });
