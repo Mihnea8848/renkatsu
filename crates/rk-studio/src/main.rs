@@ -224,7 +224,7 @@ struct Cli {
     /// Every flag's space shows faintly.
     #[arg(long)]
     flag_spaces: bool,
-    /// The Project Settings window opens, laid out one of three ways.
+    /// The Project Settings window opens, its rows set out one of two ways.
     #[arg(long, value_enum)]
     project_settings: Option<project_settings::SettingsLook>,
     /// Start with the viewport taking the whole window.
