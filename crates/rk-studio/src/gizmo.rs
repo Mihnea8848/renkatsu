@@ -1837,17 +1837,11 @@ fn draw_sun_dome(ui: &Ui, p: &egui::Painter, k: &Look, st: &State, view: &View) 
 /// a point lamp's range, a spot's cone out to its range, and an arrow
 /// along the way a directional lamp shines. Thin lines in the lamp's
 /// colour, lightened so a dark one still shows.
-static FLAG_LOOK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
-
-/// Picks how flags' spaces show, while three are offered for comparison.
-pub fn set_flag_look(look: crate::design::FlagLook) {
-    FLAG_LOOK.store(look as u8, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// The space each flag covers: its box or sphere, turned with it.
-fn draw_flag_spaces(p: &egui::Painter, st: &State, view: &View) {
+/// The space each flag covers, its box or sphere turned with it: in the
+/// selection's colour while selected, faintly for the others while
+/// flag spaces are shown.
+fn draw_flag_spaces(p: &egui::Painter, k: &Look, st: &State, view: &View) {
     use crate::scene::{Content, FlagShape};
-    let look = FLAG_LOOK.load(std::sync::atomic::Ordering::Relaxed);
     let scene = st.doc.scene();
     if st.icons_hidden {
         return;
@@ -1857,13 +1851,20 @@ fn draw_flag_spaces(p: &egui::Painter, st: &State, view: &View) {
             continue;
         };
         let selected = st.doc.is_selected(o.id);
-        if !flag.has_shape() || *shape == FlagShape::Point || !scene.shown(o.id) || (look == 0 && !selected) {
+        if !flag.has_shape() || *shape == FlagShape::Point || !scene.shown(o.id) || !(selected || st.flag_spaces) {
             continue;
         }
-        let tint = Kind::Flag.color();
-        let line = if selected { tint } else { tint.gamma_multiply(0.45) };
-        let stroke = Stroke::new(if selected { 1.5 } else { 1.0 }, line);
-        let fill = tint.gamma_multiply(if selected { 0.22 } else { 0.12 });
+        // The same blue and width as the outline of a selected character.
+        let stroke = if selected {
+            Stroke::new(2.0, k.t.select_bright)
+        } else {
+            Stroke::new(1.0, k.t.select_bright.gamma_multiply(0.35))
+        };
+        let segment = |a: Vec3, b: Vec3| {
+            if let (Some(a), Some(b)) = (view.screen(a), view.screen(b)) {
+                p.line_segment([a, b], stroke);
+            }
+        };
         let (_, turn, at) = scene.world(o.id).to_scale_rotation_translation();
         let (x, y, z) = (turn * Vec3::X, turn * Vec3::Y, turn * Vec3::Z);
         match shape {
@@ -1873,64 +1874,27 @@ fn draw_flag_spaces(p: &egui::Painter, st: &State, view: &View) {
                     let s = |bit: usize| if i & bit == 0 { -1.0 } else { 1.0 };
                     at + x * half.x * s(1) + y * half.y * s(2) + z * half.z * s(4)
                 };
-                let shown: Vec<Option<Pos2>> = (0..8).map(|i| view.screen(corner(i))).collect();
-                if look == 2 {
-                    for face in [
-                        [0, 1, 3, 2],
-                        [4, 5, 7, 6],
-                        [0, 1, 5, 4],
-                        [2, 3, 7, 6],
-                        [0, 2, 6, 4],
-                        [1, 3, 7, 5],
-                    ] {
-                        let points: Option<Vec<Pos2>> = face.iter().map(|&i| shown[i]).collect();
-                        if let Some(points) = points {
-                            p.add(egui::Shape::convex_polygon(points, fill, Stroke::NONE));
-                        }
-                    }
-                }
-                if look != 2 || selected {
-                    for i in 0..8usize {
-                        for bit in [1, 2, 4] {
-                            if i & bit == 0 {
-                                if let (Some(a), Some(b)) = (shown[i], shown[i | bit]) {
-                                    p.line_segment([a, b], stroke);
-                                }
-                            }
+                for i in 0..8usize {
+                    for bit in [1, 2, 4] {
+                        if i & bit == 0 {
+                            segment(corner(i), corner(i | bit));
                         }
                     }
                 }
             }
             FlagShape::Sphere => {
-                let radius = size[0];
-                if look == 2 {
-                    if let (Some(c), Some(e)) = (view.screen(at), view.screen(at + view_side(view) * radius)) {
-                        p.circle_filled(c, c.distance(e), fill);
-                    }
-                }
-                if look != 2 || selected {
-                    const SIDES: usize = 64;
-                    for (u, w) in [(x, y), (x, z), (y, z)] {
-                        for k in 0..SIDES {
-                            let (s0, c0) = (k as f32 / SIDES as f32 * TAU).sin_cos();
-                            let (s1, c1) = ((k + 1) as f32 / SIDES as f32 * TAU).sin_cos();
-                            let a = at + (u * c0 + w * s0) * radius;
-                            let b = at + (u * c1 + w * s1) * radius;
-                            if let (Some(a), Some(b)) = (view.screen(a), view.screen(b)) {
-                                p.line_segment([a, b], stroke);
-                            }
-                        }
+                const SIDES: usize = 64;
+                for (u, w) in [(x, y), (x, z), (y, z)] {
+                    for k in 0..SIDES {
+                        let (s0, c0) = (k as f32 / SIDES as f32 * TAU).sin_cos();
+                        let (s1, c1) = ((k + 1) as f32 / SIDES as f32 * TAU).sin_cos();
+                        segment(at + (u * c0 + w * s0) * size[0], at + (u * c1 + w * s1) * size[0]);
                     }
                 }
             }
             FlagShape::Point => {}
         }
     }
-}
-
-/// The world direction pointing right on the screen.
-fn view_side(view: &View) -> Vec3 {
-    view.forward.cross(Vec3::Y).normalize_or(Vec3::X)
 }
 
 fn draw_lamp_reach(p: &egui::Painter, st: &State, view: &View) {
@@ -2183,7 +2147,7 @@ pub fn draw(ui: &Ui, k: &Look, st: &mut State, full: Rect) {
     }
 
     draw_lamp_reach(&p, st, &view);
-    draw_flag_spaces(&p, st, &view);
+    draw_flag_spaces(&p, k, st, &view);
     draw_ghosts(&p, k, st, &view, pixels);
     let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|pos| full.contains(*pos));
     draw_trails(&p, k, st, &view, pointer);

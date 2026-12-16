@@ -537,6 +537,8 @@ pub struct State {
     /// The floating icons of lights and cameras are hidden (and
     /// not picked in the viewport).
     pub icons_hidden: bool,
+    /// Every flag's box or sphere shows faintly, not only the selected.
+    pub flag_spaces: bool,
     /// The viewport takes the place of all docked panels.
     pub maximised: bool,
     /// Index into `modes::TOOLS`.
@@ -1101,6 +1103,7 @@ impl State {
             rail: Rail::Named,
             overlays_hidden: false,
             icons_hidden: false,
+            flag_spaces: false,
             maximised: false,
             tool: 0,
             snap: true,

@@ -10,7 +10,7 @@ A project now holds many scenes. The open scene's name at the start of the viewp
 
 ### Flags
 
-Flags mark the places a game uses: Player start, Hotspot, Action spot, Gateway, Trigger area and Camera spot, all in Add, Flags. They show only in the editor, as an icon and, for hotspots, gateways and trigger areas, a box or sphere. Properties sets what each kind needs: a hotspot's caption and mark, the scene and flag a gateway leads to, whether a trigger area acts once, a camera spot's lens. Timeline markers now have a kind too: Cue, Section, Loop or Signal, set from the marker's right-click menu.
+Flags mark the places a game uses: Player start, Hotspot, Action spot, Gateway, Trigger area and Camera spot, all in Add, Flags. They show only in the editor, as an icon. A selected hotspot, gateway or trigger area also shows its box or sphere in the selection's blue; View, Flag spaces (Alt+H) shows all of them faintly. Properties sets what each kind needs: a hotspot's caption and mark, the scene and flag a gateway leads to, whether a trigger area acts once, a camera spot's lens. Timeline markers now have a kind too: Cue, Section, Loop or Signal, set from the marker's right-click menu.
 
 ## 0.4.2 - 2026-12-08
 

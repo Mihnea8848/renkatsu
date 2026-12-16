@@ -72,7 +72,7 @@ mod widgets;
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
-use design::{Design, FlagLook, Overlays, TitleBar};
+use design::{Design, Overlays, TitleBar};
 use eframe::egui_wgpu::wgpu;
 use egui_dock::{DockArea, DockState};
 use panels::Panel;
@@ -220,9 +220,9 @@ struct Cli {
     /// Start with every viewport overlay hidden.
     #[arg(long)]
     overlays_hidden: bool,
-    /// How a flag's space shows, of the three offered.
-    #[arg(long, value_enum, default_value = "always")]
-    flag_look: FlagLook,
+    /// Every flag's space shows faintly.
+    #[arg(long)]
+    flag_spaces: bool,
     /// Start with the viewport taking the whole window.
     #[arg(long)]
     maximised: bool,
@@ -782,7 +782,7 @@ impl Studio {
             .with_context(|| format!("unknown mode {:?}", cli.mode))?;
         state.palette_open = cli.palette_open;
         state.overlays_hidden = cli.overlays_hidden;
-        gizmo::set_flag_look(cli.flag_look);
+        state.flag_spaces = cli.flag_spaces;
         state.maximised = cli.maximised;
         if cli.rail_icons {
             state.rail = Rail::Icons;
