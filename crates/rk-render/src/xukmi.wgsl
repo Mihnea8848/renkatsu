@@ -626,7 +626,9 @@ fn xk_skin(i: VsOut, front: bool) -> vec4<f32> {
     let base = off * (plain * plain_rgb + albedo) + clamp(textured * (1.0 - off), vec3<f32>(0.0), vec3<f32>(1.0));
 
     let light = xk_light();
-    let body = mix(base * factor, base, lit) * max(light, g.ambient_shadow.rgb) * mix(factor, vec3<f32>(1.0), drawn) * ac.fresnel;
+    // AiComi's light block in place of SkinPlus' lighting (see skin_color).
+    let painted = max(dm.g, clamp(lm.b * strength, 0.0, 1.0));
+    let body = aicomi_lit(nn.n, view, l, object_position(i.world), d, base - clamp(albedo, vec3<f32>(0.0), vec3<f32>(1.0)), 0.0, painted, m.p0.y, shadow_mask(i), front);
 
     // Lines painted into the masks.
     let ink = factor * d * ((1.0 - dm.g) * 0.5 + 0.5);

@@ -32,6 +32,11 @@ use wgpu::util::DeviceExt;
 
 /// The surface shader: the game shader ports with the KKShadersPlus ports
 /// appended.
+/// AiComi's skin ramp jm_lamp_05 (ILLGAMES, `chara/mt_ramp_000_00.unity3d`):
+/// green then blue of each of its 1024 texels. Shipped with the owner's
+/// leave.
+const AICOMI_LAMP: &[u8; 2048] = include_bytes!("aicomi_lamp_05.gb");
+
 const TOON_WGSL: &str = concat!(
     include_str!("toon.wgsl"),
     include_str!("xukmi.wgsl"),
@@ -420,6 +425,7 @@ pub struct Renderer {
     sampler_clamp: wgpu::Sampler,
     white: wgpu::TextureView,
     hard_ramp: wgpu::TextureView,
+    aicomi_lamp: wgpu::TextureView,
     textures: HashMap<usize, wgpu::TextureView>,
     /// The skinning compute pass of `skin.wgsl`.
     skin_pipeline: wgpu::ComputePipeline,
@@ -916,6 +922,8 @@ impl Renderer {
                     },
                     count: None,
                 },
+                // AiComi's skin ramp.
+                texture_entry(7, wgpu::ShaderStages::FRAGMENT),
             ],
         });
         // The lamps' shadow atlas and its tiles' matrices.
@@ -1090,6 +1098,10 @@ impl Renderer {
             .flat_map(|i| if i < 8 { [0u8, 0, 0, 255] } else { [255, 255, 255, 255] })
             .collect();
         let hard_ramp = Self::upload(&device, &queue, 16, 1, &hard, false);
+        // AiComi's skin ramp jm_lamp_05 (`_Lamp`): its green and blue
+        // channels, one row; the texture's four rows are the same.
+        let lamp: Vec<u8> = AICOMI_LAMP.chunks_exact(2).flat_map(|gb| [0, gb[0], gb[1], 255]).collect();
+        let aicomi_lamp = Self::upload(&device, &queue, 1024, 1, &lamp, false);
         Ok(Self {
             device,
             queue,
@@ -1110,6 +1122,7 @@ impl Renderer {
             sampler_clamp,
             white,
             hard_ramp,
+            aicomi_lamp,
             textures: HashMap::new(),
             skin_pipeline,
             skin_layout,
@@ -1561,6 +1574,10 @@ impl Renderer {
                     wgpu::BindGroupEntry {
                         binding: 6,
                         resource: r.lamp_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: wgpu::BindingResource::TextureView(&r.aicomi_lamp),
                     },
                 ],
             })

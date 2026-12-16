@@ -98,6 +98,8 @@ struct LampShadow {
 @group(0) @binding(4) var lamp_atlas: texture_depth_2d;
 @group(0) @binding(5) var lamp_compare: sampler_comparison;
 @group(0) @binding(6) var<uniform> ls: LampShadow;
+// AiComi's skin ramp, _Lamp: green and blue hold its two darkness curves.
+@group(0) @binding(7) var lamp_tex: texture_2d<f32>;
 
 const KIND_ITEM: u32 = 1u;
 const KIND_SKIN: u32 = 2u;
@@ -617,7 +619,6 @@ fn skin_liquid_color(liquid: f32, lambert: f32, facing: f32, ndv: f32, dm: vec4<
 // `fresnel` the lit colour, and `back` is added last, before the lines.
 struct AicomiSkin {
     edge: vec3<f32>,
-    fresnel: vec3<f32>,
     back: vec3<f32>,
 }
 
@@ -657,11 +658,6 @@ fn aicomi_skin(n: vec3<f32>, view: vec3<f32>, l: vec3<f32>, diffuse: vec3<f32>, 
 
     // Fresnel edge (lines 1036-1046, 1112, 1225-1227), a quarter as strong
     // on back faces.
-    let k = clamp(AICOMI_SHADOW_POWER * 0.899999976, 0.0, 1.0) * 0.670000017 + 0.330000013;
-    let r = max(1.0 - ndv, 0.0000999999975);
-    let f = min(r * r * r * 0.25, 1.0);
-    let k4 = k * select(0.25, 1.0, front);
-    t.fresnel = mix(one, shade, k4 * f) * mix(one, shade, k4 * e);
 
     // Backlight (lines 1248-1279): light through the skin seen against
     // it, on the object's far side, in a more saturated light and flesh
@@ -675,6 +671,182 @@ fn aicomi_skin(n: vec3<f32>, view: vec3<f32>, l: vec3<f32>, diffuse: vec3<f32>, 
     let gate = clamp(0.5 - max(ndv, dot(local, view)), 0.0, 1.0);
     t.back = vivid * flesh * (through * gate * shadowed);
     return t;
+}
+
+// AiComi's skin light block (AC/skin_body, pass Forward, pixel shader), main
+// light only. Line numbers are those of AC_skin_body.Forward.ps.dxbc.asm.
+
+// Material values of cf_m_body_00 that no code sets (not shader constants).
+const AICOMI_SHADOW_SETTING: vec4<f32> = vec4<f32>(1.0, 0.5, 0.5, 0.75);
+const AICOMI_SHADOW_MASK_INTENSITY: f32 = 1.0;
+
+const AICOMI_LUMA_LINEAR: vec3<f32> = vec3<f32>(0.212672904, 0.715152204, 0.0721750036);
+
+// _Lamp read at u: x its green channel, y its blue one. Both hold darkness,
+// 1 in shadow and 0 in light. AiComi's jm_lamp_05 (the "blurred" ramp all its
+// preset characters use), 1024 by 1, clamped and bilinear.
+fn aicomi_lamp(u: f32) -> vec2<f32> {
+    return textureSampleLevel(lamp_tex, ramp_samp, vec2<f32>(u, 0.5), 0.0).gb;
+}
+
+fn aicomi_max3(c: vec3<f32>) -> f32 {
+    return max(c.r, max(c.g, c.b));
+}
+
+// x * x * (3 - 2 * x) of a value already between 0 and 1.
+fn aicomi_ease(x: f32) -> f32 {
+    return min(x * x * (x * -2.0 + 3.0), 1.0);
+}
+
+// Unity's SampleSH9 (lines 1068-1080), not below zero.
+fn aicomi_ambient(n: vec3<f32>) -> vec3<f32> {
+    let v = vec4<f32>(n, 1.0);
+    let b = n.yzzx * n.xyzz;
+    let c = n.x * n.x - n.y * n.y;
+    let l1 = vec3<f32>(dot(g.sh[0], v), dot(g.sh[1], v), dot(g.sh[2], v));
+    let l2 = vec3<f32>(dot(g.sh[3], b), dot(g.sh[4], b), dot(g.sh[5], b)) + g.sh[6].rgb * c;
+    return max(l1 + l2, vec3<f32>(0.0));
+}
+
+// The skin's colour under the main light, before the backlight and the lines.
+// n: world normal. view, l: unit vectors to the eye and to the light. local:
+// the pixel in the object's own space. skin: the skin colour with no edge
+// tint and no highlight. shine_rgb: the highlight colour added to the skin.
+// shine: the highlight's amount. mask: the painted shadow, 0 to 1. extend:
+// _shadowextend. shadow: the shadow map term, 1 in the open.
+fn aicomi_lit(n: vec3<f32>, view: vec3<f32>, l: vec3<f32>, local: vec3<f32>, skin: vec3<f32>, shine_rgb: vec3<f32>, shine: f32, mask: f32, extend: f32, shadow: f32, front: bool) -> vec3<f32> {
+    let one = vec3<f32>(1.0);
+    let setting = AICOMI_SHADOW_SETTING;
+    let lc = g.light_color.rgb;
+
+    // Light colour split into brightness and hue (127-130, 912).
+    let top = max(aicomi_max3(lc) + 1.00000001e-07, 0.0);
+    let hue = lc / (aicomi_max3(lc) + 1.00000001e-07);
+
+    // Light direction, the view direction under a dark light (666-673, 687).
+    let on = aicomi_ease(clamp(dot(lc, AICOMI_LUMA_LINEAR) * 10.0, 0.0, 1.0));
+    let ndl = dot(mix(view, l, on), n);
+
+    // Edge tint (474-484) and the albedo of the final product (635-658
+    // with no liquid, wet or sweat).
+    let up_view = normalize(view + vec3<f32>(0.0, 0.360000014, -0.0299999993));
+    let e = clamp(dot(n, up_view) * -0.5 + 0.5, 0.0, 1.0);
+    let tinted = skin * mix(one, AICOMI_SHADOW_COLOR.rgb, e * AICOMI_SHADOW_COLOR.a);
+    let albedo = (shine_rgb + clamp(tinted, vec3<f32>(0.0), one)) * 0.980000019 + 0.00999999978;
+    let sum = albedo.r + albedo.g + albedo.b;
+
+    // Shadow mask M and what it closes (694-702).
+    let m = clamp(AICOMI_SHADOW_MASK_INTENSITY, 0.00100000005, 1.0) * mask;
+    let open = 1.0 - clamp(m * setting.z, 0.0, 1.0);
+    let mask_shadow = clamp(m * setting.w, 0.0, 1.0);
+    let extend_shadow = clamp(m * extend, 0.0, 1.0);
+
+    // Ramp darkness D (703-705), lit amount and its two eased steps
+    // (854-861, additional lights left out).
+    let dark = aicomi_lamp(clamp(ndl, 0.0, 1.0) * open * 0.952381015).x;
+    let lit = clamp(shadow * (1.0 - dark), 0.0, 1.0);
+    let step_shadow = aicomi_ease(clamp((lit - 0.699999988) * -2.50000024, 0.0, 1.0));
+    let step_lit = aicomi_ease(clamp((lit - 0.300000012) * 2.50000024, 0.0, 1.0));
+
+    // Light colour, compressed, and the brightness Br (895-927).
+    let hc = clamp(hue, vec3<f32>(0.00999999978), vec3<f32>(999.0));
+    let hc_max = aicomi_max3(hc);
+    let hc_min = min(hc.r, min(hc.g, hc.b));
+    let chroma = (hc_max - hc_min) / (hc_max + 1.00000001e-10);
+    let level = max(top, dot(hc, AICOMI_LUMA_LINEAR) * -0.300000012 + 0.300000012);
+    let lc2 = hc * level * (chroma * 0.25 + 1.0);
+    let lg = log2(lc2);
+    let lcc = clamp(lc2, vec3<f32>(0.0), one) + clamp(lg * 0.30103001, vec3<f32>(0.0), vec3<f32>(99.0));
+    let br = (lit * 0.699999988 + 0.300000012) * (aicomi_luma(lcc) * 0.800000012 + 0.200000003);
+    let b = min(br, 1.0);
+
+    // Shadow tint ST (661, 954-960).
+    var st = b * vec3<f32>(0.1064803, 0.107967317, 0.205140829) + vec3<f32>(0.170037299, 0.182409495, 0.317380786);
+    st = mix(st, vec3<f32>(0.143553495, 0.147746399, 0.264319092), max((min(br, 10.0) - 1.0) * 0.111111112, 0.0));
+    st = clamp(st + (sum * -0.0666666701 + 0.200000003), vec3<f32>(0.0), one);
+
+    // Main light with a wrapped falloff, mixed from the shadow tint (961-970).
+    let wrap = clamp((dot(l, normalize(local * 0.25 + n)) + 3.0) * 0.25, 0.0, 1.0);
+    let lm = mix(st, lcc * wrap, b);
+
+    // Extra shadow sources SA and the whole shadow SHD (971-983). The dent
+    // term (111-122, 981) is left out.
+    let under = clamp((ndl * 0.800000012 + n.y) * 0.5 + 0.300000012, 0.0, 1.0) * open;
+    var sa = max(dark * setting.x, aicomi_lamp(under).y * setting.y);
+    sa = max(max(sa, mask_shadow), extend_shadow);
+    let shd = min(sa + step_shadow, 1.0);
+
+    // The highlight brightens the light a little (993-1001).
+    let boost = clamp((aicomi_luma(albedo) - 0.25) * 2.0, 0.0, 1.0) * min(shine, 1.0 - shd) * shadow * 0.5 + 1.0;
+    let lm_s = clamp(lm * boost, vec3<f32>(0.0), one);
+
+    // Fresnel edge weights (652, 1016, 1036-1046).
+    let sp = clamp(AICOMI_SHADOW_POWER * 0.899999976, 0.0, 1.0);
+    let k4 = (sp * 0.670000017 + 0.330000013) * select(0.25, 1.0, front);
+    let r = max(1.0 - dot(n, view), 0.0000999999975);
+    let f = min(r * r * r * 0.25, 1.0);
+
+    // Shadow multiplier SC, first part (1047-1067).
+    let skin_luma = aicomi_luma(skin);
+    let vivid = clamp(skin + (skin_luma - skin) * -5.0 + (skin_luma * -0.75 + 0.75), vec3<f32>(0.0), one);
+    let half_b = b * 0.5 + 0.5;
+    let low = b * 0.200000003 + 0.400000006;
+    let toward = min(b, clamp((ndl + half_b) * (1.0 - low) / (half_b + half_b) + low, 0.0, 1.0));
+    var sc = mix(st, vivid, toward);
+    let grey = dot(vec2<f32>(-0.100000001, -0.300000012), hue.rb) + (m * -0.5 + (sp * -0.600000024 + 0.300000012));
+    sc = sc + grey * (aicomi_luma(sc) - sc);
+
+    // Ambient from the probe (1068-1100).
+    let amb0 = aicomi_ambient(n) * vec3<f32>(1.29999995, 0.949999988, 0.75);
+    let amb = clamp(amb0 + (aicomi_luma(amb0) - amb0) * -0.25, vec3<f32>(0.0), one);
+    let occlusion = clamp(1.0 - m * setting.z, 0.75, 1.0);
+    let lx = clamp(lc2, vec3<f32>(0.0), one) + clamp(lg, vec3<f32>(0.0), vec3<f32>(99.0));
+    let gain = max((min(aicomi_max3(lx), 2.0999999) - 1.0) * 0.454545438 + 0.5, 0.5);
+    let at0 = gain * (amb * occlusion - 1.0) + 1.0;
+    let at1 = at0 * 0.9 + (m * -0.100000001 + 0.100000001);
+
+    // SC, second part (1101-1111).
+    let bright = clamp(aicomi_max3(hue * top) * top, 0.0, 2.0);
+    sc = mix(sc * 0.800000012 + 0.199999988, at1, (bright - 1.0) * 0.25 + 0.5);
+
+    // Ambient tint AT in the shadows (1113-1122, 1228).
+    let fill = m * -0.0999999940 + 0.5;
+    var at = at0 * (1.0 - fill) + fill;
+    at = clamp(at + (m * -0.25 - 0.25) * (aicomi_luma(at) - at), vec3<f32>(0.0), one);
+    let w = b * shd * sp;
+
+    // Light and shadow mix (1035, 1123-1131, additional lights left out).
+    var lit_f = sp * 0.800000012 * (min(1.0 - shd, 1.0) - 1.0) + 1.0;
+    lit_f = min(lit_f, extend_shadow * -0.699999988 + 1.0) * b;
+    let shadow_mix = mix(sc, one, lit_f);
+
+    // Final light colour (1052, 1132-1210, with no liquid).
+    let at1_s = clamp(at1, vec3<f32>(0.0), one);
+    let lm2 = mix(clamp(lm, vec3<f32>(0.0), one), lm, step_lit);
+    let lcc_max = aicomi_max3(lcc);
+    let x = at1_s * (b * -0.899999976 + 1.0) + lm2;
+    let near = x - (min(lcc_max, 10.0) - 1.0) * (aicomi_luma(x) - x);
+    let flat = mix(lm_s, vec3<f32>(aicomi_luma(lm_s)), min(top, 1.0));
+    let dim = clamp((dot(vec2<f32>(0.200000003, 0.400000006), hue.rb) + clamp(chroma, 0.0, 1.0) + min(lcc_max, 7.0) - 0.800000012) * -0.161290333 + 1.0, 0.330000013, 1.0);
+    let y = clamp(dim * (at1_s + flat), vec3<f32>(0.0), one);
+    let coloured = clamp(dot(hue, vec3<f32>(0.800000012, 1.0, 0.600000024)) * (clamp(chroma, 0.0, 1.0) * b), 0.0, 1.0);
+    let z = rgb_to_hsv(mix(y, st, coloured));
+    let far = hsv_to_rgb(vec3<f32>(z.x, z.y, 1.0)) * min(z.z, aicomi_max3(x));
+    let over = clamp((top - 1.0) * 0.5, 0.0, 0.5);
+    var turn = clamp(mix(clamp((ndl + 1.0) * -0.5 + 1.0, 0.0, 1.0), min(sa, 1.0), over), 0.0, 1.0);
+    turn = max(turn, clamp(top - 1.0, 0.0, 1.0) * step_shadow);
+    let light = mix(near, far, turn);
+
+    // Fresnel edge P (1112, 1225-1227) and the product (1228-1231).
+    let p = mix(one, st, k4 * f) * mix(one, sc, k4 * e);
+    let shaded = mix(one, at, w * 0.75) * p * shadow_mix * light;
+
+    // Slots of what is left out: additional lights (r24, 1231-1232), the
+    // rim overlay (1233-1240) and the rim light (1242).
+    let rim_overlay = vec3<f32>(0.0);
+    let rim = vec3<f32>(0.0);
+    let cap = shine * 0.150000036 + 0.949999988;
+    return min(max(albedo * shaded + rim_overlay + rim, vec3<f32>(0.0)), vec3<f32>(cap));
 }
 
 // Skin, after the game's main_skin pixel shader. Left out: the face normal
@@ -736,7 +908,15 @@ fn skin_color(i: VsOut, diffuse: vec3<f32>, front: bool, dm: vec4<f32>, lm: vec4
         let ndv = max(dot(n, view), 0.0);
         covered = mix(covered, skin_liquid_color(surface.liquid, lambert, facing, ndv, dm), surface.liquid);
     }
-    let body = covered * max(light, g.ambient_shadow.rgb) * mix(shade, vec3<f32>(1.0), drawn) * ac.fresnel;
+    // AiComi's light block in place of main_skin's lighting. The highlight
+    // and the liquid stay main_skin's: the highlight rides in on the
+    // albedo, the liquid is laid over the lit skin.
+    let painted = max(dm.g, clamp(lm.b * strength, 0.0, 1.0));
+    let tinted = clamp(albedo, vec3<f32>(0.0), vec3<f32>(1.0));
+    var body = aicomi_lit(n, view, l, object_position(i.world), diffuse, base - tinted, 0.0, painted, m.p0.y, shadow_mask(i), front);
+    if (surface.liquid > 0.0) {
+        body = mix(body, covered * max(light, g.ambient_shadow.rgb), surface.liquid);
+    }
 
     // Lines painted into the masks.
     let ink = diffuse * g.line_color.rgb * shade * ((1.0 - dm.g) * 0.5 + 0.5);
