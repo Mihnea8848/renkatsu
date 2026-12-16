@@ -103,6 +103,8 @@ pub enum Modal {
     VoiceImport(crate::game_voices::PendingVoices),
     Unsaved(After),
     Project(ProjectForm),
+    /// Scenes, or folders of them, to move to the project's trash.
+    DeleteScenes(Vec<String>),
 }
 
 /// What a system file dialog was opened for.
@@ -339,6 +341,22 @@ fn unsaved(ui: &mut Ui, k: &Look, scene: &str) -> Choice {
     }
 }
 
+fn delete_scenes(ui: &mut Ui, k: &Look, items: &[String]) -> Choice {
+    let names: Vec<&str> = items.iter().map(|i| crate::content::stem(i)).collect();
+    match names.as_slice() {
+        [one] => heading(ui, k, &format!("Delete {one}?")),
+        _ => {
+            heading(ui, k, &format!("Delete {} items?", names.len()));
+            ui.label(egui::RichText::new(names.join(", ")).color(k.t.text_dim));
+        }
+    }
+    match buttons(ui, &[("Cancel", true), ("Delete", true)]) {
+        Some(0) => Choice::Cancel,
+        Some(_) => Choice::Accept,
+        None => Choice::Wait,
+    }
+}
+
 fn project_form(ui: &mut Ui, k: &Look, form: &mut ProjectForm) -> Choice {
     let t = &k.t;
     heading(ui, k, if form.save_as { "Save project as" } else { "New project" });
@@ -405,6 +423,7 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
             Modal::VoiceImport(pending) => voice_import(ui, k, pending),
             Modal::Unsaved(_) => unsaved(ui, k, &scene),
             Modal::Project(form) => project_form(ui, k, form),
+            Modal::DeleteScenes(items) => delete_scenes(ui, k, items),
         }
     });
     let choice = match shown.inner {
@@ -428,6 +447,11 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
             }
         }
         (Choice::Discard, Modal::Unsaved(after)) => st.proceed(after, ctx),
+        (Choice::Accept, Modal::DeleteScenes(items)) => {
+            for rel in items {
+                st.file_op(crate::state::FileOp::Delete(rel));
+            }
+        }
         (Choice::Accept, Modal::Project(mut form)) => {
             let done = if form.save_as {
                 st.save_as(&form.root(), form.name.trim())

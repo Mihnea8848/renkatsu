@@ -6,7 +6,7 @@
 //! bar; and, in the design that keeps the viewport clean, the mode rail at
 //! the window's left edge.
 
-use crate::design::{Overlays, SceneSwitcher, TitleBar};
+use crate::design::{Overlays, TitleBar};
 use crate::keymap::Action;
 use crate::kinds::Kind;
 use crate::modes::{MODES, PIPELINES, TOOLS};
@@ -267,46 +267,9 @@ pub fn menu_row(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Pane
     );
     left.spacing_mut().item_spacing.x = 2.0;
     left.spacing_mut().button_padding = Vec2::new(8.0, 4.0);
-    let mut end = left.cursor().left();
     egui::MenuBar::new().ui(&mut left, |ui| {
         menus(ui, k, st, dock, reset);
-        end = ui.cursor().left();
     });
-    // What the title bar already names is not repeated here.
-    let project = st.title_bar == TitleBar::C;
-    let mut need = widgets::text_width(ui, st.project.open_scene_name(&st.doc.scene().name), k.font()) + 42.0;
-    if project {
-        need += widgets::text_width(ui, &st.project.file.name, k.font()) + 18.0;
-    }
-    if st.scene_switcher == SceneSwitcher::A {
-        need += 14.0;
-    }
-    // The design with the scene in the viewport's header row names it there.
-    if st.title_bar != TitleBar::B && st.scene_switcher != SceneSwitcher::B && end + need < limit {
-        let y = rect.center().y;
-        hair_v(ui.painter(), end + 8.0, y - 8.0, y + 8.0, t.border);
-        // The hover fill goes under the names, which are drawn first.
-        let under = ui.painter().add(egui::Shape::Noop);
-        let (from, to) = breadcrumbs(ui, k, st, end + 22.0, y, project);
-        if st.scene_switcher == SceneSwitcher::A {
-            let hit = Rect::from_min_max(Pos2::new(from - 6.0, y - 11.0), Pos2::new(to + 20.0, y + 11.0));
-            let resp = ui.interact(hit, ui.id().with("scene switcher"), Sense::click());
-            let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
-            if resp.hovered() || open {
-                ui.painter()
-                    .set(under, egui::epaint::RectShape::filled(hit, k.radius(), t.hover));
-            }
-            glyph(
-                ui.painter(),
-                k,
-                Pos2::new(hit.right() - 9.0, y + 0.5),
-                icon::CARET_DOWN,
-                9.0,
-                t.text_dim,
-            );
-            egui::Popup::menu(&resp).show(|ui| scene_menu(ui, k, st));
-        }
-    }
 
     play_group(ui, k, st, rect.center());
 

@@ -6,7 +6,7 @@
 //! scene being edited and the commands that change them.
 
 use crate::content;
-use crate::design::{SceneSwitcher, Spec, TitleBar};
+use crate::design::{Spec, TitleBar};
 use crate::dialogs::{After, Import, Modal, PendingImport, Pick, Picker, ProjectForm};
 use crate::jobs::{Item, Jobs, Show, Stage};
 use crate::kinds::Kind;
@@ -18,7 +18,7 @@ use crate::selector::Selector;
 use crate::theme::{Theme, ICONS, SEMIBOLD};
 use anyhow::Result;
 use egui::{Color32, FontFamily, FontId, TextureHandle};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 /// The theme and the chosen design, passed to everything that draws.
@@ -229,6 +229,9 @@ pub enum Command {
     OpenScene(String),
     /// Make a new scene in the project and open it.
     NewScene,
+    /// Move these files and folders of the Content panel to the project's
+    /// trash; scenes only once the user says so.
+    DeleteFiles(Vec<String>),
     /// Pick a card and bring it into the project.
     ImportCard,
     /// Pick an outfit file and bring it into the project.
@@ -263,6 +266,8 @@ pub enum FileOp {
     Delete(String),
     /// Make a folder inside this one, and start naming it.
     NewFolder(String),
+    /// Make a new scene in this folder of scenes, and start naming it.
+    NewScene(String),
     /// Make a folder beside the first of these, move them all into it,
     /// and start naming it.
     IntoNewFolder(Vec<String>),
@@ -358,12 +363,13 @@ pub type PresetGroup = (&'static str, Vec<Preset>);
 pub struct State {
     /// The window's title bar.
     pub title_bar: TitleBar,
-    /// Where the other scenes are offered.
-    pub scene_switcher: SceneSwitcher,
     /// How far the library's maps start scrolled, for a picture of them.
     pub map_scroll: Option<f32>,
     /// The pictures of maps at their times of day, and their sidecars.
     pub map_pictures: crate::map_library::Pictures,
+    /// The picture each scene file shows in the Content panel: its map's,
+    /// when it has one. The open scene's is not kept, as it can change.
+    pub scene_pictures: HashMap<String, Option<PathBuf>>,
     /// When the fly speed last changed, in egui's seconds, for the meter
     /// that shows it and fades away.
     pub speed_shown: Option<f64>,
@@ -1016,9 +1022,9 @@ impl State {
     pub fn new(project: Project, scene: Scene) -> Self {
         State {
             title_bar: TitleBar::A,
-            scene_switcher: SceneSwitcher::A,
             map_scroll: None,
             map_pictures: crate::map_library::Pictures::default(),
+            scene_pictures: HashMap::new(),
             speed_shown: None,
             lens_shown: None,
             sun_turning: false,
@@ -1396,6 +1402,16 @@ impl State {
             Command::Save => {
                 self.save();
             }
+            Command::DeleteFiles(items) => {
+                let (scenes, rest): (Vec<String>, Vec<String>) =
+                    items.into_iter().partition(|i| content::top(i) == project::SCENES);
+                for rel in rest {
+                    self.file_op(FileOp::Delete(rel));
+                }
+                if !scenes.is_empty() {
+                    self.modal = Some(Modal::DeleteScenes(scenes));
+                }
+            }
             // The rest need the window, and go through `ask`.
             Command::SaveAs
             | Command::NewProject
@@ -1527,6 +1543,7 @@ impl State {
         }
         match self.project.save_scene(self.doc.scene()) {
             Ok(()) => {
+                self.scene_pictures.clear();
                 self.saved = self.doc.scene().clone();
                 self.log.info(format!("Saved {}", self.project.file.name));
                 self.say("Saved");
@@ -1599,6 +1616,31 @@ impl State {
                 Err(e) => self.log.error(format!("The scene could not be made: {e:#}")),
             },
         }
+    }
+
+    /// The picture of a scene file of the project: its map's, when it has
+    /// one with a picture.
+    pub fn scene_picture(&mut self, rel: &str) -> Option<PathBuf> {
+        let open = rel == self.project.file.scene;
+        if !open {
+            if let Some(known) = self.scene_pictures.get(rel) {
+                return known.clone();
+            }
+        }
+        let map = if open {
+            self.doc.scene().map_file().map(Path::to_owned)
+        } else {
+            self.project.scene_map_at(rel)
+        };
+        let picture = map.and_then(|m| {
+            let sidecar = self.project.resolve(&m);
+            let file = self.map_pictures.sidecar(&sidecar)?;
+            Some(sidecar.parent()?.join(file.thumbnail?))
+        });
+        if !open {
+            self.scene_pictures.insert(rel.to_owned(), picture.clone());
+        }
+        picture
     }
 
     /// Goes on in another scene of the same project. What belongs to the
@@ -2386,6 +2428,7 @@ impl State {
 
     /// Lists the project's files again, after they changed on disk.
     pub fn refresh_content(&mut self) {
+        self.scene_pictures.clear();
         self.library.refresh(&self.project);
         self.animations.refresh(&self.project);
         if !self.project.is_none() && !self.project.root.join(&self.subfolder).is_dir() {
@@ -2528,6 +2571,7 @@ impl State {
         if self.project.is_none() {
             return;
         }
+        self.scene_pictures.clear();
         let done: Result<Option<content::Moved>> = match op {
             FileOp::Rename(rel, name) => content::rename(&mut self.project, &rel, &name).map(Some),
             FileOp::Move(rel, folder) => content::move_into(&mut self.project, &rel, &folder).map(Some),
@@ -2558,6 +2602,12 @@ impl State {
                     None
                 })
             }
+            FileOp::NewScene(folder) => self.project.create_scene(&folder, "Scene").map(|rel| {
+                self.content_renaming = Some((rel.clone(), content::stem(&rel).to_owned()));
+                self.renaming_in_tree = false;
+                self.asset = Some(PathBuf::from(rel));
+                None
+            }),
             FileOp::NewFolder(inside) => content::new_folder(&self.project, &inside, "New folder").map(|folder| {
                 self.content_renaming = Some((folder.clone(), content::leaf(&folder).to_owned()));
                 // Named on its tile when it is made in the open folder, else
@@ -3363,6 +3413,38 @@ mod tests {
         );
         frame(st, vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
         frame(st, Vec::new());
+    }
+
+    #[test]
+    fn scenes_are_made_opened_and_deleted_from_the_content_panel() {
+        let home = scratch("scenes-ui");
+        let mut st = editor(&home);
+        let root = st.project.root.clone();
+        assert!(st.save());
+        let first = st.project.file.scene.clone();
+        st.open_folder("Scenes");
+        st.refresh_content();
+        st.focus = crate::panels::Panel::Content;
+        // Made in Content: written, named on its tile, not opened.
+        st.run(Command::File(FileOp::NewScene("Scenes".into())));
+        type_a_name(&mut st, "Kitchen");
+        assert!(root.join("Scenes/Kitchen.rkscene").is_file());
+        assert_eq!(st.project.file.scene, first);
+        // Opened: the project opens with it from now on.
+        let ctx = egui::Context::default();
+        st.ask(Command::OpenScene("Scenes/Kitchen.rkscene".into()), &ctx);
+        assert_eq!(st.project.file.scene, "Scenes/Kitchen.rkscene");
+        assert!(!st.dirty());
+        // Deleting a scene asks first; the open one is refused.
+        st.run(Command::DeleteFiles(vec![first.clone()]));
+        assert!(root.join(&first).is_file(), "nothing goes before the answer");
+        assert_eq!(st.modal, Some(Modal::DeleteScenes(vec![first.clone()])));
+        st.modal = None;
+        st.file_op(FileOp::Delete(first.clone()));
+        assert!(!root.join(&first).is_file());
+        st.file_op(FileOp::Delete("Scenes/Kitchen.rkscene".into()));
+        assert!(root.join("Scenes/Kitchen.rkscene").is_file());
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

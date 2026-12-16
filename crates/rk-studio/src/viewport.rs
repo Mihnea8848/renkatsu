@@ -13,7 +13,7 @@
 //! overlay, and Shift with Space gives the viewport the whole window.
 
 use crate::camera::{Focus, RightDrag, View};
-use crate::design::{Overlays, SceneSwitcher};
+use crate::design::Overlays;
 use crate::keymap::Action;
 use crate::kinds::Kind;
 use crate::modes::{actions, pipeline_missing, Pipeline, LATER, MODES, PIPELINES, TOOLS};
@@ -440,14 +440,20 @@ fn bar_contents(ui: &mut Ui, k: &Look, st: &mut State, bar: Rect) {
 }
 
 /// The open scene, which lists the others, at the start of the header
-/// row in the design that offers them there.
+/// row. A dot after it marks unsaved changes.
 fn scene_button(ui: &mut Ui, k: &Look, st: &mut State) {
-    if st.scene_switcher != SceneSwitcher::B || st.project.is_none() {
+    if st.project.is_none() {
         return;
     }
     let name = st.project.open_scene_name(&st.doc.scene().name).to_owned();
     let resp = flat_button(ui, k, Some(Kind::Scene.glyph()), &name, true, false);
     egui::Popup::menu(&resp).show(|ui| crate::chrome::scene_menu(ui, k, st));
+    if st.dirty() {
+        // One of the few places for the orange.
+        let (dot, _) = ui.allocate_exact_size(Vec2::new(10.0, k.field()), Sense::hover());
+        ui.painter()
+            .circle_filled(Pos2::new(dot.left() + 4.0, dot.center().y + 0.5), 3.0, k.t.accent);
+    }
     bar_divider(ui, k);
 }
 

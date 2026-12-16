@@ -716,9 +716,7 @@ impl State {
         );
         if in_content && scene_edit {
             if action == A::Delete && self.focus == Panel::Content {
-                for rel in self.content_targets() {
-                    self.run(Command::File(crate::state::FileOp::Delete(rel)));
-                }
+                self.run(Command::DeleteFiles(self.content_targets()));
             }
             return;
         }

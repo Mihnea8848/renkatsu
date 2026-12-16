@@ -48,16 +48,15 @@ impl TitleBar {
     }
 }
 
-/// Where the editor offers the project's other scenes. Three are
-/// offered for comparison; the File menu lists them in all three.
+/// The scene's symbol, of the three offered for comparison.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum SceneSwitcher {
-    /// The scene's name in the menu row opens the list.
-    A,
-    /// A scene button at the left of the viewport's header row.
-    B,
-    /// The File menu alone.
-    C,
+pub enum SceneIcon {
+    /// A pin over an area: a place.
+    Pin,
+    /// Mountains: a level's landscape.
+    Mountains,
+    /// A film slate: a scene being shot.
+    Slate,
 }
 
 /// How the tabs of docked panels are drawn.

@@ -6,7 +6,7 @@ Each section is also the text of the matching GitHub release.
 
 ### Many scenes in a project
 
-A project now holds many scenes. File, New scene makes one, and File, Open scene lists them with the open one checked; a double-click on a scene in Content opens it too. The project opens with the scene that was open last. When a scene is renamed, moved, copied or deleted in Content, its Timeline goes with it, and the open scene cannot be deleted.
+A project now holds many scenes. The open scene's name at the start of the viewport's header row lists them, and so does File, Open scene. In Content, New scene makes one in the open folder, a double-click or Open opens it, and Delete asks first. Scene tiles show the picture of their map. The project opens with the scene that was open last. When a scene is renamed, moved, copied or deleted in Content, its Timeline goes with it, and the open scene cannot be deleted.
 
 ## 0.4.2 - 2026-12-08
 

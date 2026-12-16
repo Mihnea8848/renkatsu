@@ -23,7 +23,7 @@ use crate::kinds::Kind;
 use glam::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Names one object for as long as the scene lives. Ids are never reused,
 /// also not after an undo.
@@ -1458,6 +1458,15 @@ impl Scene {
 
     /// What a new scene starts with: the key light, and the effects the
     /// picture has always had.
+    /// The project's map the scene shows, by its file relative to the
+    /// project, when it has one.
+    pub fn map_file(&self) -> Option<&Path> {
+        self.objects.iter().find_map(|o| match &o.content {
+            Content::Map { map, .. } if !map.as_os_str().is_empty() => Some(map.as_path()),
+            _ => None,
+        })
+    }
+
     pub fn new() -> Scene {
         let mut scene = Scene::empty();
         let lights = scene.kind_folder(Kind::Light);

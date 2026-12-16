@@ -655,6 +655,13 @@ impl Project {
         found
     }
 
+    /// The map a scene file shows, read without its sequence.
+    pub fn scene_map_at(&self, relative: &str) -> Option<PathBuf> {
+        let text = std::fs::read_to_string(self.root.join(relative)).ok()?;
+        let file: SceneFile = toml::from_str(&text).ok()?;
+        file.scene.map_file().map(Path::to_owned)
+    }
+
     /// The name a scene goes by: its file's name without the extension.
     pub fn scene_name(relative: &str) -> &str {
         let leaf = relative.rsplit('/').next().unwrap_or(relative);
@@ -683,14 +690,25 @@ impl Project {
     /// Makes a new scene with the key light under a free name in
     /// `Scenes`, writes it, and makes it the one the project opens with.
     pub fn new_scene(&mut self, name: &str) -> Result<Scene> {
-        let dir = self.root.join(SCENES);
+        let rel = self.create_scene(SCENES, name)?;
+        self.open_scene(&rel)
+    }
+
+    /// Writes a new scene with the key light under a free name in
+    /// `folder`, which is `Scenes` or a folder below it, and returns its
+    /// path. The open scene stays the open one.
+    pub fn create_scene(&self, folder: &str, name: &str) -> Result<String> {
+        let inside = folder == SCENES || folder.starts_with(&format!("{SCENES}/"));
+        if !inside || folder.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
+            bail!("{folder} is not a folder of scenes");
+        }
+        let dir = self.root.join(folder);
         std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
         let leaf = crate::content::free_name(&dir, &file_name(name), Some(SCENE_EXTENSION));
         let mut scene = Scene::new();
         scene.name = Project::scene_name(&leaf).to_owned();
-        self.file.scene = relative(SCENES, &leaf);
-        self.save_scene(&scene)?;
-        Ok(scene)
+        self.write_scene(&dir.join(&leaf), &scene)?;
+        Ok(relative(folder, &leaf))
     }
 
     /// Writes the project file, and makes sure every folder is there. A
@@ -741,13 +759,22 @@ impl Project {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
+        self.write_scene(&path, scene)?;
+        if let Some(old) = old {
+            std::fs::remove_file(&old).with_context(|| format!("removing {}", old.display()))?;
+        }
+        self.save()
+    }
+
+    /// Writes a scene to a file, and its sequence beside it.
+    fn write_scene(&self, path: &Path, scene: &Scene) -> Result<()> {
         let written = scene.for_file();
         let kept = written.sequence.clone();
         let text = toml::to_string(&SceneFile {
             format: FORMAT,
             scene: written,
         })?;
-        std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
+        std::fs::write(path, text).with_context(|| format!("writing {}", path.display()))?;
         // The sequence beside it; a scene with no keys or cards of its
         // own keeps none.
         let sequence = path.with_extension(crate::sequence::EXTENSION);
@@ -756,10 +783,7 @@ impl Project {
         } else if sequence.is_file() {
             std::fs::remove_file(&sequence).with_context(|| format!("removing {}", sequence.display()))?;
         }
-        if let Some(old) = old {
-            std::fs::remove_file(&old).with_context(|| format!("removing {}", old.display()))?;
-        }
-        self.save()
+        Ok(())
     }
 
     /// Copies the whole project to another folder, which must be free, and
@@ -1380,6 +1404,23 @@ mod tests {
         assert!(note.is_none());
         assert!(project.open_scene("Scenes/Gone.rkscene").is_err());
         assert_eq!(project.file.scene, "Scenes/Hall.rkscene");
+        // A scene names its map; one made in a folder below stays closed.
+        assert_eq!(project.scene_map_at("Scenes/Hall.rkscene"), None);
+        let made = project.create_scene("Scenes/Town", "Square").unwrap();
+        assert_eq!(made, "Scenes/Town/Square.rkscene");
+        assert_eq!(project.file.scene, "Scenes/Hall.rkscene");
+        let mut square = project.read_scene_at(&made).unwrap();
+        let map = PathBuf::from("Maps/Shrine.rkmap");
+        square.add(
+            "Shrine",
+            crate::scene::Content::map(map.clone(), Default::default()),
+            None,
+        );
+        project.file.scene = made.clone();
+        project.save_scene(&square).unwrap();
+        assert_eq!(project.scene_map_at(&made), Some(map));
+        assert!(project.create_scene("Characters", "x").is_err());
+        assert!(project.create_scene("Scenes/../Characters", "x").is_err());
         let _ = std::fs::remove_dir_all(&home);
     }
 

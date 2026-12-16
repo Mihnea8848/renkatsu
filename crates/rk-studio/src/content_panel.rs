@@ -76,8 +76,8 @@ fn in_open(folder: &str, open: &str) -> bool {
 }
 
 /// The import items of a folder's menus: what brings files into it.
-fn import_items(ui: &mut Ui, k: &Look, top: &str, asks: &mut Asks) {
-    match top {
+fn import_items(ui: &mut Ui, k: &Look, folder: &str, asks: &mut Asks) {
+    match content::top(folder) {
         project::CHARACTERS => {
             if widgets::menu_item(ui, k, icon::DOWNLOAD_SIMPLE, "Import card here", "", true) {
                 asks.commands.push(Command::ImportCard);
@@ -111,6 +111,13 @@ fn import_items(ui: &mut Ui, k: &Look, top: &str, asks: &mut Asks) {
             }
             ui.separator();
         }
+        project::SCENES => {
+            if widgets::menu_item(ui, k, icon::PLUS, "New scene", "", true) {
+                asks.open = Some(folder.to_owned());
+                asks.file(FileOp::NewScene(folder.to_owned()));
+            }
+            ui.separator();
+        }
         project::SOUNDS => {
             if widgets::menu_item(ui, k, icon::FILE, "Import sound here", "", true) {
                 asks.commands.push(Command::ImportSoundFile);
@@ -127,7 +134,7 @@ fn import_items(ui: &mut Ui, k: &Look, top: &str, asks: &mut Asks) {
 /// The menu of a folder, or of the empty part of a folder's content.
 fn folder_menu(ui: &mut Ui, k: &Look, st: &State, folder: &str, asks: &mut Asks) {
     let top = content::top(folder);
-    import_items(ui, k, top, asks);
+    import_items(ui, k, folder, asks);
     if widgets::menu_item(ui, k, icon::FOLDER_SIMPLE_PLUS, "New folder", "", true) {
         asks.open = Some(folder.to_owned());
         asks.file(FileOp::NewFolder(folder.to_owned()));
@@ -161,11 +168,18 @@ fn folder_menu(ui: &mut Ui, k: &Look, st: &State, folder: &str, asks: &mut Asks)
     }
     if content::changeable(folder) {
         ui.separator();
-        let text = delete_label(with_selection(st, folder).len());
-        if widgets::menu_item(ui, k, icon::TRASH, &text, "", true) {
-            for item in with_selection(st, folder) {
-                asks.file(FileOp::Delete(item));
-            }
+        let items = with_selection(st, folder);
+        let text = delete_label(items.len());
+        if widgets::menu_item_why(
+            ui,
+            k,
+            icon::TRASH,
+            &text,
+            "",
+            !holds_open_scene(st, &items),
+            "The scene is open",
+        ) {
+            asks.commands.push(Command::DeleteFiles(items));
         }
     }
 }
@@ -233,6 +247,12 @@ fn file_menu(ui: &mut Ui, k: &Look, st: &State, rel: &str, asks: &mut Asks) {
             asks.commands.push(Command::AddCard(PathBuf::from(rel)));
         }
         project::CHARACTERS => {}
+        project::SCENES if project::is_scene_file(Path::new(rel)) => {
+            let open = rel != st.project.file.scene;
+            if widgets::menu_item(ui, k, icon::FOLDER_OPEN, "Open", "", open) {
+                asks.commands.push(Command::OpenScene(rel.to_owned()));
+            }
+        }
         project::OUTFITS
             if png && widgets::menu_item(ui, k, Kind::Outfit.glyph(), "Put on selected character", "", character) =>
         {
@@ -297,12 +317,25 @@ fn file_menu(ui: &mut Ui, k: &Look, st: &State, rel: &str, asks: &mut Asks) {
         asks.file(FileOp::Reveal(rel.to_owned()));
     }
     ui.separator();
-    let text = delete_label(with_selection(st, rel).len());
-    if widgets::menu_item(ui, k, icon::TRASH, &text, "", true) {
-        for item in with_selection(st, rel) {
-            asks.file(FileOp::Delete(item));
-        }
+    let items = with_selection(st, rel);
+    let text = delete_label(items.len());
+    if widgets::menu_item_why(
+        ui,
+        k,
+        icon::TRASH,
+        &text,
+        "",
+        !holds_open_scene(st, &items),
+        "The scene is open",
+    ) {
+        asks.commands.push(Command::DeleteFiles(items));
     }
+}
+
+/// Whether deleting these would delete the open scene.
+fn holds_open_scene(st: &State, items: &[String]) -> bool {
+    let open = &st.project.file.scene;
+    items.iter().any(|i| open == i || open.starts_with(&format!("{i}/")))
 }
 
 /// The text field of the file or folder being renamed, when that is
@@ -439,6 +472,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                         asks.commands.push(Command::AddMap(map));
                     }
                 }
+            }
+            project::SCENES if flat_button(ui, k, Some(icon::PLUS), "New scene", false, false).clicked() => {
+                asks.file(FileOp::NewScene(open.clone()));
             }
             project::SOUNDS => {
                 if flat_button(ui, k, Some(icon::FILE), "Import sound", false, false).clicked() {
@@ -1445,32 +1481,34 @@ fn files(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, kind: Ki
         } else {
             icon::FILE
         };
-        // A pose shows by its name and kind, as an animation does; other
-        // files by their file name and size.
+        // A pose or a scene shows by its name and kind, as an animation
+        // does; other files by their file name and size.
         let pose = is_pose(rel);
+        let scene = content::top(rel) == project::SCENES && project::is_scene_file(Path::new(rel));
         let caption = if pose {
             "Pose".to_owned()
+        } else if scene {
+            "Scene".to_owned()
         } else {
             crate::mods::size_text(std::fs::metadata(st.project.root.join(rel)).map_or(0, |m| m.len()))
         };
         let text = TileText {
             rel,
-            name: if pose { content::stem(rel) } else { content::leaf(rel) },
+            name: if pose || scene {
+                content::stem(rel)
+            } else {
+                content::leaf(rel)
+            },
             caption: &caption,
             caption_color: None,
         };
-        draw_tile(
-            ui,
-            k,
-            st,
-            cell,
-            &resp,
-            on,
-            Thumb::Glyph(g, kind.color()),
-            kind.color(),
-            text,
-            asks,
-        );
+        // A scene shows its map's picture, cut to the square.
+        let picture = if scene { st.scene_picture(rel) } else { None };
+        let thumb = match picture.and_then(|p| st.library.thumb(ui.ctx(), &p).cloned()) {
+            Some(tex) => Thumb::Image(tex.id(), square_uv(tex.size())),
+            None => Thumb::Glyph(g, kind.color()),
+        };
+        draw_tile(ui, k, st, cell, &resp, on, thumb, kind.color(), text, asks);
         resp.dnd_set_drag_payload(DragFile(rel.clone()));
         if resp.clicked() || resp.drag_started() || resp.secondary_clicked() {
             asks.select = Some(rel.clone());
