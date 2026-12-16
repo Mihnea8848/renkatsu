@@ -72,7 +72,7 @@ mod widgets;
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
-use design::{Design, Overlays, SceneIcon, TitleBar};
+use design::{Design, Overlays, TitleBar};
 use eframe::egui_wgpu::wgpu;
 use egui_dock::{DockArea, DockState};
 use panels::Panel;
@@ -239,9 +239,6 @@ struct Cli {
     /// The window's title bar, of the three offered.
     #[arg(long, value_enum, default_value = "a")]
     title_bar: TitleBar,
-    /// The scene's symbol, of the three offered.
-    #[arg(long, value_enum, default_value = "pin")]
-    scene_icon: SceneIcon,
     /// Start with the camera turned around the character by a drag of
     /// X,Y points, to picture a view that left its starting framing.
     #[arg(long, value_parser = parse_point, allow_hyphen_values = true)]
@@ -1105,7 +1102,6 @@ impl Studio {
             }
         }
         state.title_bar = cli.title_bar;
-        kinds::set_scene_icon(cli.scene_icon);
         if cli.map_library {
             state.open_map_library();
         }

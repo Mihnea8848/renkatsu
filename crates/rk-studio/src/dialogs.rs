@@ -343,17 +343,30 @@ fn unsaved(ui: &mut Ui, k: &Look, scene: &str) -> Choice {
 
 fn delete_scenes(ui: &mut Ui, k: &Look, items: &[String]) -> Choice {
     let names: Vec<&str> = items.iter().map(|i| crate::content::stem(i)).collect();
-    match names.as_slice() {
-        [one] => heading(ui, k, &format!("Delete {one}?")),
-        _ => {
-            heading(ui, k, &format!("Delete {} items?", names.len()));
-            ui.label(egui::RichText::new(names.join(", ")).color(k.t.text_dim));
-        }
-    }
+    let scenes = items
+        .iter()
+        .all(|i| crate::project::is_scene_file(std::path::Path::new(i)));
+    let (title, what) = match (names.len(), scenes) {
+        (1, true) => ("Delete scene".to_owned(), "its Timeline"),
+        (1, false) => ("Delete folder".to_owned(), "the scenes in it"),
+        (n, true) => (format!("Delete {n} scenes"), "their Timelines"),
+        (n, false) => (format!("Delete {n} items"), "the scenes in them"),
+    };
+    heading(ui, k, &title);
+    ui.label(format!("{} and {what} move to the project's trash.", and_list(&names)));
     match buttons(ui, &[("Cancel", true), ("Delete", true)]) {
         Some(0) => Choice::Cancel,
         Some(_) => Choice::Accept,
         None => Choice::Wait,
+    }
+}
+
+/// Names joined as a sentence lists them: "A", "A and B", "A, B and C".
+fn and_list(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
 
@@ -464,5 +477,15 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
             }
         }
         (Choice::Discard, _) => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn names_are_listed_as_a_sentence() {
+        assert_eq!(super::and_list(&["Hall"]), "Hall");
+        assert_eq!(super::and_list(&["Hall", "Bath"]), "Hall and Bath");
+        assert_eq!(super::and_list(&["Hall", "Bath", "Kitchen"]), "Hall, Bath and Kitchen");
     }
 }

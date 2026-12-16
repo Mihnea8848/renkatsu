@@ -48,17 +48,6 @@ impl TitleBar {
     }
 }
 
-/// The scene's symbol, of the three offered for comparison.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum SceneIcon {
-    /// A pin over an area: a place.
-    Pin,
-    /// Mountains: a level's landscape.
-    Mountains,
-    /// A film slate: a scene being shot.
-    Slate,
-}
-
 /// How the tabs of docked panels are drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tabs {

@@ -73,7 +73,7 @@ impl Kind {
 
     pub fn glyph(self) -> &'static str {
         match self {
-            Kind::Scene => scene_icon(),
+            Kind::Scene => icon::MAP_PIN_AREA,
             Kind::Character => icon::USER,
             Kind::Outfit => icon::T_SHIRT,
             Kind::Accessory => icon::DIAMOND,
@@ -121,20 +121,5 @@ impl Kind {
             Kind::Script => "Script",
             Kind::Sound => "Sound",
         }
-    }
-}
-
-/// The scene's symbol while three are offered for comparison.
-static SCENE_ICON: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
-pub fn set_scene_icon(choice: crate::design::SceneIcon) {
-    SCENE_ICON.store(choice as u8, std::sync::atomic::Ordering::Relaxed);
-}
-
-fn scene_icon() -> &'static str {
-    match SCENE_ICON.load(std::sync::atomic::Ordering::Relaxed) {
-        1 => icon::MOUNTAINS,
-        2 => icon::FILM_SLATE,
-        _ => icon::MAP_PIN_AREA,
     }
 }
