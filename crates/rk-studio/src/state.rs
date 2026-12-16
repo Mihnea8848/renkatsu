@@ -6,7 +6,7 @@
 //! scene being edited and the commands that change them.
 
 use crate::content;
-use crate::design::{Spec, TitleBar};
+use crate::design::{SceneSwitcher, Spec, TitleBar};
 use crate::dialogs::{After, Import, Modal, PendingImport, Pick, Picker, ProjectForm};
 use crate::jobs::{Item, Jobs, Show, Stage};
 use crate::kinds::Kind;
@@ -225,6 +225,10 @@ pub enum Command {
     NewProject,
     /// Open a project: the one named, or one the user picks.
     OpenProject(Option<PathBuf>),
+    /// Open another of the project's scenes, named relative to it.
+    OpenScene(String),
+    /// Make a new scene in the project and open it.
+    NewScene,
     /// Pick a card and bring it into the project.
     ImportCard,
     /// Pick an outfit file and bring it into the project.
@@ -354,6 +358,8 @@ pub type PresetGroup = (&'static str, Vec<Preset>);
 pub struct State {
     /// The window's title bar.
     pub title_bar: TitleBar,
+    /// Where the other scenes are offered.
+    pub scene_switcher: SceneSwitcher,
     /// How far the library's maps start scrolled, for a picture of them.
     pub map_scroll: Option<f32>,
     /// The pictures of maps at their times of day, and their sidecars.
@@ -1010,6 +1016,7 @@ impl State {
     pub fn new(project: Project, scene: Scene) -> Self {
         State {
             title_bar: TitleBar::A,
+            scene_switcher: SceneSwitcher::A,
             map_scroll: None,
             map_pictures: crate::map_library::Pictures::default(),
             speed_shown: None,
@@ -1393,6 +1400,8 @@ impl State {
             Command::SaveAs
             | Command::NewProject
             | Command::OpenProject(_)
+            | Command::OpenScene(_)
+            | Command::NewScene
             | Command::ImportCard
             | Command::ImportOutfit
             | Command::AddFromCard
@@ -1436,6 +1445,9 @@ impl State {
             // recent projects and can pick any other.
             Command::OpenProject(None) => self.request(After::Selector, ctx),
             Command::OpenProject(path) => self.request(After::Open(path), ctx),
+            Command::OpenScene(rel) if rel == self.project.file.scene => {}
+            Command::OpenScene(rel) => self.request(After::OpenScene(rel), ctx),
+            Command::NewScene => self.request(After::NewScene, ctx),
             Command::Quit => self.request(After::Quit, ctx),
             Command::ImportOutfit => {
                 let outfits = rk_core::Config::load().ok().map(|c| c.userdata().join("coordinate"));
@@ -1578,7 +1590,37 @@ impl State {
                 self.leave();
                 self.quit = true;
             }
+            After::OpenScene(rel) => match self.project.open_scene(&rel) {
+                Ok(scene) => self.switch_scene(scene),
+                Err(e) => self.log.error(format!("The scene could not be opened: {e:#}")),
+            },
+            After::NewScene => match self.project.new_scene("Scene") {
+                Ok(scene) => self.switch_scene(scene),
+                Err(e) => self.log.error(format!("The scene could not be made: {e:#}")),
+            },
         }
+    }
+
+    /// Goes on in another scene of the same project. What belongs to the
+    /// project, such as the Content panel's folder and the clipboard,
+    /// stays; what belongs to the scene starts over.
+    fn switch_scene(&mut self, scene: Scene) {
+        self.log
+            .info(format!("Opened {}", self.project.open_scene_name(&scene.name)));
+        self.focus_pending = None;
+        self.saved = scene.clone();
+        self.doc = Document::new(scene);
+        self.playback = Playback::Stopped;
+        self.clock = 0.0;
+        self.folded.clear();
+        self.isolated.clear();
+        self.scene_folded = false;
+        self.renaming = None;
+        self.asset = None;
+        if let Some(live) = self.live.as_mut() {
+            live.reset();
+        }
+        self.begin_opening();
     }
 
     /// Opens a system file dialog, unless one is open.
@@ -2493,6 +2535,11 @@ impl State {
                 self.asset = Some(PathBuf::from(copy));
                 None
             }),
+            FileOp::Delete(rel)
+                if self.project.file.scene == rel || self.project.file.scene.starts_with(&format!("{rel}/")) =>
+            {
+                Err(anyhow::anyhow!("open another scene before deleting this one"))
+            }
             FileOp::Delete(rel) => {
                 let used = self.doc.scene().uses(&rel);
                 content::trash(&mut self.project, &rel).map(|()| {

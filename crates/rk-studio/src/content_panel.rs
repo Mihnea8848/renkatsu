@@ -1478,6 +1478,9 @@ fn files(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, kind: Ki
         if resp.double_clicked() && is_pose(rel) && character_chosen(st) {
             asks.commands.push(Command::LoadPose(rel.clone()));
         }
+        if resp.double_clicked() && content::top(rel) == project::SCENES && project::is_scene_file(Path::new(rel)) {
+            asks.commands.push(Command::OpenScene(rel.clone()));
+        }
         resp.context_menu(|ui| file_menu(ui, k, st, rel, asks));
         resp.on_hover_text(rel.as_str());
     });

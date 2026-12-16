@@ -13,7 +13,7 @@
 //! overlay, and Shift with Space gives the viewport the whole window.
 
 use crate::camera::{Focus, RightDrag, View};
-use crate::design::Overlays;
+use crate::design::{Overlays, SceneSwitcher};
 use crate::keymap::Action;
 use crate::kinds::Kind;
 use crate::modes::{actions, pipeline_missing, Pipeline, LATER, MODES, PIPELINES, TOOLS};
@@ -435,7 +435,20 @@ fn bar_contents(ui: &mut Ui, k: &Look, st: &mut State, bar: Rect) {
     left.set_clip_rect(left.clip_rect().intersect(left.max_rect()));
     left.spacing_mut().item_spacing.x = 2.0;
     left.add_space(4.0);
+    scene_button(&mut left, k, st);
     context_items(&mut left, k, st);
+}
+
+/// The open scene, which lists the others, at the start of the header
+/// row in the design that offers them there.
+fn scene_button(ui: &mut Ui, k: &Look, st: &mut State) {
+    if st.scene_switcher != SceneSwitcher::B || st.project.is_none() {
+        return;
+    }
+    let name = st.project.open_scene_name(&st.doc.scene().name).to_owned();
+    let resp = flat_button(ui, k, Some(Kind::Scene.glyph()), &name, true, false);
+    egui::Popup::menu(&resp).show(|ui| crate::chrome::scene_menu(ui, k, st));
+    bar_divider(ui, k);
 }
 
 /// The selection and its actions alone, from the left of `bar`.
@@ -449,6 +462,7 @@ fn context_row(ui: &mut Ui, k: &Look, st: &mut State, bar: Rect) {
     row.set_clip_rect(row.clip_rect().intersect(inner));
     row.spacing_mut().item_spacing.x = 2.0;
     row.add_space(4.0);
+    scene_button(&mut row, k, st);
     context_items(&mut row, k, st);
 }
 

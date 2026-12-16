@@ -444,7 +444,7 @@ fn rows(st: &State) -> Vec<Row> {
         glyph: Kind::Scene.glyph(),
         label: Kind::Scene.label(),
         color: Kind::Scene.color(),
-        name: scene.name.clone(),
+        name: st.project.open_scene_name(&scene.name).to_owned(),
         visible: true,
         shown: true,
         parent: !scene.objects().is_empty(),

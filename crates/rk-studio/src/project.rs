@@ -637,6 +637,62 @@ impl Project {
         Ok(file.scene)
     }
 
+    /// The project's scene files, relative to its folder, at any depth of
+    /// `Scenes`, in name order. The scene it opens with is among them even
+    /// when it lies elsewhere.
+    pub fn scenes(&self) -> Vec<String> {
+        let mut paths = Vec::new();
+        files_below(&self.root.join(SCENES), &mut paths);
+        let mut found: Vec<String> = paths
+            .iter()
+            .filter(|p| is_scene_file(p))
+            .filter_map(|p| relative_to(&self.root, p))
+            .collect();
+        if !self.file.scene.is_empty() && !found.contains(&self.file.scene) {
+            found.push(self.file.scene.clone());
+        }
+        found.sort_by_key(|f| (crate::content::natural(Project::scene_name(f)), f.clone()));
+        found
+    }
+
+    /// The name a scene goes by: its file's name without the extension.
+    pub fn scene_name(relative: &str) -> &str {
+        let leaf = relative.rsplit('/').next().unwrap_or(relative);
+        leaf.rsplit_once('.').map_or(leaf, |(stem, _)| stem)
+    }
+
+    /// The name of the scene the project has open, or `fallback` while it
+    /// has no file yet.
+    pub fn open_scene_name<'a>(&'a self, fallback: &'a str) -> &'a str {
+        if self.file.scene.is_empty() {
+            fallback
+        } else {
+            Project::scene_name(&self.file.scene)
+        }
+    }
+
+    /// Reads one of the project's scenes and makes it the one the project
+    /// opens with, which the project file remembers.
+    pub fn open_scene(&mut self, relative: &str) -> Result<Scene> {
+        let scene = self.read_scene_at(relative)?;
+        self.file.scene = relative.to_owned();
+        self.save()?;
+        Ok(scene)
+    }
+
+    /// Makes a new scene with the key light under a free name in
+    /// `Scenes`, writes it, and makes it the one the project opens with.
+    pub fn new_scene(&mut self, name: &str) -> Result<Scene> {
+        let dir = self.root.join(SCENES);
+        std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        let leaf = crate::content::free_name(&dir, &file_name(name), Some(SCENE_EXTENSION));
+        let mut scene = Scene::new();
+        scene.name = Project::scene_name(&leaf).to_owned();
+        self.file.scene = relative(SCENES, &leaf);
+        self.save_scene(&scene)?;
+        Ok(scene)
+    }
+
     /// Writes the project file, and makes sure every folder is there. A
     /// project file left under another name, by a rename or a copy, goes.
     pub fn save(&self) -> Result<()> {
@@ -1287,6 +1343,43 @@ mod tests {
         // Cards in folders of the user's are the project's characters too.
         let listed: Vec<String> = opened.characters().into_iter().map(|c| c.file).collect();
         assert_eq!(listed, ["Characters/Cast/Anna B.png"]);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_project_holds_many_scenes_and_opens_with_the_last_one() {
+        let home = scratch("many-scenes");
+        let mut project = Project::create(&home.join("P"), "P").unwrap();
+        assert!(project.scenes().is_empty());
+        assert_eq!(project.open_scene_name("Scene"), "Scene");
+        let first = project.new_scene("Hall").unwrap();
+        assert_eq!(first.name, "Hall");
+        assert_eq!(project.file.scene, "Scenes/Hall.rkscene");
+        // A name that is taken gets a number; signs a file cannot hold go.
+        project.new_scene("Hall").unwrap();
+        project.new_scene("Room: 10").unwrap();
+        project.new_scene("Room: 9").unwrap();
+        assert_eq!(project.file.scene, "Scenes/Room_ 9.rkscene");
+        assert_eq!(project.open_scene_name("Scene"), "Room_ 9");
+        assert_eq!(
+            project.scenes(),
+            [
+                "Scenes/Hall.rkscene",
+                "Scenes/Hall 2.rkscene",
+                "Scenes/Room_ 9.rkscene",
+                "Scenes/Room_ 10.rkscene"
+            ]
+        );
+        // Opening one makes it the scene the project opens with.
+        let mut hall = project.open_scene("Scenes/Hall.rkscene").unwrap();
+        hall.add("Lamp", crate::scene::Content::light(), None);
+        project.save_scene(&hall).unwrap();
+        let (again, scene, note) = Project::open(&project.root).unwrap();
+        assert_eq!(again.file.scene, "Scenes/Hall.rkscene");
+        assert_eq!(scene, hall);
+        assert!(note.is_none());
+        assert!(project.open_scene("Scenes/Gone.rkscene").is_err());
+        assert_eq!(project.file.scene, "Scenes/Hall.rkscene");
         let _ = std::fs::remove_dir_all(&home);
     }
 

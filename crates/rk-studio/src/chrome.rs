@@ -6,7 +6,7 @@
 //! bar; and, in the design that keeps the viewport clean, the mode rail at
 //! the window's left edge.
 
-use crate::design::{Overlays, TitleBar};
+use crate::design::{Overlays, SceneSwitcher, TitleBar};
 use crate::keymap::Action;
 use crate::kinds::Kind;
 use crate::modes::{MODES, PIPELINES, TOOLS};
@@ -31,7 +31,7 @@ pub fn window_title(st: &State) -> String {
     format!(
         "{} - {}{} - {APP}",
         st.project.file.name,
-        st.doc.scene().name,
+        st.project.open_scene_name(&st.doc.scene().name),
         if st.dirty() { " *" } else { "" }
     )
 }
@@ -53,7 +53,8 @@ fn mark(ui: &Ui, k: &Look, center: Pos2) -> Rect {
 /// The project and the scene as breadcrumbs from `x`, with the dot of
 /// unsaved changes after the scene. `project` leaves the project out when
 /// it is already named elsewhere.
-fn breadcrumbs(ui: &Ui, k: &Look, st: &State, mut x: f32, y: f32, project: bool) {
+/// Returns the span of the scene's name.
+fn breadcrumbs(ui: &Ui, k: &Look, st: &State, mut x: f32, y: f32, project: bool) -> (f32, f32) {
     let t = &k.t;
     let p = ui.painter();
     if project {
@@ -61,10 +62,33 @@ fn breadcrumbs(ui: &Ui, k: &Look, st: &State, mut x: f32, y: f32, project: bool)
         glyph(p, k, Pos2::new(x + 9.0, y + 0.5), icon::CARET_RIGHT, 9.0, t.text_dim);
         x += 18.0;
     }
-    let x = label(p, k, Pos2::new(x, y), &st.doc.scene().name, t.text);
+    let from = x;
+    let name = st.project.open_scene_name(&st.doc.scene().name);
+    let mut x = label(p, k, Pos2::new(x, y), name, t.text);
     // Unsaved changes: one of the few places for the orange.
     if st.dirty() {
         p.circle_filled(Pos2::new(x + 9.0, y + 0.5), 3.0, t.accent);
+        x += 12.0;
+    }
+    (from, x)
+}
+
+/// The project's scenes, the open one checked, and a new one.
+pub fn scene_menu(ui: &mut Ui, k: &Look, st: &mut State) {
+    let mut chosen = None;
+    for rel in st.project.scenes() {
+        let on = rel == st.project.file.scene;
+        if widgets::check_item(ui, k, on, crate::project::Project::scene_name(&rel), "").clicked() {
+            chosen = Some(Command::OpenScene(rel.clone()));
+        }
+    }
+    ui.separator();
+    if widgets::check_item(ui, k, false, "New scene", "").clicked() {
+        chosen = Some(Command::NewScene);
+    }
+    if let Some(command) = chosen {
+        ui.close();
+        st.ask(command, ui.ctx());
     }
 }
 
@@ -250,14 +274,38 @@ pub fn menu_row(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Pane
     });
     // What the title bar already names is not repeated here.
     let project = st.title_bar == TitleBar::C;
-    let mut need = widgets::text_width(ui, &st.doc.scene().name, k.font()) + 42.0;
+    let mut need = widgets::text_width(ui, st.project.open_scene_name(&st.doc.scene().name), k.font()) + 42.0;
     if project {
         need += widgets::text_width(ui, &st.project.file.name, k.font()) + 18.0;
     }
-    if st.title_bar != TitleBar::B && end + need < limit {
+    if st.scene_switcher == SceneSwitcher::A {
+        need += 14.0;
+    }
+    // The design with the scene in the viewport's header row names it there.
+    if st.title_bar != TitleBar::B && st.scene_switcher != SceneSwitcher::B && end + need < limit {
         let y = rect.center().y;
         hair_v(ui.painter(), end + 8.0, y - 8.0, y + 8.0, t.border);
-        breadcrumbs(ui, k, st, end + 22.0, y, project);
+        // The hover fill goes under the names, which are drawn first.
+        let under = ui.painter().add(egui::Shape::Noop);
+        let (from, to) = breadcrumbs(ui, k, st, end + 22.0, y, project);
+        if st.scene_switcher == SceneSwitcher::A {
+            let hit = Rect::from_min_max(Pos2::new(from - 6.0, y - 11.0), Pos2::new(to + 20.0, y + 11.0));
+            let resp = ui.interact(hit, ui.id().with("scene switcher"), Sense::click());
+            let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+            if resp.hovered() || open {
+                ui.painter()
+                    .set(under, egui::epaint::RectShape::filled(hit, k.radius(), t.hover));
+            }
+            glyph(
+                ui.painter(),
+                k,
+                Pos2::new(hit.right() - 9.0, y + 0.5),
+                icon::CARET_DOWN,
+                9.0,
+                t.text_dim,
+            );
+            egui::Popup::menu(&resp).show(|ui| scene_menu(ui, k, st));
+        }
     }
 
     play_group(ui, k, st, rect.center());
@@ -632,6 +680,20 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
                         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                         if ui.button(name).on_hover_text(path.display().to_string()).clicked() {
                             chosen = Some(Command::OpenProject(Some(path)));
+                        }
+                    }
+                });
+            }
+            if text == "Open project" {
+                ui.separator();
+                if ui.button("New scene").clicked() {
+                    chosen = Some(Command::NewScene);
+                }
+                ui.menu_button("Open scene", |ui| {
+                    for rel in st.project.scenes() {
+                        let on = rel == st.project.file.scene;
+                        if widgets::check_item(ui, k, on, crate::project::Project::scene_name(&rel), "").clicked() {
+                            chosen = Some(Command::OpenScene(rel.clone()));
                         }
                     }
                 });

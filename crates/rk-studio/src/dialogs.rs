@@ -50,6 +50,10 @@ pub enum After {
     /// Close the project and show the project selector.
     Selector,
     Quit,
+    /// Open another of the project's scenes, named relative to it.
+    OpenScene(String),
+    /// Make a new scene and open it.
+    NewScene,
 }
 
 /// The name and place of a new project, or of a copy of the open one.
@@ -392,7 +396,7 @@ fn project_form(ui: &mut Ui, k: &Look, form: &mut ProjectForm) -> Choice {
 /// Draws the open dialog and carries out what the user chose in it.
 pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
     let Some(mut modal) = st.modal.take() else { return };
-    let scene = st.doc.scene().name.clone();
+    let scene = st.project.open_scene_name(&st.doc.scene().name).to_owned();
     let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::symmetric(16, 14));
     let shown = egui::Modal::new(egui::Id::new("dialog")).frame(frame).show(ctx, |ui| {
         ui.set_width(WIDTH);

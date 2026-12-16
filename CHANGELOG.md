@@ -4,6 +4,10 @@ Each section is also the text of the matching GitHub release.
 
 ## Unreleased
 
+### Many scenes in a project
+
+A project now holds many scenes. File, New scene makes one, and File, Open scene lists them with the open one checked; a double-click on a scene in Content opens it too. The project opens with the scene that was open last. When a scene is renamed, moved, copied or deleted in Content, its Timeline goes with it, and the open scene cannot be deleted.
+
 ## 0.4.2 - 2026-12-08
 
 Renkatsu 0.4.2 makes the positions that mods add fit characters of every height, as the game fits them, and takes her shoes off for footjobs.

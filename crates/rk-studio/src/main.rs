@@ -72,7 +72,7 @@ mod widgets;
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
-use design::{Design, Overlays, TitleBar};
+use design::{Design, Overlays, SceneSwitcher, TitleBar};
 use eframe::egui_wgpu::wgpu;
 use egui_dock::{DockArea, DockState};
 use panels::Panel;
@@ -239,6 +239,9 @@ struct Cli {
     /// The window's title bar, of the three offered.
     #[arg(long, value_enum, default_value = "a")]
     title_bar: TitleBar,
+    /// Where the other scenes are offered, of the three offered.
+    #[arg(long, value_enum, default_value = "a")]
+    scene_switcher: SceneSwitcher,
     /// Start with the camera turned around the character by a drag of
     /// X,Y points, to picture a view that left its starting framing.
     #[arg(long, value_parser = parse_point, allow_hyphen_values = true)]
@@ -1102,6 +1105,7 @@ impl Studio {
             }
         }
         state.title_bar = cli.title_bar;
+        state.scene_switcher = cli.scene_switcher;
         if cli.map_library {
             state.open_map_library();
         }
