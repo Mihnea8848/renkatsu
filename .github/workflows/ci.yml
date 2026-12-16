@@ -91,7 +91,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      # installs the released binary, so the check needs no Docker Hub pull
+      - uses: taiki-e/install-action@v2
         with:
-          rust-version: "1.95.0"
-          command: check advisories bans sources
+          tool: cargo-deny
+      - run: cargo deny check advisories bans sources
