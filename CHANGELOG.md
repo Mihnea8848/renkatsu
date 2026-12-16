@@ -4,6 +4,22 @@ Each section is also the text of the matching GitHub release.
 
 ## Unreleased
 
+### Many scenes in a project
+
+A project now holds many scenes. The open scene's name at the start of the viewport's header row lists them, and so does File, Open scene. In Content, New scene makes one in the open folder, a double-click or Open opens it, and Delete asks first. Scene tiles show the picture of their map. The project opens with the scene that was open last. When a scene is renamed, moved, copied or deleted in Content, its Timeline goes with it, and the open scene cannot be deleted.
+
+### Flags
+
+Flags mark the places a game uses: Player start, Hotspot, Action spot, Gateway, Trigger area and Camera spot, all in Add, Flags. They show only in the editor, as an icon. A selected hotspot, gateway or trigger area also shows its box or sphere in the selection's blue; View, Flag spaces (Alt+H) or Preferences shows all of them faintly, and the choice is kept. Properties sets what each kind needs: a hotspot's caption and mark, the scene and flag a gateway leads to, whether a trigger area acts once, a camera spot's lens. Timeline markers now have a kind too: Cue, Section, Loop or Signal, set from the marker's right-click menu.
+
+### Project Settings
+
+Edit, Project Settings sets how the project plays as a game: its version, save folder and start scene, the window's size and full screen, text speed and volumes, and whether zipmods are copied without asking. They are kept in the project file, apart from Preferences, which stay the user's own. Both windows list their pages at the left and open over the editor, which they dim. The start scene follows its file when it is renamed or moved in Content, and so do gateways.
+
+### Templates
+
+A new project starts from a template: Studio scene (the default character and a key light) or Blank (one scene with the key light). File, Add template opens a window listing the templates; Add puts a template's scenes and files in the open project and opens its first scene; files the project has already are kept. Templates of your own go in a `templates` folder beside the settings file: a folder with a `template.toml` naming its scenes and game settings, the files it copies, and an optional `preview.png`.
+
 ## 0.4.2 - 2026-12-08
 
 Renkatsu 0.4.2 makes the positions that mods add fit characters of every height, as the game fits them, and takes her shoes off for footjobs.

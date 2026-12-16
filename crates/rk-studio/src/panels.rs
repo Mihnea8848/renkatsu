@@ -444,7 +444,7 @@ fn rows(st: &State) -> Vec<Row> {
         glyph: Kind::Scene.glyph(),
         label: Kind::Scene.label(),
         color: Kind::Scene.color(),
-        name: scene.name.clone(),
+        name: st.project.open_scene_name(&scene.name).to_owned(),
         visible: true,
         shown: true,
         parent: !scene.objects().is_empty(),
@@ -1200,6 +1200,12 @@ pub fn add_items(ui: &mut Ui, k: &Look, st: &mut State) {
     for light in LightKind::ALL {
         if item(ui, light.glyph(), Kind::Light.color(), light.label(), true) {
             st.run(Command::AddContent(Content::light_of(light)));
+        }
+    }
+    heading(ui, "Flags");
+    for flag in crate::scene::FlagKind::ALL {
+        if item(ui, flag.glyph(), Kind::Flag.color(), flag.label(), true) {
+            st.run(Command::AddContent(Content::flag(flag)));
         }
     }
     heading(ui, "Effects");

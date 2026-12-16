@@ -435,7 +435,26 @@ fn bar_contents(ui: &mut Ui, k: &Look, st: &mut State, bar: Rect) {
     left.set_clip_rect(left.clip_rect().intersect(left.max_rect()));
     left.spacing_mut().item_spacing.x = 2.0;
     left.add_space(4.0);
+    scene_button(&mut left, k, st);
     context_items(&mut left, k, st);
+}
+
+/// The open scene, which lists the others, at the start of the header
+/// row. A dot after it marks unsaved changes.
+fn scene_button(ui: &mut Ui, k: &Look, st: &mut State) {
+    if st.project.is_none() {
+        return;
+    }
+    let name = st.project.open_scene_name(&st.doc.scene().name).to_owned();
+    let resp = flat_button(ui, k, Some(Kind::Scene.glyph()), &name, true, false);
+    egui::Popup::menu(&resp).show(|ui| crate::chrome::scene_menu(ui, k, st));
+    if st.dirty() {
+        // One of the few places for the orange.
+        let (dot, _) = ui.allocate_exact_size(Vec2::new(10.0, k.field()), Sense::hover());
+        ui.painter()
+            .circle_filled(Pos2::new(dot.left() + 4.0, dot.center().y + 0.5), 3.0, k.t.accent);
+    }
+    bar_divider(ui, k);
 }
 
 /// The selection and its actions alone, from the left of `bar`.
@@ -449,6 +468,7 @@ fn context_row(ui: &mut Ui, k: &Look, st: &mut State, bar: Rect) {
     row.set_clip_rect(row.clip_rect().intersect(inner));
     row.spacing_mut().item_spacing.x = 2.0;
     row.add_space(4.0);
+    scene_button(&mut row, k, st);
     context_items(&mut row, k, st);
 }
 
@@ -2915,6 +2935,11 @@ fn empty_menu(ui: &mut Ui, k: &Look, st: &mut State, ctx: &egui::Context) -> Opt
         let icons = !st.icons_hidden;
         if widgets::check_item(ui, k, icons, "Object icons", &st.keys.text(Action::ObjectIcons)).clicked() {
             st.act(Action::ObjectIcons, ctx);
+            ui.close();
+        }
+        let spaces = st.settings.flag_spaces;
+        if widgets::check_item(ui, k, spaces, "Flag spaces", &st.keys.text(Action::FlagSpaces)).clicked() {
+            st.act(Action::FlagSpaces, ctx);
             ui.close();
         }
     };

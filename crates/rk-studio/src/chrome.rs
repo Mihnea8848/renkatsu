@@ -31,7 +31,7 @@ pub fn window_title(st: &State) -> String {
     format!(
         "{} - {}{} - {APP}",
         st.project.file.name,
-        st.doc.scene().name,
+        st.project.open_scene_name(&st.doc.scene().name),
         if st.dirty() { " *" } else { "" }
     )
 }
@@ -53,7 +53,8 @@ fn mark(ui: &Ui, k: &Look, center: Pos2) -> Rect {
 /// The project and the scene as breadcrumbs from `x`, with the dot of
 /// unsaved changes after the scene. `project` leaves the project out when
 /// it is already named elsewhere.
-fn breadcrumbs(ui: &Ui, k: &Look, st: &State, mut x: f32, y: f32, project: bool) {
+/// Returns the span of the scene's name.
+fn breadcrumbs(ui: &Ui, k: &Look, st: &State, mut x: f32, y: f32, project: bool) -> (f32, f32) {
     let t = &k.t;
     let p = ui.painter();
     if project {
@@ -61,10 +62,33 @@ fn breadcrumbs(ui: &Ui, k: &Look, st: &State, mut x: f32, y: f32, project: bool)
         glyph(p, k, Pos2::new(x + 9.0, y + 0.5), icon::CARET_RIGHT, 9.0, t.text_dim);
         x += 18.0;
     }
-    let x = label(p, k, Pos2::new(x, y), &st.doc.scene().name, t.text);
+    let from = x;
+    let name = st.project.open_scene_name(&st.doc.scene().name);
+    let mut x = label(p, k, Pos2::new(x, y), name, t.text);
     // Unsaved changes: one of the few places for the orange.
     if st.dirty() {
         p.circle_filled(Pos2::new(x + 9.0, y + 0.5), 3.0, t.accent);
+        x += 12.0;
+    }
+    (from, x)
+}
+
+/// The project's scenes, the open one checked, and a new one.
+pub fn scene_menu(ui: &mut Ui, k: &Look, st: &mut State) {
+    let mut chosen = None;
+    for rel in st.project.scenes() {
+        let on = rel == st.project.file.scene;
+        if widgets::check_item(ui, k, on, crate::project::Project::scene_name(&rel), "").clicked() {
+            chosen = Some(Command::OpenScene(rel.clone()));
+        }
+    }
+    ui.separator();
+    if widgets::check_item(ui, k, false, "New scene", "").clicked() {
+        chosen = Some(Command::NewScene);
+    }
+    if let Some(command) = chosen {
+        ui.close();
+        st.ask(command, ui.ctx());
     }
 }
 
@@ -243,22 +267,9 @@ pub fn menu_row(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Pane
     );
     left.spacing_mut().item_spacing.x = 2.0;
     left.spacing_mut().button_padding = Vec2::new(8.0, 4.0);
-    let mut end = left.cursor().left();
     egui::MenuBar::new().ui(&mut left, |ui| {
         menus(ui, k, st, dock, reset);
-        end = ui.cursor().left();
     });
-    // What the title bar already names is not repeated here.
-    let project = st.title_bar == TitleBar::C;
-    let mut need = widgets::text_width(ui, &st.doc.scene().name, k.font()) + 42.0;
-    if project {
-        need += widgets::text_width(ui, &st.project.file.name, k.font()) + 18.0;
-    }
-    if st.title_bar != TitleBar::B && end + need < limit {
-        let y = rect.center().y;
-        hair_v(ui.painter(), end + 8.0, y - 8.0, y + 8.0, t.border);
-        breadcrumbs(ui, k, st, end + 22.0, y, project);
-    }
 
     play_group(ui, k, st, rect.center());
 
@@ -636,6 +647,24 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
                     }
                 });
             }
+            if text == "Open project" {
+                ui.separator();
+                if ui.button("New scene").clicked() {
+                    chosen = Some(Command::NewScene);
+                }
+                ui.menu_button("Open scene", |ui| {
+                    for rel in st.project.scenes() {
+                        let on = rel == st.project.file.scene;
+                        if widgets::check_item(ui, k, on, crate::project::Project::scene_name(&rel), "").clicked() {
+                            chosen = Some(Command::OpenScene(rel.clone()));
+                        }
+                    }
+                });
+                if ui.button("Add template").clicked() {
+                    st.add_template_open = true;
+                    ui.close();
+                }
+            }
             if text == "Save as" {
                 ui.separator();
                 ui.menu_button("Import", |ui| {
@@ -684,6 +713,11 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
             }
         }
         ui.separator();
+        let project = !st.project.is_none();
+        if ui.add_enabled(project, egui::Button::new("Project Settings")).clicked() {
+            st.project_settings_open = true;
+            ui.close();
+        }
         if item(ui, "Preferences", &st.keys.text(Action::Preferences)).clicked() {
             st.preferences_open = true;
             ui.close();
@@ -692,12 +726,13 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
     ui.menu_button("Add", |ui| panels::add_items(ui, k, st));
     ui.menu_button("View", |ui| {
         let key = |action: Action| st.keys.text(action);
-        let (tools, maximise, palette, inputs, icons) = (
+        let (tools, maximise, palette, inputs, icons, spaces) = (
             key(Action::ViewportTools),
             key(Action::Maximise),
             key(Action::ModeTools),
             key(Action::ShowInputs),
             key(Action::ObjectIcons),
+            key(Action::FlagSpaces),
         );
         if widgets::check_item(ui, k, !st.overlays_hidden, "Viewport tools", &tools).clicked() {
             st.overlays_hidden = !st.overlays_hidden;
@@ -708,8 +743,11 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
         if widgets::check_item(ui, k, st.settings.show_inputs, "Show inputs", &inputs).clicked() {
             st.act(Action::ShowInputs, ui.ctx());
         }
-        if widgets::check_item(ui, k, !st.icons_hidden, "Light and camera icons", &icons).clicked() {
+        if widgets::check_item(ui, k, !st.icons_hidden, "Object icons", &icons).clicked() {
             st.icons_hidden = !st.icons_hidden;
+        }
+        if widgets::check_item(ui, k, st.settings.flag_spaces, "Flag spaces", &spaces).clicked() {
+            st.act(Action::FlagSpaces, ui.ctx());
         }
         ui.separator();
         if widgets::check_item(ui, k, st.palette_open, "Mode tools", &palette).clicked() {

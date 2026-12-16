@@ -138,6 +138,31 @@ fn join(folder: &str, name: &str) -> String {
     }
 }
 
+/// A scene's sequence, the file beside it under the same name, when it
+/// has one. It goes wherever its scene goes.
+fn sequence_of(project: &Project, rel: &str) -> Option<String> {
+    if top(rel) != project::SCENES || !project::is_scene_file(Path::new(rel)) {
+        return None;
+    }
+    let beside = sequence_for(rel);
+    project.root.join(&beside).is_file().then_some(beside)
+}
+
+/// Where the sequence of a scene at `rel` lies.
+fn sequence_for(rel: &str) -> String {
+    let stem = rel.rsplit_once('.').map_or(rel, |(stem, _)| stem);
+    format!("{stem}.{}", crate::sequence::EXTENSION)
+}
+
+/// Moves a scene's sequence to sit beside the scene's new file, and
+/// returns the move.
+fn carry(project: &Project, sequence: &str, scene: &str) -> Result<(String, String)> {
+    let to = sequence_for(scene);
+    let from = project.root.join(sequence);
+    std::fs::rename(&from, project.root.join(&to)).with_context(|| format!("moving {}", from.display()))?;
+    Ok((sequence.to_owned(), to))
+}
+
 /// Brings the project in line with what moved.
 fn follow(project: &mut Project, moved: &Moved) -> Result<()> {
     project.retarget(&|old| moved.target(old))
@@ -176,8 +201,12 @@ pub fn rename(project: &mut Project, rel: &str, name: &str) -> Result<Moved> {
     if to.exists() && !same_file {
         bail!("{new_leaf} already exists in this folder");
     }
+    let sequence = sequence_of(project, rel);
     std::fs::rename(&from, &to).with_context(|| format!("renaming {}", from.display()))?;
-    let moved = Moved(vec![(rel.to_owned(), to_rel.clone())]);
+    let mut moved = Moved(vec![(rel.to_owned(), to_rel.clone())]);
+    if let Some(sequence) = sequence {
+        moved.0.push(carry(project, &sequence, &to_rel)?);
+    }
     follow(project, &moved)?;
     if is_file && top(rel) == project::CHARACTERS {
         project.name_card(&to_rel, &clean);
@@ -210,8 +239,12 @@ pub fn move_into(project: &mut Project, rel: &str, folder: &str) -> Result<Moved
     let stem_of = if ext.is_some() { stem(rel) } else { leaf(rel) };
     let name = free_name(&dir, stem_of, ext);
     let to_rel = join(folder, &name);
+    let sequence = sequence_of(project, rel);
     std::fs::rename(&from, project.root.join(&to_rel)).with_context(|| format!("moving {}", from.display()))?;
-    let moved = Moved(vec![(rel.to_owned(), to_rel)]);
+    let mut moved = Moved(vec![(rel.to_owned(), to_rel.clone())]);
+    if let Some(sequence) = sequence {
+        moved.0.push(carry(project, &sequence, &to_rel)?);
+    }
     follow(project, &moved)?;
     Ok(moved)
 }
@@ -254,6 +287,9 @@ pub fn copy_into(project: &mut Project, rel: &str, folder: &str) -> Result<Strin
     let stem_of = if ext.is_some() { stem(rel) } else { leaf(rel) };
     let to_rel = join(folder, &free_name(&dir, stem_of, ext));
     copy_all(&from, &project.root.join(&to_rel))?;
+    if let Some(sequence) = sequence_of(project, rel) {
+        copy_all(&project.root.join(sequence), &project.root.join(sequence_for(&to_rel)))?;
+    }
     if top(rel) == project::CHARACTERS {
         let copied = Moved(vec![(rel.to_owned(), to_rel.clone())]);
         let named: Vec<(String, String)> = project
@@ -301,7 +337,12 @@ pub fn trash(project: &mut Project, rel: &str) -> Result<()> {
         .find(|p| !p.exists())
         .expect("some number is free");
     std::fs::create_dir_all(&slot).with_context(|| format!("making {}", slot.display()))?;
+    let sequence = sequence_of(project, rel);
     std::fs::rename(&from, slot.join(leaf(rel))).with_context(|| format!("deleting {}", from.display()))?;
+    if let Some(sequence) = sequence {
+        let from = project.root.join(&sequence);
+        std::fs::rename(&from, slot.join(leaf(&sequence))).with_context(|| format!("deleting {}", from.display()))?;
+    }
     if project.forget_missing_cards() {
         project.save()?;
     }
@@ -342,6 +383,8 @@ pub fn files(project: &Project, folder: &str) -> Vec<String> {
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.is_file())
+        // A sequence is part of the scene beside it and goes with it.
+        .filter(|p| p.extension().is_none_or(|x| x != crate::sequence::EXTENSION))
         .filter_map(|p| relative_to(&project.root, &p))
         .collect();
     found.sort_by_key(|f| natural(f));
@@ -402,6 +445,45 @@ mod tests {
             panic!("no character");
         };
         card.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn a_scene_takes_its_sequence_wherever_it_goes() {
+        let home = scratch("scene-sequence");
+        let mut p = Project::create(&home.join("P"), "P").unwrap();
+        let mut scene = Scene::new();
+        scene.name = "Hall".to_owned();
+        let near = scene.sequence.near();
+        let track = scene.sequence.track_mut(crate::scene::ObjectId(3), "Her");
+        rk_chara::keys::set(&mut track.keys, "cf_j_neck", 0.5, Default::default(), near);
+        p.save_scene(&scene).unwrap();
+        assert_eq!(p.file.scene, "Scenes/Hall.rkscene");
+        let has = |p: &Project, rel: &str| p.root.join(rel).is_file();
+        assert!(has(&p, "Scenes/Hall.rkseq"));
+        // The listing shows the scene alone.
+        assert_eq!(files(&p, "Scenes"), ["Scenes/Hall.rkscene"]);
+
+        let moved = rename(&mut p, "Scenes/Hall.rkscene", "Kitchen").unwrap();
+        assert_eq!(moved.0.len(), 2);
+        assert!(has(&p, "Scenes/Kitchen.rkseq") && !has(&p, "Scenes/Hall.rkseq"));
+        assert_eq!(p.file.scene, "Scenes/Kitchen.rkscene");
+        assert_eq!(
+            p.read_scene_at("Scenes/Kitchen.rkscene").unwrap().sequence.tracks.len(),
+            1
+        );
+
+        let copy = duplicate(&mut p, "Scenes/Kitchen.rkscene").unwrap();
+        assert_eq!(copy, "Scenes/Kitchen 2.rkscene");
+        assert!(has(&p, "Scenes/Kitchen 2.rkseq"));
+
+        let folder = new_folder(&p, "Scenes", "Town").unwrap();
+        move_into(&mut p, &copy, &folder).unwrap();
+        assert!(has(&p, "Scenes/Town/Kitchen 2.rkscene") && has(&p, "Scenes/Town/Kitchen 2.rkseq"));
+
+        trash(&mut p, "Scenes/Town/Kitchen 2.rkscene").unwrap();
+        assert!(!has(&p, "Scenes/Town/Kitchen 2.rkseq"));
+        assert!(p.root.join(".renkatsu/trash/1/Kitchen 2.rkseq").is_file());
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

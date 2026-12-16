@@ -23,7 +23,7 @@ use crate::kinds::Kind;
 use glam::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Names one object for as long as the scene lives. Ids are never reused,
 /// also not after an undo.
@@ -647,6 +647,39 @@ pub enum Content {
         near: f32,
         far: f32,
     },
+    /// A place a game uses, seen only in the editor. What it marks is its
+    /// `flag`; the other fields are for the kinds that use them.
+    Flag {
+        flag: FlagKind,
+        #[serde(default)]
+        shape: FlagShape,
+        /// The box's width, height and depth, or the sphere's radius
+        /// first, in metres.
+        #[serde(default = "flag_size")]
+        size: [f32; 3],
+        /// A hotspot's words beside the pointer.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        caption: String,
+        /// A hotspot's mark over its place.
+        #[serde(default, skip_serializing_if = "is_default")]
+        mark: HotspotMark,
+        /// Who a player start puts there, by the character's name; empty
+        /// for the project's player.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        actor: String,
+        /// The scene a gateway leads to, relative to the project, and the
+        /// flag of that scene it arrives at.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        to_scene: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        to_flag: String,
+        /// A trigger area acts the first time only.
+        #[serde(default, skip_serializing_if = "is_default")]
+        once: bool,
+        /// A camera spot's lens, in millimetres.
+        #[serde(default = "lens")]
+        focal_length: f32,
+    },
     Item,
     /// A piece of the scene's map that can be moved, hidden and copied:
     /// its furniture and props. It stands under its map; its transform is
@@ -913,6 +946,23 @@ impl Content {
         }
     }
 
+    /// A flag of a kind, in the shape and size that kind starts with.
+    pub fn flag(flag: FlagKind) -> Content {
+        let (shape, size) = flag.start();
+        Content::Flag {
+            flag,
+            shape,
+            size,
+            caption: String::new(),
+            mark: HotspotMark::default(),
+            actor: String::new(),
+            to_scene: String::new(),
+            to_flag: String::new(),
+            once: false,
+            focal_length: lens(),
+        }
+    }
+
     pub fn camera() -> Content {
         Content::Camera {
             focal_length: 35.0,
@@ -941,6 +991,7 @@ impl Content {
             Content::Character { .. } => Kind::Character,
             Content::Light { .. } => Kind::Light,
             Content::Camera { .. } => Kind::Camera,
+            Content::Flag { .. } => Kind::Flag,
             Content::Item | Content::MapPiece { .. } | Content::MapDoor { .. } => Kind::Item,
             Content::Map { .. } => Kind::Map,
             Content::Effect { .. } => Kind::Effect,
@@ -952,6 +1003,7 @@ impl Content {
         match self {
             Content::Light { light, .. } => light.glyph(),
             Content::Effect { effect } => effect.glyph(),
+            Content::Flag { flag, .. } => flag.glyph(),
             other => other.kind().glyph(),
         }
     }
@@ -961,6 +1013,7 @@ impl Content {
         match self {
             Content::Light { light, .. } => light.label(),
             Content::Effect { effect } => effect.label(),
+            Content::Flag { flag, .. } => flag.label(),
             other => other.kind().label(),
         }
     }
@@ -972,6 +1025,7 @@ impl Content {
             Kind::Folder => Some(Content::Folder),
             Kind::Light => Some(Content::light()),
             Kind::Camera => Some(Content::camera()),
+            Kind::Flag => Some(Content::flag(FlagKind::default())),
             Kind::Item => Some(Content::Item),
             _ => None,
         }
@@ -980,6 +1034,138 @@ impl Content {
 
 fn yes() -> bool {
     true
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+fn flag_size() -> [f32; 3] {
+    [1.0, 1.0, 1.0]
+}
+
+fn lens() -> f32 {
+    35.0
+}
+
+/// What a flag marks for a game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlagKind {
+    /// Where the player's character stands when the scene starts.
+    #[default]
+    PlayerStart,
+    /// Something to click while the story waits on `pick`.
+    Hotspot,
+    /// A place to stand and act, in a walking scene.
+    ActionSpot,
+    /// The way to another scene.
+    Gateway,
+    /// A space that acts when the player walks in.
+    TriggerArea,
+    /// A named view the story cuts to.
+    CameraSpot,
+}
+
+impl FlagKind {
+    pub const ALL: [FlagKind; 6] = [
+        FlagKind::PlayerStart,
+        FlagKind::Hotspot,
+        FlagKind::ActionSpot,
+        FlagKind::Gateway,
+        FlagKind::TriggerArea,
+        FlagKind::CameraSpot,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FlagKind::PlayerStart => "Player start",
+            FlagKind::Hotspot => "Hotspot",
+            FlagKind::ActionSpot => "Action spot",
+            FlagKind::Gateway => "Gateway",
+            FlagKind::TriggerArea => "Trigger area",
+            FlagKind::CameraSpot => "Camera spot",
+        }
+    }
+
+    pub fn glyph(self) -> &'static str {
+        use egui_phosphor::regular as icon;
+        match self {
+            FlagKind::PlayerStart => icon::FLAG_CHECKERED,
+            FlagKind::Hotspot => icon::HAND_POINTING,
+            FlagKind::ActionSpot => icon::FOOTPRINTS,
+            FlagKind::Gateway => icon::DOOR_OPEN,
+            FlagKind::TriggerArea => icon::BOUNDING_BOX,
+            FlagKind::CameraSpot => icon::APERTURE,
+        }
+    }
+
+    /// The shape and size a new flag of the kind starts with.
+    pub fn start(self) -> (FlagShape, [f32; 3]) {
+        match self {
+            FlagKind::PlayerStart | FlagKind::ActionSpot | FlagKind::CameraSpot => (FlagShape::Point, flag_size()),
+            FlagKind::Hotspot => (FlagShape::Sphere, [0.3, 0.3, 0.3]),
+            FlagKind::Gateway => (FlagShape::Box, [1.2, 2.2, 0.2]),
+            FlagKind::TriggerArea => (FlagShape::Box, [2.0, 2.0, 2.0]),
+        }
+    }
+
+    /// Whether the kind covers a space, so that its shape matters.
+    pub fn has_shape(self) -> bool {
+        matches!(self, FlagKind::Hotspot | FlagKind::Gateway | FlagKind::TriggerArea)
+    }
+}
+
+/// The space a flag covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlagShape {
+    /// A place alone.
+    #[default]
+    Point,
+    Box,
+    Sphere,
+}
+
+impl FlagShape {
+    pub const ALL: [FlagShape; 3] = [FlagShape::Point, FlagShape::Box, FlagShape::Sphere];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FlagShape::Point => "Point",
+            FlagShape::Box => "Box",
+            FlagShape::Sphere => "Sphere",
+        }
+    }
+}
+
+/// The mark a hotspot shows over its place, which tells what a click does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HotspotMark {
+    #[default]
+    Talk,
+    Look,
+    Exit,
+    Use,
+}
+
+impl HotspotMark {
+    pub const ALL: [HotspotMark; 4] = [
+        HotspotMark::Talk,
+        HotspotMark::Look,
+        HotspotMark::Exit,
+        HotspotMark::Use,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            HotspotMark::Talk => "Talk",
+            HotspotMark::Look => "Look",
+            HotspotMark::Exit => "Exit",
+            HotspotMark::Use => "Use",
+        }
+    }
 }
 
 fn half() -> f32 {
@@ -1458,6 +1644,33 @@ impl Scene {
 
     /// What a new scene starts with: the key light, and the effects the
     /// picture has always had.
+    /// The names of the flags a gateway of another scene can arrive at:
+    /// its player starts and gateways.
+    pub fn arrivals(&self) -> Vec<String> {
+        self.objects
+            .iter()
+            .filter(|o| {
+                matches!(
+                    o.content,
+                    Content::Flag {
+                        flag: FlagKind::PlayerStart | FlagKind::Gateway,
+                        ..
+                    }
+                )
+            })
+            .map(|o| o.name.clone())
+            .collect()
+    }
+
+    /// The project's map the scene shows, by its file relative to the
+    /// project, when it has one.
+    pub fn map_file(&self) -> Option<&Path> {
+        self.objects.iter().find_map(|o| match &o.content {
+            Content::Map { map, .. } if !map.as_os_str().is_empty() => Some(map.as_path()),
+            _ => None,
+        })
+    }
+
     pub fn new() -> Scene {
         let mut scene = Scene::empty();
         let lights = scene.kind_folder(Kind::Light);
@@ -1779,6 +1992,7 @@ impl Scene {
                     Kind::Item,
                     Kind::Light,
                     Kind::Camera,
+                    Kind::Flag,
                     Kind::Map,
                     Kind::Effect,
                 ]
@@ -2196,6 +2410,13 @@ impl Scene {
                 let old = map.to_string_lossy().replace('\\', "/");
                 if let Some(new) = to(&old) {
                     *map = PathBuf::from(new);
+                    changed = true;
+                }
+            }
+            // A gateway follows the scene it leads to.
+            if let Content::Flag { to_scene, .. } = &mut object.content {
+                if let Some(new) = to(to_scene) {
+                    *to_scene = new;
                     changed = true;
                 }
             }
@@ -4807,5 +5028,39 @@ kind = "map"
         // Auto follows the voice but in an oral position.
         assert!(LipSync::Auto.follows(false) && !LipSync::Auto.follows(true));
         assert!(LipSync::On.follows(true) && !LipSync::Off.follows(false));
+    }
+
+    #[test]
+    fn flags_are_saved_with_what_their_kind_uses() {
+        let mut scene = Scene::new();
+        let start = scene.add("Start", Content::flag(FlagKind::PlayerStart), None);
+        let mut gateway = Content::flag(FlagKind::Gateway);
+        if let Content::Flag { to_scene, to_flag, .. } = &mut gateway {
+            *to_scene = "Scenes/Town square.rkscene".to_owned();
+            *to_flag = "From hall".to_owned();
+        }
+        scene.add("To the square", gateway, None);
+        scene.add("Notice board", Content::flag(FlagKind::Hotspot), None);
+        assert_eq!(scene.get(start).unwrap().kind(), Kind::Flag);
+        assert_eq!(scene.arrivals(), ["Start", "To the square"]);
+        let text = toml::to_string_pretty(&scene).unwrap();
+        // A player start writes nothing it does not use.
+        assert!(!text.contains("caption") && !text.contains("once"), "{text}");
+        let read: Scene = toml::from_str(&text).unwrap();
+        assert_eq!(read, scene);
+        // A hotspot starts as a sphere, a gateway as a door-sized box.
+        assert!(matches!(
+            read.objects()
+                .iter()
+                .find(|o| o.name == "Notice board")
+                .unwrap()
+                .content,
+            Content::Flag {
+                shape: FlagShape::Sphere,
+                ..
+            }
+        ));
+        assert_eq!(FlagKind::Gateway.start(), (FlagShape::Box, [1.2, 2.2, 0.2]));
+        assert_eq!(Content::of_kind(Kind::Flag), Some(Content::flag(FlagKind::PlayerStart)));
     }
 }

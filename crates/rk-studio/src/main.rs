@@ -50,6 +50,7 @@ mod poses;
 mod preferences;
 mod profile;
 mod project;
+mod project_settings;
 mod properties;
 mod scene;
 mod scene_keys;
@@ -62,6 +63,7 @@ mod shortcuts;
 mod sources;
 mod state;
 mod surface;
+mod templates;
 mod theme;
 mod timeline;
 mod translations;
@@ -220,6 +222,18 @@ struct Cli {
     /// Start with every viewport overlay hidden.
     #[arg(long)]
     overlays_hidden: bool,
+    /// Every flag's space shows faintly.
+    #[arg(long)]
+    flag_spaces: bool,
+    /// The Project Settings window opens, at a page.
+    #[arg(long)]
+    project_settings: Option<usize>,
+    /// The Add template window opens.
+    #[arg(long)]
+    add_template: bool,
+    /// Preferences open, at a page.
+    #[arg(long)]
+    preferences: Option<usize>,
     /// Start with the viewport taking the whole window.
     #[arg(long)]
     maximised: bool,
@@ -779,6 +793,16 @@ impl Studio {
             .with_context(|| format!("unknown mode {:?}", cli.mode))?;
         state.palette_open = cli.palette_open;
         state.overlays_hidden = cli.overlays_hidden;
+        state.settings.flag_spaces |= cli.flag_spaces;
+        if let Some(page) = cli.project_settings {
+            state.project_settings_page = page;
+            state.project_settings_open = true;
+        }
+        state.add_template_open = cli.add_template;
+        if let Some(page) = cli.preferences {
+            state.preferences_page = page;
+            state.preferences_open = true;
+        }
         state.maximised = cli.maximised;
         if cli.rail_icons {
             state.rail = Rail::Icons;
@@ -1000,6 +1024,7 @@ impl Studio {
                     sequence.markers.push(sequence::Marker {
                         frame,
                         name: name.to_owned(),
+                        kind: Default::default(),
                     });
                 }
             }
@@ -1359,6 +1384,8 @@ impl eframe::App for Studio {
         }
 
         preferences::show(ctx, &k, &mut self.state);
+        project_settings::show(ctx, &k, &mut self.state);
+        templates::show_window(ctx, &k, &mut self.state);
         shortcuts::show(ctx, &k, &mut self.state);
         about::show(ctx, &k, &mut self.state);
         packages::show(ctx, &k, &mut self.state);

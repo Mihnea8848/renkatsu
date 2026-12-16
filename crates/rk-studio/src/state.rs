@@ -12,13 +12,13 @@ use crate::jobs::{Item, Jobs, Show, Stage};
 use crate::kinds::Kind;
 use crate::library::Library;
 use crate::mods::{self, Games};
-use crate::project::{self, Project, Start};
+use crate::project::{self, Project};
 use crate::scene::{Content, Document, ObjectId, Scene};
 use crate::selector::Selector;
 use crate::theme::{Theme, ICONS, SEMIBOLD};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use egui::{Color32, FontFamily, FontId, TextureHandle};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 /// The theme and the chosen design, passed to everything that draws.
@@ -225,6 +225,16 @@ pub enum Command {
     NewProject,
     /// Open a project: the one named, or one the user picks.
     OpenProject(Option<PathBuf>),
+    /// Open another of the project's scenes, named relative to it.
+    OpenScene(String),
+    /// Make a new scene in the project and open it.
+    NewScene,
+    /// Add a template's content to the project, by its place in
+    /// `templates::list`.
+    AddTemplate(usize),
+    /// Move these files and folders of the Content panel to the project's
+    /// trash; scenes only once the user says so.
+    DeleteFiles(Vec<String>),
     /// Pick a card and bring it into the project.
     ImportCard,
     /// Pick an outfit file and bring it into the project.
@@ -259,6 +269,8 @@ pub enum FileOp {
     Delete(String),
     /// Make a folder inside this one, and start naming it.
     NewFolder(String),
+    /// Make a new scene in this folder of scenes, and start naming it.
+    NewScene(String),
     /// Make a folder beside the first of these, move them all into it,
     /// and start naming it.
     IntoNewFolder(Vec<String>),
@@ -358,6 +370,9 @@ pub struct State {
     pub map_scroll: Option<f32>,
     /// The pictures of maps at their times of day, and their sidecars.
     pub map_pictures: crate::map_library::Pictures,
+    /// The picture each scene file shows in the Content panel: its map's,
+    /// when it has one. The open scene's is not kept, as it can change.
+    pub scene_pictures: HashMap<String, Option<PathBuf>>,
     /// When the fly speed last changed, in egui's seconds, for the meter
     /// that shows it and fades away.
     pub speed_shown: Option<f64>,
@@ -556,7 +571,7 @@ pub struct State {
     audio_at: Option<f64>,
 
     /// Properties sections that are open.
-    pub sections: [bool; 26],
+    pub sections: [bool; 30],
     /// Expression presets: Renkatsu's own, then the plugins' from the game
     /// folder under each plugin's name; read when first shown.
     pub expressions: Option<(Vec<Preset>, Vec<PresetGroup>)>,
@@ -602,6 +617,12 @@ pub struct State {
     /// Whether the window waits for the display, as chosen when it opened.
     pub vsync_at_start: bool,
     pub preferences_open: bool,
+    /// The Project Settings window is open, at its page.
+    pub project_settings_open: bool,
+    pub project_settings_page: usize,
+    /// The Add template window is open.
+    pub add_template_open: bool,
+    pub preferences_page: usize,
     /// The keys of every action: the defaults with the user's changes.
     pub keys: crate::keymap::Keymap,
     pub shortcuts_open: bool,
@@ -1012,6 +1033,7 @@ impl State {
             title_bar: TitleBar::A,
             map_scroll: None,
             map_pictures: crate::map_library::Pictures::default(),
+            scene_pictures: HashMap::new(),
             speed_shown: None,
             lens_shown: None,
             sun_turning: false,
@@ -1105,7 +1127,7 @@ impl State {
             expression_name: String::new(),
             sections: [
                 true, true, true, false, true, true, true, true, true, true, true, true, true, true, true, true, true,
-                true, true, true, true, false, true, true, true, true,
+                true, true, true, true, false, true, true, true, true, true, true, true, true,
             ],
             property_tab: 0,
             profiles: Default::default(),
@@ -1127,6 +1149,10 @@ impl State {
             settings: Default::default(),
             vsync_at_start: true,
             preferences_open: false,
+            project_settings_open: false,
+            project_settings_page: 0,
+            add_template_open: false,
+            preferences_page: 0,
             keys: Default::default(),
             shortcuts_open: false,
             about_open: false,
@@ -1359,6 +1385,7 @@ impl State {
                         Kind::Folder => "Folder",
                         Kind::Light => "Light",
                         Kind::Camera => "Camera",
+                        Kind::Flag => "Flag",
                         _ => "Item",
                     };
                     let id = self.doc.add(name, content);
@@ -1389,10 +1416,23 @@ impl State {
             Command::Save => {
                 self.save();
             }
+            Command::DeleteFiles(items) => {
+                let (scenes, rest): (Vec<String>, Vec<String>) =
+                    items.into_iter().partition(|i| content::top(i) == project::SCENES);
+                for rel in rest {
+                    self.file_op(FileOp::Delete(rel));
+                }
+                if !scenes.is_empty() {
+                    self.modal = Some(Modal::DeleteScenes(scenes));
+                }
+            }
             // The rest need the window, and go through `ask`.
             Command::SaveAs
             | Command::NewProject
             | Command::OpenProject(_)
+            | Command::OpenScene(_)
+            | Command::NewScene
+            | Command::AddTemplate(_)
             | Command::ImportCard
             | Command::ImportOutfit
             | Command::AddFromCard
@@ -1425,7 +1465,7 @@ impl State {
                     save_as: true,
                     name: format!("{} copy", self.project.file.name),
                     folder: folder.unwrap_or_default(),
-                    start: Start::default(),
+                    template: 0,
                     problem: None,
                 }));
             }
@@ -1436,6 +1476,10 @@ impl State {
             // recent projects and can pick any other.
             Command::OpenProject(None) => self.request(After::Selector, ctx),
             Command::OpenProject(path) => self.request(After::Open(path), ctx),
+            Command::OpenScene(rel) if rel == self.project.file.scene => {}
+            Command::OpenScene(rel) => self.request(After::OpenScene(rel), ctx),
+            Command::NewScene => self.request(After::NewScene, ctx),
+            Command::AddTemplate(i) => self.request(After::AddTemplate(i), ctx),
             Command::Quit => self.request(After::Quit, ctx),
             Command::ImportOutfit => {
                 let outfits = rk_core::Config::load().ok().map(|c| c.userdata().join("coordinate"));
@@ -1515,6 +1559,7 @@ impl State {
         }
         match self.project.save_scene(self.doc.scene()) {
             Ok(()) => {
+                self.scene_pictures.clear();
                 self.saved = self.doc.scene().clone();
                 self.log.info(format!("Saved {}", self.project.file.name));
                 self.say("Saved");
@@ -1578,7 +1623,97 @@ impl State {
                 self.leave();
                 self.quit = true;
             }
+            After::OpenScene(rel) => match self.project.open_scene(&rel) {
+                Ok(scene) => self.switch_scene(scene),
+                Err(e) => self.log.error(format!("The scene could not be opened: {e:#}")),
+            },
+            After::NewScene => match self.project.new_scene("Scene") {
+                Ok(scene) => self.switch_scene(scene),
+                Err(e) => self.log.error(format!("The scene could not be made: {e:#}")),
+            },
+            After::AddTemplate(i) => self.add_template(i),
         }
+    }
+
+    /// Adds a template's content to the project and opens the first scene
+    /// it made, with the default character when the template wants her.
+    fn add_template(&mut self, i: usize) {
+        let Some(template) = crate::templates::list().into_iter().nth(i) else {
+            return;
+        };
+        let added = match self.project.add_template(&template) {
+            Ok(added) => added,
+            Err(e) => {
+                self.log.error(format!("{} could not be added: {e:#}", template.name));
+                return;
+            }
+        };
+        self.refresh_content();
+        if !added.kept.is_empty() {
+            self.log.warn(format!(
+                "{} kept the project's own {}",
+                template.name,
+                added.kept.join(", ")
+            ));
+        }
+        self.log.info(format!("Added {}", template.name));
+        let Some(first) = added.scenes.first() else { return };
+        match self.project.open_scene(first) {
+            Ok(scene) => {
+                self.switch_scene(scene);
+                if added.character_scene.as_ref() == Some(first) {
+                    self.add_default_character();
+                }
+            }
+            Err(e) => self.log.error(format!("The scene could not be opened: {e:#}")),
+        }
+    }
+
+    /// The picture of a scene file of the project: its map's, when it has
+    /// one with a picture.
+    pub fn scene_picture(&mut self, rel: &str) -> Option<PathBuf> {
+        let open = rel == self.project.file.scene;
+        if !open {
+            if let Some(known) = self.scene_pictures.get(rel) {
+                return known.clone();
+            }
+        }
+        let map = if open {
+            self.doc.scene().map_file().map(Path::to_owned)
+        } else {
+            self.project.scene_map_at(rel)
+        };
+        let picture = map.and_then(|m| {
+            let sidecar = self.project.resolve(&m);
+            let file = self.map_pictures.sidecar(&sidecar)?;
+            Some(sidecar.parent()?.join(file.thumbnail?))
+        });
+        if !open {
+            self.scene_pictures.insert(rel.to_owned(), picture.clone());
+        }
+        picture
+    }
+
+    /// Goes on in another scene of the same project. What belongs to the
+    /// project, such as the Content panel's folder and the clipboard,
+    /// stays; what belongs to the scene starts over.
+    fn switch_scene(&mut self, scene: Scene) {
+        self.log
+            .info(format!("Opened {}", self.project.open_scene_name(&scene.name)));
+        self.focus_pending = None;
+        self.saved = scene.clone();
+        self.doc = Document::new(scene);
+        self.playback = Playback::Stopped;
+        self.clock = 0.0;
+        self.folded.clear();
+        self.isolated.clear();
+        self.scene_folded = false;
+        self.renaming = None;
+        self.asset = None;
+        if let Some(live) = self.live.as_mut() {
+            live.reset();
+        }
+        self.begin_opening();
     }
 
     /// Opens a system file dialog, unless one is open.
@@ -1696,6 +1831,7 @@ impl State {
         self.adopt(Project::none(), Scene::new());
         self.modal = None;
         self.preferences_open = false;
+        self.project_settings_open = false;
         self.packages.browser = None;
         let mut selector = Selector::new(&self.settings);
         selector.eager = self.scripted;
@@ -1742,10 +1878,26 @@ impl State {
     /// Makes a new project in a folder and opens it: the key light and,
     /// when the start asks for her and the game has her, the default
     /// character in the scene.
-    pub fn new_project(&mut self, root: &Path, name: &str, start: Start) -> Result<()> {
-        let project = Project::create(root, name)?;
-        self.adopt(project, Scene::new());
-        self.start_fresh(start == Start::RenkatsuChan);
+    /// Makes a project from a template, by its place in
+    /// `templates::list`, and opens it at the template's first scene.
+    pub fn new_project(&mut self, root: &Path, name: &str, template: usize) -> Result<()> {
+        let template = crate::templates::list()
+            .into_iter()
+            .nth(template)
+            .context("no such template")?;
+        let mut project = Project::create(root, name)?;
+        project.file.game = template.game_settings(&project.file.game)?;
+        let added = project.add_template(&template)?;
+        let start = added.scenes.first().cloned();
+        let scene = match &start {
+            Some(rel) => {
+                project.file.game.start_scene = rel.clone();
+                project.open_scene(rel)?
+            }
+            None => Scene::new(),
+        };
+        self.adopt(project, scene);
+        self.start_fresh(start.is_some() && added.character_scene == start);
         self.begin_opening();
         Ok(())
     }
@@ -2344,6 +2496,8 @@ impl State {
 
     /// Lists the project's files again, after they changed on disk.
     pub fn refresh_content(&mut self) {
+        self.scene_pictures.clear();
+        crate::templates::refresh();
         self.library.refresh(&self.project);
         self.animations.refresh(&self.project);
         if !self.project.is_none() && !self.project.root.join(&self.subfolder).is_dir() {
@@ -2486,6 +2640,7 @@ impl State {
         if self.project.is_none() {
             return;
         }
+        self.scene_pictures.clear();
         let done: Result<Option<content::Moved>> = match op {
             FileOp::Rename(rel, name) => content::rename(&mut self.project, &rel, &name).map(Some),
             FileOp::Move(rel, folder) => content::move_into(&mut self.project, &rel, &folder).map(Some),
@@ -2493,6 +2648,11 @@ impl State {
                 self.asset = Some(PathBuf::from(copy));
                 None
             }),
+            FileOp::Delete(rel)
+                if self.project.file.scene == rel || self.project.file.scene.starts_with(&format!("{rel}/")) =>
+            {
+                Err(anyhow::anyhow!("open another scene before deleting this one"))
+            }
             FileOp::Delete(rel) => {
                 let used = self.doc.scene().uses(&rel);
                 content::trash(&mut self.project, &rel).map(|()| {
@@ -2511,6 +2671,12 @@ impl State {
                     None
                 })
             }
+            FileOp::NewScene(folder) => self.project.create_scene(&folder, "Scene").map(|rel| {
+                self.content_renaming = Some((rel.clone(), content::stem(&rel).to_owned()));
+                self.renaming_in_tree = false;
+                self.asset = Some(PathBuf::from(rel));
+                None
+            }),
             FileOp::NewFolder(inside) => content::new_folder(&self.project, &inside, "New folder").map(|folder| {
                 self.content_renaming = Some((folder.clone(), content::leaf(&folder).to_owned()));
                 // Named on its tile when it is made in the open folder, else
@@ -3176,7 +3342,7 @@ mod tests {
     fn editor(home: &Path) -> State {
         let mut st = State::new(Project::none(), Scene::new());
         st.scripted = true;
-        st.new_project(&home.join("P"), "P", Start::Empty).unwrap();
+        st.new_project(&home.join("P"), "P", 1).unwrap();
         st
     }
 
@@ -3316,6 +3482,38 @@ mod tests {
         );
         frame(st, vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
         frame(st, Vec::new());
+    }
+
+    #[test]
+    fn scenes_are_made_opened_and_deleted_from_the_content_panel() {
+        let home = scratch("scenes-ui");
+        let mut st = editor(&home);
+        let root = st.project.root.clone();
+        assert!(st.save());
+        let first = st.project.file.scene.clone();
+        st.open_folder("Scenes");
+        st.refresh_content();
+        st.focus = crate::panels::Panel::Content;
+        // Made in Content: written, named on its tile, not opened.
+        st.run(Command::File(FileOp::NewScene("Scenes".into())));
+        type_a_name(&mut st, "Kitchen");
+        assert!(root.join("Scenes/Kitchen.rkscene").is_file());
+        assert_eq!(st.project.file.scene, first);
+        // Opened: the project opens with it from now on.
+        let ctx = egui::Context::default();
+        st.ask(Command::OpenScene("Scenes/Kitchen.rkscene".into()), &ctx);
+        assert_eq!(st.project.file.scene, "Scenes/Kitchen.rkscene");
+        assert!(!st.dirty());
+        // Deleting a scene asks first; the open one is refused.
+        st.run(Command::DeleteFiles(vec![first.clone()]));
+        assert!(root.join(&first).is_file(), "nothing goes before the answer");
+        assert_eq!(st.modal, Some(Modal::DeleteScenes(vec![first.clone()])));
+        st.modal = None;
+        st.file_op(FileOp::Delete(first.clone()));
+        assert!(!root.join(&first).is_file());
+        st.file_op(FileOp::Delete("Scenes/Kitchen.rkscene".into()));
+        assert!(root.join("Scenes/Kitchen.rkscene").is_file());
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

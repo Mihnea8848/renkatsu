@@ -4,103 +4,125 @@
 //! The Preferences window under Edit: the user's own settings, saved as
 //! soon as they change.
 
+use crate::project_settings::{paged, ruled};
 use crate::settings::FrameRate;
 use crate::state::{Look, State};
-use egui::RichText;
+use crate::widgets;
+use egui::{Rect, Ui};
+use egui_phosphor::regular as icon;
+
+/// The window's pages: name and icon.
+const PAGES: [(&str, &str); 4] = [
+    ("General", icon::GEAR_SIX),
+    ("Koikatsu", icon::FOLDER_OPEN),
+    ("Viewport", icon::MONITOR),
+    ("Sound", icon::SPEAKER_HIGH),
+];
 
 pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
     if !st.preferences_open {
         return;
     }
-    let t = &k.t;
     let mut open = true;
-    crate::widgets::window(ctx, k, "Preferences", 480.0, &mut open, |ui| {
-        let before = st.settings.clone();
-        ui.label(RichText::new("Koikatsu").font(k.bold(k.d.text)).color(t.text_bright));
-        ui.add_space(4.0);
-        let game = rk_core::Config::load().ok().map(|c| c.game_dir);
-        ui.horizontal(|ui| {
-            match &game {
-                Some(dir) => ui.label(dir.display().to_string()),
-                None => ui.label(RichText::new("No folder chosen").color(t.accent)),
-            };
-            if ui.button("Browse").clicked() {
-                st.pick(crate::dialogs::Pick::GameFolder, game.clone(), ui.ctx());
-            }
-        });
-        ui.add_space(8.0);
-        ui.label(RichText::new("Start").font(k.bold(k.d.text)).color(t.text_bright));
-        ui.add_space(4.0);
-        ui.checkbox(
-            &mut st.settings.show_project_selector,
-            "Show the project selector at start",
-        );
-        ui.checkbox(&mut st.settings.check_updates, "Check for a newer Renkatsu at start");
-        ui.checkbox(&mut st.settings.show_news, "Show news on the home page");
-        ui.add_space(8.0);
-        ui.label(RichText::new("Viewport").font(k.bold(k.d.text)).color(t.text_bright));
-        ui.add_space(4.0);
-        ui.checkbox(&mut st.settings.smooth_edges, "Smooth edges");
-        ui.add_space(4.0);
-        ui.label("Frame rate");
-        for rate in FrameRate::ALL {
-            ui.radio_value(&mut st.settings.frame_rate, rate, rate.label());
-        }
-        if st.settings.frame_rate.vsync() != st.vsync_at_start {
-            ui.add_space(4.0);
-            ui.label(RichText::new("Applies after a restart").color(t.accent));
-        }
-        ui.add_space(8.0);
-        ui.label(RichText::new("Sound").font(k.bold(k.d.text)).color(t.text_bright));
-        ui.add_space(4.0);
-        sound_device(ui, st);
-        ui.add_space(8.0);
-        if ui.button("Open settings folder").clicked() {
-            open_settings_folder(st);
-        }
-        let asks = |s: &crate::settings::Settings| (s.check_updates, s.show_news);
-        if asks(&st.settings) != asks(&before) {
-            st.fetch_feed();
-        }
-        if st.settings.audio_device != before.audio_device {
-            st.audio.set_device(st.settings.audio_device.clone());
-        }
-        if st.settings != before && !st.scripted {
-            if let Err(e) = st.settings.save() {
-                eprintln!("could not save the settings: {e:#}");
-            }
-        }
+    let before = st.settings.clone();
+    let mut chosen = st.preferences_page;
+    widgets::modal_window(ctx, k, "Preferences", 640.0, &mut open, |ui| {
+        paged(ui, k, &PAGES, &mut chosen, |ui, i| page(ui, k, st, i));
     });
+    st.preferences_page = chosen;
+    let asks = |s: &crate::settings::Settings| (s.check_updates, s.show_news);
+    if asks(&st.settings) != asks(&before) {
+        st.fetch_feed();
+    }
+    if st.settings.audio_device != before.audio_device {
+        st.audio.set_device(st.settings.audio_device.clone());
+    }
+    if st.settings != before && !st.scripted {
+        if let Err(e) = st.settings.save() {
+            eprintln!("could not save the settings: {e:#}");
+        }
+    }
     st.preferences_open = open;
     if !open {
         st.audio_devices = None;
     }
 }
 
-/// The output device sound plays through, from the devices the system
-/// had when Preferences opened.
-fn sound_device(ui: &mut egui::Ui, st: &mut State) {
-    let devices = st.audio_devices.get_or_insert_with(rk_audio::output_devices).clone();
-    let chosen = &mut st.settings.audio_device;
-    let shown = match chosen {
-        None => "System default".to_owned(),
-        Some(id) => devices
-            .iter()
-            .find(|d| &d.id == id)
-            .map_or_else(|| id.clone(), |d| d.name.clone()),
-    };
-    ui.horizontal(|ui| {
-        ui.label("Output");
-        egui::ComboBox::from_id_salt("sound output")
-            .selected_text(shown)
-            .width(300.0)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(chosen, None, "System default");
-                for d in &devices {
-                    ui.selectable_value(chosen, Some(d.id.clone()), &d.name);
-                }
+/// One page's rows.
+fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize) {
+    let id = ui.id().with(("preferences", page));
+    match page {
+        0 => {
+            let s = &mut st.settings;
+            let checks = [
+                ("Project selector", &mut s.show_project_selector, "Show at start"),
+                ("Updates", &mut s.check_updates, "Check at start"),
+                ("News", &mut s.show_news, "Show on the home page"),
+            ];
+            for (name, on, text) in checks {
+                ruled(ui, k, name, None, |ui, rect| {
+                    widgets::checkbox(ui, k, rect, id.with(name), on, text);
+                });
+            }
+            let mut open_folder = false;
+            ruled(ui, k, "Settings folder", None, |ui, rect| {
+                let button = rect.with_max_x(rect.left() + 90.0);
+                open_folder = widgets::action_button(ui, k, button, id.with("folder"), None, "Open", true).clicked();
             });
-    });
+            if open_folder {
+                open_settings_folder(st);
+            }
+        }
+        1 => {
+            let game = rk_core::Config::load().ok().map(|c| c.game_dir);
+            let mut browse = false;
+            ruled(ui, k, "Game folder", None, |ui, rect| {
+                let w = 90.0;
+                let field = rect.with_max_x(rect.right() - w - 4.0);
+                let shown = game.as_ref().map_or("None".to_owned(), |d| d.display().to_string());
+                widgets::value_box(ui, k, field, &shown);
+                let button = Rect::from_min_max(egui::pos2(field.right() + 4.0, rect.top()), rect.max);
+                browse = widgets::action_button(ui, k, button, id.with("browse"), None, "Browse", true).clicked();
+            });
+            if browse {
+                st.pick(crate::dialogs::Pick::GameFolder, game, ui.ctx());
+            }
+        }
+        2 => {
+            let s = &mut st.settings;
+            ruled(ui, k, "Smooth edges", None, |ui, rect| {
+                widgets::checkbox(ui, k, rect, id.with("edges"), &mut s.smooth_edges, "On");
+            });
+            ruled(ui, k, "Flag spaces", None, |ui, rect| {
+                widgets::checkbox(ui, k, rect, id.with("flags"), &mut s.flag_spaces, "Show all");
+            });
+            let restart = (s.frame_rate.vsync() != st.vsync_at_start).then_some("Applies after a restart");
+            ruled(ui, k, "Frame rate", None, |ui, rect| {
+                let mut chosen = FrameRate::ALL.iter().position(|r| *r == s.frame_rate).unwrap_or(0);
+                let names = FrameRate::ALL.map(|r| r.label());
+                widgets::combo(ui, k, rect, id.with("rate"), &mut chosen, &names);
+                s.frame_rate = FrameRate::ALL[chosen];
+            });
+            if let Some(note) = restart {
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new(note).color(k.t.accent));
+            }
+        }
+        _ => {
+            let devices = st.audio_devices.get_or_insert_with(rk_audio::output_devices).clone();
+            let chosen = &mut st.settings.audio_device;
+            ruled(ui, k, "Output", None, |ui, rect| {
+                let mut names = vec!["System default"];
+                names.extend(devices.iter().map(|d| d.name.as_str()));
+                let mut at = chosen
+                    .as_ref()
+                    .and_then(|id| devices.iter().position(|d| &d.id == id))
+                    .map_or(0, |i| i + 1);
+                widgets::combo(ui, k, rect, id.with("output"), &mut at, &names);
+                *chosen = at.checked_sub(1).map(|i| devices[i].id.clone());
+            });
+        }
+    }
 }
 
 /// Shows the folder the settings file is kept in, made first when

@@ -7,7 +7,7 @@
 //! folders, are here too.
 
 use crate::mods::{count_text, size_text, Plan};
-use crate::project::{self, Start};
+use crate::project;
 use crate::state::{Look, State};
 use egui::{Align, Layout, RichText, Ui};
 use std::path::PathBuf;
@@ -50,6 +50,13 @@ pub enum After {
     /// Close the project and show the project selector.
     Selector,
     Quit,
+    /// Open another of the project's scenes, named relative to it.
+    OpenScene(String),
+    /// Make a new scene and open it.
+    NewScene,
+    /// Add a template's content, by its place in `templates::list`, and
+    /// open the first scene it made.
+    AddTemplate(usize),
 }
 
 /// The name and place of a new project, or of a copy of the open one.
@@ -60,8 +67,9 @@ pub struct ProjectForm {
     pub name: String,
     /// The folder the project's own folder goes into.
     pub folder: PathBuf,
-    /// What a new project starts with.
-    pub start: Start,
+    /// The template a new project starts from, by its place in
+    /// `templates::list`.
+    pub template: usize,
     pub problem: Option<String>,
 }
 
@@ -77,7 +85,7 @@ impl ProjectForm {
             save_as: false,
             name,
             folder,
-            start: Start::default(),
+            template: 0,
             problem: None,
         }
     }
@@ -99,6 +107,8 @@ pub enum Modal {
     VoiceImport(crate::game_voices::PendingVoices),
     Unsaved(After),
     Project(ProjectForm),
+    /// Scenes, or folders of them, to move to the project's trash.
+    DeleteScenes(Vec<String>),
 }
 
 /// What a system file dialog was opened for.
@@ -335,6 +345,35 @@ fn unsaved(ui: &mut Ui, k: &Look, scene: &str) -> Choice {
     }
 }
 
+fn delete_scenes(ui: &mut Ui, k: &Look, items: &[String]) -> Choice {
+    let names: Vec<&str> = items.iter().map(|i| crate::content::stem(i)).collect();
+    let scenes = items
+        .iter()
+        .all(|i| crate::project::is_scene_file(std::path::Path::new(i)));
+    let (title, what) = match (names.len(), scenes) {
+        (1, true) => ("Delete scene".to_owned(), "its Timeline"),
+        (1, false) => ("Delete folder".to_owned(), "the scenes in it"),
+        (n, true) => (format!("Delete {n} scenes"), "their Timelines"),
+        (n, false) => (format!("Delete {n} items"), "the scenes in them"),
+    };
+    heading(ui, k, &title);
+    ui.label(format!("{} and {what} move to the project's trash.", and_list(&names)));
+    match buttons(ui, &[("Cancel", true), ("Delete", true)]) {
+        Some(0) => Choice::Cancel,
+        Some(_) => Choice::Accept,
+        None => Choice::Wait,
+    }
+}
+
+/// Names joined as a sentence lists them: "A", "A and B", "A, B and C".
+fn and_list(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 fn project_form(ui: &mut Ui, k: &Look, form: &mut ProjectForm) -> Choice {
     let t = &k.t;
     heading(ui, k, if form.save_as { "Save project as" } else { "New project" });
@@ -362,10 +401,10 @@ fn project_form(ui: &mut Ui, k: &Look, form: &mut ProjectForm) -> Choice {
             });
             ui.end_row();
             if !form.save_as {
-                ui.label("Starts with");
-                ui.horizontal(|ui| {
-                    for start in Start::ALL {
-                        ui.radio_value(&mut form.start, start, start.label());
+                ui.label("Template");
+                ui.horizontal_wrapped(|ui| {
+                    for (i, template) in crate::templates::list().iter().enumerate() {
+                        ui.radio_value(&mut form.template, i, &template.name);
                     }
                 });
                 ui.end_row();
@@ -392,7 +431,7 @@ fn project_form(ui: &mut Ui, k: &Look, form: &mut ProjectForm) -> Choice {
 /// Draws the open dialog and carries out what the user chose in it.
 pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
     let Some(mut modal) = st.modal.take() else { return };
-    let scene = st.doc.scene().name.clone();
+    let scene = st.project.open_scene_name(&st.doc.scene().name).to_owned();
     let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::symmetric(16, 14));
     let shown = egui::Modal::new(egui::Id::new("dialog")).frame(frame).show(ctx, |ui| {
         ui.set_width(WIDTH);
@@ -401,6 +440,7 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
             Modal::VoiceImport(pending) => voice_import(ui, k, pending),
             Modal::Unsaved(_) => unsaved(ui, k, &scene),
             Modal::Project(form) => project_form(ui, k, form),
+            Modal::DeleteScenes(items) => delete_scenes(ui, k, items),
         }
     });
     let choice = match shown.inner {
@@ -424,11 +464,16 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
             }
         }
         (Choice::Discard, Modal::Unsaved(after)) => st.proceed(after, ctx),
+        (Choice::Accept, Modal::DeleteScenes(items)) => {
+            for rel in items {
+                st.file_op(crate::state::FileOp::Delete(rel));
+            }
+        }
         (Choice::Accept, Modal::Project(mut form)) => {
             let done = if form.save_as {
                 st.save_as(&form.root(), form.name.trim())
             } else {
-                st.new_project(&form.root(), form.name.trim(), form.start)
+                st.new_project(&form.root(), form.name.trim(), form.template)
             };
             if let Err(e) = done {
                 form.problem = Some(format!("{e:#}"));
@@ -436,5 +481,15 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
             }
         }
         (Choice::Discard, _) => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn names_are_listed_as_a_sentence() {
+        assert_eq!(super::and_list(&["Hall"]), "Hall");
+        assert_eq!(super::and_list(&["Hall", "Bath"]), "Hall and Bath");
+        assert_eq!(super::and_list(&["Hall", "Bath", "Kitchen"]), "Hall, Bath and Kitchen");
     }
 }

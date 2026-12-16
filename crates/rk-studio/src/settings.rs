@@ -128,6 +128,9 @@ pub struct Settings {
     pub show_news: bool,
     /// The keys and mouse buttons pressed show in the viewport's corner.
     pub show_inputs: bool,
+    /// Every flag's box or sphere shows faintly in the viewport, not only
+    /// the selected flags'.
+    pub flag_spaces: bool,
     /// Whose physics moves while the scene plays: hair, clothes, the body
     /// and accessories.
     pub physics: [bool; 4],
@@ -165,6 +168,7 @@ impl Default for Settings {
             check_updates: true,
             show_news: true,
             show_inputs: false,
+            flag_spaces: false,
             physics: [true; 4],
             map_motion: true,
             smooth_edges: true,
@@ -266,6 +270,7 @@ mod tests {
             check_updates: false,
             show_news: false,
             show_inputs: true,
+            flag_spaces: true,
             physics: [true; 4],
             map_motion: true,
             smooth_edges: false,

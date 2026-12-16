@@ -20,6 +20,9 @@ pub enum Kind {
     Item,
     Light,
     Camera,
+    /// A place a game uses, seen only in the editor: where the player
+    /// starts, what can be clicked, where a scene leads to another.
+    Flag,
     Map,
     /// A post-processing effect.
     Effect,
@@ -46,6 +49,7 @@ impl Kind {
             Kind::Item => [0xb8, 0x8c, 0x5c],
             Kind::Light => [0xc8, 0xb0, 0x5a],
             Kind::Camera => [0x6a, 0x9c, 0xc0],
+            Kind::Flag => [0xc0, 0x6c, 0x6c],
             Kind::Map => [0x78, 0xa8, 0x6c],
             Kind::Effect => [0xb0, 0x84, 0xc0],
             Kind::Folder => [0xa8, 0x96, 0x74],
@@ -73,13 +77,14 @@ impl Kind {
 
     pub fn glyph(self) -> &'static str {
         match self {
-            Kind::Scene => icon::GLOBE_HEMISPHERE_WEST,
+            Kind::Scene => icon::MAP_PIN_AREA,
             Kind::Character => icon::USER,
             Kind::Outfit => icon::T_SHIRT,
             Kind::Accessory => icon::DIAMOND,
             Kind::Item => icon::CUBE,
             Kind::Light => icon::LIGHTBULB,
             Kind::Camera => icon::VIDEO_CAMERA,
+            Kind::Flag => icon::FLAG_PENNANT,
             Kind::Map => icon::MAP_TRIFOLD,
             Kind::Effect => icon::MAGIC_WAND,
             Kind::Folder => icon::FOLDER_SIMPLE,
@@ -98,6 +103,7 @@ impl Kind {
             Kind::Item => Some("Items"),
             Kind::Light => Some("Lights"),
             Kind::Camera => Some("Cameras"),
+            Kind::Flag => Some("Flags"),
             Kind::Map => Some("Map"),
             Kind::Effect => Some("Effects"),
             _ => None,
@@ -113,6 +119,7 @@ impl Kind {
             Kind::Item => "Item",
             Kind::Light => "Light",
             Kind::Camera => "Camera",
+            Kind::Flag => "Flag",
             Kind::Map => "Map",
             Kind::Effect => "Effect",
             Kind::Folder => "Folder",

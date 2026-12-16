@@ -265,6 +265,7 @@ pub fn actions(kind: Kind) -> &'static [Action] {
             (icon::CAMERA_PLUS, "New shot", false),
         ],
         Kind::Effect => &[],
+        Kind::Flag => &[],
         Kind::Map => &[
             (icon::SWAP, "Change map", false),
             (icon::SUN_HORIZON, "Time of day", true),

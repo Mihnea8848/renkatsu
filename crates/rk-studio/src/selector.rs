@@ -12,7 +12,7 @@
 //! mark. A card's picture never stands for a project.
 
 use crate::dialogs::{Pick, ProjectForm};
-use crate::project::{self, Start};
+use crate::project;
 use crate::settings::{self, ProjectView, Recent, Settings};
 use crate::state::{Look, State};
 use crate::theme::Theme;
@@ -428,7 +428,7 @@ fn apply(act: Act, st: &mut State, ctx: &egui::Context) {
             let Some(form) = st.selector.as_ref().map(|s| s.form.clone()) else {
                 return;
             };
-            if let Err(e) = st.new_project(&form.root(), form.name.trim(), form.start) {
+            if let Err(e) = st.new_project(&form.root(), form.name.trim(), form.template) {
                 if let Some(selector) = &mut st.selector {
                     selector.form.problem = Some(format!("{e:#}"));
                 }
@@ -1347,42 +1347,41 @@ fn new_part(ui: &mut Ui, k: &Look, sel: &mut Selector, free: bool, body: Rect, f
     );
     let tile = Vec2::new(256.0, 144.0 + CAPTION);
     // Renkatsu-Chan is the default card of the game or of Starter Content:
-    // with neither there is none, and projects start empty.
+    // with neither, a template that wants her cannot be chosen.
     let has_default = sel.has_default_character();
-    if !has_default {
-        sel.form.start = Start::Empty;
+    let templates = crate::templates::list();
+    let usable = |t: &crate::templates::Template| has_default || !t.wants_default_character();
+    if !templates.get(sel.form.template).is_some_and(usable) {
+        sel.form.template = templates.iter().position(usable).unwrap_or(0);
     }
-    for (n, start) in Start::ALL.into_iter().enumerate() {
-        let available = start == Start::Empty || has_default;
+    for (n, template) in templates.iter().enumerate() {
+        let available = usable(template);
         let rect = Rect::from_min_size(Pos2::new(x + n as f32 * (tile.x + GAP), top + 44.0), tile);
         let sense = if available { Sense::click() } else { Sense::hover() };
-        let resp = ui.interact(rect, ui.id().with(("start", n)), sense);
+        let resp = ui.interact(rect, ui.id().with(("template", n)), sense);
         if resp.clicked() {
-            sel.form.start = start;
+            sel.form.template = n;
         }
-        let (hover, on) = answer(ui, resp.id, resp.hovered(), sel.form.start == start);
+        let (hover, on) = answer(ui, resp.id, resp.hovered(), sel.form.template == n);
         let picture = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.bottom() - CAPTION));
         let caption = Rect::from_min_max(picture.left_bottom(), rect.max);
         ui.painter().rect_filled(picture, 0.0, t.input);
-        // What the project starts with: here the card is the thing itself.
-        let texture = match start {
-            Start::RenkatsuChan => sel.default_card().and_then(|card| sel.thumb(ui.ctx(), &card)),
-            Start::Empty => None,
+        // The template's own picture; the default card for one that
+        // starts with her, as she is the thing itself.
+        let shown = match template.preview() {
+            Some(preview) => Some(preview),
+            None if template.wants_default_character() => sel.default_card(),
+            None => None,
         };
-        match texture {
+        match shown.and_then(|p| sel.thumb(ui.ctx(), &p)) {
             Some(texture) => {
                 let uv = cover_uv(texture.size_vec2(), picture.size());
                 let tint = mix(Color32::from_gray(214), Color32::WHITE, hover.max(on));
                 ui.painter().image(texture.id(), picture, uv, tint);
             }
             None => {
-                let mark = if start == Start::Empty {
-                    icon::LIGHTBULB
-                } else {
-                    icon::USER
-                };
                 let color = mix(t.border, t.hover, hover.max(on));
-                glyph(ui.painter(), k, picture.center(), mark, 44.0, color);
+                glyph(ui.painter(), k, picture.center(), template.glyph(), 44.0, color);
             }
         }
         ui.painter()
@@ -1393,14 +1392,14 @@ fn new_part(ui: &mut Ui, k: &Look, sel: &mut Selector, free: bool, body: Rect, f
             ui,
             Pos2::new(left, caption.top() + 16.0),
             w,
-            start.label(),
+            &template.name,
             k.bold(k.d.text),
             mix(t.text_bright, Color32::WHITE, on),
         );
-        let under = match start {
-            Start::RenkatsuChan if !available => "Needs Koikatsu or Starter Content",
-            Start::RenkatsuChan => "The default character",
-            Start::Empty => "The key light only",
+        let under = if available {
+            template.description.as_str()
+        } else {
+            "Needs Koikatsu or Starter Content"
         };
         line(
             ui,
@@ -1420,25 +1419,6 @@ fn new_part(ui: &mut Ui, k: &Look, sel: &mut Selector, free: bool, body: Rect, f
             ui.painter().rect_filled(rect, 0.0, Theme::glass(t.panel, 150));
         }
     }
-    let notes = Pos2::new(x + 2.0 * (tile.x + GAP) + 12.0, top + 56.0);
-    let width = body.right() - 20.0 - notes.x;
-    line(
-        ui,
-        notes,
-        width,
-        sel.form.start.label(),
-        k.bold(k.d.text + 1.0),
-        t.text_bright,
-    );
-    let mut child = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(
-        notes + Vec2::new(0.0, 16.0),
-        Vec2::new(width, 220.0),
-    )));
-    let about = match sel.form.start {
-        Start::RenkatsuChan => "Renkatsu-Chan under a key light.",
-        Start::Empty => "A key light and nothing else.",
-    };
-    child.label(egui::RichText::new(about).color(t.text_dim));
     let below = Pos2::new(x, top + 44.0 + tile.y + 22.0);
     let below_w = body.right() - 20.0 - x;
     line(
@@ -1718,15 +1698,20 @@ mod tests {
         st.show_selector();
         assert!(st.project.is_none() && st.selector.is_some());
 
-        // An empty project starts with the key light alone.
-        st.new_project(&home.join("Empty"), "Empty", Start::Empty).unwrap();
+        // A blank project starts with the key light alone, in the scene
+        // its template names, which is where the game starts.
+        st.new_project(&home.join("Empty"), "Empty", 1).unwrap();
         assert!(st.selector.is_none());
-        assert_eq!(*st.doc.scene(), Scene::new());
+        let mut blank = Scene::new();
+        blank.name = "Main".to_owned();
+        assert_eq!(*st.doc.scene(), blank);
+        assert_eq!(st.project.file.scene, "Scenes/Main.rkscene");
+        assert_eq!(st.project.file.game.start_scene, "Scenes/Main.rkscene");
         assert!(st.library.characters.is_empty());
         assert!(!st.dirty());
         assert!(Project::exists(&home.join("Empty")));
         // A folder in use is refused, and the project stays open.
-        assert!(st.new_project(&home.join("Empty"), "Again", Start::Empty).is_err());
+        assert!(st.new_project(&home.join("Empty"), "Again", 1).is_err());
         assert_eq!(st.project.file.name, "Empty");
 
         // What is added to the scene is selected and waits for the camera.
@@ -1750,10 +1735,9 @@ mod tests {
             save_as: false,
             name: "A: b".to_owned(),
             folder: home.clone(),
-            start: Start::default(),
+            template: 0,
             problem: None,
         };
-        assert_eq!(form.start, Start::RenkatsuChan);
         assert_eq!(form.root(), home.join("A_ b"));
         assert!(form.ready());
         assert!(!ProjectForm {
