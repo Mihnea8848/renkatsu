@@ -784,16 +784,32 @@ namespace Renkatsu
             return null;
         }
 
+        // URP sizes the camera's working picture after its target. On screen
+        // that is the URP asset's HDR format (B10G11R11 float), converted to
+        // 8 bit only at the end; an 8 bit target would clamp the frame at 1
+        // before Beautify. So the picture is drawn into the same float
+        // format and converted to 8 bit sRGB afterwards.
+        private static RenderTextureFormat DrawFormat
+        {
+            get
+            {
+                return SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RGB111110Float)
+                    ? RenderTextureFormat.RGB111110Float : RenderTextureFormat.ARGBHalf;
+            }
+        }
+
         private static void Render(Camera cam, Case c, int msaa, string path)
         {
-            RenderTexture rt = RenderTexture.GetTemporary(c.Width, c.Height, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB, msaa);
+            RenderTexture rt = RenderTexture.GetTemporary(c.Width, c.Height, 24, DrawFormat, RenderTextureReadWrite.Linear, msaa);
+            RenderTexture ldr = RenderTexture.GetTemporary(c.Width, c.Height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB, 1);
             Texture2D tex = new Texture2D(c.Width, c.Height, TextureFormat.RGB24, false);
             RenderTexture oldTarget = cam.targetTexture, oldActive = RenderTexture.active;
             try
             {
                 cam.targetTexture = rt;
                 cam.Render();
-                RenderTexture.active = rt;
+                Graphics.Blit(rt, ldr);
+                RenderTexture.active = ldr;
                 tex.ReadPixels(new Rect(0, 0, c.Width, c.Height), 0, 0, false);
                 File.WriteAllBytes(path, ImageConversion.EncodeToPNG(tex));
                 // Test switch: draw the same frame again, to tell drawing
@@ -801,6 +817,8 @@ namespace Renkatsu
                 if (Environment.GetEnvironmentVariable("RENKATSU_CAPTURE_TWICE") == "1")
                 {
                     cam.Render();
+                    Graphics.Blit(rt, ldr);
+                    RenderTexture.active = ldr;
                     tex.ReadPixels(new Rect(0, 0, c.Width, c.Height), 0, 0, false);
                     File.WriteAllBytes(path.Substring(0, path.Length - 4) + ".twice.png", ImageConversion.EncodeToPNG(tex));
                 }
@@ -811,6 +829,7 @@ namespace Renkatsu
                 cam.ResetAspect();
                 RenderTexture.active = oldActive;
                 RenderTexture.ReleaseTemporary(rt);
+                RenderTexture.ReleaseTemporary(ldr);
                 Destroy(tex);
             }
         }
@@ -1148,7 +1167,7 @@ namespace Renkatsu
             }
             s.Append("],\n");
             s.Append(Conditions(cam, data, c, key)).Append(",\n");
-            s.Append("\"urp\": {\"msaa\": ").Append(msaa).Append(", \"pipeline_msaa\": ").Append(asset.msaaSampleCount).Append(", \"render_scale\": ").Append(F(asset.renderScale));
+            s.Append("\"urp\": {\"draw_format\": ").Append(Str(DrawFormat.ToString())).Append(", \"msaa\": ").Append(msaa).Append(", \"pipeline_msaa\": ").Append(asset.msaaSampleCount).Append(", \"render_scale\": ").Append(F(asset.renderScale));
             s.Append(", \"hdr\": ").Append(B(asset.supportsHDR)).Append(", \"grading\": ").Append(Str(asset.colorGradingMode.ToString()));
             s.Append(", \"lut_size\": ").Append(asset.colorGradingLutSize).Append(", \"shadow_distance\": ").Append(F(asset.shadowDistance));
             s.Append(", \"shadow_resolution\": ").Append(asset.mainLightShadowmapResolution).Append(", \"cascades\": ").Append(asset.shadowCascadeCount);
