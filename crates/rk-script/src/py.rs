@@ -138,6 +138,7 @@ struct Helpers {
     jump: Py<PyAny>,
     call: Py<PyAny>,
     stop: Py<PyAny>,
+    rollback: Py<PyAny>,
 }
 
 static HELPERS: PyOnceLock<Helpers> = PyOnceLock::new();
@@ -149,14 +150,28 @@ fn load_module<'py>(py: Python<'py>, source: &str, file: &CStr, name: &CStr) -> 
 fn helpers(py: Python<'_>) -> PyResult<&Helpers> {
     HELPERS.get_or_try_init(py, || {
         crate::runtime::host_module(py)?;
+        load_module(py, include_str!("python/_rk_wrap.py"), c"_rk_wrap.py", c"_rk_wrap")?;
         let rk = load_module(py, include_str!("python/_rk.py"), c"_rk.py", c"_rk")?;
         load_module(py, include_str!("python/_rk_subst.py"), c"_rk_subst.py", c"_rk_subst")?;
+        load_module(
+            py,
+            include_str!("python/_rk_revertable.py"),
+            c"_rk_revertable.py",
+            c"_rk_revertable",
+        )?;
+        load_module(
+            py,
+            include_str!("python/_rk_rollback.py"),
+            c"_rk_rollback.py",
+            c"_rk_rollback",
+        )?;
         let renpy = load_module(py, include_str!("python/_rk_renpy.py"), c"renpy.py", c"renpy")?;
         Ok(Helpers {
             rk: rk.unbind(),
             jump: renpy.getattr("JumpException")?.unbind(),
             call: renpy.getattr("CallException")?.unbind(),
             stop: renpy.getattr("_StopStory")?.unbind(),
+            rollback: renpy.getattr("_RollbackRequest")?.unbind(),
             renpy: renpy.unbind(),
         })
     })
@@ -166,6 +181,17 @@ fn helpers(py: Python<'_>) -> PyResult<&Helpers> {
 pub(crate) fn stop_error(py: Python<'_>) -> PyErr {
     match helpers(py) {
         Ok(h) => match h.stop.bind(py).call0() {
+            Ok(value) => PyErr::from_value(value),
+            Err(e) => e,
+        },
+        Err(e) => e,
+    }
+}
+
+/// The exception that rolls a story back one checkpoint.
+pub(crate) fn rollback_error(py: Python<'_>) -> PyErr {
+    match helpers(py) {
+        Ok(h) => match h.rollback.bind(py).call0() {
             Ok(value) => PyErr::from_value(value),
             Err(e) => e,
         },
@@ -189,6 +215,12 @@ pub enum PyError {
     },
     /// The host stopped the story.
     Stop,
+    /// Roll back, as renpy.rollback asks.
+    Rollback {
+        checkpoints: i64,
+        force: bool,
+        greedy: bool,
+    },
 }
 
 impl PyError {
@@ -214,6 +246,7 @@ impl fmt::Display for PyError {
             PyError::Jump(l) => write!(f, "jump to {l}"),
             PyError::Call { label, .. } => write!(f, "call of {label}"),
             PyError::Stop => f.write_str("stopped"),
+            PyError::Rollback { checkpoints, .. } => write!(f, "rollback of {checkpoints}"),
         }
     }
 }
@@ -320,7 +353,7 @@ impl PyRuntime {
         if name == "store" {
             return Ok(store.clone());
         }
-        helpers(py)?.rk.bind(py).getattr("sub_store")?.call1((store, name))
+        helpers(py)?.renpy.bind(py).getattr("_namespace")?.call1((store, name))
     }
 
     /// The `renpy` module.
@@ -337,6 +370,18 @@ impl PyRuntime {
         let value = error.value(py);
         if error.is_instance(py, h.stop.bind(py)) {
             return PyError::Stop;
+        }
+        if error.is_instance(py, h.rollback.bind(py)) {
+            let get = || -> PyResult<PyError> {
+                Ok(PyError::Rollback {
+                    checkpoints: value.getattr("checkpoints")?.extract()?,
+                    force: value.getattr("force")?.is_truthy()?,
+                    greedy: value.getattr("greedy")?.is_truthy()?,
+                })
+            };
+            if let Ok(rollback) = get() {
+                return rollback;
+            }
         }
         if error.is_instance(py, h.jump.bind(py)) {
             let label = value

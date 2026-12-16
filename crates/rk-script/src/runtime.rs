@@ -30,7 +30,7 @@ use pyo3::types::{PyCFunction, PyList, PyModule, PyTuple};
 use crate::ast::{Arguments, NodeId, NodeKind, ParamKind, Signature, Value};
 use crate::ids::StmtId;
 use crate::lexer::PyExpr;
-use crate::py::{stop_error, PyError, PyFailure, PyRuntime};
+use crate::py::{rollback_error, stop_error, PyError, PyFailure, PyRuntime};
 use crate::script::Script;
 
 /// Something the host shows. It is sent with the next interaction.
@@ -59,11 +59,17 @@ pub enum Interaction {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     /// The story waits for a [`Reply`]. `at` is the statement it waits in.
+    /// After a rollback, `roll_forward` is the answer the player gave here
+    /// before, if this is the same place.
     Interact {
         at: StmtId,
         commands: Vec<Command>,
         interaction: Interaction,
+        roll_forward: Option<Reply>,
     },
+    /// The story went back. What was shown since is gone: the host clears
+    /// its view, and the next interaction's commands show it again.
+    RolledBack,
     /// The game ended.
     Ended { commands: Vec<Command> },
     /// An error in the script stopped the story.
@@ -75,6 +81,9 @@ pub enum Event {
 pub enum Reply {
     Continue,
     Choose(usize),
+    /// Goes back to the last checkpoint, as the player's rollback does.
+    /// When there is nowhere to go, the same interaction comes again.
+    Rollback,
     /// Ends the story.
     Stop,
 }
@@ -155,23 +164,45 @@ fn take_commands() -> Vec<Command> {
     HOST.with_borrow_mut(|h| h.as_mut().map(|h| std::mem::take(&mut h.commands)).unwrap_or_default())
 }
 
+/// What Python kept for rolling forward, as the reply that gave it.
+fn roll_forward(value: &Bound<'_, PyAny>) -> Option<Reply> {
+    if value.is_none() {
+        return None;
+    }
+    if let Ok(true) = value.extract::<bool>() {
+        return Some(Reply::Continue);
+    }
+    value.extract::<usize>().ok().map(Reply::Choose)
+}
+
 /// Sends an interaction and waits for the reply, without the interpreter
 /// lock, so other threads can run Python meanwhile.
-fn interact(py: Python<'_>, interaction: Interaction) -> PyResult<Reply> {
-    let replies = with_host(|h| {
-        let event = Event::Interact {
-            at: h.at.clone(),
-            commands: std::mem::take(&mut h.commands),
-            interaction,
+fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>) -> PyResult<Reply> {
+    let roll_forward = roll_forward(forward);
+    loop {
+        let replies = with_host(|h| {
+            let event = Event::Interact {
+                at: h.at.clone(),
+                commands: std::mem::take(&mut h.commands),
+                interaction: interaction.clone(),
+                roll_forward: roll_forward.clone(),
+            };
+            h.events.send(event).ok().map(|_| h.replies.clone())
+        })?;
+        let Some(replies) = replies else {
+            return Err(stop_error(py));
         };
-        h.events.send(event).ok().map(|_| h.replies.clone())
-    })?;
-    let Some(replies) = replies else {
-        return Err(stop_error(py));
-    };
-    match py.detach(move || replies.lock().unwrap().recv()) {
-        Ok(Reply::Stop) | Err(_) => Err(stop_error(py)),
-        Ok(reply) => Ok(reply),
+        match py.detach(move || replies.lock().unwrap().recv()) {
+            Ok(Reply::Stop) | Err(_) => return Err(stop_error(py)),
+            Ok(Reply::Rollback) => {
+                let renpy = py.import("renpy")?;
+                if renpy.getattr("can_rollback")?.call0()?.is_truthy()? {
+                    return Err(rollback_error(py));
+                }
+                // Nowhere to go back to: ask again.
+            }
+            Ok(reply) => return Ok(reply),
+        }
     }
 }
 
@@ -184,7 +215,7 @@ pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
             let who: Option<String> = args.get_item(0)?.extract()?;
             let what: String = args.get_item(1)?.extract()?;
             if args.get_item(2)?.is_truthy()? {
-                interact(args.py(), Interaction::Say { who, what })?;
+                interact(args.py(), Interaction::Say { who, what }, &args.get_item(3)?)?;
             } else {
                 push_command(Command::Say { who, what });
             }
@@ -200,7 +231,7 @@ pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
             |args: &Bound<'_, PyTuple>, _| -> PyResult<usize> {
                 let choices: Vec<String> = args.get_item(0)?.extract()?;
                 let count = choices.len();
-                match interact(args.py(), Interaction::Menu { choices })? {
+                match interact(args.py(), Interaction::Menu { choices }, &args.get_item(1)?)? {
                     Reply::Choose(i) if i < count => Ok(i),
                     other => Err(pyo3::exceptions::PyValueError::new_err(format!(
                         "The menu has {count} choices, and the reply was {other:?}."
@@ -217,7 +248,7 @@ pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
             None,
             |args: &Bound<'_, PyTuple>, _| -> PyResult<()> {
                 let seconds: Option<f64> = args.get_item(0)?.extract()?;
-                interact(args.py(), Interaction::Pause { seconds })?;
+                interact(args.py(), Interaction::Pause { seconds }, &args.get_item(1)?)?;
                 Ok(())
             },
         )?,
@@ -231,6 +262,18 @@ pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
             |args: &Bound<'_, PyTuple>, _| -> PyResult<bool> {
                 let name: String = args.get_item(0)?.extract()?;
                 with_host(|h| h.script.has_label(&name))
+            },
+        )?,
+    )?;
+    module.add(
+        "has_statement",
+        PyCFunction::new_closure(
+            py,
+            Some(c"has_statement"),
+            None,
+            |args: &Bound<'_, PyTuple>, _| -> PyResult<bool> {
+                let id: String = args.get_item(0)?.extract()?;
+                with_host(|h| h.script.node(&StmtId::new(&id)).is_some())
             },
         )?,
     )?;
@@ -276,7 +319,7 @@ fn story_thread(script: Arc<Script>, events: Sender<Event>, replies: Receiver<Re
         Err(PyError::Failure(error)) => Some(Event::Failed { commands, error }),
         Err(PyError::Stop) => None,
         // `run` handles these.
-        Err(e @ (PyError::Jump(_) | PyError::Call { .. })) => {
+        Err(e @ (PyError::Jump(_) | PyError::Call { .. } | PyError::Rollback { .. })) => {
             let error = PyFailure {
                 file: String::new(),
                 line: 0,
@@ -402,6 +445,9 @@ impl Runner {
                     h.at = node_id;
                 }
             });
+            if !self.init_phase {
+                self.begin(id)?;
+            }
             next = match self.execute(id) {
                 Ok(n) => n,
                 Err(PyError::Jump(label)) => Some(self.lookup(&label, id)?),
@@ -420,10 +466,70 @@ impl Runner {
                     self.call(target, return_to, Some((args, kwargs)), id)?;
                     Some(target)
                 }
+                Err(PyError::Rollback {
+                    checkpoints,
+                    force,
+                    greedy,
+                }) if !self.init_phase => {
+                    match self.rollback(checkpoints, force, greedy, id)? {
+                        Some(to) => {
+                            take_commands();
+                            with_host(|h| h.events.send(Event::RolledBack)).ok();
+                            Some(to)
+                        }
+                        // Nowhere to go back to: run the statement again.
+                        None => Some(id),
+                    }
+                }
                 Err(e) => return Err(e),
             };
         }
         Ok(())
+    }
+
+    /// The loop's state, for the rollback log: the statement and where
+    /// each call returns to.
+    fn state(&self, at: NodeId) -> (String, Vec<Option<String>>) {
+        let id = |n: NodeId| self.script.ast.get(n).id.to_string();
+        (id(at), self.stack.iter().map(|f| f.return_to.map(id)).collect())
+    }
+
+    /// Tells the rollback log a statement starts.
+    fn begin(&self, at: NodeId) -> Result<(), PyError> {
+        let state = self.state(at);
+        let loc = &self.script.ast.get(at).loc;
+        self.rt.with(&loc.file, loc.line, |py| {
+            self.rt.renpy(py)?.getattr("_begin")?.call1((state,))?;
+            Ok(())
+        })
+    }
+
+    /// Rolls back, and returns the statement to go on from, with the
+    /// return stack as it was there.
+    fn rollback(&mut self, checkpoints: i64, force: bool, greedy: bool, at: NodeId) -> Result<Option<NodeId>, PyError> {
+        let loc = self.script.ast.get(at).loc.clone();
+        let state: Option<(String, Vec<Option<String>>)> = self.rt.with(&loc.file, loc.line, |py| {
+            self.rt
+                .renpy(py)?
+                .getattr("_rollback")?
+                .call1((checkpoints, force, greedy))?
+                .extract()
+        })?;
+        let Some((current, stack)) = state else { return Ok(None) };
+        let node = |id: &str| {
+            self.script
+                .node(&StmtId::new(id))
+                .ok_or_else(|| failure_at(&self.script, at, format!("rollback to a statement that is gone: {id}")))
+        };
+        let current = node(&current)?;
+        let mut frames = Vec::with_capacity(stack.len());
+        for r in &stack {
+            frames.push(Frame {
+                return_to: r.as_deref().map(node).transpose()?,
+            });
+        }
+        self.stack = frames;
+        Ok(Some(current))
     }
 
     /// Pushes a call: where to return to, a new dynamic scope, and the

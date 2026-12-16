@@ -11,8 +11,12 @@ that thread. Waiting for the player goes to `_rk_host`, made in Rust.
 """
 
 import threading
+import types
 
+import _rk
 import _rk_host
+import _rk_revertable
+import _rk_rollback
 import _rk_subst
 
 _state = threading.local()
@@ -35,6 +39,21 @@ class _Context(object):
         self.dynamic_stack = [{}]
         # The names each store gave a default to, by store name.
         self.defaults_set = {}
+        self.rng = _rk_revertable.DetRandom()
+        self.log = _rk_rollback.RollbackLog(self, _rk_host.has_statement, self.rng)
+        self.log.track(store)
+
+    def rollback_copy(self):
+        """What rollback restores of this context."""
+        return (
+            [ dict(d) for d in self.dynamic_stack ],
+            { k : set(v) for k, v in self.defaults_set.items() },
+        )
+
+    def restore(self, copy):
+        dynamic_stack, defaults_set = copy
+        self.dynamic_stack = [ dict(d) for d in dynamic_stack ]
+        self.defaults_set = { k : set(v) for k, v in defaults_set.items() }
 
 
 _MISSING = object()
@@ -62,6 +81,81 @@ class _StopStory(BaseException):
     """The host stopped the story."""
 
 
+class _RollbackRequest(BaseException):
+    """Goes back `checkpoints` checkpoints. The story loop does it, once the
+    Python stack has unwound."""
+
+    def __init__(self, checkpoints=1, force=False, greedy=True):
+        BaseException.__init__(self, checkpoints)
+        self.checkpoints = checkpoints
+        self.force = force
+        self.greedy = greedy
+
+
+def _interacted(data, keep_rollback=False, hard=True):
+    """After the player answered: a checkpoint, with the answer kept for
+    rolling forward."""
+    log = _context().log
+    log.did_interaction = True
+    log.checkpoint(data, keep_rollback=keep_rollback, hard=hard)
+
+
+def roll_forward_info():
+    """What the player answered here before rolling back, or None."""
+    return _context().log.forward_info()
+
+
+def checkpoint(data=None, keep_rollback=False, hard=True):
+    """Makes the current statement a place rollback can stop at."""
+    _context().log.checkpoint(data, keep_rollback=keep_rollback, hard=hard)
+
+
+def can_rollback():
+    return _context().log.can_rollback()
+
+
+def in_rollback():
+    return _context().log.in_rollback()
+
+
+def block_rollback(purge=False):
+    """The player may not roll back past this point."""
+    _context().log.block(purge=purge)
+
+
+def suspend_rollback(flag):
+    _context().log.suspend_checkpointing(flag)
+
+
+def rollback(force=False, checkpoints=1, greedy=True):
+    """Rolls the story back `checkpoints` checkpoints, if it can."""
+    if not force and not can_rollback():
+        return
+    raise _RollbackRequest(checkpoints, force is True, greedy)
+
+
+def _begin(state):
+    _context().log.begin(state)
+
+
+def _rollback(checkpoints, force, greedy):
+    log = _context().log
+    # Record what the current statement changed, as renpy.rollback does.
+    log.complete()
+    return log.rollback(checkpoints, force=force, greedy=greedy)
+
+
+class _Random(object):
+    """renpy.random: the random numbers of the story on this thread, which
+    roll back with it."""
+
+    def __getattr__(self, name):
+        return getattr(_context().rng, name)
+
+
+random = _Random()
+
+
 def jump(label):
     """Ends the current statement and goes on at `label`."""
     raise JumpException(label)
@@ -82,7 +176,8 @@ def pause(delay=None):
     """Waits for a click, or `delay` seconds."""
     if delay is not None:
         delay = float(delay)
-    _rk_host.pause(delay)
+    _rk_host.pause(delay, roll_forward_info())
+    _interacted(True, keep_rollback=True, hard=(delay is None))
 
 
 def substitute(s, scope=None):
@@ -141,7 +236,8 @@ def display_menu(items, interact=True, **kwargs):
             say(None, caption, interact=False)
         else:
             choices.append((_rk_subst.substitute(caption, store)[0], value))
-    index = _rk_host.menu([c for c, _ in choices])
+    index = _rk_host.menu([c for c, _ in choices], roll_forward_info())
+    _interacted(index)
     return choices[index][1]
 
 
@@ -159,7 +255,8 @@ def _menu_statement(items, menuset):
         shown.append((caption, index))
     if not shown:
         return None
-    chosen = _rk_host.menu([_rk_subst.substitute(c, store)[0] for c, _ in shown])
+    chosen = _rk_host.menu([_rk_subst.substitute(c, store)[0] for c, _ in shown], roll_forward_info())
+    _interacted(chosen)
     caption, index = shown[chosen]
     if menuset is not None:
         if isinstance(menuset, set):
@@ -257,7 +354,11 @@ class Character(object):
         if name is not None:
             name = _rk_subst.substitute(name, store)[0]
         what = _rk_subst.substitute(what, store)[0]
-        _rk_host.say(name, what, interact)
+        if interact:
+            _rk_host.say(name, what, True, roll_forward_info())
+            _interacted(True)
+        else:
+            _rk_host.say(name, what, False, None)
 
     def __repr__(self):
         return "<Character %r>" % (self.name,)
@@ -280,10 +381,42 @@ def _translate(s):
     return s
 
 
+def _fill_store(d):
+    """The names every store starts with, as in Ren'Py's minstore: the
+    types that roll back, under the names Python code uses."""
+
+    R = _rk_revertable
+    d["python_list"] = d["_list"] = list
+    d["python_dict"] = d["_dict"] = dict
+    d["python_object"] = d["_object"] = object
+    d["python_set"] = d["_set"] = set
+    d["_type"] = type
+    d["__renpy__list__"] = d["list"] = R.RevertableList
+    d["__renpy__dict__"] = d["dict"] = R.RevertableDict
+    d["__renpy_defaultdict__"] = d["defaultdict"] = R.RevertableDefaultDict
+    d["__renpy__set__"] = d["set"] = d["Set"] = R.RevertableSet
+    d["object"] = R.RevertableObject
+    d["range"] = R.revertable_range
+    d["sorted"] = R.revertable_sorted
+    d["MultiRevertable"] = R.MultiRevertable
+
+
+def _namespace(store, name):
+    """The store named `name` (`store.x`), made and tracked if needed."""
+    module = _rk.sub_store(store, name)
+    # An object such as `persistent` is used as it is.
+    if isinstance(module, types.ModuleType):
+        if "__renpy__list__" not in module.__dict__:
+            _fill_store(module.__dict__)
+        _context().log.track(module)
+    return module
+
+
 def _start(store):
     """Fills a new store, and makes it this thread's story."""
 
     d = store.__dict__
+    _fill_store(d)
     d["renpy"] = __import__("renpy")
     d["Character"] = Character
     d["narrator"] = narrator
@@ -294,4 +427,6 @@ def _start(store):
     d["_return"] = None
     d["_args"] = None
     d["_kwargs"] = None
-    _state.context = _Context(store)
+    context = _Context(store)
+    _state.context = context
+    _rk_revertable.current.log = context.log

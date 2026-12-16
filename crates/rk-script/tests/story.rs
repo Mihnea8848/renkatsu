@@ -11,10 +11,24 @@ use rk_script::{Command, Event, Interaction, Registry, Reply, Script, Story};
 /// Plays `files` to the end, choosing menu items from `choices` in turn,
 /// and returns what happened, one line per thing shown.
 fn play(files: &[(&str, &str)], choices: &[usize]) -> Vec<String> {
+    let mut choices = choices.iter();
+    drive(files, |interaction| match interaction {
+        Interaction::Menu { .. } => Reply::Choose(*choices.next().expect("more menus than choices")),
+        _ => Reply::Continue,
+    })
+}
+
+/// Plays `files` to the end, answering each interaction with the next of
+/// `replies`, then Continue.
+fn play_replies(files: &[(&str, &str)], replies: &[Reply]) -> Vec<String> {
+    let mut replies = replies.iter().cloned();
+    drive(files, |_| replies.next().unwrap_or(Reply::Continue))
+}
+
+fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) -> Vec<String> {
     let script = Script::load(files.iter().copied(), &Registry::renkatsu());
     assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
     let story = Story::start(Arc::new(script));
-    let mut choices = choices.iter();
     let mut out = Vec::new();
     let show = |commands: Vec<Command>, out: &mut Vec<String>| {
         for c in commands {
@@ -30,26 +44,29 @@ fn play(files: &[(&str, &str)], choices: &[usize]) -> Vec<String> {
                 commands,
                 interaction,
                 at,
+                roll_forward,
             } => {
                 assert!(!at.is_empty());
                 show(commands, &mut out);
-                let reply = match interaction {
-                    Interaction::Say { who, what } => {
-                        out.push(format!("say {}: {what}", who.as_deref().unwrap_or("-")));
-                        Reply::Continue
-                    }
-                    Interaction::Menu { choices: items } => {
-                        let i = *choices.next().expect("more menus than choices");
-                        out.push(format!("menu {items:?} -> {i}"));
-                        Reply::Choose(i)
-                    }
-                    Interaction::Pause { seconds } => {
-                        out.push(format!("pause {seconds:?}"));
-                        Reply::Continue
-                    }
+                let reply = answer(&interaction);
+                let mut line = match &interaction {
+                    Interaction::Say { who, what } => format!("say {}: {what}", who.as_deref().unwrap_or("-")),
+                    Interaction::Menu { choices } => match &reply {
+                        Reply::Choose(i) => format!("menu {choices:?} -> {i}"),
+                        _ => format!("menu {choices:?}"),
+                    },
+                    Interaction::Pause { seconds } => format!("pause {seconds:?}"),
                 };
+                if let Some(was) = roll_forward {
+                    line += &format!(" (was {was:?})");
+                }
+                if reply == Reply::Rollback {
+                    line += " <- back";
+                }
+                out.push(line);
                 story.reply(reply);
             }
+            Event::RolledBack => out.push("rolled back".into()),
             Event::Ended { commands } => {
                 show(commands, &mut out);
                 out.push("ended".into());
@@ -246,4 +263,140 @@ fn the_host_can_stop_a_story() {
     assert!(matches!(story.next_event(), Some(Event::Interact { .. })));
     // Dropping the story stops it and waits for its thread.
     drop(story);
+}
+
+const ROLLBACK: &str = r#"default points = 0
+default items = []
+label start:
+    "One."
+    $ points += 1
+    $ items.append("a")
+    "Two. [points] [items]"
+    menu:
+        "A":
+            $ points += 10
+            $ items.append("b")
+            "Chose A. [points] [items]"
+        "B":
+            "Chose B. [points] [items]"
+    "End. [points] [items]"
+"#;
+
+#[test]
+fn rollback_undoes_store_and_object_changes() {
+    use Reply::*;
+    let out = play_replies(
+        &[("game/script.rks", ROLLBACK)],
+        &[
+            Continue,
+            Continue,
+            Choose(0),
+            Rollback,
+            Rollback,
+            Continue,
+            Choose(1),
+            Continue,
+        ],
+    );
+    let expected = [
+        "say -: One.",
+        "say -: Two. 1 ['a']",
+        "menu [\"A\", \"B\"] -> 0",
+        "say -: Chose A. 11 ['a', 'b'] <- back",
+        "rolled back",
+        // Back at the menu: points and the list are as they were there.
+        "menu [\"A\", \"B\"] (was Choose(0)) <- back",
+        "rolled back",
+        "say -: Two. 1 ['a'] (was Continue)",
+        "menu [\"A\", \"B\"] -> 1",
+        "say -: Chose B. 1 ['a']",
+        "say -: End. 1 ['a']",
+        "ended",
+    ];
+    assert_eq!(out, expected);
+}
+
+#[test]
+fn rollback_at_the_start_asks_again() {
+    let out = play_replies(&[("game/script.rks", ROLLBACK)], &[Reply::Rollback, Reply::Continue]);
+    assert_eq!(&out[..3], ["say -: One. <- back", "say -: One.", "say -: Two. 1 ['a']"]);
+}
+
+#[test]
+fn rollback_goes_back_through_calls_and_jumps() {
+    let script = r#"default trail = []
+label start:
+    $ trail.append("start")
+    call sub("x")
+    "Back. [trail] [_return]"
+    jump other
+label sub(word):
+    $ trail.append(word)
+    "In sub. [word]"
+    return word * 2
+label other:
+    $ trail.append("other")
+    "Other. [trail]"
+"#;
+    use Reply::*;
+    let out = play_replies(
+        &[("game/script.rks", script)],
+        &[Continue, Continue, Rollback, Rollback, Continue, Continue],
+    );
+    let expected = [
+        "say -: In sub. x",
+        "say -: Back. ['start', 'x'] xx",
+        "say -: Other. ['start', 'x', 'other'] <- back",
+        "rolled back",
+        "say -: Back. ['start', 'x'] xx (was Continue) <- back",
+        "rolled back",
+        // Inside the call again, with its parameter, and returning works.
+        "say -: In sub. x (was Continue)",
+        "say -: Back. ['start', 'x'] xx",
+        "say -: Other. ['start', 'x', 'other']",
+        "ended",
+    ];
+    assert_eq!(out, expected);
+}
+
+#[test]
+fn script_code_can_block_rollback_and_use_random() {
+    let script = r#"label start:
+    $ first = renpy.random.randint(1, 1000000)
+    "Roll. [first]"
+    $ renpy.block_rollback()
+    "Blocked."
+    "After."
+"#;
+    use Reply::*;
+    let out = play_replies(
+        &[("game/script.rks", script)],
+        &[Continue, Continue, Rollback, Rollback, Continue],
+    );
+    assert_eq!(
+        &out[1..5],
+        [
+            "say -: Blocked.",
+            "say -: After. <- back",
+            "rolled back",
+            "say -: Blocked. (was Continue) <- back"
+        ]
+    );
+    // Blocked: the same line again.
+    assert_eq!(out[5], "say -: Blocked. (was Continue)");
+}
+
+#[test]
+fn random_numbers_repeat_after_rollback() {
+    let script = "label start:\n    \"Start.\"\n    $ n = renpy.random.randint(1, 1000000000)\n    \"Roll. [n]\"\n";
+    use Reply::*;
+    let out = play_replies(
+        &[("game/script.rks", script)],
+        &[Continue, Rollback, Continue, Continue],
+    );
+    assert_eq!(out[2], "rolled back");
+    let first = out[1].trim_end_matches(" <- back");
+    // The same number. No roll-forward mark: answering normally at "Start."
+    // drops the roll-forward list, as in Ren'Py.
+    assert_eq!(out[4], first, "{out:?}");
 }

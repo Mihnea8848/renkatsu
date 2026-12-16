@@ -6,15 +6,18 @@ with the script's file and line numbers, and describing errors by the
 script line they come from.
 
 Compiling follows Ren'Py's py_compile (renpy/python.py, MIT): the code is
-parsed to a syntax tree, the tree's line numbers are moved to the line
-the code is on in the script, and the tree is compiled. A syntax error
-has its line moved the same way.
+parsed to a syntax tree, its lists, dicts and sets are made revertable
+(_rk_wrap), the tree's line numbers are moved to the line the code is on
+in the script, and the tree is compiled. A syntax error has its line
+moved the same way.
 """
 
 import ast
 import sys
 import traceback
 import types
+
+import _rk_wrap
 
 # The names of the script files that code was compiled from, to tell
 # script frames apart from library frames in a traceback.
@@ -39,14 +42,17 @@ def compile_code(source, filename, lineno, mode, hide=False):
             e.end_lineno += lineno - 1
         raise
 
+    # Lists, dicts and sets the code makes can roll back.
+    tree = _rk_wrap.wrap_node.visit(tree)
+
     if hide:
         wrapper = ast.parse("def _execute_python_hide(): pass\n_execute_python_hide()\n")
         for node in ast.walk(wrapper):
-            ast.copy_location(node, tree.body[0] if tree.body else wrapper.body[0])
+            ast.copy_location(node, wrapper.body[0])
         wrapper.body[0].body = tree.body or [ast.Pass()]
         tree.body = wrapper.body
-        ast.fix_missing_locations(tree)
 
+    _rk_wrap.fix_locations(tree, 1, 0)
     ast.increment_lineno(tree, lineno - 1)
     return compile(tree, filename, mode, 0, True)
 
