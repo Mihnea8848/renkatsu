@@ -17,6 +17,14 @@
 // there is no list), writes out/done.txt ("ok" or the errors) and quits the game.
 // RENKATSU_CAPTURE_TIMEOUT (seconds, 480 without it) ends a stuck run.
 // Without the variable nothing of this happens.
+// Test switches: RENKATSU_CAPTURE_TWICE=1 draws every picture a second time
+// in the same frame (<name>.twice.png); RENKATSU_CAPTURE_LIST=1 logs the
+// character's components once.
+//
+// Repeatability (2026-12-16): the held pose never fully stops; two live
+// pictures differ by hundredths of a pixel at every edge. With freeze, later
+// pictures without post-processing match exactly; with it they still differ
+// by one level on a few percent of the character's pixels (not the backdrop).
 //
 // A list line is a card path (relative paths start at UserData/chara/female,
 // "-" keeps the maker's character), then fields separated by "|". The option
@@ -45,8 +53,17 @@
 //                         micro-movements off
 //   settle=90             frames to wait before the pictures (60 without it)
 //   wait=4                and at least this many seconds (0 without it)
+//   freeze[=K[:time]]     once settled, stop the physics and wait K frames
+//                         (30 without the number); later freeze lines shoot
+//                         the same stopped state without settling again, so
+//                         A/B pictures differ only by what the line changes.
+//                         A line without freeze lets it move again. :time
+//                         also stops game time, which turns the eyes a bit.
 //   bg=0.5,0.5,0.5        clear to this colour instead of the scene's own
 //   ui                    keep layer 5 (the maker's backdrop picture and UI)
+//   nodither              URP's dithering off: it picks a new noise pattern
+//                         on every draw (one level, a few percent of pixels),
+//                         so A/B pictures with post-processing differ by it
 // The views are "body" and "face" unless the line asks for others.
 // Ctrl+Shift+F9 takes one view, "seen", from where the camera is.
 //
@@ -104,10 +121,10 @@ namespace Renkatsu
     internal class Case
     {
         public string Card, Label = "", Name;
-        public bool HasLight, HasBg, KeepUi, PoseReloaded;
+        public bool HasLight, HasBg, KeepUi, PoseReloaded, Freeze, FreezeTime, NoDither;
         public Vector3 LightDir, Bg;
         public float LightPower = -1f, Time, Wait, WaitedSeconds;
-        public int Pose = -1, Width = 900, Height = 1400, Settle = 60, WaitedFrames, Msaa = 8;
+        public int Pose = -1, Width = 900, Height = 1400, Settle = 60, WaitedFrames, Msaa = 8, FreezeFrames = 30;
         public int[] Face, Look;
         public List<View> Views = new List<View>();
 
@@ -124,8 +141,14 @@ namespace Renkatsu
                 {
                     case "name": c.Label = v; break;
                     case "ui": c.KeepUi = true; break;
+                    case "nodither": c.NoDither = true; break;
                     case "bg": c.HasBg = true; c.Bg = Vec(v); break;
                     case "settle": c.Settle = int.Parse(v); break;
+                    case "freeze":
+                        c.Freeze = true;
+                        if (seg[0].Length > 0) c.FreezeFrames = int.Parse(seg[0]);
+                        c.FreezeTime = seg.Length > 1 && seg[1] == "time";
+                        break;
                     case "wait": c.Wait = Num(v); break;
                     case "msaa": c.Msaa = int.Parse(v); break;
                     case "res": c.Width = int.Parse(v.Split('x')[0]); c.Height = int.Parse(v.Split('x')[1]); break;
@@ -187,13 +210,14 @@ namespace Renkatsu
         // default character, idle pose frozen at its first frame, base
         // expression with blinking and eye tremble off, eyes and neck
         // straight ahead, one fixed world light, mid grey backdrop, the
-        // maker's field of view (23). The second line repeats the first to
-        // check that a capture is stable.
-        private const string Fixed = "|pose=0:0|face=0,0,0|look=0,0|light=-0.4,-0.5,-1:1|bg=0.5,0.5,0.5|settle=120|wait=20";
+        // maker's field of view (23). Physics stop after settling; the
+        // second line repeats the views in that stopped state, which must
+        // come out the same.
+        private const string Fixed = "|pose=0:0|face=0,0,0|look=0,0|light=-0.4,-0.5,-1:1|bg=0.5,0.5,0.5|freeze=30";
         private static readonly string[] DefaultCases =
         {
-            "-|name=views|view=body,face,side,back|zoom=head:cf_J_Head:0.16|cam=threequarter:2.97,0.85,2.97:0,0.85,0:23" + Fixed,
-            "-|name=again|view=body,face|zoom=head:cf_J_Head:0.16|cam=threequarter:2.97,0.85,2.97:0,0.85,0:23" + Fixed,
+            "-|name=views|view=body,face,side,back|zoom=head:cf_J_Head:0.16|cam=threequarter:2.97,0.85,2.97:0,0.85,0:23|settle=120|wait=10" + Fixed,
+            "-|name=again|view=body,face|zoom=head:cf_J_Head:0.16|cam=threequarter:2.97,0.85,2.97:0,0.85,0:23|settle=0" + Fixed,
         };
 
         // Autopilot state, only used when RENKATSU_CAPTURE=1.
@@ -231,11 +255,22 @@ namespace Renkatsu
                     current = queue.Dequeue();
                     startFrame = Time.frameCount;
                     startTime = Time.realtimeSinceStartup;
+                    if (!current.Freeze) Freeze(false);
                     Prepare(current);
                 }
                 else if (current != null && Time.frameCount - startFrame >= current.Settle && Time.realtimeSinceStartup - startTime >= current.Wait)
                 {
                     Case c = current;
+                    // freeze: stop time once the case has settled, then let
+                    // the stopped controllers come to rest before the shot.
+                    if (c.Freeze && !isFrozen)
+                    {
+                        Freeze(true, c.FreezeTime);
+                        startFrame = Time.frameCount;
+                        c.Settle = c.FreezeFrames;
+                        c.Wait = 0f;
+                        return;
+                    }
                     current = null;
                     c.WaitedFrames = Time.frameCount - startFrame;
                     c.WaitedSeconds = Time.realtimeSinceStartup - startTime;
@@ -455,6 +490,48 @@ namespace Renkatsu
             return best;
         }
 
+        private static bool listed;
+
+        // freeze=K: stop the physics once the case has settled (MagicaCloth
+        // time scale 0, DynamicBone off), then wait K frames before the shot.
+        // Later cases with freeze shoot the same stopped state, for A/B
+        // pictures; a case without freeze lets it move again.
+        // freeze=K:time also stops game time; that turns the eyes and face
+        // a little away from the live pose.
+        // RENKATSU_FREEZE_OFF=1 (tests) also switches off the look, face, lip
+        // sync and IK controllers; that changes the held pose.
+        private static readonly string[] Physics = { "DynamicBone" };
+        private static readonly string[] Moving = { "EyeLookController", "EyeLookCalc", "EyeLookMaterialControll", "NeckLookControllerVer2", "NeckLookCalcVer2", "FaceBlendShape", "uLipSync", "uLipSyncBlendShape", "DynamicBone", "FullBodyBipedIK" };
+        private static readonly List<Behaviour> frozen = new List<Behaviour>();
+        private static bool isFrozen;
+
+        private static void Freeze(bool on, bool time = false)
+        {
+            if (on == isFrozen) return;
+            isFrozen = on;
+            if (on)
+            {
+                HumanCustom maker = SingletonInitializer<HumanCustom>._instance;
+                Human human = maker != null ? maker.Human : null;
+                // Switching the controllers off changes the held pose (they
+                // build part of it every frame), so by default only time stops;
+                // RENKATSU_FREEZE_OFF=1 also switches them off, for tests.
+                string[] stop = Environment.GetEnvironmentVariable("RENKATSU_FREEZE_OFF") == "1" ? Moving : Physics;
+                if (human != null)
+                    foreach (Behaviour b in human.gameObject.GetComponentsInChildren<Behaviour>(false))
+                        if (b.enabled && Array.IndexOf(stop, b.GetIl2CppType().Name) >= 0) { b.enabled = false; frozen.Add(b); }
+            }
+            else
+            {
+                foreach (Behaviour b in frozen) if (b != null) b.enabled = true;
+                frozen.Clear();
+            }
+            try { MagicaCloth.CreateSingleton<MagicaCloth.MagicaPhysicsManager>.Instance.SetGlobalTimeScale(on ? 0f : 1f); }
+            catch (Exception ex) { AicomiCapture.Logger.LogWarning("MagicaCloth time scale: " + ex.Message); }
+            Time.timeScale = on && time ? 0f : 1f;
+            AicomiCapture.Logger.LogMessage(on ? "freeze: physics stopped, " + frozen.Count + " components off" + (time ? ", game time stopped" : "") : "freeze: released");
+        }
+
         private static void Shoot(Case c)
         {
             HumanCustom maker = SingletonInitializer<HumanCustom>._instance;
@@ -471,7 +548,7 @@ namespace Renkatsu
             Quaternion keyRot = key != null ? key.transform.rotation : Quaternion.identity;
             float keyPower = key != null ? key.intensity : 0f;
             UniversalAdditionalCameraData data = cam.GetUniversalAdditionalCameraData();
-            bool post = data.renderPostProcessing;
+            bool post = data.renderPostProcessing, dither = data.dithering;
             List<ScriptableRendererFeature> off = new List<ScriptableRendererFeature>();
             // Cameras stacked on the main one (the maker's backdrop and front
             // layers) would draw into the picture too: off while capturing.
@@ -479,6 +556,19 @@ namespace Renkatsu
             int msaa = c.Msaa > 0 ? c.Msaa : Mathf.Max(1, UniversalRenderPipeline.asset.msaaSampleCount);
             float aspect = (float)c.Width / c.Height;
             Human human = maker != null ? maker.Human : null;
+            // Test switch: list the character's components once, to find
+            // what keeps moving while the pose is held.
+            if (human != null && !listed && Environment.GetEnvironmentVariable("RENKATSU_CAPTURE_LIST") == "1")
+            {
+                listed = true;
+                var seen = new Dictionary<string, int>();
+                foreach (Behaviour b in human.gameObject.GetComponentsInChildren<Behaviour>(true))
+                {
+                    string k = b.GetIl2CppType().FullName + (b.isActiveAndEnabled ? "" : " (off)");
+                    seen[k] = seen.TryGetValue(k, out int n) ? n + 1 : 1;
+                }
+                foreach (var kv in seen) AicomiCapture.Logger.LogMessage("component: " + kv.Key + " x" + kv.Value);
+            }
             Place(c, human, cam, aspect);
             try
             {
@@ -486,6 +576,7 @@ namespace Renkatsu
                     foreach (Camera stacked in data.cameraStack)
                         if (stacked != null && stacked.enabled) { stacked.enabled = false; stackOff.Add(stacked); }
                 if (!c.KeepUi) cam.cullingMask = mask & ~(1 << UiLayer);
+                if (c.NoDither) data.dithering = false;
                 if (c.HasBg) { cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(c.Bg.x, c.Bg.y, c.Bg.z, 1f); }
                 if (key != null && c.LightPower >= 0f) key.intensity = c.LightPower;
                 // Each view is placed and drawn inside this one call, so the
@@ -525,6 +616,7 @@ namespace Renkatsu
                 foreach (ScriptableRendererFeature f in off) f.SetActive(true);
                 foreach (Camera stacked in stackOff) stacked.enabled = true;
                 data.renderPostProcessing = post;
+                data.dithering = dither;
                 cam.clearFlags = clear; cam.backgroundColor = background;
                 cam.cullingMask = mask; cam.fieldOfView = fov; t.position = pos; t.rotation = rot;
                 if (key != null) { key.transform.rotation = keyRot; key.intensity = keyPower; }
@@ -687,6 +779,14 @@ namespace Renkatsu
                 RenderTexture.active = rt;
                 tex.ReadPixels(new Rect(0, 0, c.Width, c.Height), 0, 0, false);
                 File.WriteAllBytes(path, ImageConversion.EncodeToPNG(tex));
+                // Test switch: draw the same frame again, to tell drawing
+                // that changes over time from drawing that is not repeatable.
+                if (Environment.GetEnvironmentVariable("RENKATSU_CAPTURE_TWICE") == "1")
+                {
+                    cam.Render();
+                    tex.ReadPixels(new Rect(0, 0, c.Width, c.Height), 0, 0, false);
+                    File.WriteAllBytes(path.Substring(0, path.Length - 4) + ".twice.png", ImageConversion.EncodeToPNG(tex));
+                }
             }
             finally
             {
@@ -826,7 +926,7 @@ namespace Renkatsu
             s.Append(", \"key_light\": ").Append(Str(key != null ? key.name : ""));
             s.Append(", \"backdrop\": ").Append(Str(c.HasBg ? "solid " + C(new Color(c.Bg.x, c.Bg.y, c.Bg.z, 1f)) : (c.KeepUi ? "maker backdrop (UI layer kept)" : "camera clear " + cam.clearFlags)));
             s.Append(", \"ui_layer_hidden\": ").Append(B(!c.KeepUi));
-            s.Append(", \"waited_frames\": ").Append(c.WaitedFrames).Append(", \"waited_seconds\": ").Append(F(c.WaitedSeconds)).Append(", \"pose\": ").Append(c.Pose).Append(", \"pose_time\": ").Append(F(c.Time));
+            s.Append(", \"dithering\": ").Append(B(!c.NoDither && data.dithering)).Append(", \"frozen\": ").Append(Str(!c.Freeze ? "no" : c.FreezeTime ? "physics and time" : "physics")).Append(", \"waited_frames\": ").Append(c.WaitedFrames).Append(", \"waited_seconds\": ").Append(F(c.WaitedSeconds)).Append(", \"pose\": ").Append(c.Pose).Append(", \"pose_time\": ").Append(F(c.Time));
             HumanCustom maker = SingletonInitializer<HumanCustom>._instance;
             s.Append(", \"pose_restarted\": ").Append(B(c.PoseReloaded)).Append(", \"capture_framerate\": ").Append(Time.captureFramerate);
             s.Append(", \"anime_paused\": ").Append(B(maker != null && maker.IsAnimePause));

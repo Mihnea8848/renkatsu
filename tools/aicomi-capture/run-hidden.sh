@@ -89,8 +89,9 @@ while [ $((SECONDS - start)) -lt "$limit" ] && [ ! -f "$out/done.txt" ] && kill 
 done
 
 if [ -f "$out/done.txt" ]; then
-    # The plugin quits the game itself; give it a moment before forcing.
-    for _ in $(seq 30); do
+    # The pictures are written; the game's own quit never ends the
+    # process, so it is stopped after a short moment.
+    for _ in $(seq 3); do
         [ -z "$(ours)" ] && break
         sleep 1
     done
