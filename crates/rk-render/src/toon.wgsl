@@ -698,13 +698,35 @@ fn aicomi_ease(x: f32) -> f32 {
     return min(x * x * (x * -2.0 + 3.0), 1.0);
 }
 
-// Unity's SampleSH9 (lines 1068-1080), not below zero.
+// The ambient light of AiComi's character maker (RenderSettings Trilight,
+// intensity 1.3, sky (0.251, 0.360, 0.502), equator 0.49, ground (0.502,
+// 0.347, 0.251)), as the running game hands it to shaders: its ambient
+// probe from a capture (maker.views.json, globals.ambient_probe) through
+// modshader::sh_constants. Studio scenes have no ambient light, as in
+// CharaStudio; the AiComi skin needs one, so it lights with the maker's.
+const AICOMI_MAKER_SH = array<vec4<f32>, 7>(
+    vec4<f32>(0.0, -0.04479601, 0.0, 0.177407414),
+    vec4<f32>(0.0, 0.002058128, 0.0, 0.165471919),
+    vec4<f32>(0.0, 0.04479601, 0.0, 0.177407425),
+    vec4<f32>(0.0, 0.0, 0.0111463665, 0.0),
+    vec4<f32>(0.0, 0.0, 0.015985083, 0.0),
+    vec4<f32>(0.0, 0.0, 0.0111463665, 0.0),
+    vec4<f32>(0.011146376, 0.015985094, 0.011146376, 1.0),
+);
+
+// Unity's SampleSH9 (lines 1068-1080), not below zero. A scene without
+// ambient light (every value 0) gets the maker's.
 fn aicomi_ambient(n: vec3<f32>) -> vec3<f32> {
+    var sh = array<vec4<f32>, 7>(g.sh[0], g.sh[1], g.sh[2], g.sh[3], g.sh[4], g.sh[5], g.sh[6]);
+    let given = abs(g.sh[0]) + abs(g.sh[1]) + abs(g.sh[2]) + abs(g.sh[3]) + abs(g.sh[4]) + abs(g.sh[5]) + abs(vec4<f32>(g.sh[6].xyz, 0.0));
+    if (given.x + given.y + given.z + given.w == 0.0) {
+        sh = AICOMI_MAKER_SH;
+    }
     let v = vec4<f32>(n, 1.0);
     let b = n.yzzx * n.xyzz;
     let c = n.x * n.x - n.y * n.y;
-    let l1 = vec3<f32>(dot(g.sh[0], v), dot(g.sh[1], v), dot(g.sh[2], v));
-    let l2 = vec3<f32>(dot(g.sh[3], b), dot(g.sh[4], b), dot(g.sh[5], b)) + g.sh[6].rgb * c;
+    let l1 = vec3<f32>(dot(sh[0], v), dot(sh[1], v), dot(sh[2], v));
+    let l2 = vec3<f32>(dot(sh[3], b), dot(sh[4], b), dot(sh[5], b)) + sh[6].rgb * c;
     return max(l1 + l2, vec3<f32>(0.0));
 }
 
