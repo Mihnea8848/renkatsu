@@ -2413,6 +2413,13 @@ impl Scene {
                     changed = true;
                 }
             }
+            // A gateway follows the scene it leads to.
+            if let Content::Flag { to_scene, .. } = &mut object.content {
+                if let Some(new) = to(to_scene) {
+                    *to_scene = new;
+                    changed = true;
+                }
+            }
         }
         for card in self.sequence.tracks.iter_mut().flat_map(|t| &mut t.cards) {
             if let Some(file) = card.clip.file.as_mut() {

@@ -787,7 +787,10 @@ impl State {
             A::Maximise => self.maximised = !self.maximised,
             A::ViewportTools => self.overlays_hidden = !self.overlays_hidden,
             A::ObjectIcons => self.icons_hidden = !self.icons_hidden,
-            A::FlagSpaces => self.flag_spaces = !self.flag_spaces,
+            A::FlagSpaces => {
+                self.settings.flag_spaces = !self.settings.flag_spaces;
+                self.settings_changed = true;
+            }
             A::ModeTools => self.palette_open = !self.palette_open,
             A::ShowInputs => {
                 self.settings.show_inputs = !self.settings.show_inputs;

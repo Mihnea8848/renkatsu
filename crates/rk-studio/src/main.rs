@@ -50,6 +50,7 @@ mod poses;
 mod preferences;
 mod profile;
 mod project;
+mod project_settings;
 mod properties;
 mod scene;
 mod scene_keys;
@@ -223,6 +224,9 @@ struct Cli {
     /// Every flag's space shows faintly.
     #[arg(long)]
     flag_spaces: bool,
+    /// The Project Settings window opens, laid out one of three ways.
+    #[arg(long, value_enum)]
+    project_settings: Option<project_settings::SettingsLook>,
     /// Start with the viewport taking the whole window.
     #[arg(long)]
     maximised: bool,
@@ -782,7 +786,11 @@ impl Studio {
             .with_context(|| format!("unknown mode {:?}", cli.mode))?;
         state.palette_open = cli.palette_open;
         state.overlays_hidden = cli.overlays_hidden;
-        state.flag_spaces = cli.flag_spaces;
+        state.settings.flag_spaces |= cli.flag_spaces;
+        if let Some(look) = cli.project_settings {
+            project_settings::set_look(look);
+            state.project_settings_open = true;
+        }
         state.maximised = cli.maximised;
         if cli.rail_icons {
             state.rail = Rail::Icons;
@@ -1364,6 +1372,7 @@ impl eframe::App for Studio {
         }
 
         preferences::show(ctx, &k, &mut self.state);
+        project_settings::show(ctx, &k, &mut self.state);
         shortcuts::show(ctx, &k, &mut self.state);
         about::show(ctx, &k, &mut self.state);
         packages::show(ctx, &k, &mut self.state);

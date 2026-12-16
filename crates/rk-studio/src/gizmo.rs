@@ -1851,7 +1851,11 @@ fn draw_flag_spaces(p: &egui::Painter, k: &Look, st: &State, view: &View) {
             continue;
         };
         let selected = st.doc.is_selected(o.id);
-        if !flag.has_shape() || *shape == FlagShape::Point || !scene.shown(o.id) || !(selected || st.flag_spaces) {
+        if !flag.has_shape()
+            || *shape == FlagShape::Point
+            || !scene.shown(o.id)
+            || !(selected || st.settings.flag_spaces)
+        {
             continue;
         }
         // The same blue and width as the outline of a selected character.

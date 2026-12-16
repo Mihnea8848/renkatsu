@@ -41,6 +41,7 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
         ui.label(RichText::new("Viewport").font(k.bold(k.d.text)).color(t.text_bright));
         ui.add_space(4.0);
         ui.checkbox(&mut st.settings.smooth_edges, "Smooth edges");
+        ui.checkbox(&mut st.settings.flag_spaces, "Show all flag spaces");
         ui.add_space(4.0);
         ui.label("Frame rate");
         for rate in FrameRate::ALL {

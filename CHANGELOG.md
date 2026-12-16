@@ -10,7 +10,11 @@ A project now holds many scenes. The open scene's name at the start of the viewp
 
 ### Flags
 
-Flags mark the places a game uses: Player start, Hotspot, Action spot, Gateway, Trigger area and Camera spot, all in Add, Flags. They show only in the editor, as an icon. A selected hotspot, gateway or trigger area also shows its box or sphere in the selection's blue; View, Flag spaces (Alt+H) shows all of them faintly. Properties sets what each kind needs: a hotspot's caption and mark, the scene and flag a gateway leads to, whether a trigger area acts once, a camera spot's lens. Timeline markers now have a kind too: Cue, Section, Loop or Signal, set from the marker's right-click menu.
+Flags mark the places a game uses: Player start, Hotspot, Action spot, Gateway, Trigger area and Camera spot, all in Add, Flags. They show only in the editor, as an icon. A selected hotspot, gateway or trigger area also shows its box or sphere in the selection's blue; View, Flag spaces (Alt+H) or Preferences shows all of them faintly, and the choice is kept. Properties sets what each kind needs: a hotspot's caption and mark, the scene and flag a gateway leads to, whether a trigger area acts once, a camera spot's lens. Timeline markers now have a kind too: Cue, Section, Loop or Signal, set from the marker's right-click menu.
+
+### Project Settings
+
+Edit, Project Settings sets how the project plays as a game: its version, save folder and start scene, the window's size and full screen, text speed and volumes, and whether zipmods are copied without asking. They are kept in the project file, apart from Preferences, which stay the user's own. The start scene follows its file when it is renamed or moved in Content, and so do gateways.
 
 ## 0.4.2 - 2026-12-08
 

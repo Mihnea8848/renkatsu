@@ -127,6 +127,61 @@ pub struct ProjectFile {
     pub thumbnail: Option<String>,
     #[serde(default)]
     pub characters: Vec<Character>,
+    /// How the project plays as a game: its project settings.
+    #[serde(default)]
+    pub game: GameSettings,
+}
+
+/// How a project plays as a game, set in the Project Settings window.
+/// What the game's own settings menu changes is the player's, kept in
+/// the save folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GameSettings {
+    /// The game's version, as its players see it.
+    pub version: String,
+    /// The name of the folder the game's saves go in; set once, as saves
+    /// stay where it points.
+    pub save_folder: String,
+    /// The scene the game starts in, relative to the project; empty for
+    /// the scene open when the project was made.
+    pub start_scene: String,
+    /// The window's size in pixels, and whether it starts full screen.
+    pub window: [u32; 2],
+    pub fullscreen: bool,
+    /// How fast text shows, in characters a second; 0 shows it whole.
+    pub text_speed: u32,
+    /// The starting volumes of music, sounds and voices, in percent.
+    pub volumes: [u32; 3],
+}
+
+impl Default for GameSettings {
+    fn default() -> GameSettings {
+        GameSettings {
+            version: "1.0".to_owned(),
+            save_folder: String::new(),
+            start_scene: String::new(),
+            window: [1920, 1080],
+            fullscreen: false,
+            text_speed: 40,
+            volumes: [80, 80, 100],
+        }
+    }
+}
+
+/// A folder name made from a project's name: its letters and digits,
+/// lower case, words joined by dashes.
+pub fn folder_name(name: &str) -> String {
+    let words: Vec<String> = name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    if words.is_empty() {
+        "game".to_owned()
+    } else {
+        words.join("-")
+    }
 }
 
 /// What a scene file holds: the format's version, then the scene.
@@ -378,6 +433,7 @@ impl Project {
                 icon: None,
                 thumbnail: None,
                 characters: Vec::new(),
+                game: GameSettings::default(),
             },
         }
     }
@@ -407,6 +463,10 @@ impl Project {
                 icon: None,
                 thumbnail: None,
                 characters: Vec::new(),
+                game: GameSettings {
+                    save_folder: folder_name(name),
+                    ..GameSettings::default()
+                },
             },
         };
         project.save()?;
@@ -446,10 +506,11 @@ impl Project {
                 file.format
             );
         }
-        let project = Project {
+        let mut project = Project {
             root: root.to_owned(),
             file,
         };
+        project.settle_game();
         project.adopt_old_links();
         let (scene, note) = match project.load_scene() {
             Ok(scene) => (scene, None),
@@ -512,6 +573,10 @@ impl Project {
         }
         if let Some(new) = to(&self.file.scene) {
             self.file.scene = new;
+            changed = true;
+        }
+        if let Some(new) = to(&self.file.game.start_scene) {
+            self.file.game.start_scene = new;
             changed = true;
         }
         if let Some(new) = self.file.icon.as_deref().and_then(to) {
@@ -671,6 +736,19 @@ impl Project {
             .unwrap_or_default()
     }
 
+    /// Fills the game settings a project made before them lacks: the save
+    /// folder from its name, and the scene it starts in. They are written
+    /// with the project's next save.
+    fn settle_game(&mut self) {
+        let game = &mut self.file.game;
+        if game.save_folder.is_empty() {
+            game.save_folder = folder_name(&self.file.name);
+        }
+        if game.start_scene.is_empty() {
+            game.start_scene = self.file.scene.clone();
+        }
+    }
+
     /// The name a scene goes by: its file's name without the extension.
     pub fn scene_name(relative: &str) -> &str {
         let leaf = relative.rsplit('/').next().unwrap_or(relative);
@@ -692,6 +770,7 @@ impl Project {
     pub fn open_scene(&mut self, relative: &str) -> Result<Scene> {
         let scene = self.read_scene_at(relative)?;
         self.file.scene = relative.to_owned();
+        self.settle_game();
         self.save()?;
         Ok(scene)
     }
@@ -753,6 +832,7 @@ impl Project {
             self.file.scene = relative(SCENES, &format!("{}.{SCENE_EXTENSION}", file_name(&scene.name)));
         }
         let mut old = None;
+        let before = self.file.scene.clone();
         let current = Path::new(&self.file.scene);
         if current
             .extension()
@@ -764,6 +844,10 @@ impl Project {
                 self.file.scene = moved.to_string_lossy().replace('\\', "/");
             }
         }
+        if self.file.game.start_scene == before {
+            self.file.game.start_scene = self.file.scene.clone();
+        }
+        self.settle_game();
         let path = self.root.join(&self.file.scene);
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -1377,6 +1461,52 @@ mod tests {
         let listed: Vec<String> = opened.characters().into_iter().map(|c| c.file).collect();
         assert_eq!(listed, ["Characters/Cast/Anna B.png"]);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_project_keeps_its_game_settings() {
+        assert_eq!(folder_name("Hero's Harem Guild 2"), "hero-s-harem-guild-2");
+        assert_eq!(folder_name("  !! "), "game");
+        let home = scratch("game-settings");
+        let root = home.join("Shrine");
+        let mut project = Project::create(&root, "Shrine Days").unwrap();
+        assert_eq!(project.file.game.save_folder, "shrine-days");
+        project.new_scene("Hall").unwrap();
+        project.file.game.window = [1280, 720];
+        project.file.game.text_speed = 0;
+        project.save().unwrap();
+        let text = std::fs::read_to_string(project.path()).unwrap();
+        assert!(text.contains("[game]"), "{text}");
+        // Made before game settings, as the project here: no start yet.
+        project.file.game.start_scene.clear();
+        project.save().unwrap();
+        let (read, _, _) = Project::open(&root).unwrap();
+        assert_eq!(read.file.game.window, [1280, 720]);
+        assert_eq!(read.file.game.text_speed, 0);
+        // Made before game settings, it starts in the scene it opens with.
+        assert_eq!(read.file.game.start_scene, "Scenes/Hall.rkscene");
+        // The start scene follows it when renamed in Content, and so does
+        // a gateway that leads to it.
+        let mut read = read;
+        let mut square = read.read_scene_at("Scenes/Hall.rkscene").unwrap();
+        let mut gateway = crate::scene::Content::flag(crate::scene::FlagKind::Gateway);
+        if let crate::scene::Content::Flag { to_scene, .. } = &mut gateway {
+            *to_scene = "Scenes/Hall.rkscene".to_owned();
+        }
+        square.add("Back", gateway, None);
+        read.save_scene(&square).unwrap();
+        crate::content::rename(&mut read, "Scenes/Hall.rkscene", "Great hall").unwrap();
+        assert_eq!(read.file.game.start_scene, "Scenes/Great hall.rkscene");
+        let moved = read.read_scene_at("Scenes/Great hall.rkscene").unwrap();
+        assert!(moved.objects().iter().any(|o| matches!(
+            &o.content,
+            crate::scene::Content::Flag { to_scene, .. } if to_scene == "Scenes/Great hall.rkscene"
+        )));
+        // A project file without them reads with the defaults.
+        let old = text.split("[game]").next().unwrap().to_owned();
+        let old = old.split("\n[[characters]]").next().unwrap();
+        let file: ProjectFile = toml::from_str(old).unwrap();
+        assert_eq!(file.game, GameSettings::default());
     }
 
     #[test]

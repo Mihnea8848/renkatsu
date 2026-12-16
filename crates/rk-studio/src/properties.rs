@@ -4313,7 +4313,7 @@ const FRAME_GAP: f32 = 6.0;
 const NAME_LEFT: f32 = 16.0;
 
 /// The header of a section; returns whether the section is open.
-fn section(ui: &mut Ui, k: &Look, st: &mut State, index: usize, title: &str) -> bool {
+pub(crate) fn section(ui: &mut Ui, k: &Look, st: &mut State, index: usize, title: &str) -> bool {
     section_header(ui, k, st, index, title).0
 }
 
@@ -4398,7 +4398,7 @@ fn section_switch(ui: &mut Ui, k: &Look, st: &mut State, index: usize, title: &s
 
 /// The end of an open section: space under its rows, and the frame
 /// around all of it.
-fn section_end(ui: &mut Ui, k: &Look) {
+pub(crate) fn section_end(ui: &mut Ui, k: &Look) {
     ui.data_mut(|d| d.remove_temp::<String>(Id::new(SECTION_TITLE)));
     if !searched(ui).is_empty() {
         return;
@@ -4532,7 +4532,7 @@ fn value_span(width: f32) -> (f32, f32) {
 /// One property: its name in the left column, and `add` drawing the value
 /// into the rectangle of the right column. `off` greys the value and takes
 /// it out of use, and is what the pointer is told about why.
-fn row(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, add: impl FnOnce(&mut Ui, Rect)) {
+pub(crate) fn row(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, add: impl FnOnce(&mut Ui, Rect)) {
     sized_row(ui, k, name, off, 0.0, add);
 }
 

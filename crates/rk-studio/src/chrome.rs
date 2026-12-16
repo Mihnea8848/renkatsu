@@ -709,6 +709,11 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
             }
         }
         ui.separator();
+        let project = !st.project.is_none();
+        if ui.add_enabled(project, egui::Button::new("Project Settings")).clicked() {
+            st.project_settings_open = true;
+            ui.close();
+        }
         if item(ui, "Preferences", &st.keys.text(Action::Preferences)).clicked() {
             st.preferences_open = true;
             ui.close();
@@ -737,8 +742,8 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
         if widgets::check_item(ui, k, !st.icons_hidden, "Object icons", &icons).clicked() {
             st.icons_hidden = !st.icons_hidden;
         }
-        if widgets::check_item(ui, k, st.flag_spaces, "Flag spaces", &spaces).clicked() {
-            st.flag_spaces = !st.flag_spaces;
+        if widgets::check_item(ui, k, st.settings.flag_spaces, "Flag spaces", &spaces).clicked() {
+            st.act(Action::FlagSpaces, ui.ctx());
         }
         ui.separator();
         if widgets::check_item(ui, k, st.palette_open, "Mode tools", &palette).clicked() {

@@ -2937,7 +2937,7 @@ fn empty_menu(ui: &mut Ui, k: &Look, st: &mut State, ctx: &egui::Context) -> Opt
             st.act(Action::ObjectIcons, ctx);
             ui.close();
         }
-        let spaces = st.flag_spaces;
+        let spaces = st.settings.flag_spaces;
         if widgets::check_item(ui, k, spaces, "Flag spaces", &st.keys.text(Action::FlagSpaces)).clicked() {
             st.act(Action::FlagSpaces, ctx);
             ui.close();

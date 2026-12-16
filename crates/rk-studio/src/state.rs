@@ -537,8 +537,6 @@ pub struct State {
     /// The floating icons of lights and cameras are hidden (and
     /// not picked in the viewport).
     pub icons_hidden: bool,
-    /// Every flag's box or sphere shows faintly, not only the selected.
-    pub flag_spaces: bool,
     /// The viewport takes the place of all docked panels.
     pub maximised: bool,
     /// Index into `modes::TOOLS`.
@@ -570,7 +568,7 @@ pub struct State {
     audio_at: Option<f64>,
 
     /// Properties sections that are open.
-    pub sections: [bool; 26],
+    pub sections: [bool; 30],
     /// Expression presets: Renkatsu's own, then the plugins' from the game
     /// folder under each plugin's name; read when first shown.
     pub expressions: Option<(Vec<Preset>, Vec<PresetGroup>)>,
@@ -616,6 +614,9 @@ pub struct State {
     /// Whether the window waits for the display, as chosen when it opened.
     pub vsync_at_start: bool,
     pub preferences_open: bool,
+    /// The Project Settings window is open, at its page.
+    pub project_settings_open: bool,
+    pub project_settings_page: usize,
     /// The keys of every action: the defaults with the user's changes.
     pub keys: crate::keymap::Keymap,
     pub shortcuts_open: bool,
@@ -1103,7 +1104,6 @@ impl State {
             rail: Rail::Named,
             overlays_hidden: false,
             icons_hidden: false,
-            flag_spaces: false,
             maximised: false,
             tool: 0,
             snap: true,
@@ -1121,7 +1121,7 @@ impl State {
             expression_name: String::new(),
             sections: [
                 true, true, true, false, true, true, true, true, true, true, true, true, true, true, true, true, true,
-                true, true, true, true, false, true, true, true, true,
+                true, true, true, true, false, true, true, true, true, true, true, true, true,
             ],
             property_tab: 0,
             profiles: Default::default(),
@@ -1143,6 +1143,8 @@ impl State {
             settings: Default::default(),
             vsync_at_start: true,
             preferences_open: false,
+            project_settings_open: false,
+            project_settings_page: 0,
             keys: Default::default(),
             shortcuts_open: false,
             about_open: false,
@@ -1784,6 +1786,7 @@ impl State {
         self.adopt(Project::none(), Scene::new());
         self.modal = None;
         self.preferences_open = false;
+        self.project_settings_open = false;
         self.packages.browser = None;
         let mut selector = Selector::new(&self.settings);
         selector.eager = self.scripted;
