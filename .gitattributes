@@ -1,0 +1,4 @@
+# Shell scripts and the files they read keep Unix line ends, also when
+# Windows checks them out.
+*.sh text eol=lf
+tools/python/python.toml text eol=lf

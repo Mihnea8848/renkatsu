@@ -1,0 +1,17 @@
+# The Python that Renkatsu embeds: python-build-standalone's build of
+# CPython (https://github.com/astral-sh/python-build-standalone).
+#
+# Ren'Py 8.4 to 8.6 need Python 3.12.8 or newer and older than 3.13, so
+# the story scripts get the same. To move to another Python, change this
+# file only, then run tools/python/fetch.sh again.
+
+version = "3.12.16"
+release = "20261215"
+
+[linux-x86_64]
+asset = "cpython-3.12.16+20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+sha256 = "482ab7e324d42b0701f9ae88a8a86e9591b84a9a89d69e91d760796474609aad"
+
+[windows-x86_64]
+asset = "cpython-3.12.16+20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz"
+sha256 = "51ce1061f62891598a63d3adefd55d4e6381ac82f2d2dbc7fe352511789831da"

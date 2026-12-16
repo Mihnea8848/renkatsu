@@ -11,3 +11,4 @@ notes/
 
 # the app icon is ours, unlike the pictures above
 !/packaging/renkatsu.png
+/.python/
