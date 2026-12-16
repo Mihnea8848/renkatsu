@@ -17,10 +17,27 @@ pub enum AicomiCmd {
     /// Build a card's character and compare its bones with the capture
     /// plugin's dump of the game's (`<name>.shapes.json`, `card_bones`).
     Bones { card: String, dump: PathBuf },
+    /// Render a card with the camera of each view of an AiComi capture
+    /// (tools/aicomi-capture) and write the game's picture, ours and their
+    /// difference side by side, with the match per view.
+    Reference {
+        card: String,
+        /// The capture's .json file.
+        capture: PathBuf,
+        #[arg(short, long, default_value = "aicomi-reference.png")]
+        out: PathBuf,
+        /// Compare with the game's finished pictures (`.game.png`) instead
+        /// of the ones without post-processing (`.nopost.png`).
+        #[arg(long)]
+        post: bool,
+    },
     /// The skeleton's bones as the prefabs place them, before any slider,
     /// as JSON (name: position, euler angles, scale), for
     /// tools/gen_aicomi_shape_rules.py.
     Rest { card: String },
+    /// Write a TextAsset of the install to a file, by bundle path relative
+    /// to lib and asset name.
+    Text { bundle: String, name: String, out: PathBuf },
 }
 
 pub fn open() -> Result<Install> {
@@ -64,6 +81,13 @@ pub fn run(cmd: AicomiCmd) -> Result<()> {
                 println!("warning: {w}");
             }
         }
+        AicomiCmd::Reference {
+            card,
+            capture,
+            out,
+            post,
+        } => reference(&install, &card, &capture, &out, post)?,
+        AicomiCmd::Text { bundle, name, out } => std::fs::write(out, install.text(&bundle, &name)?)?,
         AicomiCmd::Rest { card } => {
             let c = install.card(&card)?;
             let opts = aicomi::Options {
@@ -137,5 +161,104 @@ pub fn run(cmd: AicomiCmd) -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+const GAP: u32 = 6;
+
+fn reference(
+    install: &Install,
+    card: &str,
+    capture: &std::path::Path,
+    out: &std::path::Path,
+    post: bool,
+) -> Result<()> {
+    use rk_render::{load_png, save_png, Environment, Renderer};
+    let c = install.card(card)?;
+    let mut chara = aicomi::build(install, &c, &Default::default())?;
+    for w in &chara.warnings {
+        println!("warning: {w}");
+    }
+    // The capture holds the maker's pose 0 (`cus_pose_f` row 0, state
+    // f_pose_00_01 of custom_pose_f) at its first frame.
+    let motion = rk_chara::motion::load(
+        &install.game,
+        "custom/animation/f/000.unity3d",
+        "custom_pose_f",
+        "f_pose_00_01",
+        None,
+        &chara.parameters,
+    )?;
+    let bound = motion.bind(&rk_chara::motion::Skeleton::of(&chara.scene, chara.animator));
+    println!(
+        "pose: {} bone properties, {} curves without a bone",
+        bound.tracks(),
+        bound.unbound
+    );
+    bound.apply(&mut chara.scene, 0.0);
+    let cap = crate::reference::Capture::parse(&std::fs::read_to_string(capture)?)?;
+    let (w, h) = (cap.width, cap.height);
+    let draws = chara.scene.pose();
+    let mut renderer = Renderer::new()?;
+    let env = Environment {
+        light_dir: cap.light_dir,
+        light_intensity: cap.light_intensity,
+        ..Default::default()
+    };
+    let back = cap.background.map(f64::from);
+    let back8 = [0, 1, 2].map(|c| (cap.background[c] * 255.0 + 0.5) as u8);
+    let kind = if post { "game" } else { "nopost" };
+    let mut total = (0.0, 0usize);
+    for (view, (name, camera)) in cap.views.iter().enumerate() {
+        let env = match cap.view_lights.get(view).copied().flatten() {
+            Some(dir) => Environment {
+                light_dir: Some(dir),
+                ..env.clone()
+            },
+            None => env.clone(),
+        };
+        let picture = capture.with_extension(format!("{name}.{kind}.png"));
+        let (gw, gh, game) = load_png(&std::fs::read(&picture).with_context(|| picture.display().to_string())?)?;
+        if (gw, gh) != (w, h) {
+            anyhow::bail!("{} is {gw}x{gh}, the capture says {w}x{h}", picture.display());
+        }
+        let ours = renderer.render(&draws, camera, &env, w, h, back)?;
+        let diff = crate::reference::difference(&game, &ours, back8);
+        let sheet_w = 3 * w + 4 * GAP;
+        let sheet_h = h + 2 * GAP;
+        let mut sheet = [40u8, 40, 46, 255].repeat((sheet_w * sheet_h) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) as usize;
+                let d = (diff.map[i] as u32 * 4).min(255) as u8;
+                let panels = [
+                    [game[i * 4], game[i * 4 + 1], game[i * 4 + 2], 255],
+                    [ours[i * 4], ours[i * 4 + 1], ours[i * 4 + 2], 255],
+                    [255, 255 - d, 255 - d, 255],
+                ];
+                for (n, px) in panels.iter().enumerate() {
+                    let o = (((GAP + y) * sheet_w + GAP + n as u32 * (w + GAP) + x) * 4) as usize;
+                    sheet[o..o + 4].copy_from_slice(px);
+                }
+            }
+        }
+        let stem = out.file_stem().unwrap_or_default().to_string_lossy();
+        let file = out.with_file_name(format!("{stem}-{name}.png"));
+        save_png(&file, sheet_w, sheet_h, &sheet)?;
+        println!(
+            "{name}: match {:.1}% (mean {:.1} of 255), outline mismatch {:.1}% -> {}",
+            crate::ui::match_percent(diff.mean),
+            diff.mean,
+            100.0 * diff.outline_mismatch,
+            file.display()
+        );
+        total.0 += diff.mean;
+        total.1 += 1;
+    }
+    let mean = total.0 / total.1.max(1) as f32;
+    println!(
+        "all views: match {:.1}% (mean {mean:.1} of 255)",
+        crate::ui::match_percent(mean)
+    );
     Ok(())
 }

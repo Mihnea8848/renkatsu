@@ -299,11 +299,20 @@ impl Mesh {
                 dim: (c.i64("dimension").unwrap_or(0) & 0xf) as usize,
             })
             .collect();
-        // Legacy (pre-2017) vertex formats: float, half, colour byte, byte, u32.
-        let fmt_size = |f: u8| match f {
-            0 | 4 => 4,
-            1 => 2,
-            _ => 1,
+        // Unity 2019 and later have 14 channels (position, normal, tangent,
+        // colour, uv0..uv7, blend weights, blend indices) and the
+        // `VertexFormat` enum: Float, Float16, UNorm8, SNorm8, UNorm16,
+        // SNorm16, UInt8, SInt8, UInt16, SInt16, UInt32, SInt32. Before 2017
+        // there were 8 channels (position, normal, colour, uv0..uv3,
+        // tangent) and the formats float, half, colour byte, byte, u32.
+        let modern = chans.len() >= 14;
+        let fmt_size = |f: u8| match (modern, f) {
+            (false, 0 | 4) => 4,
+            (false, 1) => 2,
+            (false, _) => 1,
+            (true, 0 | 10 | 11) => 4,
+            (true, 1 | 4 | 5 | 8 | 9) => 2,
+            (true, _) => 1,
         };
         let stream_count = chans
             .iter()
@@ -332,12 +341,24 @@ impl Mesh {
                 let mut val = [0.0, 0.0, 0.0, default_w];
                 for (k, slot) in val.iter_mut().enumerate().take(c.dim.min(want)) {
                     let b = &raw[k * size..(k + 1) * size];
-                    *slot = match c.format {
-                        0 => f32::from_le_bytes(b.try_into().unwrap()),
-                        1 => half_to_f32(u16::from_le_bytes(b.try_into().unwrap())),
-                        2 => b[0] as f32 / 255.0,
-                        3 => b[0] as f32,
-                        _ => u32::from_le_bytes(b.try_into().unwrap()) as f32,
+                    *slot = match (modern, c.format) {
+                        (false, 0) => f32::from_le_bytes(b.try_into().unwrap()),
+                        (false, 1) => half_to_f32(u16::from_le_bytes(b.try_into().unwrap())),
+                        (false, 2) => b[0] as f32 / 255.0,
+                        (false, 3) => b[0] as f32,
+                        (false, _) => u32::from_le_bytes(b.try_into().unwrap()) as f32,
+                        (true, 0) => f32::from_le_bytes(b.try_into().unwrap()),
+                        (true, 1) => half_to_f32(u16::from_le_bytes(b.try_into().unwrap())),
+                        (true, 2) => b[0] as f32 / 255.0,
+                        (true, 3) => (b[0] as i8 as f32 / 127.0).max(-1.0),
+                        (true, 4) => u16::from_le_bytes(b.try_into().unwrap()) as f32 / 65535.0,
+                        (true, 5) => (i16::from_le_bytes(b.try_into().unwrap()) as f32 / 32767.0).max(-1.0),
+                        (true, 6) => b[0] as f32,
+                        (true, 7) => b[0] as i8 as f32,
+                        (true, 8) => u16::from_le_bytes(b.try_into().unwrap()) as f32,
+                        (true, 9) => i16::from_le_bytes(b.try_into().unwrap()) as f32,
+                        (true, 10) => u32::from_le_bytes(b.try_into().unwrap()) as f32,
+                        (true, _) => i32::from_le_bytes(b.try_into().unwrap()) as f32,
                     };
                 }
                 out.push(val);
@@ -346,18 +367,44 @@ impl Mesh {
         };
         let v3 = |v: Vec<[f32; 4]>| v.into_iter().map(|a| [a[0], a[1], a[2]]).collect::<Vec<_>>();
         let v2 = |v: Vec<[f32; 4]>| v.into_iter().map(|a| [a[0], a[1]]).collect::<Vec<_>>();
-        // Channel order: position, normal, colour, uv0..uv3, tangent.
+        let mut weights = None;
+        let mut indices = None;
         for (i, c) in chans.iter().enumerate() {
             if c.dim == 0 {
                 continue;
             }
-            match i {
-                0 => m.positions = v3(read(c, 3, 0.0)?),
-                1 => m.normals = v3(read(c, 3, 0.0)?),
-                2 => m.colors = read(c, 4, 1.0)?,
-                3..=6 => m.uv[i - 3] = v2(read(c, 2, 0.0)?),
-                7 => m.tangents = read(c, 4, 1.0)?,
+            match (modern, i) {
+                (_, 0) => m.positions = v3(read(c, 3, 0.0)?),
+                (_, 1) => m.normals = v3(read(c, 3, 0.0)?),
+                (false, 2) | (true, 3) => m.colors = read(c, 4, 1.0)?,
+                (false, 3..=6) => m.uv[i - 3] = v2(read(c, 2, 0.0)?),
+                (true, 4..=7) => m.uv[i - 4] = v2(read(c, 2, 0.0)?),
+                (false, 7) | (true, 2) => m.tangents = read(c, 4, 1.0)?,
+                (true, 12) => weights = Some((c.dim, read(c, 4, 0.0)?)),
+                (true, 13) => indices = Some(read(c, 4, 0.0)?),
                 _ => {}
+            }
+        }
+        // Skin weights in the vertex data (Unity 2019 and later). With
+        // fewer weights than indices, the last weight is what the others
+        // leave of 1; one bone and no weights means a weight of 1.
+        if let Some(indices) = indices {
+            let (dim, weights) = weights.unwrap_or((0, vec![[0.0; 4]; indices.len()]));
+            for (b, w) in indices.iter().zip(&weights) {
+                let mut bw = BoneWeight::default();
+                let mut left: f32 = 1.0;
+                for k in 0..4 {
+                    bw.bones[k] = b[k] as u32;
+                    bw.weights[k] = if k < dim {
+                        w[k]
+                    } else if k == dim {
+                        left.max(0.0)
+                    } else {
+                        0.0
+                    };
+                    left -= bw.weights[k];
+                }
+                m.skin.push(bw);
             }
         }
 

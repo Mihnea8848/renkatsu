@@ -148,6 +148,8 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
             category::BO_HAIR_S,
             category::BO_HAIR_O,
         ];
+        // The game parents hair under the head's cf_J_FaceUp_ty.
+        let hair_parent = head_bones.get("cf_J_FaceUp_ty").copied().unwrap_or(top);
         for (slot, part) in parts_of(&coord.hair).iter().enumerate().take(4) {
             let Some(id) = id_of(part).filter(|&id| id != 0 || slot < 2) else {
                 continue;
@@ -158,7 +160,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                 install,
                 hair_cats[slot],
                 id,
-                top,
+                hair_parent,
                 Part::Hair(slot as u8),
                 &all,
                 hips,
@@ -181,7 +183,30 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                 );
             }
         }
+        // Hand nails (`HumanDataBodyMakeup.nailInfo`); the foot nails are
+        // part of the body.
+        if let Some(id) = map_get(&coord.body_makeup, "nailInfo")
+            .and_then(|n| map_get(n, "ID"))
+            .and_then(Value::as_i64)
+        {
+            let part = Part::Body;
+            load_item(
+                &mut loader,
+                &mut scene,
+                install,
+                category::BO_NAIL,
+                id as i32,
+                top,
+                part,
+                &all,
+                hips,
+            );
+        }
+        for (slot, acc) in parts_of(&coord.accessory).iter().enumerate() {
+            accessory(&mut loader, &mut scene, install, slot, acc, &all, hips);
+        }
     }
+    hide_unshown(&mut scene);
 
     let warnings = std::mem::take(&mut loader.warnings);
     let skeleton: std::collections::HashSet<usize> = scene
@@ -194,6 +219,166 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     Ok(Character::from_parts(scene, top, anim.root, bones, warnings))
 }
 
+/// Renderers the game keeps switched off on a character as the maker shows
+/// it (read from the renderers of a capture's `dump`): the male parts, the
+/// condom, the mosaic, the silhouettes (layer 7, which the maker's camera
+/// does not draw), the body's own tongue (the head's is drawn), tears, the
+/// gag eyes, the second set of teeth (`doubleTooth` off), and the clothes'
+/// half-undressed meshes (`_b`, `rendNormal01` holds both states).
+fn hide_unshown(scene: &mut Scene) {
+    const OFF: [&str; 12] = [
+        "o_dan_f",
+        "o_dankon",
+        "o_gomu",
+        "mnpa",
+        "mnpb",
+        "o_tang",
+        "cf_O_namida_L",
+        "cf_O_namida_M",
+        "cf_O_namida_S",
+        "cf_O_gag_eye_00",
+        "cf_O_gag_eye_01",
+        "cf_O_canine",
+    ];
+    for r in &mut scene.renderers {
+        let half = matches!(r.part, Part::Clothes(_)) && r.name.ends_with("_b");
+        if OFF.contains(&r.name.as_str()) || r.name.starts_with("n_") || half {
+            r.enabled = false;
+        }
+    }
+}
+
+/// `ChaAccessoryDefine.AccessoryParentKey`, by value (from the game's
+/// interop assembly); 0 is none and 1 the root bone.
+const PARENT_KEYS: [&str; 56] = [
+    "",
+    "",
+    "a_n_hair_pony",
+    "a_n_hair_twin_L",
+    "a_n_hair_twin_R",
+    "a_n_hair_pin",
+    "a_n_hair_pin_R",
+    "a_n_headtop",
+    "a_n_head",
+    "a_n_headflont",
+    "a_n_headside",
+    "a_n_earrings_L",
+    "a_n_earrings_R",
+    "a_n_megane",
+    "a_n_nose",
+    "a_n_mouth",
+    "a_n_neck",
+    "a_n_bust_f",
+    "a_n_bust",
+    "a_n_nip_L",
+    "a_n_nip_R",
+    "a_n_back",
+    "a_n_back_L",
+    "a_n_back_R",
+    "a_n_waist",
+    "a_n_waist_f",
+    "a_n_waist_b",
+    "a_n_waist_L",
+    "a_n_waist_R",
+    "a_n_leg_L",
+    "a_n_knee_L",
+    "a_n_ankle_L",
+    "a_n_heel_L",
+    "a_n_leg_R",
+    "a_n_knee_R",
+    "a_n_ankle_R",
+    "a_n_heel_R",
+    "a_n_shoulder_L",
+    "a_n_arm_L",
+    "a_n_elbo_L",
+    "a_n_wrist_L",
+    "a_n_shoulder_R",
+    "a_n_arm_R",
+    "a_n_elbo_R",
+    "a_n_wrist_R",
+    "a_n_hand_L",
+    "a_n_ind_L",
+    "a_n_mid_L",
+    "a_n_ring_L",
+    "a_n_hand_R",
+    "a_n_ind_R",
+    "a_n_mid_R",
+    "a_n_ring_R",
+    "a_n_dan",
+    "a_n_kokan",
+    "a_n_ana",
+];
+
+/// One accessory slot (`HumanDataAccessory.PartsInfo`): the item of its
+/// category, hung on its parent point, moved by the slot's two corrections
+/// on the prefab's `N_move` and `N_move2`, as Koikatsu's accessories are.
+fn accessory(
+    loader: &mut Loader,
+    scene: &mut Scene,
+    install: &Install,
+    slot: usize,
+    acc: &Value,
+    bones: &HashMap<String, usize>,
+    hips: Option<usize>,
+) {
+    let int = |k: &str| map_get(acc, k).and_then(Value::as_i64).unwrap_or(0) as i32;
+    let (cat, id) = (int("type"), int("id"));
+    if cat == category::AO_NONE || cat == 0 {
+        return;
+    }
+    let Some(row) = install.lists.get(cat, id) else {
+        loader.warn(format!(
+            "accessory {slot}: item {id} of category {cat} is not in the lists"
+        ));
+        return;
+    };
+    let Some((ab, data)) = prefab(row) else { return };
+    let inst = match loader.load_prefab(scene, ab, data, None, None, Part::Accessory(slot as u16)) {
+        Ok(inst) => inst,
+        Err(e) => {
+            loader.warn(format!("accessory {slot}: {e:#}"));
+            return;
+        }
+    };
+    let key = PARENT_KEYS
+        .get(int("parentKeyType") as usize)
+        .copied()
+        .filter(|k| !k.is_empty())
+        .or_else(|| row.get(key::PARENT));
+    match key.and_then(|k| bones.get(k)) {
+        Some(&p) => scene.set_parent(inst.root, Some(p)),
+        None => loader.warn(format!("accessory {slot}: no parent point {key:?}")),
+    }
+    if scene.find(inst.root, "cf_j_root").is_some() {
+        assign_weights(scene, &inst, bones, "cf_j_root", hips);
+    }
+    // `addMove`: a [2, 3] array of position, rotation and scale, stored as
+    // its sizes and the six vectors in a row; positions in hundredths as
+    // Koikatsu's.
+    let moves = map_get(acc, "addMove")
+        .and_then(Value::as_array)
+        .and_then(|a| a.get(2))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let v3 = |i: usize| -> Option<glam::Vec3> {
+        let a = moves.get(i)?.as_array()?;
+        let f = |j: usize| a.get(j).and_then(Value::as_f64).unwrap_or(0.0) as f32;
+        Some(glam::Vec3::new(f(0), f(1), f(2)))
+    };
+    for (k, name) in ["N_move", "N_move2"].iter().enumerate() {
+        let (Some(node), Some(p), Some(r), Some(s)) =
+            (scene.find(inst.root, name), v3(k * 3), v3(k * 3 + 1), v3(k * 3 + 2))
+        else {
+            continue;
+        };
+        let local = &mut scene.nodes[node].local;
+        local.pos = p * 0.01;
+        local.rot = crate::scene::euler_deg(r.x, r.y, r.z);
+        local.scale = s;
+    }
+}
+
 /// Loads a list item's prefab and rebinds its skinned meshes.
 #[allow(clippy::too_many_arguments)]
 fn load_item(
@@ -202,7 +387,7 @@ fn load_item(
     install: &Install,
     cat: i32,
     id: i32,
-    top: usize,
+    parent: usize,
     part: Part,
     bones: &HashMap<String, usize>,
     hips: Option<usize>,
@@ -212,7 +397,7 @@ fn load_item(
         return;
     };
     let Some((ab, data)) = prefab(row) else { return };
-    match loader.load_prefab(scene, ab, data, None, Some(top), part) {
+    match loader.load_prefab(scene, ab, data, None, Some(parent), part) {
         Ok(inst) => {
             let top_bone = if scene.find(inst.root, "cf_j_root").is_some() {
                 "cf_j_root"

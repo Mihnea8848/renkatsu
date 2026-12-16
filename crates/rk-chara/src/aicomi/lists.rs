@@ -24,6 +24,7 @@ pub mod key {
     pub const MAIN_TEX02_AB: i32 = 36;
     pub const MAIN_TEX_AB: i32 = 37;
     pub const NAME: i32 = 42;
+    pub const PARENT: i32 = 57;
     pub const NORMAL_DATA: i32 = 44;
     pub const SHAPE_ANIME: i32 = 61;
     pub const SHAPE_ANIME_AB: i32 = 138;
@@ -173,6 +174,8 @@ pub mod category {
     pub const MT_EYEPIPIL: i32 = 417;
     pub const MT_EYELID: i32 = 418;
     pub const MT_RAMP: i32 = 432;
+    pub const BO_NAIL: i32 = 425;
+    pub const AO_NONE: i32 = 120;
 }
 
 #[cfg(test)]
