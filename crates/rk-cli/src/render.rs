@@ -73,8 +73,6 @@ pub struct Args<'a> {
     pub face: Option<&'a str>,
     /// KK_SkinEffects' levels, one digit an effect in its order.
     pub skin_effects: Option<&'a str>,
-    /// Where the light comes from, as `x,y,z`; `None` from the camera.
-    pub light: Option<&'a str>,
 }
 
 /// The colour behind the character when none is asked for.
@@ -325,7 +323,6 @@ pub fn render(a: Args) -> Result<()> {
             ..Default::default()
         },
         alpha_to_coverage: a.alpha_to_coverage,
-        light_dir: a.light.map(point).transpose()?,
         ..Default::default()
     };
     let meshes = draws.len();

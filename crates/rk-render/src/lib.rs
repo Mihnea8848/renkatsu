@@ -1785,12 +1785,6 @@ impl Renderer {
                     };
                     desc.uniform.ext[1] = [at.x, at.y, at.z, 0.0];
                 }
-                // AiComi's skin backlight reads the pixel in the object's
-                // own space.
-                if desc.uniform.info[0] == material::Kind::Skin as u32 {
-                    let rows = d.object.inverse().transpose();
-                    desc.uniform.object = [rows.x_axis.to_array(), rows.y_axis.to_array(), rows.z_axis.to_array()];
-                }
                 receives |= desc.uniform.info[3] != 0 && d.renderer.cast_shadows != ShadowCasting::ShadowsOnly;
                 let bind = binds.len();
                 binds.push(self.material_bind_group(&desc));

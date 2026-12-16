@@ -240,11 +240,6 @@ enum Cmd {
         /// saliva, cum in nose).
         #[arg(long)]
         skin_effects: Option<String>,
-        /// Where the light comes from, as an `x,y,z` direction (the
-        /// character faces +z). By default it comes from the camera, a
-        /// little above and to the left.
-        #[arg(long, allow_hyphen_values = true)]
-        light: Option<String>,
     },
     /// CharaStudio's animations: list them, check them on a character, or
     /// write one as a Renkatsu animation file.
@@ -892,7 +887,6 @@ fn main() -> Result<()> {
             map_time,
             face,
             skin_effects,
-            light,
         } => render::render(render::Args {
             card: &card,
             out: &out,
@@ -933,7 +927,6 @@ fn main() -> Result<()> {
             map_time: &map_time,
             face: face.as_deref(),
             skin_effects: skin_effects.as_deref(),
-            light: light.as_deref(),
         }),
         Cmd::Bones { card } => pose::bones(&card),
         Cmd::Ik {

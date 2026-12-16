@@ -4,10 +4,6 @@ Each section is also the text of the matching GitHub release.
 
 ## Unreleased
 
-### Warmer skin edges, light through the skin
-
-Skin now takes three touches from AiComi, the newest ILLGAMES game: skin turned away from the camera warms toward a soft red, as light under real skin does; the very edge darkens a little; and when a character stands against the light, it shines through her silhouette's edges. They use the shadow colour and depth AiComi's own characters carry, and work the same for the game's skin and KKShadersPlus skin.
-
 ## 0.4.2 - 2026-12-08
 
 Renkatsu 0.4.2 makes the positions that mods add fit characters of every height, as the game fits them, and takes her shoes off for footjobs.

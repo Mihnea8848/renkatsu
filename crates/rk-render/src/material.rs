@@ -193,9 +193,6 @@ pub struct MaterialUniform {
     /// xukmi.wgsl say what each keeps where.
     pub ext: [[f32; 4]; EXT],
     pub info: [u32; 4],
-    /// The rows of the draw's world-to-object matrix (the inverse of
-    /// `unity_ObjectToWorld`), set per draw for skin.
-    pub object: [[f32; 4]; 3],
 }
 
 pub struct MaterialDesc {
@@ -778,7 +775,6 @@ impl MaterialDesc {
                 [[0.0; 4]; EXT]
             },
             info: [kind as u32, flags, item as u32, 0],
-            object: [[0.0; 4]; 3],
         };
         Self {
             kind,
@@ -1658,6 +1654,6 @@ mod tests {
     #[test]
     fn uniform_matches_the_shader_layout() {
         // WGSL: fourteen vec4<f32>, an array of twenty-four and one vec4<u32>.
-        assert_eq!(std::mem::size_of::<MaterialUniform>(), 672);
+        assert_eq!(std::mem::size_of::<MaterialUniform>(), 624);
     }
 }

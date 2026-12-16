@@ -171,8 +171,6 @@ struct Material {
     // x: kind, y: flags, z: item shader, w: 1 when the renderer receives
     // shadows
     info: vec4<u32>,
-    // The rows of the world-to-object matrix, for skin.
-    object: array<vec4<f32>, 3>,
 };
 @group(1) @binding(0) var<uniform> m: Material;
 @group(1) @binding(1) var main_tex: texture_2d<f32>;
@@ -612,69 +610,6 @@ fn skin_liquid_color(liquid: f32, lambert: f32, facing: f32, ndv: f32, dm: vec4<
     return tint * tone + glint + rim * m.ext[7].z;
 }
 
-// Three terms of AiComi's skin (AC/skin_body, pass Forward), which KRP
-// takes on top of main_skin. `edge` multiplies the albedo before lighting,
-// `fresnel` the lit colour, and `back` is added last, before the lines.
-struct AicomiSkin {
-    edge: vec3<f32>,
-    fresnel: vec3<f32>,
-    back: vec3<f32>,
-}
-
-// A point of the world in the drawn object's own space.
-fn object_position(world: vec3<f32>) -> vec3<f32> {
-    let p = vec4<f32>(world, 1.0);
-    return vec3<f32>(dot(m.object[0], p), dot(m.object[1], p), dot(m.object[2], p));
-}
-
-fn aicomi_luma(c: vec3<f32>) -> f32 {
-    return dot(c, vec3<f32>(0.298999995, 0.587000012, 0.114));
-}
-
-// What AiComi gives _Shadow_color and _Shadow_power. The game copies a
-// character's saved skin shadow colour into _Shadow_color (Material.SetColor,
-// so linearised; the alpha stays) and its saved shadow depth into
-// _Shadow_power. A Koikatsu card saves neither, so it takes the values most
-// of AiComi's preset characters carry: (0.901, 0, 0, 0.922) and 0.539.
-const AICOMI_SHADOW_COLOR: vec4<f32> = vec4<f32>(0.78966, 0.0, 0.0, 0.922393084);
-const AICOMI_SHADOW_POWER: f32 = 0.538979053;
-
-// n, view, l: unit vectors in the world. `shade` is Koikatsu's skin shade,
-// standing in for AiComi's shadow tint and shadow multiplier. `shadowed`: the shadow map term. `local`: the pixel in the
-// object's own space.
-fn aicomi_skin(n: vec3<f32>, view: vec3<f32>, l: vec3<f32>, diffuse: vec3<f32>, shade: vec3<f32>, shadowed: f32, front: bool, local: vec3<f32>) -> AicomiSkin {
-    var t: AicomiSkin;
-    let one = vec3<f32>(1.0);
-    let ndv = dot(n, view);
-
-    // Edge tint (lines 474-484): skin turned away from a view lifted a
-    // little takes the shadow colour. The bust shadow term is left out.
-    let up_view = normalize(view + vec3<f32>(0.0, 0.360000014, -0.0299999993));
-    let e = clamp(0.5 - 0.5 * dot(n, up_view), 0.0, 1.0);
-    t.edge = mix(one, AICOMI_SHADOW_COLOR.rgb, e * AICOMI_SHADOW_COLOR.a);
-
-    // Fresnel edge (lines 1036-1046, 1112, 1225-1227), a quarter as strong
-    // on back faces.
-    let k = clamp(AICOMI_SHADOW_POWER * 0.899999976, 0.0, 1.0) * 0.670000017 + 0.330000013;
-    let r = max(1.0 - ndv, 0.0000999999975);
-    let f = min(r * r * r * 0.25, 1.0);
-    let k4 = k * select(0.25, 1.0, front);
-    t.fresnel = mix(one, shade, k4 * f) * mix(one, shade, k4 * e);
-
-    // Backlight (lines 1248-1279): light through the skin seen against
-    // it, on the object's far side, in a more saturated light and flesh
-    // colour.
-    let light = g.light_color.rgb;
-    let h = normalize(n * 0.258205593 + l);
-    let through = clamp(dot(-h, view) + 0.25, 0.0, 1.0);
-    let vivid = clamp(light + 0.5 * (light - aicomi_luma(light)), vec3<f32>(0.0), one);
-    let b = diffuse * t.edge * 0.550000012 + 0.200000003;
-    let flesh = clamp(b + 3.0 * (b - aicomi_luma(b)), vec3<f32>(0.0), one);
-    let gate = clamp(0.5 - max(ndv, dot(local, view)), 0.0, 1.0);
-    t.back = vivid * flesh * (through * gate * shadowed);
-    return t;
-}
-
 // Skin, after the game's main_skin pixel shader. Left out: the face normal
 // and face shadow switches (_NormalMask), which the game leaves at zero.
 // m.color2: specular colour. m.color3: specular height, specular power,
@@ -703,10 +638,6 @@ fn skin_color(i: VsOut, diffuse: vec3<f32>, front: bool, dm: vec4<f32>, lm: vec4
 
     // Shine from the detail mask's red channel, shifted with the view.
     let hsv = rgb_to_hsv(diffuse);
-    // Skin shade: the skin's own hue at two thirds of its saturation.
-    let shade = shadow_factor_of(hsv_to_rgb(vec3<f32>(hsv.x, hsv.y * 0.660000026, 1.0)));
-    let ac = aicomi_skin(n, view, l, diffuse, shade, shadowed, front, object_position(i.world));
-    let albedo = diffuse * ac.edge;
     let shift = (m.color3.x - 1.0) * 0.800000012;
     var shine = 0.0;
     if (has(HAS_DETAIL)) {
@@ -719,22 +650,24 @@ fn skin_color(i: VsOut, diffuse: vec3<f32>, front: bool, dm: vec4<f32>, lm: vec4
     var soft = min(dot(m.color2.rgb, vec3<f32>(0.300000012, 0.589999974, 0.109999999)), (shine - core) * power);
     soft = min(min(lit, soft), dm.a);
     let warm = hsv_to_rgb(vec3<f32>(hsv.x - 0.0799999982, 0.400000006, 1.0)) * 0.970000029 - 1.0;
-    let textured = albedo * (soft * warm + 1.0) + glow;
+    let textured = diffuse * (soft * warm + 1.0) + glow;
 
     // Plain highlight, used when the material switches the textured one off.
     let half_dir = normalize(view + l);
     let facing = max(dot(n, half_dir), 0.0);
     let plain_power = clamp(pow(facing, m.color3.y * 256.0) * m.color3.y * m.color2.a, 0.0, 1.0);
-    let plain = m.color2.rgb * plain_power + albedo;
+    let plain = m.color2.rgb * plain_power + diffuse;
     let base = clamp(mix(textured, plain, m.line.y), vec3<f32>(0.0), vec3<f32>(1.0));
 
+    // Skin shade: the skin's own hue at two thirds of its saturation.
+    let shade = shadow_factor_of(hsv_to_rgb(vec3<f32>(hsv.x, hsv.y * 0.660000026, 1.0)));
     let light = light_color();
     var covered = mix(base * shade, base, lit);
     if (surface.liquid > 0.0) {
         let ndv = max(dot(n, view), 0.0);
         covered = mix(covered, skin_liquid_color(surface.liquid, lambert, facing, ndv, dm), surface.liquid);
     }
-    let body = covered * max(light, g.ambient_shadow.rgb) * mix(shade, vec3<f32>(1.0), drawn) * ac.fresnel;
+    let body = covered * max(light, g.ambient_shadow.rgb) * mix(shade, vec3<f32>(1.0), drawn);
 
     // Lines painted into the masks.
     let ink = diffuse * g.line_color.rgb * shade * ((1.0 - dm.g) * 0.5 + 0.5);
@@ -744,7 +677,7 @@ fn skin_color(i: VsOut, diffuse: vec3<f32>, front: bool, dm: vec4<f32>, lm: vec4
     var keep = pow((1.0 - g.params.x) * 0.800000012 + 0.200000003, lm.g);
     keep = min((1.0 - lm.r * strength) * 0.5 + 0.5, keep);
     keep = m.line.x * (keep - 1.0) + 1.0;
-    return mix(line_rgb, body + ac.back, keep);
+    return mix(line_rgb, body, keep);
 }
 
 // Every kind except the clothes shaders.
