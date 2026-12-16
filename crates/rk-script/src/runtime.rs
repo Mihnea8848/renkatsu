@@ -33,6 +33,7 @@ use crate::lexer::PyExpr;
 use crate::py::{rollback_error, stop_error, PyError, PyFailure, PyRuntime};
 use crate::save::{SaveFile, SaveMeta};
 use crate::script::Script;
+use crate::trust::Trusted;
 
 /// Something the host shows. It is sent with the next interaction.
 #[derive(Clone, Debug, PartialEq)]
@@ -128,15 +129,16 @@ pub struct Story {
 }
 
 impl Story {
-    /// Starts a new game of `script` on a new thread.
-    pub fn start(script: Arc<Script>) -> Story {
+    /// Starts a new game of `script` on a new thread. This runs the
+    /// project's Python, so it needs the user's trust.
+    pub fn start(script: Arc<Script>, _trust: &Trusted) -> Story {
         Story::spawn(script, Start::New)
     }
 
     /// Loads a save of `script` on a new thread. The first event is
     /// [`Event::Loaded`], or [`Event::Failed`] if the save does not load.
     /// The error is for a file that is not a save at all.
-    pub fn load(script: Arc<Script>, save: &[u8]) -> Result<Story, String> {
+    pub fn load(script: Arc<Script>, save: &[u8], _trust: &Trusted) -> Result<Story, String> {
         Ok(Story::spawn(script, Start::Load(SaveFile::from_bytes(save)?)))
     }
 

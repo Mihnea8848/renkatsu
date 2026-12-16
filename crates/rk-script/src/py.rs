@@ -71,6 +71,12 @@ pub fn python_home() -> PathBuf {
 
 static STARTED: OnceLock<Result<(), String>> = OnceLock::new();
 
+/// Whether Python was started in this process. Reading a project never
+/// starts it; only a trusted story does.
+pub fn is_started() -> bool {
+    STARTED.get().is_some()
+}
+
 /// Starts Python, once per process. Later calls return the first result.
 pub fn start() -> Result<(), String> {
     STARTED.get_or_init(|| unsafe { start_at(&python_home()) }).clone()

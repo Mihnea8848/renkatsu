@@ -27,6 +27,7 @@ pub mod save;
 pub mod script;
 pub mod source;
 pub mod statements;
+pub mod trust;
 
 use std::sync::Arc;
 
@@ -41,6 +42,7 @@ pub use save::{SaveFile, SaveMeta};
 pub use script::Script;
 pub use source::{Diagnostic, Span};
 pub use statements::Registry;
+pub use trust::{TrustList, Trusted};
 
 /// One script file, split into its blocks of lines.
 #[derive(Debug)]

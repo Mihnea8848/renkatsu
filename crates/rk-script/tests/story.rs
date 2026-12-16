@@ -6,10 +6,14 @@
 
 use std::sync::Arc;
 
-use rk_script::{Command, Event, Interaction, Registry, Reply, Script, Story};
+use rk_script::{Command, Event, Interaction, Registry, Reply, Script, Story, Trusted};
 
 /// Plays `files` to the end, choosing menu items from `choices` in turn,
 /// and returns what happened, one line per thing shown.
+fn trusted() -> Trusted {
+    Trusted::assume("tests")
+}
+
 fn play(files: &[(&str, &str)], choices: &[usize]) -> Vec<String> {
     let mut choices = choices.iter();
     drive(files, |interaction| match interaction {
@@ -28,7 +32,7 @@ fn play_replies(files: &[(&str, &str)], replies: &[Reply]) -> Vec<String> {
 fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) -> Vec<String> {
     let script = Script::load(files.iter().copied(), &Registry::renkatsu());
     assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
-    let story = Story::start(Arc::new(script));
+    let story = Story::start(Arc::new(script), &trusted());
     let mut out = Vec::new();
     let show = |commands: Vec<Command>, out: &mut Vec<String>| {
         for c in commands {
@@ -256,7 +260,7 @@ fn the_host_can_stop_a_story() {
         [("game/script.rks", "label start:\n    while True:\n        \"Again.\"\n")],
         &Registry::renpy(),
     );
-    let story = Story::start(Arc::new(script));
+    let story = Story::start(Arc::new(script), &trusted());
     for _ in 0..3 {
         assert!(matches!(story.next_event(), Some(Event::Interact { .. })));
         story.reply(Reply::Continue);

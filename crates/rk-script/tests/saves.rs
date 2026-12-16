@@ -6,7 +6,11 @@
 
 use std::sync::Arc;
 
-use rk_script::{Event, Interaction, Registry, Reply, SaveFile, SaveMeta, Script, StmtId, Story};
+use rk_script::{Event, Interaction, Registry, Reply, SaveFile, SaveMeta, Script, StmtId, Story, Trusted};
+
+fn trusted() -> Trusted {
+    Trusted::assume("tests")
+}
 
 fn script(text: &str) -> Arc<Script> {
     let script = Script::load([("game/script.rks", text)], &Registry::renkatsu());
@@ -48,13 +52,13 @@ fn drive(story: Story, replies: &[Reply]) -> (Vec<String>, Vec<Vec<u8>>) {
 fn save_after(text: &str, before: usize) -> Vec<u8> {
     let mut replies = vec![Reply::Continue; before];
     replies.extend([Reply::Save, Reply::Stop]);
-    let (_, saves) = drive(Story::start(script(text)), &replies);
+    let (_, saves) = drive(Story::start(script(text), &trusted()), &replies);
     assert_eq!(saves.len(), 1);
     saves.into_iter().next().unwrap()
 }
 
 fn load(text: &str, save: &[u8]) -> Vec<String> {
-    drive(Story::load(script(text), save).unwrap(), &[]).0
+    drive(Story::load(script(text), save, &trusted()).unwrap(), &[]).0
 }
 
 const STORY: &str = r#"init python:
@@ -85,7 +89,7 @@ label trip:
 
 #[test]
 fn a_loaded_save_goes_on_where_it_was_saved() {
-    let (full, _) = drive(Story::start(script(STORY)), &[]);
+    let (full, _) = drive(Story::start(script(STORY), &trusted()), &[]);
     // Saved at "Still away.", inside the call.
     let save = save_after(STORY, 2);
     let meta = SaveFile::from_bytes(&save).unwrap().meta;
@@ -106,7 +110,10 @@ fn a_loaded_save_goes_on_where_it_was_saved() {
 #[test]
 fn rollback_works_after_a_load() {
     let save = save_after(STORY, 2);
-    let (out, _) = drive(Story::load(script(STORY), &save).unwrap(), &[Reply::Rollback]);
+    let (out, _) = drive(
+        Story::load(script(STORY), &save, &trusted()).unwrap(),
+        &[Reply::Rollback],
+    );
     assert_eq!(
         out[..4],
         [
@@ -216,5 +223,5 @@ fn a_save_can_not_run_code() {
         assert_eq!(out.len(), 1, "{out:?}");
         assert!(out[0].contains(message), "{out:?}");
     }
-    assert!(Story::load(script(text), b"not a save").is_err());
+    assert!(Story::load(script(text), b"not a save", &trusted()).is_err());
 }
