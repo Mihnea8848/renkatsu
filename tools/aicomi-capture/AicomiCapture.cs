@@ -10,24 +10,51 @@
 // Ctrl+Shift+F10  works through UserData/renkatsu/cases.txt
 // Output goes to UserData/renkatsu/out/.
 //
+// With the environment variable RENKATSU_CAPTURE=1 the plugin runs by itself
+// (tools/aicomi-capture/run-hidden.sh sets it): from the title it opens the
+// female character maker, waits for the character, works through cases.txt
+// (or the maker's default character from the views in DefaultCases when
+// there is no list), writes out/done.txt ("ok" or the errors) and quits the game.
+// RENKATSU_CAPTURE_TIMEOUT (seconds, 480 without it) ends a stuck run.
+// Without the variable nothing of this happens.
+//
 // A list line is a card path (relative paths start at UserData/chara/female,
-// "-" keeps the character that is there), then fields separated by "|".
-// The card, pose and face fields only work in the character maker.
-//   name=side             file name; the line number without it
-//   cam=x,y,z:x,y,z[:fov] camera place, the point it looks at, field of view
-//   light=x,y,z[:power]   direction the key light shines in, its intensity
+// "-" keeps the maker's character), then fields separated by "|". The option
+// names and file names follow tools/reference-capture (CharaStudio), so
+// rk reference reads both. Card, pose, face and look need the maker.
+//   name=legs             added to the file names: <card>.legs ("maker" is
+//                         the card name for "-")
+//   view=body,face        pictures to take: body, face, back, side; framed
+//                         on the character's drawn surfaces
+//   zoom=n:bone:half[:yaw[:pitch]]  a picture named n that looks at a bone
+//                         ("a+b" is the middle of two) and shows `half`
+//                         units above and below it, from the front turned
+//                         by yaw and pitch (degrees)
+//   cam=n:x,y,z:x,y,z[:fov]  a picture named n from a place towards a point
+//   res=1800x2800         picture size (900x1400 without it); drawn at that
+//                         size, whatever the window's size
+//   msaa=1                samples per pixel of the picture (8 without it)
+//   light=x,y,z[:power]   the key light shines in this fixed world direction
+//                         (without it the maker's own light, which turns
+//                         with the camera)
 //   pose=3[:0.5]          number in the maker's pose list, held at this time
-//   face=2,5,1            eyebrow, eye and mouth patterns
-//   res=1800x2800         picture size (900x1400 without it)
-//   settle=90             frames to wait before the picture (60 without it)
+//   face=2,5,1            eyebrow, eye and mouth patterns; blinking and eye
+//                         tremble off, eyes fully open
+//   look=0,0              eye and neck look patterns; eyes and neck then
+//                         aim at a fixed point 10 units in front (+z), eye
+//                         micro-movements off
+//   settle=90             frames to wait before the pictures (60 without it)
+//   wait=4                and at least this many seconds (0 without it)
 //   bg=0.5,0.5,0.5        clear to this colour instead of the scene's own
 //   ui                    keep layer 5 (the maker's backdrop picture and UI)
+// The views are "body" and "face" unless the line asks for others.
+// Ctrl+Shift+F9 takes one view, "seen", from where the camera is.
 //
-// Output: <name>.main.game.png    as the game draws it
-//         <name>.main.nopost.png  URP post-processing off
-//         <name>.main.plain.png   also the renderer features off (SSAO,
-//                                 Beautify)
-//         <name>.json
+// Output: <name>.<view>.game.png    as the game draws it
+//         <name>.<view>.nopost.png  URP post-processing off
+//         <name>.<view>.plain.png   also the renderer features off (SSAO,
+//                                   Beautify)
+//         <name>.json               one file for all views of the line
 
 using System;
 using System.Collections.Generic;
@@ -63,19 +90,31 @@ namespace Renkatsu
         }
     }
 
+    // One picture of a line: what was asked, then where the camera went.
+    internal class View
+    {
+        public string Kind, Name, Bone;
+        public float Half, Yaw, Pitch, Fov, Distance;
+        public Vector3 From, To, Position, LightDir;
+        public Quaternion Rotation;
+        public bool Placed, HasLight;
+        public Matrix4x4 WorldToCamera, Projection;
+    }
+
     internal class Case
     {
-        public string Card, Name;
-        public bool HasCam, HasLight, HasBg, KeepUi;
-        public Vector3 Eye, Target, LightDir, Bg;
-        public float Fov = -1f, LightPower = -1f, Time;
-        public int Pose = -1, Width = 900, Height = 1400, Settle = 60;
-        public int[] Face;
+        public string Card, Label = "", Name;
+        public bool HasLight, HasBg, KeepUi, PoseReloaded;
+        public Vector3 LightDir, Bg;
+        public float LightPower = -1f, Time, Wait, WaitedSeconds;
+        public int Pose = -1, Width = 900, Height = 1400, Settle = 60, WaitedFrames, Msaa = 8;
+        public int[] Face, Look;
+        public List<View> Views = new List<View>();
 
-        public static Case Parse(string line, string fallbackName)
+        public static Case Parse(string line)
         {
             string[] parts = line.Split('|');
-            Case c = new Case { Name = fallbackName, Card = parts[0].Trim() == "-" ? null : parts[0].Trim() };
+            Case c = new Case { Card = parts[0].Trim() == "-" ? null : parts[0].Trim() };
             for (int i = 1; i < parts.Length; i++)
             {
                 string[] kv = parts[i].Trim().Split(new[] { '=' }, 2);
@@ -83,17 +122,45 @@ namespace Renkatsu
                 string[] seg = v.Split(':');
                 switch (kv[0])
                 {
-                    case "name": c.Name = v; break;
+                    case "name": c.Label = v; break;
                     case "ui": c.KeepUi = true; break;
                     case "bg": c.HasBg = true; c.Bg = Vec(v); break;
                     case "settle": c.Settle = int.Parse(v); break;
+                    case "wait": c.Wait = Num(v); break;
+                    case "msaa": c.Msaa = int.Parse(v); break;
                     case "res": c.Width = int.Parse(v.Split('x')[0]); c.Height = int.Parse(v.Split('x')[1]); break;
                     case "face": c.Face = Array.ConvertAll(v.Split(','), int.Parse); break;
+                    case "look": c.Look = Array.ConvertAll(v.Split(','), int.Parse); break;
                     case "pose": c.Pose = int.Parse(seg[0]); c.Time = seg.Length > 1 ? Num(seg[1]) : 0f; break;
-                    case "cam": c.HasCam = true; c.Eye = Vec(seg[0]); c.Target = Vec(seg[1]); c.Fov = seg.Length > 2 ? Num(seg[2]) : -1f; break;
                     case "light": c.HasLight = true; c.LightDir = Vec(seg[0]); c.LightPower = seg.Length > 1 ? Num(seg[1]) : -1f; break;
+                    case "view":
+                        foreach (string kind in v.Split(','))
+                        {
+                            string k = kind.Trim();
+                            if (k != "body" && k != "face" && k != "back" && k != "side") throw new FormatException("unknown view " + k);
+                            c.Views.Add(new View { Kind = k, Name = k });
+                        }
+                        break;
+                    case "zoom":
+                        c.Views.Add(new View
+                        {
+                            Kind = "zoom", Name = seg[0], Bone = seg[1], Half = Num(seg[2]),
+                            Yaw = seg.Length > 3 ? Num(seg[3]) : 0f, Pitch = seg.Length > 4 ? Num(seg[4]) : 0f,
+                        });
+                        break;
+                    case "cam":
+                        c.Views.Add(new View { Kind = "cam", Name = seg[0], From = Vec(seg[1]), To = Vec(seg[2]), Fov = seg.Length > 3 ? Num(seg[3]) : 0f });
+                        break;
+                    default: throw new FormatException("unknown field " + kv[0]);
                 }
             }
+            if (c.Views.Count == 0)
+            {
+                c.Views.Add(new View { Kind = "body", Name = "body" });
+                c.Views.Add(new View { Kind = "face", Name = "face" });
+            }
+            // <card>.<label>, like the CharaStudio tool.
+            c.Name = (c.Card != null ? Path.GetFileNameWithoutExtension(c.Card) : "maker") + (c.Label.Length > 0 ? "." + c.Label : "");
             return c;
         }
 
@@ -106,44 +173,72 @@ namespace Renkatsu
         private const int UiLayer = 5, CharaLayer = 10;
         private static readonly Queue<Case> queue = new Queue<Case>();
         private static Case current;
-        private static int wait;
+        private static GameObject lookTarget;
+        private static int heldPose = -1;
+        private static float heldTime;
+        private static int startFrame;
+        private static float startTime;
 
         public Runner(IntPtr pointer) : base(pointer) { }
 
         private static string Root { get { return Path.Combine(Path.GetDirectoryName(Application.dataPath), "UserData", "renkatsu"); } }
 
+        // The autopilot's list when there is no cases.txt: the maker's
+        // default character, idle pose frozen at its first frame, base
+        // expression with blinking and eye tremble off, eyes and neck
+        // straight ahead, one fixed world light, mid grey backdrop, the
+        // maker's field of view (23). The second line repeats the first to
+        // check that a capture is stable.
+        private const string Fixed = "|pose=0:0|face=0,0,0|look=0,0|light=-0.4,-0.5,-1:1|bg=0.5,0.5,0.5|settle=120|wait=20";
+        private static readonly string[] DefaultCases =
+        {
+            "-|name=views|view=body,face,side,back|zoom=head:cf_J_Head:0.16|cam=threequarter:2.97,0.85,2.97:0,0.85,0:23" + Fixed,
+            "-|name=again|view=body,face|zoom=head:cf_J_Head:0.16|cam=threequarter:2.97,0.85,2.97:0,0.85,0:23" + Fixed,
+        };
+
+        // Autopilot state, only used when RENKATSU_CAPTURE=1.
+        private static readonly bool autopilot = Environment.GetEnvironmentVariable("RENKATSU_CAPTURE") == "1";
+        private static readonly List<string> errors = new List<string>();
+        private enum Stage { Title, Maker, Cases, Finished }
+        private static Stage stage = Stage.Title;
+        private static float stageSince = -1f, deadline = -1f, pressedAt;
+        private static int presses;
+
         private void Update()
         {
-            if (current == null && queue.Count == 0 && Input.GetKey(KeyCode.LeftControl) && Input.GetKey(KeyCode.LeftShift))
+            if (autopilot)
+            {
+                try { Autopilot(); }
+                catch (Exception ex) { Finish("autopilot failed in " + stage + ": " + ex.Message); }
+            }
+            if (!autopilot && current == null && queue.Count == 0 && Input.GetKey(KeyCode.LeftControl) && Input.GetKey(KeyCode.LeftShift))
             {
                 if (Input.GetKeyDown(KeyCode.F9))
                 {
-                    Case seen = Case.Parse("-", "seen-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+                    Case seen = Case.Parse("-|name=" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+                    seen.Views.Clear();
+                    seen.Views.Add(new View { Kind = "seen", Name = "seen" });
                     seen.Settle = 0;
                     queue.Enqueue(seen);
                 }
                 string list = Path.Combine(Root, "cases.txt");
-                if (Input.GetKeyDown(KeyCode.F10) && File.Exists(list))
-                {
-                    int n = 0;
-                    foreach (string line in File.ReadAllLines(list))
-                    {
-                        if (line.Trim().Length > 0 && !line.StartsWith("#")) queue.Enqueue(Case.Parse(line, "case" + (n++).ToString("00")));
-                    }
-                }
+                if (Input.GetKeyDown(KeyCode.F10) && File.Exists(list)) Enqueue(list);
             }
             try
             {
                 if (current == null && queue.Count > 0)
                 {
                     current = queue.Dequeue();
-                    wait = current.Settle;
+                    startFrame = Time.frameCount;
+                    startTime = Time.realtimeSinceStartup;
                     Prepare(current);
                 }
-                else if (current != null && --wait <= 0)
+                else if (current != null && Time.frameCount - startFrame >= current.Settle && Time.realtimeSinceStartup - startTime >= current.Wait)
                 {
                     Case c = current;
                     current = null;
+                    c.WaitedFrames = Time.frameCount - startFrame;
+                    c.WaitedSeconds = Time.realtimeSinceStartup - startTime;
                     Shoot(c);
                 }
             }
@@ -151,7 +246,145 @@ namespace Renkatsu
             {
                 current = null;
                 AicomiCapture.Logger.LogError("capture failed: " + ex);
+                errors.Add("capture failed: " + ex.Message);
             }
+        }
+
+        // During the autopilot's captures every frame advances game time by
+        // exactly 1/60 s (Time.captureFramerate), however long it took to
+        // draw. Hair and clothes physics then come to rest in the same place
+        // each time instead of jittering with the frame times.
+        private static void FixedSteps(bool on)
+        {
+            Time.captureFramerate = on ? 60 : 0;
+        }
+
+        // Title -> maker -> cases -> quit. Each step waits until the game is
+        // ready for it; the time limit covers every step.
+        private void Autopilot()
+        {
+            float now = Time.realtimeSinceStartup;
+            if (deadline < 0f)
+            {
+                string limit = Environment.GetEnvironmentVariable("RENKATSU_CAPTURE_TIMEOUT");
+                deadline = now + (string.IsNullOrEmpty(limit) ? 480f : float.Parse(limit, CultureInfo.InvariantCulture));
+                AicomiCapture.Logger.LogMessage("autopilot on");
+            }
+            if (stage == Stage.Finished) return;
+            if (now > deadline)
+            {
+                Finish("timed out while in " + stage + " (scene " + SceneManager.GetActiveScene().name + ")");
+                return;
+            }
+            switch (stage)
+            {
+                case Stage.Title:
+                    // The title is ready once its intro animation is over;
+                    // then press "character maker, female" the way its
+                    // button does.
+                    var title = global::AC.Scene.SceneSingleton<global::AC.Scene.TitleScene>.Instance;
+                    if (title == null || !global::AC.Scene.SceneSingleton<global::AC.Scene.TitleScene>.Initialized || title.AnyPlayingAnimation())
+                    {
+                        stageSince = -1f;
+                        return;
+                    }
+                    if (stageSince < 0f) stageSince = now;
+                    if (now - stageSince < 3f) return;
+                    AicomiCapture.Logger.LogMessage("autopilot: title ready, opening the maker");
+                    title.OnButtonSelected(global::AC.Scene.TitleScene.Events.CustomFemale);
+                    presses++;
+                    pressedAt = now;
+                    Next(Stage.Maker);
+                    break;
+                case Stage.Maker:
+                    // Ready when the maker has its character with a body
+                    // drawn, then a few more seconds for fades and loading.
+                    HumanCustom maker = SingletonInitializer<HumanCustom>._instance;
+                    Human human = maker != null ? maker.Human : null;
+                    bool ready = human != null && human.body != null && human.body.rendBody != null && maker.MainCamera != null;
+                    if (!ready)
+                    {
+                        stageSince = -1f;
+                        // The title sometimes ignores the press; still on
+                        // the title 30 s later, press again (three times).
+                        if (maker == null && presses < 3 && now - pressedAt > 30f && global::AC.Scene.SceneSingleton<global::AC.Scene.TitleScene>.Instance != null)
+                        {
+                            AicomiCapture.Logger.LogMessage("autopilot: still on the title, pressing again");
+                            Next(Stage.Title);
+                        }
+                        return;
+                    }
+                    if (stageSince < 0f) stageSince = now;
+                    if (now - stageSince < 8f) return;
+                    string list = Path.Combine(Root, "cases.txt");
+                    if (File.Exists(list)) Enqueue(list);
+                    else foreach (string line in DefaultCases) queue.Enqueue(Case.Parse(line));
+                    FixGraphics(maker);
+                    FixedSteps(true);
+                    AicomiCapture.Logger.LogMessage("autopilot: maker ready, " + queue.Count + " cases");
+                    Next(Stage.Cases);
+                    break;
+                case Stage.Cases:
+                    if (current == null && queue.Count == 0) Finish(null);
+                    break;
+            }
+        }
+
+        private static void Next(Stage s) { stage = s; stageSince = -1f; }
+
+        private static void Enqueue(string list)
+        {
+            foreach (string line in File.ReadAllLines(list))
+            {
+                if (line.Trim().Length == 0 || line.StartsWith("#")) continue;
+                try { queue.Enqueue(Case.Parse(line)); }
+                catch (Exception ex) { errors.Add("bad line \"" + line + "\": " + ex.Message); }
+            }
+        }
+
+        // The game's own graphics settings for the autopilot's captures, set
+        // in memory only (config.xml is not written) and put back before
+        // quitting. Quality and anti-aliasing are left as configured and
+        // recorded; depth of field is turned off because its blur depends on
+        // where the camera is; the other effects are on, as in the game's
+        // full look. Streaming textures are forced to full resolution.
+        private static bool[] savedEffects;
+
+        private static void FixGraphics(HumanCustom maker)
+        {
+            Texture.streamingTextureForceLoadAll = true;
+            var g = Manager.Config.GraphicData;
+            if (g == null) { errors.Add("game graphics settings not found"); return; }
+            savedEffects = new[] { g.Bloom, g.DepthOfField, g.Vignette, g.SSAO, g.Fog };
+            g.Bloom = true; g.DepthOfField = false; g.Vignette = true; g.SSAO = true; g.Fog = true;
+            if (maker._cameraEffect != null) maker._cameraEffect.Update(g);
+            else errors.Add("maker camera effects not found; game effects as configured");
+        }
+
+        private static void RestoreGraphics()
+        {
+            var g = Manager.Config.GraphicData;
+            if (savedEffects == null || g == null) return;
+            g.Bloom = savedEffects[0]; g.DepthOfField = savedEffects[1]; g.Vignette = savedEffects[2];
+            g.SSAO = savedEffects[3]; g.Fog = savedEffects[4];
+            savedEffects = null;
+        }
+
+        // Writes out/done.txt, then quits the game.
+        private static void Finish(string error)
+        {
+            if (error != null) errors.Add(error);
+            stage = Stage.Finished;
+            FixedSteps(false);
+            RestoreGraphics();
+            queue.Clear();
+            current = null;
+            string dir = Path.Combine(Root, "out");
+            Directory.CreateDirectory(dir);
+            string text = errors.Count == 0 ? "ok\n" : "error\n" + string.Join("\n", errors) + "\n";
+            File.WriteAllText(Path.Combine(dir, "done.txt"), text, new UTF8Encoding(false));
+            AicomiCapture.Logger.LogMessage("autopilot done: " + text.Replace("\n", " "));
+            Application.Quit();
         }
 
         // The maker's own calls: load the card into its character, hold a
@@ -160,27 +393,51 @@ namespace Renkatsu
         {
             HumanCustom maker = SingletonInitializer<HumanCustom>._instance;
             Human human = maker != null ? maker.Human : null;
-            if (human == null) return;
+            if (human == null) { errors.Add(c.Name + ": not in the character maker"); return; }
             if (c.Card != null)
             {
                 string path = Path.IsPathRooted(c.Card) ? c.Card : Path.Combine(Path.GetDirectoryName(Application.dataPath), "UserData", "chara", "female", c.Card);
                 if (!human.data.LoadFileLimited(path, HumanData.LoadLimited.Flags.All))
                 {
                     AicomiCapture.Logger.LogWarning("card not loaded: " + path);
+                    errors.Add(c.Name + ": card not loaded: " + path);
                 }
                 human.Reload();
+                heldPose = -1;
             }
-            if (c.Pose >= 0)
+            // Starting the same held pose again would shake hair and clothes
+            // physics up again, so a pose already held is kept.
+            c.PoseReloaded = false;
+            if (c.Pose >= 0 && (c.Pose != heldPose || c.Time != heldTime || !maker.IsAnimePause))
             {
                 maker.LoadPlayAnimation(c.Pose, new Il2CppSystem.Nullable<float>(c.Time));
                 maker.IsAnimePause = true;
+                heldPose = c.Pose; heldTime = c.Time;
+                c.PoseReloaded = true;
             }
             if (c.Face != null && c.Face.Length == 3)
             {
                 human.face.ChangeEyesBlinkFlag(false);
+                human.face.ChangeEyesShaking(false);
                 human.face.ChangeEyebrowPtn(c.Face[0], false);
                 human.face.ChangeEyesPtn(c.Face[1], false);
                 human.face.ChangeMouthPtn(c.Face[2], false);
+                human.face.ChangeEyesOpenMax(1f);
+            }
+            if (c.Look != null && c.Look.Length == 2)
+            {
+                if (lookTarget == null)
+                {
+                    lookTarget = new GameObject("RenkatsuLookTarget");
+                    DontDestroyOnLoad(lookTarget);
+                }
+                lookTarget.transform.position = new Vector3(0f, 1.4f, 10f);
+                human.face.ChangeLookEyesPtn(c.Look[0]);
+                human.face.ChangeLookNeckPtn(c.Look[1], 1f);
+                var eyes = human.face.eyeLookCtrl;
+                if (eyes != null) { eyes.MicroSaccade = false; eyes.Target = lookTarget.transform; }
+                var neck = human.face.neckLookCtrl;
+                if (neck != null) neck.Target = lookTarget.transform;
             }
         }
 
@@ -202,7 +459,7 @@ namespace Renkatsu
         {
             HumanCustom maker = SingletonInitializer<HumanCustom>._instance;
             Camera cam = maker != null && maker.MainCamera != null ? maker.MainCamera : Camera.main;
-            if (cam == null) { AicomiCapture.Logger.LogWarning("no main camera"); return; }
+            if (cam == null) { AicomiCapture.Logger.LogWarning("no main camera"); errors.Add(c.Name + ": no main camera"); return; }
             string dir = Path.Combine(Root, "out");
             Directory.CreateDirectory(dir);
             string outBase = Path.Combine(dir, c.Name);
@@ -216,41 +473,206 @@ namespace Renkatsu
             UniversalAdditionalCameraData data = cam.GetUniversalAdditionalCameraData();
             bool post = data.renderPostProcessing;
             List<ScriptableRendererFeature> off = new List<ScriptableRendererFeature>();
+            // Cameras stacked on the main one (the maker's backdrop and front
+            // layers) would draw into the picture too: off while capturing.
+            List<Camera> stackOff = new List<Camera>();
+            int msaa = c.Msaa > 0 ? c.Msaa : Mathf.Max(1, UniversalRenderPipeline.asset.msaaSampleCount);
+            float aspect = (float)c.Width / c.Height;
+            Human human = maker != null ? maker.Human : null;
+            Place(c, human, cam, aspect);
             try
             {
-                // Everything is set and drawn inside this one call, so the
-                // game's own camera scripts cannot move it back in between.
-                if (c.HasCam) { t.position = c.Eye; t.LookAt(c.Target); if (c.Fov > 0f) cam.fieldOfView = c.Fov; }
-                if (c.HasLight && key != null)
-                {
-                    key.transform.rotation = Quaternion.LookRotation(c.LightDir);
-                    if (c.LightPower >= 0f) key.intensity = c.LightPower;
-                }
+                if (data.cameraStack != null)
+                    foreach (Camera stacked in data.cameraStack)
+                        if (stacked != null && stacked.enabled) { stacked.enabled = false; stackOff.Add(stacked); }
                 if (!c.KeepUi) cam.cullingMask = mask & ~(1 << UiLayer);
                 if (c.HasBg) { cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(c.Bg.x, c.Bg.y, c.Bg.z, 1f); }
-                int msaa = Mathf.Max(1, UniversalRenderPipeline.asset.msaaSampleCount);
-
-                Render(cam, c, msaa, outBase + ".main.game.png");
-                // Written here: the shader globals and the volume stack are
-                // the ones of the picture just drawn.
-                File.WriteAllText(outBase + ".json", Describe(cam, data, c, key, msaa), new UTF8Encoding(false));
-                data.renderPostProcessing = false;
-                Render(cam, c, msaa, outBase + ".main.nopost.png");
-                foreach (ScriptableRendererFeature f in data.scriptableRenderer.rendererFeatures)
+                if (key != null && c.LightPower >= 0f) key.intensity = c.LightPower;
+                // Each view is placed and drawn inside this one call, so the
+                // game's own camera scripts cannot move it in between.
+                foreach (View v in c.Views)
                 {
-                    if (f != null && f.isActive) { f.SetActive(false); off.Add(f); }
+                    if (!v.Placed) continue;
+                    t.position = v.Position; t.rotation = v.Rotation; cam.fieldOfView = v.Fov;
+                    // The maker's light hangs under the camera: set its world
+                    // direction after the camera has moved.
+                    if (c.HasLight && key != null) key.transform.rotation = Quaternion.LookRotation(c.LightDir);
+                    if (key != null) { v.LightDir = key.transform.forward; v.HasLight = true; }
+                    cam.aspect = aspect;
+                    v.WorldToCamera = cam.worldToCameraMatrix; v.Projection = cam.projectionMatrix;
+                    cam.ResetAspect();
+
+                    string shot = outBase + "." + v.Name;
+                    Render(cam, c, msaa, shot + ".game.png");
+                    data.renderPostProcessing = false;
+                    Render(cam, c, msaa, shot + ".nopost.png");
+                    foreach (ScriptableRendererFeature f in data.scriptableRenderer.rendererFeatures)
+                    {
+                        if (f != null && f.isActive) { f.SetActive(false); off.Add(f); }
+                    }
+                    Render(cam, c, msaa, shot + ".plain.png");
+                    foreach (ScriptableRendererFeature f in off) f.SetActive(true);
+                    off.Clear();
+                    data.renderPostProcessing = post;
                 }
-                Render(cam, c, msaa, outBase + ".main.plain.png");
+                // Written last, with post-processing and features back on, so
+                // the shader globals are those of the last game picture's set-up.
+                File.WriteAllText(outBase + ".json", Describe(cam, data, c, key, msaa), new UTF8Encoding(false));
                 AicomiCapture.Logger.LogMessage("captured " + c.Name);
             }
             finally
             {
                 foreach (ScriptableRendererFeature f in off) f.SetActive(true);
+                foreach (Camera stacked in stackOff) stacked.enabled = true;
                 data.renderPostProcessing = post;
                 cam.clearFlags = clear; cam.backgroundColor = background;
                 cam.cullingMask = mask; cam.fieldOfView = fov; t.position = pos; t.rotation = rot;
                 if (key != null) { key.transform.rotation = keyRot; key.intensity = keyPower; }
             }
+        }
+
+        // Where each view's camera goes, as the CharaStudio tool does it:
+        // body, back and side frame the character's drawn surfaces, face its
+        // head, zoom a bone, cam a given place. The character faces +z in
+        // the maker.
+        private static void Place(Case c, Human human, Camera cam, float aspect)
+        {
+            float fov = cam.fieldOfView;
+            Renderer[] all = new Renderer[0], head = new Renderer[0];
+            Transform bones = null;
+            Vector3 forward = Vector3.forward;
+            if (human != null)
+            {
+                GameObject top = human.objTop != null ? human.objTop : human.gameObject;
+                all = top.GetComponentsInChildren<Renderer>(false);
+                if (human.face != null && human.face.objHeadBone != null) head = human.face.objHeadBone.GetComponentsInChildren<Renderer>(false);
+                bones = human.body != null && human.body._objBone != null ? human.body._objBone.transform : top.transform;
+                forward = top.transform.forward;
+            }
+            foreach (View v in c.Views)
+            {
+                v.Fov = v.Fov > 0f ? v.Fov : fov;
+                if (v.Kind == "seen")
+                {
+                    v.Position = cam.transform.position; v.Rotation = cam.transform.rotation; v.Fov = fov;
+                    v.Placed = true;
+                    continue;
+                }
+                if (v.Kind == "cam")
+                {
+                    v.Position = v.From; v.Rotation = Quaternion.LookRotation(v.To - v.From, Vector3.up);
+                    v.Distance = (v.To - v.From).magnitude;
+                    v.Placed = true;
+                    continue;
+                }
+                if (human == null) { errors.Add(c.Name + "." + v.Name + ": needs the maker's character"); continue; }
+                if (v.Kind == "body") Frame(v, ExactBounds(all), 1.05f, aspect, forward, false);
+                else if (v.Kind == "face")
+                {
+                    // Wide enough to keep most of the hair in the picture.
+                    if (head.Length == 0) { errors.Add(c.Name + ".face: no head found"); continue; }
+                    Frame(v, ExactBounds(head), 1.7f, aspect, forward, false);
+                }
+                else if (v.Kind == "back" || v.Kind == "side")
+                {
+                    Vector3 dir = Quaternion.AngleAxis(v.Kind == "back" ? 180f : 90f, Vector3.up) * forward;
+                    Frame(v, ExactBounds(all), 1.05f, aspect, dir, true);
+                }
+                else
+                {
+                    Vector3 target = Vector3.zero;
+                    string[] names = v.Bone.Split('+');
+                    bool found = true;
+                    foreach (string n in names)
+                    {
+                        Transform bone = FindBone(bones, n.Trim());
+                        if (bone == null)
+                        {
+                            List<string> like = new List<string>();
+                            Similar(bones, "head", like);
+                            errors.Add(c.Name + "." + v.Name + ": no bone " + n + "; bones with head in the name: " + string.Join(" ", like));
+                            found = false;
+                            break;
+                        }
+                        v.Bone = v.Bone.Replace(n, bone.name);
+                        target += bone.position / names.Length;
+                    }
+                    if (!found) continue;
+                    Vector3 dir = Quaternion.AngleAxis(v.Yaw, Vector3.up) * forward;
+                    dir = Quaternion.AngleAxis(-v.Pitch, Vector3.Cross(Vector3.up, dir)) * dir;
+                    v.Distance = v.Half / Mathf.Tan(v.Fov * 0.5f * Mathf.Deg2Rad);
+                    v.Position = target + dir * v.Distance;
+                    v.Rotation = Quaternion.LookRotation(-dir, Vector3.up);
+                    v.Placed = true;
+                }
+            }
+        }
+
+        // The camera at `dir` from the box, far enough that the box (with a
+        // margin) fills the picture's height or width.
+        private static void Frame(View v, Bounds box, float margin, float aspect, Vector3 dir, bool anySide)
+        {
+            float wide = anySide ? Mathf.Max(box.extents.x, box.extents.z) : box.extents.x;
+            float half = Mathf.Max(box.extents.y, wide / aspect) * margin;
+            float depth = anySide ? wide : box.extents.z;
+            v.Distance = half / Mathf.Tan(v.Fov * 0.5f * Mathf.Deg2Rad) + depth;
+            v.Half = half;
+            v.Position = box.center + dir * v.Distance;
+            v.Rotation = Quaternion.LookRotation(-dir, Vector3.up);
+            v.Placed = true;
+        }
+
+        // Bounds of the drawn surfaces as posed. Renderer.bounds is far too
+        // loose for skinned meshes, so those are baked and measured.
+        private static Bounds ExactBounds(Renderer[] renderers)
+        {
+            Vector3 lo = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+            Vector3 hi = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+            Mesh baked = new Mesh();
+            foreach (Renderer r in renderers)
+            {
+                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                SkinnedMeshRenderer skinned = r.TryCast<SkinnedMeshRenderer>();
+                if (skinned != null && skinned.sharedMesh != null)
+                {
+                    skinned.BakeMesh(baked);
+                    // Baked vertices already include the scale.
+                    Matrix4x4 m = Matrix4x4.TRS(r.transform.position, r.transform.rotation, Vector3.one);
+                    foreach (Vector3 p in baked.vertices)
+                    {
+                        Vector3 w = m.MultiplyPoint3x4(p);
+                        lo = Vector3.Min(lo, w);
+                        hi = Vector3.Max(hi, w);
+                    }
+                }
+                else
+                {
+                    lo = Vector3.Min(lo, r.bounds.min);
+                    hi = Vector3.Max(hi, r.bounds.max);
+                }
+            }
+            Destroy(baked);
+            Bounds box = new Bounds();
+            if (lo.x <= hi.x) box.SetMinMax(lo, hi);
+            return box;
+        }
+
+        private static void Similar(Transform root, string part, List<string> found)
+        {
+            if (found.Count >= 12) return;
+            if (root.name.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0) found.Add(root.name);
+            for (int i = 0; i < root.childCount; i++) Similar(root.GetChild(i), part, found);
+        }
+
+        private static Transform FindBone(Transform root, string name)
+        {
+            if (string.Equals(root.name, name, StringComparison.OrdinalIgnoreCase)) return root;
+            for (int i = 0; i < root.childCount; i++)
+            {
+                Transform found = FindBone(root.GetChild(i), name);
+                if (found != null) return found;
+            }
+            return null;
         }
 
         private static void Render(Camera cam, Case c, int msaa, string path)
@@ -284,7 +706,7 @@ namespace Renkatsu
             UniversalRenderPipelineAsset asset = UniversalRenderPipeline.asset;
             s.Append("\"game\": \"aicomi\", \"scene\": ").Append(Str(SceneManager.GetActiveScene().name));
             s.Append(", \"unity\": ").Append(Str(Application.unityVersion)).Append(",\n");
-            s.Append("\"card\": ").Append(Str(c.Card ?? "")).Append(", \"size\": [").Append(c.Width).Append(", ").Append(c.Height).Append("],\n");
+            s.Append("\"card\": ").Append(Str(c.Card ?? "")).Append(", \"label\": ").Append(Str(c.Label)).Append(", \"size\": [").Append(c.Width).Append(", ").Append(c.Height).Append("],\n");
             s.Append("\"camera\": {\"name\": ").Append(Str(cam.name)).Append(", \"fov\": ").Append(F(cam.fieldOfView));
             s.Append(", \"aspect\": ").Append(F((float)c.Width / c.Height));
             s.Append(", \"near\": ").Append(F(cam.nearClipPlane)).Append(", \"far\": ").Append(F(cam.farClipPlane));
@@ -293,9 +715,24 @@ namespace Renkatsu
             s.Append(", \"post_processing\": ").Append(B(data.renderPostProcessing));
             s.Append(", \"antialiasing\": ").Append(Str(data.antialiasing.ToString()));
             s.Append(", \"volume_mask\": ").Append(data.volumeLayerMask.value).Append("},\n");
-            s.Append("\"views\": [{\"name\": \"main\", \"position\": ").Append(V(cam.transform.position));
-            s.Append(", \"rotation\": ").Append(Q(cam.transform.rotation)).Append(", \"fov\": ").Append(F(cam.fieldOfView)).Append("}],\n");
-            s.Append("\"urp\": {\"msaa\": ").Append(msaa).Append(", \"render_scale\": ").Append(F(asset.renderScale));
+            s.Append("\"views\": [");
+            bool firstView = true;
+            foreach (View v in c.Views)
+            {
+                if (!v.Placed) continue;
+                s.Append(firstView ? "\n" : ",\n").Append("{\"name\": ").Append(Str(v.Name)).Append(", \"kind\": ").Append(Str(v.Kind));
+                s.Append(", \"position\": ").Append(V(v.Position)).Append(", \"rotation\": ").Append(Q(v.Rotation)).Append(", \"fov\": ").Append(F(v.Fov));
+                s.Append(", \"distance\": ").Append(F(v.Distance)).Append(", \"size\": [").Append(c.Width).Append(", ").Append(c.Height).Append("]");
+                if (v.Kind == "zoom") s.Append(", \"bone\": ").Append(Str(v.Bone)).Append(", \"half\": ").Append(F(v.Half)).Append(", \"yaw\": ").Append(F(v.Yaw)).Append(", \"pitch\": ").Append(F(v.Pitch));
+                if (v.Kind == "cam") s.Append(", \"to\": ").Append(V(v.To));
+                if (v.HasLight) s.Append(", \"light_direction\": ").Append(V(v.LightDir));
+                // Unity's matrices for this picture's aspect, rows first.
+                s.Append(", \"world_to_camera\": ").Append(M(v.WorldToCamera)).Append(", \"projection\": ").Append(M(v.Projection)).Append("}");
+                firstView = false;
+            }
+            s.Append("],\n");
+            s.Append(Conditions(cam, data, c, key)).Append(",\n");
+            s.Append("\"urp\": {\"msaa\": ").Append(msaa).Append(", \"pipeline_msaa\": ").Append(asset.msaaSampleCount).Append(", \"render_scale\": ").Append(F(asset.renderScale));
             s.Append(", \"hdr\": ").Append(B(asset.supportsHDR)).Append(", \"grading\": ").Append(Str(asset.colorGradingMode.ToString()));
             s.Append(", \"lut_size\": ").Append(asset.colorGradingLutSize).Append(", \"shadow_distance\": ").Append(F(asset.shadowDistance));
             s.Append(", \"shadow_resolution\": ").Append(asset.mainLightShadowmapResolution).Append(", \"cascades\": ").Append(asset.shadowCascadeCount);
@@ -377,6 +814,69 @@ namespace Renkatsu
             return s.ToString();
         }
 
+        // How the picture was taken: what was fixed, and what was only
+        // recorded because the plugin cannot control it.
+        private static string Conditions(Camera cam, UniversalAdditionalCameraData data, Case c, Light key)
+        {
+            StringBuilder s = new StringBuilder("\"conditions\": {");
+            s.Append("\"autopilot\": ").Append(B(autopilot));
+            s.Append(", \"picture\": {\"format\": \"png\", \"bits\": 8, \"color_space\": \"sRGB\", \"rendered_at\": [").Append(c.Width).Append(", ").Append(c.Height);
+            s.Append("], \"scaled\": false, \"screen\": [").Append(Screen.width).Append(", ").Append(Screen.height).Append("]}");
+            s.Append(", \"light_mode\": ").Append(Str(c.HasLight ? "fixed_world" : "maker_camera_light"));
+            s.Append(", \"key_light\": ").Append(Str(key != null ? key.name : ""));
+            s.Append(", \"backdrop\": ").Append(Str(c.HasBg ? "solid " + C(new Color(c.Bg.x, c.Bg.y, c.Bg.z, 1f)) : (c.KeepUi ? "maker backdrop (UI layer kept)" : "camera clear " + cam.clearFlags)));
+            s.Append(", \"ui_layer_hidden\": ").Append(B(!c.KeepUi));
+            s.Append(", \"waited_frames\": ").Append(c.WaitedFrames).Append(", \"waited_seconds\": ").Append(F(c.WaitedSeconds)).Append(", \"pose\": ").Append(c.Pose).Append(", \"pose_time\": ").Append(F(c.Time));
+            HumanCustom maker = SingletonInitializer<HumanCustom>._instance;
+            s.Append(", \"pose_restarted\": ").Append(B(c.PoseReloaded)).Append(", \"capture_framerate\": ").Append(Time.captureFramerate);
+            s.Append(", \"anime_paused\": ").Append(B(maker != null && maker.IsAnimePause));
+            s.Append(", \"look\": ").Append(c.Look != null ? "[" + string.Join(", ", c.Look) + "]" : "null");
+            s.Append(", \"face\": ").Append(c.Face != null ? "[" + string.Join(", ", c.Face) + "]" : "null");
+            s.Append(", \"texture_streaming\": ").Append(B(QualitySettings.streamingMipmapsActive));
+            s.Append(", \"streaming_force_full\": ").Append(B(Texture.streamingTextureForceLoadAll));
+            // Unity's quality level and URP's upscaling.
+            UniversalRenderPipelineAsset asset = UniversalRenderPipeline.asset;
+            s.Append(", \"quality\": {\"level\": ").Append(QualitySettings.GetQualityLevel()).Append(", \"name\": ").Append(Str(QualitySettings.names[QualitySettings.GetQualityLevel()]));
+            s.Append(", \"anti_aliasing\": ").Append(QualitySettings.antiAliasing).Append(", \"anisotropic\": ").Append(Str(QualitySettings.anisotropicFiltering.ToString()));
+            s.Append(", \"lod_bias\": ").Append(F(QualitySettings.lodBias)).Append(", \"texture_limit\": ").Append(QualitySettings.globalTextureMipmapLimit);
+            s.Append(", \"urp_upscaling\": ").Append(Str(asset.upscalingFilter.ToString())).Append(", \"urp_render_scale\": ").Append(F(asset.renderScale));
+            s.Append(", \"urp_shadow_resolution\": ").Append(asset.mainLightShadowmapResolution).Append(", \"camera_aa\": ").Append(Str(data.antialiasing.ToString())).Append("}");
+            // The game's own graphics settings (config.xml), as in use.
+            var g = Manager.Config.GraphicData;
+            if (g != null)
+            {
+                s.Append(", \"game_graphics\": {\"quality\": ").Append(g.Quality).Append(", \"antialiasing\": ").Append(g.Antialiasing);
+                s.Append(", \"bloom\": ").Append(B(g.Bloom)).Append(", \"depth_of_field\": ").Append(B(g.DepthOfField)).Append(", \"vignette\": ").Append(B(g.Vignette));
+                s.Append(", \"ssao\": ").Append(B(g.SSAO)).Append(", \"fog\": ").Append(B(g.Fog)).Append(", \"shield\": ").Append(B(g.Shield));
+                s.Append(", \"fixed_by_autopilot\": ").Append(B(savedEffects != null)).Append("}");
+            }
+            // Anything that could draw on top of the 3D view: cameras stacked
+            // on this one and canvases drawn by it. Screen overlay canvases,
+            // the cursor and IMGUI (FPS counter, plugin windows) never reach
+            // a camera's own render target.
+            s.Append(", \"camera_stack\": [");
+            bool first = true;
+            if (data.cameraStack != null)
+                foreach (Camera stacked in data.cameraStack)
+                {
+                    if (stacked == null) continue;
+                    s.Append(first ? "" : ", ").Append("{\"name\": ").Append(Str(stacked.name)).Append(", \"culling_mask\": ").Append(stacked.cullingMask);
+                    s.Append(", \"drawn\": ").Append(B(stacked.enabled)).Append("}");
+                    first = false;
+                }
+            s.Append("], \"canvases_in_view\": [");
+            first = true;
+            foreach (Canvas canvas in FindObjectsOfType<Canvas>())
+            {
+                if (!canvas.isActiveAndEnabled || canvas.renderMode == RenderMode.ScreenSpaceOverlay) continue;
+                bool drawn = canvas.renderMode == RenderMode.WorldSpace || canvas.worldCamera == cam;
+                if (!drawn || (cam.cullingMask & (1 << canvas.gameObject.layer)) == 0) continue;
+                s.Append(first ? "" : ", ").Append(Str(canvas.name));
+                first = false;
+            }
+            return s.Append("]}").ToString();
+        }
+
         // One volume component with its parameters by field name. Only the
         // overridden ones when `overridden` is set.
         private static string Component(VolumeComponent component, bool overridden)
@@ -438,6 +938,20 @@ namespace Renkatsu
             s.Append(", \"skin_highlight_color\": ").Append(C(body.skinHighlightColor)).Append(", \"skin_detail_colors\": [");
             for (int i = 0; i < body.skinDetailColors.Length; i++) s.Append(i == 0 ? "" : ", ").Append(C(body.skinDetailColors[i]));
             s.Append("], \"eyebrow_pattern\": ").Append(h.face.GetEyebrowPtn()).Append(", \"eyes_pattern\": ").Append(h.face.GetEyesPtn());
+            s.Append(", \"look_eyes\": ").Append(h.face.GetLookEyesPtn()).Append(", \"look_neck\": ").Append(h.face.GetLookNeckPtn());
+            s.Append(", \"blink\": ").Append(B(h.face.GetEyesBlinkFlag())).Append(", \"eyes_shaking\": ").Append(B(h.face.GetEyesShaking()));
+            if (h.face.eyeLookCtrl != null)
+                s.Append(", \"eye_micro_saccade\": ").Append(B(h.face.eyeLookCtrl.MicroSaccade)).Append(", \"eye_target\": ").Append(Str(h.face.eyeLookCtrl.Target != null ? h.face.eyeLookCtrl.Target.name : ""));
+            if (h.face.neckLookCtrl != null)
+                s.Append(", \"neck_target\": ").Append(Str(h.face.neckLookCtrl.Target != null ? h.face.neckLookCtrl.Target.name : ""));
+            // Where the head and neck were, to tell head movement apart from
+            // hair and clothes movement between captures.
+            Transform skeleton = h.body != null && h.body._objBone != null ? h.body._objBone.transform : null;
+            foreach (string boneName in new[] { "cf_J_Neck", "cf_J_Head" })
+            {
+                Transform bone = skeleton != null ? FindBone(skeleton, boneName) : null;
+                if (bone != null) s.Append(", ").Append(Str(bone.name)).Append(": {\"position\": ").Append(V(bone.position)).Append(", \"rotation\": ").Append(Q(bone.rotation)).Append("}");
+            }
             s.Append(", \"mouth_pattern\": ").Append(h.face.GetMouthPtn()).Append(", \"eyes_open_max\": ").Append(F(h.face.GetEyesOpenMax()));
             Renderer r = h.body.rendBody;
             if (r != null)
@@ -468,6 +982,16 @@ namespace Renkatsu
         private static string B(bool b) { return b ? "true" : "false"; }
         private static string V(Vector3 v) { return "[" + F(v.x) + ", " + F(v.y) + ", " + F(v.z) + "]"; }
         private static string V4(Vector4 v) { return "[" + F(v.x) + ", " + F(v.y) + ", " + F(v.z) + ", " + F(v.w) + "]"; }
+        private static string M(Matrix4x4 m)
+        {
+            StringBuilder s = new StringBuilder("[");
+            for (int r = 0; r < 4; r++)
+            {
+                Vector4 row = m.GetRow(r);
+                s.Append(r > 0 ? ", " : "").Append(F(row.x)).Append(", ").Append(F(row.y)).Append(", ").Append(F(row.z)).Append(", ").Append(F(row.w));
+            }
+            return s.Append("]").ToString();
+        }
         private static string Q(Quaternion q) { return "[" + F(q.x) + ", " + F(q.y) + ", " + F(q.z) + ", " + F(q.w) + "]"; }
         private static string C(Color c) { return "[" + F(c.r) + ", " + F(c.g) + ", " + F(c.b) + ", " + F(c.a) + "]"; }
         private static string Str(string v) { return "\"" + (v ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", " ") + "\""; }
