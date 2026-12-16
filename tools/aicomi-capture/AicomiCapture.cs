@@ -72,6 +72,19 @@
 //                         queue, properties), Beautify's materials, the URP
 //                         asset with its renderers and features, shadow and
 //                         occlusion globals, reflection probes
+//   shapes                also writes <name>.shapes.json: the bones at the
+//                         card's slider values and at every slider on 0.5,
+//                         then each body and face slider alone on 0, 0.25,
+//                         0.75 and 1 (the bones that moved and the slider
+//                         sources), set in the slider tables directly
+//                         (ShapeInfoBase.ChangeValue, Update), 300 states
+//                         with all sliders set at once, the card's values
+//                         through the tables against the game's own result
+//                         and, for 0 and 1, every slider through
+//                         HumanBody.SetShapeBodyValue and
+//                         HumanFace.SetShapeFaceValue. Also the expression
+//                         controllers' pattern tables. The card's values
+//                         are put back afterwards.
 //   hdr                   also writes <name>.<view>.{game,nopost}.rgbah: the
 //                         picture drawn into a linear half-float target, raw
 //                         RGBA rows from the bottom up (not tone-clamped)
@@ -181,7 +194,7 @@ namespace Renkatsu
         public bool HasAt;
         public Vector3 At;
         public float AtYaw;
-        public bool HasLight, HasBg, KeepUi, PoseReloaded, Freeze, FreezeTime, NoDither, Dump, Hdr, NoDof, Dof, OneCam, Maps, Methods;
+        public bool HasLight, HasBg, KeepUi, PoseReloaded, Freeze, FreezeTime, NoDither, Dump, Shapes, Hdr, NoDof, Dof, OneCam, Maps, Methods;
         public int Warm = -1;
         public string Map, Zone;
         public int Cull;
@@ -206,6 +219,7 @@ namespace Renkatsu
                     case "ui": c.KeepUi = true; break;
                     case "nodither": c.NoDither = true; break;
                     case "dump": c.Dump = true; break;
+                    case "shapes": c.Shapes = true; break;
                     case "hdr": c.Hdr = true; break;
                     case "nodof": c.NoDof = true; break;
                     case "dof": c.Dof = true; break;
@@ -1464,6 +1478,11 @@ namespace Renkatsu
                     try { Dump(human, outBase + ".dump.json"); }
                     catch (Exception ex) { errors.Add(c.Name + ": dump failed: " + ex.Message); AicomiCapture.Logger.LogWarning("dump failed: " + ex); }
                 }
+                if (c.Shapes)
+                {
+                    try { ShapeDump(human, outBase + ".shapes.json"); }
+                    catch (Exception ex) { errors.Add(c.Name + ": shapes failed: " + ex.Message); AicomiCapture.Logger.LogWarning("shapes failed: " + ex); }
+                }
                 AicomiCapture.Logger.LogMessage("captured " + c.Name);
             }
             finally
@@ -1750,6 +1769,230 @@ namespace Renkatsu
 
         // Everything a renderer needs to be drawn as the game does it:
         // materials per part, Beautify's uniforms, the pipeline asset.
+        private struct Trs { public Vector3 P, R, S; }
+
+        private static string V3s(Vector3 v) { return "[" + F(v.x) + ", " + F(v.y) + ", " + F(v.z) + "]"; }
+
+        private static Trs[] ReadTrs(List<Transform> bones)
+        {
+            Trs[] a = new Trs[bones.Count];
+            for (int i = 0; i < a.Length; i++) a[i] = new Trs { P = bones[i].localPosition, R = bones[i].localEulerAngles, S = bones[i].localScale };
+            return a;
+        }
+
+        private static string AllTrs(List<Transform> bones)
+        {
+            StringBuilder s = new StringBuilder("[");
+            for (int i = 0; i < bones.Count; i++)
+            {
+                Transform t = bones[i];
+                s.Append(i == 0 ? "\n" : ",\n").Append("{\"n\": ").Append(Str(t.name)).Append(", \"p\": ").Append(Str(t.parent != null ? t.parent.name : ""))
+                    .Append(", \"lp\": ").Append(V3s(t.localPosition)).Append(", \"le\": ").Append(V3s(t.localEulerAngles))
+                    .Append(", \"lq\": ").Append(V4(new Vector4(t.localRotation.x, t.localRotation.y, t.localRotation.z, t.localRotation.w)))
+                    .Append(", \"ls\": ").Append(V3s(t.localScale)).Append(", \"wp\": ").Append(V3s(t.position)).Append("}");
+            }
+            return s.Append("]").ToString();
+        }
+
+        // The bones that differ from `was`, and the slider sources.
+        private static string Moved(List<Transform> bones, Trs[] was, ILLGAMES.Unity.ShapeInfoBase sib, int sources)
+        {
+            StringBuilder s = new StringBuilder("{\"bones\": {");
+            bool first = true;
+            for (int i = 0; i < bones.Count; i++)
+            {
+                Transform t = bones[i];
+                Vector3 p = t.localPosition, r = t.localEulerAngles, sc = t.localScale;
+                if ((p - was[i].P).sqrMagnitude < 1e-12f && (sc - was[i].S).sqrMagnitude < 1e-12f && Quaternion.Angle(Quaternion.Euler(r), Quaternion.Euler(was[i].R)) < 1e-3f) continue;
+                s.Append(first ? "" : ", ").Append(Str(t.name)).Append(": [").Append(V3s(p)).Append(", ").Append(V3s(r)).Append(", ").Append(V3s(sc)).Append("]");
+                first = false;
+            }
+            s.Append("}");
+            if (sib != null && sources > 0)
+            {
+                try
+                {
+                    var d = sib._dictSrc.TryCast<Il2CppSystem.Collections.Generic.Dictionary<int, ILLGAMES.Unity.ShapeInfoBase.BoneInfo>>();
+                    if (d != null)
+                    {
+                        s.Append(", \"src\": {"); first = true;
+                        for (int i = 0; i < sources; i++)
+                        {
+                            if (!d.ContainsKey(i)) continue;
+                            var b = d[i];
+                            s.Append(first ? "" : ", ").Append("\"").Append(i).Append("\": [").Append(V3s(b.vctPos)).Append(", ").Append(V3s(b.vctRot)).Append(", ").Append(V3s(b.vctScl)).Append("]");
+                            first = false;
+                        }
+                        s.Append("}");
+                    }
+                }
+                catch (Exception ex) { s.Append(", \"src_error\": ").Append(Str(ex.Message)); }
+            }
+            return s.Append("}").ToString();
+        }
+
+        // An expression controller: its meshes with their blend shape names
+        // and, per pattern, the closed and open blend shape.
+        private static string FbsJson(ILLGAMES.Unity.FBSBase ctrl)
+        {
+            StringBuilder s = new StringBuilder("{\"patterns\": ").Append(ctrl.GetMaxPtn()).Append(", \"targets\": [");
+            var ts = ctrl.FBSTarget;
+            for (int i = 0; ts != null && i < ts.Length; i++)
+            {
+                var t = ts[i];
+                s.Append(i == 0 ? "" : ", ").Append("{\"object\": ").Append(Str(t.ObjTarget != null ? t.ObjTarget.name : "")).Append(", \"shapes\": [");
+                SkinnedMeshRenderer r = t.GetSkinnedMeshRenderer();
+                Mesh m = r != null ? r.sharedMesh : null;
+                for (int k = 0; m != null && k < m.blendShapeCount; k++) s.Append(k == 0 ? "" : ", ").Append(Str(m.GetBlendShapeName(k)));
+                s.Append("], \"ptn\": [");
+                var ps = t.PtnSet;
+                for (int k = 0; ps != null && k < ps.Length; k++) s.Append(k == 0 ? "" : ", ").Append("[").Append(ps[k].Close).Append(", ").Append(ps[k].Open).Append("]");
+                s.Append("]}");
+            }
+            return s.Append("]}").ToString();
+        }
+
+        private static void ShapeDump(Human human, string file)
+        {
+            File.WriteAllText(file, "");
+            List<Transform> bones = new List<Transform>();
+            foreach (Transform t in human.gameObject.GetComponentsInChildren<Transform>(true))
+                if (t != null && (t.name.StartsWith("cf_") || t.name.StartsWith("p_cf") || t.name.StartsWith("k_f_") || t.name.StartsWith("a_n_"))) bones.Add(t);
+            HumanBody body = human.body; HumanFace face = human.face;
+            ILLGAMES.Unity.ShapeInfoBase sb = body.SibBody, sf = face._sibFace;
+            int nb = HumanBody.ShapeBodyNum, nf = HumanFace.ShapeFaceNum;
+            float[] wasB = new float[nb], wasF = new float[nf];
+            StringBuilder s = new StringBuilder("{\n\"body_num\": ").Append(nb).Append(", \"face_num\": ").Append(nf);
+            s.Append(",\n\"body_keys\": ").Append(sb.GetKeyCount()).Append(", \"face_keys\": ").Append(sf.GetKeyCount());
+            s.Append(",\n\"card_body\": [");
+            for (int i = 0; i < nb; i++) { wasB[i] = body.GetShapeBodyValue(i, true, true); s.Append(i == 0 ? "" : ", ").Append(F(wasB[i])); }
+            s.Append("],\n\"card_body_shown\": [");
+            for (int i = 0; i < nb; i++) s.Append(i == 0 ? "" : ", ").Append(F(body.GetShapeBodyValue(i, false, true)));
+            s.Append("],\n\"card_face\": [");
+            for (int i = 0; i < nf; i++) { wasF[i] = face.GetShapeFaceValue(i, true); s.Append(i == 0 ? "" : ", ").Append(F(wasF[i])); }
+            s.Append("]");
+            try
+            {
+                ILLGAMES.Unity.FaceBlendShape fbs = face.fbsCtrl;
+                s.Append(",\n\"fbs\": {\"eyebrow\": ").Append(FbsJson(fbs.EyebrowCtrl)).Append(",\n\"eyes\": ").Append(FbsJson(fbs.EyesCtrl))
+                    .Append(",\n\"mouth\": ").Append(FbsJson(fbs.MouthCtrl)).Append("}");
+            }
+            catch (Exception ex) { s.Append(",\n\"fbs_error\": ").Append(Str(ex.Message)); }
+            s.Append(",\n\"card_bones\": ").Append(AllTrs(bones));
+            Flush(file, s);
+            float[] steps = { 0f, 0.25f, 0.75f, 1f };
+            Trs[] card = ReadTrs(bones);
+            try
+            {
+                // Directly in the slider tables.
+                for (int i = 0; i < nb; i++) sb.ChangeValue(i, 0.5f);
+                for (int i = 0; i < nf; i++) sf.ChangeValue(i, 0.5f);
+                sb.Update(); sf.Update();
+                Trs[] mid = ReadTrs(bones);
+                s.Append(",\n\"mid_bones\": ").Append(AllTrs(bones));
+                s.Append(",\n\"mid\": ").Append(Moved(new List<Transform>(), new Trs[0], sb, 200));
+                s.Append(",\n\"mid_face\": ").Append(Moved(new List<Transform>(), new Trs[0], sf, 120));
+                Flush(file, s);
+                s.Append(",\n\"body\": [");
+                for (int i = 0; i < nb; i++)
+                {
+                    s.Append(i == 0 ? "\n[" : ",\n[");
+                    for (int k = 0; k < steps.Length; k++)
+                    {
+                        sb.ChangeValue(i, steps[k]); sb.Update();
+                        s.Append(k == 0 ? "" : ", ").Append(Moved(bones, mid, sb, 200));
+                    }
+                    sb.ChangeValue(i, 0.5f); sb.Update();
+                    s.Append("]");
+                    Flush(file, s);
+                }
+                s.Append("],\n\"face\": [");
+                for (int i = 0; i < nf; i++)
+                {
+                    s.Append(i == 0 ? "\n[" : ",\n[");
+                    for (int k = 0; k < steps.Length; k++)
+                    {
+                        sf.ChangeValue(i, steps[k]); sf.Update();
+                        s.Append(k == 0 ? "" : ", ").Append(Moved(bones, mid, sf, 120));
+                    }
+                    sf.ChangeValue(i, 0.5f); sf.Update();
+                    s.Append("]");
+                    Flush(file, s);
+                }
+                s.Append("]");
+                // Several sliders at once: tells sums from products.
+                s.Append(",\n\"mixed\": [");
+                uint seed = 12345;
+                for (int n = 0; n < 300; n++)
+                {
+                    s.Append(n == 0 ? "\n{\"values\": [" : ",\n{\"values\": [");
+                    for (int i = 0; i < nb; i++)
+                    {
+                        seed = seed * 1664525u + 1013904223u;
+                        float v = n == 0 ? 0f : n == 1 ? 1f : (seed >> 8) / 16777215f;
+                        sb.ChangeValue(i, v); s.Append(i == 0 ? "" : ", ").Append(F(v));
+                    }
+                    s.Append("], \"face_values\": [");
+                    for (int i = 0; i < nf; i++)
+                    {
+                        seed = seed * 1664525u + 1013904223u;
+                        float v = n == 0 ? 0f : n == 1 ? 1f : (seed >> 8) / 16777215f;
+                        sf.ChangeValue(i, v); s.Append(i == 0 ? "" : ", ").Append(F(v));
+                    }
+                    sb.Update(); sf.Update();
+                    s.Append("], \"body\": ").Append(Moved(bones, mid, sb, 200)).Append(", \"face\": ").Append(Moved(new List<Transform>(), new Trs[0], sf, 120)).Append("}");
+                    Flush(file, s);
+                }
+                s.Append("]");
+                // The card's values put into the tables: what differs from
+                // the character as the game had it.
+                for (int i = 0; i < nb; i++) sb.ChangeValue(i, wasB[i]);
+                for (int i = 0; i < nf; i++) sf.ChangeValue(i, wasF[i]);
+                sb.Update(); sf.Update();
+                s.Append(",\n\"table_card\": ").Append(Moved(bones, card, null, 0));
+                // Through the character's own setters (kept values: without
+                // them UpdateShapeBodyValue reads the card's again).
+                for (int i = 0; i < nb; i++) body.SetShapeBodyValue(i, 0.5f, true);
+                for (int i = 0; i < nf; i++) face.SetShapeFaceValue(i, 0.5f);
+                body.UpdateShapeBody(); face.UpdateShapeFace();
+                Trs[] mid2 = ReadTrs(bones);
+                s.Append(",\n\"setter_mid\": ").Append(Moved(bones, mid, null, 0));
+                s.Append(",\n\"setter_body\": [");
+                for (int i = 0; i < nb; i++)
+                {
+                    s.Append(i == 0 ? "\n[" : ",\n[");
+                    for (int k = 0; k < 2; k++)
+                    {
+                        body.SetShapeBodyValue(i, k, true); body.UpdateShapeBody();
+                        s.Append(k == 0 ? "" : ", ").Append(Moved(bones, mid2, null, 0));
+                    }
+                    body.SetShapeBodyValue(i, 0.5f, true); body.UpdateShapeBody();
+                    s.Append("]");
+                }
+                s.Append("],\n\"setter_face\": [");
+                for (int i = 0; i < nf; i++)
+                {
+                    s.Append(i == 0 ? "\n[" : ",\n[");
+                    for (int k = 0; k < 2; k++)
+                    {
+                        face.SetShapeFaceValue(i, k); face.UpdateShapeFace();
+                        s.Append(k == 0 ? "" : ", ").Append(Moved(bones, mid2, null, 0));
+                    }
+                    face.SetShapeFaceValue(i, 0.5f); face.UpdateShapeFace();
+                    s.Append("]");
+                }
+                s.Append("]");
+            }
+            finally
+            {
+                for (int i = 0; i < nb; i++) body.SetShapeBodyValue(i, wasB[i], true);
+                for (int i = 0; i < nf; i++) face.SetShapeFaceValue(i, wasF[i]);
+                body.UpdateShapeBody(); face.UpdateShapeFace();
+                s.Append("\n}\n");
+                Flush(file, s);
+            }
+        }
+
         private static void Dump(Human human, string file)
         {
             File.WriteAllText(file, "");
