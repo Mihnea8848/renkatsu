@@ -3,12 +3,12 @@
 
 //! Reads real Ren'Py scripts: every `.rpy` file under the folder that
 //! `RK_RENPY_DIR` names, such as the `renpy` folder of a Ren'Py game or
-//! SDK. None may give an error. Skips when the variable is not set, as in
-//! CI.
+//! SDK. None may give an error, with Ren'Py's statements alone or with
+//! Renkatsu's added. Skips when the variable is not set, as in CI.
 
 use std::path::{Path, PathBuf};
 
-use rk_script::ScriptFile;
+use rk_script::{parse_file, Ast, Registry, ScriptFile};
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
@@ -34,6 +34,9 @@ fn ren_py_scripts_read_without_errors() {
     assert!(!files.is_empty(), "no .rpy files under {dir:?}");
     let mut errors = Vec::new();
     let mut lines = 0;
+    let mut nodes = 0;
+    let renpy = Registry::renpy();
+    let renkatsu = Registry::renkatsu();
     for f in &files {
         let source = std::fs::read_to_string(f).unwrap();
         let file = ScriptFile::read(&f.to_string_lossy(), &source);
@@ -41,8 +44,16 @@ fn ren_py_scripts_read_without_errors() {
             l.iter().map(|l| 1 + count(&l.block)).sum()
         }
         lines += count(&file.lines);
-        errors.extend(file.diagnostics.iter().map(|d| d.to_string()));
+        for registry in [&renpy, &renkatsu] {
+            let mut ast = Ast::default();
+            let parsed = parse_file(&mut ast, registry, &file);
+            errors.extend(parsed.diagnostics.iter().map(|d| d.to_string()));
+            nodes = ast.nodes.len();
+        }
     }
-    eprintln!("{} files, {lines} logical lines", files.len());
+    eprintln!(
+        "{} files, {lines} logical lines, {nodes} nodes in the last",
+        files.len()
+    );
     assert!(errors.is_empty(), "{} errors:\n{}", errors.len(), errors.join("\n"));
 }

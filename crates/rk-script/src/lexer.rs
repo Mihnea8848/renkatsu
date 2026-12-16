@@ -255,6 +255,17 @@ impl<'a> Lexer<'a> {
         self.pos = pos.min(self.text().len());
     }
 
+    /// The index of the current line in the block; -1 before the first.
+    pub fn line_index(&self) -> isize {
+        self.line
+    }
+
+    /// The source range of the current line's text, without comments.
+    pub fn line_span(&self) -> Span {
+        self.current
+            .map_or_else(Span::default, |l| l.source_span(0, l.text().len()))
+    }
+
     /// Moves to the next line. False once past the last line.
     pub fn advance(&mut self) -> bool {
         self.line += 1;
@@ -568,9 +579,8 @@ impl<'a> Lexer<'a> {
     }
 
     /// A label name: `global`, `global.local` or `.local`. Returned as
-    /// `global` or `global.local`. With `declare`, a full name's global
-    /// part must be the current global label.
-    pub fn label_name(&mut self, declare: bool) -> Option<String> {
+    /// `global` or `global.local`.
+    pub fn label_name(&mut self) -> Option<String> {
         let old = self.pos;
         let (global, local) = match self.name() {
             None => {
@@ -587,10 +597,6 @@ impl<'a> Lexer<'a> {
             }
             Some(global) => {
                 if self.match_str(".") {
-                    if declare && self.global_label.as_deref() != Some(global) {
-                        self.pos = old;
-                        return None;
-                    }
                     let Some(local) = self.name() else {
                         self.pos = old;
                         return None;
@@ -607,8 +613,11 @@ impl<'a> Lexer<'a> {
         })
     }
 
+    /// A label name where a label is declared. Ren'Py 8.3 wanted a full
+    /// name's global part to be the current global label; since 8.5
+    /// `label a.b:` may be anywhere, as here.
     pub fn label_name_declare(&mut self) -> Option<String> {
-        self.label_name(true)
+        self.label_name()
     }
 
     /// One word of an image name: letters, digits, `_` and `-`.
@@ -723,6 +732,12 @@ impl<'a> Lexer<'a> {
         e.text = self.text()[start..end].to_string();
         e.span = self.current.map_or_else(Span::default, |l| l.source_span(start, end));
         Ok(e)
+    }
+
+    /// Python up to one of the characters in `delim`, stripped.
+    pub fn delimited_python_stripped(&mut self, delim: &str) -> Result<PyExpr, Diagnostic> {
+        let (start, end) = self.delimited_range(delim)?;
+        Ok(self.expr(start, end))
     }
 
     /// Python up to a colon.
@@ -950,9 +965,12 @@ mod tests {
         with_line("a.b .c d.e\n", |l| {
             l.set_global_label("a");
             assert_eq!(l.label_name_declare().as_deref(), Some("a.b"));
-            assert_eq!(l.label_name(false).as_deref(), Some("a.c"));
-            assert_eq!(l.label_name_declare(), None, "d is not the global label");
-            assert_eq!(l.label_name(false).as_deref(), Some("d.e"));
+            assert_eq!(l.label_name().as_deref(), Some("a.c"));
+            assert_eq!(
+                l.label_name_declare().as_deref(),
+                Some("d.e"),
+                "anywhere, as Ren'Py 8.5"
+            );
         });
     }
 

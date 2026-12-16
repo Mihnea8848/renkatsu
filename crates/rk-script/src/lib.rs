@@ -8,17 +8,27 @@
 //! ([`lines`]), indented blocks ([`blocks`]), then a cursor over each
 //! block ([`lexer`]) that the statement parsers use. Python text is only
 //! cut out, never parsed here.
+//!
+//! The parser ([`parser`]) turns blocks into statement nodes ([`ast`]),
+//! with the statements a [`Registry`] knows.
 
+pub mod ast;
 pub mod blocks;
 pub mod lexer;
 pub mod lines;
+pub mod parser;
+pub mod renkatsu;
 pub mod source;
+pub mod statements;
 
 use std::sync::Arc;
 
+pub use ast::{Ast, Node, NodeId, NodeKind};
 pub use blocks::Line;
 pub use lexer::{Lexer, PyExpr};
+pub use parser::{parse_file, ParsedFile};
 pub use source::{Diagnostic, Span};
+pub use statements::Registry;
 
 /// One script file, split into its blocks of lines.
 #[derive(Debug)]
