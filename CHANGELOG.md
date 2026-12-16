@@ -20,6 +20,10 @@ Edit, Project Settings sets how the project plays as a game: its version, save f
 
 A new project starts from a template: Studio scene (the default character and a key light) or Blank (one scene with the key light). File, Add template opens a window listing the templates; Add puts a template's scenes and files in the open project and opens its first scene; files the project has already are kept. Templates of your own go in a `templates` folder beside the settings file: a folder with a `template.toml` naming its scenes and game settings, the files it copies, and an optional `preview.png`.
 
+### Story scripts (groundwork)
+
+The engine for story scripts is in place, with nothing in the editor yet. It reads Ren'Py's script language exactly, plus Renkatsu's own statements, and runs its Python with a real Python 3.12 that ships with Renkatsu. Stories can roll back, roll forward and save, as in Ren'Py, including fixed rollback, and a save made before the script changed still loads. `persistent` data is kept between runs. A project's Python runs only once its folder is trusted, and a save can not run code.
+
 ## 0.4.2 - 2026-12-08
 
 Renkatsu 0.4.2 makes the positions that mods add fit characters of every height, as the game fits them, and takes her shoes off for footjobs.

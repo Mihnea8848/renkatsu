@@ -1,0 +1,12 @@
+[package]
+name = "rk-script"
+version.workspace = true
+edition.workspace = true
+license = "LicenseRef-PolyForm-Shield-1.0.0"
+publish = false
+description = "The story script: Ren'Py's script language for Renkatsu"
+
+[dependencies]
+pyo3 = { version = "0.30", default-features = false }
+serde_json.workspace = true
+sha2 = "0.11"
