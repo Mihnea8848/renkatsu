@@ -64,6 +64,14 @@
 //   nodither              URP's dithering off: it picks a new noise pattern
 //                         on every draw (one level, a few percent of pixels),
 //                         so A/B pictures with post-processing differ by it
+//   dump                  also writes <name>.dump.json: every renderer of the
+//                         character with its materials (shader, keywords,
+//                         queue, properties), Beautify's materials, the URP
+//                         asset with its renderers and features, shadow and
+//                         occlusion globals, reflection probes
+//   hdr                   also writes <name>.<view>.{game,nopost}.rgbah: the
+//                         picture drawn into a linear half-float target, raw
+//                         RGBA rows from the bottom up (not tone-clamped)
 // The views are "body" and "face" unless the line asks for others.
 // Ctrl+Shift+F9 takes one view, "seen", from where the camera is.
 //
@@ -121,7 +129,7 @@ namespace Renkatsu
     internal class Case
     {
         public string Card, Label = "", Name;
-        public bool HasLight, HasBg, KeepUi, PoseReloaded, Freeze, FreezeTime, NoDither;
+        public bool HasLight, HasBg, KeepUi, PoseReloaded, Freeze, FreezeTime, NoDither, Dump, Hdr;
         public Vector3 LightDir, Bg;
         public float LightPower = -1f, Time, Wait, WaitedSeconds;
         public int Pose = -1, Width = 900, Height = 1400, Settle = 60, WaitedFrames, Msaa = 8, FreezeFrames = 30;
@@ -142,6 +150,8 @@ namespace Renkatsu
                     case "name": c.Label = v; break;
                     case "ui": c.KeepUi = true; break;
                     case "nodither": c.NoDither = true; break;
+                    case "dump": c.Dump = true; break;
+                    case "hdr": c.Hdr = true; break;
                     case "bg": c.HasBg = true; c.Bg = Vec(v); break;
                     case "settle": c.Settle = int.Parse(v); break;
                     case "freeze":
@@ -595,8 +605,10 @@ namespace Renkatsu
 
                     string shot = outBase + "." + v.Name;
                     Render(cam, c, msaa, shot + ".game.png");
+                    if (c.Hdr) RenderHdr(cam, c, msaa, shot + ".game.rgbah");
                     data.renderPostProcessing = false;
                     Render(cam, c, msaa, shot + ".nopost.png");
+                    if (c.Hdr) RenderHdr(cam, c, msaa, shot + ".nopost.rgbah");
                     foreach (ScriptableRendererFeature f in data.scriptableRenderer.rendererFeatures)
                     {
                         if (f != null && f.isActive) { f.SetActive(false); off.Add(f); }
@@ -609,6 +621,11 @@ namespace Renkatsu
                 // Written last, with post-processing and features back on, so
                 // the shader globals are those of the last game picture's set-up.
                 File.WriteAllText(outBase + ".json", Describe(cam, data, c, key, msaa), new UTF8Encoding(false));
+                if (c.Dump)
+                {
+                    try { Dump(human, outBase + ".dump.json"); }
+                    catch (Exception ex) { errors.Add(c.Name + ": dump failed: " + ex.Message); AicomiCapture.Logger.LogWarning("dump failed: " + ex); }
+                }
                 AicomiCapture.Logger.LogMessage("captured " + c.Name);
             }
             finally
@@ -796,6 +813,305 @@ namespace Renkatsu
                 RenderTexture.ReleaseTemporary(rt);
                 Destroy(tex);
             }
+        }
+
+        // The same picture into a linear half-float target, written raw
+        // (width x height x 4 half floats, bottom row first).
+        private static void RenderHdr(Camera cam, Case c, int msaa, string path)
+        {
+            RenderTexture rt = RenderTexture.GetTemporary(c.Width, c.Height, 24, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear, msaa);
+            Texture2D tex = new Texture2D(c.Width, c.Height, TextureFormat.RGBAHalf, false, true);
+            RenderTexture oldTarget = cam.targetTexture, oldActive = RenderTexture.active;
+            try
+            {
+                cam.targetTexture = rt;
+                cam.Render();
+                RenderTexture.active = rt;
+                tex.ReadPixels(new Rect(0, 0, c.Width, c.Height), 0, 0, false);
+                byte[] raw = tex.GetRawTextureData();
+                File.WriteAllBytes(path, raw);
+            }
+            catch (Exception ex) { errors.Add(c.Name + ": hdr picture failed: " + ex.Message); }
+            finally
+            {
+                cam.targetTexture = oldTarget;
+                cam.ResetAspect();
+                RenderTexture.active = oldActive;
+                RenderTexture.ReleaseTemporary(rt);
+                Destroy(tex);
+            }
+        }
+
+        private static readonly string[] BeautifyNames =
+        {
+            "_Params", "_Sharpen", "_Bloom", "_FXColor", "_ColorBoost", "_TintColor", "_ColorTemp", "_AntialiasData",
+            "_BloomWeights", "_BloomWeights2", "_BloomTint", "_BloomTint0", "_BloomTint1", "_BloomTint2", "_BloomTint3",
+            "_BloomTint4", "_BloomTint5", "_BloomSpread", "_Dirt", "_BokehData", "_BokehData2", "_BokehData3", "_Vignetting",
+            "_VignettingAspectRatio", "_VignettingCenter", "_CompareParams", "_Purkinje", "_EyeAdaptation", "_AFData", "_AFTint",
+            "_Outline", "_BlurScale", "_FXData", "_SunData", "_FrameColor", "_FrameData", "_TonemapAGXGamma", "_BloomDepthThreshold",
+            "_BloomNearThreshold", "_AFDepthThreshold", "_AFNearThreshold", "_FlipY", "_Color",
+        };
+
+        private static readonly string[] GlobalVectors =
+        {
+            "_MainLightPosition", "_MainLightColor", "_MainLightShadowParams", "_MainLightShadowmapSize", "_MainLightShadowOffset0",
+            "_MainLightShadowOffset1", "_CascadeShadowSplitSpheres0", "_CascadeShadowSplitSpheres1", "_CascadeShadowSplitSpheres2",
+            "_CascadeShadowSplitSpheres3", "_CascadeShadowSplitSphereRadii", "_AmbientOcclusionParam", "_GlossyEnvironmentColor",
+            "_GlossyEnvironmentCubeMap_HDR", "unity_AmbientSky", "unity_AmbientEquator", "unity_AmbientGround", "_SubtractiveShadowColor",
+            "_AdditionalLightsCount", "_ScaledScreenParams", "_ZBufferParams", "unity_FogParams", "unity_FogColor", "_SSAOParams",
+            "_MainLightOcclusionProbes", "_AdditionalShadowParams",
+        };
+
+        private static readonly string[] GlobalKeywords =
+        {
+            "_MAIN_LIGHT_SHADOWS", "_MAIN_LIGHT_SHADOWS_CASCADE", "_MAIN_LIGHT_SHADOWS_SCREEN", "_SHADOWS_SOFT", "_SHADOWS_SOFT_LOW",
+            "_SHADOWS_SOFT_MEDIUM", "_SHADOWS_SOFT_HIGH", "_ADDITIONAL_LIGHTS", "_ADDITIONAL_LIGHTS_VERTEX", "_ADDITIONAL_LIGHT_SHADOWS",
+            "_LIGHT_LAYERS", "_FORWARD_PLUS", "_SCREEN_SPACE_OCCLUSION", "_REFLECTION_PROBE_BLENDING", "_REFLECTION_PROBE_BOX_PROJECTION",
+            "_WRITE_RENDERING_LAYERS", "_DBUFFER_MRT1", "FOG_EXP2", "FOG_LINEAR", "_LIGHT_COOKIES", "LIGHTMAP_ON",
+        };
+
+        private static readonly string[] GlobalTextures =
+        {
+            "_Lamp", "_MainLightShadowmapTexture", "_AdditionalLightsShadowmapTexture", "_ScreenSpaceOcclusionTexture",
+            "_CameraDepthTexture", "_CameraOpaqueTexture", "_CameraNormalsTexture", "_GlossyEnvironmentCubeMap", "unity_SpecCube0",
+        };
+
+        private static readonly string[] PassNames =
+        {
+            "ShadowCaster", "SRPDefaultUnlit", "UniversalForward", "UniversalForwardOnly", "DepthOnly", "DepthNormalsOnly", "DepthNormals",
+        };
+
+        // Everything a renderer needs to be drawn as the game does it:
+        // materials per part, Beautify's uniforms, the pipeline asset.
+        private static void Dump(Human human, string file)
+        {
+            File.WriteAllText(file, "");
+            tracePath = file + ".trace.txt";
+            File.WriteAllText(tracePath, "");
+            StringBuilder s = new StringBuilder("{\n\"renderers\": [");
+            bool first = true;
+            if (human != null)
+            {
+                MaterialPropertyBlock block = new MaterialPropertyBlock();
+                foreach (Renderer r in human.gameObject.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (r == null) continue;
+                    s.Append(first ? "\n" : ",\n"); first = false;
+                    try { s.Append(RendererJson(r, block)); }
+                    catch (Exception ex) { s.Append("{\"error\": ").Append(Str(ex.Message)).Append("}"); }
+                }
+            }
+            s.Append("],\n\"beautify_materials\": [");
+            Flush(file, s);
+            first = true;
+            try
+            {
+                foreach (UnityEngine.Object o in Resources.FindObjectsOfTypeAll(Il2CppInterop.Runtime.Il2CppType.Of<Material>()))
+                {
+                    Material m = o != null ? o.TryCast<Material>() : null;
+                    if (m == null || m.shader == null || !m.shader.name.Contains("Beautify")) continue;
+                    s.Append(first ? "\n" : ",\n"); first = false;
+                    s.Append("{\"name\": ").Append(Str(m.name)).Append(", \"shader\": ").Append(Str(m.shader.name)).Append(", \"keywords\": [");
+                    bool fk = true;
+                    foreach (string k in m.shaderKeywords) { s.Append(fk ? "" : ", ").Append(Str(k)); fk = false; }
+                    s.Append("], \"vectors\": {");
+                    bool fv = true;
+                    foreach (string n in BeautifyNames)
+                    {
+                        if (!m.HasProperty(n)) continue;
+                        s.Append(fv ? "" : ", ").Append(Str(n)).Append(": ").Append(V4(m.GetVector(n))); fv = false;
+                    }
+                    s.Append("}, \"textures\": {");
+                    fv = true;
+                    foreach (string n in new[] { "_BloomTex", "_LUTTex", "_OverlayTex", "_BlueNoise", "_FlareTex", "_DoFTex", "_MainTex" })
+                    {
+                        if (!m.HasProperty(n)) continue;
+                        Texture t = m.GetTexture(n);
+                        s.Append(fv ? "" : ", ").Append(Str(n)).Append(": ").Append(t != null ? Str(t.name + " " + t.width + "x" + t.height) : "null"); fv = false;
+                    }
+                    s.Append("}}");
+                }
+            }
+            catch (Exception ex) { s.Append(first ? "" : ", ").Append("{\"error\": ").Append(Str(ex.Message)).Append("}"); }
+            s.Append("],\n\"global_vectors\": {");
+            Flush(file, s);
+            first = true;
+            foreach (string n in BeautifyNames) { s.Append(first ? "" : ", ").Append(Str(n)).Append(": ").Append(V4(Shader.GetGlobalVector(n))); first = false; }
+            foreach (string n in GlobalVectors) s.Append(", ").Append(Str(n)).Append(": ").Append(V4(Shader.GetGlobalVector(n)));
+            s.Append("},\n\"global_keywords\": {");
+            first = true;
+            foreach (string n in GlobalKeywords) { s.Append(first ? "" : ", ").Append(Str(n)).Append(": ").Append(B(Shader.IsKeywordEnabled(n))); first = false; }
+            s.Append("},\n\"global_textures\": {");
+            Flush(file, s);
+            first = true;
+            foreach (string n in GlobalTextures)
+            {
+                Texture t = Shader.GetGlobalTexture(n);
+                s.Append(first ? "" : ", ").Append(Str(n)).Append(": ").Append(t != null ? Str(t.name + " " + t.width + "x" + t.height + " " + t.graphicsFormat) : "null"); first = false;
+            }
+            Flush(file, s);
+            s.Append("},\n\"quality\": {\"shadows\": ").Append(Str(QualitySettings.shadows.ToString()));
+            s.Append(", \"shadow_distance\": ").Append(F(QualitySettings.shadowDistance));
+            s.Append(", \"pixel_lights\": ").Append(QualitySettings.pixelLightCount);
+            s.Append(", \"skin_weights\": ").Append(Str(QualitySettings.skinWeights.ToString()));
+            s.Append(", \"color_space\": ").Append(Str(QualitySettings.activeColorSpace.ToString())).Append("},\n\"reflection_probes\": [");
+            first = true;
+            try
+            {
+                foreach (UnityEngine.Object o in UnityEngine.Object.FindObjectsOfType(Il2CppInterop.Runtime.Il2CppType.Of<ReflectionProbe>()))
+                {
+                    ReflectionProbe p = o != null ? o.TryCast<ReflectionProbe>() : null;
+                    if (p == null) continue;
+                    s.Append(first ? "" : ", ").Append("{\"name\": ").Append(Str(p.name)).Append(", \"mode\": ").Append(Str(p.mode.ToString()));
+                    s.Append(", \"intensity\": ").Append(F(p.intensity)).Append(", \"size\": ").Append(V(p.size)).Append(", \"importance\": ").Append(p.importance).Append("}");
+                    first = false;
+                }
+            }
+            catch (Exception ex) { s.Append("{\"error\": ").Append(Str(ex.Message)).Append("}"); }
+            s.Append("],\n\"light_probes\": ").Append(LightmapSettings.lightProbes != null ? LightmapSettings.lightProbes.count : 0);
+            s.Append(",\n\"urp_asset\": ");
+            Flush(file, s);
+            try { s.Append(Reflect(UniversalRenderPipeline.asset, 6, new HashSet<IntPtr>())); }
+            catch (Exception ex) { s.Append("{\"error\": ").Append(Str(ex.Message)).Append("}"); }
+            s.Append("\n}\n");
+            Flush(file, s);
+        }
+
+        private static string tracePath;
+        private static void Flush(string file, StringBuilder s) { File.AppendAllText(file, s.ToString(), new UTF8Encoding(false)); s.Clear(); }
+        private static void Trace(string text) { if (tracePath != null) File.AppendAllText(tracePath, text + "\n"); }
+
+        private static string RendererJson(Renderer r, MaterialPropertyBlock block)
+        {
+            StringBuilder s = new StringBuilder();
+            string path = r.name;
+            Transform up = r.transform.parent;
+            for (int i = 0; i < 3 && up != null; i++, up = up.parent) path = up.name + "/" + path;
+            s.Append("{\"path\": ").Append(Str(path)).Append(", \"type\": ").Append(Str(r.GetIl2CppType().Name));
+            s.Append(", \"active\": ").Append(B(r.gameObject.activeInHierarchy)).Append(", \"enabled\": ").Append(B(r.enabled));
+            s.Append(", \"layer\": ").Append(r.gameObject.layer).Append(", \"cast_shadows\": ").Append(Str(r.shadowCastingMode.ToString()));
+            s.Append(", \"receive_shadows\": ").Append(B(r.receiveShadows)).Append(", \"rendering_layers\": ").Append(r.renderingLayerMask);
+            s.Append(", \"sorting_order\": ").Append(r.sortingOrder).Append(", \"priority\": ").Append(r.rendererPriority);
+            s.Append(", \"probe_usage\": ").Append(Str(r.lightProbeUsage.ToString())).Append(", \"reflection_probes\": ").Append(Str(r.reflectionProbeUsage.ToString()));
+            if (r.HasPropertyBlock())
+            {
+                r.GetPropertyBlock(block);
+                s.Append(", \"block\": {");
+                bool fb = true;
+                foreach (string n in new[] { "_Shadow_power", "_Line_width", "_Line_power", "_LineWidth" })
+                    if (block.HasFloat(n)) { s.Append(fb ? "" : ", ").Append(Str(n)).Append(": ").Append(F(block.GetFloat(n))); fb = false; }
+                if (block.HasTexture("_Lamp")) { Texture t = block.GetTexture("_Lamp"); s.Append(fb ? "" : ", ").Append("\"_Lamp\": ").Append(Str(t != null ? t.name : "")); }
+                s.Append("}");
+            }
+            s.Append(", \"materials\": [");
+            bool first = true;
+            foreach (Material m in r.sharedMaterials)
+            {
+                s.Append(first ? "" : ", "); first = false;
+                if (m == null) { s.Append("null"); continue; }
+                Shader sh = m.shader;
+                s.Append("{\"name\": ").Append(Str(m.name)).Append(", \"shader\": ").Append(Str(sh != null ? sh.name : "")).Append(", \"queue\": ").Append(m.renderQueue);
+                s.Append(", \"keywords\": [");
+                bool fk = true;
+                foreach (string k in m.shaderKeywords) { s.Append(fk ? "" : ", ").Append(Str(k)); fk = false; }
+                s.Append("], \"passes_off\": [");
+                fk = true;
+                foreach (string pass in PassNames)
+                    if (!m.GetShaderPassEnabled(pass)) { s.Append(fk ? "" : ", ").Append(Str(pass)); fk = false; }
+                s.Append("], \"props\": {");
+                bool fp = true;
+                int count = sh != null ? sh.GetPropertyCount() : 0;
+                for (int i = 0; i < count; i++)
+                {
+                    string n = sh.GetPropertyName(i);
+                    string v;
+                    try
+                    {
+                        switch (sh.GetPropertyType(i))
+                        {
+                            case ShaderPropertyType.Color: v = C(m.GetColor(n)); break;
+                            case ShaderPropertyType.Vector: v = V4(m.GetVector(n)); break;
+                            case ShaderPropertyType.Texture:
+                                Texture t = m.GetTexture(n);
+                                Vector2 sc = m.GetTextureScale(n), of = m.GetTextureOffset(n);
+                                v = t != null ? Str(t.name + " " + t.width + "x" + t.height + (sc != Vector2.one || of != Vector2.zero ? " st " + F(sc.x) + "," + F(sc.y) + "," + F(of.x) + "," + F(of.y) : "")) : "null";
+                                break;
+                            default: v = F(m.GetFloat(n)); break;
+                        }
+                    }
+                    catch (Exception) { v = "\"?\""; }
+                    s.Append(fp ? "" : ", ").Append(Str(n)).Append(": ").Append(v); fp = false;
+                }
+                s.Append("}}");
+            }
+            return s.Append("]}").ToString();
+        }
+
+        // A serialized object's fields by reflection, a few levels deep:
+        // numbers, enums and strings as values, Unity objects by name unless
+        // they are renderer data, renderer features or settings.
+        private static string Reflect(Il2CppSystem.Object o, int depth, HashSet<IntPtr> seen)
+        {
+            if (o == null) return "null";
+            Il2CppType type = o.GetIl2CppType();
+            string full = type.FullName ?? "";
+            Trace("  value of " + full);
+            try
+            {
+                switch (full)
+                {
+                    case "System.Single": return F(o.Unbox<float>());
+                    case "System.Int32": return o.Unbox<int>().ToString(CultureInfo.InvariantCulture);
+                    case "System.UInt32": return o.Unbox<uint>().ToString(CultureInfo.InvariantCulture);
+                    case "System.Boolean": return B(o.Unbox<bool>());
+                    case "System.String": return Str(o.ToString());
+                }
+            }
+            catch (Exception) { return Str(o.ToString()); }
+            if (type.IsPrimitive || type.IsEnum) return Str(o.ToString());
+            if (full.StartsWith("System.") && !type.IsArray && !full.StartsWith("System.Collections.Generic.List")) return Str(full);
+            if (depth <= 0) return Str("(" + type.Name + ")");
+            if (type.IsArray)
+            {
+                Il2CppSystem.Array a = o.TryCast<Il2CppSystem.Array>();
+                StringBuilder sa = new StringBuilder("[");
+                for (int i = 0; a != null && i < a.Length && i < 24; i++) sa.Append(i == 0 ? "" : ", ").Append(Reflect(a.GetValue(i), depth - 1, seen));
+                return sa.Append("]").ToString();
+            }
+            if (full.StartsWith("System.Collections.Generic.List"))
+            {
+                Il2CppSystem.Reflection.MethodInfo toArray = type.GetMethod("ToArray");
+                return toArray != null ? Reflect(toArray.Invoke(o, null), depth, seen) : Str("(list)");
+            }
+            UnityEngine.Object uo = o.TryCast<UnityEngine.Object>();
+            if (uo != null)
+            {
+                bool open = type.Name.Contains("RendererData") || type.Name.Contains("Feature") || type.Name.Contains("PipelineAsset") || type.Name.Contains("RenderObjects");
+                if (!open || !seen.Add(uo.Pointer)) return Str(uo.name + " (" + type.Name + ")");
+            }
+            StringBuilder s = new StringBuilder("{\"_type\": ").Append(Str(type.Name));
+            if (uo != null) s.Append(", \"_name\": ").Append(Str(uo.name));
+            for (Il2CppType t = type; t != null; t = t.BaseType)
+            {
+                string tn = t.FullName ?? "";
+                if (tn == "System.Object" || tn == "System.ValueType" || tn == "UnityEngine.Object" || tn == "UnityEngine.ScriptableObject" || tn == "UnityEngine.MonoBehaviour") break;
+                foreach (Il2CppSystem.Reflection.FieldInfo field in t.GetFields(Il2CppFlags.Public | Il2CppFlags.NonPublic | Il2CppFlags.Instance | Il2CppFlags.DeclaredOnly))
+                {
+                    string v;
+                    Il2CppType ft = field.FieldType;
+                    string fn = ft != null ? (ft.FullName ?? ft.Name ?? "") : "";
+                    Trace(type.Name + "." + field.Name + " : " + fn);
+                    if (ft == null || ft.IsPointer || ft.IsByRef || fn.Contains("Native") || fn.Contains("Action") || fn.Contains("Func`") || fn.Contains("Delegate") || fn.Contains("Dictionary") || fn.Contains("ProfilingSampler") || fn.Contains("RTHandle") || fn.Contains("Pass") || fn.Contains("Material") && !fn.Contains("Settings"))
+                    {
+                        s.Append(", ").Append(Str(field.Name)).Append(": ").Append(Str("(skipped " + fn + ")"));
+                        continue;
+                    }
+                    try { v = Reflect(field.GetValue(o), depth - 1, seen); }
+                    catch (Exception ex) { v = Str("? " + ex.Message); }
+                    s.Append(", ").Append(Str(field.Name)).Append(": ").Append(v);
+                }
+            }
+            return s.Append("}").ToString();
         }
 
         // The top-level names match tools/reference-capture where the meaning
