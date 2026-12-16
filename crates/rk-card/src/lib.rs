@@ -15,6 +15,7 @@
 //! data     blocks: Custom, Coordinate, Parameter, Status, KKEx (plugins)
 //! ```
 
+pub mod aicomi;
 mod model;
 mod reader;
 
@@ -363,6 +364,9 @@ fn marker_error(marker: String) -> CardError {
         CardError::OtherGame("Honey Select")
     } else if marker.contains("AIS_Chara") {
         CardError::OtherGame("AI-Shoujo or Honey Select 2")
+    } else if marker == aicomi::MARK {
+        // Read with `aicomi::AicomiCard`.
+        CardError::OtherGame("AiComi")
     } else {
         CardError::Marker(marker)
     }

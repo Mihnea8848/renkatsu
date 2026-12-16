@@ -5,6 +5,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
+mod aicomi;
 mod audit;
 mod bench;
 mod bp_check;
@@ -256,6 +257,12 @@ enum Cmd {
     /// The bones CharaStudio poses by hand (FK), as found on a card's
     /// character, by part.
     Bones { card: PathBuf },
+    /// AiComi cards, read from the AiComi install (`RENKATSU_AICOMI_DIR`,
+    /// else ~/Games/Aicomi).
+    Aicomi {
+        #[command(subcommand)]
+        cmd: aicomi::AicomiCmd,
+    },
     /// The body's inverse kinematics (FinalIK's FullBodyBipedIK).
     Ik {
         #[command(subcommand)]
@@ -936,6 +943,7 @@ fn main() -> Result<()> {
             light: light.as_deref(),
         }),
         Cmd::Bones { card } => pose::bones(&card),
+        Cmd::Aicomi { cmd } => aicomi::run(cmd),
         Cmd::Ik {
             cmd: IkCmd::Settings { card, capture },
         } => pose::ik_settings(&card, capture.as_deref()),

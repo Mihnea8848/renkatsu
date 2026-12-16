@@ -3217,6 +3217,43 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
 }
 
 impl Character {
+    /// A character of a scene built elsewhere (an AiComi card), with none
+    /// of the Koikatsu parts: no clothes states, physics, face rig or IK.
+    pub fn from_parts(
+        scene: Scene,
+        top: usize,
+        animator: usize,
+        bones: HashMap<String, usize>,
+        warnings: Vec<String>,
+    ) -> Self {
+        Self {
+            scene,
+            top,
+            animator,
+            parameters: Default::default(),
+            clothes: Default::default(),
+            heels: None,
+            ik: None,
+            ik_rig: None,
+            gaze: None,
+            neck: None,
+            mouth_mask: None,
+            look_patterns: [0, 0],
+            hands: [None, None],
+            face: None,
+            better_penetration: Default::default(),
+            shaft: None,
+            skin_base: [None, None],
+            skin_shown: Default::default(),
+            bones,
+            ramp: None,
+            material_edits: Default::default(),
+            physics: Default::default(),
+            warnings,
+            accessories: Default::default(),
+        }
+    }
+
     /// Brings the clothes to the given states without building again: the
     /// objects each state shows, the masks under the top, and the heels,
     /// which come off with the shoes. Bones the heels moved are put back

@@ -16,7 +16,7 @@ pub const BODY_RULES: &str = include_str!("../data/shape_body.rules");
 pub const HEAD_RULES: &str = include_str!("../data/shape_head.rules");
 
 /// Channel order used everywhere: position xyz, euler xyz, scale xyz.
-type Channels = [f32; 9];
+pub type Channels = [f32; 9];
 const REST: Channels = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
 
 fn comp_index(s: &str) -> Option<usize> {
@@ -152,6 +152,11 @@ pub struct Rules {
 }
 
 impl Rules {
+    /// The bones the rules write.
+    pub fn bone_names(&self) -> impl Iterator<Item = &str> {
+        self.bones.iter().map(|b| b.bone.as_str())
+    }
+
     pub fn parse(text: &str) -> Result<Self> {
         let mut bones: Vec<BoneRule> = Vec::new();
         for (n, line) in text.lines().enumerate() {
@@ -196,6 +201,11 @@ pub struct KeyTable {
 }
 
 impl KeyTable {
+    /// A table already read: each source's keys.
+    pub fn from_map(keys: HashMap<String, Vec<Channels>>) -> Self {
+        Self { keys }
+    }
+
     pub fn parse(data: &[u8]) -> Result<Self> {
         let mut pos = 0usize;
         let mut take = |n: usize| -> Result<&[u8]> {
@@ -338,6 +348,30 @@ impl ShapeSet {
         })
     }
 
+    /// A slider set from a key table and the slider-to-source rows
+    /// (slider, source, the channels it uses).
+    pub fn from_rows(keys: KeyTable, rows: Vec<(usize, String, [bool; 9])>) -> Self {
+        let mut sources = HashMap::new();
+        let categories = rows
+            .into_iter()
+            .map(|(slider, source, used)| {
+                sources.entry(source.clone()).or_insert(REST);
+                Category { slider, source, used }
+            })
+            .collect();
+        Self {
+            keys,
+            categories,
+            sources,
+            vars: HashMap::new(),
+        }
+    }
+
+    /// A source's channels as the sliders set them.
+    pub fn source(&self, name: &str) -> Option<Channels> {
+        self.sources.get(name).copied()
+    }
+
     pub fn set(&mut self, slider: usize, value: f32) {
         for c in self.categories.iter().filter(|c| c.slider == slider) {
             let Some(sample) = self.keys.sample(&c.source, value) else {
@@ -375,6 +409,37 @@ impl ShapeSet {
                     b'*' => a * b,
                     _ => a / b,
                 }
+            }
+        }
+    }
+
+    /// Writes each source's flagged channels into the bone of the same name,
+    /// as AiComi's face does (its sources and bones share names). This
+    /// covers channels the sliders hold at one value, which no rule sees
+    /// move; rules applied after it take precedence.
+    pub fn apply_own(&self, scene: &mut Scene, names: &HashMap<String, usize>) {
+        let mut flags: HashMap<&str, [bool; 9]> = HashMap::new();
+        for c in &self.categories {
+            let f = flags.entry(c.source.as_str()).or_insert([false; 9]);
+            for (f, u) in f.iter_mut().zip(c.used) {
+                *f |= u;
+            }
+        }
+        for (source, used) in flags {
+            let (Some(&node), Some(v)) = (names.get(source), self.sources.get(source)) else {
+                continue;
+            };
+            let local = &mut scene.nodes[node].local;
+            for k in 0..3 {
+                if used[k] {
+                    local.pos[k] = v[k];
+                }
+                if used[6 + k] {
+                    local.scale[k] = v[6 + k];
+                }
+            }
+            if used[3..6].iter().any(|u| *u) {
+                local.rot = euler_deg(v[3], v[4], v[5]);
             }
         }
     }

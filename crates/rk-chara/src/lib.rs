@@ -9,6 +9,7 @@ pub mod accessories;
 pub mod accessory_clothes;
 pub mod accessory_states;
 pub mod ahegao;
+pub mod aicomi;
 pub mod animation_file;
 pub mod animations;
 pub mod better_penetration;
