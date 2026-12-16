@@ -7,7 +7,7 @@
 //! folders, are here too.
 
 use crate::mods::{count_text, size_text, Plan};
-use crate::project::{self, Start};
+use crate::project;
 use crate::state::{Look, State};
 use egui::{Align, Layout, RichText, Ui};
 use std::path::PathBuf;
@@ -54,6 +54,9 @@ pub enum After {
     OpenScene(String),
     /// Make a new scene and open it.
     NewScene,
+    /// Add a template's content, by its place in `templates::list`, and
+    /// open the first scene it made.
+    AddTemplate(usize),
 }
 
 /// The name and place of a new project, or of a copy of the open one.
@@ -64,8 +67,9 @@ pub struct ProjectForm {
     pub name: String,
     /// The folder the project's own folder goes into.
     pub folder: PathBuf,
-    /// What a new project starts with.
-    pub start: Start,
+    /// The template a new project starts from, by its place in
+    /// `templates::list`.
+    pub template: usize,
     pub problem: Option<String>,
 }
 
@@ -81,7 +85,7 @@ impl ProjectForm {
             save_as: false,
             name,
             folder,
-            start: Start::default(),
+            template: 0,
             problem: None,
         }
     }
@@ -397,10 +401,10 @@ fn project_form(ui: &mut Ui, k: &Look, form: &mut ProjectForm) -> Choice {
             });
             ui.end_row();
             if !form.save_as {
-                ui.label("Starts with");
-                ui.horizontal(|ui| {
-                    for start in Start::ALL {
-                        ui.radio_value(&mut form.start, start, start.label());
+                ui.label("Template");
+                ui.horizontal_wrapped(|ui| {
+                    for (i, template) in crate::templates::list().iter().enumerate() {
+                        ui.radio_value(&mut form.template, i, &template.name);
                     }
                 });
                 ui.end_row();
@@ -469,7 +473,7 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
             let done = if form.save_as {
                 st.save_as(&form.root(), form.name.trim())
             } else {
-                st.new_project(&form.root(), form.name.trim(), form.start)
+                st.new_project(&form.root(), form.name.trim(), form.template)
             };
             if let Err(e) = done {
                 form.problem = Some(format!("{e:#}"));

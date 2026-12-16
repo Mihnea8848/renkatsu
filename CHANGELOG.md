@@ -16,6 +16,10 @@ Flags mark the places a game uses: Player start, Hotspot, Action spot, Gateway, 
 
 Edit, Project Settings sets how the project plays as a game: its version, save folder and start scene, the window's size and full screen, text speed and volumes, and whether zipmods are copied without asking. They are kept in the project file, apart from Preferences, which stay the user's own. Both windows list their pages at the left and open over the editor, which they dim. The start scene follows its file when it is renamed or moved in Content, and so do gateways.
 
+### Templates
+
+A new project starts from a template: Studio scene (the default character and a key light) or Blank (one scene with the key light). File, Add template adds a template's scenes and files to the open project and opens its first scene; files the project has already are kept. Templates of your own go in a `templates` folder beside the settings file: a folder with a `template.toml` naming its scenes and game settings, the files it copies, and an optional `preview.png`.
+
 ## 0.4.2 - 2026-12-08
 
 Renkatsu 0.4.2 makes the positions that mods add fit characters of every height, as the game fits them, and takes her shoes off for footjobs.

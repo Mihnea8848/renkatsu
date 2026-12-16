@@ -63,6 +63,7 @@ mod shortcuts;
 mod sources;
 mod state;
 mod surface;
+mod templates;
 mod theme;
 mod timeline;
 mod translations;
@@ -227,6 +228,9 @@ struct Cli {
     /// The Project Settings window opens, at a page.
     #[arg(long)]
     project_settings: Option<usize>,
+    /// How Add template is offered, and its window open for a picture.
+    #[arg(long, value_enum)]
+    add_template: Option<templates::AddLook>,
     /// Preferences open, at a page.
     #[arg(long)]
     preferences: Option<usize>,
@@ -793,6 +797,10 @@ impl Studio {
         if let Some(page) = cli.project_settings {
             state.project_settings_page = page;
             state.project_settings_open = true;
+        }
+        if let Some(look) = cli.add_template {
+            templates::set_add_look(look);
+            state.add_template_open = look == templates::AddLook::Window;
         }
         if let Some(page) = cli.preferences {
             state.preferences_page = page;
@@ -1380,6 +1388,7 @@ impl eframe::App for Studio {
 
         preferences::show(ctx, &k, &mut self.state);
         project_settings::show(ctx, &k, &mut self.state);
+        templates::show_window(ctx, &k, &mut self.state);
         shortcuts::show(ctx, &k, &mut self.state);
         about::show(ctx, &k, &mut self.state);
         packages::show(ctx, &k, &mut self.state);

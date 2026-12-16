@@ -660,6 +660,23 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
                         }
                     }
                 });
+                match crate::templates::add_look() {
+                    crate::templates::AddLook::Menu => {
+                        ui.menu_button("Add template", |ui| {
+                            for (i, template) in crate::templates::list().iter().enumerate() {
+                                if widgets::menu_item(ui, k, template.glyph(), &template.name, "", true) {
+                                    chosen = Some(Command::AddTemplate(i));
+                                }
+                            }
+                        });
+                    }
+                    crate::templates::AddLook::Window => {
+                        if ui.button("Add template").clicked() {
+                            st.add_template_open = true;
+                            ui.close();
+                        }
+                    }
+                }
             }
             if text == "Save as" {
                 ui.separator();

@@ -269,27 +269,6 @@ pub fn free_folder(home: &Path, base: &str) -> PathBuf {
         .expect("some number is free")
 }
 
-/// What a new project starts with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Start {
-    /// The default character and the key light.
-    #[default]
-    RenkatsuChan,
-    /// The key light alone.
-    Empty,
-}
-
-impl Start {
-    pub const ALL: [Start; 2] = [Start::RenkatsuChan, Start::Empty];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Start::RenkatsuChan => "Renkatsu-Chan",
-            Start::Empty => "Empty",
-        }
-    }
-}
-
 /// The environment variable that names another folder for new projects,
 /// for tests and scripted runs that must leave the documents folder alone.
 pub const HOME_VARIABLE: &str = "RENKATSU_PROJECTS";

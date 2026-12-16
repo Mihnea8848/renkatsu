@@ -12,11 +12,11 @@ use crate::jobs::{Item, Jobs, Show, Stage};
 use crate::kinds::Kind;
 use crate::library::Library;
 use crate::mods::{self, Games};
-use crate::project::{self, Project, Start};
+use crate::project::{self, Project};
 use crate::scene::{Content, Document, ObjectId, Scene};
 use crate::selector::Selector;
 use crate::theme::{Theme, ICONS, SEMIBOLD};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use egui::{Color32, FontFamily, FontId, TextureHandle};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -229,6 +229,9 @@ pub enum Command {
     OpenScene(String),
     /// Make a new scene in the project and open it.
     NewScene,
+    /// Add a template's content to the project, by its place in
+    /// `templates::list`.
+    AddTemplate(usize),
     /// Move these files and folders of the Content panel to the project's
     /// trash; scenes only once the user says so.
     DeleteFiles(Vec<String>),
@@ -617,6 +620,8 @@ pub struct State {
     /// The Project Settings window is open, at its page.
     pub project_settings_open: bool,
     pub project_settings_page: usize,
+    /// The Add template window is open.
+    pub add_template_open: bool,
     pub preferences_page: usize,
     /// The keys of every action: the defaults with the user's changes.
     pub keys: crate::keymap::Keymap,
@@ -1146,6 +1151,7 @@ impl State {
             preferences_open: false,
             project_settings_open: false,
             project_settings_page: 0,
+            add_template_open: false,
             preferences_page: 0,
             keys: Default::default(),
             shortcuts_open: false,
@@ -1426,6 +1432,7 @@ impl State {
             | Command::OpenProject(_)
             | Command::OpenScene(_)
             | Command::NewScene
+            | Command::AddTemplate(_)
             | Command::ImportCard
             | Command::ImportOutfit
             | Command::AddFromCard
@@ -1458,7 +1465,7 @@ impl State {
                     save_as: true,
                     name: format!("{} copy", self.project.file.name),
                     folder: folder.unwrap_or_default(),
-                    start: Start::default(),
+                    template: 0,
                     problem: None,
                 }));
             }
@@ -1472,6 +1479,7 @@ impl State {
             Command::OpenScene(rel) if rel == self.project.file.scene => {}
             Command::OpenScene(rel) => self.request(After::OpenScene(rel), ctx),
             Command::NewScene => self.request(After::NewScene, ctx),
+            Command::AddTemplate(i) => self.request(After::AddTemplate(i), ctx),
             Command::Quit => self.request(After::Quit, ctx),
             Command::ImportOutfit => {
                 let outfits = rk_core::Config::load().ok().map(|c| c.userdata().join("coordinate"));
@@ -1623,6 +1631,41 @@ impl State {
                 Ok(scene) => self.switch_scene(scene),
                 Err(e) => self.log.error(format!("The scene could not be made: {e:#}")),
             },
+            After::AddTemplate(i) => self.add_template(i),
+        }
+    }
+
+    /// Adds a template's content to the project and opens the first scene
+    /// it made, with the default character when the template wants her.
+    fn add_template(&mut self, i: usize) {
+        let Some(template) = crate::templates::list().into_iter().nth(i) else {
+            return;
+        };
+        let added = match self.project.add_template(&template) {
+            Ok(added) => added,
+            Err(e) => {
+                self.log.error(format!("{} could not be added: {e:#}", template.name));
+                return;
+            }
+        };
+        self.refresh_content();
+        if !added.kept.is_empty() {
+            self.log.warn(format!(
+                "{} kept the project's own {}",
+                template.name,
+                added.kept.join(", ")
+            ));
+        }
+        self.log.info(format!("Added {}", template.name));
+        let Some(first) = added.scenes.first() else { return };
+        match self.project.open_scene(first) {
+            Ok(scene) => {
+                self.switch_scene(scene);
+                if added.character_scene.as_ref() == Some(first) {
+                    self.add_default_character();
+                }
+            }
+            Err(e) => self.log.error(format!("The scene could not be opened: {e:#}")),
         }
     }
 
@@ -1835,10 +1878,26 @@ impl State {
     /// Makes a new project in a folder and opens it: the key light and,
     /// when the start asks for her and the game has her, the default
     /// character in the scene.
-    pub fn new_project(&mut self, root: &Path, name: &str, start: Start) -> Result<()> {
-        let project = Project::create(root, name)?;
-        self.adopt(project, Scene::new());
-        self.start_fresh(start == Start::RenkatsuChan);
+    /// Makes a project from a template, by its place in
+    /// `templates::list`, and opens it at the template's first scene.
+    pub fn new_project(&mut self, root: &Path, name: &str, template: usize) -> Result<()> {
+        let template = crate::templates::list()
+            .into_iter()
+            .nth(template)
+            .context("no such template")?;
+        let mut project = Project::create(root, name)?;
+        project.file.game = template.game_settings(&project.file.game)?;
+        let added = project.add_template(&template)?;
+        let start = added.scenes.first().cloned();
+        let scene = match &start {
+            Some(rel) => {
+                project.file.game.start_scene = rel.clone();
+                project.open_scene(rel)?
+            }
+            None => Scene::new(),
+        };
+        self.adopt(project, scene);
+        self.start_fresh(start.is_some() && added.character_scene == start);
         self.begin_opening();
         Ok(())
     }
@@ -2438,6 +2497,7 @@ impl State {
     /// Lists the project's files again, after they changed on disk.
     pub fn refresh_content(&mut self) {
         self.scene_pictures.clear();
+        crate::templates::refresh();
         self.library.refresh(&self.project);
         self.animations.refresh(&self.project);
         if !self.project.is_none() && !self.project.root.join(&self.subfolder).is_dir() {
@@ -3282,7 +3342,7 @@ mod tests {
     fn editor(home: &Path) -> State {
         let mut st = State::new(Project::none(), Scene::new());
         st.scripted = true;
-        st.new_project(&home.join("P"), "P", Start::Empty).unwrap();
+        st.new_project(&home.join("P"), "P", 1).unwrap();
         st
     }
 
