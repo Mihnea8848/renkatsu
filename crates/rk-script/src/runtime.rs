@@ -48,8 +48,16 @@ pub enum Command {
         properties: Properties,
     },
     /// A statement for the host to carry out, such as `show`, `play` or a
-    /// Renkatsu statement: its name and its line.
-    Statement { id: StmtId, name: String, line: String },
+    /// Renkatsu statement: its name and its line. `values` are a Renkatsu
+    /// statement's fields, evaluated, such as `{"tag": "sumire", "pose":
+    /// "Sit", "blend": 0.3}`, for the host to blend or move by; Null for
+    /// other statements. The stage already holds the end state.
+    Statement {
+        id: StmtId,
+        name: String,
+        line: String,
+        values: serde_json::Value,
+    },
 }
 
 /// A say line's display properties: the character's, then the line's own
@@ -245,6 +253,9 @@ fn push_command(command: Command) {
         }
     });
 }
+
+/// The Renkatsu statements that change the stage so far.
+const STAGE_STATEMENTS: &[&str] = &["clothes", "pose", "animate", "face", "look"];
 
 /// Whether a statement's layer is the one 3D characters and scenes are on.
 fn on_master(layer: &Option<String>) -> bool {
@@ -861,12 +872,50 @@ impl Runner {
     }
 
     fn command(&self, id: NodeId, name: &str) {
+        self.command_with(id, name, serde_json::Value::Null);
+    }
+
+    fn command_with(&self, id: NodeId, name: &str, values: serde_json::Value) {
         let node = self.script.ast.get(id);
         push_command(Command::Statement {
             id: node.id.clone(),
             name: name.into(),
             line: node.loc.text.to_string(),
+            values,
         });
+    }
+
+    /// A Renkatsu statement that changes the stage: its fields are
+    /// evaluated and applied (python/_rk_stage.py).
+    fn stage_statement(&self, id: NodeId, name: &str, fields: &Value, loc: &Loc) -> Result<(), PyError> {
+        let json: String = self.rt.with(&loc.file, loc.line, |py| {
+            let fields = self.value_to_py(py, fields)?;
+            self.rt
+                .renpy(py)?
+                .getattr("_stage_statement")?
+                .call1((name, fields))?
+                .extract()
+        })?;
+        let values = serde_json::from_str(&json).unwrap_or(serde_json::Value::Null);
+        self.command_with(id, name, values);
+        Ok(())
+    }
+
+    /// A parsed statement's value in Python, its expressions evaluated.
+    fn value_to_py<'py>(&self, py: Python<'py>, value: &Value) -> PyResult<Bound<'py, PyAny>> {
+        Ok(match value {
+            Value::None | Value::Arguments(_) => py.None().into_bound(py),
+            Value::Bool(b) => b.into_pyobject(py)?.to_owned().into_any(),
+            Value::Text(t) => t.into_pyobject(py)?.into_any(),
+            Value::Expr(e) => self.rt.eval_in(py, e)?,
+            Value::Dict(fields) => {
+                let d = PyDict::new(py);
+                for (k, v) in fields {
+                    d.set_item(k, self.value_to_py(py, v)?)?;
+                }
+                d.into_any()
+            }
+        })
     }
 
     /// Runs one node, and returns the node to run next.
@@ -1068,6 +1117,8 @@ impl Runner {
                     })?;
                 } else if name == "actor" {
                     self.declare_actor(user, loc)?;
+                } else if STAGE_STATEMENTS.contains(&name.as_str()) {
+                    self.stage_statement(id, &name, &user.parsed, loc)?;
                 } else {
                     self.command(id, &name);
                 }

@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use rk_script::stage::{Animation, Clothing, Light, OnStage, Prop, TimelinePlay};
+use rk_script::stage::{Animation, Clothing, Light, Look, OnStage, Prop, TimelinePlay};
 use rk_script::{Event, Registry, Reply, Script, Stage, Story, StoryOptions, Trusted};
 
 const STORY: &str = r#"label start:
@@ -18,9 +18,9 @@ const STORY: &str = r#"label start:
     "One."
     $ _stage.scene = "garden"
     $ sumire.pose = "Sit"
-    $ sumire.animation = ("Wave", True)
+    $ sumire.animation = ("Wave", True, 1.0)
     $ sumire.face["blush"] = 0.5
-    $ sumire.look = "camera"
+    $ sumire.look = ("camera", True, True)
     $ _stage.shot = "Cam B"
     $ _stage.lights["Lamp"] = (False, (("power", 2),))
     $ _stage.doors["Hall door"] = 1
@@ -80,9 +80,14 @@ fn at_two() -> Stage {
     sumire.animation = Some(Animation {
         name: "Wave".into(),
         looping: true,
+        speed: 1.0,
     });
     sumire.face = BTreeMap::from([("blush".into(), 0.5)]);
-    sumire.look = Some("camera".into());
+    sumire.look = Some(Look {
+        at: "camera".into(),
+        eyes: true,
+        neck: true,
+    });
     stage.shot = Some("Cam B".into());
     stage.lights = BTreeMap::from([(
         "Lamp".into(),
@@ -258,4 +263,121 @@ fn wrong_attributes_stop_the_story() {
         run("    show sumire as other\n", &[]).unwrap_err(),
         "Exception: The actor sumire can not be shown as other."
     );
+}
+
+/// The stage at the story's last line.
+fn last_stage(body: &str) -> Result<Stage, String> {
+    let src = format!("{ACTORS}label start:\n{body}    \"End.\"\n");
+    let script = Script::load([("game/script.rks", src.as_str())], &Registry::renkatsu());
+    assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
+    let story = Story::start(Arc::new(script), &Trusted::assume("tests"), StoryOptions::default());
+    let mut last = None;
+    while let Some(event) = story.next_event() {
+        match event {
+            Event::Interact { stage, .. } => {
+                last = Some(*stage);
+                story.reply(Reply::Continue);
+            }
+            Event::Ended { .. } => break,
+            Event::Failed { error, .. } => return Err(error.message),
+            _ => {}
+        }
+    }
+    Ok(last.unwrap())
+}
+
+#[test]
+fn character_statements_change_the_stage() {
+    let body = r#"    show sumire happy
+    clothes sumire all half
+    clothes sumire top off
+    pose sumire "Stand" blend 0.3
+    animate sumire "Wave" loop speed 2
+    face sumire blush 0.5 eyes 4
+    look sumire at camera eyes
+"#;
+    let stage = last_stage(body).unwrap();
+    let s = &stage.characters[0];
+    let mut clothes: BTreeMap<String, Clothing> = rk_script::renkatsu::CLOTHING_SLOTS
+        .iter()
+        .map(|slot| (slot.to_string(), Clothing::Half))
+        .collect();
+    clothes.insert("top".into(), Clothing::Off);
+    assert_eq!(s.clothes, clothes);
+    assert_eq!(s.pose.as_deref(), Some("Stand"));
+    assert_eq!(
+        s.animation,
+        Some(Animation {
+            name: "Wave".into(),
+            looping: true,
+            speed: 2.0
+        })
+    );
+    // Over the expression's values.
+    assert_eq!(
+        s.face,
+        BTreeMap::from([("blush".into(), 0.5), ("eyes".into(), 4.0), ("mouth".into(), 5.0)])
+    );
+    assert_eq!(
+        s.look,
+        Some(Look {
+            at: "camera".into(),
+            eyes: true,
+            neck: false
+        })
+    );
+
+    let body = "    show sumire\n    animate sumire \"Wave\"\n    animate sumire stop\n    look sumire at camera\n    look sumire away\n    $ who = \"aoi\"\n    pose sumire who.title()\n";
+    let stage = last_stage(body).unwrap();
+    let s = &stage.characters[0];
+    assert_eq!((&s.animation, &s.look, s.pose.as_deref()), (&None, &None, Some("Aoi")));
+}
+
+#[test]
+fn character_statements_check_their_values() {
+    let cases = [
+        (
+            "    clothes sumire top off\n",
+            "Exception: sumire is not on stage. Show it first.",
+        ),
+        (
+            "    show sumire\n    pose sumire 3\n",
+            "TypeError: a pose is given by its name, not 3.",
+        ),
+        (
+            "    show sumire\n    animate sumire \"Wave\" speed \"fast\"\n",
+            "TypeError: speed takes a number, not 'fast'.",
+        ),
+        (
+            "    show sumire\n    face sumire blush \"red\"\n",
+            "TypeError: face() takes numbers, not 'red' for blush.",
+        ),
+    ];
+    for (body, want) in cases {
+        assert_eq!(last_stage(body).unwrap_err(), want, "{body}");
+    }
+}
+
+#[test]
+fn commands_carry_the_values_to_blend_by() {
+    let src = format!(
+        "{ACTORS}label start:\n    show sumire\n    $ t = 0.25\n    pose sumire \"Sit\" blend t * 2\n    \"End.\"\n"
+    );
+    let script = Script::load([("game/script.rks", src.as_str())], &Registry::renkatsu());
+    let story = Story::start(Arc::new(script), &Trusted::assume("tests"), StoryOptions::default());
+    let Some(Event::Interact { commands, .. }) = story.next_event() else {
+        panic!()
+    };
+    let values: Vec<String> = commands
+        .iter()
+        .map(|c| match c {
+            rk_script::Command::Statement { name, values, .. } => format!("{name} {values}"),
+            c => format!("{c:?}"),
+        })
+        .collect();
+    assert_eq!(
+        values,
+        ["show null", r#"pose {"blend":0.5,"pose":"Sit","tag":"sumire"}"#]
+    );
+    story.reply(Reply::Stop);
 }

@@ -313,6 +313,10 @@ def _stage_scene(words, path):
     _rk_stage.scene(context.store._stage, name)
 
 
+def _stage_statement(name, fields):
+    return _rk_stage.statement(_context().store._stage, name, fields)
+
+
 def _set_say_attributes(attributes, temporary):
     context = _context()
     context.say_attributes = attributes

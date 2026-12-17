@@ -49,8 +49,8 @@ pub struct OnStage {
     pub animation: Option<Animation>,
     /// Raw face values by name.
     pub face: BTreeMap<String, f64>,
-    /// What the eyes and neck follow, such as "camera".
-    pub look: Option<String>,
+    /// What the eyes and neck follow; None for their own way.
+    pub look: Option<Look>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -61,10 +61,20 @@ pub enum Clothing {
     Off,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Animation {
     pub name: String,
     pub looping: bool,
+    pub speed: f64,
+}
+
+/// Where a character looks.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Look {
+    /// "camera", or the tag of a character.
+    pub at: String,
+    pub eyes: bool,
+    pub neck: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]

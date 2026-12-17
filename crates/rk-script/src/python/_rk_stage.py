@@ -16,6 +16,12 @@ from _rk_revertable import RevertableObject, RevertableList, RevertableDict
 
 CLOTHING = ("on", "half", "off")
 
+# The clothing slots (crate::renkatsu::CLOTHING_SLOTS).
+CLOTHING_SLOTS = (
+    "top", "bottom", "bra", "underwear", "gloves", "pantyhose", "socks",
+    "shoes", "outdoor_shoes",
+)
+
 # The face values `face(...)` takes (crate::renkatsu::FACE_VALUES).
 FACE_VALUES = (
     "eyebrows", "eyes", "mouth", "open", "mouth_open", "blink", "tears",
@@ -114,11 +120,12 @@ class OnStage(RevertableObject):
         # Clothing slot to "on", "half" or "off".
         self.clothes = RevertableDict()
         self.pose = None
-        # (clip, looping) played outside the Timeline, or None.
+        # (clip, looping, speed) played outside the Timeline, or None.
         self.animation = None
         # Raw face values by name.
         self.face = RevertableDict()
-        # What the eyes and neck follow, such as "camera".
+        # (target, eyes, neck): what the eyes and neck follow, "camera" or
+        # a character's tag; None for their own way.
         self.look = None
 
     def snapshot(self):
@@ -129,9 +136,9 @@ class OnStage(RevertableObject):
             "attributes": list(self.attributes),
             "clothes": dict(self.clothes),
             "pose": self.pose,
-            "animation": None if self.animation is None else { "name": self.animation[0], "looping": self.animation[1] },
+            "animation": None if self.animation is None else dict(zip(("name", "looping", "speed"), self.animation)),
             "face": { k : float(v) for k, v in self.face.items() },
-            "look": self.look,
+            "look": None if self.look is None else dict(zip(("at", "eyes", "neck"), self.look)),
         }
 
 
@@ -227,6 +234,88 @@ def say_attributes(stage, actor, attributes, temporary):
     kept = on.attributes
     actor.set(on, actor.apply(kept, temporary))
     return (on, kept)
+
+
+def name(value, what):
+    """A name a statement gives, which a script may compute."""
+
+    if not isinstance(value, str):
+        raise TypeError("a %s is given by its name, not %r." % (what, value))
+    return value
+
+
+def number(value, what):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError("%s takes a number, not %r." % (what, value))
+    return float(value)
+
+
+def on_stage(stage, tag):
+    on = stage.character(tag, create=False)
+    if on is None:
+        raise Exception("%s is not on stage. Show it first." % tag)
+    return on
+
+
+def clothes(stage, f):
+    on = on_stage(stage, f["tag"])
+    for slot in CLOTHING_SLOTS if f["slot"] == "all" else (f["slot"],):
+        on.clothes[slot] = f["state"]
+
+
+def pose(stage, f):
+    on = on_stage(stage, f["tag"])
+    on.pose = name(f["pose"], "pose")
+    if "blend" in f:
+        number(f["blend"], "blend")
+
+
+def animate(stage, f):
+    on = on_stage(stage, f["tag"])
+    if f.get("stop"):
+        on.animation = None
+        return
+    speed = number(f.get("speed", 1.0), "speed")
+    if "blend" in f:
+        number(f["blend"], "blend")
+    on.animation = (name(f["clip"], "clip"), bool(f.get("loop", False)), speed)
+
+
+def face_values(stage, f):
+    on = on_stage(stage, f["tag"])
+    on.face.update(face(**f["values"]))
+
+
+def look(stage, f):
+    on = on_stage(stage, f["tag"])
+    if f.get("away"):
+        on.look = None
+        return
+    at = f["at"]
+    if isinstance(at, dict):
+        at = at["tag"]
+    at = name(at, "look target")
+    eyes, neck = bool(f.get("eyes")), bool(f.get("neck"))
+    if not eyes and not neck:
+        eyes = neck = True
+    on.look = (at, eyes, neck)
+
+
+STATEMENTS = {
+    "clothes": clothes,
+    "pose": pose,
+    "animate": animate,
+    "face": face_values,
+    "look": look,
+}
+
+
+def statement(stage, name, fields):
+    """Runs a Renkatsu statement on the stage. Gives its fields as JSON,
+    for the host to blend or move by."""
+
+    STATEMENTS[name](stage, fields)
+    return json.dumps(fields, sort_keys=True)
 
 
 def ensure(store, log):
