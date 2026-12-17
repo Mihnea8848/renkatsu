@@ -27,8 +27,9 @@ pub mod pack;
 pub mod payload;
 pub mod store;
 pub mod update;
+pub mod xz;
 
-pub use index::{known, Known, Part};
+pub use index::{builtin, known, Known, Part};
 pub use manifest::{Manifest, EXTENSION, FORMAT};
 pub use store::{Installed, Store};
 
@@ -37,6 +38,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 
 /// The Renkatsu this crate is part of, which packages are checked against.
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The kind of the content built into Renkatsu, which the release
+/// workflow puts beside the programs; it is never installed as a package.
+pub const BUILTIN_KIND: &str = "built-in-content";
 
 /// The id of the package with the characters of Starter Content.
 pub const STARTER_CHARACTERS: &str = "starter-characters";

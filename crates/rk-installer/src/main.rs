@@ -99,8 +99,15 @@ impl Installer {
                 ctx.request_repaint();
             };
             let run = || -> Result<()> {
-                let files = payload::own()?;
-                install::install(&files, &layout, options, &mut |s| tell(Note::Step(s.to_owned())))?;
+                let mut put = |dir: &std::path::Path| payload::extract(&mut payload::own()?, dir).map(|_| ());
+                install::install(&mut put, &layout, options, &mut |s| tell(Note::Step(s.to_owned())))?;
+                // The built-in content comes packed, as small as it can be,
+                // and is unpacked here.
+                let content = layout.app.join("content");
+                if !rk_packages::update::pending(&content).is_empty() {
+                    tell(Note::Step("Unpacking the built-in characters".to_owned()));
+                    rk_packages::update::install_pending(&content, &task)?;
+                }
                 if starter {
                     tell(Note::Step("Getting Starter Content: Characters & Clothing".to_owned()));
                     let known = rk_packages::index::known()
@@ -328,10 +335,7 @@ impl eframe::App for Installer {
                         let (hint, enabled) = match (self.have_starter, self.starter_size) {
                             (true, _) => ("Already installed.".to_owned(), false),
                             (false, Some(size)) => (
-                                format!(
-                                    "Koikatsu's own characters, so Renkatsu works without the game. {} download.",
-                                    size_text(size)
-                                ),
+                                format!("Koikatsu's default characters as cards. {} download.", size_text(size)),
                                 true,
                             ),
                             (false, None) => ("Not available in this installer.".to_owned(), false),
@@ -490,7 +494,7 @@ fn main() -> eframe::Result {
         let attach = || -> Result<()> {
             let program = std::fs::read(std::env::current_exe()?)?;
             let zip = std::fs::read(zip)?;
-            payload::files(&zip)?;
+            payload::check(&zip)?;
             std::fs::write(out, payload::append(&program, &zip))?;
             #[cfg(unix)]
             {

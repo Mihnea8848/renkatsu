@@ -197,12 +197,17 @@ pub struct BundleLoc {
     pub path: String,
 }
 
-/// Where content is read from. Any part may be missing, but not both the
-/// game and the packages.
+/// Where content is read from. Any part may be missing, but not all of
+/// the game, the built-in content and the packages.
 #[derive(Debug, Clone, Default)]
 pub struct Sources {
     /// The user's Koikatsu install.
     pub game: Option<Config>,
+    /// Koikatsu's vanilla character content built into Renkatsu, as its
+    /// package folder. Its `abdata` is read after the game's, so that a
+    /// chosen game and its mods win and the built-in content fills in
+    /// what the install lacks.
+    pub builtin: Option<PathBuf>,
     /// Installed packages, as their folders; their `abdata` folders are
     /// read after the game's.
     pub packages: Vec<PathBuf>,
@@ -212,10 +217,12 @@ pub struct Sources {
 
 impl Sources {
     /// What this user has: the Koikatsu folder when one is chosen, the
-    /// installed packages, and the given folders of mods.
+    /// content built into Renkatsu, the installed packages, and the given
+    /// folders of mods.
     pub fn detect(mods: &[PathBuf]) -> Sources {
         Sources {
             game: Config::load().ok(),
+            builtin: rk_core::builtin_koikatsu(),
             packages: rk_core::package_roots(),
             mods: mods.to_vec(),
         }
@@ -681,20 +688,22 @@ impl Index {
     pub fn load_with(cfg: &Config, extra: &[PathBuf]) -> Result<Self> {
         Self::load_sources(&Sources {
             game: Some(cfg.clone()),
+            builtin: rk_core::builtin_koikatsu(),
             packages: Vec::new(),
             mods: extra.to_vec(),
         })
     }
 
     /// Loads the index of everything `sources` names: the game when there
-    /// is one, the installed packages, and the zipmods of the game and of
+    /// is one, the built-in content, the installed packages, and the zipmods of the game and of
     /// the folders of mods. Each is scanned once and remembered in a cache
     /// file of its own, so adding or removing a package or a project
     /// leaves the others' caches as they are.
     pub fn load_sources(sources: &Sources) -> Result<Self> {
         anyhow::ensure!(
-            sources.game.is_some() || !sources.packages.is_empty(),
-            "there is nothing to build characters from: no Koikatsu folder is chosen and no package is installed"
+            sources.game.is_some() || sources.builtin.is_some() || !sources.packages.is_empty(),
+            "there is nothing to build characters from: no Koikatsu folder is chosen, this Renkatsu carries no \
+             built-in content and no package is installed"
         );
         let mut trees = Vec::new();
         let mut zips = HashMap::new();
@@ -705,7 +714,7 @@ impl Index {
             trees.push((cfg.abdata(), cache.game));
             zips = cache.zips;
         }
-        for package in &sources.packages {
+        for package in sources.builtin.iter().chain(&sources.packages) {
             let abdata = package.join("abdata");
             if abdata.is_dir() {
                 let files = scan_package(package, &abdata);
@@ -1071,6 +1080,37 @@ mod tests {
         assert!(idx.mods.is_empty());
         // With neither a game nor a package there is nothing to index.
         assert!(Index::load_sources(&Sources::default()).is_err());
+    }
+
+    #[test]
+    fn the_built_in_content_answers_before_packages() {
+        let dir = std::env::temp_dir().join(format!("renkatsu-vfs-builtin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let builtin = dir.join("content").join("koikatsu");
+        let package = dir.join("packages").join("starter-characters");
+        for root in [&builtin, &package] {
+            std::fs::create_dir_all(root.join("abdata/chara")).unwrap();
+            std::fs::write(root.join("abdata/chara/a.unity3d"), b"a").unwrap();
+        }
+        let idx = Index::load_sources(&Sources {
+            builtin: Some(builtin.clone()),
+            packages: vec![package.clone()],
+            ..Sources::default()
+        })
+        .unwrap();
+        assert_eq!(idx.roots, [builtin.join("abdata"), package.join("abdata")]);
+        assert_eq!(idx.bundles["chara/a.unity3d"][0].root, 0);
+        // The built-in content alone is enough to build from.
+        let alone = Index::load_sources(&Sources {
+            builtin: Some(builtin.clone()),
+            ..Sources::default()
+        })
+        .unwrap();
+        assert_eq!(alone.roots, [builtin.join("abdata")]);
+        for root in [&builtin, &package] {
+            let _ = std::fs::remove_file(cache_file(root, "package"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

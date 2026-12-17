@@ -1,0 +1,32 @@
+# The content built into Renkatsu: the vanilla character content of
+# Koikatsu and AiComi, which every installer and portable archive carries
+# in its `content` folder. The repository holds no game data; the files are assets of a
+# release of their own, and the release workflow fetches them with
+# `rk package fetch-builtin`.
+#
+# `rk package builtin --out DIR` builds the archive from a Koikatsu
+# install and prints the entry to put here.
+
+[[package]]
+id = "koikatsu"
+name = "Koikatsu"
+version = "1.1.0"
+description = "Koikatsu's own bodies, faces, hair, clothes and accessories, with its updates and add-ons. Characters made of these are built without a Koikatsu install."
+installed_size = 945172364
+
+[[package.part]]
+url = "https://github.com/Mihnea8848/renkatsu/releases/download/koikatsu-content-1/koikatsu-1.1.0.rkpkg"
+size = 526353148
+sha256 = "893aeeccd9880f9427d795c8c5084bf42c28a7789bc17f245007984f2e3ff038"
+
+[[package]]
+id = "aicomi"
+name = "AiComi"
+version = "1.0.0"
+description = "AiComi's own bodies, faces, hair, clothes and accessories, with the maker's presets, poses and lists. AiComi characters are built without an AiComi install."
+installed_size = 1447737205
+
+[[package.part]]
+url = "https://github.com/Mihnea8848/renkatsu/releases/download/aicomi-content-1/aicomi-1.0.0.rkpkg"
+size = 829701028
+sha256 = "cbc7a4127465b7872ece40471415d4f5ba504a9069ff42433d428358019dd11e"
