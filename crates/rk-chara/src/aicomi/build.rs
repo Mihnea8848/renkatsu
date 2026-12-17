@@ -219,7 +219,9 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
             );
         }
         for (slot, acc) in parts_of(&coord.accessory).iter().enumerate() {
-            accessory(&mut loader, &mut scene, install, slot, acc, &all, hips);
+            if let Some(used) = accessory(&mut loader, &mut scene, install, slot, acc, &all, hips) {
+                items.accessories.push(used);
+            }
         }
     }
     materials::apply(
@@ -344,26 +346,30 @@ fn accessory(
     acc: &Value,
     bones: &HashMap<String, usize>,
     hips: Option<usize>,
-) {
+) -> Option<materials::AccessoryColours> {
     let int = |k: &str| map_get(acc, k).and_then(Value::as_i64).unwrap_or(0) as i32;
     let (cat, id) = (int("type"), int("id"));
     if cat == category::AO_NONE || cat == 0 {
-        return;
+        return None;
     }
     let Some(row) = install.lists.get(cat, id) else {
         loader.warn(format!(
             "accessory {slot}: item {id} of category {cat} is not in the lists"
         ));
-        return;
+        return None;
     };
-    let Some((ab, data)) = prefab(row) else { return };
+    let (ab, data) = prefab(row)?;
     let inst = match loader.load_prefab(scene, ab, data, None, None, Part::Accessory(slot as u16)) {
         Ok(inst) => inst,
         Err(e) => {
             loader.warn(format!("accessory {slot}: {e:#}"));
-            return;
+            return None;
         }
     };
+    let colours = inst
+        .scripts
+        .iter()
+        .find_map(|(_, script)| materials::AccessoryColours::read(slot as u16, &script.read().ok()?));
     let key = PARENT_KEYS
         .get(int("parentKeyType") as usize)
         .copied()
@@ -401,6 +407,7 @@ fn accessory(
         local.rot = crate::scene::euler_deg(r.x, r.y, r.z);
         local.scale = s;
     }
+    colours
 }
 
 /// Loads a list item's prefab and rebinds its skinned meshes.

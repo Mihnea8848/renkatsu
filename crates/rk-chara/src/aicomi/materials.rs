@@ -215,6 +215,53 @@ fn along(range: [f32; 2], t: f32) -> f32 {
     range[0] + (range[1] - range[0]) * clamp01(t)
 }
 
+/// Which of the card's colours an accessory takes, from the
+/// `ChaAccessoryComponent` of its prefab (`useColor01` to `useColor03`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccessoryColours {
+    pub slot: u16,
+    pub used: [bool; 3],
+}
+
+impl AccessoryColours {
+    /// Reads the script's fields; `None` for any other script.
+    pub fn read(slot: u16, o: &rk_unityfs::UObject) -> Option<Self> {
+        let used = |name: &str| o.get(name).and_then(|v| v.as_i64()).map(|v| v != 0);
+        Some(AccessoryColours {
+            slot,
+            used: [used("useColor01")?, used("useColor02")?, used("useColor03")?],
+        })
+    }
+}
+
+/// An accessory's colours and pattern placement on one of its materials:
+/// `color[n]` where the prefab uses it, and each `colorInfo[n]` whole.
+fn accessory_values(m: &mut MaterialInst, part: &Value, used: [bool; 3]) {
+    for (n, used) in used.into_iter().enumerate() {
+        let k = n + 1;
+        if used {
+            set_color(m, &format!("_Main_color_0{k}"), item_col(part, "color", n));
+        }
+        let Some(info) = item(part, "colorInfo", n) else {
+            continue;
+        };
+        set_color(m, &format!("_Sub_color_0{k}"), col(info, "patternColor"));
+        let pair = |name: &str| {
+            let f = field_floats(info, name);
+            (f.len() == 2).then(|| (f[0], f[1]))
+        };
+        if let Some((u, v)) = pair("tiling") {
+            set_float(m, &format!("_PatternScale_0{k}u"), Some(u));
+            set_float(m, &format!("_PatternScale_0{k}v"), Some(v));
+        }
+        if let Some((u, v)) = pair("offset") {
+            set_float(m, &format!("_PatternOffset_0{k}u"), Some(u));
+            set_float(m, &format!("_PatternOffset_0{k}v"), Some(v));
+        }
+        set_float(m, &format!("_PatternRotator_0{k}"), num(info, "rotate"));
+    }
+}
+
 /// One entry of a `SetRenderQueue_Custom` that the head's
 /// `ChaForegroundComponent` lists: the queue of one material of the
 /// renderer on `node`, with the card's foreground switch on and off.
@@ -286,6 +333,8 @@ pub struct Items {
     pub eyes: Vec<EyeRanges>,
     /// The head prefab's foreground queues.
     pub queues: Vec<ForegroundQueue>,
+    /// The colours each loaded accessory uses.
+    pub accessories: Vec<AccessoryColours>,
     /// Clothes rows by slot.
     pub clothes: Vec<(u8, Row)>,
     /// Root node of the hand nails.
@@ -336,6 +385,8 @@ pub fn apply(
     let makeup = coord.map_or(&nil, |c| &c.face_makeup);
     let body_makeup = coord.map_or(&nil, |c| &c.body_makeup);
     let hair = coord.map_or(&nil, |c| &c.hair);
+    let accessory = coord.map_or(&nil, |c| &c.accessory);
+    let mut patterns = false;
     let clothes = coord.map_or(&nil, |c| &c.clothes);
     let skin = col(body, "skinMainColor");
 
@@ -410,6 +461,18 @@ pub fn apply(
             }
             // Not the eyebrows, nor the teeth and tongue (AC/acs outside an
             // accessory): the dump shows theirs untouched.
+            if let (Part::Accessory(slot), "AC/acs") = (r.part, m.shader.as_str()) {
+                if let Some(part) = parts_of(accessory).get(slot as usize) {
+                    let used = items
+                        .accessories
+                        .iter()
+                        .find(|a| a.slot == slot)
+                        .map_or([false; 3], |a| a.used);
+                    accessory_values(m, part, used);
+                    patterns |=
+                        (0..3).any(|n| item(part, "colorInfo", n).and_then(|i| int(i, "pattern")).unwrap_or(0) > 0);
+                }
+            }
             let fixed = m.shader == "AC/eyebrow" || (m.shader == "AC/acs" && !matches!(r.part, Part::Accessory(_)));
             if !fixed {
                 set_float(m, "_Shadow_power", card.shadow_depth());
@@ -582,6 +645,9 @@ pub fn apply(
             }
         }
     }
+    if patterns {
+        cx.loader.warn("accessories: patterns are not drawn yet");
+    }
 }
 
 /// A stored colour of a create material.
@@ -731,6 +797,58 @@ mod tests {
         m.colors.insert("_Main_color".into(), [1.0; 4]);
         m.tex_st.insert("_Nip".into(), [2.0, 2.0, 0.5, 0.5]);
         m
+    }
+
+    #[test]
+    fn accessories_take_the_colours_their_prefab_uses() {
+        let key = |k: &str| Value::from(k);
+        let floats = |f: &[f64]| Value::Array(f.iter().map(|x| Value::from(*x)).collect());
+        let info = |tiling: [f64; 2], rotate: f64| {
+            Value::Map(vec![
+                (key("pattern"), Value::from(0)),
+                (key("tiling"), floats(&tiling)),
+                (key("patternColor"), floats(&[1.0, 1.0, 1.0, 1.0])),
+                (key("offset"), floats(&[0.5, 0.25])),
+                (key("rotate"), Value::from(rotate)),
+            ])
+        };
+        let part = Value::Map(vec![
+            (
+                key("color"),
+                Value::Array(vec![floats(&[0.2, 0.6, 0.2, 1.0]), floats(&[0.9, 0.9, 0.9, 1.0])]),
+            ),
+            (
+                key("colorInfo"),
+                Value::Array(vec![info([0.5, 0.5], 0.75), info([0.0, 0.0], 0.5)]),
+            ),
+        ]);
+        let mut m = MaterialInst::default();
+        for c in ["_Main_color_01", "_Main_color_02", "_Sub_color_01", "_Sub_color_02"] {
+            m.colors.insert(c.into(), [0.5; 4]);
+        }
+        for f in [
+            "_PatternScale_01u",
+            "_PatternScale_02v",
+            "_PatternOffset_01v",
+            "_PatternRotator_01",
+        ] {
+            m.floats.insert(f.into(), 1.0);
+        }
+        accessory_values(&mut m, &part, [true, false, false]);
+        assert_eq!(m.colors["_Main_color_01"], [0.2, 0.6, 0.2, 1.0]);
+        // The second colour is not one the prefab uses: it keeps its own.
+        assert_eq!(m.colors["_Main_color_02"], [0.5; 4]);
+        assert_eq!(m.colors["_Sub_color_02"], [1.0; 4]);
+        assert_eq!(
+            (m.floats["_PatternScale_01u"], m.floats["_PatternScale_02v"]),
+            (0.5, 0.0)
+        );
+        assert_eq!(
+            (m.floats["_PatternOffset_01v"], m.floats["_PatternRotator_01"]),
+            (0.25, 0.75)
+        );
+        // A property the material does not have is not added.
+        assert!(!m.floats.contains_key("_PatternScale_01v"));
     }
 
     #[test]
