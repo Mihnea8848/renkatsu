@@ -51,6 +51,7 @@ fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) 
                 roll_forward,
                 fixed,
                 transition,
+                ..
             } => {
                 assert!(!at.is_empty());
                 show(commands, &mut out);

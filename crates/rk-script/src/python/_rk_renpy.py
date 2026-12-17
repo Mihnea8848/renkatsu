@@ -19,6 +19,7 @@ import _rk
 import _rk_host
 import _rk_revertable
 import _rk_rollback
+import _rk_stage
 import _rk_subst
 
 _state = threading.local()
@@ -253,6 +254,16 @@ def _load(data, saved_id):
             return ("failed_label", state)
 
     raise Exception("Couldn't find a place to stop rolling back. Perhaps the script changed in an incompatible way?")
+
+
+def _stage_ensure():
+    """Gives the story a stage, at the start of a game or after a load."""
+    context = _context()
+    _rk_stage.ensure(context.store, context.log)
+
+
+def _stage_snapshot():
+    return _rk_stage.snapshot(_context().store)
 
 
 def _needs_default(module, name):

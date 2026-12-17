@@ -28,6 +28,7 @@ import types
 
 import _rk_revertable
 import _rk_rollback
+import _rk_stage
 
 PROTOCOL = 4
 
@@ -54,6 +55,7 @@ SAFE.update(_names(_rk_revertable, [
     "RevertableList", "RevertableDict", "RevertableDefaultDict", "RevertableSet",
     "RevertableObject", "MultiRevertable", "CompressedList", "RollbackRandom", "DetRandom",
 ]))
+SAFE.update(_names(_rk_stage, [ "Stage", "OnStage" ]))
 SAFE.update(_names(_rk_rollback, [ "Rollback", "RollbackLog", "StoreDeleted", "NoRollback", "SlottedNoRollback" ]))
 
 # Things a save may name but not call.

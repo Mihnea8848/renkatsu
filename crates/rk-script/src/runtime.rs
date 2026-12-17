@@ -34,6 +34,7 @@ use crate::lexer::PyExpr;
 use crate::py::{rollback_error, stop_error, PyError, PyFailure, PyRuntime};
 use crate::save::{SaveFile, SaveMeta};
 use crate::script::Script;
+use crate::stage::Stage;
 use crate::trust::Trusted;
 
 /// Something the host shows. It is sent with the next interaction.
@@ -78,7 +79,9 @@ pub enum Event {
     /// before, if this is the same place. When `fixed`, the script fixed
     /// rollback (`renpy.fix_rollback()`): that answer is the only one, and
     /// any other is taken as it. `transition` is the expression of a say
-    /// line's `with`, to show this interaction with.
+    /// line's `with`, to show this interaction with. `stage` is what the
+    /// story has set on the scene: the commands lead to it, and after a
+    /// rollback or a load the host shows it at once.
     Interact {
         at: StmtId,
         commands: Vec<Command>,
@@ -86,9 +89,10 @@ pub enum Event {
         roll_forward: Option<Reply>,
         fixed: bool,
         transition: Option<String>,
+        stage: Stage,
     },
-    /// The story went back. What was shown since is gone: the host clears
-    /// its view, and the next interaction's commands show it again.
+    /// The story went back. What was shown since is gone: the host shows
+    /// the next interaction's `stage` at once, without blends or moves.
     RolledBack,
     /// The answer to [`Reply::Save`]: the save file, or why it could not
     /// be made (a store variable that can not be pickled, say). The story
@@ -97,6 +101,7 @@ pub enum Event {
     /// A loaded story found where to go on. Anything but
     /// [`LoadFallback::Exact`] means the script changed since the save:
     /// tell the player.
+    /// The host shows the next interaction's `stage` at once.
     Loaded { fallback: LoadFallback },
     /// The game ended.
     Ended { commands: Vec<Command> },
@@ -258,6 +263,8 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
     let renpy = py.import("renpy")?;
     let fixed = roll_forward.is_some() && renpy.getattr("in_fixed_rollback")?.call0()?.is_truthy()?;
     let mut transition = with_host(|h| h.transition.take())?;
+    let json: String = renpy.getattr("_stage_snapshot")?.call0()?.extract()?;
+    let stage = Stage::from_json(&json).map_err(pyo3::exceptions::PyValueError::new_err)?;
     loop {
         let replies = with_host(|h| {
             let event = Event::Interact {
@@ -267,6 +274,7 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
                 roll_forward: roll_forward.clone(),
                 fixed,
                 transition: transition.take(),
+                stage: stage.clone(),
             };
             h.events.send(event).ok().map(|_| h.replies.clone())
         })?;
@@ -597,6 +605,7 @@ impl Runner {
                 None => Some(Frame { return_to: None }),
             })
             .collect();
+        self.renpy_call("_stage_ensure", vec![])?;
         with_host(|h| {
             let _ = h.events.send(Event::Loaded { fallback });
         })
@@ -617,6 +626,7 @@ impl Runner {
 
     fn new_game(&mut self) -> Result<(), PyError> {
         let script = self.script.clone();
+        self.renpy_call("_stage_ensure", vec![])?;
         self.defaults(true)?;
         let Some(start) = script.label("start") else {
             return Err(PyError::Failure(PyFailure {

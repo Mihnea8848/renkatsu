@@ -3268,6 +3268,7 @@ name = "rk-script"
 version = "0.4.2"
 dependencies = [
  "pyo3",
+ "serde",
  "serde_json",
  "sha2",
 ]

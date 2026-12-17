@@ -179,6 +179,7 @@ fn helpers(py: Python<'_>) -> PyResult<&Helpers> {
             c"_rk_rollback.py",
             c"_rk_rollback",
         )?;
+        load_module(py, include_str!("python/_rk_stage.py"), c"_rk_stage.py", c"_rk_stage")?;
         load_module(py, include_str!("python/_rk_save.py"), c"_rk_save.py", c"_rk_save")?;
         let renpy = load_module(py, include_str!("python/_rk_renpy.py"), c"renpy.py", c"renpy")?;
         Ok(Helpers {

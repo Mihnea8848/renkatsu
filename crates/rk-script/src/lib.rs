@@ -26,6 +26,7 @@ pub mod runtime;
 pub mod save;
 pub mod script;
 pub mod source;
+pub mod stage;
 pub mod statements;
 pub mod trust;
 
@@ -41,6 +42,7 @@ pub use runtime::{Command, Event, Interaction, LoadFallback, Properties, Reply, 
 pub use save::{SaveFile, SaveMeta};
 pub use script::Script;
 pub use source::{Diagnostic, Span};
+pub use stage::Stage;
 pub use statements::Registry;
 pub use trust::{TrustList, Trusted};
 
