@@ -809,7 +809,11 @@ impl Studio {
         }
         state.remember();
         for card in &cli.card {
-            rk_card::Card::load(card).with_context(|| format!("loading {}", card.display()))?;
+            if rk_chara::aicomi::is_card_file(card) {
+                rk_card::aicomi::AicomiCard::load(card).with_context(|| format!("loading {}", card.display()))?;
+            } else {
+                rk_card::Card::load(card).with_context(|| format!("loading {}", card.display()))?;
+            }
             state.imports.push_back(dialogs::Import {
                 path: card.clone(),
                 place: true,

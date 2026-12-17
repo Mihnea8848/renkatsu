@@ -203,6 +203,24 @@ impl AicomiCard {
         floats(map_get(&self.body, key))
     }
 
+    /// `Parameter.sex`: 0 male, 1 female.
+    pub fn sex(&self) -> u8 {
+        map_get(&self.parameter, "sex")
+            .and_then(Value::as_u64)
+            .map_or(1, |n| n as u8)
+    }
+
+    /// `Parameter.lastname` and `firstname`, family name first as the game
+    /// shows it.
+    pub fn full_name(&self) -> String {
+        let part = |k| map_get(&self.parameter, k).and_then(Value::as_str).unwrap_or("").trim();
+        [part("lastname"), part("firstname")]
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     /// The outfit the character wears (`Status.coordinateType`).
     pub fn worn_outfit(&self) -> usize {
         map_get(&self.status, "coordinateType")

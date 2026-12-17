@@ -4687,44 +4687,61 @@ impl Live {
     /// The half of a build that needs no GPU: the card, its bundles,
     /// meshes and textures. It runs on a job's thread.
     fn build(game: &rk_vfs::Game, id: ObjectId, recipe: &Recipe) -> Result<Actor> {
-        let load = |file: &Path| rk_card::Card::load(file).with_context(|| format!("loading {}", file.display()));
-        let mut card = load(&recipe.card)?;
-        if let Some(outfits) = &recipe.outfits_from {
-            card = rk_chara::body_only::body_only(&card, &load(outfits)?);
-        }
-        if !recipe.outfit_files.is_empty() {
-            let files = recipe
-                .outfit_files
-                .iter()
-                .map(|f| {
-                    rk_card::CoordinateFile::load(&f.file).with_context(|| format!("loading {}", f.file.display()))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let loads: Vec<rk_chara::coordinate_file::Load> = recipe
-                .outfit_files
-                .iter()
-                .zip(&files)
-                .map(|(f, file)| rk_chara::coordinate_file::Load {
-                    file,
-                    outfit: f.outfit,
-                    parts: f.parts(),
-                })
-                .collect();
-            rk_chara::coordinate_file::apply(&mut card, &loads, &mut |card, outfit, slot| {
-                rk_chara::coordinate_file::is_hair_accessory(game, card, outfit, slot)
-            });
-        }
-        let options = rk_chara::BuildOptions {
-            outfit: recipe.outfit.min(card.coordinates.len().saturating_sub(1)),
-            outdoor_shoes: recipe.outdoor_shoes,
-            // The cloth solver on the GPU moves the skirts: the CPU's
-            // nets shake and throw points about while a scene plays.
-            skirts_on_gpu: true,
-            ..Default::default()
+        // An AiComi card is built from AiComi's content (its install, or the
+        // content built into Renkatsu); the rest of the actor is the same.
+        let (chara, male, outfits, outfit_names) = if rk_chara::aicomi::is_card_file(&recipe.card) {
+            let install = rk_chara::aicomi::shared()?;
+            let card = rk_card::aicomi::AicomiCard::load(&recipe.card)
+                .with_context(|| format!("loading {}", recipe.card.display()))?;
+            let outfits = card.coordinates.len();
+            let options = rk_chara::aicomi::Options {
+                outfit: Some(recipe.outfit.min(outfits.saturating_sub(1))),
+                ..Default::default()
+            };
+            let chara = rk_chara::aicomi::build(&install, &card, &options)?;
+            (chara, card.sex() == 0, outfits, Default::default())
+        } else {
+            let load = |file: &Path| rk_card::Card::load(file).with_context(|| format!("loading {}", file.display()));
+            let mut card = load(&recipe.card)?;
+            if let Some(outfits) = &recipe.outfits_from {
+                card = rk_chara::body_only::body_only(&card, &load(outfits)?);
+            }
+            if !recipe.outfit_files.is_empty() {
+                let files = recipe
+                    .outfit_files
+                    .iter()
+                    .map(|f| {
+                        rk_card::CoordinateFile::load(&f.file).with_context(|| format!("loading {}", f.file.display()))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let loads: Vec<rk_chara::coordinate_file::Load> = recipe
+                    .outfit_files
+                    .iter()
+                    .zip(&files)
+                    .map(|(f, file)| rk_chara::coordinate_file::Load {
+                        file,
+                        outfit: f.outfit,
+                        parts: f.parts(),
+                    })
+                    .collect();
+                rk_chara::coordinate_file::apply(&mut card, &loads, &mut |card, outfit, slot| {
+                    rk_chara::coordinate_file::is_hair_accessory(game, card, outfit, slot)
+                });
+            }
+            let options = rk_chara::BuildOptions {
+                outfit: recipe.outfit.min(card.coordinates.len().saturating_sub(1)),
+                outdoor_shoes: recipe.outdoor_shoes,
+                // The cloth solver on the GPU moves the skirts: the CPU's
+                // nets shake and throw points about while a scene plays.
+                skirts_on_gpu: true,
+                ..Default::default()
+            };
+            let chara = rk_chara::build(game, &card, &options)?;
+            let outfits = card.coordinates.len();
+            let names = rk_chara::more_outfits::names(&card.ext, outfits);
+            (chara, card.sex() == 0, outfits, names)
         };
-        let chara = rk_chara::build(game, &card, &options)?;
-        let fk =
-            rk_chara::bone_info::on_character(fk_table(game), &chara.scene, chara.animator, chara.top, card.sex() == 1);
+        let fk = rk_chara::bone_info::on_character(fk_table(game), &chara.scene, chara.animator, chara.top, !male);
         hand_lists(game);
         let rest = chara.scene.nodes.iter().map(|n| n.local).collect();
         let (min, max) = bounds(&chara.scene.pose());
@@ -4737,7 +4754,7 @@ impl Live {
                 .any(|n| chara.scene.find(chara.top, n).is_some());
         let vagina = rk_chara::better_penetration::vagina_bones(&chara.physics, &chara.scene);
         Ok(Actor {
-            male: card.sex() == 0,
+            male,
             mouth_held: false,
             mouth_held_next: false,
             licking: false,
@@ -4759,8 +4776,8 @@ impl Live {
             physics_at: None,
             cloth_owed: 0,
             among_changed: false,
-            outfits: card.coordinates.len(),
-            outfit_names: rk_chara::more_outfits::names(&card.ext, card.coordinates.len()),
+            outfits,
+            outfit_names,
             clothes: [cs::ON; cs::KINDS],
             accessories: Vec::new(),
             liquid: ([0; rk_chara::siru::PARTS], true),
@@ -5328,6 +5345,39 @@ fn scene_effects(scene: &Scene, filters: Option<&Filters>, map: MapLook) -> Stud
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An AiComi card goes through the same build as a Koikatsu one, from
+    /// AiComi's install or the built-in AiComi content; skipped when
+    /// neither is here.
+    #[test]
+    fn an_aicomi_card_builds_as_a_character() {
+        let Ok(install) = rk_chara::aicomi::shared() else {
+            eprintln!("no AiComi content here; skipped");
+            return;
+        };
+        let bytes = install
+            .text("custom/presets_f_00.unity3d", "ill_Default_Female")
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!("rk-aicomi-studio-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let card = dir.join("default.png");
+        std::fs::write(&card, bytes).unwrap();
+        let recipe = Recipe {
+            card: card.clone(),
+            outfits_from: None,
+            outfit_files: Vec::new(),
+            outfit: 0,
+            outdoor_shoes: false,
+        };
+        let game = rk_vfs::Game::of_bundles(&[]);
+        let actor = Live::build(&game, ObjectId(1), &recipe);
+        std::fs::remove_dir_all(&dir).ok();
+        let actor = actor.unwrap();
+        assert!(!actor.male);
+        assert_eq!(actor.outfits, 4);
+        let drawn = actor.chara.scene.pose().len();
+        assert!(drawn > 15, "only {drawn} meshes drawn");
+    }
 
     #[test]
     fn a_card_baked_to_keys_poses_as_its_clip() {

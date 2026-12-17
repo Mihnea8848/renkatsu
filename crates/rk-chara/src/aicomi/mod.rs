@@ -50,6 +50,24 @@ pub fn builtin_dir() -> Option<PathBuf> {
     dir.join("lib").is_dir().then_some(dir)
 }
 
+/// The install `Install::find` opens, opened once and shared: opening
+/// indexes every bundle and reads the item lists, which takes seconds.
+pub fn shared() -> Result<std::sync::Arc<Install>> {
+    static SHARED: std::sync::Mutex<Option<std::sync::Arc<Install>>> = std::sync::Mutex::new(None);
+    let mut slot = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(install) = slot.as_ref() {
+        return Ok(install.clone());
+    }
+    let install = std::sync::Arc::new(Install::find()?);
+    *slot = Some(install.clone());
+    Ok(install)
+}
+
+/// Whether the file at `path` is an AiComi card.
+pub fn is_card_file(path: &Path) -> bool {
+    std::fs::read(path).is_ok_and(|b| rk_card::aicomi::is_aicomi(&b))
+}
+
 impl Install {
     /// The AiComi install when there is one (`default_dir`), else the
     /// content built into Renkatsu, so that AiComi cards are read without

@@ -1900,6 +1900,27 @@ impl State {
     /// Brings a card into the project: works out the mods it needs and
     /// either asks about copying them or goes ahead.
     fn begin_import(&mut self, import: Import) {
+        // An AiComi card needs no mods from the Koikatsu folders.
+        if rk_chara::aicomi::is_card_file(&import.path) {
+            let own = rk_card::aicomi::AicomiCard::load(&import.path)
+                .map(|c| c.full_name())
+                .unwrap_or_default();
+            let stem = import.path.file_stem().map(|s| s.to_string_lossy().into_owned());
+            let title = import
+                .name
+                .clone()
+                .or_else(|| Some(own).filter(|n| !n.trim().is_empty()))
+                .or(stem)
+                .unwrap_or_else(|| "Character".to_owned());
+            self.finish_import(PendingImport {
+                import,
+                title,
+                plan: mods::Plan::default(),
+                missing: Vec::new(),
+                dont_ask: false,
+            });
+            return;
+        }
         // A card, or an outfit file, whose mods are worked out as those of
         // a card wearing it.
         let (card, own_name) = match rk_card::Card::load(&import.path) {
