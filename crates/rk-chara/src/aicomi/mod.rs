@@ -37,6 +37,40 @@ pub fn default_dir() -> PathBuf {
     PathBuf::from(home).join("Games").join("Aicomi")
 }
 
+/// AiComi's base-game character content built into Renkatsu, as a folder
+/// with the game's `lib` layout: `aicomi` in `RENKATSU_CONTENT_DIR` when it
+/// is set, else in the `content` folder beside the programs. `None` when it
+/// is not there.
+pub fn builtin_dir() -> Option<PathBuf> {
+    let content = match std::env::var_os("RENKATSU_CONTENT_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => std::env::current_exe().ok()?.parent()?.join("content"),
+    };
+    let dir = content.join("aicomi");
+    dir.join("lib").is_dir().then_some(dir)
+}
+
+impl Install {
+    /// The AiComi install when there is one (`default_dir`), else the
+    /// content built into Renkatsu, so that AiComi cards are read without
+    /// the game.
+    pub fn find() -> Result<Self> {
+        let game = default_dir();
+        if game.join("lib").is_dir() {
+            return Self::open(&game).with_context(|| format!("opening AiComi at {}", game.display()));
+        }
+        match builtin_dir() {
+            Some(dir) => {
+                Self::open(&dir).with_context(|| format!("opening the built-in AiComi content at {}", dir.display()))
+            }
+            None => Err(anyhow!(
+                "AiComi is not installed at {} and Renkatsu's built-in AiComi content is missing",
+                game.display()
+            )),
+        }
+    }
+}
+
 fn bundles_below(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for e in entries.flatten() {

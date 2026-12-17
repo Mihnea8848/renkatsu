@@ -52,8 +52,7 @@ pub enum AicomiCmd {
 }
 
 pub fn open() -> Result<Install> {
-    let dir = aicomi::default_dir();
-    Install::open(&dir).with_context(|| format!("opening AiComi at {}", dir.display()))
+    Install::find()
 }
 
 pub fn run(cmd: AicomiCmd) -> Result<()> {
