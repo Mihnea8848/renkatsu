@@ -257,9 +257,11 @@ Download Renkatsu from the
   shortcut. `uninstall.sh` in `~/.local/share/renkatsu/app` removes it. The
   portable `.tar.gz` holds the same programs with an `install.sh`
 
-Both include the `rk` command line tools and Koikatsu's vanilla character
-content, which makes each download about 800 MB. Updates download only
-the programs, and the content only when it changes. Both installers can
+Both include the `rk` command line tools and the vanilla character
+content of Koikatsu and AiComi, packed: each download is about 1.3 GB,
+and the content takes about 2.3 GB once unpacked. The installers unpack
+it; a portable copy does at its first start. Updates download only the
+programs, and the content only when it changes. Both installers can
 download Starter Content: Characters & Clothing, the game's default
 characters as cards, on the way. Renkatsu Studio also offers it in the
 project selector and in Window, Packages.
@@ -464,7 +466,8 @@ The interface font, Open Sans, is under the SIL Open Font License 1.1, in
 
 The Renkatsu repository holds no game files, apart from four small
 headers needed to decode the game's sounds. Renkatsu's downloads carry
-Koikatsu's own vanilla character content, built into each release from a
-game install with `rk package builtin`. Starter Content, a separate
+the vanilla character content of Koikatsu and AiComi, built into each
+release from game installs with `rk package builtin` and
+`rk package builtin-aicomi`. Starter Content, a separate
 download, carries the game's animations, maps and default characters.
 Neither has mods, community cards or voices.

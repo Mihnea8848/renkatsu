@@ -45,6 +45,8 @@ pub struct Packages {
     pub installed: Vec<Row>,
     known: Vec<Known>,
     job: Option<Job>,
+    /// The built-in content waiting packed was looked for.
+    builtin_checked: bool,
     /// What the last piece of work said, and whether it failed.
     pub note: Option<(String, bool)>,
     /// What a check found wrong, one line per file.
@@ -194,6 +196,21 @@ impl Packages {
                 "{} {} is installed",
                 installed.manifest.name, installed.manifest.version
             ))
+        });
+    }
+
+    /// Unpacks the built-in content a download carries packed beside the
+    /// programs, as a portable copy has it at its first start; the
+    /// installers unpack it themselves.
+    pub fn unpack_builtin(&mut self, ctx: &egui::Context) {
+        let Some(dir) = rk_core::content_dir() else { return };
+        if rk_packages::update::pending(&dir).is_empty() {
+            return;
+        }
+        self.run("Built-in content", ctx, move |_, task| {
+            let done = rk_packages::update::install_pending(&dir, task)?;
+            let names: Vec<String> = done.iter().map(|i| i.manifest.name.clone()).collect();
+            Ok(format!("The built-in content of {} is unpacked", names.join(" and ")))
         });
     }
 
@@ -491,6 +508,9 @@ fn package_card(
 
 /// The Packages window, drawn like the project selector.
 pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
+    if !std::mem::replace(&mut st.packages.builtin_checked, true) {
+        st.packages.unpack_builtin(ctx);
+    }
     st.packages.poll();
     if let Some(file) = st.packages.picked.take() {
         st.packages.open = true;
