@@ -27,6 +27,7 @@ pub mod pack;
 pub mod payload;
 pub mod store;
 pub mod update;
+pub mod xz;
 
 pub use index::{builtin, known, Known, Part};
 pub use manifest::{Manifest, EXTENSION, FORMAT};

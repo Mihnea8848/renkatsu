@@ -131,6 +131,10 @@ pub const CONTENT_VARIABLE: &str = "RENKATSU_CONTENT_DIR";
 /// built into Renkatsu.
 pub const BUILTIN_KOIKATSU: &str = "koikatsu";
 
+/// The id, and folder name, of AiComi's vanilla character content built
+/// into Renkatsu.
+pub const BUILTIN_AICOMI: &str = "aicomi";
+
 /// The folder of the content built into Renkatsu: `content` beside the
 /// programs, or the folder `RENKATSU_CONTENT_DIR` names. It holds one
 /// package folder per game.
@@ -146,6 +150,14 @@ pub fn content_dir() -> Option<PathBuf> {
 /// package folder; `None` when this copy of Renkatsu carries none.
 pub fn builtin_koikatsu() -> Option<PathBuf> {
     let dir = content_dir()?.join(BUILTIN_KOIKATSU);
+    dir.join(PACKAGE_FILE).is_file().then_some(dir)
+}
+
+/// AiComi's vanilla character content built into Renkatsu, as its
+/// package folder, whose `lib` is laid out as the game's; `None` when this
+/// copy of Renkatsu carries none.
+pub fn builtin_aicomi() -> Option<PathBuf> {
+    let dir = content_dir()?.join(BUILTIN_AICOMI);
     dir.join(PACKAGE_FILE).is_file().then_some(dir)
 }
 

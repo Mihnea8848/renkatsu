@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 /// The version of Starter Content: Characters & Clothing this build makes.
 const STARTER_VERSION: &str = "2.0.0";
 /// The version of the built-in Koikatsu content this build makes.
-const BUILTIN_VERSION: &str = "1.0.0";
+const BUILTIN_VERSION: &str = "1.1.0";
 /// The version of Starter Content: Animations & Poses this build makes.
 const POSES_VERSION: &str = "1.1.0";
 /// The version of Starter Content: Maps this build makes.
@@ -319,7 +319,7 @@ struct Starter {
 /// install into `out`, or only says what it would hold. It holds the
 /// game's own characters as cards; what they are made of is built into
 /// Renkatsu (see [`builtin`]).
-pub fn starter_characters(out: &Path, list_only: bool, part_size: Option<u64>) -> Result<()> {
+pub fn starter_characters(out: &Path, list_only: bool, part_size: Option<u64>, jobs: usize) -> Result<()> {
     starter(
         &Starter {
             id: rk_packages::STARTER_CHARACTERS,
@@ -338,12 +338,13 @@ pub fn starter_characters(out: &Path, list_only: bool, part_size: Option<u64>) -
         out,
         list_only,
         part_size,
+        jobs,
     )
 }
 
 /// Builds Starter Content: Animations & Poses from the configured Koikatsu install into
 /// `out`, or only says what it would hold.
-pub fn starter_poses(out: &Path, list_only: bool, part_size: Option<u64>) -> Result<()> {
+pub fn starter_poses(out: &Path, list_only: bool, part_size: Option<u64>, jobs: usize) -> Result<()> {
     starter(
         &Starter {
             id: rk_packages::STARTER_POSES,
@@ -363,12 +364,13 @@ pub fn starter_poses(out: &Path, list_only: bool, part_size: Option<u64>) -> Res
         out,
         list_only,
         part_size,
+        jobs,
     )
 }
 
 /// Builds Starter Content: Maps from the configured Koikatsu install into
 /// `out`, or only says what it would hold.
-pub fn starter_maps(out: &Path, list_only: bool, part_size: Option<u64>) -> Result<()> {
+pub fn starter_maps(out: &Path, list_only: bool, part_size: Option<u64>, jobs: usize) -> Result<()> {
     starter(
         &Starter {
             id: rk_packages::STARTER_MAPS,
@@ -389,6 +391,7 @@ pub fn starter_maps(out: &Path, list_only: bool, part_size: Option<u64>) -> Resu
         out,
         list_only,
         part_size,
+        jobs,
     )
 }
 
@@ -400,7 +403,7 @@ const PACKAGES_LIST: &str = "crates/rk-packages/packages.toml";
 /// bodies, faces, hair, clothes and accessories, with its updates and
 /// add-ons, without mods and without cards. The release workflow puts it
 /// into every download of the app with `rk package fetch-builtin`.
-pub fn builtin(out: &Path, list_only: bool, part_size: Option<u64>) -> Result<()> {
+pub fn builtin(out: &Path, list_only: bool, part_size: Option<u64>, jobs: usize) -> Result<()> {
     starter(
         &Starter {
             id: rk_core::BUILTIN_KOIKATSU,
@@ -419,6 +422,7 @@ pub fn builtin(out: &Path, list_only: bool, part_size: Option<u64>) -> Result<()
         out,
         list_only,
         part_size,
+        jobs,
     )
 }
 
@@ -502,7 +506,7 @@ fn read_sheets(
     Ok(library)
 }
 
-fn starter(spec: &Starter, out: &Path, list_only: bool, part_size: Option<u64>) -> Result<()> {
+fn starter(spec: &Starter, out: &Path, list_only: bool, part_size: Option<u64>, jobs: usize) -> Result<()> {
     let wanted = spec.want;
     let cfg = rk_core::Config::load()?;
     let abdata = cfg.abdata();
@@ -637,19 +641,57 @@ fn starter(spec: &Starter, out: &Path, list_only: bool, part_size: Option<u64>) 
         return Ok(());
     }
 
+    publish(
+        &pack,
+        &Release {
+            gives: spec.gives,
+            release: spec.release,
+            list: spec.list,
+        },
+        out,
+        part_size,
+        jobs,
+        bytes,
+    )
+}
+
+/// Where a built package goes and what its entry says.
+pub(crate) struct Release<'a> {
+    /// What having it installed does, added to the description.
+    pub gives: &'a str,
+    /// The release its files are uploaded to.
+    pub release: &'a str,
+    /// The list in the repository its entry goes in.
+    pub list: &'a str,
+}
+
+/// Writes `pack` into `out` as small as it can be made, packing `jobs`
+/// files at once, cuts it into parts GitHub takes, and prints the entry
+/// for the list of packages. `bytes` is what it holds, unpacked.
+pub(crate) fn publish(
+    pack: &Pack,
+    to: &Release,
+    out: &Path,
+    part_size: Option<u64>,
+    jobs: usize,
+    bytes: u64,
+) -> Result<()> {
+    let manifest = pack.manifest().clone();
     let file = out.join(format!(
         "{}-{}.{}",
         manifest.id,
         manifest.version,
         rk_packages::EXTENSION
     ));
-    let bar = crate::ui::bar(bytes * 2);
-    let built = pack.write(&file, &mut |done| bar.set_position(done))?;
+    let started = std::time::Instant::now();
+    let bar = crate::ui::bar(bytes);
+    let built = pack.write_xz(&file, jobs, &|n| bar.inc(n))?;
     bar.finish_and_clear();
     let parts = pack::split(&file, part_size.unwrap_or(PART_SIZE))?;
     println!(
-        "wrote {} files, {} ({} bytes), {} installed, SHA-256 {}",
+        "wrote {} files in {:.0} s, {} ({} bytes), {} installed, SHA-256 {}",
         built.files,
+        started.elapsed().as_secs_f64(),
         size_text(built.size),
         built.size,
         size_text(built.installed_size),
@@ -659,7 +701,7 @@ fn starter(spec: &Starter, out: &Path, list_only: bool, part_size: Option<u64>) 
         id: manifest.id.clone(),
         name: manifest.name.clone(),
         version: manifest.version.clone(),
-        description: format!("{} {}", manifest.description, spec.gives),
+        description: format!("{} {}", manifest.description, to.gives),
         installed_size: built.installed_size,
         parts: Vec::new(),
     };
@@ -668,7 +710,7 @@ fn starter(spec: &Starter, out: &Path, list_only: bool, part_size: Option<u64>) 
         let name = part.file_name().unwrap_or_default().to_string_lossy();
         println!("  {}  {}", part.display(), size_text(size));
         known.parts.push(Part {
-            url: format!("{}/{name}", spec.release),
+            url: format!("{}/{name}", to.release),
             size,
             sha256,
         });
@@ -678,7 +720,7 @@ fn starter(spec: &Starter, out: &Path, list_only: bool, part_size: Option<u64>) 
     }
     println!(
         "\nUpload the files above to the release, and put this in {}:\n",
-        spec.list
+        to.list
     );
     println!("{}", rk_packages::index::to_text(&[known])?);
     Ok(())

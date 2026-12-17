@@ -24,7 +24,7 @@ impl Source {
 }
 
 #[derive(Debug, Clone)]
-struct Block {
+pub(crate) struct Block {
     comp_off: u64,
     comp_size: u32,
     uncomp_off: u64,
@@ -50,10 +50,15 @@ impl Node {
 
 pub struct Bundle {
     src: Source,
-    blocks: Vec<Block>,
+    pub(crate) blocks: Vec<Block>,
     pub nodes: Vec<Node>,
     pub format: u32,
+    /// The player version of the header, `5.x.x` in every bundle seen.
+    pub player_version: String,
     pub unity_version: String,
+    /// The header's flags: the compression of the block table and where
+    /// it lies.
+    pub(crate) flags: u32,
 }
 
 fn decompress(kind: u8, input: &[u8], out_len: usize) -> Result<Vec<u8>> {
@@ -101,7 +106,7 @@ impl Bundle {
             return Err(Error::Format(format!("unsupported bundle signature {sig:?}")));
         }
         let format = c.u32()?;
-        let _player = c.cstr()?;
+        let player_version = c.cstr()?;
         let unity_version = c.cstr()?;
         let _size = c.u64()?;
         let comp_info = c.u32()? as usize;
@@ -161,7 +166,9 @@ impl Bundle {
             blocks,
             nodes,
             format,
+            player_version,
             unity_version,
+            flags,
         })
     }
 
@@ -194,6 +201,28 @@ impl Bundle {
             return Err(Error::Eof);
         }
         Ok(out)
+    }
+
+    /// The size of the bundle's data, uncompressed: every node lies in it.
+    pub fn data_size(&self) -> u64 {
+        self.blocks.last().map_or(0, |b| b.uncomp_off + b.uncomp_size as u64)
+    }
+
+    /// Hands the bundle's data, uncompressed, to `f` block by block, in
+    /// order, decompressing each block once.
+    pub fn each_block(&self, f: &mut dyn FnMut(&[u8]) -> Result<()>) -> Result<()> {
+        let data = self.src.bytes();
+        for b in &self.blocks {
+            let raw = data
+                .get(b.comp_off as usize..(b.comp_off + b.comp_size as u64) as usize)
+                .ok_or(Error::Eof)?;
+            if b.compression == 0 {
+                f(raw)?;
+            } else {
+                f(&decompress(b.compression, raw, b.uncomp_size as usize)?)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn read_node(&self, node: &Node) -> Result<Arc<[u8]>> {

@@ -34,8 +34,11 @@ pub mod folder {
     /// Zipmods, read with Sideloader's rules as the game's own are.
     /// Packages with mods need Renkatsu [`MODS_SINCE`] or newer.
     pub const MODS: &str = "mods";
+    /// AiComi's game data: bundles under the paths the game has them at
+    /// in its `lib` folder.
+    pub const LIB: &str = "lib";
     /// Every folder a package may have at its root.
-    pub const ALL: [&str; 8] = [ABDATA, CARDS, MAPS, ANIMATIONS, POSES, ITEMS, SCENES, MODS];
+    pub const ALL: [&str; 9] = [ABDATA, CARDS, MAPS, ANIMATIONS, POSES, ITEMS, SCENES, MODS, LIB];
     /// The first Renkatsu that reads a package's `mods` folder.
     pub const MODS_SINCE: &str = "0.1.4";
 }

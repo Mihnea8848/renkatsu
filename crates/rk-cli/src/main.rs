@@ -8,6 +8,7 @@ use std::path::PathBuf;
 mod audit;
 mod bench;
 mod bp_check;
+mod builtin_aicomi;
 mod bundle;
 mod capture_check;
 mod card;
@@ -521,6 +522,9 @@ enum PackageCmd {
         /// Cut the package into parts of at most this many megabytes.
         #[arg(long)]
         part_size: Option<u64>,
+        /// How many files are packed at once; each takes about 700 MB.
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
     },
     /// Build the Koikatsu content built into Renkatsu from the Koikatsu
     /// install: the game's own character parts, without mods or cards.
@@ -534,6 +538,29 @@ enum PackageCmd {
         /// Cut the archive into parts of at most this many megabytes.
         #[arg(long)]
         part_size: Option<u64>,
+        /// How many files are packed at once; each takes about 700 MB.
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
+    },
+    /// Build the AiComi content built into Renkatsu from an AiComi install:
+    /// the base game's character parts and the maker's lists, without
+    /// add-on sets or mods.
+    BuiltinAicomi {
+        /// The AiComi folder; RENKATSU_AICOMI_DIR when left out.
+        #[arg(long)]
+        game: Option<PathBuf>,
+        /// The folder the archive is written to.
+        #[arg(long)]
+        out: PathBuf,
+        /// Only say what it would hold.
+        #[arg(long)]
+        list: bool,
+        /// Cut the archive into parts of at most this many megabytes.
+        #[arg(long)]
+        part_size: Option<u64>,
+        /// How many files are packed at once; each takes about 700 MB.
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
     },
     /// Put the content built into Renkatsu into a folder, as the release
     /// workflow does for the `content` folder beside the programs.
@@ -576,6 +603,9 @@ enum PackageCmd {
         /// Cut the package into parts of at most this many megabytes.
         #[arg(long)]
         part_size: Option<u64>,
+        /// How many files are packed at once; each takes about 700 MB.
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
     },
     /// Build Starter Content: Maps from the Koikatsu install: CharaStudio's
     /// maps with their pictures, without mods.
@@ -589,6 +619,9 @@ enum PackageCmd {
         /// Cut the package into parts of at most this many megabytes.
         #[arg(long)]
         part_size: Option<u64>,
+        /// How many files are packed at once; each takes about 700 MB.
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
     },
     /// Install a package from its file.
     Install { file: PathBuf },
@@ -797,21 +830,40 @@ fn main() -> Result<()> {
             out.as_deref(),
         ),
         Cmd::Package { cmd } => match cmd {
-            PackageCmd::StarterCharacters { out, list, part_size } => {
-                package::starter_characters(&out, list, part_size.map(|mb| mb * 1024 * 1024))
-            }
-            PackageCmd::Builtin { out, list, part_size } => {
-                package::builtin(&out, list, part_size.map(|mb| mb * 1024 * 1024))
-            }
+            PackageCmd::StarterCharacters {
+                out,
+                list,
+                part_size,
+                jobs,
+            } => package::starter_characters(&out, list, part_size.map(|mb| mb * 1024 * 1024), jobs),
+            PackageCmd::Builtin {
+                out,
+                list,
+                part_size,
+                jobs,
+            } => package::builtin(&out, list, part_size.map(|mb| mb * 1024 * 1024), jobs),
+            PackageCmd::BuiltinAicomi {
+                game,
+                out,
+                list,
+                part_size,
+                jobs,
+            } => builtin_aicomi::build(game.as_deref(), &out, list, part_size.map(|mb| mb * 1024 * 1024), jobs),
             PackageCmd::FetchBuiltin { dir, archive } => package::fetch_builtin(&dir, archive.as_deref()),
             PackageCmd::New { dir, id, name } => custom_package::new(&dir, &id, name.as_deref()),
             PackageCmd::Build { dir, out } => custom_package::build(&dir, &out),
-            PackageCmd::StarterPoses { out, list, part_size } => {
-                package::starter_poses(&out, list, part_size.map(|mb| mb * 1024 * 1024))
-            }
-            PackageCmd::StarterMaps { out, list, part_size } => {
-                package::starter_maps(&out, list, part_size.map(|mb| mb * 1024 * 1024))
-            }
+            PackageCmd::StarterPoses {
+                out,
+                list,
+                part_size,
+                jobs,
+            } => package::starter_poses(&out, list, part_size.map(|mb| mb * 1024 * 1024), jobs),
+            PackageCmd::StarterMaps {
+                out,
+                list,
+                part_size,
+                jobs,
+            } => package::starter_maps(&out, list, part_size.map(|mb| mb * 1024 * 1024), jobs),
             PackageCmd::Install { file } => package::install(&file),
             PackageCmd::Download { id } => package::download(&id),
             PackageCmd::List => package::list(),
