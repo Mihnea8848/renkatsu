@@ -1,0 +1,4207 @@
+// Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+
+// AC/skin_head, pass Forward, pixel program. Written by
+// tools/gen_aicomi_shaders.py from the game's compiled shader, one
+// instruction at a time; each line names the instruction it comes from.
+// Do not edit: change the tool.
+
+const ac_skin_head_icb = array<vec4<f32>, 19>(
+    vec4<f32>(1.0, 0.0, 0.0, 0.0),
+    vec4<f32>(0.0, 1.0, 0.0, 0.0),
+    vec4<f32>(0.0, 0.0, 1.0, 0.0),
+    vec4<f32>(0.0, 0.0, 0.0, 1.0),
+    vec4<f32>(0.0, 0.0, 0.0, 9.0),
+    vec4<f32>(0.0, 0.0, 0.0, 3.0),
+    vec4<f32>(0.0, 0.0, 0.0, 11.0),
+    vec4<f32>(0.0, 0.0, 0.0, 13.0),
+    vec4<f32>(0.0, 0.0, 0.0, 5.0),
+    vec4<f32>(0.0, 0.0, 0.0, 15.0),
+    vec4<f32>(0.0, 0.0, 0.0, 7.0),
+    vec4<f32>(0.0, 0.0, 0.0, 4.0),
+    vec4<f32>(0.0, 0.0, 0.0, 12.0),
+    vec4<f32>(0.0, 0.0, 0.0, 2.0),
+    vec4<f32>(0.0, 0.0, 0.0, 10.0),
+    vec4<f32>(0.0, 0.0, 0.0, 16.0),
+    vec4<f32>(0.0, 0.0, 0.0, 8.0),
+    vec4<f32>(0.0, 0.0, 0.0, 14.0),
+    vec4<f32>(0.0, 0.0, 0.0, 6.0),
+);
+fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
+    let v1 = ac_clip(i);
+    let v2 = vec4<f32>(i.world, 1.0);
+    let v4 = AC_SHADOW_COORD;
+    let v5 = vec4<f32>(i.uv0, i.uv1);
+    let v6 = vec4<f32>(i.tangent, 0.0);
+    let v7 = vec4<f32>(i.normal, 0.0);
+    let v8 = vec4<f32>(i.bitangent, 0.0);
+    let v9 = vec4<f32>(i.uv3, i.uv2);
+    let v10 = vec4<f32>(ac_light_object(), 0.0);
+    let v11 = vec4<f32>(object_position(i.world), 1.0);
+    var o0 = vec4<f32>(0.0);
+    var r0 = vec4<f32>(0.0);
+    var r0i = vec4<i32>(0i);
+    var r1 = vec4<f32>(0.0);
+    var r1i = vec4<i32>(0i);
+    var r2 = vec4<f32>(0.0);
+    var r2i = vec4<i32>(0i);
+    var r3 = vec4<f32>(0.0);
+    var r3i = vec4<i32>(0i);
+    var r4 = vec4<f32>(0.0);
+    var r4i = vec4<i32>(0i);
+    var r5 = vec4<f32>(0.0);
+    var r5i = vec4<i32>(0i);
+    var r6 = vec4<f32>(0.0);
+    var r6i = vec4<i32>(0i);
+    var r7 = vec4<f32>(0.0);
+    var r7i = vec4<i32>(0i);
+    var r8 = vec4<f32>(0.0);
+    var r8i = vec4<i32>(0i);
+    var r9 = vec4<f32>(0.0);
+    var r9i = vec4<i32>(0i);
+    var r10 = vec4<f32>(0.0);
+    var r10i = vec4<i32>(0i);
+    var r11 = vec4<f32>(0.0);
+    var r11i = vec4<i32>(0i);
+    var r12 = vec4<f32>(0.0);
+    var r12i = vec4<i32>(0i);
+    var r13 = vec4<f32>(0.0);
+    var r13i = vec4<i32>(0i);
+    var r14 = vec4<f32>(0.0);
+    var r14i = vec4<i32>(0i);
+    var r15 = vec4<f32>(0.0);
+    var r15i = vec4<i32>(0i);
+    var r16 = vec4<f32>(0.0);
+    var r16i = vec4<i32>(0i);
+    var r17 = vec4<f32>(0.0);
+    var r17i = vec4<i32>(0i);
+    var r18 = vec4<f32>(0.0);
+    var r18i = vec4<i32>(0i);
+    var r19 = vec4<f32>(0.0);
+    var r19i = vec4<i32>(0i);
+    var r20 = vec4<f32>(0.0);
+    var r20i = vec4<i32>(0i);
+    var r21 = vec4<f32>(0.0);
+    var r21i = vec4<i32>(0i);
+    var r22 = vec4<f32>(0.0);
+    var r22i = vec4<i32>(0i);
+    var r23 = vec4<f32>(0.0);
+    var r23i = vec4<i32>(0i);
+    var r24 = vec4<f32>(0.0);
+    var r24i = vec4<i32>(0i);
+    var r25 = vec4<f32>(0.0);
+    var r25i = vec4<i32>(0i);
+    var r26 = vec4<f32>(0.0);
+    var r26i = vec4<i32>(0i);
+    var r27 = vec4<f32>(0.0);
+    var r27i = vec4<i32>(0i);
+    var r28 = vec4<f32>(0.0);
+    var r28i = vec4<i32>(0i);
+    var r29 = vec4<f32>(0.0);
+    var r29i = vec4<i32>(0i);
+    var r30 = vec4<f32>(0.0);
+    var r30i = vec4<i32>(0i);
+    // 69: eq r0.x, cb0[24].w, l(0.00000000e+00)
+    r0i.x = select(i32(0i), i32(-1i), vec4<f32>(0.0).w == 0.0);
+    // 70: add r0.yzw, -v2.xxyz, cb0[20].xxyz
+    let t1 = (-v2.xyz) + vec4<f32>(g.eye.xyz, 0.0).xyz;
+    r0i.y = bitcast<i32>(t1.x);
+    r0i.z = bitcast<i32>(t1.y);
+    r0i.w = bitcast<i32>(t1.z);
+    // 71: dp3 r1.x, r0.yzwy, r0.yzwy
+    let t2 = dot(vec3<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z), bitcast<f32>(r0i.w)), vec3<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z), bitcast<f32>(r0i.w)));
+    r1i.x = bitcast<i32>(t2);
+    // 72: rsq r1.x, r1.x
+    let t3 = inverseSqrt(bitcast<f32>(r1i.x));
+    r1i.x = bitcast<i32>(t3);
+    // 73: mul r0.yzw, r0.yyzw, r1.x
+    let t4 = vec3<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z), bitcast<f32>(r0i.w)) * vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.x), bitcast<f32>(r1i.x));
+    r0i.y = bitcast<i32>(t4.x);
+    r0i.z = bitcast<i32>(t4.y);
+    r0i.w = bitcast<i32>(t4.z);
+    // 74: movc r1.x, r0.x, r0.y, cb0[64].z
+    r1i.x = select(bitcast<i32>(ac_view_col(0).z), r0i.y, (r0i.x != i32(0i)));
+    // 75: movc r1.y, r0.x, r0.z, cb0[65].z
+    r1i.y = select(bitcast<i32>(ac_view_col(1).z), r0i.z, (r0i.x != i32(0i)));
+    // 76: movc r1.z, r0.x, r0.w, cb0[66].z
+    r1i.z = select(bitcast<i32>(ac_view_col(2).z), r0i.w, (r0i.x != i32(0i)));
+    // 77: mov r0.xz, l(5.00000000e-01, 0, 5.00000000e-01, 0)
+    let t5 = vec2<i32>(bitcast<i32>(0.5), bitcast<i32>(0.5));
+    r0i.x = t5.x;
+    r0i.z = t5.y;
+    // 78: mov r0.y, cb0[21].x
+    r0i.y = bitcast<i32>(vec4<f32>(1.0, 0.01, 1000.0, 0.001).x);
+    // 79: mul r0.xyz, r0.xyzx, v1.xywx
+    let t6 = vec3<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)) * v1.xyw;
+    r0i.x = bitcast<i32>(t6.x);
+    r0i.y = bitcast<i32>(t6.y);
+    r0i.z = bitcast<i32>(t6.z);
+    // 80: mul r0.w, r0.y, l(5.00000000e-01)
+    let t7 = bitcast<f32>(r0i.y) * 0.5;
+    r0i.w = bitcast<i32>(t7);
+    // 81: add r0.xy, r0.z, r0.xwxx
+    let t8 = vec2<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z)) + vec2<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.w));
+    r0i.x = bitcast<i32>(t8.x);
+    r0i.y = bitcast<i32>(t8.y);
+    // 82: dp3 r0.z, cb0[6].xyzx, cb0[6].xyzx
+    let t9 = dot(vec4<f32>(g.light_dir.xyz, 0.0).xyz, vec4<f32>(g.light_dir.xyz, 0.0).xyz);
+    r0i.z = bitcast<i32>(t9);
+    // 83: max r0.z, r0.z, l(1.17549435e-38)
+    let t10 = max(bitcast<f32>(r0i.z), 1.1754944e-38);
+    r0i.z = bitcast<i32>(t10);
+    // 84: rsq r0.z, r0.z
+    let t11 = inverseSqrt(bitcast<f32>(r0i.z));
+    r0i.z = bitcast<i32>(t11);
+    // 85: mul r2.xyz, r0.z, cb0[6].xyzx
+    let t12 = vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z)) * vec4<f32>(g.light_dir.xyz, 0.0).xyz;
+    r2.x = t12.x;
+    r2.y = t12.y;
+    r2.z = t12.z;
+    // 86: mad r3.xyz, cb0[6].xyzx, r0.z, r1.xyzx
+    let t13 = vec4<f32>(g.light_dir.xyz, 0.0).xyz * vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z)) + vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y), bitcast<f32>(r1i.z));
+    r3i.x = bitcast<i32>(t13.x);
+    r3i.y = bitcast<i32>(t13.y);
+    r3i.z = bitcast<i32>(t13.z);
+    // 87: mul r3.xyz, r3.xyzx, l(5.00000000e-01, 5.00000000e-01, 5.00000000e-01, 0.00000000e+00)
+    let t14 = vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z)) * vec3<f32>(0.5, 0.5, 0.5);
+    r3i.x = bitcast<i32>(t14.x);
+    r3i.y = bitcast<i32>(t14.y);
+    r3i.z = bitcast<i32>(t14.z);
+    // 88: dp3 r0.w, r3.xyzx, r3.xyzx
+    let t15 = dot(vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z)), vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z)));
+    r0i.w = bitcast<i32>(t15);
+    // 89: max r0.w, r0.w, l(1.17549435e-38)
+    let t16 = max(bitcast<f32>(r0i.w), 1.1754944e-38);
+    r0i.w = bitcast<i32>(t16);
+    // 90: rsq r0.w, r0.w
+    let t17 = inverseSqrt(bitcast<f32>(r0i.w));
+    r0i.w = bitcast<i32>(t17);
+    // 91: mul r3.xyz, r0.w, r3.xyzx
+    let t18 = vec3<f32>(bitcast<f32>(r0i.w), bitcast<f32>(r0i.w), bitcast<f32>(r0i.w)) * vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z));
+    r3i.x = bitcast<i32>(t18.x);
+    r3i.y = bitcast<i32>(t18.y);
+    r3i.z = bitcast<i32>(t18.z);
+    // 92: mad r0.w, cb0[19].x, l(-2.00000003e-01), l(1.20000000e+01)
+    let t19 = vec4<f32>(0.0).x * -0.2 + 12.0;
+    r0i.w = bitcast<i32>(t19);
+    // 93: mul r1.w, v2.y, cb2[5].y
+    let t20 = v2.y * ac_world_to_object(1).y;
+    r1i.w = bitcast<i32>(t20);
+    // 94: mad r1.w, cb2[4].y, v2.x, r1.w
+    let t21 = ac_world_to_object(0).y * v2.x + bitcast<f32>(r1i.w);
+    r1i.w = bitcast<i32>(t21);
+    // 95: mad r1.w, cb2[6].y, v2.z, r1.w
+    let t22 = ac_world_to_object(2).y * v2.z + bitcast<f32>(r1i.w);
+    r1i.w = bitcast<i32>(t22);
+    // 96: add r1.w, r1.w, cb2[7].y
+    let t23 = bitcast<f32>(r1i.w) + ac_world_to_object(3).y;
+    r1i.w = bitcast<i32>(t23);
+    // 97: add r4.y, r1.w, -v5.y
+    r4.y = bitcast<f32>(r1i.w) + (-v5.y);
+    // 98: mov r4.xz, l(0, 0, 0, 0)
+    let t24 = vec2<f32>(0.0, 0.0);
+    r4.x = t24.x;
+    r4.z = t24.y;
+    // 99: mad r4.xy, l(5.00000000e-01, 5.00000000e-01, 0.00000000e+00, 0.00000000e+00), r4.xyxx, v5.xyxx
+    let t25 = vec2<f32>(0.5, 0.5) * r4.xy + v5.xy;
+    r4.x = t25.x;
+    r4.y = t25.y;
+    // 100: mul r4.w, cb0[19].x, l(-1.00000005e-03)
+    r4.w = vec4<f32>(0.0).x * -0.001;
+    // 101: mad r4.xy, r4.xyxx, l(-1.00000001e-01, -1.00000001e-01, 0.00000000e+00, 0.00000000e+00), r4.zwzz
+    let t26 = r4.xy * vec2<f32>(-0.1, -0.1) + r4.zw;
+    r4.x = t26.x;
+    r4.y = t26.y;
+    // 102: mul r4.xy, r4.xyxx, l(2.00000000e+02, 2.00000000e+02, 0.00000000e+00, 0.00000000e+00)
+    let t27 = r4.xy * vec2<f32>(200.0, 200.0);
+    r4.x = t27.x;
+    r4.y = t27.y;
+    // 103: round_ni r4.zw, r4.xxxy
+    let t28 = floor(r4.xy);
+    r4.z = t28.x;
+    r4.w = t28.y;
+    // 104: frc r4.xy, r4.xyxx
+    let t29 = fract(r4.xy);
+    r4.x = t29.x;
+    r4.y = t29.y;
+    // 105: mov r5.xy, l(8.00000000e+00, 8.00000000e+00, 0, 0)
+    let t30 = vec2<i32>(bitcast<i32>(8.0), bitcast<i32>(8.0));
+    r5i.x = t30.x;
+    r5i.y = t30.y;
+    // 106: mov r1.w, l(0xffffffff)
+    r1i.w = -1i;
+    // 107: loop
+    var guard1 = 0i;
+    loop {
+        guard1 += 1i;
+        if (guard1 > 16i) { break; }
+        // 108: ilt r2.w, l(1), r1.w
+        r2i.w = select(i32(0i), i32(-1i), 1i < r1i.w);
+        // 109: breakp_nz r2.w
+        if (r2i.w != 0i) { break; }
+        // 110: itof r6.y, r1.w
+        r6.y = f32(r1i.w);
+        // 111: mov r5.zw, r5.xxxy
+        let t31 = r5i.xy;
+        r5i.z = t31.x;
+        r5i.w = t31.y;
+        // 112: mov r2.w, l(0xffffffff)
+        r2i.w = -1i;
+        // 113: loop
+        var guard2 = 0i;
+        loop {
+            guard2 += 1i;
+            if (guard2 > 16i) { break; }
+            // 114: ilt r3.w, l(1), r2.w
+            r3i.w = select(i32(0i), i32(-1i), 1i < r2i.w);
+            // 115: breakp_nz r3.w
+            if (r3i.w != 0i) { break; }
+            // 116: itof r6.x, r2.w
+            let t32 = f32(r2i.w);
+            r6i.x = bitcast<i32>(t32);
+            // 117: add r6.zw, r4.zzzw, r6.xxxy
+            let t33 = r4.zw + vec2<f32>(bitcast<f32>(r6i.x), r6.y);
+            r6i.z = bitcast<i32>(t33.x);
+            r6i.w = bitcast<i32>(t33.y);
+            // 118: dp2 r3.w, r6.zwzz, l(1.27099998e+02, 3.11700012e+02, 0.00000000e+00, 0.00000000e+00)
+            let t34 = dot(vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)), vec2<f32>(127.1, 311.7));
+            r3i.w = bitcast<i32>(t34);
+            // 119: dp2 r6.z, r6.zwzz, l(2.69500000e+02, 1.83300003e+02, 0.00000000e+00, 0.00000000e+00)
+            let t35 = dot(vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)), vec2<f32>(269.5, 183.3));
+            r6i.z = bitcast<i32>(t35);
+            // 120: sincos r7.x, null, r3.w
+            r7.x = sin(bitcast<f32>(r3i.w));
+            // 121: sincos r7.y, null, r6.z
+            let t36 = sin(bitcast<f32>(r6i.z));
+            r7i.y = bitcast<i32>(t36);
+            // 122: mul r6.zw, r7.xxxy, l(0.00000000e+00, 0.00000000e+00, 4.37585469e+04, 4.37585469e+04)
+            let t37 = vec2<f32>(r7.x, bitcast<f32>(r7i.y)) * vec2<f32>(43758.547, 43758.547);
+            r6i.z = bitcast<i32>(t37.x);
+            r6i.w = bitcast<i32>(t37.y);
+            // 123: frc r6.zw, r6.zzzw
+            let t38 = fract(vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)));
+            r6i.z = bitcast<i32>(t38.x);
+            r6i.w = bitcast<i32>(t38.y);
+            // 124: mad r6.zw, r6.zzzw, l(0.00000000e+00, 0.00000000e+00, 6.28310013e+00, 6.28310013e+00), r0.w
+            let t39 = vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)) * vec2<f32>(6.2831, 6.2831) + vec2<f32>(bitcast<f32>(r0i.w), bitcast<f32>(r0i.w));
+            r6i.z = bitcast<i32>(t39.x);
+            r6i.w = bitcast<i32>(t39.y);
+            // 125: sincos r6.zw, null, r6.zzzw
+            let t40 = sin(vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)));
+            r6i.z = bitcast<i32>(t40.x);
+            r6i.w = bitcast<i32>(t40.y);
+            // 126: mad r6.zw, r6.zzzw, l(0.00000000e+00, 0.00000000e+00, 5.00000000e-01, 5.00000000e-01), l(0.00000000e+00, 0.00000000e+00, 5.00000000e-01, 5.00000000e-01)
+            let t41 = vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)) * vec2<f32>(0.5, 0.5) + vec2<f32>(0.5, 0.5);
+            r6i.z = bitcast<i32>(t41.x);
+            r6i.w = bitcast<i32>(t41.y);
+            // 127: add r7.xy, r4.xyxx, -r6.xyxx
+            let t42 = r4.xy + (-vec2<f32>(bitcast<f32>(r6i.x), r6.y));
+            r7.x = t42.x;
+            r7i.y = bitcast<i32>(t42.y);
+            // 128: add r6.xz, -r6.zzwz, r7.xxyx
+            let t43 = (-vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w))) + vec2<f32>(r7.x, bitcast<f32>(r7i.y));
+            r6i.x = bitcast<i32>(t43.x);
+            r6i.z = bitcast<i32>(t43.y);
+            // 129: dp2 r3.w, r6.xzxx, r6.xzxx
+            let t44 = dot(vec2<f32>(bitcast<f32>(r6i.x), bitcast<f32>(r6i.z)), vec2<f32>(bitcast<f32>(r6i.x), bitcast<f32>(r6i.z)));
+            r3i.w = bitcast<i32>(t44);
+            // 130: mul r7.x, r3.w, l(5.00000000e-01)
+            r7.x = bitcast<f32>(r3i.w) * 0.5;
+            // 131: lt r6.xz, r7.x, r5.zzwz
+            let t45 = select(vec2<i32>(0i), vec2<i32>(-1i), r7.xx < vec2<f32>(bitcast<f32>(r5i.z), bitcast<f32>(r5i.w)));
+            r6i.x = t45.x;
+            r6i.z = t45.y;
+            // 132: movc r7.z, r6.z, r7.x, r5.w
+            r7i.z = select(r5i.w, bitcast<i32>(r7.x), (r6i.z != i32(0i)));
+            // 133: mov r7.y, r5.z
+            r7i.y = r5i.z;
+            // 134: movc r5.zw, r6.x, r7.xxxy, r7.yyyz
+            let t46 = select(r7i.yz, vec2<i32>(bitcast<i32>(r7.x), r7i.y), (r6i.xx != vec2<i32>(0i)));
+            r5i.z = t46.x;
+            r5i.w = t46.y;
+            // 135: iadd r2.w, r2.w, l(1)
+            r2i.w = r2i.w + 1i;
+            // 136: endloop
+        }
+        // 137: mov r5.xy, r5.zwzz
+        let t47 = r5i.zw;
+        r5i.x = t47.x;
+        r5i.y = t47.y;
+        // 138: iadd r1.w, r1.w, l(1)
+        r1i.w = r1i.w + 1i;
+        // 139: endloop
+    }
+    // 140: add r1.w, r5.x, r5.y
+    let t48 = bitcast<f32>(r5i.x) + bitcast<f32>(r5i.y);
+    r1i.w = bitcast<i32>(t48);
+    // 141: mad_sat r1.w, r1.w, l(2.00000000e+00), l(-5.00000000e-01)
+    let t49 = saturate(bitcast<f32>(r1i.w) * 2.0 + -0.5);
+    r1i.w = bitcast<i32>(t49);
+    // 142: mov r2.w, l(8.00000000e+00)
+    r2i.w = bitcast<i32>(8.0);
+    // 143: mov r3.w, l(0xffffffff)
+    r3i.w = -1i;
+    // 144: loop
+    var guard3 = 0i;
+    loop {
+        guard3 += 1i;
+        if (guard3 > 16i) { break; }
+        // 145: ilt r5.x, l(1), r3.w
+        r5i.x = select(i32(0i), i32(-1i), 1i < r3i.w);
+        // 146: breakp_nz r5.x
+        if (r5i.x != 0i) { break; }
+        // 147: itof r5.y, r3.w
+        let t50 = f32(r3i.w);
+        r5i.y = bitcast<i32>(t50);
+        // 148: mov r5.z, r2.w
+        r5i.z = r2i.w;
+        // 149: mov r5.w, l(0xffffffff)
+        r5i.w = -1i;
+        // 150: loop
+        var guard4 = 0i;
+        loop {
+            guard4 += 1i;
+            if (guard4 > 16i) { break; }
+            // 151: ilt r6.x, l(1), r5.w
+            r6i.x = select(i32(0i), i32(-1i), 1i < r5i.w);
+            // 152: breakp_nz r6.x
+            if (r6i.x != 0i) { break; }
+            // 153: itof r5.x, r5.w
+            let t51 = f32(r5i.w);
+            r5i.x = bitcast<i32>(t51);
+            // 154: add r6.xy, r4.zwzz, r5.xyxx
+            let t52 = r4.zw + vec2<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y));
+            r6i.x = bitcast<i32>(t52.x);
+            r6.y = t52.y;
+            // 155: dp2 r6.z, r6.xyxx, l(1.27099998e+02, 3.11700012e+02, 0.00000000e+00, 0.00000000e+00)
+            let t53 = dot(vec2<f32>(bitcast<f32>(r6i.x), r6.y), vec2<f32>(127.1, 311.7));
+            r6i.z = bitcast<i32>(t53);
+            // 156: dp2 r6.x, r6.xyxx, l(2.69500000e+02, 1.83300003e+02, 0.00000000e+00, 0.00000000e+00)
+            let t54 = dot(vec2<f32>(bitcast<f32>(r6i.x), r6.y), vec2<f32>(269.5, 183.3));
+            r6i.x = bitcast<i32>(t54);
+            // 157: sincos r7.xy, null, r6.zxzz
+            let t55 = sin(vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.x)));
+            r7.x = t55.x;
+            r7i.y = bitcast<i32>(t55.y);
+            // 158: mul r6.xy, r7.xyxx, l(4.37585469e+04, 4.37585469e+04, 0.00000000e+00, 0.00000000e+00)
+            let t56 = vec2<f32>(r7.x, bitcast<f32>(r7i.y)) * vec2<f32>(43758.547, 43758.547);
+            r6i.x = bitcast<i32>(t56.x);
+            r6.y = t56.y;
+            // 159: frc r6.xy, r6.xyxx
+            let t57 = fract(vec2<f32>(bitcast<f32>(r6i.x), r6.y));
+            r6i.x = bitcast<i32>(t57.x);
+            r6.y = t57.y;
+            // 160: mad r6.xy, r6.xyxx, l(6.28310013e+00, 6.28310013e+00, 0.00000000e+00, 0.00000000e+00), r0.w
+            let t58 = vec2<f32>(bitcast<f32>(r6i.x), r6.y) * vec2<f32>(6.2831, 6.2831) + vec2<f32>(bitcast<f32>(r0i.w), bitcast<f32>(r0i.w));
+            r6i.x = bitcast<i32>(t58.x);
+            r6.y = t58.y;
+            // 161: sincos r6.xy, null, r6.xyxx
+            let t59 = sin(vec2<f32>(bitcast<f32>(r6i.x), r6.y));
+            r6i.x = bitcast<i32>(t59.x);
+            r6.y = t59.y;
+            // 162: mad r6.xy, r6.xyxx, l(5.00000000e-01, 5.00000000e-01, 0.00000000e+00, 0.00000000e+00), l(5.00000000e-01, 5.00000000e-01, 0.00000000e+00, 0.00000000e+00)
+            let t60 = vec2<f32>(bitcast<f32>(r6i.x), r6.y) * vec2<f32>(0.5, 0.5) + vec2<f32>(0.5, 0.5);
+            r6i.x = bitcast<i32>(t60.x);
+            r6.y = t60.y;
+            // 163: add r6.zw, r4.xxxy, -r5.xxxy
+            let t61 = r4.xy + (-vec2<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y)));
+            r6i.z = bitcast<i32>(t61.x);
+            r6i.w = bitcast<i32>(t61.y);
+            // 164: add r6.xy, -r6.xyxx, r6.zwzz
+            let t62 = (-vec2<f32>(bitcast<f32>(r6i.x), r6.y)) + vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w));
+            r6i.x = bitcast<i32>(t62.x);
+            r6.y = t62.y;
+            // 165: dp2 r5.x, r6.xyxx, r6.xyxx
+            let t63 = dot(vec2<f32>(bitcast<f32>(r6i.x), r6.y), vec2<f32>(bitcast<f32>(r6i.x), r6.y));
+            r5i.x = bitcast<i32>(t63);
+            // 166: mul r5.x, r5.x, l(5.00000000e-01)
+            let t64 = bitcast<f32>(r5i.x) * 0.5;
+            r5i.x = bitcast<i32>(t64);
+            // 167: lt r6.x, r5.x, r5.z
+            r6i.x = select(i32(0i), i32(-1i), bitcast<f32>(r5i.x) < bitcast<f32>(r5i.z));
+            // 168: movc r5.z, r6.x, r5.x, r5.z
+            r5i.z = select(r5i.z, r5i.x, (r6i.x != i32(0i)));
+            // 169: iadd r5.w, r5.w, l(1)
+            r5i.w = r5i.w + 1i;
+            // 170: endloop
+        }
+        // 171: mov r2.w, r5.z
+        r2i.w = r5i.z;
+        // 172: iadd r3.w, r3.w, l(1)
+        r3i.w = r3i.w + 1i;
+        // 173: endloop
+    }
+    // 174: mad r2.w, r2.w, l(-6.00000000e+02), l(3.00000012e-01)
+    let t65 = bitcast<f32>(r2i.w) * -600.0 + 0.3;
+    r2i.w = bitcast<i32>(t65);
+    // 175: max r2.w, r2.w, l(0.00000000e+00)
+    let t66 = max(bitcast<f32>(r2i.w), 0.0);
+    r2i.w = bitcast<i32>(t66);
+    // 176: mov r3.w, l(8.00000000e+00)
+    r3i.w = bitcast<i32>(8.0);
+    // 177: mov r5.x, l(0xffffffff)
+    r5i.x = -1i;
+    // 178: loop
+    var guard5 = 0i;
+    loop {
+        guard5 += 1i;
+        if (guard5 > 16i) { break; }
+        // 179: ilt r5.y, l(1), r5.x
+        r5i.y = select(i32(0i), i32(-1i), 1i < r5i.x);
+        // 180: breakp_nz r5.y
+        if (r5i.y != 0i) { break; }
+        // 181: itof r6.y, r5.x
+        r6.y = f32(r5i.x);
+        // 182: mov r5.y, r3.w
+        r5i.y = r3i.w;
+        // 183: mov r5.z, l(0xffffffff)
+        r5i.z = -1i;
+        // 184: loop
+        var guard6 = 0i;
+        loop {
+            guard6 += 1i;
+            if (guard6 > 16i) { break; }
+            // 185: ilt r5.w, l(1), r5.z
+            r5i.w = select(i32(0i), i32(-1i), 1i < r5i.z);
+            // 186: breakp_nz r5.w
+            if (r5i.w != 0i) { break; }
+            // 187: itof r6.x, r5.z
+            let t67 = f32(r5i.z);
+            r6i.x = bitcast<i32>(t67);
+            // 188: add r6.zw, r4.zzzw, r6.xxxy
+            let t68 = r4.zw + vec2<f32>(bitcast<f32>(r6i.x), r6.y);
+            r6i.z = bitcast<i32>(t68.x);
+            r6i.w = bitcast<i32>(t68.y);
+            // 189: dp2 r5.w, r6.zwzz, l(1.27099998e+02, 3.11700012e+02, 0.00000000e+00, 0.00000000e+00)
+            let t69 = dot(vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)), vec2<f32>(127.1, 311.7));
+            r5i.w = bitcast<i32>(t69);
+            // 190: dp2 r6.z, r6.zwzz, l(2.69500000e+02, 1.83300003e+02, 0.00000000e+00, 0.00000000e+00)
+            let t70 = dot(vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)), vec2<f32>(269.5, 183.3));
+            r6i.z = bitcast<i32>(t70);
+            // 191: sincos r7.x, null, r5.w
+            r7.x = sin(bitcast<f32>(r5i.w));
+            // 192: sincos r7.y, null, r6.z
+            let t71 = sin(bitcast<f32>(r6i.z));
+            r7i.y = bitcast<i32>(t71);
+            // 193: mul r6.zw, r7.xxxy, l(0.00000000e+00, 0.00000000e+00, 4.37585469e+04, 4.37585469e+04)
+            let t72 = vec2<f32>(r7.x, bitcast<f32>(r7i.y)) * vec2<f32>(43758.547, 43758.547);
+            r6i.z = bitcast<i32>(t72.x);
+            r6i.w = bitcast<i32>(t72.y);
+            // 194: frc r6.zw, r6.zzzw
+            let t73 = fract(vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)));
+            r6i.z = bitcast<i32>(t73.x);
+            r6i.w = bitcast<i32>(t73.y);
+            // 195: mad r6.zw, r6.zzzw, l(0.00000000e+00, 0.00000000e+00, 6.28310013e+00, 6.28310013e+00), r0.w
+            let t74 = vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)) * vec2<f32>(6.2831, 6.2831) + vec2<f32>(bitcast<f32>(r0i.w), bitcast<f32>(r0i.w));
+            r6i.z = bitcast<i32>(t74.x);
+            r6i.w = bitcast<i32>(t74.y);
+            // 196: sincos r6.zw, null, r6.zzzw
+            let t75 = sin(vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)));
+            r6i.z = bitcast<i32>(t75.x);
+            r6i.w = bitcast<i32>(t75.y);
+            // 197: mad r6.zw, r6.zzzw, l(0.00000000e+00, 0.00000000e+00, 5.00000000e-01, 5.00000000e-01), l(0.00000000e+00, 0.00000000e+00, 5.00000000e-01, 5.00000000e-01)
+            let t76 = vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)) * vec2<f32>(0.5, 0.5) + vec2<f32>(0.5, 0.5);
+            r6i.z = bitcast<i32>(t76.x);
+            r6i.w = bitcast<i32>(t76.y);
+            // 198: add r7.xy, r4.xyxx, -r6.xyxx
+            let t77 = r4.xy + (-vec2<f32>(bitcast<f32>(r6i.x), r6.y));
+            r7.x = t77.x;
+            r7i.y = bitcast<i32>(t77.y);
+            // 199: add r6.xz, -r6.zzwz, r7.xxyx
+            let t78 = (-vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w))) + vec2<f32>(r7.x, bitcast<f32>(r7i.y));
+            r6i.x = bitcast<i32>(t78.x);
+            r6i.z = bitcast<i32>(t78.y);
+            // 200: dp2 r5.w, r6.xzxx, r6.xzxx
+            let t79 = dot(vec2<f32>(bitcast<f32>(r6i.x), bitcast<f32>(r6i.z)), vec2<f32>(bitcast<f32>(r6i.x), bitcast<f32>(r6i.z)));
+            r5i.w = bitcast<i32>(t79);
+            // 201: mul r5.w, r5.w, l(5.00000000e-01)
+            let t80 = bitcast<f32>(r5i.w) * 0.5;
+            r5i.w = bitcast<i32>(t80);
+            // 202: lt r6.x, r5.w, r5.y
+            r6i.x = select(i32(0i), i32(-1i), bitcast<f32>(r5i.w) < bitcast<f32>(r5i.y));
+            // 203: movc r5.y, r6.x, r5.w, r5.y
+            r5i.y = select(r5i.y, r5i.w, (r6i.x != i32(0i)));
+            // 204: iadd r5.z, r5.z, l(1)
+            r5i.z = r5i.z + 1i;
+            // 205: endloop
+        }
+        // 206: mov r3.w, r5.y
+        r3i.w = r5i.y;
+        // 207: iadd r5.x, r5.x, l(1)
+        r5i.x = r5i.x + 1i;
+        // 208: endloop
+    }
+    // 209: mad_sat r3.w, r3.w, l(-6.00000000e+02), l(2.00000000e+00)
+    let t81 = saturate(bitcast<f32>(r3i.w) * -600.0 + 2.0);
+    r3i.w = bitcast<i32>(t81);
+    // 210: mov r5.xy, l(8.00000000e+00, 0xffffffff, 0, 0)
+    let t82 = vec2<i32>(bitcast<i32>(8.0), -1i);
+    r5i.x = t82.x;
+    r5i.y = t82.y;
+    // 211: loop
+    var guard7 = 0i;
+    loop {
+        guard7 += 1i;
+        if (guard7 > 16i) { break; }
+        // 212: ilt r5.z, l(1), r5.y
+        r5i.z = select(i32(0i), i32(-1i), 1i < r5i.y);
+        // 213: breakp_nz r5.z
+        if (r5i.z != 0i) { break; }
+        // 214: itof r6.y, r5.y
+        r6.y = f32(r5i.y);
+        // 215: mov r5.z, r5.x
+        r5i.z = r5i.x;
+        // 216: mov r5.w, l(0xffffffff)
+        r5i.w = -1i;
+        // 217: loop
+        var guard8 = 0i;
+        loop {
+            guard8 += 1i;
+            if (guard8 > 16i) { break; }
+            // 218: ilt r6.z, l(1), r5.w
+            r6i.z = select(i32(0i), i32(-1i), 1i < r5i.w);
+            // 219: breakp_nz r6.z
+            if (r6i.z != 0i) { break; }
+            // 220: itof r6.x, r5.w
+            let t83 = f32(r5i.w);
+            r6i.x = bitcast<i32>(t83);
+            // 221: add r6.zw, r4.zzzw, r6.xxxy
+            let t84 = r4.zw + vec2<f32>(bitcast<f32>(r6i.x), r6.y);
+            r6i.z = bitcast<i32>(t84.x);
+            r6i.w = bitcast<i32>(t84.y);
+            // 222: dp2 r7.x, r6.zwzz, l(1.27099998e+02, 3.11700012e+02, 0.00000000e+00, 0.00000000e+00)
+            r7.x = dot(vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)), vec2<f32>(127.1, 311.7));
+            // 223: dp2 r6.z, r6.zwzz, l(2.69500000e+02, 1.83300003e+02, 0.00000000e+00, 0.00000000e+00)
+            let t85 = dot(vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)), vec2<f32>(269.5, 183.3));
+            r6i.z = bitcast<i32>(t85);
+            // 224: sincos r7.x, null, r7.x
+            r7.x = sin(r7.x);
+            // 225: sincos r7.y, null, r6.z
+            let t86 = sin(bitcast<f32>(r6i.z));
+            r7i.y = bitcast<i32>(t86);
+            // 226: mul r6.zw, r7.xxxy, l(0.00000000e+00, 0.00000000e+00, 4.37585469e+04, 4.37585469e+04)
+            let t87 = vec2<f32>(r7.x, bitcast<f32>(r7i.y)) * vec2<f32>(43758.547, 43758.547);
+            r6i.z = bitcast<i32>(t87.x);
+            r6i.w = bitcast<i32>(t87.y);
+            // 227: frc r6.zw, r6.zzzw
+            let t88 = fract(vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)));
+            r6i.z = bitcast<i32>(t88.x);
+            r6i.w = bitcast<i32>(t88.y);
+            // 228: mad r6.zw, r6.zzzw, l(0.00000000e+00, 0.00000000e+00, 6.28310013e+00, 6.28310013e+00), r0.w
+            let t89 = vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)) * vec2<f32>(6.2831, 6.2831) + vec2<f32>(bitcast<f32>(r0i.w), bitcast<f32>(r0i.w));
+            r6i.z = bitcast<i32>(t89.x);
+            r6i.w = bitcast<i32>(t89.y);
+            // 229: sincos r6.zw, null, r6.zzzw
+            let t90 = sin(vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)));
+            r6i.z = bitcast<i32>(t90.x);
+            r6i.w = bitcast<i32>(t90.y);
+            // 230: mad r6.zw, r6.zzzw, l(0.00000000e+00, 0.00000000e+00, 5.00000000e-01, 5.00000000e-01), l(0.00000000e+00, 0.00000000e+00, 5.00000000e-01, 5.00000000e-01)
+            let t91 = vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)) * vec2<f32>(0.5, 0.5) + vec2<f32>(0.5, 0.5);
+            r6i.z = bitcast<i32>(t91.x);
+            r6i.w = bitcast<i32>(t91.y);
+            // 231: add r7.xy, r4.xyxx, -r6.xyxx
+            let t92 = r4.xy + (-vec2<f32>(bitcast<f32>(r6i.x), r6.y));
+            r7.x = t92.x;
+            r7i.y = bitcast<i32>(t92.y);
+            // 232: add r6.xz, -r6.zzwz, r7.xxyx
+            let t93 = (-vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w))) + vec2<f32>(r7.x, bitcast<f32>(r7i.y));
+            r6i.x = bitcast<i32>(t93.x);
+            r6i.z = bitcast<i32>(t93.y);
+            // 233: dp2 r6.x, r6.xzxx, r6.xzxx
+            let t94 = dot(vec2<f32>(bitcast<f32>(r6i.x), bitcast<f32>(r6i.z)), vec2<f32>(bitcast<f32>(r6i.x), bitcast<f32>(r6i.z)));
+            r6i.x = bitcast<i32>(t94);
+            // 234: mul r6.x, r6.x, l(5.00000000e-01)
+            let t95 = bitcast<f32>(r6i.x) * 0.5;
+            r6i.x = bitcast<i32>(t95);
+            // 235: lt r6.z, r6.x, r5.z
+            r6i.z = select(i32(0i), i32(-1i), bitcast<f32>(r6i.x) < bitcast<f32>(r5i.z));
+            // 236: movc r5.z, r6.z, r6.x, r5.z
+            r5i.z = select(r5i.z, r6i.x, (r6i.z != i32(0i)));
+            // 237: iadd r5.w, r5.w, l(1)
+            r5i.w = r5i.w + 1i;
+            // 238: endloop
+        }
+        // 239: mov r5.x, r5.z
+        r5i.x = r5i.z;
+        // 240: iadd r5.y, r5.y, l(1)
+        r5i.y = r5i.y + 1i;
+        // 241: endloop
+    }
+    // 242: mad r5.x, r5.x, l(-6.00000000e+02), l(3.00000012e-01)
+    let t96 = bitcast<f32>(r5i.x) * -600.0 + 0.3;
+    r5i.x = bitcast<i32>(t96);
+    // 243: max r5.x, r5.x, l(0.00000000e+00)
+    let t97 = max(bitcast<f32>(r5i.x), 0.0);
+    r5i.x = bitcast<i32>(t97);
+    // 244: mad r5.yz, v5.xxyx, cb4[15].xxyx, cb4[15].zzwz
+    let t98 = v5.xy * m.ext[15].xy + m.ext[15].zw;
+    r5i.y = bitcast<i32>(t98.x);
+    r5i.z = bitcast<i32>(t98.y);
+    // 245: sample_indexable(texture2d) r5.yz, r5.yzyy, t0.xyzw, s1
+    let t99 = ac_sample(detail_tex, 2u, vec2<f32>(bitcast<f32>(r5i.y), bitcast<f32>(r5i.z)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).yz;
+    r5i.y = bitcast<i32>(t99.x);
+    r5i.z = bitcast<i32>(t99.y);
+    // 246: mad r6.xy, r5.z, l(-1.20000005e+00, -4.79999989e-01, 0.00000000e+00, 0.00000000e+00), l(1.00000000e+00, 5.00000000e-01, 0.00000000e+00, 0.00000000e+00)
+    let t100 = vec2<f32>(bitcast<f32>(r5i.z), bitcast<f32>(r5i.z)) * vec2<f32>(-1.2, -0.48) + vec2<f32>(1.0, 0.5);
+    r6i.x = bitcast<i32>(t100.x);
+    r6.y = t100.y;
+    // 247: mov_sat r6.x, r6.x
+    let t101 = saturate(bitcast<f32>(r6i.x));
+    r6i.x = bitcast<i32>(t101);
+    // 248: min r2.w, r1.w, r2.w
+    let t102 = min(bitcast<f32>(r1i.w), bitcast<f32>(r2i.w));
+    r2i.w = bitcast<i32>(t102);
+    // 249: add r3.w, r3.w, r5.x
+    let t103 = bitcast<f32>(r3i.w) + bitcast<f32>(r5i.x);
+    r3i.w = bitcast<i32>(t103);
+    // 250: min r3.w, r3.w, l(1.00000000e+00)
+    let t104 = min(bitcast<f32>(r3i.w), 1.0);
+    r3i.w = bitcast<i32>(t104);
+    // 251: min r3.w, r1.w, r3.w
+    let t105 = min(bitcast<f32>(r1i.w), bitcast<f32>(r3i.w));
+    r3i.w = bitcast<i32>(t105);
+    // 252: add r2.w, r2.w, -r3.w
+    let t106 = bitcast<f32>(r2i.w) + (-bitcast<f32>(r3i.w));
+    r2i.w = bitcast<i32>(t106);
+    // 253: mul r2.w, r2.w, l(3.00000000e+01)
+    let t107 = bitcast<f32>(r2i.w) * 30.0;
+    r2i.w = bitcast<i32>(t107);
+    // 254: add r5.x, -r6.x, l(1.00000000e+00)
+    let t108 = (-bitcast<f32>(r6i.x)) + 1.0;
+    r5i.x = bitcast<i32>(t108);
+    // 255: mul r2.w, r2.w, r5.x
+    let t109 = bitcast<f32>(r2i.w) * bitcast<f32>(r5i.x);
+    r2i.w = bitcast<i32>(t109);
+    // 256: mul r7.x, r2.w, cb4[27].w
+    r7.x = bitcast<f32>(r2i.w) * m.shadow.w;
+    // 257: mov r2.w, l(8.00000000e+00)
+    r2i.w = bitcast<i32>(8.0);
+    // 258: mov r5.w, l(0xffffffff)
+    r5i.w = -1i;
+    // 259: loop
+    var guard9 = 0i;
+    loop {
+        guard9 += 1i;
+        if (guard9 > 16i) { break; }
+        // 260: ilt r6.x, l(1), r5.w
+        r6i.x = select(i32(0i), i32(-1i), 1i < r5i.w);
+        // 261: breakp_nz r6.x
+        if (r6i.x != 0i) { break; }
+        // 262: itof r8.y, r5.w
+        r8.y = f32(r5i.w);
+        // 263: mov r6.x, r2.w
+        r6i.x = r2i.w;
+        // 264: mov r6.z, l(0xffffffff)
+        r6i.z = -1i;
+        // 265: loop
+        var guard10 = 0i;
+        loop {
+            guard10 += 1i;
+            if (guard10 > 16i) { break; }
+            // 266: ilt r6.w, l(1), r6.z
+            r6i.w = select(i32(0i), i32(-1i), 1i < r6i.z);
+            // 267: breakp_nz r6.w
+            if (r6i.w != 0i) { break; }
+            // 268: itof r8.x, r6.z
+            r8.x = f32(r6i.z);
+            // 269: add r7.zw, r4.zzzw, r8.xxxy
+            let t110 = r4.zw + r8.xy;
+            r7i.z = bitcast<i32>(t110.x);
+            r7.w = t110.y;
+            // 270: dp2 r6.w, r7.zwzz, l(1.27099998e+02, 3.11700012e+02, 0.00000000e+00, 0.00000000e+00)
+            let t111 = dot(vec2<f32>(bitcast<f32>(r7i.z), r7.w), vec2<f32>(127.1, 311.7));
+            r6i.w = bitcast<i32>(t111);
+            // 271: dp2 r7.z, r7.zwzz, l(2.69500000e+02, 1.83300003e+02, 0.00000000e+00, 0.00000000e+00)
+            let t112 = dot(vec2<f32>(bitcast<f32>(r7i.z), r7.w), vec2<f32>(269.5, 183.3));
+            r7i.z = bitcast<i32>(t112);
+            // 272: sincos r9.x, null, r6.w
+            r9.x = sin(bitcast<f32>(r6i.w));
+            // 273: sincos r9.y, null, r7.z
+            r9.y = sin(bitcast<f32>(r7i.z));
+            // 274: mul r7.zw, r9.xxxy, l(0.00000000e+00, 0.00000000e+00, 4.37585469e+04, 4.37585469e+04)
+            let t113 = r9.xy * vec2<f32>(43758.547, 43758.547);
+            r7i.z = bitcast<i32>(t113.x);
+            r7.w = t113.y;
+            // 275: frc r7.zw, r7.zzzw
+            let t114 = fract(vec2<f32>(bitcast<f32>(r7i.z), r7.w));
+            r7i.z = bitcast<i32>(t114.x);
+            r7.w = t114.y;
+            // 276: mad r7.zw, r7.zzzw, l(0.00000000e+00, 0.00000000e+00, 6.28310013e+00, 6.28310013e+00), r0.w
+            let t115 = vec2<f32>(bitcast<f32>(r7i.z), r7.w) * vec2<f32>(6.2831, 6.2831) + vec2<f32>(bitcast<f32>(r0i.w), bitcast<f32>(r0i.w));
+            r7i.z = bitcast<i32>(t115.x);
+            r7.w = t115.y;
+            // 277: sincos r7.zw, null, r7.zzzw
+            let t116 = sin(vec2<f32>(bitcast<f32>(r7i.z), r7.w));
+            r7i.z = bitcast<i32>(t116.x);
+            r7.w = t116.y;
+            // 278: mad r7.zw, r7.zzzw, l(0.00000000e+00, 0.00000000e+00, 5.00000000e-01, 5.00000000e-01), l(0.00000000e+00, 0.00000000e+00, 5.00000000e-01, 5.00000000e-01)
+            let t117 = vec2<f32>(bitcast<f32>(r7i.z), r7.w) * vec2<f32>(0.5, 0.5) + vec2<f32>(0.5, 0.5);
+            r7i.z = bitcast<i32>(t117.x);
+            r7.w = t117.y;
+            // 279: add r8.xz, r4.xxyx, -r8.xxyx
+            let t118 = r4.xy + (-r8.xy);
+            r8.x = t118.x;
+            r8.z = t118.y;
+            // 280: add r7.zw, -r7.zzzw, r8.xxxz
+            let t119 = (-vec2<f32>(bitcast<f32>(r7i.z), r7.w)) + r8.xz;
+            r7i.z = bitcast<i32>(t119.x);
+            r7.w = t119.y;
+            // 281: dp2 r6.w, r7.zwzz, r7.zwzz
+            let t120 = dot(vec2<f32>(bitcast<f32>(r7i.z), r7.w), vec2<f32>(bitcast<f32>(r7i.z), r7.w));
+            r6i.w = bitcast<i32>(t120);
+            // 282: mul r6.w, r6.w, l(5.00000000e-01)
+            let t121 = bitcast<f32>(r6i.w) * 0.5;
+            r6i.w = bitcast<i32>(t121);
+            // 283: lt r7.z, r6.w, r6.x
+            r7i.z = select(i32(0i), i32(-1i), bitcast<f32>(r6i.w) < bitcast<f32>(r6i.x));
+            // 284: movc r6.x, r7.z, r6.w, r6.x
+            r6i.x = select(r6i.x, r6i.w, (r7i.z != i32(0i)));
+            // 285: iadd r6.z, r6.z, l(1)
+            r6i.z = r6i.z + 1i;
+            // 286: endloop
+        }
+        // 287: mov r2.w, r6.x
+        r2i.w = r6i.x;
+        // 288: iadd r5.w, r5.w, l(1)
+        r5i.w = r5i.w + 1i;
+        // 289: endloop
+    }
+    // 290: mad r0.w, r2.w, l(-6.00000000e+02), l(3.00000012e-01)
+    let t122 = bitcast<f32>(r2i.w) * -600.0 + 0.3;
+    r0i.w = bitcast<i32>(t122);
+    // 291: max r0.w, r0.w, l(0.00000000e+00)
+    let t123 = max(bitcast<f32>(r0i.w), 0.0);
+    r0i.w = bitcast<i32>(t123);
+    // 292: min r0.w, r0.w, r1.w
+    let t124 = min(bitcast<f32>(r0i.w), bitcast<f32>(r1i.w));
+    r0i.w = bitcast<i32>(t124);
+    // 293: add r0.w, -r3.w, r0.w
+    let t125 = (-bitcast<f32>(r3i.w)) + bitcast<f32>(r0i.w);
+    r0i.w = bitcast<i32>(t125);
+    // 294: mul r0.w, r5.x, r0.w
+    let t126 = bitcast<f32>(r5i.x) * bitcast<f32>(r0i.w);
+    r0i.w = bitcast<i32>(t126);
+    // 295: mul r7.y, r0.w, cb4[27].w
+    let t127 = bitcast<f32>(r0i.w) * m.shadow.w;
+    r7i.y = bitcast<i32>(t127);
+    // 296: mul r4.xy, r7.xyxx, l(1.00000000e+00, 3.00000000e+01, 0.00000000e+00, 0.00000000e+00)
+    let t128 = vec2<f32>(r7.x, bitcast<f32>(r7i.y)) * vec2<f32>(1.0, 30.0);
+    r4.x = t128.x;
+    r4.y = t128.y;
+    // 297: mov r4.z, l(0)
+    r4.z = 0.0;
+    // 298: add r7.xyzw, -r4.xyzz, l(0.00000000e+00, 0.00000000e+00, 1.00000000e+00, 1.00000000e+00)
+    let t129 = (-r4.xyzz) + vec4<f32>(0.0, 0.0, 1.0, 1.0);
+    r7.x = t129.x;
+    r7i.y = bitcast<i32>(t129.y);
+    r7i.z = bitcast<i32>(t129.z);
+    r7.w = t129.w;
+    // 299: mul r0.w, r3.w, r5.x
+    let t130 = bitcast<f32>(r3i.w) * bitcast<f32>(r5i.x);
+    r0i.w = bitcast<i32>(t130);
+    // 300: mul r0.w, r0.w, cb4[27].w
+    let t131 = bitcast<f32>(r0i.w) * m.shadow.w;
+    r0i.w = bitcast<i32>(t131);
+    // 301: mad r4.xyz, r0.w, -r4.xyzx, l(0.00000000e+00, 0.00000000e+00, 1.00000000e+00, 0.00000000e+00)
+    let t132 = vec3<f32>(bitcast<f32>(r0i.w), bitcast<f32>(r0i.w), bitcast<f32>(r0i.w)) * (-r4.xyz) + vec3<f32>(0.0, 0.0, 1.0);
+    r4.x = t132.x;
+    r4.y = t132.y;
+    r4.z = t132.z;
+    // 302: mov r8.x, v6.x
+    r8.x = v6.x;
+    // 303: mov r8.y, v8.x
+    r8.y = v8.x;
+    // 304: mov r8.z, v7.x
+    r8.z = v7.x;
+    // 305: dp3 r9.x, r8.xyzx, r4.xyzx
+    r9.x = dot(r8.xyz, r4.xyz);
+    // 306: mov r10.x, v6.y
+    r10.x = v6.y;
+    // 307: mov r10.y, v8.y
+    r10.y = v8.y;
+    // 308: mov r10.z, v7.y
+    r10.z = v7.y;
+    // 309: dp3 r9.y, r10.xyzx, r4.xyzx
+    r9.y = dot(r10.xyz, r4.xyz);
+    // 310: mov r11.x, v6.z
+    r11i.x = bitcast<i32>(v6.z);
+    // 311: mov r11.y, v8.z
+    r11i.y = bitcast<i32>(v8.z);
+    // 312: mov r11.z, v7.z
+    r11i.z = bitcast<i32>(v7.z);
+    // 313: dp3 r9.z, r11.xyzx, r4.xyzx
+    r9.z = dot(vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z)), r4.xyz);
+    // 314: dp3 r1.w, r9.xyzx, r9.xyzx
+    let t133 = dot(r9.xyz, r9.xyz);
+    r1i.w = bitcast<i32>(t133);
+    // 315: rsq r1.w, r1.w
+    let t134 = inverseSqrt(bitcast<f32>(r1i.w));
+    r1i.w = bitcast<i32>(t134);
+    // 316: mul r4.xyz, r1.w, r9.xyzx
+    let t135 = vec3<f32>(bitcast<f32>(r1i.w), bitcast<f32>(r1i.w), bitcast<f32>(r1i.w)) * r9.xyz;
+    r4.x = t135.x;
+    r4.y = t135.y;
+    r4.z = t135.z;
+    // 317: dp3 r1.w, r3.xyzx, r4.xyzx
+    let t136 = dot(vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z)), r4.xyz);
+    r1i.w = bitcast<i32>(t136);
+    // 318: mad r3.xyz, r2.xyzx, l(1.00000001e-01, 1.00000001e-01, 1.00000001e-01, 0.00000000e+00), r1.xyzx
+    let t137 = r2.xyz * vec3<f32>(0.1, 0.1, 0.1) + vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y), bitcast<f32>(r1i.z));
+    r3i.x = bitcast<i32>(t137.x);
+    r3i.y = bitcast<i32>(t137.y);
+    r3i.z = bitcast<i32>(t137.z);
+    // 319: dp3 r2.w, r3.xyzx, r3.xyzx
+    let t138 = dot(vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z)), vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z)));
+    r2i.w = bitcast<i32>(t138);
+    // 320: max r2.w, r2.w, l(1.17549435e-38)
+    let t139 = max(bitcast<f32>(r2i.w), 1.1754944e-38);
+    r2i.w = bitcast<i32>(t139);
+    // 321: rsq r2.w, r2.w
+    let t140 = inverseSqrt(bitcast<f32>(r2i.w));
+    r2i.w = bitcast<i32>(t140);
+    // 322: mul r3.xyz, r2.w, r3.xyzx
+    let t141 = vec3<f32>(bitcast<f32>(r2i.w), bitcast<f32>(r2i.w), bitcast<f32>(r2i.w)) * vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z));
+    r3i.x = bitcast<i32>(t141.x);
+    r3i.y = bitcast<i32>(t141.y);
+    r3i.z = bitcast<i32>(t141.z);
+    // 323: dp3 r2.w, r3.xyzx, r4.xyzx
+    let t142 = dot(vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z)), r4.xyz);
+    r2i.w = bitcast<i32>(t142);
+    // 324: add r1.w, r1.w, l(-9.49999988e-01)
+    let t143 = bitcast<f32>(r1i.w) + -0.95;
+    r1i.w = bitcast<i32>(t143);
+    // 325: mul_sat r1.w, r1.w, l(3.00000000e+00)
+    let t144 = saturate(bitcast<f32>(r1i.w) * 3.0);
+    r1i.w = bitcast<i32>(t144);
+    // 326: mad_sat r2.w, r2.w, l(-3.00000012e-01), l(1.50000006e-01)
+    let t145 = saturate(bitcast<f32>(r2i.w) * -0.3 + 0.15);
+    r2i.w = bitcast<i32>(t145);
+    // 327: max r1.w, r1.w, r2.w
+    let t146 = max(bitcast<f32>(r1i.w), bitcast<f32>(r2i.w));
+    r1i.w = bitcast<i32>(t146);
+    // 328: mul r2.w, r1.w, cb4[27].w
+    let t147 = bitcast<f32>(r1i.w) * m.shadow.w;
+    r2i.w = bitcast<i32>(t147);
+    // 329: mul r2.w, r2.w, l(5.00000000e-01)
+    let t148 = bitcast<f32>(r2i.w) * 0.5;
+    r2i.w = bitcast<i32>(t148);
+    // 330: max r3.x, cb0[7].y, cb0[7].x
+    let t149 = max(ac_light_color().y, ac_light_color().x);
+    r3i.x = bitcast<i32>(t149);
+    // 331: max r3.x, r3.x, cb0[7].z
+    let t150 = max(bitcast<f32>(r3i.x), ac_light_color().z);
+    r3i.x = bitcast<i32>(t150);
+    // 332: add r3.x, r3.x, l(1.00000001e-07)
+    let t151 = bitcast<f32>(r3i.x) + 1.0e-7;
+    r3i.x = bitcast<i32>(t151);
+    // 333: div r3.yzw, cb0[7].xxyz, r3.x
+    let t152 = ac_light_color().xyz / vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.x), bitcast<f32>(r3i.x));
+    r3i.y = bitcast<i32>(t152.x);
+    r3i.z = bitcast<i32>(t152.y);
+    r3i.w = bitcast<i32>(t152.z);
+    // 334: mad r5.xw, v5.xxxy, cb4[19].xxxy, cb4[19].zzzw
+    let t153 = v5.xy * m.ext[19].xy + m.ext[19].zw;
+    r5i.x = bitcast<i32>(t153.x);
+    r5i.w = bitcast<i32>(t153.y);
+    // 335: sample_indexable(texture2d) r5.xw, r5.xwxx, t1.xzwy, s2
+    let t154 = ac_sample(color_mask_tex, 1u, vec2<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xy;
+    r5i.x = bitcast<i32>(t154.x);
+    r5i.w = bitcast<i32>(t154.y);
+    // 336: add r4.w, -r5.w, l(1.00000000e+00)
+    r4.w = (-bitcast<f32>(r5i.w)) + 1.0;
+    // 337: mad r6.xzw, cb0[7].xxyz, l(8.00000012e-01, 0.00000000e+00, 8.00000012e-01, 8.00000012e-01), l(2.00000003e-01, 0.00000000e+00, 2.00000003e-01, 2.00000003e-01)
+    let t155 = ac_light_color().xyz * vec3<f32>(0.8, 0.8, 0.8) + vec3<f32>(0.2, 0.2, 0.2);
+    r6i.x = bitcast<i32>(t155.x);
+    r6i.z = bitcast<i32>(t155.y);
+    r6i.w = bitcast<i32>(t155.z);
+    // 338: mul r6.xzw, r1.w, r6.xxzw
+    let t156 = vec3<f32>(bitcast<f32>(r1i.w), bitcast<f32>(r1i.w), bitcast<f32>(r1i.w)) * vec3<f32>(bitcast<f32>(r6i.x), bitcast<f32>(r6i.z), bitcast<f32>(r6i.w));
+    r6i.x = bitcast<i32>(t156.x);
+    r6i.z = bitcast<i32>(t156.y);
+    r6i.w = bitcast<i32>(t156.z);
+    // 339: min r1.w, r0.w, cb4[27].w
+    let t157 = min(bitcast<f32>(r0i.w), m.shadow.w);
+    r1i.w = bitcast<i32>(t157);
+    // 340: max r1.w, r1.w, cb4[25].x
+    let t158 = max(bitcast<f32>(r1i.w), m.color2.x);
+    r1i.w = bitcast<i32>(t158);
+    // 341: mad r6.xzw, r6.xxzw, r4.w, -r2.w
+    let t159 = vec3<f32>(bitcast<f32>(r6i.x), bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)) * r4.www + (-vec3<f32>(bitcast<f32>(r2i.w), bitcast<f32>(r2i.w), bitcast<f32>(r2i.w)));
+    r6i.x = bitcast<i32>(t159.x);
+    r6i.z = bitcast<i32>(t159.y);
+    r6i.w = bitcast<i32>(t159.z);
+    // 342: mad r6.xzw, r1.w, r6.xxzw, r2.w
+    let t160 = vec3<f32>(bitcast<f32>(r1i.w), bitcast<f32>(r1i.w), bitcast<f32>(r1i.w)) * vec3<f32>(bitcast<f32>(r6i.x), bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)) + vec3<f32>(bitcast<f32>(r2i.w), bitcast<f32>(r2i.w), bitcast<f32>(r2i.w));
+    r6i.x = bitcast<i32>(t160.x);
+    r6i.z = bitcast<i32>(t160.y);
+    r6i.w = bitcast<i32>(t160.z);
+    // 343: add r9.xyz, r1.xyzx, l(0.00000000e+00, 3.60000014e-01, -2.99999993e-02, 0.00000000e+00)
+    let t161 = vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y), bitcast<f32>(r1i.z)) + vec3<f32>(0.0, 0.36, -0.03);
+    r9.x = t161.x;
+    r9.y = t161.y;
+    r9.z = t161.z;
+    // 344: dp3 r1.w, r9.xyzx, r9.xyzx
+    let t162 = dot(r9.xyz, r9.xyz);
+    r1i.w = bitcast<i32>(t162);
+    // 345: rsq r1.w, r1.w
+    let t163 = inverseSqrt(bitcast<f32>(r1i.w));
+    r1i.w = bitcast<i32>(t163);
+    // 346: mul r9.xyz, r1.w, r9.xyzx
+    let t164 = vec3<f32>(bitcast<f32>(r1i.w), bitcast<f32>(r1i.w), bitcast<f32>(r1i.w)) * r9.xyz;
+    r9.x = t164.x;
+    r9.y = t164.y;
+    r9.z = t164.z;
+    // 347: mad r12.xy, v5.xyxx, cb4[17].xyxx, cb4[17].zwzz
+    let t165 = v5.xy * m.ext[17].xy + m.ext[17].zw;
+    r12.x = t165.x;
+    r12.y = t165.y;
+    // 348: sample_indexable(texture2d) r12.xyz, r12.xyxx, t2.xywz, s3
+    let t166 = ac_sample(line_tex, 3u, r12.xy, vec4<f32>(0.5, 0.5, 1.0, 0.5)).xyw;
+    r12.x = t166.x;
+    r12.y = t166.y;
+    r12.z = t166.z;
+    // 349: mul r12.x, r12.x, r12.z
+    r12.x = r12.x * r12.z;
+    // 350: mad r12.xy, r12.xyxx, l(2.00000000e+00, 2.00000000e+00, 0.00000000e+00, 0.00000000e+00), l(-1.00000000e+00, -1.00000000e+00, 0.00000000e+00, 0.00000000e+00)
+    let t167 = r12.xy * vec2<f32>(2.0, 2.0) + vec2<f32>(-1.0, -1.0);
+    r12.x = t167.x;
+    r12.y = t167.y;
+    // 351: dp2 r1.w, r12.xyxx, r12.xyxx
+    let t168 = dot(r12.xy, r12.xy);
+    r1i.w = bitcast<i32>(t168);
+    // 352: min r1.w, r1.w, l(1.00000000e+00)
+    let t169 = min(bitcast<f32>(r1i.w), 1.0);
+    r1i.w = bitcast<i32>(t169);
+    // 353: add r1.w, -r1.w, l(1.00000000e+00)
+    let t170 = (-bitcast<f32>(r1i.w)) + 1.0;
+    r1i.w = bitcast<i32>(t170);
+    // 354: sqrt r1.w, r1.w
+    let t171 = sqrt(bitcast<f32>(r1i.w));
+    r1i.w = bitcast<i32>(t171);
+    // 355: max r1.w, r1.w, l(1.00000002e-16)
+    let t172 = max(bitcast<f32>(r1i.w), 1.0e-16);
+    r1i.w = bitcast<i32>(t172);
+    // 356: mul r13.xy, r12.xyxx, cb4[27].z
+    let t173 = r12.xy * m.shadow.zz;
+    r13i.x = bitcast<i32>(t173.x);
+    r13i.y = bitcast<i32>(t173.y);
+    // 357: mov_sat r2.w, cb4[27].z
+    let t174 = saturate(m.shadow.z);
+    r2i.w = bitcast<i32>(t174);
+    // 358: add r1.w, r1.w, l(-1.00000000e+00)
+    let t175 = bitcast<f32>(r1i.w) + -1.0;
+    r1i.w = bitcast<i32>(t175);
+    // 359: mad r13.zw, r2.w, r1.w, l(0.00000000e+00, 0.00000000e+00, 1.00000000e+00, 1.00000000e+00)
+    let t176 = vec2<f32>(bitcast<f32>(r2i.w), bitcast<f32>(r2i.w)) * vec2<f32>(bitcast<f32>(r1i.w), bitcast<f32>(r1i.w)) + vec2<f32>(1.0, 1.0);
+    r13i.z = bitcast<i32>(t176.x);
+    r13i.w = bitcast<i32>(t176.y);
+    // 360: dp3 r14.x, r8.xyzx, r13.xywx
+    r14.x = dot(r8.xyz, vec3<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.y), bitcast<f32>(r13i.w)));
+    // 361: dp3 r14.y, r10.xyzx, r13.xywx
+    r14.y = dot(r10.xyz, vec3<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.y), bitcast<f32>(r13i.w)));
+    // 362: dp3 r14.z, r11.xyzx, r13.xywx
+    r14.z = dot(vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z)), vec3<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.y), bitcast<f32>(r13i.w)));
+    // 363: dp3 r2.w, r14.xyzx, r14.xyzx
+    let t177 = dot(r14.xyz, r14.xyz);
+    r2i.w = bitcast<i32>(t177);
+    // 364: rsq r2.w, r2.w
+    let t178 = inverseSqrt(bitcast<f32>(r2i.w));
+    r2i.w = bitcast<i32>(t178);
+    // 365: mul r14.xyz, r2.w, r14.xyzx
+    let t179 = vec3<f32>(bitcast<f32>(r2i.w), bitcast<f32>(r2i.w), bitcast<f32>(r2i.w)) * r14.xyz;
+    r14.x = t179.x;
+    r14.y = t179.y;
+    r14.z = t179.z;
+    // 366: dp3 r2.w, r9.xyzx, r14.xyzx
+    let t180 = dot(r9.xyz, r14.xyz);
+    r2i.w = bitcast<i32>(t180);
+    // 367: add r2.w, r2.w, l(1.00000000e+00)
+    let t181 = bitcast<f32>(r2i.w) + 1.0;
+    r2i.w = bitcast<i32>(t181);
+    // 368: mad_sat r9.y, r2.w, l(-5.00000000e-01), l(1.00000000e+00)
+    r9.y = saturate(bitcast<f32>(r2i.w) * -0.5 + 1.0);
+    // 369: add r5.yw, -r5.zzzy, l(0.00000000e+00, 1.00000000e+00, 0.00000000e+00, 1.00000000e+00)
+    let t182 = (-vec2<f32>(bitcast<f32>(r5i.z), bitcast<f32>(r5i.y))) + vec2<f32>(1.0, 1.0);
+    r5i.y = bitcast<i32>(t182.x);
+    r5i.w = bitcast<i32>(t182.y);
+    // 370: mul r2.w, r9.y, cb4[18].w
+    let t183 = r9.y * m.ext[18].w;
+    r2i.w = bitcast<i32>(t183);
+    // 371: mul r2.w, r5.y, r2.w
+    let t184 = bitcast<f32>(r5i.y) * bitcast<f32>(r2i.w);
+    r2i.w = bitcast<i32>(t184);
+    // 372: add r15.xyz, cb4[18].xyzx, l(-1.00000000e+00, -1.00000000e+00, -1.00000000e+00, 0.00000000e+00)
+    let t185 = m.ext[18].xyz + vec3<f32>(-1.0, -1.0, -1.0);
+    r15.x = t185.x;
+    r15.y = t185.y;
+    r15.z = t185.z;
+    // 373: mad r15.xyz, r2.w, r15.xyzx, l(1.00000000e+00, 1.00000000e+00, 1.00000000e+00, 0.00000000e+00)
+    let t186 = vec3<f32>(bitcast<f32>(r2i.w), bitcast<f32>(r2i.w), bitcast<f32>(r2i.w)) * r15.xyz + vec3<f32>(1.0, 1.0, 1.0);
+    r15.x = t186.x;
+    r15.y = t186.y;
+    r15.z = t186.z;
+    // 374: mad r9.zw, v5.xxxy, cb4[12].xxxy, cb4[12].zzzw
+    let t187 = v5.xy * m.ext[12].xy + m.ext[12].zw;
+    r9.z = t187.x;
+    r9.w = t187.y;
+    // 375: sample_indexable(texture2d) r16.xyzw, r9.zwzz, t3.xyzw, s4
+    let t188 = ac_sample(main_tex, 0u, r9.zw, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    r16i.x = bitcast<i32>(t188.x);
+    r16i.y = bitcast<i32>(t188.y);
+    r16i.z = bitcast<i32>(t188.z);
+    r16i.w = bitcast<i32>(t188.w);
+    // 376: add r16.xyz, r16.xyzx, -cb4[13].xyzx
+    let t189 = vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z)) + (-m.ext[13].xyz);
+    r16i.x = bitcast<i32>(t189.x);
+    r16i.y = bitcast<i32>(t189.y);
+    r16i.z = bitcast<i32>(t189.z);
+    // 377: mad r16.xyw, r16.w, r16.yzyx, cb4[13].yzyx
+    let t190 = vec3<f32>(bitcast<f32>(r16i.w), bitcast<f32>(r16i.w), bitcast<f32>(r16i.w)) * vec3<f32>(bitcast<f32>(r16i.y), bitcast<f32>(r16i.z), bitcast<f32>(r16i.x)) + m.ext[13].yzx;
+    r16i.x = bitcast<i32>(t190.x);
+    r16i.y = bitcast<i32>(t190.y);
+    r16i.w = bitcast<i32>(t190.z);
+    // 378: mad r9.zw, v5.xxxy, cb4[9].xxxy, cb4[9].zzzw
+    let t191 = v5.xy * m.ext[9].xy + m.ext[9].zw;
+    r9.z = t191.x;
+    r9.w = t191.y;
+    // 379: sample_indexable(texture2d) r17.xyz, r9.zwzz, t4.xyzw, s5
+    let t192 = ac_sample(alpha_mask_tex, 4u, r9.zw, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    r17.x = t192.x;
+    r17.y = t192.y;
+    r17.z = t192.z;
+    // 380: mul r9.zw, r17.xxxy, cb4[27].y
+    let t193 = r17.xy * m.shadow.yy;
+    r9.z = t193.x;
+    r9.w = t193.y;
+    // 381: add r17.xyw, -r16.wxwy, cb4[11].xyxz
+    let t194 = (-vec3<f32>(bitcast<f32>(r16i.w), bitcast<f32>(r16i.x), bitcast<f32>(r16i.y))) + m.ext[11].xyz;
+    r17.x = t194.x;
+    r17.y = t194.y;
+    r17.w = t194.z;
+    // 382: mad r17.xyw, r9.z, r17.xyxw, r16.wxwy
+    let t195 = r9.zzz * r17.xyw + vec3<f32>(bitcast<f32>(r16i.w), bitcast<f32>(r16i.x), bitcast<f32>(r16i.y));
+    r17.x = t195.x;
+    r17.y = t195.y;
+    r17.w = t195.z;
+    // 383: dp3 r2.w, r17.xywx, l(2.12672904e-01, 7.15152204e-01, 7.21750036e-02, 0.00000000e+00)
+    let t196 = dot(r17.xyw, vec3<f32>(0.2126729, 0.7151522, 0.072175));
+    r2i.w = bitcast<i32>(t196);
+    // 384: sqrt r2.w, r2.w
+    let t197 = sqrt(bitcast<f32>(r2i.w));
+    r2i.w = bitcast<i32>(t197);
+    // 385: max r2.w, r2.w, l(1.00000001e-01)
+    let t198 = max(bitcast<f32>(r2i.w), 0.1);
+    r2i.w = bitcast<i32>(t198);
+    // 386: min r2.w, r2.w, l(1.00000000e+00)
+    let t199 = min(bitcast<f32>(r2i.w), 1.0);
+    r2i.w = bitcast<i32>(t199);
+    // 387: mad r12.zw, v5.xxxy, cb4[7].xxxy, cb4[7].zzzw
+    let t200 = v5.xy * m.ext[7].xy + m.ext[7].zw;
+    r12.z = t200.x;
+    r12i.w = bitcast<i32>(t200.y);
+    // 388: sample_indexable(texture2d) r5.y, r12.zwzz, t5.yxzw, s6
+    let t201 = ac_sample(over1_tex, 5u, vec2<f32>(r12.z, bitcast<f32>(r12i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).x;
+    r5i.y = bitcast<i32>(t201);
+    // 389: mul r5.y, r5.y, cb4[27].x
+    let t202 = bitcast<f32>(r5i.y) * m.shadow.x;
+    r5i.y = bitcast<i32>(t202);
+    // 390: mul r5.y, r5.y, cb4[10].w
+    let t203 = bitcast<f32>(r5i.y) * m.ext[10].w;
+    r5i.y = bitcast<i32>(t203);
+    // 391: mad r18.xyz, cb4[10].xyzx, r2.w, -r17.xywx
+    let t204 = m.ext[10].xyz * vec3<f32>(bitcast<f32>(r2i.w), bitcast<f32>(r2i.w), bitcast<f32>(r2i.w)) + (-r17.xyw);
+    r18i.x = bitcast<i32>(t204.x);
+    r18i.y = bitcast<i32>(t204.y);
+    r18i.z = bitcast<i32>(t204.z);
+    // 392: mad r17.xyw, r5.y, r18.xyxz, r17.xyxw
+    let t205 = vec3<f32>(bitcast<f32>(r5i.y), bitcast<f32>(r5i.y), bitcast<f32>(r5i.y)) * vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)) + r17.xyw;
+    r17.x = t205.x;
+    r17.y = t205.y;
+    r17.w = t205.z;
+    // 393: mad r18.xyz, cb4[26].wzyw, l(2.00000003e-01, 2.39999995e-01, -2.00000003e-01, 0.00000000e+00), cb4[4].wxyw
+    let t206 = m.color3.wzy * vec3<f32>(0.2, 0.24, -0.2) + m.ext[4].wxy;
+    r18i.x = bitcast<i32>(t206.x);
+    r18i.y = bitcast<i32>(t206.y);
+    r18i.z = bitcast<i32>(t206.z);
+    // 394: add r18.xyz, r18.xyzx, l(-1.00000001e-01, -1.19999997e-01, 1.00000001e-01, 0.00000000e+00)
+    let t207 = vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)) + vec3<f32>(-0.1, -0.12, 0.1);
+    r18i.x = bitcast<i32>(t207.x);
+    r18i.y = bitcast<i32>(t207.y);
+    r18i.z = bitcast<i32>(t207.z);
+    // 395: mad r2.w, r18.x, l(-2.00000000e+00), l(2.00000000e+00)
+    let t208 = bitcast<f32>(r18i.x) * -2.0 + 2.0;
+    r2i.w = bitcast<i32>(t208);
+    // 396: add r5.y, r2.w, r2.w
+    let t209 = bitcast<f32>(r2i.w) + bitcast<f32>(r2i.w);
+    r5i.y = bitcast<i32>(t209);
+    // 397: add r8.w, -cb4[25].y, l(5.00000000e-01)
+    let t210 = (-m.color2.y) + 0.5;
+    r8i.w = bitcast<i32>(t210);
+    // 398: add r8.w, r8.w, cb4[4].z
+    let t211 = bitcast<f32>(r8i.w) + m.ext[4].z;
+    r8i.w = bitcast<i32>(t211);
+    // 399: mul r8.w, r8.w, l(6.28318548e+00)
+    let t212 = bitcast<f32>(r8i.w) * 6.2831855;
+    r8i.w = bitcast<i32>(t212);
+    // 400: sincos r18.x, r19.x, r8.w
+    let t213 = sin(bitcast<f32>(r8i.w));
+    r18i.x = bitcast<i32>(t213);
+    let t214 = cos(bitcast<f32>(r8i.w));
+    r19i.x = bitcast<i32>(t214);
+    // 401: add r2.w, -r2.w, l(5.00000000e-01)
+    let t215 = (-bitcast<f32>(r2i.w)) + 0.5;
+    r2i.w = bitcast<i32>(t215);
+    // 402: add r12.zw, r18.yyyz, v5.zzzw
+    let t216 = vec2<f32>(bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)) + v5.zw;
+    r12.z = t216.x;
+    r12i.w = bitcast<i32>(t216.y);
+    // 403: mad r12.zw, r5.y, r12.zzzw, r2.w
+    let t217 = vec2<f32>(bitcast<f32>(r5i.y), bitcast<f32>(r5i.y)) * vec2<f32>(r12.z, bitcast<f32>(r12i.w)) + vec2<f32>(bitcast<f32>(r2i.w), bitcast<f32>(r2i.w));
+    r12.z = t217.x;
+    r12i.w = bitcast<i32>(t217.y);
+    // 404: add r12.zw, r12.zzzw, l(0.00000000e+00, 0.00000000e+00, -5.00000000e-01, -5.00000000e-01)
+    let t218 = vec2<f32>(r12.z, bitcast<f32>(r12i.w)) + vec2<f32>(-0.5, -0.5);
+    r12.z = t218.x;
+    r12i.w = bitcast<i32>(t218.y);
+    // 405: mov r20.x, -r18.x
+    r20i.x = (-r18i.x);
+    // 406: mov r20.y, r19.x
+    r20i.y = r19i.x;
+    // 407: mov r20.z, r18.x
+    r20i.z = r18i.x;
+    // 408: dp2 r18.x, r12.zwzz, r20.yzyy
+    let t219 = dot(vec2<f32>(r12.z, bitcast<f32>(r12i.w)), vec2<f32>(bitcast<f32>(r20i.y), bitcast<f32>(r20i.z)));
+    r18i.x = bitcast<i32>(t219);
+    // 409: dp2 r18.y, r12.zwzz, r20.xyxx
+    let t220 = dot(vec2<f32>(r12.z, bitcast<f32>(r12i.w)), vec2<f32>(bitcast<f32>(r20i.x), bitcast<f32>(r20i.y)));
+    r18i.y = bitcast<i32>(t220);
+    // 410: add r12.zw, r18.xxxy, l(0.00000000e+00, 0.00000000e+00, 5.00000000e-01, 5.00000000e-01)
+    let t221 = vec2<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y)) + vec2<f32>(0.5, 0.5);
+    r12.z = t221.x;
+    r12i.w = bitcast<i32>(t221.y);
+    // 411: sample_indexable(texture2d) r12.zw, r12.zwzz, t6.ywxz, s7
+    let t222 = ac_sample(over2_tex, 6u, vec2<f32>(r12.z, bitcast<f32>(r12i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xz;
+    r12.z = t222.x;
+    r12i.w = bitcast<i32>(t222.y);
+    // 412: mul r2.w, r12.z, cb4[5].w
+    let t223 = r12.z * m.ext[5].w;
+    r2i.w = bitcast<i32>(t223);
+    // 413: add r18.xyz, -r17.xywx, cb4[5].xyzx
+    let t224 = (-r17.xyw) + m.ext[5].xyz;
+    r18i.x = bitcast<i32>(t224.x);
+    r18i.y = bitcast<i32>(t224.y);
+    r18i.z = bitcast<i32>(t224.z);
+    // 414: mad r17.xyw, r2.w, r18.xyxz, r17.xyxw
+    let t225 = vec3<f32>(bitcast<f32>(r2i.w), bitcast<f32>(r2i.w), bitcast<f32>(r2i.w)) * vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)) + r17.xyw;
+    r17.x = t225.x;
+    r17.y = t225.y;
+    r17.w = t225.z;
+    // 415: mul r2.w, r12.w, cb4[14].w
+    let t226 = bitcast<f32>(r12i.w) * m.ext[14].w;
+    r2i.w = bitcast<i32>(t226);
+    // 416: add r18.xyz, -cb4[14].xyzx, l(1.00000000e+00, 1.00000000e+00, 1.00000000e+00, 0.00000000e+00)
+    let t227 = (-m.ext[14].xyz) + vec3<f32>(1.0, 1.0, 1.0);
+    r18i.x = bitcast<i32>(t227.x);
+    r18i.y = bitcast<i32>(t227.y);
+    r18i.z = bitcast<i32>(t227.z);
+    // 417: add r19.xyz, -r17.xywx, l(1.00000000e+00, 1.00000000e+00, 1.00000000e+00, 0.00000000e+00)
+    let t228 = (-r17.xyw) + vec3<f32>(1.0, 1.0, 1.0);
+    r19i.x = bitcast<i32>(t228.x);
+    r19i.y = bitcast<i32>(t228.y);
+    r19i.z = bitcast<i32>(t228.z);
+    // 418: mad r18.xyz, -r18.xyzx, r19.xyzx, -r17.xywx
+    let t229 = (-vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z))) * vec3<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z)) + (-r17.xyw);
+    r18i.x = bitcast<i32>(t229.x);
+    r18i.y = bitcast<i32>(t229.y);
+    r18i.z = bitcast<i32>(t229.z);
+    // 419: add r18.xyz, r18.xyzx, l(1.00000000e+00, 1.00000000e+00, 1.00000000e+00, 0.00000000e+00)
+    let t230 = vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)) + vec3<f32>(1.0, 1.0, 1.0);
+    r18i.x = bitcast<i32>(t230.x);
+    r18i.y = bitcast<i32>(t230.y);
+    r18i.z = bitcast<i32>(t230.z);
+    // 420: mad_sat r17.xyw, r2.w, r18.xyxz, r17.xyxw
+    let t231 = saturate(vec3<f32>(bitcast<f32>(r2i.w), bitcast<f32>(r2i.w), bitcast<f32>(r2i.w)) * vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)) + r17.xyw);
+    r17.x = t231.x;
+    r17.y = t231.y;
+    r17.w = t231.z;
+    // 421: mad r12.zw, v9.xxxy, cb4[1].xxxy, cb4[1].zzzw
+    let t232 = v9.xy * m.ext[1].xy + m.ext[1].zw;
+    r12.z = t232.x;
+    r12i.w = bitcast<i32>(t232.y);
+    // 422: sample_indexable(texture2d) r12.zw, r12.zwzz, t7.ywxz, s8
+    let t233 = ac_sample(over3_tex, 7u, vec2<f32>(r12.z, bitcast<f32>(r12i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xz;
+    r12.z = t233.x;
+    r12i.w = bitcast<i32>(t233.y);
+    // 423: mul r5.y, r12.z, cb4[2].w
+    let t234 = r12.z * m.ext[2].w;
+    r5i.y = bitcast<i32>(t234);
+    // 424: add r18.xyz, -r17.xywx, cb4[2].xyzx
+    let t235 = (-r17.xyw) + m.ext[2].xyz;
+    r18i.x = bitcast<i32>(t235.x);
+    r18i.y = bitcast<i32>(t235.y);
+    r18i.z = bitcast<i32>(t235.z);
+    // 425: mad r17.xyw, r5.y, r18.xyxz, r17.xyxw
+    let t236 = vec3<f32>(bitcast<f32>(r5i.y), bitcast<f32>(r5i.y), bitcast<f32>(r5i.y)) * vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)) + r17.xyw;
+    r17.x = t236.x;
+    r17.y = t236.y;
+    r17.w = t236.z;
+    // 426: mul r5.y, r12.w, cb4[8].w
+    let t237 = bitcast<f32>(r12i.w) * m.ext[8].w;
+    r5i.y = bitcast<i32>(t237);
+    // 427: ge r8.w, r16.x, r16.y
+    r8i.w = select(i32(0i), i32(-1i), bitcast<f32>(r16i.x) >= bitcast<f32>(r16i.y));
+    // 428: and r8.w, r8.w, l(1065353216)
+    r8i.w = r8i.w & 1065353216i;
+    // 429: mov r18.xy, r16.yxyy
+    let t238 = r16i.yx;
+    r18i.x = t238.x;
+    r18i.y = t238.y;
+    // 430: mov r18.zw, l(0, 0, -1.00000000e+00, 6.66666687e-01)
+    let t239 = vec2<i32>(bitcast<i32>(-1.0), bitcast<i32>(0.6666667));
+    r18i.z = t239.x;
+    r18i.w = t239.y;
+    // 431: add r19.xy, r16.xyxx, -r18.xyxx
+    let t240 = vec2<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y)) + (-vec2<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y)));
+    r19i.x = bitcast<i32>(t240.x);
+    r19i.y = bitcast<i32>(t240.y);
+    // 432: mov r19.zw, l(0, 0, 1.00000000e+00, -1.00000000e+00)
+    let t241 = vec2<i32>(bitcast<i32>(1.0), bitcast<i32>(-1.0));
+    r19i.z = t241.x;
+    r19i.w = t241.y;
+    // 433: mad r18.xyzw, r8.w, r19.xyzw, r18.xyzw
+    let t242 = vec4<f32>(bitcast<f32>(r8i.w), bitcast<f32>(r8i.w), bitcast<f32>(r8i.w), bitcast<f32>(r8i.w)) * vec4<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z), bitcast<f32>(r19i.w)) + vec4<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z), bitcast<f32>(r18i.w));
+    r18i.x = bitcast<i32>(t242.x);
+    r18i.y = bitcast<i32>(t242.y);
+    r18i.z = bitcast<i32>(t242.z);
+    r18i.w = bitcast<i32>(t242.w);
+    // 434: ge r8.w, r16.w, r18.x
+    r8i.w = select(i32(0i), i32(-1i), bitcast<f32>(r16i.w) >= bitcast<f32>(r18i.x));
+    // 435: and r8.w, r8.w, l(1065353216)
+    r8i.w = r8i.w & 1065353216i;
+    // 436: mov r16.xyz, r18.xywx
+    let t243 = r18i.xyw;
+    r16i.x = t243.x;
+    r16i.y = t243.y;
+    r16i.z = t243.z;
+    // 437: mov r18.xyw, r16.wywx
+    let t244 = r16i.wyx;
+    r18i.x = t244.x;
+    r18i.y = t244.y;
+    r18i.w = t244.z;
+    // 438: add r18.xyzw, -r16.xyzw, r18.xyzw
+    let t245 = (-vec4<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z), bitcast<f32>(r16i.w))) + vec4<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z), bitcast<f32>(r18i.w));
+    r18i.x = bitcast<i32>(t245.x);
+    r18i.y = bitcast<i32>(t245.y);
+    r18i.z = bitcast<i32>(t245.z);
+    r18i.w = bitcast<i32>(t245.w);
+    // 439: mad r16.xyzw, r8.w, r18.xyzw, r16.xyzw
+    let t246 = vec4<f32>(bitcast<f32>(r8i.w), bitcast<f32>(r8i.w), bitcast<f32>(r8i.w), bitcast<f32>(r8i.w)) * vec4<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z), bitcast<f32>(r18i.w)) + vec4<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z), bitcast<f32>(r16i.w));
+    r16i.x = bitcast<i32>(t246.x);
+    r16i.y = bitcast<i32>(t246.y);
+    r16i.z = bitcast<i32>(t246.z);
+    r16i.w = bitcast<i32>(t246.w);
+    // 440: min r8.w, r16.y, r16.w
+    let t247 = min(bitcast<f32>(r16i.y), bitcast<f32>(r16i.w));
+    r8i.w = bitcast<i32>(t247);
+    // 441: add r8.w, -r8.w, r16.x
+    let t248 = (-bitcast<f32>(r8i.w)) + bitcast<f32>(r16i.x);
+    r8i.w = bitcast<i32>(t248);
+    // 442: add r9.z, -r16.y, r16.w
+    r9.z = (-bitcast<f32>(r16i.y)) + bitcast<f32>(r16i.w);
+    // 443: mad r10.w, r8.w, l(6.00000000e+00), l(1.00000001e-10)
+    let t249 = bitcast<f32>(r8i.w) * 6.0 + 1.0e-10;
+    r10i.w = bitcast<i32>(t249);
+    // 444: div r9.z, r9.z, r10.w
+    r9.z = r9.z / bitcast<f32>(r10i.w);
+    // 445: add r9.z, r9.z, r16.z
+    r9.z = r9.z + bitcast<f32>(r16i.z);
+    // 446: add r10.w, r16.x, l(1.00000001e-10)
+    let t250 = bitcast<f32>(r16i.x) + 1.0e-10;
+    r10i.w = bitcast<i32>(t250);
+    // 447: div r8.w, r8.w, r10.w
+    let t251 = bitcast<f32>(r8i.w) / bitcast<f32>(r10i.w);
+    r8i.w = bitcast<i32>(t251);
+    // 448: add_sat r9.z, |r9.z|, l(-2.99999993e-02)
+    r9.z = saturate(abs(r9.z) + -0.03);
+    // 449: sqrt r8.w, r8.w
+    let t252 = sqrt(bitcast<f32>(r8i.w));
+    r8i.w = bitcast<i32>(t252);
+    // 450: sqrt r10.w, r16.x
+    let t253 = sqrt(bitcast<f32>(r16i.x));
+    r10i.w = bitcast<i32>(t253);
+    // 451: mad r10.w, r10.w, l(5.00000000e-01), l(5.00000000e-01)
+    let t254 = bitcast<f32>(r10i.w) * 0.5 + 0.5;
+    r10i.w = bitcast<i32>(t254);
+    // 452: add r16.xyz, r9.z, l(1.00000000e+00, 6.66666687e-01, 3.33333343e-01, 0.00000000e+00)
+    let t255 = r9.zzz + vec3<f32>(1.0, 0.6666667, 0.33333334);
+    r16i.x = bitcast<i32>(t255.x);
+    r16i.y = bitcast<i32>(t255.y);
+    r16i.z = bitcast<i32>(t255.z);
+    // 453: frc r16.xyz, r16.xyzx
+    let t256 = fract(vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z)));
+    r16i.x = bitcast<i32>(t256.x);
+    r16i.y = bitcast<i32>(t256.y);
+    r16i.z = bitcast<i32>(t256.z);
+    // 454: mad r16.xyz, r16.xyzx, l(6.00000000e+00, 6.00000000e+00, 6.00000000e+00, 0.00000000e+00), l(-3.00000000e+00, -3.00000000e+00, -3.00000000e+00, 0.00000000e+00)
+    let t257 = vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z)) * vec3<f32>(6.0, 6.0, 6.0) + vec3<f32>(-3.0, -3.0, -3.0);
+    r16i.x = bitcast<i32>(t257.x);
+    r16i.y = bitcast<i32>(t257.y);
+    r16i.z = bitcast<i32>(t257.z);
+    // 455: add_sat r16.xyz, |r16.xyzx|, l(-1.00000000e+00, -1.00000000e+00, -1.00000000e+00, 0.00000000e+00)
+    let t258 = saturate(abs(vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z))) + vec3<f32>(-1.0, -1.0, -1.0));
+    r16i.x = bitcast<i32>(t258.x);
+    r16i.y = bitcast<i32>(t258.y);
+    r16i.z = bitcast<i32>(t258.z);
+    // 456: add r16.xyz, r16.xyzx, l(-1.00000000e+00, -1.00000000e+00, -1.00000000e+00, 0.00000000e+00)
+    let t259 = vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z)) + vec3<f32>(-1.0, -1.0, -1.0);
+    r16i.x = bitcast<i32>(t259.x);
+    r16i.y = bitcast<i32>(t259.y);
+    r16i.z = bitcast<i32>(t259.z);
+    // 457: mad r16.xyz, r8.w, r16.xyzx, l(1.00000000e+00, 1.00000000e+00, 1.00000000e+00, 0.00000000e+00)
+    let t260 = vec3<f32>(bitcast<f32>(r8i.w), bitcast<f32>(r8i.w), bitcast<f32>(r8i.w)) * vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z)) + vec3<f32>(1.0, 1.0, 1.0);
+    r16i.x = bitcast<i32>(t260.x);
+    r16i.y = bitcast<i32>(t260.y);
+    r16i.z = bitcast<i32>(t260.z);
+    // 458: sample_indexable(texture2d) r18.xyzw, v9.zwzz, t8.xyzw, s9
+    let t261 = ac_sample(over4_tex, 8u, v9.zw, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    r18i.x = bitcast<i32>(t261.x);
+    r18i.y = bitcast<i32>(t261.y);
+    r18i.z = bitcast<i32>(t261.z);
+    r18i.w = bitcast<i32>(t261.w);
+    // 459: add r19.xyzw, r18.wxyz, l(-4.49999988e-01, -4.49999988e-01, -4.49999988e-01, -3.00000012e-01)
+    let t262 = vec4<f32>(bitcast<f32>(r18i.w), bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)) + vec4<f32>(-0.45, -0.45, -0.45, -0.3);
+    r19i.x = bitcast<i32>(t262.x);
+    r19i.y = bitcast<i32>(t262.y);
+    r19i.z = bitcast<i32>(t262.z);
+    r19i.w = bitcast<i32>(t262.w);
+    // 460: round_pi r8.w, r19.x
+    let t263 = ceil(bitcast<f32>(r19i.x));
+    r8i.w = bitcast<i32>(t263);
+    // 461: mul r20.xyz, r18.xyzx, r8.w
+    let t264 = vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)) * vec3<f32>(bitcast<f32>(r8i.w), bitcast<f32>(r8i.w), bitcast<f32>(r8i.w));
+    r20i.x = bitcast<i32>(t264.x);
+    r20i.y = bitcast<i32>(t264.y);
+    r20i.z = bitcast<i32>(t264.z);
+    // 462: mul r8.w, r20.x, cb4[20].w
+    let t265 = bitcast<f32>(r20i.x) * m.ext[20].w;
+    r8i.w = bitcast<i32>(t265);
+    // 463: mad r16.xyz, r10.w, r16.xyzx, l(-1.00000000e+00, -1.00000000e+00, -1.00000000e+00, 0.00000000e+00)
+    let t266 = vec3<f32>(bitcast<f32>(r10i.w), bitcast<f32>(r10i.w), bitcast<f32>(r10i.w)) * vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z)) + vec3<f32>(-1.0, -1.0, -1.0);
+    r16i.x = bitcast<i32>(t266.x);
+    r16i.y = bitcast<i32>(t266.y);
+    r16i.z = bitcast<i32>(t266.z);
+    // 464: mad r16.xyz, r8.w, r16.xyzx, l(1.00000000e+00, 1.00000000e+00, 1.00000000e+00, 0.00000000e+00)
+    let t267 = vec3<f32>(bitcast<f32>(r8i.w), bitcast<f32>(r8i.w), bitcast<f32>(r8i.w)) * vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z)) + vec3<f32>(1.0, 1.0, 1.0);
+    r16i.x = bitcast<i32>(t267.x);
+    r16i.y = bitcast<i32>(t267.y);
+    r16i.z = bitcast<i32>(t267.z);
+    // 465: mad r17.xyw, cb4[8].xyxz, r5.y, r17.xyxw
+    let t268 = m.ext[8].xyz * vec3<f32>(bitcast<f32>(r5i.y), bitcast<f32>(r5i.y), bitcast<f32>(r5i.y)) + r17.xyw;
+    r17.x = t268.x;
+    r17.y = t268.y;
+    r17.w = t268.z;
+    // 466: mul r21.xyz, r16.xyzx, r17.xywx
+    let t269 = vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z)) * r17.xyw;
+    r21.x = t269.x;
+    r21.y = t269.y;
+    r21.z = t269.z;
+    // 467: mul r8.w, r20.z, cb4[3].w
+    let t270 = bitcast<f32>(r20i.z) * m.ext[3].w;
+    r8i.w = bitcast<i32>(t270);
+    // 468: mad r16.xyz, -r17.xywx, r16.xyzx, cb4[3].xyzx
+    let t271 = (-r17.xyw) * vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z)) + m.ext[3].xyz;
+    r16i.x = bitcast<i32>(t271.x);
+    r16i.y = bitcast<i32>(t271.y);
+    r16i.z = bitcast<i32>(t271.z);
+    // 469: mad r16.xyz, r8.w, r16.xyzx, r21.xyzx
+    let t272 = vec3<f32>(bitcast<f32>(r8i.w), bitcast<f32>(r8i.w), bitcast<f32>(r8i.w)) * vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z)) + r21.xyz;
+    r16i.x = bitcast<i32>(t272.x);
+    r16i.y = bitcast<i32>(t272.y);
+    r16i.z = bitcast<i32>(t272.z);
+    // 470: dp3 r8.w, r16.xyzx, l(2.98999995e-01, 5.87000012e-01, 1.14000000e-01, 0.00000000e+00)
+    let t273 = dot(vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z)), vec3<f32>(0.299, 0.587, 0.114));
+    r8i.w = bitcast<i32>(t273);
+    // 471: add r17.xyw, -r16.xyxz, r8.w
+    let t274 = (-vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z))) + vec3<f32>(bitcast<f32>(r8i.w), bitcast<f32>(r8i.w), bitcast<f32>(r8i.w));
+    r17.x = t274.x;
+    r17.y = t274.y;
+    r17.w = t274.z;
+    // 472: mad r16.xyz, r17.xywx, l(1.50000006e-01, 1.50000006e-01, 1.50000006e-01, 0.00000000e+00), r16.xyzx
+    let t275 = r17.xyw * vec3<f32>(0.15, 0.15, 0.15) + vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z));
+    r16i.x = bitcast<i32>(t275.x);
+    r16i.y = bitcast<i32>(t275.y);
+    r16i.z = bitcast<i32>(t275.z);
+    // 473: mul r17.xyw, r15.xyxz, r16.xyxz
+    let t276 = r15.xyz * vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z));
+    r17.x = t276.x;
+    r17.y = t276.y;
+    r17.w = t276.z;
+    // 474: mad r21.xy, cb4[6].zwzz, v5.xyxx, cb4[6].xyxx
+    let t277 = m.ext[6].zw * v5.xy + m.ext[6].xy;
+    r21.x = t277.x;
+    r21.y = t277.y;
+    // 475: sample_indexable(texture2d) r12.zw, r21.xyxx, t9.zwxy, s10
+    let t278 = vec4<f32>(0.0, 0.0, 0.0, 1.0).xy;
+    r12.z = t278.x;
+    r12i.w = bitcast<i32>(t278.y);
+    // 476: add r18.xy, r12.wzww, l(-1.00000001e-01, -1.00000001e-01, 0.00000000e+00, 0.00000000e+00)
+    let t279 = vec2<f32>(bitcast<f32>(r12i.w), r12.z) + vec2<f32>(-0.1, -0.1);
+    r18i.x = bitcast<i32>(t279.x);
+    r18i.y = bitcast<i32>(t279.y);
+    // 477: add_sat r18.xy, r18.xyxx, r18.xyxx
+    let t280 = saturate(vec2<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y)) + vec2<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y)));
+    r18i.x = bitcast<i32>(t280.x);
+    r18i.y = bitcast<i32>(t280.y);
+    // 478: mad r20.xz, r18.xxyx, l(-2.00000000e+00, 0.00000000e+00, -2.00000000e+00, 0.00000000e+00), l(3.00000000e+00, 0.00000000e+00, 3.00000000e+00, 0.00000000e+00)
+    let t281 = vec2<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y)) * vec2<f32>(-2.0, -2.0) + vec2<f32>(3.0, 3.0);
+    r20i.x = bitcast<i32>(t281.x);
+    r20i.z = bitcast<i32>(t281.y);
+    // 479: mul r18.xy, r18.xyxx, r18.xyxx
+    let t282 = vec2<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y)) * vec2<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y));
+    r18i.x = bitcast<i32>(t282.x);
+    r18i.y = bitcast<i32>(t282.y);
+    // 480: add_sat r8.w, cb4[23].w, l(-1.00000000e+00)
+    let t283 = saturate(m.ext[23].w + -1.0);
+    r8i.w = bitcast<i32>(t283);
+    // 481: mul r18.xy, r18.xyxx, r20.xzxx
+    let t284 = vec2<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y)) * vec2<f32>(bitcast<f32>(r20i.x), bitcast<f32>(r20i.z));
+    r18i.x = bitcast<i32>(t284.x);
+    r18i.y = bitcast<i32>(t284.y);
+    // 482: mad r9.z, r4.w, l(1.23000002e+00), l(-3.10000002e-01)
+    r9.z = r4.w * 1.23 + -0.31;
+    // 483: add r5.x, -r5.z, r5.x
+    let t285 = (-bitcast<f32>(r5i.z)) + bitcast<f32>(r5i.x);
+    r5i.x = bitcast<i32>(t285);
+    // 484: add_sat r5.x, -r5.x, r9.z
+    let t286 = saturate((-bitcast<f32>(r5i.x)) + r9.z);
+    r5i.x = bitcast<i32>(t286);
+    // 485: mul r8.w, r8.w, r18.x
+    let t287 = bitcast<f32>(r8i.w) * bitcast<f32>(r18i.x);
+    r8i.w = bitcast<i32>(t287);
+    // 486: mul r9.z, r18.y, cb4[23].w
+    r9.z = bitcast<f32>(r18i.y) * m.ext[23].w;
+    // 487: max r8.w, r8.w, r9.z
+    let t288 = max(bitcast<f32>(r8i.w), r9.z);
+    r8i.w = bitcast<i32>(t288);
+    // 488: min r5.x, r5.x, r8.w
+    let t289 = min(bitcast<f32>(r5i.x), bitcast<f32>(r8i.w));
+    r5i.x = bitcast<i32>(t289);
+    // 489: mad r20.xzw, r5.x, l(1.59999967e-01, 0.00000000e+00, 2.20000029e-01, 2.69999981e-01), l(8.00000012e-01, 0.00000000e+00, 6.99999988e-01, 5.50000012e-01)
+    let t290 = vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.x), bitcast<f32>(r5i.x)) * vec3<f32>(0.15999997, 0.22000003, 0.26999998) + vec3<f32>(0.8, 0.7, 0.55);
+    r20i.x = bitcast<i32>(t290.x);
+    r20i.z = bitcast<i32>(t290.y);
+    r20.w = t290.z;
+    // 490: add r21.zw, r21.xxxy, l(0.00000000e+00, 0.00000000e+00, 1.25000002e-02, 1.25000002e-02)
+    let t291 = r21.xy + vec2<f32>(0.0125, 0.0125);
+    r21.z = t291.x;
+    r21.w = t291.y;
+    // 491: sample_indexable(texture2d) r8.w, r21.zyzz, t9.xzwy, s10
+    let t292 = vec4<f32>(0.0, 0.0, 0.0, 1.0).y;
+    r8i.w = bitcast<i32>(t292);
+    // 492: add r22.z, -r12.w, r8.w
+    r22.z = (-bitcast<f32>(r12i.w)) + bitcast<f32>(r8i.w);
+    // 493: sample_indexable(texture2d) r8.w, r21.xwxx, t9.xzwy, s10
+    let t293 = vec4<f32>(0.0, 0.0, 0.0, 1.0).y;
+    r8i.w = bitcast<i32>(t293);
+    // 494: add r22.w, -r12.w, r8.w
+    r22.w = (-bitcast<f32>(r12i.w)) + bitcast<f32>(r8i.w);
+    // 495: mul r21.zw, r22.zzzw, l(0.00000000e+00, 0.00000000e+00, 3.00000000e+00, 3.00000000e+00)
+    let t294 = r22.zw * vec2<f32>(3.0, 3.0);
+    r21.z = t294.x;
+    r21.w = t294.y;
+    // 496: mov r21.xy, l(0, 0, 0, 0)
+    let t295 = vec2<f32>(0.0, 0.0);
+    r21.x = t295.x;
+    r21.y = t295.y;
+    // 497: add r21.xyzw, -r21.xyzw, l(1.00000000e+00, 1.00000000e+00, 0.00000000e+00, 0.00000000e+00)
+    r21 = (-r21.xyzw) + vec4<f32>(1.0, 1.0, 0.0, 0.0);
+    // 498: dp3 r8.w, r21.yzwy, r21.yzwy
+    let t296 = dot(r21.yzw, r21.yzw);
+    r8i.w = bitcast<i32>(t296);
+    // 499: rsq r8.w, r8.w
+    let t297 = inverseSqrt(bitcast<f32>(r8i.w));
+    r8i.w = bitcast<i32>(t297);
+    // 500: mad r21.xyzw, r21.xyzw, r8.w, l(-1.00000000e+00, -1.00000000e+00, -0.00000000e+00, -0.00000000e+00)
+    r21 = r21.xyzw * vec4<f32>(bitcast<f32>(r8i.w), bitcast<f32>(r8i.w), bitcast<f32>(r8i.w), bitcast<f32>(r8i.w)) + vec4<f32>(-1.0, -1.0, -0.0, -0.0);
+    // 501: mad r21.xyzw, r5.x, r21.xyzw, l(1.00000000e+00, 1.00000000e+00, 0.00000000e+00, 0.00000000e+00)
+    r21 = vec4<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.x), bitcast<f32>(r5i.x), bitcast<f32>(r5i.x)) * r21.xyzw + vec4<f32>(1.0, 1.0, 0.0, 0.0);
+    // 502: dp3 r8.w, r21.yzwy, r21.yzwy
+    let t298 = dot(r21.yzw, r21.yzw);
+    r8i.w = bitcast<i32>(t298);
+    // 503: rsq r8.w, r8.w
+    let t299 = inverseSqrt(bitcast<f32>(r8i.w));
+    r8i.w = bitcast<i32>(t299);
+    // 504: mul r21.xyzw, r8.w, r21.xyzw
+    r21 = vec4<f32>(bitcast<f32>(r8i.w), bitcast<f32>(r8i.w), bitcast<f32>(r8i.w), bitcast<f32>(r8i.w)) * r21.xyzw;
+    // 505: dp3 r22.x, r8.zxyz, r21.yzwy
+    r22.x = dot(r8.zxy, r21.yzw);
+    // 506: dp3 r22.y, r10.zxyz, r21.yzwy
+    r22.y = dot(r10.zxy, r21.yzw);
+    // 507: dp3 r22.z, r11.zxyz, r21.yzwy
+    r22.z = dot(vec3<f32>(bitcast<f32>(r11i.z), bitcast<f32>(r11i.x), bitcast<f32>(r11i.y)), r21.yzw);
+    // 508: dp3 r8.w, r22.xyzx, r1.xyzx
+    let t300 = dot(r22.xyz, vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y), bitcast<f32>(r1i.z)));
+    r8i.w = bitcast<i32>(t300);
+    // 509: add r8.w, -r8.w, l(1.00000000e+00)
+    let t301 = (-bitcast<f32>(r8i.w)) + 1.0;
+    r8i.w = bitcast<i32>(t301);
+    // 510: max r9.z, r8.w, l(9.99999975e-05)
+    r9.z = max(bitcast<f32>(r8i.w), 0.0001);
+    // 511: mul r10.w, r9.z, r9.z
+    let t302 = r9.z * r9.z;
+    r10i.w = bitcast<i32>(t302);
+    // 512: mul r9.z, r9.z, r10.w
+    r9.z = r9.z * bitcast<f32>(r10i.w);
+    // 513: mad r9.z, r9.z, l(1.20000000e+01), l(3.00000012e-01)
+    r9.z = r9.z * 12.0 + 0.3;
+    // 514: mul r22.xyzw, v5.xyxy, l(1.28000000e+02, 1.28000000e+02, 6.40000000e+01, 6.40000000e+01)
+    r22 = v5.xyxy * vec4<f32>(128.0, 128.0, 64.0, 64.0);
+    // 515: round_ni r23.xyzw, r22.xyzw
+    r23 = floor(r22.xyzw);
+    // 516: frc r22.xyzw, r22.xyzw
+    r22 = fract(r22.xyzw);
+    // 517: mul r24.xyzw, r22.xyzw, r22.xyzw
+    r24 = r22.xyzw * r22.xyzw;
+    // 518: mad r22.xyzw, -r22.xyzw, l(2.00000000e+00, 2.00000000e+00, 2.00000000e+00, 2.00000000e+00), l(3.00000000e+00, 3.00000000e+00, 3.00000000e+00, 3.00000000e+00)
+    r22 = (-r22.xyzw) * vec4<f32>(2.0, 2.0, 2.0, 2.0) + vec4<f32>(3.0, 3.0, 3.0, 3.0);
+    // 519: mul r25.xyzw, r22.xyzw, r24.xyzw
+    r25 = r22.xyzw * r24.xyzw;
+    // 520: add r26.xyzw, r23.xyxy, l(1.00000000e+00, 0.00000000e+00, 0.00000000e+00, 1.00000000e+00)
+    r26 = r23.xyxy + vec4<f32>(1.0, 0.0, 0.0, 1.0);
+    // 521: add r27.xyzw, r23.xyzw, l(1.00000000e+00, 1.00000000e+00, 1.00000000e+00, 0.00000000e+00)
+    r27 = r23.xyzw + vec4<f32>(1.0, 1.0, 1.0, 0.0);
+    // 522: dp2 r10.w, r23.xyxx, l(1.29898005e+01, 7.82330017e+01, 0.00000000e+00, 0.00000000e+00)
+    let t303 = dot(r23.xy, vec2<f32>(12.9898, 78.233));
+    r10i.w = bitcast<i32>(t303);
+    // 523: sincos r10.w, null, r10.w
+    let t304 = sin(bitcast<f32>(r10i.w));
+    r10i.w = bitcast<i32>(t304);
+    // 524: mul r10.w, r10.w, l(4.37585469e+04)
+    let t305 = bitcast<f32>(r10i.w) * 43758.547;
+    r10i.w = bitcast<i32>(t305);
+    // 525: frc r10.w, r10.w
+    let t306 = fract(bitcast<f32>(r10i.w));
+    r10i.w = bitcast<i32>(t306);
+    // 526: dp2 r11.w, r26.xyxx, l(1.29898005e+01, 7.82330017e+01, 0.00000000e+00, 0.00000000e+00)
+    let t307 = dot(r26.xy, vec2<f32>(12.9898, 78.233));
+    r11i.w = bitcast<i32>(t307);
+    // 527: sincos r11.w, null, r11.w
+    let t308 = sin(bitcast<f32>(r11i.w));
+    r11i.w = bitcast<i32>(t308);
+    // 528: mul r11.w, r11.w, l(4.37585469e+04)
+    let t309 = bitcast<f32>(r11i.w) * 43758.547;
+    r11i.w = bitcast<i32>(t309);
+    // 529: frc r11.w, r11.w
+    let t310 = fract(bitcast<f32>(r11i.w));
+    r11i.w = bitcast<i32>(t310);
+    // 530: dp2 r12.z, r26.zwzz, l(1.29898005e+01, 7.82330017e+01, 0.00000000e+00, 0.00000000e+00)
+    r12.z = dot(r26.zw, vec2<f32>(12.9898, 78.233));
+    // 531: sincos r12.z, null, r12.z
+    r12.z = sin(r12.z);
+    // 532: mul r12.z, r12.z, l(4.37585469e+04)
+    r12.z = r12.z * 43758.547;
+    // 533: dp2 r12.w, r27.xyxx, l(1.29898005e+01, 7.82330017e+01, 0.00000000e+00, 0.00000000e+00)
+    let t311 = dot(r27.xy, vec2<f32>(12.9898, 78.233));
+    r12i.w = bitcast<i32>(t311);
+    // 534: sincos r12.w, null, r12.w
+    let t312 = sin(bitcast<f32>(r12i.w));
+    r12i.w = bitcast<i32>(t312);
+    // 535: mul r12.w, r12.w, l(4.37585469e+04)
+    let t313 = bitcast<f32>(r12i.w) * 43758.547;
+    r12i.w = bitcast<i32>(t313);
+    // 536: frc r12.zw, r12.zzzw
+    let t314 = fract(vec2<f32>(r12.z, bitcast<f32>(r12i.w)));
+    r12.z = t314.x;
+    r12i.w = bitcast<i32>(t314.y);
+    // 537: mad r22.xyzw, -r24.xyzw, r22.xyzw, l(1.00000000e+00, 1.00000000e+00, 1.00000000e+00, 1.00000000e+00)
+    r22 = (-r24.xyzw) * r22.xyzw + vec4<f32>(1.0, 1.0, 1.0, 1.0);
+    // 538: mul r11.w, r11.w, r25.x
+    let t315 = bitcast<f32>(r11i.w) * r25.x;
+    r11i.w = bitcast<i32>(t315);
+    // 539: mad r10.w, r22.x, r10.w, r11.w
+    let t316 = r22.x * bitcast<f32>(r10i.w) + bitcast<f32>(r11i.w);
+    r10i.w = bitcast<i32>(t316);
+    // 540: mul r11.w, r12.w, r25.x
+    let t317 = bitcast<f32>(r12i.w) * r25.x;
+    r11i.w = bitcast<i32>(t317);
+    // 541: mad r11.w, r22.x, r12.z, r11.w
+    let t318 = r22.x * r12.z + bitcast<f32>(r11i.w);
+    r11i.w = bitcast<i32>(t318);
+    // 542: mul r11.w, r11.w, r25.y
+    let t319 = bitcast<f32>(r11i.w) * r25.y;
+    r11i.w = bitcast<i32>(t319);
+    // 543: mad r10.w, r22.y, r10.w, r11.w
+    let t320 = r22.y * bitcast<f32>(r10i.w) + bitcast<f32>(r11i.w);
+    r10i.w = bitcast<i32>(t320);
+    // 544: add r24.xyzw, r23.zwzw, l(0.00000000e+00, 1.00000000e+00, 1.00000000e+00, 1.00000000e+00)
+    r24 = r23.zwzw + vec4<f32>(0.0, 1.0, 1.0, 1.0);
+    // 545: dp2 r11.w, r23.zwzz, l(1.29898005e+01, 7.82330017e+01, 0.00000000e+00, 0.00000000e+00)
+    let t321 = dot(r23.zw, vec2<f32>(12.9898, 78.233));
+    r11i.w = bitcast<i32>(t321);
+    // 546: sincos r11.w, null, r11.w
+    let t322 = sin(bitcast<f32>(r11i.w));
+    r11i.w = bitcast<i32>(t322);
+    // 547: mul r11.w, r11.w, l(4.37585469e+04)
+    let t323 = bitcast<f32>(r11i.w) * 43758.547;
+    r11i.w = bitcast<i32>(t323);
+    // 548: frc r11.w, r11.w
+    let t324 = fract(bitcast<f32>(r11i.w));
+    r11i.w = bitcast<i32>(t324);
+    // 549: dp2 r12.z, r27.zwzz, l(1.29898005e+01, 7.82330017e+01, 0.00000000e+00, 0.00000000e+00)
+    r12.z = dot(r27.zw, vec2<f32>(12.9898, 78.233));
+    // 550: sincos r12.z, null, r12.z
+    r12.z = sin(r12.z);
+    // 551: mul r12.z, r12.z, l(4.37585469e+04)
+    r12.z = r12.z * 43758.547;
+    // 552: dp2 r12.w, r24.xyxx, l(1.29898005e+01, 7.82330017e+01, 0.00000000e+00, 0.00000000e+00)
+    let t325 = dot(r24.xy, vec2<f32>(12.9898, 78.233));
+    r12i.w = bitcast<i32>(t325);
+    // 553: sincos r12.w, null, r12.w
+    let t326 = sin(bitcast<f32>(r12i.w));
+    r12i.w = bitcast<i32>(t326);
+    // 554: mul r12.w, r12.w, l(4.37585469e+04)
+    let t327 = bitcast<f32>(r12i.w) * 43758.547;
+    r12i.w = bitcast<i32>(t327);
+    // 555: frc r12.zw, r12.zzzw
+    let t328 = fract(vec2<f32>(r12.z, bitcast<f32>(r12i.w)));
+    r12.z = t328.x;
+    r12i.w = bitcast<i32>(t328.y);
+    // 556: dp2 r14.w, r24.zwzz, l(1.29898005e+01, 7.82330017e+01, 0.00000000e+00, 0.00000000e+00)
+    let t329 = dot(r24.zw, vec2<f32>(12.9898, 78.233));
+    r14i.w = bitcast<i32>(t329);
+    // 557: sincos r14.w, null, r14.w
+    let t330 = sin(bitcast<f32>(r14i.w));
+    r14i.w = bitcast<i32>(t330);
+    // 558: mul r14.w, r14.w, l(4.37585469e+04)
+    let t331 = bitcast<f32>(r14i.w) * 43758.547;
+    r14i.w = bitcast<i32>(t331);
+    // 559: frc r14.w, r14.w
+    let t332 = fract(bitcast<f32>(r14i.w));
+    r14i.w = bitcast<i32>(t332);
+    // 560: mul r12.z, r12.z, r25.z
+    r12.z = r12.z * r25.z;
+    // 561: mad r11.w, r22.z, r11.w, r12.z
+    let t333 = r22.z * bitcast<f32>(r11i.w) + r12.z;
+    r11i.w = bitcast<i32>(t333);
+    // 562: mul r12.z, r14.w, r25.z
+    r12.z = bitcast<f32>(r14i.w) * r25.z;
+    // 563: mad r12.z, r22.z, r12.w, r12.z
+    r12.z = r22.z * bitcast<f32>(r12i.w) + r12.z;
+    // 564: mul r12.z, r12.z, r25.w
+    r12.z = r12.z * r25.w;
+    // 565: mad r11.w, r22.w, r11.w, r12.z
+    let t334 = r22.w * bitcast<f32>(r11i.w) + r12.z;
+    r11i.w = bitcast<i32>(t334);
+    // 566: mul r11.w, r11.w, l(2.50000000e-01)
+    let t335 = bitcast<f32>(r11i.w) * 0.25;
+    r11i.w = bitcast<i32>(t335);
+    // 567: mad r10.w, r10.w, l(1.25000000e-01), r11.w
+    let t336 = bitcast<f32>(r10i.w) * 0.125 + bitcast<f32>(r11i.w);
+    r10i.w = bitcast<i32>(t336);
+    // 568: mul r12.zw, v5.xxxy, l(0.00000000e+00, 0.00000000e+00, 3.20000000e+01, 3.20000000e+01)
+    let t337 = v5.xy * vec2<f32>(32.0, 32.0);
+    r12.z = t337.x;
+    r12i.w = bitcast<i32>(t337.y);
+    // 569: round_ni r18.xy, r12.zwzz
+    let t338 = floor(vec2<f32>(r12.z, bitcast<f32>(r12i.w)));
+    r18i.x = bitcast<i32>(t338.x);
+    r18i.y = bitcast<i32>(t338.y);
+    // 570: frc r12.zw, r12.zzzw
+    let t339 = fract(vec2<f32>(r12.z, bitcast<f32>(r12i.w)));
+    r12.z = t339.x;
+    r12i.w = bitcast<i32>(t339.y);
+    // 571: mul r22.xy, r12.zwzz, r12.zwzz
+    let t340 = vec2<f32>(r12.z, bitcast<f32>(r12i.w)) * vec2<f32>(r12.z, bitcast<f32>(r12i.w));
+    r22.x = t340.x;
+    r22.y = t340.y;
+    // 572: mad r12.zw, -r12.zzzw, l(0.00000000e+00, 0.00000000e+00, 2.00000000e+00, 2.00000000e+00), l(0.00000000e+00, 0.00000000e+00, 3.00000000e+00, 3.00000000e+00)
+    let t341 = (-vec2<f32>(r12.z, bitcast<f32>(r12i.w))) * vec2<f32>(2.0, 2.0) + vec2<f32>(3.0, 3.0);
+    r12.z = t341.x;
+    r12i.w = bitcast<i32>(t341.y);
+    // 573: mul r22.zw, r12.zzzw, r22.xxxy
+    let t342 = vec2<f32>(r12.z, bitcast<f32>(r12i.w)) * r22.xy;
+    r22.z = t342.x;
+    r22.w = t342.y;
+    // 574: add r23.xyzw, r18.xyxy, l(1.00000000e+00, 0.00000000e+00, 0.00000000e+00, 1.00000000e+00)
+    r23 = vec4<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.x), bitcast<f32>(r18i.y)) + vec4<f32>(1.0, 0.0, 0.0, 1.0);
+    // 575: add r24.xy, r18.xyxx, l(1.00000000e+00, 1.00000000e+00, 0.00000000e+00, 0.00000000e+00)
+    let t343 = vec2<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y)) + vec2<f32>(1.0, 1.0);
+    r24.x = t343.x;
+    r24.y = t343.y;
+    // 576: dp2 r11.w, r18.xyxx, l(1.29898005e+01, 7.82330017e+01, 0.00000000e+00, 0.00000000e+00)
+    let t344 = dot(vec2<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y)), vec2<f32>(12.9898, 78.233));
+    r11i.w = bitcast<i32>(t344);
+    // 577: sincos r11.w, null, r11.w
+    let t345 = sin(bitcast<f32>(r11i.w));
+    r11i.w = bitcast<i32>(t345);
+    // 578: mul r11.w, r11.w, l(4.37585469e+04)
+    let t346 = bitcast<f32>(r11i.w) * 43758.547;
+    r11i.w = bitcast<i32>(t346);
+    // 579: frc r11.w, r11.w
+    let t347 = fract(bitcast<f32>(r11i.w));
+    r11i.w = bitcast<i32>(t347);
+    // 580: dp2 r14.w, r23.xyxx, l(1.29898005e+01, 7.82330017e+01, 0.00000000e+00, 0.00000000e+00)
+    let t348 = dot(r23.xy, vec2<f32>(12.9898, 78.233));
+    r14i.w = bitcast<i32>(t348);
+    // 581: sincos r14.w, null, r14.w
+    let t349 = sin(bitcast<f32>(r14i.w));
+    r14i.w = bitcast<i32>(t349);
+    // 582: mul r14.w, r14.w, l(4.37585469e+04)
+    let t350 = bitcast<f32>(r14i.w) * 43758.547;
+    r14i.w = bitcast<i32>(t350);
+    // 583: frc r14.w, r14.w
+    let t351 = fract(bitcast<f32>(r14i.w));
+    r14i.w = bitcast<i32>(t351);
+    // 584: dp2 r15.w, r23.zwzz, l(1.29898005e+01, 7.82330017e+01, 0.00000000e+00, 0.00000000e+00)
+    let t352 = dot(r23.zw, vec2<f32>(12.9898, 78.233));
+    r15i.w = bitcast<i32>(t352);
+    // 585: sincos r15.w, null, r15.w
+    let t353 = sin(bitcast<f32>(r15i.w));
+    r15i.w = bitcast<i32>(t353);
+    // 586: mul r15.w, r15.w, l(4.37585469e+04)
+    let t354 = bitcast<f32>(r15i.w) * 43758.547;
+    r15i.w = bitcast<i32>(t354);
+    // 587: frc r15.w, r15.w
+    let t355 = fract(bitcast<f32>(r15i.w));
+    r15i.w = bitcast<i32>(t355);
+    // 588: dp2 r16.w, r24.xyxx, l(1.29898005e+01, 7.82330017e+01, 0.00000000e+00, 0.00000000e+00)
+    let t356 = dot(r24.xy, vec2<f32>(12.9898, 78.233));
+    r16i.w = bitcast<i32>(t356);
+    // 589: sincos r16.w, null, r16.w
+    let t357 = sin(bitcast<f32>(r16i.w));
+    r16i.w = bitcast<i32>(t357);
+    // 590: mul r16.w, r16.w, l(4.37585469e+04)
+    let t358 = bitcast<f32>(r16i.w) * 43758.547;
+    r16i.w = bitcast<i32>(t358);
+    // 591: frc r16.w, r16.w
+    let t359 = fract(bitcast<f32>(r16i.w));
+    r16i.w = bitcast<i32>(t359);
+    // 592: mad r12.zw, -r22.xxxy, r12.zzzw, l(0.00000000e+00, 0.00000000e+00, 1.00000000e+00, 1.00000000e+00)
+    let t360 = (-r22.xy) * vec2<f32>(r12.z, bitcast<f32>(r12i.w)) + vec2<f32>(1.0, 1.0);
+    r12.z = t360.x;
+    r12i.w = bitcast<i32>(t360.y);
+    // 593: mul r14.w, r14.w, r22.z
+    let t361 = bitcast<f32>(r14i.w) * r22.z;
+    r14i.w = bitcast<i32>(t361);
+    // 594: mad r11.w, r12.z, r11.w, r14.w
+    let t362 = r12.z * bitcast<f32>(r11i.w) + bitcast<f32>(r14i.w);
+    r11i.w = bitcast<i32>(t362);
+    // 595: mul r14.w, r16.w, r22.z
+    let t363 = bitcast<f32>(r16i.w) * r22.z;
+    r14i.w = bitcast<i32>(t363);
+    // 596: mad r12.z, r12.z, r15.w, r14.w
+    r12.z = r12.z * bitcast<f32>(r15i.w) + bitcast<f32>(r14i.w);
+    // 597: mul r12.z, r12.z, r22.w
+    r12.z = r12.z * r22.w;
+    // 598: mad r11.w, r12.w, r11.w, r12.z
+    let t364 = bitcast<f32>(r12i.w) * bitcast<f32>(r11i.w) + r12.z;
+    r11i.w = bitcast<i32>(t364);
+    // 599: mad r10.w, r11.w, l(5.00000000e-01), r10.w
+    let t365 = bitcast<f32>(r11i.w) * 0.5 + bitcast<f32>(r10i.w);
+    r10i.w = bitcast<i32>(t365);
+    // 600: min r9.z, r9.z, l(1.00000000e+00)
+    r9.z = min(r9.z, 1.0);
+    // 601: mul r10.w, r10.w, l(7.50000000e-01)
+    let t366 = bitcast<f32>(r10i.w) * 0.75;
+    r10i.w = bitcast<i32>(t366);
+    // 602: max r9.z, r9.z, r10.w
+    r9.z = max(r9.z, bitcast<f32>(r10i.w));
+    // 603: mad r20.xzw, -r15.xxyz, r16.xxyz, r20.xxzw
+    let t367 = (-r15.xyz) * vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z)) + vec3<f32>(bitcast<f32>(r20i.x), bitcast<f32>(r20i.z), r20.w);
+    r20i.x = bitcast<i32>(t367.x);
+    r20i.z = bitcast<i32>(t367.y);
+    r20.w = t367.z;
+    // 604: mad r20.xzw, r9.z, r20.xxzw, r17.xxyw
+    let t368 = r9.zzz * vec3<f32>(bitcast<f32>(r20i.x), bitcast<f32>(r20i.z), r20.w) + r17.xyw;
+    r20i.x = bitcast<i32>(t368.x);
+    r20i.z = bitcast<i32>(t368.y);
+    r20.w = t368.z;
+    // 605: mul_sat r8.w, r8.w, l(2.40000000e+01)
+    let t369 = saturate(bitcast<f32>(r8i.w) * 24.0);
+    r8i.w = bitcast<i32>(t369);
+    // 606: add r8.w, -r8.w, l(1.00000000e+00)
+    let t370 = (-bitcast<f32>(r8i.w)) + 1.0;
+    r8i.w = bitcast<i32>(t370);
+    // 607: add_sat r20.xzw, r8.w, r20.xxzw
+    let t371 = saturate(vec3<f32>(bitcast<f32>(r8i.w), bitcast<f32>(r8i.w), bitcast<f32>(r8i.w)) + vec3<f32>(bitcast<f32>(r20i.x), bitcast<f32>(r20i.z), r20.w));
+    r20i.x = bitcast<i32>(t371.x);
+    r20i.z = bitcast<i32>(t371.y);
+    r20.w = t371.z;
+    // 608: mad r20.xzw, -r15.xxyz, r16.xxyz, r20.xxzw
+    let t372 = (-r15.xyz) * vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z)) + vec3<f32>(bitcast<f32>(r20i.x), bitcast<f32>(r20i.z), r20.w);
+    r20i.x = bitcast<i32>(t372.x);
+    r20i.z = bitcast<i32>(t372.y);
+    r20.w = t372.z;
+    // 609: mad r20.xzw, r5.x, r20.xxzw, r17.xxyw
+    let t373 = vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.x), bitcast<f32>(r5i.x)) * vec3<f32>(bitcast<f32>(r20i.x), bitcast<f32>(r20i.z), r20.w) + r17.xyw;
+    r20i.x = bitcast<i32>(t373.x);
+    r20i.z = bitcast<i32>(t373.y);
+    r20.w = t373.z;
+    // 610: dp3 r4.x, r1.xyzx, r4.xyzx
+    r4.x = dot(vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y), bitcast<f32>(r1i.z)), r4.xyz);
+    // 611: mad r4.x, r4.x, l(-3.00000012e-01), l(8.99999976e-01)
+    r4.x = r4.x * -0.3 + 0.9;
+    // 612: mul r4.y, r0.w, l(4.00000000e+00)
+    r4.y = bitcast<f32>(r0i.w) * 4.0;
+    // 613: mad r4.x, -r0.w, l(5.00000000e-01), r4.x
+    r4.x = (-bitcast<f32>(r0i.w)) * 0.5 + r4.x;
+    // 614: add r4.x, r4.x, l(-1.00000000e+00)
+    r4.x = r4.x + -1.0;
+    // 615: mad_sat r0.w, r0.w, r4.x, l(1.00000000e+00)
+    let t374 = saturate(bitcast<f32>(r0i.w) * r4.x + 1.0);
+    r0i.w = bitcast<i32>(t374);
+    // 616: mul r4.x, cb4[27].w, l(3.00000012e-01)
+    r4.x = m.shadow.w * 0.3;
+    // 617: max r4.x, r4.x, cb4[25].x
+    r4.x = max(r4.x, m.color2.x);
+    // 618: mad r22.xyz, r20.xzwx, r0.w, -r20.xzwx
+    let t375 = vec3<f32>(bitcast<f32>(r20i.x), bitcast<f32>(r20i.z), r20.w) * vec3<f32>(bitcast<f32>(r0i.w), bitcast<f32>(r0i.w), bitcast<f32>(r0i.w)) + (-vec3<f32>(bitcast<f32>(r20i.x), bitcast<f32>(r20i.z), r20.w));
+    r22.x = t375.x;
+    r22.y = t375.y;
+    r22.z = t375.z;
+    // 619: mad r20.xzw, r4.x, r22.xxyz, r20.xxzw
+    let t376 = r4.xxx * r22.xyz + vec3<f32>(bitcast<f32>(r20i.x), bitcast<f32>(r20i.z), r20.w);
+    r20i.x = bitcast<i32>(t376.x);
+    r20i.z = bitcast<i32>(t376.y);
+    r20.w = t376.z;
+    // 620: add_sat r6.xzw, r6.xxzw, r20.xxzw
+    let t377 = saturate(vec3<f32>(bitcast<f32>(r6i.x), bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)) + vec3<f32>(bitcast<f32>(r20i.x), bitcast<f32>(r20i.z), r20.w));
+    r6i.x = bitcast<i32>(t377.x);
+    r6i.z = bitcast<i32>(t377.y);
+    r6i.w = bitcast<i32>(t377.z);
+    // 621: mad r20.xzw, r6.xxzw, l(9.80000019e-01, 0.00000000e+00, 9.80000019e-01, 9.80000019e-01), l(9.99999978e-03, 0.00000000e+00, 9.99999978e-03, 9.99999978e-03)
+    let t378 = vec3<f32>(bitcast<f32>(r6i.x), bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)) * vec3<f32>(0.98, 0.98, 0.98) + vec3<f32>(0.01, 0.01, 0.01);
+    r20i.x = bitcast<i32>(t378.x);
+    r20i.z = bitcast<i32>(t378.y);
+    r20.w = t378.z;
+    // 622: add r0.w, r20.z, r20.x
+    let t379 = bitcast<f32>(r20i.z) + bitcast<f32>(r20i.x);
+    r0i.w = bitcast<i32>(t379);
+    // 623: add r0.w, r20.w, r0.w
+    let t380 = r20.w + bitcast<f32>(r0i.w);
+    r0i.w = bitcast<i32>(t380);
+    // 624: mad r22.xyz, r0.w, l(3.33333343e-01, -6.66666701e-02, 3.00000012e-01, 0.00000000e+00), l(-1.00000000e+00, 2.00000003e-01, 1.00000001e-01, 0.00000000e+00)
+    let t381 = vec3<f32>(bitcast<f32>(r0i.w), bitcast<f32>(r0i.w), bitcast<f32>(r0i.w)) * vec3<f32>(0.33333334, -0.06666667, 0.3) + vec3<f32>(-1.0, 0.2, 0.1);
+    r22.x = t381.x;
+    r22.y = t381.y;
+    r22.z = t381.z;
+    // 625: mad r0.w, r22.x, l(8.50000024e-01), l(1.00000000e+00)
+    let t382 = r22.x * 0.85 + 1.0;
+    r0i.w = bitcast<i32>(t382);
+    // 626: mul r12.xy, r12.xyxx, cb4[24].w
+    let t383 = r12.xy * m.color1.ww;
+    r12.x = t383.x;
+    r12.y = t383.y;
+    // 627: mov_sat r4.x, cb4[24].w
+    r4.x = saturate(m.color1.w);
+    // 628: mad r12.z, r4.x, r1.w, l(1.00000000e+00)
+    r12.z = r4.x * bitcast<f32>(r1i.w) + 1.0;
+    // 629: dp3 r23.x, r8.xyzx, r12.xyzx
+    r23.x = dot(r8.xyz, r12.xyz);
+    // 630: dp3 r23.y, r10.xyzx, r12.xyzx
+    r23.y = dot(r10.xyz, r12.xyz);
+    // 631: dp3 r23.z, r11.xyzx, r12.xyzx
+    r23.z = dot(vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z)), r12.xyz);
+    // 632: dp3 r1.w, r23.xyzx, r23.xyzx
+    let t384 = dot(r23.xyz, r23.xyz);
+    r1i.w = bitcast<i32>(t384);
+    // 633: rsq r1.w, r1.w
+    let t385 = inverseSqrt(bitcast<f32>(r1i.w));
+    r1i.w = bitcast<i32>(t385);
+    // 634: mul r12.xyz, r1.w, r23.xyzx
+    let t386 = vec3<f32>(bitcast<f32>(r1i.w), bitcast<f32>(r1i.w), bitcast<f32>(r1i.w)) * r23.xyz;
+    r12.x = t386.x;
+    r12.y = t386.y;
+    r12.z = t386.z;
+    // 635: dp3 r4.x, cb0[7].xyzx, l(2.12672904e-01, 7.15152204e-01, 7.21750036e-02, 0.00000000e+00)
+    r4.x = dot(ac_light_color().xyz, vec3<f32>(0.2126729, 0.7151522, 0.072175));
+    // 636: mul_sat r4.x, r4.x, l(1.00000000e+01)
+    r4.x = saturate(r4.x * 10.0);
+    // 637: mad r4.z, r4.x, l(-2.00000000e+00), l(3.00000000e+00)
+    r4.z = r4.x * -2.0 + 3.0;
+    // 638: mul r4.x, r4.x, r4.x
+    r4.x = r4.x * r4.x;
+    // 639: mul r4.x, r4.x, r4.z
+    r4.x = r4.x * r4.z;
+    // 640: min r4.x, r4.x, l(1.00000000e+00)
+    r4.x = min(r4.x, 1.0);
+    // 641: mad r23.xzw, cb0[6].xxyz, r0.z, -r1.xxyz
+    let t387 = vec4<f32>(g.light_dir.xyz, 0.0).xyz * vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z)) + (-vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y), bitcast<f32>(r1i.z)));
+    r23.x = t387.x;
+    r23.z = t387.y;
+    r23.w = t387.z;
+    // 642: mad r23.xzw, r4.x, r23.xxzw, r1.xxyz
+    let t388 = r4.xxx * r23.xzw + vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y), bitcast<f32>(r1i.z));
+    r23.x = t388.x;
+    r23.z = t388.y;
+    r23.w = t388.z;
+    // 643: add r7.xyzw, r7.xyzw, -r13.xyww
+    let t389 = vec4<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z), r7.w) + (-vec4<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.y), bitcast<f32>(r13i.w), bitcast<f32>(r13i.w)));
+    r7.x = t389.x;
+    r7i.y = bitcast<i32>(t389.y);
+    r7i.z = bitcast<i32>(t389.z);
+    r7.w = t389.w;
+    // 644: mad r7.xyzw, r4.y, r7.xyzw, r13.xyzw
+    let t390 = r4.yyyy * vec4<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z), r7.w) + vec4<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.y), bitcast<f32>(r13i.z), bitcast<f32>(r13i.w));
+    r7.x = t390.x;
+    r7i.y = bitcast<i32>(t390.y);
+    r7i.z = bitcast<i32>(t390.z);
+    r7.w = t390.w;
+    // 645: mul r13.xyzw, r21.xyzw, r7.xyzw
+    let t391 = r21.xyzw * vec4<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z), r7.w);
+    r13i.x = bitcast<i32>(t391.x);
+    r13i.y = bitcast<i32>(t391.y);
+    r13i.z = bitcast<i32>(t391.z);
+    r13i.w = bitcast<i32>(t391.w);
+    // 646: add r4.xy, r13.zwzz, r13.xyxx
+    let t392 = vec2<f32>(bitcast<f32>(r13i.z), bitcast<f32>(r13i.w)) + vec2<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.y));
+    r4.x = t392.x;
+    r4.y = t392.y;
+    // 647: mul r4.z, r21.y, r7.w
+    r4.z = r21.y * r7.w;
+    // 648: dp3 r0.z, r4.xyzx, r4.xyzx
+    let t393 = dot(r4.xyz, r4.xyz);
+    r0i.z = bitcast<i32>(t393);
+    // 649: rsq r0.z, r0.z
+    let t394 = inverseSqrt(bitcast<f32>(r0i.z));
+    r0i.z = bitcast<i32>(t394);
+    // 650: mul r4.xyz, r0.z, r4.xyzx
+    let t395 = vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z)) * r4.xyz;
+    r4.x = t395.x;
+    r4.y = t395.y;
+    r4.z = t395.z;
+    // 651: dp3 r7.x, r8.xyzx, r4.xyzx
+    r7.x = dot(r8.xyz, r4.xyz);
+    // 652: dp3 r7.y, r10.xyzx, r4.xyzx
+    let t396 = dot(r10.xyz, r4.xyz);
+    r7i.y = bitcast<i32>(t396);
+    // 653: dp3 r7.z, r11.xyzx, r4.xyzx
+    let t397 = dot(vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z)), r4.xyz);
+    r7i.z = bitcast<i32>(t397);
+    // 654: dp3 r0.z, r7.xyzx, r7.xyzx
+    let t398 = dot(vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)), vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)));
+    r0i.z = bitcast<i32>(t398);
+    // 655: rsq r0.z, r0.z
+    let t399 = inverseSqrt(bitcast<f32>(r0i.z));
+    r0i.z = bitcast<i32>(t399);
+    // 656: mul r4.xyz, r0.z, r7.xyzx
+    let t400 = vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z)) * vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z));
+    r4.x = t400.x;
+    r4.y = t400.y;
+    r4.z = t400.z;
+    // 657: dp3 r0.z, v7.xyzx, v7.xyzx
+    let t401 = dot(v7.xyz, v7.xyz);
+    r0i.z = bitcast<i32>(t401);
+    // 658: rsq r0.z, r0.z
+    let t402 = inverseSqrt(bitcast<f32>(r0i.z));
+    r0i.z = bitcast<i32>(t402);
+    // 659: mul r7.xyz, r0.z, v7.xyzx
+    let t403 = vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z)) * v7.xyz;
+    r7.x = t403.x;
+    r7i.y = bitcast<i32>(t403.y);
+    r7i.z = bitcast<i32>(t403.z);
+    // 660: mul r8.xyz, r7.xyzx, cb4[22].xyzx
+    let t404 = vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)) * m.ext[22].xyz;
+    r8.x = t404.x;
+    r8.y = t404.y;
+    r8.z = t404.z;
+    // 661: mad r7.xyz, r7.xyzx, cb4[23].xyzx, r8.xyzx
+    let t405 = vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)) * m.ext[23].xyz + r8.xyz;
+    r7.x = t405.x;
+    r7i.y = bitcast<i32>(t405.y);
+    r7i.z = bitcast<i32>(t405.z);
+    // 662: dp3 r0.z, r7.xyzx, r7.xyzx
+    let t406 = dot(vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)), vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)));
+    r0i.z = bitcast<i32>(t406);
+    // 663: max r0.z, r0.z, l(1.17549435e-38)
+    let t407 = max(bitcast<f32>(r0i.z), 1.1754944e-38);
+    r0i.z = bitcast<i32>(t407);
+    // 664: rsq r0.z, r0.z
+    let t408 = inverseSqrt(bitcast<f32>(r0i.z));
+    r0i.z = bitcast<i32>(t408);
+    // 665: mul r8.xyz, r0.z, r7.xyzx
+    let t409 = vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z)) * vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z));
+    r8.x = t409.x;
+    r8.y = t409.y;
+    r8.z = t409.z;
+    // 666: mad r8.xyz, cb4[24].y, r1.xyzx, r8.xyzx
+    let t410 = m.color1.yyy * vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y), bitcast<f32>(r1i.z)) + r8.xyz;
+    r8.x = t410.x;
+    r8.y = t410.y;
+    r8.z = t410.z;
+    // 667: dp3 r7.w, r8.xyzx, r8.xyzx
+    r7.w = dot(r8.xyz, r8.xyz);
+    // 668: max r7.w, r7.w, l(1.17549435e-38)
+    r7.w = max(r7.w, 1.1754944e-38);
+    // 669: rsq r7.w, r7.w
+    r7.w = inverseSqrt(r7.w);
+    // 670: mad r8.xyz, r8.xyzx, r7.w, -r4.xyzx
+    let t411 = r8.xyz * r7.www + (-r4.xyz);
+    r8.x = t411.x;
+    r8.y = t411.y;
+    r8.z = t411.z;
+    // 671: mad r8.xyz, r5.z, r8.xyzx, r4.xyzx
+    let t412 = vec3<f32>(bitcast<f32>(r5i.z), bitcast<f32>(r5i.z), bitcast<f32>(r5i.z)) * r8.xyz + r4.xyz;
+    r8.x = t412.x;
+    r8.y = t412.y;
+    r8.z = t412.z;
+    // 672: dp3 r7.w, r23.xzwx, r8.xyzx
+    r7.w = dot(r23.xzw, r8.xyz);
+    // 673: mov_sat r8.w, r7.w
+    let t413 = saturate(r7.w);
+    r8i.w = bitcast<i32>(t413);
+    // 674: max r9.z, r9.w, r20.y
+    r9.z = max(r9.w, bitcast<f32>(r20i.y));
+    // 675: mad r10.xy, v9.xyxx, cb4[0].xyxx, cb4[0].zwzz
+    let t414 = v9.xy * m.ext[0].xy + m.ext[0].zw;
+    r10.x = t414.x;
+    r10.y = t414.y;
+    // 676: sample_indexable(texture2d) r10.xy, r10.xyxx, t10.xzyw, s12
+    let t415 = ac_sample(over5_tex, 9u, r10.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xz;
+    r10.x = t415.x;
+    r10.y = t415.y;
+    // 677: max r11.xyz, v10.xyzx, l(-5.00000000e+00, -5.00000000e+00, -5.00000000e+00, 0.00000000e+00)
+    let t416 = max(v10.xyz, vec3<f32>(-5.0, -5.0, -5.0));
+    r11i.x = bitcast<i32>(t416.x);
+    r11i.y = bitcast<i32>(t416.y);
+    r11i.z = bitcast<i32>(t416.z);
+    // 678: min r11.xyz, r11.xyzx, l(5.00000000e+00, 5.00000000e+00, -1.00000000e+00, 0.00000000e+00)
+    let t417 = min(vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z)), vec3<f32>(5.0, 5.0, -1.0));
+    r11i.x = bitcast<i32>(t417.x);
+    r11i.y = bitcast<i32>(t417.y);
+    r11i.z = bitcast<i32>(t417.z);
+    // 679: mad r13.xyz, r19.yzwy, l(2.00000000e+01, 2.00000000e+01, -2.50000000e+00, 0.00000000e+00), l(-1.00000000e+00, -1.00000000e+00, 1.00000000e+00, 0.00000000e+00)
+    let t418 = vec3<f32>(bitcast<f32>(r19i.y), bitcast<f32>(r19i.z), bitcast<f32>(r19i.w)) * vec3<f32>(20.0, 20.0, -2.5) + vec3<f32>(-1.0, -1.0, 1.0);
+    r13i.x = bitcast<i32>(t418.x);
+    r13i.y = bitcast<i32>(t418.y);
+    r13i.z = bitcast<i32>(t418.z);
+    // 680: dp3 r9.w, r11.xyzx, r13.xyzx
+    r9.w = dot(vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z)), vec3<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.y), bitcast<f32>(r13i.z)));
+    // 681: add r9.w, r9.w, l(-4.00000006e-01)
+    r9.w = r9.w + -0.4;
+    // 682: mul_sat r9.w, r9.w, l(5.00000000e+00)
+    r9.w = saturate(r9.w * 5.0);
+    // 683: add r10.z, r18.w, l(-4.00000006e-01)
+    r10.z = bitcast<f32>(r18i.w) + -0.4;
+    // 684: mul_sat r10.z, r10.z, l(5.00000000e+00)
+    r10.z = saturate(r10.z * 5.0);
+    // 685: add r9.w, r9.w, -r10.z
+    r9.w = r9.w + (-r10.z);
+    // 686: max r9.w, r9.w, l(0.00000000e+00)
+    r9.w = max(r9.w, 0.0);
+    // 687: max r9.w, r18.z, r9.w
+    r9.w = max(bitcast<f32>(r18i.z), r9.w);
+    // 688: round_ni r10.z, r18.w
+    r10.z = floor(bitcast<f32>(r18i.w));
+    // 689: mad r9.w, r10.z, -r9.w, r9.w
+    r9.w = r10.z * (-r9.w) + r9.w;
+    // 690: round_pi r10.z, r18.w
+    r10.z = ceil(bitcast<f32>(r18i.w));
+    // 691: min r9.w, r9.w, r10.z
+    r9.w = min(r9.w, r10.z);
+    // 692: max r9.z, r9.z, r10.x
+    r9.z = max(r9.z, r10.x);
+    // 693: max r9.z, r9.w, r9.z
+    r9.z = max(r9.w, r9.z);
+    // 694: max r9.w, cb4[24].z, l(1.00000005e-03)
+    r9.w = max(m.color1.z, 0.001);
+    // 695: min r9.w, r9.w, l(1.00000000e+00)
+    r9.w = min(r9.w, 1.0);
+    // 696: add r4.w, -r4.w, l(1.00000000e+00)
+    r4.w = (-r4.w) + 1.0;
+    // 697: max r4.w, r4.w, r9.z
+    r4.w = max(r4.w, r9.z);
+    // 698: mul r9.z, r9.w, r4.w
+    r9.z = r9.w * r4.w;
+    // 699: mul r10.z, r9.z, cb4[16].z
+    r10.z = r9.z * m.ext[16].z;
+    // 700: mov_sat r10.z, r10.z
+    r10.z = saturate(r10.z);
+    // 701: add r10.z, -r10.z, l(1.00000000e+00)
+    r10.z = (-r10.z) + 1.0;
+    // 702: mul r8.w, r8.w, r10.z
+    let t419 = bitcast<f32>(r8i.w) * r10.z;
+    r8i.w = bitcast<i32>(t419);
+    // 703: mad_sat r8.w, r8.w, l(9.52381015e-01), -r10.x
+    let t420 = saturate(bitcast<f32>(r8i.w) * 0.952381 + (-r10.x));
+    r8i.w = bitcast<i32>(t420);
+    // 704: sample_c_lz_indexable(texture2d) r10.z, v4.xyxx, t12.x, s0, v4.z
+    r10.z = ac_shadow;
+    // 705: add r10.w, -cb3[27].x, l(1.00000000e+00)
+    let t421 = (-vec4<f32>(1.0, 0.0, 0.0, 0.0).x) + 1.0;
+    r10i.w = bitcast<i32>(t421);
+    // 706: mad r10.z, r10.z, cb3[27].x, r10.w
+    r10.z = r10.z * vec4<f32>(1.0, 0.0, 0.0, 0.0).x + bitcast<f32>(r10i.w);
+    // 707: ge r10.w, l(0.00000000e+00), v4.z
+    r10i.w = select(i32(0i), i32(-1i), 0.0 >= v4.z);
+    // 708: ge r11.x, v4.z, l(1.00000000e+00)
+    r11i.x = select(i32(0i), i32(-1i), v4.z >= 1.0);
+    // 709: or r10.w, r10.w, r11.x
+    r10i.w = r10i.w | r11i.x;
+    // 710: movc r10.z, r10.w, l(1.00000000e+00), r10.z
+    r10.z = select(r10.z, 1.0, (r10i.w != i32(0i)));
+    // 711: mul r10.z, r10.z, cb2[11].z
+    r10.z = r10.z * vec4<f32>(0.0, 0.0, 1.0, 0.0).z;
+    // 712: sample_indexable(texture2d) r8.w, r8.w, t11.xzwy, s11
+    let t422 = textureSampleLevel(lamp_tex, ramp_samp, vec2<f32>(bitcast<f32>(r8i.w), bitcast<f32>(r8i.w)), 0.0).y;
+    r8i.w = bitcast<i32>(t422);
+    // 713: div r0.xy, r0.xyxx, v1.w
+    let t423 = vec2<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y)) / v1.ww;
+    r0i.x = bitcast<i32>(t423.x);
+    r0i.y = bitcast<i32>(t423.y);
+    // 714: min r10.w, cb0[11].x, cb2[11].y
+    let t424 = min(vec4<f32>(0.0).x, vec4<f32>(0.0, 0.0, 1.0, 0.0).y);
+    r10i.w = bitcast<i32>(t424);
+    // 715: ftoi r10.w, r10.w
+    r10i.w = i32(bitcast<f32>(r10i.w));
+    // 716: add r11.xyz, v2.xyzx, -cb0[20].xyzx
+    let t425 = v2.xyz + (-vec4<f32>(g.eye.xyz, 0.0).xyz);
+    r11i.x = bitcast<i32>(t425.x);
+    r11i.y = bitcast<i32>(t425.y);
+    r11i.z = bitcast<i32>(t425.z);
+    // 717: dp3 r11.x, r11.xyzx, r11.xyzx
+    let t426 = dot(vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z)), vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z)));
+    r11i.x = bitcast<i32>(t426);
+    // 718: mad_sat r11.x, r11.x, cb3[31].x, cb3[31].y
+    let t427 = saturate(bitcast<f32>(r11i.x) * AC_LIGHT_SHADOWS.x + AC_LIGHT_SHADOWS.y);
+    r11i.x = bitcast<i32>(t427);
+    // 719: mov r11.yzw, l(0, 0, 0, 0)
+    let t428 = vec3<i32>(0i, 0i, 0i);
+    r11i.y = t428.x;
+    r11i.z = t428.y;
+    r11i.w = t428.z;
+    // 720: mov r12.w, l(0)
+    r12i.w = 0i;
+    // 721: loop
+    var guard11 = 0i;
+    loop {
+        guard11 += 1i;
+        if (guard11 > 16i) { break; }
+        // 722: uge r13.x, r12.w, r10.w
+        r13i.x = select(i32(0i), i32(-1i), bitcast<u32>(r12i.w) >= bitcast<u32>(r10i.w));
+        // 723: breakp_nz r13.x
+        if (r13i.x != 0i) { break; }
+        // 724: ushr r13.x, r12.w, l(2)
+        r13i.x = bitcast<i32>(bitcast<u32>(r12i.w) >> (bitcast<u32>(2i) & u32(31u)));
+        // 725: and r13.y, r12.w, l(3)
+        r13i.y = r12i.w & 3i;
+        // 726: dp4 r13.x, cb2[r13.x + 12].xyzw, icb[r13.y + 0].xyzw
+        let t429 = dot(ac_per_draw(r13i.x + 12).xyzw, ac_skin_head_icb[r13i.y + 0].xyzw);
+        r13i.x = bitcast<i32>(t429);
+        // 727: ftoi r13.x, r13.x
+        r13i.x = i32(bitcast<f32>(r13i.x));
+        // 728: mad r13.yzw, -v2.xxyz, cb1[r13.x + 0].w, cb1[r13.x + 0].xxyz
+        let t430 = (-v2.xyz) * vec4<f32>(0.0).www + vec4<f32>(0.0).xyz;
+        r13i.y = bitcast<i32>(t430.x);
+        r13i.z = bitcast<i32>(t430.y);
+        r13i.w = bitcast<i32>(t430.z);
+        // 729: dp3 r14.w, r13.yzwy, r13.yzwy
+        let t431 = dot(vec3<f32>(bitcast<f32>(r13i.y), bitcast<f32>(r13i.z), bitcast<f32>(r13i.w)), vec3<f32>(bitcast<f32>(r13i.y), bitcast<f32>(r13i.z), bitcast<f32>(r13i.w)));
+        r14i.w = bitcast<i32>(t431);
+        // 730: max r14.w, r14.w, l(6.10351563e-05)
+        let t432 = max(bitcast<f32>(r14i.w), 6.1035156e-5);
+        r14i.w = bitcast<i32>(t432);
+        // 731: rsq r15.w, r14.w
+        let t433 = inverseSqrt(bitcast<f32>(r14i.w));
+        r15i.w = bitcast<i32>(t433);
+        // 732: mul r13.yzw, r13.yyzw, r15.w
+        let t434 = vec3<f32>(bitcast<f32>(r13i.y), bitcast<f32>(r13i.z), bitcast<f32>(r13i.w)) * vec3<f32>(bitcast<f32>(r15i.w), bitcast<f32>(r15i.w), bitcast<f32>(r15i.w));
+        r13i.y = bitcast<i32>(t434.x);
+        r13i.z = bitcast<i32>(t434.y);
+        r13i.w = bitcast<i32>(t434.z);
+        // 733: rcp r15.w, r14.w
+        let t435 = 1.0 / bitcast<f32>(r14i.w);
+        r15i.w = bitcast<i32>(t435);
+        // 734: mul r14.w, r14.w, cb1[r13.x + 512].x
+        let t436 = bitcast<f32>(r14i.w) * vec4<f32>(0.0).x;
+        r14i.w = bitcast<i32>(t436);
+        // 735: mad r14.w, -r14.w, r14.w, l(1.00000000e+00)
+        let t437 = (-bitcast<f32>(r14i.w)) * bitcast<f32>(r14i.w) + 1.0;
+        r14i.w = bitcast<i32>(t437);
+        // 736: max r14.w, r14.w, l(0.00000000e+00)
+        let t438 = max(bitcast<f32>(r14i.w), 0.0);
+        r14i.w = bitcast<i32>(t438);
+        // 737: mul r14.w, r14.w, r14.w
+        let t439 = bitcast<f32>(r14i.w) * bitcast<f32>(r14i.w);
+        r14i.w = bitcast<i32>(t439);
+        // 738: mul r14.w, r14.w, r15.w
+        let t440 = bitcast<f32>(r14i.w) * bitcast<f32>(r15i.w);
+        r14i.w = bitcast<i32>(t440);
+        // 739: dp3 r15.w, cb1[r13.x + 768].xyzx, r13.yzwy
+        let t441 = dot(vec4<f32>(0.0).xyz, vec3<f32>(bitcast<f32>(r13i.y), bitcast<f32>(r13i.z), bitcast<f32>(r13i.w)));
+        r15i.w = bitcast<i32>(t441);
+        // 740: mad_sat r15.w, r15.w, cb1[r13.x + 512].z, cb1[r13.x + 512].w
+        let t442 = saturate(bitcast<f32>(r15i.w) * vec4<f32>(0.0).z + vec4<f32>(0.0).w);
+        r15i.w = bitcast<i32>(t442);
+        // 741: mul r15.w, r15.w, r15.w
+        let t443 = bitcast<f32>(r15i.w) * bitcast<f32>(r15i.w);
+        r15i.w = bitcast<i32>(t443);
+        // 742: mul r14.w, r14.w, r15.w
+        let t444 = bitcast<f32>(r14i.w) * bitcast<f32>(r15i.w);
+        r14i.w = bitcast<i32>(t444);
+        // 743: ftoi r15.w, cb3[r13.x + 33].w
+        r15i.w = i32(vec4<f32>(0.0).w);
+        // 744: ige r16.w, r15.w, l(0)
+        r16i.w = select(i32(0i), i32(-1i), r15i.w >= 0i);
+        // 745: if_nz r16.w
+        if (r16i.w != 0i) {
+            // 746: ne r16.w, l(0.00000000e+00, 0.00000000e+00, 0.00000000e+00, 0.00000000e+00), cb3[r13.x + 33].z
+            r16i.w = select(i32(0i), i32(-1i), 0.0 != vec4<f32>(0.0).z);
+            // 747: if_nz r16.w
+            if (r16i.w != 0i) {
+                // 748: ge r18.xyz, |r13.wwzw|, |r13.yzyy|
+                let t445 = select(vec3<i32>(0i), vec3<i32>(-1i), abs(vec3<f32>(bitcast<f32>(r13i.w), bitcast<f32>(r13i.w), bitcast<f32>(r13i.z))) >= abs(vec3<f32>(bitcast<f32>(r13i.y), bitcast<f32>(r13i.z), bitcast<f32>(r13i.y))));
+                r18i.x = t445.x;
+                r18i.y = t445.y;
+                r18i.z = t445.z;
+                // 749: and r16.w, r18.y, r18.x
+                r16i.w = r18i.y & r18i.x;
+                // 750: lt r18.xyw, -r13.wzwy, l(0.00000000e+00, 0.00000000e+00, 0.00000000e+00, 0.00000000e+00)
+                let t446 = select(vec3<i32>(0i), vec3<i32>(-1i), (-vec3<f32>(bitcast<f32>(r13i.w), bitcast<f32>(r13i.z), bitcast<f32>(r13i.y))) < vec3<f32>(0.0, 0.0, 0.0));
+                r18i.x = t446.x;
+                r18i.y = t446.y;
+                r18i.w = t446.z;
+                // 751: movc r18.xy, r18.xyxx, l(5.00000000e+00, 3.00000000e+00, 0, 0), l(4.00000000e+00, 2.00000000e+00, 0, 0)
+                let t447 = select(vec2<i32>(bitcast<i32>(4.0), bitcast<i32>(2.0)), vec2<i32>(bitcast<i32>(5.0), bitcast<i32>(3.0)), (r18i.xy != vec2<i32>(0i)));
+                r18i.x = t447.x;
+                r18i.y = t447.y;
+                // 752: and r18.w, r18.w, l(1065353216)
+                r18i.w = r18i.w & 1065353216i;
+                // 753: movc r18.y, r18.z, r18.y, r18.w
+                r18i.y = select(r18i.w, r18i.y, (r18i.z != i32(0i)));
+                // 754: movc r16.w, r16.w, r18.x, r18.y
+                r16i.w = select(r18i.y, r18i.x, (r16i.w != i32(0i)));
+                // 755: round_z r18.x, cb3[r13.x + 33].w
+                let t448 = trunc(vec4<f32>(0.0).w);
+                r18i.x = bitcast<i32>(t448);
+                // 756: add r16.w, r16.w, r18.x
+                let t449 = bitcast<f32>(r16i.w) + bitcast<f32>(r18i.x);
+                r16i.w = bitcast<i32>(t449);
+                // 757: ftoi r15.w, r16.w
+                r15i.w = i32(bitcast<f32>(r16i.w));
+                // 758: endif
+            }
+            // 759: ishl r15.w, r15.w, l(2)
+            r15i.w = r15i.w << (bitcast<u32>(2i) & u32(31u));
+            // 760: mul r18.xyzw, v2.y, cb3[r15.w + 290].xyzw
+            let t450 = v2.yyyy * vec4<f32>(0.0).xyzw;
+            r18i.x = bitcast<i32>(t450.x);
+            r18i.y = bitcast<i32>(t450.y);
+            r18i.z = bitcast<i32>(t450.z);
+            r18i.w = bitcast<i32>(t450.w);
+            // 761: mad r18.xyzw, cb3[r15.w + 289].xyzw, v2.x, r18.xyzw
+            let t451 = vec4<f32>(0.0).xyzw * v2.xxxx + vec4<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z), bitcast<f32>(r18i.w));
+            r18i.x = bitcast<i32>(t451.x);
+            r18i.y = bitcast<i32>(t451.y);
+            r18i.z = bitcast<i32>(t451.z);
+            r18i.w = bitcast<i32>(t451.w);
+            // 762: mad r18.xyzw, cb3[r15.w + 291].xyzw, v2.z, r18.xyzw
+            let t452 = vec4<f32>(0.0).xyzw * v2.zzzz + vec4<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z), bitcast<f32>(r18i.w));
+            r18i.x = bitcast<i32>(t452.x);
+            r18i.y = bitcast<i32>(t452.y);
+            r18i.z = bitcast<i32>(t452.z);
+            r18i.w = bitcast<i32>(t452.w);
+            // 763: add r18.xyzw, r18.xyzw, cb3[r15.w + 292].xyzw
+            let t453 = vec4<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z), bitcast<f32>(r18i.w)) + vec4<f32>(0.0).xyzw;
+            r18i.x = bitcast<i32>(t453.x);
+            r18i.y = bitcast<i32>(t453.y);
+            r18i.z = bitcast<i32>(t453.z);
+            r18i.w = bitcast<i32>(t453.w);
+            // 764: div r18.xyz, r18.xyzx, r18.w
+            let t454 = vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)) / vec3<f32>(bitcast<f32>(r18i.w), bitcast<f32>(r18i.w), bitcast<f32>(r18i.w));
+            r18i.x = bitcast<i32>(t454.x);
+            r18i.y = bitcast<i32>(t454.y);
+            r18i.z = bitcast<i32>(t454.z);
+            // 765: sample_c_lz_indexable(texture2d) r15.w, r18.xyxx, t13.x, s0, r18.z
+            let t455 = 1.0;
+            r15i.w = bitcast<i32>(t455);
+            // 766: add r16.w, l(1.00000000e+00), -cb3[r13.x + 33].x
+            let t456 = 1.0 + (-vec4<f32>(0.0).x);
+            r16i.w = bitcast<i32>(t456);
+            // 767: mad r15.w, r15.w, cb3[r13.x + 33].x, r16.w
+            let t457 = bitcast<f32>(r15i.w) * vec4<f32>(0.0).x + bitcast<f32>(r16i.w);
+            r15i.w = bitcast<i32>(t457);
+            // 768: ge r16.w, l(0.00000000e+00), r18.z
+            r16i.w = select(i32(0i), i32(-1i), 0.0 >= bitcast<f32>(r18i.z));
+            // 769: ge r18.x, r18.z, l(1.00000000e+00)
+            r18i.x = select(i32(0i), i32(-1i), bitcast<f32>(r18i.z) >= 1.0);
+            // 770: or r16.w, r16.w, r18.x
+            r16i.w = r16i.w | r18i.x;
+            // 771: movc r15.w, r16.w, l(1.00000000e+00), r15.w
+            r15i.w = select(r15i.w, bitcast<i32>(1.0), (r16i.w != i32(0i)));
+            // 772: else
+        } else {
+            // 773: mov r15.w, l(1.00000000e+00)
+            r15i.w = bitcast<i32>(1.0);
+            // 774: endif
+        }
+        // 775: add r16.w, -r15.w, l(1.00000000e+00)
+        let t458 = (-bitcast<f32>(r15i.w)) + 1.0;
+        r16i.w = bitcast<i32>(t458);
+        // 776: mad r15.w, r11.x, r16.w, r15.w
+        let t459 = bitcast<f32>(r11i.x) * bitcast<f32>(r16i.w) + bitcast<f32>(r15i.w);
+        r15i.w = bitcast<i32>(t459);
+        // 777: and r16.w, cb2[10].x, cb1[r13.x + 1280].x
+        r16i.w = bitcast<i32>(vec4<f32>(0.0).x) & bitcast<i32>(vec4<f32>(0.0).x);
+        // 778: mul r14.w, r14.w, r15.w
+        let t460 = bitcast<f32>(r14i.w) * bitcast<f32>(r15i.w);
+        r14i.w = bitcast<i32>(t460);
+        // 779: mul r18.xyz, r14.w, cb1[r13.x + 256].xyzx
+        let t461 = vec3<f32>(bitcast<f32>(r14i.w), bitcast<f32>(r14i.w), bitcast<f32>(r14i.w)) * vec4<f32>(0.0).xyz;
+        r18i.x = bitcast<i32>(t461.x);
+        r18i.y = bitcast<i32>(t461.y);
+        r18i.z = bitcast<i32>(t461.z);
+        // 780: dp3_sat r13.x, r8.xyzx, r13.yzwy
+        let t462 = saturate(dot(r8.xyz, vec3<f32>(bitcast<f32>(r13i.y), bitcast<f32>(r13i.z), bitcast<f32>(r13i.w))));
+        r13i.x = bitcast<i32>(t462);
+        // 781: mad r13.xyz, r18.xyzx, r13.x, r11.yzwy
+        let t463 = vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)) * vec3<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.x), bitcast<f32>(r13i.x)) + vec3<f32>(bitcast<f32>(r11i.y), bitcast<f32>(r11i.z), bitcast<f32>(r11i.w));
+        r13i.x = bitcast<i32>(t463.x);
+        r13i.y = bitcast<i32>(t463.y);
+        r13i.z = bitcast<i32>(t463.z);
+        // 782: movc r11.yzw, r16.w, r13.xxyz, r11.yyzw
+        let t464 = select(r11i.yzw, r13i.xyz, (r16i.www != vec3<i32>(0i)));
+        r11i.y = t464.x;
+        r11i.z = t464.y;
+        r11i.w = t464.z;
+        // 783: iadd r12.w, r12.w, l(1)
+        r12i.w = r12i.w + 1i;
+        // 784: endloop
+    }
+    // 785: mov r13.xyz, l(0, 0, 0, 0)
+    let t465 = vec3<i32>(0i, 0i, 0i);
+    r13i.x = t465.x;
+    r13i.y = t465.y;
+    r13i.z = t465.z;
+    // 786: mov r12.w, l(0)
+    r12i.w = 0i;
+    // 787: loop
+    var guard12 = 0i;
+    loop {
+        guard12 += 1i;
+        if (guard12 > 16i) { break; }
+        // 788: uge r13.w, r12.w, r10.w
+        r13i.w = select(i32(0i), i32(-1i), bitcast<u32>(r12i.w) >= bitcast<u32>(r10i.w));
+        // 789: breakp_nz r13.w
+        if (r13i.w != 0i) { break; }
+        // 790: ushr r13.w, r12.w, l(2)
+        r13i.w = bitcast<i32>(bitcast<u32>(r12i.w) >> (bitcast<u32>(2i) & u32(31u)));
+        // 791: and r14.w, r12.w, l(3)
+        r14i.w = r12i.w & 3i;
+        // 792: dp4 r13.w, cb2[r13.w + 12].xyzw, icb[r14.w + 0].xyzw
+        let t466 = dot(ac_per_draw(r13i.w + 12).xyzw, ac_skin_head_icb[r14i.w + 0].xyzw);
+        r13i.w = bitcast<i32>(t466);
+        // 793: ftoi r13.w, r13.w
+        r13i.w = i32(bitcast<f32>(r13i.w));
+        // 794: mad r18.xyz, -v2.xyzx, cb1[r13.w + 0].w, cb1[r13.w + 0].xyzx
+        let t467 = (-v2.xyz) * vec4<f32>(0.0).www + vec4<f32>(0.0).xyz;
+        r18i.x = bitcast<i32>(t467.x);
+        r18i.y = bitcast<i32>(t467.y);
+        r18i.z = bitcast<i32>(t467.z);
+        // 795: dp3 r14.w, r18.xyzx, r18.xyzx
+        let t468 = dot(vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)), vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)));
+        r14i.w = bitcast<i32>(t468);
+        // 796: max r14.w, r14.w, l(6.10351563e-05)
+        let t469 = max(bitcast<f32>(r14i.w), 6.1035156e-5);
+        r14i.w = bitcast<i32>(t469);
+        // 797: rsq r15.w, r14.w
+        let t470 = inverseSqrt(bitcast<f32>(r14i.w));
+        r15i.w = bitcast<i32>(t470);
+        // 798: mul r18.xyz, r15.w, r18.xyzx
+        let t471 = vec3<f32>(bitcast<f32>(r15i.w), bitcast<f32>(r15i.w), bitcast<f32>(r15i.w)) * vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z));
+        r18i.x = bitcast<i32>(t471.x);
+        r18i.y = bitcast<i32>(t471.y);
+        r18i.z = bitcast<i32>(t471.z);
+        // 799: rcp r15.w, r14.w
+        let t472 = 1.0 / bitcast<f32>(r14i.w);
+        r15i.w = bitcast<i32>(t472);
+        // 800: mul r14.w, r14.w, cb1[r13.w + 512].x
+        let t473 = bitcast<f32>(r14i.w) * vec4<f32>(0.0).x;
+        r14i.w = bitcast<i32>(t473);
+        // 801: mad r14.w, -r14.w, r14.w, l(1.00000000e+00)
+        let t474 = (-bitcast<f32>(r14i.w)) * bitcast<f32>(r14i.w) + 1.0;
+        r14i.w = bitcast<i32>(t474);
+        // 802: max r14.w, r14.w, l(0.00000000e+00)
+        let t475 = max(bitcast<f32>(r14i.w), 0.0);
+        r14i.w = bitcast<i32>(t475);
+        // 803: mul r14.w, r14.w, r14.w
+        let t476 = bitcast<f32>(r14i.w) * bitcast<f32>(r14i.w);
+        r14i.w = bitcast<i32>(t476);
+        // 804: mul r14.w, r14.w, r15.w
+        let t477 = bitcast<f32>(r14i.w) * bitcast<f32>(r15i.w);
+        r14i.w = bitcast<i32>(t477);
+        // 805: dp3 r15.w, cb1[r13.w + 768].xyzx, r18.xyzx
+        let t478 = dot(vec4<f32>(0.0).xyz, vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)));
+        r15i.w = bitcast<i32>(t478);
+        // 806: mad_sat r15.w, r15.w, cb1[r13.w + 512].z, cb1[r13.w + 512].w
+        let t479 = saturate(bitcast<f32>(r15i.w) * vec4<f32>(0.0).z + vec4<f32>(0.0).w);
+        r15i.w = bitcast<i32>(t479);
+        // 807: mul r15.w, r15.w, r15.w
+        let t480 = bitcast<f32>(r15i.w) * bitcast<f32>(r15i.w);
+        r15i.w = bitcast<i32>(t480);
+        // 808: mul r14.w, r14.w, r15.w
+        let t481 = bitcast<f32>(r14i.w) * bitcast<f32>(r15i.w);
+        r14i.w = bitcast<i32>(t481);
+        // 809: ftoi r15.w, cb3[r13.w + 33].w
+        r15i.w = i32(vec4<f32>(0.0).w);
+        // 810: ige r16.w, r15.w, l(0)
+        r16i.w = select(i32(0i), i32(-1i), r15i.w >= 0i);
+        // 811: if_nz r16.w
+        if (r16i.w != 0i) {
+            // 812: ne r16.w, l(0.00000000e+00, 0.00000000e+00, 0.00000000e+00, 0.00000000e+00), cb3[r13.w + 33].z
+            r16i.w = select(i32(0i), i32(-1i), 0.0 != vec4<f32>(0.0).z);
+            // 813: if_nz r16.w
+            if (r16i.w != 0i) {
+                // 814: ge r19.xyz, |r18.zzyz|, |r18.xyxx|
+                let t482 = select(vec3<i32>(0i), vec3<i32>(-1i), abs(vec3<f32>(bitcast<f32>(r18i.z), bitcast<f32>(r18i.z), bitcast<f32>(r18i.y))) >= abs(vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.x))));
+                r19i.x = t482.x;
+                r19i.y = t482.y;
+                r19i.z = t482.z;
+                // 815: and r16.w, r19.y, r19.x
+                r16i.w = r19i.y & r19i.x;
+                // 816: lt r19.xyw, -r18.zyzx, l(0.00000000e+00, 0.00000000e+00, 0.00000000e+00, 0.00000000e+00)
+                let t483 = select(vec3<i32>(0i), vec3<i32>(-1i), (-vec3<f32>(bitcast<f32>(r18i.z), bitcast<f32>(r18i.y), bitcast<f32>(r18i.x))) < vec3<f32>(0.0, 0.0, 0.0));
+                r19i.x = t483.x;
+                r19i.y = t483.y;
+                r19i.w = t483.z;
+                // 817: movc r19.xy, r19.xyxx, l(5.00000000e+00, 3.00000000e+00, 0, 0), l(4.00000000e+00, 2.00000000e+00, 0, 0)
+                let t484 = select(vec2<i32>(bitcast<i32>(4.0), bitcast<i32>(2.0)), vec2<i32>(bitcast<i32>(5.0), bitcast<i32>(3.0)), (r19i.xy != vec2<i32>(0i)));
+                r19i.x = t484.x;
+                r19i.y = t484.y;
+                // 818: and r18.w, r19.w, l(1065353216)
+                r18i.w = r19i.w & 1065353216i;
+                // 819: movc r18.w, r19.z, r19.y, r18.w
+                r18i.w = select(r18i.w, r19i.y, (r19i.z != i32(0i)));
+                // 820: movc r16.w, r16.w, r19.x, r18.w
+                r16i.w = select(r18i.w, r19i.x, (r16i.w != i32(0i)));
+                // 821: round_z r18.w, cb3[r13.w + 33].w
+                let t485 = trunc(vec4<f32>(0.0).w);
+                r18i.w = bitcast<i32>(t485);
+                // 822: add r16.w, r16.w, r18.w
+                let t486 = bitcast<f32>(r16i.w) + bitcast<f32>(r18i.w);
+                r16i.w = bitcast<i32>(t486);
+                // 823: ftoi r15.w, r16.w
+                r15i.w = i32(bitcast<f32>(r16i.w));
+                // 824: endif
+            }
+            // 825: ishl r15.w, r15.w, l(2)
+            r15i.w = r15i.w << (bitcast<u32>(2i) & u32(31u));
+            // 826: mul r19.xyzw, v2.y, cb3[r15.w + 290].xyzw
+            let t487 = v2.yyyy * vec4<f32>(0.0).xyzw;
+            r19i.x = bitcast<i32>(t487.x);
+            r19i.y = bitcast<i32>(t487.y);
+            r19i.z = bitcast<i32>(t487.z);
+            r19i.w = bitcast<i32>(t487.w);
+            // 827: mad r19.xyzw, cb3[r15.w + 289].xyzw, v2.x, r19.xyzw
+            let t488 = vec4<f32>(0.0).xyzw * v2.xxxx + vec4<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z), bitcast<f32>(r19i.w));
+            r19i.x = bitcast<i32>(t488.x);
+            r19i.y = bitcast<i32>(t488.y);
+            r19i.z = bitcast<i32>(t488.z);
+            r19i.w = bitcast<i32>(t488.w);
+            // 828: mad r19.xyzw, cb3[r15.w + 291].xyzw, v2.z, r19.xyzw
+            let t489 = vec4<f32>(0.0).xyzw * v2.zzzz + vec4<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z), bitcast<f32>(r19i.w));
+            r19i.x = bitcast<i32>(t489.x);
+            r19i.y = bitcast<i32>(t489.y);
+            r19i.z = bitcast<i32>(t489.z);
+            r19i.w = bitcast<i32>(t489.w);
+            // 829: add r19.xyzw, r19.xyzw, cb3[r15.w + 292].xyzw
+            let t490 = vec4<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z), bitcast<f32>(r19i.w)) + vec4<f32>(0.0).xyzw;
+            r19i.x = bitcast<i32>(t490.x);
+            r19i.y = bitcast<i32>(t490.y);
+            r19i.z = bitcast<i32>(t490.z);
+            r19i.w = bitcast<i32>(t490.w);
+            // 830: div r19.xyz, r19.xyzx, r19.w
+            let t491 = vec3<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z)) / vec3<f32>(bitcast<f32>(r19i.w), bitcast<f32>(r19i.w), bitcast<f32>(r19i.w));
+            r19i.x = bitcast<i32>(t491.x);
+            r19i.y = bitcast<i32>(t491.y);
+            r19i.z = bitcast<i32>(t491.z);
+            // 831: sample_c_lz_indexable(texture2d) r15.w, r19.xyxx, t13.x, s0, r19.z
+            let t492 = 1.0;
+            r15i.w = bitcast<i32>(t492);
+            // 832: add r16.w, l(1.00000000e+00), -cb3[r13.w + 33].x
+            let t493 = 1.0 + (-vec4<f32>(0.0).x);
+            r16i.w = bitcast<i32>(t493);
+            // 833: mad r15.w, r15.w, cb3[r13.w + 33].x, r16.w
+            let t494 = bitcast<f32>(r15i.w) * vec4<f32>(0.0).x + bitcast<f32>(r16i.w);
+            r15i.w = bitcast<i32>(t494);
+            // 834: ge r16.w, l(0.00000000e+00), r19.z
+            r16i.w = select(i32(0i), i32(-1i), 0.0 >= bitcast<f32>(r19i.z));
+            // 835: ge r18.w, r19.z, l(1.00000000e+00)
+            r18i.w = select(i32(0i), i32(-1i), bitcast<f32>(r19i.z) >= 1.0);
+            // 836: or r16.w, r16.w, r18.w
+            r16i.w = r16i.w | r18i.w;
+            // 837: movc r15.w, r16.w, l(1.00000000e+00), r15.w
+            r15i.w = select(r15i.w, bitcast<i32>(1.0), (r16i.w != i32(0i)));
+            // 838: else
+        } else {
+            // 839: mov r15.w, l(1.00000000e+00)
+            r15i.w = bitcast<i32>(1.0);
+            // 840: endif
+        }
+        // 841: add r16.w, -r15.w, l(1.00000000e+00)
+        let t495 = (-bitcast<f32>(r15i.w)) + 1.0;
+        r16i.w = bitcast<i32>(t495);
+        // 842: mad r15.w, r11.x, r16.w, r15.w
+        let t496 = bitcast<f32>(r11i.x) * bitcast<f32>(r16i.w) + bitcast<f32>(r15i.w);
+        r15i.w = bitcast<i32>(t496);
+        // 843: and r16.w, cb2[10].x, cb1[r13.w + 1280].x
+        r16i.w = bitcast<i32>(vec4<f32>(0.0).x) & bitcast<i32>(vec4<f32>(0.0).x);
+        // 844: mul r14.w, r14.w, r15.w
+        let t497 = bitcast<f32>(r14i.w) * bitcast<f32>(r15i.w);
+        r14i.w = bitcast<i32>(t497);
+        // 845: mul r19.xyz, r14.w, cb1[r13.w + 256].xyzx
+        let t498 = vec3<f32>(bitcast<f32>(r14i.w), bitcast<f32>(r14i.w), bitcast<f32>(r14i.w)) * vec4<f32>(0.0).xyz;
+        r19i.x = bitcast<i32>(t498.x);
+        r19i.y = bitcast<i32>(t498.y);
+        r19i.z = bitcast<i32>(t498.z);
+        // 846: dp3 r13.w, r18.xyzx, r8.xyzx
+        let t499 = dot(vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)), r8.xyz);
+        r13i.w = bitcast<i32>(t499);
+        // 847: mad r13.w, r13.w, l(5.00000000e-01), l(5.00000000e-01)
+        let t500 = bitcast<f32>(r13i.w) * 0.5 + 0.5;
+        r13i.w = bitcast<i32>(t500);
+        // 848: mad r18.xyz, r13.w, r19.xyzx, r13.xyzx
+        let t501 = vec3<f32>(bitcast<f32>(r13i.w), bitcast<f32>(r13i.w), bitcast<f32>(r13i.w)) * vec3<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z)) + vec3<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.y), bitcast<f32>(r13i.z));
+        r18i.x = bitcast<i32>(t501.x);
+        r18i.y = bitcast<i32>(t501.y);
+        r18i.z = bitcast<i32>(t501.z);
+        // 849: movc r13.xyz, r16.w, r18.xyzx, r13.xyzx
+        let t502 = select(r13i.xyz, r18i.xyz, (r16i.www != vec3<i32>(0i)));
+        r13i.x = t502.x;
+        r13i.y = t502.y;
+        r13i.z = t502.z;
+        // 850: iadd r12.w, r12.w, l(1)
+        r12i.w = r12i.w + 1i;
+        // 851: endloop
+    }
+    // 852: add r13.xyz, -r11.yzwy, r13.xyzx
+    let t503 = (-vec3<f32>(bitcast<f32>(r11i.y), bitcast<f32>(r11i.z), bitcast<f32>(r11i.w))) + vec3<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.y), bitcast<f32>(r13i.z));
+    r13i.x = bitcast<i32>(t503.x);
+    r13i.y = bitcast<i32>(t503.y);
+    r13i.z = bitcast<i32>(t503.z);
+    // 853: mad r11.xyz, r13.xyzx, l(5.00000000e-01, 5.00000000e-01, 5.00000000e-01, 0.00000000e+00), r11.yzwy
+    let t504 = vec3<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.y), bitcast<f32>(r13i.z)) * vec3<f32>(0.5, 0.5, 0.5) + vec3<f32>(bitcast<f32>(r11i.y), bitcast<f32>(r11i.z), bitcast<f32>(r11i.w));
+    r11i.x = bitcast<i32>(t504.x);
+    r11i.y = bitcast<i32>(t504.y);
+    r11i.z = bitcast<i32>(t504.z);
+    // 854: log r13.xyz, r11.xyzx
+    let t505 = log2(vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z)));
+    r13i.x = bitcast<i32>(t505.x);
+    r13i.y = bitcast<i32>(t505.y);
+    r13i.z = bitcast<i32>(t505.z);
+    // 855: mul r13.xyz, r13.xyzx, l(3.01030010e-01, 3.01030010e-01, 3.01030010e-01, 0.00000000e+00)
+    let t506 = vec3<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.y), bitcast<f32>(r13i.z)) * vec3<f32>(0.30103, 0.30103, 0.30103);
+    r13i.x = bitcast<i32>(t506.x);
+    r13i.y = bitcast<i32>(t506.y);
+    r13i.z = bitcast<i32>(t506.z);
+    // 856: max r13.xyz, r13.xyzx, l(0.00000000e+00, 0.00000000e+00, 0.00000000e+00, 0.00000000e+00)
+    let t507 = max(vec3<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.y), bitcast<f32>(r13i.z)), vec3<f32>(0.0, 0.0, 0.0));
+    r13i.x = bitcast<i32>(t507.x);
+    r13i.y = bitcast<i32>(t507.y);
+    r13i.z = bitcast<i32>(t507.z);
+    // 857: min r13.xyz, r13.xyzx, l(9.99000000e+02, 9.99000000e+02, 9.99000000e+02, 0.00000000e+00)
+    let t508 = min(vec3<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.y), bitcast<f32>(r13i.z)), vec3<f32>(999.0, 999.0, 999.0));
+    r13i.x = bitcast<i32>(t508.x);
+    r13i.y = bitcast<i32>(t508.y);
+    r13i.z = bitcast<i32>(t508.z);
+    // 858: mov_sat r11.xyz, r11.xyzx
+    let t509 = saturate(vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z)));
+    r11i.x = bitcast<i32>(t509.x);
+    r11i.y = bitcast<i32>(t509.y);
+    r11i.z = bitcast<i32>(t509.z);
+    // 859: add r11.xyz, r13.xyzx, r11.xyzx
+    let t510 = vec3<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.y), bitcast<f32>(r13i.z)) + vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z));
+    r11i.x = bitcast<i32>(t510.x);
+    r11i.y = bitcast<i32>(t510.y);
+    r11i.z = bitcast<i32>(t510.z);
+    // 860: dp3 r10.w, r11.xyzx, l(2.98999995e-01, 5.87000012e-01, 1.14000000e-01, 0.00000000e+00)
+    let t511 = dot(vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z)), vec3<f32>(0.299, 0.587, 0.114));
+    r10i.w = bitcast<i32>(t511);
+    // 861: add r11.w, -r8.w, l(1.00000000e+00)
+    let t512 = (-bitcast<f32>(r8i.w)) + 1.0;
+    r11i.w = bitcast<i32>(t512);
+    // 862: mad_sat r11.w, r10.z, r11.w, r10.w
+    let t513 = saturate(r10.z * bitcast<f32>(r11i.w) + bitcast<f32>(r10i.w));
+    r11i.w = bitcast<i32>(t513);
+    // 863: add r13.xy, r11.w, l(-6.99999988e-01, -3.00000012e-01, 0.00000000e+00, 0.00000000e+00)
+    let t514 = vec2<f32>(bitcast<f32>(r11i.w), bitcast<f32>(r11i.w)) + vec2<f32>(-0.7, -0.3);
+    r13i.x = bitcast<i32>(t514.x);
+    r13i.y = bitcast<i32>(t514.y);
+    // 864: mul_sat r13.xy, r13.xyxx, l(-2.50000024e+00, 2.50000024e+00, 0.00000000e+00, 0.00000000e+00)
+    let t515 = saturate(vec2<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.y)) * vec2<f32>(-2.5000002, 2.5000002));
+    r13i.x = bitcast<i32>(t515.x);
+    r13i.y = bitcast<i32>(t515.y);
+    // 865: mad r13.zw, r13.xxxy, l(0.00000000e+00, 0.00000000e+00, -2.00000000e+00, -2.00000000e+00), l(0.00000000e+00, 0.00000000e+00, 3.00000000e+00, 3.00000000e+00)
+    let t516 = vec2<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.y)) * vec2<f32>(-2.0, -2.0) + vec2<f32>(3.0, 3.0);
+    r13i.z = bitcast<i32>(t516.x);
+    r13i.w = bitcast<i32>(t516.y);
+    // 866: mul r13.xy, r13.xyxx, r13.xyxx
+    let t517 = vec2<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.y)) * vec2<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.y));
+    r13i.x = bitcast<i32>(t517.x);
+    r13i.y = bitcast<i32>(t517.y);
+    // 867: mul r13.xy, r13.xyxx, r13.zwzz
+    let t518 = vec2<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.y)) * vec2<f32>(bitcast<f32>(r13i.z), bitcast<f32>(r13i.w));
+    r13i.x = bitcast<i32>(t518.x);
+    r13i.y = bitcast<i32>(t518.y);
+    // 868: min r13.xy, r13.xyxx, l(1.00000000e+00, 1.00000000e+00, 0.00000000e+00, 0.00000000e+00)
+    let t519 = min(vec2<f32>(bitcast<f32>(r13i.x), bitcast<f32>(r13i.y)), vec2<f32>(1.0, 1.0));
+    r13i.x = bitcast<i32>(t519.x);
+    r13i.y = bitcast<i32>(t519.y);
+    // 869: max r12.w, r8.w, r13.x
+    let t520 = max(bitcast<f32>(r8i.w), bitcast<f32>(r13i.x));
+    r12i.w = bitcast<i32>(t520);
+    // 870: mad r18.xyz, r2.xyzx, l(-1.00000000e+00, 0.00000000e+00, -1.00000000e+00, 0.00000000e+00), l(0.00000000e+00, 5.00000007e-02, 0.00000000e+00, 0.00000000e+00)
+    let t521 = r2.xyz * vec3<f32>(-1.0, 0.0, -1.0) + vec3<f32>(0.0, 0.05, 0.0);
+    r18i.x = bitcast<i32>(t521.x);
+    r18i.y = bitcast<i32>(t521.y);
+    r18i.z = bitcast<i32>(t521.z);
+    // 871: max r18.xyz, r18.xyzx, l(-1.50000006e-01, -1.50000006e-01, -1.50000006e-01, 0.00000000e+00)
+    let t522 = max(vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)), vec3<f32>(-0.15, -0.15, -0.15));
+    r18i.x = bitcast<i32>(t522.x);
+    r18i.y = bitcast<i32>(t522.y);
+    r18i.z = bitcast<i32>(t522.z);
+    // 872: min r18.xyz, r18.xyzx, l(1.50000006e-01, 1.50000006e-01, 1.50000006e-01, 0.00000000e+00)
+    let t523 = min(vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)), vec3<f32>(0.15, 0.15, 0.15));
+    r18i.x = bitcast<i32>(t523.x);
+    r18i.y = bitcast<i32>(t523.y);
+    r18i.z = bitcast<i32>(t523.z);
+    // 873: add r18.xyz, r1.xyzx, r18.xyzx
+    let t524 = vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y), bitcast<f32>(r1i.z)) + vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z));
+    r18i.x = bitcast<i32>(t524.x);
+    r18i.y = bitcast<i32>(t524.y);
+    r18i.z = bitcast<i32>(t524.z);
+    // 874: dp3 r13.z, r18.xyzx, r18.xyzx
+    let t525 = dot(vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)), vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)));
+    r13i.z = bitcast<i32>(t525);
+    // 875: max r13.z, r13.z, l(1.17549435e-38)
+    let t526 = max(bitcast<f32>(r13i.z), 1.1754944e-38);
+    r13i.z = bitcast<i32>(t526);
+    // 876: rsq r13.z, r13.z
+    let t527 = inverseSqrt(bitcast<f32>(r13i.z));
+    r13i.z = bitcast<i32>(t527);
+    // 877: mul r18.xyz, r13.z, r18.xyzx
+    let t528 = vec3<f32>(bitcast<f32>(r13i.z), bitcast<f32>(r13i.z), bitcast<f32>(r13i.z)) * vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z));
+    r18i.x = bitcast<i32>(t528.x);
+    r18i.y = bitcast<i32>(t528.y);
+    r18i.z = bitcast<i32>(t528.z);
+    // 878: dp3 r13.z, r12.xyzx, r18.xyzx
+    let t529 = dot(r12.xyz, vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)));
+    r13i.z = bitcast<i32>(t529);
+    // 879: add r18.xyzw, cb0[20].yxyz, -cb2[3].yxyz
+    let t530 = vec4<f32>(g.eye.xyz, 0.0).yxyz + (-ac_object_to_world(3).yxyz);
+    r18i.x = bitcast<i32>(t530.x);
+    r18i.y = bitcast<i32>(t530.y);
+    r18i.z = bitcast<i32>(t530.z);
+    r18i.w = bitcast<i32>(t530.w);
+    // 880: dp3 r13.w, r18.yzwy, r18.yzwy
+    let t531 = dot(vec3<f32>(bitcast<f32>(r18i.y), bitcast<f32>(r18i.z), bitcast<f32>(r18i.w)), vec3<f32>(bitcast<f32>(r18i.y), bitcast<f32>(r18i.z), bitcast<f32>(r18i.w)));
+    r13i.w = bitcast<i32>(t531);
+    // 881: sqrt r13.w, r13.w
+    let t532 = sqrt(bitcast<f32>(r13i.w));
+    r13i.w = bitcast<i32>(t532);
+    // 882: div_sat r13.w, r18.x, r13.w
+    let t533 = saturate(bitcast<f32>(r18i.x) / bitcast<f32>(r13i.w));
+    r13i.w = bitcast<i32>(t533);
+    // 883: add r18.xy, r13.w, l(-5.00007629e-01, -7.49996185e-01, 0.00000000e+00, 0.00000000e+00)
+    let t534 = vec2<f32>(bitcast<f32>(r13i.w), bitcast<f32>(r13i.w)) + vec2<f32>(-0.5000076, -0.7499962);
+    r18i.x = bitcast<i32>(t534.x);
+    r18i.y = bitcast<i32>(t534.y);
+    // 884: mul r18.xy, r18.xyxx, l(4.00002337e+00, 3.99977875e+00, 0.00000000e+00, 0.00000000e+00)
+    let t535 = vec2<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y)) * vec2<f32>(4.0000234, 3.9997787);
+    r18i.x = bitcast<i32>(t535.x);
+    r18i.y = bitcast<i32>(t535.y);
+    // 885: mov_sat r18.x, r18.x
+    let t536 = saturate(bitcast<f32>(r18i.x));
+    r18i.x = bitcast<i32>(t536);
+    // 886: mul r13.w, r18.x, l(5.00000000e-01)
+    let t537 = bitcast<f32>(r18i.x) * 0.5;
+    r13i.w = bitcast<i32>(t537);
+    // 887: max r14.w, r18.y, l(0.00000000e+00)
+    let t538 = max(bitcast<f32>(r18i.y), 0.0);
+    r14i.w = bitcast<i32>(t538);
+    // 888: mad r15.w, -r18.x, l(5.00000000e-01), l(1.00000000e+00)
+    let t539 = (-bitcast<f32>(r18i.x)) * 0.5 + 1.0;
+    r15i.w = bitcast<i32>(t539);
+    // 889: mad r13.w, r14.w, r15.w, r13.w
+    let t540 = bitcast<f32>(r14i.w) * bitcast<f32>(r15i.w) + bitcast<f32>(r13i.w);
+    r13i.w = bitcast<i32>(t540);
+    // 890: mul r14.w, r13.w, l(7.73993805e-02)
+    let t541 = bitcast<f32>(r13i.w) * 0.07739938;
+    r14i.w = bitcast<i32>(t541);
+    // 891: add r15.w, r13.w, l(5.49999997e-02)
+    let t542 = bitcast<f32>(r13i.w) + 0.055;
+    r15i.w = bitcast<i32>(t542);
+    // 892: mul r15.w, r15.w, l(9.47867334e-01)
+    let t543 = bitcast<f32>(r15i.w) * 0.94786733;
+    r15i.w = bitcast<i32>(t543);
+    // 893: log r15.w, r15.w
+    let t544 = log2(bitcast<f32>(r15i.w));
+    r15i.w = bitcast<i32>(t544);
+    // 894: mul r15.w, r15.w, l(2.40000010e+00)
+    let t545 = bitcast<f32>(r15i.w) * 2.4;
+    r15i.w = bitcast<i32>(t545);
+    // 895: exp r15.w, r15.w
+    let t546 = exp2(bitcast<f32>(r15i.w));
+    r15i.w = bitcast<i32>(t546);
+    // 896: ge r13.w, l(4.04499993e-02), r13.w
+    r13i.w = select(i32(0i), i32(-1i), 0.04045 >= bitcast<f32>(r13i.w));
+    // 897: movc r13.w, r13.w, r14.w, r15.w
+    r13i.w = select(r15i.w, r14i.w, (r13i.w != i32(0i)));
+    // 898: mad r14.w, -r13.w, l(-5.00000000e-01), r13.z
+    let t547 = (-bitcast<f32>(r13i.w)) * -0.5 + bitcast<f32>(r13i.z);
+    r14i.w = bitcast<i32>(t547);
+    // 899: mad r15.w, -r13.w, l(-5.00000000e-01), l(1.00000000e+00)
+    let t548 = (-bitcast<f32>(r13i.w)) * -0.5 + 1.0;
+    r15i.w = bitcast<i32>(t548);
+    // 900: div r14.w, r14.w, r15.w
+    let t549 = bitcast<f32>(r14i.w) / bitcast<f32>(r15i.w);
+    r14i.w = bitcast<i32>(t549);
+    // 901: add r15.w, r14.w, l(2.00000003e-01)
+    let t550 = bitcast<f32>(r14i.w) + 0.2;
+    r15i.w = bitcast<i32>(t550);
+    // 902: mul r15.w, r15.w, l(7.69230783e-01)
+    let t551 = bitcast<f32>(r15i.w) * 0.7692308;
+    r15i.w = bitcast<i32>(t551);
+    // 903: mul r14.w, r14.w, l(7.69230783e-01)
+    let t552 = bitcast<f32>(r14i.w) * 0.7692308;
+    r14i.w = bitcast<i32>(t552);
+    // 904: max r18.xyz, r3.yzwy, l(9.99999978e-03, 9.99999978e-03, 9.99999978e-03, 0.00000000e+00)
+    let t553 = max(vec3<f32>(bitcast<f32>(r3i.y), bitcast<f32>(r3i.z), bitcast<f32>(r3i.w)), vec3<f32>(0.01, 0.01, 0.01));
+    r18i.x = bitcast<i32>(t553.x);
+    r18i.y = bitcast<i32>(t553.y);
+    r18i.z = bitcast<i32>(t553.z);
+    // 905: min r18.xyz, r18.xyzx, l(9.99000000e+02, 9.99000000e+02, 9.99000000e+02, 0.00000000e+00)
+    let t554 = min(vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)), vec3<f32>(999.0, 999.0, 999.0));
+    r18i.x = bitcast<i32>(t554.x);
+    r18i.y = bitcast<i32>(t554.y);
+    r18i.z = bitcast<i32>(t554.z);
+    // 906: dp3 r16.w, r18.xyzx, l(2.12672904e-01, 7.15152204e-01, 7.21750036e-02, 0.00000000e+00)
+    let t555 = dot(vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)), vec3<f32>(0.2126729, 0.7151522, 0.072175));
+    r16i.w = bitcast<i32>(t555);
+    // 907: ge r18.w, r18.y, r18.z
+    r18i.w = select(i32(0i), i32(-1i), bitcast<f32>(r18i.y) >= bitcast<f32>(r18i.z));
+    // 908: and r18.w, r18.w, l(1065353216)
+    r18i.w = r18i.w & 1065353216i;
+    // 909: add r19.xy, -r18.zyzz, r18.yzyy
+    let t556 = (-vec2<f32>(bitcast<f32>(r18i.z), bitcast<f32>(r18i.y))) + vec2<f32>(bitcast<f32>(r18i.y), bitcast<f32>(r18i.z));
+    r19i.x = bitcast<i32>(t556.x);
+    r19i.y = bitcast<i32>(t556.y);
+    // 910: mad r19.xy, r18.w, r19.xyxx, r18.zyzz
+    let t557 = vec2<f32>(bitcast<f32>(r18i.w), bitcast<f32>(r18i.w)) * vec2<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y)) + vec2<f32>(bitcast<f32>(r18i.z), bitcast<f32>(r18i.y));
+    r19i.x = bitcast<i32>(t557.x);
+    r19i.y = bitcast<i32>(t557.y);
+    // 911: ge r18.w, r18.x, r19.x
+    r18i.w = select(i32(0i), i32(-1i), bitcast<f32>(r18i.x) >= bitcast<f32>(r19i.x));
+    // 912: and r18.w, r18.w, l(1065353216)
+    r18i.w = r18i.w & 1065353216i;
+    // 913: mov r19.z, r18.x
+    r19i.z = r18i.x;
+    // 914: add r21.xyz, -r19.xyzx, r19.zyxz
+    let t558 = (-vec3<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z))) + vec3<f32>(bitcast<f32>(r19i.z), bitcast<f32>(r19i.y), bitcast<f32>(r19i.x));
+    r21.x = t558.x;
+    r21.y = t558.y;
+    r21.z = t558.z;
+    // 915: mad r19.xyz, r18.w, r21.xyzx, r19.xyzx
+    let t559 = vec3<f32>(bitcast<f32>(r18i.w), bitcast<f32>(r18i.w), bitcast<f32>(r18i.w)) * r21.xyz + vec3<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z));
+    r19i.x = bitcast<i32>(t559.x);
+    r19i.y = bitcast<i32>(t559.y);
+    r19i.z = bitcast<i32>(t559.z);
+    // 916: min r18.w, r19.y, r19.z
+    let t560 = min(bitcast<f32>(r19i.y), bitcast<f32>(r19i.z));
+    r18i.w = bitcast<i32>(t560);
+    // 917: add r18.w, -r18.w, r19.x
+    let t561 = (-bitcast<f32>(r18i.w)) + bitcast<f32>(r19i.x);
+    r18i.w = bitcast<i32>(t561);
+    // 918: add r19.x, r19.x, l(1.00000001e-10)
+    let t562 = bitcast<f32>(r19i.x) + 1.0e-10;
+    r19i.x = bitcast<i32>(t562);
+    // 919: div r18.w, r18.w, r19.x
+    let t563 = bitcast<f32>(r18i.w) / bitcast<f32>(r19i.x);
+    r18i.w = bitcast<i32>(t563);
+    // 920: mad r16.w, r16.w, l(-3.00000012e-01), l(3.00000012e-01)
+    let t564 = bitcast<f32>(r16i.w) * -0.3 + 0.3;
+    r16i.w = bitcast<i32>(t564);
+    // 921: max r3.x, r3.x, l(0.00000000e+00)
+    let t565 = max(bitcast<f32>(r3i.x), 0.0);
+    r3i.x = bitcast<i32>(t565);
+    // 922: max r16.w, r3.x, r16.w
+    let t566 = max(bitcast<f32>(r3i.x), bitcast<f32>(r16i.w));
+    r16i.w = bitcast<i32>(t566);
+    // 923: mul r18.xyz, r16.w, r18.xyzx
+    let t567 = vec3<f32>(bitcast<f32>(r16i.w), bitcast<f32>(r16i.w), bitcast<f32>(r16i.w)) * vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z));
+    r18i.x = bitcast<i32>(t567.x);
+    r18i.y = bitcast<i32>(t567.y);
+    r18i.z = bitcast<i32>(t567.z);
+    // 924: mad r16.w, r18.w, l(2.50000000e-01), l(1.00000000e+00)
+    let t568 = bitcast<f32>(r18i.w) * 0.25 + 1.0;
+    r16i.w = bitcast<i32>(t568);
+    // 925: mul r18.xyz, r16.w, r18.xyzx
+    let t569 = vec3<f32>(bitcast<f32>(r16i.w), bitcast<f32>(r16i.w), bitcast<f32>(r16i.w)) * vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z));
+    r18i.x = bitcast<i32>(t569.x);
+    r18i.y = bitcast<i32>(t569.y);
+    r18i.z = bitcast<i32>(t569.z);
+    // 926: log r19.xyz, r18.xyzx
+    let t570 = log2(vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)));
+    r19i.x = bitcast<i32>(t570.x);
+    r19i.y = bitcast<i32>(t570.y);
+    r19i.z = bitcast<i32>(t570.z);
+    // 927: mul r21.xyz, r19.xyzx, l(3.01030010e-01, 3.01030010e-01, 3.01030010e-01, 0.00000000e+00)
+    let t571 = vec3<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z)) * vec3<f32>(0.30103, 0.30103, 0.30103);
+    r21.x = t571.x;
+    r21.y = t571.y;
+    r21.z = t571.z;
+    // 928: max r21.xyz, r21.xyzx, l(0.00000000e+00, 0.00000000e+00, 0.00000000e+00, 0.00000000e+00)
+    let t572 = max(r21.xyz, vec3<f32>(0.0, 0.0, 0.0));
+    r21.x = t572.x;
+    r21.y = t572.y;
+    r21.z = t572.z;
+    // 929: min r21.xyz, r21.xyzx, l(9.90000000e+01, 9.90000000e+01, 9.90000000e+01, 0.00000000e+00)
+    let t573 = min(r21.xyz, vec3<f32>(99.0, 99.0, 99.0));
+    r21.x = t573.x;
+    r21.y = t573.y;
+    r21.z = t573.z;
+    // 930: mov_sat r18.xyzw, r18.xyzw
+    let t574 = saturate(vec4<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z), bitcast<f32>(r18i.w)));
+    r18i.x = bitcast<i32>(t574.x);
+    r18i.y = bitcast<i32>(t574.y);
+    r18i.z = bitcast<i32>(t574.z);
+    r18i.w = bitcast<i32>(t574.w);
+    // 931: add r21.xyz, r21.xyzx, r18.xyzx
+    let t575 = r21.xyz + vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z));
+    r21.x = t575.x;
+    r21.y = t575.y;
+    r21.z = t575.z;
+    // 932: dp3 r16.w, r21.xyzx, l(2.98999995e-01, 5.87000012e-01, 1.14000000e-01, 0.00000000e+00)
+    let t576 = dot(r21.xyz, vec3<f32>(0.299, 0.587, 0.114));
+    r16i.w = bitcast<i32>(t576);
+    // 933: mad r11.w, r11.w, l(6.99999988e-01), l(3.00000012e-01)
+    let t577 = bitcast<f32>(r11i.w) * 0.7 + 0.3;
+    r11i.w = bitcast<i32>(t577);
+    // 934: mad r16.w, r16.w, l(8.00000012e-01), l(2.00000003e-01)
+    let t578 = bitcast<f32>(r16i.w) * 0.8 + 0.2;
+    r16i.w = bitcast<i32>(t578);
+    // 935: mul r11.w, r11.w, r16.w
+    let t579 = bitcast<f32>(r11i.w) * bitcast<f32>(r16i.w);
+    r11i.w = bitcast<i32>(t579);
+    // 936: min r22.xw, r11.w, l(1.00000000e+00, 0.00000000e+00, 0.00000000e+00, 1.00000000e+01)
+    let t580 = min(vec2<f32>(bitcast<f32>(r11i.w), bitcast<f32>(r11i.w)), vec2<f32>(1.0, 10.0));
+    r22.x = t580.x;
+    r22.w = t580.y;
+    // 937: sample_indexable(texture2d) r11.w, r15.w, t11.xzwy, s11
+    let t581 = textureSampleLevel(lamp_tex, ramp_samp, vec2<f32>(bitcast<f32>(r15i.w), bitcast<f32>(r15i.w)), 0.0).y;
+    r11i.w = bitcast<i32>(t581);
+    // 938: mad_sat r11.w, r11.w, l(1.20000005e+00), l(-3.00000012e-01)
+    let t582 = saturate(bitcast<f32>(r11i.w) * 1.2 + -0.3);
+    r11i.w = bitcast<i32>(t582);
+    // 939: sample_indexable(texture2d) r14.w, r14.w, t11.xzwy, s11
+    let t583 = textureSampleLevel(lamp_tex, ramp_samp, vec2<f32>(bitcast<f32>(r14i.w), bitcast<f32>(r14i.w)), 0.0).y;
+    r14i.w = bitcast<i32>(t583);
+    // 940: mov_sat r14.w, r14.w
+    let t584 = saturate(bitcast<f32>(r14i.w));
+    r14i.w = bitcast<i32>(t584);
+    // 941: add r15.w, -r22.x, l(1.00000000e+00)
+    let t585 = (-r22.x) + 1.0;
+    r15i.w = bitcast<i32>(t585);
+    // 942: max r15.w, r12.w, r15.w
+    let t586 = max(bitcast<f32>(r12i.w), bitcast<f32>(r15i.w));
+    r15i.w = bitcast<i32>(t586);
+    // 943: add r14.w, -r11.w, r14.w
+    let t587 = (-bitcast<f32>(r11i.w)) + bitcast<f32>(r14i.w);
+    r14i.w = bitcast<i32>(t587);
+    // 944: mad r11.w, r15.w, r14.w, r11.w
+    let t588 = bitcast<f32>(r15i.w) * bitcast<f32>(r14i.w) + bitcast<f32>(r11i.w);
+    r11i.w = bitcast<i32>(t588);
+    // 945: mul r12.xyz, r12.xyzx, l(1.00000000e+00, -1.10000002e+00, 1.00000000e+00, 0.00000000e+00)
+    let t589 = r12.xyz * vec3<f32>(1.0, -1.1, 1.0);
+    r12.x = t589.x;
+    r12.y = t589.y;
+    r12.z = t589.z;
+    // 946: dp3 r12.x, r12.xyzx, r1.xyzx
+    r12.x = dot(r12.xyz, vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y), bitcast<f32>(r1i.z)));
+    // 947: add r12.yz, r7.w, l(0.00000000e+00, 5.00000000e-01, 1.00000000e+00, 0.00000000e+00)
+    let t590 = r7.ww + vec2<f32>(0.5, 1.0);
+    r12.y = t590.x;
+    r12.z = t590.y;
+    // 948: add_sat r12.y, r12.y, r12.y
+    r12.y = saturate(r12.y + r12.y);
+    // 949: mad_sat r4.w, -r4.w, r9.w, l(1.00000000e+00)
+    r4.w = saturate((-r4.w) * r9.w + 1.0);
+    // 950: min r5.w, r4.w, r5.w
+    let t591 = min(r4.w, bitcast<f32>(r5i.w));
+    r5i.w = bitcast<i32>(t591);
+    // 951: mad r1.w, r23.y, r1.w, l(1.00000000e+00)
+    let t592 = r23.y * bitcast<f32>(r1i.w) + 1.0;
+    r1i.w = bitcast<i32>(t592);
+    // 952: mul_sat r1.w, r1.w, l(5.00000000e-01)
+    let t593 = saturate(bitcast<f32>(r1i.w) * 0.5);
+    r1i.w = bitcast<i32>(t593);
+    // 953: add r9.w, -r12.w, l(1.00000000e+00)
+    r9.w = (-bitcast<f32>(r12i.w)) + 1.0;
+    // 954: max r1.w, r1.w, r9.w
+    let t594 = max(bitcast<f32>(r1i.w), r9.w);
+    r1i.w = bitcast<i32>(t594);
+    // 955: mul r1.w, r11.w, r1.w
+    let t595 = bitcast<f32>(r11i.w) * bitcast<f32>(r1i.w);
+    r1i.w = bitcast<i32>(t595);
+    // 956: add r9.w, r12.x, l(6.00000024e-01)
+    r9.w = r12.x + 0.6;
+    // 957: mad_sat r9.w, r9.w, l(-4.16666651e+00), l(5.00000000e+00)
+    r9.w = saturate(r9.w * -4.1666665 + 5.0);
+    // 958: mul r1.w, r1.w, r9.w
+    let t596 = bitcast<f32>(r1i.w) * r9.w;
+    r1i.w = bitcast<i32>(t596);
+    // 959: mul r1.w, r12.y, r1.w
+    let t597 = r12.y * bitcast<f32>(r1i.w);
+    r1i.w = bitcast<i32>(t597);
+    // 960: mul r5.w, r5.w, r1.w
+    let t598 = bitcast<f32>(r5i.w) * bitcast<f32>(r1i.w);
+    r5i.w = bitcast<i32>(t598);
+    // 961: mul r0.w, r0.w, r5.w
+    let t599 = bitcast<f32>(r0i.w) * bitcast<f32>(r5i.w);
+    r0i.w = bitcast<i32>(t599);
+    // 962: mul r0.w, r1.w, r0.w
+    let t600 = bitcast<f32>(r1i.w) * bitcast<f32>(r0i.w);
+    r0i.w = bitcast<i32>(t600);
+    // 963: mad r23.xyzw, r22.x, l(1.06480300e-01, 1.07967317e-01, 2.05140829e-01, 5.00000000e-01), l(1.70037299e-01, 1.82409495e-01, 3.17380786e-01, 5.00000000e-01)
+    r23 = r22.xxxx * vec4<f32>(0.1064803, 0.10796732, 0.20514083, 0.5) + vec4<f32>(0.1700373, 0.1824095, 0.3173808, 0.5);
+    // 964: add r1.w, r22.w, l(-1.00000000e+00)
+    let t601 = r22.w + -1.0;
+    r1i.w = bitcast<i32>(t601);
+    // 965: mul r1.w, r1.w, l(1.11111112e-01)
+    let t602 = bitcast<f32>(r1i.w) * 0.11111111;
+    r1i.w = bitcast<i32>(t602);
+    // 966: max r1.w, r1.w, l(0.00000000e+00)
+    let t603 = max(bitcast<f32>(r1i.w), 0.0);
+    r1i.w = bitcast<i32>(t603);
+    // 967: add r24.xyz, -r23.xyzx, l(1.43553495e-01, 1.47746399e-01, 2.64319092e-01, 0.00000000e+00)
+    let t604 = (-r23.xyz) + vec3<f32>(0.1435535, 0.1477464, 0.2643191);
+    r24.x = t604.x;
+    r24.y = t604.y;
+    r24.z = t604.z;
+    // 968: mad r23.xyz, r1.w, r24.xyzx, r23.xyzx
+    let t605 = vec3<f32>(bitcast<f32>(r1i.w), bitcast<f32>(r1i.w), bitcast<f32>(r1i.w)) * r24.xyz + r23.xyz;
+    r23.x = t605.x;
+    r23.y = t605.y;
+    r23.z = t605.z;
+    // 969: add r23.xyz, r22.y, r23.xyzx
+    let t606 = r22.yyy + r23.xyz;
+    r23.x = t606.x;
+    r23.y = t606.y;
+    r23.z = t606.z;
+    // 970: mad r8.xyz, v11.xyzx, l(2.50000000e-01, 2.50000000e-01, 2.50000000e-01, 0.00000000e+00), r8.xyzx
+    let t607 = v11.xyz * vec3<f32>(0.25, 0.25, 0.25) + r8.xyz;
+    r8.x = t607.x;
+    r8.y = t607.y;
+    r8.z = t607.z;
+    // 971: dp3 r1.w, r8.xyzx, r8.xyzx
+    let t608 = dot(r8.xyz, r8.xyz);
+    r1i.w = bitcast<i32>(t608);
+    // 972: max r1.w, r1.w, l(1.17549435e-38)
+    let t609 = max(bitcast<f32>(r1i.w), 1.1754944e-38);
+    r1i.w = bitcast<i32>(t609);
+    // 973: rsq r1.w, r1.w
+    let t610 = inverseSqrt(bitcast<f32>(r1i.w));
+    r1i.w = bitcast<i32>(t610);
+    // 974: mul r8.xyz, r1.w, r8.xyzx
+    let t611 = vec3<f32>(bitcast<f32>(r1i.w), bitcast<f32>(r1i.w), bitcast<f32>(r1i.w)) * r8.xyz;
+    r8.x = t611.x;
+    r8.y = t611.y;
+    r8.z = t611.z;
+    // 975: dp3 r1.w, r2.xyzx, r8.xyzx
+    let t612 = dot(r2.xyz, r8.xyz);
+    r1i.w = bitcast<i32>(t612);
+    // 976: add r1.w, r1.w, l(3.00000000e+00)
+    let t613 = bitcast<f32>(r1i.w) + 3.0;
+    r1i.w = bitcast<i32>(t613);
+    // 977: mul_sat r1.w, r1.w, l(2.50000000e-01)
+    let t614 = saturate(bitcast<f32>(r1i.w) * 0.25);
+    r1i.w = bitcast<i32>(t614);
+    // 978: mad r8.xyz, r21.xyzx, r1.w, -r23.xyzx
+    let t615 = r21.xyz * vec3<f32>(bitcast<f32>(r1i.w), bitcast<f32>(r1i.w), bitcast<f32>(r1i.w)) + (-r23.xyz);
+    r8.x = t615.x;
+    r8.y = t615.y;
+    r8.z = t615.z;
+    // 979: mad r8.xyz, r22.x, r8.xyzx, r23.xyzx
+    let t616 = r22.xxx * r8.xyz + r23.xyz;
+    r8.x = t616.x;
+    r8.y = t616.y;
+    r8.z = t616.z;
+    // 980: mad r1.w, r7.w, l(8.00000012e-01), r4.y
+    let t617 = r7.w * 0.8 + r4.y;
+    r1i.w = bitcast<i32>(t617);
+    // 981: mad_sat r1.w, r1.w, l(5.00000000e-01), l(3.00000012e-01)
+    let t618 = saturate(bitcast<f32>(r1i.w) * 0.5 + 0.3);
+    r1i.w = bitcast<i32>(t618);
+    // 982: mul r1.w, r1.w, l(4.00000000e+00)
+    let t619 = bitcast<f32>(r1i.w) * 4.0;
+    r1i.w = bitcast<i32>(t619);
+    // 983: min r1.w, r1.w, l(1.00000000e+00)
+    let t620 = min(bitcast<f32>(r1i.w), 1.0);
+    r1i.w = bitcast<i32>(t620);
+    // 984: mul_sat r5.w, r9.z, cb4[26].x
+    let t621 = saturate(r9.z * m.color3.x);
+    r5i.w = bitcast<i32>(t621);
+    // 985: mul r8.w, r8.w, cb4[16].x
+    let t622 = bitcast<f32>(r8i.w) * m.ext[16].x;
+    r8i.w = bitcast<i32>(t622);
+    // 986: sample_indexable(texture2d) r1.w, r1.w, t11.xywz, s11
+    let t623 = textureSampleLevel(lamp_tex, ramp_samp, vec2<f32>(bitcast<f32>(r1i.w), bitcast<f32>(r1i.w)), 0.0).z;
+    r1i.w = bitcast<i32>(t623);
+    // 987: mul r1.w, r1.w, cb4[16].y
+    let t624 = bitcast<f32>(r1i.w) * m.ext[16].y;
+    r1i.w = bitcast<i32>(t624);
+    // 988: max r1.w, r1.w, r8.w
+    let t625 = max(bitcast<f32>(r1i.w), bitcast<f32>(r8i.w));
+    r1i.w = bitcast<i32>(t625);
+    // 989: max r8.w, r10.x, r9.z
+    let t626 = max(r10.x, r9.z);
+    r8i.w = bitcast<i32>(t626);
+    // 990: mul_sat r8.w, r8.w, cb4[16].w
+    let t627 = saturate(bitcast<f32>(r8i.w) * m.ext[16].w);
+    r8i.w = bitcast<i32>(t627);
+    // 991: max r1.w, r1.w, r8.w
+    let t628 = max(bitcast<f32>(r1i.w), bitcast<f32>(r8i.w));
+    r1i.w = bitcast<i32>(t628);
+    // 992: max r1.w, r5.w, r1.w
+    let t629 = max(bitcast<f32>(r5i.w), bitcast<f32>(r1i.w));
+    r1i.w = bitcast<i32>(t629);
+    // 993: add r8.w, r1.w, r13.x
+    let t630 = bitcast<f32>(r1i.w) + bitcast<f32>(r13i.x);
+    r8i.w = bitcast<i32>(t630);
+    // 994: min r8.w, r8.w, l(1.00000000e+00)
+    let t631 = min(bitcast<f32>(r8i.w), 1.0);
+    r8i.w = bitcast<i32>(t631);
+    // 995: max r2.w, r2.w, r5.y
+    let t632 = max(bitcast<f32>(r2i.w), bitcast<f32>(r5i.y));
+    r2i.w = bitcast<i32>(t632);
+    // 996: dp3 r5.y, r20.xzwx, l(2.98999995e-01, 5.87000012e-01, 1.14000000e-01, 0.00000000e+00)
+    let t633 = dot(vec3<f32>(bitcast<f32>(r20i.x), bitcast<f32>(r20i.z), r20.w), vec3<f32>(0.299, 0.587, 0.114));
+    r5i.y = bitcast<i32>(t633);
+    // 997: add r9.w, -r8.w, l(1.00000000e+00)
+    r9.w = (-bitcast<f32>(r8i.w)) + 1.0;
+    // 998: min r10.x, r2.w, r9.w
+    r10.x = min(bitcast<f32>(r2i.w), r9.w);
+    // 999: add r5.y, r5.y, l(-2.50000000e-01)
+    let t634 = bitcast<f32>(r5i.y) + -0.25;
+    r5i.y = bitcast<i32>(t634);
+    // 1000: add_sat r5.y, r5.y, r5.y
+    let t635 = saturate(bitcast<f32>(r5i.y) + bitcast<f32>(r5i.y));
+    r5i.y = bitcast<i32>(t635);
+    // 1001: mul r5.y, r5.y, r10.x
+    let t636 = bitcast<f32>(r5i.y) * r10.x;
+    r5i.y = bitcast<i32>(t636);
+    // 1002: mul r5.y, r10.z, r5.y
+    let t637 = r10.z * bitcast<f32>(r5i.y);
+    r5i.y = bitcast<i32>(t637);
+    // 1003: mad r5.y, r5.y, l(5.00000000e-01), l(1.00000000e+00)
+    let t638 = bitcast<f32>(r5i.y) * 0.5 + 1.0;
+    r5i.y = bitcast<i32>(t638);
+    // 1004: mul_sat r24.xyz, r5.y, r8.xyzx
+    let t639 = saturate(vec3<f32>(bitcast<f32>(r5i.y), bitcast<f32>(r5i.y), bitcast<f32>(r5i.y)) * r8.xyz);
+    r24.x = t639.x;
+    r24.y = t639.y;
+    r24.z = t639.z;
+    // 1005: mad r25.xyz, r24.xyzx, l(5.00000000e-01, 5.00000000e-01, 5.00000000e-01, 0.00000000e+00), l(5.00000000e-01, 5.00000000e-01, 5.00000000e-01, 0.00000000e+00)
+    let t640 = r24.xyz * vec3<f32>(0.5, 0.5, 0.5) + vec3<f32>(0.5, 0.5, 0.5);
+    r25.x = t640.x;
+    r25.y = t640.y;
+    r25.z = t640.z;
+    // 1006: dp3 r5.y, r25.xyzx, l(2.98999995e-01, 5.87000012e-01, 1.14000000e-01, 0.00000000e+00)
+    let t641 = dot(r25.xyz, vec3<f32>(0.299, 0.587, 0.114));
+    r5i.y = bitcast<i32>(t641);
+    // 1007: add r26.xyz, -r25.xyzx, r5.y
+    let t642 = (-r25.xyz) + vec3<f32>(bitcast<f32>(r5i.y), bitcast<f32>(r5i.y), bitcast<f32>(r5i.y));
+    r26.x = t642.x;
+    r26.y = t642.y;
+    r26.z = t642.z;
+    // 1008: mad r25.xyz, r26.xyzx, l(-3.00000012e-01, -3.00000012e-01, -3.00000012e-01, 0.00000000e+00), r25.xyzx
+    let t643 = r26.xyz * vec3<f32>(-0.3, -0.3, -0.3) + r25.xyz;
+    r25.x = t643.x;
+    r25.y = t643.y;
+    r25.z = t643.z;
+    // 1009: mad r26.xyz, r24.xyzx, l(2.00000003e-01, 2.00000003e-01, 2.00000003e-01, 0.00000000e+00), l(2.00000003e-01, 2.00000003e-01, 2.00000003e-01, 0.00000000e+00)
+    let t644 = r24.xyz * vec3<f32>(0.2, 0.2, 0.2) + vec3<f32>(0.2, 0.2, 0.2);
+    r26.x = t644.x;
+    r26.y = t644.y;
+    r26.z = t644.z;
+    // 1010: dp3 r5.y, r26.xyzx, l(2.98999995e-01, 5.87000012e-01, 1.14000000e-01, 0.00000000e+00)
+    let t645 = dot(r26.xyz, vec3<f32>(0.299, 0.587, 0.114));
+    r5i.y = bitcast<i32>(t645);
+    // 1011: add r27.xyz, -r26.xyzx, r5.y
+    let t646 = (-r26.xyz) + vec3<f32>(bitcast<f32>(r5i.y), bitcast<f32>(r5i.y), bitcast<f32>(r5i.y));
+    r27.x = t646.x;
+    r27.y = t646.y;
+    r27.z = t646.z;
+    // 1012: mad r26.xyz, r27.xyzx, l(3.00000012e-01, 3.00000012e-01, 3.00000012e-01, 0.00000000e+00), r26.xyzx
+    let t647 = r27.xyz * vec3<f32>(0.3, 0.3, 0.3) + r26.xyz;
+    r26.x = t647.x;
+    r26.y = t647.y;
+    r26.z = t647.z;
+    // 1013: add r26.xyz, -r25.xyzx, r26.xyzx
+    let t648 = (-r25.xyz) + r26.xyz;
+    r26.x = t648.x;
+    r26.y = t648.y;
+    r26.z = t648.z;
+    // 1014: mad r12.xyw, r12.w, r26.xyxz, r25.xyxz
+    let t649 = vec3<f32>(bitcast<f32>(r12i.w), bitcast<f32>(r12i.w), bitcast<f32>(r12i.w)) * r26.xyz + r25.xyz;
+    r12.x = t649.x;
+    r12.y = t649.y;
+    r12i.w = bitcast<i32>(t649.z);
+    // 1015: mad r25.xyz, r9.z, l(-1.33333337e+00, -1.00000001e-01, -1.00000024e-01, 0.00000000e+00), l(1.00000000e+00, 1.00000001e-01, 1.00000000e+00, 0.00000000e+00)
+    let t650 = r9.zzz * vec3<f32>(-1.3333334, -0.1, -0.100000024) + vec3<f32>(1.0, 0.1, 1.0);
+    r25.x = t650.x;
+    r25.y = t650.y;
+    r25.z = t650.z;
+    // 1016: mov_sat r25.x, r25.x
+    r25.x = saturate(r25.x);
+    // 1017: mad r5.y, r25.x, l(2.50000000e-01), l(7.50000000e-01)
+    let t651 = r25.x * 0.25 + 0.75;
+    r5i.y = bitcast<i32>(t651);
+    // 1018: mul r26.xyz, r5.y, r11.xyzx
+    let t652 = vec3<f32>(bitcast<f32>(r5i.y), bitcast<f32>(r5i.y), bitcast<f32>(r5i.y)) * vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z));
+    r26.x = t652.x;
+    r26.y = t652.y;
+    r26.z = t652.z;
+    // 1019: mul_sat r10.x, cb4[28].x, l(8.99999976e-01)
+    r10.x = saturate(m.over1.x * 0.9);
+    // 1020: add r11.w, r10.x, l(5.00000000e-01)
+    let t653 = r10.x + 0.5;
+    r11i.w = bitcast<i32>(t653);
+    // 1021: min r11.w, r11.w, l(1.00000000e+00)
+    let t654 = min(bitcast<f32>(r11i.w), 1.0);
+    r11i.w = bitcast<i32>(t654);
+    // 1022: add r14.w, r3.x, l(-1.00000000e+00)
+    let t655 = bitcast<f32>(r3i.x) + -1.0;
+    r14i.w = bitcast<i32>(t655);
+    // 1023: add_sat r15.w, -r14.w, l(1.00000000e+00)
+    let t656 = saturate((-bitcast<f32>(r14i.w)) + 1.0);
+    r15i.w = bitcast<i32>(t656);
+    // 1024: and r16.w, v12.x, l(1065353216)
+    r16i.w = select(0i, -1i, front) & 1065353216i;
+    // 1025: mul r0.w, r0.w, r16.w
+    let t657 = bitcast<f32>(r0i.w) * bitcast<f32>(r16i.w);
+    r0i.w = bitcast<i32>(t657);
+    // 1026: mad r11.xyz, r11.xyzx, r5.y, r12.xywx
+    let t658 = vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z)) * vec3<f32>(bitcast<f32>(r5i.y), bitcast<f32>(r5i.y), bitcast<f32>(r5i.y)) + vec3<f32>(r12.x, r12.y, bitcast<f32>(r12i.w));
+    r11i.x = bitcast<i32>(t658.x);
+    r11i.y = bitcast<i32>(t658.y);
+    r11i.z = bitcast<i32>(t658.z);
+    // 1027: mul r11.xyz, r0.w, r11.xyzx
+    let t659 = vec3<f32>(bitcast<f32>(r0i.w), bitcast<f32>(r0i.w), bitcast<f32>(r0i.w)) * vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z));
+    r11i.x = bitcast<i32>(t659.x);
+    r11i.y = bitcast<i32>(t659.y);
+    r11i.z = bitcast<i32>(t659.z);
+    // 1028: mul r11.xyz, r11.w, r11.xyzx
+    let t660 = vec3<f32>(bitcast<f32>(r11i.w), bitcast<f32>(r11i.w), bitcast<f32>(r11i.w)) * vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z));
+    r11i.x = bitcast<i32>(t660.x);
+    r11i.y = bitcast<i32>(t660.y);
+    r11i.z = bitcast<i32>(t660.z);
+    // 1029: add r12.xyw, -cb0[20].xyxz, cb2[3].xyxz
+    let t661 = (-vec4<f32>(g.eye.xyz, 0.0).xyz) + ac_object_to_world(3).xyz;
+    r12.x = t661.x;
+    r12.y = t661.y;
+    r12i.w = bitcast<i32>(t661.z);
+    // 1030: dp3 r0.w, r12.xywx, r12.xywx
+    let t662 = dot(vec3<f32>(r12.x, r12.y, bitcast<f32>(r12i.w)), vec3<f32>(r12.x, r12.y, bitcast<f32>(r12i.w)));
+    r0i.w = bitcast<i32>(t662);
+    // 1031: sqrt r0.w, r0.w
+    let t663 = sqrt(bitcast<f32>(r0i.w));
+    r0i.w = bitcast<i32>(t663);
+    // 1032: mad r0.w, r0.w, l(-6.66666701e-02), l(1.00000000e+00)
+    let t664 = bitcast<f32>(r0i.w) * -0.06666667 + 1.0;
+    r0i.w = bitcast<i32>(t664);
+    // 1033: max r0.w, r0.w, l(0.00000000e+00)
+    let t665 = max(bitcast<f32>(r0i.w), 0.0);
+    r0i.w = bitcast<i32>(t665);
+    // 1034: mul r11.xyz, r0.w, r11.xyzx
+    let t666 = vec3<f32>(bitcast<f32>(r0i.w), bitcast<f32>(r0i.w), bitcast<f32>(r0i.w)) * vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z));
+    r11i.x = bitcast<i32>(t666.x);
+    r11i.y = bitcast<i32>(t666.y);
+    r11i.z = bitcast<i32>(t666.z);
+    // 1035: max r0.w, r13.y, r15.w
+    let t667 = max(bitcast<f32>(r13i.y), bitcast<f32>(r15i.w));
+    r0i.w = bitcast<i32>(t667);
+    // 1036: mul r11.xyz, r0.w, r11.xyzx
+    let t668 = vec3<f32>(bitcast<f32>(r0i.w), bitcast<f32>(r0i.w), bitcast<f32>(r0i.w)) * vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z));
+    r11i.x = bitcast<i32>(t668.x);
+    r11i.y = bitcast<i32>(t668.y);
+    r11i.z = bitcast<i32>(t668.z);
+    // 1037: mul_sat r11.xyz, r11.xyzx, cb0[7].xyzx
+    let t669 = saturate(vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z)) * ac_light_color().xyz);
+    r11i.x = bitcast<i32>(t669.x);
+    r11i.y = bitcast<i32>(t669.y);
+    r11i.z = bitcast<i32>(t669.z);
+    // 1038: mul r5.y, r10.x, l(8.00000012e-01)
+    let t670 = r10.x * 0.8;
+    r5i.y = bitcast<i32>(t670);
+    // 1039: mad r12.xy, r10.x, l(6.70000017e-01, -6.00000024e-01, 0.00000000e+00, 0.00000000e+00), l(3.30000013e-01, 3.00000012e-01, 0.00000000e+00, 0.00000000e+00)
+    let t671 = r10.xx * vec2<f32>(0.67, -0.6) + vec2<f32>(0.33, 0.3);
+    r12.x = t671.x;
+    r12.y = t671.y;
+    // 1040: dp3 r11.w, r14.xyzx, r1.xyzx
+    let t672 = dot(r14.xyz, vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y), bitcast<f32>(r1i.z)));
+    r11i.w = bitcast<i32>(t672);
+    // 1041: add r11.w, -r11.w, l(1.00000000e+00)
+    let t673 = (-bitcast<f32>(r11i.w)) + 1.0;
+    r11i.w = bitcast<i32>(t673);
+    // 1042: max r11.w, r11.w, l(9.99999975e-05)
+    let t674 = max(bitcast<f32>(r11i.w), 0.0001);
+    r11i.w = bitcast<i32>(t674);
+    // 1043: mul r12.w, r11.w, r11.w
+    let t675 = bitcast<f32>(r11i.w) * bitcast<f32>(r11i.w);
+    r12i.w = bitcast<i32>(t675);
+    // 1044: mul r11.w, r11.w, r12.w
+    let t676 = bitcast<f32>(r11i.w) * bitcast<f32>(r12i.w);
+    r11i.w = bitcast<i32>(t676);
+    // 1045: mul r11.w, r11.w, l(2.50000000e-01)
+    let t677 = bitcast<f32>(r11i.w) * 0.25;
+    r11i.w = bitcast<i32>(t677);
+    // 1046: min r9.x, r11.w, l(1.00000000e+00)
+    r9.x = min(bitcast<f32>(r11i.w), 1.0);
+    // 1047: movc r11.w, v12.x, l(1.00000000e+00), l(2.50000000e-01)
+    r11i.w = select(bitcast<i32>(0.25), bitcast<i32>(1.0), (select(0i, -1i, front) != i32(0i)));
+    // 1048: mul r9.xy, r9.xyxx, r11.w
+    let t678 = r9.xy * vec2<f32>(bitcast<f32>(r11i.w), bitcast<f32>(r11i.w));
+    r9.x = t678.x;
+    r9.y = t678.y;
+    // 1049: mul r14.xy, r9.xyxx, r12.x
+    let t679 = r9.xy * r12.xx;
+    r14.x = t679.x;
+    r14.y = t679.y;
+    // 1050: dp3 r11.w, r16.xyzx, l(2.98999995e-01, 5.87000012e-01, 1.14000000e-01, 0.00000000e+00)
+    let t680 = dot(vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z)), vec3<f32>(0.299, 0.587, 0.114));
+    r11i.w = bitcast<i32>(t680);
+    // 1051: add r27.xyz, -r16.xyzx, r11.w
+    let t681 = (-vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z))) + vec3<f32>(bitcast<f32>(r11i.w), bitcast<f32>(r11i.w), bitcast<f32>(r11i.w));
+    r27.x = t681.x;
+    r27.y = t681.y;
+    r27.z = t681.z;
+    // 1052: mad r27.xyz, r27.xyzx, l(-5.00000000e+00, -5.00000000e+00, -5.00000000e+00, 0.00000000e+00), r16.xyzx
+    let t682 = r27.xyz * vec3<f32>(-5.0, -5.0, -5.0) + vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z));
+    r27.x = t682.x;
+    r27.y = t682.y;
+    r27.z = t682.z;
+    // 1053: mad r11.w, r11.w, l(-7.50000000e-01), l(7.50000000e-01)
+    let t683 = bitcast<f32>(r11i.w) * -0.75 + 0.75;
+    r11i.w = bitcast<i32>(t683);
+    // 1054: add_sat r27.xyz, r11.w, r27.xyzx
+    let t684 = saturate(vec3<f32>(bitcast<f32>(r11i.w), bitcast<f32>(r11i.w), bitcast<f32>(r11i.w)) + r27.xyz);
+    r27.x = t684.x;
+    r27.y = t684.y;
+    r27.z = t684.z;
+    // 1055: mad r22.yw, r22.x, l(0.00000000e+00, 2.00000003e-01, 0.00000000e+00, -8.99999976e-01), l(0.00000000e+00, 4.00000006e-01, 0.00000000e+00, 1.00000000e+00)
+    let t685 = r22.xx * vec2<f32>(0.2, -0.9) + vec2<f32>(0.4, 1.0);
+    r22.y = t685.x;
+    r22.w = t685.y;
+    // 1056: add r7.w, r7.w, r23.w
+    r7.w = r7.w + r23.w;
+    // 1057: add r11.w, -r22.y, l(1.00000000e+00)
+    let t686 = (-r22.y) + 1.0;
+    r11i.w = bitcast<i32>(t686);
+    // 1058: mul r7.w, r7.w, r11.w
+    r7.w = r7.w * bitcast<f32>(r11i.w);
+    // 1059: add r11.w, r23.w, r23.w
+    let t687 = r23.w + r23.w;
+    r11i.w = bitcast<i32>(t687);
+    // 1060: div r7.w, r7.w, r11.w
+    r7.w = r7.w / bitcast<f32>(r11i.w);
+    // 1061: add_sat r7.w, r7.w, r22.y
+    r7.w = saturate(r7.w + r22.y);
+    // 1062: min r7.w, r22.x, r7.w
+    r7.w = min(r22.x, r7.w);
+    // 1063: add r27.xyz, -r23.xyzx, r27.xyzx
+    let t688 = (-r23.xyz) + r27.xyz;
+    r27.x = t688.x;
+    r27.y = t688.y;
+    r27.z = t688.z;
+    // 1064: mad r27.xyz, r7.w, r27.xyzx, r23.xyzx
+    let t689 = r7.www * r27.xyz + r23.xyz;
+    r27.x = t689.x;
+    r27.y = t689.y;
+    r27.z = t689.z;
+    // 1065: dp2 r7.w, l(-1.00000001e-01, -3.00000012e-01, 0.00000000e+00, 0.00000000e+00), r3.ywyy
+    r7.w = dot(vec2<f32>(-0.1, -0.3), vec2<f32>(bitcast<f32>(r3i.y), bitcast<f32>(r3i.w)));
+    // 1066: dp3 r11.w, r27.xyzx, l(2.98999995e-01, 5.87000012e-01, 1.14000000e-01, 0.00000000e+00)
+    let t690 = dot(r27.xyz, vec3<f32>(0.299, 0.587, 0.114));
+    r11i.w = bitcast<i32>(t690);
+    // 1067: mad r12.y, r9.z, l(-5.00000000e-01), r12.y
+    r12.y = r9.z * -0.5 + r12.y;
+    // 1068: add r7.w, r7.w, r12.y
+    r7.w = r7.w + r12.y;
+    // 1069: add r28.xyz, -r27.xyzx, r11.w
+    let t691 = (-r27.xyz) + vec3<f32>(bitcast<f32>(r11i.w), bitcast<f32>(r11i.w), bitcast<f32>(r11i.w));
+    r28.x = t691.x;
+    r28.y = t691.y;
+    r28.z = t691.z;
+    // 1070: mad r27.xyz, r7.w, r28.xyzx, r27.xyzx
+    let t692 = r7.www * r28.xyz + r27.xyz;
+    r27.x = t692.x;
+    r27.y = t692.y;
+    r27.z = t692.z;
+    // 1071: mad r7.xyz, r7.xyzx, r0.z, -r4.xyzx
+    let t693 = vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)) * vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z)) + (-r4.xyz);
+    r7.x = t693.x;
+    r7i.y = bitcast<i32>(t693.y);
+    r7i.z = bitcast<i32>(t693.z);
+    // 1072: mad r7.xyz, r5.z, r7.xyzx, r4.xyzx
+    let t694 = vec3<f32>(bitcast<f32>(r5i.z), bitcast<f32>(r5i.z), bitcast<f32>(r5i.z)) * vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)) + r4.xyz;
+    r7.x = t694.x;
+    r7i.y = bitcast<i32>(t694.y);
+    r7i.z = bitcast<i32>(t694.z);
+    // 1073: mov r7.w, l(1.00000000e+00)
+    r7.w = 1.0;
+    // 1074: dp4 r28.x, cb2[25].xyzw, r7.xyzw
+    r28.x = dot(ac_sh(0).xyzw, vec4<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z), r7.w));
+    // 1075: dp4 r28.y, cb2[26].xyzw, r7.xyzw
+    r28.y = dot(ac_sh(1).xyzw, vec4<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z), r7.w));
+    // 1076: dp4 r28.z, cb2[27].xyzw, r7.xyzw
+    r28.z = dot(ac_sh(2).xyzw, vec4<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z), r7.w));
+    // 1077: mul r29.xyzw, r7.yzzx, r7.xyzz
+    r29 = vec4<f32>(bitcast<f32>(r7i.y), bitcast<f32>(r7i.z), bitcast<f32>(r7i.z), r7.x) * vec4<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z), bitcast<f32>(r7i.z));
+    // 1078: dp4 r30.x, cb2[28].xyzw, r29.xyzw
+    r30.x = dot(ac_sh(3).xyzw, r29.xyzw);
+    // 1079: dp4 r30.y, cb2[29].xyzw, r29.xyzw
+    r30.y = dot(ac_sh(4).xyzw, r29.xyzw);
+    // 1080: dp4 r30.z, cb2[30].xyzw, r29.xyzw
+    r30.z = dot(ac_sh(5).xyzw, r29.xyzw);
+    // 1081: mul r0.z, r7.y, r7.y
+    let t695 = bitcast<f32>(r7i.y) * bitcast<f32>(r7i.y);
+    r0i.z = bitcast<i32>(t695);
+    // 1082: mad r0.z, r7.x, r7.x, -r0.z
+    let t696 = r7.x * r7.x + (-bitcast<f32>(r0i.z));
+    r0i.z = bitcast<i32>(t696);
+    // 1083: mad r7.xyz, cb2[31].xyzx, r0.z, r30.xyzx
+    let t697 = ac_sh(6).xyz * vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z)) + r30.xyz;
+    r7.x = t697.x;
+    r7i.y = bitcast<i32>(t697.y);
+    r7i.z = bitcast<i32>(t697.z);
+    // 1084: add r7.xyz, r7.xyzx, r28.xyzx
+    let t698 = vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)) + r28.xyz;
+    r7.x = t698.x;
+    r7i.y = bitcast<i32>(t698.y);
+    r7i.z = bitcast<i32>(t698.z);
+    // 1085: max r7.xyz, r7.xyzx, l(0.00000000e+00, 0.00000000e+00, 0.00000000e+00, 0.00000000e+00)
+    let t699 = max(vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)), vec3<f32>(0.0, 0.0, 0.0));
+    r7.x = t699.x;
+    r7i.y = bitcast<i32>(t699.y);
+    r7i.z = bitcast<i32>(t699.z);
+    // 1086: mul r28.xyz, r7.xyzx, l(1.29999995e+00, 9.49999988e-01, 7.50000000e-01, 0.00000000e+00)
+    let t700 = vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)) * vec3<f32>(1.3, 0.95, 0.75);
+    r28.x = t700.x;
+    r28.y = t700.y;
+    r28.z = t700.z;
+    // 1087: dp3 r0.z, r28.xyzx, l(2.98999995e-01, 5.87000012e-01, 1.14000000e-01, 0.00000000e+00)
+    let t701 = dot(r28.xyz, vec3<f32>(0.299, 0.587, 0.114));
+    r0i.z = bitcast<i32>(t701);
+    // 1088: mad r7.xyz, -r7.xyzx, l(1.29999995e+00, 9.49999988e-01, 7.50000000e-01, 0.00000000e+00), r0.z
+    let t702 = (-vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z))) * vec3<f32>(1.3, 0.95, 0.75) + vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z));
+    r7.x = t702.x;
+    r7i.y = bitcast<i32>(t702.y);
+    r7i.z = bitcast<i32>(t702.z);
+    // 1089: mad_sat r7.xyz, r7.xyzx, l(-2.50000000e-01, -2.50000000e-01, -2.50000000e-01, 0.00000000e+00), r28.xyzx
+    let t703 = saturate(vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)) * vec3<f32>(-0.25, -0.25, -0.25) + r28.xyz);
+    r7.x = t703.x;
+    r7i.y = bitcast<i32>(t703.y);
+    r7i.z = bitcast<i32>(t703.z);
+    // 1090: mad r0.z, -r9.z, cb4[16].z, l(1.00000000e+00)
+    let t704 = (-r9.z) * m.ext[16].z + 1.0;
+    r0i.z = bitcast<i32>(t704);
+    // 1091: max r0.z, r0.z, l(7.50000000e-01)
+    let t705 = max(bitcast<f32>(r0i.z), 0.75);
+    r0i.z = bitcast<i32>(t705);
+    // 1092: min r0.z, r0.z, l(1.00000000e+00)
+    let t706 = min(bitcast<f32>(r0i.z), 1.0);
+    r0i.z = bitcast<i32>(t706);
+    // 1093: max r19.xyz, r19.xyzx, l(0.00000000e+00, 0.00000000e+00, 0.00000000e+00, 0.00000000e+00)
+    let t707 = max(vec3<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z)), vec3<f32>(0.0, 0.0, 0.0));
+    r19i.x = bitcast<i32>(t707.x);
+    r19i.y = bitcast<i32>(t707.y);
+    r19i.z = bitcast<i32>(t707.z);
+    // 1094: min r19.xyz, r19.xyzx, l(9.90000000e+01, 9.90000000e+01, 9.90000000e+01, 0.00000000e+00)
+    let t708 = min(vec3<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z)), vec3<f32>(99.0, 99.0, 99.0));
+    r19i.x = bitcast<i32>(t708.x);
+    r19i.y = bitcast<i32>(t708.y);
+    r19i.z = bitcast<i32>(t708.z);
+    // 1095: add r18.xyz, r18.xyzx, r19.xyzx
+    let t709 = vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)) + vec3<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z));
+    r18i.x = bitcast<i32>(t709.x);
+    r18i.y = bitcast<i32>(t709.y);
+    r18i.z = bitcast<i32>(t709.z);
+    // 1096: max r5.z, r18.y, r18.x
+    let t710 = max(bitcast<f32>(r18i.y), bitcast<f32>(r18i.x));
+    r5i.z = bitcast<i32>(t710);
+    // 1097: max r5.z, r18.z, r5.z
+    let t711 = max(bitcast<f32>(r18i.z), bitcast<f32>(r5i.z));
+    r5i.z = bitcast<i32>(t711);
+    // 1098: min r5.z, r5.z, l(2.09999990e+00)
+    let t712 = min(bitcast<f32>(r5i.z), 2.1);
+    r5i.z = bitcast<i32>(t712);
+    // 1099: add r5.z, r5.z, l(-1.00000000e+00)
+    let t713 = bitcast<f32>(r5i.z) + -1.0;
+    r5i.z = bitcast<i32>(t713);
+    // 1100: mad r5.z, r5.z, l(4.54545438e-01), l(5.00000000e-01)
+    let t714 = bitcast<f32>(r5i.z) * 0.45454544 + 0.5;
+    r5i.z = bitcast<i32>(t714);
+    // 1101: max r5.z, r5.z, l(5.00000000e-01)
+    let t715 = max(bitcast<f32>(r5i.z), 0.5);
+    r5i.z = bitcast<i32>(t715);
+    // 1102: mad r7.xyz, r7.xyzx, r0.z, l(-1.00000000e+00, -1.00000000e+00, -1.00000000e+00, 0.00000000e+00)
+    let t716 = vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)) * vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z)) + vec3<f32>(-1.0, -1.0, -1.0);
+    r7.x = t716.x;
+    r7i.y = bitcast<i32>(t716.y);
+    r7i.z = bitcast<i32>(t716.z);
+    // 1103: mad r7.xyz, r5.z, r7.xyzx, l(1.00000000e+00, 1.00000000e+00, 1.00000000e+00, 0.00000000e+00)
+    let t717 = vec3<f32>(bitcast<f32>(r5i.z), bitcast<f32>(r5i.z), bitcast<f32>(r5i.z)) * vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)) + vec3<f32>(1.0, 1.0, 1.0);
+    r7.x = t717.x;
+    r7i.y = bitcast<i32>(t717.y);
+    r7i.z = bitcast<i32>(t717.z);
+    // 1104: add r0.z, -r25.y, r25.z
+    let t718 = (-r25.y) + r25.z;
+    r0i.z = bitcast<i32>(t718);
+    // 1105: mad r18.xyz, r7.xyzx, r0.z, r25.y
+    let t719 = vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)) * vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z)) + r25.yyy;
+    r18i.x = bitcast<i32>(t719.x);
+    r18i.y = bitcast<i32>(t719.y);
+    r18i.z = bitcast<i32>(t719.z);
+    // 1106: mul r19.xyz, r3.x, r3.yzwy
+    let t720 = vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.x), bitcast<f32>(r3i.x)) * vec3<f32>(bitcast<f32>(r3i.y), bitcast<f32>(r3i.z), bitcast<f32>(r3i.w));
+    r19i.x = bitcast<i32>(t720.x);
+    r19i.y = bitcast<i32>(t720.y);
+    r19i.z = bitcast<i32>(t720.z);
+    // 1107: max r0.z, r19.y, r19.x
+    let t721 = max(bitcast<f32>(r19i.y), bitcast<f32>(r19i.x));
+    r0i.z = bitcast<i32>(t721);
+    // 1108: max r0.z, r19.z, r0.z
+    let t722 = max(bitcast<f32>(r19i.z), bitcast<f32>(r0i.z));
+    r0i.z = bitcast<i32>(t722);
+    // 1109: mul r0.z, r0.z, r3.x
+    let t723 = bitcast<f32>(r0i.z) * bitcast<f32>(r3i.x);
+    r0i.z = bitcast<i32>(t723);
+    // 1110: max r0.z, r0.z, l(0.00000000e+00)
+    let t724 = max(bitcast<f32>(r0i.z), 0.0);
+    r0i.z = bitcast<i32>(t724);
+    // 1111: min r0.z, r0.z, l(2.00000000e+00)
+    let t725 = min(bitcast<f32>(r0i.z), 2.0);
+    r0i.z = bitcast<i32>(t725);
+    // 1112: mad r19.xyz, r27.xyzx, l(8.00000012e-01, 8.00000012e-01, 8.00000012e-01, 0.00000000e+00), l(1.99999988e-01, 1.99999988e-01, 1.99999988e-01, 0.00000000e+00)
+    let t726 = r27.xyz * vec3<f32>(0.8, 0.8, 0.8) + vec3<f32>(0.19999999, 0.19999999, 0.19999999);
+    r19i.x = bitcast<i32>(t726.x);
+    r19i.y = bitcast<i32>(t726.y);
+    r19i.z = bitcast<i32>(t726.z);
+    // 1113: add r0.z, r0.z, l(-1.00000000e+00)
+    let t727 = bitcast<f32>(r0i.z) + -1.0;
+    r0i.z = bitcast<i32>(t727);
+    // 1114: mad r0.z, r0.z, l(2.50000000e-01), l(5.00000000e-01)
+    let t728 = bitcast<f32>(r0i.z) * 0.25 + 0.5;
+    r0i.z = bitcast<i32>(t728);
+    // 1115: add r25.xyz, r18.xyzx, -r19.xyzx
+    let t729 = vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)) + (-vec3<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z)));
+    r25.x = t729.x;
+    r25.y = t729.y;
+    r25.z = t729.z;
+    // 1116: mad r19.xyz, r0.z, r25.xyzx, r19.xyzx
+    let t730 = vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z)) * r25.xyz + vec3<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z));
+    r19i.x = bitcast<i32>(t730.x);
+    r19i.y = bitcast<i32>(t730.y);
+    r19i.z = bitcast<i32>(t730.z);
+    // 1117: mad r9.xy, -r12.x, r9.xyxx, l(1.00000000e+00, 1.00000000e+00, 0.00000000e+00, 0.00000000e+00)
+    let t731 = (-r12.xx) * r9.xy + vec2<f32>(1.0, 1.0);
+    r9.x = t731.x;
+    r9.y = t731.y;
+    // 1118: mad r12.xy, r9.z, l(-9.99999940e-02, -2.50000000e-01, 0.00000000e+00, 0.00000000e+00), l(5.00000000e-01, -2.50000000e-01, 0.00000000e+00, 0.00000000e+00)
+    let t732 = r9.zz * vec2<f32>(-0.099999994, -0.25) + vec2<f32>(0.5, -0.25);
+    r12.x = t732.x;
+    r12.y = t732.y;
+    // 1119: add r0.z, -r12.x, l(1.00000000e+00)
+    let t733 = (-r12.x) + 1.0;
+    r0i.z = bitcast<i32>(t733);
+    // 1120: mad r7.xyz, r7.xyzx, r0.z, r12.x
+    let t734 = vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)) * vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z)) + r12.xxx;
+    r7.x = t734.x;
+    r7i.y = bitcast<i32>(t734.y);
+    r7i.z = bitcast<i32>(t734.z);
+    // 1121: dp3 r0.z, r7.xyzx, l(2.98999995e-01, 5.87000012e-01, 1.14000000e-01, 0.00000000e+00)
+    let t735 = dot(vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)), vec3<f32>(0.299, 0.587, 0.114));
+    r0i.z = bitcast<i32>(t735);
+    // 1122: add r25.xyz, -r7.xyzx, r0.z
+    let t736 = (-vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z))) + vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z));
+    r25.x = t736.x;
+    r25.y = t736.y;
+    r25.z = t736.z;
+    // 1123: mad_sat r7.xyz, r12.y, r25.xyzx, r7.xyzx
+    let t737 = saturate(r12.yyy * r25.xyz + vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)));
+    r7.x = t737.x;
+    r7i.y = bitcast<i32>(t737.y);
+    r7i.z = bitcast<i32>(t737.z);
+    // 1124: mul r0.z, r22.x, r8.w
+    let t738 = r22.x * bitcast<f32>(r8i.w);
+    r0i.z = bitcast<i32>(t738);
+    // 1125: mul r0.z, r10.x, r0.z
+    let t739 = r10.x * bitcast<f32>(r0i.z);
+    r0i.z = bitcast<i32>(t739);
+    // 1126: mul r5.z, r0.z, l(7.50000000e-01)
+    let t740 = bitcast<f32>(r0i.z) * 0.75;
+    r5i.z = bitcast<i32>(t740);
+    // 1127: mad r0.z, -r0.z, l(7.50000000e-01), l(1.00000000e+00)
+    let t741 = (-bitcast<f32>(r0i.z)) * 0.75 + 1.0;
+    r0i.z = bitcast<i32>(t741);
+    // 1128: add r7.w, r10.w, r9.w
+    r7.w = bitcast<f32>(r10i.w) + r9.w;
+    // 1129: min r7.w, r7.w, l(1.00000000e+00)
+    r7.w = min(r7.w, 1.0);
+    // 1130: add r7.w, r7.w, l(-1.00000000e+00)
+    r7.w = r7.w + -1.0;
+    // 1131: mad r5.y, r5.y, r7.w, l(1.00000000e+00)
+    let t742 = bitcast<f32>(r5i.y) * r7.w + 1.0;
+    r5i.y = bitcast<i32>(t742);
+    // 1132: mad r5.w, r5.w, l(-6.99999988e-01), l(1.00000000e+00)
+    let t743 = bitcast<f32>(r5i.w) * -0.7 + 1.0;
+    r5i.w = bitcast<i32>(t743);
+    // 1133: min r5.y, r5.w, r5.y
+    let t744 = min(bitcast<f32>(r5i.w), bitcast<f32>(r5i.y));
+    r5i.y = bitcast<i32>(t744);
+    // 1134: mul r5.y, r22.x, r5.y
+    let t745 = r22.x * bitcast<f32>(r5i.y);
+    r5i.y = bitcast<i32>(t745);
+    // 1135: add r12.xyw, -r19.xyxz, l(1.00000000e+00, 1.00000000e+00, 0.00000000e+00, 1.00000000e+00)
+    let t746 = (-vec3<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z))) + vec3<f32>(1.0, 1.0, 1.0);
+    r12.x = t746.x;
+    r12.y = t746.y;
+    r12i.w = bitcast<i32>(t746.z);
+    // 1136: mad r12.xyw, r5.y, r12.xyxw, r19.xyxz
+    let t747 = vec3<f32>(bitcast<f32>(r5i.y), bitcast<f32>(r5i.y), bitcast<f32>(r5i.y)) * vec3<f32>(r12.x, r12.y, bitcast<f32>(r12i.w)) + vec3<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z));
+    r12.x = t747.x;
+    r12.y = t747.y;
+    r12i.w = bitcast<i32>(t747.z);
+    // 1137: mov_sat r18.xyz, r18.xyzx
+    let t748 = saturate(vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)));
+    r18i.x = bitcast<i32>(t748.x);
+    r18i.y = bitcast<i32>(t748.y);
+    r18i.z = bitcast<i32>(t748.z);
+    // 1138: mov_sat r25.xyz, r8.xyzx
+    let t749 = saturate(r8.xyz);
+    r25.x = t749.x;
+    r25.y = t749.y;
+    r25.z = t749.z;
+    // 1139: add r8.xyz, r8.xyzx, -r25.xyzx
+    let t750 = r8.xyz + (-r25.xyz);
+    r8.x = t750.x;
+    r8.y = t750.y;
+    r8.z = t750.z;
+    // 1140: mad r8.xyz, r13.y, r8.xyzx, r25.xyzx
+    let t751 = vec3<f32>(bitcast<f32>(r13i.y), bitcast<f32>(r13i.y), bitcast<f32>(r13i.y)) * r8.xyz + r25.xyz;
+    r8.x = t751.x;
+    r8.y = t751.y;
+    r8.z = t751.z;
+    // 1141: max r5.y, r21.y, r21.x
+    let t752 = max(r21.y, r21.x);
+    r5i.y = bitcast<i32>(t752);
+    // 1142: max r5.y, r21.z, r5.y
+    let t753 = max(r21.z, bitcast<f32>(r5i.y));
+    r5i.y = bitcast<i32>(t753);
+    // 1143: min r5.yw, r5.y, l(0.00000000e+00, 1.00000000e+01, 0.00000000e+00, 7.00000000e+00)
+    let t754 = min(vec2<f32>(bitcast<f32>(r5i.y), bitcast<f32>(r5i.y)), vec2<f32>(10.0, 7.0));
+    r5i.y = bitcast<i32>(t754.x);
+    r5i.w = bitcast<i32>(t754.y);
+    // 1144: mad r8.xyz, r18.xyzx, r22.w, r8.xyzx
+    let t755 = vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)) * r22.www + r8.xyz;
+    r8.x = t755.x;
+    r8.y = t755.y;
+    r8.z = t755.z;
+    // 1145: dp3 r7.w, r8.xyzx, l(2.98999995e-01, 5.87000012e-01, 1.14000000e-01, 0.00000000e+00)
+    r7.w = dot(r8.xyz, vec3<f32>(0.299, 0.587, 0.114));
+    // 1146: add r5.y, r5.y, l(-1.00000000e+00)
+    let t756 = bitcast<f32>(r5i.y) + -1.0;
+    r5i.y = bitcast<i32>(t756);
+    // 1147: add r21.xyz, -r8.xyzx, r7.w
+    let t757 = (-r8.xyz) + r7.www;
+    r21.x = t757.x;
+    r21.y = t757.y;
+    r21.z = t757.z;
+    // 1148: mad r21.xyz, -r5.y, r21.xyzx, r8.xyzx
+    let t758 = (-vec3<f32>(bitcast<f32>(r5i.y), bitcast<f32>(r5i.y), bitcast<f32>(r5i.y))) * r21.xyz + r8.xyz;
+    r21.x = t758.x;
+    r21.y = t758.y;
+    r21.z = t758.z;
+    // 1149: add r25.xyz, -r24.xyzx, l(8.90005529e-01, 7.66020119e-01, 6.24307871e-01, 0.00000000e+00)
+    let t759 = (-r24.xyz) + vec3<f32>(0.8900055, 0.7660201, 0.6243079);
+    r25.x = t759.x;
+    r25.y = t759.y;
+    r25.z = t759.z;
+    // 1150: mad_sat r25.xyz, r5.x, r25.xyzx, r24.xyzx
+    let t760 = saturate(vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.x), bitcast<f32>(r5i.x)) * r25.xyz + r24.xyz);
+    r25.x = t760.x;
+    r25.y = t760.y;
+    r25.z = t760.z;
+    // 1151: min r3.x, r3.x, l(1.00000000e+00)
+    let t761 = min(bitcast<f32>(r3i.x), 1.0);
+    r3i.x = bitcast<i32>(t761);
+    // 1152: dp3 r5.x, r25.xyzx, l(2.98999995e-01, 5.87000012e-01, 1.14000000e-01, 0.00000000e+00)
+    let t762 = dot(r25.xyz, vec3<f32>(0.299, 0.587, 0.114));
+    r5i.x = bitcast<i32>(t762);
+    // 1153: add r27.xyz, -r25.xyzx, r5.x
+    let t763 = (-r25.xyz) + vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.x), bitcast<f32>(r5i.x));
+    r27.x = t763.x;
+    r27.y = t763.y;
+    r27.z = t763.z;
+    // 1154: mad r25.xyz, r3.x, r27.xyzx, r25.xyzx
+    let t764 = vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.x), bitcast<f32>(r3i.x)) * r27.xyz + r25.xyz;
+    r25.x = t764.x;
+    r25.y = t764.y;
+    r25.z = t764.z;
+    // 1155: dp2 r3.x, l(2.00000003e-01, 4.00000006e-01, 0.00000000e+00, 0.00000000e+00), r3.ywyy
+    let t765 = dot(vec2<f32>(0.2, 0.4), vec2<f32>(bitcast<f32>(r3i.y), bitcast<f32>(r3i.w)));
+    r3i.x = bitcast<i32>(t765);
+    // 1156: add r5.x, r18.w, r5.w
+    let t766 = bitcast<f32>(r18i.w) + bitcast<f32>(r5i.w);
+    r5i.x = bitcast<i32>(t766);
+    // 1157: add r3.x, r3.x, r5.x
+    let t767 = bitcast<f32>(r3i.x) + bitcast<f32>(r5i.x);
+    r3i.x = bitcast<i32>(t767);
+    // 1158: add r3.x, r3.x, l(-8.00000012e-01)
+    let t768 = bitcast<f32>(r3i.x) + -0.8;
+    r3i.x = bitcast<i32>(t768);
+    // 1159: mad r3.x, r3.x, l(-1.61290333e-01), l(1.00000000e+00)
+    let t769 = bitcast<f32>(r3i.x) * -0.16129033 + 1.0;
+    r3i.x = bitcast<i32>(t769);
+    // 1160: max r3.x, r3.x, l(3.30000013e-01)
+    let t770 = max(bitcast<f32>(r3i.x), 0.33);
+    r3i.x = bitcast<i32>(t770);
+    // 1161: min r3.x, r3.x, l(1.00000000e+00)
+    let t771 = min(bitcast<f32>(r3i.x), 1.0);
+    r3i.x = bitcast<i32>(t771);
+    // 1162: dp3 r3.y, r3.yzwy, l(8.00000012e-01, 1.00000000e+00, 6.00000024e-01, 0.00000000e+00)
+    let t772 = dot(vec3<f32>(bitcast<f32>(r3i.y), bitcast<f32>(r3i.z), bitcast<f32>(r3i.w)), vec3<f32>(0.8, 1.0, 0.6));
+    r3i.y = bitcast<i32>(t772);
+    // 1163: add r5.xyw, r18.xyxz, r25.xyxz
+    let t773 = vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)) + r25.xyz;
+    r5i.x = bitcast<i32>(t773.x);
+    r5i.y = bitcast<i32>(t773.y);
+    r5i.w = bitcast<i32>(t773.z);
+    // 1164: mul_sat r3.xzw, r3.x, r5.xxyw
+    let t774 = saturate(vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.x), bitcast<f32>(r3i.x)) * vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y), bitcast<f32>(r5i.w)));
+    r3i.x = bitcast<i32>(t774.x);
+    r3i.z = bitcast<i32>(t774.y);
+    r3i.w = bitcast<i32>(t774.z);
+    // 1165: mul r5.x, r18.w, r22.x
+    let t775 = bitcast<f32>(r18i.w) * r22.x;
+    r5i.x = bitcast<i32>(t775);
+    // 1166: mul_sat r3.y, r3.y, r5.x
+    let t776 = saturate(bitcast<f32>(r3i.y) * bitcast<f32>(r5i.x));
+    r3i.y = bitcast<i32>(t776);
+    // 1167: add r5.xyw, -r3.xzxw, r23.xyxz
+    let t777 = (-vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.z), bitcast<f32>(r3i.w))) + r23.xyz;
+    r5i.x = bitcast<i32>(t777.x);
+    r5i.y = bitcast<i32>(t777.y);
+    r5i.w = bitcast<i32>(t777.z);
+    // 1168: mad r3.xyw, r3.y, r5.ywyx, r3.zwzx
+    let t778 = vec3<f32>(bitcast<f32>(r3i.y), bitcast<f32>(r3i.y), bitcast<f32>(r3i.y)) * vec3<f32>(bitcast<f32>(r5i.y), bitcast<f32>(r5i.w), bitcast<f32>(r5i.x)) + vec3<f32>(bitcast<f32>(r3i.z), bitcast<f32>(r3i.w), bitcast<f32>(r3i.x));
+    r3i.x = bitcast<i32>(t778.x);
+    r3i.y = bitcast<i32>(t778.y);
+    r3i.w = bitcast<i32>(t778.z);
+    // 1169: ge r5.x, r3.x, r3.y
+    r5i.x = select(i32(0i), i32(-1i), bitcast<f32>(r3i.x) >= bitcast<f32>(r3i.y));
+    // 1170: and r5.x, r5.x, l(1065353216)
+    r5i.x = r5i.x & 1065353216i;
+    // 1171: mov r18.xy, r3.yxyy
+    let t779 = r3i.yx;
+    r18i.x = t779.x;
+    r18i.y = t779.y;
+    // 1172: mov r18.zw, l(0, 0, -1.00000000e+00, 6.66666687e-01)
+    let t780 = vec2<i32>(bitcast<i32>(-1.0), bitcast<i32>(0.6666667));
+    r18i.z = t780.x;
+    r18i.w = t780.y;
+    // 1173: add r25.xy, r3.xyxx, -r18.xyxx
+    let t781 = vec2<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y)) + (-vec2<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y)));
+    r25.x = t781.x;
+    r25.y = t781.y;
+    // 1174: mov r25.zw, l(0, 0, 1.00000000e+00, -1.00000000e+00)
+    let t782 = vec2<f32>(1.0, -1.0);
+    r25.z = t782.x;
+    r25.w = t782.y;
+    // 1175: mad r18.xyzw, r5.x, r25.xyzw, r18.xyzw
+    let t783 = vec4<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.x), bitcast<f32>(r5i.x), bitcast<f32>(r5i.x)) * r25.xyzw + vec4<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z), bitcast<f32>(r18i.w));
+    r18i.x = bitcast<i32>(t783.x);
+    r18i.y = bitcast<i32>(t783.y);
+    r18i.z = bitcast<i32>(t783.z);
+    r18i.w = bitcast<i32>(t783.w);
+    // 1176: ge r5.x, r3.w, r18.x
+    r5i.x = select(i32(0i), i32(-1i), bitcast<f32>(r3i.w) >= bitcast<f32>(r18i.x));
+    // 1177: and r5.x, r5.x, l(1065353216)
+    r5i.x = r5i.x & 1065353216i;
+    // 1178: mov r3.xyz, r18.xywx
+    let t784 = r18i.xyw;
+    r3i.x = t784.x;
+    r3i.y = t784.y;
+    r3i.z = t784.z;
+    // 1179: mov r18.xyw, r3.wywx
+    let t785 = r3i.wyx;
+    r18i.x = t785.x;
+    r18i.y = t785.y;
+    r18i.w = t785.z;
+    // 1180: add r18.xyzw, -r3.xyzw, r18.xyzw
+    let t786 = (-vec4<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z), bitcast<f32>(r3i.w))) + vec4<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z), bitcast<f32>(r18i.w));
+    r18i.x = bitcast<i32>(t786.x);
+    r18i.y = bitcast<i32>(t786.y);
+    r18i.z = bitcast<i32>(t786.z);
+    r18i.w = bitcast<i32>(t786.w);
+    // 1181: mad r3.xyzw, r5.x, r18.xyzw, r3.xyzw
+    let t787 = vec4<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.x), bitcast<f32>(r5i.x), bitcast<f32>(r5i.x)) * vec4<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z), bitcast<f32>(r18i.w)) + vec4<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z), bitcast<f32>(r3i.w));
+    r3i.x = bitcast<i32>(t787.x);
+    r3i.y = bitcast<i32>(t787.y);
+    r3i.z = bitcast<i32>(t787.z);
+    r3i.w = bitcast<i32>(t787.w);
+    // 1182: min r5.x, r3.y, r3.w
+    let t788 = min(bitcast<f32>(r3i.y), bitcast<f32>(r3i.w));
+    r5i.x = bitcast<i32>(t788);
+    // 1183: add r5.x, r3.x, -r5.x
+    let t789 = bitcast<f32>(r3i.x) + (-bitcast<f32>(r5i.x));
+    r5i.x = bitcast<i32>(t789);
+    // 1184: add r3.y, -r3.y, r3.w
+    let t790 = (-bitcast<f32>(r3i.y)) + bitcast<f32>(r3i.w);
+    r3i.y = bitcast<i32>(t790);
+    // 1185: mad r3.w, r5.x, l(6.00000000e+00), l(1.00000001e-10)
+    let t791 = bitcast<f32>(r5i.x) * 6.0 + 1.0e-10;
+    r3i.w = bitcast<i32>(t791);
+    // 1186: div r3.y, r3.y, r3.w
+    let t792 = bitcast<f32>(r3i.y) / bitcast<f32>(r3i.w);
+    r3i.y = bitcast<i32>(t792);
+    // 1187: add r3.y, r3.y, r3.z
+    let t793 = bitcast<f32>(r3i.y) + bitcast<f32>(r3i.z);
+    r3i.y = bitcast<i32>(t793);
+    // 1188: add r3.z, r3.x, l(1.00000001e-10)
+    let t794 = bitcast<f32>(r3i.x) + 1.0e-10;
+    r3i.z = bitcast<i32>(t794);
+    // 1189: div r3.z, r5.x, r3.z
+    let t795 = bitcast<f32>(r5i.x) / bitcast<f32>(r3i.z);
+    r3i.z = bitcast<i32>(t795);
+    // 1190: ge r3.w, r8.y, r8.z
+    r3i.w = select(i32(0i), i32(-1i), r8.y >= r8.z);
+    // 1191: and r3.w, r3.w, l(1065353216)
+    r3i.w = r3i.w & 1065353216i;
+    // 1192: add r5.x, -r8.z, r8.y
+    let t796 = (-r8.z) + r8.y;
+    r5i.x = bitcast<i32>(t796);
+    // 1193: mad r3.w, r3.w, r5.x, r8.z
+    let t797 = bitcast<f32>(r3i.w) * bitcast<f32>(r5i.x) + r8.z;
+    r3i.w = bitcast<i32>(t797);
+    // 1194: ge r5.x, r8.x, r3.w
+    r5i.x = select(i32(0i), i32(-1i), r8.x >= bitcast<f32>(r3i.w));
+    // 1195: and r5.x, r5.x, l(1065353216)
+    r5i.x = r5i.x & 1065353216i;
+    // 1196: add r5.y, -r3.w, r8.x
+    let t798 = (-bitcast<f32>(r3i.w)) + r8.x;
+    r5i.y = bitcast<i32>(t798);
+    // 1197: mad r3.w, r5.x, r5.y, r3.w
+    let t799 = bitcast<f32>(r5i.x) * bitcast<f32>(r5i.y) + bitcast<f32>(r3i.w);
+    r3i.w = bitcast<i32>(t799);
+    // 1198: min r3.x, r3.x, r3.w
+    let t800 = min(bitcast<f32>(r3i.x), bitcast<f32>(r3i.w));
+    r3i.x = bitcast<i32>(t800);
+    // 1199: add r5.xyw, |r3.y|, l(1.00000000e+00, 6.66666687e-01, 0.00000000e+00, 3.33333343e-01)
+    let t801 = abs(vec3<f32>(bitcast<f32>(r3i.y), bitcast<f32>(r3i.y), bitcast<f32>(r3i.y))) + vec3<f32>(1.0, 0.6666667, 0.33333334);
+    r5i.x = bitcast<i32>(t801.x);
+    r5i.y = bitcast<i32>(t801.y);
+    r5i.w = bitcast<i32>(t801.z);
+    // 1200: frc r5.xyw, r5.xyxw
+    let t802 = fract(vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y), bitcast<f32>(r5i.w)));
+    r5i.x = bitcast<i32>(t802.x);
+    r5i.y = bitcast<i32>(t802.y);
+    r5i.w = bitcast<i32>(t802.z);
+    // 1201: mad r5.xyw, r5.xyxw, l(6.00000000e+00, 6.00000000e+00, 0.00000000e+00, 6.00000000e+00), l(-3.00000000e+00, -3.00000000e+00, 0.00000000e+00, -3.00000000e+00)
+    let t803 = vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y), bitcast<f32>(r5i.w)) * vec3<f32>(6.0, 6.0, 6.0) + vec3<f32>(-3.0, -3.0, -3.0);
+    r5i.x = bitcast<i32>(t803.x);
+    r5i.y = bitcast<i32>(t803.y);
+    r5i.w = bitcast<i32>(t803.z);
+    // 1202: add_sat r5.xyw, |r5.xyxw|, l(-1.00000000e+00, -1.00000000e+00, 0.00000000e+00, -1.00000000e+00)
+    let t804 = saturate(abs(vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y), bitcast<f32>(r5i.w))) + vec3<f32>(-1.0, -1.0, -1.0));
+    r5i.x = bitcast<i32>(t804.x);
+    r5i.y = bitcast<i32>(t804.y);
+    r5i.w = bitcast<i32>(t804.z);
+    // 1203: add r5.xyw, r5.xyxw, l(-1.00000000e+00, -1.00000000e+00, 0.00000000e+00, -1.00000000e+00)
+    let t805 = vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y), bitcast<f32>(r5i.w)) + vec3<f32>(-1.0, -1.0, -1.0);
+    r5i.x = bitcast<i32>(t805.x);
+    r5i.y = bitcast<i32>(t805.y);
+    r5i.w = bitcast<i32>(t805.z);
+    // 1204: mad r3.yzw, r3.z, r5.xxyw, l(0.00000000e+00, 1.00000000e+00, 1.00000000e+00, 1.00000000e+00)
+    let t806 = vec3<f32>(bitcast<f32>(r3i.z), bitcast<f32>(r3i.z), bitcast<f32>(r3i.z)) * vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y), bitcast<f32>(r5i.w)) + vec3<f32>(1.0, 1.0, 1.0);
+    r3i.y = bitcast<i32>(t806.x);
+    r3i.z = bitcast<i32>(t806.y);
+    r3i.w = bitcast<i32>(t806.z);
+    // 1205: min r1.w, r1.w, l(1.00000000e+00)
+    let t807 = min(bitcast<f32>(r1i.w), 1.0);
+    r1i.w = bitcast<i32>(t807);
+    // 1206: mul r5.x, r14.w, l(5.00000000e-01)
+    let t808 = bitcast<f32>(r14i.w) * 0.5;
+    r5i.x = bitcast<i32>(t808);
+    // 1207: max r5.x, r5.x, l(0.00000000e+00)
+    let t809 = max(bitcast<f32>(r5i.x), 0.0);
+    r5i.x = bitcast<i32>(t809);
+    // 1208: min r5.x, r5.x, l(5.00000000e-01)
+    let t810 = min(bitcast<f32>(r5i.x), 0.5);
+    r5i.x = bitcast<i32>(t810);
+    // 1209: mad_sat r5.y, r12.z, l(-5.00000000e-01), l(1.00000000e+00)
+    let t811 = saturate(r12.z * -0.5 + 1.0);
+    r5i.y = bitcast<i32>(t811);
+    // 1210: add r1.w, r1.w, -r5.y
+    let t812 = bitcast<f32>(r1i.w) + (-bitcast<f32>(r5i.y));
+    r1i.w = bitcast<i32>(t812);
+    // 1211: mad_sat r1.w, r5.x, r1.w, r5.y
+    let t813 = saturate(bitcast<f32>(r5i.x) * bitcast<f32>(r1i.w) + bitcast<f32>(r5i.y));
+    r1i.w = bitcast<i32>(t813);
+    // 1212: mov_sat r14.w, r14.w
+    let t814 = saturate(bitcast<f32>(r14i.w));
+    r14i.w = bitcast<i32>(t814);
+    // 1213: mul r5.x, r13.x, r14.w
+    let t815 = bitcast<f32>(r13i.x) * bitcast<f32>(r14i.w);
+    r5i.x = bitcast<i32>(t815);
+    // 1214: max r1.w, r1.w, r5.x
+    let t816 = max(bitcast<f32>(r1i.w), bitcast<f32>(r5i.x));
+    r1i.w = bitcast<i32>(t816);
+    // 1215: mad r3.xyz, r3.x, r3.yzwy, -r21.xyzx
+    let t817 = vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.x), bitcast<f32>(r3i.x)) * vec3<f32>(bitcast<f32>(r3i.y), bitcast<f32>(r3i.z), bitcast<f32>(r3i.w)) + (-r21.xyz);
+    r3i.x = bitcast<i32>(t817.x);
+    r3i.y = bitcast<i32>(t817.y);
+    r3i.z = bitcast<i32>(t817.z);
+    // 1216: mad r3.xyz, r1.w, r3.xyzx, r21.xyzx
+    let t818 = vec3<f32>(bitcast<f32>(r1i.w), bitcast<f32>(r1i.w), bitcast<f32>(r1i.w)) * vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z)) + r21.xyz;
+    r3i.x = bitcast<i32>(t818.x);
+    r3i.y = bitcast<i32>(t818.y);
+    r3i.z = bitcast<i32>(t818.z);
+    // 1217: mad r1.w, r13.w, l(-5.00000000e-01), l(1.00000000e+00)
+    let t819 = bitcast<f32>(r13i.w) * -0.5 + 1.0;
+    r1i.w = bitcast<i32>(t819);
+    // 1218: add_sat r3.w, r13.z, l(2.00000003e-01)
+    let t820 = saturate(bitcast<f32>(r13i.z) + 0.2);
+    r3i.w = bitcast<i32>(t820);
+    // 1219: add r3.w, r1.w, r3.w
+    let t821 = bitcast<f32>(r1i.w) + bitcast<f32>(r3i.w);
+    r3i.w = bitcast<i32>(t821);
+    // 1220: mul r3.w, r3.w, l(-4.00000006e-01)
+    let t822 = bitcast<f32>(r3i.w) * -0.4;
+    r3i.w = bitcast<i32>(t822);
+    // 1221: add r1.w, r1.w, r1.w
+    let t823 = bitcast<f32>(r1i.w) + bitcast<f32>(r1i.w);
+    r1i.w = bitcast<i32>(t823);
+    // 1222: div r1.w, r3.w, r1.w
+    let t824 = bitcast<f32>(r3i.w) / bitcast<f32>(r1i.w);
+    r1i.w = bitcast<i32>(t824);
+    // 1223: add_sat r1.w, r1.w, l(4.00000006e-01)
+    let t825 = saturate(bitcast<f32>(r1i.w) + 0.4);
+    r1i.w = bitcast<i32>(t825);
+    // 1224: mul r1.w, r22.z, r1.w
+    let t826 = r22.z * bitcast<f32>(r1i.w);
+    r1i.w = bitcast<i32>(t826);
+    // 1225: mul r1.w, r16.w, r1.w
+    let t827 = bitcast<f32>(r16i.w) * bitcast<f32>(r1i.w);
+    r1i.w = bitcast<i32>(t827);
+    // 1226: mul r1.w, r10.x, r1.w
+    let t828 = r10.x * bitcast<f32>(r1i.w);
+    r1i.w = bitcast<i32>(t828);
+    // 1227: mul r1.w, r4.w, r1.w
+    let t829 = r4.w * bitcast<f32>(r1i.w);
+    r1i.w = bitcast<i32>(t829);
+    // 1228: mul r3.w, r0.w, r1.w
+    let t830 = bitcast<f32>(r0i.w) * bitcast<f32>(r1i.w);
+    r3i.w = bitcast<i32>(t830);
+    // 1229: mad r5.xyw, r23.xyxz, r14.x, r9.x
+    let t831 = r23.xyz * r14.xxx + r9.xxx;
+    r5i.x = bitcast<i32>(t831.x);
+    r5i.y = bitcast<i32>(t831.y);
+    r5i.w = bitcast<i32>(t831.z);
+    // 1230: mad r8.xyz, r19.xyzx, r14.y, r9.y
+    let t832 = vec3<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z)) * r14.yyy + r9.yyy;
+    r8.x = t832.x;
+    r8.y = t832.y;
+    r8.z = t832.z;
+    // 1231: mul r5.xyw, r5.xyxw, r8.xyxz
+    let t833 = vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y), bitcast<f32>(r5i.w)) * r8.xyz;
+    r5i.x = bitcast<i32>(t833.x);
+    r5i.y = bitcast<i32>(t833.y);
+    r5i.w = bitcast<i32>(t833.z);
+    // 1232: mad r7.xyz, r7.xyzx, r5.z, r0.z
+    let t834 = vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)) * vec3<f32>(bitcast<f32>(r5i.z), bitcast<f32>(r5i.z), bitcast<f32>(r5i.z)) + vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z));
+    r7.x = t834.x;
+    r7i.y = bitcast<i32>(t834.y);
+    r7i.z = bitcast<i32>(t834.z);
+    // 1233: mul r5.xyz, r5.xywx, r7.xyzx
+    let t835 = vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y), bitcast<f32>(r5i.w)) * vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z));
+    r5i.x = bitcast<i32>(t835.x);
+    r5i.y = bitcast<i32>(t835.y);
+    r5i.z = bitcast<i32>(t835.z);
+    // 1234: mul r5.xyz, r12.xywx, r5.xyzx
+    let t836 = vec3<f32>(r12.x, r12.y, bitcast<f32>(r12i.w)) * vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y), bitcast<f32>(r5i.z));
+    r5i.x = bitcast<i32>(t836.x);
+    r5i.y = bitcast<i32>(t836.y);
+    r5i.z = bitcast<i32>(t836.z);
+    // 1235: mad r3.xyz, r5.xyzx, r3.xyzx, r26.xyzx
+    let t837 = vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y), bitcast<f32>(r5i.z)) * vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z)) + r26.xyz;
+    r3i.x = bitcast<i32>(t837.x);
+    r3i.y = bitcast<i32>(t837.y);
+    r3i.z = bitcast<i32>(t837.z);
+    // 1236: lt r0.z, l(5.00000000e-01), r3.w
+    r0i.z = select(i32(0i), i32(-1i), 0.5 < bitcast<f32>(r3i.w));
+    // 1237: mad r0.w, r1.w, r0.w, l(-5.00000000e-01)
+    let t838 = bitcast<f32>(r1i.w) * bitcast<f32>(r0i.w) + -0.5;
+    r0i.w = bitcast<i32>(t838);
+    // 1238: mad r0.w, -r0.w, l(2.00000000e+00), l(1.00000000e+00)
+    let t839 = (-bitcast<f32>(r0i.w)) * 2.0 + 1.0;
+    r0i.w = bitcast<i32>(t839);
+    // 1239: add r5.xyz, -r24.xyzx, l(1.00000000e+00, 1.00000000e+00, 1.00000000e+00, 0.00000000e+00)
+    let t840 = (-r24.xyz) + vec3<f32>(1.0, 1.0, 1.0);
+    r5i.x = bitcast<i32>(t840.x);
+    r5i.y = bitcast<i32>(t840.y);
+    r5i.z = bitcast<i32>(t840.z);
+    // 1240: mad r5.xyz, -r0.w, r5.xyzx, l(1.00000000e+00, 1.00000000e+00, 1.00000000e+00, 0.00000000e+00)
+    let t841 = (-vec3<f32>(bitcast<f32>(r0i.w), bitcast<f32>(r0i.w), bitcast<f32>(r0i.w))) * vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y), bitcast<f32>(r5i.z)) + vec3<f32>(1.0, 1.0, 1.0);
+    r5i.x = bitcast<i32>(t841.x);
+    r5i.y = bitcast<i32>(t841.y);
+    r5i.z = bitcast<i32>(t841.z);
+    // 1241: add r0.w, r3.w, r3.w
+    let t842 = bitcast<f32>(r3i.w) + bitcast<f32>(r3i.w);
+    r0i.w = bitcast<i32>(t842);
+    // 1242: mul r7.xyz, r24.xyzx, r0.w
+    let t843 = r24.xyz * vec3<f32>(bitcast<f32>(r0i.w), bitcast<f32>(r0i.w), bitcast<f32>(r0i.w));
+    r7.x = t843.x;
+    r7i.y = bitcast<i32>(t843.y);
+    r7i.z = bitcast<i32>(t843.z);
+    // 1243: movc_sat r5.xyz, r0.z, r5.xyzx, r7.xyzx
+    let t844 = saturate(select(vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)), vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y), bitcast<f32>(r5i.z)), (r0i.zzz != vec3<i32>(0i))));
+    r5i.x = bitcast<i32>(t844.x);
+    r5i.y = bitcast<i32>(t844.y);
+    r5i.z = bitcast<i32>(t844.z);
+    // 1244: mad r3.xyz, r20.xzwx, r3.xyzx, r5.xyzx
+    let t845 = vec3<f32>(bitcast<f32>(r20i.x), bitcast<f32>(r20i.z), r20.w) * vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z)) + vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y), bitcast<f32>(r5i.z));
+    r3i.x = bitcast<i32>(t845.x);
+    r3i.y = bitcast<i32>(t845.y);
+    r3i.z = bitcast<i32>(t845.z);
+    // 1245: add r3.xyz, r3.xyzx, r11.xyzx
+    let t846 = vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z)) + vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z));
+    r3i.x = bitcast<i32>(t846.x);
+    r3i.y = bitcast<i32>(t846.y);
+    r3i.z = bitcast<i32>(t846.z);
+    // 1246: mad r0.z, r2.w, l(1.50000036e-01), l(9.49999988e-01)
+    let t847 = bitcast<f32>(r2i.w) * 0.15000004 + 0.95;
+    r0i.z = bitcast<i32>(t847);
+    // 1247: min r0.w, r10.w, l(1.00000000e+00)
+    let t848 = min(bitcast<f32>(r10i.w), 1.0);
+    r0i.w = bitcast<i32>(t848);
+    // 1248: max r0.z, r0.w, r0.z
+    let t849 = max(bitcast<f32>(r0i.w), bitcast<f32>(r0i.z));
+    r0i.z = bitcast<i32>(t849);
+    // 1249: max r3.xyz, r3.xyzx, l(0.00000000e+00, 0.00000000e+00, 0.00000000e+00, 0.00000000e+00)
+    let t850 = max(vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z)), vec3<f32>(0.0, 0.0, 0.0));
+    r3i.x = bitcast<i32>(t850.x);
+    r3i.y = bitcast<i32>(t850.y);
+    r3i.z = bitcast<i32>(t850.z);
+    // 1250: min r3.xyz, r0.z, r3.xyzx
+    let t851 = min(vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z)), vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z)));
+    r3i.x = bitcast<i32>(t851.x);
+    r3i.y = bitcast<i32>(t851.y);
+    r3i.z = bitcast<i32>(t851.z);
+    // 1251: mad r2.xyz, r4.xyzx, l(2.58205593e-01, 2.58205593e-01, 2.58205593e-01, 0.00000000e+00), r2.xyzx
+    let t852 = r4.xyz * vec3<f32>(0.2582056, 0.2582056, 0.2582056) + r2.xyz;
+    r2.x = t852.x;
+    r2.y = t852.y;
+    r2.z = t852.z;
+    // 1252: dp3 r0.z, r2.xyzx, r2.xyzx
+    let t853 = dot(r2.xyz, r2.xyz);
+    r0i.z = bitcast<i32>(t853);
+    // 1253: max r0.z, r0.z, l(1.17549435e-38)
+    let t854 = max(bitcast<f32>(r0i.z), 1.1754944e-38);
+    r0i.z = bitcast<i32>(t854);
+    // 1254: rsq r0.z, r0.z
+    let t855 = inverseSqrt(bitcast<f32>(r0i.z));
+    r0i.z = bitcast<i32>(t855);
+    // 1255: mul r2.xyz, r0.z, r2.xyzx
+    let t856 = vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z)) * r2.xyz;
+    r2.x = t856.x;
+    r2.y = t856.y;
+    r2.z = t856.z;
+    // 1256: dp3 r0.z, -r2.xyzx, r1.xyzx
+    let t857 = dot((-r2.xyz), vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y), bitcast<f32>(r1i.z)));
+    r0i.z = bitcast<i32>(t857);
+    // 1257: max r0.w, r6.y, l(9.99999978e-03)
+    let t858 = max(r6.y, 0.01);
+    r0i.w = bitcast<i32>(t858);
+    // 1258: min r0.w, r0.w, l(1.00000000e+00)
+    let t859 = min(bitcast<f32>(r0i.w), 1.0);
+    r0i.w = bitcast<i32>(t859);
+    // 1259: dp3 r1.w, cb0[7].xyzx, l(2.98999995e-01, 5.87000012e-01, 1.14000000e-01, 0.00000000e+00)
+    let t860 = dot(ac_light_color().xyz, vec3<f32>(0.299, 0.587, 0.114));
+    r1i.w = bitcast<i32>(t860);
+    // 1260: add r2.xyz, r1.w, -cb0[7].xyzx
+    let t861 = vec3<f32>(bitcast<f32>(r1i.w), bitcast<f32>(r1i.w), bitcast<f32>(r1i.w)) + (-ac_light_color().xyz);
+    r2.x = t861.x;
+    r2.y = t861.y;
+    r2.z = t861.z;
+    // 1261: mad_sat r2.xyz, r2.xyzx, l(-5.00000000e-01, -5.00000000e-01, -5.00000000e-01, 0.00000000e+00), cb0[7].xyzx
+    let t862 = saturate(r2.xyz * vec3<f32>(-0.5, -0.5, -0.5) + ac_light_color().xyz);
+    r2.x = t862.x;
+    r2.y = t862.y;
+    r2.z = t862.z;
+    // 1262: mad r5.xyz, r6.xzwx, l(5.50000012e-01, 5.50000012e-01, 5.50000012e-01, 0.00000000e+00), l(2.00000003e-01, 2.00000003e-01, 2.00000003e-01, 0.00000000e+00)
+    let t863 = vec3<f32>(bitcast<f32>(r6i.x), bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)) * vec3<f32>(0.55, 0.55, 0.55) + vec3<f32>(0.2, 0.2, 0.2);
+    r5i.x = bitcast<i32>(t863.x);
+    r5i.y = bitcast<i32>(t863.y);
+    r5i.z = bitcast<i32>(t863.z);
+    // 1263: dp3 r1.w, r5.xyzx, l(2.98999995e-01, 5.87000012e-01, 1.14000000e-01, 0.00000000e+00)
+    let t864 = dot(vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y), bitcast<f32>(r5i.z)), vec3<f32>(0.299, 0.587, 0.114));
+    r1i.w = bitcast<i32>(t864);
+    // 1264: add r6.xzw, -r5.xxyz, r1.w
+    let t865 = (-vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y), bitcast<f32>(r5i.z))) + vec3<f32>(bitcast<f32>(r1i.w), bitcast<f32>(r1i.w), bitcast<f32>(r1i.w));
+    r6i.x = bitcast<i32>(t865.x);
+    r6i.z = bitcast<i32>(t865.y);
+    r6i.w = bitcast<i32>(t865.z);
+    // 1265: mad_sat r5.xyz, r6.xzwx, l(-3.00000000e+00, -3.00000000e+00, -3.00000000e+00, 0.00000000e+00), r5.xyzx
+    let t866 = saturate(vec3<f32>(bitcast<f32>(r6i.x), bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)) * vec3<f32>(-3.0, -3.0, -3.0) + vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y), bitcast<f32>(r5i.z)));
+    r5i.x = bitcast<i32>(t866.x);
+    r5i.y = bitcast<i32>(t866.y);
+    r5i.z = bitcast<i32>(t866.z);
+    // 1266: dp3 r1.w, v11.xyzx, r1.xyzx
+    let t867 = dot(v11.xyz, vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y), bitcast<f32>(r1i.z)));
+    r1i.w = bitcast<i32>(t867);
+    // 1267: dp3 r1.x, r4.xyzx, r1.xyzx
+    let t868 = dot(r4.xyz, vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y), bitcast<f32>(r1i.z)));
+    r1i.x = bitcast<i32>(t868);
+    // 1268: mul r4.x, cb4[25].z, l(1.00001001e+00)
+    r4.x = m.color2.z * 1.00001;
+    // 1269: mad r1.y, cb4[25].w, l(8.00000012e-01), l(2.00000003e-01)
+    let t869 = m.color2.w * 0.8 + 0.2;
+    r1i.y = bitcast<i32>(t869);
+    // 1270: mad r4.yzw, -r15.xxyz, r16.xxyz, cb4[21].xxyz
+    let t870 = (-r15.xyz) * vec3<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y), bitcast<f32>(r16i.z)) + m.ext[21].xyz;
+    r4.y = t870.x;
+    r4.z = t870.y;
+    r4.w = t870.z;
+    // 1271: mad r4.yzw, r1.y, r4.yyzw, r17.xxyw
+    let t871 = vec3<f32>(bitcast<f32>(r1i.y), bitcast<f32>(r1i.y), bitcast<f32>(r1i.y)) * r4.yzw + r17.xyw;
+    r4.y = t871.x;
+    r4.z = t871.y;
+    r4.w = t871.z;
+    // 1272: max r4.yzw, r4.yyzw, l(0.00000000e+00, 0.00000000e+00, 0.00000000e+00, 0.00000000e+00)
+    let t872 = max(r4.yzw, vec3<f32>(0.0, 0.0, 0.0));
+    r4.y = t872.x;
+    r4.z = t872.y;
+    r4.w = t872.z;
+    // 1273: min r4.yzw, r4.yyzw, l(0.00000000e+00, 9.49999988e-01, 9.49999988e-01, 9.49999988e-01)
+    let t873 = min(r4.yzw, vec3<f32>(0.95, 0.95, 0.95));
+    r4.y = t873.x;
+    r4.z = t873.y;
+    r4.w = t873.z;
+    // 1274: mad r0.z, r0.w, l(5.00000000e-01), r0.z
+    let t874 = bitcast<f32>(r0i.w) * 0.5 + bitcast<f32>(r0i.z);
+    r0i.z = bitcast<i32>(t874);
+    // 1275: mul r0.z, r6.y, r0.z
+    let t875 = r6.y * bitcast<f32>(r0i.z);
+    r0i.z = bitcast<i32>(t875);
+    // 1276: div_sat r0.z, r0.z, r0.w
+    let t876 = saturate(bitcast<f32>(r0i.z) / bitcast<f32>(r0i.w));
+    r0i.z = bitcast<i32>(t876);
+    // 1277: mul r2.xyz, r2.xyzx, r0.z
+    let t877 = r2.xyz * vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z));
+    r2.x = t877.x;
+    r2.y = t877.y;
+    r2.z = t877.z;
+    // 1278: mul r2.xyz, r5.xyzx, r2.xyzx
+    let t878 = vec3<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y), bitcast<f32>(r5i.z)) * r2.xyz;
+    r2.x = t878.x;
+    r2.y = t878.y;
+    r2.z = t878.z;
+    // 1279: max r0.z, r1.x, r1.w
+    let t879 = max(bitcast<f32>(r1i.x), bitcast<f32>(r1i.w));
+    r0i.z = bitcast<i32>(t879);
+    // 1280: add r0.z, r0.w, r0.z
+    let t880 = bitcast<f32>(r0i.w) + bitcast<f32>(r0i.z);
+    r0i.z = bitcast<i32>(t880);
+    // 1281: add r0.w, r0.w, r0.w
+    let t881 = bitcast<f32>(r0i.w) + bitcast<f32>(r0i.w);
+    r0i.w = bitcast<i32>(t881);
+    // 1282: div r0.z, -r0.z, r0.w
+    let t882 = (-bitcast<f32>(r0i.z)) / bitcast<f32>(r0i.w);
+    r0i.z = bitcast<i32>(t882);
+    // 1283: add_sat r0.z, r0.z, l(1.00000000e+00)
+    let t883 = saturate(bitcast<f32>(r0i.z) + 1.0);
+    r0i.z = bitcast<i32>(t883);
+    // 1284: mul r0.z, r0.z, r10.z
+    let t884 = bitcast<f32>(r0i.z) * r10.z;
+    r0i.z = bitcast<i32>(t884);
+    // 1285: mad r1.xyz, r2.xyzx, r0.z, r3.xyzx
+    let t885 = r2.xyz * vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z)) + vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z));
+    r1i.x = bitcast<i32>(t885.x);
+    r1i.y = bitcast<i32>(t885.y);
+    r1i.z = bitcast<i32>(t885.z);
+    // 1286: max r0.z, r17.z, r10.y
+    let t886 = max(r17.z, r10.y);
+    r0i.z = bitcast<i32>(t886);
+    // 1287: add r2.xyz, -r1.xyzx, r4.yzwy
+    let t887 = (-vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y), bitcast<f32>(r1i.z))) + r4.yzw;
+    r2.x = t887.x;
+    r2.y = t887.y;
+    r2.z = t887.z;
+    // 1288: mad o0.xyz, r0.z, r2.xyzx, r1.xyzx
+    let t888 = vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.z), bitcast<f32>(r0i.z)) * r2.xyz + vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y), bitcast<f32>(r1i.z));
+    o0.x = t888.x;
+    o0.y = t888.y;
+    o0.z = t888.z;
+    // 1289: mul r0.xz, r0.xxyx, cb0[22].xxyx
+    let t889 = vec2<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y)) * vec4<f32>(g.screen.xy, 1.0 + 1.0 / g.screen.x, 1.0 + 1.0 / g.screen.y).xy;
+    r0i.x = bitcast<i32>(t889.x);
+    r0i.z = bitcast<i32>(t889.y);
+    // 1290: lt r0.w, cb0[21].x, l(0.00000000e+00)
+    r0i.w = select(i32(0i), i32(-1i), vec4<f32>(1.0, 0.01, 1000.0, 0.001).x < 0.0);
+    // 1291: mad r0.y, -r0.y, cb0[22].y, cb0[22].y
+    let t890 = (-bitcast<f32>(r0i.y)) * vec4<f32>(g.screen.xy, 1.0 + 1.0 / g.screen.x, 1.0 + 1.0 / g.screen.y).y + vec4<f32>(g.screen.xy, 1.0 + 1.0 / g.screen.x, 1.0 + 1.0 / g.screen.y).y;
+    r0i.y = bitcast<i32>(t890);
+    // 1292: movc r0.y, r0.w, r0.y, r0.z
+    r0i.y = select(r0i.z, r0i.y, (r0i.w != i32(0i)));
+    // 1293: mul r0.xy, r0.xyxx, l(2.50000000e-01, 2.50000000e-01, 0.00000000e+00, 0.00000000e+00)
+    let t891 = vec2<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y)) * vec2<f32>(0.25, 0.25);
+    r0i.x = bitcast<i32>(t891.x);
+    r0i.y = bitcast<i32>(t891.y);
+    // 1294: ge r0.z, r0.x, -r0.x
+    r0i.z = select(i32(0i), i32(-1i), bitcast<f32>(r0i.x) >= (-bitcast<f32>(r0i.x)));
+    // 1295: frc r0.x, |r0.x|
+    let t892 = fract(abs(bitcast<f32>(r0i.x)));
+    r0i.x = bitcast<i32>(t892);
+    // 1296: movc r0.x, r0.z, r0.x, -r0.x
+    r0i.x = select((-r0i.x), r0i.x, (r0i.z != i32(0i)));
+    // 1297: ge r0.z, r0.y, -r0.y
+    r0i.z = select(i32(0i), i32(-1i), bitcast<f32>(r0i.y) >= (-bitcast<f32>(r0i.y)));
+    // 1298: frc r0.y, |r0.y|
+    let t893 = fract(abs(bitcast<f32>(r0i.y)));
+    r0i.y = bitcast<i32>(t893);
+    // 1299: movc r0.y, r0.z, r0.y, -r0.y
+    r0i.y = select((-r0i.y), r0i.y, (r0i.z != i32(0i)));
+    // 1300: mul r0.xy, r0.xyxx, l(4.00000000e+00, 4.00000000e+00, 0.00000000e+00, 0.00000000e+00)
+    let t894 = vec2<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y)) * vec2<f32>(4.0, 4.0);
+    r0i.x = bitcast<i32>(t894.x);
+    r0i.y = bitcast<i32>(t894.y);
+    // 1301: ftoi r0.xy, r0.xyxx
+    let t895 = vec2<i32>(vec2<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y)));
+    r0i.x = t895.x;
+    r0i.y = t895.y;
+    // 1302: ishl r0.y, r0.y, l(2)
+    r0i.y = r0i.y << (bitcast<u32>(2i) & u32(31u));
+    // 1303: iadd r0.x, r0.x, r0.y
+    r0i.x = r0i.x + r0i.y;
+    // 1304: mul r0.x, l(6.25000000e-02), icb[r0.x + 3].w
+    let t896 = 0.0625 * ac_skin_head_icb[r0i.x + 3].w;
+    r0i.x = bitcast<i32>(t896);
+    // 1305: mov_sat r4.x, r4.x
+    r4.x = saturate(r4.x);
+    // 1306: ge r0.x, r4.x, r0.x
+    r0i.x = select(i32(0i), i32(-1i), r4.x >= bitcast<f32>(r0i.x));
+    // 1307: and o0.w, r0.x, l(1065353216)
+    let t897 = bitcast<f32>(r0i.x & 1065353216i);
+    o0.w = t897;
+    // 1308: discard_z r0.x
+    if (r0i.x == 0i) { discard; }
+    // 1309: ret
+    return o0;
+}
+
+// The forward pass of the material.
+fn ac_forward(i: VsOut, front: bool) -> vec4<f32> {
+    return ac_skin_head(i, front, shadow_mask(i));
+}

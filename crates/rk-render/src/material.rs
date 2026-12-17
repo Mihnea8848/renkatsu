@@ -369,6 +369,9 @@ impl MaterialDesc {
         if let Some(x) = crate::modshader::shader(&mat.shader) {
             return crate::modshader::desc(mat, x);
         }
+        if let Some(x) = crate::aicomi::shader(&mat.shader) {
+            return crate::aicomi::desc(mat, x);
+        }
         let kind = classify(&mat.shader);
         let state = mat.draw.unwrap_or_else(|| state_for_name(&mat.shader, kind));
         // The clothes shaders have their own defaults and texture slots.

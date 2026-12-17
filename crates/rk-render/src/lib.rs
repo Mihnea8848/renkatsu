@@ -4,6 +4,8 @@
 //! wgpu renderer for assembled characters. Scene data stays in the stored
 //! conventions: left-handed, Y up, clockwise front faces.
 
+pub mod aicomi;
+mod aicomi_gen;
 pub mod drape;
 pub mod effects;
 pub mod ghost;
@@ -175,6 +177,26 @@ struct Globals {
     /// colour, and its numbers, w 0 for none (toon.wgsl `fog_kept`).
     fog_color: [f32; 4],
     fog_own: [f32; 4],
+    /// `unity_MatrixV`: the world in the camera's space, which looks down -z.
+    view: [f32; 16],
+}
+
+/// Unity's view matrix of a camera in its left-handed world.
+fn unity_view(camera: &Camera) -> Mat4 {
+    let forward = (camera.target - camera.eye).normalize_or(Vec3::Z);
+    let right = camera.up.cross(forward).normalize_or(Vec3::X);
+    let up = forward.cross(right);
+    Mat4::from_cols(
+        glam::Vec4::new(right.x, up.x, -forward.x, 0.0),
+        glam::Vec4::new(right.y, up.y, -forward.y, 0.0),
+        glam::Vec4::new(right.z, up.z, -forward.z, 0.0),
+        glam::Vec4::new(
+            -right.dot(camera.eye),
+            -up.dot(camera.eye),
+            forward.dot(camera.eye),
+            1.0,
+        ),
+    )
 }
 
 /// The most lamps one mesh takes.
@@ -403,6 +425,8 @@ pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     shader: wgpu::ShaderModule,
+    /// The modules of AiComi's shaders, by shader number.
+    ac_shaders: HashMap<u32, wgpu::ShaderModule>,
     layout: wgpu::PipelineLayout,
     /// One pipeline per combination of draw settings in use.
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
@@ -706,6 +730,8 @@ struct PipelineKey {
     nearer: bool,
     /// Alpha tests keep the samples their edge covers (alpha to coverage).
     covered: bool,
+    /// The AiComi shader the pass runs, by its number; 0 for every other.
+    ac: u32,
 }
 
 impl PipelineKey {
@@ -722,6 +748,11 @@ impl PipelineKey {
             // depth, and pulled nearer it would show through what covers
             // it, such as socks over pantyhose.
             nearer: desc.blend != Blend::Off && !desc.zwrite && !desc.prepass,
+            ac: if desc.uniform.info[2] >= aicomi::FIRST {
+                desc.uniform.info[2]
+            } else {
+                0
+            },
         }
     }
 
@@ -736,6 +767,7 @@ impl PipelineKey {
             stencil: Stencil::None,
             depth_only: true,
             nearer: false,
+            ac: 0,
         }
     }
 
@@ -754,6 +786,7 @@ impl PipelineKey {
             },
             depth_only: false,
             nearer: false,
+            ac: 0,
         }
     }
 }
@@ -885,7 +918,7 @@ impl Renderer {
     pub fn with_device(device: wgpu::Device, queue: wgpu::Queue) -> Result<Self> {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("toon"),
-            source: wgpu::ShaderSource::Wgsl(TOON_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(format!("{TOON_WGSL}{}", aicomi::STUB_WGSL).into()),
         });
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals"),
@@ -1100,13 +1133,17 @@ impl Renderer {
         let hard_ramp = Self::upload(&device, &queue, 16, 1, &hard, false);
         // AiComi's skin ramp jm_lamp_05 (`_Lamp`): its green and blue
         // channels, one row; the texture's four rows are the same.
-        let lamp: Vec<u8> = AICOMI_LAMP.chunks_exact(2).flat_map(|gb| [0, gb[0], gb[1], 255]).collect();
+        let lamp: Vec<u8> = AICOMI_LAMP
+            .chunks_exact(2)
+            .flat_map(|gb| [0, gb[0], gb[1], 255])
+            .collect();
         let aicomi_lamp = Self::upload(&device, &queue, 1024, 1, &lamp, false);
         Ok(Self {
             device,
             queue,
             shader,
             layout,
+            ac_shaders: HashMap::new(),
             pipelines: HashMap::new(),
             caster_pipelines: HashMap::new(),
             mask_pipeline,
@@ -1146,6 +1183,7 @@ impl Renderer {
 
     fn make_pipeline(&self, key: PipelineKey) -> wgpu::RenderPipeline {
         let (vs, fs, constants) = key.entry_points();
+        let module = self.ac_shaders.get(&key.ac).unwrap_or(&self.shader);
         let face = match key.stencil {
             Stencil::None => wgpu::StencilFaceState::IGNORE,
             Stencil::Write => wgpu::StencilFaceState {
@@ -1165,7 +1203,7 @@ impl Renderer {
             label: Some(fs),
             layout: Some(&self.layout),
             vertex: wgpu::VertexState {
-                module: &self.shader,
+                module,
                 entry_point: Some(vs),
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<Vertex>() as u64,
@@ -1175,7 +1213,7 @@ impl Renderer {
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
-                module: &self.shader,
+                module,
                 entry_point: Some(fs),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: if key.hdr { effects::HDR_FORMAT } else { COLOR_FORMAT },
@@ -1200,7 +1238,11 @@ impl Renderer {
                 } else if key.depth_only {
                     Some(wgpu::Face::Back)
                 } else {
-                    None
+                    match aicomi::cull(key.ac) {
+                        aicomi::Cull::Off => None,
+                        aicomi::Cull::Back => Some(wgpu::Face::Back),
+                        aicomi::Cull::Front => Some(wgpu::Face::Front),
+                    }
                 },
                 ..Default::default()
             },
@@ -1433,7 +1475,8 @@ impl Renderer {
                     .unwrap_or_else(|| self.white.clone())
             })
             .collect();
-        let repeat = desc.textures[0].as_ref().is_none_or(|i| i.repeat);
+        // AiComi's programs pick the sampler per texture: this one clamps.
+        let repeat = desc.uniform.info[2] < aicomi::FIRST && desc.textures[0].as_ref().is_none_or(|i| i.repeat);
         let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
             contents: bytemuck::bytes_of::<MaterialUniform>(&desc.uniform),
@@ -1525,6 +1568,7 @@ impl Renderer {
             lamp_info: [0.0; 4],
             fog_color: [0.0; 4],
             fog_own: [0.0; 4],
+            view: unity_view(camera).to_cols_array(),
         };
         let ramp = match &env.ramp {
             Some(image) => self.texture(image),
@@ -1804,9 +1848,13 @@ impl Renderer {
                 }
                 // AiComi's skin backlight reads the pixel in the object's
                 // own space.
-                if desc.uniform.info[0] == material::Kind::Skin as u32 {
+                if desc.uniform.info[0] == material::Kind::Skin as u32 || desc.uniform.info[2] >= aicomi::FIRST {
                     let rows = d.object.inverse().transpose();
                     desc.uniform.object = [rows.x_axis.to_array(), rows.y_axis.to_array(), rows.z_axis.to_array()];
+                }
+                // AiComi's programs read where the object is.
+                if desc.uniform.info[2] >= aicomi::FIRST {
+                    desc.uniform.line = d.object.w_axis.to_array();
                 }
                 receives |= desc.uniform.info[3] != 0 && d.renderer.cast_shadows != ShadowCasting::ShadowsOnly;
                 let bind = binds.len();
@@ -1873,6 +1921,17 @@ impl Renderer {
                 Pass::Depth => PipelineKey::prepass(hdr, covered),
             };
             if !self.pipelines.contains_key(&key) {
+                // An AiComi shader has a module of its own, made when a
+                // material first needs it.
+                if let Some(source) = aicomi::source(key.ac).filter(|_| !self.ac_shaders.contains_key(&key.ac)) {
+                    let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                        label: Some("aicomi"),
+                        source: wgpu::ShaderSource::Wgsl(
+                            format!("{TOON_WGSL}{}{source}", include_str!("aicomi.wgsl")).into(),
+                        ),
+                    });
+                    self.ac_shaders.insert(key.ac, module);
+                }
                 let pipeline = self.make_pipeline(key);
                 self.pipelines.insert(key, pipeline);
             }
@@ -2076,6 +2135,7 @@ impl Renderer {
                 view_proj: view_proj.to_cols_array(),
                 eye: [camera.eye.x, camera.eye.y, camera.eye.z, 1.0],
                 screen: [width as f32, height as f32, 0.0, 0.0],
+                view: unity_view(camera).to_cols_array(),
                 ..main_base
             };
             let map_frame = match (self.map.as_ref(), self.map_scene.as_ref().filter(|m| m.placement.shown)) {
@@ -3044,9 +3104,29 @@ mod tests {
         assert!((g / 0.85 - 0.214).abs() < 0.001, "{g}");
     }
 
+    /// The module every pipeline but AiComi's is made from.
+    fn shared_source() -> String {
+        format!("{TOON_WGSL}{}", aicomi::STUB_WGSL)
+    }
+
+    #[test]
+    fn aicomi_shaders_are_valid_wgsl() {
+        for id in aicomi::FIRST..aicomi::FIRST + 16 {
+            let Some(source) = aicomi::source(id) else { continue };
+            let text = format!("{TOON_WGSL}{}{source}", include_str!("aicomi.wgsl"));
+            let module = wgpu::naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("shader {id}: {e}"));
+            wgpu::naga::valid::Validator::new(
+                wgpu::naga::valid::ValidationFlags::all(),
+                wgpu::naga::valid::Capabilities::empty(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("shader {id}: {e:?}"));
+        }
+    }
+
     #[test]
     fn shader_is_valid_wgsl() {
-        let module = wgpu::naga::front::wgsl::parse_str(TOON_WGSL).expect("toon.wgsl parses");
+        let module = wgpu::naga::front::wgsl::parse_str(&shared_source()).expect("toon.wgsl parses");
         wgpu::naga::valid::Validator::new(
             wgpu::naga::valid::ValidationFlags::all(),
             wgpu::naga::valid::Capabilities::empty(),
@@ -3066,6 +3146,7 @@ mod tests {
             depth_only: false,
             nearer: false,
             covered,
+            ac: 0,
         };
         for covered in [false, true] {
             for key in [
@@ -3092,7 +3173,7 @@ mod tests {
 
     #[test]
     fn shader_is_valid_with_alpha_to_coverage() {
-        let module = wgpu::naga::front::wgsl::parse_str(TOON_WGSL).expect("toon.wgsl parses");
+        let module = wgpu::naga::front::wgsl::parse_str(&shared_source()).expect("toon.wgsl parses");
         let info = wgpu::naga::valid::Validator::new(
             wgpu::naga::valid::ValidationFlags::all(),
             wgpu::naga::valid::Capabilities::empty(),
@@ -3392,8 +3473,8 @@ mod tests {
 
     #[test]
     fn uniform_layouts_match_the_shader() {
-        // WGSL: mat4x4 and forty-four vec4 for globals.
-        assert_eq!(std::mem::size_of::<Globals>(), 768);
+        // WGSL: mat4x4, forty-four vec4 and the view mat4x4 for globals.
+        assert_eq!(std::mem::size_of::<Globals>(), 832);
         // WGSL: five mat4x4 and five vec4 for the shadow mask.
         assert_eq!(std::mem::size_of::<ShadowUniform>(), 400);
         assert_eq!(std::mem::size_of::<Vertex>(), 88);

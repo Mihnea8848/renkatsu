@@ -46,6 +46,8 @@ struct Globals {
     // its linear colour, and its numbers, w 0 for none.
     fog_color: vec4<f32>,
     fog_own: vec4<f32>,
+    // unity_MatrixV, for AiComi's shaders
+    view: mat4x4<f32>,
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 
@@ -2177,6 +2179,9 @@ fn fs_main_covered(i: VsOut, @builtin(front_facing) front: bool) -> Covered {
 }
 
 fn forward(i: VsOut, front: bool) -> vec4<f32> {
+    if (m.info.z >= AC_FIRST) {
+        return ac_forward(i, front);
+    }
     if (m.info.z >= MOD_FIRST) {
         return mod_forward(i, front);
     }

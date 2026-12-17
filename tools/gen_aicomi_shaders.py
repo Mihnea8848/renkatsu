@@ -1,0 +1,843 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+"""Turns the disassembled pixel programs of AiComi's character shaders into
+WGSL, one instruction at a time, and writes the tables that say where each
+material property sits in the uniform.
+
+Input: a folder with, per program, `<name>.dxbc.asm` (the listing) and
+`<name>.params.txt` (constant buffer members, texture slots and bindings of
+that variant, from the shader object in the game's bundles), plus
+`<shader>.props.txt` (the shader's property table).
+
+    gen_aicomi_shaders.py <folder> <out folder for .wgsl> <out.rs>
+
+Registers stay registers: `rN` holds floats and `rNi` the same register read
+as integers (compare results, loop counters). Each component is followed
+through the listing to know which of the two holds its value.
+"""
+import re
+import struct
+import sys
+
+# Material textures a program reads, by the slot of the bind group they take
+# (toon.wgsl's twelve). Textures not listed read as their Unity default.
+SLOT_VARS = [
+    "main_tex", "color_mask_tex", "detail_tex", "line_tex", "alpha_mask_tex", "over1_tex",
+    "over2_tex", "over3_tex", "over4_tex", "over5_tex", "over6_tex", "over7_tex",
+]
+
+# Program, the function it becomes, its shader, and its textures by slot.
+PROGRAMS = [
+    {
+        "file": "AC_skin_body.1.Forward.ps", "fn": "ac_skin_body", "shader": "AC/skin_body", "id": 96,
+        "slots": ["_Create_main_texture", "_Detail_mask_01", "_Detail_mask_02", "_Detail_mask_03", "_Normal_map",
+                  "_Under_hair_texture", "_Nip", "_expressionmap", "_Create_dent_texture", "_Cloth_alpha",
+                  "_Cloth_alpha_bot", "_liquidmask"],
+        # o1 clip position, o2 world, o4 shadow coordinate, o5 uv0 and uv1,
+        # o6 tangent, o7 normal, o8 bitangent, o9 colour, o10 object position.
+        "inputs": {1: "clip", 2: "world", 4: "shadow", 5: "uv01", 6: "tangent", 7: "normal", 8: "bitangent",
+                   9: "color", 10: "object", 11: "front"},
+    },
+    {
+        "file": "AC_skin_head.1.Forward.ps", "fn": "ac_skin_head", "shader": "AC/skin_head", "id": 97,
+        "slots": ["_Create_jm_main_skin_head", "_Detail_mask_01", "_Detail_mask_02", "_Normal_map", "_spmap",
+                  "_expressionmap", "_Cheek_texture", "_Lip_texture", "_Nose_texture", "_Lip_line_texture"],
+        "inputs": {1: "clip", 2: "world", 4: "shadow", 5: "uv01", 6: "tangent", 7: "normal", 8: "bitangent",
+                   9: "uv32", 10: "light_object", 11: "object", 12: "front"},
+    },
+    {
+        "file": "AC_cloth.1.Forward.ps", "fn": "ac_cloth", "shader": "AC/cloth", "id": 98,
+        "slots": ["_Create_main_texture", "_ColorMask", "_Detail_mask_01", "_Detail_mask_02", "_Normal_map",
+                  "_Mat_cap_01", "_Mat_cap_02", "_Mat_cap_03", "_Matcap_mask", "_Cloth_alpha", "_Cloth_alpha_bot",
+                  "_liquidmask"],
+        "inputs": {1: "clip", 2: "world", 4: "shadow", 5: "uv01", 6: "tangent", 7: "normal", 8: "bitangent", 9: "object", 10: "front"},
+    },
+    {
+        "file": "AC_hair.0.Forward.ps", "fn": "ac_hair", "shader": "AC/hair", "id": 99,
+        "slots": ["_md_01", "_Hair_color_mask", "_md_02", "_Highlight_texture"],
+        "inputs": {1: "clip", 2: "world", 4: "shadow", 5: "tangent", 6: "normal", 7: "bitangent", 8: "uv01",
+                   9: "normal_unit", 10: "object", 11: "front"},
+    },
+    {
+        "file": "AC_hair_outline.0.Forward.ps", "fn": "ac_hair_outline", "shader": "AC/hair_outline", "id": 100,
+        "slots": ["_md_01", "_Hair_color_mask"],
+        # v4 is the world normal: the program only takes its direction.
+        "inputs": {1: "clip", 3: "shadow", 4: "normal", 5: "uv01"},
+    },
+    {
+        "file": "AC_eye.0.Forward.ps", "fn": "ac_eye", "shader": "AC/eye", "id": 101,
+        "slots": ["_Shadow_mask", "_Grade_texture", "_Eye_mask", "_Pipil_texture", "_Highlight_texture_01",
+                  "_Highlight_texture_02", "_Highlight_texture_03"],
+        "inputs": {1: "clip", 2: "world", 4: "shadow", 5: "uv01", 6: "tangent", 7: "normal", 8: "bitangent", 9: "object", 10: "front"},
+    },
+    {
+        "file": "AC_eyebrow.0.Forward.ps", "fn": "ac_eyebrow", "shader": "AC/eyebrow", "id": 102,
+        "slots": ["_eyebrow_texture"],
+        "inputs": {1: "clip", 2: "world", 4: "shadow", 5: "uv01", 6: "tangent", 7: "normal", 8: "bitangent", 9: "object", 10: "front"},
+    },
+    {
+        "file": "AC_eyelash_up.0.Forward.ps", "fn": "ac_eyelash_up", "shader": "AC/eyelash_up", "id": 103,
+        "slots": ["_Eyelash_up_texture", "_Eyelash_dw_texture"],
+        "inputs": {1: "clip", 2: "world", 4: "shadow", 5: "uv01", 6: "tangent", 7: "normal", 8: "bitangent", 9: "object", 10: "front"},
+    },
+    {
+        "file": "AC_eyelid.1.Forward.ps", "fn": "ac_eyelid", "shader": "AC/eyelid", "id": 104,
+        "slots": ["_Eyelid_texture"],
+        "inputs": None,
+    },
+    {
+        "file": "AC_nail.1.Forward.ps", "fn": "ac_nail", "shader": "AC/nail", "id": 105,
+        "slots": ["_Main_texture", "_Main_color_mask", "_Normal", "_Paint_texture_01", "_Paint_texture_02",
+                  "_Paint_texture_03", "_Mat_cap", "_Line_mask"],
+        "inputs": {1: "clip", 2: "world", 4: "shadow", 5: "uv01", 6: "tangent", 7: "normal", 8: "bitangent", 9: "object", 10: "front"},
+    },
+    {
+        "file": "AC_acs.1.Forward.ps", "fn": "ac_acs", "shader": "AC/acs", "id": 106,
+        "slots": ["_Main_texture", "_Main_color_mask", "_Detail_mask_01", "_Detail_mask_02", "_Normal", "_Mat_cap_01",
+                  "_Mat_cap_02", "_Mat_cap_03", "_Matcap_mask", "_PatternMask_01", "_PatternMask_02",
+                  "_PatternMask_03"],
+        "inputs": {1: "clip", 2: "world", 4: "shadow", 5: "uv01", 6: "tangent", 7: "normal", 8: "bitangent", 9: "object", 10: "front"},
+    },
+]
+
+# The forward vertex programs all hand over the same values; which output
+# each is differs. Found by reading each vertex program's outputs.
+STANDARD_INPUT_EXPR = {
+    "clip": "ac_clip(i)",
+    "world": "vec4<f32>(i.world, 1.0)",
+    "shadow": "AC_SHADOW_COORD",
+    "uv01": "vec4<f32>(i.uv0, i.uv1)",
+    "uv32": "vec4<f32>(i.uv3, i.uv2)",
+    "light_object": "vec4<f32>(ac_light_object(), 0.0)",
+    "normal_unit": "vec4<f32>(normalize(i.normal), 0.0)",
+    "tangent": "vec4<f32>(i.tangent, 0.0)",
+    "normal": "vec4<f32>(i.normal, 0.0)",
+    "bitangent": "vec4<f32>(i.bitangent, 0.0)",
+    "color": "i.color",
+    "object": "vec4<f32>(object_position(i.world), 1.0)",
+}
+
+# Where the uniform keeps UnityPerMaterial's vectors: the first 24 in
+# `ext`, the next ones in the named fields.
+EXTRA_FIELDS = ["color1", "color2", "color3", "shadow", "over1", "over2", "over3"]
+
+# Engine values by name. Unknown names read as zero and are reported.
+GLOBALS = {
+    "_MainLightPosition": "vec4<f32>(g.light_dir.xyz, 0.0)",
+    "_MainLightColor": "ac_light_color()",
+    "_WorldSpaceCameraPos": "vec4<f32>(g.eye.xyz, 0.0)",
+    # The clock stands still: only the sweat drops read it.
+    "_TimeParameters": "vec4<f32>(0.0)",
+    "_Time": "vec4<f32>(0.0)",
+    "_ScreenParams": "vec4<f32>(g.screen.xy, 1.0 + 1.0 / g.screen.x, 1.0 + 1.0 / g.screen.y)",
+    "_ScaledScreenParams": "vec4<f32>(g.screen.xy, 1.0 + 1.0 / g.screen.x, 1.0 + 1.0 / g.screen.y)",
+    "_ProjectionParams": "vec4<f32>(1.0, 0.01, 1000.0, 0.001)",
+    # A perspective camera.
+    "unity_OrthoParams": "vec4<f32>(0.0)",
+    "_AdditionalLightsCount": "vec4<f32>(0.0)",
+    "unity_LightData": "vec4<f32>(0.0, 0.0, 1.0, 0.0)",
+    "unity_LightIndices": "vec4<f32>(0.0)",
+    "unity_RenderingLayer": "vec4<f32>(0.0)",
+    "unity_WorldTransformParams": "vec4<f32>(0.0, 0.0, 0.0, 1.0)",
+    "_MainLightShadowParams": "vec4<f32>(1.0, 0.0, 0.0, 0.0)",
+    "_GlossyEnvironmentColor": "vec4<f32>(0.0)",
+}
+# UnityPerDraw by vector index (the same in every program).
+PER_DRAW = {
+    4: "ac_world_to_object(0)", 5: "ac_world_to_object(1)", 6: "ac_world_to_object(2)", 7: "ac_world_to_object(3)",
+    0: "ac_object_to_world(0)", 1: "ac_object_to_world(1)", 2: "ac_object_to_world(2)", 3: "ac_object_to_world(3)",
+    9: "vec4<f32>(0.0, 0.0, 0.0, 1.0)",
+    11: "vec4<f32>(0.0, 0.0, 1.0, 0.0)",
+    25: "ac_sh(0)", 26: "ac_sh(1)", 27: "ac_sh(2)", 28: "ac_sh(3)", 29: "ac_sh(4)", 30: "ac_sh(5)", 31: "ac_sh(6)",
+}
+MATRIX_ROWS = {"unity_MatrixV": "ac_view_col", "unity_MatrixVP": "ac_view_proj_col"}
+
+DEFAULT_TEX = {"white": "vec4<f32>(1.0)", "black": "vec4<f32>(0.0, 0.0, 0.0, 1.0)", "gray": "vec4<f32>(0.5)",
+               "grey": "vec4<f32>(0.5)", "bump": "vec4<f32>(0.5, 0.5, 1.0, 0.5)", "": "vec4<f32>(1.0)",
+               "linearGrey": "vec4<f32>(0.5)", "linearGray": "vec4<f32>(0.5)", "red": "vec4<f32>(1.0, 0.0, 0.0, 1.0)"}
+
+COMP = "xyzw"
+
+
+def f32_lit(text):
+    v = float(text)
+    if v != v or v in (float("inf"), float("-inf")):
+        bits = struct.unpack("<I", struct.pack("<f", v))[0]
+        return f"bitcast<f32>(0x{bits:08x}u)"
+    s = repr(struct.unpack("<f", struct.pack("<f", v))[0])
+    v32 = struct.unpack("<f", struct.pack("<f", v))[0]
+    # Shortest text that reads back as the same 32 bit float.
+    for digits in range(1, 10):
+        s = f"{v32:.{digits}g}"
+        if struct.unpack("<f", struct.pack("<f", float(s)))[0] == v32:
+            break
+    if "e" in s or "." not in s:
+        s = repr(float(s))
+        if "e" in s:
+            mant, exp = s.split("e")
+            if "." not in mant:
+                mant += ".0"
+            s = f"{mant}e{int(exp)}"
+    return s
+
+
+def int_lit(text):
+    v = int(text, 16) if text.startswith("0x") else int(text)
+    v &= 0xFFFFFFFF
+    if v >= 0x80000000:
+        v -= 1 << 32
+    if v == -(1 << 31):
+        return "(-2147483647i - 1i)"
+    return f"{v}i"
+
+
+def split_args(rest):
+    """Operands of an instruction, split at the commas outside brackets."""
+    args, depth, cur = [], 0, ""
+    for ch in rest:
+        if ch == "(":
+            depth += 1
+        if ch == ")":
+            depth -= 1
+        if ch == "," and depth == 0:
+            args.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    if cur.strip():
+        args.append(cur)
+    return args
+
+
+class Operand:
+    def __init__(self, text):
+        t = text.strip()
+        self.neg = False
+        self.abs = False
+        if t.startswith("-"):
+            self.neg = True
+            t = t[1:]
+        if t.startswith("|") and t.endswith("|"):
+            self.abs = True
+            t = t[1:-1]
+        self.text = t
+        self.kind = None
+        self.swz = None
+        if t.startswith("l("):
+            self.kind = "lit"
+            self.vals = [x.strip() for x in t[2:-1].split(",")]
+            return
+        m = re.fullmatch(r"([a-zA-Z]+)(\d*)(?:\[(.+?)\])?(?:\.([xyzw]+))?", t)
+        if not m:
+            raise ValueError(f"operand {text!r}")
+        self.kind, num, index, swz = m.groups()
+        self.num = int(num) if num else None
+        self.index = index
+        self.swz = swz
+
+
+class Gen:
+    def __init__(self, prog, folder):
+        self.p = prog
+        self.fn = prog["fn"]
+        base = f"{folder}/{prog['file']}"
+        self.lines = [l.rstrip("\n") for l in open(base + ".dxbc.asm")]
+        self.cb_names = {}
+        self.cb_members = {}
+        self.tex = {}
+        self.warn = set()
+        cur = None
+        for l in open(base + ".params.txt"):
+            w = l.split()
+            if not w:
+                continue
+            if w[0] == "CB":
+                cur = w[1]
+                self.cb_members.setdefault(cur, {})
+            elif l.startswith("  ["):
+                m = re.match(r"\s+\[(\d+)\]\.([xyzw]) (\S+) dim(\S+) arr(\S+)", l)
+                self.cb_members[cur].setdefault(int(m.group(1)), []).append((COMP.index(m.group(2)), m.group(3), m.group(4)))
+            elif w[0] in ("cbbind", "bcb"):
+                self.cb_names[int(w[2])] = w[1]
+            elif w[0] == "tex":
+                self.tex[int(w[2][1:])] = w[1]
+            elif w[0] == "btex":
+                self.tex[int(w[2])] = w[1]
+            elif w[0] == "bvec":
+                off = int(w[3])
+                self.cb_members.setdefault(w[1], {}).setdefault(off // 16, []).append((off % 16 // 4, w[2], "?"))
+            elif w[0] == "global" and w[1] == "m_MatrixParams":
+                pass
+        self.props = {}
+        for l in open(f"{folder}/{prog['shader'].replace('/', '_')}.props.txt"):
+            if not l.startswith("PROP "):
+                continue
+            name, _desc, rest = [x.strip() for x in l[5:].split("|", 2)]
+            m = re.match(r"(\d+) \[(.*?)\] (\S*) ", rest + " ")
+            self.props[name] = (int(m.group(1)), [float(x) for x in m.group(2).split(",")], m.group(3))
+        self.types = {}
+        self.out = []
+        self.tmp = 0
+        self.indent = 1
+        self.maxreg = 0
+        self.icb = []
+        self.loops = 0
+        self.ints = set()
+
+    # --- typing -------------------------------------------------------
+    # A register component that ever holds an integer (a compare result, a
+    # counter) is kept in `rNi` for the whole program, floats in it as their
+    # bits; every other one is a float in `rN`.
+    def ty(self, reg, c):
+        return "i" if (reg, c) in self.ints else "f"
+
+    INT_OPS = {"lt", "ge", "eq", "ne", "ilt", "ige", "ieq", "ine", "ult", "uge", "and", "or", "xor", "not", "iadd",
+               "imul", "imad", "ishl", "ushr", "umin", "ftoi", "ftou", "ubfe", "ibfe", "firstbit_lo"}
+
+    def prescan(self, code):
+        self.ints = set()
+        parsed = []
+        for _n, line in code:
+            m = re.match(r"(\S+)\s*(.*)", line)
+            op = m.group(1).split("_indexable")[0]
+            if op.endswith("_sat"):
+                op = op[:-4]
+            args = split_args(m.group(2))
+            if not args or not re.match(r"r\d+", args[0].strip()):
+                continue
+            dst = Operand(args[0])
+            if dst.kind != "r":
+                continue
+            parsed.append((op, dst, [Operand(a) for a in args[1:] if a.strip() != "null"]))
+        changed = True
+        while changed:
+            changed = False
+            for op, dst, srcs in parsed:
+                comps = dst.swz or "xyzw"
+                pos = [COMP.index(c) for c in comps]
+                for j, c in enumerate(comps):
+                    if (dst.num, c) in self.ints:
+                        continue
+                    is_int = op in self.INT_OPS
+                    if op in ("mov", "movc"):
+                        for src in (srcs[-1:] if op == "mov" else srcs[-2:]):
+                            if src.kind == "lit":
+                                vals = src.vals if len(src.vals) > 1 else src.vals * 4
+                                v = vals[pos[j]]
+                                if not (("e" in v and not v.startswith("0x")) or "." in v) and int(v, 0) != 0:
+                                    is_int = True
+                            elif src.kind == "r":
+                                sw = src.swz if len(src.swz) > 1 else src.swz * 4
+                                if (src.num, sw[pos[j]]) in self.ints:
+                                    is_int = True
+                    if is_int:
+                        self.ints.add((dst.num, c))
+                        changed = True
+
+    # --- constant buffers ---------------------------------------------
+    def material_vec(self, k):
+        if k < 24:
+            return f"m.ext[{k}]"
+        return "m." + EXTRA_FIELDS[k - 24]
+
+    def cb_expr(self, op):
+        name = self.cb_names.get(op.num, "?")
+        if not op.index.isdigit():
+            m = re.fullmatch(r"r(\d+)\.([xyzw]) \+ (\d+)", op.index)
+            reg, c, base = int(m.group(1)), m.group(2), int(m.group(3))
+            idx = self.read_int_comp(reg, c)
+            if name == "UnityPerDraw":
+                return f"ac_per_draw({idx} + {base})"
+            return "vec4<f32>(0.0)"
+        k = int(op.index)
+        if name == "UnityPerMaterial":
+            return self.material_vec(k)
+        if name == "UnityPerDraw" and k in PER_DRAW:
+            members = self.cb_members.get(name, {}).get(k)
+            return PER_DRAW[k]
+        members = self.cb_members.get(name, {})
+        if k in members:
+            mname = members[k][0][1]
+            if mname in GLOBALS:
+                return GLOBALS[mname]
+        # A row of a matrix.
+        for base in sorted(members, reverse=True):
+            mname = members[base][0][1]
+            if base <= k < base + 4 and mname in MATRIX_ROWS:
+                return f"{MATRIX_ROWS[mname]}({k - base})"
+        if name in ("AdditionalLights", "LightShadows"):
+            return "vec4<f32>(0.0)" if name == "AdditionalLights" else "AC_LIGHT_SHADOWS"
+        self.warn.add(f"{self.fn}: unknown {name}[{k}] {members.get(k)}")
+        return "vec4<f32>(0.0)"
+
+    # --- reading ------------------------------------------------------
+    def read_int_comp(self, reg, c):
+        if self.ty(reg, c) == "i":
+            return f"r{reg}i.{c}"
+        return f"bitcast<i32>(r{reg}.{c})"
+
+    def read_float_comp(self, reg, c):
+        if self.ty(reg, c) == "f":
+            return f"r{reg}.{c}"
+        return f"bitcast<f32>(r{reg}i.{c})"
+
+    def pick(self, op, positions, n_src=4):
+        """Swizzle letters of `op` at the destination's positions."""
+        s = op.swz
+        if s is None:
+            return None
+        if len(s) == 1:
+            return s * len(positions)
+        return "".join(s[p] for p in positions)
+
+    def src(self, op, positions, as_int=False):
+        """The operand as a vector (or scalar) of the wanted components."""
+        n = len(positions)
+        vec = (f"vec{n}<i32>" if as_int else f"vec{n}<f32>") if n > 1 else ""
+        if op.kind == "lit":
+            vals = op.vals if len(op.vals) > 1 else op.vals * 4
+            picked = [vals[p] for p in positions]
+            parts = []
+            for v in picked:
+                is_float = "e" in v and not v.startswith("0x") or "." in v
+                if as_int:
+                    parts.append(int_lit(v) if not is_float else f"bitcast<i32>({f32_lit(v)})")
+                else:
+                    if is_float:
+                        parts.append(f32_lit(v))
+                    else:
+                        iv = int(v, 16) if v.startswith("0x") else int(v)
+                        fv = struct.unpack("<f", struct.pack("<I", iv & 0xFFFFFFFF))[0]
+                        if iv == 0:
+                            parts.append("0.0")
+                        elif fv == fv and abs(fv) > 1e-30 and abs(fv) < 1e30:
+                            parts.append(f32_lit(repr(fv)))
+                        else:
+                            parts.append(f"bitcast<f32>({int_lit(v)})")
+            e = parts[0] if n == 1 else f"{vec}({', '.join(parts)})"
+            return self.modify(op, e, as_int)
+        swz = self.pick(op, positions)
+        if op.kind == "r":
+            want = "i" if as_int else "f"
+            kinds = [self.ty(op.num, c) for c in swz]
+            if all(k == want for k in kinds):
+                e = f"r{op.num}{'i' if as_int else ''}.{swz}"
+            else:
+                read = self.read_int_comp if as_int else self.read_float_comp
+                parts = [read(op.num, c) for c in swz]
+                e = parts[0] if n == 1 else f"{vec}({', '.join(parts)})"
+            return self.modify(op, e, as_int)
+        if op.kind == "v" and self.p["inputs"].get(op.num) == "front":
+            e = "select(0i, -1i, front)"
+            if n > 1:
+                e = f"vec{n}<i32>({e})"
+            if not as_int:
+                e = f"bitcast<{vec or 'f32'}>({e})"
+            return e
+        if op.kind == "v":
+            e = f"v{op.num}.{swz}"
+        elif op.kind == "cb":
+            e = f"{self.cb_expr(op)}.{swz}"
+        elif op.kind == "icb":
+            m = re.fullmatch(r"r(\d+)\.([xyzw]) \+ (\d+)", op.index)
+            idx = self.read_int_comp(int(m.group(1)), m.group(2))
+            e = f"{self.fn}_icb[{idx} + {m.group(3)}].{swz}"
+            if as_int:
+                e = f"bitcast<{vec or 'i32'}>({e})"
+            return self.modify(op, e, as_int)
+        else:
+            raise ValueError(op.text)
+        if as_int:
+            e = f"bitcast<{vec or 'i32'}>({e})"
+        return self.modify(op, e, as_int)
+
+    def modify(self, op, e, as_int):
+        if op.abs:
+            e = f"abs({e})"
+        if op.neg:
+            e = f"(-{e})"
+        return e
+
+    # --- writing ------------------------------------------------------
+    def emit(self, text):
+        self.out.append("    " * self.indent + text)
+
+    def store(self, dst, expr, t="f"):
+        """Writes `expr` (a vector of as many values as the mask) to dst."""
+        if dst.kind == "o":
+            comps = dst.swz or "xyzw"
+            if t == "i":
+                expr = f"bitcast<{'vec%d<f32>' % len(comps) if len(comps) > 1 else 'f32'}>({expr})"
+            if len(comps) == 4:
+                self.emit(f"o{dst.num} = {expr};")
+            else:
+                self.tmp += 1
+                self.emit(f"let t{self.tmp} = {expr};")
+                for j, c in enumerate(comps):
+                    self.emit(f"o{dst.num}.{c} = t{self.tmp}{'.' + COMP[j] if len(comps) > 1 else ''};")
+            return
+        reg = dst.num
+        self.maxreg = max(self.maxreg, reg)
+        comps = dst.swz or "xyzw"
+        kinds = [self.ty(reg, c) for c in comps]
+        scalar = len(comps) == 1
+        if all(k == t for k in kinds):
+            var = f"r{reg}{'i' if t == 'i' else ''}"
+            if comps == "xyzw":
+                self.emit(f"{var} = {expr};")
+            elif scalar:
+                self.emit(f"{var}.{comps} = {expr};")
+            else:
+                self.tmp += 1
+                self.emit(f"let t{self.tmp} = {expr};")
+                for j, c in enumerate(comps):
+                    self.emit(f"{var}.{c} = t{self.tmp}.{COMP[j]};")
+            return
+        self.tmp += 1
+        self.emit(f"let t{self.tmp} = {expr};")
+        for j, c in enumerate(comps):
+            e = f"t{self.tmp}" if scalar else f"t{self.tmp}.{COMP[j]}"
+            if kinds[j] == "i":
+                self.emit(f"r{reg}i.{c} = {e if t == 'i' else f'bitcast<i32>({e})'};")
+            else:
+                self.emit(f"r{reg}.{c} = {e if t == 'f' else f'bitcast<f32>({e})'};")
+
+    def dst_int(self, dst):
+        """Whether any component the instruction writes is kept as bits."""
+        return dst.kind == "r" and any(self.ty(dst.num, c) == "i" for c in (dst.swz or "xyzw"))
+
+    def positions(self, dst):
+        return [COMP.index(c) for c in (dst.swz or "xyzw")]
+
+    def sat(self, e, sat):
+        return f"saturate({e})" if sat else e
+
+    def tex_sample(self, ops, kind):
+        dst, uv, tex, _samp = ops[:4]
+        pos = self.positions(dst)
+        name = self.tex.get(tex.num, "?")
+        tswz = tex.swz * len(pos) if len(tex.swz) == 1 else "".join(tex.swz[p] for p in pos)
+        uv_e = self.src(uv, [0, 1])
+        if kind == "c":
+            if name == "_MainLightShadowmapTexture":
+                e = "ac_shadow"
+            else:
+                e = "1.0"
+            self.store(dst, e if len(pos) == 1 else f"vec{len(pos)}<f32>({e})")
+            return
+        if name == "_Lamp":
+            if kind == "plain":
+                call = f"textureSampleLevel(lamp_tex, ramp_samp, {uv_e}, 0.0)"
+            else:
+                call = f"textureSampleLevel(lamp_tex, ramp_samp, {uv_e}, 0.0)"
+        elif name in self.p["slots"]:
+            slot = self.p["slots"].index(name)
+            default = DEFAULT_TEX.get(self.props.get(name, (0, [0, 0, 0, 0], "white"))[2], "vec4<f32>(1.0)")
+            head = f"{SLOT_VARS[slot]}, {slot}u, {uv_e}, {default}"
+            if kind == "plain":
+                call = f"ac_sample({head})"
+            elif kind == "bias":
+                call = f"ac_sample_bias({head}, {self.src(ops[4], [0])})"
+            else:
+                call = f"ac_sample_level({head}, {self.src(ops[4], [0])})"
+        else:
+            default = self.props.get(name, (0, [0, 0, 0, 0], "white"))[2]
+            call = DEFAULT_TEX.get(default, "vec4<f32>(1.0)")
+            self.warn.add(f"{self.fn}: texture {name} reads as its default ({default})")
+        self.store(dst, f"{call}.{tswz}")
+
+    def run(self):
+        in_icb = False
+        n = 0
+        code = []
+        for raw in self.lines:
+            line = raw.strip()
+            if not line or line.startswith("//"):
+                continue
+            n += 1
+            if line.startswith("dcl_immediateConstantBuffer"):
+                in_icb = True
+                continue
+            if in_icb:
+                if line.startswith("}"):
+                    in_icb = False
+                else:
+                    self.icb.append(re.findall(r"0x[0-9a-f]+", line))
+                continue
+            if line.startswith(("dcl_", "ps_", "vs_")):
+                continue
+            code.append((n, line))
+        self.prescan(code)
+        for n, line in code:
+            self.instr(line, n)
+        return self.finish()
+
+    def instr(self, line, n):
+        m = re.match(r"(\S+)\s*(.*)", line)
+        op, rest = m.group(1), m.group(2)
+        args = split_args(rest)
+        self.emit(f"// {n}: {line}")
+        op = op.replace("_indexable(texture2d)(float,float,float,float)", "").replace("_indexable(texture2d)", "")
+        if op == "loop":
+            # No loop of these programs runs this often (three steps a side
+            # for the drops, one per light); the count only keeps a mistake
+            # from holding the graphics card.
+            self.loops += 1
+            self.emit(f"var guard{self.loops} = 0i;")
+            self.emit("loop {")
+            self.indent += 1
+            self.emit(f"guard{self.loops} += 1i;")
+            self.emit(f"if (guard{self.loops} > 16i) {{ break; }}")
+            return
+        if op == "endloop":
+            self.indent -= 1
+            self.emit("}")
+            return
+        if op in ("else",):
+            self.indent -= 1
+            self.emit("} else {")
+            self.indent += 1
+            return
+        if op == "endif":
+            self.indent -= 1
+            self.emit("}")
+            return
+        if op == "ret":
+            self.emit("return o0;")
+            return
+        if op == "break":
+            self.emit("break;")
+            return
+        ops = [Operand(a) for a in args if a.strip() != "null"]
+        raw_ops = [a.strip() for a in args]
+        if op in ("if_nz", "if_z", "breakp_nz", "breakp_z", "breakc_nz", "breakc_z", "discard_nz", "discard_z"):
+            cond = self.src(ops[0], [0], as_int=True)
+            test = "!=" if op.endswith("_nz") else "=="
+            if op.startswith("if"):
+                self.emit(f"if ({cond} {test} 0i) {{")
+                self.indent += 1
+            elif op.startswith("break"):
+                self.emit(f"if ({cond} {test} 0i) {{ break; }}")
+            else:
+                self.emit(f"if ({cond} {test} 0i) {{ discard; }}")
+            return
+        sat = op.endswith("_sat")
+        if sat:
+            op = op[:-4]
+        if op.startswith("sample"):
+            kind = {"sample": "plain", "sample_l": "level", "sample_b": "bias", "sample_c_lz": "c", "sample_c": "c"}[op]
+            self.tex_sample(ops, kind)
+            return
+        if op == "sincos":
+            # sincos sin_dst, cos_dst, src; either may be null.
+            a = raw_ops
+            source = Operand(a[2])
+            for which, fnname in ((0, "sin"), (1, "cos")):
+                if a[which] == "null":
+                    continue
+                dst = Operand(a[which])
+                pos = self.positions(dst)
+                self.store(dst, f"{fnname}({self.src(source, pos)})")
+            return
+        dst = ops[0]
+        pos = self.positions(dst)
+        nv = len(pos)
+        vf = f"vec{nv}<f32>" if nv > 1 else "f32"
+        vi = f"vec{nv}<i32>" if nv > 1 else "i32"
+        vu = f"vec{nv}<u32>" if nv > 1 else "u32"
+        S = lambda k: self.src(ops[k], pos)
+        I = lambda k: self.src(ops[k], pos, as_int=True)
+        U = lambda k: f"bitcast<{vu}>({self.src(ops[k], pos, as_int=True)})"
+        mask = lambda cond: f"select({vi}(0i), {vi}(-1i), {cond})"
+        if op == "mov":
+            if self.dst_int(dst) and not sat:
+                self.store(dst, I(1), "i")
+            else:
+                self.store(dst, self.sat(S(1), sat))
+        elif op == "movc":
+            cond = f"({I(1)} != {vi}(0i))"
+            if self.dst_int(dst) and not sat:
+                self.store(dst, f"select({I(3)}, {I(2)}, {cond})", "i")
+            else:
+                self.store(dst, self.sat(f"select({S(3)}, {S(2)}, {cond})", sat))
+        elif op in ("add", "mul", "div"):
+            sym = {"add": "+", "mul": "*", "div": "/"}[op]
+            self.store(dst, self.sat(f"{S(1)} {sym} {S(2)}", sat))
+        elif op == "mad":
+            self.store(dst, self.sat(f"{S(1)} * {S(2)} + {S(3)}", sat))
+        elif op in ("max", "min"):
+            # D3D returns the other operand when one is NaN; no NaN is
+            # expected here.
+            self.store(dst, self.sat(f"{op}({S(1)}, {S(2)})", sat))
+        elif op in ("dp2", "dp3", "dp4"):
+            k = int(op[2])
+            a = self.src(ops[1], list(range(k)))
+            b = self.src(ops[2], list(range(k)))
+            e = self.sat(f"dot({a}, {b})", sat)
+            self.store(dst, e if nv == 1 else f"{vf}({e})")
+        elif op in ("rsq", "sqrt", "frc", "exp", "log", "round_ni", "round_pi", "round_z", "round_ne", "rcp",
+                    "deriv_rtx", "deriv_rty", "deriv_rtx_coarse", "deriv_rty_coarse", "deriv_rtx_fine",
+                    "deriv_rty_fine"):
+            fnname = {"rsq": "inverseSqrt", "sqrt": "sqrt", "frc": "fract", "exp": "exp2", "log": "log2",
+                      "round_ni": "floor", "round_pi": "ceil", "round_z": "trunc", "round_ne": "round",
+                      "deriv_rtx": "dpdx", "deriv_rty": "dpdy", "deriv_rtx_coarse": "dpdxCoarse",
+                      "deriv_rty_coarse": "dpdyCoarse", "deriv_rtx_fine": "dpdxFine", "deriv_rty_fine": "dpdyFine"}.get(op)
+            if op == "rcp":
+                self.store(dst, self.sat(f"1.0 / {S(1)}", sat))
+            else:
+                self.store(dst, self.sat(f"{fnname}({S(1)})", sat))
+        elif op in ("lt", "ge", "eq", "ne"):
+            sym = {"lt": "<", "ge": ">=", "eq": "==", "ne": "!="}[op]
+            self.store(dst, mask(f"{S(1)} {sym} {S(2)}"), "i")
+        elif op in ("ilt", "ige", "ieq", "ine"):
+            sym = {"ilt": "<", "ige": ">=", "ieq": "==", "ine": "!="}[op]
+            self.store(dst, mask(f"{I(1)} {sym} {I(2)}"), "i")
+        elif op in ("ult", "uge"):
+            sym = {"ult": "<", "uge": ">="}[op]
+            self.store(dst, mask(f"{U(1)} {sym} {U(2)}"), "i")
+        elif op in ("and", "or", "xor"):
+            sym = {"and": "&", "or": "|", "xor": "^"}[op]
+            self.store(dst, f"{I(1)} {sym} {I(2)}", "i")
+        elif op == "not":
+            self.store(dst, f"~{I(1)}", "i")
+        elif op == "iadd":
+            self.store(dst, f"{I(1)} + {I(2)}", "i")
+        elif op == "imul":
+            # imul hi, lo, a, b with hi null.
+            self.store(dst, f"{I(1)} * {I(2)}", "i")
+        elif op == "imad":
+            self.store(dst, f"{I(1)} * {I(2)} + {I(3)}", "i")
+        elif op == "ishl":
+            self.store(dst, f"{I(1)} << ({U(2)} & {vu}(31u))", "i")
+        elif op == "ushr":
+            self.store(dst, f"bitcast<{vi}>({U(1)} >> ({U(2)} & {vu}(31u)))", "i")
+        elif op == "umin":
+            self.store(dst, f"bitcast<{vi}>(min({U(1)}, {U(2)}))", "i")
+        elif op == "itof":
+            self.store(dst, f"{vf}({I(1)})")
+        elif op == "utof":
+            self.store(dst, f"{vf}({U(1)})")
+        elif op == "ftoi":
+            self.store(dst, f"{vi}({S(1)})", "i")
+        elif op == "ftou":
+            self.store(dst, f"bitcast<{vi}>({vu}({S(1)}))", "i")
+        elif op in ("ubfe", "ibfe"):
+            # width, offset, value
+            w, o, v = U(1), U(2), (U(3) if op == "ubfe" else I(3))
+            self.store(dst, f"bitcast<{vi}>(extractBits({v}, {o}.x & 31u, {w}.x & 31u))" if nv > 1 else
+                       f"bitcast<i32>(extractBits({v}, {o} & 31u, {w} & 31u))", "i")
+        elif op == "firstbit_lo":
+            self.store(dst, f"bitcast<{vi}>(firstTrailingBit({U(1)}))", "i")
+        else:
+            raise ValueError(f"{self.fn}: opcode {op} at {n}: {line}")
+
+    def finish(self):
+        head = []
+        if self.icb:
+            head.append(f"const {self.fn}_icb = array<vec4<f32>, {len(self.icb)}>(")
+            for vals in self.icb:
+                parts = []
+                for v in vals:
+                    iv = int(v, 16)
+                    parts.append(f32_lit(repr(struct.unpack('<f', struct.pack('<I', iv))[0])) if iv else "0.0")
+                head.append(f"    vec4<f32>({', '.join(parts)}),")
+            head.append(");")
+        head.append(f"fn {self.fn}(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {{")
+        for v, role in sorted(self.p["inputs"].items()):
+            if role != "front":
+                head.append(f"    let v{v} = {STANDARD_INPUT_EXPR[role]};")
+        head.append("    var o0 = vec4<f32>(0.0);")
+        for r in range(self.maxreg + 1):
+            head.append(f"    var r{r} = vec4<f32>(0.0);")
+            head.append(f"    var r{r}i = vec4<i32>(0i);")
+        return "\n".join(head + self.out + ["}"])
+
+
+HEADER = ["// Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)",
+          "// SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0",
+          ""]
+
+
+def main():
+    folder, out_dir, out_rs = sys.argv[1:4]
+    only = sys.argv[4:] or None
+    rs = HEADER + [
+          "//! Written by tools/gen_aicomi_shaders.py: where each property of AiComi's",
+          "//! character shaders sits in `UnityPerMaterial`, its default from the shader's",
+          "//! property table, the textures by slot, and the pixel programs. Do not edit:",
+          "//! change the tool.",
+          "",
+          "/// A property: name, vector index, first component, width, whether it is a",
+          "/// colour (linearised on its way to the shader), default.",
+          "pub type Prop = (&'static str, u8, u8, u8, bool, [f32; 4]);",
+          "",
+          "pub struct Layout {",
+          "    pub shader: &'static str,",
+          "    pub id: u32,",
+          "    pub props: &'static [Prop],",
+          "    /// Texture property of each slot.",
+          "    pub textures: &'static [&'static str],",
+          "}",
+          ""]
+    names = []
+    done = []
+    warns = set()
+    for prog in PROGRAMS:
+        if only and prog["fn"] not in only:
+            continue
+        if prog["inputs"] is None:
+            continue
+        g = Gen(prog, folder)
+        wgsl = HEADER + [
+            f"// {prog['shader']}, pass Forward, pixel program. Written by",
+            "// tools/gen_aicomi_shaders.py from the game's compiled shader, one",
+            "// instruction at a time; each line names the instruction it comes from.",
+            "// Do not edit: change the tool.",
+            "",
+            g.run(),
+            "",
+            "// The forward pass of the material.",
+            "fn ac_forward(i: VsOut, front: bool) -> vec4<f32> {",
+            f"    return {prog['fn']}(i, front, shadow_mask(i));",
+            "}",
+            ""]
+        open(f"{out_dir}/{prog['fn']}.wgsl", "w").write("\n".join(wgsl))
+        warns |= g.warn
+        up = prog["fn"].upper()
+        rows = []
+        for k, members in sorted(g.cb_members.get("UnityPerMaterial", {}).items()):
+            for c, name, dim in sorted(members):
+                width = int(dim) if dim.isdigit() else 4
+                ptype, default, _tex = g.props.get(name, (2, [0.0, 0.0, 0.0, 0.0], ""))
+                # Property types: 0 colour, 1 vector, 2 float, 3 range, 4 texture, 5 int.
+                colour = ptype == 0
+                d = ", ".join(repr(float(x)) for x in default)
+                rows.append(f'    ("{name}", {k}, {c}, {width}, {str(colour).lower()}, [{d}]),')
+        rs.append(f"pub const {up}_PROPS: &[Prop] = &[")
+        rs.extend(rows)
+        rs.append("];")
+        tex = ", ".join(f'"{t}"' for t in prog["slots"])
+        rs.append(f"pub const {up}: Layout = Layout {{")
+        rs.append(f'    shader: "{prog["shader"]}",')
+        rs.append(f"    id: {prog['id']},")
+        rs.append(f"    props: {up}_PROPS,")
+        rs.append(f"    textures: &[{tex}],")
+        rs.append("};")
+        rs.append("")
+        names.append(up)
+        done.append(prog)
+    rs.append(f"pub const LAYOUTS: &[&Layout] = &[{', '.join('&' + n for n in names)}];")
+    rs.append("")
+    rs.append("/// The pixel program of each shader number.")
+    rs.append("pub const SOURCES: &[(u32, &str)] = &[")
+    for prog in done:
+        rs.append(f'    ({prog["id"]}, include_str!("aicomi_gen/{prog["fn"]}.wgsl")),')
+    rs.append("];")
+    open(out_rs, "w").write("\n".join(rs) + "\n")
+    for w in sorted(warns):
+        print("warning:", w)
+
+
+if __name__ == "__main__":
+    main()
