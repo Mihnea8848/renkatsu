@@ -143,9 +143,149 @@ fn set_texture(m: &mut MaterialInst, prop: &str, image: Option<Arc<Image>>) {
     }
 }
 
+/// The ranges an eye's `EyeLookMaterialControll` stores in the head prefab:
+/// each maps a card value from 0 to 1 onto a material value, x and y apart.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EyeRanges {
+    /// `_eyeLR`: the right eye mirrors its x position.
+    pub right: bool,
+    pub size: [[f32; 2]; 2],
+    pub pupil: [[f32; 2]; 2],
+    pub highlight: [[f32; 2]; 2],
+    pub look: [[f32; 2]; 2],
+}
+
+impl EyeRanges {
+    /// Reads the script's fields; `None` for any other script.
+    pub fn read(o: &rk_unityfs::UObject) -> Option<Self> {
+        let range = |name: &str| -> Option<[[f32; 2]; 2]> {
+            let r = o.get(name)?;
+            let pair = |axis: &str| -> Option<[f32; 2]> {
+                let v = r.get(axis)?;
+                Some([v.get("x")?.as_f32()?, v.get("y")?.as_f32()?])
+            };
+            Some([pair("x")?, pair("y")?])
+        };
+        Some(EyeRanges {
+            right: o.get("_eyeLR")?.as_i64()? == 1,
+            size: range("_eyeSizeRange")?,
+            pupil: range("_eyePupilSizeRange")?,
+            highlight: range("_eyeHLSizeRange")?,
+            look: range("_eyeLookRange")?,
+        })
+    }
+
+    /// `_Eye_position`: width and height from the size range, then the
+    /// place from the look range, y turned over and x too on the right eye
+    /// (`SetEyeWidth`, `SetEyeHeight`, `SetPositionX`, `SetPositionY`).
+    pub fn eye(&self, x: f32, y: f32, width: f32, height: f32) -> [f32; 4] {
+        let x = if self.right { 1.0 - clamp01(x) } else { x };
+        [
+            along(self.size[0], width),
+            along(self.size[1], height),
+            along(self.look[0], x),
+            along(self.look[1], 1.0 - clamp01(y)),
+        ]
+    }
+
+    /// The first two of `_Pipil_size` (`SetEyePupilWidth`, `SetEyePupilHeight`).
+    pub fn pupil(&self, width: f32, height: f32) -> [f32; 2] {
+        [along(self.pupil[0], width), along(self.pupil[1], height)]
+    }
+
+    /// `_Highlight_0n_position`: the size from the highlight range, the
+    /// place as the card's value less a half, y turned over; no mirroring
+    /// (`SetHLWidth`, `SetHLHeight`, `SetPositionX`, `SetPositionY`).
+    pub fn highlight(&self, x: f32, y: f32, width: f32, height: f32) -> [f32; 4] {
+        [
+            along(self.highlight[0], width),
+            along(self.highlight[1], height),
+            clamp01(x) - 0.5,
+            clamp01(1.0 - clamp01(y)) - 0.5,
+        ]
+    }
+}
+
+fn clamp01(x: f32) -> f32 {
+    x.clamp(0.0, 1.0)
+}
+
+/// From a range's first value to its second.
+fn along(range: [f32; 2], t: f32) -> f32 {
+    range[0] + (range[1] - range[0]) * clamp01(t)
+}
+
+/// One entry of a `SetRenderQueue_Custom` that the head's
+/// `ChaForegroundComponent` lists: the queue of one material of the
+/// renderer on `node`, with the card's foreground switch on and off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ForegroundQueue {
+    pub node: usize,
+    /// Listed under `_eyebrows`; `_eyes` otherwise.
+    pub eyebrow: bool,
+    pub material: usize,
+    pub on: i32,
+    pub off: i32,
+}
+
+impl ForegroundQueue {
+    /// The queue for a card's `foregroundEyes` or `foregroundEyebrow`: only
+    /// the value 1 is on (`SetForegroundEyesAndEyebrow`,
+    /// `ChangeRendererQueue`).
+    pub fn queue(&self, flag: Option<i32>) -> i32 {
+        if flag == Some(1) {
+            self.on
+        } else {
+            self.off
+        }
+    }
+}
+
+/// The foreground queues of a prefab's scripts, each with the node it sits on.
+pub fn foreground_queues(assets: &rk_vfs::Assets, scripts: &[(usize, rk_vfs::ObjRef)]) -> Vec<ForegroundQueue> {
+    let read: Vec<_> = scripts
+        .iter()
+        .filter_map(|(n, s)| Some((*n, s, s.read().ok()?)))
+        .collect();
+    let mut out = Vec::new();
+    for (_, owner, o) in &read {
+        for (list, eyebrow) in [("_eyebrows", true), ("_eyes", false)] {
+            let Some(entries) = o.get(list).and_then(|v| v.as_array()) else {
+                continue;
+            };
+            for target in entries.iter().filter_map(|e| assets.deref(&owner.file, e.as_pptr()?)) {
+                let Some((node, _, script)) = read.iter().find(|(_, s, _)| s.key() == target.key()) else {
+                    continue;
+                };
+                let datas = script.get("m_queueDatas").and_then(|v| v.as_array()).unwrap_or(&[]);
+                for d in datas {
+                    let int = |name: &str| d.get(name).and_then(|v| v.as_i64());
+                    if let (Some(id), Some(on), Some(off)) = (int("id"), int("m_queues"), int("m_queuesBackup")) {
+                        out.push(ForegroundQueue {
+                            node: *node,
+                            eyebrow,
+                            material: id.max(0) as usize,
+                            on: on as i32,
+                            off: off as i32,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The face slider the eyes' `_rotation` takes (`ChangeSettingEyeTilt`).
+const EYE_TILT_SLIDER: usize = 33;
+
 /// The items the builder loaded, for the values that belong to one item.
 #[derive(Default)]
 pub struct Items {
+    /// The eyes' ranges, from the head prefab.
+    pub eyes: Vec<EyeRanges>,
+    /// The head prefab's foreground queues.
+    pub queues: Vec<ForegroundQueue>,
     /// Clothes rows by slot.
     pub clothes: Vec<(u8, Row)>,
     /// Root node of the hand nails.
@@ -250,9 +390,20 @@ pub fn apply(
         .map(|root| scene.subtree(root).into_iter().collect())
         .unwrap_or_default();
     let shape = card.body_shape();
+    let face_shape = card.face_shape();
     for r in &mut scene.renderers {
         let hand = hand_nails.contains(&r.node);
         let left = !r.name.ends_with("_R");
+        for q in items.queues.iter().filter(|q| q.node == r.node) {
+            let field = if q.eyebrow {
+                "foregroundEyebrow"
+            } else {
+                "foregroundEyes"
+            };
+            if let Some(m) = r.materials.get_mut(q.material) {
+                m.render_queue = q.queue(int(face, field));
+            }
+        }
         for m in &mut r.materials {
             if !m.shader.starts_with("AC/") {
                 continue;
@@ -367,10 +518,32 @@ pub fn apply(
                     set_texture(m, "_Eye_mask", eye);
                     let pipil = cx.list_texture(category::MT_EYEPIPIL, int(p, "overId"), tex_key::EYEPIPIL);
                     set_texture(m, "_Pipil_texture", pipil);
+                    set_float(m, "_rotation", face_shape.get(EYE_TILT_SLIDER).copied());
+                    let ranges = items.eyes.iter().find(|e| e.right != left);
+                    if let (Some(e), Some(x), Some(y), Some(w), Some(h)) = (
+                        ranges,
+                        num(face, "eyeX"),
+                        num(face, "eyeY"),
+                        num(face, "eyeWidth"),
+                        num(face, "eyeHeight"),
+                    ) {
+                        set_color(m, "_Eye_position", Some(e.eye(x, y, w, h)));
+                    }
+                    if let (Some(e), Some(w), Some(h)) = (ranges, num(face, "pupilWidth"), num(face, "pupilHeight")) {
+                        let old = m.colors.get("_Pipil_size").copied().unwrap_or_default();
+                        let [px, py] = e.pupil(w, h);
+                        set_color(m, "_Pipil_size", Some([px, py, old[2], old[3]]));
+                    }
                     for n in 0..3 {
                         let Some(h) = item(p, "highlightInfos", n) else {
                             continue;
                         };
+                        if let (Some(e), Some(x), Some(y), Some(w), Some(hh)) =
+                            (ranges, num(h, "x"), num(h, "y"), num(h, "width"), num(h, "height"))
+                        {
+                            let prop = format!("_Highlight_0{}_position", n + 1);
+                            set_color(m, &prop, Some(e.highlight(x, y, w, hh)));
+                        }
                         set_color(m, &format!("_Highlight_color_0{}", n + 1), col(h, "color"));
                         set_float(m, &format!("_Highlight_0{}_rotation", n + 1), num(h, "rotation"));
                         let t = cx.list_texture(category::MT_EYE_HI_UP, int(h, "id"), tex_key::EYE_HI_UP);
@@ -558,6 +731,51 @@ mod tests {
         m.colors.insert("_Main_color".into(), [1.0; 4]);
         m.tex_st.insert("_Nip".into(), [2.0, 2.0, 0.5, 0.5]);
         m
+    }
+
+    #[test]
+    fn foreground_queues_are_on_only_at_one() {
+        let q = ForegroundQueue {
+            node: 0,
+            eyebrow: true,
+            material: 0,
+            on: 2800,
+            off: 2900,
+        };
+        assert_eq!(q.queue(Some(1)), 2800);
+        assert_eq!((q.queue(Some(0)), q.queue(Some(2)), q.queue(None)), (2900, 2900, 2900));
+    }
+
+    #[test]
+    fn eye_values_follow_the_prefabs_ranges() {
+        // The ranges of head 0's left eye and the default card's values;
+        // the results are the ones a capture's dump shows.
+        let left = EyeRanges {
+            right: false,
+            size: [[5.0, 0.8], [5.0, 1.2]],
+            pupil: [[2.0, 0.2], [2.0, 0.4]],
+            highlight: [[3.0, 0.5], [3.0, 0.5]],
+            look: [[-0.18, 0.05], [-0.07, 0.2]],
+        };
+        let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 2e-4);
+        let eye = left.eye(0.827_619_14, 0.617_343_8, 0.898_466_94, 0.925_590_63);
+        assert!(
+            near(&eye, &[1.226_439, 1.482_755_7, 0.010_352_403, 0.033_317_186]),
+            "{eye:?}"
+        );
+        let right = EyeRanges {
+            right: true,
+            look: [[-0.05, 0.18], [-0.07, 0.2]],
+            ..left
+        };
+        let eye = right.eye(0.827_619_14, 0.617_343_8, 0.898_466_94, 0.925_590_63);
+        assert!(near(&eye[2..], &[-0.010_352_403, 0.033_317_186]), "{eye:?}");
+        assert!(near(&left.pupil(0.462_208_33, 0.388_663_53), &[1.168_025, 1.378_138_3]));
+        let h = left.highlight(0.524_562_9, 0.815_101_15, 0.822_404_9, 0.696_815);
+        assert!(
+            near(&h, &[0.943_987_6, 1.257_962_5, 0.024_562_895, -0.315_101_15]),
+            "{h:?}"
+        );
     }
 
     #[test]

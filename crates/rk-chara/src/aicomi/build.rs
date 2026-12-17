@@ -58,6 +58,8 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     let mut loader = Loader::new(game);
     let mut scene = Scene::default();
     let top = scene.add_node("BodyTop", None, Default::default());
+    let mut eyes = Vec::new();
+    let mut queues = Vec::new();
 
     // Skeleton, and the head's bones on the neck end.
     let anim = loader.load_prefab(&mut scene, BODY_BONE.0, BODY_BONE.1, None, Some(top), Part::Body)?;
@@ -97,6 +99,12 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     {
         Some((row, (ab, data))) => {
             let head = loader.load_prefab(&mut scene, ab, data, None, None, Part::Head)?;
+            eyes = head
+                .scripts
+                .iter()
+                .filter_map(|(_, script)| materials::EyeRanges::read(&script.read().ok()?))
+                .collect();
+            queues = materials::foreground_queues(&loader.game.assets, &head.scripts);
             let src = scene.name_map(head.root);
             for (name, &dst) in &head_bones {
                 if let Some(&s) = src.get(name) {
@@ -139,7 +147,11 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
 
     // Hair and clothes of the outfit, rebound to every bone by name.
     let outfit = opts.outfit.unwrap_or_else(|| card.worn_outfit());
-    let mut items = materials::Items::default();
+    let mut items = materials::Items {
+        eyes,
+        queues,
+        ..Default::default()
+    };
     if let Some(coord) = card.coordinates.get(outfit) {
         let mut all: HashMap<String, usize> = bones.clone();
         all.extend(head_bones.iter().map(|(k, v)| (k.clone(), *v)));
