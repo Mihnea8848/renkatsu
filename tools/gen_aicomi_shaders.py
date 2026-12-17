@@ -117,6 +117,18 @@ PROGRAMS = [
         "line": {"file": "AC_acs.0.ExtraPrePass.ps", "vertex": "line_acs",
                  "inputs": {1: "clip", 4: "uv0_depth", 5: "tangent", 6: "normal", 7: "bitangent"}},
     },
+    {
+        # The variant of the accessories' own bundles (chara/ao_*), for the
+        # materials that carry its keyword.
+        "file": "AC_acs_t1.1.Forward.ps", "fn": "ac_acs_t1", "shader": "AC/acs", "id": 107,
+        "keyword": "_SHADOWSETTINGSELECT_TYPE1_RECOMMENDED",
+        "slots": ["_Main_texture", "_Main_color_mask", "_Detail_mask_01", "_Detail_mask_02", "_Normal", "_Mat_cap_01",
+                  "_Mat_cap_02", "_Mat_cap_03", "_Matcap_mask", "_PatternMask_01", "_PatternMask_02",
+                  "_PatternMask_03"],
+        "inputs": {1: "clip", 2: "world", 4: "shadow", 5: "uv01", 6: "tangent", 7: "normal", 8: "bitangent", 9: "object", 10: "front"},
+        "line": {"file": "AC_acs_t1.0.ExtraPrePass.ps", "vertex": "line_acs",
+                 "inputs": {1: "clip", 4: "uv0_depth", 5: "tangent", 6: "normal", 7: "bitangent"}},
+    },
 ]
 
 # The forward vertex programs all hand over the same values; which output
@@ -237,9 +249,11 @@ PER_DRAW = {
 }
 MATRIX_ROWS = {"unity_MatrixV": "ac_view_col", "unity_MatrixVP": "ac_view_proj_col"}
 
-DEFAULT_TEX = {"white": "vec4<f32>(1.0)", "black": "vec4<f32>(0.0, 0.0, 0.0, 1.0)", "gray": "vec4<f32>(0.5)",
+# What an unbound texture reads as. Unity's own black and red textures have
+# no alpha: an accessory with no pattern mask shows none of its pattern.
+DEFAULT_TEX = {"white": "vec4<f32>(1.0)", "black": "vec4<f32>(0.0)", "gray": "vec4<f32>(0.5)",
                "grey": "vec4<f32>(0.5)", "bump": "vec4<f32>(0.5, 0.5, 1.0, 0.5)", "": "vec4<f32>(1.0)",
-               "linearGrey": "vec4<f32>(0.5)", "linearGray": "vec4<f32>(0.5)", "red": "vec4<f32>(1.0, 0.0, 0.0, 1.0)"}
+               "linearGrey": "vec4<f32>(0.5)", "linearGray": "vec4<f32>(0.5)", "red": "vec4<f32>(1.0, 0.0, 0.0, 0.0)"}
 
 COMP = "xyzw"
 
@@ -927,6 +941,9 @@ def main():
           "    pub textures: &'static [&'static str],",
           "    /// Whether the shader has a line pass.",
           "    pub line: bool,",
+          "    /// The material keyword that picks this variant of the shader; empty",
+          "    /// for the one every other material takes.",
+          "    pub keyword: &'static str,",
           "}",
           ""]
     names = []
@@ -992,6 +1009,7 @@ def main():
         rs.append(f"    props: {up}_PROPS,")
         rs.append(f"    textures: &[{tex}],")
         rs.append(f"    line: {str('line' in prog).lower()},")
+        rs.append(f'    keyword: "{prog.get("keyword", "")}",')
         rs.append("};")
         rs.append("")
         names.append(up)

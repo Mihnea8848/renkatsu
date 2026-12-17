@@ -150,7 +150,7 @@ fn ac_eyebrow(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     // 65: mad r3.y, v5.y, r2.z, r1.w
     r3.y = v5.y * bitcast<f32>(r2i.z) + bitcast<f32>(r1i.w);
     // 66: sample_b_indexable(texture2d) r3.xyzw, r3.xyxx, t0.xyzw, s1, l(-3.00000000e+00)
-    r3 = ac_sample_bias(main_tex, 0u, r3.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0), -3.0).xyzw;
+    r3 = ac_sample_bias(main_tex, 0u, r3.xy, vec4<f32>(0.0), -3.0).xyzw;
     // 67: mul r0.z, r3.x, cb4[1].w
     let t18 = r3.x * m.ext[1].w;
     r0i.z = bitcast<i32>(t18);

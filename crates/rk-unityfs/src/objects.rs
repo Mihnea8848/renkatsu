@@ -493,12 +493,27 @@ pub struct Material {
     pub colors: Vec<(String, [f32; 4])>,
 }
 
+/// A material's keywords, separated by spaces: `m_ShaderKeywords` as it is,
+/// or the names of `m_ValidKeywords`, which newer Unity stores in its place.
+fn keywords(o: &UObject) -> String {
+    if let Some(s) = o.str("m_ShaderKeywords") {
+        return s.to_string();
+    }
+    let names: Vec<&str> = o
+        .array("m_ValidKeywords")
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    names.join(" ")
+}
+
 impl Material {
     pub fn read(o: &UObject) -> Result<Self> {
         let mut m = Material {
             name: o.str("m_Name").unwrap_or_default().to_string(),
             shader: o.pptr("m_Shader").unwrap_or_default(),
-            keywords: o.str("m_ShaderKeywords").unwrap_or_default().to_string(),
+            keywords: keywords(o),
             render_queue: o.i64("m_CustomRenderQueue").unwrap_or(-1) as i32,
             ..Default::default()
         };
@@ -972,6 +987,16 @@ mod tests {
             ty: Arc::from("AudioClip"),
             fields: fields.into_iter().map(|(n, v)| (Arc::from(n), v)).collect(),
         }
+    }
+
+    #[test]
+    fn keywords_come_from_either_field() {
+        let old = obj(vec![("m_ShaderKeywords", UValue::Str("A B".into()))]);
+        assert_eq!(keywords(&old), "A B");
+        let names = vec![UValue::Str("_ALPHATEST_ON".into()), UValue::Str("_X".into())];
+        let new = obj(vec![("m_ValidKeywords", UValue::Array(names))]);
+        assert_eq!(keywords(&new), "_ALPHATEST_ON _X");
+        assert_eq!(keywords(&obj(vec![])), "");
     }
 
     #[test]

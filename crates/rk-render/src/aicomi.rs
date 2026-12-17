@@ -97,9 +97,13 @@ fn pass(id: u32) -> Pass {
     }
 }
 
-/// The layout of an AiComi shader, by its exact Unity name.
-pub fn shader(name: &str) -> Option<&'static Layout> {
-    LAYOUTS.iter().copied().find(|l| l.shader == name)
+/// The layout of an AiComi shader, by its exact Unity name and the
+/// material's keywords, which pick among the variants of a shader.
+pub fn shader(name: &str, keywords: &str) -> Option<&'static Layout> {
+    let named = || LAYOUTS.iter().copied().filter(|l| l.shader == name);
+    named()
+        .find(|l| !l.keyword.is_empty() && keywords.split_whitespace().any(|k| k == l.keyword))
+        .or_else(|| named().find(|l| l.keyword.is_empty()))
 }
 
 /// The faces the forward pass of a shader number draws; `Off` for every
@@ -261,14 +265,14 @@ mod tests {
 
     #[test]
     fn names_match_whole() {
-        assert_eq!(shader("AC/skin_body").map(|l| l.id), Some(96));
-        assert!(shader("AC/skin_body_x").is_none());
-        assert!(shader("Shader Forge/main_skin").is_none());
+        assert_eq!(shader("AC/skin_body", "").map(|l| l.id), Some(96));
+        assert!(shader("AC/skin_body_x", "").is_none());
+        assert!(shader("Shader Forge/main_skin", "").is_none());
     }
 
     #[test]
     fn properties_land_where_the_game_keeps_them() {
-        let layout = shader("AC/skin_body").unwrap();
+        let layout = shader("AC/skin_body", "").unwrap();
         let mut mat = MaterialInst {
             shader: "AC/skin_body".into(),
             ..Default::default()
@@ -297,7 +301,7 @@ mod tests {
                 render_queue: queue,
                 ..Default::default()
             };
-            let d = desc(&mat, shader(name).unwrap());
+            let d = desc(&mat, shader(name, "").unwrap());
             (d.queue, d.stencil, d.stencil_ref, d.zwrite)
         };
         assert_eq!(state("AC/eyebrow", -1), (2800, Stencil::Write, 2, false));
@@ -310,6 +314,22 @@ mod tests {
         assert_eq!(state("AC/eyelid", 2802), (2802, Stencil::None, 2, false));
         assert_eq!((line_stencil(104), line_cull(104)), (Stencil::Write, Cull::Back));
         assert_eq!((line_stencil(96), line_cull(96)), (Stencil::None, Cull::Front));
+    }
+
+    #[test]
+    fn keywords_pick_the_variant() {
+        assert_eq!(
+            shader("AC/acs", "_ALPHATEST_ON _EMISSIONTYPE_NONE").map(|l| l.id),
+            Some(106)
+        );
+        let own = "_BACKFACEBLEND_NONE _SHADOWSETTINGSELECT_TYPE1_RECOMMENDED";
+        assert_eq!(shader("AC/acs", own).map(|l| l.id), Some(107));
+        // A keyword is matched whole.
+        assert_eq!(
+            shader("AC/acs", "X_SHADOWSETTINGSELECT_TYPE1_RECOMMENDED").map(|l| l.id),
+            Some(106)
+        );
+        assert_eq!(shader("AC/eye", own).map(|l| l.id), Some(101));
     }
 
     #[test]

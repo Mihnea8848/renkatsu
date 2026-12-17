@@ -369,7 +369,7 @@ impl MaterialDesc {
         if let Some(x) = crate::modshader::shader(&mat.shader) {
             return crate::modshader::desc(mat, x);
         }
-        if let Some(x) = crate::aicomi::shader(&mat.shader) {
+        if let Some(x) = crate::aicomi::shader(&mat.shader, &mat.keywords) {
             return crate::aicomi::desc(mat, x);
         }
         let kind = classify(&mat.shader);

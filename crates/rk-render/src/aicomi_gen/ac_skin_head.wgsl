@@ -649,7 +649,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r5i.y = bitcast<i32>(t98.x);
     r5i.z = bitcast<i32>(t98.y);
     // 245: sample_indexable(texture2d) r5.yz, r5.yzyy, t0.xyzw, s1
-    let t99 = ac_sample(detail_tex, 2u, vec2<f32>(bitcast<f32>(r5i.y), bitcast<f32>(r5i.z)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).yz;
+    let t99 = ac_sample(detail_tex, 2u, vec2<f32>(bitcast<f32>(r5i.y), bitcast<f32>(r5i.z)), vec4<f32>(0.0)).yz;
     r5i.y = bitcast<i32>(t99.x);
     r5i.z = bitcast<i32>(t99.y);
     // 246: mad r6.xy, r5.z, l(-1.20000005e+00, -4.79999989e-01, 0.00000000e+00, 0.00000000e+00), l(1.00000000e+00, 5.00000000e-01, 0.00000000e+00, 0.00000000e+00)
@@ -918,7 +918,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r5i.x = bitcast<i32>(t153.x);
     r5i.w = bitcast<i32>(t153.y);
     // 335: sample_indexable(texture2d) r5.xw, r5.xwxx, t1.xzwy, s2
-    let t154 = ac_sample(color_mask_tex, 1u, vec2<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xy;
+    let t154 = ac_sample(color_mask_tex, 1u, vec2<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.w)), vec4<f32>(0.0)).xy;
     r5i.x = bitcast<i32>(t154.x);
     r5i.w = bitcast<i32>(t154.y);
     // 336: add r4.w, -r5.w, l(1.00000000e+00)
@@ -1059,7 +1059,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r9.z = t187.x;
     r9.w = t187.y;
     // 375: sample_indexable(texture2d) r16.xyzw, r9.zwzz, t3.xyzw, s4
-    let t188 = ac_sample(main_tex, 0u, r9.zw, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    let t188 = ac_sample(main_tex, 0u, r9.zw, vec4<f32>(0.0)).xyzw;
     r16i.x = bitcast<i32>(t188.x);
     r16i.y = bitcast<i32>(t188.y);
     r16i.z = bitcast<i32>(t188.z);
@@ -1079,7 +1079,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r9.z = t191.x;
     r9.w = t191.y;
     // 379: sample_indexable(texture2d) r17.xyz, r9.zwzz, t4.xyzw, s5
-    let t192 = ac_sample(alpha_mask_tex, 4u, r9.zw, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let t192 = ac_sample(alpha_mask_tex, 4u, r9.zw, vec4<f32>(0.0)).xyz;
     r17.x = t192.x;
     r17.y = t192.y;
     r17.z = t192.z;
@@ -1114,7 +1114,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r12.z = t200.x;
     r12i.w = bitcast<i32>(t200.y);
     // 388: sample_indexable(texture2d) r5.y, r12.zwzz, t5.yxzw, s6
-    let t201 = ac_sample(over1_tex, 5u, vec2<f32>(r12.z, bitcast<f32>(r12i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).x;
+    let t201 = ac_sample(over1_tex, 5u, vec2<f32>(r12.z, bitcast<f32>(r12i.w)), vec4<f32>(0.0)).x;
     r5i.y = bitcast<i32>(t201);
     // 389: mul r5.y, r5.y, cb4[27].x
     let t202 = bitcast<f32>(r5i.y) * m.shadow.x;
@@ -1197,7 +1197,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r12.z = t222.x;
     r12i.w = bitcast<i32>(t222.y);
     // 411: sample_indexable(texture2d) r12.zw, r12.zwzz, t6.ywxz, s7
-    let t223 = ac_sample(over2_tex, 6u, vec2<f32>(r12.z, bitcast<f32>(r12i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xz;
+    let t223 = ac_sample(over2_tex, 6u, vec2<f32>(r12.z, bitcast<f32>(r12i.w)), vec4<f32>(0.0)).xz;
     r12.z = t223.x;
     r12i.w = bitcast<i32>(t223.y);
     // 412: mul r2.w, r12.z, cb4[5].w
@@ -1246,7 +1246,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r12.z = t233.x;
     r12i.w = bitcast<i32>(t233.y);
     // 422: sample_indexable(texture2d) r12.zw, r12.zwzz, t7.ywxz, s8
-    let t234 = ac_sample(over3_tex, 7u, vec2<f32>(r12.z, bitcast<f32>(r12i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xz;
+    let t234 = ac_sample(over3_tex, 7u, vec2<f32>(r12.z, bitcast<f32>(r12i.w)), vec4<f32>(0.0)).xz;
     r12.z = t234.x;
     r12i.w = bitcast<i32>(t234.y);
     // 423: mul r5.y, r12.z, cb4[2].w
@@ -1380,7 +1380,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r16i.y = bitcast<i32>(t261.y);
     r16i.z = bitcast<i32>(t261.z);
     // 458: sample_indexable(texture2d) r18.xyzw, v9.zwzz, t8.xyzw, s9
-    let t262 = ac_sample(over4_tex, 8u, v9.zw, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    let t262 = ac_sample(over4_tex, 8u, v9.zw, vec4<f32>(0.0)).xyzw;
     r18i.x = bitcast<i32>(t262.x);
     r18i.y = bitcast<i32>(t262.y);
     r18i.z = bitcast<i32>(t262.z);
@@ -1458,7 +1458,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r21.x = t278.x;
     r21.y = t278.y;
     // 475: sample_indexable(texture2d) r12.zw, r21.xyxx, t9.zwxy, s10
-    let t279 = vec4<f32>(0.0, 0.0, 0.0, 1.0).xy;
+    let t279 = vec4<f32>(0.0).xy;
     r12.z = t279.x;
     r12i.w = bitcast<i32>(t279.y);
     // 476: add r18.xy, r12.wzww, l(-1.00000001e-01, -1.00000001e-01, 0.00000000e+00, 0.00000000e+00)
@@ -1513,12 +1513,12 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r21.z = t292.x;
     r21.w = t292.y;
     // 491: sample_indexable(texture2d) r8.w, r21.zyzz, t9.xzwy, s10
-    let t293 = vec4<f32>(0.0, 0.0, 0.0, 1.0).y;
+    let t293 = vec4<f32>(0.0).y;
     r8i.w = bitcast<i32>(t293);
     // 492: add r22.z, -r12.w, r8.w
     r22.z = (-bitcast<f32>(r12i.w)) + bitcast<f32>(r8i.w);
     // 493: sample_indexable(texture2d) r8.w, r21.xwxx, t9.xzwy, s10
-    let t294 = vec4<f32>(0.0, 0.0, 0.0, 1.0).y;
+    let t294 = vec4<f32>(0.0).y;
     r8i.w = bitcast<i32>(t294);
     // 494: add r22.w, -r12.w, r8.w
     r22.w = (-bitcast<f32>(r12i.w)) + bitcast<f32>(r8i.w);
@@ -2086,7 +2086,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r10.x = t415.x;
     r10.y = t415.y;
     // 676: sample_indexable(texture2d) r10.xy, r10.xyxx, t10.xzyw, s12
-    let t416 = ac_sample(over5_tex, 9u, r10.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xz;
+    let t416 = ac_sample(over5_tex, 9u, r10.xy, vec4<f32>(0.0)).xz;
     r10.x = t416.x;
     r10.y = t416.y;
     // 677: max r11.xyz, v10.xyzx, l(-5.00000000e+00, -5.00000000e+00, -5.00000000e+00, 0.00000000e+00)
@@ -4246,7 +4246,7 @@ fn ac_vertex(v: VsIn) -> vec3<f32> {
 fn ac_line_vertex(v: VsIn) -> vec3<f32> {
     let reach = ac_reach(v.pos);
     let sd = m.ext[19];
-    let k = ac_sample_level(color_mask_tex, 1u, v.uv0 * sd.xy + sd.zw, vec4<f32>(0.0, 0.0, 0.0, 1.0), 0.0).g;
+    let k = ac_sample_level(color_mask_tex, 1u, v.uv0 * sd.xy + sd.zw, vec4<f32>(0.0), 0.0).g;
     var w = min(saturate(k * -1.2000001 + 1.0), (1.0 - k) * (m.color1.x * 0.006));
     w = min(max(w, 0.0), 0.006);
     return v.pos + v.normal * w * reach;
@@ -4307,7 +4307,7 @@ fn ac_skin_head_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r2.x = t3.x;
     r2.y = t3.y;
     // 51: sample_indexable(texture2d) r2.xyzw, r2.xyxx, t2.xyzw, s2
-    let t4 = ac_sample(main_tex, 0u, r2.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    let t4 = ac_sample(main_tex, 0u, r2.xy, vec4<f32>(0.0)).xyzw;
     r2.x = t4.x;
     r2.y = t4.y;
     r2.z = t4.z;
@@ -4437,7 +4437,7 @@ fn ac_skin_head_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r0i.y = bitcast<i32>(t31.y);
     r0i.z = bitcast<i32>(t31.z);
     // 85: sample_indexable(texture2d) r1.xyz, v8.zwzz, t7.xzwy, s7
-    let t32 = ac_sample(over4_tex, 8u, v8.zw, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xzw;
+    let t32 = ac_sample(over4_tex, 8u, v8.zw, vec4<f32>(0.0)).xzw;
     r1i.x = bitcast<i32>(t32.x);
     r1i.y = bitcast<i32>(t32.y);
     r1i.z = bitcast<i32>(t32.z);
@@ -4472,7 +4472,7 @@ fn ac_skin_head_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r3.x = t40.x;
     r3.y = t40.y;
     // 94: sample_indexable(texture2d) r0.w, r3.xyxx, t3.yzwx, s3
-    let t41 = ac_sample(alpha_mask_tex, 4u, r3.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0)).x;
+    let t41 = ac_sample(alpha_mask_tex, 4u, r3.xy, vec4<f32>(0.0)).x;
     r0i.w = bitcast<i32>(t41);
     // 95: mul r0.w, r0.w, cb1[27].y
     let t42 = bitcast<f32>(r0i.w) * m.shadow.y;
@@ -4504,7 +4504,7 @@ fn ac_skin_head_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r3.x = t49.x;
     r3.y = t49.y;
     // 103: sample_indexable(texture2d) r0.w, r3.xyxx, t4.yzwx, s4
-    let t50 = ac_sample(over1_tex, 5u, r3.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0)).x;
+    let t50 = ac_sample(over1_tex, 5u, r3.xy, vec4<f32>(0.0)).x;
     r0i.w = bitcast<i32>(t50);
     // 104: mul r0.w, r0.w, cb1[27].x
     let t51 = bitcast<f32>(r0i.w) * m.shadow.x;
@@ -4582,7 +4582,7 @@ fn ac_skin_head_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r3.x = t66.x;
     r3.y = t66.y;
     // 126: sample_indexable(texture2d) r3.xy, r3.xyxx, t5.xzyw, s5
-    let t67 = ac_sample(over2_tex, 6u, r3.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xz;
+    let t67 = ac_sample(over2_tex, 6u, r3.xy, vec4<f32>(0.0)).xz;
     r3.x = t67.x;
     r3.y = t67.y;
     // 127: mul r0.w, r3.x, cb1[5].w
@@ -4631,7 +4631,7 @@ fn ac_skin_head_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r3.x = t77.x;
     r3.y = t77.y;
     // 137: sample_indexable(texture2d) r3.xy, r3.xyxx, t6.xzyw, s6
-    let t78 = ac_sample(over3_tex, 7u, r3.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xz;
+    let t78 = ac_sample(over3_tex, 7u, r3.xy, vec4<f32>(0.0)).xz;
     r3.x = t78.x;
     r3.y = t78.y;
     // 138: mul r0.w, r3.x, cb1[2].w
@@ -4814,7 +4814,7 @@ fn ac_skin_head_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r1i.x = bitcast<i32>(t117.x);
     r1i.y = bitcast<i32>(t117.y);
     // 193: sample_indexable(texture2d) r1.x, r1.xyxx, t1.zxyw, s1
-    let t118 = ac_sample(detail_tex, 2u, vec2<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).z;
+    let t118 = ac_sample(detail_tex, 2u, vec2<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y)), vec4<f32>(0.0)).z;
     r1i.x = bitcast<i32>(t118);
     // 194: add r1.x, -r1.x, l(1.00000000e+00)
     let t119 = (-bitcast<f32>(r1i.x)) + 1.0;

@@ -120,13 +120,13 @@ fn ac_eyelash_up(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r0.z = t9.x;
     r0i.w = bitcast<i32>(t9.y);
     // 58: sample_indexable(texture2d) r2.xyzw, r0.zwzz, t0.xyzw, s1
-    r2 = ac_sample(main_tex, 0u, vec2<f32>(r0.z, bitcast<f32>(r0i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    r2 = ac_sample(main_tex, 0u, vec2<f32>(r0.z, bitcast<f32>(r0i.w)), vec4<f32>(0.0)).xyzw;
     // 59: mad r0.zw, v5.xxxy, cb4[3].xxxy, cb4[3].zzzw
     let t10 = v5.xy * m.ext[3].xy + m.ext[3].zw;
     r0.z = t10.x;
     r0i.w = bitcast<i32>(t10.y);
     // 60: sample_indexable(texture2d) r3.xyzw, r0.zwzz, t1.xyzw, s2
-    r3 = ac_sample(color_mask_tex, 1u, vec2<f32>(r0.z, bitcast<f32>(r0i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    r3 = ac_sample(color_mask_tex, 1u, vec2<f32>(r0.z, bitcast<f32>(r0i.w)), vec4<f32>(0.0)).xyzw;
     // 61: add r3.xyz, -r2.xyzx, r3.xyzx
     let t11 = (-r2.xyz) + r3.xyz;
     r3.x = t11.x;

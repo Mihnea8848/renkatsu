@@ -212,7 +212,7 @@ fn ac_hair(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r5.x = t26.x;
     r5.y = t26.y;
     // 91: sample_indexable(texture2d) r4.w, r5.xyxx, t0.xzwy, s1
-    let t27 = ac_sample(main_tex, 0u, r5.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0)).y;
+    let t27 = ac_sample(main_tex, 0u, r5.xy, vec4<f32>(0.0)).y;
     r4i.w = bitcast<i32>(t27);
     // 92: add r4.w, -r4.w, l(1.00000000e+00)
     let t28 = (-bitcast<f32>(r4i.w)) + 1.0;
@@ -249,7 +249,7 @@ fn ac_hair(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r7i.x = bitcast<i32>(t36.x);
     r7i.y = bitcast<i32>(t36.y);
     // 101: sample_indexable(texture2d) r7.xyzw, r7.xyxx, t1.xyzw, s2
-    let t37 = ac_sample(color_mask_tex, 1u, vec2<f32>(bitcast<f32>(r7i.x), bitcast<f32>(r7i.y)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    let t37 = ac_sample(color_mask_tex, 1u, vec2<f32>(bitcast<f32>(r7i.x), bitcast<f32>(r7i.y)), vec4<f32>(0.0)).xyzw;
     r7i.x = bitcast<i32>(t37.x);
     r7i.y = bitcast<i32>(t37.y);
     r7i.z = bitcast<i32>(t37.z);
@@ -285,7 +285,7 @@ fn ac_hair(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r7i.y = bitcast<i32>(t44.x);
     r7i.z = bitcast<i32>(t44.y);
     // 109: sample_indexable(texture2d) r7.yz, r7.yzyy, t2.yxzw, s3
-    let t45 = ac_sample(detail_tex, 2u, vec2<f32>(bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xz;
+    let t45 = ac_sample(detail_tex, 2u, vec2<f32>(bitcast<f32>(r7i.y), bitcast<f32>(r7i.z)), vec4<f32>(0.0)).xz;
     r7i.y = bitcast<i32>(t45.x);
     r7i.z = bitcast<i32>(t45.y);
     // 110: mul r2.w, r7.z, cb4[5].w
@@ -494,7 +494,7 @@ fn ac_hair(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r0.z = t97.x;
     r0i.w = bitcast<i32>(t97.y);
     // 173: sample_indexable(texture2d) r0.z, r0.zwzz, t3.yzxw, s4
-    r0.z = ac_sample(line_tex, 3u, vec2<f32>(r0.z, bitcast<f32>(r0i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).x;
+    r0.z = ac_sample(line_tex, 3u, vec2<f32>(r0.z, bitcast<f32>(r0i.w)), vec4<f32>(0.0)).x;
     // 174: mul r0.z, r0.z, r2.w
     r0.z = r0.z * bitcast<f32>(r2i.w);
     // 175: add r0.y, -r0.y, l(1.00000000e+00)

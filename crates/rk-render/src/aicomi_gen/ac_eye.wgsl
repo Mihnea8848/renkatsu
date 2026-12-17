@@ -118,7 +118,7 @@ fn ac_eye(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r1.z = t7.x;
     r1i.w = bitcast<i32>(t7.y);
     // 70: sample_indexable(texture2d) r3.xyzw, r1.zwzz, t0.xyzw, s1
-    let t8 = ac_sample(main_tex, 0u, vec2<f32>(r1.z, bitcast<f32>(r1i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    let t8 = ac_sample(main_tex, 0u, vec2<f32>(r1.z, bitcast<f32>(r1i.w)), vec4<f32>(0.0)).xyzw;
     r3i.x = bitcast<i32>(t8.x);
     r3i.y = bitcast<i32>(t8.y);
     r3i.z = bitcast<i32>(t8.z);
@@ -224,7 +224,7 @@ fn ac_eye(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r1.z = t31.x;
     r1i.w = bitcast<i32>(t31.y);
     // 101: sample_indexable(texture2d) r7.xyzw, r1.zwzz, t1.xyzw, s2
-    let t32 = ac_sample(color_mask_tex, 1u, vec2<f32>(r1.z, bitcast<f32>(r1i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    let t32 = ac_sample(color_mask_tex, 1u, vec2<f32>(r1.z, bitcast<f32>(r1i.w)), vec4<f32>(0.0)).xyzw;
     r7i.x = bitcast<i32>(t32.x);
     r7i.y = bitcast<i32>(t32.y);
     r7i.z = bitcast<i32>(t32.z);
@@ -310,7 +310,7 @@ fn ac_eye(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r0i.y = bitcast<i32>(t42.x);
     r0i.z = bitcast<i32>(t42.y);
     // 129: sample_indexable(texture2d) r6.xyzw, r0.yzyy, t2.xyzw, s3
-    let t43 = ac_sample(detail_tex, 2u, vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    let t43 = ac_sample(detail_tex, 2u, vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)), vec4<f32>(0.0)).xyzw;
     r6i.x = bitcast<i32>(t43.x);
     r6i.y = bitcast<i32>(t43.y);
     r6i.z = bitcast<i32>(t43.z);
@@ -396,7 +396,7 @@ fn ac_eye(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r1.z = t60.x;
     r1i.w = bitcast<i32>(t60.y);
     // 149: sample_indexable(texture2d) r10.xyzw, r1.zwzz, t3.xyzw, s4
-    let t61 = ac_sample(line_tex, 3u, vec2<f32>(r1.z, bitcast<f32>(r1i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    let t61 = ac_sample(line_tex, 3u, vec2<f32>(r1.z, bitcast<f32>(r1i.w)), vec4<f32>(0.0)).xyzw;
     r10i.x = bitcast<i32>(t61.x);
     r10i.y = bitcast<i32>(t61.y);
     r10i.z = bitcast<i32>(t61.z);
@@ -581,7 +581,7 @@ fn ac_eye(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r1.z = t99.x;
     r1i.w = bitcast<i32>(t99.y);
     // 196: sample_indexable(texture2d) r1.zw, r1.zwzz, t4.xyzw, s5
-    let t100 = ac_sample(alpha_mask_tex, 4u, vec2<f32>(r1.z, bitcast<f32>(r1i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).zw;
+    let t100 = ac_sample(alpha_mask_tex, 4u, vec2<f32>(r1.z, bitcast<f32>(r1i.w)), vec4<f32>(0.0)).zw;
     r1.z = t100.x;
     r1i.w = bitcast<i32>(t100.y);
     // 197: mul r2.w, r1.w, cb4[6].w
@@ -656,7 +656,7 @@ fn ac_eye(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r4.y = t118.x;
     r4.z = t118.y;
     // 216: sample_indexable(texture2d) r4.yz, r4.yzyy, t5.xzwy, s6
-    let t119 = ac_sample(over1_tex, 5u, r4.yz, vec4<f32>(0.0, 0.0, 0.0, 1.0)).zw;
+    let t119 = ac_sample(over1_tex, 5u, r4.yz, vec4<f32>(0.0)).zw;
     r4.y = t119.x;
     r4.z = t119.y;
     // 217: mul r2.w, r4.z, cb4[4].w
@@ -724,7 +724,7 @@ fn ac_eye(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r5i.x = bitcast<i32>(t134.x);
     r5.y = t134.y;
     // 234: sample_indexable(texture2d) r5.xy, r5.xyxx, t6.zwxy, s7
-    let t135 = ac_sample(over2_tex, 6u, vec2<f32>(bitcast<f32>(r5i.x), r5.y), vec4<f32>(0.0, 0.0, 0.0, 1.0)).zw;
+    let t135 = ac_sample(over2_tex, 6u, vec2<f32>(bitcast<f32>(r5i.x), r5.y), vec4<f32>(0.0)).zw;
     r5i.x = bitcast<i32>(t135.x);
     r5.y = t135.y;
     // 235: mul r3.w, r5.y, cb4[2].w

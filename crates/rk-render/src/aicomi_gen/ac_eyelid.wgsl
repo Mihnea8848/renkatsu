@@ -163,7 +163,7 @@ fn ac_eyelid(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r0i.y = bitcast<i32>(t24.x);
     r0i.z = bitcast<i32>(t24.y);
     // 74: sample_b_indexable(texture2d) r0.y, r0.yzyy, t0.xyzw, s0, l(-3.00000000e+00)
-    let t25 = ac_sample_bias(main_tex, 0u, vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)), vec4<f32>(0.0, 0.0, 0.0, 1.0), -3.0).y;
+    let t25 = ac_sample_bias(main_tex, 0u, vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)), vec4<f32>(0.0), -3.0).y;
     r0i.y = bitcast<i32>(t25);
     // 75: min r0.x, r0.x, r0.y
     let t26 = min(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y));
@@ -385,7 +385,7 @@ fn ac_eyelid_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r0i.y = bitcast<i32>(t24.x);
     r0i.z = bitcast<i32>(t24.y);
     // 72: sample_b_indexable(texture2d) r0.y, r0.yzyy, t0.yxzw, s0, l(-3.00000000e+00)
-    let t25 = ac_sample_bias(main_tex, 0u, vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)), vec4<f32>(0.0, 0.0, 0.0, 1.0), -3.0).x;
+    let t25 = ac_sample_bias(main_tex, 0u, vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)), vec4<f32>(0.0), -3.0).x;
     r0i.y = bitcast<i32>(t25);
     // 73: min o0.w, r0.x, r0.y
     let t26 = min(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y));

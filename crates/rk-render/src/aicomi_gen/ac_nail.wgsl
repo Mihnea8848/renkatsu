@@ -205,7 +205,7 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r0i.z = bitcast<i32>(t23.x);
     r0i.w = bitcast<i32>(t23.y);
     // 103: sample_indexable(texture2d) r3.xyz, r0.zwzz, t1.xyzw, s3
-    let t24 = ac_sample(color_mask_tex, 1u, vec2<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let t24 = ac_sample(color_mask_tex, 1u, vec2<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.w)), vec4<f32>(0.0)).xyz;
     r3.x = t24.x;
     r3.y = t24.y;
     r3.z = t24.z;
@@ -287,9 +287,9 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r4.x = t39.x;
     r4.y = t39.y;
     // 125: sample_indexable(texture2d) r4.xyzw, r4.xyxx, t2.xyzw, s5
-    r4 = ac_sample(line_tex, 3u, r4.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    r4 = ac_sample(line_tex, 3u, r4.xy, vec4<f32>(0.0)).xyzw;
     // 126: sample_indexable(texture2d) r5.xyz, r0.zwzz, t3.xyzw, s4
-    let t40 = ac_sample(main_tex, 0u, vec2<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let t40 = ac_sample(main_tex, 0u, vec2<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.w)), vec4<f32>(0.0)).xyz;
     r5.x = t40.x;
     r5.y = t40.y;
     r5.z = t40.z;
@@ -356,7 +356,7 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r0i.z = bitcast<i32>(t53.x);
     r0i.w = bitcast<i32>(t53.y);
     // 145: sample_indexable(texture2d) r4.xyzw, r0.zwzz, t4.xyzw, s6
-    r4 = ac_sample(alpha_mask_tex, 4u, vec2<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    r4 = ac_sample(alpha_mask_tex, 4u, vec2<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.w)), vec4<f32>(0.0)).xyzw;
     // 146: mul r0.z, r4.w, cb4[4].w
     let t54 = r4.w * m.ext[4].w;
     r0i.z = bitcast<i32>(t54);
@@ -415,7 +415,7 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r0i.z = bitcast<i32>(t65.x);
     r0i.w = bitcast<i32>(t65.y);
     // 163: sample_indexable(texture2d) r4.xyzw, r0.zwzz, t5.xyzw, s7
-    r4 = ac_sample(over1_tex, 5u, vec2<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    r4 = ac_sample(over1_tex, 5u, vec2<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.w)), vec4<f32>(0.0)).xyzw;
     // 164: mul r0.z, r4.w, cb4[2].w
     let t66 = r4.w * m.ext[2].w;
     r0i.z = bitcast<i32>(t66);
@@ -446,7 +446,7 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r0i.z = bitcast<i32>(t72.x);
     r0i.w = bitcast<i32>(t72.y);
     // 171: sample_indexable(texture2d) r4.xyz, r0.zwzz, t6.xyzw, s1
-    let t73 = ac_sample(over2_tex, 6u, vec2<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let t73 = ac_sample(over2_tex, 6u, vec2<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.w)), vec4<f32>(0.0)).xyz;
     r4.x = t73.x;
     r4.y = t73.y;
     r4.z = t73.z;
@@ -2339,7 +2339,7 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r0i.z = bitcast<i32>(t490.x);
     r0i.w = bitcast<i32>(t490.y);
     // 725: sample_indexable(texture2d) r0.z, r0.zwzz, t8.yzxw, s9
-    let t491 = ac_sample(over3_tex, 7u, vec2<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.w)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).x;
+    let t491 = ac_sample(over3_tex, 7u, vec2<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.w)), vec4<f32>(0.0)).x;
     r0i.z = bitcast<i32>(t491);
     // 726: mul r2.xy, cb4[16].xzxx, l(1.00001001e+00, 9.99999905e+00, 0.00000000e+00, 0.00000000e+00)
     let t492 = m.ext[16].xz * vec2<f32>(1.00001, 9.999999);
@@ -2443,7 +2443,7 @@ fn ac_vertex(v: VsIn) -> vec3<f32> {
 fn ac_line_vertex(v: VsIn) -> vec3<f32> {
     let reach = ac_reach(v.pos);
     let sd = m.ext[14];
-    let w = (1.0 - ac_sample_level(over4_tex, 8u, v.uv0 * sd.xy + sd.zw, vec4<f32>(0.0, 0.0, 0.0, 1.0), 0.0).b) * m.ext[16].z * 0.014;
+    let w = (1.0 - ac_sample_level(over4_tex, 8u, v.uv0 * sd.xy + sd.zw, vec4<f32>(0.0), 0.0).b) * m.ext[16].z * 0.014;
     return v.pos + v.normal * w * reach;
 }
 
@@ -2887,7 +2887,7 @@ fn ac_nail_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r5.x = t69.x;
     r5.y = t69.y;
     // 172: sample_indexable(texture2d) r5.xyzw, r5.xyxx, t2.xyzw, s6
-    r5 = ac_sample(line_tex, 3u, r5.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    r5 = ac_sample(line_tex, 3u, r5.xy, vec4<f32>(0.0)).xyzw;
     // 173: add r7.xyz, cb3[12].xyzx, l(-1.00000000e+00, -1.00000000e+00, -1.00000000e+00, 0.00000000e+00)
     let t70 = m.ext[12].xyz + vec3<f32>(-1.0, -1.0, -1.0);
     r7.x = t70.x;
@@ -2898,7 +2898,7 @@ fn ac_nail_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r8.x = t71.x;
     r8.y = t71.y;
     // 175: sample_indexable(texture2d) r8.xyz, r8.xyxx, t1.xyzw, s4
-    let t72 = ac_sample(color_mask_tex, 1u, r8.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let t72 = ac_sample(color_mask_tex, 1u, r8.xy, vec4<f32>(0.0)).xyz;
     r8.x = t72.x;
     r8.y = t72.y;
     r8.z = t72.z;
@@ -2932,7 +2932,7 @@ fn ac_nail_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r8.x = t78.x;
     r8.y = t78.y;
     // 182: sample_indexable(texture2d) r8.xyz, r8.xyxx, t3.xyzw, s5
-    let t79 = ac_sample(main_tex, 0u, r8.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let t79 = ac_sample(main_tex, 0u, r8.xy, vec4<f32>(0.0)).xyz;
     r8.x = t79.x;
     r8.y = t79.y;
     r8.z = t79.z;
@@ -2993,7 +2993,7 @@ fn ac_nail_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r7.x = t86.x;
     r7.y = t86.y;
     // 201: sample_indexable(texture2d) r7.xyzw, r7.xyxx, t4.xyzw, s7
-    let t87 = ac_sample(alpha_mask_tex, 4u, r7.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    let t87 = ac_sample(alpha_mask_tex, 4u, r7.xy, vec4<f32>(0.0)).xyzw;
     r7.x = t87.x;
     r7.y = t87.y;
     r7.z = t87.z;
@@ -3050,7 +3050,7 @@ fn ac_nail_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r7.x = t93.x;
     r7.y = t93.y;
     // 219: sample_indexable(texture2d) r7.xyzw, r7.xyxx, t5.xyzw, s8
-    let t94 = ac_sample(over1_tex, 5u, r7.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    let t94 = ac_sample(over1_tex, 5u, r7.xy, vec4<f32>(0.0)).xyzw;
     r7.x = t94.x;
     r7.y = t94.y;
     r7.z = t94.z;
@@ -3089,7 +3089,7 @@ fn ac_nail_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r8.x = t101.x;
     r8.y = t101.y;
     // 228: sample_indexable(texture2d) r8.xyz, r8.xyxx, t6.xyzw, s2
-    let t102 = ac_sample(over2_tex, 6u, r8.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let t102 = ac_sample(over2_tex, 6u, r8.xy, vec4<f32>(0.0)).xyz;
     r8.x = t102.x;
     r8.y = t102.y;
     r8.z = t102.z;
@@ -4300,7 +4300,7 @@ fn ac_nail_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r0i.y = bitcast<i32>(t372.x);
     r0i.z = bitcast<i32>(t372.y);
     // 589: sample_indexable(texture2d) r0.y, r0.yzyy, t8.xzyw, s1
-    let t373 = ac_sample(over4_tex, 8u, vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).z;
+    let t373 = ac_sample(over4_tex, 8u, vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)), vec4<f32>(0.0)).z;
     r0i.y = bitcast<i32>(t373);
     // 590: add r0.y, -r0.y, l(1.00000000e+00)
     let t374 = (-bitcast<f32>(r0i.y)) + 1.0;

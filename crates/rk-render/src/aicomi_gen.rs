@@ -18,6 +18,9 @@ pub struct Layout {
     pub textures: &'static [&'static str],
     /// Whether the shader has a line pass.
     pub line: bool,
+    /// The material keyword that picks this variant of the shader; empty
+    /// for the one every other material takes.
+    pub keyword: &'static str,
 }
 
 pub const AC_SKIN_BODY_PROPS: &[Prop] = &[
@@ -88,6 +91,7 @@ pub const AC_SKIN_BODY: Layout = Layout {
         "_liquidmask",
     ],
     line: true,
+    keyword: "",
 };
 
 pub const AC_SKIN_HEAD_PROPS: &[Prop] = &[
@@ -151,6 +155,7 @@ pub const AC_SKIN_HEAD: Layout = Layout {
         "_Lip_line_texture",
     ],
     line: true,
+    keyword: "",
 };
 
 pub const AC_CLOTH_PROPS: &[Prop] = &[
@@ -220,6 +225,7 @@ pub const AC_CLOTH: Layout = Layout {
         "_liquidmask",
     ],
     line: true,
+    keyword: "",
 };
 
 pub const AC_HAIR_PROPS: &[Prop] = &[
@@ -256,6 +262,7 @@ pub const AC_HAIR: Layout = Layout {
     props: AC_HAIR_PROPS,
     textures: &["_md_01", "_Hair_color_mask", "_md_02", "_Highlight_texture"],
     line: false,
+    keyword: "",
 };
 
 pub const AC_HAIR_OUTLINE_PROPS: &[Prop] = &[
@@ -277,6 +284,7 @@ pub const AC_HAIR_OUTLINE: Layout = Layout {
     props: AC_HAIR_OUTLINE_PROPS,
     textures: &["_md_01", "_Hair_color_mask"],
     line: false,
+    keyword: "",
 };
 
 pub const AC_EYE_PROPS: &[Prop] = &[
@@ -330,6 +338,7 @@ pub const AC_EYE: Layout = Layout {
         "_Highlight_texture_03",
     ],
     line: false,
+    keyword: "",
 };
 
 pub const AC_EYEBROW_PROPS: &[Prop] = &[
@@ -348,6 +357,7 @@ pub const AC_EYEBROW: Layout = Layout {
     props: AC_EYEBROW_PROPS,
     textures: &["_eyebrow_texture"],
     line: false,
+    keyword: "",
 };
 
 pub const AC_EYELASH_UP_PROPS: &[Prop] = &[
@@ -366,6 +376,7 @@ pub const AC_EYELASH_UP: Layout = Layout {
     props: AC_EYELASH_UP_PROPS,
     textures: &["_Eyelash_up_texture", "_Eyelash_dw_texture"],
     line: false,
+    keyword: "",
 };
 
 pub const AC_EYELID_PROPS: &[Prop] = &[
@@ -383,6 +394,7 @@ pub const AC_EYELID: Layout = Layout {
     props: AC_EYELID_PROPS,
     textures: &["_Eyelid_texture"],
     line: true,
+    keyword: "",
 };
 
 pub const AC_NAIL_PROPS: &[Prop] = &[
@@ -426,6 +438,7 @@ pub const AC_NAIL: Layout = Layout {
         "_Detail_mask",
     ],
     line: true,
+    keyword: "",
 };
 
 pub const AC_ACS_PROPS: &[Prop] = &[
@@ -511,6 +524,90 @@ pub const AC_ACS: Layout = Layout {
         "_PatternMask_03",
     ],
     line: true,
+    keyword: "",
+};
+
+pub const AC_ACS_T1_PROPS: &[Prop] = &[
+    ("_Main_texture_ST", 1, 0, 4, false, [0.0, 0.0, 0.0, 0.0]),
+    ("_Color_Cuvature", 2, 0, 4, true, [1.0, 1.0, 1.0, 0.0]),
+    ("_Sub_color_03", 4, 0, 4, true, [0.5, 0.5, 0.5, 1.0]),
+    ("_Main_color_03", 5, 0, 4, true, [0.0, 0.0, 1.0, 1.0]),
+    ("_Sub_color_02", 6, 0, 4, true, [0.5, 0.5, 0.5, 1.0]),
+    ("_Main_color_02", 7, 0, 4, true, [0.2027, 1.0, 0.0, 1.0]),
+    ("_Main_color_mask_ST", 8, 0, 4, false, [0.0, 0.0, 0.0, 0.0]),
+    ("_Detail_mask_01_ST", 9, 0, 4, false, [0.0, 0.0, 0.0, 0.0]),
+    ("_Normal_ST", 11, 0, 4, false, [0.0, 0.0, 0.0, 0.0]),
+    ("_Sub_color_01", 12, 0, 4, true, [0.5, 0.5, 0.5, 1.0]),
+    ("_Main_color_01", 13, 0, 4, true, [1.0, 0.0, 0.0, 1.0]),
+    ("_Main_color_04", 14, 0, 4, true, [1.0, 1.0, 1.0, 1.0]),
+    ("_Detail_mask_02_ST", 15, 0, 4, false, [0.0, 0.0, 0.0, 0.0]),
+    ("_Line_color", 16, 0, 3, true, [0.0, 0.0, 0.0, 1.0]),
+    ("_Shadow_power", 16, 3, 1, false, [0.5, 0.001, 1.0, 0.0]),
+    ("_Matcap_power_02", 17, 1, 1, false, [0.3, 0.0, 1.0, 0.0]),
+    ("_Matcap_power_03", 17, 2, 1, false, [0.3, 0.0, 1.0, 0.0]),
+    ("_Matcaponoff", 17, 3, 1, false, [0.0, 0.0, 0.0, 0.0]),
+    ("_LightCancel", 18, 2, 1, false, [0.0, 0.0, 1.0, 0.0]),
+    ("_SmoothnessMask", 18, 3, 1, false, [1.0, 0.0, 1.0, 0.0]),
+    ("_Line_power", 19, 0, 1, false, [1.0, 0.0, 1.0, 0.0]),
+    ("_AlphaLine", 19, 1, 1, false, [0.0, 0.0, 0.0, 0.0]),
+    ("_LineWidthS2", 19, 2, 1, false, [0.0, -1.0, 1.0, 0.0]),
+    ("_sss_Intensity", 19, 3, 1, false, [0.5, 0.0, 1.0, 0.0]),
+    ("_AlphaDither", 20, 0, 1, false, [0.0, 0.0, 1.0, 0.0]),
+    ("_alpha", 20, 1, 1, false, [1.0, 0.0, 1.0, 0.0]),
+    ("_Matcap_power_01", 20, 2, 1, false, [0.3, 0.0, 1.0, 0.0]),
+    ("_AlphaClip", 20, 3, 1, false, [0.5, 0.0, 1.0, 0.0]),
+    ("_Smoothness", 21, 1, 1, false, [0.0, 0.0, 1.0, 0.0]),
+    ("_FresnelMasks", 21, 2, 1, false, [0.0, 0.0, 1.0, 0.0]),
+    ("_Dither", 22, 0, 1, false, [1.0, 0.0, 1.0, 0.0]),
+    ("_alpha2", 22, 1, 1, false, [1.0, 0.0, 1.0, 0.0]),
+    ("_PatternRotator_03", 22, 2, 1, false, [0.5, 0.0, 1.0, 0.0]),
+    ("_Mip", 22, 3, 1, false, [0.0, 0.0, 0.0, 0.0]),
+    ("_Line_width", 23, 2, 1, false, [0.3, 0.0, 1.0, 0.0]),
+    ("_LineWidthS", 23, 3, 1, false, [1.0, 0.0, 2.0, 0.0]),
+    ("_LineWidthSS", 24, 0, 1, false, [1.0, 0.0, 2.0, 0.0]),
+    ("_UVAspectRatioU", 24, 1, 1, false, [1.0, 0.0, 1.0, 0.0]),
+    ("_PatternScale_01u", 24, 2, 1, false, [1.0, 0.0, 1.0, 0.0]),
+    ("_UVAspectRatioV", 24, 3, 1, false, [1.0, 0.0, 1.0, 0.0]),
+    ("_PatternScale_01v", 25, 0, 1, false, [1.0, 0.0, 1.0, 0.0]),
+    ("_PatternRemapMin", 25, 1, 1, false, [20.0, 0.01, 60.0, 0.0]),
+    ("_PatternRemapMax", 25, 2, 1, false, [1.0, 0.1, 1.0, 0.0]),
+    ("_PatternOffset_01u", 25, 3, 1, false, [0.5087, 0.0, 1.0, 0.0]),
+    ("_PatternOffset_01v", 26, 0, 1, false, [0.5, 0.0, 1.0, 0.0]),
+    ("_PatternRotator_01", 26, 1, 1, false, [0.5, 0.0, 1.0, 0.0]),
+    ("_patternclamp1", 26, 2, 1, false, [0.0, 0.0, 0.0, 0.0]),
+    ("_PatternScale_02u", 26, 3, 1, false, [1.0, 0.0, 1.0, 0.0]),
+    ("_PatternScale_02v", 27, 0, 1, false, [1.0, 0.0, 1.0, 0.0]),
+    ("_PatternOffset_02u", 27, 1, 1, false, [0.5, 0.0, 1.0, 0.0]),
+    ("_PatternOffset_02v", 27, 2, 1, false, [0.5, 0.0, 1.0, 0.0]),
+    ("_PatternRotator_02", 27, 3, 1, false, [0.5, 0.0, 1.0, 0.0]),
+    ("_patternclamp2", 28, 0, 1, false, [0.0, 0.0, 0.0, 0.0]),
+    ("_PatternScale_03u", 28, 1, 1, false, [1.0, 0.0, 1.0, 0.0]),
+    ("_PatternScale_03v", 28, 2, 1, false, [1.0, 0.0, 1.0, 0.0]),
+    ("_PatternOffset_03u", 28, 3, 1, false, [0.5, 0.0, 1.0, 0.0]),
+    ("_PatternOffset_03v", 29, 0, 1, false, [0.5, 0.0, 1.0, 0.0]),
+    ("_patternclamp3", 29, 2, 1, false, [0.0, 0.0, 0.0, 0.0]),
+    ("_Normal_scale", 29, 3, 1, false, [1.0, 0.0, 5.0, 0.0]),
+];
+pub const AC_ACS_T1: Layout = Layout {
+    shader: "AC/acs",
+    id: 107,
+    props: AC_ACS_T1_PROPS,
+    textures: &[
+        "_Main_texture",
+        "_Main_color_mask",
+        "_Detail_mask_01",
+        "_Detail_mask_02",
+        "_Normal",
+        "_Mat_cap_01",
+        "_Mat_cap_02",
+        "_Mat_cap_03",
+        "_Matcap_mask",
+        "_PatternMask_01",
+        "_PatternMask_02",
+        "_PatternMask_03",
+    ],
+    line: true,
+    keyword: "_SHADOWSETTINGSELECT_TYPE1_RECOMMENDED",
 };
 
 pub const LAYOUTS: &[&Layout] = &[
@@ -525,6 +622,7 @@ pub const LAYOUTS: &[&Layout] = &[
     &AC_EYELID,
     &AC_NAIL,
     &AC_ACS,
+    &AC_ACS_T1,
 ];
 
 /// The pixel program of each shader number.
@@ -540,4 +638,5 @@ pub const SOURCES: &[(u32, &str)] = &[
     (104, include_str!("aicomi_gen/ac_eyelid.wgsl")),
     (105, include_str!("aicomi_gen/ac_nail.wgsl")),
     (106, include_str!("aicomi_gen/ac_acs.wgsl")),
+    (107, include_str!("aicomi_gen/ac_acs_t1.wgsl")),
 ];

@@ -119,7 +119,7 @@ fn ac_hair_outline(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r0i.y = bitcast<i32>(t16.x);
     r0i.z = bitcast<i32>(t16.y);
     // 66: sample_indexable(texture2d) r0.y, r0.yzyy, t1.xzyw, s1
-    let t17 = ac_sample(main_tex, 0u, vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).z;
+    let t17 = ac_sample(main_tex, 0u, vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)), vec4<f32>(0.0)).z;
     r0i.y = bitcast<i32>(t17);
     // 67: add r0.y, -r0.y, l(1.00000000e+00)
     let t18 = (-bitcast<f32>(r0i.y)) + 1.0;
@@ -156,7 +156,7 @@ fn ac_hair_outline(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r1.x = t26.x;
     r1i.y = bitcast<i32>(t26.y);
     // 78: sample_indexable(texture2d) r1.xyz, r1.xyxx, t0.xyzw, s2
-    let t27 = ac_sample(color_mask_tex, 1u, vec2<f32>(r1.x, bitcast<f32>(r1i.y)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let t27 = ac_sample(color_mask_tex, 1u, vec2<f32>(r1.x, bitcast<f32>(r1i.y)), vec4<f32>(0.0)).xyz;
     r1.x = t27.x;
     r1i.y = bitcast<i32>(t27.y);
     r1i.z = bitcast<i32>(t27.z);
@@ -319,7 +319,7 @@ fn ac_vertex(v: VsIn) -> vec3<f32> {
     let sd = m.ext[0];
     var lw = m.ext[7].w;
     if (lw == 0.0) { lw = 1.0; }
-    let w = (1.0 - ac_sample_level(main_tex, 0u, v.uv0 * sd.xy + sd.zw, vec4<f32>(0.0, 0.0, 0.0, 1.0), 0.0).b) * lw * 0.0049999999;
+    let w = (1.0 - ac_sample_level(main_tex, 0u, v.uv0 * sd.xy + sd.zw, vec4<f32>(0.0), 0.0).b) * lw * 0.0049999999;
     return v.pos + v.normal * w * reach;
 }
 

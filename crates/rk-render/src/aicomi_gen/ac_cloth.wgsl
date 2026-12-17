@@ -230,7 +230,7 @@ fn ac_cloth(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r6.x = t34.x;
     r6.y = t34.y;
     // 111: sample_indexable(texture2d) r7.xy, r6.xyxx, t1.xyzw, s3
-    let t35 = vec4<f32>(0.0, 0.0, 0.0, 1.0).xy;
+    let t35 = vec4<f32>(0.0).xy;
     r7.x = t35.x;
     r7.y = t35.y;
     // 112: add r7.xz, r7.yyxy, l(-1.00000001e-01, 0.00000000e+00, -1.00000001e-01, 0.00000000e+00)
@@ -262,7 +262,7 @@ fn ac_cloth(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r8i.x = bitcast<i32>(t42.x);
     r8i.y = bitcast<i32>(t42.y);
     // 119: sample_indexable(texture2d) r9.xyz, r8.xyxx, t2.xyzw, s4
-    let t43 = ac_sample(over7_tex, 11u, vec2<f32>(bitcast<f32>(r8i.x), bitcast<f32>(r8i.y)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let t43 = ac_sample(over7_tex, 11u, vec2<f32>(bitcast<f32>(r8i.x), bitcast<f32>(r8i.y)), vec4<f32>(0.0)).xyz;
     r9i.x = bitcast<i32>(t43.x);
     r9i.y = bitcast<i32>(t43.y);
     r9i.z = bitcast<i32>(t43.z);
@@ -354,14 +354,14 @@ fn ac_cloth(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r6.z = t65.x;
     r6.w = t65.y;
     // 142: sample_indexable(texture2d) r4.w, r6.zyzz, t1.xzwy, s3
-    r4.w = vec4<f32>(0.0, 0.0, 0.0, 1.0).y;
+    r4.w = vec4<f32>(0.0).y;
     // 143: add r4.w, -r7.y, r4.w
     r4.w = (-r7.y) + r4.w;
     // 144: mul r8.x, r3.w, r4.w
     let t66 = bitcast<f32>(r3i.w) * r4.w;
     r8i.x = bitcast<i32>(t66);
     // 145: sample_indexable(texture2d) r4.w, r6.xwxx, t1.xzwy, s3
-    r4.w = vec4<f32>(0.0, 0.0, 0.0, 1.0).y;
+    r4.w = vec4<f32>(0.0).y;
     // 146: add r4.w, -r7.y, r4.w
     r4.w = (-r7.y) + r4.w;
     // 147: mul r8.y, r3.w, r4.w
@@ -502,7 +502,7 @@ fn ac_cloth(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t98 = dot(vec3<f32>(r4.x, r4.y, bitcast<f32>(r4i.z)), r7.xyz);
     r3i.w = bitcast<i32>(t98);
     // 190: sample_indexable(texture2d) r4.xy, r5.xyxx, t3.xyzw, s5
-    let t99 = ac_sample(detail_tex, 2u, r5.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xy;
+    let t99 = ac_sample(detail_tex, 2u, r5.xy, vec4<f32>(0.0)).xy;
     r4.x = t99.x;
     r4.y = t99.y;
     // 191: mad r9.xyz, cb0[7].xyzx, l(8.00000012e-01, 8.00000012e-01, 8.00000012e-01, 0.00000000e+00), l(2.00000003e-01, 2.00000003e-01, 2.00000003e-01, 0.00000000e+00)
@@ -550,7 +550,7 @@ fn ac_cloth(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r4i.z = bitcast<i32>(t110.x);
     r4.w = t110.y;
     // 202: sample_indexable(texture2d) r13.xyz, r4.zwzz, t5.xyzw, s6
-    let t111 = ac_sample(color_mask_tex, 1u, vec2<f32>(bitcast<f32>(r4i.z), r4.w), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let t111 = ac_sample(color_mask_tex, 1u, vec2<f32>(bitcast<f32>(r4i.z), r4.w), vec4<f32>(0.0)).xyz;
     r13i.x = bitcast<i32>(t111.x);
     r13i.y = bitcast<i32>(t111.y);
     r13.z = t111.z;
@@ -601,7 +601,7 @@ fn ac_cloth(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r4i.z = bitcast<i32>(t121.x);
     r4.w = t121.y;
     // 213: sample_indexable(texture2d) r14.xyzw, r4.zwzz, t6.xyzw, s9
-    let t122 = ac_sample(over1_tex, 5u, vec2<f32>(bitcast<f32>(r4i.z), r4.w), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    let t122 = ac_sample(over1_tex, 5u, vec2<f32>(bitcast<f32>(r4i.z), r4.w), vec4<f32>(0.0)).xyzw;
     r14i.x = bitcast<i32>(t122.x);
     r14i.y = bitcast<i32>(t122.y);
     r14i.z = bitcast<i32>(t122.z);
@@ -671,7 +671,7 @@ fn ac_cloth(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r13i.y = bitcast<i32>(t135.y);
     r13i.w = bitcast<i32>(t135.z);
     // 228: sample_indexable(texture2d) r14.xyzw, r4.zwzz, t8.xyzw, s8
-    let t136 = ac_sample(over2_tex, 6u, vec2<f32>(bitcast<f32>(r4i.z), r4.w), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    let t136 = ac_sample(over2_tex, 6u, vec2<f32>(bitcast<f32>(r4i.z), r4.w), vec4<f32>(0.0)).xyzw;
     r14i.x = bitcast<i32>(t136.x);
     r14i.y = bitcast<i32>(t136.y);
     r14i.z = bitcast<i32>(t136.z);
@@ -720,7 +720,7 @@ fn ac_cloth(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r13i.y = bitcast<i32>(t145.y);
     r13i.w = bitcast<i32>(t145.z);
     // 238: sample_indexable(texture2d) r14.xyzw, r4.zwzz, t9.xyzw, s7
-    let t146 = ac_sample(over3_tex, 7u, vec2<f32>(bitcast<f32>(r4i.z), r4.w), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    let t146 = ac_sample(over3_tex, 7u, vec2<f32>(bitcast<f32>(r4i.z), r4.w), vec4<f32>(0.0)).xyzw;
     r14i.x = bitcast<i32>(t146.x);
     r14i.y = bitcast<i32>(t146.y);
     r14i.z = bitcast<i32>(t146.z);
@@ -782,7 +782,7 @@ fn ac_cloth(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r12i.y = bitcast<i32>(t158.y);
     r12.z = t158.z;
     // 251: sample_indexable(texture2d) r4.zw, r5.xyxx, t10.ywxz, s11
-    let t159 = ac_sample(line_tex, 3u, r5.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xz;
+    let t159 = ac_sample(line_tex, 3u, r5.xy, vec4<f32>(0.0)).xz;
     r4i.z = bitcast<i32>(t159.x);
     r4.w = t159.y;
     // 252: mul r1.w, r4.z, cb4[2].w
@@ -3381,12 +3381,12 @@ fn ac_cloth(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r1i.x = bitcast<i32>(t712.x);
     r1i.y = bitcast<i32>(t712.y);
     // 1016: sample_indexable(texture2d) r2.xyz, r1.xyxx, t12.xyzw, s13
-    let t713 = ac_sample(over6_tex, 10u, vec2<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let t713 = ac_sample(over6_tex, 10u, vec2<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y)), vec4<f32>(0.0)).xyz;
     r2i.x = bitcast<i32>(t713.x);
     r2i.y = bitcast<i32>(t713.y);
     r2i.z = bitcast<i32>(t713.z);
     // 1017: sample_indexable(texture2d) r1.xyz, r1.xyxx, t13.xyzw, s14
-    let t714 = ac_sample(over5_tex, 9u, vec2<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let t714 = ac_sample(over5_tex, 9u, vec2<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y)), vec4<f32>(0.0)).xyz;
     r1i.x = bitcast<i32>(t714.x);
     r1i.y = bitcast<i32>(t714.y);
     r1i.z = bitcast<i32>(t714.z);
@@ -3688,11 +3688,11 @@ fn ac_vertex(v: VsIn) -> vec3<f32> {
 fn ac_line_vertex(v: VsIn) -> vec3<f32> {
     let reach = ac_reach(v.pos);
     let sn = m.ext[11];
-    let x = vec4<f32>(0.0, 0.0, 0.0, 1.0).r * m.ext[20].x * -0.006;
+    let x = vec4<f32>(0.0).r * m.ext[20].x * -0.006;
     var y = min(max(x, -1.0), 0.0);
     let lw = m.ext[19].w * m.ext[19].z;
     let sm = m.ext[13];
-    let z = (1.0 - ac_sample_level(line_tex, 3u, v.uv0 * sm.xy + sm.zw, vec4<f32>(0.0, 0.0, 0.0, 1.0), 0.0).b) * lw * 0.003 + 0.5;
+    let z = (1.0 - ac_sample_level(line_tex, 3u, v.uv0 * sm.xy + sm.zw, vec4<f32>(0.0), 0.0).b) * lw * 0.003 + 0.5;
     let k = (lw * -3.0 + 4.0) * -y;
     y = k * (y * 0.5 - z) + z;
     y = min(max(y * 2.0 - 1.0, -1.0), 1.0);
@@ -4034,7 +4034,7 @@ fn ac_cloth_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r0i.y = bitcast<i32>(t57.x);
     r0i.z = bitcast<i32>(t57.y);
     // 140: sample_indexable(texture2d) r0.yzw, r0.yzyy, t2.wxyz, s5
-    let t58 = ac_sample(over7_tex, 11u, vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let t58 = ac_sample(over7_tex, 11u, vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)), vec4<f32>(0.0)).xyz;
     r0i.y = bitcast<i32>(t58.x);
     r0i.z = bitcast<i32>(t58.y);
     r0i.w = bitcast<i32>(t58.z);
@@ -4069,7 +4069,7 @@ fn ac_cloth_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r3.x = t65.x;
     r3.y = t65.y;
     // 148: sample_indexable(texture2d) r2.zw, r3.xyxx, t1.zwxy, s4
-    let t66 = vec4<f32>(0.0, 0.0, 0.0, 1.0).xy;
+    let t66 = vec4<f32>(0.0).xy;
     r2i.z = bitcast<i32>(t66.x);
     r2.w = t66.y;
     // 149: add r4.xy, r2.wzww, l(-1.00000001e-01, -1.00000001e-01, 0.00000000e+00, 0.00000000e+00)
@@ -4163,10 +4163,10 @@ fn ac_cloth_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r3.z = t89.x;
     r3i.w = bitcast<i32>(t89.y);
     // 173: sample_indexable(texture2d) r0.w, r3.zyzz, t1.xzwy, s4
-    let t90 = vec4<f32>(0.0, 0.0, 0.0, 1.0).y;
+    let t90 = vec4<f32>(0.0).y;
     r0i.w = bitcast<i32>(t90);
     // 174: sample_indexable(texture2d) r1.x, r3.xwxx, t1.yxzw, s4
-    r1.x = vec4<f32>(0.0, 0.0, 0.0, 1.0).y;
+    r1.x = vec4<f32>(0.0).y;
     // 175: add r1.x, -r2.w, r1.x
     r1.x = (-r2.w) + r1.x;
     // 176: add r0.w, -r2.w, r0.w
@@ -4407,7 +4407,7 @@ fn ac_cloth_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r2i.x = bitcast<i32>(t147.x);
     r2i.y = bitcast<i32>(t147.y);
     // 251: sample_indexable(texture2d) r4.xyzw, r2.xyxx, t8.xyzw, s9
-    let t148 = ac_sample(over2_tex, 6u, vec2<f32>(bitcast<f32>(r2i.x), bitcast<f32>(r2i.y)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    let t148 = ac_sample(over2_tex, 6u, vec2<f32>(bitcast<f32>(r2i.x), bitcast<f32>(r2i.y)), vec4<f32>(0.0)).xyzw;
     r4i.x = bitcast<i32>(t148.x);
     r4i.y = bitcast<i32>(t148.y);
     r4i.z = bitcast<i32>(t148.z);
@@ -4418,13 +4418,13 @@ fn ac_cloth_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r5i.y = t149.y;
     r5i.z = t149.z;
     // 253: sample_indexable(texture2d) r8.xyzw, r2.xyxx, t6.xyzw, s10
-    let t150 = ac_sample(over1_tex, 5u, vec2<f32>(bitcast<f32>(r2i.x), bitcast<f32>(r2i.y)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    let t150 = ac_sample(over1_tex, 5u, vec2<f32>(bitcast<f32>(r2i.x), bitcast<f32>(r2i.y)), vec4<f32>(0.0)).xyzw;
     r8i.x = bitcast<i32>(t150.x);
     r8i.y = bitcast<i32>(t150.y);
     r8i.z = bitcast<i32>(t150.z);
     r8i.w = bitcast<i32>(t150.w);
     // 254: sample_indexable(texture2d) r2.xyzw, r2.xyxx, t9.xyzw, s8
-    let t151 = ac_sample(over3_tex, 7u, vec2<f32>(bitcast<f32>(r2i.x), bitcast<f32>(r2i.y)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyzw;
+    let t151 = ac_sample(over3_tex, 7u, vec2<f32>(bitcast<f32>(r2i.x), bitcast<f32>(r2i.y)), vec4<f32>(0.0)).xyzw;
     r2i.x = bitcast<i32>(t151.x);
     r2i.y = bitcast<i32>(t151.y);
     r2i.z = bitcast<i32>(t151.z);
@@ -4446,7 +4446,7 @@ fn ac_cloth_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r6.z = t154.x;
     r6.w = t154.y;
     // 259: sample_indexable(texture2d) r11.xyz, r6.zwzz, t5.xyzw, s7
-    let t155 = ac_sample(color_mask_tex, 1u, r6.zw, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let t155 = ac_sample(color_mask_tex, 1u, r6.zw, vec4<f32>(0.0)).xyz;
     r11.x = t155.x;
     r11.y = t155.y;
     r11.z = t155.z;
@@ -4633,7 +4633,7 @@ fn ac_cloth_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r4i.y = bitcast<i32>(t192.y);
     r4i.z = bitcast<i32>(t192.z);
     // 299: sample_indexable(texture2d) r5.xy, r6.xyxx, t10.xzyw, s1
-    let t193 = ac_sample(line_tex, 3u, r6.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0)).xz;
+    let t193 = ac_sample(line_tex, 3u, r6.xy, vec4<f32>(0.0)).xz;
     r5i.x = bitcast<i32>(t193.x);
     r5i.y = bitcast<i32>(t193.y);
     // 300: mul r0.w, r5.x, cb3[2].w
@@ -4785,7 +4785,7 @@ fn ac_cloth_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r5i.y = bitcast<i32>(t231.y);
     r5i.z = bitcast<i32>(t231.z);
     // 339: sample_indexable(texture2d) r2.y, r6.xyxx, t3.xyzw, s6
-    let t232 = ac_sample(detail_tex, 2u, r6.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0)).y;
+    let t232 = ac_sample(detail_tex, 2u, r6.xy, vec4<f32>(0.0)).y;
     r2i.y = bitcast<i32>(t232);
     // 340: add r2.yz, -r2.y, l(0.00000000e+00, 1.00000000e+00, 8.00000012e-01, 0.00000000e+00)
     let t233 = (-vec2<f32>(bitcast<f32>(r2i.y), bitcast<f32>(r2i.y))) + vec2<f32>(1.0, 0.8);
@@ -6315,12 +6315,12 @@ fn ac_cloth_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r5i.x = bitcast<i32>(t611.x);
     r5i.y = bitcast<i32>(t611.y);
     // 785: sample_indexable(texture2d) r6.xyz, r5.xyxx, t13.xyzw, s14
-    let t612 = ac_sample(over5_tex, 9u, vec2<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let t612 = ac_sample(over5_tex, 9u, vec2<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y)), vec4<f32>(0.0)).xyz;
     r6.x = t612.x;
     r6.y = t612.y;
     r6.z = t612.z;
     // 786: sample_indexable(texture2d) r5.xyz, r5.xyxx, t12.xyzw, s13
-    let t613 = ac_sample(over6_tex, 10u, vec2<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let t613 = ac_sample(over6_tex, 10u, vec2<f32>(bitcast<f32>(r5i.x), bitcast<f32>(r5i.y)), vec4<f32>(0.0)).xyz;
     r5i.x = bitcast<i32>(t613.x);
     r5i.y = bitcast<i32>(t613.y);
     r5i.z = bitcast<i32>(t613.z);
