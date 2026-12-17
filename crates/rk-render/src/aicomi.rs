@@ -25,13 +25,17 @@ pub enum Cull {
 }
 
 /// The forward pass of a shader, from the pass states in the game's shader
-/// objects: culling, depth write, blend, shadow caster pass.
+/// objects: culling, depth write, blend, shadow caster pass, stencil and
+/// the queue of the shader's tag.
 struct Pass {
     cull: Cull,
     zwrite: bool,
     blend: Blend,
     shadow: ShadowPass,
     kind: Kind,
+    stencil: Stencil,
+    stencil_ref: u8,
+    queue: i32,
 }
 
 fn pass(id: u32) -> Pass {
@@ -41,23 +45,51 @@ fn pass(id: u32) -> Pass {
         blend: Blend::Off,
         shadow,
         kind,
+        stencil: Stencil::None,
+        stencil_ref: 0,
+        queue: 2000,
+    };
+    // Stencil Ref 2, Comp Always, Pass Replace: the brows and eyes mark
+    // their pixels.
+    let marks = |p: Pass, queue| Pass {
+        stencil: Stencil::Write,
+        stencil_ref: 2,
+        queue,
+        ..p
+    };
+    // Stencil Ref 1, Comp Greater: hair leaves marked pixels alone.
+    let hair = |p: Pass, queue| Pass {
+        stencil: Stencil::Below,
+        stencil_ref: 1,
+        queue,
+        ..p
     };
     match id {
         // AC/skin_body, AC/skin_head: Cull Back.
         96 | 97 => p(Cull::Back, true, ShadowPass::CullBack, Kind::Skin),
         // AC/cloth: Cull Off.
         98 => p(Cull::Off, true, ShadowPass::TwoSided, Kind::Item),
-        // AC/hair: Cull Back.
-        99 => p(Cull::Back, true, ShadowPass::CullBack, Kind::Hair),
-        // AC/hair_outline: Cull Front, no shadow caster pass.
-        100 => p(Cull::Front, true, ShadowPass::None, Kind::Hair),
-        // AC/eye, AC/eyebrow: Cull Back, ZWrite Off.
-        101 => p(Cull::Back, false, ShadowPass::CullBack, Kind::Eye),
-        102 => p(Cull::Back, false, ShadowPass::CullBack, Kind::Overlay),
-        // AC/eyelash_up: Cull Off, ZWrite Off.
-        103 => p(Cull::Off, false, ShadowPass::TwoSided, Kind::Overlay),
-        // AC/eyelid: ZWrite Off, no shadow caster pass.
-        104 => p(Cull::Back, false, ShadowPass::None, Kind::Overlay),
+        // AC/hair: Cull Back, queue AlphaTest.
+        99 => hair(p(Cull::Back, true, ShadowPass::CullBack, Kind::Hair), 2450),
+        // AC/hair_outline: Cull Front, no shadow caster pass, AlphaTest+400.
+        100 => hair(p(Cull::Front, true, ShadowPass::None, Kind::Hair), 2850),
+        // AC/eye (AlphaTest+351), AC/eyebrow (AlphaTest+350): Cull Back,
+        // ZWrite Off.
+        101 => marks(p(Cull::Back, false, ShadowPass::CullBack, Kind::Eye), 2801),
+        102 => marks(p(Cull::Back, false, ShadowPass::CullBack, Kind::Overlay), 2800),
+        // AC/eyelash_up: Cull Off, ZWrite Off, AlphaTest+355.
+        103 => Pass {
+            queue: 2805,
+            ..p(Cull::Off, false, ShadowPass::TwoSided, Kind::Overlay)
+        },
+        // AC/eyelid: Blend DstColor Zero, ZWrite Off, no shadow caster
+        // pass, Transparent. The reference value is its line pass's.
+        104 => Pass {
+            queue: 3000,
+            blend: Blend::Multiply,
+            stencil_ref: 2,
+            ..p(Cull::Back, false, ShadowPass::None, Kind::Overlay)
+        },
         // AC/nail: Cull Back.
         105 => p(Cull::Back, true, ShadowPass::CullBack, Kind::Item),
         // AC/acs: Cull Off.
@@ -77,6 +109,26 @@ pub fn cull(id: u32) -> Cull {
         pass(id).cull
     } else {
         Cull::Off
+    }
+}
+
+/// The faces a shader's line pass draws: the back ones (`Cull Front`),
+/// but the front ones for AC/eyelid, whose line lies on the face.
+pub fn line_cull(id: u32) -> Cull {
+    if id == 104 {
+        Cull::Back
+    } else {
+        Cull::Front
+    }
+}
+
+/// The stencil use of a shader's line pass: AC/eyelid's marks its pixels
+/// (Ref 2, Pass Replace), the others leave the buffer alone.
+pub fn line_stencil(id: u32) -> Stencil {
+    if id == 104 {
+        Stencil::Write
+    } else {
+        Stencil::None
     }
 }
 
@@ -185,14 +237,18 @@ pub fn desc(mat: &MaterialInst, layout: &Layout) -> MaterialDesc {
     uniform.p0 = [bound as f32, tiled as f32, 0.0, 0.0];
     MaterialDesc {
         kind: pass.kind,
-        queue: if mat.render_queue > 0 { mat.render_queue } else { 2000 },
+        queue: if mat.render_queue > 0 {
+            mat.render_queue
+        } else {
+            pass.queue
+        },
         blended: false,
         blend: pass.blend,
         outline: layout.line,
         zwrite: pass.zwrite,
         prepass: false,
-        stencil: Stencil::None,
-        stencil_ref: 0,
+        stencil: pass.stencil,
+        stencil_ref: pass.stencil_ref,
         shadow: pass.shadow,
         uniform,
         textures,
@@ -231,6 +287,29 @@ mod tests {
         assert_eq!(d.uniform.ext[9], [1.0, 1.0, 0.0, 0.0]);
         assert_eq!(d.uniform.info[2], 96);
         assert_eq!(cull(d.uniform.info[2]), Cull::Back);
+    }
+
+    #[test]
+    fn brows_and_eyes_mark_pixels_that_hair_leaves_alone() {
+        let state = |name: &str, queue: i32| {
+            let mat = MaterialInst {
+                shader: name.into(),
+                render_queue: queue,
+                ..Default::default()
+            };
+            let d = desc(&mat, shader(name).unwrap());
+            (d.queue, d.stencil, d.stencil_ref, d.zwrite)
+        };
+        assert_eq!(state("AC/eyebrow", -1), (2800, Stencil::Write, 2, false));
+        assert_eq!(state("AC/eye", 2801), (2801, Stencil::Write, 2, false));
+        assert_eq!(state("AC/hair", 2850), (2850, Stencil::Below, 1, true));
+        assert_eq!(state("AC/hair_outline", -1), (2850, Stencil::Below, 1, true));
+        assert_eq!(state("AC/eyelash_up", -1), (2805, Stencil::None, 0, false));
+        assert_eq!(state("AC/skin_head", -1), (2000, Stencil::None, 0, true));
+        // The eyelid's line marks, its shade does not.
+        assert_eq!(state("AC/eyelid", 2802), (2802, Stencil::None, 2, false));
+        assert_eq!((line_stencil(104), line_cull(104)), (Stencil::Write, Cull::Back));
+        assert_eq!((line_stencil(96), line_cull(96)), (Stencil::None, Cull::Front));
     }
 
     #[test]

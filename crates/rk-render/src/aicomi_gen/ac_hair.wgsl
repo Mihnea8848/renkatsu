@@ -2485,53 +2485,55 @@ fn ac_hair(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t535 = fract(abs(bitcast<f32>(r1i.y)));
     r1i.y = bitcast<i32>(t535);
     // 762: movc r1.y, r2.x, r1.y, -r1.y
-    r1i.y = select((-r1i.y), r1i.y, (r2i.x != i32(0i)));
+    let t536 = select((-bitcast<f32>(r1i.y)), bitcast<f32>(r1i.y), (r2i.x != i32(0i)));
+    r1i.y = bitcast<i32>(t536);
     // 763: mul r1.xy, r1.xyxx, l(2.50000000e-01, 4.00000000e+00, 0.00000000e+00, 0.00000000e+00)
-    let t536 = vec2<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y)) * vec2<f32>(0.25, 4.0);
-    r1i.x = bitcast<i32>(t536.x);
-    r1i.y = bitcast<i32>(t536.y);
+    let t537 = vec2<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y)) * vec2<f32>(0.25, 4.0);
+    r1i.x = bitcast<i32>(t537.x);
+    r1i.y = bitcast<i32>(t537.y);
     // 764: ge r2.x, r1.x, -r1.x
     r2i.x = select(i32(0i), i32(-1i), bitcast<f32>(r1i.x) >= (-bitcast<f32>(r1i.x)));
     // 765: frc r1.x, |r1.x|
-    let t537 = fract(abs(bitcast<f32>(r1i.x)));
-    r1i.x = bitcast<i32>(t537);
-    // 766: movc r1.x, r2.x, r1.x, -r1.x
-    r1i.x = select((-r1i.x), r1i.x, (r2i.x != i32(0i)));
-    // 767: mul r1.x, r1.x, l(4.00000000e+00)
-    let t538 = bitcast<f32>(r1i.x) * 4.0;
+    let t538 = fract(abs(bitcast<f32>(r1i.x)));
     r1i.x = bitcast<i32>(t538);
+    // 766: movc r1.x, r2.x, r1.x, -r1.x
+    let t539 = select((-bitcast<f32>(r1i.x)), bitcast<f32>(r1i.x), (r2i.x != i32(0i)));
+    r1i.x = bitcast<i32>(t539);
+    // 767: mul r1.x, r1.x, l(4.00000000e+00)
+    let t540 = bitcast<f32>(r1i.x) * 4.0;
+    r1i.x = bitcast<i32>(t540);
     // 768: ftoi r1.xy, r1.xyxx
-    let t539 = vec2<i32>(vec2<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y)));
-    r1i.x = t539.x;
-    r1i.y = t539.y;
+    let t541 = vec2<i32>(vec2<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y)));
+    r1i.x = t541.x;
+    r1i.y = t541.y;
     // 769: ishl r1.x, r1.x, l(2)
     r1i.x = r1i.x << (bitcast<u32>(2i) & u32(31u));
     // 770: iadd r1.x, r1.y, r1.x
     r1i.x = r1i.y + r1i.x;
     // 771: mul r1.x, l(6.25000000e-02), icb[r1.x + 3].w
-    let t540 = 0.0625 * ac_hair_icb[r1i.x + 3].w;
-    r1i.x = bitcast<i32>(t540);
+    let t542 = 0.0625 * ac_hair_icb[r1i.x + 3].w;
+    r1i.x = bitcast<i32>(t542);
     // 772: mul_sat r1.y, cb4[15].x, l(1.00001001e+00)
-    let t541 = saturate(m.ext[15].x * 1.00001);
-    r1i.y = bitcast<i32>(t541);
+    let t543 = saturate(m.ext[15].x * 1.00001);
+    r1i.y = bitcast<i32>(t543);
     // 773: ge r1.x, r1.y, r1.x
     r1i.x = select(i32(0i), i32(-1i), bitcast<f32>(r1i.y) >= bitcast<f32>(r1i.x));
     // 774: and o0.w, r1.x, l(1065353216)
-    let t542 = bitcast<f32>(r1i.x & 1065353216i);
-    o0.w = t542;
+    let t544 = bitcast<f32>(r1i.x & 1065353216i);
+    o0.w = t544;
     // 775: add_sat r1.y, r1.z, l(2.50000000e-01)
-    let t543 = saturate(bitcast<f32>(r1i.z) + 0.25);
-    r1i.y = bitcast<i32>(t543);
+    let t545 = saturate(bitcast<f32>(r1i.z) + 0.25);
+    r1i.y = bitcast<i32>(t545);
     // 776: mul r2.xyz, r3.xyzx, r1.y
-    let t544 = vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z)) * vec3<f32>(bitcast<f32>(r1i.y), bitcast<f32>(r1i.y), bitcast<f32>(r1i.y));
-    r2i.x = bitcast<i32>(t544.x);
-    r2i.y = bitcast<i32>(t544.y);
-    r2i.z = bitcast<i32>(t544.z);
+    let t546 = vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z)) * vec3<f32>(bitcast<f32>(r1i.y), bitcast<f32>(r1i.y), bitcast<f32>(r1i.y));
+    r2i.x = bitcast<i32>(t546.x);
+    r2i.y = bitcast<i32>(t546.y);
+    r2i.z = bitcast<i32>(t546.z);
     // 777: mul r2.xyz, r4.xyzx, r2.xyzx
-    let t545 = r4.xyz * vec3<f32>(bitcast<f32>(r2i.x), bitcast<f32>(r2i.y), bitcast<f32>(r2i.z));
-    r2i.x = bitcast<i32>(t545.x);
-    r2i.y = bitcast<i32>(t545.y);
-    r2i.z = bitcast<i32>(t545.z);
+    let t547 = r4.xyz * vec3<f32>(bitcast<f32>(r2i.x), bitcast<f32>(r2i.y), bitcast<f32>(r2i.z));
+    r2i.x = bitcast<i32>(t547.x);
+    r2i.y = bitcast<i32>(t547.y);
+    r2i.z = bitcast<i32>(t547.z);
     // 778: max r0.z, r0.z, r1.w
     r0.z = max(r0.z, r1.w);
     // 779: add r0.z, r0.z, l(5.00000000e-01)
@@ -2541,10 +2543,10 @@ fn ac_hair(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     // 781: mul r0.z, r0.z, r5.w
     r0.z = r0.z * r5.w;
     // 782: mad o0.xyz, r2.xyzx, r0.z, r0.xywx
-    let t546 = vec3<f32>(bitcast<f32>(r2i.x), bitcast<f32>(r2i.y), bitcast<f32>(r2i.z)) * r0.zzz + vec3<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y), bitcast<f32>(r0i.w));
-    o0.x = t546.x;
-    o0.y = t546.y;
-    o0.z = t546.z;
+    let t548 = vec3<f32>(bitcast<f32>(r2i.x), bitcast<f32>(r2i.y), bitcast<f32>(r2i.z)) * r0.zzz + vec3<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y), bitcast<f32>(r0i.w));
+    o0.x = t548.x;
+    o0.y = t548.y;
+    o0.z = t548.z;
     // 783: discard_z r1.x
     if (r1i.x == 0i) { discard; }
     // 784: ret

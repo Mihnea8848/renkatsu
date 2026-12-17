@@ -94,7 +94,10 @@ PROGRAMS = [
     {
         "file": "AC_eyelid.1.Forward.ps", "fn": "ac_eyelid", "shader": "AC/eyelid", "id": 104,
         "slots": ["_Eyelid_texture"],
-        "inputs": None,
+        "inputs": {1: "clip", 4: "uv1_depth"},
+        "covered": "multiply",
+        "line": {"file": "AC_eyelid.0.ExtraPrePass.ps", "vertex": "line_none", "covered": True,
+                 "inputs": {1: "clip", 4: "uv1"}},
     },
     {
         "file": "AC_nail.1.Forward.ps", "fn": "ac_nail", "shader": "AC/nail", "id": 105,
@@ -135,6 +138,7 @@ STANDARD_INPUT_EXPR = {
     "tangent_depth": "vec4<f32>(i.tangent, ac_view_depth(i))",
     "uv0_depth": "vec4<f32>(i.uv0, ac_view_depth(i), 0.0)",
     "uv1": "vec4<f32>(i.uv1, 0.0, 0.0)",
+    "uv1_depth": "vec4<f32>(i.uv1, ac_view_depth(i), 0.0)",
 }
 
 # The vertex programs of the line passes (and of AC/hair_outline's forward
@@ -185,6 +189,10 @@ def line_cloth(P, T):
     y = k * (y * 0.5 - z) + z;
     y = min(max(y * 2.0 - 1.0, -1.0), 1.0);
     return v.pos + v.normal * (y * reach + x);"""
+
+
+def line_none(P, T):
+    return "    return v.pos;"
 
 
 def line_hair(P, T):
@@ -685,6 +693,11 @@ class Gen:
         if op == "break":
             self.emit("break;")
             return
+        if args and args[0].strip() == "oDepth":
+            # The depth the rasteriser already has (`mov oDepth, v0.z`).
+            if op != "mov" or args[1].strip() != "v0.z":
+                self.warn.add(f"{self.fn}: depth output {line.strip()}")
+            return
         ops = [Operand(a) for a in args if a.strip() != "null"]
         raw_ops = [a.strip() for a in args]
         if op in ("if_nz", "if_z", "breakp_nz", "breakp_z", "breakc_nz", "breakc_z", "discard_nz", "discard_z"):
@@ -709,12 +722,19 @@ class Gen:
             # sincos sin_dst, cos_dst, src; either may be null.
             a = raw_ops
             source = Operand(a[2])
+            # Both read the source before either is written: the sine often
+            # goes to the register the angle came from.
+            writes = []
             for which, fnname in ((0, "sin"), (1, "cos")):
                 if a[which] == "null":
                     continue
                 dst = Operand(a[which])
                 pos = self.positions(dst)
-                self.store(dst, f"{fnname}({self.src(source, pos)})")
+                name = f"sc{n}_{fnname}"
+                self.emit(f"let {name} = {fnname}({self.src(source, pos)});")
+                writes.append((dst, name))
+            for dst, name in writes:
+                self.store(dst, name)
             return
         dst = ops[0]
         pos = self.positions(dst)
@@ -726,14 +746,16 @@ class Gen:
         I = lambda k: self.src(ops[k], pos, as_int=True)
         U = lambda k: f"bitcast<{vu}>({self.src(ops[k], pos, as_int=True)})"
         mask = lambda cond: f"select({vi}(0i), {vi}(-1i), {cond})"
+        # A negated or absolute operand of a move is a float.
+        plain = lambda *ks: not any(ops[k].neg or ops[k].abs for k in ks)
         if op == "mov":
-            if self.dst_int(dst) and not sat:
+            if self.dst_int(dst) and not sat and plain(1):
                 self.store(dst, I(1), "i")
             else:
                 self.store(dst, self.sat(S(1), sat))
         elif op == "movc":
             cond = f"({I(1)} != {vi}(0i))"
-            if self.dst_int(dst) and not sat:
+            if self.dst_int(dst) and not sat and plain(2, 3):
                 self.store(dst, f"select({I(3)}, {I(2)}, {cond})", "i")
             else:
                 self.store(dst, self.sat(f"select({S(3)}, {S(2)}, {cond})", sat))
@@ -867,6 +889,11 @@ def tail(prog, g, folder, warns):
         out += [f"// {prog['shader']}, the line pass, pixel program.", lg.run(), ""]
         warns |= lg.warn
         body = f"    return {lp['fn']}(i, false, shadow_mask(i));"
+        if line.get("covered"):
+            # AlphaToMask On: without it, the pixel is kept from half up.
+            body = (f"    let c = {lp['fn']}(i, false, shadow_mask(i));\n"
+                    "    if (c.a < 0.5) { discard; }\n"
+                    "    return c;")
     else:
         body = "    return vec4<f32>(0.0);"
     # The pass draws back faces only.
@@ -932,10 +959,16 @@ def main():
             g.run(),
             "",
             "// The forward pass of the material.",
-            "fn ac_forward(i: VsOut, front: bool) -> vec4<f32> {",
-            f"    return {prog['fn']}(i, front, shadow_mask(i));",
-            "}",
-            ""]
+            "fn ac_forward(i: VsOut, front: bool) -> vec4<f32> {"]
+        if prog.get("covered") == "multiply":
+            # Blend DstColor Zero with AlphaToMask On: the samples the alpha
+            # covers are multiplied, so the resolved pixel is multiplied by
+            # the colour faded to white by one minus alpha.
+            wgsl += [f"    let c = {prog['fn']}(i, front, shadow_mask(i));",
+                     "    return vec4<f32>(mix(vec3<f32>(1.0), c.rgb, c.a), c.a);"]
+        else:
+            wgsl += [f"    return {prog['fn']}(i, front, shadow_mask(i));"]
+        wgsl += ["}", ""]
         wgsl += tail(prog, g, folder, warns)
         open(f"{out_dir}/{prog['fn']}.wgsl", "w").write("\n".join(wgsl))
         warns |= g.warn

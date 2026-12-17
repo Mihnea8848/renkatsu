@@ -747,7 +747,8 @@ impl PipelineKey {
             // A surface whose depth pass ran first lies exactly on that
             // depth, and pulled nearer it would show through what covers
             // it, such as socks over pantyhose.
-            nearer: desc.blend != Blend::Off && !desc.zwrite && !desc.prepass,
+            // AiComi's passes have their own states, and none has an offset.
+            nearer: desc.blend != Blend::Off && !desc.zwrite && !desc.prepass && desc.uniform.info[2] < aicomi::FIRST,
             ac: if desc.uniform.info[2] >= aicomi::FIRST {
                 desc.uniform.info[2]
             } else {
@@ -781,6 +782,7 @@ impl PipelineKey {
             blend: Blend::Off,
             zwrite: true,
             stencil: match desc.stencil {
+                _ if desc.uniform.info[2] >= aicomi::FIRST => aicomi::line_stencil(desc.uniform.info[2]),
                 Stencil::SkipEqual => Stencil::SkipEqual,
                 _ => Stencil::None,
             },
@@ -816,6 +818,18 @@ fn blend_state(blend: Blend) -> Option<wgpu::BlendState> {
         Blend::Off => None,
         Blend::Alpha => Some(wgpu::BlendState::ALPHA_BLENDING),
         Blend::Premultiplied => Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        Blend::Multiply => Some(wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Dst,
+                dst_factor: wgpu::BlendFactor::Zero,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+        }),
     }
 }
 
@@ -1202,6 +1216,12 @@ impl Renderer {
                 depth_fail_op: wgpu::StencilOperation::Keep,
                 pass_op: wgpu::StencilOperation::Keep,
             },
+            Stencil::Below => wgpu::StencilFaceState {
+                compare: wgpu::CompareFunction::Greater,
+                fail_op: wgpu::StencilOperation::Keep,
+                depth_fail_op: wgpu::StencilOperation::Keep,
+                pass_op: wgpu::StencilOperation::Keep,
+            },
         };
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(fs),
@@ -1238,7 +1258,10 @@ impl Renderer {
                 front_face: wgpu::FrontFace::Cw,
                 // The outline is the mesh's back faces, pushed outward.
                 cull_mode: if key.outline {
-                    Some(wgpu::Face::Front)
+                    match aicomi::line_cull(key.ac) {
+                        aicomi::Cull::Back => Some(wgpu::Face::Back),
+                        _ => Some(wgpu::Face::Front),
+                    }
                 } else if key.depth_only {
                     Some(wgpu::Face::Back)
                 } else {

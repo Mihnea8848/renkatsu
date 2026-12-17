@@ -572,9 +572,11 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             let t103 = dot(vec2<f32>(bitcast<f32>(r16i.z), bitcast<f32>(r16i.w)), vec2<f32>(269.5, 183.3));
             r11i.w = bitcast<i32>(t103);
             // 220: sincos r17.x, null, r10.w
-            r17.x = sin(bitcast<f32>(r10i.w));
+            let sc220_sin = sin(bitcast<f32>(r10i.w));
+            r17.x = sc220_sin;
             // 221: sincos r17.y, null, r11.w
-            let t104 = sin(bitcast<f32>(r11i.w));
+            let sc221_sin = sin(bitcast<f32>(r11i.w));
+            let t104 = sc221_sin;
             r17i.y = bitcast<i32>(t104);
             // 222: mul r16.zw, r17.xxxy, l(0.00000000e+00, 0.00000000e+00, 4.37585469e+04, 4.37585469e+04)
             let t105 = vec2<f32>(r17.x, bitcast<f32>(r17i.y)) * vec2<f32>(43758.547, 43758.547);
@@ -589,7 +591,8 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             r16i.z = bitcast<i32>(t107.x);
             r16i.w = bitcast<i32>(t107.y);
             // 225: sincos r16.zw, null, r16.zzzw
-            let t108 = sin(vec2<f32>(bitcast<f32>(r16i.z), bitcast<f32>(r16i.w)));
+            let sc225_sin = sin(vec2<f32>(bitcast<f32>(r16i.z), bitcast<f32>(r16i.w)));
+            let t108 = sc225_sin;
             r16i.z = bitcast<i32>(t108.x);
             r16i.w = bitcast<i32>(t108.y);
             // 226: mad r16.zw, r16.zzzw, l(0.00000000e+00, 0.00000000e+00, 5.00000000e-01, 5.00000000e-01), l(0.00000000e+00, 0.00000000e+00, 5.00000000e-01, 5.00000000e-01)
@@ -682,10 +685,12 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             let t122 = dot(vec2<f32>(bitcast<f32>(r15i.z), bitcast<f32>(r15i.w)), vec2<f32>(269.5, 183.3));
             r15i.z = bitcast<i32>(t122);
             // 257: sincos r16.x, null, r16.x
-            let t123 = sin(bitcast<f32>(r16i.x));
+            let sc257_sin = sin(bitcast<f32>(r16i.x));
+            let t123 = sc257_sin;
             r16i.x = bitcast<i32>(t123);
             // 258: sincos r16.y, null, r15.z
-            let t124 = sin(bitcast<f32>(r15i.z));
+            let sc258_sin = sin(bitcast<f32>(r15i.z));
+            let t124 = sc258_sin;
             r16i.y = bitcast<i32>(t124);
             // 259: mul r15.zw, r16.xxxy, l(0.00000000e+00, 0.00000000e+00, 4.37585469e+04, 4.37585469e+04)
             let t125 = vec2<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y)) * vec2<f32>(43758.547, 43758.547);
@@ -700,7 +705,8 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             r15i.z = bitcast<i32>(t127.x);
             r15i.w = bitcast<i32>(t127.y);
             // 262: sincos r15.zw, null, r15.zzzw
-            let t128 = sin(vec2<f32>(bitcast<f32>(r15i.z), bitcast<f32>(r15i.w)));
+            let sc262_sin = sin(vec2<f32>(bitcast<f32>(r15i.z), bitcast<f32>(r15i.w)));
+            let t128 = sc262_sin;
             r15i.z = bitcast<i32>(t128.x);
             r15i.w = bitcast<i32>(t128.y);
             // 263: mad r15.zw, r15.zzzw, l(0.00000000e+00, 0.00000000e+00, 5.00000000e-01, 5.00000000e-01), l(0.00000000e+00, 0.00000000e+00, 5.00000000e-01, 5.00000000e-01)
@@ -784,9 +790,11 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             let t140 = dot(vec2<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y)), vec2<f32>(269.5, 183.3));
             r16i.x = bitcast<i32>(t140);
             // 292: sincos r17.x, null, r15.w
-            r17.x = sin(bitcast<f32>(r15i.w));
+            let sc292_sin = sin(bitcast<f32>(r15i.w));
+            r17.x = sc292_sin;
             // 293: sincos r17.y, null, r16.x
-            let t141 = sin(bitcast<f32>(r16i.x));
+            let sc293_sin = sin(bitcast<f32>(r16i.x));
+            let t141 = sc293_sin;
             r17i.y = bitcast<i32>(t141);
             // 294: mul r16.xy, r17.xyxx, l(4.37585469e+04, 4.37585469e+04, 0.00000000e+00, 0.00000000e+00)
             let t142 = vec2<f32>(r17.x, bitcast<f32>(r17i.y)) * vec2<f32>(43758.547, 43758.547);
@@ -801,7 +809,8 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             r16i.x = bitcast<i32>(t144.x);
             r16i.y = bitcast<i32>(t144.y);
             // 297: sincos r16.xy, null, r16.xyxx
-            let t145 = sin(vec2<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y)));
+            let sc297_sin = sin(vec2<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y)));
+            let t145 = sc297_sin;
             r16i.x = bitcast<i32>(t145.x);
             r16i.y = bitcast<i32>(t145.y);
             // 298: mad r16.xy, r16.xyxx, l(5.00000000e-01, 5.00000000e-01, 0.00000000e+00, 0.00000000e+00), l(5.00000000e-01, 5.00000000e-01, 0.00000000e+00, 0.00000000e+00)
@@ -885,7 +894,8 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             let t157 = dot(vec2<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y)), vec2<f32>(269.5, 183.3));
             r16i.x = bitcast<i32>(t157);
             // 327: sincos r17.xy, null, r16.zxzz
-            let t158 = sin(vec2<f32>(bitcast<f32>(r16i.z), bitcast<f32>(r16i.x)));
+            let sc327_sin = sin(vec2<f32>(bitcast<f32>(r16i.z), bitcast<f32>(r16i.x)));
+            let t158 = sc327_sin;
             r17.x = t158.x;
             r17i.y = bitcast<i32>(t158.y);
             // 328: mul r16.xy, r17.xyxx, l(4.37585469e+04, 4.37585469e+04, 0.00000000e+00, 0.00000000e+00)
@@ -901,7 +911,8 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             r16i.x = bitcast<i32>(t161.x);
             r16i.y = bitcast<i32>(t161.y);
             // 331: sincos r16.xy, null, r16.xyxx
-            let t162 = sin(vec2<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y)));
+            let sc331_sin = sin(vec2<f32>(bitcast<f32>(r16i.x), bitcast<f32>(r16i.y)));
+            let t162 = sc331_sin;
             r16i.x = bitcast<i32>(t162.x);
             r16i.y = bitcast<i32>(t162.y);
             // 332: mad r16.xy, r16.xyxx, l(5.00000000e-01, 5.00000000e-01, 0.00000000e+00, 0.00000000e+00), l(5.00000000e-01, 5.00000000e-01, 0.00000000e+00, 0.00000000e+00)
@@ -1011,9 +1022,11 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             // 369: dp2 r17.x, r17.xyxx, l(2.69500000e+02, 1.83300003e+02, 0.00000000e+00, 0.00000000e+00)
             r17.x = dot(vec2<f32>(r17.x, bitcast<f32>(r17i.y)), vec2<f32>(269.5, 183.3));
             // 370: sincos r18.x, null, r16.w
-            r18.x = sin(bitcast<f32>(r16i.w));
+            let sc370_sin = sin(bitcast<f32>(r16i.w));
+            r18.x = sc370_sin;
             // 371: sincos r18.y, null, r17.x
-            r18.y = sin(r17.x);
+            let sc371_sin = sin(r17.x);
+            r18.y = sc371_sin;
             // 372: mul r17.xy, r18.xyxx, l(4.37585469e+04, 4.37585469e+04, 0.00000000e+00, 0.00000000e+00)
             let t183 = r18.xy * vec2<f32>(43758.547, 43758.547);
             r17.x = t183.x;
@@ -1027,7 +1040,8 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             r17.x = t185.x;
             r17i.y = bitcast<i32>(t185.y);
             // 375: sincos r17.xy, null, r17.xyxx
-            let t186 = sin(vec2<f32>(r17.x, bitcast<f32>(r17i.y)));
+            let sc375_sin = sin(vec2<f32>(r17.x, bitcast<f32>(r17i.y)));
+            let t186 = sc375_sin;
             r17.x = t186.x;
             r17i.y = bitcast<i32>(t186.y);
             // 376: mad r17.xy, r17.xyxx, l(5.00000000e-01, 5.00000000e-01, 0.00000000e+00, 0.00000000e+00), l(5.00000000e-01, 5.00000000e-01, 0.00000000e+00, 0.00000000e+00)
@@ -1672,7 +1686,8 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t334 = dot(r21.xy, vec2<f32>(12.9898, 78.233));
     r8i.w = bitcast<i32>(t334);
     // 556: sincos r8.w, null, r8.w
-    let t335 = sin(bitcast<f32>(r8i.w));
+    let sc556_sin = sin(bitcast<f32>(r8i.w));
+    let t335 = sc556_sin;
     r8i.w = bitcast<i32>(t335);
     // 557: mul r8.w, r8.w, l(4.37585469e+04)
     let t336 = bitcast<f32>(r8i.w) * 43758.547;
@@ -1684,7 +1699,8 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t338 = dot(r24.xy, vec2<f32>(12.9898, 78.233));
     r10i.w = bitcast<i32>(t338);
     // 560: sincos r10.w, null, r10.w
-    let t339 = sin(bitcast<f32>(r10i.w));
+    let sc560_sin = sin(bitcast<f32>(r10i.w));
+    let t339 = sc560_sin;
     r10i.w = bitcast<i32>(t339);
     // 561: mul r10.w, r10.w, l(4.37585469e+04)
     let t340 = bitcast<f32>(r10i.w) * 43758.547;
@@ -1696,7 +1712,8 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t342 = dot(r24.zw, vec2<f32>(12.9898, 78.233));
     r11i.w = bitcast<i32>(t342);
     // 564: sincos r11.w, null, r11.w
-    let t343 = sin(bitcast<f32>(r11i.w));
+    let sc564_sin = sin(bitcast<f32>(r11i.w));
+    let t343 = sc564_sin;
     r11i.w = bitcast<i32>(t343);
     // 565: mul r11.w, r11.w, l(4.37585469e+04)
     let t344 = bitcast<f32>(r11i.w) * 43758.547;
@@ -1708,7 +1725,8 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t346 = dot(r25.xy, vec2<f32>(12.9898, 78.233));
     r13i.w = bitcast<i32>(t346);
     // 568: sincos r13.w, null, r13.w
-    let t347 = sin(bitcast<f32>(r13i.w));
+    let sc568_sin = sin(bitcast<f32>(r13i.w));
+    let t347 = sc568_sin;
     r13i.w = bitcast<i32>(t347);
     // 569: mul r13.w, r13.w, l(4.37585469e+04)
     let t348 = bitcast<f32>(r13i.w) * 43758.547;
@@ -1742,7 +1760,8 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t356 = dot(r21.zw, vec2<f32>(12.9898, 78.233));
     r10i.w = bitcast<i32>(t356);
     // 580: sincos r10.w, null, r10.w
-    let t357 = sin(bitcast<f32>(r10i.w));
+    let sc580_sin = sin(bitcast<f32>(r10i.w));
+    let t357 = sc580_sin;
     r10i.w = bitcast<i32>(t357);
     // 581: mul r10.w, r10.w, l(4.37585469e+04)
     let t358 = bitcast<f32>(r10i.w) * 43758.547;
@@ -1754,7 +1773,8 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t360 = dot(r25.zw, vec2<f32>(12.9898, 78.233));
     r11i.w = bitcast<i32>(t360);
     // 584: sincos r11.w, null, r11.w
-    let t361 = sin(bitcast<f32>(r11i.w));
+    let sc584_sin = sin(bitcast<f32>(r11i.w));
+    let t361 = sc584_sin;
     r11i.w = bitcast<i32>(t361);
     // 585: mul r11.w, r11.w, l(4.37585469e+04)
     let t362 = bitcast<f32>(r11i.w) * 43758.547;
@@ -1766,7 +1786,8 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t364 = dot(r22.xy, vec2<f32>(12.9898, 78.233));
     r13i.w = bitcast<i32>(t364);
     // 588: sincos r13.w, null, r13.w
-    let t365 = sin(bitcast<f32>(r13i.w));
+    let sc588_sin = sin(bitcast<f32>(r13i.w));
+    let t365 = sc588_sin;
     r13i.w = bitcast<i32>(t365);
     // 589: mul r13.w, r13.w, l(4.37585469e+04)
     let t366 = bitcast<f32>(r13i.w) * 43758.547;
@@ -1778,7 +1799,8 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t368 = dot(r22.zw, vec2<f32>(12.9898, 78.233));
     r15i.w = bitcast<i32>(t368);
     // 592: sincos r15.w, null, r15.w
-    let t369 = sin(bitcast<f32>(r15i.w));
+    let sc592_sin = sin(bitcast<f32>(r15i.w));
+    let t369 = sc592_sin;
     r15i.w = bitcast<i32>(t369);
     // 593: mul r15.w, r15.w, l(4.37585469e+04)
     let t370 = bitcast<f32>(r15i.w) * 43758.547;
@@ -1844,7 +1866,8 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t387 = dot(r18.zw, vec2<f32>(12.9898, 78.233));
     r10i.w = bitcast<i32>(t387);
     // 612: sincos r10.w, null, r10.w
-    let t388 = sin(bitcast<f32>(r10i.w));
+    let sc612_sin = sin(bitcast<f32>(r10i.w));
+    let t388 = sc612_sin;
     r10i.w = bitcast<i32>(t388);
     // 613: mul r10.w, r10.w, l(4.37585469e+04)
     let t389 = bitcast<f32>(r10i.w) * 43758.547;
@@ -1856,7 +1879,8 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t391 = dot(r21.xy, vec2<f32>(12.9898, 78.233));
     r11i.w = bitcast<i32>(t391);
     // 616: sincos r11.w, null, r11.w
-    let t392 = sin(bitcast<f32>(r11i.w));
+    let sc616_sin = sin(bitcast<f32>(r11i.w));
+    let t392 = sc616_sin;
     r11i.w = bitcast<i32>(t392);
     // 617: mul r11.w, r11.w, l(4.37585469e+04)
     let t393 = bitcast<f32>(r11i.w) * 43758.547;
@@ -1868,7 +1892,8 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t395 = dot(r21.zw, vec2<f32>(12.9898, 78.233));
     r13i.w = bitcast<i32>(t395);
     // 620: sincos r13.w, null, r13.w
-    let t396 = sin(bitcast<f32>(r13i.w));
+    let sc620_sin = sin(bitcast<f32>(r13i.w));
+    let t396 = sc620_sin;
     r13i.w = bitcast<i32>(t396);
     // 621: mul r13.w, r13.w, l(4.37585469e+04)
     let t397 = bitcast<f32>(r13i.w) * 43758.547;
@@ -1880,7 +1905,8 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t399 = dot(r22.xy, vec2<f32>(12.9898, 78.233));
     r15i.w = bitcast<i32>(t399);
     // 624: sincos r15.w, null, r15.w
-    let t400 = sin(bitcast<f32>(r15i.w));
+    let sc624_sin = sin(bitcast<f32>(r15i.w));
+    let t400 = sc624_sin;
     r15i.w = bitcast<i32>(t400);
     // 625: mul r15.w, r15.w, l(4.37585469e+04)
     let t401 = bitcast<f32>(r15i.w) * 43758.547;
@@ -4143,120 +4169,122 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t901 = fract(abs(bitcast<f32>(r0i.x)));
     r0i.x = bitcast<i32>(t901);
     // 1292: movc r0.x, r0.z, r0.x, -r0.x
-    r0i.x = select((-r0i.x), r0i.x, (r0i.z != i32(0i)));
+    let t902 = select((-bitcast<f32>(r0i.x)), bitcast<f32>(r0i.x), (r0i.z != i32(0i)));
+    r0i.x = bitcast<i32>(t902);
     // 1293: ge r0.z, r0.y, -r0.y
     r0i.z = select(i32(0i), i32(-1i), bitcast<f32>(r0i.y) >= (-bitcast<f32>(r0i.y)));
     // 1294: frc r0.y, |r0.y|
-    let t902 = fract(abs(bitcast<f32>(r0i.y)));
-    r0i.y = bitcast<i32>(t902);
+    let t903 = fract(abs(bitcast<f32>(r0i.y)));
+    r0i.y = bitcast<i32>(t903);
     // 1295: movc r0.y, r0.z, r0.y, -r0.y
-    r0i.y = select((-r0i.y), r0i.y, (r0i.z != i32(0i)));
+    let t904 = select((-bitcast<f32>(r0i.y)), bitcast<f32>(r0i.y), (r0i.z != i32(0i)));
+    r0i.y = bitcast<i32>(t904);
     // 1296: mul r0.xy, r0.xyxx, l(4.00000000e+00, 4.00000000e+00, 0.00000000e+00, 0.00000000e+00)
-    let t903 = vec2<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y)) * vec2<f32>(4.0, 4.0);
-    r0i.x = bitcast<i32>(t903.x);
-    r0i.y = bitcast<i32>(t903.y);
+    let t905 = vec2<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y)) * vec2<f32>(4.0, 4.0);
+    r0i.x = bitcast<i32>(t905.x);
+    r0i.y = bitcast<i32>(t905.y);
     // 1297: ftoi r0.xy, r0.xyxx
-    let t904 = vec2<i32>(vec2<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y)));
-    r0i.x = t904.x;
-    r0i.y = t904.y;
+    let t906 = vec2<i32>(vec2<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y)));
+    r0i.x = t906.x;
+    r0i.y = t906.y;
     // 1298: ishl r0.y, r0.y, l(2)
     r0i.y = r0i.y << (bitcast<u32>(2i) & u32(31u));
     // 1299: iadd r0.x, r0.x, r0.y
     r0i.x = r0i.x + r0i.y;
     // 1300: mul r0.x, l(6.25000000e-02), icb[r0.x + 3].w
-    let t905 = 0.0625 * ac_skin_body_icb[r0i.x + 3].w;
-    r0i.x = bitcast<i32>(t905);
+    let t907 = 0.0625 * ac_skin_body_icb[r0i.x + 3].w;
+    r0i.x = bitcast<i32>(t907);
     // 1301: mul_sat r0.y, cb4[20].w, l(1.00001001e+00)
-    let t906 = saturate(m.ext[20].w * 1.00001);
-    r0i.y = bitcast<i32>(t906);
+    let t908 = saturate(m.ext[20].w * 1.00001);
+    r0i.y = bitcast<i32>(t908);
     // 1302: ge r0.x, r0.y, r0.x
     r0i.x = select(i32(0i), i32(-1i), bitcast<f32>(r0i.y) >= bitcast<f32>(r0i.x));
     // 1303: and r0.x, r0.x, l(1065353216)
     r0i.x = r0i.x & 1065353216i;
     // 1304: mad r1.xyzw, v5.xyzw, cb4[1].xyxy, cb4[1].zwzw
-    let t907 = v5.xyzw * m.ext[1].xyxy + m.ext[1].zwzw;
-    r1.x = t907.x;
-    r1.y = t907.y;
-    r1.z = t907.z;
-    r1i.w = bitcast<i32>(t907.w);
+    let t909 = v5.xyzw * m.ext[1].xyxy + m.ext[1].zwzw;
+    r1.x = t909.x;
+    r1.y = t909.y;
+    r1.z = t909.z;
+    r1i.w = bitcast<i32>(t909.w);
     // 1305: add r0.yz, -r1.xxyx, r1.zzwz
-    let t908 = (-r1.xy) + vec2<f32>(r1.z, bitcast<f32>(r1i.w));
-    r0i.y = bitcast<i32>(t908.x);
-    r0i.z = bitcast<i32>(t908.y);
+    let t910 = (-r1.xy) + vec2<f32>(r1.z, bitcast<f32>(r1i.w));
+    r0i.y = bitcast<i32>(t910.x);
+    r0i.z = bitcast<i32>(t910.y);
     // 1306: mad r0.yz, cb4[20].x, r0.yyzy, r1.xxyx
-    let t909 = m.ext[20].xx * vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)) + r1.xy;
-    r0i.y = bitcast<i32>(t909.x);
-    r0i.z = bitcast<i32>(t909.y);
-    // 1307: sample_indexable(texture2d) r1.xyz, r0.yzyy, t12.xyzw, s13
-    let t910 = ac_sample(over6_tex, 10u, vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
-    r1.x = t910.x;
-    r1.y = t910.y;
-    r1.z = t910.z;
-    // 1308: sample_indexable(texture2d) r0.yzw, r0.yzyy, t13.wxyz, s14
-    let t911 = ac_sample(over5_tex, 9u, vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let t911 = m.ext[20].xx * vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)) + r1.xy;
     r0i.y = bitcast<i32>(t911.x);
     r0i.z = bitcast<i32>(t911.y);
-    r0i.w = bitcast<i32>(t911.z);
-    // 1309: round_ne r1.w, cb4[20].z
-    let t912 = round(m.ext[20].z);
-    r1i.w = bitcast<i32>(t912);
-    // 1310: add r0.yzw, -r0.zzyw, l(0.00000000e+00, 2.00000000e+00, 1.00000000e+00, 1.00000000e+00)
-    let t913 = (-vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.y), bitcast<f32>(r0i.w))) + vec3<f32>(2.0, 1.0, 1.0);
+    // 1307: sample_indexable(texture2d) r1.xyz, r0.yzyy, t12.xyzw, s13
+    let t912 = ac_sample(over6_tex, 10u, vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    r1.x = t912.x;
+    r1.y = t912.y;
+    r1.z = t912.z;
+    // 1308: sample_indexable(texture2d) r0.yzw, r0.yzyy, t13.wxyz, s14
+    let t913 = ac_sample(over5_tex, 9u, vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
     r0i.y = bitcast<i32>(t913.x);
     r0i.z = bitcast<i32>(t913.y);
     r0i.w = bitcast<i32>(t913.z);
+    // 1309: round_ne r1.w, cb4[20].z
+    let t914 = round(m.ext[20].z);
+    r1i.w = bitcast<i32>(t914);
+    // 1310: add r0.yzw, -r0.zzyw, l(0.00000000e+00, 2.00000000e+00, 1.00000000e+00, 1.00000000e+00)
+    let t915 = (-vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.y), bitcast<f32>(r0i.w))) + vec3<f32>(2.0, 1.0, 1.0);
+    r0i.y = bitcast<i32>(t915.x);
+    r0i.z = bitcast<i32>(t915.y);
+    r0i.w = bitcast<i32>(t915.z);
     // 1311: max r0.y, r0.y, r1.w
-    let t914 = max(bitcast<f32>(r0i.y), bitcast<f32>(r1i.w));
-    r0i.y = bitcast<i32>(t914);
+    let t916 = max(bitcast<f32>(r0i.y), bitcast<f32>(r1i.w));
+    r0i.y = bitcast<i32>(t916);
     // 1312: add_sat r0.y, r0.y, l(-1.00000000e+00)
-    let t915 = saturate(bitcast<f32>(r0i.y) + -1.0);
-    r0i.y = bitcast<i32>(t915);
+    let t917 = saturate(bitcast<f32>(r0i.y) + -1.0);
+    r0i.y = bitcast<i32>(t917);
     // 1313: round_ne r2.x, cb4[25].x
     r2.x = round(m.color2.x);
     // 1314: add r1.xyz, -r1.yzxy, l(2.00000000e+00, 1.00000000e+00, 1.00000000e+00, 0.00000000e+00)
-    let t916 = (-r1.yzx) + vec3<f32>(2.0, 1.0, 1.0);
-    r1.x = t916.x;
-    r1.y = t916.y;
-    r1.z = t916.z;
+    let t918 = (-r1.yzx) + vec3<f32>(2.0, 1.0, 1.0);
+    r1.x = t918.x;
+    r1.y = t918.y;
+    r1.z = t918.z;
     // 1315: max r1.x, r1.x, r2.x
     r1.x = max(r1.x, r2.x);
     // 1316: add_sat r1.x, r1.x, l(-1.00000000e+00)
     r1.x = saturate(r1.x + -1.0);
     // 1317: min r0.zw, r0.zzzw, r1.yyyz
-    let t917 = min(vec2<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.w)), r1.yz);
-    r0i.z = bitcast<i32>(t917.x);
-    r0i.w = bitcast<i32>(t917.y);
+    let t919 = min(vec2<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.w)), r1.yz);
+    r0i.z = bitcast<i32>(t919.x);
+    r0i.w = bitcast<i32>(t919.y);
     // 1318: max r0.z, r0.z, r1.w
-    let t918 = max(bitcast<f32>(r0i.z), bitcast<f32>(r1i.w));
-    r0i.z = bitcast<i32>(t918);
-    // 1319: min r0.y, r0.y, r0.z
-    let t919 = min(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z));
-    r0i.y = bitcast<i32>(t919);
-    // 1320: max r0.z, r0.w, r2.x
-    let t920 = max(bitcast<f32>(r0i.w), r2.x);
+    let t920 = max(bitcast<f32>(r0i.z), bitcast<f32>(r1i.w));
     r0i.z = bitcast<i32>(t920);
+    // 1319: min r0.y, r0.y, r0.z
+    let t921 = min(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z));
+    r0i.y = bitcast<i32>(t921);
+    // 1320: max r0.z, r0.w, r2.x
+    let t922 = max(bitcast<f32>(r0i.w), r2.x);
+    r0i.z = bitcast<i32>(t922);
     // 1321: min r0.z, r1.x, r0.z
-    let t921 = min(r1.x, bitcast<f32>(r0i.z));
-    r0i.z = bitcast<i32>(t921);
+    let t923 = min(r1.x, bitcast<f32>(r0i.z));
+    r0i.z = bitcast<i32>(t923);
     // 1322: min r0.y, r0.z, r0.y
-    let t922 = min(bitcast<f32>(r0i.z), bitcast<f32>(r0i.y));
-    r0i.y = bitcast<i32>(t922);
+    let t924 = min(bitcast<f32>(r0i.z), bitcast<f32>(r0i.y));
+    r0i.y = bitcast<i32>(t924);
     // 1323: round_ne r0.y, r0.y
-    let t923 = round(bitcast<f32>(r0i.y));
-    r0i.y = bitcast<i32>(t923);
+    let t925 = round(bitcast<f32>(r0i.y));
+    r0i.y = bitcast<i32>(t925);
     // 1324: mul r0.z, r0.y, r0.x
-    let t924 = bitcast<f32>(r0i.y) * bitcast<f32>(r0i.x);
-    r0i.z = bitcast<i32>(t924);
+    let t926 = bitcast<f32>(r0i.y) * bitcast<f32>(r0i.x);
+    r0i.z = bitcast<i32>(t926);
     // 1325: mad r0.x, r0.x, r0.y, l(-5.00000000e-01)
-    let t925 = bitcast<f32>(r0i.x) * bitcast<f32>(r0i.y) + -0.5;
-    r0i.x = bitcast<i32>(t925);
+    let t927 = bitcast<f32>(r0i.x) * bitcast<f32>(r0i.y) + -0.5;
+    r0i.x = bitcast<i32>(t927);
     // 1326: lt r0.x, r0.x, l(0.00000000e+00)
     r0i.x = select(i32(0i), i32(-1i), bitcast<f32>(r0i.x) < 0.0);
     // 1327: discard_nz r0.x
     if (r0i.x != 0i) { discard; }
     // 1328: mov o0.w, r0.z
-    let t926 = bitcast<f32>(r0i.z);
-    o0.w = t926;
+    let t928 = bitcast<f32>(r0i.z);
+    o0.w = t928;
     // 1329: ret
     return o0;
 }
@@ -4835,10 +4863,12 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             let t95 = dot(vec2<f32>(bitcast<f32>(r16i.z), bitcast<f32>(r16i.w)), vec2<f32>(269.5, 183.3));
             r11i.w = bitcast<i32>(t95);
             // 215: sincos r17.x, null, r10.w
-            let t96 = sin(bitcast<f32>(r10i.w));
+            let sc215_sin = sin(bitcast<f32>(r10i.w));
+            let t96 = sc215_sin;
             r17i.x = bitcast<i32>(t96);
             // 216: sincos r17.y, null, r11.w
-            let t97 = sin(bitcast<f32>(r11i.w));
+            let sc216_sin = sin(bitcast<f32>(r11i.w));
+            let t97 = sc216_sin;
             r17i.y = bitcast<i32>(t97);
             // 217: mul r16.zw, r17.xxxy, l(0.00000000e+00, 0.00000000e+00, 4.37585469e+04, 4.37585469e+04)
             let t98 = vec2<f32>(bitcast<f32>(r17i.x), bitcast<f32>(r17i.y)) * vec2<f32>(43758.547, 43758.547);
@@ -4853,7 +4883,8 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             r16i.z = bitcast<i32>(t100.x);
             r16i.w = bitcast<i32>(t100.y);
             // 220: sincos r16.zw, null, r16.zzzw
-            let t101 = sin(vec2<f32>(bitcast<f32>(r16i.z), bitcast<f32>(r16i.w)));
+            let sc220_sin = sin(vec2<f32>(bitcast<f32>(r16i.z), bitcast<f32>(r16i.w)));
+            let t101 = sc220_sin;
             r16i.z = bitcast<i32>(t101.x);
             r16i.w = bitcast<i32>(t101.y);
             // 221: mad r16.zw, r16.zzzw, l(0.00000000e+00, 0.00000000e+00, 5.00000000e-01, 5.00000000e-01), l(0.00000000e+00, 0.00000000e+00, 5.00000000e-01, 5.00000000e-01)
@@ -4947,10 +4978,12 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             let t116 = dot(vec2<f32>(bitcast<f32>(r15i.z), bitcast<f32>(r15i.w)), vec2<f32>(269.5, 183.3));
             r15i.z = bitcast<i32>(t116);
             // 252: sincos r16.x, null, r16.x
-            let t117 = sin(bitcast<f32>(r16i.x));
+            let sc252_sin = sin(bitcast<f32>(r16i.x));
+            let t117 = sc252_sin;
             r16i.x = bitcast<i32>(t117);
             // 253: sincos r16.y, null, r15.z
-            r16.y = sin(bitcast<f32>(r15i.z));
+            let sc253_sin = sin(bitcast<f32>(r15i.z));
+            r16.y = sc253_sin;
             // 254: mul r15.zw, r16.xxxy, l(0.00000000e+00, 0.00000000e+00, 4.37585469e+04, 4.37585469e+04)
             let t118 = vec2<f32>(bitcast<f32>(r16i.x), r16.y) * vec2<f32>(43758.547, 43758.547);
             r15i.z = bitcast<i32>(t118.x);
@@ -4964,7 +4997,8 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             r15i.z = bitcast<i32>(t120.x);
             r15i.w = bitcast<i32>(t120.y);
             // 257: sincos r15.zw, null, r15.zzzw
-            let t121 = sin(vec2<f32>(bitcast<f32>(r15i.z), bitcast<f32>(r15i.w)));
+            let sc257_sin = sin(vec2<f32>(bitcast<f32>(r15i.z), bitcast<f32>(r15i.w)));
+            let t121 = sc257_sin;
             r15i.z = bitcast<i32>(t121.x);
             r15i.w = bitcast<i32>(t121.y);
             // 258: mad r15.zw, r15.zzzw, l(0.00000000e+00, 0.00000000e+00, 5.00000000e-01, 5.00000000e-01), l(0.00000000e+00, 0.00000000e+00, 5.00000000e-01, 5.00000000e-01)
@@ -5048,10 +5082,12 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             let t133 = dot(vec2<f32>(bitcast<f32>(r16i.x), r16.y), vec2<f32>(269.5, 183.3));
             r16i.x = bitcast<i32>(t133);
             // 287: sincos r17.x, null, r15.w
-            let t134 = sin(bitcast<f32>(r15i.w));
+            let sc287_sin = sin(bitcast<f32>(r15i.w));
+            let t134 = sc287_sin;
             r17i.x = bitcast<i32>(t134);
             // 288: sincos r17.y, null, r16.x
-            let t135 = sin(bitcast<f32>(r16i.x));
+            let sc288_sin = sin(bitcast<f32>(r16i.x));
+            let t135 = sc288_sin;
             r17i.y = bitcast<i32>(t135);
             // 289: mul r16.xy, r17.xyxx, l(4.37585469e+04, 4.37585469e+04, 0.00000000e+00, 0.00000000e+00)
             let t136 = vec2<f32>(bitcast<f32>(r17i.x), bitcast<f32>(r17i.y)) * vec2<f32>(43758.547, 43758.547);
@@ -5066,7 +5102,8 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             r16i.x = bitcast<i32>(t138.x);
             r16.y = t138.y;
             // 292: sincos r16.xy, null, r16.xyxx
-            let t139 = sin(vec2<f32>(bitcast<f32>(r16i.x), r16.y));
+            let sc292_sin = sin(vec2<f32>(bitcast<f32>(r16i.x), r16.y));
+            let t139 = sc292_sin;
             r16i.x = bitcast<i32>(t139.x);
             r16.y = t139.y;
             // 293: mad r16.xy, r16.xyxx, l(5.00000000e-01, 5.00000000e-01, 0.00000000e+00, 0.00000000e+00), l(5.00000000e-01, 5.00000000e-01, 0.00000000e+00, 0.00000000e+00)
@@ -5150,7 +5187,8 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             let t151 = dot(vec2<f32>(bitcast<f32>(r16i.x), r16.y), vec2<f32>(269.5, 183.3));
             r16i.x = bitcast<i32>(t151);
             // 322: sincos r17.xy, null, r16.zxzz
-            let t152 = sin(vec2<f32>(bitcast<f32>(r16i.z), bitcast<f32>(r16i.x)));
+            let sc322_sin = sin(vec2<f32>(bitcast<f32>(r16i.z), bitcast<f32>(r16i.x)));
+            let t152 = sc322_sin;
             r17i.x = bitcast<i32>(t152.x);
             r17i.y = bitcast<i32>(t152.y);
             // 323: mul r16.xy, r17.xyxx, l(4.37585469e+04, 4.37585469e+04, 0.00000000e+00, 0.00000000e+00)
@@ -5166,7 +5204,8 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             r16i.x = bitcast<i32>(t155.x);
             r16.y = t155.y;
             // 326: sincos r16.xy, null, r16.xyxx
-            let t156 = sin(vec2<f32>(bitcast<f32>(r16i.x), r16.y));
+            let sc326_sin = sin(vec2<f32>(bitcast<f32>(r16i.x), r16.y));
+            let t156 = sc326_sin;
             r16i.x = bitcast<i32>(t156.x);
             r16.y = t156.y;
             // 327: mad r16.xy, r16.xyxx, l(5.00000000e-01, 5.00000000e-01, 0.00000000e+00, 0.00000000e+00), l(5.00000000e-01, 5.00000000e-01, 0.00000000e+00, 0.00000000e+00)
@@ -5276,9 +5315,11 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             let t176 = dot(vec2<f32>(bitcast<f32>(r17i.x), bitcast<f32>(r17i.y)), vec2<f32>(269.5, 183.3));
             r17i.x = bitcast<i32>(t176);
             // 365: sincos r18.x, null, r16.w
-            r18.x = sin(bitcast<f32>(r16i.w));
+            let sc365_sin = sin(bitcast<f32>(r16i.w));
+            r18.x = sc365_sin;
             // 366: sincos r18.y, null, r17.x
-            r18.y = sin(bitcast<f32>(r17i.x));
+            let sc366_sin = sin(bitcast<f32>(r17i.x));
+            r18.y = sc366_sin;
             // 367: mul r17.xy, r18.xyxx, l(4.37585469e+04, 4.37585469e+04, 0.00000000e+00, 0.00000000e+00)
             let t177 = r18.xy * vec2<f32>(43758.547, 43758.547);
             r17i.x = bitcast<i32>(t177.x);
@@ -5292,7 +5333,8 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             r17i.x = bitcast<i32>(t179.x);
             r17i.y = bitcast<i32>(t179.y);
             // 370: sincos r17.xy, null, r17.xyxx
-            let t180 = sin(vec2<f32>(bitcast<f32>(r17i.x), bitcast<f32>(r17i.y)));
+            let sc370_sin = sin(vec2<f32>(bitcast<f32>(r17i.x), bitcast<f32>(r17i.y)));
+            let t180 = sc370_sin;
             r17i.x = bitcast<i32>(t180.x);
             r17i.y = bitcast<i32>(t180.y);
             // 371: mad r17.xy, r17.xyxx, l(5.00000000e-01, 5.00000000e-01, 0.00000000e+00, 0.00000000e+00), l(5.00000000e-01, 5.00000000e-01, 0.00000000e+00, 0.00000000e+00)
@@ -5913,7 +5955,8 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t317 = dot(r20.xy, vec2<f32>(12.9898, 78.233));
     r8i.w = bitcast<i32>(t317);
     // 551: sincos r8.w, null, r8.w
-    let t318 = sin(bitcast<f32>(r8i.w));
+    let sc551_sin = sin(bitcast<f32>(r8i.w));
+    let t318 = sc551_sin;
     r8i.w = bitcast<i32>(t318);
     // 552: mul r8.w, r8.w, l(4.37585469e+04)
     let t319 = bitcast<f32>(r8i.w) * 43758.547;
@@ -5925,7 +5968,8 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t321 = dot(r23.xy, vec2<f32>(12.9898, 78.233));
     r10i.w = bitcast<i32>(t321);
     // 555: sincos r10.w, null, r10.w
-    let t322 = sin(bitcast<f32>(r10i.w));
+    let sc555_sin = sin(bitcast<f32>(r10i.w));
+    let t322 = sc555_sin;
     r10i.w = bitcast<i32>(t322);
     // 556: mul r10.w, r10.w, l(4.37585469e+04)
     let t323 = bitcast<f32>(r10i.w) * 43758.547;
@@ -5937,7 +5981,8 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t325 = dot(r23.zw, vec2<f32>(12.9898, 78.233));
     r11i.w = bitcast<i32>(t325);
     // 559: sincos r11.w, null, r11.w
-    let t326 = sin(bitcast<f32>(r11i.w));
+    let sc559_sin = sin(bitcast<f32>(r11i.w));
+    let t326 = sc559_sin;
     r11i.w = bitcast<i32>(t326);
     // 560: mul r11.w, r11.w, l(4.37585469e+04)
     let t327 = bitcast<f32>(r11i.w) * 43758.547;
@@ -5949,7 +5994,8 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t329 = dot(r24.xy, vec2<f32>(12.9898, 78.233));
     r13i.w = bitcast<i32>(t329);
     // 563: sincos r13.w, null, r13.w
-    let t330 = sin(bitcast<f32>(r13i.w));
+    let sc563_sin = sin(bitcast<f32>(r13i.w));
+    let t330 = sc563_sin;
     r13i.w = bitcast<i32>(t330);
     // 564: mul r13.w, r13.w, l(4.37585469e+04)
     let t331 = bitcast<f32>(r13i.w) * 43758.547;
@@ -5983,7 +6029,8 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t339 = dot(r20.zw, vec2<f32>(12.9898, 78.233));
     r10i.w = bitcast<i32>(t339);
     // 575: sincos r10.w, null, r10.w
-    let t340 = sin(bitcast<f32>(r10i.w));
+    let sc575_sin = sin(bitcast<f32>(r10i.w));
+    let t340 = sc575_sin;
     r10i.w = bitcast<i32>(t340);
     // 576: mul r10.w, r10.w, l(4.37585469e+04)
     let t341 = bitcast<f32>(r10i.w) * 43758.547;
@@ -5995,7 +6042,8 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t343 = dot(r24.zw, vec2<f32>(12.9898, 78.233));
     r11i.w = bitcast<i32>(t343);
     // 579: sincos r11.w, null, r11.w
-    let t344 = sin(bitcast<f32>(r11i.w));
+    let sc579_sin = sin(bitcast<f32>(r11i.w));
+    let t344 = sc579_sin;
     r11i.w = bitcast<i32>(t344);
     // 580: mul r11.w, r11.w, l(4.37585469e+04)
     let t345 = bitcast<f32>(r11i.w) * 43758.547;
@@ -6007,7 +6055,8 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t347 = dot(r21.xy, vec2<f32>(12.9898, 78.233));
     r13i.w = bitcast<i32>(t347);
     // 583: sincos r13.w, null, r13.w
-    let t348 = sin(bitcast<f32>(r13i.w));
+    let sc583_sin = sin(bitcast<f32>(r13i.w));
+    let t348 = sc583_sin;
     r13i.w = bitcast<i32>(t348);
     // 584: mul r13.w, r13.w, l(4.37585469e+04)
     let t349 = bitcast<f32>(r13i.w) * 43758.547;
@@ -6019,7 +6068,8 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t351 = dot(r21.zw, vec2<f32>(12.9898, 78.233));
     r15i.w = bitcast<i32>(t351);
     // 587: sincos r15.w, null, r15.w
-    let t352 = sin(bitcast<f32>(r15i.w));
+    let sc587_sin = sin(bitcast<f32>(r15i.w));
+    let t352 = sc587_sin;
     r15i.w = bitcast<i32>(t352);
     // 588: mul r15.w, r15.w, l(4.37585469e+04)
     let t353 = bitcast<f32>(r15i.w) * 43758.547;
@@ -6085,7 +6135,8 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t370 = dot(r19.xy, vec2<f32>(12.9898, 78.233));
     r10i.w = bitcast<i32>(t370);
     // 607: sincos r10.w, null, r10.w
-    let t371 = sin(bitcast<f32>(r10i.w));
+    let sc607_sin = sin(bitcast<f32>(r10i.w));
+    let t371 = sc607_sin;
     r10i.w = bitcast<i32>(t371);
     // 608: mul r10.w, r10.w, l(4.37585469e+04)
     let t372 = bitcast<f32>(r10i.w) * 43758.547;
@@ -6097,7 +6148,8 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t374 = dot(r21.xy, vec2<f32>(12.9898, 78.233));
     r11i.w = bitcast<i32>(t374);
     // 611: sincos r11.w, null, r11.w
-    let t375 = sin(bitcast<f32>(r11i.w));
+    let sc611_sin = sin(bitcast<f32>(r11i.w));
+    let t375 = sc611_sin;
     r11i.w = bitcast<i32>(t375);
     // 612: mul r11.w, r11.w, l(4.37585469e+04)
     let t376 = bitcast<f32>(r11i.w) * 43758.547;
@@ -6109,7 +6161,8 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t378 = dot(r21.zw, vec2<f32>(12.9898, 78.233));
     r13i.w = bitcast<i32>(t378);
     // 615: sincos r13.w, null, r13.w
-    let t379 = sin(bitcast<f32>(r13i.w));
+    let sc615_sin = sin(bitcast<f32>(r13i.w));
+    let t379 = sc615_sin;
     r13i.w = bitcast<i32>(t379);
     // 616: mul r13.w, r13.w, l(4.37585469e+04)
     let t380 = bitcast<f32>(r13i.w) * 43758.547;
@@ -6121,7 +6174,8 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t382 = dot(r20.zw, vec2<f32>(12.9898, 78.233));
     r15i.w = bitcast<i32>(t382);
     // 619: sincos r15.w, null, r15.w
-    let t383 = sin(bitcast<f32>(r15i.w));
+    let sc619_sin = sin(bitcast<f32>(r15i.w));
+    let t383 = sc619_sin;
     r15i.w = bitcast<i32>(t383);
     // 620: mul r15.w, r15.w, l(4.37585469e+04)
     let t384 = bitcast<f32>(r15i.w) * 43758.547;
@@ -7774,134 +7828,136 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t746 = fract(abs(bitcast<f32>(r0i.x)));
     r0i.x = bitcast<i32>(t746);
     // 1103: movc r0.x, r0.z, r0.x, -r0.x
-    r0i.x = select((-r0i.x), r0i.x, (r0i.z != i32(0i)));
+    let t747 = select((-bitcast<f32>(r0i.x)), bitcast<f32>(r0i.x), (r0i.z != i32(0i)));
+    r0i.x = bitcast<i32>(t747);
     // 1104: ge r0.z, r0.y, -r0.y
     r0i.z = select(i32(0i), i32(-1i), bitcast<f32>(r0i.y) >= (-bitcast<f32>(r0i.y)));
     // 1105: frc r0.y, |r0.y|
-    let t747 = fract(abs(bitcast<f32>(r0i.y)));
-    r0i.y = bitcast<i32>(t747);
+    let t748 = fract(abs(bitcast<f32>(r0i.y)));
+    r0i.y = bitcast<i32>(t748);
     // 1106: movc r0.y, r0.z, r0.y, -r0.y
-    r0i.y = select((-r0i.y), r0i.y, (r0i.z != i32(0i)));
+    let t749 = select((-bitcast<f32>(r0i.y)), bitcast<f32>(r0i.y), (r0i.z != i32(0i)));
+    r0i.y = bitcast<i32>(t749);
     // 1107: mul r0.xy, r0.xyxx, l(4.00000000e+00, 4.00000000e+00, 0.00000000e+00, 0.00000000e+00)
-    let t748 = vec2<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y)) * vec2<f32>(4.0, 4.0);
-    r0i.x = bitcast<i32>(t748.x);
-    r0i.y = bitcast<i32>(t748.y);
+    let t750 = vec2<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y)) * vec2<f32>(4.0, 4.0);
+    r0i.x = bitcast<i32>(t750.x);
+    r0i.y = bitcast<i32>(t750.y);
     // 1108: ftoi r0.xy, r0.xyxx
-    let t749 = vec2<i32>(vec2<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y)));
-    r0i.x = t749.x;
-    r0i.y = t749.y;
+    let t751 = vec2<i32>(vec2<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y)));
+    r0i.x = t751.x;
+    r0i.y = t751.y;
     // 1109: ishl r0.y, r0.y, l(2)
     r0i.y = r0i.y << (bitcast<u32>(2i) & u32(31u));
     // 1110: iadd r0.x, r0.x, r0.y
     r0i.x = r0i.x + r0i.y;
     // 1111: mul r0.x, l(6.25000000e-02), icb[r0.x + 0].x
-    let t750 = 0.0625 * ac_skin_body_line_icb[r0i.x + 0].x;
-    r0i.x = bitcast<i32>(t750);
+    let t752 = 0.0625 * ac_skin_body_line_icb[r0i.x + 0].x;
+    r0i.x = bitcast<i32>(t752);
     // 1112: mul_sat r0.y, cb3[20].w, l(1.00001001e+00)
-    let t751 = saturate(m.ext[20].w * 1.00001);
-    r0i.y = bitcast<i32>(t751);
+    let t753 = saturate(m.ext[20].w * 1.00001);
+    r0i.y = bitcast<i32>(t753);
     // 1113: ge r0.x, r0.y, r0.x
     r0i.x = select(i32(0i), i32(-1i), bitcast<f32>(r0i.y) >= bitcast<f32>(r0i.x));
     // 1114: and r0.x, r0.x, l(1065353216)
     r0i.x = r0i.x & 1065353216i;
     // 1115: mad r1.xyzw, v5.xyzw, cb3[1].xyxy, cb3[1].zwzw
-    let t752 = v5.xyzw * m.ext[1].xyxy + m.ext[1].zwzw;
-    r1.x = t752.x;
-    r1.y = t752.y;
-    r1.z = t752.z;
-    r1i.w = bitcast<i32>(t752.w);
+    let t754 = v5.xyzw * m.ext[1].xyxy + m.ext[1].zwzw;
+    r1.x = t754.x;
+    r1.y = t754.y;
+    r1.z = t754.z;
+    r1i.w = bitcast<i32>(t754.w);
     // 1116: add r0.yz, -r1.xxyx, r1.zzwz
-    let t753 = (-r1.xy) + vec2<f32>(r1.z, bitcast<f32>(r1i.w));
-    r0i.y = bitcast<i32>(t753.x);
-    r0i.z = bitcast<i32>(t753.y);
+    let t755 = (-r1.xy) + vec2<f32>(r1.z, bitcast<f32>(r1i.w));
+    r0i.y = bitcast<i32>(t755.x);
+    r0i.z = bitcast<i32>(t755.y);
     // 1117: mad r0.yz, cb3[20].x, r0.yyzy, r1.xxyx
-    let t754 = m.ext[20].xx * vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)) + r1.xy;
-    r0i.y = bitcast<i32>(t754.x);
-    r0i.z = bitcast<i32>(t754.y);
-    // 1118: sample_indexable(texture2d) r1.xyz, r0.yzyy, t12.xyzw, s13
-    let t755 = ac_sample(over6_tex, 10u, vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
-    r1.x = t755.x;
-    r1.y = t755.y;
-    r1.z = t755.z;
-    // 1119: sample_indexable(texture2d) r0.yzw, r0.yzyy, t13.wxyz, s14
-    let t756 = ac_sample(over5_tex, 9u, vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let t756 = m.ext[20].xx * vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)) + r1.xy;
     r0i.y = bitcast<i32>(t756.x);
     r0i.z = bitcast<i32>(t756.y);
-    r0i.w = bitcast<i32>(t756.z);
-    // 1120: round_ne r1.w, cb3[20].z
-    let t757 = round(m.ext[20].z);
-    r1i.w = bitcast<i32>(t757);
-    // 1121: add r0.yzw, -r0.zzyw, l(0.00000000e+00, 2.00000000e+00, 1.00000000e+00, 1.00000000e+00)
-    let t758 = (-vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.y), bitcast<f32>(r0i.w))) + vec3<f32>(2.0, 1.0, 1.0);
+    // 1118: sample_indexable(texture2d) r1.xyz, r0.yzyy, t12.xyzw, s13
+    let t757 = ac_sample(over6_tex, 10u, vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    r1.x = t757.x;
+    r1.y = t757.y;
+    r1.z = t757.z;
+    // 1119: sample_indexable(texture2d) r0.yzw, r0.yzyy, t13.wxyz, s14
+    let t758 = ac_sample(over5_tex, 9u, vec2<f32>(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z)), vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
     r0i.y = bitcast<i32>(t758.x);
     r0i.z = bitcast<i32>(t758.y);
     r0i.w = bitcast<i32>(t758.z);
+    // 1120: round_ne r1.w, cb3[20].z
+    let t759 = round(m.ext[20].z);
+    r1i.w = bitcast<i32>(t759);
+    // 1121: add r0.yzw, -r0.zzyw, l(0.00000000e+00, 2.00000000e+00, 1.00000000e+00, 1.00000000e+00)
+    let t760 = (-vec3<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.y), bitcast<f32>(r0i.w))) + vec3<f32>(2.0, 1.0, 1.0);
+    r0i.y = bitcast<i32>(t760.x);
+    r0i.z = bitcast<i32>(t760.y);
+    r0i.w = bitcast<i32>(t760.z);
     // 1122: max r0.y, r0.y, r1.w
-    let t759 = max(bitcast<f32>(r0i.y), bitcast<f32>(r1i.w));
-    r0i.y = bitcast<i32>(t759);
+    let t761 = max(bitcast<f32>(r0i.y), bitcast<f32>(r1i.w));
+    r0i.y = bitcast<i32>(t761);
     // 1123: add_sat r0.y, r0.y, l(-1.00000000e+00)
-    let t760 = saturate(bitcast<f32>(r0i.y) + -1.0);
-    r0i.y = bitcast<i32>(t760);
+    let t762 = saturate(bitcast<f32>(r0i.y) + -1.0);
+    r0i.y = bitcast<i32>(t762);
     // 1124: round_ne r2.x, cb3[25].x
     r2.x = round(m.color2.x);
     // 1125: add r1.xyz, -r1.yzxy, l(2.00000000e+00, 1.00000000e+00, 1.00000000e+00, 0.00000000e+00)
-    let t761 = (-r1.yzx) + vec3<f32>(2.0, 1.0, 1.0);
-    r1.x = t761.x;
-    r1.y = t761.y;
-    r1.z = t761.z;
+    let t763 = (-r1.yzx) + vec3<f32>(2.0, 1.0, 1.0);
+    r1.x = t763.x;
+    r1.y = t763.y;
+    r1.z = t763.z;
     // 1126: max r1.x, r1.x, r2.x
     r1.x = max(r1.x, r2.x);
     // 1127: add_sat r1.x, r1.x, l(-1.00000000e+00)
     r1.x = saturate(r1.x + -1.0);
     // 1128: min r0.zw, r0.zzzw, r1.yyyz
-    let t762 = min(vec2<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.w)), r1.yz);
-    r0i.z = bitcast<i32>(t762.x);
-    r0i.w = bitcast<i32>(t762.y);
+    let t764 = min(vec2<f32>(bitcast<f32>(r0i.z), bitcast<f32>(r0i.w)), r1.yz);
+    r0i.z = bitcast<i32>(t764.x);
+    r0i.w = bitcast<i32>(t764.y);
     // 1129: max r0.z, r0.z, r1.w
-    let t763 = max(bitcast<f32>(r0i.z), bitcast<f32>(r1i.w));
-    r0i.z = bitcast<i32>(t763);
-    // 1130: min r0.y, r0.y, r0.z
-    let t764 = min(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z));
-    r0i.y = bitcast<i32>(t764);
-    // 1131: max r0.z, r0.w, r2.x
-    let t765 = max(bitcast<f32>(r0i.w), r2.x);
+    let t765 = max(bitcast<f32>(r0i.z), bitcast<f32>(r1i.w));
     r0i.z = bitcast<i32>(t765);
+    // 1130: min r0.y, r0.y, r0.z
+    let t766 = min(bitcast<f32>(r0i.y), bitcast<f32>(r0i.z));
+    r0i.y = bitcast<i32>(t766);
+    // 1131: max r0.z, r0.w, r2.x
+    let t767 = max(bitcast<f32>(r0i.w), r2.x);
+    r0i.z = bitcast<i32>(t767);
     // 1132: min r0.z, r1.x, r0.z
-    let t766 = min(r1.x, bitcast<f32>(r0i.z));
-    r0i.z = bitcast<i32>(t766);
+    let t768 = min(r1.x, bitcast<f32>(r0i.z));
+    r0i.z = bitcast<i32>(t768);
     // 1133: min r0.y, r0.z, r0.y
-    let t767 = min(bitcast<f32>(r0i.z), bitcast<f32>(r0i.y));
-    r0i.y = bitcast<i32>(t767);
+    let t769 = min(bitcast<f32>(r0i.z), bitcast<f32>(r0i.y));
+    r0i.y = bitcast<i32>(t769);
     // 1134: round_ne r0.y, r0.y
-    let t768 = round(bitcast<f32>(r0i.y));
-    r0i.y = bitcast<i32>(t768);
-    // 1135: mul r0.x, r0.y, r0.x
-    let t769 = bitcast<f32>(r0i.y) * bitcast<f32>(r0i.x);
-    r0i.x = bitcast<i32>(t769);
-    // 1136: mul r0.y, r3.z, cb3[20].y
-    let t770 = r3.z * m.ext[20].y;
+    let t770 = round(bitcast<f32>(r0i.y));
     r0i.y = bitcast<i32>(t770);
+    // 1135: mul r0.x, r0.y, r0.x
+    let t771 = bitcast<f32>(r0i.y) * bitcast<f32>(r0i.x);
+    r0i.x = bitcast<i32>(t771);
+    // 1136: mul r0.y, r3.z, cb3[20].y
+    let t772 = r3.z * m.ext[20].y;
+    r0i.y = bitcast<i32>(t772);
     // 1137: round_pi r0.y, r0.y
-    let t771 = ceil(bitcast<f32>(r0i.y));
-    r0i.y = bitcast<i32>(t771);
+    let t773 = ceil(bitcast<f32>(r0i.y));
+    r0i.y = bitcast<i32>(t773);
     // 1138: add r0.z, v6.w, -cb0[21].y
-    let t772 = v6.w + (-vec4<f32>(1.0, 0.01, 1000.0, 0.001).y);
-    r0i.z = bitcast<i32>(t772);
-    // 1139: add r0.z, r0.z, l(-5.00000000e+00)
-    let t773 = bitcast<f32>(r0i.z) + -5.0;
-    r0i.z = bitcast<i32>(t773);
-    // 1140: mul_sat r0.z, r0.z, l(1.00000001e-01)
-    let t774 = saturate(bitcast<f32>(r0i.z) * 0.1);
+    let t774 = v6.w + (-vec4<f32>(1.0, 0.01, 1000.0, 0.001).y);
     r0i.z = bitcast<i32>(t774);
+    // 1139: add r0.z, r0.z, l(-5.00000000e+00)
+    let t775 = bitcast<f32>(r0i.z) + -5.0;
+    r0i.z = bitcast<i32>(t775);
+    // 1140: mul_sat r0.z, r0.z, l(1.00000001e-01)
+    let t776 = saturate(bitcast<f32>(r0i.z) * 0.1);
+    r0i.z = bitcast<i32>(t776);
     // 1141: mul r0.x, r0.y, r0.x
-    let t775 = bitcast<f32>(r0i.y) * bitcast<f32>(r0i.x);
-    r0i.x = bitcast<i32>(t775);
+    let t777 = bitcast<f32>(r0i.y) * bitcast<f32>(r0i.x);
+    r0i.x = bitcast<i32>(t777);
     // 1142: add r0.y, -r0.z, l(1.00000000e+00)
-    let t776 = (-bitcast<f32>(r0i.z)) + 1.0;
-    r0i.y = bitcast<i32>(t776);
+    let t778 = (-bitcast<f32>(r0i.z)) + 1.0;
+    r0i.y = bitcast<i32>(t778);
     // 1143: mul_sat o0.w, r0.y, r0.x
-    let t777 = saturate(bitcast<f32>(r0i.y) * bitcast<f32>(r0i.x));
-    o0.w = t777;
+    let t779 = saturate(bitcast<f32>(r0i.y) * bitcast<f32>(r0i.x));
+    o0.w = t779;
     // 1144: ret
     return o0;
 }

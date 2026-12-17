@@ -117,6 +117,9 @@ pub enum Stencil {
     Write,
     /// Does not draw where the buffer holds the reference value.
     SkipEqual,
+    /// Draws only where the buffer is below the reference value (Unity's
+    /// `Comp Greater`).
+    Below,
 }
 
 /// The shadow caster pass of a shader. The game also draws the camera's
@@ -175,6 +178,9 @@ pub enum Blend {
     /// (toon_glasses). main_skin, main_item, main_opaque and main_emblem
     /// have these factors too.
     Premultiplied,
+    /// DstColor, Zero: the pixel multiplies what is behind (AiComi's
+    /// eyelid shade).
+    Multiply,
 }
 
 impl Blend {

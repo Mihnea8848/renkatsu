@@ -1757,46 +1757,48 @@ fn ac_eyebrow(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t384 = fract(abs(bitcast<f32>(r0i.x)));
     r0i.x = bitcast<i32>(t384);
     // 531: movc r0.x, r0.z, r0.x, -r0.x
-    r0i.x = select((-r0i.x), r0i.x, (r0i.z != i32(0i)));
+    let t385 = select((-bitcast<f32>(r0i.x)), bitcast<f32>(r0i.x), (r0i.z != i32(0i)));
+    r0i.x = bitcast<i32>(t385);
     // 532: ge r0.z, r0.y, -r0.y
     r0i.z = select(i32(0i), i32(-1i), bitcast<f32>(r0i.y) >= (-bitcast<f32>(r0i.y)));
     // 533: frc r0.y, |r0.y|
-    let t385 = fract(abs(bitcast<f32>(r0i.y)));
-    r0i.y = bitcast<i32>(t385);
+    let t386 = fract(abs(bitcast<f32>(r0i.y)));
+    r0i.y = bitcast<i32>(t386);
     // 534: movc r0.y, r0.z, r0.y, -r0.y
-    r0i.y = select((-r0i.y), r0i.y, (r0i.z != i32(0i)));
+    let t387 = select((-bitcast<f32>(r0i.y)), bitcast<f32>(r0i.y), (r0i.z != i32(0i)));
+    r0i.y = bitcast<i32>(t387);
     // 535: mul r0.xy, r0.xyxx, l(4.00000000e+00, 4.00000000e+00, 0.00000000e+00, 0.00000000e+00)
-    let t386 = vec2<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y)) * vec2<f32>(4.0, 4.0);
-    r0i.x = bitcast<i32>(t386.x);
-    r0i.y = bitcast<i32>(t386.y);
+    let t388 = vec2<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y)) * vec2<f32>(4.0, 4.0);
+    r0i.x = bitcast<i32>(t388.x);
+    r0i.y = bitcast<i32>(t388.y);
     // 536: ftoi r0.xy, r0.xyxx
-    let t387 = vec2<i32>(vec2<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y)));
-    r0i.x = t387.x;
-    r0i.y = t387.y;
+    let t389 = vec2<i32>(vec2<f32>(bitcast<f32>(r0i.x), bitcast<f32>(r0i.y)));
+    r0i.x = t389.x;
+    r0i.y = t389.y;
     // 537: ishl r0.y, r0.y, l(2)
     r0i.y = r0i.y << (bitcast<u32>(2i) & u32(31u));
     // 538: iadd r0.x, r0.x, r0.y
     r0i.x = r0i.x + r0i.y;
     // 539: mul r0.x, l(6.25000000e-02), icb[r0.x + 3].w
-    let t388 = 0.0625 * ac_eyebrow_icb[r0i.x + 3].w;
-    r0i.x = bitcast<i32>(t388);
+    let t390 = 0.0625 * ac_eyebrow_icb[r0i.x + 3].w;
+    r0i.x = bitcast<i32>(t390);
     // 540: ge r0.x, r2.y, r0.x
     r0i.x = select(i32(0i), i32(-1i), r2.y >= bitcast<f32>(r0i.x));
     // 541: and r0.x, r0.x, l(1065353216)
     r0i.x = r0i.x & 1065353216i;
     // 542: mul r0.y, r0.x, r3.w
-    let t389 = bitcast<f32>(r0i.x) * r3.w;
-    r0i.y = bitcast<i32>(t389);
+    let t391 = bitcast<f32>(r0i.x) * r3.w;
+    r0i.y = bitcast<i32>(t391);
     // 543: mad r0.x, r3.w, r0.x, l(-5.00000000e-01)
-    let t390 = r3.w * bitcast<f32>(r0i.x) + -0.5;
-    r0i.x = bitcast<i32>(t390);
+    let t392 = r3.w * bitcast<f32>(r0i.x) + -0.5;
+    r0i.x = bitcast<i32>(t392);
     // 544: lt r0.x, r0.x, l(0.00000000e+00)
     r0i.x = select(i32(0i), i32(-1i), bitcast<f32>(r0i.x) < 0.0);
     // 545: discard_nz r0.x
     if (r0i.x != 0i) { discard; }
     // 546: mov o0.w, r0.y
-    let t391 = bitcast<f32>(r0i.y);
-    o0.w = t391;
+    let t393 = bitcast<f32>(r0i.y);
+    o0.w = t393;
     // 547: ret
     return o0;
 }

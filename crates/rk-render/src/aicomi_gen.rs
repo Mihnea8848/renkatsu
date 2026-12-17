@@ -368,6 +368,23 @@ pub const AC_EYELASH_UP: Layout = Layout {
     line: false,
 };
 
+pub const AC_EYELID_PROPS: &[Prop] = &[
+    ("_Line_color", 0, 0, 4, true, [1.0, 0.0, 0.0, 0.0]),
+    ("_Color", 1, 0, 4, true, [1.0, 0.0, 0.0, 0.0]),
+    ("_Eyelid_size", 2, 0, 1, false, [0.5, 0.0, 1.0, 0.0]),
+    ("_Eyelid_position_x", 2, 1, 1, false, [0.5, 0.0, 1.0, 0.0]),
+    ("_Eyelid_position_y", 2, 2, 1, false, [0.5, 0.0, 1.0, 0.0]),
+    ("_Eyelid_rotation", 2, 3, 1, false, [0.5, 0.0, 1.0, 0.0]),
+    ("_Dither", 3, 0, 1, false, [1.0, 0.0, 1.0, 0.0]),
+];
+pub const AC_EYELID: Layout = Layout {
+    shader: "AC/eyelid",
+    id: 104,
+    props: AC_EYELID_PROPS,
+    textures: &["_Eyelid_texture"],
+    line: true,
+};
+
 pub const AC_NAIL_PROPS: &[Prop] = &[
     ("_Paint_position_offset_02", 0, 0, 4, false, [0.0, 0.0, 0.0, 0.0]),
     ("_Line_color", 1, 0, 4, true, [1.0, 0.0, 0.0, 0.0]),
@@ -505,6 +522,7 @@ pub const LAYOUTS: &[&Layout] = &[
     &AC_EYE,
     &AC_EYEBROW,
     &AC_EYELASH_UP,
+    &AC_EYELID,
     &AC_NAIL,
     &AC_ACS,
 ];
@@ -519,6 +537,7 @@ pub const SOURCES: &[(u32, &str)] = &[
     (101, include_str!("aicomi_gen/ac_eye.wgsl")),
     (102, include_str!("aicomi_gen/ac_eyebrow.wgsl")),
     (103, include_str!("aicomi_gen/ac_eyelash_up.wgsl")),
+    (104, include_str!("aicomi_gen/ac_eyelid.wgsl")),
     (105, include_str!("aicomi_gen/ac_nail.wgsl")),
     (106, include_str!("aicomi_gen/ac_acs.wgsl")),
 ];
