@@ -268,6 +268,12 @@ fn push_command(command: Command) {
     });
 }
 
+/// A command's values from the JSON Python gave, Null for none.
+fn json_value(json: Option<String>) -> serde_json::Value {
+    json.and_then(|j| serde_json::from_str(&j).ok())
+        .unwrap_or(serde_json::Value::Null)
+}
+
 /// The Renkatsu statements that change the stage so far.
 const STAGE_STATEMENTS: &[&str] = &[
     "clothes",
@@ -441,6 +447,33 @@ pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
             |args: &Bound<'_, PyTuple>, _| -> PyResult<()> {
                 let seconds: Option<f64> = args.get_item(0)?.extract()?;
                 interact(args.py(), Interaction::Pause { seconds }, &args.get_item(1)?)?;
+                Ok(())
+            },
+        )?,
+    )?;
+    module.add(
+        "stage_command",
+        PyCFunction::new_closure(
+            py,
+            Some(c"stage_command"),
+            None,
+            |args: &Bound<'_, PyTuple>, _| -> PyResult<()> {
+                let name: String = args.get_item(0)?.extract()?;
+                let values = json_value(args.get_item(1)?.extract()?);
+                let command = with_host(|h| {
+                    let line = h
+                        .script
+                        .node(&h.at)
+                        .map(|n| h.script.ast.get(n).loc.text.to_string())
+                        .unwrap_or_default();
+                    Command::Statement {
+                        id: h.at.clone(),
+                        name,
+                        line,
+                        values,
+                    }
+                })?;
+                push_command(command);
                 Ok(())
             },
         )?,
@@ -935,19 +968,10 @@ impl Runner {
 
     /// A Renkatsu statement that changes the stage: its fields are
     /// evaluated and applied (python/_rk_stage.py).
-    fn stage_statement(&self, id: NodeId, name: &str, fields: &Value, loc: &Loc) -> Result<(), PyError> {
-        let json: String = self.rt.with(&loc.file, loc.line, |py| {
-            let fields = self.value_to_py(py, fields)?;
-            self.rt
-                .renpy(py)?
-                .getattr("_stage_statement")?
-                .call1((name, fields))?
-                .extract()
-        })?;
-        let values = serde_json::from_str(&json).unwrap_or(serde_json::Value::Null);
-        self.command_with(id, name, values);
+    fn stage_statement(&self, name: &str, fields: &Value, loc: &Loc) -> Result<(), PyError> {
         self.rt.with(&loc.file, loc.line, |py| {
-            self.rt.renpy(py)?.getattr("_stage_wait")?.call0()?;
+            let fields = self.value_to_py(py, fields)?;
+            self.rt.renpy(py)?.getattr("_run_stage")?.call1((name, fields))?;
             Ok(())
         })
     }
@@ -1169,27 +1193,36 @@ impl Runner {
                 } else if name == "actor" {
                     self.declare_actor(user, loc)?;
                 } else if STAGE_STATEMENTS.contains(&name.as_str()) {
-                    self.stage_statement(id, &name, &user.parsed, loc)?;
+                    self.stage_statement(&name, &user.parsed, loc)?;
                 } else {
                     self.command(id, &name);
                 }
                 Ok(next)
             }
             NodeKind::Show { imspec, .. } => {
+                let mut values = None;
                 if imspec.expression.is_none() && on_master(&imspec.layer) {
                     let (words, as_tag) = (imspec.name.clone(), imspec.tag.clone());
-                    self.rt.with(&loc.file, loc.line, |py| {
-                        self.rt.renpy(py)?.getattr("_stage_show")?.call1((words, as_tag))?;
-                        Ok(())
+                    values = self.rt.with(&loc.file, loc.line, |py| {
+                        let renpy = self.rt.renpy(py)?;
+                        if !renpy.getattr("_is_actor")?.call1((&words[0],))?.is_truthy()? {
+                            return Ok(None);
+                        }
+                        let at = PyList::empty(py);
+                        for e in &imspec.at_list {
+                            at.append(self.rt.eval_in(py, e)?)?;
+                        }
+                        renpy.getattr("_stage_show")?.call1((words, as_tag, at))?.extract()
                     })?;
                 }
-                self.command(id, "show");
+                self.command_with(id, "show", json_value(values));
                 Ok(next)
             }
             NodeKind::Scene { imspec, layer, .. } => {
                 let layer = imspec.as_ref().and_then(|i| i.layer.clone()).or(layer.clone());
+                let mut values = None;
                 if on_master(&layer) {
-                    self.rt.with(&loc.file, loc.line, |py| {
+                    values = self.rt.with(&loc.file, loc.line, |py| {
                         let (words, path) = match imspec {
                             None => (None, py.None().into_bound(py)),
                             Some(i) => match &i.expression {
@@ -1197,22 +1230,25 @@ impl Runner {
                                 None => (Some(i.name.clone()), py.None().into_bound(py)),
                             },
                         };
-                        self.rt.renpy(py)?.getattr("_stage_scene")?.call1((words, path))?;
-                        Ok(())
+                        self.rt
+                            .renpy(py)?
+                            .getattr("_stage_scene")?
+                            .call1((words, path))?
+                            .extract()
                     })?;
                 }
-                self.command(id, "scene");
+                self.command_with(id, "scene", json_value(values));
                 Ok(next)
             }
             NodeKind::Hide { imspec } => {
+                let mut values = None;
                 if imspec.expression.is_none() && on_master(&imspec.layer) {
                     let tag = imspec.tag.clone().unwrap_or_else(|| imspec.name[0].clone());
-                    self.rt.with(&loc.file, loc.line, |py| {
-                        self.rt.renpy(py)?.getattr("_stage_hide")?.call1((tag,))?;
-                        Ok(())
+                    values = self.rt.with(&loc.file, loc.line, |py| {
+                        self.rt.renpy(py)?.getattr("_stage_hide")?.call1((tag,))?.extract()
                     })?;
                 }
-                self.command(id, "hide");
+                self.command_with(id, "hide", json_value(values));
                 Ok(next)
             }
             NodeKind::ShowLayer { .. } => {

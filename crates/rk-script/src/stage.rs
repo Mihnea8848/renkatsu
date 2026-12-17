@@ -43,6 +43,9 @@ pub struct OnStage {
     pub card: Option<String>,
     /// The outfit (coordinate) number, or None for the character's own.
     pub outfit: Option<i64>,
+    /// The place it was shown at (`show ... at spot("Door")`), by name;
+    /// None for where the scene has it.
+    pub at: Option<String>,
     /// Image attributes, as in `show sumire happy`.
     pub attributes: Vec<String>,
     /// Clothing slots the story set.

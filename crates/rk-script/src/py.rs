@@ -182,6 +182,7 @@ fn helpers(py: Python<'_>) -> PyResult<&Helpers> {
         load_module(py, include_str!("python/_rk_stage.py"), c"_rk_stage.py", c"_rk_stage")?;
         load_module(py, include_str!("python/_rk_save.py"), c"_rk_save.py", c"_rk_save")?;
         let renpy = load_module(py, include_str!("python/_rk_renpy.py"), c"renpy.py", c"renpy")?;
+        load_module(py, include_str!("python/renkatsu.py"), c"renkatsu.py", c"renkatsu")?;
         Ok(Helpers {
             rk: rk.unbind(),
             jump: renpy.getattr("JumpException")?.unbind(),

@@ -20,6 +20,7 @@ import _rk_host
 import _rk_revertable
 import _rk_rollback
 import _rk_stage
+import json as _json
 import _rk_subst
 
 _state = threading.local()
@@ -283,28 +284,38 @@ def _declare_actor(tag, card, attributes):
     context.actors[tag] = _rk_stage.Actor(tag, card, attributes)
 
 
-def _stage_show(words, as_tag):
-    """`show` of an image name: changes the stage when its tag is an
-    actor's."""
+def _is_actor(tag):
+    return tag in _context().actors
+
+
+def _stage_show(words, as_tag, at):
+    """`show` of an actor's image name, placed at the last of `at`. Gives
+    what was shown as JSON for the host's command."""
 
     context = _context()
     actor = context.actors.get(words[0])
     if actor is None:
-        return
+        raise Exception("No actor is declared with the tag %s." % words[0])
     if as_tag is not None:
         raise Exception("The actor %s can not be shown as %s." % (words[0], as_tag))
-    _rk_stage.show(context.store._stage, actor, tuple(words[1:]))
+    on = _rk_stage.show(context.store._stage, actor, tuple(words[1:]), at)
+    return _json.dumps({ "tag": on.tag, "attributes": list(on.attributes), "at": on.at }, sort_keys=True)
 
 
 def _stage_hide(tag):
+    """`hide`; gives JSON for the host's command, or None for a 2D image."""
+
     context = _context()
-    if tag in context.actors:
-        _rk_stage.hide(context.store._stage, tag)
+    if tag not in context.actors:
+        return None
+    _rk_stage.hide(context.store._stage, tag)
+    return _json.dumps({ "tag": tag })
 
 
 def _stage_scene(words, path):
     """`scene`: a project scene by name, or by path with `scene expression`.
-    Anything else is a 2D image, which closes the 3D scene."""
+    Anything else is a 2D image, which closes the 3D scene. Gives JSON for
+    the host's command."""
 
     context = _context()
     name = None
@@ -313,14 +324,21 @@ def _stage_scene(words, path):
     elif isinstance(path, str) and path.endswith(".rkscene"):
         name = path
     _rk_stage.scene(context.store._stage, name)
+    return _json.dumps({ "scene": name })
 
 
-def _stage_statement(name, fields):
+def _run_stage(name, fields):
+    """Runs a Renkatsu statement, or its twin in the renkatsu module: the
+    stage changes, the host gets a command with the fields, and the
+    statement waits if it asks to. Fields that are None or False are as
+    if not given."""
+
     context = _context()
     stage = context.store._stage
-    json = _rk_stage.statement(stage, name, fields)
+    fields = { k : v for k, v in fields.items() if v is not None and v is not False }
+    _rk_host.stage_command(name, _rk_stage.statement(stage, name, fields))
     context.stage_wait = _rk_stage.wait_after(stage, name, fields)
-    return json
+    _stage_wait()
 
 
 def _stage_wait():
@@ -699,6 +717,8 @@ def _fill_store(d):
     d["NoRollback"] = _rk_rollback.NoRollback
     d["SlottedNoRollback"] = _rk_rollback.SlottedNoRollback
     d["face"] = _rk_stage.face
+    d["spot"] = _rk_stage.spot
+    d["renkatsu"] = __import__("renkatsu")
     d["python_list"] = d["_list"] = list
     d["python_dict"] = d["_dict"] = dict
     d["python_object"] = d["_object"] = object

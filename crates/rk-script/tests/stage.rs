@@ -382,7 +382,10 @@ fn commands_carry_the_values_to_blend_by() {
         .collect();
     assert_eq!(
         values,
-        ["show null", r#"pose {"blend":0.5,"pose":"Sit","tag":"sumire"}"#]
+        [
+            r#"show {"at":null,"attributes":[],"tag":"sumire"}"#,
+            r#"pose {"blend":0.5,"pose":"Sit","tag":"sumire"}"#
+        ]
     );
     story.reply(Reply::Stop);
 }
@@ -490,7 +493,7 @@ fn world_statements_check_their_values() {
         ),
         (
             "    prop \"Vase\" move 3\n",
-            "TypeError: a place is given by its name, not 3.",
+            "TypeError: a place is given by spot(name) or its name, not 3.",
         ),
     ];
     for (body, want) in cases {
@@ -600,4 +603,107 @@ fn timeline_waits_that_never_end_stop_the_story() {
         timeline("    timeline wait -1\n", &[]).unwrap_err(),
         "ValueError: timeline wait can not wait below 0 seconds."
     );
+}
+
+/// The stage after each line of a Python story, short.
+fn python_story(code: &str) -> Result<Stage, String> {
+    let body: String = code.lines().map(|l| format!("    {l}\n")).collect();
+    last_stage(&format!(
+        "    python:\n{}",
+        body.replace("\n    ", "\n        ").replacen("    ", "        ", 1)
+    ))
+}
+
+#[test]
+fn the_renkatsu_module_twins_the_statements() {
+    let statements = r##"    scene great hall
+    show sumire happy uniform at spot("Door")
+    clothes sumire top half
+    pose sumire "Sit" blend 0.3
+    animate sumire "Wave" loop speed 2
+    face sumire blush 0.5
+    look sumire at camera neck
+    shot "Cam A" fov 35
+    light "Key" off color "#ff8000"
+    light group "Room" on
+    door "Hall door" open
+    prop "Vase" move spot("Table")
+    prop "Chair" hide
+    map time evening
+    timeline loop "idle"
+"##;
+    let twins = r##"a = renkatsu.actor("sumire")
+renkatsu.scene("great hall")
+a.show("happy", "uniform", at=spot("Door"))
+a.clothes("top", "half")
+a.pose("Sit", blend=0.3)
+a.animate("Wave", loop=True, speed=2)
+a.face(blush=0.5)
+a.look("camera", neck=True)
+renkatsu.shot("Cam A", fov=35)
+renkatsu.light("Key").set(on=False, color="#ff8000")
+renkatsu.light_group("Room").on()
+renkatsu.door("Hall door").open()
+renkatsu.prop("Vase").move(spot("Table"))
+renkatsu.prop("Chair").hide()
+renkatsu.map_time("evening")
+renkatsu.timeline.loop("idle")
+"##;
+    let by_statements = last_stage(statements);
+    let by_twins = python_story(twins);
+    assert_eq!(by_twins, by_statements);
+    // The scene needs StoryOptions::scenes, which last_stage leaves empty.
+    let stage = by_twins.unwrap();
+    assert_eq!(stage.characters[0].at.as_deref(), Some("Door"));
+    assert_eq!(stage.props["Vase"].at.as_deref(), Some("Table"));
+}
+
+#[test]
+fn twins_wait_and_query_the_timeline() {
+    let body = r#"    $ renkatsu.timeline.play("enter", to="kiss")
+    $ playing = renkatsu.timeline.playing
+    $ renkatsu.timeline.wait()
+    "[renkatsu.timeline.section] [playing] [renkatsu.timeline.playing]"
+    $ renkatsu.timeline.play("kiss", wait=True)
+    $ renkatsu.timeline.stop(rest=True)
+    "[renkatsu.timeline.section]"
+"#;
+    assert_eq!(
+        timeline(body, &[]).unwrap(),
+        [
+            "wait End | enter to kiss playing",
+            "enter True False | enter to kiss held",
+            "wait End | kiss playing",
+            "None | -",
+        ]
+    );
+}
+
+#[test]
+fn twins_check_their_values() {
+    let cases = [
+        ("renkatsu.actor(\"sumire\").clothes(\"hat\", \"off\")", "ValueError: a clothing slot is one of all, top, bottom, bra, underwear, gloves, pantyhose, socks, shoes, outdoor_shoes, not 'hat'."),
+        ("renkatsu.actor(\"aoi\").show()", "Exception: No actor is declared with the tag aoi."),
+        ("renkatsu.light(\"Key\").set()", "ValueError: a light needs on, off, intensity or color."),
+        ("renkatsu.map_time(\"dawn\")", "ValueError: the map time is one of day, evening, night, not 'dawn'."),
+        ("renkatsu.shot()", "TypeError: shot() needs a camera, or free=True or False."),
+    ];
+    for (code, want) in cases {
+        assert_eq!(python_story(code).unwrap_err(), want, "{code}");
+    }
+}
+
+#[test]
+fn renkatsu_objects_survive_saves() {
+    let body = "    $ a = renkatsu.actor(\"sumire\")\n    $ where = spot(\"Door\")\n    $ lamp = renkatsu.light(\"Lamp\", group=True)\n    $ t = renkatsu.timeline\n    \"Saved.\"\n    $ a.show(\"happy\", at=where)\n    $ lamp.off()\n    $ t.loop(\"idle\")\n    \"Loaded.\"\n";
+    let src = format!("{ACTORS}label start:\n{body}");
+    let script = Arc::new(Script::load([("game/script.rks", src.as_str())], &Registry::renkatsu()));
+    let story = Story::start(script.clone(), &Trusted::assume("tests"), StoryOptions::default());
+    let (_, saves) = drive(story, &[Reply::Save, Reply::Stop]);
+    let story = Story::load(script, &saves[0], &Trusted::assume("tests"), StoryOptions::default()).unwrap();
+    let (stages, _) = drive(story, &[]);
+    let last = stages.last().unwrap();
+    assert_eq!(last.characters[0].at.as_deref(), Some("Door"));
+    assert_eq!(last.light_groups["Lamp"].on, Some(false));
+    assert_eq!(last.timeline.as_ref().map(|t| t.section.as_str()), Some("idle"));
 }

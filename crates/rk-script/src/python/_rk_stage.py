@@ -29,6 +29,42 @@ FACE_VALUES = (
 )
 
 
+class Spot(tuple):
+    """A place in the scene, by the name of its flag or object: what
+    `spot("Door")` gives, for `show ... at` and `prop ... move`."""
+
+    __slots__ = ()
+
+    def __new__(cls, name):
+        if not isinstance(name, str):
+            raise TypeError("spot() takes a place's name, not %r." % (name,))
+        return tuple.__new__(cls, (name,))
+
+    @property
+    def name(self):
+        return self[0]
+
+    def __reduce__(self):
+        return (Spot, (self[0],))
+
+    def __repr__(self):
+        return "spot(%r)" % self[0]
+
+
+def spot(name):
+    return Spot(name)
+
+
+def place(value):
+    """The name of a place, given by spot(name) or its name."""
+
+    if isinstance(value, Spot):
+        return value.name
+    if isinstance(value, str):
+        return value
+    raise TypeError("a place is given by spot(name) or its name, not %r." % (value,))
+
+
 def face(**values):
     """Face values for an actor's expression, as `expression happy =
     face(eyes=3, mouth=5)` gives them."""
@@ -115,6 +151,9 @@ class OnStage(RevertableObject):
         self.card = None
         # The outfit (coordinate) number, or None for the character's own.
         self.outfit = None
+        # The place it was shown at, by name, or None for where the scene
+        # has it.
+        self.at = None
         # Image attributes, as `show sumire happy` gives them.
         self.attributes = ()
         # Clothing slot to "on", "half" or "off".
@@ -133,6 +172,7 @@ class OnStage(RevertableObject):
             "tag": self.tag,
             "card": self.card,
             "outfit": self.outfit,
+            "at": self.at,
             "attributes": list(self.attributes),
             "clothes": dict(self.clothes),
             "pose": self.pose,
@@ -203,8 +243,14 @@ def light_snapshot(light):
     return { "on": on, "intensity": intensity, "color": None if color is None else list(color) }
 
 
-def show(stage, actor, attributes):
-    """`show tag attributes` of an actor."""
+def show(stage, actor, attributes, at=()):
+    """`show tag attributes [at spot(...)]` of an actor."""
+
+    places = []
+    for a in at:
+        if not isinstance(a, (Spot, str)):
+            raise TypeError("an actor is placed with spot(name), not %r." % (a,))
+        places.append(place(a))
 
     on = stage.character(actor.tag, create=False)
     if on is None:
@@ -214,6 +260,9 @@ def show(stage, actor, attributes):
     else:
         base = on.attributes
     actor.set(on, actor.apply(base, attributes))
+    if places:
+        on.at = places[-1]
+    return on
 
 
 def hide(stage, tag):
@@ -268,7 +317,15 @@ def on_stage(stage, tag):
     return on
 
 
+def one_of(value, words, what):
+    if value not in words:
+        raise ValueError("%s is one of %s, not %r." % (what, ", ".join(words), value))
+    return value
+
+
 def clothes(stage, f):
+    one_of(f["slot"], ("all",) + CLOTHING_SLOTS, "a clothing slot")
+    one_of(f["state"], CLOTHING, "a clothing state")
     on = on_stage(stage, f["tag"])
     for slot in CLOTHING_SLOTS if f["slot"] == "all" else (f["slot"],):
         on.clothes[slot] = f["state"]
@@ -286,6 +343,8 @@ def animate(stage, f):
     if f.get("stop"):
         on.animation = None
         return
+    if f.get("loop") and f.get("once"):
+        raise ValueError("a clip plays with loop or once, not both.")
     speed = number(f.get("speed", 1.0), "speed")
     if "blend" in f:
         number(f["blend"], "blend")
@@ -343,8 +402,13 @@ def shot(stage, f):
 
 
 def light(stage, f):
-    table = stage.light_groups if f["group"] else stage.lights
-    key = name(f["light"], "light group" if f["group"] else "light")
+    group = bool(f.get("group"))
+    table = stage.light_groups if group else stage.lights
+    key = name(f["light"], "light group" if group else "light")
+    if f.get("on") and f.get("off"):
+        raise ValueError("a light is on or off, not both.")
+    if not any(k in f for k in ("on", "off", "intensity", "color")):
+        raise ValueError("a light needs on, off, intensity or color.")
     on, intensity, rgb = table.get(key, (None, None, None))
     if f.get("on"):
         on = True
@@ -362,6 +426,7 @@ def light(stage, f):
 
 
 def door(stage, f):
+    one_of(f["state"], ("open", "close"), "a door's state")
     stage.doors[name(f["door"], "door")] = f["state"] == "open"
 
 
@@ -369,16 +434,16 @@ def prop(stage, f):
     key = name(f["prop"], "prop")
     shown, at = stage.props.get(key, (True, None))
     if "move" in f:
-        at = name(f["move"], "place")
+        at = place(f["move"])
     else:
-        shown = f["state"] == "show"
+        shown = one_of(f["state"], ("show", "hide"), "a prop's state") == "show"
     if "over" in f:
         number(f["over"], "over")
     stage.props[key] = (shown, at)
 
 
 def map_time(stage, f):
-    stage.map_time = f["time"]
+    stage.map_time = one_of(f["time"], ("day", "evening", "night"), "the map time")
 
 
 def timeline_play(stage, f):
@@ -387,7 +452,7 @@ def timeline_play(stage, f):
 
 
 def timeline_stop(stage, f):
-    if f["then"] == "rest" or stage.timeline is None:
+    if one_of(f.get("then", "hold"), ("hold", "rest"), "what a stopped Timeline does") == "rest" or stage.timeline is None:
         stage.timeline = None
     else:
         section, to, looping, _ = stage.timeline
@@ -401,7 +466,7 @@ def timeline_seek(stage, f):
 
 
 def timeline_wait(stage, f):
-    until = f["until"]
+    until = f.get("until")
     if until is None:
         if stage.timeline is not None and stage.timeline[2] and stage.timeline[3]:
             raise Exception("A looping section does not end. Wait for seconds or a marker.")
@@ -417,10 +482,10 @@ def wait_after(stage, name, f):
     s), ("marker", m), or None."""
 
     if name == "timeline play" and f.get("wait"):
-        f = { "until": None }
+        f = { }
     elif name != "timeline wait":
         return None
-    until = f["until"]
+    until = f.get("until")
     if until is None:
         if stage.timeline is None or not stage.timeline[3]:
             return None
@@ -462,7 +527,7 @@ def statement(stage, name, fields):
     for the host to blend or move by."""
 
     STATEMENTS[name](stage, fields)
-    return json.dumps(fields, sort_keys=True)
+    return json.dumps({ k : v.name if isinstance(v, Spot) else v for k, v in fields.items() }, sort_keys=True)
 
 
 def ensure(store, log):
