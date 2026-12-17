@@ -8,6 +8,10 @@ Each section is also the text of the matching GitHub release.
 
 Koikatsu's vanilla character content, the bodies, faces, hair, clothes and accessories, now comes with Renkatsu, so characters are built without the game and without a download. Starter Content: Characters & Clothing holds only the game's default characters as cards, 11 MB in place of 800 MB. A chosen Koikatsu folder is still read first, with its mods and maps. Updates download only the programs, and the content only when it changes. The Linux installer unpacks its files one at a time and no longer reads itself into memory. The portable Linux archive's `install.sh` now installs into `~/.local/share/renkatsu/app` like the installer, with links in `~/.local/bin`.
 
+### Smaller downloads
+
+Packages are packed as small as they can be: every file with xz at its highest setting, side by side, so a package unpacks on all cores. Unity bundles travel with their data stored plain, which packs several times smaller than the LZ4 the games ship them in, and are installed in LZ4HC blocks, which stay small on disk and load fast; each bundle is checked to hold the same objects in both forms. A package in parts is read in place, without joining the parts first. Older packages still install.
+
 ### Warmer skin edges, light through the skin
 
 Skin now takes three touches from AiComi, the newest ILLGAMES game: skin turned away from the camera warms toward a soft red, as light under real skin does; the very edge darkens a little; and when a character stands against the light, it shines through her silhouette's edges. They use the shadow colour and depth AiComi's own characters carry, and work the same for the game's skin and KKShadersPlus skin.
