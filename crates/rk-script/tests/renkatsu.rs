@@ -194,6 +194,7 @@ fn lint_finds_names_the_project_lacks() {
         markers: set(&["enter", "kiss"]),
         poses: set(&["Sit"]),
         animations: set(&["Wave"]),
+        ..Default::default()
     };
     assert_eq!(
         lint(STORY, Some(&names)),
@@ -205,6 +206,25 @@ fn lint_finds_names_the_project_lacks() {
             "12: The project has no light group named 'Room'.",
             "15: The project has no animation named 'Dance'.",
             "16: The project has no Timeline marker named 'end'.",
+        ]
+    );
+}
+
+#[test]
+fn lint_checks_scenes_and_show_attributes() {
+    let src = "image cg one = \"cg1.png\"\nactor sumire:\n    pose sit = \"Sit\"\nlabel start:\n    scene great hall\n    scene black\n    scene cg one\n    scene bg two\n    scene roof\n    show sumire sit\n    show sumire -sit stand\n    show eileen happy\n";
+    let names = ProjectNames {
+        scenes: ["great hall".to_string()].into(),
+        images: ["bg two".to_string()].into(),
+        poses: ["Sit".to_string()].into(),
+        ..Default::default()
+    };
+    assert_eq!(lint(src, None), ["11: The actor sumire has no attribute 'stand'."]);
+    assert_eq!(
+        lint(src, Some(&names)),
+        [
+            "9: The project has no scene or image named 'roof'.",
+            "11: The actor sumire has no attribute 'stand'."
         ]
     );
 }

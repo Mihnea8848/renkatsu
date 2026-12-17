@@ -16,12 +16,99 @@ from _rk_revertable import RevertableObject, RevertableList, RevertableDict
 
 CLOTHING = ("on", "half", "off")
 
+# The face values `face(...)` takes (crate::renkatsu::FACE_VALUES).
+FACE_VALUES = (
+    "eyebrows", "eyes", "mouth", "open", "mouth_open", "blink", "tears",
+    "blush", "hide_highlight", "eye_y", "eye_small", "shaking", "tongue",
+)
+
+
+def face(**values):
+    """Face values for an actor's expression, as `expression happy =
+    face(eyes=3, mouth=5)` gives them."""
+
+    for k, v in values.items():
+        if k not in FACE_VALUES:
+            raise TypeError("face() has no value named %r. It takes: %s." % (k, ", ".join(FACE_VALUES)))
+        if isinstance(v, bool):
+            v = float(v)
+        if not isinstance(v, (int, float)):
+            raise TypeError("face() takes numbers, not %r for %s." % (v, k))
+    return tuple(sorted((k, float(v)) for k, v in values.items()))
+
+
+class Actor(object):
+    """An `actor` declaration. Made at init time, so it is not saved."""
+
+    def __init__(self, tag, card, attributes):
+        if card is not None and not isinstance(card, str):
+            raise TypeError("an actor's card is a file name, not %r." % (card,))
+        self.tag = tag
+        self.card = card
+        # Name to (kind, value), in the order declared.
+        self.attributes = {}
+        for name, kind, value in attributes:
+            if kind == "expression" and not (isinstance(value, tuple) and all(isinstance(p, tuple) for p in value)):
+                raise TypeError("the expression %s takes face(...), not %r." % (name, value))
+            if kind == "outfit" and (isinstance(value, bool) or not isinstance(value, int)):
+                raise TypeError("the outfit %s takes an outfit number, not %r." % (name, value))
+            if kind == "pose" and not isinstance(value, str):
+                raise TypeError("the pose %s takes a pose name, not %r." % (name, value))
+            self.attributes[name] = (kind, value)
+
+    def apply(self, current, attributes):
+        """`current` with `attributes` applied, as Ren'Py applies image
+        attributes: one per kind, the newest wins, `-name` removes one."""
+
+        result = list(current)
+        for a in attributes:
+            name = a[1:] if a.startswith("-") else a
+            if name not in self.attributes:
+                raise Exception("The actor %s has no attribute %r." % (self.tag, name))
+            kind = self.attributes[name][0]
+            if a.startswith("-"):
+                if name in result:
+                    result.remove(name)
+                continue
+            result = [ r for r in result if self.attributes[r][0] != kind ]
+            result.append(name)
+        order = list(self.attributes)
+        return tuple(sorted(result, key=order.index))
+
+    def set(self, on, attributes):
+        """Gives `on` these attributes, and what changed with them: its face
+        for an expression, its outfit, its pose."""
+
+        def value(attrs, kind):
+            for a in attrs:
+                if self.attributes[a][0] == kind:
+                    return a, self.attributes[a][1]
+            return None, None
+
+        for kind in ("expression", "outfit", "pose"):
+            old, _ = value(on.attributes, kind)
+            new, v = value(attributes, kind)
+            if old == new:
+                continue
+            if kind == "expression":
+                on.face.clear()
+                on.face.update(v or ())
+            elif kind == "outfit":
+                on.outfit = v
+            else:
+                on.pose = v
+        on.attributes = attributes
+
 
 class OnStage(RevertableObject):
     """A character on stage, by its image tag."""
 
     def __init__(self, tag):
         self.tag = tag
+        # The actor's card, or None to find the character by its tag.
+        self.card = None
+        # The outfit (coordinate) number, or None for the character's own.
+        self.outfit = None
         # Image attributes, as `show sumire happy` gives them.
         self.attributes = ()
         # Clothing slot to "on", "half" or "off".
@@ -37,6 +124,8 @@ class OnStage(RevertableObject):
     def snapshot(self):
         return {
             "tag": self.tag,
+            "card": self.card,
+            "outfit": self.outfit,
             "attributes": list(self.attributes),
             "clothes": dict(self.clothes),
             "pose": self.pose,
@@ -64,6 +153,9 @@ class Stage(RevertableObject):
         self.map_time = None
         # (section, looping, playing) of the Timeline, or None.
         self.timeline = None
+        # Attributes say lines gave actors not on stage, for their next
+        # show, as Ren'Py keeps them (predict_show with show=False).
+        self.remembered = RevertableDict()
 
     def character(self, tag, create=True):
         """The character `tag` on stage; with `create`, put on stage if it
@@ -91,6 +183,50 @@ class Stage(RevertableObject):
             "map_time": self.map_time,
             "timeline": None if self.timeline is None else dict(zip(("section", "looping", "playing"), self.timeline)),
         }
+
+
+def show(stage, actor, attributes):
+    """`show tag attributes` of an actor."""
+
+    on = stage.character(actor.tag, create=False)
+    if on is None:
+        on = stage.character(actor.tag)
+        on.card = actor.card
+        base = stage.remembered.pop(actor.tag, ())
+    else:
+        base = on.attributes
+    actor.set(on, actor.apply(base, attributes))
+
+
+def hide(stage, tag):
+    on = stage.character(tag, create=False)
+    if on is not None:
+        stage.characters.remove(on)
+    stage.remembered.pop(tag, None)
+
+
+def scene(stage, name):
+    """`scene`: what is shown goes, and the scene `name` (or none) opens as
+    saved, its Timeline stopped."""
+
+    stage.__init__()
+    stage.scene = name
+
+
+def say_attributes(stage, actor, attributes, temporary):
+    """A say line's attributes for the speaking actor. Gives what to put
+    back after the line for `@` attributes, or None."""
+
+    on = stage.character(actor.tag, create=False)
+    if on is None:
+        stage.remembered[actor.tag] = actor.apply(stage.remembered.get(actor.tag, ()), attributes)
+        return None
+    actor.set(on, actor.apply(on.attributes, attributes))
+    if not temporary:
+        return None
+    kept = on.attributes
+    actor.set(on, actor.apply(kept, temporary))
+    return (on, kept)
 
 
 def ensure(store, log):

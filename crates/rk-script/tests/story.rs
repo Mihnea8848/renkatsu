@@ -528,6 +528,7 @@ label start:
         let script = Script::load([("game/script.rks", script)], &Registry::renkatsu());
         let options = StoryOptions {
             persistent: Some(file.clone()),
+            ..Default::default()
         };
         let story = Story::start(Arc::new(script), &trusted(), options);
         let mut said = Vec::new();

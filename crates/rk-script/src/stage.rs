@@ -14,7 +14,8 @@ use serde::Deserialize;
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Stage {
-    /// The `.rkscene` shown, by name.
+    /// The `.rkscene` shown: its name as `scene` takes it, or its path
+    /// from `scene expression`. None while no 3D scene is open.
     pub scene: Option<String>,
     /// Characters on stage, in the order they were shown.
     pub characters: Vec<OnStage>,
@@ -34,6 +35,11 @@ pub struct Stage {
 pub struct OnStage {
     /// Its image tag, as in `show sumire`.
     pub tag: String,
+    /// The actor's card, or None to find the character by its tag: the
+    /// scene's character object of that name, then the project's.
+    pub card: Option<String>,
+    /// The outfit (coordinate) number, or None for the character's own.
+    pub outfit: Option<i64>,
     /// Image attributes, as in `show sumire happy`.
     pub attributes: Vec<String>,
     /// Clothing slots the story set.

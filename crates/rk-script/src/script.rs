@@ -159,34 +159,50 @@ impl Script {
     }
 
     /// Checks the script as Ren'Py's lint does: `jump` and `call` to
-    /// labels that do not exist, and Renkatsu statements naming characters
-    /// no `actor` declares.
+    /// labels that do not exist, Renkatsu statements naming characters no
+    /// `actor` declares, and `show` of an actor with attributes it lacks.
     pub fn lint(&self) -> Vec<Diagnostic> {
         self.lint_with(None)
     }
 
-    /// [`Script::lint`], and names of cameras, lights, doors, props,
-    /// markers, poses and animations the project does not have.
+    /// [`Script::lint`], and names of scenes, cameras, lights, doors,
+    /// props, markers, poses and animations the project does not have.
     pub fn lint_project(&self, names: &ProjectNames) -> Vec<Diagnostic> {
         self.lint_with(Some(names))
     }
 
     fn lint_with(&self, names: Option<&ProjectNames>) -> Vec<Diagnostic> {
-        let actors = lint::actor_tags(&self.ast);
+        let actors = lint::actors(&self.ast);
+        let images = lint::images(&self.ast);
         let mut out = Vec::new();
         for node in &self.ast.nodes {
-            let message = match &node.kind {
+            let messages = match &node.kind {
                 NodeKind::User(u) if STATEMENTS.contains(&u.name.join(" ").as_str()) => {
-                    for message in lint::check(u, &actors, names) {
-                        out.push(Diagnostic {
-                            file: node.loc.file.clone(),
-                            line: node.loc.line,
-                            span: node.loc.span,
-                            message,
-                        });
-                    }
-                    continue;
+                    Some(lint::check(u, &actors, names))
                 }
+                NodeKind::Show { imspec, .. } => Some(lint::check_show(imspec, &actors)),
+                NodeKind::Scene {
+                    imspec: Some(imspec), ..
+                } => Some(
+                    names
+                        .and_then(|n| lint::check_scene(imspec, &images, n))
+                        .into_iter()
+                        .collect(),
+                ),
+                _ => None,
+            };
+            if let Some(messages) = messages {
+                for message in messages {
+                    out.push(Diagnostic {
+                        file: node.loc.file.clone(),
+                        line: node.loc.line,
+                        span: node.loc.span,
+                        message,
+                    });
+                }
+                continue;
+            }
+            let message = match &node.kind {
                 NodeKind::Jump {
                     target,
                     expression: None,

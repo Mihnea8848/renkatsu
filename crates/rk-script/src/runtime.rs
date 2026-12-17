@@ -20,6 +20,7 @@
 //!   Python end in the same place; `[name]` in the text is interpolated.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -28,7 +29,7 @@ use std::thread::JoinHandle;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyCFunction, PyDict, PyList, PyModule, PyTuple};
 
-use crate::ast::{Arguments, NodeId, NodeKind, ParamKind, Signature, Value};
+use crate::ast::{Arguments, Loc, NodeId, NodeKind, ParamKind, Signature, UserStatement, Value};
 use crate::ids::StmtId;
 use crate::lexer::PyExpr;
 use crate::py::{rollback_error, stop_error, PyError, PyFailure, PyRuntime};
@@ -147,6 +148,10 @@ pub struct StoryOptions {
     /// Where `persistent` is kept between runs. None keeps it only while
     /// the story runs.
     pub persistent: Option<PathBuf>,
+    /// The project's scene names, as `scene` takes them: each `.rkscene`
+    /// file's stem in lower case (`Scenes/Great hall.rkscene` is
+    /// `great hall`). Other names are 2D images.
+    pub scenes: BTreeSet<String>,
 }
 
 /// How a story starts.
@@ -239,6 +244,11 @@ fn push_command(command: Command) {
             h.commands.push(command);
         }
     });
+}
+
+/// Whether a statement's layer is the one 3D characters and scenes are on.
+fn on_master(layer: &Option<String>) -> bool {
+    layer.as_deref().is_none_or(|l| l == "master")
 }
 
 fn take_commands() -> Vec<Command> {
@@ -461,8 +471,10 @@ fn story_thread(
         init_phase: false,
     };
     let persistent = options.persistent.as_ref().map(|p| p.to_string_lossy().into_owned());
+    let scenes: Vec<String> = options.scenes.iter().cloned().collect();
     let result = runner
         .renpy_call("_load_persistent", vec![persistent])
+        .and_then(|()| runner.renpy_call_with("_set_scenes", |py| PyTuple::new(py, [scenes])))
         .and_then(|()| runner.init())
         .and_then(|()| match start {
             Start::New => runner.new_game(),
@@ -648,6 +660,35 @@ impl Runner {
     }
 
     /// Calls a function of the `renpy` module, outside any statement.
+    /// `actor`: evaluates the card and the attributes' values, at init
+    /// time.
+    fn declare_actor(&self, user: &UserStatement, loc: &Loc) -> Result<(), PyError> {
+        let tag = match user.parsed.get("tag") {
+            Some(Value::Text(t)) => t.clone(),
+            _ => return Ok(()),
+        };
+        self.rt.with(&loc.file, loc.line, |py| {
+            let card = match user.parsed.get("card") {
+                Some(Value::Expr(e)) => self.rt.eval_in(py, e)?,
+                _ => py.None().into_bound(py),
+            };
+            let attributes = PyList::empty(py);
+            if let Some(Value::Dict(all)) = user.parsed.get("attributes") {
+                for (name, a) in all {
+                    let (Some(Value::Text(kind)), Some(Value::Expr(value))) = (a.get("kind"), a.get("value")) else {
+                        continue;
+                    };
+                    attributes.append((name, kind, self.rt.eval_in(py, value)?))?;
+                }
+            }
+            self.rt
+                .renpy(py)?
+                .getattr("_declare_actor")?
+                .call1((tag, card, attributes))?;
+            Ok(())
+        })
+    }
+
     fn renpy_call(&self, name: &str, args: Vec<Option<String>>) -> Result<(), PyError> {
         let file = self
             .script
@@ -657,6 +698,22 @@ impl Runner {
             .unwrap_or_default();
         self.rt.with(&file, 0, |py| {
             self.rt.renpy(py)?.getattr(name)?.call1(PyTuple::new(py, args)?)?;
+            Ok(())
+        })
+    }
+
+    fn renpy_call_with<F>(&self, name: &str, args: F) -> Result<(), PyError>
+    where
+        F: for<'a> FnOnce(Python<'a>) -> PyResult<Bound<'a, PyTuple>>,
+    {
+        let file = self
+            .script
+            .files
+            .first()
+            .map(|f| f.name.to_string())
+            .unwrap_or_default();
+        self.rt.with(&file, 0, |py| {
+            self.rt.renpy(py)?.getattr(name)?.call1(args(py)?)?;
             Ok(())
         })
     }
@@ -825,6 +882,8 @@ impl Runner {
                 interact,
                 with,
                 arguments,
+                attributes,
+                temporary_attributes,
                 ..
             } => {
                 let arguments = match arguments {
@@ -856,6 +915,10 @@ impl Runner {
                     }
                     let mut all = vec![who, what.into_pyobject(py)?.into_any()];
                     all.extend(args.try_iter()?.collect::<PyResult<Vec<_>>>()?);
+                    self.rt
+                        .renpy(py)?
+                        .getattr("_set_say_attributes")?
+                        .call1((attributes.clone(), temporary_attributes.clone()))?;
                     self.rt
                         .renpy(py)?
                         .getattr("say")?
@@ -1003,20 +1066,50 @@ impl Runner {
                         self.rt.renpy(py)?.getattr("pause")?.call1((seconds,))?;
                         Ok(())
                     })?;
+                } else if name == "actor" {
+                    self.declare_actor(user, loc)?;
                 } else {
                     self.command(id, &name);
                 }
                 Ok(next)
             }
-            NodeKind::Show { .. } => {
+            NodeKind::Show { imspec, .. } => {
+                if imspec.expression.is_none() && on_master(&imspec.layer) {
+                    let (words, as_tag) = (imspec.name.clone(), imspec.tag.clone());
+                    self.rt.with(&loc.file, loc.line, |py| {
+                        self.rt.renpy(py)?.getattr("_stage_show")?.call1((words, as_tag))?;
+                        Ok(())
+                    })?;
+                }
                 self.command(id, "show");
                 Ok(next)
             }
-            NodeKind::Scene { .. } => {
+            NodeKind::Scene { imspec, layer, .. } => {
+                let layer = imspec.as_ref().and_then(|i| i.layer.clone()).or(layer.clone());
+                if on_master(&layer) {
+                    self.rt.with(&loc.file, loc.line, |py| {
+                        let (words, path) = match imspec {
+                            None => (None, py.None().into_bound(py)),
+                            Some(i) => match &i.expression {
+                                Some(e) => (None, self.rt.eval_in(py, e)?),
+                                None => (Some(i.name.clone()), py.None().into_bound(py)),
+                            },
+                        };
+                        self.rt.renpy(py)?.getattr("_stage_scene")?.call1((words, path))?;
+                        Ok(())
+                    })?;
+                }
                 self.command(id, "scene");
                 Ok(next)
             }
-            NodeKind::Hide { .. } => {
+            NodeKind::Hide { imspec } => {
+                if imspec.expression.is_none() && on_master(&imspec.layer) {
+                    let tag = imspec.tag.clone().unwrap_or_else(|| imspec.name[0].clone());
+                    self.rt.with(&loc.file, loc.line, |py| {
+                        self.rt.renpy(py)?.getattr("_stage_hide")?.call1((tag,))?;
+                        Ok(())
+                    })?;
+                }
                 self.command(id, "hide");
                 Ok(next)
             }

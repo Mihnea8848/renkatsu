@@ -7,15 +7,20 @@
 //! A name is checked only when the script gives it as a plain string
 //! literal; a computed name is left to run time.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ast::{Ast, NodeKind, UserStatement, Value};
+use crate::ast::{Ast, ImageSpec, NodeKind, UserStatement, Value};
 use crate::lexer::PyExpr;
 
 /// The names a project's scenes hold, as the host reads them. Statements
 /// may name things of any scene, so each set holds them all.
 #[derive(Clone, Debug, Default)]
 pub struct ProjectNames {
+    /// Scene names, as `scene` takes them (StoryOptions::scenes).
+    pub scenes: BTreeSet<String>,
+    /// 2D images defined outside the script, such as files in
+    /// `game/images`, by name.
+    pub images: BTreeSet<String>,
     pub cameras: BTreeSet<String>,
     pub lights: BTreeSet<String>,
     pub light_groups: BTreeSet<String>,
@@ -49,17 +54,60 @@ fn expr(v: Option<&Value>) -> Option<&PyExpr> {
     }
 }
 
-/// The tags `actor` statements declare.
-pub(crate) fn actor_tags(ast: &Ast) -> BTreeSet<String> {
-    let mut tags = BTreeSet::new();
+/// The actors declared, by tag, with their attributes' names.
+pub(crate) type Actors = BTreeMap<String, BTreeSet<String>>;
+
+/// The tags `actor` statements declare, with their attributes.
+pub(crate) fn actors(ast: &Ast) -> Actors {
+    let mut actors = Actors::new();
     for node in &ast.nodes {
         if let NodeKind::User(u) = &node.kind {
-            if u.name == ["actor"] {
-                tags.extend(text(u.parsed.get("tag")).map(String::from));
+            if let (true, Some(tag)) = (u.name == ["actor"], text(u.parsed.get("tag"))) {
+                let names = match u.parsed.get("attributes") {
+                    Some(Value::Dict(a)) => a.iter().map(|(n, _)| n.clone()).collect(),
+                    _ => BTreeSet::new(),
+                };
+                actors.insert(tag.to_string(), names);
             }
         }
     }
-    tags
+    actors
+}
+
+/// The names `image` statements define, words joined by spaces.
+pub(crate) fn images(ast: &Ast) -> BTreeSet<String> {
+    ast.nodes
+        .iter()
+        .filter_map(|n| match &n.kind {
+            NodeKind::Image { name, .. } => Some(name.join(" ")),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Problems in a `show` of an actor: attributes it does not declare.
+pub(crate) fn check_show(imspec: &ImageSpec, actors: &Actors) -> Vec<String> {
+    let Some(declared) = imspec.name.first().and_then(|tag| actors.get(tag)) else {
+        return Vec::new();
+    };
+    imspec.name[1..]
+        .iter()
+        .map(|a| a.trim_start_matches('-'))
+        .filter(|a| !declared.contains(*a))
+        .map(|a| format!("The actor {} has no attribute '{a}'.", imspec.name[0]))
+        .collect()
+}
+
+/// Problems in a `scene`: a name that is no scene of the project and no
+/// image. `black` is Ren'Py's own.
+pub(crate) fn check_scene(imspec: &ImageSpec, images: &BTreeSet<String>, names: &ProjectNames) -> Option<String> {
+    if imspec.expression.is_some() {
+        return None;
+    }
+    let name = imspec.name.join(" ");
+    let known =
+        name == "black" || names.scenes.contains(&name) || names.images.contains(&name) || images.contains(&name);
+    (!known).then(|| format!("The project has no scene or image named '{name}'."))
 }
 
 fn missing(p: &Value, field: &str, kind: &str, set: &BTreeSet<String>) -> Option<String> {
@@ -68,20 +116,20 @@ fn missing(p: &Value, field: &str, kind: &str, set: &BTreeSet<String>) -> Option
 }
 
 /// Problems in one Renkatsu statement, as messages.
-pub(crate) fn check(u: &UserStatement, actors: &BTreeSet<String>, names: Option<&ProjectNames>) -> Vec<String> {
+pub(crate) fn check(u: &UserStatement, actors: &Actors, names: Option<&ProjectNames>) -> Vec<String> {
     let mut out = Vec::new();
     let name = u.name.join(" ");
     let p = &u.parsed;
     if name != "actor" {
         if let Some(tag) = text(p.get("tag")) {
-            if !actors.contains(tag) {
+            if !actors.contains_key(tag) {
                 out.push(format!("'{tag}' is not declared with an actor statement."));
             }
         }
     }
     if name == "look" {
         if let Some(other) = p.get("at").and_then(|at| text(at.get("tag"))) {
-            if !actors.contains(other) {
+            if !actors.contains_key(other) {
                 out.push(format!("'{other}' is not declared with an actor statement."));
             }
         }

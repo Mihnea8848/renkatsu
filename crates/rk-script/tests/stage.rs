@@ -119,3 +119,143 @@ fn the_stage_saves_and_loads_with_the_story() {
     // Loaded at "Two." with the whole stage, then rolled back to "One.".
     assert_eq!(stages, [at_two(), at_one(), at_two()]);
 }
+
+/// A short line per stage: the scene, then each character.
+fn brief(stage: &Stage) -> String {
+    let mut out = format!("scene={}", stage.scene.as_deref().unwrap_or("-"));
+    for c in &stage.characters {
+        let face: Vec<String> = c.face.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        out += &format!(
+            " | {}[{}] face{{{}}} outfit={} pose={} card={}",
+            c.tag,
+            c.attributes.join(" "),
+            face.join(","),
+            c.outfit.map_or("-".into(), |o| o.to_string()),
+            c.pose.as_deref().unwrap_or("-"),
+            c.card.as_deref().unwrap_or("-"),
+        );
+    }
+    out
+}
+
+const ACTORS: &str = r#"define s = Character("Sumire", image="sumire")
+define a = Character("Aoi")
+actor sumire:
+    card "Characters/Sumire.png"
+    expression happy = face(eyes=3, mouth=5)
+    expression sad = face(eyes=7)
+    outfit uniform = 1
+    pose sit = "Sit"
+"#;
+
+fn run(body: &str, replies: &[Reply]) -> Result<Vec<String>, String> {
+    let src = format!("{ACTORS}label start:\n{body}");
+    let script = Script::load([("game/script.rks", src.as_str())], &Registry::renkatsu());
+    assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
+    let options = StoryOptions {
+        scenes: ["great hall".to_string()].into(),
+        ..Default::default()
+    };
+    let story = Story::start(Arc::new(script), &Trusted::assume("tests"), options);
+    let mut replies = replies.iter().cloned();
+    let mut out = Vec::new();
+    while let Some(event) = story.next_event() {
+        match event {
+            Event::Interact { stage, interaction, .. } => {
+                let what = match interaction {
+                    rk_script::Interaction::Say { what, .. } => what,
+                    i => format!("{i:?}"),
+                };
+                out.push(format!("{what} {}", brief(&stage)));
+                story.reply(replies.next().unwrap_or(Reply::Continue));
+            }
+            Event::Ended { .. } => break,
+            Event::Failed { error, .. } => return Err(error.message),
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+#[test]
+fn scene_show_and_hide_change_the_stage() {
+    let body = r#"    scene great hall
+    show sumire happy uniform
+    "One."
+    show sumire sad
+    "Two."
+    show sumire -uniform sit
+    "Three."
+    hide sumire
+    "Four."
+    show sumire
+    scene black
+    "Five."
+    scene expression "Scenes/Night/Roof.rkscene"
+    "Six."
+"#;
+    let card = "card=Characters/Sumire.png";
+    assert_eq!(
+        run(body, &[]).unwrap(),
+        [
+            format!("One. scene=great hall | sumire[happy uniform] face{{eyes:3,mouth:5}} outfit=1 pose=- {card}"),
+            format!("Two. scene=great hall | sumire[sad uniform] face{{eyes:7}} outfit=1 pose=- {card}"),
+            format!("Three. scene=great hall | sumire[sad sit] face{{eyes:7}} outfit=- pose=Sit {card}"),
+            "Four. scene=great hall".to_string(),
+            // A 2D image closes the 3D scene and what was on stage.
+            "Five. scene=-".to_string(),
+            "Six. scene=Scenes/Night/Roof.rkscene".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn say_attributes_change_the_speaker() {
+    let body = r#"    show sumire happy uniform
+    s sad "One."
+    s @ happy sit "Two."
+    "Three."
+    hide sumire
+    s happy "Four."
+    show sumire
+    "Five."
+"#;
+    let card = "card=Characters/Sumire.png";
+    assert_eq!(
+        run(body, &[]).unwrap(),
+        [
+            format!("One. scene=- | sumire[sad uniform] face{{eyes:7}} outfit=1 pose=- {card}"),
+            format!("Two. scene=- | sumire[happy uniform sit] face{{eyes:3,mouth:5}} outfit=1 pose=Sit {card}"),
+            // `@` attributes last one line.
+            format!("Three. scene=- | sumire[sad uniform] face{{eyes:7}} outfit=1 pose=- {card}"),
+            // Off stage, the attributes wait for the next show.
+            "Four. scene=-".to_string(),
+            format!("Five. scene=- | sumire[happy] face{{eyes:3,mouth:5}} outfit=- pose=- {card}"),
+        ]
+    );
+}
+
+#[test]
+fn show_rolls_back() {
+    let body = "    show sumire happy\n    \"One.\"\n    show sumire sad\n    \"Two.\"\n";
+    let out = run(body, &[Reply::Continue, Reply::Rollback]).unwrap();
+    assert_eq!(out.len(), 4);
+    assert_eq!(out[2], out[0]);
+    assert!(out[2].contains("sumire[happy]"), "{}", out[2]);
+}
+
+#[test]
+fn wrong_attributes_stop_the_story() {
+    assert_eq!(
+        run("    show sumire angry\n", &[]).unwrap_err(),
+        "Exception: The actor sumire has no attribute 'angry'."
+    );
+    assert_eq!(
+        run("    a happy \"Hi.\"\n", &[]).unwrap_err(),
+        "Exception: Say has image attributes ('happy',), but there's no image tag associated with the speaking character."
+    );
+    assert_eq!(
+        run("    show sumire as other\n", &[]).unwrap_err(),
+        "Exception: The actor sumire can not be shown as other."
+    );
+}
