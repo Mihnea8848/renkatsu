@@ -126,7 +126,7 @@ Clothing options, sleeves and the skirt bones of tops now follow the game. A sce
 
 ## 0.3.0 - 2026-11-25
 
-Renkatsu 0.3.0 poses characters by hand and brings their faces to life. Turn any bone, or move a hand, a foot or the body and let the rest follow; give a character her hands, her expression and where she looks; key all of it on a timeline. The H scenes' effects now follow the BetterPenetration plugin, skirts move on a new cloth solver, and the Properties panel is redone from the ground up.
+Renkatsu 0.3.0 poses characters by hand and brings their faces to life. Turn any bone, or move a hand, a foot or the body and let the rest follow; give a character her hands, her expression and where she looks; key all of it on a timeline. Paired scenes now follow the game's plugin for them, skirts move on a new cloth solver, and the Properties panel is redone from the ground up.
 
 ### Posing by hand
 
