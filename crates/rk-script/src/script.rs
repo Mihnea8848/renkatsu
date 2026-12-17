@@ -12,7 +12,9 @@ use std::collections::HashMap;
 
 use crate::ast::{Ast, NodeId, NodeKind};
 use crate::ids::StmtId;
+use crate::lint::{self, ProjectNames};
 use crate::parser::parse_file;
+use crate::renkatsu::STATEMENTS;
 use crate::source::Diagnostic;
 use crate::statements::Registry;
 use crate::ScriptFile;
@@ -156,12 +158,35 @@ impl Script {
         self.ids.get(id).copied()
     }
 
-    /// Checks the script as Ren'Py's lint does. So far: `jump` and `call`
-    /// to labels that do not exist.
+    /// Checks the script as Ren'Py's lint does: `jump` and `call` to
+    /// labels that do not exist, and Renkatsu statements naming characters
+    /// no `actor` declares.
     pub fn lint(&self) -> Vec<Diagnostic> {
+        self.lint_with(None)
+    }
+
+    /// [`Script::lint`], and names of cameras, lights, doors, props,
+    /// markers, poses and animations the project does not have.
+    pub fn lint_project(&self, names: &ProjectNames) -> Vec<Diagnostic> {
+        self.lint_with(Some(names))
+    }
+
+    fn lint_with(&self, names: Option<&ProjectNames>) -> Vec<Diagnostic> {
+        let actors = lint::actor_tags(&self.ast);
         let mut out = Vec::new();
         for node in &self.ast.nodes {
             let message = match &node.kind {
+                NodeKind::User(u) if STATEMENTS.contains(&u.name.join(" ").as_str()) => {
+                    for message in lint::check(u, &actors, names) {
+                        out.push(Diagnostic {
+                            file: node.loc.file.clone(),
+                            line: node.loc.line,
+                            span: node.loc.span,
+                            message,
+                        });
+                    }
+                    continue;
+                }
                 NodeKind::Jump {
                     target,
                     expression: None,

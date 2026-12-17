@@ -155,7 +155,7 @@ label greet(name, loud=False):
 
 label finish:
     play music "theme.ogg"
-    actor sumire smile
+    pose sumire "Wave"
     $ ok = renpy.has_label("start") and not renpy.has_label("nope")
     "Done: [ok]."
     return
@@ -182,7 +182,7 @@ fn a_story_plays_from_start_to_end() {
         "pause Some(0.5)",
         "say -: After a Python call: BOB",
         "play music: play music \"theme.ogg\"",
-        "actor: actor sumire smile",
+        "pose: pose sumire \"Wave\"",
         "say -: Done: True.",
         "ended",
     ];
