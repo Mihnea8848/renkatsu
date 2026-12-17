@@ -19,6 +19,8 @@ import _rk
 import _rk_host
 import _rk_revertable
 import _rk_rollback
+import _rk_stage
+import json as _json
 import _rk_subst
 
 _state = threading.local()
@@ -45,6 +47,16 @@ class _Context(object):
         self.last_state = ("", [])
         # Where persistent data is saved; None to not save it.
         self.persistent_file = None
+        # Actor declarations by tag, made at init time.
+        self.actors = {}
+        # The project's scene names, as `scene` takes them.
+        self.scenes = set()
+        # The say attributes of the line about to be said, and its `@`
+        # ones.
+        # What the last stage statement waits for, from wait_after.
+        self.stage_wait = None
+        self.say_attributes = None
+        self.temporary_attributes = None
         self.rng = _rk_revertable.DetRandom()
         self.log = _rk_rollback.RollbackLog(self, _rk_host.has_statement, self.rng)
         self.log.track(store)
@@ -255,6 +267,104 @@ def _load(data, saved_id):
     raise Exception("Couldn't find a place to stop rolling back. Perhaps the script changed in an incompatible way?")
 
 
+def _stage_ensure():
+    """Gives the story a stage, at the start of a game or after a load."""
+    context = _context()
+    _rk_stage.ensure(context.store, context.log)
+
+
+def _set_scenes(names):
+    _context().scenes = set(names)
+
+
+def _declare_actor(tag, card, attributes):
+    context = _context()
+    if tag in context.actors:
+        raise Exception("The actor %s is declared twice." % tag)
+    context.actors[tag] = _rk_stage.Actor(tag, card, attributes)
+
+
+def _is_actor(tag):
+    return tag in _context().actors
+
+
+def _stage_show(words, as_tag, at):
+    """`show` of an actor's image name, placed at the last of `at`. Gives
+    what was shown as JSON for the host's command."""
+
+    context = _context()
+    actor = context.actors.get(words[0])
+    if actor is None:
+        raise Exception("No actor is declared with the tag %s." % words[0])
+    if as_tag is not None:
+        raise Exception("The actor %s can not be shown as %s." % (words[0], as_tag))
+    on = _rk_stage.show(context.store._stage, actor, tuple(words[1:]), at)
+    return _json.dumps({ "tag": on.tag, "attributes": list(on.attributes), "at": on.at }, sort_keys=True)
+
+
+def _stage_hide(tag):
+    """`hide`; gives JSON for the host's command, or None for a 2D image."""
+
+    context = _context()
+    if tag not in context.actors:
+        return None
+    _rk_stage.hide(context.store._stage, tag)
+    return _json.dumps({ "tag": tag })
+
+
+def _stage_scene(words, path):
+    """`scene`: a project scene by name, or by path with `scene expression`.
+    Anything else is a 2D image, which closes the 3D scene. Gives JSON for
+    the host's command."""
+
+    context = _context()
+    name = None
+    if words is not None and " ".join(words) in context.scenes:
+        name = " ".join(words)
+    elif isinstance(path, str) and path.endswith(".rkscene"):
+        name = path
+    _rk_stage.scene(context.store._stage, name)
+    return _json.dumps({ "scene": name })
+
+
+def _run_stage(name, fields):
+    """Runs a Renkatsu statement, or its twin in the renkatsu module: the
+    stage changes, the host gets a command with the fields, and the
+    statement waits if it asks to. Fields that are None or False are as
+    if not given."""
+
+    context = _context()
+    stage = context.store._stage
+    fields = { k : v for k, v in fields.items() if v is not None and v is not False }
+    _rk_host.stage_command(name, _rk_stage.statement(stage, name, fields))
+    context.stage_wait = _rk_stage.wait_after(stage, name, fields)
+    _stage_wait()
+
+
+def _stage_wait():
+    """The wait the last stage statement asked for, an interaction: the
+    host replies when it is over, or on a click, which skips to its end."""
+
+    context = _context()
+    wait, context.stage_wait = context.stage_wait, None
+    if wait is None:
+        return
+    kind, value = wait
+    _rk_host.timeline_wait(kind, value, roll_forward_info())
+    _interacted(True, keep_rollback=True, hard=(kind != "seconds"))
+    _rk_stage.waited(context.store._stage, kind)
+
+
+def _set_say_attributes(attributes, temporary):
+    context = _context()
+    context.say_attributes = attributes
+    context.temporary_attributes = temporary
+
+
+def _stage_snapshot():
+    return _rk_stage.snapshot(_context().store)
+
+
 def _needs_default(module, name):
     """Whether a default statement has not yet set `name`, after a load."""
     if not isinstance(module, types.ModuleType):
@@ -335,11 +445,14 @@ def say(who, what, *args, **kwargs):
     """Shows `what` said by `who`: a Character, a name or None for the
     narrator."""
 
-    if who is None:
-        who = _context().store.__dict__.get("narrator", narrator)
-    elif isinstance(who, str):
-        who = Character(who, kind=_context().store.__dict__.get("name_only", None))
-    who(what, *args, **kwargs)
+    try:
+        if who is None:
+            who = _context().store.__dict__.get("narrator", narrator)
+        elif isinstance(who, str):
+            who = Character(who, kind=_context().store.__dict__.get("name_only", None))
+        who(what, *args, **kwargs)
+    finally:
+        _set_say_attributes(None, None)
 
 
 def display_menu(items, interact=True, **kwargs):
@@ -486,11 +599,33 @@ class Character(object):
         if name is not None:
             name = _rk_subst.substitute(name, store)[0]
         what = _rk_subst.substitute(what, store)[0]
+        restore = self._say_attributes()
         if interact:
             _rk_host.say(name, what, True, roll_forward_info(), properties)
             _interacted(True)
         else:
             _rk_host.say(name, what, False, None, properties)
+        if restore is not None:
+            on, kept = restore
+            _context().actors[on.tag].set(on, kept)
+
+    def _say_attributes(self):
+        """Applies the line's attributes to this character's actor
+        (resolve_say_attributes in character.py)."""
+
+        context = _context()
+        attributes = context.say_attributes
+        temporary = context.temporary_attributes
+        _set_say_attributes(None, None)
+        if not attributes and not temporary:
+            return None
+        if self.image_tag is None:
+            raise Exception("Say has image attributes %r, but there's no image tag associated with the speaking character."
+                % (tuple(attributes or ()) + tuple(temporary or ()),))
+        actor = context.actors.get(self.image_tag)
+        if actor is None:
+            return None
+        return _rk_stage.say_attributes(context.store._stage, actor, tuple(attributes or ()), tuple(temporary or ()))
 
     def __repr__(self):
         return "<Character %r>" % (self.name,)
@@ -581,6 +716,9 @@ def _fill_store(d):
     R = _rk_revertable
     d["NoRollback"] = _rk_rollback.NoRollback
     d["SlottedNoRollback"] = _rk_rollback.SlottedNoRollback
+    d["face"] = _rk_stage.face
+    d["spot"] = _rk_stage.spot
+    d["renkatsu"] = __import__("renkatsu")
     d["python_list"] = d["_list"] = list
     d["python_dict"] = d["_dict"] = dict
     d["python_object"] = d["_object"] = object

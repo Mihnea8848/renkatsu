@@ -3153,7 +3153,7 @@ dependencies = [
 
 [[package]]
 name = "rk-asset"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "zstd",
@@ -3161,7 +3161,7 @@ dependencies = [
 
 [[package]]
 name = "rk-audio"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "cpal",
  "lewton",
@@ -3173,7 +3173,7 @@ dependencies = [
 
 [[package]]
 name = "rk-card"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "lz4_flex",
  "rayon",
@@ -3186,7 +3186,7 @@ dependencies = [
 
 [[package]]
 name = "rk-chara"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "glam",
@@ -3208,7 +3208,7 @@ dependencies = [
 
 [[package]]
 name = "rk-cli"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -3223,6 +3223,7 @@ dependencies = [
  "rk-map",
  "rk-packages",
  "rk-render",
+ "rk-script",
  "rk-unityfs",
  "rk-vfs",
  "rmpv",
@@ -3231,7 +3232,7 @@ dependencies = [
 
 [[package]]
 name = "rk-core"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "serde",
@@ -3240,7 +3241,7 @@ dependencies = [
 
 [[package]]
 name = "rk-ik"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "glam",
  "serde_json",
@@ -3248,7 +3249,7 @@ dependencies = [
 
 [[package]]
 name = "rk-installer"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "eframe",
@@ -3259,7 +3260,7 @@ dependencies = [
 
 [[package]]
 name = "rk-map"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "glam",
@@ -3275,7 +3276,7 @@ dependencies = [
 
 [[package]]
 name = "rk-packages"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "liblzma",
@@ -3293,7 +3294,7 @@ dependencies = [
 
 [[package]]
 name = "rk-render"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3306,16 +3307,17 @@ dependencies = [
 
 [[package]]
 name = "rk-script"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "pyo3",
+ "serde",
  "serde_json",
  "sha2",
 ]
 
 [[package]]
 name = "rk-studio"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -3335,6 +3337,7 @@ dependencies = [
  "rk-map",
  "rk-packages",
  "rk-render",
+ "rk-script",
  "rk-unityfs",
  "rk-vfs",
  "serde",
@@ -3343,7 +3346,7 @@ dependencies = [
 
 [[package]]
 name = "rk-unityfs"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "lz4",
  "lz4_flex",
@@ -3357,7 +3360,7 @@ dependencies = [
 
 [[package]]
 name = "rk-vfs"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "parking_lot 0.13.0",

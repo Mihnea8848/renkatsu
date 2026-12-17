@@ -51,6 +51,7 @@ fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) 
                 roll_forward,
                 fixed,
                 transition,
+                ..
             } => {
                 assert!(!at.is_empty());
                 show(commands, &mut out);
@@ -68,6 +69,7 @@ fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) 
                         _ => format!("menu {choices:?}"),
                     },
                     Interaction::Pause { seconds } => format!("pause {seconds:?}"),
+                    Interaction::Timeline { until } => format!("timeline wait {until:?}"),
                 };
                 if let Some(t) = transition {
                     line += &format!(" with {t}");
@@ -154,7 +156,7 @@ label greet(name, loud=False):
 
 label finish:
     play music "theme.ogg"
-    actor sumire smile
+    window show
     $ ok = renpy.has_label("start") and not renpy.has_label("nope")
     "Done: [ok]."
     return
@@ -181,7 +183,7 @@ fn a_story_plays_from_start_to_end() {
         "pause Some(0.5)",
         "say -: After a Python call: BOB",
         "play music: play music \"theme.ogg\"",
-        "actor: actor sumire smile",
+        "window show: window show",
         "say -: Done: True.",
         "ended",
     ];
@@ -527,6 +529,7 @@ label start:
         let script = Script::load([("game/script.rks", script)], &Registry::renkatsu());
         let options = StoryOptions {
             persistent: Some(file.clone()),
+            ..Default::default()
         };
         let story = Story::start(Arc::new(script), &trusted(), options);
         let mut said = Vec::new();

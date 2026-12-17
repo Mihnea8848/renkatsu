@@ -90,6 +90,13 @@ enum Cmd {
         #[arg(long)]
         keep_hair: bool,
     },
+    /// Start the story scripts' Python and print its version and folder.
+    Python {
+        /// Fail unless it is the python folder beside this program, as a
+        /// release ships it.
+        #[arg(long)]
+        bundled: bool,
+    },
     /// Scan the game folder and all zipmods, and print a summary.
     Index,
     /// Show which game or mod item each part of a card refers to.
@@ -916,6 +923,7 @@ fn main() -> Result<()> {
             )
         }
         Cmd::Audit { count, threads } => audit::audit(count, threads),
+        Cmd::Python { bundled } => python(bundled),
         Cmd::Bench {
             list,
             captures,
@@ -1109,4 +1117,24 @@ fn main() -> Result<()> {
                 },
         } => bundle::dump(&path, id, name.as_deref(), tree, max_items),
     }
+}
+
+/// `rk python`: starts the embedded Python, as a story would.
+fn python(bundled: bool) -> anyhow::Result<()> {
+    let (home, version) = rk_script::py::info().map_err(anyhow::Error::msg)?;
+    println!(
+        "Python {} from {}",
+        version.lines().next().unwrap_or_default(),
+        home.display()
+    );
+    if bundled {
+        let exe = std::env::current_exe()?;
+        let beside = exe.parent().map(|d| d.join("python"));
+        anyhow::ensure!(
+            beside.as_deref() == Some(home.as_path()),
+            "this is not the python folder beside {}",
+            exe.display()
+        );
+    }
+    Ok(())
 }

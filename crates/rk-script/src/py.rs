@@ -82,6 +82,14 @@ pub fn start() -> Result<(), String> {
     STARTED.get_or_init(|| unsafe { start_at(&python_home()) }).clone()
 }
 
+/// Starts Python and gives its folder and version, for a check that a
+/// release finds the Python it ships.
+pub fn info() -> Result<(PathBuf, String), String> {
+    start()?;
+    let version = Python::attach(|_| Python::version_str().to_string());
+    Ok((python_home(), version))
+}
+
 #[cfg(windows)]
 fn wide(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
@@ -171,8 +179,10 @@ fn helpers(py: Python<'_>) -> PyResult<&Helpers> {
             c"_rk_rollback.py",
             c"_rk_rollback",
         )?;
+        load_module(py, include_str!("python/_rk_stage.py"), c"_rk_stage.py", c"_rk_stage")?;
         load_module(py, include_str!("python/_rk_save.py"), c"_rk_save.py", c"_rk_save")?;
         let renpy = load_module(py, include_str!("python/_rk_renpy.py"), c"renpy.py", c"renpy")?;
+        load_module(py, include_str!("python/renkatsu.py"), c"renkatsu.py", c"renkatsu")?;
         Ok(Helpers {
             rk: rk.unbind(),
             jump: renpy.getattr("JumpException")?.unbind(),
