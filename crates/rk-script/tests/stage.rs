@@ -568,7 +568,7 @@ fn timeline_statements_play_and_wait() {
             "wait Seconds(1.5) | idle loop playing",
             "wait End | kiss playing",
             "Three. | kiss held",
-            "Four. | after loop held",
+            "Four. | after to after loop held",
             // Nothing plays, so there is nothing to wait for.
             "Five. | -",
         ]

@@ -165,6 +165,11 @@ impl Script {
         self.lint_with(None)
     }
 
+    /// The tags `actor` statements declare.
+    pub fn actor_tags(&self) -> std::collections::BTreeSet<String> {
+        lint::actors(&self.ast).into_keys().collect()
+    }
+
     /// [`Script::lint`], and names of scenes, cameras, lights, doors,
     /// props, markers, poses and animations the project does not have.
     pub fn lint_project(&self, names: &ProjectNames) -> Vec<Diagnostic> {

@@ -1,0 +1,751 @@
+// Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+
+//! Stories on the studio's scene: what a story's stage holds, shown on
+//! the loaded scene at once.
+//!
+//! Each time, what a story may change goes back to the scene as saved,
+//! and the whole stage is put on it. So a rollback or a load shows its
+//! state as well as playing forward does, and nothing is blended: the
+//! live view takes the changed data on its next frame.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use glam::{Mat4, Vec3};
+use rk_script::stage::{Clothing, OnStage, Stage};
+use rk_script::ProjectNames;
+
+use crate::project::Project;
+use crate::scene::{Content, ObjectId, Scene};
+use crate::state::{Playback, State};
+
+/// A scene's name as `scene` takes it: the file's stem in lower case,
+/// its words one space apart (`Scenes/Great hall.rkscene` is `great
+/// hall`).
+pub fn scene_name(relative: &str) -> String {
+    let stem = Path::new(relative)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    stem.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The project's scenes by the name `scene` takes, to their files.
+pub fn scene_names(project: &Project) -> BTreeMap<String, String> {
+    project
+        .scenes()
+        .into_iter()
+        .map(|rel| (scene_name(&rel), rel))
+        .collect()
+}
+
+fn stem(relative: &str) -> String {
+    Path::new(relative)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The names a story's lint checks, from all of the project's scenes.
+pub fn project_names(project: &Project) -> ProjectNames {
+    let mut names = ProjectNames::default();
+    for (name, rel) in scene_names(project) {
+        names.scenes.insert(name);
+        let Ok(scene) = project.read_scene_at(&rel) else {
+            continue;
+        };
+        for o in scene.objects() {
+            let set = match &o.content {
+                Content::Camera { .. } => &mut names.cameras,
+                Content::Light { .. } => &mut names.lights,
+                Content::MapDoor { .. } => &mut names.doors,
+                Content::Item | Content::MapPiece { .. } => &mut names.props,
+                _ => continue,
+            };
+            set.insert(o.name.clone());
+        }
+        names.light_groups.extend(scene.light_groups.iter().cloned());
+        names
+            .markers
+            .extend(scene.sequence.markers.iter().map(|m| m.name.clone()));
+    }
+    names.poses = crate::poses::scan(project).iter().map(|rel| stem(rel)).collect();
+    names.animations = crate::animations::scan(project).into_iter().map(|a| a.name).collect();
+    names
+}
+
+/// The vertical field of view of a lens, on a full-frame sensor (24 mm
+/// high).
+fn fov_of(focal_length: f32) -> f32 {
+    (2.0 * (12.0 / focal_length.max(1.0)).atan()).to_degrees()
+}
+
+/// What a story showed last, to tell when its scene changes.
+#[derive(Default)]
+pub struct StoryView {
+    /// The scene file the story opened, by its path.
+    scene: Option<Option<String>>,
+}
+
+/// Finds an object by name, among those `pick` accepts.
+fn find(scene: &Scene, name: &str, pick: impl Fn(&Content) -> bool) -> Option<ObjectId> {
+    let objects = scene.objects();
+    objects
+        .iter()
+        .find(|o| o.name == name && pick(&o.content))
+        .or_else(|| {
+            objects
+                .iter()
+                .find(|o| o.name.eq_ignore_ascii_case(name) && pick(&o.content))
+        })
+        .map(|o| o.id)
+}
+
+fn is_character(c: &Content) -> bool {
+    matches!(c, Content::Character { .. })
+}
+
+/// The slot index of each clothing slot, in the game's order.
+fn slot_index(slot: &str) -> Option<usize> {
+    rk_script::renkatsu::CLOTHING_SLOTS.iter().position(|s| *s == slot)
+}
+
+impl StoryView {
+    /// Shows `stage` on the studio's scene. `actors` are the tags the
+    /// script declares: their characters show only while on stage. Gives
+    /// what could not be shown, such as a camera the scene lacks.
+    pub fn apply(&mut self, st: &mut State, stage: &Stage, actors: &BTreeSet<String>) -> Vec<String> {
+        let mut warnings = Vec::new();
+        let names = scene_names(&st.project);
+        let wanted = stage.scene.as_ref().and_then(|s| {
+            if s.ends_with(".rkscene") {
+                Some(s.clone())
+            } else {
+                let found = names.get(s).cloned();
+                if found.is_none() {
+                    warnings.push(format!("The project has no scene named '{s}'."));
+                }
+                found
+            }
+        });
+        // Before the story's first `scene`, the open scene stays; a 2D
+        // image's `scene` leaves it under the picture.
+        if wanted.is_some() && self.scene.as_ref() != Some(&wanted) {
+            let scene = match &wanted {
+                Some(rel) => match st.project.read_scene_at(rel) {
+                    Ok(scene) => scene,
+                    Err(e) => {
+                        warnings.push(format!("{rel} could not be read: {e:#}"));
+                        Scene::new()
+                    }
+                },
+                None => Scene::new(),
+            };
+            st.open_story_scene(scene);
+            self.scene = Some(wanted);
+        }
+
+        // Everything a story changes, back as saved.
+        let saved = st.saved.clone();
+        st.doc.change_now(|scene| {
+            for o in saved.objects() {
+                let resets = matches!(
+                    o.content,
+                    Content::Character { .. }
+                        | Content::Light { .. }
+                        | Content::Item
+                        | Content::MapPiece { .. }
+                        | Content::MapDoor { .. }
+                        | Content::Map { .. }
+                );
+                if let (true, Some(now)) = (resets, scene.get_mut(o.id)) {
+                    *now = o.clone();
+                }
+            }
+            scene.sequence = saved.sequence.clone();
+        });
+
+        self.characters(st, stage, actors, &mut warnings);
+        self.world(st, stage, &mut warnings);
+        self.timeline(st, stage, &mut warnings);
+        warnings
+    }
+
+    fn characters(&self, st: &mut State, stage: &Stage, actors: &BTreeSet<String>, warnings: &mut Vec<String>) {
+        // Actors off stage are hidden.
+        let shown: BTreeSet<&str> = stage.characters.iter().map(|c| c.tag.as_str()).collect();
+        for tag in actors.iter().filter(|t| !shown.contains(t.as_str())) {
+            if let Some(id) = find(st.doc.scene(), tag, is_character) {
+                st.doc.change_now(|scene| {
+                    if let Some(o) = scene.get_mut(id) {
+                        o.visible = false;
+                    }
+                });
+            }
+        }
+        let poses = crate::poses::scan(&st.project);
+        let animations = crate::animations::scan(&st.project);
+        for on in &stage.characters {
+            let id = match find(st.doc.scene(), &on.tag, is_character) {
+                Some(id) => id,
+                None => match &on.card {
+                    Some(card) => st.doc.add_character(&on.tag, PathBuf::from(card)),
+                    None => {
+                        warnings.push(format!("The scene has no character named '{}'.", on.tag));
+                        continue;
+                    }
+                },
+            };
+            let pose = on.pose.as_ref().and_then(|name| {
+                let rel = poses.iter().find(|rel| stem(rel).eq_ignore_ascii_case(name));
+                match rel.map(|rel| crate::poses::read(&st.project.root.join(rel))) {
+                    Some(Ok(pose)) => Some(pose),
+                    Some(Err(e)) => {
+                        warnings.push(format!("The pose '{name}' could not be read: {e:#}"));
+                        None
+                    }
+                    None => {
+                        warnings.push(format!("The project has no pose named '{name}'."));
+                        None
+                    }
+                }
+            });
+            let animation = on.animation.as_ref().and_then(|a| {
+                let item = animations.iter().find(|i| i.name.eq_ignore_ascii_case(&a.name));
+                if item.is_none() {
+                    warnings.push(format!("The project has no animation named '{}'.", a.name));
+                }
+                item.map(|i| {
+                    let mut r = i.reference();
+                    r.speed *= a.speed as f32;
+                    r
+                })
+            });
+            let place = on.at.as_ref().and_then(|p| self.place(st.doc.scene(), p, warnings));
+            let target = on.look.as_ref().filter(|l| l.at != "camera").and_then(|l| {
+                let found = find(st.doc.scene(), &l.at, is_character);
+                if found.is_none() {
+                    warnings.push(format!("The scene has no character named '{}' to look at.", l.at));
+                }
+                found
+            });
+            if on.look.as_ref().is_some_and(|l| l.neck && l.at != "camera") {
+                warnings.push(format!("{}: the neck can only follow the camera.", on.tag));
+            }
+            st.doc.change_now(|scene| {
+                if let Some(base) = pose.as_ref().map(|p| p.base.clone()) {
+                    scene.sequence.set_animation(id, "", 0.0, base);
+                }
+                if let Some(a) = animation {
+                    scene.sequence.set_animation(id, "", 0.0, Some(a));
+                }
+                let Some(o) = scene.get_mut(id) else { return };
+                o.visible = true;
+                if let Some(t) = place {
+                    o.transform.position = t.0;
+                    o.transform.rotation = t.1;
+                }
+                if let Content::Character {
+                    clothes,
+                    outfit,
+                    pose_layer,
+                    ..
+                } = &mut o.content
+                {
+                    if let Some(n) = on.outfit {
+                        *outfit = n.max(0) as usize;
+                    }
+                    for (slot, state) in &on.clothes {
+                        if let Some(i) = slot_index(slot) {
+                            clothes[i] = match state {
+                                Clothing::On => 0,
+                                Clothing::Half => 1,
+                                Clothing::Off => 3,
+                            };
+                        }
+                    }
+                    if let Some(p) = &pose {
+                        *pose_layer = Some(Box::new(p.layer.clone()));
+                    }
+                    dress_layer(pose_layer, on, target);
+                }
+            });
+        }
+    }
+
+    /// Where a place is, as a position and rotation to give an object:
+    /// a top-level object's own, or else where it is in the world.
+    fn place(&self, scene: &Scene, name: &str, warnings: &mut Vec<String>) -> Option<([f32; 3], [f32; 3])> {
+        let Some(id) = find(scene, name, |c| !matches!(c, Content::Folder)) else {
+            warnings.push(format!("The scene has no place named '{name}'."));
+            return None;
+        };
+        let o = scene.get(id)?;
+        if o.parent.is_none() {
+            return Some((o.transform.position, o.transform.rotation));
+        }
+        let (_, _, at) = scene.world(id).to_scale_rotation_translation();
+        Some((at.to_array(), o.transform.rotation))
+    }
+
+    fn world(&self, st: &mut State, stage: &Stage, warnings: &mut Vec<String>) {
+        let scene = st.doc.scene().clone();
+        let mut lights: Vec<(ObjectId, &rk_script::stage::Light)> = Vec::new();
+        for (name, light) in &stage.lights {
+            match find(&scene, name, |c| matches!(c, Content::Light { .. })) {
+                Some(id) => lights.push((id, light)),
+                None => warnings.push(format!("The scene has no light named '{name}'.")),
+            }
+        }
+        for (group, light) in &stage.light_groups {
+            let members: Vec<ObjectId> = scene
+                .objects()
+                .iter()
+                .filter(|o| matches!(&o.content, Content::Light { groups: Some(g), .. } if g.contains(group)))
+                .map(|o| o.id)
+                .collect();
+            if members.is_empty() {
+                warnings.push(format!("No light of the scene is in the group '{group}'."));
+            }
+            lights.extend(members.into_iter().map(|id| (id, light)));
+        }
+        let mut doors = Vec::new();
+        for (name, open) in &stage.doors {
+            match find(&scene, name, |c| matches!(c, Content::MapDoor { .. })) {
+                Some(id) => doors.push((id, *open)),
+                None => warnings.push(format!("The scene has no door named '{name}'.")),
+            }
+        }
+        let mut props = Vec::new();
+        for (name, prop) in &stage.props {
+            match find(&scene, name, |c| matches!(c, Content::Item | Content::MapPiece { .. })) {
+                Some(id) => {
+                    let place = prop.at.as_ref().and_then(|p| self.place(&scene, p, warnings));
+                    props.push((id, prop.shown, place));
+                }
+                None => warnings.push(format!("The scene has no prop named '{name}'.")),
+            }
+        }
+        let map_time = stage.map_time.map(|t| match t {
+            rk_script::stage::MapTime::Day => crate::scene::MapTime::Day,
+            rk_script::stage::MapTime::Evening => crate::scene::MapTime::Evening,
+            rk_script::stage::MapTime::Night => crate::scene::MapTime::Night,
+        });
+        st.doc.change_now(|scene| {
+            for (id, light) in lights {
+                let Some(o) = scene.get_mut(id) else { continue };
+                if let Some(on) = light.on {
+                    o.visible = on;
+                }
+                if let Content::Light { intensity, color, .. } = &mut o.content {
+                    if let Some(i) = light.intensity {
+                        *intensity = i as f32;
+                    }
+                    if let Some(c) = light.color {
+                        *color = c.map(|v| v as f32);
+                    }
+                }
+            }
+            for (id, open) in doors {
+                if let Some(Content::MapDoor { open: now, .. }) = scene.get_mut(id).map(|o| &mut o.content) {
+                    *now = open;
+                }
+            }
+            for (id, shown, place) in props {
+                let Some(o) = scene.get_mut(id) else { continue };
+                o.visible = shown;
+                if let Some((position, rotation)) = place {
+                    o.transform.position = position;
+                    o.transform.rotation = rotation;
+                }
+            }
+            if let Some(time) = map_time {
+                for o in scene.objects().iter().map(|o| o.id).collect::<Vec<_>>() {
+                    if let Some(Content::Map { time: now, .. }) = scene.get_mut(o).map(|o| &mut o.content) {
+                        *now = time;
+                    }
+                }
+            }
+        });
+
+        if let Some(shot) = &stage.shot {
+            let camera = shot.camera.as_ref().and_then(|name| {
+                let found = find(&scene, name, |c| matches!(c, Content::Camera { .. }));
+                if found.is_none() {
+                    warnings.push(format!("The scene has no camera named '{name}'."));
+                }
+                found
+            });
+            if let (Some(id), Some(live)) = (camera, st.live.as_mut()) {
+                let lens = match scene.get(id).map(|o| &o.content) {
+                    Some(Content::Camera { focal_length, .. }) => *focal_length,
+                    _ => 35.0,
+                };
+                live.place_camera(&camera_at(scene.world(id), shot.fov.map_or(fov_of(lens), |f| f as f32)));
+            }
+        }
+    }
+
+    fn timeline(&self, st: &mut State, stage: &Stage, warnings: &mut Vec<String>) {
+        let Some(t) = &stage.timeline else {
+            st.playback = Playback::Stopped;
+            st.clock = 0.0;
+            st.loop_sequence = false;
+            return;
+        };
+        let sequence = &st.doc.scene().sequence;
+        let frame_of = |name: &str| sequence.markers.iter().find(|m| m.name == name).map(|m| m.frame);
+        let Some(from) = frame_of(&t.section) else {
+            warnings.push(format!("The Timeline has no marker named '{}'.", t.section));
+            return;
+        };
+        // The section ends at its `to`, or at the next marker, or at the
+        // sequence's end.
+        let next = sequence.markers.iter().map(|m| m.frame).filter(|f| *f > from).min();
+        let end_frame = match &t.to {
+            Some(to) => frame_of(to).unwrap_or_else(|| {
+                warnings.push(format!("The Timeline has no marker named '{to}'."));
+                from
+            }),
+            None => next.unwrap_or((sequence.length * sequence.fps).round() as i32),
+        };
+        let fps = sequence.fps.max(1.0);
+        st.loop_sequence = t.looping;
+        if t.looping {
+            st.doc
+                .change_now(|scene| scene.sequence.loop_range = Some([from, end_frame]));
+        }
+        // Playing starts the section; held shows its end at once.
+        let at = if t.playing { from } else { end_frame };
+        crate::timeline::go_to(st, at as f32 / fps);
+        st.playback = if t.playing { Playback::Playing } else { Playback::Paused };
+    }
+}
+
+/// Puts the story's face and gaze on a character's pose layer.
+fn dress_layer(layer: &mut Option<Box<rk_chara::pose::Layer>>, on: &OnStage, target: Option<ObjectId>) {
+    if on.face.is_empty() && on.look.is_none() {
+        return;
+    }
+    let layer = layer.get_or_insert_with(Default::default);
+    if !on.face.is_empty() {
+        let mut face = layer.face.unwrap_or_default();
+        for (name, v) in &on.face {
+            let v = *v;
+            match name.as_str() {
+                "eyebrows" => face.eyebrows = v as i32,
+                "eyes" => face.eyes = v as i32,
+                "mouth" => face.mouth = v as i32,
+                "open" => face.eyes_open = v as f32,
+                "mouth_open" => face.mouth_open = v as f32,
+                "blink" => face.blink = v != 0.0,
+                "tears" => face.tears = v.clamp(0.0, 3.0) as u8,
+                "blush" => face.blush = v as f32,
+                "hide_highlight" => face.hide_highlight = v != 0.0,
+                "eye_y" => face.eye_y = v as f32,
+                "eye_small" => face.eye_small = v as f32,
+                "shaking" => face.shaking = v != 0.0,
+                "tongue" => face.tongue = v as f32,
+                _ => {}
+            }
+        }
+        layer.face = Some(face);
+    }
+    if let Some(look) = &on.look {
+        // Studio's patterns: 1 looks at the camera; the eyes' object
+        // pattern follows `eyes_target`.
+        if look.eyes {
+            match target {
+                Some(id) => {
+                    layer.eyes_look = Some(crate::live::EYES_ON_OBJECT);
+                    layer.eyes_target = Some(id.0);
+                }
+                None => layer.eyes_look = Some(1),
+            }
+        }
+        if look.neck && look.at == "camera" {
+            layer.neck_look = Some(1);
+        }
+    }
+}
+
+/// A view from an object's place, along its +Z.
+fn camera_at(world: Mat4, fov_y_deg: f32) -> rk_render::Camera {
+    let (_, turn, eye) = world.to_scale_rotation_translation();
+    let forward = turn * Vec3::Z;
+    rk_render::Camera {
+        eye,
+        target: eye + forward,
+        fov_y_deg,
+        up: turn * Vec3::Y,
+    }
+}
+
+/// A story run with no one to answer it, a picture saved at each
+/// interaction: `renkatsu --story FILE --story-shots DIR`, to check a
+/// story on the real scene (inside a headless compositor, so no window
+/// shows). Menus take their first choice.
+pub struct StoryRun {
+    story: rk_script::Story,
+    view: StoryView,
+    actors: BTreeSet<String>,
+    dir: PathBuf,
+    phase: Phase,
+    shot: u32,
+    /// What the interaction pictured shows, for the run's log.
+    line: String,
+    reply: rk_script::Reply,
+    log: Vec<String>,
+}
+
+enum Phase {
+    Next,
+    /// Frames left for the view to take the stage.
+    Settle(u32),
+    Capture,
+    Done,
+}
+
+/// Frames the view gets to build and settle a changed stage.
+const SETTLE_FRAMES: u32 = 40;
+
+impl StoryRun {
+    pub fn start(st: &State, file: &Path, dir: PathBuf) -> anyhow::Result<StoryRun> {
+        use anyhow::Context;
+        let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+        let name = file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let script = rk_script::Script::load([(name.as_str(), text.as_str())], &rk_script::Registry::renkatsu());
+        let mut problems: Vec<String> = script.diagnostics.iter().map(|d| d.to_string()).collect();
+        if !problems.is_empty() {
+            anyhow::bail!("{} does not parse:\n{}", file.display(), problems.join("\n"));
+        }
+        problems.extend(
+            script
+                .lint_project(&project_names(&st.project))
+                .iter()
+                .map(|d| d.to_string()),
+        );
+        for p in &problems {
+            eprintln!("lint: {p}");
+        }
+        std::fs::create_dir_all(&dir).with_context(|| format!("making {}", dir.display()))?;
+        let actors = script.actor_tags();
+        let options = rk_script::StoryOptions {
+            scenes: scene_names(&st.project).into_keys().collect(),
+            ..Default::default()
+        };
+        let trusted = rk_script::Trusted::assume("the story was named on the command line");
+        let story = rk_script::Story::start(std::sync::Arc::new(script), &trusted, options);
+        Ok(StoryRun {
+            story,
+            view: StoryView::default(),
+            actors,
+            dir,
+            phase: Phase::Next,
+            shot: 0,
+            line: String::new(),
+            reply: rk_script::Reply::Continue,
+            log: problems.iter().map(|p| format!("lint: {p}")).collect(),
+        })
+    }
+
+    /// Moves the run on by a frame. True once it is over.
+    pub fn frame(&mut self, st: &mut State, ctx: &egui::Context) -> bool {
+        use rk_script::{Event, Interaction, Reply};
+        ctx.request_repaint();
+        // Pictures wait for the builds a change starts.
+        let building = match st.live.as_mut() {
+            Some(live) => {
+                live.patient = true;
+                live.building()
+            }
+            None => false,
+        };
+        match self.phase {
+            Phase::Done => return true,
+            Phase::Next => match self.story.next_event() {
+                Some(Event::Interact { stage, interaction, .. }) => {
+                    for w in self.view.apply(st, &stage, &self.actors) {
+                        self.log.push(format!("warning: {w}"));
+                    }
+                    (self.line, self.reply) = match interaction {
+                        Interaction::Say { who, what, .. } => {
+                            (format!("{}: {what}", who.as_deref().unwrap_or("-")), Reply::Continue)
+                        }
+                        Interaction::Menu { choices } => (format!("menu {choices:?} -> 0"), Reply::Choose(0)),
+                        Interaction::Pause { seconds } => (format!("pause {seconds:?}"), Reply::Continue),
+                        Interaction::Timeline { until } => (format!("timeline wait {until:?}"), Reply::Continue),
+                    };
+                    self.phase = Phase::Settle(SETTLE_FRAMES);
+                }
+                Some(Event::Ended { .. }) | None => return self.finish("ended"),
+                Some(Event::Failed { error, .. }) => return self.finish(&format!("failed: {error}")),
+                Some(_) => {}
+            },
+            Phase::Settle(_) if building => {}
+            Phase::Settle(0) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+                self.phase = Phase::Capture;
+            }
+            Phase::Settle(n) => self.phase = Phase::Settle(n - 1),
+            Phase::Capture => {
+                let shot = ctx.input(|i| {
+                    i.raw.events.iter().find_map(|e| match e {
+                        egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                        _ => None,
+                    })
+                });
+                if let Some(image) = shot {
+                    self.shot += 1;
+                    let path = self.dir.join(format!("{:03}.png", self.shot));
+                    if let Err(e) = crate::save_png(&path, &image) {
+                        self.log
+                            .push(format!("warning: could not save {}: {e:#}", path.display()));
+                    }
+                    self.log.push(format!("{:03} {}", self.shot, self.line));
+                    self.story.reply(self.reply.clone());
+                    self.phase = Phase::Next;
+                }
+            }
+        }
+        false
+    }
+
+    fn finish(&mut self, how: &str) -> bool {
+        self.phase = Phase::Done;
+        self.log.push(how.to_string());
+        let text = self.log.join("\n") + "\n";
+        let path = self.dir.join("story.txt");
+        if let Err(e) = std::fs::write(&path, &text) {
+            eprintln!("could not write {}: {e}", path.display());
+        }
+        eprint!("{text}");
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::scene::Document;
+    use rk_script::stage::{Light, Look};
+
+    fn studio() -> (State, ObjectId, ObjectId) {
+        let mut doc = Document::new(Scene::new());
+        let chan = doc.add_character("Chan", PathBuf::from("Characters/chan.png"));
+        let door = doc.add("Door", Content::Item);
+        doc.change_now(|scene| scene.get_mut(door).unwrap().transform.position = [1.0, 0.0, 2.0]);
+        let st = State::new(Project::none(), doc.scene().clone());
+        (st, chan, door)
+    }
+
+    #[test]
+    fn a_stage_shows_on_the_scene_and_goes_back_as_saved() {
+        let (mut st, chan, _) = studio();
+        let key = find(st.doc.scene(), "Key light", |c| matches!(c, Content::Light { .. })).unwrap();
+        let actors = BTreeSet::from(["chan".to_string()]);
+        let stage = Stage {
+            characters: vec![OnStage {
+                tag: "chan".into(),
+                clothes: BTreeMap::from([("top".into(), Clothing::Off), ("socks".into(), Clothing::Half)]),
+                outfit: Some(2),
+                face: BTreeMap::from([("blush".into(), 1.0), ("eyes".into(), 3.0)]),
+                look: Some(Look {
+                    at: "camera".into(),
+                    eyes: true,
+                    neck: true,
+                }),
+                at: Some("Door".into()),
+                ..Default::default()
+            }],
+            lights: BTreeMap::from([(
+                "Key light".into(),
+                Light {
+                    on: Some(false),
+                    intensity: Some(2.0),
+                    color: None,
+                },
+            )]),
+            ..Default::default()
+        };
+        let mut view = StoryView::default();
+        assert_eq!(view.apply(&mut st, &stage, &actors), Vec::<String>::new());
+        let scene = st.doc.scene();
+        let o = scene.get(chan).unwrap();
+        assert!(o.visible);
+        assert_eq!(o.transform.position, [1.0, 0.0, 2.0]);
+        let Content::Character {
+            clothes,
+            outfit,
+            pose_layer,
+            ..
+        } = &o.content
+        else {
+            panic!()
+        };
+        assert_eq!((clothes[0], clothes[6], *outfit), (3, 1, 2));
+        let layer = pose_layer.as_ref().unwrap();
+        let face = layer.face.unwrap();
+        assert_eq!((face.blush, face.eyes), (1.0, 3));
+        assert_eq!((layer.eyes_look, layer.neck_look), (Some(1), Some(1)));
+        let key_light = scene.get(key).unwrap();
+        assert!(!key_light.visible);
+        assert!(matches!(key_light.content, Content::Light { intensity, .. } if intensity == 2.0));
+
+        // Off stage, an actor hides; what the stage no longer says is back
+        // as saved.
+        let empty = Stage::default();
+        view.apply(&mut st, &empty, &actors);
+        let scene = st.doc.scene();
+        let o = scene.get(chan).unwrap();
+        assert!(!o.visible);
+        let Content::Character {
+            clothes,
+            outfit,
+            pose_layer,
+            ..
+        } = &o.content
+        else {
+            panic!()
+        };
+        assert_eq!((clothes[0], *outfit, pose_layer.is_none()), (0, 0, true));
+        assert!(scene.get(key).unwrap().visible);
+    }
+
+    #[test]
+    fn missing_names_are_told() {
+        let (mut st, _, _) = studio();
+        let stage = Stage {
+            characters: vec![OnStage {
+                tag: "aoi".into(),
+                ..Default::default()
+            }],
+            doors: BTreeMap::from([("Gate".into(), true)]),
+            ..Default::default()
+        };
+        let warnings = StoryView::default().apply(&mut st, &stage, &BTreeSet::new());
+        assert_eq!(
+            warnings,
+            [
+                "The scene has no character named 'aoi'.",
+                "The scene has no door named 'Gate'."
+            ]
+        );
+    }
+
+    #[test]
+    fn scene_names_are_lower_case_stems() {
+        assert_eq!(scene_name("Scenes/Great  hall.rkscene"), "great hall");
+        assert_eq!(scene_name("Scenes/Night/Roof.rkscene"), "roof");
+    }
+
+    #[test]
+    fn a_full_frame_lens_of_35_mm_sees_about_38_degrees() {
+        assert!((fov_of(35.0) - 37.85).abs() < 0.01, "{}", fov_of(35.0));
+    }
+}

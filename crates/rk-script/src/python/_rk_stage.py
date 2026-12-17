@@ -462,7 +462,8 @@ def timeline_stop(stage, f):
 def timeline_seek(stage, f):
     marker = name(f["marker"], "marker")
     _, to, looping, playing = stage.timeline or (None, None, False, False)
-    stage.timeline = (marker, to, looping, playing)
+    # Held, it shows the marker itself: a section from it to itself.
+    stage.timeline = (marker, to if playing else marker, looping, playing)
 
 
 def timeline_wait(stage, f):

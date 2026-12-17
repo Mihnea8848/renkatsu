@@ -29,6 +29,7 @@ rk-unityfs.workspace = true
 rk-packages.workspace = true
 rk-chara.workspace = true
 rk-render.workspace = true
+rk-script.workspace = true
 rk-map.workspace = true
 rk-audio = { workspace = true, features = ["device"] }
 
