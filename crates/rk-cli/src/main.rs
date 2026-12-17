@@ -522,6 +522,28 @@ enum PackageCmd {
         #[arg(long)]
         part_size: Option<u64>,
     },
+    /// Build the Koikatsu content built into Renkatsu from the Koikatsu
+    /// install: the game's own character parts, without mods or cards.
+    Builtin {
+        /// The folder the archive is written to.
+        #[arg(long)]
+        out: PathBuf,
+        /// Only say what it would hold.
+        #[arg(long)]
+        list: bool,
+        /// Cut the archive into parts of at most this many megabytes.
+        #[arg(long)]
+        part_size: Option<u64>,
+    },
+    /// Put the content built into Renkatsu into a folder, as the release
+    /// workflow does for the `content` folder beside the programs.
+    FetchBuiltin {
+        /// The folder to put it in.
+        dir: PathBuf,
+        /// Install it from this archive instead of downloading it.
+        #[arg(long)]
+        archive: Option<PathBuf>,
+    },
     /// Start a package of your own: a folder with its package.toml and the
     /// folders content goes in.
     New {
@@ -778,6 +800,10 @@ fn main() -> Result<()> {
             PackageCmd::StarterCharacters { out, list, part_size } => {
                 package::starter_characters(&out, list, part_size.map(|mb| mb * 1024 * 1024))
             }
+            PackageCmd::Builtin { out, list, part_size } => {
+                package::builtin(&out, list, part_size.map(|mb| mb * 1024 * 1024))
+            }
+            PackageCmd::FetchBuiltin { dir, archive } => package::fetch_builtin(&dir, archive.as_deref()),
             PackageCmd::New { dir, id, name } => custom_package::new(&dir, &id, name.as_deref()),
             PackageCmd::Build { dir, out } => custom_package::build(&dir, &out),
             PackageCmd::StarterPoses { out, list, part_size } => {

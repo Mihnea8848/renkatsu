@@ -4,6 +4,10 @@ Each section is also the text of the matching GitHub release.
 
 ## Unreleased
 
+### Characters built in
+
+Koikatsu's vanilla character content, the bodies, faces, hair, clothes and accessories, now comes with Renkatsu, so characters are built without the game and without a download. Starter Content: Characters & Clothing holds only the game's default characters as cards, 11 MB in place of 800 MB. A chosen Koikatsu folder is still read first, with its mods and maps. Updates download only the programs, and the content only when it changes. The Linux installer unpacks its files one at a time and no longer reads itself into memory. The portable Linux archive's `install.sh` now installs into `~/.local/share/renkatsu/app` like the installer, with links in `~/.local/bin`.
+
 ### Many scenes in a project
 
 A project now holds many scenes. The open scene's name at the start of the viewport's header row lists them, and so does File, Open scene. In Content, New scene makes one in the open folder, a double-click or Open opens it, and Delete asks first. Scene tiles show the picture of their map. The project opens with the scene that was open last. When a scene is renamed, moved, copied or deleted in Content, its Timeline goes with it, and the open scene cannot be deleted.

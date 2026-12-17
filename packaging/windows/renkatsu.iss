@@ -33,7 +33,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
-Name: "starter"; Description: "Download Starter Content: Characters && Clothing (about 800 MB), so Renkatsu works without Koikatsu"; GroupDescription: "Content:"
+Name: "starter"; Description: "Download Starter Content: Characters && Clothing, Koikatsu's default characters as cards"; GroupDescription: "Content:"
 
 [Files]
 Source: "..\..\target\release\renkatsu.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -42,6 +42,10 @@ Source: "renkatsu.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\..\LICENSES\*"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+; Koikatsu's vanilla character content, built into Renkatsu. The release
+; workflow puts it in content\ with `rk package fetch-builtin`; builds
+; that are not releases go without it.
+Source: "..\..\content\*"; DestDir: "{app}\content"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 
 [Icons]
 Name: "{group}\Renkatsu Studio"; Filename: "{app}\renkatsu.exe"; IconFilename: "{app}\renkatsu.ico"

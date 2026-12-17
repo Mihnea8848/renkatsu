@@ -159,6 +159,7 @@ pub fn categories(dir: &Path) -> Result<Vec<rk_chara::animations::Branch>> {
     if lists {
         let game = rk_vfs::Game::open_sources(&rk_vfs::index::Sources {
             game: None,
+            builtin: None,
             packages: vec![dir.to_owned()],
             mods: Vec::new(),
         })?;

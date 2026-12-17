@@ -14,10 +14,11 @@ scene and make your pictures, in a modern editor that runs on Windows and
 Linux. Your characters look the way they do in the game, mods and plugin
 data included.
 
-You don't need Koikatsu. On first start Renkatsu offers Starter Content,
-the game's own characters, clothing, animations and maps, as a free
-download. If you have the game, Renkatsu reads your cards and mods from it
-too, and never changes it.
+You don't need Koikatsu. Renkatsu comes with the game's vanilla character
+content: bodies, faces, hair, clothes and accessories. On first start it
+offers Starter Content, the game's default characters, animations and
+maps, as a free download. If you have the game, Renkatsu reads your cards,
+mods and maps from it too, and never changes it.
 
 <p align="center">
   <img src="docs/images/classroom.png" alt="Renkatsu-Chan sitting on a desk in a classroom at sunset" width="900">
@@ -148,8 +149,9 @@ lighting than the game has.
 
 - Hand shapes, facial expressions and gaze can't be posed yet, and
   CharaStudio's pose files can't be imported
-- Without a Koikatsu install, characters come from Starter Content only.
-  Cards that use mods need the mods, which come with a Koikatsu install
+- Without a Koikatsu install, characters are built from the vanilla
+  content Renkatsu comes with. Cards that use mods need the mods, which
+  come with a Koikatsu install
 - Maps from mods are not read yet
 - Koikatsu Sunshine content is not supported
 
@@ -235,9 +237,8 @@ The latest version is 0.4.1, on the
 ## Requirements
 
 - Windows or Linux, and a GPU with Vulkan or DirectX 12
-- Characters come from Starter Content (a download Renkatsu offers on
-  first start) or from your own Koikatsu install, which Renkatsu reads and
-  never changes
+- Characters are built from the vanilla content Renkatsu comes with, or
+  from your own Koikatsu install, which Renkatsu reads and never changes
 - To build from source, Rust 1.95. `rustup` installs it on its own from
   `rust-toolchain.toml`
 - To build from source on Linux, the ALSA development files too
@@ -256,9 +257,12 @@ Download Renkatsu from the
   shortcut. `uninstall.sh` in `~/.local/share/renkatsu/app` removes it. The
   portable `.tar.gz` holds the same programs with an `install.sh`
 
-Both include the `rk` command line tools, and both installers can download
-Starter Content: Characters & Clothing on the way. Renkatsu Studio also
-offers it in the project selector and in Window, Packages.
+Both include the `rk` command line tools and Koikatsu's vanilla character
+content, which makes each download about 800 MB. Updates download only
+the programs, and the content only when it changes. Both installers can
+download Starter Content: Characters & Clothing, the game's default
+characters as cards, on the way. Renkatsu Studio also offers it in the
+project selector and in Window, Packages.
 
 To build from source instead:
 
@@ -459,6 +463,8 @@ The interface font, Open Sans, is under the SIL Open Font License 1.1, in
 [LICENSES/OFL-1.1.txt](LICENSES/OFL-1.1.txt).
 
 The Renkatsu repository holds no game files, apart from four small
-headers needed to decode the game's sounds. Starter Content, a separate
-download, carries Koikatsu's own vanilla character content, animations,
-maps and default characters, without mods, community cards or voices.
+headers needed to decode the game's sounds. Renkatsu's downloads carry
+Koikatsu's own vanilla character content, built into each release from a
+game install with `rk package builtin`. Starter Content, a separate
+download, carries the game's animations, maps and default characters.
+Neither has mods, community cards or voices.

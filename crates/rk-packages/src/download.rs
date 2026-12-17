@@ -210,6 +210,27 @@ mod tests {
     }
 
     #[test]
+    fn built_in_content_is_fetched_only_when_its_version_changes() {
+        let dir = crate::scratch("builtin");
+        let archive = sample_pack(&dir, "sample", "1.0.0");
+        let known = known_from(std::slice::from_ref(&archive));
+        let content = dir.join("content");
+        let ensure = |k: &Known| crate::update::ensure_content(std::slice::from_ref(k), &content, &Task::new());
+        ensure(&known).unwrap();
+        assert!(content.join("sample/abdata/chara/oo_base.unity3d").is_file());
+        assert!(!content.join(".downloads").exists());
+        // The same version is there: nothing is downloaded, so a list whose
+        // file is gone is still met.
+        std::fs::remove_file(&archive).unwrap();
+        ensure(&known).unwrap();
+        // Another version is fetched, which here cannot be.
+        let mut newer = known.clone();
+        newer.version = "1.1.0".to_owned();
+        assert!(ensure(&newer).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_package_in_parts_is_downloaded_and_joined() {
         let dir = crate::scratch("download-parts");
         let archive = sample_pack(&dir, "sample", "1.0.0");
