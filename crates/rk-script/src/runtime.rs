@@ -89,7 +89,7 @@ pub enum Event {
         roll_forward: Option<Reply>,
         fixed: bool,
         transition: Option<String>,
-        stage: Stage,
+        stage: Box<Stage>,
     },
     /// The story went back. What was shown since is gone: the host shows
     /// the next interaction's `stage` at once, without blends or moves.
@@ -264,7 +264,7 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
     let fixed = roll_forward.is_some() && renpy.getattr("in_fixed_rollback")?.call0()?.is_truthy()?;
     let mut transition = with_host(|h| h.transition.take())?;
     let json: String = renpy.getattr("_stage_snapshot")?.call0()?.extract()?;
-    let stage = Stage::from_json(&json).map_err(pyo3::exceptions::PyValueError::new_err)?;
+    let stage = Box::new(Stage::from_json(&json).map_err(pyo3::exceptions::PyValueError::new_err)?);
     loop {
         let replies = with_host(|h| {
             let event = Event::Interact {

@@ -44,7 +44,7 @@ fn drive(story: Story, replies: &[Reply]) -> (Vec<Stage>, Vec<Vec<u8>>) {
     while let Some(event) = story.next_event() {
         match event {
             Event::Interact { stage, .. } => {
-                stages.push(stage);
+                stages.push(*stage);
                 story.reply(replies.next().unwrap_or(Reply::Continue));
             }
             Event::Saved(save) => {
