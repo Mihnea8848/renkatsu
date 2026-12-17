@@ -20,12 +20,15 @@ pub struct Stage {
     /// Characters on stage, in the order they were shown.
     pub characters: Vec<OnStage>,
     /// The camera the story cut or moved to.
-    pub shot: Option<String>,
+    pub shot: Option<Shot>,
+    /// Lights the story changed, by name.
     pub lights: BTreeMap<String, Light>,
-    /// How open each door is, 0 to 1.
-    pub doors: BTreeMap<String, f64>,
+    /// Light groups the story changed, by name.
+    pub light_groups: BTreeMap<String, Light>,
+    /// Whether each door the story moved is open.
+    pub doors: BTreeMap<String, bool>,
     pub props: BTreeMap<String, Prop>,
-    pub map_time: Option<String>,
+    pub map_time: Option<MapTime>,
     pub timeline: Option<TimelinePlay>,
 }
 
@@ -77,18 +80,42 @@ pub struct Look {
     pub neck: bool,
 }
 
+/// A camera view.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Shot {
+    /// The camera object, by name; None before the story picked one.
+    pub camera: Option<String>,
+    /// The field of view in degrees, or None for the camera's own.
+    pub fov: Option<f64>,
+    /// The player may orbit the view.
+    pub free: bool,
+}
+
+/// What the story set on a light or a light group; None is the scene's
+/// own.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Light {
-    pub on: bool,
-    pub values: BTreeMap<String, f64>,
+    pub on: Option<bool>,
+    pub intensity: Option<f64>,
+    /// Linear 0 to 1, as `#rrggbb` reads.
+    pub color: Option<[f64; 3]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MapTime {
+    Day,
+    Evening,
+    Night,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct Prop {
     pub shown: bool,
-    /// Where it was moved to, by name.
+    /// The place it was moved to, by name.
     pub at: Option<String>,
 }
 

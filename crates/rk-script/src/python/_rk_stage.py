@@ -149,13 +149,17 @@ class Stage(RevertableObject):
         self.scene = None
         # Characters on stage, in the order they were shown.
         self.characters = RevertableList()
-        # The camera the story cut or moved to.
+        # (camera, fov or None, free): the camera the story cut or moved
+        # to, and whether the player may orbit.
         self.shot = None
-        # Light name to (on, ((value name, value), ...)).
+        # Light name to (on, intensity, (r, g, b)), each None where the
+        # story left the scene's own.
         self.lights = RevertableDict()
-        # Door name to how open it is, 0 to 1.
+        # The same for light groups.
+        self.light_groups = RevertableDict()
+        # Door name to whether it is open.
         self.doors = RevertableDict()
-        # Prop name to (shown, where or None).
+        # Prop name to (shown, place or None).
         self.props = RevertableDict()
         self.map_time = None
         # (section, looping, playing) of the Timeline, or None.
@@ -183,13 +187,19 @@ class Stage(RevertableObject):
         return {
             "scene": self.scene,
             "characters": [ c.snapshot() for c in self.characters ],
-            "shot": self.shot,
-            "lights": { k : { "on": on, "values": { n : float(v) for n, v in values } } for k, (on, values) in self.lights.items() },
-            "doors": { k : float(v) for k, v in self.doors.items() },
+            "shot": None if self.shot is None else dict(zip(("camera", "fov", "free"), self.shot)),
+            "lights": { k : light_snapshot(v) for k, v in self.lights.items() },
+            "light_groups": { k : light_snapshot(v) for k, v in self.light_groups.items() },
+            "doors": dict(self.doors),
             "props": { k : { "shown": shown, "at": at } for k, (shown, at) in self.props.items() },
             "map_time": self.map_time,
             "timeline": None if self.timeline is None else dict(zip(("section", "looping", "playing"), self.timeline)),
         }
+
+
+def light_snapshot(light):
+    on, intensity, color = light
+    return { "on": on, "intensity": intensity, "color": None if color is None else list(color) }
 
 
 def show(stage, actor, attributes):
@@ -301,7 +311,81 @@ def look(stage, f):
     on.look = (at, eyes, neck)
 
 
+def color(value):
+    """A colour as "#rgb", "#rrggbb" or three numbers from 0 to 1."""
+
+    if isinstance(value, str):
+        hex = value[1:] if value.startswith("#") else None
+        if hex is not None and len(hex) in (3, 6) and all(c in "0123456789abcdefABCDEF" for c in hex):
+            if len(hex) == 3:
+                hex = "".join(c * 2 for c in hex)
+            return tuple(int(hex[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+    elif isinstance(value, (tuple, list)) and len(value) == 3:
+        if all(not isinstance(c, bool) and isinstance(c, (int, float)) and 0 <= c <= 1 for c in value):
+            return tuple(float(c) for c in value)
+    raise TypeError("a color is \"#rgb\", \"#rrggbb\" or three numbers from 0 to 1, not %r." % (value,))
+
+
+def shot(stage, f):
+    if f.get("free") or f.get("lock"):
+        camera, fov, _ = stage.shot or (None, None, False)
+        stage.shot = (camera, fov, bool(f.get("free")))
+        return
+    fov = None
+    if "fov" in f:
+        fov = number(f["fov"], "fov")
+        if not 1 <= fov <= 179:
+            raise ValueError("fov is from 1 to 179 degrees, not %r." % fov)
+    if "move" in f:
+        number(f["move"], "move")
+    stage.shot = (name(f["camera"], "camera"), fov, False)
+
+
+def light(stage, f):
+    table = stage.light_groups if f["group"] else stage.lights
+    key = name(f["light"], "light group" if f["group"] else "light")
+    on, intensity, rgb = table.get(key, (None, None, None))
+    if f.get("on"):
+        on = True
+    if f.get("off"):
+        on = False
+    if "intensity" in f:
+        intensity = number(f["intensity"], "intensity")
+        if intensity < 0:
+            raise ValueError("intensity can not be below 0, not %r." % intensity)
+    if "color" in f:
+        rgb = color(f["color"])
+    if "over" in f:
+        number(f["over"], "over")
+    table[key] = (on, intensity, rgb)
+
+
+def door(stage, f):
+    stage.doors[name(f["door"], "door")] = f["state"] == "open"
+
+
+def prop(stage, f):
+    key = name(f["prop"], "prop")
+    shown, at = stage.props.get(key, (True, None))
+    if "move" in f:
+        at = name(f["move"], "place")
+    else:
+        shown = f["state"] == "show"
+    if "over" in f:
+        number(f["over"], "over")
+    stage.props[key] = (shown, at)
+
+
+def map_time(stage, f):
+    stage.map_time = f["time"]
+
+
 STATEMENTS = {
+    "shot": shot,
+    "light": light,
+    "door": door,
+    "prop": prop,
+    "map time": map_time,
     "clothes": clothes,
     "pose": pose,
     "animate": animate,

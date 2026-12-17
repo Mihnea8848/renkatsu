@@ -255,7 +255,9 @@ fn push_command(command: Command) {
 }
 
 /// The Renkatsu statements that change the stage so far.
-const STAGE_STATEMENTS: &[&str] = &["clothes", "pose", "animate", "face", "look"];
+const STAGE_STATEMENTS: &[&str] = &[
+    "clothes", "pose", "animate", "face", "look", "shot", "light", "door", "prop", "map time",
+];
 
 /// Whether a statement's layer is the one 3D characters and scenes are on.
 fn on_master(layer: &Option<String>) -> bool {

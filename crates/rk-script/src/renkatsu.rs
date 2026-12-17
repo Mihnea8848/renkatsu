@@ -282,10 +282,9 @@ fn parse_prop(l: &mut Lexer<'_>) -> PResult<Value> {
 
 /// `map time evening`.
 fn parse_map_time(l: &mut Lexer<'_>) -> PResult<Value> {
-    let time = l.word();
-    let time = parser::require(l, time, "time of day")?;
+    let time = one_of(l, &["day", "evening", "night"])?;
     l.expect_eol()?;
-    Ok(dict(vec![("time", text(time))]))
+    Ok(dict(vec![("time", time)]))
 }
 
 /// `timeline play "enter" [to "kiss"] [loop] [wait]`.

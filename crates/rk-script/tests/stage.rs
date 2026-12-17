@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use rk_script::stage::{Animation, Clothing, Light, Look, OnStage, Prop, TimelinePlay};
+use rk_script::stage::{Animation, Clothing, Light, Look, MapTime, OnStage, Prop, Shot, TimelinePlay};
 use rk_script::{Event, Registry, Reply, Script, Stage, Story, StoryOptions, Trusted};
 
 const STORY: &str = r#"label start:
@@ -21,9 +21,9 @@ const STORY: &str = r#"label start:
     $ sumire.animation = ("Wave", True, 1.0)
     $ sumire.face["blush"] = 0.5
     $ sumire.look = ("camera", True, True)
-    $ _stage.shot = "Cam B"
-    $ _stage.lights["Lamp"] = (False, (("power", 2),))
-    $ _stage.doors["Hall door"] = 1
+    $ _stage.shot = ("Cam B", None, False)
+    $ _stage.lights["Lamp"] = (False, 2.0, None)
+    $ _stage.doors["Hall door"] = True
     $ _stage.props["Vase"] = (False, None)
     $ _stage.map_time = "evening"
     $ _stage.timeline = ("enter", False, True)
@@ -88,17 +88,21 @@ fn at_two() -> Stage {
         eyes: true,
         neck: true,
     });
-    stage.shot = Some("Cam B".into());
+    stage.shot = Some(Shot {
+        camera: Some("Cam B".into()),
+        ..Default::default()
+    });
     stage.lights = BTreeMap::from([(
         "Lamp".into(),
         Light {
-            on: false,
-            values: BTreeMap::from([("power".into(), 2.0)]),
+            on: Some(false),
+            intensity: Some(2.0),
+            color: None,
         },
     )]);
-    stage.doors = BTreeMap::from([("Hall door".into(), 1.0)]);
+    stage.doors = BTreeMap::from([("Hall door".into(), true)]);
     stage.props = BTreeMap::from([("Vase".into(), Prop { shown: false, at: None })]);
-    stage.map_time = Some("evening".into());
+    stage.map_time = Some(MapTime::Evening);
     stage.timeline = Some(TimelinePlay {
         section: "enter".into(),
         looping: false,
@@ -380,4 +384,115 @@ fn commands_carry_the_values_to_blend_by() {
         ["show null", r#"pose {"blend":0.5,"pose":"Sit","tag":"sumire"}"#]
     );
     story.reply(Reply::Stop);
+}
+
+#[test]
+fn world_statements_change_the_stage() {
+    let body = r##"    shot "Cam A" fov 35
+    shot free
+    light "Key" intensity 0.5 color "#ff8000" over 1.0
+    light "Key" off
+    light group "Room" on color (0, 0.5, 1)
+    door "Hall door" open
+    door "Back door" close now
+    prop "Chair" hide
+    prop "Vase" move "Table" over 1.0
+    map time night
+"##;
+    let stage = last_stage(body).unwrap();
+    assert_eq!(
+        stage.shot,
+        Some(Shot {
+            camera: Some("Cam A".into()),
+            fov: Some(35.0),
+            free: true
+        })
+    );
+    assert_eq!(
+        stage.lights,
+        BTreeMap::from([(
+            "Key".into(),
+            Light {
+                on: Some(false),
+                intensity: Some(0.5),
+                color: Some([1.0, 128.0 / 255.0, 0.0])
+            }
+        )])
+    );
+    assert_eq!(
+        stage.light_groups,
+        BTreeMap::from([(
+            "Room".into(),
+            Light {
+                on: Some(true),
+                intensity: None,
+                color: Some([0.0, 0.5, 1.0])
+            }
+        )])
+    );
+    assert_eq!(
+        stage.doors,
+        BTreeMap::from([("Back door".into(), false), ("Hall door".into(), true)])
+    );
+    assert_eq!(
+        stage.props,
+        BTreeMap::from([
+            ("Chair".into(), Prop { shown: false, at: None }),
+            (
+                "Vase".into(),
+                Prop {
+                    shown: true,
+                    at: Some("Table".into())
+                }
+            ),
+        ])
+    );
+    assert_eq!(stage.map_time, Some(MapTime::Night));
+
+    // A cut ends free orbit and the field of view it had; lock ends orbit.
+    let stage = last_stage("    shot \"Cam A\" fov 35\n    shot free\n    shot \"Cam B\"\n").unwrap();
+    assert_eq!(
+        stage.shot,
+        Some(Shot {
+            camera: Some("Cam B".into()),
+            fov: None,
+            free: false
+        })
+    );
+    let stage = last_stage("    shot free\n    shot lock\n").unwrap();
+    assert_eq!(stage.shot, Some(Shot::default()));
+
+    // A new scene opens as saved.
+    let stage = last_stage("    door \"Hall door\" open\n    scene black\n").unwrap();
+    assert_eq!(stage, Stage::default());
+}
+
+#[test]
+fn world_statements_check_their_values() {
+    let cases = [
+        (
+            "    shot \"Cam A\" fov 200\n",
+            "ValueError: fov is from 1 to 179 degrees, not 200.0.",
+        ),
+        ("    shot 3\n", "TypeError: a camera is given by its name, not 3."),
+        (
+            "    light \"Key\" intensity -1\n",
+            "ValueError: intensity can not be below 0, not -1.0.",
+        ),
+        (
+            "    light \"Key\" color \"red\"\n",
+            "TypeError: a color is \"#rgb\", \"#rrggbb\" or three numbers from 0 to 1, not 'red'.",
+        ),
+        (
+            "    light group 1 off\n",
+            "TypeError: a light group is given by its name, not 1.",
+        ),
+        (
+            "    prop \"Vase\" move 3\n",
+            "TypeError: a place is given by its name, not 3.",
+        ),
+    ];
+    for (body, want) in cases {
+        assert_eq!(last_stage(body).unwrap_err(), want, "{body}");
+    }
 }

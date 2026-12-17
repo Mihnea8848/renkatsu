@@ -127,6 +127,7 @@ fn mistakes_are_reported() {
         ("light \"Lamp\" over 1.0", "expected one of: on, off, intensity, color."),
         ("door \"Hall door\" ajar", "expected one of: open, close."),
         ("timeline stop now", "expected one of: hold, rest."),
+        ("map time dawn", "expected one of: day, evening, night."),
         ("shot", "expected 'camera' not found."),
     ];
     for (line, want) in cases {
