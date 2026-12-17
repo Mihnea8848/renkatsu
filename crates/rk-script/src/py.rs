@@ -28,7 +28,7 @@ use crate::ast::PyCode;
 use crate::lexer::PyExpr;
 
 /// An error from script code.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PyFailure {
     /// The script file and line it comes from.
     pub file: String,

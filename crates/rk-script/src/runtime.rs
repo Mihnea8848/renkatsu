@@ -39,7 +39,7 @@ use crate::stage::Stage;
 use crate::trust::Trusted;
 
 /// Something the host shows. It is sent with the next interaction.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Command {
     /// A line shown without waiting, such as a menu's caption.
     Say {
@@ -65,7 +65,7 @@ pub enum Command {
 pub type Properties = Vec<(String, String)>;
 
 /// What the story waits for.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Interaction {
     /// A line of dialogue. Reply with [`Reply::Continue`].
     Say {
@@ -85,7 +85,7 @@ pub enum Interaction {
 }
 
 /// What a `timeline wait` waits for.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum TimelineWait {
     /// The playing section's end.
     End,
@@ -95,7 +95,7 @@ pub enum TimelineWait {
 }
 
 /// What the story sends the host.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Event {
     /// The story waits for a [`Reply`]. `at` is the statement it waits in.
     /// After a rollback, `roll_forward` is the answer the player gave here
@@ -133,7 +133,7 @@ pub enum Event {
 }
 
 /// The host's answer to an interaction.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Reply {
     Continue,
     Choose(usize),
@@ -152,7 +152,7 @@ pub enum Reply {
 
 /// Where a loaded story goes on, when its statement is gone from the
 /// script.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum LoadFallback {
     /// At the statement it was saved in.
     Exact,

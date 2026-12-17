@@ -1,0 +1,127 @@
+// Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+
+//! The player program, run as the studio runs it.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use rk_script::{Event, Interaction, Message, RemoteStory, Reply};
+
+const PLAYER: &str = env!("CARGO_BIN_EXE_renkatsu-player");
+
+/// A small project with a story and two scenes, one in a subfolder.
+fn project(name: &str, story: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("renkatsu-player-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("Story/chapter")).unwrap();
+    std::fs::create_dir_all(root.join("Scenes/Town")).unwrap();
+    std::fs::write(
+        root.join("P.rkproj"),
+        "format = 4\nname = \"P\"\nscene = \"Scenes/Classroom.rkscene\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("Scenes/Classroom.rkscene"),
+        "format = 4\nname = \"Classroom\"\nnext_id = 1\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("Scenes/Town/Market.rkscene"),
+        "format = 4\nname = \"Market\"\nnext_id = 1\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("Story/script.rks"), story).unwrap();
+    std::fs::write(
+        root.join("Story/chapter/two.rks"),
+        "label two:\n    \"Chapter two.\"\n    return\n",
+    )
+    .unwrap();
+    root
+}
+
+fn player(root: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(PLAYER);
+    command.arg("--project").arg(root).args(args);
+    command
+}
+
+const STORY: &str = "\
+label start:
+    scene market
+    \"In the market.\"
+    menu:
+        \"Go on\":
+            call two
+        \"Stay\":
+            \"Stayed.\"
+    \"The end.\"
+";
+
+#[test]
+fn headless_tells_every_line_and_stops_at_a_label() {
+    let root = project("headless", STORY);
+    let run = player(&root, &["--headless", "--trust-once"]).output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "-: In the market.\nmenu [\"Go on\", \"Stay\"] -> 0\n-: Chapter two.\n-: The end.\nended\n"
+    );
+    let run = player(&root, &["--headless", "--trust-once", "--until", "two"])
+        .output()
+        .unwrap();
+    assert!(run.status.success());
+    assert!(String::from_utf8_lossy(&run.stdout).ends_with("reached two\n"));
+    // A label it never reaches is an error.
+    let run = player(&root, &["--headless", "--trust-once", "--until", "three"])
+        .output()
+        .unwrap();
+    assert!(!run.status.success());
+}
+
+#[test]
+fn a_project_not_trusted_does_not_run() {
+    let root = project("untrusted", STORY);
+    let run = player(&root, &["--headless"])
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("APPDATA", root.join("config"))
+        .output()
+        .unwrap();
+    assert!(!run.status.success());
+    assert!(String::from_utf8_lossy(&run.stderr).contains("is not trusted"));
+}
+
+#[test]
+fn the_studio_runs_a_story_in_the_player() {
+    let root = project("host", STORY);
+    let mut story = RemoteStory::start(player(&root, &["--host", "--trust-once"])).unwrap();
+    let mut lines = Vec::new();
+    while let Some(message) = story.next_message() {
+        match message {
+            Message::Event(Event::Interact { interaction, stage, .. }) => {
+                // The scene in a subfolder is a scene, not a 2D image.
+                assert_eq!(stage.scene.as_deref(), Some("market"));
+                let reply = match &interaction {
+                    Interaction::Menu { .. } => Reply::Choose(1),
+                    _ => Reply::Continue,
+                };
+                lines.push(format!("{interaction:?}"));
+                story.reply(&reply);
+            }
+            Message::Event(Event::Ended { .. }) => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    assert!(lines[2].contains("Stayed."));
+}
+
+#[test]
+fn a_story_with_errors_says_why_over_the_link() {
+    let root = project("broken", "label start:\n    \"Unclosed\n");
+    let story = RemoteStory::start(player(&root, &["--host", "--trust-once"])).unwrap();
+    match story.next_message() {
+        Some(Message::Error(why)) => assert!(why.contains("the story has errors"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+}

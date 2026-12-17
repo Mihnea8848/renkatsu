@@ -5,9 +5,17 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[lib]
+name = "rk_studio"
+path = "src/lib.rs"
+
 [[bin]]
 name = "renkatsu"
 path = "src/main.rs"
+
+[[bin]]
+name = "renkatsu-player"
+path = "src/bin/renkatsu-player.rs"
 
 [dependencies]
 anyhow.workspace = true

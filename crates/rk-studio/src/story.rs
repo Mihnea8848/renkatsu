@@ -487,7 +487,7 @@ fn camera_at(world: Mat4, fov_y_deg: f32) -> rk_render::Camera {
 /// story on the real scene (inside a headless compositor, so no window
 /// shows). Menus take their first choice.
 pub struct StoryRun {
-    story: rk_script::Story,
+    story: rk_script::RemoteStory,
     view: StoryView,
     actors: BTreeSet<String>,
     dir: PathBuf,
@@ -534,12 +534,18 @@ impl StoryRun {
         }
         std::fs::create_dir_all(&dir).with_context(|| format!("making {}", dir.display()))?;
         let actors = script.actor_tags();
-        let options = rk_script::StoryOptions {
-            scenes: scene_names(&st.project).into_keys().collect(),
-            ..Default::default()
-        };
-        let trusted = rk_script::Trusted::assume("the story was named on the command line");
-        let story = rk_script::Story::start(std::sync::Arc::new(script), &trusted, options);
+        // The story runs in the player, a process of its own. The script
+        // was named on the command line, which trusts it for this run.
+        let mut command = std::process::Command::new(crate::player::program());
+        command
+            .arg("--host")
+            .arg("--trust-once")
+            .arg("--project")
+            .arg(&st.project.root)
+            .arg("--script")
+            .arg(file);
+        let story = rk_script::RemoteStory::start(command)
+            .with_context(|| format!("starting {}", crate::player::program().display()))?;
         Ok(StoryRun {
             story,
             view: StoryView::default(),
@@ -555,7 +561,7 @@ impl StoryRun {
 
     /// Moves the run on by a frame. True once it is over.
     pub fn frame(&mut self, st: &mut State, ctx: &egui::Context) -> bool {
-        use rk_script::{Event, Interaction, Reply};
+        use rk_script::{Event, Message};
         ctx.request_repaint();
         // Pictures wait for the builds a change starts.
         let building = match st.live.as_mut() {
@@ -567,24 +573,18 @@ impl StoryRun {
         };
         match self.phase {
             Phase::Done => return true,
-            Phase::Next => match self.story.next_event() {
-                Some(Event::Interact { stage, interaction, .. }) => {
+            Phase::Next => match self.story.next_message() {
+                Some(Message::Event(Event::Interact { stage, interaction, .. })) => {
                     for w in self.view.apply(st, &stage, &self.actors) {
                         self.log.push(format!("warning: {w}"));
                     }
-                    (self.line, self.reply) = match interaction {
-                        Interaction::Say { who, what, .. } => {
-                            (format!("{}: {what}", who.as_deref().unwrap_or("-")), Reply::Continue)
-                        }
-                        Interaction::Menu { choices } => (format!("menu {choices:?} -> 0"), Reply::Choose(0)),
-                        Interaction::Pause { seconds } => (format!("pause {seconds:?}"), Reply::Continue),
-                        Interaction::Timeline { until } => (format!("timeline wait {until:?}"), Reply::Continue),
-                    };
+                    (self.line, self.reply) = crate::player::tell(&interaction);
                     self.phase = Phase::Settle(SETTLE_FRAMES);
                 }
-                Some(Event::Ended { .. }) | None => return self.finish("ended"),
-                Some(Event::Failed { error, .. }) => return self.finish(&format!("failed: {error}")),
-                Some(_) => {}
+                Some(Message::Event(Event::Ended { .. })) | None => return self.finish("ended"),
+                Some(Message::Event(Event::Failed { error, .. })) => return self.finish(&format!("failed: {error}")),
+                Some(Message::Error(why)) => return self.finish(&format!("failed: {why}")),
+                Some(Message::Event(_)) => {}
             },
             Phase::Settle(_) if building => {}
             Phase::Settle(0) => {
@@ -607,7 +607,7 @@ impl StoryRun {
                             .push(format!("warning: could not save {}: {e:#}", path.display()));
                     }
                     self.log.push(format!("{:03} {}", self.shot, self.line));
-                    self.story.reply(self.reply.clone());
+                    self.story.reply(&self.reply);
                     self.phase = Phase::Next;
                 }
             }

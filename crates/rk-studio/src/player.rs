@@ -1,0 +1,172 @@
+// Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+
+//! `renkatsu-player`, the game. For now it runs a project's story for the
+//! studio, which shows it (`--host`), or with no window and no one to
+//! answer, telling each line (`--headless`). Each run is a process of its
+//! own, so it starts with a fresh Python.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use clap::Parser;
+use rk_script::{Event, Interaction, Message, Registry, Reply, Script, Story, StoryOptions, TrustList, Trusted};
+
+use crate::project::Project;
+
+#[derive(Parser, Debug)]
+#[command(name = "renkatsu-player", version, about = "Plays a Renkatsu game.")]
+struct Cli {
+    /// The project, by its folder or its project file.
+    #[arg(long)]
+    project: PathBuf,
+    /// Run this story file in place of the project's `Story` folder.
+    #[arg(long)]
+    script: Option<PathBuf>,
+    /// Run the story for the studio: messages on standard output, replies
+    /// on standard input.
+    #[arg(long, conflicts_with = "headless")]
+    host: bool,
+    /// Run the story with no window, telling each line on standard output.
+    /// Menus take their first choice.
+    #[arg(long)]
+    headless: bool,
+    /// With `--headless`: stop once the story reaches this label.
+    #[arg(long, requires = "headless")]
+    until: Option<String>,
+    /// Trust the project for this run only, as saying yes to the trust
+    /// question once does.
+    #[arg(long)]
+    trust_once: bool,
+    /// Where `persistent` is kept between runs.
+    #[arg(long)]
+    persistent: Option<PathBuf>,
+}
+
+/// The program that runs a story, beside the one running now.
+pub fn program() -> PathBuf {
+    let name = format!("renkatsu-player{}", std::env::consts::EXE_SUFFIX);
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join(&name)))
+        .unwrap_or_else(|| PathBuf::from(name))
+}
+
+/// The file listing the projects the user trusts, beside `renkatsu.toml`.
+pub fn trust_file() -> Option<PathBuf> {
+    Some(rk_core::Config::user_file()?.with_file_name("trusted-projects.toml"))
+}
+
+pub fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let story = match start(&cli) {
+        Ok(story) => story,
+        Err(e) if cli.host => {
+            // The studio reads the reason from the link.
+            let _ = rk_script::remote::send(&mut std::io::stdout().lock(), &Message::Error(format!("{e:#}")));
+            std::process::exit(1);
+        }
+        Err(e) => return Err(e),
+    };
+    if cli.host {
+        rk_script::remote::serve(&story, std::io::stdin().lock(), std::io::stdout().lock())?;
+        Ok(())
+    } else if cli.headless {
+        headless(&story, cli.until.as_deref())
+    } else {
+        anyhow::bail!("the player's own window comes later: run it with --host or --headless")
+    }
+}
+
+fn start(cli: &Cli) -> Result<Story> {
+    let (project, _, _) = Project::open(&cli.project)?;
+    let sources = match &cli.script {
+        Some(file) => {
+            let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+            vec![(display_name(file), text)]
+        }
+        None => rk_script::remote::project_sources(&project.root)
+            .with_context(|| format!("reading the story in {}", project.root.display()))?,
+    };
+    if sources.is_empty() {
+        anyhow::bail!(
+            "{} has no story: its Story folder has no .rks file",
+            project.root.display()
+        );
+    }
+    let script = Script::load(sources, &Registry::renkatsu());
+    if !script.diagnostics.is_empty() {
+        let errors: Vec<String> = script.diagnostics.iter().map(|d| d.to_string()).collect();
+        anyhow::bail!("the story has errors:\n{}", errors.join("\n"));
+    }
+    let trusted = if cli.trust_once {
+        Trusted::assume("--trust-once: the user trusts the project for this run")
+    } else {
+        trusted(&project.root)?
+    };
+    let options = StoryOptions {
+        persistent: cli.persistent.clone(),
+        scenes: crate::story::scene_names(&project).into_keys().collect(),
+    };
+    Ok(Story::start(std::sync::Arc::new(script), &trusted, options))
+}
+
+fn trusted(root: &Path) -> Result<Trusted> {
+    let file = trust_file().context("no configuration folder is known, so no project is trusted")?;
+    let list = TrustList::load(&file).with_context(|| format!("reading {}", file.display()))?;
+    list.check(root).with_context(|| {
+        format!(
+            "{} is not trusted to run its Python: trust it in Renkatsu, or run with --trust-once",
+            root.display()
+        )
+    })
+}
+
+fn display_name(file: &Path) -> String {
+    file.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Runs the story with no one to answer, a line for each interaction.
+fn headless(story: &Story, until: Option<&str>) -> Result<()> {
+    let mut out = std::io::stdout().lock();
+    while let Some(event) = story.next_event() {
+        match event {
+            Event::Interact { at, interaction, .. } => {
+                if let Some(label) = until {
+                    let id = at.to_string();
+                    if id == label || id.starts_with(&format!("{label}:")) {
+                        writeln!(out, "reached {label}")?;
+                        return Ok(());
+                    }
+                }
+                let (line, reply) = tell(&interaction);
+                writeln!(out, "{line}")?;
+                story.reply(reply);
+            }
+            Event::Ended { .. } => {
+                if let Some(label) = until {
+                    anyhow::bail!("the story ended without reaching {label}");
+                }
+                writeln!(out, "ended")?;
+                return Ok(());
+            }
+            Event::Failed { error, .. } => anyhow::bail!("the story failed: {error}"),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// An interaction as a line of text, and the answer a run with no one to
+/// answer gives it.
+pub fn tell(interaction: &Interaction) -> (String, Reply) {
+    match interaction {
+        Interaction::Say { who, what, .. } => (format!("{}: {what}", who.as_deref().unwrap_or("-")), Reply::Continue),
+        Interaction::Menu { choices } => (format!("menu {choices:?} -> 0"), Reply::Choose(0)),
+        Interaction::Pause { seconds } => (format!("pause {seconds:?}"), Reply::Continue),
+        Interaction::Timeline { until } => (format!("timeline wait {until:?}"), Reply::Continue),
+    }
+}

@@ -26,6 +26,8 @@ The engine for story scripts is in place, with nothing in the editor yet. It rea
 
 Stories can now drive the 3D scene. `scene` opens a project scene by name. `show` and `hide` put characters on stage, and their attributes pick an expression, outfit or pose, also from say lines as in Ren'Py. New statements change clothes, pose, animation, face, gaze, camera shot, lights, doors, props, time of day and the Timeline, which a story can wait on. Each has a twin in the `renkatsu` Python module, and `spot("Door")` names a place to stand. Rollback and loads show the scene's state at once. Lint reports names the project does not have.
 
+A second program, `renkatsu-player`, runs a project's story in a process of its own, so every run starts with a fresh Python and a script that crashes can not take the studio down. `renkatsu-player --headless --project FOLDER` tells each line with no window, and `--until LABEL` stops at a label. A project's Python runs only if it is trusted, or with `--trust-once`.
+
 ## 0.4.2 - 2026-12-08
 
 Renkatsu 0.4.2 makes the positions that mods add fit characters of every height, as the game fits them, and takes her shoes off for footjobs.
