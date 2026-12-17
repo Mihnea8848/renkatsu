@@ -2,6 +2,25 @@
 # The format is described in README.md, beside this file.
 
 [[post]]
+date = 2026-12-17
+title = "Scenes, flags and the start of stories"
+author = "Mihnea8848"
+summary = "A project holds many scenes now, flags mark where a game happens, and the engine for story scripts is in place."
+body = """
+A project can hold many scenes now. Make them in Content, open one from the scene name at the top of the viewport, and the project opens with the scene you had open last.
+
+Flags mark the places a game uses: where the player starts, hotspots to click, gateways to other scenes, trigger areas and camera spots. They show only in the editor. A gateway names the scene and flag it leads to, and Project Settings sets how the project plays as a game, from its start scene to text speed and volumes.
+
+A new project starts from a template: the studio scene with the default character, or a blank one. Templates of your own go in a folder beside the settings file.
+
+Underneath, the engine for story scripts is in place. It reads Ren'Py's script language as it is, plus Renkatsu's own statements, and runs real Python 3.12, which ships with Renkatsu. Stories already place characters, change their poses and clothes, move the camera and play the Timeline. The text box, choices and save screens come next.
+"""
+pictures = [
+    { file = "images/2026-12-17-flags-gateway.jpg", caption = "A gateway to the town square, selected in the shrine scene", after = 2 },
+    { file = "images/2026-12-17-templates.jpg", caption = "Templates for a new project", after = 3 },
+]
+
+[[post]]
 date = 2026-12-07
 title = "A Timeline for the whole scene"
 author = "Mihnea8848"
