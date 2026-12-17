@@ -42,6 +42,9 @@ Source: "renkatsu.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\..\LICENSES\*"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+; The story scripts' Python: its DLLs beside the programs, its library in
+; python (tools/python/bundle.sh).
+Source: "..\..\target\release\package\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\Renkatsu Studio"; Filename: "{app}\renkatsu.exe"; IconFilename: "{app}\renkatsu.ico"

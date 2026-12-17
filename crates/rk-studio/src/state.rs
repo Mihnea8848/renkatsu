@@ -1697,6 +1697,12 @@ impl State {
     /// Goes on in another scene of the same project. What belongs to the
     /// project, such as the Content panel's folder and the clipboard,
     /// stays; what belongs to the scene starts over.
+    /// Opens `scene` for a story, without making it the project's open
+    /// scene.
+    pub fn open_story_scene(&mut self, scene: Scene) {
+        self.switch_scene(scene);
+    }
+
     fn switch_scene(&mut self, scene: Scene) {
         self.log
             .info(format!("Opened {}", self.project.open_scene_name(&scene.name)));

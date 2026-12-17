@@ -16,6 +16,7 @@ on:
     paths:
       - "packaging/**"
       - "crates/rk-installer/**"
+      - "tools/python/**"
       - ".github/workflows/release.yml"
 
 permissions:
@@ -23,6 +24,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # The Python the story scripts embed; tools/python/fetch.sh writes it.
+  PYO3_CONFIG_FILE: ${{ github.workspace }}/.python/pyo3-config.txt
 
 jobs:
   linux:
@@ -34,6 +37,12 @@ jobs:
       # cpal's ALSA backend links libasound
       - name: Sound library
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/renkatsu/python
+          key: python-${{ runner.os }}-${{ hashFiles('tools/python/python.toml') }}
+      - name: Python
+        run: tools/python/fetch.sh
       - name: Version
         id: version
         run: echo "version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "rk-studio") | .version')" >>"$GITHUB_OUTPUT"
@@ -46,6 +55,7 @@ jobs:
           mkdir -p dist payload/LICENSES
           cp target/release/renkatsu target/release/rk packaging/renkatsu.png LICENSE README.md payload/
           cp LICENSES/* payload/LICENSES/
+          tools/python/bundle.sh payload
           (cd payload && zip -qr -X ../payload.zip .)
           target/release/renkatsu-installer --attach payload.zip "dist/Renkatsu-$VERSION-linux-x86_64-installer"
       - name: Portable archive with an install script
@@ -57,7 +67,15 @@ jobs:
           cp target/release/renkatsu target/release/rk packaging/renkatsu.desktop packaging/renkatsu.png \
             packaging/linux/install.sh LICENSE README.md "$name/"
           cp -r LICENSES "$name/"
+          tools/python/bundle.sh "$name"
           tar -czf "dist/$name.tar.gz" "$name"
+          echo "portable=$name" >>"$GITHUB_ENV"
+      - name: The packaged programs start their own Python
+        run: |
+          # The Python the build used goes away, so only the packaged one is found.
+          mv .python .python-build
+          payload/rk python --bundled
+          "$portable/rk" python --bundled
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -68,12 +86,22 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/renkatsu/python
+          key: python-${{ runner.os }}-${{ hashFiles('tools/python/python.toml') }}
+      - name: Python
+        shell: bash
+        run: tools/python/fetch.sh
       - name: Version
         id: version
         shell: bash
         run: echo "version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "rk-studio") | .version')" >>"$GITHUB_OUTPUT"
       - name: Build
         run: cargo build --release --locked -p rk-studio -p rk-cli
+      - name: Python for the packages
+        shell: bash
+        run: tools/python/bundle.sh target/release/package
       - name: Installer
         shell: pwsh
         run: |
@@ -89,6 +117,11 @@ jobs:
           Copy-Item target\release\renkatsu.exe, target\release\rk.exe, README.md $name
           Copy-Item LICENSE "$name\LICENSE.txt"
           Copy-Item -Recurse LICENSES $name
+          Copy-Item -Recurse target\release\package\* $name
+          # The Python the build used goes away, so only the packaged one is found.
+          Rename-Item .python .python-build
+          & "$name\rk.exe" python --bundled
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path $name -DestinationPath "dist\$name.zip"
       - uses: actions/upload-artifact@v4
         with:

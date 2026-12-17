@@ -62,6 +62,7 @@ mod settings;
 mod shortcuts;
 mod sources;
 mod state;
+mod story;
 mod surface;
 mod templates;
 mod theme;
@@ -124,6 +125,14 @@ struct Cli {
     /// does, with its question about mods. May be given several times.
     #[arg(long)]
     import: Vec<PathBuf>,
+    /// Run this story script on the project's scenes with no one to
+    /// answer it, saving a picture of each interaction in
+    /// `--story-shots`, then quit. Menus take their first choice.
+    #[arg(long, hide = true, requires = "story_shots")]
+    story: Option<PathBuf>,
+    /// The folder `--story` saves its pictures and its log in.
+    #[arg(long, hide = true)]
+    story_shots: Option<PathBuf>,
     /// Save a picture of the window here after a few frames, then quit.
     #[arg(long)]
     screenshot: Option<PathBuf>,
@@ -547,6 +556,8 @@ struct Studio {
     /// The selected character's clip is to be baked once she is built.
     bake_pending: bool,
     screenshot: Option<PathBuf>,
+    /// A story run by `--story`.
+    story: Option<story::StoryRun>,
     clicks: Vec<Click>,
     /// Text typed once the clicks are done, or once this many are.
     type_text: Option<String>,
@@ -749,7 +760,7 @@ impl Studio {
         state.settings.show_inputs |= cli.show_inputs;
         state.shortcuts_open = cli.shortcuts;
         state.about_open = cli.about;
-        state.scripted = cli.screenshot.is_some();
+        state.scripted = cli.screenshot.is_some() || cli.story.is_some();
         if !state.scripted {
             state.audio = rk_audio::Engine::new(state.settings.audio_device.clone());
         }
@@ -804,6 +815,11 @@ impl Studio {
             state.preferences_open = true;
         }
         state.maximised = cli.maximised;
+        if cli.story.is_some() {
+            // A story's pictures are of the scene alone.
+            state.maximised = true;
+            state.icons_hidden = true;
+        }
         if cli.rail_icons {
             state.rail = Rail::Icons;
         }
@@ -1175,6 +1191,10 @@ impl Studio {
         let bake_pending = cli.anim_bake;
         let share = cli.viewport_share.unwrap_or(0.75).clamp(0.2, 0.9);
         let state_opening = state.opening.is_some();
+        let story = match (&cli.story, &cli.story_shots) {
+            (Some(file), Some(dir)) => Some(story::StoryRun::start(&state, file, dir.clone())?),
+            _ => None,
+        };
         Ok(Studio {
             look,
             state,
@@ -1186,6 +1206,7 @@ impl Studio {
             bottom,
             bake_pending,
             screenshot: cli.screenshot.clone(),
+            story,
             clicks: cli.click.clone(),
             type_text: cli.type_text.clone(),
             type_after: cli.type_after,
@@ -1574,6 +1595,12 @@ impl eframe::App for Studio {
         *ft = if *ft == 0.0 { dt } else { *ft + (dt - *ft) * 0.05 };
 
         self.frames += 1;
+        if let Some(run) = self.story.as_mut() {
+            // The project's opening first, as a person would see it.
+            if self.frames > 5 && run.frame(&mut self.state, ctx) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
         if let Some(path) = self.screenshot.clone() {
             if self.frames == 5 + (self.clicks.len() as u32 + 1) * CLICK_FRAMES + self.keys.len() as u32 {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
@@ -1927,7 +1954,7 @@ fn load_texture(ctx: &egui::Context, path: &std::path::Path) -> Result<(egui::Te
     ))
 }
 
-fn save_png(path: &std::path::Path, image: &egui::ColorImage) -> Result<()> {
+pub(crate) fn save_png(path: &std::path::Path, image: &egui::ColorImage) -> Result<()> {
     let file = std::io::BufWriter::new(std::fs::File::create(path)?);
     let mut enc = png::Encoder::new(file, image.size[0] as u32, image.size[1] as u32);
     enc.set_color(png::ColorType::Rgba);

@@ -3184,6 +3184,7 @@ dependencies = [
  "rk-map",
  "rk-packages",
  "rk-render",
+ "rk-script",
  "rk-unityfs",
  "rk-vfs",
  "rmpv",
@@ -3267,6 +3268,7 @@ name = "rk-script"
 version = "0.4.2"
 dependencies = [
  "pyo3",
+ "serde",
  "serde_json",
  "sha2",
 ]
@@ -3293,6 +3295,7 @@ dependencies = [
  "rk-map",
  "rk-packages",
  "rk-render",
+ "rk-script",
  "rk-unityfs",
  "rk-vfs",
  "serde",

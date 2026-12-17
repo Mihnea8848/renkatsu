@@ -33,6 +33,7 @@ fn drive(story: Story, replies: &[Reply]) -> (Vec<String>, Vec<Vec<u8>>) {
                     Interaction::Say { who, what, .. } => format!("{}: {what}", who.as_deref().unwrap_or("-")),
                     Interaction::Menu { choices } => format!("menu {choices:?}"),
                     Interaction::Pause { .. } => "pause".into(),
+                    Interaction::Timeline { until } => format!("timeline wait {until:?}"),
                 });
                 story.reply(replies.next().unwrap_or(Reply::Continue));
             }

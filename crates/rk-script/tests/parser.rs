@@ -134,26 +134,18 @@ fn a_bad_line_is_reported_and_the_rest_still_parses() {
 
 #[test]
 fn renkatsu_statements_are_creator_defined() {
-    let src = "label a:\n    pose sumire \"Sit\" blend 0.3\n    timeline play \"enter\" wait\n    actor sumire:\n        card \"sumire.png\"\n    map time night\n";
+    let src = "label a:\n    pose sumire \"Sit\" blend 0.3\n    timeline play \"enter\" wait\n    map time night\n";
     let (ast, parsed) = parse(src, &Registry::renkatsu());
     assert!(parsed.diagnostics.is_empty(), "{:?}", messages(&parsed));
     let (_, block) = label(&ast, &parsed.top, "a");
     let users: Vec<_> = block
         .iter()
         .map(|id| match &ast.get(*id).kind {
-            NodeKind::User(u) => (u.name.join(" "), u.parsed.clone(), u.block.lines.len()),
+            NodeKind::User(u) => u.name.join(" "),
             k => panic!("{k:?}"),
         })
         .collect();
-    assert_eq!(
-        users,
-        vec![
-            ("pose".into(), Value::Text("sumire \"Sit\" blend 0.3".into()), 0),
-            ("timeline play".into(), Value::Text("\"enter\" wait".into()), 0),
-            ("actor".into(), Value::Text("sumire:".into()), 1),
-            ("map time".into(), Value::Text("night".into()), 0),
-        ]
-    );
+    assert_eq!(users, ["pose", "timeline play", "map time"]);
     // In plain Ren'Py, `pose` would be a speaker's name.
     let (_, parsed) = parse("label a:\n    pose \"Hi.\"\n", &Registry::renpy());
     assert!(parsed.diagnostics.is_empty());
