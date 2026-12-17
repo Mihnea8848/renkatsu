@@ -7,7 +7,9 @@
 //! them into the same scene of nodes and renderers a Koikatsu card gives.
 
 pub mod build;
+pub mod create;
 pub mod lists;
+pub mod materials;
 pub mod shape;
 
 use anyhow::{anyhow, Context, Result};

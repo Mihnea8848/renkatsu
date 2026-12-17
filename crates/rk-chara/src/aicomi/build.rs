@@ -10,7 +10,7 @@
 //! clothes rebound by bone names.
 
 use super::lists::{category, key, Row};
-use super::{shape, Install};
+use super::{materials, shape, Install};
 use crate::build::Character;
 use crate::loader::{assign_weights, Loader};
 use crate::scene::{Part, Scene};
@@ -139,6 +139,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
 
     // Hair and clothes of the outfit, rebound to every bone by name.
     let outfit = opts.outfit.unwrap_or_else(|| card.worn_outfit());
+    let mut items = materials::Items::default();
     if let Some(coord) = card.coordinates.get(outfit) {
         let mut all: HashMap<String, usize> = bones.clone();
         all.extend(head_bones.iter().map(|(k, v)| (k.clone(), *v)));
@@ -170,6 +171,9 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
             for (slot, part) in parts_of(&coord.clothes).iter().enumerate().take(8) {
                 let Some(id) = id_of(part) else { continue };
                 let cat = category::CLOTHES[slot];
+                if let Some(row) = install.lists.get(cat, id) {
+                    items.clothes.push((slot as u8, row.clone()));
+                }
                 load_item(
                     &mut loader,
                     &mut scene,
@@ -190,7 +194,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
             .and_then(Value::as_i64)
         {
             let part = Part::Body;
-            load_item(
+            items.hand_nails = load_item(
                 &mut loader,
                 &mut scene,
                 install,
@@ -206,6 +210,14 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
             accessory(&mut loader, &mut scene, install, slot, acc, &all, hips);
         }
     }
+    materials::apply(
+        &mut loader,
+        &mut scene,
+        install,
+        card,
+        card.coordinates.get(outfit),
+        &items,
+    );
     hide_unshown(&mut scene);
 
     let warnings = std::mem::take(&mut loader.warnings);
@@ -391,12 +403,12 @@ fn load_item(
     part: Part,
     bones: &HashMap<String, usize>,
     hips: Option<usize>,
-) {
+) -> Option<usize> {
     let Some(row) = install.lists.get(cat, id) else {
         loader.warn(format!("item {id} of category {cat} is not in the lists"));
-        return;
+        return None;
     };
-    let Some((ab, data)) = prefab(row) else { return };
+    let (ab, data) = prefab(row)?;
     match loader.load_prefab(scene, ab, data, None, Some(parent), part) {
         Ok(inst) => {
             let top_bone = if scene.find(inst.root, "cf_j_root").is_some() {
@@ -405,7 +417,11 @@ fn load_item(
                 "cf_J_N_FaceRoot"
             };
             assign_weights(scene, &inst, bones, top_bone, hips);
+            Some(inst.root)
         }
-        Err(e) => loader.warn(format!("{ab} {data}: {e:#}")),
+        Err(e) => {
+            loader.warn(format!("{ab} {data}: {e:#}"));
+            None
+        }
     }
 }

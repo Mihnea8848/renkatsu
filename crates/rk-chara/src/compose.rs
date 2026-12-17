@@ -31,7 +31,7 @@ fn rgb(c: Rgba) -> [f32; 3] {
 
 /// sRGB to linear for one channel. The game renders in linear colour space,
 /// so Unity hands colours and sRGB textures to shaders this way.
-fn to_linear(x: f32) -> f32 {
+pub(crate) fn to_linear(x: f32) -> f32 {
     if x <= 0.04045 {
         x / 12.92
     } else {
@@ -40,7 +40,7 @@ fn to_linear(x: f32) -> f32 {
 }
 
 /// Linear to sRGB for one channel: how an sRGB render target stores a value.
-fn to_srgb(x: f32) -> f32 {
+pub(crate) fn to_srgb(x: f32) -> f32 {
     if x <= 0.0031308 {
         x * 12.92
     } else {
@@ -63,7 +63,7 @@ fn linear_rgb(img: &Image, c: Rgba) -> [f32; 3] {
 }
 
 /// A sample as the shader sees it: `sample` with the colour channels decoded.
-fn sample_linear(img: &Image, u: f32, v: f32) -> Rgba {
+pub(crate) fn sample_linear(img: &Image, u: f32, v: f32) -> Rgba {
     let t = sample(img, u, v);
     let c = linear_rgb(img, t);
     [c[0], c[1], c[2], t[3]]
@@ -176,7 +176,7 @@ impl<'a> Decal<'a> {
     }
 }
 
-fn render(width: u32, height: u32, name: &str, pixel: impl Fn([f32; 2]) -> Rgba + Sync) -> Image {
+pub(crate) fn render(width: u32, height: u32, name: &str, pixel: impl Fn([f32; 2]) -> Rgba + Sync) -> Image {
     let mut rgba = vec![0u8; (width * height * 4) as usize];
     rgba.par_chunks_mut((width * 4) as usize)
         .enumerate()

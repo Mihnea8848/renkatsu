@@ -13,7 +13,18 @@ pub enum AicomiCmd {
     /// What a card holds and which items of the install it names. A card is
     /// a file or a preset character of the game by name
     /// (`ill_Default_Female` is the character maker's).
-    Card { card: String },
+    Card {
+        card: String,
+        /// Print every block of the card as text.
+        #[arg(long)]
+        dump: bool,
+    },
+    /// Build a card's character and compare each material's values with the
+    /// ones the game set, from a capture's `.dump.json` (`renderers`).
+    Materials { card: String, dump: PathBuf },
+    /// Print the rows of an item list, by category number
+    /// (`ChaListDefine.CategoryNo`), each value under its key number.
+    List { category: i32 },
     /// Build a card's character and compare its bones with the capture
     /// plugin's dump of the game's (`<name>.shapes.json`, `card_bones`).
     Bones { card: String, dump: PathBuf },
@@ -48,8 +59,35 @@ pub fn open() -> Result<Install> {
 pub fn run(cmd: AicomiCmd) -> Result<()> {
     let install = open()?;
     match cmd {
-        AicomiCmd::Card { card } => {
+        AicomiCmd::Materials { card, dump } => materials(&install, &card, &dump)?,
+        AicomiCmd::List { category } => {
+            let rows = install.lists.categories.get(&category).context("no such category")?;
+            let mut ids: Vec<_> = rows.keys().copied().collect();
+            ids.sort();
+            for id in ids {
+                let mut values: Vec<_> = rows[&id].values.iter().collect();
+                values.sort();
+                let line: Vec<String> = values.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                println!("{}", line.join(" "));
+            }
+        }
+        AicomiCmd::Card { card, dump } => {
             let c = install.card(&card)?;
+            if dump {
+                println!("face: {}", c.face);
+                println!("body: {}", c.body);
+                for (i, o) in c.coordinates.iter().enumerate() {
+                    println!("outfit {i} clothes: {}", o.clothes);
+                    println!("outfit {i} accessory: {}", o.accessory);
+                    println!("outfit {i} face makeup: {}", o.face_makeup);
+                    println!("outfit {i} hair: {}", o.hair);
+                    println!("outfit {i} body makeup: {}", o.body_makeup);
+                }
+                println!("parameter: {}", c.parameter);
+                println!("status: {}", c.status);
+                println!("graphic: {}", c.graphic);
+                return Ok(());
+            }
             println!(
                 "blocks: {}",
                 c.blocks.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", ")
@@ -161,6 +199,85 @@ pub fn run(cmd: AicomiCmd) -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// Compares the materials of the built character with a capture's dump,
+/// property by property, and prints what differs. Colours and vectors
+/// within 0.002, floats within 0.001; a texture by its name.
+fn materials(install: &Install, card: &str, dump: &std::path::Path) -> Result<()> {
+    let c = install.card(card)?;
+    let built = aicomi::build(install, &c, &Default::default())?;
+    let d: serde_json::Value = serde_json::from_slice(&std::fs::read(dump)?)?;
+    let (mut same, mut differ) = (0, 0);
+    for r in d["renderers"].as_array().context("renderers")? {
+        let path = r["path"].as_str().unwrap_or("");
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let Some(ours) = built.scene.renderers.iter().find(|x| x.name == name) else {
+            if r["enabled"].as_bool() == Some(true) && r["active"].as_bool() == Some(true) {
+                println!("{name}: not built");
+            }
+            continue;
+        };
+        if !ours.enabled {
+            continue;
+        }
+        for (i, gm) in r["materials"].as_array().into_iter().flatten().enumerate() {
+            let Some(m) = ours.materials.get(i) else { continue };
+            let shader = gm["shader"].as_str().unwrap_or("");
+            if m.shader != shader {
+                println!("{name}: shader {} for {shader}", m.shader);
+            }
+            let queue = gm["queue"].as_i64().unwrap_or(0) as i32;
+            if m.render_queue != queue {
+                println!("{name}: queue {} for {queue}", m.render_queue);
+                differ += 1;
+            }
+            for (key, v) in gm["props"].as_object().into_iter().flatten() {
+                let line = match v {
+                    serde_json::Value::Number(n) => {
+                        let want = n.as_f64().unwrap_or(0.0) as f32;
+                        match m.floats.get(key) {
+                            Some(have) if (have - want).abs() <= 1e-3 => None,
+                            Some(have) => Some(format!("{have} for {want}")),
+                            None => Some(format!("unset for {want}")),
+                        }
+                    }
+                    serde_json::Value::Array(a) => {
+                        let want: Vec<f32> = a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect();
+                        match m.colors.get(key) {
+                            Some(have) if have.iter().zip(&want).all(|(a, b)| (a - b).abs() <= 2e-3) => None,
+                            Some(have) => Some(format!("{have:?} for {want:?}")),
+                            None => Some(format!("unset for {want:?}")),
+                        }
+                    }
+                    serde_json::Value::String(t) => {
+                        // "name WxH" or "name WxH st a,b,c,d"; a texture the
+                        // game made has no name.
+                        let want = t.split(' ').next().unwrap_or("");
+                        match m.textures.get(key) {
+                            Some(have) if have.image.name == want || want.is_empty() => None,
+                            Some(have) => Some(format!("texture {} for {want}", have.image.name)),
+                            None => Some(format!("no texture for {t}")),
+                        }
+                    }
+                    serde_json::Value::Null => m
+                        .textures
+                        .get(key)
+                        .map(|have| format!("texture {} for none", have.image.name)),
+                    _ => None,
+                };
+                match line {
+                    Some(l) => {
+                        differ += 1;
+                        println!("{name} [{}] {key}: {l}", m.name);
+                    }
+                    None => same += 1,
+                }
+            }
+        }
+    }
+    println!("{same} values equal, {differ} differ");
     Ok(())
 }
 
