@@ -78,6 +78,20 @@ pub enum Interaction {
     /// A pause, until a click or for `seconds`. Reply with
     /// [`Reply::Continue`].
     Pause { seconds: Option<f64> },
+    /// `timeline wait`: reply with [`Reply::Continue`] when the wait is
+    /// over, or on a click, which skips the Timeline to where the wait
+    /// ends.
+    Timeline { until: TimelineWait },
+}
+
+/// What a `timeline wait` waits for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TimelineWait {
+    /// The playing section's end.
+    End,
+    Seconds(f64),
+    /// The clock reaching this marker.
+    Marker(String),
 }
 
 /// What the story sends the host.
@@ -256,7 +270,21 @@ fn push_command(command: Command) {
 
 /// The Renkatsu statements that change the stage so far.
 const STAGE_STATEMENTS: &[&str] = &[
-    "clothes", "pose", "animate", "face", "look", "shot", "light", "door", "prop", "map time",
+    "clothes",
+    "pose",
+    "animate",
+    "face",
+    "look",
+    "shot",
+    "light",
+    "door",
+    "prop",
+    "map time",
+    "timeline play",
+    "timeline wait",
+    "timeline loop",
+    "timeline stop",
+    "timeline seek",
 ];
 
 /// Whether a statement's layer is the one 3D characters and scenes are on.
@@ -413,6 +441,24 @@ pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
             |args: &Bound<'_, PyTuple>, _| -> PyResult<()> {
                 let seconds: Option<f64> = args.get_item(0)?.extract()?;
                 interact(args.py(), Interaction::Pause { seconds }, &args.get_item(1)?)?;
+                Ok(())
+            },
+        )?,
+    )?;
+    module.add(
+        "timeline_wait",
+        PyCFunction::new_closure(
+            py,
+            Some(c"timeline_wait"),
+            None,
+            |args: &Bound<'_, PyTuple>, _| -> PyResult<()> {
+                let kind: String = args.get_item(0)?.extract()?;
+                let until = match kind.as_str() {
+                    "end" => TimelineWait::End,
+                    "seconds" => TimelineWait::Seconds(args.get_item(1)?.extract()?),
+                    _ => TimelineWait::Marker(args.get_item(1)?.extract()?),
+                };
+                interact(args.py(), Interaction::Timeline { until }, &args.get_item(2)?)?;
                 Ok(())
             },
         )?,
@@ -900,7 +946,10 @@ impl Runner {
         })?;
         let values = serde_json::from_str(&json).unwrap_or(serde_json::Value::Null);
         self.command_with(id, name, values);
-        Ok(())
+        self.rt.with(&loc.file, loc.line, |py| {
+            self.rt.renpy(py)?.getattr("_stage_wait")?.call0()?;
+            Ok(())
+        })
     }
 
     /// A parsed statement's value in Python, its expressions evaluated.

@@ -122,8 +122,12 @@ pub struct Prop {
 /// The Timeline section the story plays.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct TimelinePlay {
+    /// The marker it plays from.
     pub section: String,
+    /// The marker it stops at, or None for the next one.
+    pub to: Option<String>,
     pub looping: bool,
+    /// False once it ended or was stopped with `hold`.
     pub playing: bool,
 }
 

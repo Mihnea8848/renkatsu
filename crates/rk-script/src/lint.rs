@@ -152,6 +152,7 @@ pub(crate) fn check(u: &UserStatement, actors: &Actors, names: Option<&ProjectNa
         }
         "timeline loop" => want("from", "Timeline marker", &names.markers),
         "timeline seek" => want("marker", "Timeline marker", &names.markers),
+        "timeline wait" => want("until", "Timeline marker", &names.markers),
         "actor" => {
             if let Some(Value::Dict(attributes)) = p.get("attributes") {
                 for (_, a) in attributes.iter().filter(|(_, a)| text(a.get("kind")) == Some("pose")) {

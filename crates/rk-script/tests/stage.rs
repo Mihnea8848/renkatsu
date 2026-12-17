@@ -26,7 +26,7 @@ const STORY: &str = r#"label start:
     $ _stage.doors["Hall door"] = True
     $ _stage.props["Vase"] = (False, None)
     $ _stage.map_time = "evening"
-    $ _stage.timeline = ("enter", False, True)
+    $ _stage.timeline = ("enter", None, False, True)
     "Two."
 "#;
 
@@ -105,6 +105,7 @@ fn at_two() -> Stage {
     stage.map_time = Some(MapTime::Evening);
     stage.timeline = Some(TimelinePlay {
         section: "enter".into(),
+        to: None,
         looping: false,
         playing: true,
     });
@@ -495,4 +496,108 @@ fn world_statements_check_their_values() {
     for (body, want) in cases {
         assert_eq!(last_stage(body).unwrap_err(), want, "{body}");
     }
+}
+
+/// Each interaction with the Timeline as the host gets it.
+fn timeline(body: &str, replies: &[Reply]) -> Result<Vec<String>, String> {
+    let src = format!("label start:\n{body}");
+    let script = Script::load([("game/script.rks", src.as_str())], &Registry::renkatsu());
+    assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
+    let story = Story::start(Arc::new(script), &Trusted::assume("tests"), StoryOptions::default());
+    let mut replies = replies.iter().cloned();
+    let mut out = Vec::new();
+    while let Some(event) = story.next_event() {
+        match event {
+            Event::Interact { stage, interaction, .. } => {
+                let what = match interaction {
+                    rk_script::Interaction::Say { what, .. } => what,
+                    rk_script::Interaction::Timeline { until } => format!("wait {until:?}"),
+                    i => format!("{i:?}"),
+                };
+                let t = match &stage.timeline {
+                    None => "-".to_string(),
+                    Some(t) => format!(
+                        "{}{}{}{}",
+                        t.section,
+                        t.to.as_ref().map_or(String::new(), |to| format!(" to {to}")),
+                        if t.looping { " loop" } else { "" },
+                        if t.playing { " playing" } else { " held" },
+                    ),
+                };
+                out.push(format!("{what} | {t}"));
+                story.reply(replies.next().unwrap_or(Reply::Continue));
+            }
+            Event::Ended { .. } => break,
+            Event::Failed { error, .. } => return Err(error.message),
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+#[test]
+fn timeline_statements_play_and_wait() {
+    let body = r#"    timeline play "enter" to "kiss"
+    "One."
+    timeline wait
+    "Two."
+    timeline loop "idle"
+    timeline wait "blink"
+    timeline wait 1.5
+    timeline play "kiss" wait
+    "Three."
+    timeline loop "idle"
+    timeline stop
+    timeline seek "after"
+    "Four."
+    timeline stop rest
+    timeline wait
+    "Five."
+"#;
+    assert_eq!(
+        timeline(body, &[]).unwrap(),
+        [
+            "One. | enter to kiss playing",
+            "wait End | enter to kiss playing",
+            // Waiting for the end leaves it ended.
+            "Two. | enter to kiss held",
+            "wait Marker(\"blink\") | idle loop playing",
+            "wait Seconds(1.5) | idle loop playing",
+            "wait End | kiss playing",
+            "Three. | kiss held",
+            "Four. | after loop held",
+            // Nothing plays, so there is nothing to wait for.
+            "Five. | -",
+        ]
+    );
+}
+
+#[test]
+fn rollback_to_a_wait_plays_the_section_again() {
+    let body = "    timeline play \"enter\"\n    timeline wait\n    \"One.\"\n";
+    assert_eq!(
+        timeline(body, &[Reply::Continue, Reply::Rollback]).unwrap(),
+        [
+            "wait End | enter playing",
+            "One. | enter held",
+            "wait End | enter playing",
+            "One. | enter held",
+        ]
+    );
+}
+
+#[test]
+fn timeline_waits_that_never_end_stop_the_story() {
+    assert_eq!(
+        timeline("    timeline loop \"idle\"\n    timeline wait\n", &[]).unwrap_err(),
+        "Exception: A looping section does not end. Wait for seconds or a marker."
+    );
+    assert_eq!(
+        timeline("    timeline wait \"kiss\"\n", &[]).unwrap_err(),
+        "Exception: No section plays, so the marker 'kiss' is never reached."
+    );
+    assert_eq!(
+        timeline("    timeline wait -1\n", &[]).unwrap_err(),
+        "ValueError: timeline wait can not wait below 0 seconds."
+    );
 }

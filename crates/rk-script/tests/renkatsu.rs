@@ -85,8 +85,8 @@ fn each_statement_parses_its_arguments() {
             "timeline play \"enter\" to \"kiss\" wait",
             "{from=\"enter\" to=\"kiss\" wait=true}",
         ),
-        ("timeline wait", "{seconds=None}"),
-        ("timeline wait 2.0", "{seconds=2.0}"),
+        ("timeline wait", "{until=None}"),
+        ("timeline wait 2.0", "{until=2.0}"),
         ("timeline loop \"idle\"", "{from=\"idle\" loop=true}"),
         ("timeline stop rest", "{then=rest}"),
         ("timeline stop", "{then=hold}"),
@@ -227,5 +227,18 @@ fn lint_checks_scenes_and_show_attributes() {
             "9: The project has no scene or image named 'roof'.",
             "11: The actor sumire has no attribute 'stand'."
         ]
+    );
+}
+
+#[test]
+fn lint_checks_markers_waited_for() {
+    let names = ProjectNames {
+        markers: ["enter".to_string()].into(),
+        ..Default::default()
+    };
+    let src = "label start:\n    timeline play \"enter\"\n    timeline wait \"enter\"\n    timeline wait \"blink\"\n    timeline wait 2\n";
+    assert_eq!(
+        lint(src, Some(&names)),
+        ["4: The project has no Timeline marker named 'blink'."]
     );
 }

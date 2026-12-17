@@ -162,7 +162,8 @@ class Stage(RevertableObject):
         # Prop name to (shown, place or None).
         self.props = RevertableDict()
         self.map_time = None
-        # (section, looping, playing) of the Timeline, or None.
+        # (section, to, looping, playing): the Timeline from the marker
+        # `section` to the marker `to` (None for the next one), or None.
         self.timeline = None
         # Attributes say lines gave actors not on stage, for their next
         # show, as Ren'Py keeps them (predict_show with show=False).
@@ -193,7 +194,7 @@ class Stage(RevertableObject):
             "doors": dict(self.doors),
             "props": { k : { "shown": shown, "at": at } for k, (shown, at) in self.props.items() },
             "map_time": self.map_time,
-            "timeline": None if self.timeline is None else dict(zip(("section", "looping", "playing"), self.timeline)),
+            "timeline": None if self.timeline is None else dict(zip(("section", "to", "looping", "playing"), self.timeline)),
         }
 
 
@@ -380,7 +381,69 @@ def map_time(stage, f):
     stage.map_time = f["time"]
 
 
+def timeline_play(stage, f):
+    to = name(f["to"], "marker") if "to" in f else None
+    stage.timeline = (name(f["from"], "marker"), to, bool(f.get("loop")), True)
+
+
+def timeline_stop(stage, f):
+    if f["then"] == "rest" or stage.timeline is None:
+        stage.timeline = None
+    else:
+        section, to, looping, _ = stage.timeline
+        stage.timeline = (section, to, looping, False)
+
+
+def timeline_seek(stage, f):
+    marker = name(f["marker"], "marker")
+    _, to, looping, playing = stage.timeline or (None, None, False, False)
+    stage.timeline = (marker, to, looping, playing)
+
+
+def timeline_wait(stage, f):
+    until = f["until"]
+    if until is None:
+        if stage.timeline is not None and stage.timeline[2] and stage.timeline[3]:
+            raise Exception("A looping section does not end. Wait for seconds or a marker.")
+    elif isinstance(until, str):
+        if stage.timeline is None or not stage.timeline[3]:
+            raise Exception("No section plays, so the marker %r is never reached." % until)
+    elif number(until, "timeline wait") < 0:
+        raise ValueError("timeline wait can not wait below 0 seconds.")
+
+
+def wait_after(stage, name, f):
+    """What a statement waits for after it ran: ("end", None), ("seconds",
+    s), ("marker", m), or None."""
+
+    if name == "timeline play" and f.get("wait"):
+        f = { "until": None }
+    elif name != "timeline wait":
+        return None
+    until = f["until"]
+    if until is None:
+        if stage.timeline is None or not stage.timeline[3]:
+            return None
+        return ("end", None)
+    if isinstance(until, str):
+        return ("marker", until)
+    return ("seconds", float(until))
+
+
+def waited(stage, kind):
+    """After a wait for a section's end, the section has ended."""
+
+    if kind == "end" and stage.timeline is not None:
+        section, to, looping, _ = stage.timeline
+        stage.timeline = (section, to, looping, False)
+
+
 STATEMENTS = {
+    "timeline play": timeline_play,
+    "timeline loop": timeline_play,
+    "timeline stop": timeline_stop,
+    "timeline seek": timeline_seek,
+    "timeline wait": timeline_wait,
     "shot": shot,
     "light": light,
     "door": door,

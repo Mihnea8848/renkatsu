@@ -294,14 +294,15 @@ fn parse_timeline_play(l: &mut Lexer<'_>) -> PResult<Value> {
     Ok(with_options(vec![("from", from)], options))
 }
 
-/// `timeline wait`, `timeline wait 2.0`.
+/// `timeline wait`, `timeline wait 2.0`, `timeline wait "kiss"`: to the
+/// section's end, for seconds, or to a marker.
 fn parse_timeline_wait(l: &mut Lexer<'_>) -> PResult<Value> {
     let seconds = match l.simple_expression(false, true, false)? {
         Some(e) => Value::Expr(e),
         None => Value::None,
     };
     l.expect_eol()?;
-    Ok(dict(vec![("seconds", seconds)]))
+    Ok(dict(vec![("until", seconds)]))
 }
 
 /// `timeline loop "idle"`.

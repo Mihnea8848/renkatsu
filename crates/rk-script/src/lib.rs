@@ -40,7 +40,7 @@ pub use lexer::{Lexer, PyExpr};
 pub use lint::ProjectNames;
 pub use parser::{parse_file, ParsedFile};
 pub use py::{PyError, PyFailure, PyRuntime};
-pub use runtime::{Command, Event, Interaction, LoadFallback, Properties, Reply, Story, StoryOptions};
+pub use runtime::{Command, Event, Interaction, LoadFallback, Properties, Reply, Story, StoryOptions, TimelineWait};
 pub use save::{SaveFile, SaveMeta};
 pub use script::Script;
 pub use source::{Diagnostic, Span};

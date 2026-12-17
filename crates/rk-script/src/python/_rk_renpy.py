@@ -52,6 +52,8 @@ class _Context(object):
         self.scenes = set()
         # The say attributes of the line about to be said, and its `@`
         # ones.
+        # What the last stage statement waits for, from wait_after.
+        self.stage_wait = None
         self.say_attributes = None
         self.temporary_attributes = None
         self.rng = _rk_revertable.DetRandom()
@@ -314,7 +316,25 @@ def _stage_scene(words, path):
 
 
 def _stage_statement(name, fields):
-    return _rk_stage.statement(_context().store._stage, name, fields)
+    context = _context()
+    stage = context.store._stage
+    json = _rk_stage.statement(stage, name, fields)
+    context.stage_wait = _rk_stage.wait_after(stage, name, fields)
+    return json
+
+
+def _stage_wait():
+    """The wait the last stage statement asked for, an interaction: the
+    host replies when it is over, or on a click, which skips to its end."""
+
+    context = _context()
+    wait, context.stage_wait = context.stage_wait, None
+    if wait is None:
+        return
+    kind, value = wait
+    _rk_host.timeline_wait(kind, value, roll_forward_info())
+    _interacted(True, keep_rollback=True, hard=(kind != "seconds"))
+    _rk_stage.waited(context.store._stage, kind)
 
 
 def _set_say_attributes(attributes, temporary):
