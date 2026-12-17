@@ -26,10 +26,11 @@ pub struct Install {
     pub lists: lists::Lists,
 }
 
-/// `RENKATSU_AICOMI_DIR`, else `~/Games/Aicomi`.
+/// The AiComi install: the one chosen (`rk_core::aicomi_dir`), else
+/// `~/Games/Aicomi`.
 pub fn default_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("RENKATSU_AICOMI_DIR") {
-        return PathBuf::from(dir);
+    if let Some(dir) = rk_core::aicomi_dir() {
+        return dir;
     }
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
@@ -37,23 +38,16 @@ pub fn default_dir() -> PathBuf {
     PathBuf::from(home).join("Games").join("Aicomi")
 }
 
-/// AiComi's base-game character content built into Renkatsu, as a folder
-/// with the game's `lib` layout: `aicomi` in `RENKATSU_CONTENT_DIR` when it
-/// is set, else in the `content` folder beside the programs. `None` when it
-/// is not there.
-pub fn builtin_dir() -> Option<PathBuf> {
-    let content = match std::env::var_os("RENKATSU_CONTENT_DIR") {
-        Some(dir) => PathBuf::from(dir),
-        None => std::env::current_exe().ok()?.parent()?.join("content"),
-    };
-    let dir = content.join("aicomi");
-    dir.join("lib").is_dir().then_some(dir)
+static SHARED: std::sync::Mutex<Option<std::sync::Arc<Install>>> = std::sync::Mutex::new(None);
+
+/// Forgets the shared install, after the AiComi folder was chosen anew.
+pub fn forget_shared() {
+    *SHARED.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// The install `Install::find` opens, opened once and shared: opening
 /// indexes every bundle and reads the item lists, which takes seconds.
 pub fn shared() -> Result<std::sync::Arc<Install>> {
-    static SHARED: std::sync::Mutex<Option<std::sync::Arc<Install>>> = std::sync::Mutex::new(None);
     let mut slot = SHARED.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(install) = slot.as_ref() {
         return Ok(install.clone());
@@ -77,7 +71,7 @@ impl Install {
         if game.join("lib").is_dir() {
             return Self::open(&game).with_context(|| format!("opening AiComi at {}", game.display()));
         }
-        match builtin_dir() {
+        match rk_core::builtin_aicomi() {
             Some(dir) => {
                 Self::open(&dir).with_context(|| format!("opening the built-in AiComi content at {}", dir.display()))
             }

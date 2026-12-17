@@ -29,6 +29,19 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
             }
         });
         ui.add_space(8.0);
+        ui.label(RichText::new("AiComi").font(k.bold(k.d.text)).color(t.text_bright));
+        ui.add_space(4.0);
+        let aicomi = rk_core::aicomi_dir();
+        ui.horizontal(|ui| {
+            match &aicomi {
+                Some(dir) => ui.label(dir.display().to_string()),
+                None => ui.label(RichText::new("No folder chosen").color(t.text_dim)),
+            };
+            if ui.button("Browse").clicked() {
+                st.pick(crate::dialogs::Pick::AicomiFolder, aicomi.clone(), ui.ctx());
+            }
+        });
+        ui.add_space(8.0);
         ui.label(RichText::new("Start").font(k.bold(k.d.text)).color(t.text_bright));
         ui.add_space(4.0);
         ui.checkbox(

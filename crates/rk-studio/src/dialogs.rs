@@ -114,6 +114,8 @@ pub enum Pick {
     Icon,
     /// The user's Koikatsu install.
     GameFolder,
+    /// The user's AiComi install.
+    AicomiFolder,
     /// A package file to install.
     Package,
     /// An animation file or a zipmod to import animations from.
@@ -146,6 +148,7 @@ impl Picker {
                 Pick::Folder => "Project location",
                 Pick::Icon => "Project icon",
                 Pick::GameFolder => "Koikatsu folder",
+                Pick::AicomiFolder => "AiComi folder",
                 Pick::Package => "Install package",
                 Pick::Animation => "Import animations",
                 Pick::Map => "Import map",
@@ -162,7 +165,7 @@ impl Picker {
                 Pick::Project => dialog
                     .add_filter("Renkatsu projects", &[crate::project::EXTENSION])
                     .pick_file(),
-                Pick::Folder | Pick::GameFolder => dialog.pick_folder(),
+                Pick::Folder | Pick::GameFolder | Pick::AicomiFolder => dialog.pick_folder(),
                 Pick::Icon => dialog.add_filter("PNG pictures", &["png"]).pick_file(),
                 Pick::Animation => dialog
                     .add_filter(

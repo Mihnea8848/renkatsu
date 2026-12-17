@@ -1623,6 +1623,21 @@ impl State {
                     (Err(e), None) => self.log.error(format!("The icon could not be set: {e:#}")),
                 }
             }
+            Pick::AicomiFolder => match rk_core::save_aicomi_dir(&path) {
+                Ok(()) => {
+                    self.log
+                        .info(format!("AiComi cards are read from {} now", path.display()));
+                    rk_chara::aicomi::forget_shared();
+                    if let Some(selector) = &mut self.selector {
+                        selector.aicomi = Some(path);
+                        selector.problem = None;
+                    }
+                }
+                Err(e) => match &mut self.selector {
+                    Some(selector) => selector.problem = Some(format!("{e:#}")),
+                    None => self.log.error(format!("{e:#}")),
+                },
+            },
             Pick::GameFolder => match rk_core::Config::save_user(&path) {
                 Ok(cfg) => {
                     self.log
