@@ -22,14 +22,19 @@ use rk_unityfs::{class, Bundle, SerializedFile, UValue};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// The version of the Starter Content packages this build makes.
-const STARTER_VERSION: &str = "1.1.0";
+/// The version of Starter Content: Characters & Clothing this build makes.
+const STARTER_VERSION: &str = "2.0.0";
+/// The version of the built-in Koikatsu content this build makes.
+const BUILTIN_VERSION: &str = "1.0.0";
 /// The version of Starter Content: Animations & Poses this build makes.
 const POSES_VERSION: &str = "1.1.0";
 /// The version of Starter Content: Maps this build makes.
 const MAPS_VERSION: &str = "1.0.0";
 /// The release the packages are uploaded to, apart from the app's own.
 const RELEASE: &str = "https://github.com/Mihnea8848/renkatsu/releases/download/starter-content-1";
+/// The release the built-in content is uploaded to, which the release
+/// workflow fetches it from to put it into the app's downloads.
+const BUILTIN_RELEASE: &str = "https://github.com/Mihnea8848/renkatsu/releases/download/koikatsu-content-1";
 /// GitHub takes release files under 2 GB; parts stay well below.
 const PART_SIZE: u64 = 1900 * 1024 * 1024;
 
@@ -70,7 +75,7 @@ pub fn official(lists: &[BundleList]) -> BTreeMap<String, String> {
     out
 }
 
-/// What Starter Content: Characters & Clothing is made of: every part a character
+/// What the Koikatsu content built into Renkatsu is made of: every part a character
 /// wears or is made of, the lists that name the parts, the shape tables,
 /// and CharaStudio's colour filters (the sheets in `studio/info` and the
 /// tables in `studio/filter`), without which the CharaStudio look has no
@@ -288,6 +293,12 @@ fn on_disk(abdata: &Path) -> BTreeMap<String, PathBuf> {
 /// the game's bundles it asks for.
 struct Starter {
     id: &'static str,
+    /// `starter-content`, or `built-in-content` for what the app carries.
+    kind: &'static str,
+    /// The release the files are uploaded to.
+    release: &'static str,
+    /// The list in the repository the entry goes in.
+    list: &'static str,
     name: &'static str,
     version: &'static str,
     /// What the package holds, for its own manifest.
@@ -305,18 +316,22 @@ struct Starter {
 }
 
 /// Builds Starter Content: Characters & Clothing from the configured Koikatsu
-/// install into `out`, or only says what it would hold.
+/// install into `out`, or only says what it would hold. It holds the
+/// game's own characters as cards; what they are made of is built into
+/// Renkatsu (see [`builtin`]).
 pub fn starter_characters(out: &Path, list_only: bool, part_size: Option<u64>) -> Result<()> {
     starter(
         &Starter {
             id: rk_packages::STARTER_CHARACTERS,
+            kind: STARTER_KIND,
+            release: RELEASE,
+            list: PACKAGES_LIST,
             name: "Starter Content: Characters & Clothing",
             version: STARTER_VERSION,
-            description: "Koikatsu's own bodies, faces, hair, clothes and accessories, with its updates and add-ons, \
-                          and its default characters.",
-            gives: "Characters made of these are built without a Koikatsu install.",
+            description: "Koikatsu's default characters, the maker's presets and the story's characters, as cards.",
+            gives: "New projects start with Renkatsu-Chan without a Koikatsu install.",
             part: "a character part",
-            want: character_part,
+            want: |_| false,
             cards: true,
             poses: false,
         },
@@ -332,6 +347,9 @@ pub fn starter_poses(out: &Path, list_only: bool, part_size: Option<u64>) -> Res
     starter(
         &Starter {
             id: rk_packages::STARTER_POSES,
+            kind: STARTER_KIND,
+            release: RELEASE,
+            list: PACKAGES_LIST,
             name: "Starter Content: Animations & Poses",
             version: POSES_VERSION,
             description: "CharaStudio's poses and animations for standing, sitting, talking, walking, dancing \
@@ -354,6 +372,9 @@ pub fn starter_maps(out: &Path, list_only: bool, part_size: Option<u64>) -> Resu
     starter(
         &Starter {
             id: rk_packages::STARTER_MAPS,
+            kind: STARTER_KIND,
+            release: RELEASE,
+            list: PACKAGES_LIST,
             name: "Starter Content: Maps",
             version: MAPS_VERSION,
             description:
@@ -369,6 +390,74 @@ pub fn starter_maps(out: &Path, list_only: bool, part_size: Option<u64>) -> Resu
         list_only,
         part_size,
     )
+}
+
+const STARTER_KIND: &str = "starter-content";
+const PACKAGES_LIST: &str = "crates/rk-packages/packages.toml";
+
+/// Builds the Koikatsu content built into Renkatsu from the configured
+/// install into `out`, or only says what it would hold: the game's own
+/// bodies, faces, hair, clothes and accessories, with its updates and
+/// add-ons, without mods and without cards. The release workflow puts it
+/// into every download of the app with `rk package fetch-builtin`.
+pub fn builtin(out: &Path, list_only: bool, part_size: Option<u64>) -> Result<()> {
+    starter(
+        &Starter {
+            id: rk_core::BUILTIN_KOIKATSU,
+            kind: rk_packages::BUILTIN_KIND,
+            release: BUILTIN_RELEASE,
+            list: "crates/rk-packages/builtin.toml",
+            name: "Koikatsu",
+            version: BUILTIN_VERSION,
+            description: "Koikatsu's own bodies, faces, hair, clothes and accessories, with its updates and add-ons.",
+            gives: "Characters made of these are built without a Koikatsu install.",
+            part: "a character part",
+            want: character_part,
+            cards: false,
+            poses: false,
+        },
+        out,
+        list_only,
+        part_size,
+    )
+}
+
+/// Downloads the content built into Renkatsu, as `builtin.toml` names it,
+/// or installs it from `archive`, into the folder `dir`: what the release
+/// workflow puts beside the programs as `content`.
+pub fn fetch_builtin(dir: &Path, archive: Option<&Path>) -> Result<()> {
+    let store = Store::at(dir);
+    let installed = match archive {
+        Some(archive) => store.install(archive, &Task::new())?,
+        None => {
+            let known = rk_packages::builtin()
+                .into_iter()
+                .find(|k| k.id == rk_core::BUILTIN_KOIKATSU)
+                .context("crates/rk-packages/builtin.toml names no built-in Koikatsu content")?;
+            println!(
+                "downloading {} {}, {}",
+                known.name,
+                known.version,
+                size_text(known.size())
+            );
+            rk_packages::download::fetch(&known, &store, &Task::new())?
+        }
+    };
+    ensure!(
+        installed.manifest.kind == rk_packages::BUILTIN_KIND,
+        "{} is a {}, not built-in content",
+        installed.manifest.id,
+        installed.manifest.kind
+    );
+    let _ = std::fs::remove_dir(store.downloads());
+    println!(
+        "{} {} is in {} ({})",
+        installed.manifest.name,
+        installed.manifest.version,
+        installed.dir.display(),
+        size_text(installed.size())
+    );
+    Ok(())
 }
 
 /// The animations CharaStudio's sheets list in the chosen bundles, as the
@@ -458,7 +547,7 @@ fn starter(spec: &Starter, out: &Path, list_only: bool, part_size: Option<u64>) 
         id: spec.id.to_owned(),
         name: spec.name.to_owned(),
         version: spec.version.to_owned(),
-        kind: "starter-content".to_owned(),
+        kind: spec.kind.to_owned(),
         description: spec.description.to_owned(),
         requires_renkatsu: rk_packages::APP_VERSION.to_owned(),
         source: "Koikatsu by Illusion: the official game data, without mods or voices".to_owned(),
@@ -503,10 +592,15 @@ fn starter(spec: &Starter, out: &Path, list_only: bool, part_size: Option<u64>) 
             cards += 1;
         }
     }
-    manifest
-        .contents
-        .insert("bundles".to_owned(), selection.take.len() as u64);
-    let mut holds = format!("{} bundles", selection.take.len());
+    if !selection.take.is_empty() {
+        manifest
+            .contents
+            .insert("bundles".to_owned(), selection.take.len() as u64);
+    }
+    let mut holds = match selection.take.len() {
+        0 => "no bundles".to_owned(),
+        n => format!("{n} bundles"),
+    };
     if spec.id == rk_packages::STARTER_MAPS {
         let scenes = selection.take.iter().filter(|p| p.starts_with("map/scene/")).count();
         manifest.contents.insert("maps".to_owned(), scenes as u64);
@@ -574,7 +668,7 @@ fn starter(spec: &Starter, out: &Path, list_only: bool, part_size: Option<u64>) 
         let name = part.file_name().unwrap_or_default().to_string_lossy();
         println!("  {}  {}", part.display(), size_text(size));
         known.parts.push(Part {
-            url: format!("{RELEASE}/{name}"),
+            url: format!("{}/{name}", spec.release),
             size,
             sha256,
         });
@@ -582,7 +676,10 @@ fn starter(spec: &Starter, out: &Path, list_only: bool, part_size: Option<u64>) 
     if parts.len() > 1 {
         println!("cut into {} parts to stay under GitHub's 2 GB a file", parts.len());
     }
-    println!("\nUpload the files above to the release, and put this in crates/rk-packages/packages.toml:\n");
+    println!(
+        "\nUpload the files above to the release, and put this in {}:\n",
+        spec.list
+    );
     println!("{}", rk_packages::index::to_text(&[known])?);
     Ok(())
 }
@@ -626,6 +723,18 @@ pub fn download(id: &str) -> Result<()> {
 
 /// Lists the installed packages and the ones that can be downloaded.
 pub fn list() -> Result<()> {
+    match rk_core::builtin_koikatsu().map(|dir| rk_packages::Installed::read(&dir)) {
+        Some(Ok(content)) => println!(
+            "built in: {} {} in {} ({}, {})",
+            content.manifest.name,
+            content.manifest.version,
+            content.dir.display(),
+            size_text(content.size()),
+            content.manifest.holds()
+        ),
+        Some(Err(e)) => println!("built in: the Koikatsu content cannot be read: {e:#}"),
+        None => println!("built in: none; this copy of Renkatsu carries no Koikatsu content"),
+    }
     let store = Store::user()?;
     println!("packages in {}", store.dir.display());
     let installed = store.installed();

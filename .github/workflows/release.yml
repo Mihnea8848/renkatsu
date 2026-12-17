@@ -4,6 +4,15 @@ name: Release
 # release of that tag, which is published by hand after a look. A push to
 # main, running the workflow by hand, or a pull request that changes the
 # packaging builds the same files as artifacts only.
+#
+# A release carries Koikatsu's vanilla character content in a `content`
+# folder beside the programs. The runner has no game: the content is
+# built from an install with `rk package builtin`, uploaded to a release
+# of its own, named in crates/rk-packages/builtin.toml, and fetched here
+# with `rk package fetch-builtin`. Builds that are not releases go
+# without it, which keeps their artifacts small. Each release also has an
+# update archive of the programs alone, which the app updates itself
+# from; it fetches the content only when its version changes.
 on:
   push:
     tags: ["v*"]
@@ -39,6 +48,18 @@ jobs:
         run: echo "version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "rk-studio") | .version')" >>"$GITHUB_OUTPUT"
       - name: Build
         run: cargo build --release --locked -p rk-studio -p rk-cli -p rk-installer
+      - name: Built-in content
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: target/release/rk package fetch-builtin content
+      - name: Update archive
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist update/content update/LICENSES
+          cp target/release/renkatsu target/release/rk packaging/renkatsu.png LICENSE README.md update/
+          cp LICENSES/* update/LICENSES/
+          cp crates/rk-packages/builtin.toml update/content/
+          (cd update && zip -qr -X "../dist/Renkatsu-$VERSION-linux-x86_64-update.zip" .)
       - name: Installer
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -46,6 +67,7 @@ jobs:
           mkdir -p dist payload/LICENSES
           cp target/release/renkatsu target/release/rk packaging/renkatsu.png LICENSE README.md payload/
           cp LICENSES/* payload/LICENSES/
+          if [ -d content ]; then cp -al content payload/content; cp crates/rk-packages/builtin.toml payload/content/; fi
           (cd payload && zip -qr -X ../payload.zip .)
           target/release/renkatsu-installer --attach payload.zip "dist/Renkatsu-$VERSION-linux-x86_64-installer"
       - name: Portable archive with an install script
@@ -57,6 +79,7 @@ jobs:
           cp target/release/renkatsu target/release/rk packaging/renkatsu.desktop packaging/renkatsu.png \
             packaging/linux/install.sh LICENSE README.md "$name/"
           cp -r LICENSES "$name/"
+          if [ -d content ]; then cp -al content "$name/content"; cp crates/rk-packages/builtin.toml "$name/content/"; fi
           tar -czf "dist/$name.tar.gz" "$name"
       - uses: actions/upload-artifact@v4
         with:
@@ -74,6 +97,23 @@ jobs:
         run: echo "version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "rk-studio") | .version')" >>"$GITHUB_OUTPUT"
       - name: Build
         run: cargo build --release --locked -p rk-studio -p rk-cli
+      - name: Built-in content
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          target\release\rk.exe package fetch-builtin content
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item crates\rk-packages\builtin.toml content\
+      - name: Update archive
+        shell: pwsh
+        run: |
+          $name = "update"
+          New-Item -ItemType Directory -Force "$name\content", dist | Out-Null
+          Copy-Item target\release\renkatsu.exe, target\release\rk.exe, README.md $name
+          Copy-Item LICENSE "$name\LICENSE.txt"
+          Copy-Item -Recurse LICENSES $name
+          Copy-Item crates\rk-packages\builtin.toml "$name\content\"
+          Compress-Archive -Path "$name\*" -DestinationPath "dist\Renkatsu-${{ steps.version.outputs.version }}-windows-x64-update.zip"
       - name: Installer
         shell: pwsh
         run: |
@@ -89,6 +129,7 @@ jobs:
           Copy-Item target\release\renkatsu.exe, target\release\rk.exe, README.md $name
           Copy-Item LICENSE "$name\LICENSE.txt"
           Copy-Item -Recurse LICENSES $name
+          if (Test-Path content) { Copy-Item -Recurse content $name }
           Compress-Archive -Path $name -DestinationPath "dist\$name.zip"
       - uses: actions/upload-artifact@v4
         with:
