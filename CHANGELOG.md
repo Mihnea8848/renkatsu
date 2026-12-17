@@ -2,7 +2,9 @@
 
 Each section is also the text of the matching GitHub release.
 
-## Unreleased
+## 0.4.3 - 2026-12-17
+
+Renkatsu 0.4.3 lets a project hold many scenes, marks the places a game uses with Flags, adds Project Settings and templates, and lays the groundwork for story scripts.
 
 ### Many scenes in a project
 
@@ -19,6 +21,17 @@ Edit, Project Settings sets how the project plays as a game: its version, save f
 ### Templates
 
 A new project starts from a template: Studio scene (the default character and a key light) or Blank (one scene with the key light). File, Add template opens a window listing the templates; Add puts a template's scenes and files in the open project and opens its first scene; files the project has already are kept. Templates of your own go in a `templates` folder beside the settings file: a folder with a `template.toml` naming its scenes and game settings, the files it copies, and an optional `preview.png`.
+
+### Story scripts (groundwork)
+
+The engine for story scripts is in place, with nothing in the editor yet. It reads Ren'Py's script language exactly, plus Renkatsu's own statements, and runs its Python with a real Python 3.12 that ships with Renkatsu. Stories can roll back, roll forward and save, as in Ren'Py, including fixed rollback, and a save made before the script changed still loads. `persistent` data is kept between runs. A project's Python runs only once its folder is trusted, and a save can not run code. Installers and portable archives carry that Python (about 14 MB more), and the Linux portable archive's install script now puts Renkatsu in `~/.local/share/renkatsu/app`, as the installer does.
+
+Stories can now drive the 3D scene. `scene` opens a project scene by name. `show` and `hide` put characters on stage, and their attributes pick an expression, outfit or pose, also from say lines as in Ren'Py. New statements change clothes, pose, animation, face, gaze, camera shot, lights, doors, props, time of day and the Timeline, which a story can wait on. Each has a twin in the `renkatsu` Python module, and `spot("Door")` names a place to stand. Rollback and loads show the scene's state at once. Lint reports names the project does not have.
+
+### Downloads
+
+- Windows: `Renkatsu-0.4.3-windows-x64-setup.exe`, or `Renkatsu-0.4.3-windows-x64-portable.zip`.
+- Linux: `Renkatsu-0.4.3-linux-x86_64-installer` (make it executable with `chmod +x` and run it), or `Renkatsu-0.4.3-linux-x86_64-portable.tar.gz`.
 
 ## 0.4.2 - 2026-12-08
 

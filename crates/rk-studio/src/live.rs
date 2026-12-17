@@ -2607,6 +2607,11 @@ impl Live {
         self.release_ghosts();
     }
 
+    /// Whether a character or the map is still being built.
+    pub fn building(&self) -> bool {
+        !self.pending.is_empty() || self.map.pending.is_some()
+    }
+
     /// Another renderer on the same device with a scene of its own, for a
     /// preview beside the viewport. It waits for its builds.
     pub fn sibling(&self) -> Result<Live> {

@@ -1,0 +1,1410 @@
+// Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+
+//! Running a story. The story runs on its own thread, which owns its
+//! Python store. When it needs the player (a say line, a menu, a pause) it
+//! sends the host one [`Event::Interact`] carrying the [`Command`]s since
+//! the last one, and waits for a [`Reply`]. So the host, which draws the
+//! scene, never waits on Python.
+//!
+//! Statements run as in Ren'Py (renpy/ast.py, renpy/execution.py):
+//!
+//! - At the start, `python early` blocks run in file order, then every
+//!   init block by priority (files in name order, then reading order),
+//!   then the `default` statements, in that order.
+//! - A new game calls `splashscreen` if there is one, then runs `start`.
+//! - `call` keeps where to return to, and starts a new dynamic scope, so
+//!   label parameters and `renpy.dynamic` values go back on return.
+//! - A `return` with no call to return to ends the game.
+//! - A say statement calls its character, `e("...")`, so statements and
+//!   Python end in the same place; `[name]` in the text is interpolated.
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+
+use pyo3::prelude::*;
+use pyo3::types::{PyBytes, PyCFunction, PyDict, PyList, PyModule, PyTuple};
+
+use crate::ast::{Arguments, Loc, NodeId, NodeKind, ParamKind, Signature, UserStatement, Value};
+use crate::ids::StmtId;
+use crate::lexer::PyExpr;
+use crate::py::{rollback_error, stop_error, PyError, PyFailure, PyRuntime};
+use crate::save::{SaveFile, SaveMeta};
+use crate::script::Script;
+use crate::stage::Stage;
+use crate::trust::Trusted;
+
+/// Something the host shows. It is sent with the next interaction.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    /// A line shown without waiting, such as a menu's caption.
+    Say {
+        who: Option<String>,
+        what: String,
+        properties: Properties,
+    },
+    /// A statement for the host to carry out, such as `show`, `play` or a
+    /// Renkatsu statement: its name and its line. `values` are a Renkatsu
+    /// statement's fields, evaluated, such as `{"tag": "sumire", "pose":
+    /// "Sit", "blend": 0.3}`, for the host to blend or move by; Null for
+    /// other statements. The stage already holds the end state.
+    Statement {
+        id: StmtId,
+        name: String,
+        line: String,
+        values: serde_json::Value,
+    },
+}
+
+/// A say line's display properties: the character's, then the line's own
+/// (`e "Hi." (what_color="#f00")`), as name and Python repr.
+pub type Properties = Vec<(String, String)>;
+
+/// What the story waits for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Interaction {
+    /// A line of dialogue. Reply with [`Reply::Continue`].
+    Say {
+        who: Option<String>,
+        what: String,
+        properties: Properties,
+    },
+    /// A choice. Reply with [`Reply::Choose`] and an index.
+    Menu { choices: Vec<String> },
+    /// A pause, until a click or for `seconds`. Reply with
+    /// [`Reply::Continue`].
+    Pause { seconds: Option<f64> },
+    /// `timeline wait`: reply with [`Reply::Continue`] when the wait is
+    /// over, or on a click, which skips the Timeline to where the wait
+    /// ends.
+    Timeline { until: TimelineWait },
+}
+
+/// What a `timeline wait` waits for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TimelineWait {
+    /// The playing section's end.
+    End,
+    Seconds(f64),
+    /// The clock reaching this marker.
+    Marker(String),
+}
+
+/// What the story sends the host.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// The story waits for a [`Reply`]. `at` is the statement it waits in.
+    /// After a rollback, `roll_forward` is the answer the player gave here
+    /// before, if this is the same place. When `fixed`, the script fixed
+    /// rollback (`renpy.fix_rollback()`): that answer is the only one, and
+    /// any other is taken as it. `transition` is the expression of a say
+    /// line's `with`, to show this interaction with. `stage` is what the
+    /// story has set on the scene: the commands lead to it, and after a
+    /// rollback or a load the host shows it at once.
+    Interact {
+        at: StmtId,
+        commands: Vec<Command>,
+        interaction: Interaction,
+        roll_forward: Option<Reply>,
+        fixed: bool,
+        transition: Option<String>,
+        stage: Box<Stage>,
+    },
+    /// The story went back. What was shown since is gone: the host shows
+    /// the next interaction's `stage` at once, without blends or moves.
+    RolledBack,
+    /// The answer to [`Reply::Save`]: the save file, or why it could not
+    /// be made (a store variable that can not be pickled, say). The story
+    /// still waits for its reply.
+    Saved(Result<Vec<u8>, String>),
+    /// A loaded story found where to go on. Anything but
+    /// [`LoadFallback::Exact`] means the script changed since the save:
+    /// tell the player.
+    /// The host shows the next interaction's `stage` at once.
+    Loaded { fallback: LoadFallback },
+    /// The game ended.
+    Ended { commands: Vec<Command> },
+    /// An error in the script stopped the story.
+    Failed { commands: Vec<Command>, error: PyFailure },
+}
+
+/// The host's answer to an interaction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reply {
+    Continue,
+    Choose(usize),
+    /// Goes back to the last checkpoint, as the player's rollback does.
+    /// When there is nowhere to go, the same interaction comes again.
+    Rollback,
+    /// Goes forward again with the answer given here before a rollback
+    /// (`roll_forward`). Without one, the same interaction comes again.
+    RollForward,
+    /// Makes a save of the story as it is now; [`Event::Saved`] brings it.
+    /// The story then waits for another reply.
+    Save,
+    /// Ends the story.
+    Stop,
+}
+
+/// Where a loaded story goes on, when its statement is gone from the
+/// script.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadFallback {
+    /// At the statement it was saved in.
+    Exact,
+    /// At the newest earlier place in its rollback log that still exists.
+    Earlier,
+    /// At the start of the label it was saved in.
+    LabelStart,
+    /// At the project's `config.load_failed_label`.
+    FailedLabel,
+}
+
+/// How a story runs, apart from its script.
+#[derive(Clone, Debug, Default)]
+pub struct StoryOptions {
+    /// Where `persistent` is kept between runs. None keeps it only while
+    /// the story runs.
+    pub persistent: Option<PathBuf>,
+    /// The project's scene names, as `scene` takes them: each `.rkscene`
+    /// file's stem in lower case (`Scenes/Great hall.rkscene` is
+    /// `great hall`). Other names are 2D images.
+    pub scenes: BTreeSet<String>,
+}
+
+/// How a story starts.
+enum Start {
+    New,
+    Load(SaveFile),
+}
+
+/// A running story, seen from the host.
+pub struct Story {
+    events: Receiver<Event>,
+    replies: Sender<Reply>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Story {
+    /// Starts a new game of `script` on a new thread. This runs the
+    /// project's Python, so it needs the user's trust.
+    pub fn start(script: Arc<Script>, _trust: &Trusted, options: StoryOptions) -> Story {
+        Story::spawn(script, Start::New, options)
+    }
+
+    /// Loads a save of `script` on a new thread. The first event is
+    /// [`Event::Loaded`], or [`Event::Failed`] if the save does not load.
+    /// The error is for a file that is not a save at all.
+    pub fn load(script: Arc<Script>, save: &[u8], _trust: &Trusted, options: StoryOptions) -> Result<Story, String> {
+        Ok(Story::spawn(script, Start::Load(SaveFile::from_bytes(save)?), options))
+    }
+
+    fn spawn(script: Arc<Script>, start: Start, options: StoryOptions) -> Story {
+        let (events_tx, events) = channel();
+        let (replies, replies_rx) = channel();
+        let thread = std::thread::Builder::new()
+            .name("story".into())
+            .spawn(move || story_thread(script, events_tx, replies_rx, start, options))
+            .expect("could not start the story thread");
+        Story {
+            events,
+            replies,
+            thread: Some(thread),
+        }
+    }
+
+    /// The next event, waiting for it. None once the story has ended.
+    pub fn next_event(&self) -> Option<Event> {
+        self.events.recv().ok()
+    }
+
+    pub fn reply(&self, reply: Reply) {
+        let _ = self.replies.send(reply);
+    }
+}
+
+impl Drop for Story {
+    fn drop(&mut self) {
+        let _ = self.replies.send(Reply::Stop);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The story thread's link to its host, for the native functions.
+struct Host {
+    script: Arc<Script>,
+    events: Sender<Event>,
+    replies: Arc<Mutex<Receiver<Reply>>>,
+    commands: Vec<Command>,
+    at: StmtId,
+    /// A say line's `with`, for its interaction.
+    transition: Option<String>,
+}
+
+thread_local! {
+    static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
+}
+
+fn with_host<R>(f: impl FnOnce(&mut Host) -> R) -> PyResult<R> {
+    HOST.with_borrow_mut(|h| match h {
+        Some(h) => Ok(f(h)),
+        None => Err(pyo3::exceptions::PyRuntimeError::new_err(
+            "This works only while a story runs.",
+        )),
+    })
+}
+
+fn push_command(command: Command) {
+    HOST.with_borrow_mut(|h| {
+        if let Some(h) = h {
+            h.commands.push(command);
+        }
+    });
+}
+
+/// A command's values from the JSON Python gave, Null for none.
+fn json_value(json: Option<String>) -> serde_json::Value {
+    json.and_then(|j| serde_json::from_str(&j).ok())
+        .unwrap_or(serde_json::Value::Null)
+}
+
+/// The Renkatsu statements that change the stage so far.
+const STAGE_STATEMENTS: &[&str] = &[
+    "clothes",
+    "pose",
+    "animate",
+    "face",
+    "look",
+    "shot",
+    "light",
+    "door",
+    "prop",
+    "map time",
+    "timeline play",
+    "timeline wait",
+    "timeline loop",
+    "timeline stop",
+    "timeline seek",
+];
+
+/// Whether a statement's layer is the one 3D characters and scenes are on.
+fn on_master(layer: &Option<String>) -> bool {
+    layer.as_deref().is_none_or(|l| l == "master")
+}
+
+fn take_commands() -> Vec<Command> {
+    HOST.with_borrow_mut(|h| h.as_mut().map(|h| std::mem::take(&mut h.commands)).unwrap_or_default())
+}
+
+/// What Python kept for rolling forward, as the reply that gave it.
+fn roll_forward(value: &Bound<'_, PyAny>) -> Option<Reply> {
+    if value.is_none() {
+        return None;
+    }
+    if let Ok(true) = value.extract::<bool>() {
+        return Some(Reply::Continue);
+    }
+    value.extract::<usize>().ok().map(Reply::Choose)
+}
+
+/// Sends an interaction and waits for the reply, without the interpreter
+/// lock, so other threads can run Python meanwhile.
+fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>) -> PyResult<Reply> {
+    let roll_forward = roll_forward(forward);
+    let renpy = py.import("renpy")?;
+    let fixed = roll_forward.is_some() && renpy.getattr("in_fixed_rollback")?.call0()?.is_truthy()?;
+    let mut transition = with_host(|h| h.transition.take())?;
+    let json: String = renpy.getattr("_stage_snapshot")?.call0()?.extract()?;
+    let stage = Box::new(Stage::from_json(&json).map_err(pyo3::exceptions::PyValueError::new_err)?);
+    loop {
+        let replies = with_host(|h| {
+            let event = Event::Interact {
+                at: h.at.clone(),
+                commands: std::mem::take(&mut h.commands),
+                interaction: interaction.clone(),
+                roll_forward: roll_forward.clone(),
+                fixed,
+                transition: transition.take(),
+                stage: stage.clone(),
+            };
+            h.events.send(event).ok().map(|_| h.replies.clone())
+        })?;
+        let Some(replies) = replies else {
+            return Err(stop_error(py));
+        };
+        loop {
+            let replies = replies.clone();
+            match py.detach(move || replies.lock().unwrap().recv()) {
+                Ok(Reply::Stop) | Err(_) => return Err(stop_error(py)),
+                Ok(Reply::Save) => {
+                    let save = make_save(py);
+                    with_host(|h| {
+                        let _ = h.events.send(Event::Saved(save));
+                    })?;
+                }
+                Ok(Reply::Rollback) => {
+                    if renpy.getattr("can_rollback")?.call0()?.is_truthy()? {
+                        return Err(rollback_error(py));
+                    }
+                    // Nowhere to go back to: ask again.
+                    break;
+                }
+                Ok(Reply::RollForward) => match &roll_forward {
+                    Some(reply) => {
+                        renpy.getattr("_rolled_forward")?.call0()?;
+                        return Ok(reply.clone());
+                    }
+                    // Nothing to roll forward to: ask again.
+                    None => break,
+                },
+                // In fixed rollback the answer is the one given before, as
+                // Ren'Py's ui.interact returns it.
+                Ok(_) if fixed => return Ok(roll_forward.clone().unwrap()),
+                Ok(reply) => return Ok(reply),
+            }
+        }
+    }
+}
+
+/// A save of the story waiting on this thread.
+fn make_save(py: Python<'_>) -> Result<Vec<u8>, String> {
+    let state: Vec<u8> = py
+        .import("renpy")
+        .and_then(|r| r.getattr("_save"))
+        .and_then(|f| f.call0())
+        .and_then(|b| b.extract())
+        .map_err(|e| format!("The game could not be saved: {e}"))?;
+    let (statement, line) = with_host(|h| {
+        let line = h
+            .script
+            .node(&h.at)
+            .map(|n| h.script.ast.get(n).loc.text.to_string())
+            .unwrap_or_default();
+        (h.at.clone(), line)
+    })
+    .map_err(|e| e.to_string())?;
+    let python = py.version_info();
+    let meta = SaveMeta {
+        statement,
+        line,
+        renkatsu: env!("CARGO_PKG_VERSION").into(),
+        python: format!("{}.{}.{}", python.major, python.minor, python.patch),
+    };
+    Ok(SaveFile { meta, state }.to_bytes())
+}
+
+/// The `_rk_host` module: what `renpy` calls to reach the host.
+pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
+    let module = PyModule::new(py, "_rk_host")?;
+    module.add(
+        "say",
+        PyCFunction::new_closure(py, Some(c"say"), None, |args: &Bound<'_, PyTuple>, _| -> PyResult<()> {
+            let who: Option<String> = args.get_item(0)?.extract()?;
+            let what: String = args.get_item(1)?.extract()?;
+            let properties: Properties = args.get_item(4)?.extract()?;
+            if args.get_item(2)?.is_truthy()? {
+                interact(
+                    args.py(),
+                    Interaction::Say { who, what, properties },
+                    &args.get_item(3)?,
+                )?;
+            } else {
+                push_command(Command::Say { who, what, properties });
+            }
+            Ok(())
+        })?,
+    )?;
+    module.add(
+        "menu",
+        PyCFunction::new_closure(
+            py,
+            Some(c"menu"),
+            None,
+            |args: &Bound<'_, PyTuple>, _| -> PyResult<usize> {
+                let choices: Vec<String> = args.get_item(0)?.extract()?;
+                let count = choices.len();
+                match interact(args.py(), Interaction::Menu { choices }, &args.get_item(1)?)? {
+                    Reply::Choose(i) if i < count => Ok(i),
+                    other => Err(pyo3::exceptions::PyValueError::new_err(format!(
+                        "The menu has {count} choices, and the reply was {other:?}."
+                    ))),
+                }
+            },
+        )?,
+    )?;
+    module.add(
+        "pause",
+        PyCFunction::new_closure(
+            py,
+            Some(c"pause"),
+            None,
+            |args: &Bound<'_, PyTuple>, _| -> PyResult<()> {
+                let seconds: Option<f64> = args.get_item(0)?.extract()?;
+                interact(args.py(), Interaction::Pause { seconds }, &args.get_item(1)?)?;
+                Ok(())
+            },
+        )?,
+    )?;
+    module.add(
+        "stage_command",
+        PyCFunction::new_closure(
+            py,
+            Some(c"stage_command"),
+            None,
+            |args: &Bound<'_, PyTuple>, _| -> PyResult<()> {
+                let name: String = args.get_item(0)?.extract()?;
+                let values = json_value(args.get_item(1)?.extract()?);
+                let command = with_host(|h| {
+                    let line = h
+                        .script
+                        .node(&h.at)
+                        .map(|n| h.script.ast.get(n).loc.text.to_string())
+                        .unwrap_or_default();
+                    Command::Statement {
+                        id: h.at.clone(),
+                        name,
+                        line,
+                        values,
+                    }
+                })?;
+                push_command(command);
+                Ok(())
+            },
+        )?,
+    )?;
+    module.add(
+        "timeline_wait",
+        PyCFunction::new_closure(
+            py,
+            Some(c"timeline_wait"),
+            None,
+            |args: &Bound<'_, PyTuple>, _| -> PyResult<()> {
+                let kind: String = args.get_item(0)?.extract()?;
+                let until = match kind.as_str() {
+                    "end" => TimelineWait::End,
+                    "seconds" => TimelineWait::Seconds(args.get_item(1)?.extract()?),
+                    _ => TimelineWait::Marker(args.get_item(1)?.extract()?),
+                };
+                interact(args.py(), Interaction::Timeline { until }, &args.get_item(2)?)?;
+                Ok(())
+            },
+        )?,
+    )?;
+    module.add(
+        "has_label",
+        PyCFunction::new_closure(
+            py,
+            Some(c"has_label"),
+            None,
+            |args: &Bound<'_, PyTuple>, _| -> PyResult<bool> {
+                let name: String = args.get_item(0)?.extract()?;
+                with_host(|h| h.script.has_label(&name))
+            },
+        )?,
+    )?;
+    module.add(
+        "has_statement",
+        PyCFunction::new_closure(
+            py,
+            Some(c"has_statement"),
+            None,
+            |args: &Bound<'_, PyTuple>, _| -> PyResult<bool> {
+                let id: String = args.get_item(0)?.extract()?;
+                with_host(|h| h.script.node(&StmtId::new(&id)).is_some())
+            },
+        )?,
+    )?;
+    py.import("sys")?.getattr("modules")?.set_item("_rk_host", module)?;
+    Ok(())
+}
+
+fn story_thread(
+    script: Arc<Script>,
+    events: Sender<Event>,
+    replies: Receiver<Reply>,
+    start: Start,
+    options: StoryOptions,
+) {
+    HOST.set(Some(Host {
+        script: script.clone(),
+        events: events.clone(),
+        replies: Arc::new(Mutex::new(replies)),
+        commands: Vec::new(),
+        at: StmtId::default(),
+        transition: None,
+    }));
+    let rt = match PyRuntime::new() {
+        Ok(rt) => rt,
+        Err(message) => {
+            let error = PyFailure {
+                file: String::new(),
+                line: 0,
+                message,
+                traceback: String::new(),
+            };
+            let _ = events.send(Event::Failed {
+                commands: Vec::new(),
+                error,
+            });
+            return;
+        }
+    };
+    let mut runner = Runner {
+        script,
+        rt,
+        stack: Vec::new(),
+        defaults: Vec::new(),
+        init_phase: false,
+    };
+    let persistent = options.persistent.as_ref().map(|p| p.to_string_lossy().into_owned());
+    let scenes: Vec<String> = options.scenes.iter().cloned().collect();
+    let result = runner
+        .renpy_call("_load_persistent", vec![persistent])
+        .and_then(|()| runner.renpy_call_with("_set_scenes", |py| PyTuple::new(py, [scenes])))
+        .and_then(|()| runner.init())
+        .and_then(|()| match start {
+            Start::New => runner.new_game(),
+            Start::Load(save) => runner.load_game(save),
+        });
+    // Persistent data is kept however the story ended.
+    let saved = runner.renpy_call("save_persistent", vec![]);
+    let result = result.and(saved);
+    let commands = take_commands();
+    let event = match result {
+        Ok(()) => Some(Event::Ended { commands }),
+        Err(PyError::Failure(error)) => Some(Event::Failed { commands, error }),
+        Err(PyError::Stop) => None,
+        // `run` handles these.
+        Err(e @ (PyError::Jump(_) | PyError::Call { .. } | PyError::Rollback { .. })) => {
+            let error = PyFailure {
+                file: String::new(),
+                line: 0,
+                message: e.to_string(),
+                traceback: String::new(),
+            };
+            Some(Event::Failed { commands, error })
+        }
+    };
+    if let Some(event) = event {
+        let _ = events.send(event);
+    }
+    HOST.set(None);
+}
+
+/// A call to return from.
+struct Frame {
+    return_to: Option<NodeId>,
+}
+
+struct Runner {
+    script: Arc<Script>,
+    rt: PyRuntime,
+    stack: Vec<Frame>,
+    /// The default statements, in the order init ran them.
+    defaults: Vec<NodeId>,
+    init_phase: bool,
+}
+
+fn failure_at(script: &Script, id: NodeId, message: String) -> PyError {
+    let loc = &script.ast.get(id).loc;
+    PyError::Failure(PyFailure {
+        file: loc.file.to_string(),
+        line: loc.line,
+        message,
+        traceback: String::new(),
+    })
+}
+
+impl Runner {
+    fn init(&mut self) -> Result<(), PyError> {
+        let script = self.script.clone();
+        let order = script.reading_order();
+        self.init_phase = true;
+        for &id in &order {
+            if let NodeKind::EarlyPython { code, hide, store } = &script.ast.get(id).kind {
+                self.rt.exec(code, *hide, store)?;
+            }
+        }
+        let mut inits: Vec<(i32, NodeId)> = order
+            .iter()
+            .filter_map(|&id| match &script.ast.get(id).kind {
+                NodeKind::Init { priority, block } => block.first().map(|first| (*priority, *first)),
+                _ => None,
+            })
+            .collect();
+        inits.sort_by_key(|i| i.0);
+        for (_, first) in inits {
+            self.stack.clear();
+            self.run(first)?;
+        }
+        self.init_phase = false;
+        self.stack.clear();
+        Ok(())
+    }
+
+    /// Runs the default statements. At the start of a game all of them;
+    /// after a load, those that have not run (new in the script).
+    fn defaults(&mut self, start: bool) -> Result<(), PyError> {
+        let script = self.script.clone();
+        for &id in &self.defaults.clone() {
+            let NodeKind::Default { store, name, expr } = &script.ast.get(id).kind else {
+                continue;
+            };
+            self.rt.with(&expr.file, expr.line, |py| {
+                let namespace = self.rt.namespace(py, store)?;
+                let renpy = self.rt.renpy(py)?;
+                if !start
+                    && !renpy
+                        .getattr("_needs_default")?
+                        .call1((&namespace, name))?
+                        .is_truthy()?
+                {
+                    return Ok(());
+                }
+                let value = self.rt.eval_in(py, expr)?;
+                renpy.getattr("_set_default")?.call1((namespace, name, value))?;
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Goes on from a save.
+    fn load_game(&mut self, save: SaveFile) -> Result<(), PyError> {
+        let script = self.script.clone();
+        let file = script.files.first().map(|f| f.name.to_string()).unwrap_or_default();
+        let (how, (current, stack)): (String, (String, Vec<Option<String>>)) = self.rt.with(&file, 0, |py| {
+            let state = PyBytes::new(py, &save.state);
+            self.rt
+                .renpy(py)?
+                .getattr("_load")?
+                .call1((state, save.meta.statement.as_str()))?
+                .extract()
+        })?;
+        let fallback = match how.as_str() {
+            "exact" => LoadFallback::Exact,
+            "earlier" => LoadFallback::Earlier,
+            "label" => LoadFallback::LabelStart,
+            _ => LoadFallback::FailedLabel,
+        };
+        let current = script.node(&StmtId::new(&current)).ok_or_else(|| {
+            PyError::Failure(PyFailure {
+                file: file.clone(),
+                line: 0,
+                message: format!("The save goes on at {current}, which is not in the script."),
+                traceback: String::new(),
+            })
+        })?;
+        // A call whose return place is gone is dropped.
+        self.stack = stack
+            .iter()
+            .filter_map(|r| match r {
+                Some(id) => script.node(&StmtId::new(id)).map(|n| Frame { return_to: Some(n) }),
+                None => Some(Frame { return_to: None }),
+            })
+            .collect();
+        self.renpy_call("_stage_ensure", vec![])?;
+        with_host(|h| {
+            let _ = h.events.send(Event::Loaded { fallback });
+        })
+        .ok();
+        self.defaults(false)?;
+        let first = match script.label("after_load") {
+            Some(after) => {
+                self.stack.push(Frame {
+                    return_to: Some(current),
+                });
+                self.renpy_call0("_push_dynamic", after)?;
+                after
+            }
+            None => current,
+        };
+        self.run(first)
+    }
+
+    fn new_game(&mut self) -> Result<(), PyError> {
+        let script = self.script.clone();
+        self.renpy_call("_stage_ensure", vec![])?;
+        self.defaults(true)?;
+        let Some(start) = script.label("start") else {
+            return Err(PyError::Failure(PyFailure {
+                file: script.files.first().map(|f| f.name.to_string()).unwrap_or_default(),
+                line: 0,
+                message: "could not find label 'start'.".into(),
+                traceback: String::new(),
+            }));
+        };
+        let first = match script.label("splashscreen") {
+            Some(splash) => {
+                self.stack.push(Frame { return_to: Some(start) });
+                self.renpy_call0("_push_dynamic", splash)?;
+                splash
+            }
+            None => start,
+        };
+        self.run(first)
+    }
+
+    /// Calls a function of the `renpy` module, outside any statement.
+    /// `actor`: evaluates the card and the attributes' values, at init
+    /// time.
+    fn declare_actor(&self, user: &UserStatement, loc: &Loc) -> Result<(), PyError> {
+        let tag = match user.parsed.get("tag") {
+            Some(Value::Text(t)) => t.clone(),
+            _ => return Ok(()),
+        };
+        self.rt.with(&loc.file, loc.line, |py| {
+            let card = match user.parsed.get("card") {
+                Some(Value::Expr(e)) => self.rt.eval_in(py, e)?,
+                _ => py.None().into_bound(py),
+            };
+            let attributes = PyList::empty(py);
+            if let Some(Value::Dict(all)) = user.parsed.get("attributes") {
+                for (name, a) in all {
+                    let (Some(Value::Text(kind)), Some(Value::Expr(value))) = (a.get("kind"), a.get("value")) else {
+                        continue;
+                    };
+                    attributes.append((name, kind, self.rt.eval_in(py, value)?))?;
+                }
+            }
+            self.rt
+                .renpy(py)?
+                .getattr("_declare_actor")?
+                .call1((tag, card, attributes))?;
+            Ok(())
+        })
+    }
+
+    fn renpy_call(&self, name: &str, args: Vec<Option<String>>) -> Result<(), PyError> {
+        let file = self
+            .script
+            .files
+            .first()
+            .map(|f| f.name.to_string())
+            .unwrap_or_default();
+        self.rt.with(&file, 0, |py| {
+            self.rt.renpy(py)?.getattr(name)?.call1(PyTuple::new(py, args)?)?;
+            Ok(())
+        })
+    }
+
+    fn renpy_call_with<F>(&self, name: &str, args: F) -> Result<(), PyError>
+    where
+        F: for<'a> FnOnce(Python<'a>) -> PyResult<Bound<'a, PyTuple>>,
+    {
+        let file = self
+            .script
+            .files
+            .first()
+            .map(|f| f.name.to_string())
+            .unwrap_or_default();
+        self.rt.with(&file, 0, |py| {
+            self.rt.renpy(py)?.getattr(name)?.call1(args(py)?)?;
+            Ok(())
+        })
+    }
+
+    fn renpy_call0(&self, name: &str, at: NodeId) -> Result<(), PyError> {
+        let loc = &self.script.ast.get(at).loc;
+        self.rt.with(&loc.file, loc.line, |py| {
+            self.rt.renpy(py)?.getattr(name)?.call0()?;
+            Ok(())
+        })
+    }
+
+    fn lookup(&self, label: &str, at: NodeId) -> Result<NodeId, PyError> {
+        self.script
+            .label(label)
+            .ok_or_else(|| failure_at(&self.script, at, format!("could not find label '{label}'.")))
+    }
+
+    /// Runs from `first` until nothing comes next.
+    fn run(&mut self, first: NodeId) -> Result<(), PyError> {
+        let mut next = Some(first);
+        while let Some(id) = next {
+            let node_id = self.script.ast.get(id).id.clone();
+            HOST.with_borrow_mut(|h| {
+                if let Some(h) = h {
+                    h.at = node_id;
+                }
+            });
+            if !self.init_phase {
+                self.begin(id)?;
+            }
+            next = match self.execute(id) {
+                Ok(n) => n,
+                Err(PyError::Jump(label)) => Some(self.lookup(&label, id)?),
+                Err(PyError::Call {
+                    label,
+                    args,
+                    kwargs,
+                    from_current,
+                }) => {
+                    let return_to = if from_current {
+                        Some(id)
+                    } else {
+                        self.script.ast.get(id).next
+                    };
+                    let target = self.lookup(&label, id)?;
+                    self.call(target, return_to, Some((args, kwargs)), id)?;
+                    Some(target)
+                }
+                Err(PyError::Rollback {
+                    checkpoints,
+                    force,
+                    greedy,
+                }) if !self.init_phase => {
+                    match self.rollback(checkpoints, force, greedy, id)? {
+                        Some(to) => {
+                            take_commands();
+                            with_host(|h| {
+                                let _ = h.events.send(Event::RolledBack);
+                            })
+                            .ok();
+                            Some(to)
+                        }
+                        // Nowhere to go back to: run the statement again.
+                        None => Some(id),
+                    }
+                }
+                Err(e) => return Err(e),
+            };
+        }
+        Ok(())
+    }
+
+    /// The loop's state, for the rollback log: the statement and where
+    /// each call returns to.
+    fn state(&self, at: NodeId) -> (String, Vec<Option<String>>) {
+        let id = |n: NodeId| self.script.ast.get(n).id.to_string();
+        (id(at), self.stack.iter().map(|f| f.return_to.map(id)).collect())
+    }
+
+    /// Tells the rollback log a statement starts.
+    fn begin(&self, at: NodeId) -> Result<(), PyError> {
+        let state = self.state(at);
+        let loc = &self.script.ast.get(at).loc;
+        self.rt.with(&loc.file, loc.line, |py| {
+            self.rt.renpy(py)?.getattr("_begin")?.call1((state,))?;
+            Ok(())
+        })
+    }
+
+    /// Rolls back, and returns the statement to go on from, with the
+    /// return stack as it was there.
+    fn rollback(&mut self, checkpoints: i64, force: bool, greedy: bool, at: NodeId) -> Result<Option<NodeId>, PyError> {
+        let loc = self.script.ast.get(at).loc.clone();
+        let state: Option<(String, Vec<Option<String>>)> = self.rt.with(&loc.file, loc.line, |py| {
+            self.rt
+                .renpy(py)?
+                .getattr("_rollback")?
+                .call1((checkpoints, force, greedy))?
+                .extract()
+        })?;
+        let Some((current, stack)) = state else { return Ok(None) };
+        let node = |id: &str| {
+            self.script
+                .node(&StmtId::new(id))
+                .ok_or_else(|| failure_at(&self.script, at, format!("rollback to a statement that is gone: {id}")))
+        };
+        let current = node(&current)?;
+        let mut frames = Vec::with_capacity(stack.len());
+        for r in &stack {
+            frames.push(Frame {
+                return_to: r.as_deref().map(node).transpose()?,
+            });
+        }
+        self.stack = frames;
+        Ok(Some(current))
+    }
+
+    /// Pushes a call: where to return to, a new dynamic scope, and the
+    /// arguments for the label's parameters.
+    fn call(
+        &mut self,
+        _target: NodeId,
+        return_to: Option<NodeId>,
+        arguments: Option<(Py<PyAny>, Py<PyAny>)>,
+        at: NodeId,
+    ) -> Result<(), PyError> {
+        self.stack.push(Frame { return_to });
+        let loc = self.script.ast.get(at).loc.clone();
+        self.rt.with(&loc.file, loc.line, |py| {
+            self.rt.renpy(py)?.getattr("_push_dynamic")?.call0()?;
+            let store = self.rt.namespace(py, "store")?;
+            match arguments {
+                Some((args, kwargs)) => {
+                    store.setattr("_args", args)?;
+                    store.setattr("_kwargs", kwargs)?;
+                }
+                None => {
+                    store.setattr("_args", py.None())?;
+                    store.setattr("_kwargs", py.None())?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn command(&self, id: NodeId, name: &str) {
+        self.command_with(id, name, serde_json::Value::Null);
+    }
+
+    fn command_with(&self, id: NodeId, name: &str, values: serde_json::Value) {
+        let node = self.script.ast.get(id);
+        push_command(Command::Statement {
+            id: node.id.clone(),
+            name: name.into(),
+            line: node.loc.text.to_string(),
+            values,
+        });
+    }
+
+    /// A Renkatsu statement that changes the stage: its fields are
+    /// evaluated and applied (python/_rk_stage.py).
+    fn stage_statement(&self, name: &str, fields: &Value, loc: &Loc) -> Result<(), PyError> {
+        self.rt.with(&loc.file, loc.line, |py| {
+            let fields = self.value_to_py(py, fields)?;
+            self.rt.renpy(py)?.getattr("_run_stage")?.call1((name, fields))?;
+            Ok(())
+        })
+    }
+
+    /// A parsed statement's value in Python, its expressions evaluated.
+    fn value_to_py<'py>(&self, py: Python<'py>, value: &Value) -> PyResult<Bound<'py, PyAny>> {
+        Ok(match value {
+            Value::None | Value::Arguments(_) => py.None().into_bound(py),
+            Value::Bool(b) => b.into_pyobject(py)?.to_owned().into_any(),
+            Value::Text(t) => t.into_pyobject(py)?.into_any(),
+            Value::Expr(e) => self.rt.eval_in(py, e)?,
+            Value::Dict(fields) => {
+                let d = PyDict::new(py);
+                for (k, v) in fields {
+                    d.set_item(k, self.value_to_py(py, v)?)?;
+                }
+                d.into_any()
+            }
+        })
+    }
+
+    /// Runs one node, and returns the node to run next.
+    fn execute(&mut self, id: NodeId) -> Result<Option<NodeId>, PyError> {
+        let script = self.script.clone();
+        let node = script.ast.get(id);
+        let next = node.next;
+        let loc = &node.loc;
+        match &node.kind {
+            NodeKind::Say {
+                who,
+                what,
+                interact,
+                with,
+                arguments,
+                attributes,
+                temporary_attributes,
+                ..
+            } => {
+                let arguments = match arguments {
+                    Some(a) => Some(self.arguments(a, &loc.file, loc.line)?),
+                    None => None,
+                };
+                // `with`: the transition the line is shown with, if it is
+                // not None or False.
+                if let Some(with) = with {
+                    let shown = self
+                        .rt
+                        .with(&with.file, with.line, |py| self.rt.eval_in(py, with)?.is_truthy())?;
+                    if shown {
+                        with_host(|h| h.transition = Some(with.text.trim().to_string())).ok();
+                    }
+                }
+                self.rt.with(&loc.file, loc.line, |py| {
+                    let who = match who {
+                        Some(w) => self.rt.eval_in(py, w)?,
+                        None => py.None().into_bound(py),
+                    };
+                    let (args, kwargs) = match &arguments {
+                        Some((a, k)) => (a.bind(py).clone(), k.bind(py).clone()),
+                        None => (PyTuple::empty(py).into_any(), PyDict::new(py).into_any()),
+                    };
+                    let kwargs = kwargs.cast_into::<PyDict>()?;
+                    if !kwargs.contains("interact")? {
+                        kwargs.set_item("interact", *interact)?;
+                    }
+                    let mut all = vec![who, what.into_pyobject(py)?.into_any()];
+                    all.extend(args.try_iter()?.collect::<PyResult<Vec<_>>>()?);
+                    self.rt
+                        .renpy(py)?
+                        .getattr("_set_say_attributes")?
+                        .call1((attributes.clone(), temporary_attributes.clone()))?;
+                    self.rt
+                        .renpy(py)?
+                        .getattr("say")?
+                        .call(PyTuple::new(py, all)?, Some(&kwargs))?;
+                    Ok(())
+                })?;
+                Ok(next)
+            }
+            NodeKind::Python { code, hide, store } => {
+                self.rt.exec(code, *hide, store)?;
+                Ok(next)
+            }
+            NodeKind::If { entries } => {
+                for (condition, block) in entries {
+                    let taken = match condition {
+                        Some(c) => self.rt.eval_bool(c)?,
+                        None => true,
+                    };
+                    if taken {
+                        return Ok(block.first().copied().or(next));
+                    }
+                }
+                Ok(next)
+            }
+            NodeKind::While { condition, block } => {
+                if self.rt.eval_bool(condition)? {
+                    Ok(block.first().copied().or(next))
+                } else {
+                    Ok(next)
+                }
+            }
+            NodeKind::Label { parameters, .. } => {
+                let source = parameters.as_ref().map(signature_source);
+                self.rt.with(&loc.file, loc.line, |py| {
+                    let code = match &source {
+                        Some(params) => self.rt.compile(
+                            py,
+                            &format!("def _rk_label({params}):\n    return dict(locals())\n"),
+                            &loc.file,
+                            loc.line,
+                            "exec",
+                            false,
+                        )?,
+                        None => py.None().into_bound(py),
+                    };
+                    self.rt
+                        .renpy(py)?
+                        .getattr("_enter_label")?
+                        .call1((code, source.is_some()))?;
+                    Ok(())
+                })?;
+                Ok(next)
+            }
+            NodeKind::Jump {
+                target,
+                expression,
+                global_label,
+            } => {
+                let label = match expression {
+                    Some(e) => self.label_value(e, global_label)?,
+                    None => target.clone(),
+                };
+                Ok(Some(self.lookup(&label, id)?))
+            }
+            NodeKind::Call {
+                target,
+                expression,
+                arguments,
+                global_label,
+            } => {
+                let label = match expression {
+                    Some(e) => self.label_value(e, global_label)?,
+                    None => target.clone(),
+                };
+                let target = self.lookup(&label, id)?;
+                let arguments = match arguments {
+                    Some(a) => Some(self.arguments(a, loc.file.as_ref(), loc.line)?),
+                    None => None,
+                };
+                self.call(target, next, arguments, id)?;
+                Ok(Some(target))
+            }
+            NodeKind::Return { expr } => {
+                self.rt.with(&loc.file, loc.line, |py| {
+                    let value = match expr {
+                        Some(e) => self.rt.eval_in(py, e)?,
+                        None => py.None().into_bound(py),
+                    };
+                    self.rt.namespace(py, "store")?.setattr("_return", value)?;
+                    Ok(())
+                })?;
+                match self.stack.pop() {
+                    Some(frame) => {
+                        self.renpy_call0("_pop_dynamic", id)?;
+                        Ok(frame.return_to)
+                    }
+                    // The end of an init block, or of the game.
+                    None => Ok(None),
+                }
+            }
+            NodeKind::Menu { items, set, .. } => self.menu(id, items, set.as_ref(), next),
+            NodeKind::Define {
+                store,
+                name,
+                index,
+                operator,
+                expr,
+            } => {
+                self.rt.with(&loc.file, loc.line, |py| {
+                    let value = self.rt.eval_in(py, expr)?;
+                    let renpy = self.rt.renpy(py)?;
+                    let index = match index {
+                        Some(i) => self.rt.eval_in(py, i)?,
+                        None => renpy.getattr("_MISSING")?,
+                    };
+                    let namespace = self.rt.namespace(py, store)?;
+                    renpy
+                        .getattr("_define")?
+                        .call1((namespace, name, index, operator, value))?;
+                    Ok(())
+                })?;
+                Ok(next)
+            }
+            NodeKind::Default { .. } => {
+                if self.init_phase {
+                    self.defaults.push(id);
+                }
+                Ok(next)
+            }
+            NodeKind::User(user) => {
+                let name = user.name.join(" ");
+                if name == "pause" {
+                    let seconds = match user.parsed.get("delay") {
+                        Some(Value::Expr(e)) => self.rt.with(&e.file, e.line, |py| {
+                            let v = self.rt.eval_in(py, e)?;
+                            if v.is_none() {
+                                Ok(None)
+                            } else {
+                                v.extract::<f64>().map(Some)
+                            }
+                        })?,
+                        _ => None,
+                    };
+                    self.rt.with(&loc.file, loc.line, |py| {
+                        self.rt.renpy(py)?.getattr("pause")?.call1((seconds,))?;
+                        Ok(())
+                    })?;
+                } else if name == "actor" {
+                    self.declare_actor(user, loc)?;
+                } else if STAGE_STATEMENTS.contains(&name.as_str()) {
+                    self.stage_statement(&name, &user.parsed, loc)?;
+                } else {
+                    self.command(id, &name);
+                }
+                Ok(next)
+            }
+            NodeKind::Show { imspec, .. } => {
+                let mut values = None;
+                if imspec.expression.is_none() && on_master(&imspec.layer) {
+                    let (words, as_tag) = (imspec.name.clone(), imspec.tag.clone());
+                    values = self.rt.with(&loc.file, loc.line, |py| {
+                        let renpy = self.rt.renpy(py)?;
+                        if !renpy.getattr("_is_actor")?.call1((&words[0],))?.is_truthy()? {
+                            return Ok(None);
+                        }
+                        let at = PyList::empty(py);
+                        for e in &imspec.at_list {
+                            at.append(self.rt.eval_in(py, e)?)?;
+                        }
+                        renpy.getattr("_stage_show")?.call1((words, as_tag, at))?.extract()
+                    })?;
+                }
+                self.command_with(id, "show", json_value(values));
+                Ok(next)
+            }
+            NodeKind::Scene { imspec, layer, .. } => {
+                let layer = imspec.as_ref().and_then(|i| i.layer.clone()).or(layer.clone());
+                let mut values = None;
+                if on_master(&layer) {
+                    values = self.rt.with(&loc.file, loc.line, |py| {
+                        let (words, path) = match imspec {
+                            None => (None, py.None().into_bound(py)),
+                            Some(i) => match &i.expression {
+                                Some(e) => (None, self.rt.eval_in(py, e)?),
+                                None => (Some(i.name.clone()), py.None().into_bound(py)),
+                            },
+                        };
+                        self.rt
+                            .renpy(py)?
+                            .getattr("_stage_scene")?
+                            .call1((words, path))?
+                            .extract()
+                    })?;
+                }
+                self.command_with(id, "scene", json_value(values));
+                Ok(next)
+            }
+            NodeKind::Hide { imspec } => {
+                let mut values = None;
+                if imspec.expression.is_none() && on_master(&imspec.layer) {
+                    let tag = imspec.tag.clone().unwrap_or_else(|| imspec.name[0].clone());
+                    values = self.rt.with(&loc.file, loc.line, |py| {
+                        self.rt.renpy(py)?.getattr("_stage_hide")?.call1((tag,))?.extract()
+                    })?;
+                }
+                self.command_with(id, "hide", json_value(values));
+                Ok(next)
+            }
+            NodeKind::ShowLayer { .. } => {
+                self.command(id, "show layer");
+                Ok(next)
+            }
+            NodeKind::Camera { .. } => {
+                self.command(id, "camera");
+                Ok(next)
+            }
+            NodeKind::With { expr: Some(_), .. } => {
+                self.command(id, "with");
+                Ok(next)
+            }
+            // Init blocks run at the start, by priority; reached in the
+            // story they are passed over. The rest is for later phases.
+            _ => Ok(next),
+        }
+    }
+
+    /// A label name from `jump expression` or `call expression`.
+    fn label_value(&self, expr: &PyExpr, global_label: &str) -> Result<String, PyError> {
+        let label: String = self.rt.with(&expr.file, expr.line, |py| {
+            Ok(self.rt.eval_in(py, expr)?.str()?.to_string())
+        })?;
+        Ok(if label.starts_with('.') {
+            format!("{global_label}{label}")
+        } else {
+            label
+        })
+    }
+
+    /// Evaluates call arguments to (args, kwargs).
+    fn arguments(&self, a: &Arguments, file: &str, line: u32) -> Result<(Py<PyAny>, Py<PyAny>), PyError> {
+        let parts: Vec<String> = a
+            .arguments
+            .iter()
+            .enumerate()
+            .map(|(i, (name, expr))| {
+                if a.starred.contains(&i) {
+                    format!("*({})", expr.text)
+                } else if a.doublestarred.contains(&i) {
+                    format!("**({})", expr.text)
+                } else if let Some(name) = name {
+                    format!("{name}=({})", expr.text)
+                } else {
+                    format!("({})", expr.text)
+                }
+            })
+            .collect();
+        let expr = PyExpr {
+            text: format!("__import__('renpy')._pack({})", parts.join(", ")),
+            file: file.into(),
+            line,
+            span: Default::default(),
+        };
+        self.rt.with(file, line, |py| {
+            let packed = self.rt.eval_in(py, &expr)?;
+            Ok((packed.get_item(0)?.unbind(), packed.get_item(1)?.unbind()))
+        })
+    }
+
+    fn menu(
+        &mut self,
+        id: NodeId,
+        items: &[crate::ast::MenuItem],
+        set: Option<&PyExpr>,
+        next: Option<NodeId>,
+    ) -> Result<Option<NodeId>, PyError> {
+        let loc = self.script.ast.get(id).loc.clone();
+        let mut narration = Vec::new();
+        let mut choices = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            if item.block.is_none() {
+                narration.push(item.label.clone());
+                continue;
+            }
+            let enabled = match &item.condition {
+                Some(c) => self.rt.eval_bool(c)?,
+                None => true,
+            };
+            choices.push((item.label.clone(), enabled, i));
+        }
+        let chosen: Option<usize> = self.rt.with(&loc.file, loc.line, |py| {
+            let renpy = self.rt.renpy(py)?;
+            if !narration.is_empty() {
+                renpy.getattr("say")?.call1((py.None(), narration.join("\n"), false))?;
+            }
+            let menuset = match set {
+                Some(s) => self.rt.eval_in(py, s)?,
+                None => py.None().into_bound(py),
+            };
+            let list = PyList::new(py, choices.iter().map(|(c, e, i)| (c.as_str(), *e, *i)))?;
+            renpy.getattr("_menu_statement")?.call1((list, menuset))?.extract()
+        })?;
+        Ok(match chosen {
+            Some(i) => items[i].block.as_ref().and_then(|b| b.first().copied()).or(next),
+            None => next,
+        })
+    }
+}
+
+/// A label's parameters as Python source, for a `def`.
+fn signature_source(sig: &Signature) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut star_done = false;
+    let last_positional_only = sig.parameters.iter().rposition(|p| p.kind == ParamKind::PositionalOnly);
+    for (i, p) in sig.parameters.iter().enumerate() {
+        let default = p.default.as_ref().map(|d| format!("=({})", d.text)).unwrap_or_default();
+        match p.kind {
+            ParamKind::VarPositional => {
+                out.push(format!("*{}", p.name));
+                star_done = true;
+            }
+            ParamKind::VarKeyword => out.push(format!("**{}", p.name)),
+            ParamKind::KeywordOnly => {
+                if !star_done {
+                    out.push("*".into());
+                    star_done = true;
+                }
+                out.push(format!("{}{default}", p.name));
+            }
+            _ => out.push(format!("{}{default}", p.name)),
+        }
+        if Some(i) == last_positional_only {
+            out.push("/".into());
+        }
+    }
+    out.join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ast::Parameter;
+
+    #[test]
+    fn signatures_become_python() {
+        let p = |name: &str, kind, default: Option<&str>| Parameter {
+            name: name.into(),
+            kind,
+            default: default.map(|d| PyExpr {
+                text: d.into(),
+                file: "f".into(),
+                line: 1,
+                span: Default::default(),
+            }),
+        };
+        let sig = Signature {
+            parameters: vec![
+                p("a", ParamKind::PositionalOnly, None),
+                p("b", ParamKind::PositionalOrKeyword, Some("1")),
+                p("c", ParamKind::KeywordOnly, None),
+                p("kw", ParamKind::VarKeyword, None),
+            ],
+        };
+        assert_eq!(signature_source(&sig), "a, /, b=(1), *, c, **kw");
+    }
+}
