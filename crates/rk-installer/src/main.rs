@@ -101,6 +101,13 @@ impl Installer {
             let run = || -> Result<()> {
                 let mut put = |dir: &std::path::Path| payload::extract(&mut payload::own()?, dir).map(|_| ());
                 install::install(&mut put, &layout, options, &mut |s| tell(Note::Step(s.to_owned())))?;
+                // The built-in content comes packed, as small as it can be,
+                // and is unpacked here.
+                let content = layout.app.join("content");
+                if !rk_packages::update::pending(&content).is_empty() {
+                    tell(Note::Step("Unpacking the built-in characters".to_owned()));
+                    rk_packages::update::install_pending(&content, &task)?;
+                }
                 if starter {
                     tell(Note::Step("Getting Starter Content: Characters & Clothing".to_owned()));
                     let known = rk_packages::index::known()

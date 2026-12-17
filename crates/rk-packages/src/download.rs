@@ -231,6 +231,23 @@ mod tests {
     }
 
     #[test]
+    fn archives_waiting_beside_the_programs_are_unpacked_and_cleared() {
+        let dir = crate::scratch("pending");
+        let content = dir.join("content");
+        std::fs::create_dir_all(&content).unwrap();
+        let archive = sample_pack(&dir, "sample", "1.0.0");
+        std::fs::rename(&archive, content.join("sample-1.0.0.rkpkg")).unwrap();
+        std::fs::write(content.join("builtin.toml"), "").unwrap();
+        assert_eq!(crate::update::pending(&content).len(), 1);
+        let done = crate::update::install_pending(&content, &Task::new()).unwrap();
+        assert_eq!(done[0].manifest.id, "sample");
+        assert!(content.join("sample/abdata/chara/oo_base.unity3d").is_file());
+        assert!(crate::update::pending(&content).is_empty());
+        assert!(content.join("builtin.toml").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_package_in_parts_is_downloaded_and_joined() {
         let dir = crate::scratch("download-parts");
         let archive = sample_pack(&dir, "sample", "1.0.0");

@@ -80,6 +80,38 @@ pub fn ours(assets: &[Asset]) -> Option<&Asset> {
 /// version comes with: the app's `builtin.toml`.
 pub const BUILTIN_LIST: &str = "content/builtin.toml";
 
+/// The archives waiting in `dir`, the `content` folder beside the
+/// programs: the downloads carry the built-in content packed, and it is
+/// unpacked on the computer it runs on.
+pub fn pending(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut archives: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == crate::EXTENSION))
+                .collect()
+        })
+        .unwrap_or_default();
+    archives.sort();
+    archives
+}
+
+/// Installs every archive waiting in `dir` (see [`pending`]) into it, and
+/// removes each once it is installed. Gives what was installed.
+pub fn install_pending(dir: &std::path::Path, task: &crate::Task) -> Result<Vec<crate::Installed>> {
+    let store = crate::Store::at(dir);
+    let mut done = Vec::new();
+    for archive in pending(dir) {
+        let installed = store
+            .install(&archive, task)
+            .with_context(|| format!("unpacking {}", archive.display()))?;
+        std::fs::remove_file(&archive).with_context(|| format!("removing {}", archive.display()))?;
+        done.push(installed);
+    }
+    let _ = std::fs::remove_dir(store.downloads());
+    Ok(done)
+}
+
 /// Brings the built-in content in `dir`, the `content` folder beside the
 /// programs, to the versions `known` names: what is missing, or there in
 /// another version, is downloaded. The rest is left as it is, so that an

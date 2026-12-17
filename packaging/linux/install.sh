@@ -26,11 +26,14 @@ mkdir -p "$bin" "$apps" "$icons" "$app"
 install -m 755 "$here/renkatsu" "$here/rk" "$app/"
 install -m 644 "$here/renkatsu.png" "$here/LICENSE" "$here/README.md" "$app/"
 cp -R "$here/LICENSES" "$app/"
-# Koikatsu's vanilla character content, which the programs look for beside
-# themselves. The new version takes the place of the old one.
+# The vanilla character content of Koikatsu and AiComi, which the programs
+# look for beside themselves. The new version takes the place of the old one.
 if [ -d "$here/content" ]; then
     rm -rf "$app/content"
     cp -R "$here/content" "$app/content"
+    # It comes packed, as small as it can be.
+    echo "Unpacking the built-in characters..."
+    "$app/rk" package install-builtin "$app/content"
 fi
 ln -sf "$app/renkatsu" "$bin/renkatsu"
 ln -sf "$app/rk" "$bin/rk"

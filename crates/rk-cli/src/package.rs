@@ -426,41 +426,69 @@ pub fn builtin(out: &Path, list_only: bool, part_size: Option<u64>, jobs: usize)
     )
 }
 
-/// Downloads the content built into Renkatsu, as `builtin.toml` names it,
-/// or installs it from `archive`, into the folder `dir`: what the release
-/// workflow puts beside the programs as `content`.
-pub fn fetch_builtin(dir: &Path, archive: Option<&Path>) -> Result<()> {
+/// Puts the content built into Renkatsu, as `builtin.toml` names it, into
+/// the folder `dir`, as the `content` folder beside the programs holds
+/// it: installed, or with `download_only` as the archives the release
+/// workflow puts into the app's downloads. With `archive`, installs that
+/// archive alone instead of downloading.
+pub fn fetch_builtin(dir: &Path, archive: Option<&Path>, download_only: bool) -> Result<()> {
     let store = Store::at(dir);
-    let installed = match archive {
-        Some(archive) => store.install(archive, &Task::new())?,
-        None => {
-            let known = rk_packages::builtin()
-                .into_iter()
-                .find(|k| k.id == rk_core::BUILTIN_KOIKATSU)
-                .context("crates/rk-packages/builtin.toml names no built-in Koikatsu content")?;
-            println!(
-                "downloading {} {}, {}",
-                known.name,
-                known.version,
-                size_text(known.size())
-            );
-            rk_packages::download::fetch(&known, &store, &Task::new())?
+    let mut installed = Vec::new();
+    if let Some(archive) = archive {
+        installed.push(store.install(archive, &Task::new())?);
+    } else {
+        let known = rk_packages::builtin();
+        ensure!(
+            !known.is_empty(),
+            "crates/rk-packages/builtin.toml names no built-in content"
+        );
+        for k in &known {
+            println!("downloading {} {}, {}", k.name, k.version, size_text(k.size()));
+            if download_only {
+                let file = rk_packages::download::download(k, &store, &Task::new())?;
+                let to = dir.join(k.file_name());
+                std::fs::rename(&file, &to).with_context(|| format!("moving the download to {}", to.display()))?;
+                println!("  {}", to.display());
+            } else {
+                installed.push(rk_packages::download::fetch(k, &store, &Task::new())?);
+            }
         }
-    };
-    ensure!(
-        installed.manifest.kind == rk_packages::BUILTIN_KIND,
-        "{} is a {}, not built-in content",
-        installed.manifest.id,
-        installed.manifest.kind
-    );
+    }
     let _ = std::fs::remove_dir(store.downloads());
-    println!(
-        "{} {} is in {} ({})",
-        installed.manifest.name,
-        installed.manifest.version,
-        installed.dir.display(),
-        size_text(installed.size())
-    );
+    for content in &installed {
+        ensure!(
+            content.manifest.kind == rk_packages::BUILTIN_KIND,
+            "{} is a {}, not built-in content",
+            content.manifest.id,
+            content.manifest.kind
+        );
+        println!(
+            "{} {} is in {} ({})",
+            content.manifest.name,
+            content.manifest.version,
+            content.dir.display(),
+            size_text(content.size())
+        );
+    }
+    Ok(())
+}
+
+/// Unpacks the archives of built-in content waiting in `dir`, the
+/// `content` folder beside the programs, as the installers do.
+pub fn install_builtin(dir: &Path) -> Result<()> {
+    let installed = rk_packages::update::install_pending(dir, &Task::new())?;
+    if installed.is_empty() {
+        println!("no archive waits in {}", dir.display());
+    }
+    for content in &installed {
+        println!(
+            "unpacked {} {} into {} ({})",
+            content.manifest.name,
+            content.manifest.version,
+            content.dir.display(),
+            size_text(content.size())
+        );
+    }
     Ok(())
 }
 

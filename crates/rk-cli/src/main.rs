@@ -570,6 +570,16 @@ enum PackageCmd {
         /// Install it from this archive instead of downloading it.
         #[arg(long)]
         archive: Option<PathBuf>,
+        /// Only download the archives, to be unpacked where the app is
+        /// installed.
+        #[arg(long)]
+        download_only: bool,
+    },
+    /// Unpack the archives of built-in content waiting in a folder, the
+    /// `content` folder beside the programs, as the installers do.
+    InstallBuiltin {
+        /// The folder the archives are in.
+        dir: PathBuf,
     },
     /// Start a package of your own: a folder with its package.toml and the
     /// folders content goes in.
@@ -849,7 +859,12 @@ fn main() -> Result<()> {
                 part_size,
                 jobs,
             } => builtin_aicomi::build(game.as_deref(), &out, list, part_size.map(|mb| mb * 1024 * 1024), jobs),
-            PackageCmd::FetchBuiltin { dir, archive } => package::fetch_builtin(&dir, archive.as_deref()),
+            PackageCmd::FetchBuiltin {
+                dir,
+                archive,
+                download_only,
+            } => package::fetch_builtin(&dir, archive.as_deref(), download_only),
+            PackageCmd::InstallBuiltin { dir } => package::install_builtin(&dir),
             PackageCmd::New { dir, id, name } => custom_package::new(&dir, &id, name.as_deref()),
             PackageCmd::Build { dir, out } => custom_package::build(&dir, &out),
             PackageCmd::StarterPoses {
