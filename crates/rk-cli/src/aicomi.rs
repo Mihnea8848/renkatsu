@@ -166,21 +166,15 @@ pub fn run(cmd: AicomiCmd) -> Result<()> {
 
 const GAP: u32 = 6;
 
-fn reference(
-    install: &Install,
-    card: &str,
-    capture: &std::path::Path,
-    out: &std::path::Path,
-    post: bool,
-) -> Result<()> {
-    use rk_render::{load_png, save_png, Environment, Renderer};
+/// A card's character built from the install, in the maker's pose 0
+/// (`cus_pose_f` row 0, state f_pose_00_01 of custom_pose_f) at its first
+/// frame, as the captures hold it.
+fn posed(install: &Install, card: &str) -> Result<rk_chara::Character> {
     let c = install.card(card)?;
     let mut chara = aicomi::build(install, &c, &Default::default())?;
     for w in &chara.warnings {
         println!("warning: {w}");
     }
-    // The capture holds the maker's pose 0 (`cus_pose_f` row 0, state
-    // f_pose_00_01 of custom_pose_f) at its first frame.
     let motion = rk_chara::motion::load(
         &install.game,
         "custom/animation/f/000.unity3d",
@@ -190,20 +184,77 @@ fn reference(
         &chara.parameters,
     )?;
     let bound = motion.bind(&rk_chara::motion::Skeleton::of(&chara.scene, chara.animator));
-    println!(
-        "pose: {} bone properties, {} curves without a bone",
-        bound.tracks(),
-        bound.unbound
-    );
     bound.apply(&mut chara.scene, 0.0);
+    Ok(chara)
+}
+
+/// Whether `rk render` should take `card` as an AiComi card: a file with
+/// AiComi's mark, or `aicomi:<preset>`.
+pub fn is_card(card: &std::path::Path) -> bool {
+    card.to_str().is_some_and(|s| s.starts_with("aicomi:"))
+        || std::fs::read(card).is_ok_and(|b| rk_card::aicomi::is_aicomi(&b))
+}
+
+/// `rk render` for an AiComi card: the character in the maker's pose,
+/// framed as for a Koikatsu card. Materials are not ported yet.
+pub fn render(a: &crate::render::Args) -> Result<()> {
+    use rk_render::{bounds, save_png, Camera, Environment, Renderer};
+    let install = open()?;
+    let chara = posed(&install, &a.card.to_string_lossy())?;
+    let draws = chara.scene.pose();
+    let (min, max) = bounds(&draws);
+    let mut camera = Camera::frame(min, max, a.width as f32 / a.height as f32, a.yaw);
+    if let Some(p) = a.look_at {
+        camera.target = crate::render::point(p)?.into();
+    }
+    if let Some(p) = a.eye {
+        camera.eye = crate::render::point(p)?.into();
+    }
+    let background = a
+        .background
+        .map(crate::render::colour)
+        .transpose()?
+        .unwrap_or(crate::render::BACKGROUND);
+    let env = Environment {
+        light_dir: a.light.map(crate::render::point).transpose()?,
+        ..Default::default()
+    };
+    let mut renderer = Renderer::new()?;
+    let pixels = renderer.render(&draws, &camera, &env, a.width, a.height, background)?;
+    save_png(a.out, a.width, a.height, &pixels)?;
+    println!("{}: {} meshes -> {}", a.card.display(), draws.len(), a.out.display());
+    Ok(())
+}
+
+fn reference(
+    install: &Install,
+    card: &str,
+    capture: &std::path::Path,
+    out: &std::path::Path,
+    post: bool,
+) -> Result<()> {
+    use rk_render::{load_png, save_png, Environment, Renderer};
+    let chara = posed(install, card)?;
     let cap = crate::reference::Capture::parse(&std::fs::read_to_string(capture)?)?;
     let (w, h) = (cap.width, cap.height);
     let draws = chara.scene.pose();
     let mut renderer = Renderer::new()?;
+    // The maker's light, shadows and ambient as the capture recorded them.
+    let defaults = Environment::default();
     let env = Environment {
         light_dir: cap.light_dir,
         light_intensity: cap.light_intensity,
-        ..Default::default()
+        ambient_light: cap.ambient_light.unwrap_or(defaults.ambient_light),
+        ambient_probe: cap
+            .ambient_probe
+            .map_or(defaults.ambient_probe, |p| rk_render::modshader::sh_constants(&p)),
+        shadows: rk_render::shadow::ShadowSettings {
+            enabled: cap.light_shadows.unwrap_or(true),
+            strength: cap.shadow_strength.unwrap_or(defaults.shadows.strength),
+            soft: cap.light_soft.unwrap_or(defaults.shadows.soft),
+            ..defaults.shadows
+        },
+        ..defaults
     };
     let back = cap.background.map(f64::from);
     let back8 = [0, 1, 2].map(|c| (cap.background[c] * 255.0 + 0.5) as u8);

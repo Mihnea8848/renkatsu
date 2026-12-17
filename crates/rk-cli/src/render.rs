@@ -78,7 +78,7 @@ pub struct Args<'a> {
 }
 
 /// The colour behind the character when none is asked for.
-const BACKGROUND: [f64; 4] = [0.93, 0.93, 0.95, 1.0];
+pub(crate) const BACKGROUND: [f64; 4] = [0.93, 0.93, 0.95, 1.0];
 
 /// The liquid levels written as five digits, one per part of the body in
 /// the game's order.
@@ -115,7 +115,7 @@ fn collider_switches(text: &str) -> Result<rk_chara::colliders::Settings> {
     Ok(s)
 }
 
-fn colour(text: &str) -> Result<[f64; 4]> {
+pub(crate) fn colour(text: &str) -> Result<[f64; 4]> {
     let [r, g, b] = point(text)?;
     anyhow::ensure!(
         [r, g, b].iter().all(|c| (0.0..=1.0).contains(c)),
@@ -134,7 +134,7 @@ fn studio_look(game: &Game, background: [f64; 4]) -> StudioEffects {
 }
 
 /// A point written as `x,y,z`.
-fn point(text: &str) -> Result<[f32; 3]> {
+pub(crate) fn point(text: &str) -> Result<[f32; 3]> {
     let parts: Vec<f32> = text
         .split(',')
         .map(|p| p.trim().parse::<f32>())
@@ -144,6 +144,9 @@ fn point(text: &str) -> Result<[f32; 3]> {
 }
 
 pub fn render(a: Args) -> Result<()> {
+    if crate::aicomi::is_card(a.card) {
+        return crate::aicomi::render(&a);
+    }
     let t = Instant::now();
     let game = Game::open_user(&[])?;
     let card = Card::load(a.card)?;
