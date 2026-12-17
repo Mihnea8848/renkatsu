@@ -310,3 +310,23 @@ fn ac_hair_outline(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
 fn ac_forward(i: VsOut, front: bool) -> vec4<f32> {
     return ac_hair_outline(i, front, shadow_mask(i));
 }
+
+// Where the forward pass puts a vertex.
+fn ac_vertex(v: VsIn) -> vec3<f32> {
+    let reach = ac_reach(v.pos);
+    let sd = m.ext[0];
+    var lw = m.ext[7].w;
+    if (lw == 0.0) { lw = 1.0; }
+    let w = (1.0 - ac_sample_level(main_tex, 0u, v.uv0 * sd.xy + sd.zw, vec4<f32>(0.0, 0.0, 0.0, 1.0), 0.0).b) * lw * 0.0049999999;
+    return v.pos + v.normal * w * reach;
+}
+
+// Where the line pass puts a vertex.
+fn ac_line_vertex(v: VsIn) -> vec3<f32> {
+    return v.pos;
+}
+
+// The line pass of the material.
+fn ac_outline(i: VsOut) -> vec4<f32> {
+    return vec4<f32>(0.0);
+}

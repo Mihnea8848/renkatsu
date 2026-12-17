@@ -16,6 +16,8 @@ pub struct Layout {
     pub props: &'static [Prop],
     /// Texture property of each slot.
     pub textures: &'static [&'static str],
+    /// Whether the shader has a line pass.
+    pub line: bool,
 }
 
 pub const AC_SKIN_BODY_PROPS: &[Prop] = &[
@@ -85,6 +87,7 @@ pub const AC_SKIN_BODY: Layout = Layout {
         "_Cloth_alpha_bot",
         "_liquidmask",
     ],
+    line: true,
 };
 
 pub const AC_SKIN_HEAD_PROPS: &[Prop] = &[
@@ -113,6 +116,7 @@ pub const AC_SKIN_HEAD_PROPS: &[Prop] = &[
     ("_multiply", 22, 0, 3, false, [1.0, 0.0, 0.0, 0.0]),
     ("_multiply2", 23, 0, 3, false, [1.0, 1.0, 1.0, 0.0]),
     ("_liquidface", 23, 3, 1, false, [0.0, 0.0, 2.0, 0.0]),
+    ("_Line_width", 24, 0, 1, false, [0.4551, 0.0, 1.0, 0.0]),
     ("_ViewDir", 24, 1, 1, false, [0.0, 0.0, 1.0, 0.0]),
     ("_ShadowMaskIntensity", 24, 2, 1, false, [1.0, 0.001, 1.0, 0.0]),
     ("_NormalScaleFresnel", 24, 3, 1, false, [1.0, 0.0, 1.0, 0.0]),
@@ -146,6 +150,7 @@ pub const AC_SKIN_HEAD: Layout = Layout {
         "_Nose_texture",
         "_Lip_line_texture",
     ],
+    line: true,
 };
 
 pub const AC_CLOTH_PROPS: &[Prop] = &[
@@ -158,6 +163,7 @@ pub const AC_CLOTH_PROPS: &[Prop] = &[
     ("_Cloth_alpha_ST", 8, 0, 4, false, [0.0, 0.0, 0.0, 0.0]),
     ("_liquidmask_ST", 9, 0, 4, false, [0.0, 0.0, 0.0, 0.0]),
     ("_ShadowSetting", 10, 0, 4, false, [1.0, 0.0, 1.0, 1.0]),
+    ("_Create_dent_texture_ST", 11, 0, 4, false, [0.0, 0.0, 0.0, 0.0]),
     ("_LiquidTiling", 12, 0, 4, false, [1.0, 1.0, 1.0, 1.0]),
     ("_Create_main_texture_ST", 13, 0, 4, false, [0.0, 0.0, 0.0, 0.0]),
     ("_Line_color", 14, 0, 3, true, [0.0, 0.0, 0.0, 1.0]),
@@ -168,6 +174,7 @@ pub const AC_CLOTH_PROPS: &[Prop] = &[
     ("_sss_Intensity", 16, 0, 1, false, [0.5, 0.0, 1.0, 0.0]),
     ("_AlphaDither", 16, 1, 1, false, [0.0, 0.0, 1.0, 0.0]),
     ("_AlphaClip", 16, 2, 1, false, [0.5, 0.0, 1.0, 0.0]),
+    ("_alpha2", 16, 3, 1, false, [1.0, 0.0, 1.0, 0.0]),
     ("_AlphaMaskuv", 17, 0, 1, false, [1.0, 0.0, 1.0, 0.0]),
     ("_shadowextend", 17, 1, 4, false, [1.0, 0.0, 0.0, 0.0]),
     ("_Dither", 17, 2, 1, false, [1.0, 0.0, 1.0, 0.0]),
@@ -179,6 +186,7 @@ pub const AC_CLOTH_PROPS: &[Prop] = &[
     ("_AseIntensity", 19, 0, 1, false, [0.0, 0.0, 1.0, 0.0]),
     ("_Line_width", 19, 2, 1, false, [0.2, 0.0, 1.0, 0.0]),
     ("_LineWidthS", 19, 3, 1, false, [1.0, 0.0, 2.0, 0.0]),
+    ("_Dent_power", 20, 0, 1, false, [0.0, 0.0, 1.0, 0.0]),
     ("_BumpMapScale", 20, 1, 1, false, [1.0, 0.0, 0.0, 0.0]),
     ("_liquidftop", 20, 2, 1, false, [0.0, 0.0, 2.0, 0.0]),
     ("_liquidfbot", 20, 3, 1, false, [0.0, 0.0, 2.0, 0.0]),
@@ -211,6 +219,7 @@ pub const AC_CLOTH: Layout = Layout {
         "_Cloth_alpha_bot",
         "_liquidmask",
     ],
+    line: true,
 };
 
 pub const AC_HAIR_PROPS: &[Prop] = &[
@@ -246,6 +255,7 @@ pub const AC_HAIR: Layout = Layout {
     id: 99,
     props: AC_HAIR_PROPS,
     textures: &["_md_01", "_Hair_color_mask", "_md_02", "_Highlight_texture"],
+    line: false,
 };
 
 pub const AC_HAIR_OUTLINE_PROPS: &[Prop] = &[
@@ -266,6 +276,7 @@ pub const AC_HAIR_OUTLINE: Layout = Layout {
     id: 100,
     props: AC_HAIR_OUTLINE_PROPS,
     textures: &["_md_01", "_Hair_color_mask"],
+    line: false,
 };
 
 pub const AC_EYE_PROPS: &[Prop] = &[
@@ -318,6 +329,7 @@ pub const AC_EYE: Layout = Layout {
         "_Highlight_texture_02",
         "_Highlight_texture_03",
     ],
+    line: false,
 };
 
 pub const AC_EYEBROW_PROPS: &[Prop] = &[
@@ -335,6 +347,7 @@ pub const AC_EYEBROW: Layout = Layout {
     id: 102,
     props: AC_EYEBROW_PROPS,
     textures: &["_eyebrow_texture"],
+    line: false,
 };
 
 pub const AC_EYELASH_UP_PROPS: &[Prop] = &[
@@ -352,6 +365,7 @@ pub const AC_EYELASH_UP: Layout = Layout {
     id: 103,
     props: AC_EYELASH_UP_PROPS,
     textures: &["_Eyelash_up_texture", "_Eyelash_dw_texture"],
+    line: false,
 };
 
 pub const AC_NAIL_PROPS: &[Prop] = &[
@@ -369,6 +383,7 @@ pub const AC_NAIL_PROPS: &[Prop] = &[
     ("_Main_color_mask_ST", 11, 0, 4, false, [0.0, 0.0, 0.0, 0.0]),
     ("_Nail_main_color_01", 12, 0, 4, true, [1.0, 0.0, 0.0, 1.0]),
     ("_Normal_ST", 13, 0, 4, false, [0.0, 0.0, 0.0, 0.0]),
+    ("_Detail_mask_ST", 14, 0, 4, false, [0.0, 0.0, 0.0, 0.0]),
     ("_ShadowSetting", 15, 0, 4, false, [1.0, 0.0, 1.0, 1.0]),
     ("_Dither", 16, 0, 1, false, [1.0, 0.0, 1.0, 0.0]),
     ("_sss_Intensity", 16, 1, 1, false, [0.5, 0.0, 1.0, 0.0]),
@@ -391,7 +406,9 @@ pub const AC_NAIL: Layout = Layout {
         "_Paint_texture_03",
         "_Mat_cap",
         "_Line_mask",
+        "_Detail_mask",
     ],
+    line: true,
 };
 
 pub const AC_ACS_PROPS: &[Prop] = &[
@@ -429,9 +446,12 @@ pub const AC_ACS_PROPS: &[Prop] = &[
     ("_FresnelMasks", 21, 2, 1, false, [0.0, 0.0, 1.0, 0.0]),
     ("_shadowextend", 21, 3, 1, false, [1.0, 0.0, 0.0, 0.0]),
     ("_Dither", 22, 0, 1, false, [1.0, 0.0, 1.0, 0.0]),
+    ("_alpha2", 22, 1, 1, false, [1.0, 0.0, 1.0, 0.0]),
     ("_PatternRotator_03", 22, 2, 1, false, [0.5, 0.0, 1.0, 0.0]),
     ("_Mip", 22, 3, 1, false, [0.0, 0.0, 0.0, 0.0]),
     ("_Line_width", 23, 2, 1, false, [0.3, 0.0, 1.0, 0.0]),
+    ("_LineWidthS", 23, 3, 1, false, [1.0, 0.0, 2.0, 0.0]),
+    ("_LineWidthSS", 24, 0, 1, false, [1.0, 0.0, 2.0, 0.0]),
     ("_UVAspectRatioU", 24, 1, 1, false, [1.0, 0.0, 1.0, 0.0]),
     ("_PatternScale_01u", 24, 2, 1, false, [1.0, 0.0, 1.0, 0.0]),
     ("_UVAspectRatioV", 24, 3, 1, false, [1.0, 0.0, 1.0, 0.0]),
@@ -473,6 +493,7 @@ pub const AC_ACS: Layout = Layout {
         "_PatternMask_02",
         "_PatternMask_03",
     ],
+    line: true,
 };
 
 pub const LAYOUTS: &[&Layout] = &[

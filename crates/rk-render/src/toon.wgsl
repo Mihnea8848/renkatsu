@@ -280,14 +280,19 @@ fn bitangent_of(v: VsIn) -> vec3<f32> {
 @vertex
 fn vs_main(v: VsIn) -> VsOut {
     var o: VsOut;
-    o.clip = g.view_proj * vec4<f32>(v.pos, 1.0);
+    var pos = v.pos;
+    // AiComi's hair lines are a mesh of their own, pushed out here.
+    if (m.info.z >= AC_FIRST) {
+        pos = ac_vertex(v);
+    }
+    o.clip = g.view_proj * vec4<f32>(pos, 1.0);
     o.normal = v.normal;
     o.uv0 = v.uv0;
     o.uv1 = v.uv1;
     o.uv2 = v.uv2;
     o.uv3 = v.uv3;
     o.color = v.color;
-    o.world = v.pos;
+    o.world = pos;
     o.bitangent = bitangent_of(v);
     o.tangent = v.tangent.xyz;
     return o;
@@ -322,7 +327,10 @@ fn vs_outline(v: VsIn) -> VsOut {
             width *= textureSampleLevel(alpha_mask_tex, samp, v.uv0 * m.st_alpha.xy + m.st_alpha.zw, 0.0).r;
         }
     }
-    let pos = v.pos + normalize(v.normal) * width;
+    var pos = v.pos + normalize(v.normal) * width;
+    if (m.info.z >= AC_FIRST) {
+        pos = ac_line_vertex(v);
+    }
     o.clip = g.view_proj * vec4<f32>(pos, 1.0);
     o.normal = v.normal;
     o.uv0 = v.uv0;
@@ -2250,12 +2258,18 @@ fn item_alpha_outline(i: VsOut) -> vec4<f32> {
 
 @fragment
 fn fs_outline(i: VsOut) -> @location(0) vec4<f32> {
+    if (m.info.z >= AC_FIRST) {
+        return fogged(i, ac_outline(i));
+    }
     let c = outline(i);
     return fogged(i, vec4<f32>(c.rgb * g.lamp_info.y, c.a));
 }
 
 @fragment
 fn fs_outline_covered(i: VsOut) -> Covered {
+    if (m.info.z >= AC_FIRST) {
+        return Covered(fogged(i, ac_outline(i)), coverage);
+    }
     let c = outline(i);
     return Covered(fogged(i, vec4<f32>(c.rgb * g.lamp_info.y, c.a)), coverage);
 }

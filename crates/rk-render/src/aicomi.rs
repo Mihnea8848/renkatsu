@@ -88,6 +88,15 @@ const AC_FIRST: u32 = 96u;
 fn ac_forward(i: VsOut, front: bool) -> vec4<f32> {
     return vec4<f32>(0.0);
 }
+fn ac_outline(i: VsOut) -> vec4<f32> {
+    return vec4<f32>(0.0);
+}
+fn ac_vertex(v: VsIn) -> vec3<f32> {
+    return v.pos;
+}
+fn ac_line_vertex(v: VsIn) -> vec3<f32> {
+    return v.pos;
+}
 ";
 
 /// The pixel program of a shader number and the `ac_forward` that runs it.
@@ -179,7 +188,7 @@ pub fn desc(mat: &MaterialInst, layout: &Layout) -> MaterialDesc {
         queue: if mat.render_queue > 0 { mat.render_queue } else { 2000 },
         blended: false,
         blend: pass.blend,
-        outline: false,
+        outline: layout.line,
         zwrite: pass.zwrite,
         prepass: false,
         stencil: Stencil::None,

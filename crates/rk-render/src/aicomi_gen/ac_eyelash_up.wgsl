@@ -1756,3 +1756,18 @@ fn ac_eyelash_up(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
 fn ac_forward(i: VsOut, front: bool) -> vec4<f32> {
     return ac_eyelash_up(i, front, shadow_mask(i));
 }
+
+// Where the forward pass puts a vertex.
+fn ac_vertex(v: VsIn) -> vec3<f32> {
+    return v.pos;
+}
+
+// Where the line pass puts a vertex.
+fn ac_line_vertex(v: VsIn) -> vec3<f32> {
+    return v.pos;
+}
+
+// The line pass of the material.
+fn ac_outline(i: VsOut) -> vec4<f32> {
+    return vec4<f32>(0.0);
+}

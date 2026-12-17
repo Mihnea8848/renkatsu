@@ -115,3 +115,13 @@ fn ac_sample_level(t: texture_2d<f32>, slot: u32, uv: vec2<f32>, unbound: vec4<f
     }
     return textureSampleLevel(t, samp, uv, level);
 }
+
+// How far a line reaches with distance: the clip w, at most 0.35.
+fn ac_reach(pos: vec3<f32>) -> f32 {
+    return min((g.view_proj * vec4<f32>(pos, 1.0)).w, 0.35);
+}
+
+// Distance in front of the camera, as the line passes carry it.
+fn ac_view_depth(i: VsOut) -> f32 {
+    return -(g.view * vec4<f32>(i.world, 1.0)).z;
+}

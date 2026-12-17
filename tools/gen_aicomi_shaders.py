@@ -38,6 +38,9 @@ PROGRAMS = [
         # o6 tangent, o7 normal, o8 bitangent, o9 colour, o10 object position.
         "inputs": {1: "clip", 2: "world", 4: "shadow", 5: "uv01", 6: "tangent", 7: "normal", 8: "bitangent",
                    9: "color", 10: "object", 11: "front"},
+        "line": {"file": "AC_skin_body.0.ExtraPrePass.ps", "vertex": "line_body",
+                 "inputs": {1: "clip", 2: "world", 3: "shadow", 5: "uv01", 6: "tangent_depth", 7: "normal",
+                            8: "bitangent", 9: "color", 10: "object", 12: "front"}},
     },
     {
         "file": "AC_skin_head.1.Forward.ps", "fn": "ac_skin_head", "shader": "AC/skin_head", "id": 97,
@@ -45,6 +48,9 @@ PROGRAMS = [
                   "_expressionmap", "_Cheek_texture", "_Lip_texture", "_Nose_texture", "_Lip_line_texture"],
         "inputs": {1: "clip", 2: "world", 4: "shadow", 5: "uv01", 6: "tangent", 7: "normal", 8: "bitangent",
                    9: "uv32", 10: "light_object", 11: "object", 12: "front"},
+        "line": {"file": "AC_skin_head.0.ExtraPrePass.ps", "vertex": "line_head",
+                 "inputs": {1: "clip", 2: "world", 4: "uv01", 5: "tangent_depth", 6: "normal", 7: "bitangent",
+                            8: "uv32"}},
     },
     {
         "file": "AC_cloth.1.Forward.ps", "fn": "ac_cloth", "shader": "AC/cloth", "id": 98,
@@ -52,6 +58,9 @@ PROGRAMS = [
                   "_Mat_cap_01", "_Mat_cap_02", "_Mat_cap_03", "_Matcap_mask", "_Cloth_alpha", "_Cloth_alpha_bot",
                   "_liquidmask"],
         "inputs": {1: "clip", 2: "world", 4: "shadow", 5: "uv01", 6: "tangent", 7: "normal", 8: "bitangent", 9: "object", 10: "front"},
+        "line": {"file": "AC_cloth.0.Outline.ps", "vertex": "line_cloth",
+                 "inputs": {1: "clip", 2: "world", 3: "shadow", 5: "uv0_depth", 6: "tangent", 7: "normal",
+                            8: "bitangent", 9: "object", 11: "uv1", 12: "front"}},
     },
     {
         "file": "AC_hair.0.Forward.ps", "fn": "ac_hair", "shader": "AC/hair", "id": 99,
@@ -64,6 +73,7 @@ PROGRAMS = [
         "slots": ["_md_01", "_Hair_color_mask"],
         # v4 is the world normal: the program only takes its direction.
         "inputs": {1: "clip", 3: "shadow", 4: "normal", 5: "uv01"},
+        "vertex": "line_hair",
     },
     {
         "file": "AC_eye.0.Forward.ps", "fn": "ac_eye", "shader": "AC/eye", "id": 101,
@@ -89,8 +99,11 @@ PROGRAMS = [
     {
         "file": "AC_nail.1.Forward.ps", "fn": "ac_nail", "shader": "AC/nail", "id": 105,
         "slots": ["_Main_texture", "_Main_color_mask", "_Normal", "_Paint_texture_01", "_Paint_texture_02",
-                  "_Paint_texture_03", "_Mat_cap", "_Line_mask"],
+                  "_Paint_texture_03", "_Mat_cap", "_Line_mask", "_Detail_mask"],
         "inputs": {1: "clip", 2: "world", 4: "shadow", 5: "uv01", 6: "tangent", 7: "normal", 8: "bitangent", 9: "object", 10: "front"},
+        "line": {"file": "AC_nail.0.ExtraPrePass.ps", "vertex": "line_nail",
+                 "inputs": {1: "clip", 2: "world", 3: "shadow", 5: "uv0_depth", 6: "tangent", 7: "normal",
+                            8: "bitangent", 9: "object", 11: "front"}},
     },
     {
         "file": "AC_acs.1.Forward.ps", "fn": "ac_acs", "shader": "AC/acs", "id": 106,
@@ -98,6 +111,8 @@ PROGRAMS = [
                   "_Mat_cap_02", "_Mat_cap_03", "_Matcap_mask", "_PatternMask_01", "_PatternMask_02",
                   "_PatternMask_03"],
         "inputs": {1: "clip", 2: "world", 4: "shadow", 5: "uv01", 6: "tangent", 7: "normal", 8: "bitangent", 9: "object", 10: "front"},
+        "line": {"file": "AC_acs.0.ExtraPrePass.ps", "vertex": "line_acs",
+                 "inputs": {1: "clip", 4: "uv0_depth", 5: "tangent", 6: "normal", 7: "bitangent"}},
     },
 ]
 
@@ -116,7 +131,68 @@ STANDARD_INPUT_EXPR = {
     "bitangent": "vec4<f32>(i.bitangent, 0.0)",
     "color": "i.color",
     "object": "vec4<f32>(object_position(i.world), 1.0)",
+    # The line passes carry the view depth beside the tangent or the uv.
+    "tangent_depth": "vec4<f32>(i.tangent, ac_view_depth(i))",
+    "uv0_depth": "vec4<f32>(i.uv0, ac_view_depth(i), 0.0)",
+    "uv1": "vec4<f32>(i.uv1, 0.0, 0.0)",
 }
+
+# The vertex programs of the line passes (and of AC/hair_outline's forward
+# pass), ported by hand from their listings: each pushes the vertex along
+# its normal. `reach` is the clip w, at most 0.35, so lines stop growing
+# with distance past 35 cm. P gives a material property, T a texture sample.
+def line_body(P, T):
+    return f"""    let st = {P('_expressionmap_ST')};
+    var w = ({T('_expressionmap', 'v.uv0 * st.xy + st.zw')}.a - 0.5) * 1.4 + 0.30000001;
+    let sd = {P('_Detail_mask_01_ST')};
+    w = w * ((1.0 - {T('_Detail_mask_01', 'v.uv0 * sd.xy + sd.zw')}.g) * {P('_Line_width')}) * 0.0080000004 * reach;
+    let d = {T('_Create_dent_texture', 'v.uv0')}.r * {P('_Dent_power')};
+    w = d * (d * -0.006 - w) + w;
+    return v.pos + v.normal * w;"""
+
+
+def line_head(P, T):
+    return f"""    let sd = {P('_Detail_mask_01_ST')};
+    let k = {T('_Detail_mask_01', 'v.uv0 * sd.xy + sd.zw')}.g;
+    var w = min(saturate(k * -1.2000001 + 1.0), (1.0 - k) * ({P('_Line_width')} * 0.006));
+    w = min(max(w, 0.0), 0.006);
+    return v.pos + v.normal * w * reach;"""
+
+
+def line_nail(P, T):
+    return f"""    let sd = {P('_Detail_mask_ST')};
+    let w = (1.0 - {T('_Detail_mask', 'v.uv0 * sd.xy + sd.zw')}.b) * {P('_Line_width')} * 0.014;
+    return v.pos + v.normal * w * reach;"""
+
+
+def line_acs(P, T):
+    # The program divides the normal by the object's scale, so the width
+    # is the same whatever the accessory's size.
+    return f"""    let sd = {P('_Detail_mask_02_ST')};
+    let lw = {P('_LineWidthS')} * {P('_Line_width')} * {P('_LineWidthSS')};
+    let w = (1.0 - {T('_Detail_mask_02', 'v.uv0 * sd.xy + sd.zw')}.b) * lw * 0.006;
+    return v.pos + v.normal * w * reach;"""
+
+
+def line_cloth(P, T):
+    return f"""    let sn = {P('_Create_dent_texture_ST')};
+    let x = {T('_Create_dent_texture', 'v.uv1 * sn.xy + sn.zw')}.r * {P('_Dent_power')} * -0.006;
+    var y = min(max(x, -1.0), 0.0);
+    let lw = {P('_LineWidthS')} * {P('_Line_width')};
+    let sm = {P('_Create_main_texture_ST')};
+    let z = (1.0 - {T('_Detail_mask_02', 'v.uv0 * sm.xy + sm.zw')}.b) * lw * 0.003 + 0.5;
+    let k = (lw * -3.0 + 4.0) * -y;
+    y = k * (y * 0.5 - z) + z;
+    y = min(max(y * 2.0 - 1.0, -1.0), 1.0);
+    return v.pos + v.normal * (y * reach + x);"""
+
+
+def line_hair(P, T):
+    return f"""    let sd = {P('_md_01_ST')};
+    var lw = {P('_Line_width')};
+    if (lw == 0.0) {{ lw = 1.0; }}
+    let w = (1.0 - {T('_md_01', 'v.uv0 * sd.xy + sd.zw')}.b) * lw * 0.0049999999;
+    return v.pos + v.normal * w * reach;"""
 
 # Where the uniform keeps UnityPerMaterial's vectors: the first 24 in
 # `ext`, the next ones in the named fields.
@@ -754,6 +830,50 @@ class Gen:
         return "\n".join(head + self.out + ["}"])
 
 
+def tail(prog, g, folder, warns):
+    """The vertex side of a module and its line pass."""
+    def P(name):
+        for k, members in g.cb_members.get("UnityPerMaterial", {}).items():
+            for c, n, dim in members:
+                if n == name:
+                    return g.material_vec(k) if dim == "4" else f"{g.material_vec(k)}.{COMP[c]}"
+        raise SystemExit(f"{prog['fn']}: no property {name}")
+
+    def T(name, uv):
+        default = DEFAULT_TEX.get(g.props.get(name, (0, [0, 0, 0, 0], "white"))[2], "vec4<f32>(1.0)")
+        if name not in prog["slots"]:
+            # No slot left for it: it reads as its Unity default.
+            warns.add(f"{prog['fn']}: line texture {name} reads as its default")
+            return default
+        slot = prog["slots"].index(name)
+        return f"ac_sample_level({SLOT_VARS[slot]}, {slot}u, {uv}, {default}, 0.0)"
+
+    out = ["// Where the forward pass puts a vertex.", "fn ac_vertex(v: VsIn) -> vec3<f32> {"]
+    if "vertex" in prog:
+        out += ["    let reach = ac_reach(v.pos);", globals()[prog["vertex"]](P, T)]
+    else:
+        out += ["    return v.pos;"]
+    out += ["}", ""]
+    line = prog.get("line")
+    out += ["// Where the line pass puts a vertex.", "fn ac_line_vertex(v: VsIn) -> vec3<f32> {"]
+    if line:
+        out += ["    let reach = ac_reach(v.pos);", globals()[line["vertex"]](P, T)]
+    else:
+        out += ["    return v.pos;"]
+    out += ["}", ""]
+    if line:
+        lp = dict(prog, file=line["file"], fn=prog["fn"] + "_line", inputs=line["inputs"])
+        lg = Gen(lp, folder)
+        out += [f"// {prog['shader']}, the line pass, pixel program.", lg.run(), ""]
+        warns |= lg.warn
+        body = f"    return {lp['fn']}(i, false, shadow_mask(i));"
+    else:
+        body = "    return vec4<f32>(0.0);"
+    # The pass draws back faces only.
+    out += ["// The line pass of the material.", "fn ac_outline(i: VsOut) -> vec4<f32> {", body, "}", ""]
+    return out
+
+
 HEADER = ["// Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)",
           "// SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0",
           ""]
@@ -778,6 +898,8 @@ def main():
           "    pub props: &'static [Prop],",
           "    /// Texture property of each slot.",
           "    pub textures: &'static [&'static str],",
+          "    /// Whether the shader has a line pass.",
+          "    pub line: bool,",
           "}",
           ""]
     names = []
@@ -789,6 +911,18 @@ def main():
         if prog["inputs"] is None:
             continue
         g = Gen(prog, folder)
+        # A pass's table only names the properties that pass reads: the
+        # layout is the union over the shader's passes.
+        others = [prog["file"][:-3] + ".vs"]
+        if "line" in prog:
+            others += [prog["line"]["file"], prog["line"]["file"][:-3] + ".vs"]
+        for other in others:
+            og = Gen(dict(prog, file=other), folder)
+            mine = g.cb_members.setdefault("UnityPerMaterial", {})
+            for k, members in og.cb_members.get("UnityPerMaterial", {}).items():
+                for member in members:
+                    if member not in mine.setdefault(k, []):
+                        mine[k].append(member)
         wgsl = HEADER + [
             f"// {prog['shader']}, pass Forward, pixel program. Written by",
             "// tools/gen_aicomi_shaders.py from the game's compiled shader, one",
@@ -802,6 +936,7 @@ def main():
             f"    return {prog['fn']}(i, front, shadow_mask(i));",
             "}",
             ""]
+        wgsl += tail(prog, g, folder, warns)
         open(f"{out_dir}/{prog['fn']}.wgsl", "w").write("\n".join(wgsl))
         warns |= g.warn
         up = prog["fn"].upper()
@@ -823,6 +958,7 @@ def main():
         rs.append(f"    id: {prog['id']},")
         rs.append(f"    props: {up}_PROPS,")
         rs.append(f"    textures: &[{tex}],")
+        rs.append(f"    line: {str('line' in prog).lower()},")
         rs.append("};")
         rs.append("")
         names.append(up)

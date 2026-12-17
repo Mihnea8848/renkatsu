@@ -786,7 +786,11 @@ impl PipelineKey {
             },
             depth_only: false,
             nearer: false,
-            ac: 0,
+            ac: if desc.uniform.info[2] >= aicomi::FIRST {
+                desc.uniform.info[2]
+            } else {
+                0
+            },
         }
     }
 }
