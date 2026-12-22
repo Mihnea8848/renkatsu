@@ -16,6 +16,7 @@
 
 pub mod ast;
 pub mod blocks;
+pub mod complete;
 pub mod gui;
 pub mod help;
 pub mod highlight;
@@ -45,6 +46,7 @@ use std::sync::Arc;
 
 pub use ast::{Ast, Node, NodeId, NodeKind};
 pub use blocks::Line;
+pub use complete::{complete, signature, Item, Offered, Offers, Signature, World};
 pub use highlight::{highlight, speaker_colors, Token};
 pub use ids::StmtId;
 pub use index::{index, Given, Gives};

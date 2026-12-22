@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use rk_script::{index, speaker_colors, Diagnostic, Fix, Given, Names, Registry, Script, Span};
+use rk_script::{index, speaker_colors, Diagnostic, Fix, Given, Names, ProjectNames, Registry, Script, Span};
 
 use super::look::{readable, Speakers};
 use super::{plain, scripts};
@@ -24,6 +24,8 @@ pub struct Checked {
     pub given: Vec<Given>,
     /// Every place a name is at.
     pub names: Names,
+    /// What the project holds.
+    pub holds: ProjectNames,
 }
 
 impl Checked {
@@ -40,9 +42,9 @@ impl Checked {
         }
         let script = Script::load(texts.iter().map(|(rel, text)| (rel.clone(), text)), registry);
         let mut problems: BTreeMap<String, Vec<Diagnostic>> = BTreeMap::new();
-        let names = crate::story::project_names(project);
+        let holds = crate::story::project_names(project);
         let found = script.diagnostics.iter().cloned();
-        for d in found.chain(script.lint_project(&names)) {
+        for d in found.chain(script.lint_project(&holds)) {
             problems.entry(d.file.to_string()).or_default().push(d);
         }
         for list in problems.values_mut() {
@@ -59,6 +61,7 @@ impl Checked {
         Checked {
             given,
             names,
+            holds,
             texts,
             problems,
             speakers,

@@ -32,6 +32,10 @@ pub struct ProjectNames {
     pub markers: BTreeSet<String>,
     pub poses: BTreeSet<String>,
     pub animations: BTreeSet<String>,
+    /// Where someone can stand: what `spot` takes.
+    pub spots: BTreeSet<String>,
+    /// The characters' files, as `card` takes them.
+    pub cards: BTreeSet<String>,
     /// The sound files, by the names `play` takes; none are checked without.
     pub sounds: Option<BTreeSet<String>>,
 }

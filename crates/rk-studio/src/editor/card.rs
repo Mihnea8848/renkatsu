@@ -11,7 +11,7 @@ use egui::text::{LayoutJob, TextFormat};
 use egui::{Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use rk_script::reference::{Entry, Kind};
-use rk_script::{topic, About, Fix, Given, Gives, Registry, Token};
+use rk_script::{topic, About, Fix, Given, Gives, Item, Offered, Registry, Token};
 
 use super::look::{snippet, Style};
 use super::problems::Mark;
@@ -20,7 +20,7 @@ use crate::state::{Look, State};
 use crate::widgets::{self, flat_button, glyph};
 
 /// How wide the box is at most, and how tall before it scrolls.
-const WIDTH: f32 = 460.0;
+pub const WIDTH: f32 = 460.0;
 const TALL: f32 = 420.0;
 /// The room beside its text, and over and under it.
 pub const SIDE: f32 = 12.0;
@@ -74,6 +74,16 @@ pub struct Card {
     pub texture: Option<egui::TextureHandle>,
 }
 
+impl Card {
+    /// Reads its picture, when that is there.
+    pub fn load(&mut self, ui: &Ui, st: &mut State) {
+        if self.texture.is_none() {
+            let picture = self.picture.as_ref();
+            self.texture = picture.and_then(|p| st.library.thumb(ui.ctx(), p).cloned());
+        }
+    }
+}
+
 /// What was picked in the box.
 pub enum Pick {
     Fix(Fix),
@@ -83,8 +93,10 @@ pub enum Pick {
     Uses,
 }
 
-fn from_entry(entry: &Entry, part: Option<&str>) -> Card {
-    let (glyph, kind, token, inside) = match entry.kind {
+/// How a word of the language is shown: its picture, what it is called,
+/// its colour, and what it is written in.
+fn entry_kind(kind: Kind) -> (&'static str, &'static str, Token, Inside) {
+    match kind {
         Kind::Statement => (icon::TERMINAL, "Statement", Token::Keyword, Inside::Script),
         Kind::Screen => (icon::BROWSER, "Screen element", Token::Keyword, Inside::Screen),
         Kind::Property => (icon::SLIDERS_HORIZONTAL, "Property", Token::Parameter, Inside::Screen),
@@ -94,7 +106,72 @@ fn from_entry(entry: &Entry, part: Option<&str>) -> Card {
         Kind::Action => (icon::CURSOR_CLICK, "Button action", Token::Type, Inside::Python),
         Kind::Value => (icon::BRACKETS_CURLY, "Value", Token::Constant, Inside::Python),
         Kind::Word => (icon::CODE, "Python", Token::Control, Inside::Python),
+    }
+}
+
+/// How something offered while typing is shown.
+pub fn offered_kind(offered: &Offered, given: &[Given]) -> (&'static str, &'static str, Token) {
+    use crate::kinds::Kind as Held;
+    match offered {
+        Offered::Word(Some(entry), Some(_)) => (icon::SLIDERS_HORIZONTAL, entry_kind(entry.kind).1, Token::Parameter),
+        Offered::Word(Some(entry), None) => {
+            let (glyph, name, token, _) = entry_kind(entry.kind);
+            (glyph, name, token)
+        }
+        Offered::Word(None, _) => (icon::CODE, "", Token::Name),
+        Offered::Given(i) => given.get(*i).map_or((icon::CODE, "", Token::Name), |g| kind(g.gives)),
+        Offered::Local => (icon::BRACKETS_CURLY, "Variable", Token::Name),
+        Offered::Parameter => (icon::SLIDERS_HORIZONTAL, "Parameter", Token::Parameter),
+        Offered::Attribute => (icon::SMILEY, "Look", Token::Image),
+        Offered::Scene => (Held::Scene.glyph(), "Scene", Token::Image),
+        Offered::Sound => (icon::MUSIC_NOTE, "Sound", Token::Sound),
+        Offered::Pose => (Held::Pose.glyph(), "Pose", Token::String),
+        Offered::Animation => (Held::Animation.glyph(), "Animation", Token::String),
+        Offered::Camera => (Held::Camera.glyph(), "Camera", Token::String),
+        Offered::Light => (Held::Light.glyph(), "Light", Token::String),
+        Offered::Door => (icon::DOOR, "Door", Token::String),
+        Offered::Prop => (Held::Item.glyph(), "Item", Token::String),
+        Offered::Marker => (icon::BOOKMARK_SIMPLE, "Marker", Token::String),
+        Offered::Place => (Held::Flag.glyph(), "Place", Token::String),
+        Offered::Card => (Held::Character.glyph(), "Character", Token::String),
+    }
+}
+
+/// What there is to tell about something offered while typing.
+pub fn offered(st: &mut State, item: &Item) -> Option<Card> {
+    let (glyph, kind, token) = offered_kind(&item.offered, &st.story.checked.given);
+    let mut card = match &item.offered {
+        Offered::Word(entry, part) => from_entry((*entry)?, *part),
+        Offered::Given(i) => with_picture(st, st.story.checked.given.get(*i)?),
+        Offered::Scene => {
+            let rel = crate::story::scene_names(&st.project).remove(&item.name)?;
+            scene(st, &rel)
+        }
+        Offered::Sound => sound(st, &item.name)?,
+        Offered::Card => Card {
+            code: item.name.clone(),
+            inside: Inside::Python,
+            picture: Some(st.project.root.join(&item.name)),
+            ..Card::default()
+        },
+        Offered::Parameter if !item.detail.is_empty() => Card {
+            code: item.insert.clone(),
+            inside: Inside::Python,
+            about: item.detail.clone(),
+            ..Card::default()
+        },
+        _ => return None,
     };
+    if card.kind.is_empty() {
+        (card.glyph, card.kind, card.token) = (glyph, kind, Some(token));
+    }
+    // It goes when the list does, so it leads nowhere.
+    (card.place, card.uses) = (None, None);
+    Some(card)
+}
+
+fn from_entry(entry: &Entry, part: Option<&str>) -> Card {
+    let (glyph, kind, token, inside) = entry_kind(entry.kind);
     let own = |(name, about): &(&str, &str)| ((*name).to_owned(), (*about).to_owned());
     Card {
         glyph,
@@ -145,6 +222,17 @@ fn from_given(given: &Given) -> Card {
     }
 }
 
+/// A name the scripts give, and the picture of the character it is.
+fn with_picture(st: &State, found: &Given) -> Card {
+    let mut card = from_given(found);
+    let tag = quoted(&found.code, "image").unwrap_or(&found.name);
+    let mut all = st.story.checked.given.iter();
+    let actor = all.find(|g| g.gives == Gives::Actor && g.name == tag);
+    let file = actor.and_then(|a| quoted(&a.code, "card"));
+    card.picture = file.map(|f| st.project.root.join(f));
+    card
+}
+
 /// The text in quotes after `before`.
 fn quoted<'a>(code: &'a str, before: &str) -> Option<&'a str> {
     let rest = code.split_once(before)?.1.trim_start_matches([' ', '=']);
@@ -184,14 +272,7 @@ pub fn card(st: &mut State, text: &str, at: usize) -> Option<(Range<usize>, Card
                 })
             });
             match (found, topic.entry) {
-                (Some(found), _) => {
-                    let mut card = from_given(found);
-                    let tag = quoted(&found.code, "image");
-                    let actor = given(tag.unwrap_or(&topic.name), &[Gives::Actor]);
-                    let file = actor.and_then(|a| quoted(&a.code, "card"));
-                    card.picture = file.map(|f| st.project.root.join(f));
-                    card
-                }
+                (Some(found), _) => with_picture(st, found),
                 (None, Some(entry)) => from_entry(entry, topic.part),
                 (None, None) => return None,
             }
@@ -371,6 +452,12 @@ impl Paint<'_> {
         let galley = snippet(ui, self.registry, self.style, inside.around(), text, lit, room);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(room, galley.size().y), Sense::hover());
         ui.painter().galley(rect.min, galley, self.k.t.text);
+    }
+
+    /// A piece of Python in its colours.
+    pub fn python(&self, ui: &Ui, text: &str) -> std::sync::Arc<egui::Galley> {
+        let around = Inside::Python.around();
+        snippet(ui, self.registry, self.style, around, text, 0..0, WIDTH)
     }
 
     fn words(&self, ui: &mut Ui, text: &str, color: egui::Color32) {

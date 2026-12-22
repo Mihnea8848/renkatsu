@@ -65,7 +65,7 @@ fn statement<'a>(line: &'a str, registry: &Registry) -> (Vec<&'a str>, usize) {
 
 /// The first word of each line that the line at `start` is under, the
 /// nearest first.
-fn above(source: &str, start: usize) -> Vec<&str> {
+pub(crate) fn above(source: &str, start: usize) -> Vec<&str> {
     let indent = |line: &str| line.len() - line.trim_start_matches(' ').len();
     let line = source[start..].split('\n').next().unwrap_or_default();
     let mut depth = indent(line);
@@ -84,7 +84,7 @@ fn above(source: &str, start: usize) -> Vec<&str> {
     out
 }
 
-fn first_word(line: &str) -> &str {
+pub(crate) fn first_word(line: &str) -> &str {
     let line = line.trim_start();
     if line.starts_with('$') {
         return "$";

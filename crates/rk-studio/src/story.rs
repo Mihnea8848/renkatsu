@@ -57,6 +57,12 @@ pub fn project_names(project: &Project) -> ProjectNames {
             continue;
         };
         for o in scene.objects() {
+            if !matches!(
+                o.content,
+                Content::Folder | Content::Light { .. } | Content::MapPiece { .. }
+            ) {
+                names.spots.insert(o.name.clone());
+            }
             let set = match &o.content {
                 Content::Camera { .. } => &mut names.cameras,
                 Content::Light { .. } => &mut names.lights,
@@ -71,6 +77,11 @@ pub fn project_names(project: &Project) -> ProjectNames {
             .markers
             .extend(scene.sequence.markers.iter().map(|m| m.name.clone()));
     }
+    let characters = "Characters";
+    let mut folders = vec![characters.to_owned()];
+    folders.extend(content::folders(project, characters));
+    let cards = folders.iter().flat_map(|f| content::files(project, f));
+    names.cards = cards.filter(|f| f.to_lowercase().ends_with(".png")).collect();
     names.poses = crate::poses::scan(project).iter().map(|rel| stem(rel)).collect();
     names.animations = crate::animations::scan(project).into_iter().map(|a| a.name).collect();
     // Pictures and sounds, by the names the story finds them under.

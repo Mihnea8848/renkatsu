@@ -12,6 +12,7 @@ mod find;
 mod look;
 mod naming;
 mod problems;
+mod suggest;
 mod typing;
 
 use std::collections::BTreeMap;
@@ -39,6 +40,7 @@ use look::{Laid, Style};
 pub use look::{ScriptColors, SIZE, SIZES};
 use naming::{Link, What};
 use problems::{Checked, Mark};
+use suggest::{Anchors, Tips};
 
 /// A story file's extension.
 pub const EXTENSION: &str = "rks";
@@ -163,6 +165,8 @@ struct File {
     marked: Option<usize>,
     /// The problem being explained, by where it starts.
     help: Option<Help>,
+    /// What can be written at the cursor.
+    tips: Tips,
     /// When the text last changed without a check since.
     changed: Option<f64>,
     /// The line the cursor is on, counted from 0.
@@ -227,6 +231,7 @@ impl File {
             marks: Vec::new(),
             marked: None,
             help: None,
+            tips: Tips::default(),
             changed: None,
             line: 0,
             go: Some(0),
@@ -617,7 +622,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     let found = Found {
         places: if marks { &st.story.find.here } else { &[] },
         selected: selected.filter(|_| marks),
-        names: &st.story.checked.names,
+        checked: &st.story.checked,
     };
     let (size, go) = write(ui, k, &st.story.registry, &style, &rel, &mut file, &found);
     if size != st.settings.script_size {
@@ -695,11 +700,13 @@ fn change(ctx: &egui::Context, rel: &str, file: &mut File, text: String, at: Opt
     file.changed = Some(0.0);
     file.marked = None;
     file.help = None;
+    file.tips = Tips::default();
     after
 }
 
 /// Looks up what the box tells about its word.
 fn tell(ui: &Ui, st: &mut State, file: &mut File) {
+    suggest::tell(ui, st, file);
     let Some(help) = &mut file.help else { return };
     if !help.told {
         help.told = true;
@@ -719,10 +726,7 @@ fn tell(ui: &Ui, st: &mut State, file: &mut File) {
         }
     }
     if let Some(card) = &mut help.card {
-        if card.texture.is_none() {
-            let picture = card.picture.as_ref();
-            card.texture = picture.and_then(|p| st.library.thumb(ui.ctx(), p).cloned());
-        }
+        card.load(ui, st);
     }
 }
 
@@ -898,7 +902,7 @@ struct Found<'a> {
     /// What a search found, in characters, and the place among it shown now.
     places: &'a [(usize, usize)],
     selected: Option<(usize, usize)>,
-    names: &'a rk_script::Names,
+    checked: &'a Checked,
 }
 
 /// The text with its line numbers. Returns the size asked for, and a line
@@ -943,9 +947,10 @@ fn write(
             ui.memory_mut(|m| m.request_focus(id));
         }
     }
+    let mut changed = suggest::keys(ui, id, rel, file);
     let before = file.text.len();
     keys(ui, id, &mut file.text);
-    let mut changed = file.text.len() != before;
+    changed |= file.text.len() != before;
     explain(ui, id, file);
     if let Some(what) = naming::keys(ui, rel) {
         file.asked = Some((naming::cursor(ui, rel), what));
@@ -956,6 +961,8 @@ fn write(
     // The word under the pointer, and where the word explained is drawn.
     let mut under_pointer = None;
     let mut explained: Option<Rect> = None;
+    let mut anchors = None;
+    let typed = suggest::Typed::read(ui);
     let scroll = egui::ScrollArea::vertical().id_salt(rel).auto_shrink(false);
     let scrolled = scroll.show(&mut area, |ui| {
         let whole = ui.available_rect_before_wrap();
@@ -990,6 +997,9 @@ fn write(
             let before = file.text.chars().take(cursor.index.0);
             file.line = before.filter(|c| *c == '\n').count();
         }
+        let read = (registry, known.checked);
+        suggest::follow(ui, id, file, read, out.cursor_range, changed, &typed);
+        anchors = Some(Anchors::of(file, &out.galley, out.galley_pos));
         let clip = ui.clip_rect();
         let p = ui.painter();
         // Bands and block lines, under the text.
@@ -1111,7 +1121,7 @@ fn write(
         }
         if let Some(word) = under_pointer.filter(|_| held || pressed) {
             if file.link.is_none_or(|l| (l.from, l.to) != word) || pressed {
-                file.link = Some(naming::link(known.names, registry, &file.text, word));
+                file.link = Some(naming::link(&known.checked.names, registry, &file.text, word));
                 ui.ctx().request_repaint();
             }
         } else if pressed {
@@ -1141,6 +1151,11 @@ fn write(
     }
     let paint = Paint { k, style, registry };
     let mut go = None;
+    let picked = anchors.and_then(|at| suggest::show(ui, &paint, known.checked, file, &at, body));
+    if let Some(n) = picked {
+        changed |= suggest::accept(ui, rel, file, n);
+    }
+    let under_pointer = under_pointer.filter(|_| !file.tips.listed());
     match help(ui, &paint, id, body, file, under_pointer, explained) {
         Some(Pick::Fix(fix)) => {
             let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
@@ -1362,6 +1377,18 @@ mod tests {
             let letter = || vec![vec![egui::Event::Text("x".to_owned())]];
             time("a letter", &mut || frames(&ctx, &mut file, letter()));
         }
+        let registry = Registry::renkatsu();
+        let checked = Checked::read(&project, BTreeMap::new(), &registry);
+        let world = rk_script::World {
+            given: &checked.given,
+            names: &checked.names,
+            project: &checked.holds,
+            registry: &registry,
+        };
+        for end in ["    jump l1", "    r h", "    $ store.l", "    $ f(l"] {
+            let text = format!("{text}{end}");
+            time(end, &mut || drop(rk_script::complete(&text, text.len(), &world, true)));
+        }
         std::fs::remove_dir_all(&project.root).unwrap();
     }
 
@@ -1490,11 +1517,11 @@ mod tests {
     fn frames(ctx: &egui::Context, file: &mut File, events: Vec<Vec<egui::Event>>) {
         let (k, speakers) = (look(), look::Speakers::new());
         let registry = Registry::renkatsu();
-        let names = rk_script::Names::default();
+        let checked = Checked::default();
         let known = Found {
             places: &[],
             selected: None,
-            names: &names,
+            checked: &checked,
         };
         for events in events {
             let input = egui::RawInput {
@@ -1734,6 +1761,80 @@ mod tests {
         run(&mut st, vec![key(Key::Enter, none), vec![], vec![]]);
         assert_eq!(st.story.open.as_deref(), Some("Story/b.rks"));
         assert_eq!(st.story.files["Story/b.rks"].line, 0);
+        std::fs::remove_dir_all(&st.project.root).unwrap();
+    }
+
+    #[test]
+    fn what_fits_is_offered_while_typing() {
+        let project = project("suggest");
+        let a = "define r = Character(\"Rin\", image=\"rin\")\nactor rin:\n    expression happy = face(eyes=1)\ninit python:\n    def give(what, times=1):\n        pass\nlabel start:\n    ";
+        let b = "label gate:\n    pass\nlabel garden:\n    pass\n";
+        std::fs::write(project.root.join("Story/a.rks"), a).unwrap();
+        std::fs::write(project.root.join("Story/b.rks"), b).unwrap();
+        let mut st = State::new(project, crate::scene::Scene::new());
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        st.story.open(&st.project, "Story/a.rks").unwrap();
+        st.story.check(&st.project);
+        let k = look();
+        let run = |st: &mut State, events| panel(&ctx, &k, st, events);
+        let press = |k: Key| key(k, Modifiers::NONE);
+        let types = |t: &str| vec![vec![egui::Event::Text(t.to_owned())], vec![]];
+        let own = |st: &State| st.story.files["Story/a.rks"].text[a.len()..].to_owned();
+        let names = |st: &State| st.story.files["Story/a.rks"].tips.names().join(" ");
+        st.story.files.get_mut("Story/a.rks").unwrap().show(a.len(), a.len());
+        run(&mut st, vec![vec![], vec![]]);
+        assert_eq!(names(&st), "");
+        run(&mut st, types("j"));
+        run(&mut st, types("u"));
+        assert_eq!(names(&st), "jump");
+        // A statement written asks for its label at once.
+        run(&mut st, vec![press(Key::Enter), vec![]]);
+        assert_eq!(own(&st), "jump ");
+        assert_eq!(names(&st), "garden gate start");
+        assert!(st.story.files["Story/a.rks"].tips.explains());
+        run(&mut st, vec![press(Key::ArrowDown), press(Key::Tab), vec![]]);
+        assert_eq!((own(&st).as_str(), names(&st).as_str()), ("jump gate", ""));
+        run(&mut st, vec![key(Key::Z, Modifiers::COMMAND), vec![]]);
+        assert_eq!(own(&st), "jump ");
+        run(
+            &mut st,
+            vec![key(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT), vec![]],
+        );
+        assert_eq!((own(&st).as_str(), names(&st).as_str()), ("jump gate", ""));
+        // Someone may speak without an expression: Enter ends the line, and
+        // only the arrows choose.
+        run(&mut st, vec![press(Key::Enter), vec![]]);
+        run(&mut st, types("show rin"));
+        run(&mut st, types(" "));
+        assert!(names(&st).starts_with("happy "), "{}", names(&st));
+        run(&mut st, vec![press(Key::Enter), vec![]]);
+        assert_eq!(
+            (own(&st).as_str(), names(&st).as_str()),
+            ("jump gate\n    show rin \n    ", "")
+        );
+        // Escape takes the list away, not the keyboard, and Ctrl+Space asks
+        // for it.
+        run(&mut st, types("ju"));
+        run(&mut st, vec![press(Key::Escape), vec![]]);
+        assert_eq!(names(&st), "");
+        run(&mut st, vec![key(Key::Space, Modifiers::COMMAND), vec![]]);
+        assert_eq!(names(&st), "jump");
+        for _ in 0..2 {
+            run(&mut st, vec![press(Key::Backspace), vec![]]);
+        }
+        assert_eq!(names(&st), "");
+        // The values of a call, while its brackets are written.
+        let hint = |st: &State| st.story.files["Story/a.rks"].tips.hint().map(str::to_owned);
+        run(&mut st, types("$ giv"));
+        run(&mut st, vec![press(Key::Enter), vec![]]);
+        assert!(own(&st).ends_with("$ give()"), "{}", own(&st));
+        assert_eq!(hint(&st).as_deref(), Some("what"));
+        run(&mut st, types("1"));
+        run(&mut st, types(","));
+        assert_eq!(hint(&st).as_deref(), Some("times=1"));
+        run(&mut st, vec![press(Key::End), vec![]]);
+        assert_eq!(hint(&st), None);
         std::fs::remove_dir_all(&st.project.root).unwrap();
     }
 

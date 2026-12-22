@@ -105,7 +105,7 @@ enum Block {
     Other,
 }
 
-const SCREENS: &[&str] = &[
+pub(crate) const SCREENS: &[&str] = &[
     "Show",
     "ShowTransient",
     "ToggleScreen",
@@ -117,7 +117,7 @@ const SCREENS: &[&str] = &[
     "renpy.get_screen",
     "renpy.has_screen",
 ];
-const LABELS: &[&str] = &[
+pub(crate) const LABELS: &[&str] = &[
     "Jump",
     "Call",
     "Start",
@@ -128,7 +128,7 @@ const LABELS: &[&str] = &[
     "renpy.call_in_new_context",
 ];
 const TAGS: &[&str] = &["renkatsu.actor", "renpy.show", "renpy.hide", "renpy.showing"];
-const VARIABLES: &[&str] = &[
+pub(crate) const VARIABLES: &[&str] = &[
     "SetVariable",
     "ToggleVariable",
     "CycleVariable",
@@ -151,7 +151,7 @@ const OWN_VARIABLES: &[&str] = &[
     "LocalVariableInputValue",
 ];
 /// Screen elements that something comes right after.
-const TAKES: &[&str] = &[
+pub(crate) const TAKES: &[&str] = &[
     "add",
     "image",
     "key",
@@ -921,7 +921,39 @@ fn string(r: &mut Reader<'_>, span: Span, frame: Option<&mut Frame>, before: &st
     }
 }
 
+/// The names that only the function, class or screen around `at` knows, and
+/// where each belongs.
+pub(crate) fn locals(source: &str, at: usize, registry: &Registry) -> Vec<(String, String)> {
+    let (_, rows) = rows(source, registry);
+    let all = scopes(source, &rows);
+    let inside: Vec<&Scope> = all.iter().filter(|s| s.from <= at && at <= s.to).collect();
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (i, scope) in inside.iter().enumerate().rev() {
+        if scope.class && i + 1 != inside.len() {
+            continue;
+        }
+        let owner = scope
+            .id
+            .trim_start_matches('.')
+            .split(' ')
+            .next_back()
+            .unwrap_or_default();
+        for name in &scope.bound {
+            if !out.iter().any(|o| o.0 == *name) {
+                out.push((name.clone(), owner.to_owned()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 impl Names {
+    /// The tag of who speaks.
+    pub(crate) fn tag_of(&self, speaker: &str) -> Option<&str> {
+        self.images.get(speaker).map(String::as_str)
+    }
+
     /// Reads `texts`, each with its file.
     pub fn read<'a>(texts: impl IntoIterator<Item = (&'a str, &'a str)>, registry: &Registry) -> Names {
         let mut names = Names::default();
