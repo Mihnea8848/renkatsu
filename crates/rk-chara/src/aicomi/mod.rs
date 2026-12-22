@@ -24,6 +24,7 @@ use rk_unityfs::class;
 use rk_vfs::Game;
 use std::path::{Path, PathBuf};
 
+pub use bone_cloth::Strands;
 pub use build::{build, Options};
 pub use look::Look;
 

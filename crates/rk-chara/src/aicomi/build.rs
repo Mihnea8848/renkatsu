@@ -161,6 +161,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     }
 
     // Hair and clothes of the outfit, rebound to every bone by name.
+    let mut strands = super::bone_cloth::Strands::new(&scene, &anim, card.sex() == 0);
     let outfit = opts.outfit.unwrap_or_else(|| card.worn_outfit());
     let mut items = materials::Items {
         eyes,
@@ -199,6 +200,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                     .hair
                     .extend(materials::HairParts::read(slot as u8, &game.assets, &hair));
                 super::hair::place_strands(&mut scene, &game.assets, &hair, part);
+                strands.read(&scene, &game.assets, &hair, None);
                 worn.push(hair);
             }
         }
@@ -225,6 +227,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                     let slot = slot as u8;
                     let read = materials::Garment::read(slot, row.clone(), &game.assets, &garment);
                     items.clothes.push(read);
+                    strands.read(&scene, &game.assets, &garment, Some(&all));
                     worn.push(garment);
                 }
             }
@@ -253,7 +256,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
             super::bone_cloth::settle_lengths(&mut scene, &game.assets, item);
         }
         for (slot, acc) in parts_of(&coord.accessory).iter().enumerate() {
-            if let Some(parts) = accessory(&mut loader, &mut scene, install, slot, acc, &all, hips) {
+            if let Some(parts) = accessory(&mut loader, &mut scene, install, slot, acc, &all, hips, &mut strands) {
                 items.accessories.push(parts);
             }
         }
@@ -281,6 +284,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     let mut character = Character::from_parts(scene, top, anim.root, bones, warnings);
     character.face = Some(face);
     character.gaze = gaze;
+    character.strands = Some(strands);
     // The neck's script turns the neck and head after the animation.
     character.neck = anim
         .scripts
@@ -385,6 +389,7 @@ const PARENT_KEYS: [&str; 56] = [
 /// One accessory slot (`HumanDataAccessory.PartsInfo`): the item of its
 /// category, hung on its parent point, moved by the slot's two corrections
 /// on the prefab's `N_move` and `N_move2`, as Koikatsu's accessories are.
+#[allow(clippy::too_many_arguments)]
 fn accessory(
     loader: &mut Loader,
     scene: &mut Scene,
@@ -393,6 +398,7 @@ fn accessory(
     acc: &Value,
     bones: &HashMap<String, usize>,
     hips: Option<usize>,
+    strands: &mut super::bone_cloth::Strands,
 ) -> Option<materials::AccessoryParts> {
     let int = |k: &str| map_get(acc, k).and_then(Value::as_i64).unwrap_or(0) as i32;
     let (cat, id) = (int("type"), int("id"));
@@ -452,6 +458,7 @@ fn accessory(
         local.scale = s;
     }
     let game = loader.game;
+    strands.read(scene, &game.assets, &inst, None);
     super::bone_cloth::settle_lengths(scene, &game.assets, &inst);
     parts
 }

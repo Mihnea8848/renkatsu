@@ -160,6 +160,8 @@ pub struct Character {
     pub gaze: Option<crate::gaze::EyeLook>,
     /// The neck's look (`crate::neck`).
     pub neck: Option<crate::neck::NeckLook>,
+    /// The bone chains of an AiComi character, settled after each pose.
+    pub strands: Option<crate::aicomi::Strands>,
     /// The mouth's sliders put on their defaults for some mouths.
     pub mouth_mask: Option<shape::MouthMask>,
     pub look_patterns: [i32; 2],
@@ -3118,6 +3120,7 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
     };
     let look_patterns = [pattern("eyesLookPtn"), pattern("neckLookPtn")];
     Ok(Character {
+        strands: None,
         gaze,
         neck,
         mouth_mask: b.mouth_mask.take(),
@@ -3165,6 +3168,7 @@ impl Character {
             ik: None,
             ik_rig: None,
             gaze: None,
+            strands: None,
             neck: None,
             mouth_mask: None,
             look_patterns: [0, 0],
@@ -3281,6 +3285,22 @@ impl Character {
     /// motion writes the bones it names, and the heels go on again.
     pub fn animate(&mut self, motion: &crate::motion::Bound, phase: f32, states: &crate::clothes_state::States) {
         self.pose_frame(Some((motion, phase)), &[], None, states);
+    }
+
+    /// Puts an AiComi character's bone chains back where their prefabs have
+    /// them, before a new pose.
+    pub fn release_strands(&mut self) {
+        if let Some(strands) = &self.strands {
+            strands.release(&mut self.scene);
+        }
+    }
+
+    /// Puts an AiComi character's bone chains where they come to rest in the
+    /// pose it holds.
+    pub fn settle_strands(&mut self) {
+        if let Some(strands) = &self.strands {
+            strands.settle(&mut self.scene);
+        }
     }
 
     /// Poses one frame: the heels come off, the motion (if any) writes the

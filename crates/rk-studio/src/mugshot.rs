@@ -176,8 +176,10 @@ fn shoot(
     // T pose.
     if let Ok(motion) = motion::load(game, POSE.0, POSE.1, POSE.2, None, &chara.parameters) {
         let bound = motion.bind(&motion::Skeleton::of(&chara.scene, chara.animator));
+        chara.release_strands();
         chara.animate(&bound, 0.0, &[clothes_state::ON; clothes_state::KINDS]);
     }
+    chara.settle_strands();
     let draws = chara.scene.pose();
     // The face alone frames the shot; hair may reach far below it.
     let head: Vec<_> = chara

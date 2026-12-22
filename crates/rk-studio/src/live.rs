@@ -1546,6 +1546,9 @@ impl Actor {
         // Advanced Skirt Physics moves into the new pose from this one.
         let mut from: Vec<Trs> = self.chara.scene.nodes.iter().map(|n| n.local).collect();
         self.back_to_rest();
+        if *simulate {
+            self.chara.release_strands();
+        }
         self.place(world, false);
         let top = self.chara.top;
         from[top] = self.chara.scene.nodes[top].local;
@@ -1587,6 +1590,10 @@ impl Actor {
                     rk_chara::physics::FRAME_TIME,
                 );
             }
+        }
+        // While a scene plays the chains keep the shape they settled in.
+        if *simulate {
+            self.chara.settle_strands();
         }
         self.cloth_owed = if lazy { rk_chara::physics::SETTLE_FRAMES } else { 0 };
         self.settle_cloth(CLOTH_FRAMES);
@@ -4786,6 +4793,7 @@ impl Live {
         let fk = rk_chara::bone_info::on_character(fk_table(game), &chara.scene, chara.animator, chara.top, !male);
         hand_lists(game);
         let rest = chara.scene.nodes.iter().map(|n| n.local).collect();
+        chara.settle_strands();
         let (min, max) = bounds(&chara.scene.pose());
         let home = Camera::frame(min, max, 16.0 / 9.0, 0.0);
         // Fingers push vaginas, this character's own and others'.

@@ -40,6 +40,17 @@ READ = {
     ("cf_s_spinesk_00", "rx"): "s.cf_a_spine_sk_00_bustsize.rx + s.cf_a_spine_sk_00_bustty.rx"
                                " + s.cf_a_spine_sk_00_bustrx.rx",
 }
+# The colliders of the shoulders and the seat, whose fits needed a factor the
+# game does not have.
+for side in "LR":
+    a = "s.cf_a_hit_shoulder_"
+    READ[f"cf_hit_shoulder_{side}", "pz"] = f"{a}spine3sx.pz + {a}shoulders.pz"
+    READ[f"cf_hit_shoulder_{side}", "sx"] = f"{a}spine3sx.sx * {a}shoulders.sx"
+    READ[f"cf_hit_shoulder_{side}", "sy"] = f"{a}spine3sx.sy * {a}shoulders.sy"
+    READ[f"cf_hit_shoulder_{side}", "sz"] = f"{a}spine3sx.sz * {a}spine3sz.sz * {a}shoulders.sz"
+    a = "s.cf_a_hit_siri_"
+    for ch in ("sx", "sy", "sz"):
+        READ[f"cf_hit_siri_{side}", ch] = f"{a}kosi1sz.{ch} * {a}kosi2sz.{ch} * {a}siri.{ch}"
 
 
 def enum(path):

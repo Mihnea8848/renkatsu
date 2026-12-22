@@ -380,6 +380,7 @@ pub fn dressed(
         &chara.parameters,
     )?;
     let bound = motion.bind(&rk_chara::motion::Skeleton::of(&chara.scene, chara.animator));
+    chara.release_strands();
     bound.apply(&mut chara.scene, 0.0);
     // The captures hold neck pattern 0, front, once its blend is over: the
     // neck and head follow the spine, not the animation.
@@ -387,6 +388,7 @@ pub fn dressed(
         neck.posed(&chara.scene);
         neck.update(&mut chara.scene, glam::Vec3::new(0.0, 1.4, 10.0), 0, 1.0);
     }
+    chara.settle_strands();
     Ok(chara)
 }
 
