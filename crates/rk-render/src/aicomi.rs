@@ -70,7 +70,7 @@ fn pass(id: u32) -> Pass {
         // AC/cloth: Cull Off.
         98 => p(Cull::Off, true, ShadowPass::TwoSided, Kind::Item),
         // AC/hair: Cull Back, queue AlphaTest.
-        99 => hair(p(Cull::Back, true, ShadowPass::CullBack, Kind::Hair), 2450),
+        99 | 123..=125 => hair(p(Cull::Back, true, ShadowPass::CullBack, Kind::Hair), 2450),
         // AC/hair_outline: Cull Front, no shadow caster pass, AlphaTest+400.
         100 => hair(p(Cull::Front, true, ShadowPass::None, Kind::Hair), 2850),
         // AC/eye (AlphaTest+351), AC/eyebrow (AlphaTest+350): Cull Back,
@@ -90,9 +90,22 @@ fn pass(id: u32) -> Pass {
             stencil_ref: 2,
             ..p(Cull::Back, false, ShadowPass::None, Kind::Overlay)
         },
+        // AC/cloth_alpha: Cull Off, ZWrite Off, Blend SrcAlpha
+        // OneMinusSrcAlpha, Transparent.
+        113 | 114 => Pass {
+            queue: 3000,
+            blend: Blend::Alpha,
+            ..p(Cull::Off, false, ShadowPass::TwoSided, Kind::Item)
+        },
+        // AC/acs_alpha: the same, Transparent+8.
+        118..=122 => Pass {
+            queue: 3008,
+            blend: Blend::Alpha,
+            ..p(Cull::Off, false, ShadowPass::TwoSided, Kind::Item)
+        },
         // AC/nail: Cull Back.
         105 => p(Cull::Back, true, ShadowPass::CullBack, Kind::Item),
-        // AC/acs: Cull Off.
+        // AC/acs and AC/cloth's other variants: Cull Off.
         _ => p(Cull::Off, true, ShadowPass::TwoSided, Kind::Item),
     }
 }
@@ -100,10 +113,12 @@ fn pass(id: u32) -> Pass {
 /// The layout of an AiComi shader, by its exact Unity name and the
 /// material's keywords, which pick among the variants of a shader.
 pub fn shader(name: &str, keywords: &str) -> Option<&'static Layout> {
-    let named = || LAYOUTS.iter().copied().filter(|l| l.shader == name);
-    named()
-        .find(|l| !l.keyword.is_empty() && keywords.split_whitespace().any(|k| k == l.keyword))
-        .or_else(|| named().find(|l| l.keyword.is_empty()))
+    let has = |k: &str| keywords.split_whitespace().any(|own| own == k);
+    LAYOUTS
+        .iter()
+        .copied()
+        .filter(|l| l.shader == name && l.keyword.split_whitespace().all(has))
+        .max_by_key(|l| l.keyword.split_whitespace().count())
 }
 
 /// The faces the forward pass of a shader number draws; `Off` for every
@@ -136,13 +151,29 @@ pub fn line_stencil(id: u32) -> Stencil {
     }
 }
 
+/// How a shader's line pass blends, which for the see-through ones is as
+/// their surface does; those lines write no depth either.
+pub fn line_blend(id: u32) -> Blend {
+    match id {
+        113 | 114 | 118..=122 => Blend::Alpha,
+        _ => Blend::Off,
+    }
+}
+
+/// Whether a shader's shadow caster pass cuts pixels out of its shadow, with
+/// a program of its own (`fs_cut`).
+pub fn cuts(id: u32) -> bool {
+    LAYOUTS.iter().any(|l| l.id == id && l.cuts)
+}
+
 /// The depth offset of a shader's forward or line pass (Unity's `Offset
 /// factor, units`), as (units, factor); more is further away.
 pub fn depth_offset(id: u32, line: bool) -> (i32, f32) {
     match (id, line) {
         (96, true) => (5, 5.0),
         (96, false) => (0, 1.0),
-        (98, true) => (1, 1.0),
+        // AC/cloth and AC/cloth_alpha.
+        (98 | 108..=114, true) => (1, 1.0),
         (104, true) => (-1, 0.0),
         _ => (0, 0.0),
     }
@@ -558,6 +589,29 @@ mod tests {
             Some(106)
         );
         assert_eq!(shader("AC/eye", own).map(|l| l.id), Some(101));
+        // The variant with the most of the material's keywords, all its own.
+        let glow = "_EMISSIONTYPE_COLORBASE _SHADOWSETTINGSELECT_TYPE1_RECOMMENDED";
+        assert_eq!(shader("AC/cloth", glow).map(|l| l.id), Some(110));
+        assert_eq!(shader("AC/cloth", "_EMISSIONTYPE_COLORBASE").map(|l| l.id), Some(109));
+        assert_eq!(shader("AC/cloth", own).map(|l| l.id), Some(108));
+        assert_eq!(shader("AC/cloth", "_EMISSIONTYPE_NONE").map(|l| l.id), Some(98));
+    }
+
+    #[test]
+    fn see_through_shaders_blend_with_their_lines() {
+        for name in ["AC/cloth_alpha", "AC/acs_alpha"] {
+            let mat = MaterialInst {
+                shader: name.into(),
+                ..Default::default()
+            };
+            let d = desc(&mat, shader(name, "").unwrap());
+            let id = d.uniform.info[2];
+            assert_eq!((d.blend, d.zwrite, line_blend(id)), (Blend::Alpha, false, Blend::Alpha));
+            assert!(d.queue >= 3000 && cuts(id));
+        }
+        // Solid ones do not, and hair casts whole.
+        assert_eq!(line_blend(98), Blend::Off);
+        assert!(cuts(96) && cuts(98) && !cuts(99) && !cuts(0));
     }
 
     #[test]

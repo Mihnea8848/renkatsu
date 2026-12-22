@@ -53,3 +53,34 @@ fn ac_sample_level(t: texture_2d<f32>, slot: u32, uv: vec2<f32>, unbound: vec4<f
     }
     return textureSampleLevel(t, samp, uv, level);
 }
+
+// The shadow caster passes of the shaders that cut pixels out, with what
+// their pixel programs read: `ac_cut` is the program's own. The two vertex
+// programs are for the two kinds of shadow map, as vs_caster and
+// vs_caster_ac are.
+fn ac_caster(v: VsIn, clip: vec4<f32>) -> VsOut {
+    var o: VsOut;
+    o.clip = clip;
+    o.normal = v.normal;
+    o.uv0 = v.uv0;
+    o.uv1 = v.uv1;
+    o.world = v.pos;
+    o.tangent = v.tangent.xyz;
+    o.bitangent = bitangent_of(v);
+    return o;
+}
+
+@vertex
+fn vs_cut(v: VsIn) -> VsOut {
+    return ac_caster(v, caster_clip(v));
+}
+
+@vertex
+fn vs_cut_ac(v: VsIn) -> VsOut {
+    return ac_caster(v, caster_clip_ac(v));
+}
+
+@fragment
+fn fs_cut(i: VsOut) {
+    ac_cut(i);
+}

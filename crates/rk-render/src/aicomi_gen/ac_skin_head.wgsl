@@ -4982,6 +4982,10 @@ fn ac_skin_head_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     return o0;
 }
 
+// Its caster cuts nothing.
+fn ac_cut(i: VsOut) {
+}
+
 // The line pass of the material.
 fn ac_outline(i: VsOut) -> vec4<f32> {
     return ac_skin_head_line(i, false, ac_main_shadow(i));

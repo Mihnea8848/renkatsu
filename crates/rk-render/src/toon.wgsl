@@ -354,8 +354,9 @@ fn shadow_mask(i: VsOut) -> f32 {
 }
 
 // Across the surface, at right angles to the tangent (Unity's convention).
+// AiComi's shaders turn it around on a mirrored object, Koikatsu's do not.
 fn bitangent_of(v: VsIn) -> vec3<f32> {
-    let b = cross(v.normal, v.tangent.xyz) * v.tangent.w;
+    let b = cross(v.normal, v.tangent.xyz) * v.tangent.w * select(1.0, m.line.w, m.info.z >= AC_FIRST);
     let len = length(b);
     return select(vec3<f32>(0.0, 1.0, 0.0), b / len, len > 1e-6);
 }
@@ -2201,9 +2202,7 @@ struct CasterOut {
 // After the shaders' SHADOWCASTER vertex programs (UnityApplyLinearShadowBias;
 // they apply no normal bias). Depth here grows away from the light, where
 // the game's shrinks.
-@vertex
-fn vs_caster(v: VsIn) -> CasterOut {
-    var o: CasterOut;
+fn caster_clip(v: VsIn) -> vec4<f32> {
     var pos = v.pos;
     if (has(CASTER_FALLBACK)) {
         // VertexLit's pass also shrinks the mesh along its normals
@@ -2215,7 +2214,13 @@ fn vs_caster(v: VsIn) -> CasterOut {
     var clip = g.view_proj * vec4<f32>(pos, 1.0);
     clip.z += clamp(g.shadow.x / clip.w, 0.0, 1.0);
     clip.z = mix(clip.z, max(clip.z, 0.0), g.shadow.y);
-    o.clip = clip;
+    return clip;
+}
+
+@vertex
+fn vs_caster(v: VsIn) -> CasterOut {
+    var o: CasterOut;
+    o.clip = caster_clip(v);
     o.uv0 = v.uv0;
     return o;
 }
@@ -2223,9 +2228,7 @@ fn vs_caster(v: VsIn) -> CasterOut {
 // The same for the shadow map AiComi's materials read (URP's
 // ApplyShadowBias, in the AC/... shaders' ShadowCaster programs): away from
 // the light by shadow.x, and inwards where the light grazes by shadow.w.
-@vertex
-fn vs_caster_ac(v: VsIn) -> CasterOut {
-    var o: CasterOut;
+fn caster_clip_ac(v: VsIn) -> vec4<f32> {
     var light = g.light_dir.xyz;
     if (g.light_dir.w > 0.5) {
         // A point or spot lamp's place (_CASTING_PUNCTUAL_LIGHT_SHADOW).
@@ -2234,9 +2237,16 @@ fn vs_caster_ac(v: VsIn) -> CasterOut {
     let n = v.normal / sqrt(max(dot(v.normal, v.normal), 1.17549435e-38));
     let graze = 1.0 - clamp(dot(light, n), 0.0, 1.0);
     let pos = v.pos + light * g.shadow.x + n * (graze * g.shadow.w);
-    o.clip = g.view_proj * vec4<f32>(pos, 1.0);
+    var clip = g.view_proj * vec4<f32>(pos, 1.0);
     // At most 1 in the game's depth, which shrinks from w.
-    o.clip.z = max(o.clip.z, o.clip.w - 1.0);
+    clip.z = max(clip.z, clip.w - 1.0);
+    return clip;
+}
+
+@vertex
+fn vs_caster_ac(v: VsIn) -> CasterOut {
+    var o: CasterOut;
+    o.clip = caster_clip_ac(v);
     o.uv0 = v.uv0;
     return o;
 }

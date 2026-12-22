@@ -30,6 +30,15 @@ pub mod key {
     pub const SHAPE_ANIME_AB: i32 = 138;
     pub const LAMP_TEX_AB: i32 = 102;
     pub const LAMP_TEX: i32 = 103;
+    /// What a garment is besides its own slot: 2 for one that takes the
+    /// next slot's place (a dress, a one-piece swimsuit).
+    pub const COORDINATE: i32 = 7;
+    /// 1 for a top worn without a bra.
+    pub const NOT_BRA: i32 = 47;
+    /// 1 for a bottom that hides the shorts.
+    pub const HIDE_SHORTS: i32 = 105;
+    /// 1 for a bottom a shirt's hem hangs wide over.
+    pub const SKIRT_TYPE: i32 = 136;
     pub const COLOR_MASK_AB: i32 = 5;
     pub const COLOR_MASK_TEX: i32 = 6;
 }

@@ -665,6 +665,13 @@ pub struct Posed {
 }
 
 impl DrawMesh<'_> {
+    /// Whether the object is mirrored in the world. Unity then takes the
+    /// other winding for a mesh's front (`unity_WorldTransformParams.w` is
+    /// minus one).
+    pub fn mirrored(&self) -> bool {
+        self.object.determinant() < 0.0
+    }
+
     fn has_normals(&self) -> bool {
         self.renderer.mesh.normals.len() == self.renderer.mesh.positions.len()
     }

@@ -14,7 +14,7 @@ use super::create::{self, Area, Paint, Tex};
 use super::lists::{category, key, Row};
 use super::Install;
 use crate::loader::Loader;
-use crate::scene::{Image, Instance, MaterialInst, Part, Scene, TexSlot};
+use crate::scene::{Image, Instance, MaterialInst, Part, RendererInst, Scene, TexSlot};
 use rk_card::aicomi::{field_floats, parts_of, AicomiCard, AicomiCoordinate};
 use rk_card::{map_get, Value};
 use std::collections::{HashMap, HashSet};
@@ -237,22 +237,147 @@ fn along(range: [f32; 2], t: f32) -> f32 {
     range[0] + (range[1] - range[0]) * clamp01(t)
 }
 
-/// Which of the card's colours an accessory takes, from the
-/// `ChaAccessoryComponent` of its prefab (`useColor01` to `useColor03`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AccessoryColours {
-    pub slot: u16,
-    pub used: [bool; 3],
+/// The scene renderers that a script's field lists.
+fn listed(
+    o: &rk_unityfs::UObject,
+    script: &rk_vfs::ObjRef,
+    assets: &rk_vfs::Assets,
+    inst: &Instance,
+    field: &str,
+) -> Vec<usize> {
+    o.get(field)
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|p| assets.deref(&script.file, p.as_pptr()?))
+        .filter_map(|r| inst.renderer_keys.get(&r.key()).copied())
+        .collect()
 }
 
-impl AccessoryColours {
-    /// Reads the script's fields; `None` for any other script.
-    pub fn read(slot: u16, o: &rk_unityfs::UObject) -> Option<Self> {
-        let used = |name: &str| o.get(name).and_then(|v| v.as_i64()).map(|v| v != 0);
-        Some(AccessoryColours {
-            slot,
-            used: [used("useColor01")?, used("useColor02")?, used("useColor03")?],
+/// What an accessory's prefab says about its colours
+/// (`ChaAccessoryComponent`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccessoryParts {
+    pub slot: u16,
+    /// `useColor01` to `useColor03`.
+    used: [bool; 3],
+    /// Which of the three takes a pattern (`HasPattern`).
+    patterns: [bool; 3],
+    /// `rendNormal`: the card's first three colours and the patterns.
+    normal: Vec<usize>,
+    /// `rendAlpha`: the fourth colour, hidden at alpha 0.
+    alpha: Vec<usize>,
+    /// `rendHair`: the colour of the back hair.
+    hair: Vec<usize>,
+}
+
+impl AccessoryParts {
+    /// Reads the prefab's script; `None` without one.
+    pub fn read(slot: u16, assets: &rk_vfs::Assets, inst: &Instance) -> Option<Self> {
+        inst.scripts.iter().find_map(|(_, script)| {
+            let o = script.read().ok()?;
+            let used = |name: &str| o.get(name).and_then(|v| v.as_i64()).map(|v| v != 0);
+            let pattern = |name: &str| o.get(name).and_then(|p| p.get("_id")).and_then(|v| v.as_i64()) >= Some(0);
+            let list = |name: &str| listed(&o, script, assets, inst, name);
+            Some(AccessoryParts {
+                slot,
+                used: [used("useColor01")?, used("useColor02")?, used("useColor03")?],
+                patterns: ["pattern01", "pattern02", "pattern03"].map(pattern),
+                normal: list("rendNormal"),
+                alpha: list("rendAlpha"),
+                hair: list("rendHair"),
+            })
         })
+    }
+
+    /// `HumanAccessory.ChangeAccessoryColor` and the `ChangeAccessoryPattern`
+    /// family. `hair` is the colour of the back hair.
+    fn apply(&self, cx: &mut Ctx, scene: &mut Scene, part: &Value, hair: Option<[f32; 4]>) {
+        let patterns: [Option<Arc<Image>>; 3] = std::array::from_fn(|n| {
+            let id = item(part, "colorInfo", n).and_then(|i| int(i, "pattern"));
+            cx.main_texture(cat::PATTERN, id.filter(|_| self.patterns[n]))
+        });
+        for &r in &self.normal {
+            for m in own_materials(&mut scene.renderers[r]) {
+                accessory_values(m, part, self.used);
+                for (n, image) in patterns.iter().enumerate() {
+                    set_texture(m, &format!("_PatternMask_0{}", n + 1), image.clone());
+                }
+            }
+        }
+        for &r in &self.alpha {
+            let r = &mut scene.renderers[r];
+            let color = item_col(part, "color", 3);
+            for m in own_materials(r) {
+                set_color(m, "_Main_color_04", color);
+            }
+            r.enabled &= color.is_none_or(|c| c[3] != 0.0);
+        }
+        for &r in &self.hair {
+            for m in own_materials(&mut scene.renderers[r]) {
+                for n in 1..=3 {
+                    set_color(m, &format!("_Main_color_0{n}"), hair);
+                }
+            }
+        }
+    }
+}
+
+/// The materials that the game's setters reach: `Renderer.material`, the
+/// first one, on a skinned renderer; a property block, so all of them, on
+/// any other.
+fn own_materials(r: &mut RendererInst) -> &mut [MaterialInst] {
+    let n = if r.skinned {
+        r.materials.len().min(1)
+    } else {
+        r.materials.len()
+    };
+    &mut r.materials[..n]
+}
+
+/// The coloured parts of a hair prefab (`ChaCustomHairComponent`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HairParts {
+    slot: u8,
+    /// `rendAccessory`: ribbons and pins.
+    trims: Vec<usize>,
+    /// How many of the card's `acsColor` they take.
+    colours: usize,
+    /// `rendLines`.
+    lines: Vec<usize>,
+}
+
+impl HairParts {
+    pub fn read(slot: u8, assets: &rk_vfs::Assets, inst: &Instance) -> Option<Self> {
+        inst.scripts.iter().find_map(|(_, script)| {
+            let o = script.read().ok()?;
+            let colours = o.get("acsDefColor")?.as_array().map_or(0, |c| c.len());
+            Some(HairParts {
+                slot,
+                trims: listed(&o, script, assets, inst, "rendAccessory"),
+                colours,
+                lines: listed(&o, script, assets, inst, "rendLines"),
+            })
+        })
+    }
+
+    /// `HumanHair.ChangeSettingHairAcsColor`, whose colours are never see
+    /// through, and `ChangeSettingHairOutlineColor`.
+    fn apply(&self, scene: &mut Scene, part: &Value) {
+        for &r in &self.trims {
+            let Some(m) = scene.renderers[r].materials.first_mut() else {
+                continue;
+            };
+            for n in 0..self.colours.min(3) {
+                let color = item_col(part, "acsColor", n).map(|c| [c[0], c[1], c[2], 1.0]);
+                set_color(m, &format!("_Main_color_0{}", n + 1), color);
+            }
+        }
+        for &r in &self.lines {
+            if let Some(m) = scene.renderers[r].materials.first_mut() {
+                set_color(m, "_Line_color", col(part, "outlineColor"));
+            }
+        }
     }
 }
 
@@ -355,8 +480,8 @@ pub struct Items {
     pub eyes: Vec<EyeRanges>,
     /// The head prefab's foreground queues.
     pub queues: Vec<ForegroundQueue>,
-    /// The colours each loaded accessory uses.
-    pub accessories: Vec<AccessoryColours>,
+    pub accessories: Vec<AccessoryParts>,
+    pub hair: Vec<HairParts>,
     pub clothes: Vec<Garment>,
     /// Root node of the hand nails.
     pub hand_nails: Option<usize>,
@@ -448,14 +573,7 @@ impl Garment {
                 (1, "rendNormal02"),
                 (2, "rendNormal03"),
             ] {
-                let renderers = o
-                    .get(list)
-                    .and_then(|v| v.as_array())
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|p| assets.deref(&script.file, p.as_pptr()?))
-                    .filter_map(|r| inst.renderer_keys.get(&r.key()).copied());
-                made[n].extend(renderers);
+                made[n].extend(listed(&o, script, assets, inst, list));
             }
         }
         Self {
@@ -539,7 +657,6 @@ pub fn apply(
     let body_makeup = coord.map_or(&nil, |c| &c.body_makeup);
     let hair = coord.map_or(&nil, |c| &c.hair);
     let accessory = coord.map_or(&nil, |c| &c.accessory);
-    let mut patterns = false;
     let clothes = coord.map_or(&nil, |c| &c.clothes);
     let skin = col(body, "skinMainColor");
 
@@ -612,19 +729,7 @@ pub fn apply(
             }
             // Not the eyebrows, nor the teeth and tongue (AC/acs outside an
             // accessory): the dump shows theirs untouched.
-            if let (Part::Accessory(slot), "AC/acs") = (r.part, m.shader.as_str()) {
-                if let Some(part) = parts_of(accessory).get(slot as usize) {
-                    let used = items
-                        .accessories
-                        .iter()
-                        .find(|a| a.slot == slot)
-                        .map_or([false; 3], |a| a.used);
-                    accessory_values(m, part, used);
-                    patterns |=
-                        (0..3).any(|n| item(part, "colorInfo", n).and_then(|i| int(i, "pattern")).unwrap_or(0) > 0);
-                }
-            }
-            let fixed = m.shader == "AC/eyebrow" || (m.shader == "AC/acs" && !matches!(r.part, Part::Accessory(_)));
+            let fixed = m.shader == "AC/eyebrow" || (m.shader == "AC/acs" && matches!(r.part, Part::Head | Part::Body));
             if !fixed {
                 set_float(m, "_Shadow_power", card.shadow_depth());
                 set_float(m, "_Line_width", card.line_width());
@@ -791,8 +896,16 @@ pub fn apply(
             }
         }
     }
-    if patterns {
-        cx.loader.warn("accessories: patterns are not drawn yet");
+    for a in &items.accessories {
+        if let Some(part) = parts_of(accessory).get(a.slot as usize) {
+            let back = parts_of(hair).first().and_then(|h| col(h, "baseColor"));
+            a.apply(&mut cx, scene, part, back);
+        }
+    }
+    for h in &items.hair {
+        if let Some(part) = parts_of(hair).get(h.slot as usize) {
+            h.apply(scene, part);
+        }
     }
 }
 

@@ -2568,6 +2568,10 @@ fn ac_line_vertex(v: VsIn) -> vec3<f32> {
     return v.pos;
 }
 
+// Its caster cuts nothing.
+fn ac_cut(i: VsOut) {
+}
+
 // The line pass of the material.
 fn ac_outline(i: VsOut) -> vec4<f32> {
     return vec4<f32>(0.0);

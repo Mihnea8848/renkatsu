@@ -31,6 +31,7 @@ SLOT_VARS = [
 PROGRAMS = [
     {
         "file": "AC_skin_body.1.Forward.ps", "fn": "ac_skin_body", "shader": "AC/skin_body", "id": 96,
+        "caster": "AC_skin_body.Caster.ps",
         "slots": ["_Create_main_texture", "_Detail_mask_01", "_Detail_mask_02", "_Detail_mask_03", "_Normal_map",
                   "_Under_hair_texture", "_Nip", "_expressionmap", "_Create_dent_texture", "_Cloth_alpha",
                   "_Cloth_alpha_bot", "_liquidmask"],
@@ -54,6 +55,7 @@ PROGRAMS = [
     },
     {
         "file": "AC_cloth.1.Forward.ps", "fn": "ac_cloth", "shader": "AC/cloth", "id": 98,
+        "caster": "AC_cloth.Caster.ps",
         "slots": ["_Create_main_texture", "_ColorMask", "_Detail_mask_01", "_Detail_mask_02", "_Normal_map",
                   "_Mat_cap_01", "_Mat_cap_02", "_Mat_cap_03", "_Matcap_mask", "_Cloth_alpha", "_Cloth_alpha_bot",
                   "_liquidmask"],
@@ -110,6 +112,7 @@ PROGRAMS = [
     },
     {
         "file": "AC_acs.1.Forward.ps", "fn": "ac_acs", "shader": "AC/acs", "id": 106,
+        "caster": "AC_acs.Caster.ps",
         "slots": ["_Main_texture", "_Main_color_mask", "_Detail_mask_01", "_Detail_mask_02", "_Normal", "_Mat_cap_01",
                   "_Mat_cap_02", "_Mat_cap_03", "_Matcap_mask", "_PatternMask_01", "_PatternMask_02",
                   "_PatternMask_03"],
@@ -121,6 +124,7 @@ PROGRAMS = [
         # The variant of the accessories' own bundles (chara/ao_*), for the
         # materials that carry its keyword.
         "file": "AC_acs_t1.1.Forward.ps", "fn": "ac_acs_t1", "shader": "AC/acs", "id": 107,
+        "caster": "AC_acs.Caster.ps",
         "keyword": "_SHADOWSETTINGSELECT_TYPE1_RECOMMENDED",
         "slots": ["_Main_texture", "_Main_color_mask", "_Detail_mask_01", "_Detail_mask_02", "_Normal", "_Mat_cap_01",
                   "_Mat_cap_02", "_Mat_cap_03", "_Matcap_mask", "_PatternMask_01", "_PatternMask_02",
@@ -130,6 +134,57 @@ PROGRAMS = [
                  "inputs": {1: "clip", 4: "uv0_depth", 5: "tangent", 6: "normal", 7: "bitangent"}},
     },
 ]
+
+# The other keyword variants the game's own items use, each a program of its
+# own that differs from a listed one in its pixel program only: name, the
+# entry it is like, its shader, number and keywords.
+TYPE1 = "_SHADOWSETTINGSELECT_TYPE1_RECOMMENDED"
+NUMERICAL = "_SHADOWSETTINGSELECT_NUMERICAL_SETTINGS"
+GLOW, EMIT = "_EMISSIONTYPE_COLORBASE", "_EMISSIONTYPE_EMISSIONCOLOR"
+WORLD = "_SWITCHI1_WORLD"
+VARIANTS = [
+    ("cloth_t", "ac_cloth", "AC/cloth", 108, TYPE1),
+    ("cloth_glow", "ac_cloth", "AC/cloth", 109, GLOW),
+    ("cloth_glow_t", "ac_cloth", "AC/cloth", 110, f"{GLOW} {TYPE1}"),
+    ("cloth_mix", "ac_cloth", "AC/cloth", 111, "_BACKFACEBLEND_MIX"),
+    ("cloth_mul", "ac_cloth", "AC/cloth", 112, "_BACKFACEBLEND_MULTIPLY"),
+    ("cloth_alpha", "ac_cloth", "AC/cloth_alpha", 113, ""),
+    ("cloth_alpha_t", "ac_cloth", "AC/cloth_alpha", 114, TYPE1),
+    ("acs_glow", "ac_acs", "AC/acs", 115, GLOW),
+    ("acs_glow_t", "ac_acs", "AC/acs", 116, f"{GLOW} {TYPE1}"),
+    ("acs_emit_t", "ac_acs", "AC/acs", 117, f"{EMIT} {TYPE1}"),
+    ("acs_alpha", "ac_acs", "AC/acs_alpha", 118, ""),
+    ("acs_alpha_t", "ac_acs", "AC/acs_alpha", 119, TYPE1),
+    ("acs_alpha_glow", "ac_acs", "AC/acs_alpha", 120, GLOW),
+    ("acs_alpha_glow_t", "ac_acs", "AC/acs_alpha", 121, f"{GLOW} {TYPE1}"),
+    ("acs_alpha_emit_t", "ac_acs", "AC/acs_alpha", 122, f"{EMIT} {TYPE1}"),
+    ("hair_world", "ac_hair", "AC/hair", 123, WORLD),
+    ("hair_n", "ac_hair", "AC/hair", 124, NUMERICAL),
+    ("hair_world_n", "ac_hair", "AC/hair", 125, f"{WORLD} {NUMERICAL}"),
+]
+
+
+def variant(name, like, shader, number, keywords):
+    base = next(p for p in PROGRAMS if p["fn"] == like)
+    prog = dict(base, file=base["file"].replace(like.replace("ac_", "AC_"), f"AC_{name}"), fn=f"ac_{name}",
+                shader=shader, id=number, keyword=keywords)
+    if "line" in base:
+        line = f"AC_{name}.0.{'Outline' if shader == 'AC/cloth' else 'ExtraPrePass'}.ps"
+        prog["line"] = dict(base["line"], file=line)
+    if "caster" in base:
+        prog["caster"] = f"{shader.replace('/', '_')}.Caster.ps"
+    if GLOW in keywords or EMIT in keywords:
+        # A glowing accessory reads one texture more than there are slots.
+        # None of the game's has a third pattern, which only shows once
+        # someone picks one.
+        prog["slots"] = ["_AnimationMask" if s == "_PatternMask_03" else s for s in prog["slots"]]
+    return prog
+
+
+PROGRAMS += [variant(*v) for v in VARIANTS]
+
+# What the shadow caster programs get from their vertex programs.
+CASTER_INPUTS = {1: "clip", 2: "uv01", 3: "tangent", 4: "normal", 5: "bitangent"}
 
 # The forward vertex programs all hand over the same values; which output
 # each is differs. Found by reading each vertex program's outputs.
@@ -922,6 +977,13 @@ def tail(prog, g, folder, warns):
                     "    return c;")
     else:
         body = "    return vec4<f32>(0.0);"
+    if "caster" in prog:
+        cg = Gen(dict(prog, file=prog["caster"], fn=prog["fn"] + "_cut", inputs=CASTER_INPUTS), folder)
+        out += [f"// {prog['shader']}, pass ShadowCaster, pixel program.", cg.run(), "",
+                "// What casts no shadow.", "fn ac_cut(i: VsOut) {", f"    _ = {prog['fn']}_cut(i, true, 1.0);", "}", ""]
+        warns |= cg.warn
+    else:
+        out += ["// Its caster cuts nothing.", "fn ac_cut(i: VsOut) {", "}", ""]
     # The pass draws back faces only.
     out += ["// The line pass of the material.", "fn ac_outline(i: VsOut) -> vec4<f32> {", body, "}", ""]
     return out
@@ -953,9 +1015,11 @@ def main():
           "    pub textures: &'static [&'static str],",
           "    /// Whether the shader has a line pass.",
           "    pub line: bool,",
-          "    /// The material keyword that picks this variant of the shader; empty",
-          "    /// for the one every other material takes.",
+          "    /// The material keywords that pick this variant of the shader, all of",
+          "    /// them; empty for the one every other material takes.",
           "    pub keyword: &'static str,",
+          "    /// Whether its shadow caster pass cuts pixels out.",
+          "    pub cuts: bool,",
           "}",
           ""]
     names = []
@@ -972,6 +1036,8 @@ def main():
         others = [prog["file"][:-3] + ".vs"]
         if "line" in prog:
             others += [prog["line"]["file"], prog["line"]["file"][:-3] + ".vs"]
+        if "caster" in prog:
+            others.append(prog["caster"])
         for other in others:
             og = Gen(dict(prog, file=other), folder)
             mine = g.cb_members.setdefault("UnityPerMaterial", {})
@@ -1022,6 +1088,7 @@ def main():
         rs.append(f"    textures: &[{tex}],")
         rs.append(f"    line: {str('line' in prog).lower()},")
         rs.append(f'    keyword: "{prog.get("keyword", "")}",')
+        rs.append(f"    cuts: {str('caster' in prog).lower()},")
         rs.append("};")
         rs.append("")
         names.append(up)

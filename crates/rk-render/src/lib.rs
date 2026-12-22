@@ -796,9 +796,16 @@ struct PipelineKey {
     /// The AiComi shader that lights a Koikatsu material under ARP; 0 for
     /// none.
     arp: u32,
+    /// See `DrawMesh::mirrored`.
+    mirrored: bool,
 }
 
 impl PipelineKey {
+    /// The same pass for a mirrored object.
+    fn mirrored(self, mirrored: bool) -> Self {
+        Self { mirrored, ..self }
+    }
+
     /// The same pass lit by an AiComi program under ARP.
     fn lit_by(self, arp: Option<u32>) -> Self {
         Self {
@@ -827,6 +834,7 @@ impl PipelineKey {
                 0
             },
             arp: 0,
+            mirrored: false,
         }
     }
 
@@ -843,18 +851,20 @@ impl PipelineKey {
             nearer: false,
             ac: 0,
             arp: 0,
+            mirrored: false,
         }
     }
 
-    /// Outlines are solid and write depth. They respect marked pixels the
+    /// Outlines are solid and write depth, but for those of AiComi's
+    /// see-through materials. They respect marked pixels the
     /// way their surface does, and never mark any themselves.
     fn outline(desc: &MaterialDesc, hdr: bool, covered: bool) -> Self {
         Self {
             hdr,
             covered,
             outline: true,
-            blend: Blend::Off,
-            zwrite: true,
+            blend: aicomi::line_blend(desc.uniform.info[2]),
+            zwrite: aicomi::line_blend(desc.uniform.info[2]) == Blend::Off,
             stencil: match desc.stencil {
                 _ if desc.uniform.info[2] >= aicomi::FIRST => aicomi::line_stencil(desc.uniform.info[2]),
                 Stencil::SkipEqual => Stencil::SkipEqual,
@@ -868,6 +878,7 @@ impl PipelineKey {
                 0
             },
             arp: 0,
+            mirrored: false,
         }
     }
 }
@@ -916,6 +927,19 @@ struct CasterKey {
     cull_back: bool,
     /// Into the shadow map AiComi's materials read.
     aicomi: bool,
+    /// The AiComi shader whose own caster program cuts pixels out, or zero.
+    cut: u32,
+    /// See `DrawMesh::mirrored`.
+    mirrored: bool,
+}
+
+/// The winding of a mesh's front faces. Unity's is clockwise.
+fn front_face(mirrored: bool) -> wgpu::FrontFace {
+    if mirrored {
+        wgpu::FrontFace::Ccw
+    } else {
+        wgpu::FrontFace::Cw
+    }
 }
 
 /// One thing to draw, in order.
@@ -1334,7 +1358,7 @@ impl Renderer {
             }),
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
-                front_face: wgpu::FrontFace::Cw,
+                front_face: front_face(key.mirrored),
                 // The outline is the mesh's back faces, pushed outward.
                 cull_mode: if key.outline {
                     match aicomi::line_cull(key.ac) {
@@ -1389,14 +1413,37 @@ impl Renderer {
         })
     }
 
+    /// An AiComi program has a module of its own, made when a material first
+    /// needs it.
+    fn own_module(&mut self, own: (u32, u32)) {
+        if self.ac_shaders.contains_key(&own) {
+            return;
+        }
+        if let Some(source) = module_source(own) {
+            let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("aicomi"),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            });
+            self.ac_shaders.insert(own, module);
+        }
+    }
+
     /// Pipeline of the shaders' shadow caster pass: depth only.
     fn make_caster_pipeline(&self, key: CasterKey) -> wgpu::RenderPipeline {
+        let (module, vs, fs) = match self.ac_shaders.get(&(key.cut, 0)) {
+            Some(own) => (own, if key.aicomi { "vs_cut_ac" } else { "vs_cut" }, "fs_cut"),
+            None => (
+                &self.shader,
+                if key.aicomi { "vs_caster_ac" } else { "vs_caster" },
+                "fs_caster",
+            ),
+        };
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("shadow caster"),
             layout: Some(&self.layout),
             vertex: wgpu::VertexState {
-                module: &self.shader,
-                entry_point: Some(if key.aicomi { "vs_caster_ac" } else { "vs_caster" }),
+                module,
+                entry_point: Some(vs),
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<Vertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
@@ -1405,14 +1452,14 @@ impl Renderer {
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
-                module: &self.shader,
-                entry_point: Some("fs_caster"),
+                module,
+                entry_point: Some(fs),
                 targets: &[],
                 compilation_options: Default::default(),
             }),
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
-                front_face: wgpu::FrontFace::Cw,
+                front_face: front_face(key.mirrored),
                 cull_mode: key.cull_back.then_some(wgpu::Face::Back),
                 ..Default::default()
             },
@@ -1771,6 +1818,9 @@ impl Renderer {
             count: u32,
             bind: usize,
             role: shadow::Role,
+            /// See `CasterKey::cut`.
+            cut: u32,
+            mirrored: bool,
         }
         struct Item {
             batch: usize,
@@ -1986,9 +2036,12 @@ impl Renderer {
                     let rows = d.object.inverse().transpose();
                     desc.uniform.object = [rows.x_axis.to_array(), rows.y_axis.to_array(), rows.z_axis.to_array()];
                 }
-                // AiComi's programs read where the object is.
+                // AiComi's programs read where the object is, and its
+                // `unity_WorldTransformParams.w`.
                 if desc.uniform.info[2] >= aicomi::FIRST {
-                    desc.uniform.line = d.object.w_axis.to_array();
+                    let at = d.object.w_axis;
+                    let side = if d.mirrored() { -1.0 } else { 1.0 };
+                    desc.uniform.line = [at.x, at.y, at.z, side];
                 }
                 receives |= desc.uniform.info[3] != 0 && d.renderer.cast_shadows != ShadowCasting::ShadowsOnly;
                 // URP's see-through queues take shadows too (the renderers'
@@ -2016,6 +2069,10 @@ impl Renderer {
                         count: sm.index_count,
                         bind,
                         role,
+                        cut: Some(desc.uniform.info[2])
+                            .filter(|&id| aicomi::cuts(id))
+                            .unwrap_or_default(),
+                        mirrored: d.mirrored(),
                     });
                 }
                 // Only its shadow is seen.
@@ -2029,8 +2086,12 @@ impl Renderer {
                     queue: desc.queue,
                     outline: desc.outline,
                     prepass: desc.prepass,
-                    surface_key: PipelineKey::surface(&desc, hdr, covered).lit_by(arp),
-                    outline_key: PipelineKey::outline(&desc, hdr, covered).lit_by(arp),
+                    surface_key: PipelineKey::surface(&desc, hdr, covered)
+                        .lit_by(arp)
+                        .mirrored(d.mirrored()),
+                    outline_key: PipelineKey::outline(&desc, hdr, covered)
+                        .lit_by(arp)
+                        .mirrored(d.mirrored()),
                     stencil_ref: desc.stencil_ref as u32,
                     bind,
                     light: env.draw_lights.get(draw_index).copied().unwrap_or_default(),
@@ -2064,19 +2125,10 @@ impl Renderer {
             let key = match step.pass {
                 Pass::Outline => item.outline_key,
                 Pass::Surface => item.surface_key,
-                Pass::Depth => PipelineKey::prepass(hdr, covered),
+                Pass::Depth => PipelineKey::prepass(hdr, covered).mirrored(item.surface_key.mirrored),
             };
             if !self.pipelines.contains_key(&key) {
-                // An AiComi program has a module of its own, made when a
-                // material first needs it.
-                let own = (key.ac, key.arp);
-                if let Some(source) = module_source(own).filter(|_| !self.ac_shaders.contains_key(&own)) {
-                    let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                        label: Some("aicomi"),
-                        source: wgpu::ShaderSource::Wgsl(source.into()),
-                    });
-                    self.ac_shaders.insert(own, module);
-                }
+                self.own_module((key.ac, key.arp));
                 let pipeline = self.make_pipeline(key);
                 self.pipelines.insert(key, pipeline);
             }
@@ -2137,17 +2189,26 @@ impl Renderer {
         let ac_lamps = ac_items && env.lamps.iter().any(|l| l.shadow.is_some());
         let ac_cast = (cast && ac_items) || ac_lamps;
         if cast || occlude || lamp_shadows {
-            for (depth_texture, aicomi) in [(false, false), (true, false), (false, true)] {
-                for cull_back in [false, true] {
-                    let key = CasterKey {
-                        depth_texture,
-                        cull_back,
-                        aicomi,
-                    };
-                    if aicomi && !ac_cast {
-                        continue;
-                    }
-                    if !self.caster_pipelines.contains_key(&key) {
+            let mut cuts: Vec<(u32, bool)> = casters
+                .iter()
+                .flat_map(|c| [(c.cut, c.mirrored), (0, c.mirrored)])
+                .collect();
+            cuts.sort_unstable();
+            cuts.dedup();
+            for (cut, mirrored) in cuts {
+                self.own_module((cut, 0));
+                for (depth_texture, aicomi) in [(false, false), (true, false), (false, true)] {
+                    for cull_back in [false, true] {
+                        let key = CasterKey {
+                            depth_texture,
+                            cull_back,
+                            aicomi,
+                            cut,
+                            mirrored,
+                        };
+                        if (aicomi && !ac_cast) || self.caster_pipelines.contains_key(&key) {
+                            continue;
+                        }
                         let pipeline = self.make_caster_pipeline(key);
                         self.caster_pipelines.insert(key, pipeline);
                     }
@@ -2162,6 +2223,8 @@ impl Renderer {
                     depth_texture,
                     cull_back,
                     aicomi,
+                    cut: c.cut,
+                    mirrored: c.mirrored,
                 };
                 pass.set_pipeline(&r.caster_pipelines[&key]);
                 let b: &Batch = &batches[c.batch];
@@ -2364,6 +2427,8 @@ impl Renderer {
                                     depth_texture: true,
                                     cull_back,
                                     aicomi: false,
+                                    cut: c.cut,
+                                    mirrored: c.mirrored,
                                 };
                                 pass.set_pipeline(&self.caster_pipelines[&key]);
                                 let b: &Batch = &batches[c.batch];
@@ -2433,6 +2498,8 @@ impl Renderer {
                                 depth_texture: true,
                                 cull_back,
                                 aicomi: false,
+                                cut: c.cut,
+                                mirrored: c.mirrored,
                             };
                             pass.set_pipeline(&self.caster_pipelines[&key]);
                             let b: &Batch = &batches[c.batch];
@@ -2928,7 +2995,7 @@ impl Renderer {
                     let key = match step.pass {
                         Pass::Outline => item.outline_key,
                         Pass::Surface => item.surface_key,
-                        Pass::Depth => PipelineKey::prepass(hdr, covered),
+                        Pass::Depth => PipelineKey::prepass(hdr, covered).mirrored(item.surface_key.mirrored),
                     };
                     if current != Some(key) {
                         pass.set_pipeline(&self.pipelines[&key]);
@@ -2972,6 +3039,8 @@ impl Renderer {
                             depth_texture: true,
                             cull_back: c.role.depth.unwrap_or(true),
                             aicomi: false,
+                            cut: 0,
+                            mirrored: c.mirrored,
                         };
                         pass.set_pipeline(&self.caster_pipelines[&key]);
                         let b: &Batch = &batches[c.batch];
@@ -3380,7 +3449,7 @@ mod tests {
 
     #[test]
     fn aicomi_shaders_are_valid_wgsl() {
-        let own = (aicomi::FIRST..aicomi::FIRST + 16).map(|id| (id, 0));
+        let own = (aicomi::FIRST..aicomi::FIRST + 32).map(|id| (id, 0));
         let koikatsu = [96, 98, 99, 101, 102].map(|id| (0, id));
         for id in own.chain(koikatsu) {
             let Some(text) = module_source(id) else {
@@ -3421,6 +3490,7 @@ mod tests {
             covered,
             ac: 0,
             arp: 0,
+            mirrored: false,
         };
         for covered in [false, true] {
             for key in [
@@ -3806,6 +3876,15 @@ mod tests {
         std::fs::remove_file(&path).ok();
         assert_eq!(loaded, (3, 2, rgba));
         assert!(load_png(b"not a png").is_err());
+    }
+
+    #[test]
+    fn a_mirrored_object_shows_its_other_winding() {
+        let key = PipelineKey::prepass(false, false);
+        assert_eq!(front_face(key.mirrored), wgpu::FrontFace::Cw);
+        let key = key.mirrored(true);
+        assert_eq!(front_face(key.mirrored), wgpu::FrontFace::Ccw);
+        assert_ne!(key, key.mirrored(false));
     }
 
     #[test]
