@@ -72,6 +72,9 @@ pub struct Image {
     /// False for data textures (masks, normal maps) that must not be gamma-decoded.
     pub srgb: bool,
     pub repeat: bool,
+    /// True when the game's file stores no smaller levels, so the picture
+    /// stays sharp from afar. Only AiComi's materials follow it so far.
+    pub one_level: bool,
 }
 
 impl Image {
@@ -86,6 +89,7 @@ impl Image {
             rgba: vec![0, 0, 0, 0],
             srgb: true,
             repeat: true,
+            one_level: false,
         }
     }
 }

@@ -4305,7 +4305,7 @@ fn ac_line_vertex(v: VsIn) -> vec3<f32> {
     let st = m.ext[0];
     var w = (ac_sample_level(over3_tex, 7u, v.uv0 * st.xy + st.zw, vec4<f32>(0.0), 0.0).a - 0.5) * 1.4 + 0.30000001;
     let sd = m.ext[14];
-    w = w * ((1.0 - ac_sample_level(color_mask_tex, 1u, v.uv0 * sd.xy + sd.zw, vec4<f32>(0.0), 0.0).g) * m.ext[20].y) * 0.0080000004 * reach;
+    w = w * ((1.0 - ac_sample_level(color_mask_tex, 1u, v.uv0 * sd.xy + sd.zw, vec4<f32>(0.0), 0.0).r) * m.ext[20].y) * 0.0080000004 * reach;
     let d = ac_sample_level(over4_tex, 8u, v.uv0, vec4<f32>(0.0), 0.0).r * m.ext[22].y;
     w = d * (d * -0.006 - w) + w;
     return v.pos + v.normal * w;

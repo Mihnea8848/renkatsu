@@ -509,6 +509,8 @@ pub struct Rig {
     /// Each eye's look script and the card's pupil sliders, which place
     /// the irises for a gaze (`crate::eyelook::placement`).
     pub gaze_place: Option<([crate::eyelook::EyeLook; 2], crate::eyelook::Pupil)>,
+    /// AiComi's look, whose irises and lids follow it another way.
+    pub aicomi: Option<crate::aicomi::Look>,
     /// The face the character was built with.
     pub start: Face,
     /// The eyes' open rate it was built with: EyeControl turns blinking
@@ -623,12 +625,18 @@ impl Rig {
             // `ChangeEyesOpenMax` clamps the limit to 0.92, and every
             // frame the limit is at most `1 - EyeLookUpCorrect`, with the
             // eyes looking straight ahead.
-            let limit = crate::eye_control::open_limit(face.eyes_open, self.up_correct);
+            let limit = match &self.aicomi {
+                Some(look) => look.open_limit(face.eyes_open, gaze),
+                None => crate::eye_control::open_limit(face.eyes_open, self.up_correct),
+            };
             let pattern = self.eye_row(face.eyes).map_or(0, |r| r.pattern);
             part.show(scene, pattern, lerp(c.open_min, limit, eyes_rate));
         }
         self.show_eye_row(scene, face.eyes);
         self.show_irises(scene, face, seconds, self.gaze_shift(gaze));
+        if let Some(look) = &self.aicomi {
+            look.place_irises(scene, gaze);
+        }
         if let Some(part) = &self.mouth {
             // Studio fixes the mouth at its slider (`FixedRate`), but
             // while a voice moves it. A mouth with the tongue out or a

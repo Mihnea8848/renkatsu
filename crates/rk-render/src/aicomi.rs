@@ -136,6 +136,18 @@ pub fn line_stencil(id: u32) -> Stencil {
     }
 }
 
+/// The depth offset of a shader's forward or line pass (Unity's `Offset
+/// factor, units`), as (units, factor); more is further away.
+pub fn depth_offset(id: u32, line: bool) -> (i32, f32) {
+    match (id, line) {
+        (96, true) => (5, 5.0),
+        (96, false) => (0, 1.0),
+        (98, true) => (1, 1.0),
+        (104, true) => (-1, 0.0),
+        _ => (0, 0.0),
+    }
+}
+
 /// What the renderer's own module has in place of AiComi's programs, which
 /// are long: each is compiled in a module of its own when a material needs
 /// it (`source`).
@@ -228,17 +240,20 @@ pub fn desc(mat: &MaterialInst, layout: &Layout) -> MaterialDesc {
         }
     }
     let mut textures: [Option<Arc<Image>>; SLOTS.len()] = Default::default();
-    let (mut bound, mut tiled) = (0u32, 0u32);
+    let (mut bound, mut tiled, mut flat) = (0u32, 0u32, 0u32);
     for (i, name) in layout.textures.iter().enumerate() {
         if let Some(t) = mat.textures.get(*name) {
             bound |= 1 << i;
             if t.image.repeat {
                 tiled |= 1 << i;
             }
+            if t.image.one_level {
+                flat |= 1 << i;
+            }
             textures[i] = Some(t.image.clone());
         }
     }
-    uniform.p0 = [bound as f32, tiled as f32, 0.0, 0.0];
+    uniform.p0 = [bound as f32, tiled as f32, flat as f32, 0.0];
     MaterialDesc {
         kind: pass.kind,
         queue: if mat.render_queue > 0 {

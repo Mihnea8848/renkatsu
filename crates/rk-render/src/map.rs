@@ -3104,6 +3104,7 @@ mod tests {
             rgba: vec![255; 4],
             srgb: false,
             repeat: true,
+            one_level: false,
         }))))
     }
 

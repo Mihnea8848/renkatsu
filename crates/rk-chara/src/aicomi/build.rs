@@ -83,6 +83,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
         Some(head_parent),
         Part::Head,
     )?;
+    let gaze = crate::gaze::EyeLook::read_aicomi(&scene, &loader.game.assets, &head_bone);
     let bones = scene.name_map(body_root);
     let head_bones = scene.name_map(head_bone.root);
 
@@ -113,6 +114,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
             // The game always shows a pattern: without one the shapes' base
             // mesh is no face it ever has.
             face.read_controllers(&loader.game.assets, &scene, &head);
+            face.aicomi = Some(super::Look::read(&loader.game.assets, &head, gaze.as_ref()));
             face.show(&mut scene, None);
             let src = scene.name_map(head.root);
             for (name, &dst) in &head_bones {
@@ -254,6 +256,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
         &items,
     );
     hide_unshown(&mut scene);
+    fill_uvs(&mut scene);
 
     let warnings = std::mem::take(&mut loader.warnings);
     let skeleton: std::collections::HashSet<usize> = scene
@@ -265,6 +268,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     bones.retain(|_, n| skeleton.contains(n));
     let mut character = Character::from_parts(scene, top, anim.root, bones, warnings);
     character.face = Some(face);
+    character.gaze = gaze;
     // The neck's script turns the neck and head after the animation.
     character.neck = anim
         .scripts
@@ -273,6 +277,21 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     let pattern = |key: &str| map_get(&card.status, key).and_then(Value::as_i64).unwrap_or(0) as i32;
     character.look_patterns = [pattern("eyesLookPtn"), pattern("neckLookPtn")];
     Ok(character)
+}
+
+/// Unity hands a shader the first texture coordinates where the mesh lacks
+/// the set it asks for: AC/eyelid reads the second set, and the eyelids'
+/// mesh has only the first.
+fn fill_uvs(scene: &mut Scene) {
+    for r in &mut scene.renderers {
+        if r.mesh.uv[0].is_empty() || r.mesh.uv.iter().all(|uv| !uv.is_empty()) {
+            continue;
+        }
+        let [first, rest @ ..] = &mut std::sync::Arc::make_mut(&mut r.mesh).uv;
+        for uv in rest.iter_mut().filter(|uv| uv.is_empty()) {
+            uv.clone_from(first);
+        }
+    }
 }
 
 /// Renderers the game keeps switched off on a character as the maker shows

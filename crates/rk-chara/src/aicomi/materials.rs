@@ -188,6 +188,18 @@ impl EyeRanges {
         ]
     }
 
+    /// `_Eye_position_add` for the look's rates, the left eye's first
+    /// (`EyeLookMaterialControll.Update`).
+    pub fn gaze(&self, (h, v): ([f32; 2], f32)) -> [f32; 4] {
+        let half = |rate: f32| (rate + 1.0) * 0.5;
+        [
+            1.0,
+            1.0,
+            along(self.look[0], half(h[usize::from(self.right)])),
+            along(self.look[1], half(-v)),
+        ]
+    }
+
     /// The first two of `_Pipil_size` (`SetEyePupilWidth`, `SetEyePupilHeight`).
     pub fn pupil(&self, width: f32, height: f32) -> [f32; 2] {
         [along(self.pupil[0], width), along(self.pupil[1], height)]

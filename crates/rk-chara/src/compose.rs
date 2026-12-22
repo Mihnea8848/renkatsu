@@ -196,6 +196,7 @@ pub(crate) fn render(width: u32, height: u32, name: &str, pixel: impl Fn([f32; 2
         rgba,
         srgb: true,
         repeat: false,
+        one_level: false,
     }
 }
 
@@ -227,6 +228,7 @@ pub fn clear(width: u32, height: u32, name: &str) -> Image {
         rgba: vec![0; (width * height * 4) as usize],
         srgb: true,
         repeat: false,
+        one_level: false,
     }
 }
 
@@ -450,6 +452,7 @@ mod tests {
             rgba: c.repeat(4),
             srgb: true,
             repeat: true,
+            one_level: false,
         }
     }
 
@@ -482,6 +485,7 @@ mod tests {
             rgba: vec![0, 0, 0, 255, 255, 255, 255, 255],
             srgb: true,
             repeat: false,
+            one_level: false,
         };
         assert_eq!(sample(&img, 0.25, 0.5)[0], 0.0);
         assert_eq!(sample(&img, 0.75, 0.5)[0], 1.0);
@@ -730,6 +734,7 @@ mod tests {
             rgba: vec![0, 0, 0, 255, 255, 255, 255, 255],
             srgb: true,
             repeat: false,
+            one_level: false,
         };
         let inputs = |offset_y: f32, scale: f32| EyeInputs {
             size: 8,
@@ -773,6 +778,7 @@ mod tests {
             rgba: [255, 0, 0, 128].repeat(16),
             srgb: true,
             repeat: false,
+            one_level: false,
         };
         let out = blend(&base, &over);
         assert_eq!((out.width, out.height), (4, 4));

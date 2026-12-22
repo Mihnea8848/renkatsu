@@ -4246,7 +4246,7 @@ fn ac_vertex(v: VsIn) -> vec3<f32> {
 fn ac_line_vertex(v: VsIn) -> vec3<f32> {
     let reach = ac_reach(v.pos);
     let sd = m.ext[19];
-    let k = ac_sample_level(color_mask_tex, 1u, v.uv0 * sd.xy + sd.zw, vec4<f32>(0.0), 0.0).g;
+    let k = ac_sample_level(color_mask_tex, 1u, v.uv0 * sd.xy + sd.zw, vec4<f32>(0.0), 0.0).r;
     var w = min(saturate(k * -1.2000001 + 1.0), (1.0 - k) * (m.color1.x * 0.006));
     w = min(max(w, 0.0), 0.006);
     return v.pos + v.normal * w * reach;

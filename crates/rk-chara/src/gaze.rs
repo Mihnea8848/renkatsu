@@ -9,6 +9,7 @@
 //! ahead of the face), toward the camera, a controlled target, looking
 //! away, and the same four for H. The game reads the camera as the target.
 
+use crate::scene::{Instance, Scene};
 use glam::{Mat4, Quat, Vec3};
 use rk_ik::unity;
 use rk_unityfs::UValue;
@@ -56,9 +57,11 @@ pub struct EyeTypeState {
 
 impl EyeTypeState {
     pub fn read(v: &UValue) -> Option<EyeTypeState> {
-        let f = |name: &str| v.get(name).and_then(UValue::as_f32).unwrap_or(0.0);
+        // AiComi names the same fields with a capital.
+        let get = |name: &str| v.get(name).or_else(|| v.get(&capital(name)));
+        let f = |name: &str| get(name).and_then(UValue::as_f32).unwrap_or(0.0);
         Some(EyeTypeState {
-            name: v.get("comment").and_then(UValue::as_str).unwrap_or_default().to_owned(),
+            name: get("comment").and_then(UValue::as_str).unwrap_or_default().to_owned(),
             threshold_angle_difference: f("thresholdAngleDifference"),
             bending_multiplier: f("bendingMultiplier"),
             max_angle_difference: f("maxAngleDifference"),
@@ -71,9 +74,16 @@ impl EyeTypeState {
             near_distance: f("nearDis"),
             h_angle_limit: f("hAngleLimit"),
             v_angle_limit: f("vAngleLimit"),
-            look_type: LookType::of(v.get("lookType")?.as_i64()?),
+            look_type: LookType::of(get("lookType")?.as_i64()?),
         })
     }
+}
+
+fn capital(name: &str) -> String {
+    let mut c = name.chars();
+    c.next()
+        .map(|f| f.to_ascii_uppercase().to_string() + c.as_str())
+        .unwrap_or_default()
 }
 
 /// One eye (`EyeObject`).
@@ -97,6 +107,10 @@ pub struct EyeLook {
     sorasi_rate: f32,
     pub states: Vec<EyeTypeState>,
     eyes: Vec<Eye>,
+    /// AiComi's `EyeLookCalc`: it judges the target from the root's own
+    /// side, looks ahead without the 5 degrees down, and gives both eyes
+    /// the same point.
+    aicomi: bool,
 }
 
 pub(crate) fn rotation(m: &Mat4) -> Quat {
@@ -184,7 +198,58 @@ impl EyeLook {
             sorasi_rate,
             states,
             eyes,
+            aicomi: false,
         })
+    }
+
+    /// AiComi's script, from the head's bone prefab. The random small
+    /// movements it adds (`MicroSaccade`) are not ported.
+    pub fn read_aicomi(scene: &Scene, assets: &rk_vfs::Assets, inst: &Instance) -> Option<EyeLook> {
+        inst.scripts.iter().find_map(|(node, script)| {
+            let o = script.read().ok()?;
+            let node_of =
+                |p: rk_unityfs::PPtr| inst.transform_nodes.get(&assets.deref(&script.file, p)?.key()).copied();
+            let vec3 = |name: &str| o.get(name).and_then(|v| v.floats::<3>()).map(Vec3::from);
+            let eyes: Vec<(usize, bool)> = o
+                .array("EyeObjs")?
+                .iter()
+                .filter_map(|e| {
+                    Some((
+                        node_of(e.get("EyeTransform")?.as_pptr()?)?,
+                        e.get("EyeLR")?.as_i64()? == 1,
+                    ))
+                })
+                .collect();
+            let states = o
+                .array("EyeTypeStates")?
+                .iter()
+                .filter_map(EyeTypeState::read)
+                .collect();
+            let look = EyeLook::new(
+                &scene.world().0,
+                &|n| scene.nodes[n].parent,
+                o.pptr("RootNode").and_then(node_of).unwrap_or(*node),
+                None,
+                0.0,
+                false,
+                o.get("SorasiRate").and_then(UValue::as_f32).unwrap_or(1.0),
+                vec3("HeadLookVector").unwrap_or(Vec3::Z),
+                vec3("HeadUpVector").unwrap_or(Vec3::Y),
+                &eyes,
+                states,
+            )?;
+            Some(EyeLook { aicomi: true, ..look })
+        })
+    }
+
+    /// The rates of pattern `ptn` with both eyes turned `h` degrees
+    /// sideways and `v` down.
+    pub fn turned(&self, ptn: usize, h: f32, v: f32) -> ([f32; 2], f32) {
+        let mut at = self.clone();
+        for eye in &mut at.eyes {
+            (eye.angle_h, eye.angle_v) = (h, v);
+        }
+        at.rates(ptn)
     }
 
     /// One frame looking at `target` in pattern `ptn` (`EyeUpdateCalc`),
@@ -218,18 +283,29 @@ impl EyeLook {
         let root_forward = unity::rotate(rotation(&root), Vec3::Z);
         let mut target = target;
         let mut to = target - root_at;
-        if look != LookType::Target && unity::distance(target, root_at) < state.near_distance {
+        if (self.aicomi || look != LookType::Target) && unity::distance(target, root_at) < state.near_distance {
             to = unity::normalize(to) * state.near_distance;
             target = root_at + to;
         }
-        let h = unity::angle(Vec3::new(to.x, root_forward.y, to.z), root_forward);
-        let v = unity::angle(Vec3::new(root_forward.x, to.y, to.z), root_forward);
-        if h > state.h_angle_limit || v > state.v_angle_limit {
+        let (h, v, behind) = if self.aicomi {
+            let to = root.inverse().transform_point3(target);
+            let h = unity::angle(Vec3::new(to.x, 0.0, to.z), Vec3::Z);
+            (h, unity::angle(Vec3::new(0.0, to.y, to.z), Vec3::Z), to.z < 0.0)
+        } else {
+            let h = unity::angle(Vec3::new(to.x, root_forward.y, to.z), root_forward);
+            (
+                h,
+                unity::angle(Vec3::new(root_forward.x, to.y, to.z), root_forward),
+                false,
+            )
+        };
+        if behind || h > state.h_angle_limit || v > state.v_angle_limit {
             look = LookType::Forward;
         }
         if look == LookType::Forward {
             // `n_cam_front`: under the root, turned 5 degrees down.
-            let front = unity::mul(rotation(&root), Quat::from_rotation_x(5f32.to_radians()));
+            let down = if self.aicomi { 0f32 } else { 5.0 };
+            let front = unity::mul(rotation(&root), Quat::from_rotation_x(down.to_radians()));
             target = root_at + unity::rotate(front, Vec3::Z) * state.front_target_distance;
         }
         // Each eye at its own point either side of the target, so that the

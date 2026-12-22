@@ -320,6 +320,7 @@ mod tests {
                 rgba: vec![255; 4],
                 srgb: true,
                 repeat: true,
+                one_level: false,
             })
         };
         let mut saved = HashMap::new();

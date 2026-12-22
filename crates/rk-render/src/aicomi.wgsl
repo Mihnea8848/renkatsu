@@ -9,7 +9,8 @@
 // The material uniform holds UnityPerMaterial as the game lays it out: its
 // first 24 vectors in `ext`, the next in color1, color2, color3, shadow,
 // over1, over2 and over3 (aicomi.rs fills them from aicomi_gen.rs).
-// p0.x: bit s set when texture slot s is bound; p0.y: bit s when it tiles.
+// p0.x: bit s set when texture slot s is bound; p0.y: bit s when it tiles;
+// p0.z: bit s when it has no smaller levels.
 // line: where the drawn object is in the world (unity_ObjectToWorld's last
 // column). object: the rows of unity_WorldToObject.
 
@@ -169,6 +170,9 @@ fn ac_sample(t: texture_2d<f32>, slot: u32, uv: vec2<f32>, unbound: vec4<f32>) -
     if (((u32(m.p0.x) >> slot) & 1u) == 0u) {
         return unbound;
     }
+    if (((u32(m.p0.z) >> slot) & 1u) != 0u) {
+        return ac_sample_level(t, slot, uv, unbound, 0.0);
+    }
     if (((u32(m.p0.y) >> slot) & 1u) != 0u) {
         return textureSample(t, wrap_samp, uv);
     }
@@ -178,6 +182,9 @@ fn ac_sample(t: texture_2d<f32>, slot: u32, uv: vec2<f32>, unbound: vec4<f32>) -
 fn ac_sample_bias(t: texture_2d<f32>, slot: u32, uv: vec2<f32>, unbound: vec4<f32>, bias: f32) -> vec4<f32> {
     if (((u32(m.p0.x) >> slot) & 1u) == 0u) {
         return unbound;
+    }
+    if (((u32(m.p0.z) >> slot) & 1u) != 0u) {
+        return ac_sample_level(t, slot, uv, unbound, 0.0);
     }
     if (((u32(m.p0.y) >> slot) & 1u) != 0u) {
         return textureSampleBias(t, wrap_samp, uv, bias);

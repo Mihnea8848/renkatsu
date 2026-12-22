@@ -1908,6 +1908,7 @@ mod tests {
             rgba,
             srgb: false,
             repeat: false,
+            one_level: false,
         }
     }
 

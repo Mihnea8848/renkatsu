@@ -454,6 +454,7 @@ fn filter_table(game: &Game, bundle: &str, name: &str) -> Option<Arc<Image>> {
         rgba: image.rgba.clone(),
         srgb: false,
         repeat: false,
+        one_level: false,
     }))
 }
 
@@ -3415,6 +3416,7 @@ mod tests {
             rgba: vec![128, 128, 255, 128],
             srgb: false,
             repeat: true,
+            one_level: false,
         });
         let mut m = crate::scene::MaterialInst::default();
         m.tex_st.insert("_NormalMapDetail".into(), [2.0, 3.0, 0.5, 0.25]);

@@ -1298,7 +1298,12 @@ impl Renderer {
                         clamp: 0.0,
                     }
                 } else {
-                    Default::default()
+                    let (constant, slope_scale) = aicomi::depth_offset(key.ac, key.outline);
+                    wgpu::DepthBiasState {
+                        constant,
+                        slope_scale,
+                        clamp: 0.0,
+                    }
                 },
             }),
             multisample: wgpu::MultisampleState {

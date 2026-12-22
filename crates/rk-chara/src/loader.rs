@@ -65,6 +65,7 @@ impl<'a> Loader<'a> {
                 rgba,
                 srgb: tex.color_space == 1,
                 repeat: tex.wrap_mode == 0,
+                one_level: tex.mip_count <= 1,
             })),
             Err(e) => {
                 self.warn(format!("texture {}: {e:#}", obj.name()));

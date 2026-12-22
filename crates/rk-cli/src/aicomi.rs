@@ -5,6 +5,7 @@
 
 use anyhow::{Context, Result};
 use clap::Subcommand;
+use glam::{Quat, Vec3};
 use rk_chara::aicomi::{self, Install};
 use std::path::PathBuf;
 
@@ -41,6 +42,11 @@ pub enum AicomiCmd {
         /// of the ones without post-processing (`.nopost.png`).
         #[arg(long)]
         post: bool,
+        /// How far the capture's eyes are turned, as degrees sideways and
+        /// down: the game adds small random movements to the look, and a
+        /// capture holds the last one. Its dump's `_Eye_position_add` tells.
+        #[arg(long, num_args = 2, value_names = ["SIDEWAYS", "DOWN"], allow_negative_numbers = true)]
+        eyes: Option<Vec<f32>>,
     },
     /// The skeleton's bones as the prefabs place them, before any slider,
     /// as JSON (name: position, euler angles, scale), for
@@ -123,7 +129,8 @@ pub fn run(cmd: AicomiCmd) -> Result<()> {
             capture,
             out,
             post,
-        } => reference(&install, &card, &capture, &out, post)?,
+            eyes,
+        } => reference(&install, &card, &capture, &out, post, eyes)?,
         AicomiCmd::Text { bundle, name, out } => std::fs::write(out, install.text(&bundle, &name)?)?,
         AicomiCmd::Rest { card } => {
             let c = install.card(&card)?;
@@ -348,16 +355,68 @@ pub fn render(a: &crate::render::Args) -> Result<()> {
     Ok(())
 }
 
+/// Where a capture has the character, and what lights it there.
+struct Place {
+    position: Vec3,
+    rotation: Quat,
+    /// The colour of the first directional light, the character's own.
+    light_color: [f32; 3],
+    /// The character stands in a map, not before a plain backdrop.
+    in_map: bool,
+}
+
+impl Place {
+    fn read(v: &serde_json::Value) -> Place {
+        fn floats<const N: usize>(v: &serde_json::Value) -> Option<[f32; N]> {
+            let list: Vec<f32> = v.as_array()?.iter().filter_map(|n| Some(n.as_f64()? as f32)).collect();
+            list.try_into().ok()
+        }
+        let chara = &v["characters"][0];
+        let light = v["lights"]
+            .as_array()
+            .and_then(|l| l.iter().find(|l| l["type"] == "Directional"))
+            .and_then(|l| floats::<4>(&l["color"]))
+            .unwrap_or([1.0; 4]);
+        Place {
+            position: floats(&chara["position"]).map_or(Vec3::ZERO, Vec3::from),
+            rotation: floats(&chara["rotation"]).map_or(Quat::IDENTITY, Quat::from_array),
+            light_color: [light[0], light[1], light[2]],
+            in_map: v["conditions"]["backdrop"] == "map",
+        }
+    }
+
+    /// Moves a capture's cameras and lights so that the character stands at
+    /// the origin, as ours does.
+    fn bring_home(&self, cap: &mut crate::reference::Capture) {
+        let back = self.rotation.inverse();
+        for (_, camera) in &mut cap.views {
+            camera.eye = back * (camera.eye - self.position);
+            camera.target = back * (camera.target - self.position);
+        }
+        for dir in cap.view_lights.iter_mut().chain([&mut cap.light_dir]).flatten() {
+            *dir = (back * Vec3::from(*dir)).to_array();
+        }
+    }
+}
+
 fn reference(
     install: &Install,
     card: &str,
     capture: &std::path::Path,
     out: &std::path::Path,
     post: bool,
+    eyes: Option<Vec<f32>>,
 ) -> Result<()> {
     use rk_render::{load_png, save_png, Environment, Renderer};
-    let chara = posed(install, card)?;
-    let cap = crate::reference::Capture::parse(&std::fs::read_to_string(capture)?)?;
+    let mut chara = posed(install, card)?;
+    if let (Some(turn), Some(gaze), Some(face)) = (eyes, &chara.gaze, &chara.face) {
+        let rates = gaze.turned(0, turn[0], turn[1]);
+        face.show_gazing(&mut chara.scene, None, 0.0, 1.0, Some(rates));
+    }
+    let text = std::fs::read_to_string(capture)?;
+    let mut cap = crate::reference::Capture::parse(&text)?;
+    let place = Place::read(&serde_json::from_str(&text)?);
+    place.bring_home(&mut cap);
     let (w, h) = (cap.width, cap.height);
     let draws = chara.scene.pose();
     let mut renderer = Renderer::new()?;
@@ -366,6 +425,7 @@ fn reference(
     let env = Environment {
         light_dir: cap.light_dir,
         light_intensity: cap.light_intensity,
+        light_color: place.light_color,
         ambient_light: cap.ambient_light.unwrap_or(defaults.ambient_light),
         ambient_probe: cap
             .ambient_probe
@@ -396,7 +456,20 @@ fn reference(
             anyhow::bail!("{} is {gw}x{gh}, the capture says {w}x{h}", picture.display());
         }
         let ours = renderer.render(&draws, camera, &env, w, h, back)?;
-        let diff = crate::reference::difference(&game, &ours, back8);
+        let mut diff = crate::reference::difference(&game, &ours, back8);
+        if place.in_map {
+            // Only the pixels the character fills: they look the same on
+            // black and on white.
+            let mut on = |shade: f64| renderer.render(&draws, camera, &env, w, h, [shade, shade, shade, 1.0]);
+            let (black, white) = (on(0.0)?, on(1.0)?);
+            let filled = |i: usize| (0..3).all(|c| black[i * 4 + c].abs_diff(white[i * 4 + c]) <= 1);
+            diff.mean = crate::reference::mean_over(&game, &ours, filled);
+            for (i, d) in diff.map.iter_mut().enumerate() {
+                if !filled(i) {
+                    *d = 0;
+                }
+            }
+        }
         let sheet_w = 3 * w + 4 * GAP;
         let sheet_h = h + 2 * GAP;
         let mut sheet = [40u8, 40, 46, 255].repeat((sheet_w * sheet_h) as usize);
@@ -415,14 +488,19 @@ fn reference(
                 }
             }
         }
+        // A map behind the character hides where its edge is.
+        let outline = if place.in_map {
+            String::new()
+        } else {
+            format!(", outline mismatch {:.1}%", 100.0 * diff.outline_mismatch)
+        };
         let stem = out.file_stem().unwrap_or_default().to_string_lossy();
         let file = out.with_file_name(format!("{stem}-{name}.png"));
         save_png(&file, sheet_w, sheet_h, &sheet)?;
         println!(
-            "{name}: match {:.1}% (mean {:.1} of 255), outline mismatch {:.1}% -> {}",
+            "{name}: match {:.1}% (mean {:.1} of 255){outline} -> {}",
             crate::ui::match_percent(diff.mean),
             diff.mean,
-            100.0 * diff.outline_mismatch,
             file.display()
         );
         total.0 += diff.mean;

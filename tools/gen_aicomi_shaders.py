@@ -161,7 +161,7 @@ def line_body(P, T):
     return f"""    let st = {P('_expressionmap_ST')};
     var w = ({T('_expressionmap', 'v.uv0 * st.xy + st.zw')}.a - 0.5) * 1.4 + 0.30000001;
     let sd = {P('_Detail_mask_01_ST')};
-    w = w * ((1.0 - {T('_Detail_mask_01', 'v.uv0 * sd.xy + sd.zw')}.g) * {P('_Line_width')}) * 0.0080000004 * reach;
+    w = w * ((1.0 - {T('_Detail_mask_01', 'v.uv0 * sd.xy + sd.zw')}.r) * {P('_Line_width')}) * 0.0080000004 * reach;
     let d = {T('_Create_dent_texture', 'v.uv0')}.r * {P('_Dent_power')};
     w = d * (d * -0.006 - w) + w;
     return v.pos + v.normal * w;"""
@@ -169,7 +169,7 @@ def line_body(P, T):
 
 def line_head(P, T):
     return f"""    let sd = {P('_Detail_mask_01_ST')};
-    let k = {T('_Detail_mask_01', 'v.uv0 * sd.xy + sd.zw')}.g;
+    let k = {T('_Detail_mask_01', 'v.uv0 * sd.xy + sd.zw')}.r;
     var w = min(saturate(k * -1.2000001 + 1.0), (1.0 - k) * ({P('_Line_width')} * 0.006));
     w = min(max(w, 0.0), 0.006);
     return v.pos + v.normal * w * reach;"""

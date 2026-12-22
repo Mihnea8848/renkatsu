@@ -11,6 +11,7 @@ pub mod build;
 pub mod create;
 mod hair;
 pub mod lists;
+mod look;
 pub mod materials;
 pub mod shape;
 
@@ -20,6 +21,7 @@ use rk_vfs::Game;
 use std::path::{Path, PathBuf};
 
 pub use build::{build, Options};
+pub use look::Look;
 
 /// The AiComi install: its bundles and its item lists.
 pub struct Install {

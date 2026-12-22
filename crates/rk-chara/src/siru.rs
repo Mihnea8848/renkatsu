@@ -162,6 +162,7 @@ mod tests {
                 rgba: vec![0; 4],
                 srgb: false,
                 repeat: false,
+                one_level: false,
             }),
             scale: [1.0, 1.0],
             offset: [0.0, 0.0],

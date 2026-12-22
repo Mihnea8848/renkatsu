@@ -953,6 +953,7 @@ impl Builder<'_> {
             rgba,
             srgb: tex.color_space != 0,
             repeat: tex.wrap_mode == 0,
+            one_level: false,
         })))
     }
 }
@@ -1046,6 +1047,7 @@ fn plain(name: &str, rgba: [u8; 4], srgb: bool) -> Arc<MapImage> {
         rgba: rgba.to_vec(),
         srgb,
         repeat: true,
+        one_level: false,
     })))
 }
 
