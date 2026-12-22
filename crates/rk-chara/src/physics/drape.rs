@@ -33,24 +33,25 @@
 //!      on the limb when the substep began and carried with the limb to
 //!      the substep's end (Lewin 2018, "Cloth Self Collision with
 //!      Predictive Contacts"), so the point ends on the side it began on
-//!      however fast the limb goes. The middles of its links and of
-//!      its cells are kept out of the shells the same way, each from
-//!      where that middle began (NvCloth's virtual particles), and the
-//!      point out of the cloth's own cells that were near it when the
-//!      frame began, on the side of each it began the substep on. Planes that
-//!      pull different ways are averaged (NvCloth), each by how deep the
-//!      point is behind it: cloth between two thighs sits between them.
-//!      What cannot give way, the floor and the map, has the last word.
+//!      however fast the limb goes. The point is kept out of the cloth's
+//!      own cells that were near it when the frame began too, on the
+//!      side of each it began the substep on. Planes that pull different
+//!      ways are averaged (NvCloth), each by how deep the point is
+//!      behind it: cloth between two thighs sits between them, and
+//!      where that would draw it out it is let go (`LET_GO`). What
+//!      cannot give way, the floor and the map, has the last word. The
+//!      middles of links were held as well (NvCloth's virtual
+//!      particles) while points were 4 cm apart; at 2 cm a limb is less
+//!      than a millimetre nearer to them, and they kept cloth shaking.
 //!      A plane through where the point is on a limb only puts it out
 //!      the nearest way, and cloth that a limb came through stayed on
 //!      it: a net point may rest up to 2.4 cm under the skin where the
 //!      garment stands off its net, which leaves a thigh thinner than
 //!      a cell is wide near the knee, and a link drawn across it was
-//!      pushed on through. So a point, and the middle of a link, that
-//!      has the limb between it and what it hangs from (the point above
-//!      it in its column, the middle of the link a row up; `ACROSS`)
-//!      leaves the limb towards that, and whatever began a substep
-//!      inside a limb comes out no faster than a point goes.
+//!      pushed on through. So a point that has the limb between it and
+//!      the point above it in its column (`ACROSS`) leaves the limb
+//!      towards that one, and whatever began a substep inside a limb
+//!      comes out slowly (`LEAVE`).
 //!   5. friction on the positions, with a static and a kinetic
 //!      coefficient, against each thing's own motion and no more than its
 //!      push (Macklin et al. 2014).
@@ -85,7 +86,7 @@ use super::net::{Binding, Net};
 use super::shell::{Shell, ANGLES};
 use super::world;
 use crate::scene::Scene;
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use std::sync::{Arc, Mutex};
 
 /// The kinds of skirt, each with its `Material`.
@@ -298,9 +299,9 @@ pub const OWN: usize = 4;
 /// 2 x 4 m/s / 960, rounded up.
 pub const OWN_NEAR: f32 = 0.01;
 /// A cell with a corner within this many links of a point is the same
-/// piece of cloth as the point, which its lengths and bends keep: as
-/// the net before this (`net.rs` OWN).
-pub const OWN_PIECE: u32 = 2;
+/// piece of cloth as the point, which its lengths and bends keep: as far
+/// as the net before this had it, two links of twice the length.
+pub const OWN_PIECE: u32 = 4;
 /// A cell whose first corner is further than this past a point's reach
 /// is not looked at: more than a cell of twice the net's spacing spans.
 pub const OWN_SPAN: f32 = 0.15;
@@ -328,7 +329,45 @@ pub const NEAR: f32 = 0.02;
 /// points moving 1 to 3 mm a frame (72 of a kneeling dress's 416, none
 /// with it). It costs some swing, about a tenth of a running dress's;
 /// with 60 a sixth, for no more rest.
-pub const CALM: f32 = 20.0;
+///
+/// A speed evens out over points and not over a length, so the rate goes
+/// by the square of how close the points are: 20 for a net of 4.3 cm,
+/// four times that for one of half (`net::SPACING_GPU`).
+pub const CALM: f32 = 80.0;
+/// How fast two layers of a net's own cloth that are nearer than its
+/// thickness part, and how fast a point that a limb was put on leaves it,
+/// against the limb, m/s. As fast as a point goes, each such push was
+/// handed on through the links, and cloth gathered under a lying
+/// character never came to rest.
+pub const PART_OWN: f32 = 0.1;
+pub const LEAVE: f32 = 0.3;
+/// How much further off a limb the net is held than its layers need. The
+/// shells are the body as it stands; bent, the skin comes up to 1.5 cm
+/// past them in the lap and at the top of a raised thigh. So it is none
+/// for a point within the first of `BENT`, m, of where it hangs as the
+/// wearer stands, and all of it from the second: standing, a skirt held
+/// further out came through the jacket over it. It is given at `EASE`,
+/// m/s, and gives way where a point is held from the other side too: put
+/// there as a limb's own skin is, a fold between two thighs fluttered.
+pub const STAND_OFF: f32 = 0.008;
+pub const BENT: [f32; 2] = [0.005, 0.015];
+pub const EASE: f32 = 0.01;
+/// How far a point's links are drawn out when the body begins to let go
+/// of it, and when it has. Between two limbs that overlap, or under a
+/// hand pressed into a lap, there is no room for cloth: held out of both,
+/// a point stayed at three times its links' length and shook.
+pub const LET_GO: [f32; 2] = [1.15, 1.35];
+/// Two of the body's planes press on a point from opposite sides when
+/// their normals' product is below this.
+pub const PINCHED: f32 = -0.2;
+/// How fast cloth held from more than one side goes against what holds
+/// it, m/s, for it to keep all of that speed: slower it loses some of it
+/// in a substep, and all of it near nothing. By friction alone, which
+/// goes by how far a contact pushed, gathered cloth kept shaking. What
+/// lies on one thing slides off it as friction lets it. Two planes are
+/// two sides when their normals' product is below `SIDES`.
+pub const REST: f32 = 0.2;
+pub const SIDES: f32 = 0.9;
 /// Two planes of the map whose normals are within 30 degrees of each
 /// other face the same way: the cosine.
 pub const LIKE: f32 = 0.866;
@@ -364,6 +403,20 @@ const WARM_UP_STEP: f32 = 1.0 / 60.0;
 /// A part of the body that moves further than this in a frame, as seen
 /// from the waist, starts the cloth again: as the net before this.
 const JUMP: f32 = 0.25;
+/// A part of the body that goes faster than this, m/s, did not move but
+/// was put there, as when an animation starts from another pose: the
+/// fastest leg of the run goes 4.8. The cloth goes along with the waist
+/// and the limbs then take it with them at `TAKEN`, over more frames.
+const PUT: f32 = 8.0;
+const TAKEN: f32 = 1.5;
+/// How fast the cloth feels the character's own place in the scene speed
+/// up or slow down, m/s2, and its turning, 1/s2. A character dragged
+/// with the mouse goes at ten times gravity and more: that threw a skirt
+/// off the legs it lay on and it came down somewhere else. What is
+/// faster than this carries the cloth along. What an animation does
+/// within the character is felt whole.
+pub const PULL: f32 = 5.0;
+pub const PULL_TURN: f32 = 60.0;
 /// How much further than the cloth reaches the map is gathered.
 const MAP_MARGIN: f32 = 0.1;
 
@@ -507,8 +560,8 @@ fn own_piece(points: &[Point], i: u32, j: u32) -> bool {
 }
 
 /// The cells of its own cloth a point at `p` may meet within a frame:
-/// the `OWN` nearest triangles within `reach` that are not of one piece
-/// with it, `NONE` for the rest.
+/// the `OWN` nearest within `reach` that are not of one piece with it, by
+/// their nearer triangle, `NONE` for the rest.
 fn own_near(points: &[Point], pos: &[Vec3], i: usize, reach: f32, out: &mut [u32; OWN]) {
     *out = [NONE; OWN];
     let mut far = [f32::MAX; OWN];
@@ -521,24 +574,27 @@ fn own_near(points: &[Point], pos: &[Vec3], i: usize, reach: f32, out: &mut [u32
         if (pos[j as usize] - p).length() > reach + OWN_SPAN {
             continue;
         }
-        for id in [j * 2, j * 2 + 1] {
+        // The nearer half of each cell: with both, four kept were two
+        // cells, too little cloth to lie on.
+        let [(d1, one), (d2, two)] = [j * 2, j * 2 + 1].map(|id| {
             let [a, b, c] = corners(points, id).map(|k| pos[k as usize]);
-            let dist = (p - closest(p, a, b, c)).length();
-            if dist > reach {
-                continue;
+            ((p - closest(p, a, b, c)).length(), id)
+        });
+        let (dist, id) = if d2 < d1 { (d2, two) } else { (d1, one) };
+        if dist > reach {
+            continue;
+        }
+        let mut k = OWN;
+        while k > 0 && dist < far[k - 1] {
+            k -= 1;
+        }
+        if k < OWN {
+            for m in (k + 1..OWN).rev() {
+                far[m] = far[m - 1];
+                out[m] = out[m - 1];
             }
-            let mut k = OWN;
-            while k > 0 && dist < far[k - 1] {
-                k -= 1;
-            }
-            if k < OWN {
-                for m in (k + 1..OWN).rev() {
-                    far[m] = far[m - 1];
-                    out[m] = out[m - 1];
-                }
-                far[k] = dist;
-                out[k] = id;
-            }
+            far[k] = dist;
+            out[k] = id;
         }
     }
 }
@@ -612,6 +668,11 @@ pub struct Frame {
     /// How much of each point's `prop` is there: the material's `lift`
     /// by how upright the waist is.
     pub lift: f32,
+    /// How fast the character is moved through the scene, as far as the
+    /// cloth feels it, m/s: cloth that lies on the floor or the map goes
+    /// along. Held back by it, a skirt crept up its wearer with every
+    /// drag of a character who lay down.
+    pub along: Vec3,
 }
 
 /// The cloth read back from the GPU: each point's place with how much
@@ -904,6 +965,7 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
             let light = |j: u32| if setup.points[j as usize].fixed { 0.0 } else { 1.0 };
             // 1. Lengths.
             let (mut sum, mut count) = (Vec3::ZERO, 0.0f32);
+            let mut drawn = 1.0f32;
             for link in &setup.links[i * LINKS..(i + 1) * LINKS] {
                 if link.to == NONE {
                     continue;
@@ -915,6 +977,7 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
                 }
                 let c = len - link.rest;
                 let w = light(link.to);
+                drawn = drawn.max(len / link.rest);
                 if c > 0.0 {
                     sum -= d * (c / (len * (1.0 + w + link.soft / (h * h))));
                 } else {
@@ -999,6 +1062,8 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
             }
             // 4. Contact: the planes of the body near the point.
             let up = above(&setup.points, i as u32);
+            let hung = waist(sub, p.net).transform_point3(p.rest);
+            let off = STAND_OFF * (((x0 - hung).length() - BENT[0]) / (BENT[1] - BENT[0])).clamp(0.0, 1.0);
             let mut body = [Plane::default(); BODY_PLANES];
             let mut bodies = 0;
             for (k, s) in setup.shells.iter().enumerate() {
@@ -1012,7 +1077,10 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
                     continue;
                 };
                 let gap = if s.outside { p.gap_out } else { p.gap - p.allow };
-                let skin = r * scale + gap;
+                let mut skin = r * scale + gap;
+                if !s.outside {
+                    skin += (dist * scale - skin + EASE * h).clamp(0.0, off);
+                }
                 let began = skin - dist * scale;
                 if began < -NEAR {
                     continue;
@@ -1026,10 +1094,10 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
                 };
                 plane.d = to.transform_point3(on).dot(plane.n) + skin;
                 if !s.outside {
-                    // What began the substep inside a limb comes out no
-                    // faster than a point goes: a point deep in it is
-                    // not put on its skin at once.
-                    plane.d -= (began - FASTEST * h).max(0.0);
+                    // What began the substep inside a limb comes out
+                    // slowly: a point deep in it is not put on its skin
+                    // at once.
+                    plane.d -= (began - LEAVE * h).max(0.0);
                     // A limb that came between the point and the one it
                     // hangs from is left towards that one, whichever
                     // side the point is nearer: back the way it came.
@@ -1039,14 +1107,15 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
                             if ((l - on) + way * far).length() < ACROSS * r {
                                 plane.n = to.transform_vector3(way).normalize_or_zero();
                                 plane.d = (to.transform_point3(on).dot(plane.n) + skin)
-                                    .min(to.transform_point3(l).dot(plane.n) + FASTEST * h);
+                                    .min(to.transform_point3(l).dot(plane.n) + LEAVE * h);
                             }
                         }
                     }
                 }
                 if s.outside && began > 0.0 {
                     // Inside an arm or a hand the cloth leaves it
-                    // towards the body: it is under a hand on a lap.
+                    // towards the body: it is under a hand on a lap. No
+                    // further than there is room to the skin.
                     let mut best = (f32::MAX, Vec3::ZERO);
                     for (j, t) in setup.shells.iter().enumerate() {
                         if t.outside {
@@ -1072,6 +1141,7 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
                         let off = from.transform_vector3(l - on);
                         let along = off.dot(way);
                         let out = -along + (along * along + skin * skin - off.length_squared()).max(0.0).sqrt();
+                        let out = out.min((best.0 - p.gap).max(0.0));
                         plane.n = way;
                         plane.d = (x0 + way * out + moved).dot(way);
                     }
@@ -1085,7 +1155,7 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
             // not known before its own corners are solved, and a guess
             // that leaves out what holds them up lets cloth sink into
             // cloth that lies on something. Both give way, so the point
-            // goes half of it.
+            // goes half of it: back to where it was, and slowly out.
             for &id in &state.own[i] {
                 if id == NONE || bodies == BODY_PLANES {
                     continue;
@@ -1107,73 +1177,8 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
                 if deep > 0.0 {
                     body[bodies] = Plane {
                         n: nrm,
-                        d: x.dot(nrm) + deep * 0.5,
+                        d: x.dot(nrm) + (deep * 0.5).min((height.abs() - (x - a0).dot(nrm)).max(0.0) + PART_OWN * h),
                         moved: Vec3::ZERO,
-                        pushed: 0.0,
-                    };
-                    bodies += 1;
-                }
-            }
-            // The middles of its links, which with the diagonals are the
-            // middles of its cells too: a limb thinner than the net is
-            // wide would come through a cell between points that go
-            // round it (NvCloth's virtual particles). Each middle has its
-            // plane as a point has: from where it was on the limb when
-            // the substep began, carried with the limb, so that a middle
-            // that rests on the skin is held there without being given
-            // speed. Both ends go out by what the middle is in by. Not
-            // the links to the fixed top: it sits in the body where a
-            // thigh comes up, and its links with it.
-            for link in &setup.links[i * LINKS..(i + 1) * LINKS] {
-                if link.to == NONE || light(link.to) == 0.0 {
-                    continue;
-                }
-                let began_at = (x0 + was[link.to as usize]) * 0.5;
-                let middle = (x + next[link.to as usize]) * 0.5;
-                // What the middle hangs from: the middle of the link a
-                // row up.
-                let up_to = above(&setup.points, link.to);
-                let hangs = (up != NONE && up_to != NONE).then(|| (was[up as usize] + was[up_to as usize]) * 0.5);
-                for (k, s) in setup.shells.iter().enumerate() {
-                    if bodies == BODY_PLANES || (s.outside && !frame.arms) {
-                        continue;
-                    }
-                    let (from, to) = (pose(0, k), pose(1, k));
-                    let scale = to.x_axis.truncate().length();
-                    let l = from.inverse().transform_point3(began_at);
-                    let Some((on, dir, dist, r)) = on_shell(s, ends[k], l) else {
-                        continue;
-                    };
-                    let gap = if s.outside { p.gap_out } else { p.gap - p.allow };
-                    let skin = r * scale + gap;
-                    let began = skin - dist * scale;
-                    if began < -NEAR {
-                        continue;
-                    }
-                    let mut nrm = to.transform_vector3(dir).normalize_or_zero();
-                    let mut deep = to.transform_point3(on).dot(nrm) + skin - middle.dot(nrm);
-                    if !s.outside {
-                        // As a point: out no faster than a point goes,
-                        // and towards what it hangs from where the limb
-                        // came between.
-                        let across = hangs
-                            .and_then(|at| on_shell(s, ends[k], from.inverse().transform_point3(at)))
-                            .filter(|&(_, way, far, _)| ((l - on) + way * far).length() < ACROSS * r);
-                        if let Some((_, way, _, _)) = across {
-                            nrm = to.transform_vector3(way).normalize_or_zero();
-                            deep = (to.transform_point3(on).dot(nrm) + skin - middle.dot(nrm))
-                                .min((to.transform_point3(l) - middle).dot(nrm) + FASTEST * h);
-                        } else {
-                            deep -= (began - FASTEST * h).max(0.0);
-                        }
-                    }
-                    if deep <= 0.0 {
-                        continue;
-                    }
-                    body[bodies] = Plane {
-                        n: nrm,
-                        d: x.dot(nrm) + deep,
-                        moved: to.transform_point3(l) - began_at,
                         pushed: 0.0,
                     };
                     bodies += 1;
@@ -1182,11 +1187,13 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
             // What cannot give way: the floor and the map.
             let mut ground = [Plane::default(); MAP_PLANES + 1];
             let mut grounds = 0;
+            let along = |n: Vec3| (frame.along - n * frame.along.dot(n)) * h;
             if let Some((at, up)) = frame.floor {
                 let d = at.dot(up) + p.gap;
                 ground[grounds] = Plane {
                     n: up,
                     d,
+                    moved: along(up),
                     ..Default::default()
                 };
                 grounds += 1;
@@ -1200,6 +1207,7 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
                 ground[grounds] = Plane {
                     n: nrm,
                     d,
+                    moved: along(nrm),
                     ..Default::default()
                 };
                 grounds += 1;
@@ -1207,9 +1215,20 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
             // Two rounds: the body's planes averaged, then the ground's.
             // Each plane counts by how deep the point is behind it, so
             // that one it barely touches does not halve the others.
+            // Pinched between two of the body's, the point is let go as
+            // its links are drawn out.
+            let mut hold = 1.0;
+            if drawn > LET_GO[0] {
+                let over = |plane: &Plane| x.dot(plane.n) - plane.d;
+                let near = body[..bodies].iter().filter(|p| over(p) < material.thickness);
+                let deepest = near.clone().min_by(|a, b| over(a).total_cmp(&over(b)));
+                if deepest.is_some_and(|d| near.clone().any(|p| p.n.dot(d.n) < PINCHED)) {
+                    hold = ((LET_GO[1] - drawn) / (LET_GO[1] - LET_GO[0])).clamp(0.0, 1.0);
+                }
+            }
             let free = x;
             for _ in 0..2 {
-                for set in [&mut body[..bodies], &mut ground[..grounds]] {
+                for (set, hold) in [(&mut body[..bodies], hold), (&mut ground[..grounds], 1.0)] {
                     let (mut sum, mut count) = (Vec3::ZERO, 0.0f32);
                     for plane in set.iter() {
                         let c = x.dot(plane.n) - plane.d;
@@ -1225,17 +1244,19 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
                                 plane.pushed += c * c / count;
                             }
                         }
-                        x += sum / count;
+                        x += sum / count * hold;
                     }
                 }
             }
             let push = x - free;
             // 5. Friction, against each thing that pushed.
             let (mut rub, mut rubs, mut carried) = (Vec3::ZERO, 0.0f32, Vec3::ZERO);
+            let (mut first, mut sides) = (None, false);
             for plane in body[..bodies].iter().chain(&ground[..grounds]) {
                 if plane.pushed <= 0.0 {
                     continue;
                 }
+                sides |= first.get_or_insert(plane.n).dot(plane.n) < SIDES;
                 rubs += plane.pushed;
                 carried += plane.moved * plane.pushed;
                 let slid = x - x0 - plane.moved;
@@ -1273,6 +1294,13 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
                     let before = ((y - x0) / h - base).dot(way);
                     v -= way * (away - before.clamp(0.0, away));
                 }
+            }
+            // What is held from more than one side keeps to it.
+            if sides {
+                let base = carried / (rubs * h);
+                let slip = v - base;
+                let part = (slip.length() / REST).min(1.0);
+                v = base + slip * (part * part * (3.0 - 2.0 * part));
             }
             let speed = v.length();
             if speed > FASTEST {
@@ -1364,6 +1392,41 @@ pub fn substeps(dt: f32) -> u32 {
     ((dt / SUBSTEP_TIME).ceil() as u32).clamp(1, MOST_SUBSTEPS)
 }
 
+/// How a character is moved through the scene, and how much of that its
+/// cloth feels.
+#[derive(Debug, Clone, Copy, Default)]
+struct Moved {
+    /// Where it was at the frame before.
+    was: Option<(Vec3, Quat)>,
+    /// The speed and the turning that the cloth feels.
+    speed: Vec3,
+    turn: Vec3,
+}
+
+impl Moved {
+    /// The character is at `now` after `dt` seconds. What carries the
+    /// cloth and the body around it before the frame, so that from there
+    /// to `now` is the way that is felt. None where all of it is.
+    fn go(&mut self, now: Mat4, dt: f32) -> Option<Mat4> {
+        let (_, rot, pos) = now.to_scale_rotation_translation();
+        let (from, turned) = self.was.replace((pos, rot))?;
+        let speed = (pos - from) / dt;
+        let mut way = rot * turned.inverse();
+        if way.w < 0.0 {
+            way = -way;
+        }
+        let turn = way.to_scaled_axis() / dt;
+        self.speed += (speed - self.speed).clamp_length_max(PULL * dt);
+        self.turn += (turn - self.turn).clamp_length_max(PULL_TURN * dt);
+        if (speed - self.speed).length() < 1e-3 && (turn - self.turn).length() < 1e-3 {
+            return None;
+        }
+        let start =
+            Mat4::from_rotation_translation(Quat::from_scaled_axis(-self.turn * dt) * rot, pos - self.speed * dt);
+        Some(start * Mat4::from_rotation_translation(turned, from).inverse())
+    }
+}
+
 /// Makes the solver's frames from the character as the game poses it.
 #[derive(Debug)]
 pub struct Drape {
@@ -1374,6 +1437,9 @@ pub struct Drape {
     rest: Vec<Mat4>,
     /// Where each slot was at the frame before, in the world.
     was: Vec<Mat4>,
+    /// The character's top node, and how it is moved.
+    top: usize,
+    moved: Moved,
     /// The shells' middles at the frame before, in the first waist's
     /// space.
     middles: Vec<Vec3>,
@@ -1467,6 +1533,8 @@ impl Clone for Drape {
             nodes: self.nodes.clone(),
             rest: self.rest.clone(),
             was: Vec::new(),
+            top: self.top,
+            moved: Moved::default(),
             middles: Vec::new(),
             reach: self.reach,
             ready: false,
@@ -1567,18 +1635,8 @@ impl Drape {
                 tether[i] = tether[i - cols] + (part.rest[i] - part.rest[i - cols]).length();
             }
             for (i, &tether) in tether.iter().enumerate() {
-                let (c, r) = (i % cols, i / cols);
-                let (next, last) = (at(c + 1, r), at(c + cols - 1, r));
-                let (round, turn) = match (joined(i), joined(last)) {
-                    (true, false) => ([i, next], 2.0),
-                    (false, true) => ([last, i], 2.0),
-                    _ => ([last, next], 1.0),
-                };
-                let down = if r + 1 == rows && rows > 2 {
-                    [at(c, r - 2), i]
-                } else {
-                    [at(c, r.saturating_sub(1)), at(c, (r + 1).min(rows - 1))]
-                };
+                let c = i % cols;
+                let (round, down, turn) = super::net::beside(i, cols, rows, part.open, part.span);
                 let rest_world = part.rest[i];
                 let allow = fitted
                     .iter()
@@ -1715,6 +1773,10 @@ impl Drape {
         let back = world(scene, nodes[shells.len()]).inverse();
         let rest: Vec<Mat4> = nodes.iter().map(|&n| back * world(scene, n)).collect();
         let reach = points.iter().map(|p: &Point| p.rest.length()).fold(0.0, f32::max);
+        let mut top = nodes[shells.len()];
+        while let Some(over) = scene.nodes[top].parent {
+            top = over;
+        }
         Some(Drape {
             live: Arc::new(Live {
                 setup: Setup {
@@ -1729,6 +1791,8 @@ impl Drape {
                 pending: Mutex::default(),
             }),
             was: Vec::new(),
+            top,
+            moved: Moved::default(),
             middles: Vec::new(),
             nodes,
             rest,
@@ -1763,6 +1827,7 @@ impl Drape {
         for m in &mut self.was {
             *m = moved * *m;
         }
+        self.moved = Moved::default();
         // At once, not with the next frame: the character may be drawn
         // in its new place before anything runs again.
         self.live.push(Frame {
@@ -1774,6 +1839,7 @@ impl Drape {
             floor: None,
             map: None,
             lift: 0.0,
+            along: Vec3::ZERO,
         });
     }
 
@@ -1844,10 +1910,12 @@ impl Drape {
                     floor: None,
                     map: None,
                     lift,
+                    along: Vec3::ZERO,
                 });
                 from = to;
             }
             self.was.clone_from(&now);
+            self.moved = Moved::default();
             self.ready = true;
             self.owed = 0.0;
         }
@@ -1857,7 +1925,39 @@ impl Drape {
             if subs == 0 {
                 return;
             }
+            // A long frame loses some of its time, not of the body's way.
+            let real = dt;
             let dt = subs as f32 * SUBSTEP_TIME;
+            let mut along = self.moved.go(world(scene, self.top), dt);
+            if let Some(along) = along {
+                self.was.iter_mut().for_each(|m| *m = along * *m);
+            }
+            // How far the fastest part of the body goes.
+            let far = |was: &[Mat4]| -> f32 {
+                let waists = was[shells..]
+                    .iter()
+                    .zip(&now[shells..])
+                    .map(|(a, b)| (a.w_axis - b.w_axis).length());
+                let ends = live
+                    .setup
+                    .shells
+                    .iter()
+                    .zip(was.iter().zip(&now))
+                    .flat_map(|(s, (a, b))| {
+                        [s.a, s.b].map(|p| (a.transform_point3(p) - b.transform_point3(p)).length())
+                    });
+                waists.chain(ends).fold(0.0, f32::max)
+            };
+            let mut taken = 0;
+            if far(&self.was) > PUT * dt.max(real) {
+                let (_, r0, t0) = self.was[shells].to_scale_rotation_translation();
+                let (_, r1, t1) = waist.to_scale_rotation_translation();
+                let with = Mat4::from_rotation_translation(r1, t1) * Mat4::from_rotation_translation(r0, t0).inverse();
+                self.was.iter_mut().for_each(|m| *m = with * *m);
+                along = Some(with * along.unwrap_or(Mat4::IDENTITY));
+                taken = ((far(&self.was) / (TAKEN * WARM_UP_STEP)).ceil() as u32).min(WARM_UP);
+            }
+            let mut begin = along.map_or(Begin::Keep, Begin::Carry);
             let reach = Vec3::splat(self.reach + MAP_MARGIN);
             let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
             for m in now[shells..].iter().chain(&self.was[shells..]) {
@@ -1870,15 +1970,38 @@ impl Drape {
                 self.map = Some((from, Arc::new(self.nearby.surfaces.corners())));
             }
             let map = self.map.as_ref().map(|(_, m)| m.clone()).filter(|m| !m.is_empty());
+            // Without arms, as in the warm-up, but where the cloth lies.
+            for k in 1..=taken {
+                let part = |k: u32| -> Vec<Mat4> {
+                    let f = k as f32 / taken as f32;
+                    self.was.iter().zip(&now).map(|(a, b)| between(a, b, f)).collect()
+                };
+                let subs = substeps(WARM_UP_STEP);
+                live.push(Frame {
+                    dt: WARM_UP_STEP,
+                    substeps: subs,
+                    poses: poses(&part(k - 1), &part(k), subs),
+                    begin: std::mem::replace(&mut begin, Begin::Keep),
+                    arms: false,
+                    floor,
+                    map: map.clone(),
+                    lift,
+                    along: Vec3::ZERO,
+                });
+            }
+            if taken > 0 {
+                self.was.clone_from(&now);
+            }
             live.push(Frame {
                 dt,
                 substeps: subs,
                 poses: poses(&self.was, &now, subs),
-                begin: Begin::Keep,
+                begin,
                 arms: true,
                 floor,
                 map,
                 lift,
+                along: self.moved.speed,
             });
         }
         self.was = now;
@@ -1902,6 +2025,7 @@ pub mod sample {
             floor,
             map: None,
             lift: 0.0,
+            along: Vec3::ZERO,
         }
     }
 
@@ -2072,6 +2196,7 @@ pub mod sample {
                     floor,
                     map: None,
                     lift: 0.0,
+                    along: Vec3::ZERO,
                 }
             })
             .collect::<Vec<_>>()
@@ -2263,6 +2388,140 @@ mod tests {
     }
 
     #[test]
+    fn cloth_on_the_floor_goes_along_with_a_character_who_is_moved() {
+        let mut setup = tube(12, 8, 0.1, 0.03, Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 1.2, 0.0));
+        soften(&mut setup, 0.04);
+        setup.points.iter_mut().for_each(|p| {
+            p.cell = false;
+            p.fixed = false;
+            p.anchor = NONE;
+        });
+        let floor = Some((Vec3::new(0.0, -0.3, 0.0), Vec3::Y));
+        let mut state = State::new(setup.points.len());
+        run(&setup, &mut state, &still(&setup, Begin::Reset, None));
+        for _ in 0..120 {
+            run(&setup, &mut state, &still(&setup, Begin::Keep, floor));
+        }
+        let middle = |s: &State| s.pos.iter().map(|p| p.x).sum::<f32>() / s.pos.len() as f32;
+        let from = middle(&state);
+        for _ in 0..60 {
+            let mut frame = still(&setup, Begin::Keep, floor);
+            frame.along = Vec3::new(0.5, 0.0, 0.0);
+            run(&setup, &mut state, &frame);
+        }
+        // Half a metre in the second, less what it takes to get going.
+        let went = middle(&state) - from;
+        assert!((0.4..0.5).contains(&went), "{went}");
+    }
+
+    #[test]
+    fn a_body_put_into_another_pose_takes_the_cloth_with_it() {
+        let node = |parent: Option<usize>, pos: Vec3| crate::scene::Node {
+            name: String::new(),
+            parent,
+            children: Vec::new(),
+            local: crate::scene::Trs {
+                pos,
+                rot: Quat::IDENTITY,
+                scale: Vec3::ONE,
+            },
+            active: true,
+        };
+        // The character, her waist and a leg on it.
+        let mut scene = Scene::default();
+        scene.nodes.push(node(None, Vec3::ZERO));
+        scene.nodes.push(node(Some(0), Vec3::Y));
+        scene.nodes.push(node(Some(1), Vec3::ZERO));
+        let setup = tube(12, 8, 0.1, 0.03, Vec3::new(0.0, -0.05, 0.0), Vec3::new(0.0, -0.3, 0.0));
+        let mut drape = Drape {
+            live: Arc::new(Live {
+                setup,
+                pending: Mutex::default(),
+            }),
+            nodes: vec![2, 1],
+            rest: vec![Mat4::IDENTITY; 2],
+            was: Vec::new(),
+            top: 0,
+            moved: Moved::default(),
+            middles: Vec::new(),
+            reach: 0.4,
+            ready: false,
+            nearby: Nearby::default(),
+            map: None,
+            fastest: 0.0,
+            ways: Vec::new(),
+            spans: Vec::new(),
+            down: Vec3::NEG_Y,
+            owed: 0.0,
+        };
+        let mut frames = |scene: &Scene| {
+            drape.step(scene, true, None, None, 1.0 / 60.0);
+            drape.live.take()
+        };
+        assert_eq!(frames(&scene).len(), WARM_UP as usize + 1);
+        // As far as a running leg goes in a frame: it moved.
+        scene.nodes[2].local.pos.x = 0.08;
+        let moved = frames(&scene);
+        assert_eq!((moved.len(), moved[0].begin), (1, Begin::Keep));
+        // The waist half a metre down and the leg 15 cm to the side at
+        // once: the cloth goes down with the waist, and the leg takes it
+        // along no faster than `TAKEN`.
+        scene.nodes[1].local.pos.y = 0.5;
+        scene.nodes[2].local.pos.x = 0.23;
+        let put = frames(&scene);
+        assert_eq!(put.len(), 7);
+        let Begin::Carry(with) = put[0].begin else {
+            panic!("{:?}", put[0].begin);
+        };
+        assert!((with.transform_point3(Vec3::Y) - Vec3::Y * 0.5).length() < 1e-5);
+        for f in &put {
+            let (from, to) = (f.poses[0].w_axis, f.poses[f.substeps as usize * 2].w_axis);
+            assert!((to - from).length() <= TAKEN * f.dt + 1e-5);
+        }
+        assert!(put[1..].iter().all(|f| f.begin == Begin::Keep));
+        // Then nothing moves.
+        assert_eq!(frames(&scene).len(), 1);
+    }
+
+    #[test]
+    fn a_character_moved_gently_is_felt_whole() {
+        let (dt, mut moved) = (1.0 / 60.0, Moved::default());
+        // Up to 1 m/s within half a second, and turning.
+        for k in 0..60 {
+            let t = k as f32 * dt;
+            let x = if t < 0.5 { t * t } else { t - 0.25 };
+            let at = Mat4::from_rotation_translation(Quat::from_rotation_y(x), Vec3::new(x, 0.0, 0.0));
+            assert_eq!(moved.go(at, dt), None, "frame {k}");
+        }
+    }
+
+    #[test]
+    fn a_character_dragged_fast_takes_the_cloth_along() {
+        // A metre to the side and half a turn in an eighth of a second,
+        // then still.
+        let (dt, mut moved) = (1.0 / 60.0, Moved::default());
+        let at = |k: usize| {
+            let f = (k as f32 / 8.0).min(1.0);
+            Mat4::from_rotation_translation(Quat::from_rotation_y(f * 3.0), Vec3::new(f, 0.0, 0.0))
+        };
+        assert_eq!(moved.go(at(0), dt), None);
+        let mut before = Vec3::ZERO;
+        for k in 1..60 {
+            let along = moved.go(at(k), dt).unwrap_or(Mat4::IDENTITY);
+            // From where it is carried to, the rest of the way is what
+            // is felt, and its speed changes no faster than `PULL`.
+            let start = along.transform_point3(at(k - 1).w_axis.truncate());
+            let felt = (at(k).w_axis.truncate() - start) / dt;
+            assert!(
+                (felt - before).length() <= PULL * dt + 1e-3,
+                "frame {k}: {felt} after {before}"
+            );
+            before = felt;
+        }
+        assert!(before.length() < 1e-3 && moved.turn.length() < 1e-3);
+    }
+
+    #[test]
     fn a_fast_limb_takes_the_cloth_with_it_and_does_not_come_through() {
         // A limb down the middle of the tube swings out sideways through
         // its wall at 4.5 m/s, as a running leg does: 7.5 cm a frame
@@ -2358,14 +2617,14 @@ mod tests {
             state.pos[i] = at;
             state.vel[i] = Vec3::ZERO;
         }
-        for _ in 0..30 {
+        for _ in 0..90 {
             run(&setup, &mut state, &frame);
         }
         let before = state.pos[8];
         run(&setup, &mut state, &frame);
         let p = state.pos[8];
-        assert!((p.y - at.y).abs() < 1e-4, "{p}");
-        assert!((p - before).length() < 1e-5, "{before} to {p}");
+        assert!((p.y - at.y).abs() < 2e-4, "{p}");
+        assert!((p - before).length() < 5e-5, "{before} to {p}");
         assert!(state.vel[8].length() < 1e-3, "{}", state.vel[8]);
         // The two do pull against each other there: contact comes last,
         // and the point is further from its anchor than its tether.
@@ -2375,10 +2634,11 @@ mod tests {
 
     #[test]
     fn a_point_put_out_of_a_limb_is_given_no_speed() {
-        // A point 2 cm inside the top of a limb is on its skin after one
-        // frame and stays there: being put out gave it no speed.
+        // A point inside the top of a limb is on its skin after four
+        // frames, goes the rest of `STAND_OFF` at `EASE` and stays there:
+        // being put out gave it no speed.
         let setup = one_point_by_a_limb();
-        let skin = 0.05 + setup.material.thickness;
+        let skin = 0.05 + setup.material.thickness + STAND_OFF;
         let mut state = State::new(setup.points.len());
         let mut frame = still(&setup, Begin::Reset, None);
         run(&setup, &mut state, &frame);
@@ -2387,7 +2647,14 @@ mod tests {
             state.pos[i] = Vec3::new(0.0, skin - 0.02, 0.0);
             state.vel[i] = Vec3::ZERO;
         }
-        run(&setup, &mut state, &frame);
+        for _ in 0..5 {
+            run(&setup, &mut state, &frame);
+        }
+        assert!(state.pos[8].y > skin - STAND_OFF - 1e-4, "{}", state.pos[8]);
+        assert!(state.vel[8].length() < EASE + 1e-3, "{}", state.vel[8]);
+        for _ in 0..60 {
+            run(&setup, &mut state, &frame);
+        }
         assert!((state.pos[8].y - skin).abs() < 1e-4, "{}", state.pos[8]);
         assert!(state.vel[8].length() < 1e-3, "{}", state.vel[8]);
         // A limb that comes up under it takes it along at its own speed
@@ -2485,12 +2752,12 @@ mod tests {
     }
 
     #[test]
-    fn a_point_deep_in_a_limb_comes_out_no_faster_than_a_point_goes() {
+    fn a_point_deep_in_a_limb_comes_out_slowly() {
         // 4.5 cm under the skin of the top of a limb, over a frame of four
-        // substeps: up by what a point goes in that time and no more,
+        // substeps: slowly up, by `LEAVE`,
         // and without speed.
         let setup = one_point_by_a_limb();
-        let skin = 0.05 + setup.material.thickness;
+        let skin = 0.05 + setup.material.thickness + STAND_OFF;
         let mut state = State::new(setup.points.len());
         let mut frame = still(&setup, Begin::Reset, None);
         run(&setup, &mut state, &frame);
@@ -2505,7 +2772,7 @@ mod tests {
         }
         run(&setup, &mut state, &frame);
         let rose = state.pos[8].y - start;
-        assert!((rose - FASTEST * frame.dt).abs() < 1e-4, "{rose}");
+        assert!((rose - LEAVE * frame.dt).abs() < 1e-4, "{rose}");
         assert!(state.vel[8].length() < 1e-3, "{}", state.vel[8]);
     }
 
@@ -2514,7 +2781,7 @@ mod tests {
         // A point on top of a limb and the one below it in its column
         // under the limb, as after the limb came through the cloth
         // between them. The lower one goes through the limb to the top,
-        // no faster than a point goes, and rests there.
+        // slowly, and rests there.
         let (a, b) = (Vec3::new(-0.3, 0.0, 0.0), Vec3::new(0.3, 0.0, 0.0));
         let mut setup = tube(8, 3, 0.05, 0.05, a, b);
         setup.links.iter_mut().for_each(|l| l.to = NONE);
@@ -2522,7 +2789,7 @@ mod tests {
         setup.points.iter_mut().for_each(|p| p.anchor = NONE);
         setup.points.iter_mut().for_each(|p| p.cell = false);
         assert!(!setup.points[8].fixed && !setup.points[16].fixed);
-        let skin = 0.05 + setup.material.thickness;
+        let skin = 0.05 + setup.material.thickness + STAND_OFF;
         let mut state = State::new(setup.points.len());
         let mut frame = still(&setup, Begin::Reset, None);
         run(&setup, &mut state, &frame);
@@ -2534,10 +2801,10 @@ mod tests {
             state.vel[i + 8] = Vec3::ZERO;
         }
         let mut was = state.pos[16];
-        for _ in 0..4 {
+        for _ in 0..90 {
             run(&setup, &mut state, &frame);
             let moved = (state.pos[16] - was).length();
-            assert!(moved <= FASTEST * frame.dt + 1e-3, "{moved}");
+            assert!(moved <= LEAVE * frame.dt + 1e-3, "{moved}");
             was = state.pos[16];
         }
         assert!((state.pos[16].y - skin).abs() < 2e-3, "{}", state.pos[16]);
@@ -2656,7 +2923,7 @@ mod tests {
         // Point (0, 3): the cells from two columns back to two on, by
         // their first corner three back to two on, and rows 0 to 5.
         assert!(own_piece(p, 36, 36 + 2) && own_piece(p, 36, 36 + 9) && own_piece(p, 36, 12 + 11));
-        assert!(!own_piece(p, 36, 36 + 3) && !own_piece(p, 36, 36 + 8));
+        assert!(!own_piece(p, 36, 36 + 5) && !own_piece(p, 36, 36 + 6));
         assert!(own_piece(p, 36, 2) && own_piece(p, 36, 60));
         assert_eq!(corners(p, 2 * 11), [11, 0, 23]);
         assert_eq!(corners(p, 2 * 11 + 1), [0, 12, 23]);

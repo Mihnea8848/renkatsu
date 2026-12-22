@@ -44,6 +44,14 @@ Played from the start, a game opens with its main menu, over the scene it starts
 
 A second program, `renkatsu-player`, plays a project's story in a process of its own, so every run starts with a fresh Python and a script that crashes can not take the studio down. `renkatsu-player --headless --project FOLDER` tells each line with no window, and `--until LABEL` stops at a label. A project's Python runs only if it is trusted, or with `--trust-once`. Every download carries it, which adds about 26 MB, and the Linux installer links it in `~/.local/bin` beside `renkatsu` and `rk`.
 
+### Finer skirts
+
+Improved skirts are now simulated with points 2 cm apart in place of 4, so they fold in more places and fall better over the lap when a character sits, kneels or lies down. The hip no longer shows through most sitting and kneeling skirts, hems keep a clean edge, a hand on the lap pulls the cloth less, and most gathered cloth comes to rest sooner. It takes about as long to compute as before. The game's own skirts, with Advanced Skirt Physics off, are unchanged.
+
+### Skirts fall back into place when a character is moved
+
+A character dragged, turned or moved in grid steps while physics runs no longer leaves an improved skirt bunched up at the waist or caught on a hand. The cloth feels a move as far as a person could make it and goes along with the rest, and cloth that lies on the floor or on furniture goes with its wearer. The same goes for an animation that starts from another pose: the body takes the skirt into it in place of jumping through it. Walking, running and slow moves look as before.
+
 ## 0.4.3 - 2026-12-17
 
 Renkatsu 0.4.3 lets a project hold many scenes, marks the places a game uses with Flags, adds Project Settings and templates, and lays the groundwork for story scripts.
