@@ -346,6 +346,14 @@ pub fn state_for_name(shader: &str, kind: Kind) -> DrawState {
             shadow: ShadowPass::Fallback,
             ..solid
         },
+        // AiComi's mesh that only casts the face's shadow. Its caster pass
+        // culls back faces.
+        _ if shader == "AC/sub/shadowcast" => DrawState {
+            queue: 2000,
+            outline: false,
+            shadow: ShadowPass::CullBack,
+            ..solid
+        },
         // main_alpha
         _ if name.contains("alpha") => DrawState {
             queue: 3040,
@@ -906,6 +914,8 @@ mod tests {
         assert_eq!(nose.shadow, ShadowPass::Fallback);
         let brow = MaterialDesc::new(Some(&mat("Shader Forge/toon_eyew_lod0", -1)));
         assert_eq!(brow.shadow, ShadowPass::CullBack);
+        let hidden = state_for_name("AC/sub/shadowcast", Kind::Item);
+        assert_eq!(hidden.shadow, ShadowPass::CullBack);
         let none = MaterialDesc::new(None);
         assert_eq!((none.kind, none.uniform.info[1]), (Kind::Item, 0));
     }
