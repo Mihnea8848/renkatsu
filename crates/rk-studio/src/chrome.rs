@@ -880,7 +880,7 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
         st.keys.tip("Play", Action::PlayPause),
         st.keys.tip("Pause", Action::PlayPause),
         st.keys.tip("Stop", Action::Stop),
-        "Physics and sound".to_owned(),
+        "Simulation and sound".to_owned(),
     ];
     let mut x = group.left();
     for (i, tip) in tips.into_iter().enumerate() {
@@ -929,25 +929,59 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
                     st.audio_devices = None;
                 }
                 menu.show(|ui| {
-                    ui.label(egui::RichText::new("Physics").font(k.small()).color(t.text_dim));
-                    let names = ["Hair", "Clothes", "Body", "Accessories"];
-                    for (i, name) in names.into_iter().enumerate() {
-                        if widgets::check_item(ui, k, st.settings.physics[i], name, "").clicked() {
-                            st.settings.physics[i] = !st.settings.physics[i];
-                            st.settings_changed = true;
-                        }
-                    }
-                    ui.separator();
-                    if widgets::check_item(ui, k, st.settings.map_motion, "Map objects", "").clicked() {
-                        st.settings.map_motion = !st.settings.map_motion;
-                        st.settings_changed = true;
-                    }
+                    motion_table(ui, k, st);
                     ui.separator();
                     sound_menu(ui, k, st);
                 });
             }
         }
     }
+}
+
+/// What moves by itself, in the play controls' menu: a tick for a
+/// playing scene and one for a stopped one, side by side, the column of
+/// the state the scene is in brighter.
+fn motion_table(ui: &mut Ui, k: &Look, st: &mut State) {
+    let t = &k.t;
+    let column = 58.0;
+    let now = usize::from(!playing(st));
+    let row = |ui: &mut Ui| {
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(236.0, k.d.row), Sense::hover());
+        let cell = |i: usize| {
+            let left = rect.right() - column * (2 - i) as f32;
+            Rect::from_min_size(Pos2::new(left, rect.top()), Vec2::new(column, rect.height()))
+        };
+        (rect, [cell(0), cell(1)])
+    };
+    ui.label(
+        egui::RichText::new("In-Editor Simulation")
+            .font(k.small())
+            .color(t.text_dim),
+    );
+    let (_, heads) = row(ui);
+    for (i, (name, cell)) in ["Playing", "Stopped"].into_iter().zip(heads).enumerate() {
+        let color = if i == now { t.text_bright } else { t.text_dim };
+        ui.painter()
+            .text(cell.center(), Align2::CENTER_CENTER, name, k.small(), color);
+    }
+    let mut changed = false;
+    for (name, playing, stopped) in st.settings.motions() {
+        let (rect, cells) = row(ui);
+        widgets::label(
+            ui.painter(),
+            k,
+            Pos2::new(rect.left() + 6.0, rect.center().y),
+            name,
+            t.text,
+        );
+        for (i, (on, cell)) in [playing, stopped].into_iter().zip(cells).enumerate() {
+            let was = *on;
+            let mark = Rect::from_center_size(cell.center(), Vec2::new(14.0, cell.height()));
+            widgets::checkbox(ui, k, mark, ui.id().with((name, i)), on, "");
+            changed |= *on != was;
+        }
+    }
+    st.settings_changed |= changed;
 }
 
 /// The scene's sound in the play controls' menu: "Play scene sounds" as

@@ -12,10 +12,11 @@ use egui::{Rect, Ui};
 use egui_phosphor::regular as icon;
 
 /// The window's pages: name and icon.
-const PAGES: [(&str, &str); 4] = [
+const PAGES: [(&str, &str); 5] = [
     ("General", icon::GEAR_SIX),
     ("Koikatsu", icon::FOLDER_OPEN),
     ("Viewport", icon::MONITOR),
+    ("In-Editor Simulation", icon::PERSON_SIMPLE_RUN),
     ("Sound", icon::SPEAKER_HIGH),
 ];
 
@@ -106,6 +107,20 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize) {
             if let Some(note) = restart {
                 ui.add_space(6.0);
                 ui.label(egui::RichText::new(note).color(k.t.accent));
+            }
+        }
+        // The table of the play controls' menu.
+        3 => {
+            for (name, playing, stopped) in st.settings.motions() {
+                ruled(ui, k, name, None, |ui, rect| {
+                    let half = rect.width().min(220.0) / 2.0;
+                    let at = |i: usize| {
+                        let left = rect.left() + half * i as f32;
+                        Rect::from_min_size(egui::pos2(left, rect.top()), egui::vec2(half, rect.height()))
+                    };
+                    widgets::checkbox(ui, k, at(0), id.with((name, 0)), playing, "Playing");
+                    widgets::checkbox(ui, k, at(1), id.with((name, 1)), stopped, "Stopped");
+                });
             }
         }
         _ => {

@@ -670,15 +670,20 @@ impl State {
         all.into_iter().filter(|rel| crate::content::changeable(rel)).collect()
     }
 
-    /// The kinds of physics the Play menu's switches hold still.
+    /// The kinds of physics the Play menu's switches hold still: those off
+    /// while the scene plays, but for the ones that move while it is
+    /// stopped. The others stay as they hang then (`live::Clock`).
     pub fn physics_still(&self) -> Vec<rk_chara::physics::Belongs> {
         // A game shows all that moves.
         if self.game.is_some() {
             return Vec::new();
         }
+        let stopped = !crate::timeline::time::playing(self);
         rk_chara::physics::Belongs::ALL
             .into_iter()
             .zip(self.settings.physics)
+            .zip(self.settings.stopped_physics)
+            .map(|((belongs, on), idle)| (belongs, on || stopped && idle))
             .filter(|(_, on)| !on)
             .map(|(belongs, _)| belongs)
             .collect()

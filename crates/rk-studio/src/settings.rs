@@ -138,6 +138,13 @@ pub struct Settings {
     /// swing when switched, its stage lights move.
     #[serde(default = "yes")]
     pub map_motion: bool,
+    /// The eyes blink and their highlights shake while the scene plays.
+    pub blinking: bool,
+    /// The same six for a scene that is stopped or paused, in which
+    /// nothing moves unless the user wants it to.
+    pub stopped_physics: [bool; 4],
+    pub stopped_map_motion: bool,
+    pub stopped_blinking: bool,
     /// Cut-out edges, such as lashes and lace, are smoothed
     /// (alpha-to-coverage); the game draws them hard.
     pub smooth_edges: bool,
@@ -187,6 +194,10 @@ impl Default for Settings {
             flag_spaces: false,
             physics: [true; 4],
             map_motion: true,
+            blinking: true,
+            stopped_physics: [false; 4],
+            stopped_map_motion: false,
+            stopped_blinking: false,
             smooth_edges: true,
             snap_steps: SNAP_STEPS,
             lenses: crate::camera::LENSES,
@@ -201,6 +212,21 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// What moves by itself in a scene: its name, whether it does while
+    /// the scene plays, and whether while it is stopped or paused.
+    pub fn motions(&mut self) -> [(&'static str, &mut bool, &mut bool); 6] {
+        let [hair, clothes, body, accessories] = &mut self.physics;
+        let [hair_s, clothes_s, body_s, accessories_s] = &mut self.stopped_physics;
+        [
+            ("Hair", hair, hair_s),
+            ("Clothes", clothes, clothes_s),
+            ("Body", body, body_s),
+            ("Accessories", accessories, accessories_s),
+            ("Blinking", &mut self.blinking, &mut self.stopped_blinking),
+            ("Map objects", &mut self.map_motion, &mut self.stopped_map_motion),
+        ]
+    }
+
     /// Puts a project at the head of the recent ones, as opened now.
     pub fn opened(&mut self, project: &std::path::Path) {
         self.opened_at(project, now());
@@ -293,6 +319,10 @@ mod tests {
             flag_spaces: true,
             physics: [true; 4],
             map_motion: true,
+            blinking: false,
+            stopped_physics: [true, false, true, false],
+            stopped_map_motion: true,
+            stopped_blinking: true,
             smooth_edges: false,
             snap_steps: [0.5, 45.0, 0.25, 2.0],
             lenses: crate::camera::LENSES,

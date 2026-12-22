@@ -14,7 +14,7 @@
 //! transforms), then every `LateUpdate` (particles move, bones follow).
 //! `Physics::settle` runs that for a number of frames.
 
-use crate::scene::Scene;
+use crate::scene::{Scene, Trs};
 use glam::{Mat3, Mat4, Quat, Vec3};
 use rk_unityfs::{PPtr, UObject};
 
@@ -1832,6 +1832,14 @@ impl Bone {
         }
     }
 
+    fn particles(&self) -> &[Particle] {
+        match self {
+            Bone::Dynamic(d) => &d.particles,
+            Bone::Ver01(d) => &d.particles,
+            Bone::Ver02(d) => &d.particles,
+        }
+    }
+
     /// The object the component sits on and whether the component itself
     /// is switched on.
     fn component(&self) -> (usize, bool) {
@@ -1877,6 +1885,11 @@ pub struct Physics {
     pub belongs: Vec<Belongs>,
     /// The kinds that hold still at their rest pose instead of moving.
     still: Vec<Belongs>,
+    /// The kinds that do not run and stay as they last moved (`freeze`).
+    frozen: Vec<Belongs>,
+    /// How the bones of the frozen kinds hang, which an animation may
+    /// write over in each frame.
+    hung: Vec<(Belongs, usize, Trs)>,
     /// Whether each of `bones` sat on an object that was active when last
     /// looked at; a component of a hidden object does not run.
     active: Vec<bool>,
@@ -2018,7 +2031,7 @@ impl Physics {
     pub fn begin_frame(&mut self, scene: &mut Scene) {
         self.follow_objects(scene);
         for (i, b) in self.bones.iter().enumerate() {
-            if !self.shown(i) {
+            if !self.shown(i) || self.froze(i) {
                 continue;
             }
             let moves = self.moves(i);
@@ -2053,6 +2066,28 @@ impl Physics {
         self.still = still.to_vec();
     }
 
+    /// Leaves the kinds in `frozen` as they hang now: they do not run, and
+    /// go on from there once they are not frozen any more. The bones they
+    /// hang from are to keep their pose meanwhile.
+    pub fn freeze(&mut self, scene: &Scene, frozen: &[Belongs]) {
+        if self.frozen == frozen {
+            return;
+        }
+        self.hung.retain(|(b, ..)| frozen.contains(b));
+        for (i, bone) in self.bones.iter().enumerate() {
+            let belongs = self.belongs.get(i).copied().unwrap_or_default();
+            if frozen.contains(&belongs) && !self.frozen.contains(&belongs) {
+                let nodes = bone.particles().iter().filter_map(|p| p.node);
+                self.hung.extend(nodes.map(|n| (belongs, n, scene.nodes[n].local)));
+            }
+        }
+        self.frozen = frozen.to_vec();
+    }
+
+    fn froze(&self, i: usize) -> bool {
+        !self.frozen.is_empty() && self.frozen.contains(&self.belongs.get(i).copied().unwrap_or_default())
+    }
+
     /// Colliders of another character that dynamic bones meet as well as
     /// their own, placed in the world, by the bone's place in `bones`;
     /// they stay until set again.
@@ -2069,8 +2104,14 @@ impl Physics {
     /// simulation moves on by `dt` seconds and poses the bones.
     pub fn end_frame(&mut self, scene: &mut Scene, dt: f32) {
         self.follow_objects(scene);
-        let moving: Vec<bool> = (0..self.bones.len()).map(|i| self.moves(i) && self.shown(i)).collect();
-        let cloth = self.cloth.as_mut().filter(|_| self.advanced);
+        for &(_, node, local) in &self.hung {
+            scene.nodes[node].local = local;
+        }
+        let moving: Vec<bool> = (0..self.bones.len())
+            .map(|i| self.moves(i) && self.shown(i) && !self.froze(i))
+            .collect();
+        let cloth_runs = self.advanced && !self.frozen.contains(&Belongs::Clothes);
+        let cloth = self.cloth.as_mut().filter(|_| cloth_runs);
         if let Some(cloth) = cloth {
             cloth.begin(scene, &self.bones);
         }
@@ -2090,13 +2131,16 @@ impl Physics {
                 _ => {}
             }
         }
-        if let Some(cloth) = self.cloth.as_mut().filter(|_| self.advanced) {
+        if let Some(cloth) = self.cloth.as_mut().filter(|_| cloth_runs) {
             cloth.solve(scene, &mut self.bones, &live, self.obstacles.as_ref());
             if !self.cloth_held {
                 cloth.step_nets(scene, &live, self.obstacles.as_ref(), dt);
             }
         }
-        self.ran = live;
+        // Frozen skirts are still there.
+        if cloth_runs || !self.advanced {
+            self.ran = live;
+        }
         // The vertices between the skirt's bones, after skinning.
         scene.push_out = match &self.cloth {
             Some(cloth) if self.advanced => cloth.push_out(self.has_obstacles()),
@@ -2330,6 +2374,15 @@ impl Physics {
     /// inside the legs. `moved` is the change of the character's world
     /// transform.
     pub fn carry(&mut self, moved: Mat4) {
+        self.carry_kinds(moved, &Belongs::ALL);
+    }
+
+    /// As `carry`, for the frozen kinds only while the others run.
+    pub fn carry_frozen(&mut self, moved: Mat4) {
+        self.carry_kinds(moved, &self.frozen.clone());
+    }
+
+    fn carry_kinds(&mut self, moved: Mat4, kinds: &[Belongs]) {
         let carry = |particles: &mut [Particle], prev: &mut Vec3| {
             for p in particles.iter_mut() {
                 p.pos = moved.transform_point3(p.pos);
@@ -2337,14 +2390,17 @@ impl Physics {
             }
             *prev = moved.transform_point3(*prev);
         };
-        for b in &mut self.bones {
+        for (i, b) in self.bones.iter_mut().enumerate() {
+            if !kinds.contains(&self.belongs.get(i).copied().unwrap_or_default()) {
+                continue;
+            }
             match b {
                 Bone::Dynamic(d) => carry(&mut d.particles, &mut d.object_prev),
                 Bone::Ver01(d) => carry(&mut d.particles, &mut d.object_prev),
                 Bone::Ver02(d) => carry(&mut d.particles, &mut d.object_prev),
             }
         }
-        if let Some(cloth) = &mut self.cloth {
+        if let Some(cloth) = self.cloth.as_mut().filter(|_| kinds.contains(&Belongs::Clothes)) {
             cloth.carry(moved);
         }
     }
@@ -2915,6 +2971,39 @@ mod tests {
         // Another kind held still leaves the hair moving.
         let (moving, _) = swung(&[Belongs::Clothes]);
         assert!(moving.x > 0.01);
+    }
+
+    #[test]
+    fn a_frozen_kind_stays_as_it_hangs_and_goes_on_from_there() {
+        let mut scene = Scene::default();
+        let nodes = chain(&mut scene, Vec3::ZERO, Vec3::new(0.0, -0.1, 0.0), 2);
+        let mut physics = dynamic(DynamicBoneDef {
+            node: nodes[0],
+            root: Some(nodes[0]),
+            force: Vec3::new(0.002, 0.0, 0.0),
+            ..Default::default()
+        });
+        physics.belongs = vec![Belongs::Hair];
+        physics.start(&mut scene);
+        for _ in 0..3 {
+            physics.step(&mut scene, FRAME_TIME);
+        }
+        let hung = position(&scene, nodes[2]);
+        assert!(hung.x > 1e-4, "it was on its way: {hung}");
+        physics.freeze(&scene, &[Belongs::Hair]);
+        for _ in 0..50 {
+            // An animation writes its bones in between.
+            physics.begin_frame(&mut scene);
+            scene.nodes[nodes[1]].local.rot = Quat::from_rotation_z(0.5);
+            physics.end_frame(&mut scene, FRAME_TIME);
+        }
+        let held = position(&scene, nodes[2]);
+        assert!(close(held, hung, 1e-6), "frozen at {hung}, now at {held}");
+        // Another kind frozen leaves the hair moving, from where it hung.
+        physics.freeze(&scene, &[Belongs::Clothes]);
+        physics.step(&mut scene, FRAME_TIME);
+        let next = position(&scene, nodes[2]);
+        assert!(!close(next, hung, 1e-6) && (next - hung).length() < 0.05);
     }
 
     #[test]

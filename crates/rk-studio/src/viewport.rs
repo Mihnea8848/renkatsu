@@ -2440,7 +2440,21 @@ pub fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
     st.list_map_pieces();
     let still = st.physics_still();
     let pass = crate::timeline::depth::play_range(st);
+    // What moves by itself is the user's to choose, but a game shows all
+    // of it, and its characters blink whatever its clock does.
+    let game = st.game.is_some();
+    let set = &st.settings;
+    let physics = if game { [false; 4] } else { set.stopped_physics };
+    let map = set.stopped_map_motion && !game;
+    let eyes = game
+        || if crate::timeline::time::playing(st) {
+            set.blinking
+        } else {
+            set.stopped_blinking
+        };
+    let map_motion = set.map_motion || game;
     let Some(live) = st.live.as_mut() else { return };
+    live.map_motion = map_motion;
     live.hold_physics_still(&still);
     let dt = ui.input(|i| i.stable_dt).min(1.0 / 30.0);
     // The scene's time runs while it plays and starts over on a stop.
@@ -2503,11 +2517,14 @@ pub fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
             dt,
             time: st.clock,
             solo: st.solo.map(|id| (id, st.solo_time)),
+            physics,
+            map,
+            eyes,
         },
         &mut st.log,
     );
     st.doc.set_poses(live.poses().clone());
-    if st.playback == crate::state::Playback::Playing {
+    if st.playback == crate::state::Playback::Playing || map || physics.contains(&true) {
         ui.ctx().request_repaint();
     }
     // What was just added gets the camera, once there is something of it
@@ -2566,9 +2583,7 @@ pub fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
         (full.height() * ppp).round() as u32,
     ];
     // The grid and the onion skin's ghosts lie behind the scene's depth.
-    let game = st.game.is_some();
     live.keep_depth = (st.gizmo.grid || st.anim.onion) && !game;
-    live.map_motion = st.settings.map_motion || game;
     match live.paint(st.doc.scene(), size, [0.22, 0.22, 0.23, 1.0]) {
         Ok(id) => {
             ui.painter().image(
