@@ -7,8 +7,8 @@
 //! a card field with a material property was read off a capture's material
 //! dump, where the value the game set equals the card's
 //! (`rk aicomi materials` compares the two). Properties whose value the
-//! game computes from the card (eye and highlight placement, paint
-//! layouts) are not set yet.
+//! game computes from the card (eye and highlight placement) are not set
+//! yet.
 
 use super::create::{self, Area, Paint, Tex};
 use super::lists::{category, key, Row};
@@ -41,18 +41,28 @@ mod tex_key {
     pub const OVER_TOP_MASK_AB: i32 = 49;
     pub const SUNBURN: i32 = 63;
     pub const UNDERHAIR: i32 = 64;
+    /// A layout's middle and travel: x, y and size.
+    pub const LAYOUT_CENTER: [i32; 3] = [73, 75, 77];
+    pub const LAYOUT_MOVE: [i32; 3] = [74, 76, 78];
+    pub const PAINT: i32 = 56;
     pub const PAINT_MASK_AB: i32 = 106;
     pub const PAINT_MASK: i32 = 107;
 }
 
 /// `ChaListDefine.CategoryNo` of the texture lists.
 mod cat {
+    pub const BODY_PAINT_LAYOUT: i32 = 3;
+    pub const FACE_PAINT_LAYOUT: i32 = 7;
+    pub const MOLE_LAYOUT: i32 = 8;
     pub const EYESHADOW: i32 = 401;
     pub const CHEEK: i32 = 402;
     pub const LIP: i32 = 403;
     pub const LIPLINE: i32 = 404;
+    pub const FACE_PAINT: i32 = 405;
     pub const NOSE: i32 = 414;
     pub const MOLE: i32 = 415;
+    /// The body's paints and the clothes' emblems.
+    pub const BODY_PAINT: i32 = 421;
     pub const SUNBURN: i32 = 422;
     pub const NIP: i32 = 423;
     pub const UNDERHAIR: i32 = 424;
@@ -352,10 +362,65 @@ pub struct Items {
     pub hand_nails: Option<usize>,
 }
 
+/// Where a paint layer can go: the middle of its travel and how far it
+/// goes from there, each x, y and size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PaintRange {
+    pub center: [f32; 3],
+    pub travel: [f32; 3],
+}
+
+impl PaintRange {
+    /// A layout row of the lists.
+    fn of_row(row: &Row) -> Self {
+        let read = |keys: [i32; 3]| keys.map(|k| row.raw(k).and_then(|v| v.parse().ok()).unwrap_or(0.0));
+        PaintRange {
+            center: read(tex_key::LAYOUT_CENTER),
+            travel: read(tex_key::LAYOUT_MOVE),
+        }
+    }
+
+    /// `_Paint_position_0n` for a card's `layout`, whose values run from 0
+    /// to 1 (`ChaClothesComponent.Paint.GetPosition`; the body's, the face's
+    /// and the mole's rows go by the same rule).
+    fn place(&self, [x, y, turn, size]: [f32; 4]) -> [f32; 4] {
+        let ([cx, cy, cs], [mx, my, ms]) = (self.center, self.travel);
+        [
+            along([cx + mx, cx - mx], x),
+            along([cy + my, cy - my], y),
+            clamp01(turn) - 0.5,
+            along([cs - ms, cs + ms], size),
+        ]
+    }
+}
+
+/// A paint layer of the card, placed.
+#[derive(Default)]
+struct Painted {
+    image: Option<Arc<Image>>,
+    color: [f32; 4],
+    position: [f32; 4],
+}
+
+impl Painted {
+    fn layer(&self) -> Paint<'_> {
+        match &self.image {
+            Some(image) => Paint {
+                tex: Tex::new(Some(image), create::BLACK),
+                color: self.color,
+                position: self.position,
+            },
+            None => Paint::none(),
+        }
+    }
+}
+
 /// A garment worn.
 pub struct Garment {
     pub slot: u8,
     pub row: Row,
+    /// Where each paint layer can go; `None` where the garment takes none.
+    pub paints: [Option<PaintRange>; 3],
     /// The renderers each of its three made textures goes to.
     pub made: [Vec<usize>; 3],
 }
@@ -366,8 +431,17 @@ impl Garment {
     /// second on `rendNormal02` and the third on `rendNormal03`.
     pub fn read(slot: u8, row: Row, assets: &rk_vfs::Assets, inst: &Instance) -> Self {
         let mut made: [Vec<usize>; 3] = Default::default();
+        let mut paints = [None; 3];
         for (_, script) in &inst.scripts {
             let Ok(o) = script.read() else { continue };
+            for (n, name) in ["paint01", "paint02", "paint03"].into_iter().enumerate() {
+                // `HasPaint`: a number below zero is no paint.
+                let paint = o.get(name).filter(|p| p.get("_id").and_then(|v| v.as_i64()) >= Some(0));
+                let range = |name: &str| paint?.get(name)?.floats::<3>();
+                if let (Some(center), Some(travel)) = (range("_center"), range("_move")) {
+                    paints[n] = Some(PaintRange { center, travel });
+                }
+            }
             for (n, list) in [
                 (0, "rendNormal01"),
                 (0, "rendAccessory"),
@@ -384,7 +458,12 @@ impl Garment {
                 made[n].extend(renderers);
             }
         }
-        Self { slot, row, made }
+        Self {
+            slot,
+            row,
+            paints,
+            made,
+        }
     }
 }
 
@@ -408,6 +487,33 @@ impl Ctx<'_, '_> {
     fn list_texture(&mut self, category: i32, id: Option<i32>, tex: i32) -> Option<Arc<Image>> {
         let install = self.install;
         self.row_texture(install.lists.get(category, id?), tex, key::MAIN_AB)
+    }
+
+    /// A paint layer of the card (`paintInfos`, `moleInfo`): its texture by
+    /// its list, its colour and its place within `range`.
+    fn painted(&mut self, info: Option<&Value>, category: i32, tex: i32, range: Option<PaintRange>) -> Painted {
+        let (Some(info), Some(range)) = (info, range) else {
+            return Painted::default();
+        };
+        let layout = field_floats(info, "layout");
+        let [x, y, turn, size] = layout[..] else {
+            return Painted::default();
+        };
+        Painted {
+            image: self.list_texture(category, int(info, "ID"), tex),
+            color: col(info, "color").unwrap_or([1.0; 4]),
+            position: range.place([x, y, turn, size]),
+        }
+    }
+
+    /// The same for the body and the face, where a list of layouts by the
+    /// card's `layoutID` says where a layer can go.
+    fn painted_by_layout(&mut self, info: Option<&Value>, layouts: i32, category: i32, tex: i32) -> Painted {
+        let install = self.install;
+        let range = info
+            .and_then(|i| install.lists.get(layouts, int(i, "layoutID")?))
+            .map(PaintRange::of_row);
+        self.painted(info, category, tex, range)
     }
 
     /// A pattern, hair gloss or other list whose texture sits under MainTex.
@@ -474,7 +580,7 @@ pub fn apply(
     let mut cloth: HashMap<usize, Arc<Image>> = HashMap::new();
     for g in &items.clothes {
         let part = parts_of(clothes).get(g.slot as usize).unwrap_or(&nil);
-        for (made, renderers) in cloth_textures(&mut cx, &g.row, part).iter().zip(&g.made) {
+        for (made, renderers) in cloth_textures(&mut cx, g, part).iter().zip(&g.made) {
             if let Some(made) = made {
                 cloth.extend(renderers.iter().map(|&r| (r, made.clone())));
             }
@@ -699,19 +805,6 @@ fn stored_image<'a>(m: Option<&'a MaterialInst>, prop: &str) -> Option<&'a Image
     m.and_then(|m| m.textures.get(prop)).map(|t| &*t.image)
 }
 
-/// Paint layers the card switches on are not placed yet: the layout rule
-/// (`bodypaint_layout`, `facepaint_layout`) is in the game's native code.
-fn warn_paints(cx: &mut Ctx, what: &str, v: &Value) {
-    let on = (0..3).any(|n| {
-        item(v, "paintInfos", n)
-            .and_then(|p| int(p, "ID"))
-            .is_some_and(|id| id != 0)
-    });
-    if on {
-        cx.loader.warn(format!("{what}: paint layers are not drawn yet"));
-    }
-}
-
 /// The body's skin texture (`CreateBodyTexture`): the skin colour, the
 /// sunburn and the paints. The game also hands the shader the body row's own
 /// texture, which it does not read.
@@ -719,13 +812,16 @@ fn body_texture(cx: &mut Ctx, body: &Value, makeup: &Value) -> Option<Arc<Image>
     let mat = cx.loader.material_by_name(BODY_CREATE.0, BODY_CREATE.1, None);
     let mat = mat.as_ref();
     let sunburn = cx.list_texture(cat::SUNBURN, int(body, "sunburnId"), tex_key::SUNBURN);
-    warn_paints(cx, "body", makeup);
+    let paints = [0, 1, 2].map(|n| {
+        let info = item(makeup, "paintInfos", n);
+        cx.painted_by_layout(info, cat::BODY_PAINT_LAYOUT, cat::BODY_PAINT, tex_key::PAINT)
+    });
     let made = create::Body {
         main_color: col(body, "skinMainColor")?,
         sunburn: Tex::new(sunburn.as_deref(), create::BLACK),
         sunburn_color: col(body, "sunburnColor").unwrap_or(stored_color(mat, "_Sunburn_color", [1.0, 0.0, 0.0, 1.0])),
         paint_mask: Tex::new(stored_image(mat, "_Paint_mask"), create::WHITE),
-        paints: [Paint::none(); 3],
+        paints: paints.each_ref().map(Painted::layer),
     }
     .render(BODY_SIZE);
     Some(Arc::new(made))
@@ -747,21 +843,20 @@ fn head_texture(cx: &mut Ctx, card: &AicomiCard, makeup: &Value) -> Option<Arc<I
     let facetype = cx.row_texture(row, key::MAIN_TEX, key::MAIN_TEX_AB);
     let skin_mask = cx.row_texture(row, key::COLOR_MASK_TEX, key::COLOR_MASK_AB);
     let eyeshadow = cx.list_texture(cat::EYESHADOW, int(makeup, "eyeshadowId"), tex_key::EYESHADOW);
-    warn_paints(cx, "face", makeup);
+    let paints = [0, 1, 2].map(|n| {
+        let info = item(makeup, "paintInfos", n);
+        cx.painted_by_layout(info, cat::FACE_PAINT_LAYOUT, cat::FACE_PAINT, tex_key::PAINT)
+    });
     let mole = map_get(&card.face, "moleInfo");
-    if mole.and_then(|m| int(m, "ID")).is_some_and(|id| id != 0) {
-        // `mole_layout` places it; that rule is not ported.
-        let _ = (cat::MOLE, tex_key::MOLE);
-        cx.loader.warn("face: the mole is not drawn yet");
-    }
+    let mole = cx.painted_by_layout(mole, cat::MOLE_LAYOUT, cat::MOLE, tex_key::MOLE);
     let made = create::Head {
         main_color: col(&card.body, "skinMainColor")?,
         mouth_color: stored_color(mat, "_Mouth_color", [1.0, 0.5501, 0.533, 1.0]),
         skin_mask: Tex::new(skin_mask.as_deref(), create::BLACK),
         facetype: Tex::new(facetype.as_deref(), create::WHITE),
-        paints: [Paint::none(); 3],
+        paints: paints.each_ref().map(Painted::layer),
         paint_mask: Tex::new(stored_image(mat, "_Paint_mask"), create::BLACK),
-        mole: Paint::none(),
+        mole: mole.layer(),
         eyeshadow: Tex::new(eyeshadow.as_deref(), create::BLACK),
         eyeshadow_color: col(makeup, "eyeshadowColor").unwrap_or([0.0, 0.0, 1.0, 1.0]),
     }
@@ -773,7 +868,8 @@ fn head_texture(cx: &mut Ctx, card: &AicomiCard, makeup: &Value) -> Option<Arc<I
 /// names up to three sources, each with its colour mask, by the keys
 /// `InitBaseCustomTextureClothes` asks for; the card gives the four colours
 /// and patterns.
-fn cloth_textures(cx: &mut Ctx, row: &Row, part: &Value) -> [Option<Arc<Image>>; 3] {
+fn cloth_textures(cx: &mut Ctx, garment: &Garment, part: &Value) -> [Option<Arc<Image>>; 3] {
+    let row = &garment.row;
     let sets = [
         (key::MAIN_TEX, key::MAIN_TEX_AB, key::COLOR_MASK_TEX, key::COLOR_MASK_AB),
         (key::MAIN_TEX02, key::MAIN_TEX02_AB, 4, 3),
@@ -809,7 +905,14 @@ fn cloth_textures(cx: &mut Ctx, row: &Row, part: &Value) -> [Option<Arc<Image>>;
     for (area, pattern) in areas.iter_mut().zip(&patterns) {
         area.pattern = Tex::new(pattern.as_deref(), create::BLACK);
     }
-    warn_paints(cx, row.get(key::MAIN_DATA).unwrap_or("clothes"), part);
+    let paints = [0, 1, 2].map(|n| {
+        cx.painted(
+            item(part, "paintInfos", n),
+            cat::BODY_PAINT,
+            tex_key::PAINT,
+            garment.paints[n],
+        )
+    });
     let paint_mask = cx.row_texture(Some(row), tex_key::PAINT_MASK, tex_key::PAINT_MASK_AB);
     sets.map(|(tex, tex_ab, mask, mask_ab)| {
         let main = cx.row_texture(Some(row), tex, tex_ab)?;
@@ -819,7 +922,7 @@ fn cloth_textures(cx: &mut Ctx, row: &Row, part: &Value) -> [Option<Arc<Image>>;
             color_mask: Tex::new(color_mask.as_deref(), create::RED),
             areas,
             paint_mask: Tex::new(paint_mask.as_deref(), create::WHITE),
-            paints: [Paint::none(); 3],
+            paints: paints.each_ref().map(Painted::layer),
         }
         .render();
         Some(Arc::new(made))
@@ -836,6 +939,35 @@ mod tests {
         m.colors.insert("_Main_color".into(), [1.0; 4]);
         m.tex_st.insert("_Nip".into(), [2.0, 2.0, 0.5, 0.5]);
         m
+    }
+
+    /// The school crest on the default character's collar, with the limits
+    /// of its garment.
+    #[test]
+    fn a_paint_goes_where_its_garment_lets_it() {
+        let collar = PaintRange {
+            center: [0.333, -0.2, -5.0],
+            travel: [0.1, 0.05, 2.0],
+        };
+        let near =
+            |a: [f32; 4], b: [f32; 4]| assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6), "{a:?} {b:?}");
+        near(collar.place([0.5, 0.0, 0.5, 0.5]), [0.333, -0.15, 0.0, -5.0]);
+        // Sliders run against x and y and with the size; past the ends they
+        // stay there.
+        near(collar.place([1.0, 1.0, 1.0, 1.0]), [0.233, -0.25, 0.5, -3.0]);
+        near(collar.place([-1.0, 2.0, 0.0, 0.0]), [0.433, -0.25, -0.5, -7.0]);
+        let mut row = Row::default();
+        for (key, value) in [
+            (73, "-0.14"),
+            (74, "0.06"),
+            (75, "0.16"),
+            (76, "0.07"),
+            (77, "-2.5"),
+            (78, "3"),
+        ] {
+            row.values.insert(key, value.into());
+        }
+        near(PaintRange::of_row(&row).place([0.5; 4]), [-0.14, 0.16, 0.0, -2.5]);
     }
 
     #[test]
