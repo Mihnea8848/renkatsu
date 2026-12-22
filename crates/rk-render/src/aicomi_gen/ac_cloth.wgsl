@@ -187,7 +187,7 @@ fn ac_cloth(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r5.x = t22.x;
     r5.y = t22.y;
     // 98: sample_indexable(texture2d) r6.xyz, r5.xyxx, t0.xywz, s1
-    let t23 = ac_sample(alpha_mask_tex, 4u, r5.xy, vec4<f32>(0.5, 0.5, 1.0, 0.5)).xyw;
+    let t23 = ac_sample(alpha_mask_tex, 4u, r5.xy, vec4<f32>(0.49803922, 0.49803922, 1.0, 1.0)).xyw;
     r6.x = t23.x;
     r6.y = t23.y;
     r6.z = t23.z;
@@ -4314,7 +4314,7 @@ fn ac_cloth_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r6.x = t121.x;
     r6.y = t121.y;
     // 225: sample_indexable(texture2d) r8.xyz, r6.xyxx, t0.xywz, s3
-    let t122 = ac_sample(alpha_mask_tex, 4u, r6.xy, vec4<f32>(0.5, 0.5, 1.0, 0.5)).xyw;
+    let t122 = ac_sample(alpha_mask_tex, 4u, r6.xy, vec4<f32>(0.49803922, 0.49803922, 1.0, 1.0)).xyw;
     r8i.x = bitcast<i32>(t122.x);
     r8i.y = bitcast<i32>(t122.y);
     r8i.z = bitcast<i32>(t122.z);

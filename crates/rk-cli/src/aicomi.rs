@@ -301,6 +301,12 @@ fn posed(install: &Install, card: &str) -> Result<rk_chara::Character> {
     )?;
     let bound = motion.bind(&rk_chara::motion::Skeleton::of(&chara.scene, chara.animator));
     bound.apply(&mut chara.scene, 0.0);
+    // The captures hold neck pattern 0, front, once its blend is over: the
+    // neck and head follow the spine, not the animation.
+    if let Some(neck) = chara.neck.as_mut() {
+        neck.posed(&chara.scene);
+        neck.update(&mut chara.scene, glam::Vec3::new(0.0, 1.4, 10.0), 0, 1.0);
+    }
     Ok(chara)
 }
 

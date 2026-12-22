@@ -21,7 +21,7 @@
 //! (`ChangeMouthPtn` sets tongue state 1, and `UpdateVisible` then hides
 //! the face's tongue and shows the body's).
 
-use crate::expression::Controller;
+use crate::expression::{self, Controller};
 use crate::scene::{Image, Scene, TexSlot};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -517,6 +517,48 @@ pub struct Rig {
 }
 
 impl Rig {
+    /// Reads the head's `FaceBlendShape`: its three controllers, bound to
+    /// the renderers of the prefab, and how far looking up shuts the eyes.
+    pub fn read_controllers(&mut self, assets: &rk_vfs::Assets, scene: &Scene, inst: &crate::scene::Instance) {
+        for (_, script) in &inst.scripts {
+            let Ok(obj) = script.read() else { continue };
+            for field in [expression::EYEBROWS, expression::EYES, expression::MOUTH] {
+                let Some(controller) = obj
+                    .get(field)
+                    .and_then(rk_unityfs::UValue::as_object)
+                    .and_then(Controller::read)
+                else {
+                    continue;
+                };
+                if field == expression::EYES {
+                    if let Some(up) = obj.get("EyeLookUpCorrect").and_then(rk_unityfs::UValue::as_f32) {
+                        self.up_correct = up;
+                    }
+                }
+                let renderers = controller
+                    .targets
+                    .iter()
+                    .map(|target| {
+                        let node = assets
+                            .deref(&script.file, target.object)
+                            .and_then(|o| inst.object_nodes.get(&o.key()).copied());
+                        inst.renderers
+                            .iter()
+                            .copied()
+                            .filter(|&r| Some(scene.renderers[r].node) == node)
+                            .collect()
+                    })
+                    .collect();
+                let part = Some(Part { controller, renderers });
+                match field {
+                    expression::EYEBROWS => self.eyebrows = part,
+                    expression::EYES => self.eyes = part,
+                    _ => self.mouth = part,
+                }
+            }
+        }
+    }
+
     /// Shows `face`, or the face the character was built with.
     pub fn show(&self, scene: &mut Scene, face: Option<&Face>) {
         self.show_at(scene, face, 0.0);

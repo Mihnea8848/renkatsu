@@ -249,11 +249,18 @@ PER_DRAW = {
 }
 MATRIX_ROWS = {"unity_MatrixV": "ac_view_col", "unity_MatrixVP": "ac_view_proj_col"}
 
-# What an unbound texture reads as. Unity's own black and red textures have
-# no alpha: an accessory with no pattern mask shows none of its pattern.
-DEFAULT_TEX = {"white": "vec4<f32>(1.0)", "black": "vec4<f32>(0.0)", "gray": "vec4<f32>(0.5)",
-               "grey": "vec4<f32>(0.5)", "bump": "vec4<f32>(0.5, 0.5, 1.0, 0.5)", "": "vec4<f32>(1.0)",
-               "linearGrey": "vec4<f32>(0.5)", "linearGray": "vec4<f32>(0.5)", "red": "vec4<f32>(1.0, 0.0, 0.0, 0.0)"}
+# What an unbound texture reads as, from the engine's code that fills these
+# textures (UnityPlayer.dll, the function that names "UnityNormalMap" and the
+# rest). Black and red have no alpha: an accessory with no pattern mask shows
+# none of its pattern. The normal map is 7F 7F FF FF; its alpha matters, as
+# the shaders multiply x by it. Grey is 7F in sRGB, linear grey the same byte
+# read as it is.
+_MID = "0.49803922"
+_GREY = f"vec4<f32>(0.21223076, 0.21223076, 0.21223076, {_MID})"
+DEFAULT_TEX = {"white": "vec4<f32>(1.0)", "black": "vec4<f32>(0.0)", "gray": _GREY, "grey": _GREY,
+               "bump": f"vec4<f32>({_MID}, {_MID}, 1.0, 1.0)", "": "vec4<f32>(1.0)",
+               "linearGrey": f"vec4<f32>({_MID})", "linearGray": f"vec4<f32>({_MID})",
+               "red": "vec4<f32>(1.0, 0.0, 0.0, 0.0)"}
 
 COMP = "xyzw"
 

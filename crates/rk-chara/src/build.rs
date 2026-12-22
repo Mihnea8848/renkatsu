@@ -4,7 +4,6 @@
 //! Character assembly, following the order the game's loader uses.
 
 use crate::compose::{self, ClothColor, Decal};
-use crate::expression;
 use crate::eyelook::{self, EyeLook};
 use crate::foreground;
 use crate::loader::{assign_weights, Loader};
@@ -728,41 +727,7 @@ impl<'g> Builder<'g> {
                 if self.script_class(script).as_deref() != Some("NeckLookCalcVer2") {
                     continue;
                 }
-                let Ok(o) = script.read() else { continue };
-                let node_of =
-                    |p: rk_unityfs::PPtr| source.transforms.get(&assets.deref(&script.file, p)?.key()).copied();
-                let bones: Vec<(usize, usize, glam::Quat)> = o
-                    .array("aBones")?
-                    .iter()
-                    .filter_map(|b| {
-                        let q = b.get("fixAngle")?;
-                        let fix = glam::Quat::from_xyzw(
-                            q.get("x")?.as_f32()?,
-                            q.get("y")?.as_f32()?,
-                            q.get("z")?.as_f32()?,
-                            q.get("w")?.as_f32()?,
-                        );
-                        Some((
-                            node_of(b.get("referenceCalc")?.as_pptr()?)?,
-                            node_of(b.get("neckBone")?.as_pptr()?)?,
-                            fix,
-                        ))
-                    })
-                    .collect();
-                let states = o
-                    .array("neckTypeStates")?
-                    .iter()
-                    .filter_map(crate::neck::NeckTypeState::read)
-                    .collect();
-                return crate::neck::NeckLook::new(
-                    o.pptr("transformAim").and_then(node_of)?,
-                    o.pptr("boneCalcAngle").and_then(node_of)?,
-                    &bones,
-                    states,
-                    o.get("changeTypeLeapTime").and_then(UValue::as_f32).unwrap_or(1.0),
-                    o.get("changeTypeLerpCurve").and_then(crate::neck::Curve::read),
-                    o.get("calcLerp").and_then(UValue::as_f32).unwrap_or(1.0),
-                );
+                return crate::neck::NeckLook::read(assets, script, &source.transforms);
             }
         }
         None
@@ -1204,45 +1169,7 @@ impl<'g> Builder<'g> {
             up_correct: crate::eye_control::EYE_LOOK_UP_CORRECT,
             ..Default::default()
         };
-        for (_, script) in &inst.scripts {
-            let Ok(obj) = script.read() else { continue };
-            for field in [expression::EYEBROWS, expression::EYES, expression::MOUTH] {
-                let Some(controller) = obj
-                    .get(field)
-                    .and_then(rk_unityfs::UValue::as_object)
-                    .and_then(expression::Controller::read)
-                else {
-                    continue;
-                };
-                if field == expression::EYES {
-                    if let Some(up) = obj.get("EyeLookUpCorrect").and_then(rk_unityfs::UValue::as_f32) {
-                        rig.up_correct = up;
-                    }
-                }
-                let renderers = controller
-                    .targets
-                    .iter()
-                    .map(|target| {
-                        let node = self
-                            .game
-                            .assets
-                            .deref(&script.file, target.object)
-                            .and_then(|o| inst.object_nodes.get(&o.key()).copied());
-                        inst.renderers
-                            .iter()
-                            .copied()
-                            .filter(|&r| Some(self.scene.renderers[r].node) == node)
-                            .collect()
-                    })
-                    .collect();
-                let part = Some(crate::face::Part { controller, renderers });
-                match field {
-                    expression::EYEBROWS => rig.eyebrows = part,
-                    expression::EYES => rig.eyes = part,
-                    _ => rig.mouth = part,
-                }
-            }
-        }
+        rig.read_controllers(&self.game.assets, &self.scene, inst);
         // Studio's eye patterns are the `cha_eyeset` items. Studio's
         // characters are high poly, so the pictures have no `_low`.
         for id in self.game.items.vanilla_ids(cat::CHA_EYESET) {

@@ -320,7 +320,7 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r6i.z = bitcast<i32>(t47.x);
     r6i.w = bitcast<i32>(t47.y);
     // 147: sample_indexable(texture2d) r9.xyz, r6.zwzz, t3.xywz, s4
-    let t48 = ac_sample(alpha_mask_tex, 4u, vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)), vec4<f32>(0.5, 0.5, 1.0, 0.5)).xyw;
+    let t48 = ac_sample(alpha_mask_tex, 4u, vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)), vec4<f32>(0.49803922, 0.49803922, 1.0, 1.0)).xyw;
     r9.x = t48.x;
     r9.y = t48.y;
     r9.z = t48.z;
@@ -4619,7 +4619,7 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r6i.z = bitcast<i32>(t47.x);
     r6i.w = bitcast<i32>(t47.y);
     // 142: sample_indexable(texture2d) r9.xyz, r6.zwzz, t3.xywz, s5
-    let t48 = ac_sample(alpha_mask_tex, 4u, vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)), vec4<f32>(0.5, 0.5, 1.0, 0.5)).xyw;
+    let t48 = ac_sample(alpha_mask_tex, 4u, vec2<f32>(bitcast<f32>(r6i.z), bitcast<f32>(r6i.w)), vec4<f32>(0.49803922, 0.49803922, 1.0, 1.0)).xyw;
     r9.x = t48.x;
     r9.y = t48.y;
     r9.z = t48.z;

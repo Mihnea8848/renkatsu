@@ -13,7 +13,7 @@ use super::lists::{category, key, Row};
 use super::{materials, shape, Install};
 use crate::build::Character;
 use crate::loader::{assign_weights, Loader};
-use crate::scene::{Part, Scene};
+use crate::scene::{Instance, Part, Scene};
 use anyhow::{Context, Result};
 use rk_card::aicomi::{parts_of, AicomiCard};
 use rk_card::{map_get, Value};
@@ -60,6 +60,11 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     let top = scene.add_node("BodyTop", None, Default::default());
     let mut eyes = Vec::new();
     let mut queues = Vec::new();
+    let mut face = crate::face::Rig {
+        up_correct: crate::eye_control::EYE_LOOK_UP_CORRECT,
+        start_rate: 1.0,
+        ..Default::default()
+    };
 
     // Skeleton, and the head's bones on the neck end.
     let anim = loader.load_prefab(&mut scene, BODY_BONE.0, BODY_BONE.1, None, Some(top), Part::Body)?;
@@ -105,6 +110,10 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                 .filter_map(|(_, script)| materials::EyeRanges::read(&script.read().ok()?))
                 .collect();
             queues = materials::foreground_queues(&loader.game.assets, &head.scripts);
+            // The game always shows a pattern: without one the shapes' base
+            // mesh is no face it ever has.
+            face.read_controllers(&loader.game.assets, &scene, &head);
+            face.show(&mut scene, None);
             let src = scene.name_map(head.root);
             for (name, &dst) in &head_bones {
                 if let Some(&s) = src.get(name) {
@@ -161,13 +170,14 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
             category::BO_HAIR_S,
             category::BO_HAIR_O,
         ];
+        let mut worn = Vec::new();
         // The game parents hair under the head's cf_J_FaceUp_ty.
         let hair_parent = head_bones.get("cf_J_FaceUp_ty").copied().unwrap_or(top);
         for (slot, part) in parts_of(&coord.hair).iter().enumerate().take(4) {
             let Some(id) = id_of(part).filter(|&id| id != 0 || slot < 2) else {
                 continue;
             };
-            load_item(
+            let hair = load_item(
                 &mut loader,
                 &mut scene,
                 install,
@@ -178,15 +188,16 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                 &all,
                 hips,
             );
+            if let Some(hair) = hair {
+                super::hair::place_strands(&mut scene, &game.assets, &hair, part);
+                worn.push(hair);
+            }
         }
         if opts.clothes {
             for (slot, part) in parts_of(&coord.clothes).iter().enumerate().take(8) {
                 let Some(id) = id_of(part) else { continue };
                 let cat = category::CLOTHES[slot];
-                if let Some(row) = install.lists.get(cat, id) {
-                    items.clothes.push((slot as u8, row.clone()));
-                }
-                load_item(
+                let garment = load_item(
                     &mut loader,
                     &mut scene,
                     install,
@@ -197,6 +208,12 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                     &all,
                     hips,
                 );
+                if let (Some(garment), Some(row)) = (garment, install.lists.get(cat, id)) {
+                    let slot = slot as u8;
+                    let read = materials::Garment::read(slot, row.clone(), &game.assets, &garment);
+                    items.clothes.push(read);
+                    worn.push(garment);
+                }
             }
         }
         // Hand nails (`HumanDataBodyMakeup.nailInfo`); the foot nails are
@@ -216,7 +233,11 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                 part,
                 &all,
                 hips,
-            );
+            )
+            .map(|nails| nails.root);
+        }
+        for item in &worn {
+            super::bone_cloth::settle_lengths(&mut scene, &game.assets, item);
         }
         for (slot, acc) in parts_of(&coord.accessory).iter().enumerate() {
             if let Some(used) = accessory(&mut loader, &mut scene, install, slot, acc, &all, hips) {
@@ -242,7 +263,16 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
         .collect();
     let mut bones = scene.name_map(top);
     bones.retain(|_, n| skeleton.contains(n));
-    Ok(Character::from_parts(scene, top, anim.root, bones, warnings))
+    let mut character = Character::from_parts(scene, top, anim.root, bones, warnings);
+    character.face = Some(face);
+    // The neck's script turns the neck and head after the animation.
+    character.neck = anim
+        .scripts
+        .iter()
+        .find_map(|(_, script)| crate::neck::NeckLook::read(&game.assets, script, &anim.transform_nodes));
+    let pattern = |key: &str| map_get(&card.status, key).and_then(Value::as_i64).unwrap_or(0) as i32;
+    character.look_patterns = [pattern("eyesLookPtn"), pattern("neckLookPtn")];
+    Ok(character)
 }
 
 /// Renderers the game keeps switched off on a character as the maker shows
@@ -407,6 +437,8 @@ fn accessory(
         local.rot = crate::scene::euler_deg(r.x, r.y, r.z);
         local.scale = s;
     }
+    let game = loader.game;
+    super::bone_cloth::settle_lengths(scene, &game.assets, &inst);
     colours
 }
 
@@ -422,7 +454,7 @@ fn load_item(
     part: Part,
     bones: &HashMap<String, usize>,
     hips: Option<usize>,
-) -> Option<usize> {
+) -> Option<Instance> {
     let Some(row) = install.lists.get(cat, id) else {
         loader.warn(format!("item {id} of category {cat} is not in the lists"));
         return None;
@@ -436,7 +468,7 @@ fn load_item(
                 "cf_J_N_FaceRoot"
             };
             assign_weights(scene, &inst, bones, top_bone, hips);
-            Some(inst.root)
+            Some(inst)
         }
         Err(e) => {
             loader.warn(format!("{ab} {data}: {e:#}"));

@@ -14,10 +14,10 @@ use super::create::{self, Area, Paint, Tex};
 use super::lists::{category, key, Row};
 use super::Install;
 use crate::loader::Loader;
-use crate::scene::{Image, MaterialInst, Part, Scene, TexSlot};
+use crate::scene::{Image, Instance, MaterialInst, Part, Scene, TexSlot};
 use rk_card::aicomi::{field_floats, parts_of, AicomiCard, AicomiCoordinate};
 use rk_card::{map_get, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// `ChaListDefine.KeyType` of the texture each list names.
@@ -335,10 +335,45 @@ pub struct Items {
     pub queues: Vec<ForegroundQueue>,
     /// The colours each loaded accessory uses.
     pub accessories: Vec<AccessoryColours>,
-    /// Clothes rows by slot.
-    pub clothes: Vec<(u8, Row)>,
+    pub clothes: Vec<Garment>,
     /// Root node of the hand nails.
     pub hand_nails: Option<usize>,
+}
+
+/// A garment worn.
+pub struct Garment {
+    pub slot: u8,
+    pub row: Row,
+    /// The renderers each of its three made textures goes to.
+    pub made: [Vec<usize>; 3],
+}
+
+impl Garment {
+    /// Reads the prefab's `ChaClothesComponent`: `CreateClothesMainTexture`
+    /// puts the first texture on `rendNormal01` and `rendAccessory`, the
+    /// second on `rendNormal02` and the third on `rendNormal03`.
+    pub fn read(slot: u8, row: Row, assets: &rk_vfs::Assets, inst: &Instance) -> Self {
+        let mut made: [Vec<usize>; 3] = Default::default();
+        for (_, script) in &inst.scripts {
+            let Ok(o) = script.read() else { continue };
+            for (n, list) in [
+                (0, "rendNormal01"),
+                (0, "rendAccessory"),
+                (1, "rendNormal02"),
+                (2, "rendNormal03"),
+            ] {
+                let renderers = o
+                    .get(list)
+                    .and_then(|v| v.as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|p| assets.deref(&script.file, p.as_pptr()?))
+                    .filter_map(|r| inst.renderer_keys.get(&r.key()).copied());
+                made[n].extend(renderers);
+            }
+        }
+        Self { slot, row, made }
+    }
 }
 
 struct Ctx<'a, 'g> {
@@ -419,22 +454,20 @@ pub fn apply(
     let top_mask = items
         .clothes
         .iter()
-        .find(|(slot, _)| *slot == 0)
-        .and_then(|(_, row)| cx.row_texture(Some(row), tex_key::OVER_TOP_MASK, tex_key::OVER_TOP_MASK_AB));
+        .find(|g| g.slot == 0)
+        .and_then(|g| cx.row_texture(Some(&g.row), tex_key::OVER_TOP_MASK, tex_key::OVER_TOP_MASK_AB));
 
     let body_skin = body_texture(&mut cx, body, body_makeup);
     let head_skin = head_texture(&mut cx, card, makeup);
-    let cloth: Vec<(u8, String, Arc<Image>)> = items
-        .clothes
-        .iter()
-        .flat_map(|(slot, row)| {
-            let part = parts_of(clothes).get(*slot as usize).unwrap_or(&nil);
-            cloth_textures(&mut cx, row, part)
-                .into_iter()
-                .map(|(name, image)| (*slot, name, image))
-                .collect::<Vec<_>>()
-        })
-        .collect();
+    let mut cloth: HashMap<usize, Arc<Image>> = HashMap::new();
+    for g in &items.clothes {
+        let part = parts_of(clothes).get(g.slot as usize).unwrap_or(&nil);
+        for (made, renderers) in cloth_textures(&mut cx, &g.row, part).iter().zip(&g.made) {
+            if let Some(made) = made {
+                cloth.extend(renderers.iter().map(|&r| (r, made.clone())));
+            }
+        }
+    }
 
     let hand_nails: HashSet<usize> = items
         .hand_nails
@@ -442,7 +475,7 @@ pub fn apply(
         .unwrap_or_default();
     let shape = card.body_shape();
     let face_shape = card.face_shape();
-    for r in &mut scene.renderers {
+    for (index, r) in scene.renderers.iter_mut().enumerate() {
         let hand = hand_nails.contains(&r.node);
         let left = !r.name.ends_with("_R");
         for q in items.queues.iter().filter(|q| q.node == r.node) {
@@ -455,7 +488,7 @@ pub fn apply(
                 m.render_queue = q.queue(int(face, field));
             }
         }
-        for m in &mut r.materials {
+        for (place, m) in r.materials.iter_mut().enumerate() {
             if !m.shader.starts_with("AC/") {
                 continue;
             }
@@ -631,14 +664,9 @@ pub fn apply(
                     if slot == 2 || slot == 3 {
                         set_texture(m, "_Cloth_alpha", top_mask.clone());
                     }
-                    let source = m.textures.get("_Create_main_texture").map(|t| t.image.name.clone());
-                    // A material with no source bound takes the row's first.
-                    let made = cloth
-                        .iter()
-                        .find(|(s, name, _)| *s == slot && (source.is_none() || Some(name) == source.as_ref()))
-                        .map(|(_, _, image)| image.clone());
-                    if let Some(image) = made {
-                        set_texture(m, "_Create_main_texture", Some(image));
+                    // `Renderer.material`: only the first one.
+                    if let (0, Some(image)) = (place, cloth.get(&index)) {
+                        set_texture(m, "_Create_main_texture", Some(image.clone()));
                     }
                 }
                 _ => {}
@@ -673,7 +701,8 @@ fn warn_paints(cx: &mut Ctx, what: &str, v: &Value) {
 }
 
 /// The body's skin texture (`CreateBodyTexture`): the skin colour, the
-/// sunburn and the paints.
+/// sunburn and the paints. The game also hands the shader the body row's own
+/// texture, which it does not read.
 fn body_texture(cx: &mut Ctx, body: &Value, makeup: &Value) -> Option<Arc<Image>> {
     let mat = cx.loader.material_by_name(BODY_CREATE.0, BODY_CREATE.1, None);
     let mat = mat.as_ref();
@@ -692,8 +721,10 @@ fn body_texture(cx: &mut Ctx, body: &Value, makeup: &Value) -> Option<Arc<Image>
 
 /// The head's skin texture (`CreateFaceTexture`): the skin colour over the
 /// head's own texture, the mouth colour inside its mask, and the eyeshadow.
-/// The head's list row is taken to give the face texture (MainTex) and the
-/// mouth mask (ColorMaskTex).
+/// `CreateFaceTexture` takes the main texture and the mouth mask
+/// (`sSkinMaskID`) from the head's list row, by keys 34 and 6; the mouth
+/// colour and the paint mask are the create material's own, which the face's
+/// code never sets.
 fn head_texture(cx: &mut Ctx, card: &AicomiCard, makeup: &Value) -> Option<Arc<Image>> {
     let mat = cx.loader.material_by_name(HEAD_CREATE.0, HEAD_CREATE.1, None);
     let mat = mat.as_ref();
@@ -726,11 +757,11 @@ fn head_texture(cx: &mut Ctx, card: &AicomiCard, makeup: &Value) -> Option<Arc<I
     Some(Arc::new(made))
 }
 
-/// The main textures of a garment (`CreateClothesTexture`), by the name of
-/// the source texture each replaces. The list row names up to three
-/// sources, each with its colour mask; the card gives the four colours and
-/// patterns.
-fn cloth_textures(cx: &mut Ctx, row: &Row, part: &Value) -> Vec<(String, Arc<Image>)> {
+/// The three textures of a garment (`CreateClothesTexture`). The list row
+/// names up to three sources, each with its colour mask, by the keys
+/// `InitBaseCustomTextureClothes` asks for; the card gives the four colours
+/// and patterns.
+fn cloth_textures(cx: &mut Ctx, row: &Row, part: &Value) -> [Option<Arc<Image>>; 3] {
     let sets = [
         (key::MAIN_TEX, key::MAIN_TEX_AB, key::COLOR_MASK_TEX, key::COLOR_MASK_AB),
         (key::MAIN_TEX02, key::MAIN_TEX02_AB, 4, 3),
@@ -768,11 +799,8 @@ fn cloth_textures(cx: &mut Ctx, row: &Row, part: &Value) -> Vec<(String, Arc<Ima
     }
     warn_paints(cx, row.get(key::MAIN_DATA).unwrap_or("clothes"), part);
     let paint_mask = cx.row_texture(Some(row), tex_key::PAINT_MASK, tex_key::PAINT_MASK_AB);
-    let mut out = Vec::new();
-    for (tex, tex_ab, mask, mask_ab) in sets {
-        let Some(main) = cx.row_texture(Some(row), tex, tex_ab) else {
-            continue;
-        };
+    sets.map(|(tex, tex_ab, mask, mask_ab)| {
+        let main = cx.row_texture(Some(row), tex, tex_ab)?;
         let color_mask = cx.row_texture(Some(row), mask, mask_ab);
         let made = create::Cloth {
             main: Tex::new(Some(&main), create::WHITE),
@@ -782,9 +810,8 @@ fn cloth_textures(cx: &mut Ctx, row: &Row, part: &Value) -> Vec<(String, Arc<Ima
             paints: [Paint::none(); 3],
         }
         .render();
-        out.push((main.name.clone(), Arc::new(made)));
-    }
-    out
+        Some(Arc::new(made))
+    })
 }
 
 #[cfg(test)]

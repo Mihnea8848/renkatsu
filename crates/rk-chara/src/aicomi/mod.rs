@@ -6,8 +6,10 @@
 //! shipped. The card's values stay in AiComi's terms; the builder turns
 //! them into the same scene of nodes and renderers a Koikatsu card gives.
 
+mod bone_cloth;
 pub mod build;
 pub mod create;
+mod hair;
 pub mod lists;
 pub mod materials;
 pub mod shape;
