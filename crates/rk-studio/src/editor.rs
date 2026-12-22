@@ -7,6 +7,8 @@
 //! project is left. The files are plain text that other programs may
 //! change too, so the open one is compared with the disk now and then.
 
+mod card;
+mod find;
 mod look;
 mod problems;
 mod typing;
@@ -21,7 +23,7 @@ use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
 use egui::{Align2, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
 use egui_phosphor::regular as icon;
-use rk_script::{Fix, Registry};
+use rk_script::Registry;
 
 use crate::content;
 use crate::kinds::Kind;
@@ -30,6 +32,8 @@ use crate::project::{Project, STORY};
 use crate::state::{Look, State};
 use crate::widgets::{self, bar_divider, flat_button, glyph, icon_button};
 
+use card::{Card, Paint, Pick};
+use find::{Ask, Find};
 use look::{Laid, Style};
 pub use look::{ScriptColors, SIZE, SIZES};
 use problems::{Checked, Mark};
@@ -86,6 +90,8 @@ pub struct Story {
     checked: Checked,
     checks: usize,
     checking: Option<Receiver<Checked>>,
+    /// Find and replace.
+    find: Find,
     /// Something changed that a check has not seen.
     pub stale: bool,
     pub place: Place,
@@ -124,6 +130,7 @@ impl Default for Story {
             checked: Checked::default(),
             checks: 0,
             checking: None,
+            find: Find::default(),
             stale: false,
             place: Place::default(),
             asked: false,
@@ -153,21 +160,37 @@ struct File {
     changed: Option<f64>,
     /// The line the cursor is on, counted from 0.
     line: usize,
-    /// A line to go to, counted from 0, and the character in the text if
-    /// not the line's first.
+    /// A line to go to, counted from 0, and the characters to select if
+    /// not the start of the line.
     go: Option<usize>,
-    point: Option<usize>,
+    point: Option<(usize, usize)>,
 }
 
-/// The explanation of a problem, beside it.
-#[derive(Clone, Copy)]
+/// The box that explains a word, beside it.
 struct Help {
-    /// The character the problem starts at.
+    /// The characters it is about.
     from: usize,
+    to: usize,
     /// Asked for with the keyboard, so it stays without the pointer.
     kept: bool,
+    /// What there is to tell was looked up.
+    told: bool,
+    card: Option<Card>,
     /// Where it was drawn.
     rect: Option<Rect>,
+}
+
+impl Help {
+    fn new(from: usize, to: usize, kept: bool) -> Help {
+        Help {
+            from,
+            to,
+            kept,
+            told: false,
+            card: None,
+            rect: None,
+        }
+    }
 }
 
 /// A file's text with plain line ends, and whether it had those of Windows.
@@ -258,7 +281,14 @@ impl File {
 
     fn go_to(&mut self, line: usize, point: usize) {
         self.go = Some(line);
-        self.point = Some(point);
+        self.point = Some((point, point));
+    }
+
+    /// Goes to some characters and selects them.
+    fn show(&mut self, from: usize, to: usize) {
+        let before = self.text.chars().take(from);
+        self.go = Some(before.filter(|c| *c == '\n').count());
+        self.point = Some((from, to));
     }
 }
 
@@ -336,6 +366,19 @@ impl Story {
             file.go = file.go.or(Some(file.line));
         }
         self.open = Some(rel.to_owned());
+        Ok(())
+    }
+
+    /// Gives a script that is not shown another text. It is saved with the
+    /// others.
+    fn change(&mut self, ctx: &egui::Context, project: &Project, rel: &str, text: String) -> Result<()> {
+        if !self.files.contains_key(rel) {
+            self.files.insert(rel.to_owned(), File::read(&project.root.join(rel))?);
+        }
+        if let Some(file) = self.files.get_mut(rel) {
+            change(ctx, rel, file, text);
+            file.changed = None;
+        }
         Ok(())
     }
 
@@ -485,17 +528,68 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         file.marks = st.story.checked.marks(&rel, &file.text);
     }
     let mut next = None;
+    let mut target = None;
     toolbar(ui, k, |ui| tools(ui, k, st, &rel, &mut file, &mut next));
     if file.outside.is_some() {
         outside(ui, k, &rel, &mut file);
     }
+    let mut search = std::mem::take(&mut st.story.find);
+    let texts = || {
+        // As they are in the editor, else as last read from the disk.
+        let mut all = st.story.checked.texts.clone();
+        all.extend(st.story.texts());
+        all.insert(rel.clone(), file.text.clone());
+        all
+    };
+    let asked = search.show(ui, k, &rel, &file, texts, st.story.checks);
+    st.story.find = search;
+    match asked {
+        Some(Ask::Show(from, to)) => file.show(from, to),
+        Some(Ask::Open(other, from, to)) if other == rel => {
+            file.show(from, to);
+            // A click there leaves the search.
+            ui.memory_mut(|m| m.request_focus(text_id(&rel)));
+        }
+        Some(Ask::Open(other, from, to)) => target = Some((other, from, to)),
+        Some(Ask::Change(texts, count)) => {
+            let scripts = texts.len();
+            for (other, text) in texts {
+                if other == rel {
+                    let next = change(ui.ctx(), &rel, &mut file, text);
+                    st.story.find.forget();
+                    if count == 1 {
+                        file.show(next, next);
+                    }
+                } else if let Err(e) = st.story.change(ui.ctx(), &st.project, &other, text) {
+                    st.log.error(format!("{e:#}"));
+                }
+            }
+            st.story.stale = true;
+            if count > 1 || scripts > 1 {
+                let in_all = if scripts > 1 {
+                    format!(" in {scripts} scripts")
+                } else {
+                    String::new()
+                };
+                st.say(format!("{count} replaced{in_all}"));
+            }
+        }
+        None => {}
+    }
+    tell(ui, st, &mut file);
     let style = Style {
         colors: st.settings.script_colors,
         size: st.settings.script_size,
         plain: k.t.text,
         speakers: &st.story.checked.speakers,
     };
-    let size = write(ui, k, &st.story.registry, &style, &rel, &mut file);
+    let selected = st.story.find.selected(ui, &rel);
+    let found: Found<'_> = if st.story.find.is_open() {
+        (&st.story.find.here, selected)
+    } else {
+        (&[], None)
+    };
+    let (size, go) = write(ui, k, &st.story.registry, &style, &rel, &mut file, found);
     if size != st.settings.script_size {
         st.settings.script_size = size;
         st.settings_changed = true;
@@ -510,12 +604,79 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         None => {}
     }
     st.story.files.insert(rel, file);
+    if let Some((rel, from, to)) = target {
+        match st.story.open(&st.project, &rel) {
+            Ok(()) => {
+                if let Some(file) = st.story.files.get_mut(&rel) {
+                    file.show(from, to);
+                }
+                ui.memory_mut(|m| m.request_focus(text_id(&rel)));
+            }
+            Err(e) => st.log.error(format!("{e:#}")),
+        }
+    }
+    if let Some((rel, line)) = go {
+        if let Err(e) = st.story.open_at(&st.project, &rel, line) {
+            st.log.error(format!("{e:#}"));
+        }
+    }
     if let Some(next) = next {
         if let Err(e) = st.story.open(&st.project, &next) {
             st.log.error(format!("{e:#}"));
         }
     }
     ui.allocate_rect(body, Sense::hover());
+}
+
+/// Gives a script another text, which undo takes back. Returns the
+/// character after what changed.
+fn change(ctx: &egui::Context, rel: &str, file: &mut File, text: String) -> usize {
+    let id = text_id(rel);
+    let mut state = TextEditState::load(ctx, id).unwrap_or_default();
+    let cursor = state.cursor.char_range().unwrap_or_default();
+    let mut undoer = state.undoer();
+    undoer.add_undo(&(cursor, file.text.clone()));
+    // Where the two are the same again, from their ends.
+    let same = file.text.chars().rev().zip(text.chars().rev());
+    let same = same.take_while(|(a, b)| a == b).count();
+    let after = text.chars().count() - same;
+    file.text = text;
+    undoer.add_undo(&(CCursorRange::one(CCursor::new(after)), file.text.clone()));
+    state.set_undoer(undoer);
+    select(&mut state, (after, after));
+    state.store(ctx, id);
+    file.changed = Some(0.0);
+    file.marked = None;
+    file.help = None;
+    after
+}
+
+/// Looks up what the box tells about its word.
+fn tell(ui: &Ui, st: &mut State, file: &mut File) {
+    let Some(help) = &mut file.help else { return };
+    if !help.told {
+        help.told = true;
+        let byte = |n: usize| file.text.char_indices().nth(n).map_or(file.text.len(), |(at, _)| at);
+        let at = byte(help.from);
+        let wrong = file.marks.iter().any(|m| m.from == help.from);
+        match card::card(st, &file.text, at) {
+            Some((span, card)) => {
+                if !wrong {
+                    let before = |b: usize| file.text[..b].chars().count();
+                    (help.from, help.to) = (before(span.start), before(span.end));
+                }
+                help.card = Some(card);
+            }
+            None if wrong => help.card = card::line_card(st, &file.text, at),
+            None => {}
+        }
+    }
+    if let Some(card) = &mut help.card {
+        if card.texture.is_none() {
+            let picture = card.picture.as_ref();
+            card.texture = picture.and_then(|p| st.library.thumb(ui.ctx(), p).cloned());
+        }
+    }
 }
 
 /// A project without a story file.
@@ -599,6 +760,11 @@ fn tools(ui: &mut Ui, k: &Look, st: &mut State, rel: &str, file: &mut File, next
             place.over = !place.over;
             st.story.asked = true;
         }
+        let open = st.story.find.is_open();
+        let button = icon_button(ui, k, icon::MAGNIFYING_GLASS, open);
+        if button.on_hover_text("Find (Ctrl+F)").clicked() {
+            st.story.find.toggle(ui, rel);
+        }
         for (warning, mark, hint) in [
             (true, icon::WARNING, "Next warning"),
             (false, icon::X_CIRCLE, "Next error"),
@@ -662,11 +828,33 @@ fn resize(ui: &Ui, id: egui::Id, body: Rect, size: f32) -> f32 {
     new.clamp(*SIZES.start(), *SIZES.end())
 }
 
-/// The text with its line numbers. Returns the size asked for.
-fn write(ui: &mut Ui, k: &Look, registry: &Registry, style: &Style<'_>, rel: &str, file: &mut File) -> f32 {
+/// The keyboard's name for a script's text.
+fn text_id(rel: &str) -> egui::Id {
+    egui::Id::new(("story text", rel))
+}
+
+/// What a search found, in characters, and the place among it shown now.
+type Found<'a> = (&'a [(usize, usize)], Option<(usize, usize)>);
+
+/// The text with its line numbers. Returns the size asked for, and a line
+/// of a script to go to.
+fn write(
+    ui: &mut Ui,
+    k: &Look,
+    registry: &Registry,
+    style: &Style<'_>,
+    rel: &str,
+    file: &mut File,
+    (found, selected): Found<'_>,
+) -> (f32, Option<(String, u32)>) {
     let t = &k.t;
     let body = ui.available_rect_before_wrap();
-    let id = egui::Id::new(("story text", rel));
+    let id = text_id(rel);
+    // The keyboard stays with the search while it goes through the text.
+    let searching = ui.memory(|m| {
+        m.focused()
+            .is_some_and(|f| f == id.with("find") || f == id.with("with"))
+    });
     let size = resize(ui, id, body, style.size);
     let mut area = ui.new_child(UiBuilder::new().max_rect(body));
     area.set_clip_rect(body.intersect(ui.clip_rect()));
@@ -677,20 +865,27 @@ fn write(ui: &mut Ui, k: &Look, registry: &Registry, style: &Style<'_>, rel: &st
     if let Some(line) = file.go {
         let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
         let point = file.point.take();
-        let at = point.unwrap_or_else(|| start_of(&file.text, line));
+        let at = point.unwrap_or_else(|| {
+            let at = start_of(&file.text, line);
+            (at, at)
+        });
         // Coming back to a file keeps the place in the line.
         if point.is_some() || line != file.line || state.cursor.char_range().is_none() {
-            select(&mut state, (at, at));
+            select(&mut state, at);
             state.store(ui.ctx(), id);
         }
-        ui.memory_mut(|m| m.request_focus(id));
+        if !searching {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
     }
     let before = file.text.len();
     keys(ui, id, &mut file.text);
     let mut changed = file.text.len() != before;
     explain(ui, id, file);
-    // Where each problem in sight is drawn.
-    let mut drawn: Vec<(usize, Rect)> = Vec::new();
+    let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|p| body.contains(*p));
+    // The word under the pointer, and where the word explained is drawn.
+    let mut under_pointer = None;
+    let mut explained: Option<Rect> = None;
     let scroll = egui::ScrollArea::vertical().id_salt(rel).auto_shrink(false);
     let scrolled = scroll.show(&mut area, |ui| {
         let whole = ui.available_rect_before_wrap();
@@ -716,7 +911,7 @@ fn write(ui: &mut Ui, k: &Look, registry: &Registry, style: &Style<'_>, rel: &st
             Sense::hover(),
         );
         changed |= out.response.changed();
-        if file.go.is_some() {
+        if file.go.is_some() && !searching {
             // The click that asked for the line was outside the text, which
             // took the keyboard from it.
             ui.memory_mut(|m| m.request_focus(id));
@@ -760,6 +955,20 @@ fn write(ui: &mut Ui, k: &Look, registry: &Registry, style: &Style<'_>, rel: &st
                     let x = out.galley_pos.x + block as f32 * step + 0.5;
                     under.push(egui::Shape::vline(x, rect.y_range(), Stroke::new(1.0, t.border)));
                 }
+                let glyphs = &row.row.glyphs;
+                let last = first + glyphs.len();
+                let x = |n: usize| match glyphs.get(n.saturating_sub(first)) {
+                    Some(g) => rect.left() + g.pos.x,
+                    None => rect.left() + glyphs.last().map_or(0.0, |g| g.pos.x + g.advance_width),
+                };
+                // What the search found.
+                let next = found.partition_point(|h| h.1 <= first);
+                for (from, to) in found[next..].iter().take_while(|h| h.0 < last) {
+                    let color = if Some((*from, *to)) == selected { 130 } else { 60 };
+                    let color = crate::theme::Theme::glass(t.accent, color);
+                    let place = Rect::from_x_y_ranges(x((*from).max(first))..=x((*to).min(last)), rect.y_range());
+                    under.push(egui::Shape::rect_filled(place.shrink2(Vec2::new(0.0, 2.0)), 2.0, color));
+                }
                 let problem = file.marks.iter().filter(|m| m.line == line).min_by_key(|m| m.warning);
                 if starts {
                     let color = match (problem, line == file.line) {
@@ -775,22 +984,37 @@ fn write(ui: &mut Ui, k: &Look, registry: &Registry, style: &Style<'_>, rel: &st
                     let at = Pos2::new(whole.left() + 12.0, rect.center().y);
                     glyph(p, k, at, mark, 13.0, tint(k, m));
                 }
-                let glyphs = &row.row.glyphs;
-                for (i, m) in file.marks.iter().enumerate() {
-                    // Something missing at the end is marked after it.
-                    let last = first + glyphs.len();
-                    if m.from > last || m.to.max(m.from + 1) <= first || (m.from == last && !row.ends_with_newline) {
-                        continue;
+                // Where some characters are in this row. Something missing at
+                // the end of a line is marked after it.
+                let place = |from: usize, to: usize| {
+                    if from > last || to.max(from + 1) <= first || (from == last && !row.ends_with_newline) {
+                        return None;
                     }
-                    let x = |n: usize| match glyphs.get(n.saturating_sub(first)) {
-                        Some(g) => rect.left() + g.pos.x,
-                        None => rect.left() + glyphs.last().map_or(0.0, |g| g.pos.x + g.advance_width),
-                    };
-                    let left = x(m.from.max(first));
-                    let right = x(m.to.min(last)).max(left + file.laid.letter);
-                    let mark = Rect::from_x_y_ranges(left..=right, rect.y_range());
-                    wave(p, mark, tint(k, m));
-                    drawn.push((i, mark));
+                    let left = x(from.max(first));
+                    let right = x(to.min(last)).max(left + file.laid.letter);
+                    Some(Rect::from_x_y_ranges(left..=right, rect.y_range()))
+                };
+                for m in &file.marks {
+                    if let Some(mark) = place(m.from, m.to) {
+                        wave(p, mark, tint(k, m));
+                        if pointer.is_some_and(|p| mark.contains(p)) {
+                            under_pointer = Some((m.from, m.to));
+                        }
+                    }
+                }
+                if let Some(help) = &file.help {
+                    explained = explained.or(place(help.from, help.to));
+                }
+                let over = pointer.filter(|p| rect.y_range().contains(p.y) && under_pointer.is_none());
+                if let Some(x) = over.map(|p| p.x - rect.left()) {
+                    let on = |g: &egui::epaint::text::Glyph| (g.pos.x..g.pos.x + g.advance_width).contains(&x);
+                    if let Some(n) = glyphs.iter().position(on).filter(|n| !glyphs[*n].chr.is_whitespace()) {
+                        let word = |c: char| rk_script::source::is_word_char(c);
+                        let from = glyphs[..n].iter().rposition(|g| !word(g.chr)).map_or(0, |i| i + 1);
+                        let from = if word(glyphs[n].chr) { from } else { n };
+                        let long = glyphs[from..].iter().take_while(|g| word(g.chr)).count().max(1);
+                        under_pointer = Some((first + from, first + from + long));
+                    }
                 }
             }
             first += row.row.glyphs.len() + usize::from(row.ends_with_newline);
@@ -806,19 +1030,28 @@ fn write(ui: &mut Ui, k: &Look, registry: &Registry, style: &Style<'_>, rel: &st
         state.offset.y *= Style { size, ..*style }.row() / style.row();
         state.store(ui.ctx(), scrolled.id);
     }
-    if let Some(fix) = help(ui, k, id, body, file, &drawn) {
-        let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
-        let cursor = state.cursor.char_range().map_or(0, |c| c.primary.index.0);
-        let end = file.text.len();
-        let at = problems::apply(&mut file.text, &fix, cursor);
-        select(&mut state, (at, at));
-        state.store(ui.ctx(), id);
-        ui.memory_mut(|m| m.request_focus(id));
-        // Something added after the last line is shown.
-        if fix.edits.iter().any(|(span, _)| span.start as usize == end) {
-            file.go = Some(file.text.matches('\n').count());
+    let paint = Paint { k, style, registry };
+    let mut go = None;
+    match help(ui, &paint, id, body, file, under_pointer, explained) {
+        Some(Pick::Fix(fix)) => {
+            let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
+            let cursor = state.cursor.char_range().map_or(0, |c| c.primary.index.0);
+            let end = file.text.len();
+            let at = problems::apply(&mut file.text, &fix, cursor);
+            select(&mut state, (at, at));
+            state.store(ui.ctx(), id);
+            ui.memory_mut(|m| m.request_focus(id));
+            // Something added after the last line is shown.
+            if fix.edits.iter().any(|(span, _)| span.start as usize == end) {
+                file.go = Some(file.text.matches('\n').count());
+            }
+            changed = true;
         }
-        changed = true;
+        Some(Pick::Go(rel, line)) => {
+            file.help = None;
+            go = Some((rel, line));
+        }
+        None => {}
     }
     if changed {
         file.changed = Some(ui.input(|i| i.time));
@@ -826,7 +1059,7 @@ fn write(ui: &mut Ui, k: &Look, registry: &Registry, style: &Style<'_>, rel: &st
         file.marked = None;
         file.help = None;
     }
-    size
+    (size, go)
 }
 
 fn tint(k: &Look, mark: &Mark) -> egui::Color32 {
@@ -849,101 +1082,114 @@ fn wave(p: &egui::Painter, under: Rect, color: egui::Color32) {
     p.add(egui::Shape::line(points.collect(), Stroke::new(1.0, color)));
 }
 
-/// Ctrl+. explains the problem on the cursor's line, and Escape ends it.
+/// Ctrl+. explains the problem on the cursor's line, or else the word at
+/// the cursor, and Escape ends it.
 fn explain(ui: &Ui, id: egui::Id, file: &mut File) {
     if file.help.is_some() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
         file.help = None;
         ui.memory_mut(|m| m.request_focus(id));
     }
-    if ui.memory(|m| m.has_focus(id)) && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Period)) {
-        let here = file.marks.iter().filter(|m| m.line == file.line);
-        file.help = here.min_by_key(|m| m.warning).map(|m| Help {
-            from: m.from,
-            kept: true,
-            rect: None,
-        });
+    if !ui.memory(|m| m.has_focus(id)) || !ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Period)) {
+        return;
     }
+    let state = TextEditState::load(ui.ctx(), id);
+    let at = state
+        .and_then(|s| s.cursor.char_range())
+        .map_or(0, |c| c.primary.index.0);
+    let here = || file.marks.iter().filter(|m| m.line == file.line);
+    // The problem at the cursor goes before others on the line.
+    let mark = here().find(|m| m.from <= at && at <= m.to);
+    if let Some(m) = mark.or_else(|| here().min_by_key(|m| m.warning)) {
+        file.help = Some(Help::new(m.from, m.to, true));
+        return;
+    }
+    // Right after a word, it is that word.
+    let near: Vec<char> = file.text.chars().skip(at.saturating_sub(1)).take(2).collect();
+    let word = |n: usize| near.get(n).is_some_and(|c| rk_script::source::is_word_char(*c));
+    let at = if at > 0 && !word(1) && word(0) { at - 1 } else { at };
+    file.help = Some(Help::new(at, at + 1, true));
 }
 
-/// Explains the problem under the pointer, or the one asked for, beside
-/// it. Returns the change picked there.
-fn help(ui: &Ui, k: &Look, id: egui::Id, body: Rect, file: &mut File, drawn: &[(usize, Rect)]) -> Option<Fix> {
-    /// How long the pointer rests first, in seconds.
-    const REST: f32 = 0.25;
+/// The box beside the word under the pointer, or the one asked for.
+/// Returns what was picked in it.
+fn help(
+    ui: &Ui,
+    paint: &Paint<'_>,
+    id: egui::Id,
+    body: Rect,
+    file: &mut File,
+    word: Option<(usize, usize)>,
+    explained: Option<Rect>,
+) -> Option<Pick> {
+    /// How long the pointer rests first, in seconds: shorter on a problem.
+    const REST: f32 = 0.45;
+    const REST_WRONG: f32 = 0.25;
     let (pointer, still, pressed) = ui.input(|i| {
         let p = &i.pointer;
         (p.hover_pos(), p.time_since_last_movement(), p.any_pressed())
     });
     let over = |r: Rect| pointer.is_some_and(|p| r.contains(p));
-    let mark = |from: usize| {
-        let mut all = drawn.iter().filter(|(i, _)| file.marks[*i].from == from);
-        all.next().map(|(_, r)| *r)
-    };
-    if let Some(help) = file.help {
+    if let Some(help) = &file.help {
         // It stays while the pointer is on the word, on it, or between.
         let on_it = help.rect.is_some_and(|r| over(r.expand(6.0)));
         let stays = if help.kept {
             !pressed
         } else {
-            mark(help.from).is_some_and(over)
+            explained.is_some_and(over)
         };
         if !stays && !on_it {
             file.help = None;
         }
     }
     let covered = ui.ctx().layer_id_at(pointer.unwrap_or_default()) != Some(ui.layer_id());
-    if file.help.is_none() && over(body) && !covered {
-        let found = drawn.iter().find(|(_, r)| over(*r));
-        if let Some((i, _)) = found {
-            if still >= REST {
-                file.help = Some(Help {
-                    from: file.marks[*i].from,
-                    kept: false,
-                    rect: None,
-                });
-            } else {
-                ui.ctx().request_repaint_after_secs(REST - still);
-            }
+    let held = ui.input(|i| i.pointer.any_down());
+    if let (None, Some((from, to)), true) = (&file.help, word, over(body) && !covered && !held) {
+        let wrong = file.marks.iter().any(|m| m.from == from);
+        let rest = if wrong { REST_WRONG } else { REST };
+        if still >= rest {
+            file.help = Some(Help::new(from, to, false));
+            // What to tell is looked up first.
+            ui.ctx().request_repaint();
+        } else {
+            ui.ctx().request_repaint_after_secs(rest - still);
         }
+        return None;
     }
-    let shown = file.help?;
-    let Some(at) = mark(shown.from) else {
-        file.help = None;
+    let help = file.help.as_ref()?;
+    let Some(at) = explained else {
+        ui.ctx().request_repaint();
         return None;
     };
-    let mut picked = None;
-    let area = egui::Area::new(id.with("help"))
+    let marks: Vec<&Mark> = file.marks.iter().filter(|m| m.from == help.from).collect();
+    if marks.is_empty() && help.card.is_none() {
+        return None;
+    }
+    // Over the word when there is more room.
+    let screen = ui.ctx().content_rect();
+    let (below, above) = (screen.bottom() - at.bottom(), at.top() - screen.top());
+    let (place, pivot) = if below < 300.0 && above > below {
+        (at.left_top() - Vec2::new(0.0, 2.0), Align2::LEFT_BOTTOM)
+    } else {
+        (at.left_bottom() + Vec2::new(0.0, 2.0), Align2::LEFT_TOP)
+    };
+    let focus = help.kept && help.rect.is_none();
+    // A box remembers its size, so one that holds more is another box.
+    let holds = help.card.as_ref().map(|c| c.texture.is_some());
+    let area = egui::Area::new(id.with(("help", help.from, holds)))
         .order(egui::Order::Foreground)
-        .fixed_pos(at.left_bottom() + Vec2::new(0.0, 2.0))
+        .fixed_pos(place)
+        .pivot(pivot)
         .constrain(true)
         .show(ui.ctx(), |ui| {
-            let frame = egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(10, 8));
-            frame.show(ui, |ui| {
-                ui.set_max_width(400.0);
-                ui.spacing_mut().item_spacing.y = 6.0;
-                for (n, m) in file.marks.iter().filter(|m| m.from == shown.from).enumerate() {
-                    ui.label(egui::RichText::new(&m.message).font(k.font()).color(k.t.text));
-                    for (i, fix) in m.fixes.iter().enumerate() {
-                        let button = flat_button(ui, k, Some(icon::LIGHTBULB), &fix.label, false, true);
-                        if shown.kept && shown.rect.is_none() && n + i == 0 {
-                            button.request_focus();
-                        }
-                        if button.has_focus() {
-                            let edge = Stroke::new(1.0, k.t.accent);
-                            let inside = egui::StrokeKind::Inside;
-                            ui.painter().rect_stroke(button.rect, k.radius(), edge, inside);
-                        }
-                        if button.clicked() {
-                            picked = Some(fix.clone());
-                        }
-                    }
-                }
-            });
+            let frame = egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(card::SIDE as i8, 0));
+            let shown = frame.show(ui, |ui| paint.show(ui, &file.text, &marks, help.card.as_ref(), focus));
+            shown.inner
         });
+    let rect = area.response.rect;
     if let Some(help) = &mut file.help {
-        help.rect = Some(area.response.rect);
+        help.rect = Some(rect);
     }
-    picked
+    area.inner
 }
 
 #[cfg(test)]
@@ -1137,7 +1383,7 @@ mod tests {
                 ..Default::default()
             };
             let mut out = ctx.run_ui(input, |ui| {
-                write(ui, &k, &registry, &style(&speakers), "a.rks", file);
+                write(ui, &k, &registry, &style(&speakers), "a.rks", file, (&[], None));
             });
             out.textures_delta.clear();
         }
@@ -1178,7 +1424,7 @@ mod tests {
         };
         let explain = || vec![key(Key::Period, Modifiers::COMMAND)];
         frames(&ctx, &mut file, vec![vec![], vec![], explain(), vec![]]);
-        assert!(file.help.is_some_and(|h| h.kept && h.rect.is_some()));
+        assert!(file.help.as_ref().is_some_and(|h| h.kept && h.rect.is_some()));
         // Escape leaves the text as it is.
         frames(&ctx, &mut file, vec![vec![key(Key::Escape, Modifiers::NONE)], vec![]]);
         assert!(file.help.is_none());
@@ -1221,9 +1467,9 @@ mod tests {
         frames(&ctx, &mut file, rest(word, 5));
         assert!(file.help.is_none(), "not while the pointer passes");
         frames(&ctx, &mut file, rest(word, 30));
-        let card = file.help.and_then(|h| h.rect).expect("explained");
+        let card = file.help.as_ref().and_then(|h| h.rect).expect("explained");
         // On the way to the card, and on it, it stays.
-        let button = Pos2::new(card.left() + 30.0, card.bottom() - 18.0);
+        let button = Pos2::new(card.left() + 60.0, card.top() + 48.0);
         frames(&ctx, &mut file, rest(word.lerp(button, 0.5), 5));
         frames(&ctx, &mut file, rest(button, 5));
         assert!(file.help.is_some());
@@ -1241,6 +1487,145 @@ mod tests {
         frames(&ctx, &mut file, rest(Pos2::new(400.0, 300.0), 30));
         assert!(file.help.is_none());
         std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    #[test]
+    fn a_change_from_outside_the_text_is_undone_too() {
+        let project = project("change");
+        std::fs::write(project.root.join("Story/a.rks"), "label a:\n    jump b\n").unwrap();
+        let mut story = Story::default();
+        story.open(&project, "Story/a.rks").unwrap();
+        let mut file = story.files.remove("Story/a.rks").unwrap();
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        frames(&ctx, &mut file, vec![vec![], vec![]]);
+        let new = "label a:\n    jump cc\n";
+        assert_eq!(change(&ctx, "a.rks", &mut file, new.to_owned()), 20);
+        assert!(file.unsaved());
+        frames(&ctx, &mut file, vec![vec![], vec![]]);
+        assert_eq!(file.text, new);
+        let undo = egui::Event::Key {
+            key: Key::Z,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        };
+        frames(&ctx, &mut file, vec![vec![undo], vec![]]);
+        assert_eq!(file.text, "label a:\n    jump b\n");
+        // One that is not open is read, changed and kept unsaved.
+        std::fs::write(project.root.join("Story/b.rks"), "label b:\n").unwrap();
+        story
+            .change(&ctx, &project, "Story/b.rks", "label c:\n".to_owned())
+            .unwrap();
+        assert_eq!(story.unsaved().collect::<Vec<_>>(), ["Story/b.rks"]);
+        std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    #[test]
+    fn a_word_is_found_and_replaced_in_all_scripts() {
+        let project = project("find");
+        let write = |rel: &str, text: &str| std::fs::write(project.root.join(rel), text).unwrap();
+        write("Story/a.rks", "label start:\n    jump gate\n    jump gate\n");
+        write("Story/b.rks", "label gate:\n    return\n");
+        let mut st = State::new(project, crate::scene::Scene::new());
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        st.story.open(&st.project, "Story/a.rks").unwrap();
+        st.story.check(&st.project);
+        let k = look();
+        let run = |st: &mut State, events: Vec<Vec<egui::Event>>| {
+            for events in events {
+                // What is held is told apart from the key.
+                let held = events.iter().find_map(|e| match e {
+                    egui::Event::Key { modifiers, .. } => Some(*modifiers),
+                    _ => None,
+                });
+                let mut events = events;
+                events.insert(0, egui::Event::ModifiersChanged(held.unwrap_or_default()));
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(700.0, 500.0))),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| show(ui, &k, st));
+                out.textures_delta.clear();
+            }
+        };
+        let key = |key, modifiers| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }]
+        };
+        let typed = |text: &str| vec![egui::Event::Text(text.to_owned())];
+        let selected = |st: &mut State| {
+            let state = TextEditState::load(&ctx, text_id("Story/a.rks"));
+            let own = state.and_then(|s| s.cursor.char_range());
+            let own = own.map(|r| (r.secondary.index.0, r.primary.index.0));
+            st.story.find.at.or(own).unwrap()
+        };
+        run(&mut st, vec![vec![], vec![]]);
+        run(
+            &mut st,
+            vec![key(Key::F, Modifiers::COMMAND), vec![], typed("gate"), vec![]],
+        );
+        assert_eq!(st.story.find.here, [(22, 26), (36, 40)]);
+        // Enter goes through them and around the end, and keeps the
+        // keyboard in the search.
+        let enter = || key(Key::Enter, Modifiers::NONE);
+        run(&mut st, vec![enter(), vec![]]);
+        assert_eq!(selected(&mut st), (22, 26));
+        run(&mut st, vec![enter(), vec![]]);
+        assert_eq!(selected(&mut st), (36, 40));
+        run(&mut st, vec![key(Key::F3, Modifiers::NONE), vec![]]);
+        assert_eq!(selected(&mut st), (22, 26));
+        run(&mut st, vec![key(Key::F3, Modifiers::SHIFT), vec![]]);
+        assert_eq!(selected(&mut st), (36, 40));
+        // The second one alone, then all in both scripts.
+        let shift = Modifiers::COMMAND | Modifiers::SHIFT;
+        run(
+            &mut st,
+            vec![key(Key::H, Modifiers::COMMAND), key(Key::F, shift), vec![]],
+        );
+        ctx.memory_mut(|m| m.request_focus(text_id("Story/a.rks").with("with")));
+        run(&mut st, vec![vec![], typed("door"), vec![], enter(), vec![]]);
+        assert_eq!(
+            st.story.files["Story/a.rks"].text,
+            "label start:\n    jump gate\n    jump door\n"
+        );
+        run(&mut st, vec![key(Key::Enter, Modifiers::COMMAND), vec![]]);
+        assert_eq!(
+            st.story.files["Story/a.rks"].text,
+            "label start:\n    jump door\n    jump door\n"
+        );
+        assert_eq!(st.story.files["Story/b.rks"].text, "label door:\n    return\n");
+        assert_eq!(st.story.unsaved().count(), 2);
+        // Nothing is written before it is saved.
+        let disk = std::fs::read_to_string(st.project.root.join("Story/b.rks")).unwrap();
+        assert_eq!(disk, "label gate:\n    return\n");
+        // To a line, and a letter in it.
+        run(
+            &mut st,
+            vec![
+                key(Key::G, Modifiers::COMMAND),
+                vec![],
+                typed("2:10"),
+                vec![],
+                enter(),
+                vec![],
+                vec![],
+            ],
+        );
+        assert_eq!(selected(&mut st), (22, 22));
+        assert_eq!(st.story.files["Story/a.rks"].line, 1);
+        assert!(st.story.files["Story/a.rks"]
+            .text
+            .ends_with("jump door\n    jump door\n"));
+        std::fs::remove_dir_all(&st.project.root).unwrap();
     }
 
     #[test]

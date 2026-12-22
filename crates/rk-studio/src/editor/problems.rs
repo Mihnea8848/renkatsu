@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use rk_script::{speaker_colors, Diagnostic, Fix, Registry, Script, Span};
+use rk_script::{index, speaker_colors, Diagnostic, Fix, Given, Registry, Script, Span};
 
 use super::look::{readable, Speakers};
 use super::{plain, scripts};
@@ -22,6 +22,8 @@ pub struct Checked {
     pub labels: BTreeMap<String, Vec<(String, u32)>>,
     /// The colours the characters have, in every script.
     pub speakers: Speakers,
+    /// Every name the scripts give.
+    pub given: Vec<Given>,
 }
 
 impl Checked {
@@ -62,7 +64,9 @@ impl Checked {
             .flat_map(|text| speaker_colors(text))
             .map(|(name, color)| (name, readable(color)))
             .collect();
+        let given = index(texts.iter().map(|(rel, t)| (rel.as_str(), t.as_str())), registry);
         Checked {
+            given,
             texts,
             problems,
             labels,

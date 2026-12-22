@@ -164,6 +164,22 @@ impl Registry {
         self.trie.add(&words, Entry::User(Arc::new(def)));
     }
 
+    /// The names of all statements, one with several words with spaces.
+    pub fn names(&self) -> Vec<String> {
+        fn walk(trie: &Trie, name: &str, out: &mut Vec<String>) {
+            if trie.default.is_some() {
+                out.push(name.to_owned());
+            }
+            for (word, next) in &trie.words {
+                walk(next, format!("{name} {word}").trim_start(), out);
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.trie, "", &mut out);
+        out.sort();
+        out
+    }
+
     /// The words that statements start with.
     pub fn first_words(&self) -> Vec<&str> {
         let words = self.trie.words.keys().map(String::as_str);

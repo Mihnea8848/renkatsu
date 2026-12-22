@@ -106,7 +106,7 @@ struct Spec {
     keywords: HashSet<String>,
 }
 
-const STYLE_PREFIXES: &[&str] = &[
+pub(crate) const STYLE_PREFIXES: &[&str] = &[
     "",
     "insensitive_",
     "hover_",
@@ -323,6 +323,12 @@ fn elements() -> &'static HashMap<&'static str, Spec> {
         all.push(Spec::element("_ime_candidates_placer", 0, One, &[], &[], &[]));
         all.into_iter().map(|s| (s.name, s)).collect()
     })
+}
+
+/// The names of all elements.
+#[cfg(test)]
+pub(crate) fn element_names() -> impl Iterator<Item = &'static str> {
+    elements().keys().copied()
 }
 
 fn screen_spec() -> &'static Spec {

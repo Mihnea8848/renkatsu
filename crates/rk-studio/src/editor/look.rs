@@ -48,7 +48,7 @@ impl ScriptColors {
         }
     }
 
-    fn color(self, token: Token) -> Color32 {
+    pub fn color(self, token: Token) -> Color32 {
         // The kinds and their hues follow what code editors have in common:
         // yellow functions, teal classes, pale green numbers, violet for
         // the words that decide what comes next.
@@ -211,6 +211,61 @@ impl Laid {
         self.galley = Some(galley.clone());
         galley
     }
+}
+
+/// A few lines of code on their own, coloured as if they stood between
+/// `around`, with the letters in `lit` marked as new.
+pub fn snippet(
+    ui: &Ui,
+    registry: &Registry,
+    style: &Style<'_>,
+    around: (&str, &str),
+    text: &str,
+    lit: std::ops::Range<usize>,
+    width: f32,
+) -> Arc<Galley> {
+    let whole = format!("{}{text}{}", around.0, around.1);
+    let before = around.0.len();
+    let size = style.size.min(14.0) - 0.5;
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = width;
+    let mut put = |from: usize, to: usize, color: Color32| {
+        // Cut where the marked letters begin and end.
+        let cuts = [from, lit.start.clamp(from, to), lit.end.clamp(from, to), to];
+        for (n, cut) in cuts.windows(2).enumerate().filter(|(_, c)| c[0] < c[1]) {
+            let background = if n == 1 {
+                Color32::from_rgb(38, 74, 48)
+            } else {
+                Color32::TRANSPARENT
+            };
+            let format = TextFormat {
+                font_id: FontId::monospace(size),
+                color,
+                background,
+                line_height: Some((size * 1.5).round()),
+                valign: egui::Align::Center,
+                ..Default::default()
+            };
+            job.append(&text[cut[0]..cut[1]], 0.0, format);
+        }
+    };
+    let mut at = 0;
+    for (span, token) in highlight(&whole, registry) {
+        let from = (span.start as usize).max(before) - before;
+        let to = (span.end as usize).max(before) - before;
+        let (from, to) = (from.min(text.len()), to.min(text.len()));
+        if from >= to {
+            continue;
+        }
+        put(at, from, style.plain);
+        let own = matches!(token, Token::Speaker | Token::Image)
+            .then(|| style.speakers.get(&text[from..to]))
+            .flatten();
+        put(from, to, own.copied().unwrap_or(style.colors.color(token)));
+        at = to;
+    }
+    put(at, text.len(), style.plain);
+    ui.fonts_mut(|f| f.layout_job(job))
 }
 
 /// One line laid out. Where it does not fit, it goes on below as far in

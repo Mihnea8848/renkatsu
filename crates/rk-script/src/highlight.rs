@@ -46,7 +46,7 @@ pub enum Token {
 }
 
 /// Words that start a clause of a statement.
-pub(crate) const CLAUSES: &[&str] = &[
+pub const CLAUSES: &[&str] = &[
     "as",
     "at",
     "behind",
