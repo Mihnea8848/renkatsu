@@ -37,6 +37,9 @@ pub enum RailShape {
 /// part of the viewport's tab row, which some designs use for the selection
 /// bar; without it that bar is drawn over the picture's top edge.
 pub fn show(ui: &mut Ui, k: &Look, st: &mut State, header: Option<Rect>) {
+    if st.game.is_some() {
+        return crate::game::show(ui, k, st, header);
+    }
     let selected = st.doc.selected_all();
     let ppp = ui.ctx().pixels_per_point();
     if let Some(live) = st.live.as_mut() {
@@ -2431,7 +2434,7 @@ fn tool_strip(ui: &mut Ui, k: &Look, st: &mut State, origin: Pos2, vertical: boo
 /// Draws the scene's characters into the viewport, after bringing them
 /// in line with the scene: stepping the physics while it plays and putting
 /// it back to rest when it is stopped.
-fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
+pub fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
     st.settle_on_map();
     st.clear_start_view();
     st.list_map_pieces();
@@ -2468,10 +2471,17 @@ fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
             st.clock = from;
         }
     }
+    // The part of the Timeline a story plays ends where the story says;
+    // with none, the clock runs on for the animations that repeat.
+    let (end, rests) = st.game.as_ref().map_or((None, false), |g| g.section());
+    if let Some(end) = end.filter(|end| st.clock >= *end && st.playback == crate::state::Playback::Playing) {
+        st.clock = end;
+        st.playback = crate::state::Playback::Paused;
+    }
     // A sequence that times something plays to its end, then starts
     // over or holds; whole animations alone play on.
     let sequence = &st.doc.scene().sequence;
-    if st.playback == crate::state::Playback::Playing && sequence.timed() && st.clock > sequence.length {
+    if st.playback == crate::state::Playback::Playing && !rests && sequence.timed() && st.clock > sequence.length {
         if st.loop_sequence {
             st.clock = st.clock.rem_euclid(sequence.length.max(0.01));
         } else {
@@ -2556,8 +2566,9 @@ fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
         (full.height() * ppp).round() as u32,
     ];
     // The grid and the onion skin's ghosts lie behind the scene's depth.
-    live.keep_depth = st.gizmo.grid || st.anim.onion;
-    live.map_motion = st.settings.map_motion;
+    let game = st.game.is_some();
+    live.keep_depth = (st.gizmo.grid || st.anim.onion) && !game;
+    live.map_motion = st.settings.map_motion || game;
     match live.paint(st.doc.scene(), size, [0.22, 0.22, 0.23, 1.0]) {
         Ok(id) => {
             ui.painter().image(

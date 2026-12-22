@@ -4398,6 +4398,14 @@ impl Live {
         self.view_checked = true;
     }
 
+    /// Gives the view back a camera it had, with its focus and its way
+    /// home.
+    pub fn restore_camera(&mut self, camera: crate::camera::ViewCamera) {
+        self.cam = camera;
+        self.framed = true;
+        self.view_checked = true;
+    }
+
     /// Puts the camera at CharaStudio's starting view, which a new map is
     /// first seen from, and makes it the view to go back to. A character
     /// built after leaves it there.

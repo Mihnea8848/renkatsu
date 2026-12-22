@@ -421,6 +421,10 @@ pub struct State {
     pub(crate) saved: Scene,
     /// The game's files, opened with the project's mods.
     pub games: Games,
+    /// The game, while it plays in the viewport.
+    pub game: Option<crate::game::Game>,
+    /// Whether the project at a path has a story, and when that was seen.
+    pub story_seen: Option<(PathBuf, f64, bool)>,
     /// The work that runs off the window's thread.
     pub jobs: Jobs,
     /// The project that is still opening, while its splash shows.
@@ -661,6 +665,10 @@ impl State {
 
     /// The kinds of physics the Play menu's switches hold still.
     pub fn physics_still(&self) -> Vec<rk_chara::physics::Belongs> {
+        // A game shows all that moves.
+        if self.game.is_some() {
+            return Vec::new();
+        }
         rk_chara::physics::Belongs::ALL
             .into_iter()
             .zip(self.settings.physics)
@@ -712,11 +720,26 @@ impl State {
         self.games.ready(&mods)
     }
 
+    /// Whether the project's content is known not to open.
+    pub fn content_failed(&self) -> bool {
+        self.content_failed.as_deref() == Some(self.project.mods_dir().as_path())
+    }
+
     /// Moves the background work on, once a frame at the window's time
     /// `now`: takes in what finished, and starts what the project needs.
     pub fn tick(&mut self, now: f64) {
         for apply in self.jobs.poll(now) {
+            // What a job brings goes into the scene being edited, not into
+            // the copy a game plays on.
+            let mut game = self.game.take();
+            if let Some(game) = game.as_mut() {
+                game.swap(self);
+            }
             apply(self);
+            if let Some(game) = game.as_mut() {
+                game.swap(self);
+            }
+            self.game = game;
         }
         self.want_content();
         self.track_packages();
@@ -741,12 +764,14 @@ impl State {
         if let Some(note) = self.audio.poll() {
             self.log.warn(note);
         }
-        let run = if crate::timeline::time::playing(self) {
+        let game = self.game.as_ref().map(crate::game::Game::paused);
+        let run = if game == Some(false) || crate::timeline::time::playing(self) {
             Playback::Playing
         } else {
             self.playback
         };
-        let sound = self.doc.scene().sound;
+        let mut sound = self.doc.scene().sound;
+        sound.play &= game.is_none() || self.settings.game_sound;
         let (was_run, was_sound) = self.audio_seen;
         if Some(sound) != was_sound {
             self.audio.set_enabled(sound.play);
@@ -1056,6 +1081,8 @@ impl State {
             saved: scene.clone(),
             doc: Document::new(scene),
             games: Games::default(),
+            game: None,
+            story_seen: None,
             jobs: Jobs::default(),
             opening: None,
             content_pending: None,
@@ -1239,6 +1266,10 @@ impl State {
     }
 
     pub fn run(&mut self, command: Command) {
+        if self.game.is_some() {
+            self.say("Stop the game first");
+            return;
+        }
         let selected = self.doc.selected;
         match command {
             Command::Undo => {
@@ -1458,6 +1489,7 @@ impl State {
     /// Carries out a command that may open a dialog: the ones of the File
     /// menu. Every other command runs as it is.
     pub fn ask(&mut self, command: Command, ctx: &egui::Context) {
+        crate::game::stop(self, command == Command::Quit);
         match command {
             Command::SaveAs => {
                 let folder = self.project.root.parent().map(Path::to_owned).or_else(project::home);
@@ -1509,13 +1541,18 @@ impl State {
     /// Whether the scene has changes that are not saved. The values its
     /// keys drive count as the keys say, wherever the playhead is.
     pub fn dirty(&self) -> bool {
-        match self.doc.driven_at() {
-            Some(time) if crate::scene_keys::any(&self.saved) => {
-                let mut saved = self.saved.clone();
+        // While a game plays, the scene put aside for it.
+        let (doc, saved) = match &self.game {
+            Some(game) => game.edited(),
+            None => (&self.doc, &self.saved),
+        };
+        match doc.driven_at() {
+            Some(time) if crate::scene_keys::any(saved) => {
+                let mut saved = saved.clone();
                 crate::scene_keys::drive(&mut saved, time);
-                *self.doc.scene() != saved
+                *doc.scene() != saved
             }
-            _ => *self.doc.scene() != self.saved,
+            _ => doc.scene() != saved,
         }
     }
 
@@ -1554,7 +1591,7 @@ impl State {
 
     /// Saves the scene and the project. Returns whether it worked.
     pub fn save(&mut self) -> bool {
-        if self.project.is_none() {
+        if self.project.is_none() || self.game.is_some() {
             return false;
         }
         match self.project.save_scene(self.doc.scene()) {
@@ -1701,6 +1738,24 @@ impl State {
     /// scene.
     pub fn open_story_scene(&mut self, scene: Scene) {
         self.switch_scene(scene);
+    }
+
+    /// Shows `scene` for a game that plays in the viewport, and gives its
+    /// sequence at rest. With `same` it is the scene on show already, so
+    /// what is built stays.
+    pub fn show_story_scene(&mut self, mut scene: Scene, same: bool) -> crate::sequence::Sequence {
+        crate::scene_keys::drive(&mut scene, 0.0);
+        let rest = scene.sequence.resting();
+        self.focus_pending = None;
+        self.settle.clear();
+        self.saved = scene.clone();
+        self.doc = Document::new(scene);
+        self.playback = Playback::Playing;
+        self.clock = 0.0;
+        if let Some(live) = self.live.as_mut().filter(|_| !same) {
+            live.reset();
+        }
+        rest
     }
 
     fn switch_scene(&mut self, scene: Scene) {
@@ -2040,7 +2095,7 @@ impl State {
 
     /// Starts the next import that waits, once no dialog is open.
     pub fn next_import(&mut self) {
-        if self.modal.is_some() || self.importing > 0 || self.imports.is_empty() {
+        if self.modal.is_some() || self.importing > 0 || self.imports.is_empty() || self.game.is_some() {
             return;
         }
         // The mods a card needs are worked out from the content, which a

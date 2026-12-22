@@ -662,6 +662,12 @@ class Persistent(object):
                 del self.__dict__[i]
 
 
+def _print_to_stderr():
+    """Sends what the script prints to standard error."""
+
+    sys.stdout = sys.stderr
+
+
 def _load_persistent(filename):
     """
     Reads the persistent data of this thread's story from `filename`, and

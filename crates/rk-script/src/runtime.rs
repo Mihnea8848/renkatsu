@@ -174,6 +174,12 @@ pub struct StoryOptions {
     /// file's stem in lower case (`Scenes/Great hall.rkscene` is
     /// `great hall`). Other names are 2D images.
     pub scenes: BTreeSet<String>,
+    /// The label a new game starts at in place of `start`, as the studio
+    /// does to play from one scene. The splash screen is left out then.
+    pub from: Option<String>,
+    /// What the script prints goes to standard error, for a process whose
+    /// standard output is the link to the studio.
+    pub print_to_stderr: bool,
 }
 
 /// How a story starts.
@@ -561,11 +567,16 @@ fn story_thread(
         stack: Vec::new(),
         defaults: Vec::new(),
         init_phase: false,
+        from: options.from,
     };
     let persistent = options.persistent.as_ref().map(|p| p.to_string_lossy().into_owned());
     let scenes: Vec<String> = options.scenes.iter().cloned().collect();
-    let result = runner
-        .renpy_call("_load_persistent", vec![persistent])
+    let printing = match options.print_to_stderr {
+        true => runner.renpy_call("_print_to_stderr", vec![]),
+        false => Ok(()),
+    };
+    let result = printing
+        .and_then(|()| runner.renpy_call("_load_persistent", vec![persistent]))
         .and_then(|()| runner.renpy_call_with("_set_scenes", |py| PyTuple::new(py, [scenes])))
         .and_then(|()| runner.init())
         .and_then(|()| match start {
@@ -609,6 +620,8 @@ struct Runner {
     /// The default statements, in the order init ran them.
     defaults: Vec<NodeId>,
     init_phase: bool,
+    /// The label a new game starts at in place of `start`.
+    from: Option<String>,
 }
 
 fn failure_at(script: &Script, id: NodeId, message: String) -> PyError {
@@ -732,15 +745,17 @@ impl Runner {
         let script = self.script.clone();
         self.renpy_call("_stage_ensure", vec![])?;
         self.defaults(true)?;
-        let Some(start) = script.label("start") else {
+        let from = self.from.clone();
+        let label = from.as_deref().unwrap_or("start");
+        let Some(start) = script.label(label) else {
             return Err(PyError::Failure(PyFailure {
                 file: script.files.first().map(|f| f.name.to_string()).unwrap_or_default(),
                 line: 0,
-                message: "could not find label 'start'.".into(),
+                message: format!("could not find label '{label}'."),
                 traceback: String::new(),
             }));
         };
-        let first = match script.label("splashscreen") {
+        let first = match script.label("splashscreen").filter(|_| from.is_none()) {
             Some(splash) => {
                 self.stack.push(Frame { return_to: Some(start) });
                 self.renpy_call0("_push_dynamic", splash)?;

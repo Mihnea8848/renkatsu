@@ -35,6 +35,9 @@ struct Cli {
     /// With `--headless`: stop once the story reaches this label.
     #[arg(long, requires = "headless")]
     until: Option<String>,
+    /// Start at this label in place of `start`.
+    #[arg(long, value_name = "LABEL")]
+    from: Option<String>,
     /// Trust the project for this run only, as saying yes to the trust
     /// question once does.
     #[arg(long)]
@@ -51,6 +54,20 @@ pub fn program() -> PathBuf {
         .ok()
         .and_then(|exe| Some(exe.parent()?.join(&name)))
         .unwrap_or_else(|| PathBuf::from(name))
+}
+
+/// A command that runs the project at `root` for the studio (`--host`).
+pub fn host(root: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(program());
+    command.arg("--host").arg("--project").arg(root);
+    // Windows would open a console for it.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
 }
 
 /// The file listing the projects the user trusts, beside `renkatsu.toml`.
@@ -108,6 +125,8 @@ fn start(cli: &Cli) -> Result<Story> {
     let options = StoryOptions {
         persistent: cli.persistent.clone(),
         scenes: crate::story::scene_names(&project).into_keys().collect(),
+        from: cli.from.clone(),
+        print_to_stderr: cli.host,
     };
     Ok(Story::start(std::sync::Arc::new(script), &trusted, options))
 }

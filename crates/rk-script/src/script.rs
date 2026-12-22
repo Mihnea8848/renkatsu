@@ -165,7 +165,46 @@ impl Script {
         self.lint_with(None)
     }
 
-    /// The tags `actor` statements declare.
+    /// The label to start at to play from `scene` (its name in lower
+    /// case): the one that opens the scene soonest, the first in the
+    /// script among equals.
+    pub fn label_showing(&self, scene: &str) -> Option<&str> {
+        // How many statements into the label the scene shows, and where the
+        // label is in the script.
+        let mut best: Option<(usize, NodeId, &str)> = None;
+        for (name, id) in &self.labels {
+            let Some(at) = self.first_scene(*id, scene) else {
+                continue;
+            };
+            if best.is_none_or(|b| (at, *id) < (b.0, b.1)) {
+                best = Some((at, *id, name));
+            }
+        }
+        best.map(|(_, _, name)| name)
+    }
+
+    /// How many statements of `label`, with those inside its blocks, come
+    /// before the one that shows `scene`.
+    fn first_scene(&self, label: NodeId, scene: &str) -> Option<usize> {
+        let mut left: Vec<NodeId> = vec![label];
+        let mut count = 0;
+        while let Some(id) = left.pop() {
+            match &self.ast.get(id).kind {
+                NodeKind::Label { .. } if id != label => continue,
+                NodeKind::Scene { imspec: Some(spec), .. } if spec.name.join(" ").eq_ignore_ascii_case(scene) => {
+                    return Some(count)
+                }
+                _ => {}
+            }
+            count += 1;
+            for block in self.ast.child_blocks(id).into_iter().rev() {
+                left.extend(block.iter().rev());
+            }
+        }
+        None
+    }
+
+    /// The tags the script's `actor` blocks declare.
     pub fn actor_tags(&self) -> std::collections::BTreeSet<String> {
         lint::actors(&self.ast).into_keys().collect()
     }

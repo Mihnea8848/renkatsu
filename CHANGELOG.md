@@ -12,6 +12,10 @@ Koikatsu's vanilla character content, the bodies, faces, hair, clothes and acces
 
 Packages are packed as small as they can be: every file with xz at its highest setting, side by side, so a package unpacks on all cores. Unity bundles travel with their data stored plain, which packs several times smaller than the LZ4 the games ship them in, and are installed in LZ4HC blocks, which stay small on disk and load fast; each bundle is checked to hold the same objects in both forms. A package in parts is read in place, without joining the parts first. Older packages still install. Renkatsu's downloads now also carry AiComi's base-game character content, ready for AiComi cards; together with Koikatsu's it is 1.3 GB packed and 2.3 GB unpacked, and the installers unpack it.
 
+### Play the game in the viewport
+
+A project with story files in its `Story` folder gets a second Play in the top bar, marked with a controller. It plays the story in the viewport on a copy of the scene, unsaved changes included, and Stop gives the scene back as it was, with its undo history. The arrow beside it plays from the start (F5) or from where the story shows the open scene (F6). While the game plays it can be paused, stopped (Shift+F5) and started over, and every other key is the game's. The viewport's header row sets the game's size, with common screens, a phone and a size of your own, turns it on its side and mutes it. The first play of a project asks whether to trust it, as a story can run code. What a script prints, and its errors, go to the Console. Dialogue and choices show as plain boxes for now.
+
 ### Stories in their own process
 
 A second program, `renkatsu-player`, runs a project's story in a process of its own, so every run starts with a fresh Python and a script that crashes can not take the studio down. `renkatsu-player --headless --project FOLDER` tells each line with no window, and `--until LABEL` stops at a label. A project's Python runs only if it is trusted, or with `--trust-once`.

@@ -125,3 +125,29 @@ fn a_story_with_errors_says_why_over_the_link() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn a_story_starts_at_a_label_and_its_prints_come_beside_the_link() {
+    let root = project(
+        "from",
+        "label splashscreen:\n    \"Splash.\"\nlabel start:\n    \"Start.\"\nlabel later:\n    $ print(\"hello from the script\")\n    \"Later.\"\n",
+    );
+    let mut story = RemoteStory::start(player(&root, &["--host", "--trust-once", "--from", "later"])).unwrap();
+    let (mut said, mut printed) = (Vec::new(), Vec::new());
+    // The prints come on a stream of their own, so in no set order.
+    while let Some(message) = story.next_message() {
+        match message {
+            Message::Event(Event::Interact { interaction, .. }) => {
+                if let Interaction::Say { what, .. } = interaction {
+                    said.push(what);
+                }
+                story.reply(&Reply::Continue);
+            }
+            Message::Printed(line) => printed.push(line),
+            Message::Event(Event::Ended { .. }) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(said, ["Later."]);
+    assert_eq!(printed, ["hello from the script"]);
+}

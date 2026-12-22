@@ -84,3 +84,18 @@ fn a_projects_story_is_every_rks_file_under_story() {
     assert_eq!(names, ["Story/b/two.rks", "Story/one.rks"]);
     assert!(project_sources(&root.join("none")).unwrap().is_empty());
 }
+
+#[test]
+fn a_scene_is_played_from_the_label_that_opens_it_soonest() {
+    let script = Script::load(
+        [(
+            "s.rks",
+            "label start:\n    scene room\n    \"Hi.\"\n    scene great hall\n    \"Hall.\"\nlabel hall:\n    if True:\n        scene great hall\n    \"Hall again.\"\n",
+        )],
+        &Registry::renkatsu(),
+    );
+    assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
+    assert_eq!(script.label_showing("room"), Some("start"));
+    assert_eq!(script.label_showing("great hall"), Some("hall"));
+    assert_eq!(script.label_showing("garden"), None);
+}

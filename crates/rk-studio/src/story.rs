@@ -86,6 +86,26 @@ fn fov_of(focal_length: f32) -> f32 {
 pub struct StoryView {
     /// The scene file the story opened, by its path.
     scene: Option<Option<String>>,
+    /// The story plays as a game does; else its stage is held still, for
+    /// a picture of it.
+    game: Option<Playing>,
+}
+
+/// What a view that plays keeps.
+struct Playing {
+    /// The scene open in the editor, by its path and as it is there: its
+    /// changes play too, saved or not.
+    edited: (String, Scene),
+    /// The path of the scene on show.
+    shown: String,
+    /// The scene's sequence while no part of its Timeline plays.
+    rest: crate::sequence::Sequence,
+    timeline: Option<rk_script::stage::TimelinePlay>,
+    /// Where the part that plays ends, in seconds, unless it repeats.
+    end: Option<f32>,
+    /// The animation the story gave each character, and the clock it
+    /// started at.
+    began: BTreeMap<String, (String, f32)>,
 }
 
 /// Finds an object by name, among those `pick` accepts.
@@ -112,11 +132,84 @@ fn slot_index(slot: &str) -> Option<usize> {
 }
 
 impl StoryView {
+    /// A view of a game that plays in the studio, which starts on the
+    /// scene open there, `scene` at the path `edited`.
+    pub fn playing(st: &mut State, edited: String, scene: Scene) -> StoryView {
+        let rest = st.show_story_scene(scene.clone(), true);
+        StoryView {
+            scene: None,
+            game: Some(Playing {
+                shown: edited.clone(),
+                edited: (edited, scene),
+                rest,
+                timeline: None,
+                end: None,
+                began: BTreeMap::new(),
+            }),
+        }
+    }
+
+    /// The path of the scene on show in a game.
+    pub fn shown(&self) -> &str {
+        self.game.as_ref().map_or("", |g| &g.shown)
+    }
+
+    /// Whether the scene on show is the one open in the editor.
+    pub fn shows_edited(&self) -> bool {
+        self.game.as_ref().is_some_and(|g| g.shown == g.edited.0)
+    }
+
+    /// Whether no part of the scene's Timeline plays or is held: the
+    /// clock runs on without an end, for the animations that repeat.
+    pub fn rests(&self) -> bool {
+        self.game.as_ref().is_some_and(|g| g.timeline.is_none())
+    }
+
+    /// Where the part of the Timeline that plays ends, in seconds.
+    pub fn end(&self) -> Option<f32> {
+        self.game.as_ref()?.end
+    }
+
+    /// Opens a scene the story names, and gives whether it is another one
+    /// than was on show.
+    fn open(&mut self, st: &mut State, rel: Option<&String>, warnings: &mut Vec<String>) -> bool {
+        let edited = self.game.as_ref().map(|g| &g.edited).filter(|e| Some(&e.0) == rel);
+        let scene = match (edited, rel) {
+            (Some((_, scene)), _) => scene.clone(),
+            (None, Some(rel)) => st.project.read_scene_at(rel).unwrap_or_else(|e| {
+                warnings.push(format!("{rel} could not be read: {e:#}"));
+                Scene::new()
+            }),
+            (None, None) => Scene::new(),
+        };
+        let Some(game) = self.game.as_mut() else {
+            st.open_story_scene(scene);
+            return true;
+        };
+        let rel = rel.cloned().unwrap_or_default();
+        let same = game.shown == rel;
+        game.rest = st.show_story_scene(scene, same);
+        game.shown = rel;
+        game.timeline = None;
+        game.end = None;
+        game.began.clear();
+        !same
+    }
+
     /// Shows `stage` on the studio's scene. `actors` are the tags the
     /// script declares: their characters show only while on stage. Gives
-    /// what could not be shown, such as a camera the scene lacks.
-    pub fn apply(&mut self, st: &mut State, stage: &Stage, actors: &BTreeSet<String>) -> Vec<String> {
+    /// what could not be shown, such as a camera the scene lacks. An
+    /// animation or a part of the Timeline that `commands` start starts
+    /// over, though it is the one that played already.
+    pub fn apply(
+        &mut self,
+        st: &mut State,
+        stage: &Stage,
+        actors: &BTreeSet<String>,
+        commands: &[rk_script::Command],
+    ) -> Shown {
         let mut warnings = Vec::new();
+        let (mut opened, mut changed) = (false, false);
         let names = scene_names(&st.project);
         let wanted = stage.scene.as_ref().and_then(|s| {
             if s.ends_with(".rkscene") {
@@ -132,17 +225,8 @@ impl StoryView {
         // Before the story's first `scene`, the open scene stays; a 2D
         // image's `scene` leaves it under the picture.
         if wanted.is_some() && self.scene.as_ref() != Some(&wanted) {
-            let scene = match &wanted {
-                Some(rel) => match st.project.read_scene_at(rel) {
-                    Ok(scene) => scene,
-                    Err(e) => {
-                        warnings.push(format!("{rel} could not be read: {e:#}"));
-                        Scene::new()
-                    }
-                },
-                None => Scene::new(),
-            };
-            st.open_story_scene(scene);
+            changed = self.open(st, wanted.as_ref(), &mut warnings);
+            opened = true;
             self.scene = Some(wanted);
         }
 
@@ -163,13 +247,53 @@ impl StoryView {
                     *now = o.clone();
                 }
             }
-            scene.sequence = saved.sequence.clone();
+            scene.sequence = match &self.game {
+                Some(game) if stage.timeline.is_none() => game.rest.clone(),
+                _ => saved.sequence.clone(),
+            };
         });
 
         self.characters(st, stage, actors, &mut warnings);
+        self.start_animations(st, stage, commands);
         self.world(st, stage, &mut warnings);
-        self.timeline(st, stage, &mut warnings);
-        warnings
+        if opened && self.game.is_some() && stage.shot.as_ref().is_none_or(|s| s.camera.is_none()) {
+            first_view(st);
+        }
+        let again =
+            started(commands).any(|(name, _)| matches!(name, "timeline play" | "timeline loop" | "timeline seek"));
+        self.timeline(st, stage, again, &mut warnings);
+        Shown { warnings, changed }
+    }
+
+    /// In a game, an animation the story gives a character starts when it
+    /// is given, on the clock that runs on.
+    fn start_animations(&mut self, st: &mut State, stage: &Stage, commands: &[rk_script::Command]) {
+        let Some(game) = self.game.as_mut() else { return };
+        let clock = if game.timeline.is_some() && stage.timeline.is_none() {
+            0.0
+        } else {
+            st.clock
+        };
+        game.began
+            .retain(|tag, _| stage.characters.iter().any(|c| c.tag == *tag && c.animation.is_some()));
+        for on in &stage.characters {
+            let Some(a) = &on.animation else { continue };
+            let again = started(commands).any(|(name, tag)| name == "animate" && tag == Some(on.tag.as_str()));
+            let began = game.began.entry(on.tag.clone()).or_default();
+            if again || began.0 != a.name || began.1 > clock {
+                *began = (a.name.clone(), clock);
+            }
+            let start = began.1;
+            let id = find(st.doc.scene(), &on.tag, is_character);
+            if let (Some(id), None) = (id, &stage.timeline) {
+                st.doc.change_now(|scene| {
+                    if let Some(card) = scene.sequence.track_mut(id, &on.tag).cards.first_mut() {
+                        card.start = start;
+                        card.group = None;
+                    }
+                });
+            }
+        }
     }
 
     fn characters(&self, st: &mut State, stage: &Stage, actors: &BTreeSet<String>, warnings: &mut Vec<String>) {
@@ -219,6 +343,7 @@ impl StoryView {
                 item.map(|i| {
                     let mut r = i.reference();
                     r.speed *= a.speed as f32;
+                    r.clip.force_loop |= a.looping;
                     r
                 })
             });
@@ -387,7 +512,25 @@ impl StoryView {
         }
     }
 
-    fn timeline(&self, st: &mut State, stage: &Stage, warnings: &mut Vec<String>) {
+    fn timeline(&mut self, st: &mut State, stage: &Stage, again: bool, warnings: &mut Vec<String>) {
+        // A game's Timeline plays on from line to line until the story
+        // says something else of it.
+        let mut goes_on = false;
+        if let Some(game) = self.game.as_mut() {
+            goes_on = game.timeline == stage.timeline && !(again && stage.timeline.is_some());
+            if !goes_on {
+                game.timeline = stage.timeline.clone();
+                game.end = None;
+            }
+            if stage.timeline.is_none() {
+                if !goes_on {
+                    st.clock = 0.0;
+                }
+                st.playback = Playback::Playing;
+                st.loop_sequence = false;
+                return;
+            }
+        }
         let Some(t) = &stage.timeline else {
             st.playback = Playback::Stopped;
             st.clock = 0.0;
@@ -398,6 +541,10 @@ impl StoryView {
         let frame_of = |name: &str| sequence.markers.iter().find(|m| m.name == name).map(|m| m.frame);
         let Some(from) = frame_of(&t.section) else {
             warnings.push(format!("The Timeline has no marker named '{}'.", t.section));
+            // A story that waits for its end goes on.
+            if let Some(game) = self.game.as_mut() {
+                game.end = Some(st.clock);
+            }
             return;
         };
         // The section ends at its `to`, or at the next marker, or at the
@@ -416,10 +563,53 @@ impl StoryView {
             st.doc
                 .change_now(|scene| scene.sequence.loop_range = Some([from, end_frame]));
         }
+        if goes_on {
+            return;
+        }
+        if let Some(game) = self.game.as_mut() {
+            game.end = (t.playing && !t.looping).then_some(end_frame as f32 / fps);
+        }
         // Playing starts the section; held shows its end at once.
         let at = if t.playing { from } else { end_frame };
         crate::timeline::go_to(st, at as f32 / fps);
         st.playback = if t.playing { Playback::Playing } else { Playback::Paused };
+    }
+}
+
+/// The names of the statements among commands, with the character each is
+/// about.
+fn started(commands: &[rk_script::Command]) -> impl Iterator<Item = (&str, Option<&str>)> {
+    commands.iter().filter_map(|c| match c {
+        rk_script::Command::Statement { name, values, .. } => Some((name.as_str(), values["tag"].as_str())),
+        rk_script::Command::Say { .. } => None,
+    })
+}
+
+/// What came of showing a stage.
+pub struct Shown {
+    /// What could not be shown.
+    pub warnings: Vec<String>,
+    /// Another scene is on show, and builds.
+    pub changed: bool,
+}
+
+/// The view a scene opens with in a game when the story names no camera:
+/// its first camera's, or else the one the scene is first seen from.
+fn first_view(st: &mut State) {
+    let scene = st.doc.scene();
+    let camera = scene.objects().iter().find_map(|o| match &o.content {
+        Content::Camera { focal_length, .. } => Some(camera_at(scene.world(o.id), fov_of(*focal_length))),
+        _ => None,
+    });
+    let Some(live) = st.live.as_mut() else { return };
+    match camera {
+        Some(camera) => live.place_camera(&camera),
+        // Not framed yet: the scene's first character will be.
+        None if !live.framed() => {}
+        None => {
+            let (home, _) = live.cam.home();
+            live.place_camera(&home.camera());
+        }
     }
 }
 
@@ -575,7 +765,7 @@ impl StoryRun {
             Phase::Done => return true,
             Phase::Next => match self.story.next_message() {
                 Some(Message::Event(Event::Interact { stage, interaction, .. })) => {
-                    for w in self.view.apply(st, &stage, &self.actors) {
+                    for w in self.view.apply(st, &stage, &self.actors, &[]).warnings {
                         self.log.push(format!("warning: {w}"));
                     }
                     (self.line, self.reply) = crate::player::tell(&interaction);
@@ -584,6 +774,7 @@ impl StoryRun {
                 Some(Message::Event(Event::Ended { .. })) | None => return self.finish("ended"),
                 Some(Message::Event(Event::Failed { error, .. })) => return self.finish(&format!("failed: {error}")),
                 Some(Message::Error(why)) => return self.finish(&format!("failed: {why}")),
+                Some(Message::Printed(line)) => self.log.push(format!("printed: {line}")),
                 Some(Message::Event(_)) => {}
             },
             Phase::Settle(_) if building => {}
@@ -674,7 +865,7 @@ mod tests {
             ..Default::default()
         };
         let mut view = StoryView::default();
-        assert_eq!(view.apply(&mut st, &stage, &actors), Vec::<String>::new());
+        assert_eq!(view.apply(&mut st, &stage, &actors, &[]).warnings, Vec::<String>::new());
         let scene = st.doc.scene();
         let o = scene.get(chan).unwrap();
         assert!(o.visible);
@@ -700,7 +891,7 @@ mod tests {
         // Off stage, an actor hides; what the stage no longer says is back
         // as saved.
         let empty = Stage::default();
-        view.apply(&mut st, &empty, &actors);
+        view.apply(&mut st, &empty, &actors, &[]);
         let scene = st.doc.scene();
         let o = scene.get(chan).unwrap();
         assert!(!o.visible);
@@ -728,7 +919,9 @@ mod tests {
             doors: BTreeMap::from([("Gate".into(), true)]),
             ..Default::default()
         };
-        let warnings = StoryView::default().apply(&mut st, &stage, &BTreeSet::new());
+        let warnings = StoryView::default()
+            .apply(&mut st, &stage, &BTreeSet::new(), &[])
+            .warnings;
         assert_eq!(
             warnings,
             [
@@ -747,5 +940,51 @@ mod tests {
     #[test]
     fn a_full_frame_lens_of_35_mm_sees_about_38_degrees() {
         assert!((fov_of(35.0) - 37.85).abs() < 0.01, "{}", fov_of(35.0));
+    }
+
+    #[test]
+    fn in_a_game_the_timeline_plays_on_from_line_to_line() {
+        let (mut st, _, _) = studio();
+        let marker = |name: &str, frame| crate::sequence::Marker {
+            name: name.into(),
+            frame,
+            kind: Default::default(),
+        };
+        let mut scene = st.doc.scene().clone();
+        scene.sequence.markers = vec![marker("enter", 30), marker("kiss", 90)];
+        let mut view = StoryView::playing(&mut st, "Scenes/A.rkscene".into(), scene);
+        let none = BTreeSet::new();
+        assert!(view.rests() && view.shows_edited());
+        assert_eq!(st.playback, Playback::Playing);
+        // With no Timeline the clock runs on under the lines.
+        st.clock = 7.0;
+        view.apply(&mut st, &Stage::default(), &none, &[]);
+        assert_eq!(st.clock, 7.0);
+        let stage = Stage {
+            timeline: Some(rk_script::stage::TimelinePlay {
+                section: "enter".into(),
+                to: None,
+                looping: false,
+                playing: true,
+            }),
+            ..Default::default()
+        };
+        let play = [rk_script::Command::Statement {
+            id: Default::default(),
+            name: "timeline play".into(),
+            line: String::new(),
+            values: Default::default(),
+        }];
+        view.apply(&mut st, &stage, &none, &play);
+        assert_eq!((st.clock, view.end(), view.rests()), (1.0, Some(3.0), false));
+        st.clock = 2.0;
+        view.apply(&mut st, &stage, &none, &[]);
+        assert_eq!(st.clock, 2.0);
+        // Played again, it starts over; and with none the scene rests.
+        view.apply(&mut st, &stage, &none, &play);
+        assert_eq!(st.clock, 1.0);
+        view.apply(&mut st, &Stage::default(), &none, &[]);
+        assert_eq!((st.clock, st.playback), (0.0, Playback::Playing));
+        assert!(view.rests());
     }
 }

@@ -25,6 +25,9 @@ pub enum Message {
     Event(Event),
     /// The story could not start, or the host stopped: why.
     Error(String),
+    /// A line the script printed, or Python's own words. The host's
+    /// standard error brings these, not the link.
+    Printed(String),
 }
 
 /// Writes `message` as a line, and sends it at once.
@@ -70,11 +73,25 @@ impl RemoteStory {
     /// Starts `command`, which runs [`serve`] on its standard input and
     /// output.
     pub fn start(mut command: std::process::Command) -> io::Result<RemoteStory> {
-        command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         let mut child = command.spawn()?;
         let input = child.stdin.take();
         let output = child.stdout.take().expect("the output was piped");
+        let errors = child.stderr.take().expect("the errors were piped");
         let (sender, messages) = channel();
+        let prints = sender.clone();
+        std::thread::Builder::new().name("story prints".into()).spawn(move || {
+            for line in BufReader::new(errors).split(b'\n') {
+                let Ok(line) = line else { break };
+                let line = String::from_utf8_lossy(&line).trim_end().to_owned();
+                if prints.send(Message::Printed(line)).is_err() {
+                    break;
+                }
+            }
+        })?;
         std::thread::Builder::new().name("story link".into()).spawn(move || {
             let mut over = false;
             for line in BufReader::new(output).lines() {
@@ -96,7 +113,8 @@ impl RemoteStory {
         Ok(RemoteStory { child, input, messages })
     }
 
-    /// The next message, waiting for it. None once the story is over.
+    /// The next message, waiting for it. None once the story is over and
+    /// its process has stopped.
     pub fn next_message(&self) -> Option<Message> {
         self.messages.recv().ok()
     }
@@ -134,6 +152,21 @@ impl Drop for RemoteStory {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Whether a project has any story file, without reading them.
+pub fn has_story(project: &Path) -> bool {
+    fn any(dir: &Path) -> bool {
+        std::fs::read_dir(dir).into_iter().flatten().flatten().any(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                any(&path)
+            } else {
+                path.extension().is_some_and(|e| e.eq_ignore_ascii_case("rks"))
+            }
+        })
+    }
+    any(&project.join("Story"))
 }
 
 /// A project's story files: every `.rks` under `Story/`, by its name in

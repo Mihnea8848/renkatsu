@@ -20,6 +20,7 @@ mod content_panel;
 mod cues;
 mod design;
 mod dialogs;
+mod game;
 mod game_voices;
 mod gizmo;
 mod gizmo_pass;
@@ -131,6 +132,18 @@ struct Cli {
     /// The folder `--story` saves its pictures and its log in.
     #[arg(long, hide = true)]
     story_shots: Option<PathBuf>,
+    /// Play the project's game with no one there, saving a picture of the
+    /// window at each thing it waits for and once it is over, then quit.
+    /// Menus take their first choice. Each `--click` goes in place of an
+    /// answer.
+    #[arg(long, hide = true)]
+    game_shots: Option<PathBuf>,
+    /// With `--game-shots`: play from the open scene.
+    #[arg(long, hide = true, requires = "game_shots")]
+    game_here: bool,
+    /// The size a game plays at in the viewport; 0x0 fills it.
+    #[arg(long, hide = true)]
+    game_size: Option<String>,
     /// Save a picture of the window here after a few frames, then quit.
     #[arg(long)]
     screenshot: Option<PathBuf>,
@@ -554,6 +567,8 @@ struct Studio {
     /// The selected character's clip is to be baked once she is built.
     bake_pending: bool,
     screenshot: Option<PathBuf>,
+    /// The game `--game-shots` plays.
+    game_run: Option<game::Run>,
     /// A story run by `--story`.
     story: Option<story::StoryRun>,
     clicks: Vec<Click>,
@@ -758,7 +773,13 @@ impl Studio {
         state.settings.show_inputs |= cli.show_inputs;
         state.shortcuts_open = cli.shortcuts;
         state.about_open = cli.about;
-        state.scripted = cli.screenshot.is_some() || cli.story.is_some();
+        state.scripted = cli.screenshot.is_some() || cli.story.is_some() || cli.game_shots.is_some();
+        if let Some(text) = &cli.game_size {
+            state.settings.game_size = text
+                .split_once('x')
+                .and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))
+                .context("--game-size must look like 1920x1080")?;
+        }
         if !state.scripted {
             state.audio = rk_audio::Engine::new(state.settings.audio_device.clone());
         }
@@ -1204,6 +1225,13 @@ impl Studio {
             bottom,
             bake_pending,
             screenshot: cli.screenshot.clone(),
+            game_run: match &cli.game_shots {
+                Some(dir) => {
+                    let clicks = cli.click.iter().map(|c| c.at).collect();
+                    Some(game::Run::new(dir.clone(), cli.game_here, clicks)?)
+                }
+                None => None,
+            },
             story,
             clicks: cli.click.clone(),
             type_text: cli.type_text.clone(),
@@ -1317,6 +1345,9 @@ impl eframe::App for Studio {
         if self.screenshot.is_some() {
             self.scripted_pointer(raw_input);
         }
+        if let Some(run) = self.game_run.as_mut() {
+            run.input(raw_input);
+        }
         voices::swallow_outside(&mut self.state, egui::Popup::is_any_open(ctx), raw_input);
         timeline::sound::swallow_outside(&mut self.state, egui::Popup::is_any_open(ctx), raw_input);
     }
@@ -1376,6 +1407,7 @@ impl eframe::App for Studio {
         }
         if !compact {
             keymap::handle(ctx, &mut self.state);
+            game::frame(ctx, &mut self.state);
         }
         let t = k.t;
 
@@ -1599,6 +1631,11 @@ impl eframe::App for Studio {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
+        if let Some(run) = self.game_run.as_mut() {
+            if self.frames > 60 && run.frame(&mut self.state, ctx) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
         if let Some(path) = self.screenshot.clone() {
             if self.frames == 5 + (self.clicks.len() as u32 + 1) * CLICK_FRAMES + self.keys.len() as u32 {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
@@ -1647,7 +1684,7 @@ impl Studio {
         }
         bar("status", k.d.status_height).show(ui, |ui| chrome::status_bar(ui, &k, &mut self.state));
         chrome::window_edges(ui.ctx(), &k);
-        if k.d.overlays == Overlays::Header && !self.state.overlays_hidden {
+        if k.d.overlays == Overlays::Header && !self.state.overlays_hidden && self.state.game.is_none() {
             egui::Panel::left("rail")
                 .exact_size(chrome::window_rail_width(&k, &self.state))
                 .resizable(false)
