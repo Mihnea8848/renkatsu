@@ -762,6 +762,39 @@ impl Index {
         idx
     }
 
+    /// Adds the bundles inside mod archives (zip files), each answering to
+    /// its path in the archive, after what has that path already. An
+    /// archive that cannot be read is left out.
+    pub fn add_archives(&mut self, archives: &[PathBuf]) {
+        for file in archives {
+            let zip = std::fs::File::open(file)
+                .ok()
+                .and_then(|f| zip::ZipArchive::new(std::io::BufReader::new(f)).ok());
+            let Some(zip) = zip else {
+                self.skipped
+                    .push((file.display().to_string(), "not a readable archive".to_owned()));
+                continue;
+            };
+            let mod_idx = self.mods.len() as u32;
+            let mut any = false;
+            let names = zip.file_names().flatten().map(|n| n.into_owned());
+            for name in names.filter(|n| n.to_lowercase().ends_with(".unity3d")) {
+                any = true;
+                self.bundles.entry(norm(&name)).or_default().push(BundleLoc {
+                    mod_idx: Some(mod_idx),
+                    root: 0,
+                    path: name,
+                });
+            }
+            if any {
+                self.mods.push(ModInfo {
+                    path: file.to_string_lossy().into_owned(),
+                    ..ModInfo::default()
+                });
+            }
+        }
+    }
+
     /// The game's bundles and zipmods, from its cache where they did not
     /// change.
     fn scan_game(cfg: &Config) -> Result<Cache> {

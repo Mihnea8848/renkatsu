@@ -683,6 +683,19 @@ impl Game {
         }
     }
 
+    /// The same with mod archives behind the bundles (see
+    /// `Index::add_archives`).
+    pub fn of_bundles_and_mods(bundles: &[(String, std::path::PathBuf)], mods: &[std::path::PathBuf]) -> Self {
+        let mut index = Index::of_bundles(bundles);
+        index.add_archives(mods);
+        let index = Arc::new(index);
+        let items = crate::items::ItemDb::build(&index);
+        Self {
+            assets: Assets::new(index),
+            items,
+        }
+    }
+
     /// Opens the game, the packages and the folders of mods that
     /// `sources` names.
     pub fn open_sources(sources: &crate::index::Sources) -> Result<Self> {

@@ -112,7 +112,12 @@ impl Install {
         let mut bundles = Vec::new();
         bundles_below(&lib, &lib, &mut bundles);
         bundles.sort();
-        let game = Game::of_bundles(&bundles);
+        // The game's mods: archives of bundles and item data, kept in a
+        // folder of their own.
+        let mut mods = Vec::new();
+        rk_core::walk_files(&dir.join("sardines"), "stp", &mut mods);
+        mods.sort();
+        let game = Game::of_bundles_and_mods(&bundles, &mods);
         let mut lists = lists::Lists::default();
         let mut list_bundles: Vec<&String> = bundles
             .iter()

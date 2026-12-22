@@ -33,6 +33,19 @@ pub enum AicomiCmd {
         /// Print every item instead of only the first few.
         #[arg(long)]
         all: bool,
+        /// Only these categories, by number. May be given several times.
+        #[arg(long)]
+        category: Vec<i32>,
+        /// Only these items, by id. May be given several times.
+        #[arg(long)]
+        id: Vec<i32>,
+        /// A folder to draw each item into by itself, as
+        /// `<category>-<id>.png`.
+        #[arg(long)]
+        draw: Option<PathBuf>,
+        /// The time in seconds the materials that move are at.
+        #[arg(long, default_value_t = 0.0)]
+        clock: f32,
     },
     /// Build a card's character and compare its bones with the capture
     /// plugin's dump of the game's (`<name>.shapes.json`, `card_bones`).
@@ -73,7 +86,13 @@ pub fn run(cmd: AicomiCmd) -> Result<()> {
     let install = open()?;
     match cmd {
         AicomiCmd::Materials { card, dump } => materials(&install, &card, &dump)?,
-        AicomiCmd::Items { all } => items(&install, all),
+        AicomiCmd::Items {
+            all,
+            category,
+            id,
+            draw,
+            clock,
+        } => items(&install, all, &category, &id, draw.as_deref(), clock)?,
         AicomiCmd::List { category } => {
             let rows = install.lists.categories.get(&category).context("no such category")?;
             let mut ids: Vec<_> = rows.keys().copied().collect();
@@ -407,7 +426,21 @@ fn floats<const N: usize>(v: &serde_json::Value) -> Option<[f32; N]> {
 }
 
 /// Loads every item of the lists and prints what is missing for them.
-fn items(install: &Install, all: bool) {
+fn items(
+    install: &Install,
+    all: bool,
+    only: &[i32],
+    only_ids: &[i32],
+    draw: Option<&std::path::Path>,
+    clock: f32,
+) -> Result<()> {
+    let mut renderer = match draw {
+        Some(dir) => {
+            std::fs::create_dir_all(dir)?;
+            Some(rk_render::Renderer::new()?)
+        }
+        None => None,
+    };
     use rk_chara::aicomi::lists::key;
     use rk_chara::scene::{Part, Scene};
     use std::collections::BTreeMap;
@@ -415,10 +448,11 @@ fn items(install: &Install, all: bool) {
     let mut drawn: BTreeMap<String, usize> = BTreeMap::new();
     let mut count = 0;
     let mut categories: Vec<i32> = (100..=130).filter(|c| *c != 120).chain([425]).collect();
-    categories.retain(|c| install.lists.categories.contains_key(c));
+    categories.retain(|c| install.lists.categories.contains_key(c) && (only.is_empty() || only.contains(c)));
     for category in categories {
         let rows = &install.lists.categories[&category];
         let mut ids: Vec<_> = rows.keys().copied().collect();
+        ids.retain(|id| only_ids.is_empty() || only_ids.contains(id));
         ids.sort();
         for id in ids {
             let row = &rows[&id];
@@ -453,6 +487,22 @@ fn items(install: &Install, all: bool) {
             for note in notes {
                 found.entry(note).or_default().push(format!("{category}/{id} {name}"));
             }
+            if let (Some(dir), Some(renderer)) = (draw, renderer.as_mut()) {
+                let draws = scene.pose();
+                let (min, max) = rk_render::bounds(&draws);
+                if min.x > max.x {
+                    continue;
+                }
+                let size = 600u32;
+                let env = rk_render::Environment {
+                    pipeline: rk_render::Pipeline::Arp,
+                    clock,
+                    ..Default::default()
+                };
+                let camera = rk_render::Camera::frame(min, max, 1.0, 20.0);
+                let pixels = renderer.render(&draws, &camera, &env, size, size, crate::render::BACKGROUND)?;
+                rk_render::save_png(&dir.join(format!("{category}-{id}.png")), size, size, &pixels)?;
+            }
         }
     }
     println!("{count} items; materials by shader and keywords:");
@@ -465,6 +515,7 @@ fn items(install: &Install, all: bool) {
         let names: Vec<_> = items.iter().take(shown).map(String::as_str).collect();
         println!("{:4}  {note}: {}", items.len(), names.join(", "));
     }
+    Ok(())
 }
 
 /// The screen effects a capture was drawn with, as the game's volumes
