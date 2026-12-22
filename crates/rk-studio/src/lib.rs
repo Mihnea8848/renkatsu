@@ -45,6 +45,7 @@ mod packages;
 mod pair_drop;
 mod panels;
 pub mod player;
+mod popup;
 mod poses;
 mod preferences;
 mod profile;
@@ -72,6 +73,7 @@ mod viewport;
 mod voices;
 mod wear;
 mod widgets;
+mod window;
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
@@ -773,6 +775,8 @@ impl Studio {
         state.settings = settings;
         state.keys = keymap::Keymap::with(&state.settings.keys);
         state.settings.show_inputs |= cli.show_inputs;
+        // Pictures of a game are of the one in the viewport.
+        state.settings.game_window &= cli.game_shots.is_none();
         state.shortcuts_open = cli.shortcuts;
         state.about_open = cli.about;
         state.scripted = cli.screenshot.is_some() || cli.story.is_some() || cli.game_shots.is_some();
@@ -1329,6 +1333,7 @@ fn fonts() -> egui::FontDefinitions {
 
 impl eframe::App for Studio {
     fn on_exit(&mut self) {
+        popup::close(&mut self.state, true);
         if self.screenshot.is_none() {
             if let Err(e) = panels::save_layout(&self.dock) {
                 eprintln!("The layout could not be kept: {e:#}");
@@ -1410,6 +1415,7 @@ impl eframe::App for Studio {
         if !compact {
             keymap::handle(ctx, &mut self.state);
             game::frame(ctx, &mut self.state);
+            popup::frame(&mut self.state);
         }
         let t = k.t;
 
@@ -1613,7 +1619,8 @@ impl eframe::App for Studio {
         }
         // A voice moves the mouth and goes on through its play list.
         let speaking = self.state.voices.busy(&self.state.audio);
-        if self.state.settings.frame_rate.continuous()
+        // While the game has a window of its own, the graphics card is its.
+        if self.state.settings.frame_rate.continuous() && self.state.popup.is_none()
             || speaking
             || self.state.live.as_ref().is_some_and(live::Live::settling)
         {

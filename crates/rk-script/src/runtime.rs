@@ -271,6 +271,10 @@ pub struct StoryOptions {
     /// The game's name and version, for `config.name` and `config.version`.
     pub name: String,
     pub version: String,
+    /// The game has a window of its own, which can fill the screen, and
+    /// whether it does until the player chooses.
+    pub window: bool,
+    pub fullscreen: bool,
     /// What a new game opens with. One that starts at `from` opens with
     /// nothing.
     pub opening: Opening,
@@ -787,6 +791,7 @@ fn story_thread(
     let (theme, accent, touch) = (options.theme.clone(), options.accent.clone(), options.small_touch);
     let (speed, volumes) = (options.text_speed, options.volumes);
     let (name, version) = (options.name.clone(), options.version.clone());
+    let fullscreen = options.window.then_some(options.fullscreen);
     let printing = match options.print_to_stderr {
         true => runner.renpy_call("_print_to_stderr", vec![]),
         false => Ok(()),
@@ -797,7 +802,7 @@ fn story_thread(
         .and_then(|()| runner.renpy_call_with("_set_scenes", |py| PyTuple::new(py, [scenes])))
         .and_then(|()| {
             runner.renpy_call_with("_setup", |py| {
-                (root, theme, accent, touch, speed, volumes, name, version).into_pyobject(py)
+                (root, theme, accent, touch, speed, volumes, name, version, fullscreen).into_pyobject(py)
             })
         })
         .and_then(|()| runner.builtin())

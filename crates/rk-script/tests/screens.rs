@@ -1144,3 +1144,58 @@ fn the_players_settings_are_kept() {
     let p = Playing::with(&muted, options);
     assert_eq!((p.ui.volumes.voices, p.ui.volumes.sounds), (0.0, 0.5));
 }
+
+#[test]
+fn a_game_in_its_own_window_fills_the_screen_and_asks_before_it_closes() {
+    let (_, mut options) = saving("window");
+    options.persistent = Some(options.saves.as_ref().unwrap().join("persistent"));
+    // In the viewport the choice is there, and takes no clicks.
+    let mut p = Playing::with(MENU, options.clone());
+    assert_eq!(p.ui.fullscreen, None);
+    assert!(!p.ui.keys.iter().any(|k| k.key == "quit"));
+    p.quick("gear-six");
+    assert!(p.ui.texts().contains(&"Full screen") && p.button("Full screen").is_none());
+
+    options.window = true;
+    options.fullscreen = true;
+    let mut p = Playing::with(MENU, game(&options));
+    assert_eq!(p.ui.fullscreen, Some(true));
+    p.key("toggle_fullscreen");
+    assert_eq!(p.ui.fullscreen, Some(false));
+    p.click("New game");
+    p.key("quit");
+    assert!(p.screens().contains(&"confirm"));
+    p.click("No");
+    p.quick("gear-six");
+    p.key("quit");
+    let yes = p.button("Yes").unwrap();
+    p.story.reply(Reply::Act {
+        action: yes,
+        value: None,
+    });
+    assert_eq!(p.end(), Ending::Quit);
+    // The next time as the player left it, and nothing to lose yet.
+    let mut p = Playing::with(MENU, game(&options));
+    assert_eq!(p.ui.fullscreen, Some(false));
+    let quit = p.ui.keys.iter().find(|k| k.key == "quit").unwrap().action;
+    p.story.reply(Reply::Act {
+        action: quit,
+        value: None,
+    });
+    assert_eq!(p.end(), Ending::Quit);
+}
+
+#[test]
+fn a_game_saves_on_its_first_line() {
+    let (_, options) = saving("first-line");
+    let mut p = Playing::with(MENU, game(&options));
+    p.click("New game");
+    let first = p.ui.texts().join("|");
+    p.story.reply(Reply::Save);
+    let Some(Event::Saved(Ok(save))) = p.story.next_event() else {
+        panic!("no save")
+    };
+    let script = script(&[("Story/start.rks", MENU)]);
+    let loaded = Story::load(Arc::new(script), &save, &Trusted::assume("tests"), options);
+    assert_eq!(Playing::wait(loaded.unwrap()).ui.texts().join("|"), first);
+}

@@ -1073,6 +1073,7 @@ def build(context):
     size = [float(config.screen_width), float(config.screen_height)]
     volume = context.store.preferences.volume
     return json.dumps({"size": size, "screens": screens, "keys": keys, "menu": held(),
+                       "fullscreen": bool(context.store.preferences.fullscreen) if context.window else None,
                        "main_menu": bool(context.store.__dict__.get("main_menu")),
                        "volumes": {"music": volume("music"), "sounds": volume("sfx"), "voices": volume("voice")}},
                       allow_nan=False)
@@ -1088,18 +1089,22 @@ def held():
 def keymap(context):
     """What the keys no screen takes do, by Ren'Py's names for them."""
 
-    if context.menu is not None:
-        return [("game_menu", _rk_ui.Return())]
-    if context.store.__dict__.get("main_menu"):
-        return []
-    skip = _rk_ui.Skip()
     files = sys.modules["_rk_files"]
+    # The window's own: its close button, and filling the screen.
+    window = [("quit", files.Quit()), ("toggle_fullscreen", _rk_ui.Preference("display", "toggle"))]
+    if not context.window:
+        window = []
+    if context.menu is not None:
+        return window + [("game_menu", _rk_ui.Return())]
+    if context.store.__dict__.get("main_menu"):
+        return window
+    skip = _rk_ui.Skip()
     has = getattr(context.store.config, "has_quicksave", True)
 
     def quick(action):
         return action if has and action.get_sensitive() else None
 
-    return [
+    return window + [
         ("rollback", _rk_ui.Rollback()), ("rollforward", _rk_ui.RollForward()), ("toggle_skip", skip),
         ("skip", _rk_ui.HoldSkip(True) if skip.get_sensitive() else None),
         ("stop_skipping", _rk_ui.HoldSkip(False) if context.skipping else None), ("game_menu", _rk_ui.ShowMenu()),

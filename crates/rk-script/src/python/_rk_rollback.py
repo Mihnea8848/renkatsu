@@ -629,6 +629,9 @@ class RollbackLog(object):
         if purge:
             self.rollback_block = 0
             del self.log[:]
+            # The next statement begins an entry, so that a save made at the
+            # first interaction after this has a place to go on from.
+            self.did_interaction = True
 
     def can_rollback(self):
         return self.rollback_limit > 0

@@ -66,6 +66,8 @@ class _Context(object):
         self.image_files = None
         # How many times a screen was shown.
         self.serial = 0
+        # The game has a window of its own, which can fill the screen.
+        self.window = False
         # The game menu: its screens, in place of the game's own while it
         # is open.
         self.menu = None
@@ -627,7 +629,7 @@ def is_seen(ever=True):
     return _context().seen
 
 
-def _setup(root, theme, accent, tall, text_speed, volumes, name, version):
+def _setup(root, theme, accent, tall, text_speed, volumes, name, version, fullscreen):
     """What the host tells the story before its scripts run."""
 
     context = _context()
@@ -639,6 +641,8 @@ def _setup(root, theme, accent, tall, text_speed, volumes, name, version):
     context.store.config.version = version
     preferences = context.store.preferences
     preferences.text_cps = text_speed
+    context.window = fullscreen is not None
+    preferences.fullscreen = bool(fullscreen)
     if volumes is not None:
         preferences.volumes.update(zip(("music", "sfx", "voice"), (v / 100.0 for v in volumes)))
     if tall:

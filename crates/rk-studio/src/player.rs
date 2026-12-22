@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! `renkatsu-player`, the game. For now it runs a project's story for the
-//! studio, which shows it (`--host`), or with no window and no one to
-//! answer, telling each line (`--headless`). Each run is a process of its
-//! own, so it starts with a fresh Python.
+//! `renkatsu-player`, the game. It plays a project in a window of its own
+//! (`crate::window`), runs its story for a window that shows it
+//! (`--host`), or tells each line with no window and no one to answer
+//! (`--headless`). Each story is a process of its own, so it starts with a
+//! fresh Python.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -15,6 +16,7 @@ use rk_script::{
     Event, Interaction, Message, Opening, Registry, Reply, Script, Story, StoryOptions, TrustList, Trusted,
 };
 
+use crate::game::Entry;
 use crate::project::Project;
 
 #[derive(Parser, Debug)]
@@ -60,6 +62,35 @@ struct Cli {
     /// Go on from this save.
     #[arg(long, value_name = "FILE", conflicts_with = "from")]
     load: Option<PathBuf>,
+    /// The game shows in a window of its own, which can fill the screen.
+    #[arg(long, requires = "host")]
+    window: bool,
+    /// The window's size in pixels, such as 1280x720, in place of the
+    /// project's.
+    #[arg(long, value_name = "SIZE", value_parser = size, conflicts_with_all = ["host", "headless"])]
+    size: Option<[u32; 2]>,
+    /// The studio opened the window: it holds and closes it on standard
+    /// input, and reads its Console's lines on standard output.
+    #[arg(long, hide = true)]
+    studio: bool,
+    /// The scene open in the studio, and the file that has it as it is
+    /// there, changes not saved among it.
+    #[arg(long, hide = true, requires = "scene_copy")]
+    scene: Option<String>,
+    #[arg(long, hide = true, requires = "scene")]
+    scene_copy: Option<PathBuf>,
+    /// Play with no one there: save a picture of each thing the story
+    /// waits for in this folder, clicking at these points in turn.
+    #[arg(long, hide = true, value_name = "DIR")]
+    game_shots: Option<PathBuf>,
+    #[arg(long, hide = true, value_parser = crate::parse_click, requires = "game_shots")]
+    click: Vec<crate::Click>,
+}
+
+fn size(text: &str) -> Result<[u32; 2], String> {
+    text.split_once('x')
+        .and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))
+        .ok_or_else(|| "a size looks like 1280x720".to_owned())
 }
 
 /// The program that runs a story, beside the one running now.
@@ -71,10 +102,18 @@ pub fn program() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(name))
 }
 
-/// A command that runs the project at `root` for the studio (`--host`).
+/// A command that runs the project at `root` for the window that shows it
+/// (`--host`).
 pub fn host(root: &Path) -> std::process::Command {
+    let mut command = command(root);
+    command.arg("--host");
+    command
+}
+
+/// A command that plays the project at `root` in a window of its own.
+pub fn command(root: &Path) -> std::process::Command {
     let mut command = std::process::Command::new(program());
-    command.arg("--host").arg("--project").arg(root);
+    command.arg("--project").arg(root);
     // Windows would open a console for it.
     #[cfg(windows)]
     {
@@ -92,6 +131,9 @@ pub fn trust_file() -> Option<PathBuf> {
 
 pub fn main() -> Result<()> {
     let cli = Cli::parse();
+    if !cli.host && !cli.headless {
+        return window(cli);
+    }
     let story = match start(&cli) {
         Ok(story) => story,
         Err(e) if cli.host => {
@@ -104,11 +146,34 @@ pub fn main() -> Result<()> {
     if cli.host {
         rk_script::remote::serve(&story, std::io::stdin().lock(), std::io::stdout().lock())?;
         Ok(())
-    } else if cli.headless {
-        headless(&story, cli.until.as_deref())
     } else {
-        anyhow::bail!("the player's own window comes later: run it with --host or --headless")
+        headless(&story, cli.until.as_deref())
     }
+}
+
+/// Plays the project in a window of its own.
+fn window(cli: Cli) -> Result<()> {
+    if cli.script.is_some() {
+        anyhow::bail!("--script needs --headless");
+    }
+    let entry = match (cli.load, cli.from) {
+        (Some(file), _) => Entry::Save(file),
+        (None, Some(label)) => Entry::Label(label),
+        (None, None) if cli.again => Entry::MainMenu,
+        (None, None) => Entry::Start,
+    };
+    crate::window::run(crate::window::Options {
+        project: cli.project,
+        scene: cli.scene.zip(cli.scene_copy),
+        entry,
+        once: cli.trust_once,
+        saves: cli.saves,
+        size: cli.size,
+        studio: cli.studio,
+        shots: cli
+            .game_shots
+            .map(|dir| (dir, cli.click.iter().map(|c| (c.at, c.right)).collect())),
+    })
 }
 
 fn start(cli: &Cli) -> Result<Story> {
@@ -151,6 +216,8 @@ fn start(cli: &Cli) -> Result<Story> {
         volumes: Some(project.file.game.volumes),
         name: project.file.name.clone(),
         version: project.file.game.version.clone(),
+        window: cli.window,
+        fullscreen: project.file.game.fullscreen,
         opening: match (cli.menu, cli.again) {
             (false, _) => Opening::Story,
             (true, false) => Opening::Game,

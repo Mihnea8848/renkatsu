@@ -2569,6 +2569,8 @@ pub struct Live {
     /// The first framing was looked at against the map's walls and
     /// furniture: it is turned to see past them once.
     pub view_checked: bool,
+    /// The way the camera faces before anything is framed.
+    first_orbit: Orbit,
     /// The colour tables of Studio's colour filters, once they were looked
     /// for in the game; empty when the game has none.
     filters: Option<Filters>,
@@ -2644,6 +2646,7 @@ impl Live {
             uploads_left: 0,
             target: None,
             cam: ViewCamera::new(Orbit::from_camera(&empty), None),
+            first_orbit: Orbit::from_camera(&empty),
             hold_camera: false,
             outline: None,
             gizmo: GizmoPass::new(&render_state.device),
@@ -4396,6 +4399,23 @@ impl Live {
         self.cam.glide_time = glide;
         self.framed = true;
         self.view_checked = true;
+    }
+
+    /// Frames the scene's first character as a scene that is just opened
+    /// does, at once, or as soon as one is built.
+    pub fn frame_first(&mut self, scene: &Scene) {
+        let actor = |id| self.actors.iter().find(|a| a.id == id);
+        let subject = scene.objects().iter().find_map(|o| actor(o.id)).map(|a| a.subject());
+        let mut home = self.first_orbit;
+        if let Some(subject) = subject {
+            home.target = subject.center;
+            home.distance = subject.distance;
+        }
+        let glide = std::mem::replace(&mut self.cam.glide_time, 0.0);
+        self.cam.rehome(home, subject);
+        self.cam.glide_time = glide;
+        self.framed = subject.is_some();
+        self.view_checked = false;
     }
 
     /// Gives the view back a camera it had, with its focus and its way

@@ -698,6 +698,23 @@ def ToggleMute(mixer):
     return _Toggle(_MixerPlace("mute", _mixers(mixer)))
 
 
+class _Shown(Action):
+    """A choice that is not the player's here: its button takes no clicks."""
+
+    def __init__(self, place, value):
+        self.place = place
+        self.value = value
+
+    def __call__(self):
+        return None
+
+    def get_selected(self):
+        return self.place.get() == self.value
+
+    def get_sensitive(self):
+        return False
+
+
 class _Cycle(Action):
     def __init__(self, place, values, reverse=False, loop=True):
         self.place = place
@@ -1026,6 +1043,8 @@ def Preference(name, value=None, range=None):
     name = name.lower()
     if name in _SWITCHES:
         field, values = _SWITCHES[name]
+        if name == "display" and not _context().window:
+            return _Shown(_PreferencePlace(field), values.get(value, True))
         if value == "toggle":
             on, *_, off = values.values()
             return _Toggle(_PreferencePlace(field), on, off)

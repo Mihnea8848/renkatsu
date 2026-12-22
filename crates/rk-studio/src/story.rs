@@ -608,7 +608,8 @@ pub struct Shown {
 }
 
 /// The view a scene opens with in a game when the story names no camera:
-/// its first camera's, or else the one the scene is first seen from.
+/// its first camera's, or else one that frames its first character,
+/// wherever the editor looked from.
 fn first_view(st: &mut State) {
     let scene = st.doc.scene();
     let camera = scene.objects().iter().find_map(|o| match &o.content {
@@ -618,12 +619,7 @@ fn first_view(st: &mut State) {
     let Some(live) = st.live.as_mut() else { return };
     match camera {
         Some(camera) => live.place_camera(&camera),
-        // Not framed yet: the scene's first character will be.
-        None if !live.framed() => {}
-        None => {
-            let (home, _) = live.cam.home();
-            live.place_camera(&home.camera());
-        }
+        None => live.frame_first(scene),
     }
 }
 

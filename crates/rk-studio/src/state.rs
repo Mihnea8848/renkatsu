@@ -423,9 +423,14 @@ pub struct State {
     pub games: Games,
     /// The game, while it plays in the viewport.
     pub game: Option<crate::game::Game>,
+    /// The game's own window, while it is open.
+    pub popup: Option<crate::popup::Popup>,
+    /// This is that window: the game is all there is.
+    pub own_window: bool,
     /// Whether the project at a path has a story, and when that was seen.
     pub story_seen: Option<(PathBuf, f64, bool)>,
-    /// Where the saves of games go in place of the data folder.
+    /// The folder of the game's saves, in place of its own in the data
+    /// folder.
     pub saves_in: Option<PathBuf>,
     /// The work that runs off the window's thread.
     pub jobs: Jobs,
@@ -1087,6 +1092,8 @@ impl State {
             doc: Document::new(scene),
             games: Games::default(),
             game: None,
+            popup: None,
+            own_window: false,
             story_seen: None,
             saves_in: None,
             jobs: Jobs::default(),
@@ -2965,7 +2972,13 @@ impl State {
         let live = self.live.as_mut().expect("looked at above");
         live.view_checked = true;
         if let Some(orbit) = turned {
+            // A game does not show the camera on its way there.
+            let glide = live.cam.glide_time;
+            if self.game.is_some() {
+                live.cam.glide_time = 0.0;
+            }
             live.cam.rehome(orbit, focus);
+            live.cam.glide_time = glide;
         }
     }
 

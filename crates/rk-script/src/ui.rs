@@ -25,6 +25,9 @@ pub struct Ui {
     pub main_menu: bool,
     /// How loud the player wants the game.
     pub volumes: Volumes,
+    /// Whether the game fills the screen; none where it has no window of
+    /// its own.
+    pub fullscreen: Option<bool>,
 }
 
 /// The player's volumes, from 0 to 1.

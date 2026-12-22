@@ -845,7 +845,7 @@ impl Project {
     }
 
     /// Writes a scene to a file, and its sequence beside it.
-    fn write_scene(&self, path: &Path, scene: &Scene) -> Result<()> {
+    pub(crate) fn write_scene(&self, path: &Path, scene: &Scene) -> Result<()> {
         let written = scene.for_file();
         let kept = written.sequence.clone();
         let text = toml::to_string(&SceneFile {

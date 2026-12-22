@@ -281,7 +281,7 @@ pub fn menu_row(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Pane
         scene.disable();
     }
     play_group(&mut scene, k, st, rect.center());
-    let story = game || crate::game::has_story(st, ui.input(|i| i.time));
+    let story = crate::game::playing(st) || crate::game::has_story(st, ui.input(|i| i.time));
     if story {
         crate::game::bar(ui, k, st, rect.center());
     }
@@ -1113,7 +1113,7 @@ pub fn status_bar(ui: &mut Ui, k: &Look, st: &mut State) {
     let (tool_glyph, tool, _) = TOOLS[st.tool];
     glyph(p, k, Pos2::new(rect.left() + 17.0, y), tool_glyph, 13.0, t.text);
     let mut x = small(rect.left() + 29.0, Align2::LEFT_CENTER, tool, t.text).right();
-    let game = st.game.as_ref().map(crate::game::Game::paused);
+    let game = crate::game::playing(st).then(|| crate::game::paused(st));
     if game.is_some() || st.playback != Playback::Stopped {
         let text = match (game, st.playback) {
             (Some(false), _) => "Game playing",

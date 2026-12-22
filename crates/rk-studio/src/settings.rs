@@ -159,6 +159,9 @@ pub struct Settings {
     /// The size last typed in.
     #[serde(default = "game_size")]
     pub game_custom: [u32; 2],
+    /// Play game opens a window of its own, not the viewport.
+    #[serde(default)]
+    pub game_window: bool,
     /// A game played in the studio is heard.
     #[serde(default = "yes")]
     pub game_sound: bool,
@@ -191,6 +194,7 @@ impl Default for Settings {
             audio_device: None,
             game_size: game_size(),
             game_custom: game_size(),
+            game_window: false,
             game_sound: true,
         }
     }
@@ -296,6 +300,7 @@ mod tests {
             audio_device: Some("alsa:pipewire".to_owned()),
             game_size: [1080, 2340],
             game_custom: [800, 600],
+            game_window: true,
             game_sound: false,
         };
         s.opened_at(

@@ -618,6 +618,8 @@ screen preferences():
             use setting(_("Voices"), Preference("voice volume"))
             use setting(_("Text speed"), Preference("text speed"))
             use setting(_("Auto-play delay"), FieldValue(preferences, "afm_time", 29, offset=1, style="slider"))
+            if not gui.small:
+                use setting_switch(_("Full screen"), Preference("display", "toggle"))
             use setting_switch(_("Skip unread text"), Preference("skip", "toggle"))
             use setting_switch(_("Keep skipping after choices"), Preference("after choices", "toggle"))
 
@@ -630,7 +632,7 @@ screen setting(title, setting_value):
 screen setting_switch(title, setting_action):
     button:
         action setting_action
-        text title
+        text title style "setting_switch_text"
         window:
             style "setting_switch"
             window style "setting_knob"
@@ -639,12 +641,12 @@ style setting_vbox:
     align (0.5, 0.5)
     xfill True
     xmaximum 1060
-    spacing (10 if gui.boxed else 14)
+    spacing (14 if gui.small else 10 if gui.boxed else 12)
 
 style setting_window is default:
     background ("#e9e9e9" if gui.boxed and gui.light else gui.soft_color)
     xfill True
-    ysize (110 if gui.small else 76 if gui.boxed else 80)
+    ysize (110 if gui.small else 70 if gui.boxed else 74)
     left_padding (24 if gui.boxed else 36)
     right_padding 24
     rounded (4 if gui.boxed else 40)
@@ -655,6 +657,9 @@ style setting_button is setting_window:
 style setting_text is default:
     yalign 0.5
     size gui.interface_text_size
+
+style setting_switch_text is setting_text:
+    insensitive_color gui.muted_color
 
 style setting_slider is slider:
     align (1.0, 0.5)

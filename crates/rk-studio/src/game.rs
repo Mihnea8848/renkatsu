@@ -82,12 +82,27 @@ pub struct Game {
     volumes: rk_script::ui::Volumes,
     /// The main menu comes next: it starts as a game does.
     menu_next: bool,
+    /// It goes on in a window of its own once the story gave a save.
+    leaves: bool,
     /// A scene builds: nothing shows until it is there.
     building: bool,
     /// A menu was open as the frame began: a click only closes it.
     menu: bool,
     /// What was said to be wrong already.
     told: BTreeSet<String>,
+}
+
+/// Where a game begins.
+#[derive(Clone, Debug)]
+pub enum Entry {
+    /// As its player starts it, with the main menu.
+    Start,
+    /// At a label of the story, with no main menu.
+    Label(String),
+    /// The main menu, as the player comes back to it.
+    MainMenu,
+    /// From a save.
+    Save(std::path::PathBuf),
 }
 
 /// The sizes the size menu lists, and what they are.
@@ -378,7 +393,7 @@ fn label_here(st: &State, script: &Script) -> Option<String> {
 
 /// Says why the game does not play, and opens the Console, which tells
 /// more.
-fn fail(st: &mut State, why: &str) {
+pub fn fail(st: &mut State, why: &str) {
     st.log.error(why);
     st.say(why.lines().next().unwrap_or_default());
     st.console_asked |= !st.console_open;
@@ -388,7 +403,7 @@ fn fail(st: &mut State, why: &str) {
 /// where it shows the open scene (`here`). Asks first whether to trust a
 /// project not played before, as its story runs Python.
 pub fn start(st: &mut State, here: bool) {
-    if st.project.is_none() || st.game.is_some() || st.modal.is_some() {
+    if st.project.is_none() || playing(st) || st.modal.is_some() {
         return;
     }
     let root = st.project.root.clone();
@@ -420,22 +435,50 @@ pub fn trust(st: &mut State, here: bool) {
     }
 }
 
-/// Starts the game, for a project that is trusted, or with `once` for this
-/// run alone.
+/// Starts the game where the user plays it, in the viewport or in a window
+/// of its own, for a project that is trusted, or with `once` for this run
+/// alone.
 pub fn launch(st: &mut State, here: bool, once: bool) {
+    let Some(entry) = entry(st, here) else { return };
+    if st.settings.game_window {
+        return crate::popup::open(st, entry, once, None);
+    }
+    launch_at(st, entry, once);
+}
+
+/// Where the game begins, from its start or at the open scene. None, and
+/// told why, for a story that can not play.
+fn entry(st: &mut State, here: bool) -> Option<Entry> {
+    let script = read(st)?;
+    if !here {
+        return Some(Entry::Start);
+    }
+    let label = label_here(st, &script);
+    if label.is_none() {
+        st.say("The story does not use this scene");
+    }
+    label.map(Entry::Label)
+}
+
+/// Starts the game in this window.
+pub fn launch_at(st: &mut State, entry: Entry, once: bool) {
     let Some(script) = read(st) else { return };
-    let from = match here {
-        true => match label_here(st, &script) {
-            Some(label) => Some(label),
-            None => return st.say("The story does not use this scene"),
-        },
-        false => None,
-    };
     let mut command = player(st, once);
-    match &from {
-        Some(label) => command.arg("--from").arg(label),
-        None => command.arg("--menu"),
-    };
+    match &entry {
+        Entry::Start => {
+            command.arg("--menu");
+        }
+        Entry::MainMenu => {
+            command.args(["--menu", "--again"]);
+        }
+        Entry::Label(label) => {
+            command.arg("--from").arg(label);
+        }
+        Entry::Save(file) => {
+            command.arg("--load").arg(file);
+        }
+    }
+    let here = matches!(entry, Entry::Label(_));
     let story = match RemoteStory::start(command) {
         Ok(story) => story,
         Err(e) => {
@@ -455,6 +498,9 @@ fn player(st: &State, once: bool) -> std::process::Command {
     if let Some(folder) = saves(st) {
         command.arg("--saves").arg(folder);
     }
+    if st.own_window {
+        command.arg("--window");
+    }
     // Upright, as a phone is held.
     let [width, height] = st.settings.game_size;
     if height > width {
@@ -466,8 +512,45 @@ fn player(st: &State, once: bool) -> std::process::Command {
 /// The folder of the player's saves.
 fn saves(st: &State) -> Option<std::path::PathBuf> {
     let folder = crate::project::folder_name(&st.project.file.game.save_folder);
-    let all = || Some(rk_core::data_dir()?.join("saves"));
-    Some(st.saves_in.clone().or_else(all)?.join(folder))
+    let own = || Some(rk_core::data_dir()?.join("saves").join(folder));
+    st.saves_in.clone().or_else(own)
+}
+
+/// Whether a game plays, in the viewport or in a window of its own.
+pub fn playing(st: &State) -> bool {
+    st.game.is_some() || st.popup.is_some()
+}
+
+/// Whether the game that plays is paused.
+pub fn paused(st: &State) -> bool {
+    st.game.as_ref().is_some_and(Game::paused) || st.popup.as_ref().is_some_and(|p| p.paused)
+}
+
+/// Does what the game gave a key, by its name. False if it gave it none.
+pub fn press(st: &mut State, name: &str) -> bool {
+    let Some(game) = st.game.as_mut() else { return false };
+    let waiting = game.waiting.as_ref().filter(|w| !w.answered);
+    let key = waiting.and_then(|w| w.ui.keys.iter().find(|k| k.key == name));
+    let Some(action) = key.map(|k| k.action) else {
+        return false;
+    };
+    game.answer(Reply::Act { action, value: None });
+    true
+}
+
+/// Quits as the game's own Quit does, which may ask first. False when the
+/// window is to close at once: the game asks already, or can not.
+pub fn quit(st: &mut State) -> bool {
+    let asks = |g: &Game| {
+        let screens = g.waiting.as_ref().map(|w| &w.ui.screens);
+        g.paused() || screens.is_some_and(|s| s.iter().any(|s| s.name == "confirm"))
+    };
+    !st.game.as_ref().is_some_and(asks) && press(st, "quit")
+}
+
+/// Whether the player wants the game to fill the screen, once it says.
+pub fn fullscreen(st: &State) -> Option<bool> {
+    st.game.as_ref()?.waiting.as_ref()?.ui.fullscreen
 }
 
 /// Puts what is edited aside and shows the game `story` runs.
@@ -498,6 +581,7 @@ fn begin(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, here: boo
         loading: None,
         volumes: Default::default(),
         menu_next: false,
+        leaves: false,
         pictures: Vec::new(),
         view,
         actors,
@@ -514,8 +598,38 @@ fn begin(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, here: boo
     });
 }
 
+/// Moves the game that plays in the viewport to a window of its own, where
+/// it goes on from the same place.
+fn pop_out(st: &mut State) {
+    if paused(st) {
+        pause(st);
+    }
+    let Some(game) = st.game.as_mut() else { return };
+    let Some(waiting) = &game.waiting else { return };
+    // The main menu has nothing to save.
+    if waiting.ui.main_menu {
+        return leave(st, Entry::MainMenu);
+    }
+    if !std::mem::replace(&mut game.leaves, true) {
+        game.story.reply(&Reply::Save);
+    }
+}
+
+/// Goes on in a window, at the size the game has in the viewport.
+fn leave(st: &mut State, entry: Entry) {
+    let Some(game) = st.game.take() else { return };
+    let (here, once) = (game.here, game.once);
+    game.finish(st, false);
+    let size = Some(st.settings.game_size).filter(|s| *s != FILL);
+    crate::popup::open(st, entry, once, size);
+    if let Some(popup) = st.popup.as_mut() {
+        popup.here = here;
+    }
+}
+
 /// Stops the game and goes back to what was being edited.
 pub fn stop(st: &mut State, wait: bool) {
+    crate::popup::close(st, wait);
     if let Some(game) = st.game.take() {
         game.finish(st, wait);
     }
@@ -524,14 +638,27 @@ pub fn stop(st: &mut State, wait: bool) {
 /// Starts the game over from where it was started, with the story as its
 /// files are now.
 fn restart(st: &mut State) {
+    if let Some(popup) = &st.popup {
+        let (here, once, size) = (popup.here, popup.once, popup.size);
+        crate::popup::close(st, true);
+        if let Some(entry) = entry(st, here) {
+            crate::popup::open(st, entry, once, size);
+        }
+        return;
+    }
     let Some(game) = st.game.take() else { return };
     let (here, once) = (game.here, game.once);
     game.finish(st, false);
-    launch(st, here, once);
+    if let Some(entry) = entry(st, here) {
+        launch_at(st, entry, once);
+    }
 }
 
 /// Holds the game's time, or lets it go on.
-fn pause(st: &mut State) {
+pub fn pause(st: &mut State) {
+    if let Some(popup) = st.popup.as_mut() {
+        return popup.pause();
+    }
     let Some(game) = st.game.as_mut() else { return };
     match game.paused.take() {
         Some(playback) => st.playback = playback,
@@ -624,6 +751,24 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                     answered: false,
                 });
             }
+            Message::Event(Event::Saved(saved)) if game.leaves => match saved {
+                Ok(save) => {
+                    st.game = Some(game);
+                    // The window keeps a copy of its own.
+                    let file = std::env::temp_dir().join(format!("renkatsu-game-{}.rksave", std::process::id()));
+                    match std::fs::write(&file, save) {
+                        Ok(()) => leave(st, Entry::Save(file.clone())),
+                        Err(e) => fail(st, &format!("The game could not move to a window: {e}")),
+                    }
+                    let _ = std::fs::remove_file(&file);
+                    return;
+                }
+                Err(e) => {
+                    game.leaves = false;
+                    st.log.error(format!("The game could not move to a window: {e}"));
+                    st.say("The game could not move to a window");
+                }
+            },
             Message::Event(Event::Picture { file, size }) => game.pictures.push((file, size, false)),
             Message::Event(Event::Load { file }) => game.load(st, &file),
             Message::Event(Event::Ended { how, .. }) => {
@@ -687,8 +832,7 @@ pub fn bar(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
         }
         resp
     };
-    let playing = st.game.is_some();
-    let paused = st.game.as_ref().is_some_and(Game::paused);
+    let (playing, paused) = (playing(st), paused(st));
     let tip = match (playing, paused) {
         (false, _) => st.keys.tip("Play game", Action::PlayGame),
         (true, false) => "Pause game".to_owned(),
@@ -754,6 +898,13 @@ pub fn bar(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
         ) {
             from = Some(true);
         }
+        ui.separator();
+        for (window, text) in [(false, "In the viewport"), (true, "In a window")] {
+            if widgets::check_item(ui, k, st.settings.game_window == window, text, "").clicked() {
+                st.settings.game_window = window;
+                st.settings_changed = true;
+            }
+        }
     });
     if let Some(here) = from {
         stop(st, false);
@@ -801,6 +952,12 @@ fn header(ui: &mut Ui, k: &Look, st: &mut State, bar: Rect) {
         st.settings_changed = true;
     }
     bar_divider(&mut right, k);
+    if icon_button(&mut right, k, icon::ARROW_SQUARE_OUT, false)
+        .on_hover_text("Move to a window")
+        .clicked()
+    {
+        return pop_out(st);
+    }
     let size = st.settings.game_size;
     let turned = [size[1], size[0]];
     if icon_button(&mut right, k, icon::DEVICE_ROTATE, false)
@@ -871,9 +1028,23 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, bar: Option<Rect>) {
         bar
     });
     header(ui, k, st, bar);
+    let size = st.settings.game_size;
+    picture(ui, k, st, full, fit(full.shrink(2.0), size));
+    ui.painter()
+        .rect_stroke(full, 0.0, Stroke::new(2.0, k.t.accent), StrokeKind::Inside);
+}
+
+/// The game over a whole window.
+pub fn fill(ui: &mut Ui, k: &Look, st: &mut State) {
+    let full = ui.available_rect_before_wrap();
+    picture(ui, k, st, full, full);
+}
+
+/// The scene in `screen`, which is in `full`, with the game's screens over
+/// it.
+fn picture(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, screen: Rect) {
     ui.painter().rect_filled(full, 0.0, Color32::BLACK);
     let area = ui.interact(full, ui.id().with("game screen"), Sense::CLICK | Sense::DRAG);
-    let screen = fit(full.shrink(2.0), st.settings.game_size);
     if let Some(live) = st.live.as_mut() {
         live.smooth_edges = st.settings.smooth_edges;
         live.outline = None;
@@ -903,8 +1074,6 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, bar: Option<Rect>) {
         }
         st.game = Some(game);
     }
-    ui.painter()
-        .rect_stroke(full, 0.0, Stroke::new(2.0, k.t.accent), StrokeKind::Inside);
 }
 
 /// The game's screens over the picture, and the player's answers. Clicks
@@ -971,6 +1140,13 @@ impl Run {
             count: 0,
             over: false,
         })
+    }
+
+    /// For a game that was started.
+    pub fn playing(dir: std::path::PathBuf, clicks: Vec<(Pos2, bool)>) -> std::io::Result<Run> {
+        let mut run = Run::new(dir, false, clicks)?;
+        run.started = true;
+        Ok(run)
     }
 
     /// Puts the next key or click among the window's input, in place of what the
@@ -1041,7 +1217,7 @@ impl Run {
             self.next = keys.iter().flat_map(|k| [press(*k, false), press(*k, true)]).collect();
             return false;
         }
-        self.over = st.game.is_none();
+        self.over = !playing(st);
         let ready = match &st.game {
             Some(game) => !game.building && game.screens.still() && game.waiting.as_ref().is_some_and(|w| !w.answered),
             None => !st.live.as_ref().is_some_and(|live| live.building()),
@@ -1107,6 +1283,41 @@ mod tests {
         assert!(!st.dirty());
         stop(&mut st, true);
         assert!(!st.dirty());
+    }
+
+    #[test]
+    fn a_window_that_closes_asks_first_where_the_game_can() {
+        let mut st = state();
+        assert!(!quit(&mut st));
+        game(&mut st);
+        // Before the story shows anything there is no one to ask.
+        assert!(!quit(&mut st));
+        let waits = |st: &mut State, screen: &str| {
+            let mut ui = rk_script::ui::Ui::default();
+            ui.keys = vec![rk_script::ui::KeyAction {
+                key: "quit".into(),
+                action: 3,
+            }];
+            ui.screens = vec![rk_script::ui::Screen {
+                name: screen.into(),
+                ..Default::default()
+            }];
+            let game = st.game.as_mut().unwrap();
+            game.waiting = Some(Waiting {
+                interaction: Interaction::Screen { name: screen.into() },
+                ui: Box::new(ui),
+                seconds: 0.0,
+                advance: None,
+                still: 0.0,
+                answered: false,
+            });
+        };
+        waits(&mut st, "say");
+        assert!(quit(&mut st));
+        // Closed again while it asks, it closes.
+        waits(&mut st, "confirm");
+        assert!(!quit(&mut st));
+        stop(&mut st, true);
     }
 
     #[test]
