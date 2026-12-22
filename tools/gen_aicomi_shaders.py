@@ -231,10 +231,10 @@ GLOBALS = {
     "_ProjectionParams": "vec4<f32>(1.0, 0.01, 1000.0, 0.001)",
     # A perspective camera.
     "unity_OrthoParams": "vec4<f32>(0.0)",
-    "_AdditionalLightsCount": "vec4<f32>(0.0)",
-    "unity_LightData": "vec4<f32>(0.0, 0.0, 1.0, 0.0)",
+    "_AdditionalLightsCount": "vec4<f32>(8.0, 0.0, 0.0, 0.0)",
+    "unity_LightData": "vec4<f32>(0.0, g.lamp_info.x, 1.0, 0.0)",
     "unity_LightIndices": "vec4<f32>(0.0)",
-    "unity_RenderingLayer": "vec4<f32>(0.0)",
+    "unity_RenderingLayer": "vec4<f32>(1.0)",
     "unity_WorldTransformParams": "vec4<f32>(0.0, 0.0, 0.0, 1.0)",
     "_MainLightShadowParams": "vec4<f32>(1.0, 0.0, 0.0, 0.0)",
     "_GlossyEnvironmentColor": "vec4<f32>(0.0)",
@@ -244,7 +244,8 @@ PER_DRAW = {
     4: "ac_world_to_object(0)", 5: "ac_world_to_object(1)", 6: "ac_world_to_object(2)", 7: "ac_world_to_object(3)",
     0: "ac_object_to_world(0)", 1: "ac_object_to_world(1)", 2: "ac_object_to_world(2)", 3: "ac_object_to_world(3)",
     9: "vec4<f32>(0.0, 0.0, 0.0, 1.0)",
-    11: "vec4<f32>(0.0, 0.0, 1.0, 0.0)",
+    10: "vec4<f32>(1.0)",
+    11: "vec4<f32>(0.0, g.lamp_info.x, 1.0, 0.0)",
     25: "ac_sh(0)", 26: "ac_sh(1)", 27: "ac_sh(2)", 28: "ac_sh(3)", 29: "ac_sh(4)", 30: "ac_sh(5)", 31: "ac_sh(6)",
 }
 MATRIX_ROWS = {"unity_MatrixV": "ac_view_col", "unity_MatrixVP": "ac_view_proj_col"}
@@ -454,6 +455,10 @@ class Gen:
             idx = self.read_int_comp(reg, c)
             if name == "UnityPerDraw":
                 return f"ac_per_draw({idx} + {base})"
+            if name == "AdditionalLights":
+                return f"ac_add_light(i, {idx}, {base})"
+            if name == "LightShadows":
+                return f"ac_add_shadow({idx}, {base})"
             return "vec4<f32>(0.0)"
         k = int(op.index)
         if name == "UnityPerMaterial":

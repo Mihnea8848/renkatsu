@@ -2170,7 +2170,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     // 710: movc r10.z, r10.w, l(1.00000000e+00), r10.z
     r10.z = select(r10.z, 1.0, (r10i.w != i32(0i)));
     // 711: mul r10.z, r10.z, cb2[11].z
-    r10.z = r10.z * vec4<f32>(0.0, 0.0, 1.0, 0.0).z;
+    r10.z = r10.z * vec4<f32>(0.0, g.lamp_info.x, 1.0, 0.0).z;
     // 712: sample_indexable(texture2d) r8.w, r8.w, t11.xzwy, s11
     let t423 = textureSampleLevel(lamp_tex, ramp_samp, vec2<f32>(bitcast<f32>(r8i.w), bitcast<f32>(r8i.w)), 0.0).y;
     r8i.w = bitcast<i32>(t423);
@@ -2179,7 +2179,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r0i.x = bitcast<i32>(t424.x);
     r0i.y = bitcast<i32>(t424.y);
     // 714: min r10.w, cb0[11].x, cb2[11].y
-    let t425 = min(vec4<f32>(0.0).x, vec4<f32>(0.0, 0.0, 1.0, 0.0).y);
+    let t425 = min(vec4<f32>(8.0, 0.0, 0.0, 0.0).x, vec4<f32>(0.0, g.lamp_info.x, 1.0, 0.0).y);
     r10i.w = bitcast<i32>(t425);
     // 715: ftoi r10.w, r10.w
     r10i.w = i32(bitcast<f32>(r10i.w));
@@ -2220,7 +2220,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
         // 727: ftoi r13.x, r13.x
         r13i.x = i32(bitcast<f32>(r13i.x));
         // 728: mad r13.yzw, -v2.xxyz, cb1[r13.x + 0].w, cb1[r13.x + 0].xxyz
-        let t431 = (-v2.xyz) * vec4<f32>(0.0).www + vec4<f32>(0.0).xyz;
+        let t431 = (-v2.xyz) * ac_add_light(i, r13i.x, 0).www + ac_add_light(i, r13i.x, 0).xyz;
         r13i.y = bitcast<i32>(t431.x);
         r13i.z = bitcast<i32>(t431.y);
         r13i.w = bitcast<i32>(t431.z);
@@ -2242,7 +2242,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
         let t436 = 1.0 / bitcast<f32>(r14i.w);
         r15i.w = bitcast<i32>(t436);
         // 734: mul r14.w, r14.w, cb1[r13.x + 512].x
-        let t437 = bitcast<f32>(r14i.w) * vec4<f32>(0.0).x;
+        let t437 = bitcast<f32>(r14i.w) * ac_add_light(i, r13i.x, 512).x;
         r14i.w = bitcast<i32>(t437);
         // 735: mad r14.w, -r14.w, r14.w, l(1.00000000e+00)
         let t438 = (-bitcast<f32>(r14i.w)) * bitcast<f32>(r14i.w) + 1.0;
@@ -2257,10 +2257,10 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
         let t441 = bitcast<f32>(r14i.w) * bitcast<f32>(r15i.w);
         r14i.w = bitcast<i32>(t441);
         // 739: dp3 r15.w, cb1[r13.x + 768].xyzx, r13.yzwy
-        let t442 = dot(vec4<f32>(0.0).xyz, vec3<f32>(bitcast<f32>(r13i.y), bitcast<f32>(r13i.z), bitcast<f32>(r13i.w)));
+        let t442 = dot(ac_add_light(i, r13i.x, 768).xyz, vec3<f32>(bitcast<f32>(r13i.y), bitcast<f32>(r13i.z), bitcast<f32>(r13i.w)));
         r15i.w = bitcast<i32>(t442);
         // 740: mad_sat r15.w, r15.w, cb1[r13.x + 512].z, cb1[r13.x + 512].w
-        let t443 = saturate(bitcast<f32>(r15i.w) * vec4<f32>(0.0).z + vec4<f32>(0.0).w);
+        let t443 = saturate(bitcast<f32>(r15i.w) * ac_add_light(i, r13i.x, 512).z + ac_add_light(i, r13i.x, 512).w);
         r15i.w = bitcast<i32>(t443);
         // 741: mul r15.w, r15.w, r15.w
         let t444 = bitcast<f32>(r15i.w) * bitcast<f32>(r15i.w);
@@ -2269,13 +2269,13 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
         let t445 = bitcast<f32>(r14i.w) * bitcast<f32>(r15i.w);
         r14i.w = bitcast<i32>(t445);
         // 743: ftoi r15.w, cb3[r13.x + 33].w
-        r15i.w = i32(vec4<f32>(0.0).w);
+        r15i.w = i32(ac_add_shadow(r13i.x, 33).w);
         // 744: ige r16.w, r15.w, l(0)
         r16i.w = select(i32(0i), i32(-1i), r15i.w >= 0i);
         // 745: if_nz r16.w
         if (r16i.w != 0i) {
             // 746: ne r16.w, l(0.00000000e+00, 0.00000000e+00, 0.00000000e+00, 0.00000000e+00), cb3[r13.x + 33].z
-            r16i.w = select(i32(0i), i32(-1i), 0.0 != vec4<f32>(0.0).z);
+            r16i.w = select(i32(0i), i32(-1i), 0.0 != ac_add_shadow(r13i.x, 33).z);
             // 747: if_nz r16.w
             if (r16i.w != 0i) {
                 // 748: ge r18.xyz, |r13.wwzw|, |r13.yzyy|
@@ -2301,7 +2301,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
                 // 754: movc r16.w, r16.w, r18.x, r18.y
                 r16i.w = select(r18i.y, r18i.x, (r16i.w != i32(0i)));
                 // 755: round_z r18.x, cb3[r13.x + 33].w
-                let t449 = trunc(vec4<f32>(0.0).w);
+                let t449 = trunc(ac_add_shadow(r13i.x, 33).w);
                 r18i.x = bitcast<i32>(t449);
                 // 756: add r16.w, r16.w, r18.x
                 let t450 = bitcast<f32>(r16i.w) + bitcast<f32>(r18i.x);
@@ -2313,25 +2313,25 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             // 759: ishl r15.w, r15.w, l(2)
             r15i.w = r15i.w << (bitcast<u32>(2i) & u32(31u));
             // 760: mul r18.xyzw, v2.y, cb3[r15.w + 290].xyzw
-            let t451 = v2.yyyy * vec4<f32>(0.0).xyzw;
+            let t451 = v2.yyyy * ac_add_shadow(r15i.w, 290).xyzw;
             r18i.x = bitcast<i32>(t451.x);
             r18i.y = bitcast<i32>(t451.y);
             r18i.z = bitcast<i32>(t451.z);
             r18i.w = bitcast<i32>(t451.w);
             // 761: mad r18.xyzw, cb3[r15.w + 289].xyzw, v2.x, r18.xyzw
-            let t452 = vec4<f32>(0.0).xyzw * v2.xxxx + vec4<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z), bitcast<f32>(r18i.w));
+            let t452 = ac_add_shadow(r15i.w, 289).xyzw * v2.xxxx + vec4<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z), bitcast<f32>(r18i.w));
             r18i.x = bitcast<i32>(t452.x);
             r18i.y = bitcast<i32>(t452.y);
             r18i.z = bitcast<i32>(t452.z);
             r18i.w = bitcast<i32>(t452.w);
             // 762: mad r18.xyzw, cb3[r15.w + 291].xyzw, v2.z, r18.xyzw
-            let t453 = vec4<f32>(0.0).xyzw * v2.zzzz + vec4<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z), bitcast<f32>(r18i.w));
+            let t453 = ac_add_shadow(r15i.w, 291).xyzw * v2.zzzz + vec4<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z), bitcast<f32>(r18i.w));
             r18i.x = bitcast<i32>(t453.x);
             r18i.y = bitcast<i32>(t453.y);
             r18i.z = bitcast<i32>(t453.z);
             r18i.w = bitcast<i32>(t453.w);
             // 763: add r18.xyzw, r18.xyzw, cb3[r15.w + 292].xyzw
-            let t454 = vec4<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z), bitcast<f32>(r18i.w)) + vec4<f32>(0.0).xyzw;
+            let t454 = vec4<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z), bitcast<f32>(r18i.w)) + ac_add_shadow(r15i.w, 292).xyzw;
             r18i.x = bitcast<i32>(t454.x);
             r18i.y = bitcast<i32>(t454.y);
             r18i.z = bitcast<i32>(t454.z);
@@ -2345,10 +2345,10 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             let t456 = 1.0;
             r15i.w = bitcast<i32>(t456);
             // 766: add r16.w, l(1.00000000e+00), -cb3[r13.x + 33].x
-            let t457 = 1.0 + (-vec4<f32>(0.0).x);
+            let t457 = 1.0 + (-ac_add_shadow(r13i.x, 33).x);
             r16i.w = bitcast<i32>(t457);
             // 767: mad r15.w, r15.w, cb3[r13.x + 33].x, r16.w
-            let t458 = bitcast<f32>(r15i.w) * vec4<f32>(0.0).x + bitcast<f32>(r16i.w);
+            let t458 = bitcast<f32>(r15i.w) * ac_add_shadow(r13i.x, 33).x + bitcast<f32>(r16i.w);
             r15i.w = bitcast<i32>(t458);
             // 768: ge r16.w, l(0.00000000e+00), r18.z
             r16i.w = select(i32(0i), i32(-1i), 0.0 >= bitcast<f32>(r18i.z));
@@ -2371,12 +2371,12 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
         let t460 = bitcast<f32>(r11i.x) * bitcast<f32>(r16i.w) + bitcast<f32>(r15i.w);
         r15i.w = bitcast<i32>(t460);
         // 777: and r16.w, cb2[10].x, cb1[r13.x + 1280].x
-        r16i.w = bitcast<i32>(vec4<f32>(0.0).x) & bitcast<i32>(vec4<f32>(0.0).x);
+        r16i.w = bitcast<i32>(vec4<f32>(1.0).x) & bitcast<i32>(ac_add_light(i, r13i.x, 1280).x);
         // 778: mul r14.w, r14.w, r15.w
         let t461 = bitcast<f32>(r14i.w) * bitcast<f32>(r15i.w);
         r14i.w = bitcast<i32>(t461);
         // 779: mul r18.xyz, r14.w, cb1[r13.x + 256].xyzx
-        let t462 = vec3<f32>(bitcast<f32>(r14i.w), bitcast<f32>(r14i.w), bitcast<f32>(r14i.w)) * vec4<f32>(0.0).xyz;
+        let t462 = vec3<f32>(bitcast<f32>(r14i.w), bitcast<f32>(r14i.w), bitcast<f32>(r14i.w)) * ac_add_light(i, r13i.x, 256).xyz;
         r18i.x = bitcast<i32>(t462.x);
         r18i.y = bitcast<i32>(t462.y);
         r18i.z = bitcast<i32>(t462.z);
@@ -2423,7 +2423,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
         // 793: ftoi r13.w, r13.w
         r13i.w = i32(bitcast<f32>(r13i.w));
         // 794: mad r18.xyz, -v2.xyzx, cb1[r13.w + 0].w, cb1[r13.w + 0].xyzx
-        let t468 = (-v2.xyz) * vec4<f32>(0.0).www + vec4<f32>(0.0).xyz;
+        let t468 = (-v2.xyz) * ac_add_light(i, r13i.w, 0).www + ac_add_light(i, r13i.w, 0).xyz;
         r18i.x = bitcast<i32>(t468.x);
         r18i.y = bitcast<i32>(t468.y);
         r18i.z = bitcast<i32>(t468.z);
@@ -2445,7 +2445,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
         let t473 = 1.0 / bitcast<f32>(r14i.w);
         r15i.w = bitcast<i32>(t473);
         // 800: mul r14.w, r14.w, cb1[r13.w + 512].x
-        let t474 = bitcast<f32>(r14i.w) * vec4<f32>(0.0).x;
+        let t474 = bitcast<f32>(r14i.w) * ac_add_light(i, r13i.w, 512).x;
         r14i.w = bitcast<i32>(t474);
         // 801: mad r14.w, -r14.w, r14.w, l(1.00000000e+00)
         let t475 = (-bitcast<f32>(r14i.w)) * bitcast<f32>(r14i.w) + 1.0;
@@ -2460,10 +2460,10 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
         let t478 = bitcast<f32>(r14i.w) * bitcast<f32>(r15i.w);
         r14i.w = bitcast<i32>(t478);
         // 805: dp3 r15.w, cb1[r13.w + 768].xyzx, r18.xyzx
-        let t479 = dot(vec4<f32>(0.0).xyz, vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)));
+        let t479 = dot(ac_add_light(i, r13i.w, 768).xyz, vec3<f32>(bitcast<f32>(r18i.x), bitcast<f32>(r18i.y), bitcast<f32>(r18i.z)));
         r15i.w = bitcast<i32>(t479);
         // 806: mad_sat r15.w, r15.w, cb1[r13.w + 512].z, cb1[r13.w + 512].w
-        let t480 = saturate(bitcast<f32>(r15i.w) * vec4<f32>(0.0).z + vec4<f32>(0.0).w);
+        let t480 = saturate(bitcast<f32>(r15i.w) * ac_add_light(i, r13i.w, 512).z + ac_add_light(i, r13i.w, 512).w);
         r15i.w = bitcast<i32>(t480);
         // 807: mul r15.w, r15.w, r15.w
         let t481 = bitcast<f32>(r15i.w) * bitcast<f32>(r15i.w);
@@ -2472,13 +2472,13 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
         let t482 = bitcast<f32>(r14i.w) * bitcast<f32>(r15i.w);
         r14i.w = bitcast<i32>(t482);
         // 809: ftoi r15.w, cb3[r13.w + 33].w
-        r15i.w = i32(vec4<f32>(0.0).w);
+        r15i.w = i32(ac_add_shadow(r13i.w, 33).w);
         // 810: ige r16.w, r15.w, l(0)
         r16i.w = select(i32(0i), i32(-1i), r15i.w >= 0i);
         // 811: if_nz r16.w
         if (r16i.w != 0i) {
             // 812: ne r16.w, l(0.00000000e+00, 0.00000000e+00, 0.00000000e+00, 0.00000000e+00), cb3[r13.w + 33].z
-            r16i.w = select(i32(0i), i32(-1i), 0.0 != vec4<f32>(0.0).z);
+            r16i.w = select(i32(0i), i32(-1i), 0.0 != ac_add_shadow(r13i.w, 33).z);
             // 813: if_nz r16.w
             if (r16i.w != 0i) {
                 // 814: ge r19.xyz, |r18.zzyz|, |r18.xyxx|
@@ -2504,7 +2504,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
                 // 820: movc r16.w, r16.w, r19.x, r18.w
                 r16i.w = select(r18i.w, r19i.x, (r16i.w != i32(0i)));
                 // 821: round_z r18.w, cb3[r13.w + 33].w
-                let t486 = trunc(vec4<f32>(0.0).w);
+                let t486 = trunc(ac_add_shadow(r13i.w, 33).w);
                 r18i.w = bitcast<i32>(t486);
                 // 822: add r16.w, r16.w, r18.w
                 let t487 = bitcast<f32>(r16i.w) + bitcast<f32>(r18i.w);
@@ -2516,25 +2516,25 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             // 825: ishl r15.w, r15.w, l(2)
             r15i.w = r15i.w << (bitcast<u32>(2i) & u32(31u));
             // 826: mul r19.xyzw, v2.y, cb3[r15.w + 290].xyzw
-            let t488 = v2.yyyy * vec4<f32>(0.0).xyzw;
+            let t488 = v2.yyyy * ac_add_shadow(r15i.w, 290).xyzw;
             r19i.x = bitcast<i32>(t488.x);
             r19i.y = bitcast<i32>(t488.y);
             r19i.z = bitcast<i32>(t488.z);
             r19i.w = bitcast<i32>(t488.w);
             // 827: mad r19.xyzw, cb3[r15.w + 289].xyzw, v2.x, r19.xyzw
-            let t489 = vec4<f32>(0.0).xyzw * v2.xxxx + vec4<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z), bitcast<f32>(r19i.w));
+            let t489 = ac_add_shadow(r15i.w, 289).xyzw * v2.xxxx + vec4<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z), bitcast<f32>(r19i.w));
             r19i.x = bitcast<i32>(t489.x);
             r19i.y = bitcast<i32>(t489.y);
             r19i.z = bitcast<i32>(t489.z);
             r19i.w = bitcast<i32>(t489.w);
             // 828: mad r19.xyzw, cb3[r15.w + 291].xyzw, v2.z, r19.xyzw
-            let t490 = vec4<f32>(0.0).xyzw * v2.zzzz + vec4<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z), bitcast<f32>(r19i.w));
+            let t490 = ac_add_shadow(r15i.w, 291).xyzw * v2.zzzz + vec4<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z), bitcast<f32>(r19i.w));
             r19i.x = bitcast<i32>(t490.x);
             r19i.y = bitcast<i32>(t490.y);
             r19i.z = bitcast<i32>(t490.z);
             r19i.w = bitcast<i32>(t490.w);
             // 829: add r19.xyzw, r19.xyzw, cb3[r15.w + 292].xyzw
-            let t491 = vec4<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z), bitcast<f32>(r19i.w)) + vec4<f32>(0.0).xyzw;
+            let t491 = vec4<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y), bitcast<f32>(r19i.z), bitcast<f32>(r19i.w)) + ac_add_shadow(r15i.w, 292).xyzw;
             r19i.x = bitcast<i32>(t491.x);
             r19i.y = bitcast<i32>(t491.y);
             r19i.z = bitcast<i32>(t491.z);
@@ -2548,10 +2548,10 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             let t493 = 1.0;
             r15i.w = bitcast<i32>(t493);
             // 832: add r16.w, l(1.00000000e+00), -cb3[r13.w + 33].x
-            let t494 = 1.0 + (-vec4<f32>(0.0).x);
+            let t494 = 1.0 + (-ac_add_shadow(r13i.w, 33).x);
             r16i.w = bitcast<i32>(t494);
             // 833: mad r15.w, r15.w, cb3[r13.w + 33].x, r16.w
-            let t495 = bitcast<f32>(r15i.w) * vec4<f32>(0.0).x + bitcast<f32>(r16i.w);
+            let t495 = bitcast<f32>(r15i.w) * ac_add_shadow(r13i.w, 33).x + bitcast<f32>(r16i.w);
             r15i.w = bitcast<i32>(t495);
             // 834: ge r16.w, l(0.00000000e+00), r19.z
             r16i.w = select(i32(0i), i32(-1i), 0.0 >= bitcast<f32>(r19i.z));
@@ -2574,12 +2574,12 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
         let t497 = bitcast<f32>(r11i.x) * bitcast<f32>(r16i.w) + bitcast<f32>(r15i.w);
         r15i.w = bitcast<i32>(t497);
         // 843: and r16.w, cb2[10].x, cb1[r13.w + 1280].x
-        r16i.w = bitcast<i32>(vec4<f32>(0.0).x) & bitcast<i32>(vec4<f32>(0.0).x);
+        r16i.w = bitcast<i32>(vec4<f32>(1.0).x) & bitcast<i32>(ac_add_light(i, r13i.w, 1280).x);
         // 844: mul r14.w, r14.w, r15.w
         let t498 = bitcast<f32>(r14i.w) * bitcast<f32>(r15i.w);
         r14i.w = bitcast<i32>(t498);
         // 845: mul r19.xyz, r14.w, cb1[r13.w + 256].xyzx
-        let t499 = vec3<f32>(bitcast<f32>(r14i.w), bitcast<f32>(r14i.w), bitcast<f32>(r14i.w)) * vec4<f32>(0.0).xyz;
+        let t499 = vec3<f32>(bitcast<f32>(r14i.w), bitcast<f32>(r14i.w), bitcast<f32>(r14i.w)) * ac_add_light(i, r13i.w, 256).xyz;
         r19i.x = bitcast<i32>(t499.x);
         r19i.y = bitcast<i32>(t499.y);
         r19i.z = bitcast<i32>(t499.z);

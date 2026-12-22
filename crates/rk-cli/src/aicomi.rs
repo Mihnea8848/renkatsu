@@ -327,7 +327,7 @@ pub fn is_card(card: &std::path::Path) -> bool {
 /// `rk render` for an AiComi card: the character in the maker's pose,
 /// framed as for a Koikatsu card. Materials are not ported yet.
 pub fn render(a: &crate::render::Args) -> Result<()> {
-    use rk_render::{bounds, save_png, Camera, Environment, Renderer};
+    use rk_render::{bounds, save_png, Camera, Renderer};
     let install = open()?;
     let chara = posed(&install, &a.card.to_string_lossy())?;
     let draws = chara.scene.pose();
@@ -344,15 +344,22 @@ pub fn render(a: &crate::render::Args) -> Result<()> {
         .map(crate::render::colour)
         .transpose()?
         .unwrap_or(crate::render::BACKGROUND);
-    let env = Environment {
-        light_dir: a.light.map(crate::render::point).transpose()?,
-        ..Default::default()
-    };
+    let env = a.lit()?;
     let mut renderer = Renderer::new()?;
     let pixels = renderer.render(&draws, &camera, &env, a.width, a.height, background)?;
     save_png(a.out, a.width, a.height, &pixels)?;
+    for (env, path) in a.other_lights(&env)? {
+        let pixels = renderer.render(&draws, &camera, &env, a.width, a.height, background)?;
+        save_png(&path, a.width, a.height, &pixels)?;
+    }
     println!("{}: {} meshes -> {}", a.card.display(), draws.len(), a.out.display());
     Ok(())
+}
+
+/// A list of `N` numbers.
+fn floats<const N: usize>(v: &serde_json::Value) -> Option<[f32; N]> {
+    let list: Vec<f32> = v.as_array()?.iter().filter_map(|n| Some(n.as_f64()? as f32)).collect();
+    list.try_into().ok()
 }
 
 /// Where a capture has the character, and what lights it there.
@@ -367,10 +374,6 @@ struct Place {
 
 impl Place {
     fn read(v: &serde_json::Value) -> Place {
-        fn floats<const N: usize>(v: &serde_json::Value) -> Option<[f32; N]> {
-            let list: Vec<f32> = v.as_array()?.iter().filter_map(|n| Some(n.as_f64()? as f32)).collect();
-            list.try_into().ok()
-        }
         let chara = &v["characters"][0];
         let light = v["lights"]
             .as_array()
@@ -383,6 +386,74 @@ impl Place {
             light_color: [light[0], light[1], light[2]],
             in_map: v["conditions"]["backdrop"] == "map",
         }
+    }
+
+    /// The map's lamps that light the character: those on its rendering
+    /// layer and near enough. The capture says where each stands and how it
+    /// shines, the map's file its layers and inner cone.
+    fn lamps(&self, install: &Install, v: &serde_json::Value) -> Result<Vec<rk_render::Lamp>> {
+        use aicomi::lights::{map_lights, CHARACTER_LAYER};
+        let Some(scene) = v["map"]["scene"]["bundle"].as_str() else {
+            return Ok(Vec::new());
+        };
+        let known = map_lights(install, scene)?;
+        let back = self.rotation.inverse();
+        let mut lamps = Vec::new();
+        for l in v["lights"].as_array().map(Vec::as_slice).unwrap_or_default() {
+            let number = |key: &str| l[key].as_f64().unwrap_or(0.0) as f32;
+            let (Some(at), Some(way), Some(color)) = (
+                floats::<3>(&l["position"]),
+                floats::<3>(&l["direction"]),
+                floats::<4>(&l["color"]),
+            ) else {
+                continue;
+            };
+            let kind = match l["type"].as_str() {
+                Some("Spot") => 0,
+                Some("Directional") => 1,
+                _ => 2,
+            };
+            let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+            // The character's own light is not one of the map's.
+            let Some(light) = known.iter().find(|k| {
+                l["name"] == k.name.as_str()
+                    && k.kind == kind
+                    && near(k.range, number("range"))
+                    && near(k.intensity, number("intensity"))
+            }) else {
+                continue;
+            };
+            let at = back * (Vec3::from(at) - self.position);
+            let way = back * Vec3::from(way);
+            // The character stands upright, some 1.6 m tall.
+            let nearest = Vec3::new(0.0, at.y.clamp(0.0, 1.6), 0.0);
+            if light.layers & CHARACTER_LAYER == 0 || (kind != 1 && at.distance(nearest) > light.range) {
+                continue;
+            }
+            println!(
+                "lamp {}: {} at {:.2} m",
+                light.name,
+                number("intensity"),
+                at.distance(nearest)
+            );
+            lamps.push(rk_render::Lamp {
+                at: (kind != 1).then_some(at.to_array()),
+                dir: if kind == 1 { -way } else { way }.to_array(),
+                color: [color[0], color[1], color[2]],
+                intensity: number("intensity"),
+                range: light.range,
+                spot_angle: (kind == 0).then_some(light.spot_angle),
+                falloff: rk_render::Falloff::Square {
+                    inner: light.inner_angle,
+                    near: light.shadow_near,
+                    bias: light.shadow_bias,
+                },
+                // The pipeline's extra lights cast shadows unless they are
+                // directional.
+                shadow: (kind != 1 && l["shadows"] != "None").then_some(lamps.len() as u8),
+            });
+        }
+        Ok(lamps)
     }
 
     /// Moves a capture's cameras and lights so that the character stands at
@@ -415,7 +486,18 @@ fn reference(
     }
     let text = std::fs::read_to_string(capture)?;
     let mut cap = crate::reference::Capture::parse(&text)?;
-    let place = Place::read(&serde_json::from_str(&text)?);
+    let json = serde_json::from_str(&text)?;
+    let place = Place::read(&json);
+    let lamps = place.lamps(install, &json)?;
+    // The other lamps of the room have tiles in the same shadow map.
+    let tiles = |spot: bool| if spot { 1 } else { 6 };
+    let all: u32 = (json["lights"].as_array().into_iter().flatten())
+        .filter(|l| l["shadows"] != "None" && l["type"] != "Directional")
+        .map(|l| tiles(l["type"] == "Spot"))
+        .sum();
+    let hers: u32 = (lamps.iter().filter(|l| l.shadow.is_some()))
+        .map(|l| tiles(l.spot_angle.is_some()))
+        .sum();
     place.bring_home(&mut cap);
     let (w, h) = (cap.width, cap.height);
     let draws = chara.scene.pose();
@@ -426,6 +508,7 @@ fn reference(
         light_dir: cap.light_dir,
         light_intensity: cap.light_intensity,
         light_color: place.light_color,
+        lamps,
         ambient_light: cap.ambient_light.unwrap_or(defaults.ambient_light),
         ambient_probe: cap
             .ambient_probe
@@ -434,6 +517,10 @@ fn reference(
             enabled: cap.light_shadows.unwrap_or(true),
             strength: cap.shadow_strength.unwrap_or(defaults.shadows.strength),
             soft: cap.light_soft.unwrap_or(defaults.shadows.soft),
+            aicomi: rk_render::aicomi_shadow::Settings {
+                other_lamp_tiles: all.saturating_sub(hers),
+                ..defaults.shadows.aicomi
+            },
             ..defaults.shadows
         },
         ..defaults

@@ -96,6 +96,11 @@ struct LampShadow {
     // Per slot, a texel's width in metres in a directional lamp's three
     // cascades.
     texel: array<vec4<f32>, 2>,
+    // On AiComi's materials alone, where the rest is `aicomi_shadow::Uniform`
+    // as well: the lamps' tiles, and by slot the first tile, how many there
+    // are, the softness and the side of a tile.
+    ac_tiles: array<mat4x4<f32>, 48>,
+    ac_slots: array<vec4<f32>, 8>,
 }
 @group(0) @binding(4) var lamp_atlas: texture_depth_2d;
 @group(0) @binding(5) var lamp_compare: sampler_comparison;
@@ -2051,24 +2056,45 @@ fn fs_main(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
     return fogged(i, with_lamps(i, forward(i, front)));
 }
 
+// The way from a point to a lamp, and how much of its light the distance
+// and the spot's cone leave there (`Falloff` in lib.rs).
+fn lamp_fall(world: vec3<f32>, k: u32) -> vec4<f32> {
+    let place = g.lamps[k * 3u];
+    if (place.w <= 0.5) {
+        return vec4<f32>(place.xyz, 1.0);
+    }
+    let range = g.lamps[k * 3u + 1u].w;
+    let spot = g.lamps[k * 3u + 2u];
+    let d = place.xyz - world;
+    let to_lamp = normalize(d);
+    let kind = length(spot.xyz);
+    let q = dot(d, d) / max(range * range, 1e-4);
+    if (kind > 1.5) {
+        let fade = max(1.0 - q * q, 0.0);
+        var atten = fade * fade / max(dot(d, d), 6.1e-5);
+        if (spot.w > -1.0) {
+            let along = dot(-to_lamp, spot.xyz / kind);
+            let cone = clamp((along - spot.w) / max(kind - 3.0 - spot.w, 0.001), 0.0, 1.0);
+            atten *= cone * cone;
+        }
+        return vec4<f32>(to_lamp, atten);
+    }
+    var atten = clamp((1.0 - q) * 5.0, 0.0, 1.0) / (1.0 + 25.0 * q);
+    if (spot.w > -1.0) {
+        let along = dot(-to_lamp, normalize(spot.xyz));
+        atten *= smoothstep(spot.w, mix(spot.w, 1.0, 0.2), along);
+    }
+    return vec4<f32>(to_lamp, atten);
+}
+
 // How much a lamp reaches a point: Unity's falloff over its range, the
 // spot's cone, and the turn of the surface towards it.
 fn lamp_reach(i: VsOut, k: u32) -> vec3<f32> {
     let place = g.lamps[k * 3u];
     let colour = g.lamps[k * 3u + 1u];
-    let spot = g.lamps[k * 3u + 2u];
-    var to_lamp = place.xyz;
-    var atten = 1.0;
-    if (place.w > 0.5) {
-        let d = place.xyz - i.world;
-        let q = dot(d, d) / max(colour.w * colour.w, 1e-4);
-        atten = clamp((1.0 - q) * 5.0, 0.0, 1.0) / (1.0 + 25.0 * q);
-        to_lamp = normalize(d);
-        if (spot.w > -1.0) {
-            let along = dot(-to_lamp, normalize(spot.xyz));
-            atten *= smoothstep(spot.w, mix(spot.w, 1.0, 0.2), along);
-        }
-    }
+    let fall = lamp_fall(i.world, k);
+    let to_lamp = fall.xyz;
+    let atten = fall.w;
     let ndl = dot(normalize(i.normal), normalize(to_lamp));
     // A soft toon edge: a lit side and a shadow, with a smooth border.
     let turn = smoothstep(-0.05, 0.35, ndl);
@@ -2077,6 +2103,18 @@ fn lamp_reach(i: VsOut, k: u32) -> vec3<f32> {
         shade = lamp_shadow(k, i.world);
     }
     return colour.rgb * atten * turn * shade;
+}
+
+// The side of a cube a way leaves it by: +X, -X, +Y, -Y, +Z, -Z.
+fn cube_face(d: vec3<f32>) -> i32 {
+    let a = abs(d);
+    if a.x >= a.y && a.x >= a.z {
+        return select(1, 0, d.x > 0.0);
+    }
+    if a.y >= a.z {
+        return select(3, 2, d.y > 0.0);
+    }
+    return select(5, 4, d.z > 0.0);
 }
 
 // How much of a lamp that casts shadows reaches `world`: its slot from the
@@ -2096,14 +2134,7 @@ fn lamp_shadow(k: u32, world: vec3<f32>) -> f32 {
     let d = world - place.xyz;
     var face = 0;
     if spot.w <= -1.0 {
-        let a = abs(d);
-        if a.x >= a.y && a.x >= a.z {
-            face = select(1, 0, d.x > 0.0);
-        } else if a.y >= a.z {
-            face = select(3, 2, d.y > 0.0);
-        } else {
-            face = select(5, 4, d.z > 0.0);
-        }
+        face = cube_face(d);
     }
     let tile = slot * 6 + face;
     let dist = length(d);
@@ -2161,6 +2192,10 @@ fn sun_like_shadow(slot: i32, to_lamp: vec3<f32>, world: vec3<f32>) -> f32 {
 // much as the map's light lets it (lamp_info.y, 1 without a map): in a dark
 // room only the lamps show her.
 fn with_lamps(i: VsOut, c: vec4<f32>) -> vec4<f32> {
+    // AiComi's shaders take the lamps themselves.
+    if (m.info.z >= AC_FIRST) {
+        return c;
+    }
     let own = c.rgb * g.lamp_info.y;
     let count = u32(g.lamp_info.x);
     if (count == 0u) {
@@ -2329,12 +2364,17 @@ fn vs_caster(v: VsIn) -> CasterOut {
 @vertex
 fn vs_caster_ac(v: VsIn) -> CasterOut {
     var o: CasterOut;
-    let light = g.light_dir.xyz;
+    var light = g.light_dir.xyz;
+    if (g.light_dir.w > 0.5) {
+        // A point or spot lamp's place (_CASTING_PUNCTUAL_LIGHT_SHADOW).
+        light = normalize(light - v.pos);
+    }
     let n = v.normal / sqrt(max(dot(v.normal, v.normal), 1.17549435e-38));
     let graze = 1.0 - clamp(dot(light, n), 0.0, 1.0);
     let pos = v.pos + light * g.shadow.x + n * (graze * g.shadow.w);
     o.clip = g.view_proj * vec4<f32>(pos, 1.0);
-    o.clip.z = max(o.clip.z, 0.0);
+    // At most 1 in the game's depth, which shrinks from w.
+    o.clip.z = max(o.clip.z, o.clip.w - 1.0);
     o.uv0 = v.uv0;
     return o;
 }

@@ -205,6 +205,25 @@ pub const MAX_LAMPS: usize = 8;
 // The uniform's rows, written out: rustc trips over the product there.
 const _: () = assert!(3 * MAX_LAMPS == 24);
 
+/// How a point or spot lamp fades with distance and towards its cone's edge.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Falloff {
+    /// Unity's own pipeline: a curve fitted to the range.
+    #[default]
+    Range,
+    /// The Universal pipeline, AiComi's: one over the square of the
+    /// distance, faded out at the range; a spot is full up to `inner`, its
+    /// inner cone in degrees.
+    Square {
+        inner: f32,
+        /// Of its shadows on AiComi's materials: nearer than this to the
+        /// lamp nothing casts, and the light's own depth and normal bias in
+        /// texels when it does not take the pipeline's.
+        near: f32,
+        bias: Option<[f32; 2]>,
+    },
+}
+
 /// A light that lights characters on top of their own light: a lamp,
 /// Renkatsu's own, as the game's character shaders take one light.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -221,13 +240,16 @@ pub struct Lamp {
     pub range: f32,
     /// A spot's full cone in degrees; none for a point or directional lamp.
     pub spot_angle: Option<f32>,
-    /// Its place among the lamps that cast shadows (`lamp_shadow::SLOTS`
-    /// at most); none when it casts none.
+    pub falloff: Falloff,
+    /// Its place among the lamps that cast shadows; none when it casts
+    /// none. Those past `lamp_shadow::SLOTS` cast on AiComi's materials
+    /// alone.
     pub shadow: Option<u8>,
 }
 
-/// The lamps' rows as the shaders take them, those of `mask` alone.
-pub(crate) fn lamp_rows(lamps: &[Lamp], mask: u32) -> ([[f32; 4]; 24], [f32; 4]) {
+/// The lamps' rows as the shaders take them, those of `mask` alone, with
+/// `slots` places for shadows.
+pub(crate) fn lamp_rows(lamps: &[Lamp], mask: u32, slots: usize) -> ([[f32; 4]; 24], [f32; 4]) {
     let mut rows = [[0.0; 4]; 24];
     let mut n = 0;
     for (i, l) in lamps.iter().enumerate().take(32) {
@@ -241,7 +263,7 @@ pub(crate) fn lamp_rows(lamps: &[Lamp], mask: u32) -> ([[f32; 4]; 24], [f32; 4])
         // slot, -2 the next.
         let slot = l
             .shadow
-            .filter(|s| usize::from(*s) < lamp_shadow::SLOTS)
+            .filter(|s| usize::from(*s) < slots)
             .map_or(0.0, |s| f32::from(s) + 1.0);
         let place = match l.at {
             Some([x, y, z]) => [x, y, z, 1.0 + 2.0 * slot],
@@ -250,7 +272,15 @@ pub(crate) fn lamp_rows(lamps: &[Lamp], mask: u32) -> ([[f32; 4]; 24], [f32; 4])
         let cone = l.spot_angle.map_or(-1.0, |a| (a.to_radians() / 2.0).cos());
         rows[n * 3] = place;
         rows[n * 3 + 1] = [r * l.intensity, g * l.intensity, b * l.intensity, l.range];
-        rows[n * 3 + 2] = [l.dir[0], l.dir[1], l.dir[2], cone];
+        // The way's length says how the lamp fades: 1 over its range, else
+        // 3 and the cosine of half the inner cone.
+        let way = match l.falloff {
+            Falloff::Range => Vec3::from(l.dir),
+            Falloff::Square { inner, .. } => {
+                Vec3::from(l.dir).normalize_or(Vec3::NEG_Y) * (3.0 + (inner.to_radians() / 2.0).cos())
+            }
+        };
+        rows[n * 3 + 2] = way.extend(cone).to_array();
         n += 1;
     }
     (rows, [n as f32, 0.0, 0.0, 0.0])
@@ -468,7 +498,7 @@ pub struct Renderer {
     /// their own, and their targets by that size.
     mirror_shadow_map: Option<(u32, wgpu::TextureView)>,
     /// The light's shadow map for AiComi's materials and its side.
-    ac_shadow_map: Option<(u32, wgpu::TextureView)>,
+    ac_shadow_map: Option<([u32; 2], wgpu::TextureView)>,
     mirror_targets: HashMap<u32, Targets>,
     /// Counts frames, to drop what a frame no longer used.
     frame: u64,
@@ -1017,7 +1047,8 @@ impl Renderer {
             .create_view(&Default::default());
         let lamp_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("lamp shadows"),
-            size: std::mem::size_of::<lamp_shadow::LampShadowUniform>() as u64,
+            // The shaders share the binding with AiComi's shadows.
+            size: std::mem::size_of::<aicomi_shadow::Uniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -2039,7 +2070,9 @@ impl Renderer {
             );
         }
         // AiComi's materials read a shadow map of their own.
-        let ac_cast = cast && items.iter().any(|i| i.aicomi);
+        let ac_items = items.iter().any(|i| i.aicomi);
+        let ac_lamps = ac_items && env.lamps.iter().any(|l| l.shadow.is_some());
+        let ac_cast = (cast && ac_items) || ac_lamps;
         if cast || occlude || lamp_shadows {
             for (depth_texture, aicomi) in [(false, false), (true, false), (false, true)] {
                 for cull_back in [false, true] {
@@ -2544,7 +2577,8 @@ impl Renderer {
             // The shadow map of AiComi's materials, and its matrices.
             let ac_shadow = if ac_cast && charas {
                 let set = &env.shadows.aicomi;
-                let side = set.resolution.min(self.device.limits().max_texture_dimension_2d);
+                // The lamps' tiles may double its height.
+                let side = set.resolution.min(self.device.limits().max_texture_dimension_2d / 2);
                 let half = side / 2;
                 let view = shadow::View {
                     eye: camera.eye,
@@ -2553,15 +2587,22 @@ impl Renderer {
                     fov_y_deg: camera.fov_y_deg,
                     aspect,
                 };
-                let splits = aicomi_shadow::splits(&view, light, set, half);
-                if self.ac_shadow_map.as_ref().is_none_or(|(s, _)| *s != side) {
+                let splits = if cast {
+                    aicomi_shadow::splits(&view, light, set, half)
+                } else {
+                    [None; shadow::CASCADES]
+                };
+                // The lamps' tiles are below the cascades.
+                let lamps = aicomi_shadow::lamp_tiles(&env.lamps, set, side, &sight);
+                let size = [side, if lamps.tiles.is_empty() { side } else { side * 2 }];
+                if self.ac_shadow_map.as_ref().is_none_or(|(s, _)| *s != size) {
                     let map = self
                         .device
                         .create_texture(&wgpu::TextureDescriptor {
                             label: Some("AiComi shadow map"),
                             size: wgpu::Extent3d {
-                                width: side,
-                                height: side,
+                                width: size[0],
+                                height: size[1],
                                 depth_or_array_layers: 1,
                             },
                             mip_level_count: 1,
@@ -2572,9 +2613,23 @@ impl Renderer {
                             view_formats: &[],
                         })
                         .create_view(&Default::default());
-                    self.ac_shadow_map = Some((side, map));
+                    self.ac_shadow_map = Some((size, map));
                 }
                 let map = self.ac_shadow_map.as_ref().expect("made above").1.clone();
+                let lamp_groups: Vec<_> = lamps
+                    .tiles
+                    .iter()
+                    .map(|tile| {
+                        let [x, y, z] = tile.light;
+                        let globals = Globals {
+                            view_proj: tile.view_proj.to_cols_array(),
+                            light_dir: [x, y, z, if tile.punctual { 1.0 } else { 0.0 }],
+                            shadow: [tile.bias[0], 0.0, 0.0, tile.bias[1]],
+                            ..base
+                        };
+                        globals_group(self, globals, &self.white)
+                    })
+                    .collect();
                 let groups = splits.map(|split| {
                     let cascade = split?.cascade;
                     let [along, inwards] = aicomi_shadow::caster_bias(set, cascade.texel[0]);
@@ -2595,8 +2650,16 @@ impl Renderer {
                         pass.set_bind_group(0, group, &[]);
                         draw_into(&mut pass, self, false, true);
                     }
+                    for (group, tile) in lamp_groups.iter().zip(&lamps.tiles) {
+                        let [x, y] = tile.origin.map(|v| v as f32);
+                        let s = lamps.side as f32;
+                        pass.set_viewport(x, y, s, s, 0.0, 1.0);
+                        pass.set_scissor_rect(tile.origin[0], tile.origin[1], lamps.side, lamps.side);
+                        pass.set_bind_group(0, group, &[]);
+                        draw_into(&mut pass, self, false, true);
+                    }
                 }
-                let uniform = aicomi_shadow::uniform(&splits, set, env.shadows.strength, side);
+                let uniform = aicomi_shadow::uniform(&splits, &lamps, set, env.shadows.strength, size);
                 let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("AiComi shadows"),
                     contents: bytemuck::bytes_of(&uniform),
@@ -2658,7 +2721,8 @@ impl Renderer {
                 let Some(mut globals) = light_globals(item.light) else {
                     continue;
                 };
-                (globals.lamps, globals.lamp_info) = lamp_rows(&env.lamps, item.lamps);
+                let slots = if item.aicomi { MAX_LAMPS } else { lamp_shadow::SLOTS };
+                (globals.lamps, globals.lamp_info) = lamp_rows(&env.lamps, item.lamps, slots);
                 globals.lamp_info[1] = dim_of(item.light);
                 if let (true, Some((color, numbers))) = (after, own_fog) {
                     globals.fog_color = color;
@@ -3204,6 +3268,7 @@ mod tests {
             intensity: 2.0,
             range: 3.0,
             spot_angle: None,
+            falloff: Falloff::Range,
             shadow: None,
         };
         let spot = Lamp {
@@ -3212,7 +3277,7 @@ mod tests {
         };
         let lamps = [lamp(0.0), lamp(1.0), spot];
         // The first and the third.
-        let (rows, info) = lamp_rows(&lamps, 0b101);
+        let (rows, info) = lamp_rows(&lamps, 0b101, lamp_shadow::SLOTS);
         assert_eq!(info[0], 2.0);
         assert_eq!(rows[0], [0.0, 1.0, 0.0, 1.0]);
         assert_eq!(rows[3], [2.0, 1.0, 0.0, 1.0]);
@@ -3222,9 +3287,9 @@ mod tests {
         assert_eq!(rows[2][3], -1.0);
         assert!((rows[5][3] - 30f32.to_radians().cos()).abs() < 1e-6);
         // None, and never more than the shader takes.
-        assert_eq!(lamp_rows(&lamps, 0).1[0], 0.0);
+        assert_eq!(lamp_rows(&lamps, 0, 0).1[0], 0.0);
         let many = vec![lamp(0.0); 12];
-        assert_eq!(lamp_rows(&many, u32::MAX).1[0], MAX_LAMPS as f32);
+        assert_eq!(lamp_rows(&many, u32::MAX, 0).1[0], MAX_LAMPS as f32);
     }
 
     #[test]

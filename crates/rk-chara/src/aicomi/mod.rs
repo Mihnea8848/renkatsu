@@ -10,6 +10,7 @@ mod bone_cloth;
 pub mod build;
 pub mod create;
 mod hair;
+pub mod lights;
 pub mod lists;
 mod look;
 pub mod materials;

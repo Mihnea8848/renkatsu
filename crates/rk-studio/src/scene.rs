@@ -1527,6 +1527,7 @@ impl Scene {
                     intensity: *intensity,
                     range: *range,
                     spot_angle: (*light == LightKind::Spot).then_some(*spot_angle),
+                    falloff: rk_render::Falloff::Range,
                     shadow,
                 },
             ));

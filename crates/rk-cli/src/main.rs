@@ -247,6 +247,21 @@ enum Cmd {
         /// little above and to the left.
         #[arg(long, allow_hyphen_values = true)]
         light: Option<String>,
+        /// A lamp that casts shadows, as `x,y,z,range,intensity` with its
+        /// place in metres and, if wanted, its colour as `,r,g,b`, each up
+        /// to one. A range of 0 makes it shine from that way, as the sun.
+        /// May be given several times.
+        #[arg(long, allow_hyphen_values = true)]
+        lamp: Vec<String>,
+        /// The strength of the character's own light.
+        #[arg(long)]
+        light_intensity: Option<f32>,
+        /// More pictures of the same moment under other lights, from a text
+        /// file: a name a line, then `light=x,y,z`, `intensity=n` and
+        /// `lamp=...` as the options take them. Each is saved beside the
+        /// output with the name after its own.
+        #[arg(long)]
+        lights: Option<PathBuf>,
     },
     /// CharaStudio's animations: list them, check them on a character, or
     /// write one as a Renkatsu animation file.
@@ -993,6 +1008,9 @@ fn main() -> Result<()> {
             face,
             skin_effects,
             light,
+            lamp,
+            light_intensity,
+            lights,
         } => render::render(render::Args {
             card: &card,
             out: &out,
@@ -1034,6 +1052,9 @@ fn main() -> Result<()> {
             face: face.as_deref(),
             skin_effects: skin_effects.as_deref(),
             light: light.as_deref(),
+            lamps: &lamp,
+            lights: lights.as_deref(),
+            light_intensity,
         }),
         Cmd::Bones { card } => pose::bones(&card),
         Cmd::Aicomi { cmd } => aicomi::run(cmd),

@@ -41,6 +41,87 @@ fn ac_tent(x: f32, reach: f32) -> f32 {
     return 0.5 + t - 0.5 * t * abs(t);
 }
 
+// The shadow map around a place in it, by the filter of a softness (URP's
+// SampleShadowmapFiltered).
+fn ac_soft(at: vec3<f32>, softness: i32) -> f32 {
+    let texel = ls.texel[0].xy;
+    var lit = 0.0;
+    if (softness == 0) {
+        lit = textureSampleCompareLevel(lamp_atlas, lamp_compare, at.xy, at.z);
+    } else if (softness == 1) {
+        for (var k = 0; k < 4; k++) {
+            let side = vec2<f32>(f32(k & 1), f32(k >> 1u)) - 0.5;
+            lit += 0.25 * textureSampleCompareLevel(lamp_atlas, lamp_compare, at.xy + side * texel, at.z);
+        }
+    } else {
+        // Pairs of texels share one bilinear comparison: three to a side
+        // for the tent of five texels, four for the one of seven.
+        let taps = softness + 1;
+        let reach = f32(taps) - 0.5;
+        let place = at.xy * ls.texel[0].zw;
+        let base = floor(place + 0.5);
+        let off = place - base;
+        var weight: array<vec2<f32>, 4>;
+        var tap: array<vec2<f32>, 4>;
+        for (var k = 0; k < taps; k++) {
+            // The pair's left texel, from its left edge.
+            let edge = f32(2 * k - taps);
+            for (var axis = 0; axis < 2; axis++) {
+                let o = off[axis];
+                let middle = ac_tent(edge + 1.0 - o, reach);
+                let left = middle - ac_tent(edge - o, reach);
+                let right = ac_tent(edge + 2.0 - o, reach) - middle;
+                weight[k][axis] = left + right;
+                tap[k][axis] = edge + 0.5 + right / max(left + right, 1e-9);
+            }
+        }
+        for (var y = 0; y < taps; y++) {
+            for (var x = 0; x < taps; x++) {
+                let uv = (base + vec2<f32>(tap[x].x, tap[y].y)) * texel;
+                lit += weight[x].x * weight[y].y * textureSampleCompareLevel(lamp_atlas, lamp_compare, uv, at.z);
+            }
+        }
+    }
+    return lit;
+}
+
+// How much of a lamp in the list its shadow leaves at a point: the tile of
+// the map that faces it, as AdditionalLightRealtimeShadow has it.
+fn ac_lamp_shadow(k: u32, world: vec3<f32>) -> f32 {
+    let place = g.lamps[k * 3u];
+    let directional = place.w < 0.5;
+    let slot = select(i32(round((place.w - 1.0) * 0.5)), i32(round(-place.w)), directional) - 1;
+    if (slot < 0 || m.info.w == 0u) {
+        return 1.0;
+    }
+    let row = ls.ac_slots[slot];
+    var tile = i32(row.x);
+    if (directional) {
+        // Renkatsu's own: the first cascade that holds the point.
+        for (var c = 0; c < i32(row.y); c++) {
+            let at = (ls.ac_tiles[tile + c] * vec4<f32>(world, 1.0)).xyz;
+            // Its place in the tile, clear of the neighbours.
+            let size = ls.texel[0].zw;
+            let columns = i32(size.x / row.w);
+            let start = vec2<f32>(f32((tile + c) % columns), f32((tile + c) / columns)) * row.w + vec2<f32>(0.0, size.x);
+            let p = (at.xy * size - start) / row.w;
+            if (all(abs(p - 0.5) < vec2<f32>(0.5 - 4.0 / row.w)) && at.z > 0.0 && at.z < 1.0) {
+                return ac_soft(at, i32(row.z));
+            }
+        }
+        return 1.0;
+    }
+    if (row.y > 1.0) {
+        tile += cube_face(world - place.xyz);
+    }
+    let clip = ls.ac_tiles[tile] * vec4<f32>(world, 1.0);
+    let at = clip.xyz / clip.w;
+    if (at.z <= 0.0 || at.z >= 1.0) {
+        return 1.0;
+    }
+    return ac_soft(at, i32(row.z));
+}
+
 // The main light's shadow on a pixel, 1 lit: the _SHADOWS_SOFT and
 // _MAIN_LIGHT_SHADOWS_CASCADE part of the AC/... pixel programs. AiComi's
 // draws have the light's shadow map where the others have the lamps' atlas,
@@ -71,46 +152,7 @@ fn ac_main_shadow(i: VsOut) -> f32 {
     if (at.z <= 0.0 || at.z >= 1.0) {
         return 1.0;
     }
-    let texel = ls.params.z;
-    let softness = i32(ls.params.y);
-    var lit = 0.0;
-    if (softness == 0) {
-        lit = textureSampleCompareLevel(lamp_atlas, lamp_compare, at.xy, at.z);
-    } else if (softness == 1) {
-        for (var k = 0; k < 4; k++) {
-            let side = vec2<f32>(f32(k & 1), f32(k >> 1u)) - 0.5;
-            lit += 0.25 * textureSampleCompareLevel(lamp_atlas, lamp_compare, at.xy + side * texel, at.z);
-        }
-    } else {
-        // Pairs of texels share one bilinear comparison: three to a side
-        // for the tent of five texels, four for the one of seven.
-        let taps = softness + 1;
-        let reach = f32(taps) - 0.5;
-        let place = at.xy * ls.params.w;
-        let base = floor(place + 0.5);
-        let off = place - base;
-        var weight: array<vec2<f32>, 4>;
-        var tap: array<vec2<f32>, 4>;
-        for (var k = 0; k < taps; k++) {
-            // The pair's left texel, from its left edge.
-            let edge = f32(2 * k - taps);
-            for (var axis = 0; axis < 2; axis++) {
-                let o = off[axis];
-                let middle = ac_tent(edge + 1.0 - o, reach);
-                let left = middle - ac_tent(edge - o, reach);
-                let right = ac_tent(edge + 2.0 - o, reach) - middle;
-                weight[k][axis] = left + right;
-                tap[k][axis] = edge + 0.5 + right / max(left + right, 1e-9);
-            }
-        }
-        for (var y = 0; y < taps; y++) {
-            for (var x = 0; x < taps; x++) {
-                let uv = (base + vec2<f32>(tap[x].x, tap[y].y)) * texel;
-                lit += weight[x].x * weight[y].y * textureSampleCompareLevel(lamp_atlas, lamp_compare, uv, at.z);
-            }
-        }
-    }
-    return mix(1.0, lit, ls.params.x);
+    return mix(1.0, ac_soft(at, i32(ls.params.y)), ls.params.x);
 }
 
 // The clip position the vertex program hands over (its second output),
@@ -123,7 +165,38 @@ fn ac_clip(i: VsOut) -> vec4<f32> {
 }
 
 fn ac_light_color() -> vec4<f32> {
-    return vec4<f32>(g.light_color.rgb, 1.0);
+    return vec4<f32>(g.light_color.rgb * g.lamp_info.y, 1.0);
+}
+
+// The additional lights, which the programs read with a computed index:
+// light `k`'s place at 0, colour at 256, falloff at 512, a spot's way at 768
+// and layers at 1280. Each is handed over as a directional light that shines
+// from where the lamp stands with what of it reaches this pixel, so a lamp
+// fades alike on every character.
+fn ac_add_light(i: VsOut, k: i32, part: i32) -> vec4<f32> {
+    switch part {
+        case 0: {
+            return vec4<f32>(normalize(lamp_fall(i.world, u32(k)).xyz), 0.0);
+        }
+        case 256: {
+            return vec4<f32>(g.lamps[u32(k) * 3u + 1u].rgb * lamp_fall(i.world, u32(k)).w * ac_lamp_shadow(u32(k), i.world), 1.0);
+        }
+        case 512: {
+            return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        }
+        case 1280: {
+            return vec4<f32>(1.0);
+        }
+        default: {
+            return vec4<f32>(0.0);
+        }
+    }
+}
+
+// Their shadows: `_AdditionalShadowParams` says that they have none, as
+// `ac_add_light` has taken them off already.
+fn ac_add_shadow(k: i32, part: i32) -> vec4<f32> {
+    return vec4<f32>(0.0, 0.0, 0.0, -1.0);
 }
 
 // Columns of unity_WorldToObject.
@@ -146,13 +219,13 @@ fn ac_light_object() -> vec3<f32> {
 
 // unity_SHAr to unity_SHC.
 fn ac_sh(k: i32) -> vec4<f32> {
-    return g.sh[k];
+    return g.sh[k] * g.lamp_info.y;
 }
 
 // UnityPerDraw read with a computed index: the additional lights' indices,
-// of which there are none.
+// which count up.
 fn ac_per_draw(k: i32) -> vec4<f32> {
-    return vec4<f32>(0.0);
+    return vec4<f32>(0.0, 1.0, 2.0, 3.0) + 4.0 * f32(k - 12);
 }
 
 // Columns of unity_MatrixV.

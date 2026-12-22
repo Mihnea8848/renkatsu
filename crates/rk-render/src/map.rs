@@ -2181,7 +2181,7 @@ impl MapGpu {
                 ..*l
             })
             .collect();
-        let (lamp_rows, mut lamp_info) = crate::lamp_rows(&local, u32::MAX);
+        let (lamp_rows, mut lamp_info) = crate::lamp_rows(&local, u32::MAX, crate::lamp_shadow::SLOTS);
         lamp_info[1] = baked;
         let globals = Globals {
             lamps: lamp_rows,

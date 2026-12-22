@@ -272,7 +272,7 @@ fn ac_hair_outline(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     // 109: movc r1.x, r1.y, l(1.00000000e+00), r1.x
     r1.x = select(r1.x, 1.0, (r1i.y != i32(0i)));
     // 110: mul r1.x, r1.x, cb1[11].z
-    r1.x = r1.x * vec4<f32>(0.0, 0.0, 1.0, 0.0).z;
+    r1.x = r1.x * vec4<f32>(0.0, g.lamp_info.x, 1.0, 0.0).z;
     // 111: min r0.w, r0.w, r1.x
     let t51 = min(bitcast<f32>(r0i.w), r1.x);
     r0i.w = bitcast<i32>(t51);

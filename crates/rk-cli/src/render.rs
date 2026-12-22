@@ -7,7 +7,7 @@ use rk_chara::BuildOptions;
 use rk_render::shadow::ShadowSettings;
 use rk_render::{bounds, save_png, Camera, Environment, Renderer, StudioEffects};
 use rk_vfs::Game;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 pub struct Args<'a> {
@@ -75,6 +75,90 @@ pub struct Args<'a> {
     pub skin_effects: Option<&'a str>,
     /// Where the light comes from, as `x,y,z`; `None` from the camera.
     pub light: Option<&'a str>,
+    /// The strength of the character's own light.
+    pub light_intensity: Option<f32>,
+    /// Lamps as `lamp` reads them.
+    pub lamps: &'a [String],
+    /// A file of other lights to draw the same moment under.
+    pub lights: Option<&'a Path>,
+}
+
+impl Args<'_> {
+    /// The character's light and the lamps as asked for.
+    pub(crate) fn lit(&self) -> Result<Environment> {
+        let defaults = Environment::default();
+        Ok(Environment {
+            light_dir: self.light.map(point).transpose()?,
+            light_intensity: self.light_intensity.unwrap_or(defaults.light_intensity),
+            lamps: (0..)
+                .zip(self.lamps)
+                .map(|(slot, text)| lamp(text, slot))
+                .collect::<Result<_>>()?,
+            ..defaults
+        })
+    }
+
+    /// `env` under each of the lights of `lights`, with the file its
+    /// picture goes to.
+    pub(crate) fn other_lights(&self, env: &Environment) -> Result<Vec<(Environment, PathBuf)>> {
+        let Some(path) = self.lights else {
+            return Ok(Vec::new());
+        };
+        let text = std::fs::read_to_string(path)?;
+        let stem = self.out.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
+        let mut out = Vec::new();
+        for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            let mut words = line.split_whitespace();
+            let name = words.next().unwrap_or_default();
+            let mut lit = Environment {
+                light_dir: None,
+                light_intensity: Environment::default().light_intensity,
+                lamps: Vec::new(),
+                ..env.clone()
+            };
+            for word in words {
+                match word.split_once('=') {
+                    Some(("light", v)) => lit.light_dir = Some(point(v)?),
+                    Some(("intensity", v)) => lit.light_intensity = v.parse()?,
+                    Some(("lamp", v)) => lit.lamps.push(lamp(v, lit.lamps.len() as u8)?),
+                    _ => anyhow::bail!("`{word}` in `{line}`: expected light=, intensity= or lamp="),
+                }
+            }
+            out.push((lit, self.out.with_file_name(format!("{stem}-{name}.png"))));
+        }
+        Ok(out)
+    }
+}
+
+/// A point lamp written as `x,y,z,range,intensity[,r,g,b]`; with a range of
+/// 0 a directional one that shines from there.
+fn lamp(text: &str, slot: u8) -> Result<rk_render::Lamp> {
+    let n: Vec<f32> = text
+        .split(',')
+        .map(|p| p.trim().parse())
+        .collect::<Result<_, _>>()
+        .map_err(|_| anyhow::anyhow!("lamp `{text}`: expected numbers"))?;
+    let color = match n[..] {
+        [_, _, _, _, _] => [1.0; 3],
+        [_, _, _, _, _, r, g, b] => [r, g, b],
+        _ => anyhow::bail!("lamp `{text}`: expected x,y,z,range,intensity and maybe r,g,b"),
+    };
+    let place = [n[0], n[1], n[2]];
+    let point = n[3] > 0.0;
+    Ok(rk_render::Lamp {
+        at: point.then_some(place),
+        dir: if point {
+            [0.0, -1.0, 0.0]
+        } else {
+            glam::Vec3::from(place).normalize_or(glam::Vec3::Y).to_array()
+        },
+        color,
+        intensity: n[4],
+        range: n[3],
+        spot_angle: None,
+        falloff: rk_render::Falloff::Range,
+        shadow: Some(slot),
+    })
 }
 
 /// The colour behind the character when none is asked for.
@@ -328,8 +412,7 @@ pub fn render(a: Args) -> Result<()> {
             ..Default::default()
         },
         alpha_to_coverage: a.alpha_to_coverage,
-        light_dir: a.light.map(point).transpose()?,
-        ..Default::default()
+        ..a.lit()?
     };
     let meshes = draws.len();
     drop(draws);
@@ -386,6 +469,10 @@ pub fn render(a: Args) -> Result<()> {
     let draws = chara.scene.pose();
     let pixels = renderer.render(&draws, &camera, &env, a.width, a.height, background)?;
     save_png(a.out, a.width, a.height, &pixels)?;
+    for (env, path) in a.other_lights(&env)? {
+        let pixels = renderer.render(&draws, &camera, &env, a.width, a.height, background)?;
+        save_png(&path, a.width, a.height, &pixels)?;
+    }
     println!(
         "{}: {} meshes, {} nodes, built in {:.2}s, total {:.2}s -> {}",
         card.full_name(),

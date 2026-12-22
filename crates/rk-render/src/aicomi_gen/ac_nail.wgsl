@@ -580,7 +580,7 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     // 212: movc r5.x, r5.w, l(1.00000000e+00), r5.x
     r5.x = select(r5.x, 1.0, (r5i.w != i32(0i)));
     // 213: mul r5.x, r5.x, cb2[11].z
-    r5.x = r5.x * vec4<f32>(0.0, 0.0, 1.0, 0.0).z;
+    r5.x = r5.x * vec4<f32>(0.0, g.lamp_info.x, 1.0, 0.0).z;
     // 214: sample_indexable(texture2d) r4.w, r4.w, t7.xzwy, s8
     r4.w = textureSampleLevel(lamp_tex, ramp_samp, r4.ww, 0.0).y;
     // 215: div r0.xy, r0.xyxx, v1.w
@@ -588,7 +588,7 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r0i.x = bitcast<i32>(t97.x);
     r0i.y = bitcast<i32>(t97.y);
     // 216: min r5.w, cb0[11].x, cb2[11].y
-    let t98 = min(vec4<f32>(0.0).x, vec4<f32>(0.0, 0.0, 1.0, 0.0).y);
+    let t98 = min(vec4<f32>(8.0, 0.0, 0.0, 0.0).x, vec4<f32>(0.0, g.lamp_info.x, 1.0, 0.0).y);
     r5i.w = bitcast<i32>(t98);
     // 217: ftoi r5.w, r5.w
     r5i.w = i32(bitcast<f32>(r5i.w));
@@ -629,7 +629,7 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
         // 229: ftoi r8.w, r8.w
         r8i.w = i32(bitcast<f32>(r8i.w));
         // 230: mad r10.xyz, -v2.xyzx, cb1[r8.w + 0].w, cb1[r8.w + 0].xyzx
-        let t104 = (-v2.xyz) * vec4<f32>(0.0).www + vec4<f32>(0.0).xyz;
+        let t104 = (-v2.xyz) * ac_add_light(i, r8i.w, 0).www + ac_add_light(i, r8i.w, 0).xyz;
         r10i.x = bitcast<i32>(t104.x);
         r10i.y = bitcast<i32>(t104.y);
         r10i.z = bitcast<i32>(t104.z);
@@ -651,7 +651,7 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
         let t109 = 1.0 / bitcast<f32>(r9i.w);
         r10i.w = bitcast<i32>(t109);
         // 236: mul r9.w, r9.w, cb1[r8.w + 512].x
-        let t110 = bitcast<f32>(r9i.w) * vec4<f32>(0.0).x;
+        let t110 = bitcast<f32>(r9i.w) * ac_add_light(i, r8i.w, 512).x;
         r9i.w = bitcast<i32>(t110);
         // 237: mad r9.w, -r9.w, r9.w, l(1.00000000e+00)
         let t111 = (-bitcast<f32>(r9i.w)) * bitcast<f32>(r9i.w) + 1.0;
@@ -666,10 +666,10 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
         let t114 = bitcast<f32>(r9i.w) * bitcast<f32>(r10i.w);
         r9i.w = bitcast<i32>(t114);
         // 241: dp3 r10.w, cb1[r8.w + 768].xyzx, r10.xyzx
-        let t115 = dot(vec4<f32>(0.0).xyz, vec3<f32>(bitcast<f32>(r10i.x), bitcast<f32>(r10i.y), bitcast<f32>(r10i.z)));
+        let t115 = dot(ac_add_light(i, r8i.w, 768).xyz, vec3<f32>(bitcast<f32>(r10i.x), bitcast<f32>(r10i.y), bitcast<f32>(r10i.z)));
         r10i.w = bitcast<i32>(t115);
         // 242: mad_sat r10.w, r10.w, cb1[r8.w + 512].z, cb1[r8.w + 512].w
-        let t116 = saturate(bitcast<f32>(r10i.w) * vec4<f32>(0.0).z + vec4<f32>(0.0).w);
+        let t116 = saturate(bitcast<f32>(r10i.w) * ac_add_light(i, r8i.w, 512).z + ac_add_light(i, r8i.w, 512).w);
         r10i.w = bitcast<i32>(t116);
         // 243: mul r10.w, r10.w, r10.w
         let t117 = bitcast<f32>(r10i.w) * bitcast<f32>(r10i.w);
@@ -678,13 +678,13 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
         let t118 = bitcast<f32>(r9i.w) * bitcast<f32>(r10i.w);
         r9i.w = bitcast<i32>(t118);
         // 245: ftoi r10.w, cb3[r8.w + 33].w
-        r10i.w = i32(vec4<f32>(0.0).w);
+        r10i.w = i32(ac_add_shadow(r8i.w, 33).w);
         // 246: ige r11.x, r10.w, l(0)
         r11i.x = select(i32(0i), i32(-1i), r10i.w >= 0i);
         // 247: if_nz r11.x
         if (r11i.x != 0i) {
             // 248: ne r11.x, l(0.00000000e+00, 0.00000000e+00, 0.00000000e+00, 0.00000000e+00), cb3[r8.w + 33].z
-            r11i.x = select(i32(0i), i32(-1i), 0.0 != vec4<f32>(0.0).z);
+            r11i.x = select(i32(0i), i32(-1i), 0.0 != ac_add_shadow(r8i.w, 33).z);
             // 249: if_nz r11.x
             if (r11i.x != 0i) {
                 // 250: ge r11.xyz, |r10.zzyz|, |r10.xyxx|
@@ -710,7 +710,7 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
                 // 256: movc r11.x, r11.x, r11.y, r11.z
                 r11i.x = select(r11i.z, r11i.y, (r11i.x != i32(0i)));
                 // 257: round_z r11.y, cb3[r8.w + 33].w
-                let t122 = trunc(vec4<f32>(0.0).w);
+                let t122 = trunc(ac_add_shadow(r8i.w, 33).w);
                 r11i.y = bitcast<i32>(t122);
                 // 258: add r11.x, r11.x, r11.y
                 let t123 = bitcast<f32>(r11i.x) + bitcast<f32>(r11i.y);
@@ -722,25 +722,25 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             // 261: ishl r10.w, r10.w, l(2)
             r10i.w = r10i.w << (bitcast<u32>(2i) & u32(31u));
             // 262: mul r11.xyzw, v2.y, cb3[r10.w + 290].xyzw
-            let t124 = v2.yyyy * vec4<f32>(0.0).xyzw;
+            let t124 = v2.yyyy * ac_add_shadow(r10i.w, 290).xyzw;
             r11i.x = bitcast<i32>(t124.x);
             r11i.y = bitcast<i32>(t124.y);
             r11i.z = bitcast<i32>(t124.z);
             r11i.w = bitcast<i32>(t124.w);
             // 263: mad r11.xyzw, cb3[r10.w + 289].xyzw, v2.x, r11.xyzw
-            let t125 = vec4<f32>(0.0).xyzw * v2.xxxx + vec4<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z), bitcast<f32>(r11i.w));
+            let t125 = ac_add_shadow(r10i.w, 289).xyzw * v2.xxxx + vec4<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z), bitcast<f32>(r11i.w));
             r11i.x = bitcast<i32>(t125.x);
             r11i.y = bitcast<i32>(t125.y);
             r11i.z = bitcast<i32>(t125.z);
             r11i.w = bitcast<i32>(t125.w);
             // 264: mad r11.xyzw, cb3[r10.w + 291].xyzw, v2.z, r11.xyzw
-            let t126 = vec4<f32>(0.0).xyzw * v2.zzzz + vec4<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z), bitcast<f32>(r11i.w));
+            let t126 = ac_add_shadow(r10i.w, 291).xyzw * v2.zzzz + vec4<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z), bitcast<f32>(r11i.w));
             r11i.x = bitcast<i32>(t126.x);
             r11i.y = bitcast<i32>(t126.y);
             r11i.z = bitcast<i32>(t126.z);
             r11i.w = bitcast<i32>(t126.w);
             // 265: add r11.xyzw, r11.xyzw, cb3[r10.w + 292].xyzw
-            let t127 = vec4<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z), bitcast<f32>(r11i.w)) + vec4<f32>(0.0).xyzw;
+            let t127 = vec4<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z), bitcast<f32>(r11i.w)) + ac_add_shadow(r10i.w, 292).xyzw;
             r11i.x = bitcast<i32>(t127.x);
             r11i.y = bitcast<i32>(t127.y);
             r11i.z = bitcast<i32>(t127.z);
@@ -754,10 +754,10 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             let t129 = 1.0;
             r10i.w = bitcast<i32>(t129);
             // 268: add r11.x, l(1.00000000e+00), -cb3[r8.w + 33].x
-            let t130 = 1.0 + (-vec4<f32>(0.0).x);
+            let t130 = 1.0 + (-ac_add_shadow(r8i.w, 33).x);
             r11i.x = bitcast<i32>(t130);
             // 269: mad r10.w, r10.w, cb3[r8.w + 33].x, r11.x
-            let t131 = bitcast<f32>(r10i.w) * vec4<f32>(0.0).x + bitcast<f32>(r11i.x);
+            let t131 = bitcast<f32>(r10i.w) * ac_add_shadow(r8i.w, 33).x + bitcast<f32>(r11i.x);
             r10i.w = bitcast<i32>(t131);
             // 270: ge r11.x, l(0.00000000e+00), r11.z
             r11i.x = select(i32(0i), i32(-1i), 0.0 >= bitcast<f32>(r11i.z));
@@ -780,12 +780,12 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
         let t133 = bitcast<f32>(r6i.w) * bitcast<f32>(r11i.x) + bitcast<f32>(r10i.w);
         r10i.w = bitcast<i32>(t133);
         // 279: and r11.x, cb2[10].x, cb1[r8.w + 1280].x
-        r11i.x = bitcast<i32>(vec4<f32>(0.0).x) & bitcast<i32>(vec4<f32>(0.0).x);
+        r11i.x = bitcast<i32>(vec4<f32>(1.0).x) & bitcast<i32>(ac_add_light(i, r8i.w, 1280).x);
         // 280: mul r9.w, r9.w, r10.w
         let t134 = bitcast<f32>(r9i.w) * bitcast<f32>(r10i.w);
         r9i.w = bitcast<i32>(t134);
         // 281: mul r11.yzw, r9.w, cb1[r8.w + 256].xxyz
-        let t135 = vec3<f32>(bitcast<f32>(r9i.w), bitcast<f32>(r9i.w), bitcast<f32>(r9i.w)) * vec4<f32>(0.0).xyz;
+        let t135 = vec3<f32>(bitcast<f32>(r9i.w), bitcast<f32>(r9i.w), bitcast<f32>(r9i.w)) * ac_add_light(i, r8i.w, 256).xyz;
         r11i.y = bitcast<i32>(t135.x);
         r11i.z = bitcast<i32>(t135.y);
         r11i.w = bitcast<i32>(t135.z);
@@ -832,7 +832,7 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
         // 295: ftoi r8.w, r8.w
         r8i.w = i32(bitcast<f32>(r8i.w));
         // 296: mad r11.xyz, -v2.xyzx, cb1[r8.w + 0].w, cb1[r8.w + 0].xyzx
-        let t141 = (-v2.xyz) * vec4<f32>(0.0).www + vec4<f32>(0.0).xyz;
+        let t141 = (-v2.xyz) * ac_add_light(i, r8i.w, 0).www + ac_add_light(i, r8i.w, 0).xyz;
         r11i.x = bitcast<i32>(t141.x);
         r11i.y = bitcast<i32>(t141.y);
         r11i.z = bitcast<i32>(t141.z);
@@ -854,7 +854,7 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
         let t146 = 1.0 / bitcast<f32>(r9i.w);
         r10i.w = bitcast<i32>(t146);
         // 302: mul r9.w, r9.w, cb1[r8.w + 512].x
-        let t147 = bitcast<f32>(r9i.w) * vec4<f32>(0.0).x;
+        let t147 = bitcast<f32>(r9i.w) * ac_add_light(i, r8i.w, 512).x;
         r9i.w = bitcast<i32>(t147);
         // 303: mad r9.w, -r9.w, r9.w, l(1.00000000e+00)
         let t148 = (-bitcast<f32>(r9i.w)) * bitcast<f32>(r9i.w) + 1.0;
@@ -869,10 +869,10 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
         let t151 = bitcast<f32>(r9i.w) * bitcast<f32>(r10i.w);
         r9i.w = bitcast<i32>(t151);
         // 307: dp3 r10.w, cb1[r8.w + 768].xyzx, r11.xyzx
-        let t152 = dot(vec4<f32>(0.0).xyz, vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z)));
+        let t152 = dot(ac_add_light(i, r8i.w, 768).xyz, vec3<f32>(bitcast<f32>(r11i.x), bitcast<f32>(r11i.y), bitcast<f32>(r11i.z)));
         r10i.w = bitcast<i32>(t152);
         // 308: mad_sat r10.w, r10.w, cb1[r8.w + 512].z, cb1[r8.w + 512].w
-        let t153 = saturate(bitcast<f32>(r10i.w) * vec4<f32>(0.0).z + vec4<f32>(0.0).w);
+        let t153 = saturate(bitcast<f32>(r10i.w) * ac_add_light(i, r8i.w, 512).z + ac_add_light(i, r8i.w, 512).w);
         r10i.w = bitcast<i32>(t153);
         // 309: mul r10.w, r10.w, r10.w
         let t154 = bitcast<f32>(r10i.w) * bitcast<f32>(r10i.w);
@@ -881,13 +881,13 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
         let t155 = bitcast<f32>(r9i.w) * bitcast<f32>(r10i.w);
         r9i.w = bitcast<i32>(t155);
         // 311: ftoi r10.w, cb3[r8.w + 33].w
-        r10i.w = i32(vec4<f32>(0.0).w);
+        r10i.w = i32(ac_add_shadow(r8i.w, 33).w);
         // 312: ige r11.w, r10.w, l(0)
         r11i.w = select(i32(0i), i32(-1i), r10i.w >= 0i);
         // 313: if_nz r11.w
         if (r11i.w != 0i) {
             // 314: ne r11.w, l(0.00000000e+00, 0.00000000e+00, 0.00000000e+00, 0.00000000e+00), cb3[r8.w + 33].z
-            r11i.w = select(i32(0i), i32(-1i), 0.0 != vec4<f32>(0.0).z);
+            r11i.w = select(i32(0i), i32(-1i), 0.0 != ac_add_shadow(r8i.w, 33).z);
             // 315: if_nz r11.w
             if (r11i.w != 0i) {
                 // 316: ge r12.xyz, |r11.zzyz|, |r11.xyxx|
@@ -913,7 +913,7 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
                 // 322: movc r11.w, r11.w, r12.x, r12.y
                 r11i.w = select(r12i.y, r12i.x, (r11i.w != i32(0i)));
                 // 323: round_z r12.x, cb3[r8.w + 33].w
-                let t159 = trunc(vec4<f32>(0.0).w);
+                let t159 = trunc(ac_add_shadow(r8i.w, 33).w);
                 r12i.x = bitcast<i32>(t159);
                 // 324: add r11.w, r11.w, r12.x
                 let t160 = bitcast<f32>(r11i.w) + bitcast<f32>(r12i.x);
@@ -925,25 +925,25 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             // 327: ishl r10.w, r10.w, l(2)
             r10i.w = r10i.w << (bitcast<u32>(2i) & u32(31u));
             // 328: mul r12.xyzw, v2.y, cb3[r10.w + 290].xyzw
-            let t161 = v2.yyyy * vec4<f32>(0.0).xyzw;
+            let t161 = v2.yyyy * ac_add_shadow(r10i.w, 290).xyzw;
             r12i.x = bitcast<i32>(t161.x);
             r12i.y = bitcast<i32>(t161.y);
             r12i.z = bitcast<i32>(t161.z);
             r12i.w = bitcast<i32>(t161.w);
             // 329: mad r12.xyzw, cb3[r10.w + 289].xyzw, v2.x, r12.xyzw
-            let t162 = vec4<f32>(0.0).xyzw * v2.xxxx + vec4<f32>(bitcast<f32>(r12i.x), bitcast<f32>(r12i.y), bitcast<f32>(r12i.z), bitcast<f32>(r12i.w));
+            let t162 = ac_add_shadow(r10i.w, 289).xyzw * v2.xxxx + vec4<f32>(bitcast<f32>(r12i.x), bitcast<f32>(r12i.y), bitcast<f32>(r12i.z), bitcast<f32>(r12i.w));
             r12i.x = bitcast<i32>(t162.x);
             r12i.y = bitcast<i32>(t162.y);
             r12i.z = bitcast<i32>(t162.z);
             r12i.w = bitcast<i32>(t162.w);
             // 330: mad r12.xyzw, cb3[r10.w + 291].xyzw, v2.z, r12.xyzw
-            let t163 = vec4<f32>(0.0).xyzw * v2.zzzz + vec4<f32>(bitcast<f32>(r12i.x), bitcast<f32>(r12i.y), bitcast<f32>(r12i.z), bitcast<f32>(r12i.w));
+            let t163 = ac_add_shadow(r10i.w, 291).xyzw * v2.zzzz + vec4<f32>(bitcast<f32>(r12i.x), bitcast<f32>(r12i.y), bitcast<f32>(r12i.z), bitcast<f32>(r12i.w));
             r12i.x = bitcast<i32>(t163.x);
             r12i.y = bitcast<i32>(t163.y);
             r12i.z = bitcast<i32>(t163.z);
             r12i.w = bitcast<i32>(t163.w);
             // 331: add r12.xyzw, r12.xyzw, cb3[r10.w + 292].xyzw
-            let t164 = vec4<f32>(bitcast<f32>(r12i.x), bitcast<f32>(r12i.y), bitcast<f32>(r12i.z), bitcast<f32>(r12i.w)) + vec4<f32>(0.0).xyzw;
+            let t164 = vec4<f32>(bitcast<f32>(r12i.x), bitcast<f32>(r12i.y), bitcast<f32>(r12i.z), bitcast<f32>(r12i.w)) + ac_add_shadow(r10i.w, 292).xyzw;
             r12i.x = bitcast<i32>(t164.x);
             r12i.y = bitcast<i32>(t164.y);
             r12i.z = bitcast<i32>(t164.z);
@@ -957,10 +957,10 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
             let t166 = 1.0;
             r10i.w = bitcast<i32>(t166);
             // 334: add r11.w, l(1.00000000e+00), -cb3[r8.w + 33].x
-            let t167 = 1.0 + (-vec4<f32>(0.0).x);
+            let t167 = 1.0 + (-ac_add_shadow(r8i.w, 33).x);
             r11i.w = bitcast<i32>(t167);
             // 335: mad r10.w, r10.w, cb3[r8.w + 33].x, r11.w
-            let t168 = bitcast<f32>(r10i.w) * vec4<f32>(0.0).x + bitcast<f32>(r11i.w);
+            let t168 = bitcast<f32>(r10i.w) * ac_add_shadow(r8i.w, 33).x + bitcast<f32>(r11i.w);
             r10i.w = bitcast<i32>(t168);
             // 336: ge r11.w, l(0.00000000e+00), r12.z
             r11i.w = select(i32(0i), i32(-1i), 0.0 >= bitcast<f32>(r12i.z));
@@ -983,12 +983,12 @@ fn ac_nail(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
         let t170 = bitcast<f32>(r6i.w) * bitcast<f32>(r11i.w) + bitcast<f32>(r10i.w);
         r10i.w = bitcast<i32>(t170);
         // 345: and r11.w, cb2[10].x, cb1[r8.w + 1280].x
-        r11i.w = bitcast<i32>(vec4<f32>(0.0).x) & bitcast<i32>(vec4<f32>(0.0).x);
+        r11i.w = bitcast<i32>(vec4<f32>(1.0).x) & bitcast<i32>(ac_add_light(i, r8i.w, 1280).x);
         // 346: mul r9.w, r9.w, r10.w
         let t171 = bitcast<f32>(r9i.w) * bitcast<f32>(r10i.w);
         r9i.w = bitcast<i32>(t171);
         // 347: mul r12.xyz, r9.w, cb1[r8.w + 256].xyzx
-        let t172 = vec3<f32>(bitcast<f32>(r9i.w), bitcast<f32>(r9i.w), bitcast<f32>(r9i.w)) * vec4<f32>(0.0).xyz;
+        let t172 = vec3<f32>(bitcast<f32>(r9i.w), bitcast<f32>(r9i.w), bitcast<f32>(r9i.w)) * ac_add_light(i, r8i.w, 256).xyz;
         r12i.x = bitcast<i32>(t172.x);
         r12i.y = bitcast<i32>(t172.y);
         r12i.z = bitcast<i32>(t172.z);
@@ -3151,7 +3151,7 @@ fn ac_nail_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     // 247: movc r5.w, r6.w, l(1.00000000e+00), r5.w
     r5.w = select(r5.w, 1.0, (r6i.w != i32(0i)));
     // 248: mul r5.w, r5.w, cb1[11].z
-    r5.w = r5.w * vec4<f32>(0.0, 0.0, 1.0, 0.0).z;
+    r5.w = r5.w * vec4<f32>(0.0, g.lamp_info.x, 1.0, 0.0).z;
     // 249: dp3 r6.w, cb0[7].xyzx, l(2.12672904e-01, 7.15152204e-01, 7.21750036e-02, 0.00000000e+00)
     let t110 = dot(ac_light_color().xyz, vec3<f32>(0.2126729, 0.7151522, 0.072175));
     r6i.w = bitcast<i32>(t110);
