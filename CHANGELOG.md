@@ -38,7 +38,7 @@ Played from the start, a game opens with its main menu, over the scene it starts
 
 ### Stories in their own process
 
-A second program, `renkatsu-player`, plays a project's story in a process of its own, so every run starts with a fresh Python and a script that crashes can not take the studio down. `renkatsu-player --headless --project FOLDER` tells each line with no window, and `--until LABEL` stops at a label. A project's Python runs only if it is trusted, or with `--trust-once`.
+A second program, `renkatsu-player`, plays a project's story in a process of its own, so every run starts with a fresh Python and a script that crashes can not take the studio down. `renkatsu-player --headless --project FOLDER` tells each line with no window, and `--until LABEL` stops at a label. A project's Python runs only if it is trusted, or with `--trust-once`. Every download carries it, which adds about 26 MB, and the Linux installer links it in `~/.local/bin` beside `renkatsu` and `rk`.
 
 ## 0.4.3 - 2026-12-17
 

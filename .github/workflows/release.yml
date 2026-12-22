@@ -72,7 +72,8 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p dist update/content update/LICENSES
-          cp target/release/renkatsu target/release/rk packaging/renkatsu.png LICENSE README.md update/
+          cp target/release/renkatsu target/release/renkatsu-player target/release/rk \
+            packaging/renkatsu.png LICENSE README.md update/
           cp LICENSES/* update/LICENSES/
           cp crates/rk-packages/builtin.toml update/content/
           tools/python/bundle.sh update
@@ -82,7 +83,8 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p dist payload/LICENSES
-          cp target/release/renkatsu target/release/rk packaging/renkatsu.png LICENSE README.md payload/
+          cp target/release/renkatsu target/release/renkatsu-player target/release/rk \
+            packaging/renkatsu.png LICENSE README.md payload/
           cp LICENSES/* payload/LICENSES/
           if [ -d content ]; then cp -al content payload/content; fi
           tools/python/bundle.sh payload
@@ -95,8 +97,8 @@ jobs:
         run: |
           name="Renkatsu-$VERSION-linux-x86_64-portable"
           mkdir -p "$name"
-          cp target/release/renkatsu target/release/rk packaging/renkatsu.desktop packaging/renkatsu.png \
-            packaging/linux/install.sh LICENSE README.md "$name/"
+          cp target/release/renkatsu target/release/renkatsu-player target/release/rk \
+            packaging/renkatsu.desktop packaging/renkatsu.png packaging/linux/install.sh LICENSE README.md "$name/"
           cp -r LICENSES "$name/"
           if [ -d content ]; then cp -al content "$name/content"; fi
           tools/python/bundle.sh "$name"
@@ -106,8 +108,10 @@ jobs:
         run: |
           # The Python the build used goes away, so only the packaged one is found.
           mv .python .python-build
-          payload/rk python --bundled
-          "$portable/rk" python --bundled
+          for dir in update payload "$portable"; do
+            "$dir/rk" python --bundled
+            "$dir/renkatsu-player" --project packaging/check --headless --trust-once
+          done
       - name: Files GitHub takes
         run: |
           big=$(find dist -type f -size +1999M)
@@ -150,7 +154,7 @@ jobs:
         run: |
           $name = "update"
           New-Item -ItemType Directory -Force "$name\content", dist | Out-Null
-          Copy-Item target\release\renkatsu.exe, target\release\rk.exe, README.md $name
+          Copy-Item target\release\renkatsu.exe, target\release\renkatsu-player.exe, target\release\rk.exe, README.md $name
           Copy-Item LICENSE "$name\LICENSE.txt"
           Copy-Item -Recurse LICENSES $name
           Copy-Item -Recurse target\release\package\* $name
@@ -168,15 +172,19 @@ jobs:
         run: |
           $name = "Renkatsu-${{ steps.version.outputs.version }}-windows-x64-portable"
           New-Item -ItemType Directory -Force $name | Out-Null
-          Copy-Item target\release\renkatsu.exe, target\release\rk.exe, README.md $name
+          Copy-Item target\release\renkatsu.exe, target\release\renkatsu-player.exe, target\release\rk.exe, README.md $name
           Copy-Item LICENSE "$name\LICENSE.txt"
           Copy-Item -Recurse LICENSES $name
           if (Test-Path content) { Copy-Item -Recurse content $name }
           Copy-Item -Recurse target\release\package\* $name
           # The Python the build used goes away, so only the packaged one is found.
           Rename-Item .python .python-build
-          & "$name\rk.exe" python --bundled
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($dir in "update", $name) {
+            & "$dir\rk.exe" python --bundled
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & "$dir\renkatsu-player.exe" --project packaging\check --headless --trust-once
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           Compress-Archive -Path $name -DestinationPath "dist\$name.zip"
       - name: Files GitHub takes
         shell: bash
