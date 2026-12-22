@@ -98,13 +98,17 @@ pub fn item_shader(shader: &str) -> ItemShader {
     }
 }
 
+/// The hair of the game's low-detail characters.
+const HAIR_LOW: &str = "Shader Forge/main_hair_low";
+
 /// Shaders whose pixel program is ported from the game's own disassembly.
 /// Everything else goes through an approximation; `rk audit` reports how
 /// many materials that leaves.
-pub const PORTED: [&str; 44] = [
+pub const PORTED: [&str; 45] = [
     "Shader Forge/main_skin",
     "Shader Forge/main_hair",
     "Shader Forge/main_hair_front",
+    HAIR_LOW,
     "Shader Forge/toon_eye_lod0",
     "Shader Forge/toon_eyew_lod0",
     "Shader Forge/toon_nose_lod0",
@@ -285,6 +289,12 @@ pub fn state_for_name(shader: &str, kind: Kind) -> DrawState {
             blend: Blend::Alpha,
             stencil: Stencil::SkipEqual,
             stencil_ref: 2,
+            ..solid
+        },
+        // main_hair_low
+        Kind::Hair if name == "main_hair_low" => DrawState {
+            queue: 2000,
+            outline: false,
             ..solid
         },
         // main_skin
@@ -661,7 +671,12 @@ impl MaterialDesc {
                 let front = mat.shader.to_lowercase().contains("front");
                 [
                     float("_rimpower", 0.5),
-                    float("_rimV", 0.75),
+                    // main_hair_low is main_hair without the rim.
+                    if mat.shader == HAIR_LOW {
+                        0.0
+                    } else {
+                        float("_rimV", 0.75)
+                    },
                     float("_SpeclarHeight", 0.85),
                     if front { 1.0 } else { 0.0 },
                 ]
@@ -1508,6 +1523,7 @@ mod tests {
         // (queue, blend after the alpha rule, outline, shadow pass)
         for (name, want) in [
             ("main_emblem", (2450, Blend::Off, false, ShadowPass::CullBack)),
+            ("main_hair_low", (2000, Blend::Off, false, ShadowPass::TwoSided)),
             (
                 "main_item_emission",
                 (2450, Blend::Premultiplied, true, ShadowPass::TwoSided),
