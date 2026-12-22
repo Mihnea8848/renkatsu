@@ -47,6 +47,25 @@ pub enum AicomiCmd {
         #[arg(long, default_value_t = 0.0)]
         clock: f32,
     },
+    /// Draw a card's face close up, once for each face named, as
+    /// `<number>.png` in a folder. Without a face, every eye pattern.
+    Faces {
+        card: String,
+        /// Faces as `rk render --face` reads them.
+        #[arg(allow_hyphen_values = true)]
+        faces: Vec<String>,
+        #[arg(short, long, default_value = "faces")]
+        out: PathBuf,
+        /// How far the camera stands to the side, in degrees.
+        #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+        yaw: f32,
+        /// How much of the face is seen, in degrees up and down.
+        #[arg(long, default_value_t = 12.0)]
+        fov: f32,
+        /// The time in seconds the comic eyes that move are at.
+        #[arg(long, default_value_t = 0.0)]
+        clock: f32,
+    },
     /// Build a card's character and compare its bones with the capture
     /// plugin's dump of the game's (`<name>.shapes.json`, `card_bones`).
     Bones { card: String, dump: PathBuf },
@@ -93,6 +112,14 @@ pub fn run(cmd: AicomiCmd) -> Result<()> {
             draw,
             clock,
         } => items(&install, all, &category, &id, draw.as_deref(), clock)?,
+        AicomiCmd::Faces {
+            card,
+            faces,
+            out,
+            yaw,
+            fov,
+            clock,
+        } => draw_faces(&install, &card, &faces, &out, yaw, fov, clock)?,
         AicomiCmd::List { category } => {
             let rows = install.lists.categories.get(&category).context("no such category")?;
             let mut ids: Vec<_> = rows.keys().copied().collect();
@@ -363,15 +390,17 @@ pub fn dressed(
     Ok(chara)
 }
 
-/// The shaders of a scene's materials that have no program here, but for the
-/// helpers every character has (tears, comic eyes, silhouettes), which the
-/// game only shows at times.
+/// The face's shadow mesh, which only casts: its caster pass leaves every
+/// pixel at the dither the game keeps it at, so it needs no program.
+const CASTER: &str = "AC/sub/shadowcast";
+
+/// The shaders of a scene's materials that have no program here.
 pub fn unported(scene: &rk_chara::scene::Scene) -> Vec<String> {
     scene
         .renderers
         .iter()
         .flat_map(|r| &r.materials)
-        .filter(|m| !m.absent && !m.shader.starts_with("AC/sub/"))
+        .filter(|m| !m.absent && m.shader != CASTER)
         .filter(|m| rk_render::aicomi::shader(&m.shader, &m.keywords).is_none())
         .map(|m| format!("shader {} [{}] on {}", m.shader, m.keywords, m.name))
         .collect()
@@ -389,7 +418,10 @@ pub fn is_card(card: &std::path::Path) -> bool {
 pub fn render(a: &crate::render::Args) -> Result<()> {
     use rk_render::{bounds, save_png, Camera, Renderer};
     let install = open()?;
-    let chara = posed(&install, &a.card.to_string_lossy(), Some(a.outfit))?;
+    let mut chara = posed(&install, &a.card.to_string_lossy(), Some(a.outfit))?;
+    if let (Some(spec), Some(rig)) = (a.face, &chara.face) {
+        rig.show(&mut chara.scene, Some(&spec.parse()?));
+    }
     let draws = chara.scene.pose();
     let (min, max) = bounds(&draws);
     let mut camera = Camera::frame(min, max, a.width as f32 / a.height as f32, a.yaw);
@@ -423,6 +455,58 @@ pub fn render(a: &crate::render::Args) -> Result<()> {
 fn floats<const N: usize>(v: &serde_json::Value) -> Option<[f32; N]> {
     let list: Vec<f32> = v.as_array()?.iter().filter_map(|n| Some(n.as_f64()? as f32)).collect();
     list.try_into().ok()
+}
+
+/// Draws a card's face with each of `faces`, or every eye pattern.
+fn draw_faces(
+    install: &Install,
+    card: &str,
+    faces: &[String],
+    out: &std::path::Path,
+    yaw: f32,
+    fov: f32,
+    clock: f32,
+) -> Result<()> {
+    use rk_chara::face::Face;
+    std::fs::create_dir_all(out)?;
+    let mut chara = posed(install, card, None)?;
+    for w in &chara.warnings {
+        println!("warning: {w}");
+    }
+    let rig = chara.face.clone().context("the head has no face controllers")?;
+    let faces: Vec<Face> = if faces.is_empty() {
+        let eyes = |eyes| Face {
+            eyes,
+            ..Default::default()
+        };
+        rig.eye_choices().into_iter().map(eyes).collect()
+    } else {
+        faces.iter().map(|f| f.parse()).collect::<Result<_>>()?
+    };
+    let world = chara.scene.world().0;
+    let eye = |name: &str| {
+        let n = chara.scene.find(chara.top, name).context("no eye bone")?;
+        Ok::<_, anyhow::Error>(world[n].w_axis.truncate())
+    };
+    let middle = (eye("cf_J_Eye_tx_L")? + eye("cf_J_Eye_tx_R")?) * 0.5 - Vec3::Y * 0.02;
+    let away = Quat::from_rotation_y(yaw.to_radians()) * Vec3::Z;
+    let mut camera = rk_render::Camera::frame(middle, middle, 1.25, 0.0);
+    (camera.target, camera.eye, camera.fov_y_deg) = (middle, middle + away, fov);
+    let env = rk_render::Environment {
+        pipeline: rk_render::Pipeline::Arp,
+        clock,
+        ..Default::default()
+    };
+    let mut renderer = rk_render::Renderer::new()?;
+    for (i, face) in faces.iter().enumerate() {
+        rig.show(&mut chara.scene, Some(face));
+        let draws = chara.scene.pose();
+        let (w, h) = (500, 400);
+        let pixels = renderer.render(&draws, &camera, &env, w, h, crate::render::BACKGROUND)?;
+        rk_render::save_png(&out.join(format!("{i:02}.png")), w, h, &pixels)?;
+    }
+    println!("{} faces -> {}", faces.len(), out.display());
+    Ok(())
 }
 
 /// Loads every item of the lists and prints what is missing for them.
@@ -472,7 +556,7 @@ fn items(
             }));
             for r in &scene.renderers {
                 for m in &r.materials {
-                    if m.absent {
+                    if m.absent || m.shader == CASTER {
                         continue;
                     }
                     let what = format!("{} [{}]", m.shader, m.keywords);

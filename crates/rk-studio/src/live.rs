@@ -837,10 +837,11 @@ impl Actor {
         // A lick puts the tongue out, as the game's licking faces do; a
         // tongue put out stays out, licking the shaft; any other mouth
         // holds it.
+        let rig = self.chara.face.as_ref()?;
         if self.licking {
-            face.mouth = rk_chara::face::TONGUE_OUT;
-        } else if face.mouth != rk_chara::face::TONGUE_OUT {
-            face.mouth = rk_chara::face::HOLDING_MOUTH;
+            face.mouth = rig.tongue_mouth();
+        } else if face.mouth != rig.tongue_mouth() {
+            face.mouth = rig.holding_mouth();
         }
         face.mouth_open = 1.0;
         Some(face)
@@ -4730,7 +4731,7 @@ impl Live {
     fn build(game: &rk_vfs::Game, id: ObjectId, recipe: &Recipe) -> Result<Actor> {
         // An AiComi card is built from AiComi's content (its install, or the
         // content built into Renkatsu); the rest of the actor is the same.
-        let (chara, male, outfits, outfit_names) = if rk_chara::aicomi::is_card_file(&recipe.card) {
+        let (mut chara, male, outfits, outfit_names) = if rk_chara::aicomi::is_card_file(&recipe.card) {
             let install = rk_chara::aicomi::shared()?;
             let card = rk_card::aicomi::AicomiCard::load(&recipe.card)
                 .with_context(|| format!("loading {}", recipe.card.display()))?;
@@ -4794,6 +4795,9 @@ impl Live {
                 .iter()
                 .any(|n| chara.scene.find(chara.top, n).is_some());
         let vagina = rk_chara::better_penetration::vagina_bones(&chara.physics, &chara.scene);
+        if let Some(gaze) = &mut chara.gaze {
+            gaze.seed(id.0 as u32);
+        }
         Ok(Actor {
             male,
             mouth_held: false,

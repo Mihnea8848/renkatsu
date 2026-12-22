@@ -74,6 +74,13 @@ const IRIS_TEXTURES: [&str; 3] = ["_MainTex", "_overtex1", "_overtex2"];
 /// The mouth pattern that puts the tongue out.
 pub const TONGUE_OUT: i32 = 21;
 
+/// AiComi's (`ChangeMouthPatternSettingData`, the one pattern it gives
+/// tongue state 1).
+pub const AICOMI_TONGUE_OUT: i32 = 27;
+
+/// AiComi's mouth around a shaft (its shape `kuti_f00_kuwae`).
+pub const AICOMI_HOLDING_MOUTH: i32 = 16;
+
 /// The eyes' blinking (`FBSBlinkControl`): open for a while, then closing,
 /// shut for a few frames and opening again. The game's random numbers are
 /// Unity's; here each face has its own seeded ones, so that faces do not
@@ -199,6 +206,59 @@ pub struct EyeRow {
     pub gag: i32,
     /// The picture in the irises.
     pub expression: Option<Arc<Image>>,
+    /// What AiComi's list puts on the gag eye mesh.
+    pub gag_look: Option<Arc<GagLook>>,
+}
+
+/// The pictures and movement of a gag eye (AiComi's `SetGagEyesParameter`),
+/// written to its material (`AC/sub/texture_animation`).
+#[derive(Debug, Clone, Default)]
+pub struct GagLook {
+    /// The left eye's picture and the right's.
+    pub pictures: [Option<Arc<Image>>; 2],
+    /// How many tiles the picture has across and up, and how fast they
+    /// follow each other.
+    pub tiles: [[f32; 3]; 2],
+    pub size_speed: [f32; 2],
+    pub size_width: [f32; 2],
+    pub angle_speed: [f32; 2],
+}
+
+impl GagLook {
+    fn put_on(&self, m: &mut crate::scene::MaterialInst) {
+        for (side, end) in ["", "R"].into_iter().enumerate() {
+            let slot = ["_MainTex", "_Texture2"][side];
+            match &self.pictures[side] {
+                Some(image) => {
+                    let st = m.tex_st.get(slot).copied().unwrap_or([1.0, 1.0, 0.0, 0.0]);
+                    m.set_texture(
+                        slot,
+                        TexSlot {
+                            image: image.clone(),
+                            scale: [st[0], st[1]],
+                            offset: [st[2], st[3]],
+                        },
+                    );
+                }
+                None => {
+                    m.textures.remove(slot);
+                }
+            }
+            let [across, up, speed] = self.tiles[side];
+            m.set_color(&format!("_TileAnimation{end}"), [across, up, speed, 0.0]);
+            m.set_float(&format!("_SizeSpeed{end}"), self.size_speed[side]);
+            m.set_float(&format!("_SizeWidth{end}"), self.size_width[side]);
+            m.set_float(&format!("_AngleSpeed{end}"), self.angle_speed[side]);
+        }
+    }
+}
+
+/// The two skins of an AiComi face: the game paints no eyeshadow around a
+/// gag eye (`CreateFaceTexture` with `IsGagEyes`).
+#[derive(Debug, Clone)]
+pub struct FaceSkins {
+    pub painted: Arc<Image>,
+    pub no_eyeshadow: Arc<Image>,
 }
 
 /// The game's eyebrow patterns by the names given here, from their
@@ -503,6 +563,10 @@ pub struct Rig {
     pub tears: [Option<usize>; 3],
     /// The face's renderer, whose material carries the blush.
     pub face: Option<usize>,
+    /// The gag eyes' renderers, in the order the lists count them.
+    pub gags: [Option<usize>; 3],
+    /// AiComi's face skins, where the card wears eyeshadow.
+    pub skins: Option<FaceSkins>,
     /// The irises' textures as the eye look places them, by renderer:
     /// `_MainTex`, `_overtex1` and `_overtex2`'s scale and offset.
     pub iris_places: Vec<(usize, [Option<[f32; 4]>; 3])>,
@@ -642,7 +706,7 @@ impl Rig {
             // while a voice moves it. A mouth with the tongue out or a
             // shaft in it keeps its opening as the least (the H faces'
             // `openMinMouth`), so a voice never closes it.
-            let least = if face.mouth == TONGUE_OUT || face.mouth == HOLDING_MOUTH {
+            let least = if face.mouth == self.tongue_mouth() || face.mouth == self.holding_mouth() {
                 part.controller.open_min.max(face.mouth_open.clamp(0.0, 1.0))
             } else {
                 part.controller.open_min
@@ -662,11 +726,14 @@ impl Rig {
         // `ChangeHohoAkaRate`: the face's second overlay colour takes
         // 0.2 of alpha at the most.
         if let Some(m) = self.face.and_then(|r| scene.renderers[r].materials.first_mut()) {
+            if self.aicomi.is_some() {
+                m.set_float("_HohoakaIntensity", face.blush.clamp(0.0, 1.0));
+            }
             let mut color = m.colors.get("_overcolor2").copied().unwrap_or([1.0; 4]);
             color[3] = 0.2 * face.blush.clamp(0.0, 1.0);
             m.set_color("_overcolor2", color);
         }
-        let out = face.mouth == TONGUE_OUT || face.tongue > 0.0;
+        let out = face.mouth == self.tongue_mouth() || face.tongue > 0.0;
         for (tongue, shown) in self.tongues.iter().zip([!out, out]) {
             for &r in tongue {
                 scene.renderers[r].enabled = shown;
@@ -752,6 +819,28 @@ impl Rig {
     /// pattern.
     fn show_eye_row(&self, scene: &mut Scene, id: i32) {
         let Some(row) = self.eye_row(id) else { return };
+        for (i, gag) in self.gags.iter().enumerate() {
+            let Some(r) = *gag else { continue };
+            let shown = row.gag == i as i32 + 1;
+            scene.renderers[r].enabled = shown;
+            if let (true, Some(look), Some(m)) = (shown, &row.gag_look, scene.renderers[r].materials.first_mut()) {
+                look.put_on(m);
+            }
+        }
+        if let (Some(skins), Some(r)) = (&self.skins, self.face) {
+            let skin = if row.gag == 0 {
+                &skins.painted
+            } else {
+                &skins.no_eyeshadow
+            };
+            let slot = scene.renderers[r]
+                .materials
+                .first_mut()
+                .and_then(|m| m.textures.get_mut("_Create_jm_main_skin_head"));
+            if let Some(slot) = slot {
+                slot.image = skin.clone();
+            }
+        }
         for (node, shown) in [(self.eye_base, row.base), (self.pupils, row.pupils)] {
             if let Some(n) = node {
                 scene.nodes[n].active = shown;
@@ -784,12 +873,54 @@ impl Rig {
         }
     }
 
-    /// The eye patterns that can be shown: the gag eyes' meshes are not
-    /// drawn yet.
+    /// The mouth pattern that swaps the face's tongue for the body's.
+    pub fn tongue_mouth(&self) -> i32 {
+        if self.aicomi.is_some() {
+            AICOMI_TONGUE_OUT
+        } else {
+            TONGUE_OUT
+        }
+    }
+
+    /// The mouth pattern that holds a shaft.
+    pub fn holding_mouth(&self) -> i32 {
+        if self.aicomi.is_some() {
+            AICOMI_HOLDING_MOUTH
+        } else {
+            HOLDING_MOUTH
+        }
+    }
+
+    /// What an eyebrow pattern is called here.
+    pub fn eyebrow_name(&self, pattern: i32) -> Option<&'static str> {
+        match self.aicomi {
+            Some(_) => crate::aicomi::face::eyebrow_label(pattern),
+            None => eyebrow_label(pattern),
+        }
+    }
+
+    /// What an eye pattern is called here.
+    pub fn eye_name(&self, id: i32) -> Option<&'static str> {
+        match self.aicomi {
+            Some(_) => crate::aicomi::face::eye_label(id),
+            None => eye_label(id),
+        }
+    }
+
+    /// What a mouth pattern is called here.
+    pub fn mouth_name(&self, pattern: i32) -> Option<&'static str> {
+        match self.aicomi {
+            Some(_) => crate::aicomi::face::mouth_label(pattern),
+            None => mouth_label(pattern),
+        }
+    }
+
+    /// The eye patterns that can be shown: Koikatsu's gag eyes' meshes are
+    /// not drawn yet.
     pub fn eye_choices(&self) -> Vec<i32> {
         self.eyesets
             .iter()
-            .filter(|(_, r)| r.gag == 0)
+            .filter(|(_, r)| r.gag == 0 || r.gag_look.is_some())
             .map(|(id, _)| *id)
             .collect()
     }

@@ -113,6 +113,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
             // mesh is no face it ever has.
             face.read_controllers(&loader.game.assets, &scene, &head);
             face.aicomi = Some(super::Look::read(&loader.game.assets, &head, gaze.as_ref()));
+            super::face::fill(&mut face, &mut loader, install, &scene, &head, &body);
             face.show(&mut scene, None);
             let src = scene.name_map(head.root);
             for (name, &dst) in &head_bones {
@@ -252,7 +253,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
             }
         }
     }
-    materials::apply(
+    face.skins = materials::apply(
         &mut loader,
         &mut scene,
         install,
@@ -261,6 +262,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
         &items,
     );
     hide_unshown(&mut scene);
+    face.show(&mut scene, None);
     fill_uvs(&mut scene);
 
     let warnings = std::mem::take(&mut loader.warnings);
@@ -302,23 +304,10 @@ fn fill_uvs(scene: &mut Scene) {
 /// Renderers the game keeps switched off on a character as the maker shows
 /// it (read from the renderers of a capture's `dump`): the male parts, the
 /// condom, the mosaic, the silhouettes (layer 7, which the maker's camera
-/// does not draw), the body's own tongue (the head's is drawn), tears, the
-/// gag eyes and the second set of teeth (`doubleTooth` off).
+/// does not draw) and the second set of teeth (`doubleTooth` off). The body's
+/// own tongue, the tears and the gag eyes are the face's to show.
 fn hide_unshown(scene: &mut Scene) {
-    const OFF: [&str; 12] = [
-        "o_dan_f",
-        "o_dankon",
-        "o_gomu",
-        "mnpa",
-        "mnpb",
-        "o_tang",
-        "cf_O_namida_L",
-        "cf_O_namida_M",
-        "cf_O_namida_S",
-        "cf_O_gag_eye_00",
-        "cf_O_gag_eye_01",
-        "cf_O_canine",
-    ];
+    const OFF: [&str; 6] = ["o_dan_f", "o_dankon", "o_gomu", "mnpa", "mnpb", "cf_O_canine"];
     for r in &mut scene.renderers {
         let own = matches!(r.part, Part::Body | Part::Head);
         if own && (OFF.contains(&r.name.as_str()) || r.name.starts_with("n_")) {

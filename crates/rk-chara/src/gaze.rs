@@ -53,10 +53,84 @@ pub struct EyeTypeState {
     pub h_angle_limit: f32,
     pub v_angle_limit: f32,
     pub look_type: LookType,
+    /// The small random movements the pattern adds, where it has any.
+    pub saccades: Option<Saccades>,
+}
+
+/// AiComi's small random eye movements (`MicroSaccadeState`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Saccades {
+    /// How many a minute with nothing to look at, and with a target.
+    pub idle_rate: f32,
+    pub target_rate: f32,
+    /// The least and the most a movement can turn the eyes, in degrees,
+    /// before the halving of both.
+    pub angle: [f32; 2],
+}
+
+impl Saccades {
+    fn read(v: &UValue) -> Option<Saccades> {
+        let f = |name: &str| v.get(name).and_then(UValue::as_f32);
+        Some(Saccades {
+            idle_rate: f("PerMinuteLookingIdle")?,
+            target_rate: f("PerMinuteLookingAtPOI")?,
+            angle: v.get("MinMaxAngle")?.floats::<2>()?,
+        })
+    }
+
+    /// Seconds until the next one (`ResetMicroSaccadeTime`).
+    fn wait(&self, look: LookType, random: &mut Random) -> f32 {
+        let rate = if look == LookType::Target {
+            self.target_rate
+        } else {
+            self.idle_rate
+        };
+        if rate <= 0.0 {
+            return f32::INFINITY;
+        }
+        (random.range(0.25, 1.6) * 60.0 / rate).max(0.4)
+    }
+
+    /// Where the next one turns the eyes, sideways and down.
+    fn turn(&self, random: &mut Random) -> [f32; 2] {
+        let most = random.range(self.angle[0], self.angle[1]);
+        [
+            random.range(-most, most) * 0.5,
+            random.range(most * -0.5, most * 0.6) * 0.5,
+        ]
+    }
+}
+
+/// Random numbers of one face's own (xorshift), so that characters do not
+/// move together and a run repeats.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Random(u32);
+
+impl Random {
+    fn new(seed: u32) -> Random {
+        Random(seed.wrapping_mul(0x9E37_79B9).wrapping_add(0x7F4A_7C15) | 1)
+    }
+
+    fn range(&mut self, from: f32, to: f32) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        from + (to - from) * ((self.0 >> 8) as f32 / (1u32 << 24) as f32)
+    }
+}
+
+/// The movement under way: where it holds the eyes and how long until the
+/// next, once the first frame has set it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Saccade {
+    random: Random,
+    turn: [f32; 2],
+    left: Option<f32>,
 }
 
 impl EyeTypeState {
-    pub fn read(v: &UValue) -> Option<EyeTypeState> {
+    /// `head` is what AiComi's script sets for every pattern.
+    pub fn read(v: &UValue, head: Option<Saccades>) -> Option<EyeTypeState> {
         // AiComi names the same fields with a capital.
         let get = |name: &str| v.get(name).or_else(|| v.get(&capital(name)));
         let f = |name: &str| get(name).and_then(UValue::as_f32).unwrap_or(0.0);
@@ -75,6 +149,19 @@ impl EyeTypeState {
             h_angle_limit: f("hAngleLimit"),
             v_angle_limit: f("vAngleLimit"),
             look_type: LookType::of(get("lookType")?.as_i64()?),
+            // The head's own numbers, unless the pattern has some.
+            saccades: v
+                .get("EnabledMicroSaccade")
+                .and_then(UValue::as_i64)
+                .filter(|&on| on != 0)
+                .and_then(|_| {
+                    let own = v.get("MicroSaccadeOverride").and_then(UValue::as_i64) == Some(1);
+                    if own {
+                        Saccades::read(v.get("MicroSaccade")?)
+                    } else {
+                        head
+                    }
+                }),
         })
     }
 }
@@ -111,6 +198,7 @@ pub struct EyeLook {
     /// side, looks ahead without the 5 degrees down, and gives both eyes
     /// the same point.
     aicomi: bool,
+    saccade: Saccade,
 }
 
 pub(crate) fn rotation(m: &Mat4) -> Quat {
@@ -199,11 +287,20 @@ impl EyeLook {
             states,
             eyes,
             aicomi: false,
+            saccade: Saccade {
+                random: Random::new(0),
+                turn: [0.0; 2],
+                left: None,
+            },
         })
     }
 
-    /// AiComi's script, from the head's bone prefab. The random small
-    /// movements it adds (`MicroSaccade`) are not ported.
+    /// Gives a character random movements of its own.
+    pub fn seed(&mut self, seed: u32) {
+        self.saccade.random = Random::new(seed);
+    }
+
+    /// AiComi's script, from the head's bone prefab.
     pub fn read_aicomi(scene: &Scene, assets: &rk_vfs::Assets, inst: &Instance) -> Option<EyeLook> {
         inst.scripts.iter().find_map(|(node, script)| {
             let o = script.read().ok()?;
@@ -220,10 +317,11 @@ impl EyeLook {
                     ))
                 })
                 .collect();
+            let head = o.get("_microSaccade").and_then(Saccades::read);
             let states = o
                 .array("EyeTypeStates")?
                 .iter()
-                .filter_map(EyeTypeState::read)
+                .filter_map(|v| EyeTypeState::read(v, head))
                 .collect();
             let look = EyeLook::new(
                 &scene.world().0,
@@ -328,6 +426,8 @@ impl EyeLook {
                 aims[i] = at + unity::rotate(turn, Vec3::new(x * scale, 0.0, 0.0));
             }
         }
+        let saccades = state.saccades.filter(|_| self.aicomi);
+        let [aside, down] = saccades.map_or([0.0; 2], |_| self.saccade.turn);
         let mut away_pick = -1.0f32;
         for i in 0..self.eyes.len() {
             let eye = &self.eyes[i];
@@ -390,8 +490,22 @@ impl EyeLook {
             }
             let t = dt * state.leap_speed;
             let eye = &mut self.eyes[i];
-            eye.angle_h = lerp(eye.angle_h, f, t);
-            eye.angle_v = lerp(eye.angle_v, f2, t);
+            eye.angle_h = lerp(eye.angle_h, f + aside, t);
+            eye.angle_v = lerp(eye.angle_v, f2 + down, t);
+        }
+        // Both eyes make the same movement, from the next frame on.
+        if let Some(s) = saccades {
+            let now = &mut self.saccade;
+            let left = match now.left {
+                Some(left) => left - dt,
+                None => s.wait(state.look_type, &mut now.random),
+            };
+            now.left = Some(if left <= 0.0 {
+                now.turn = s.turn(&mut now.random);
+                s.wait(state.look_type, &mut now.random)
+            } else {
+                left
+            });
         }
         self.rates(ptn)
     }
@@ -454,6 +568,7 @@ mod tests {
             h_angle_limit: 110.0,
             v_angle_limit: 80.0,
             look_type: look,
+            saccades: None,
         }
     }
 
@@ -505,6 +620,46 @@ mod tests {
             gaze.update(&|n| world[n], &parents, Vec3::new(-1.0, 0.0, 1.0), 0, 0.0),
             again
         );
+    }
+
+    #[test]
+    fn aicomis_eyes_make_small_movements_now_and_then() {
+        let (world, mut gaze) = head(LookType::Forward);
+        let parents = |n: usize| (n > 1).then_some(0);
+        gaze.aicomi = true;
+        gaze.states[0].saccades = Some(Saccades {
+            idle_rate: 45.0,
+            target_rate: 80.0,
+            angle: [1.5, 3.0],
+        });
+        let run = |seed: u32| {
+            let mut gaze = gaze.clone();
+            gaze.seed(seed);
+            let mut turns = Vec::new();
+            for _ in 0..60 * 60 {
+                gaze.update(&|n| world[n], &parents, Vec3::Z, 0, 1.0 / 60.0);
+                if turns.last() != Some(&gaze.saccade.turn) {
+                    turns.push(gaze.saccade.turn);
+                }
+                assert!(gaze.eyes.iter().all(|e| e.angle_h.abs() < 1.6 && e.angle_v.abs() < 1.0));
+            }
+            turns
+        };
+        // A wait is 0.25 to 1.6 times the 60th of a minute's 45.
+        let turns = run(7);
+        assert!((38..=60).contains(&turns.len()), "{} in a minute", turns.len());
+        assert_eq!(turns, run(7), "a run repeats");
+        assert_ne!(turns, run(8), "characters do not move together");
+        // Koikatsu's eyes hold still.
+        gaze.aicomi = false;
+        assert_eq!(run_still(&mut gaze, &world), [0.0; 2]);
+    }
+
+    fn run_still(gaze: &mut EyeLook, world: &[Mat4]) -> [f32; 2] {
+        for _ in 0..300 {
+            gaze.update(&|n| world[n], &|n| (n > 1).then_some(0), Vec3::Z, 0, 1.0 / 60.0);
+        }
+        gaze.saccade.turn
     }
 
     #[test]

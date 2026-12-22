@@ -41,6 +41,19 @@ pub mod key {
     pub const SKIRT_TYPE: i32 = 136;
     pub const COLOR_MASK_AB: i32 = 5;
     pub const COLOR_MASK_TEX: i32 = 6;
+    /// An eye pattern's: whether the eye whites and the pupils show, which
+    /// gag eye mesh does, and the pattern of the lids.
+    pub const EYE_BASE: i32 = 10;
+    pub const EYE_HITOMI: i32 = 13;
+    pub const EYE_OBJ_NO: i32 = 20;
+    pub const EYES_PTN: i32 = 22;
+    /// A gag eye's picture and movement: the left eye's, the right eye's.
+    pub const GAG_TEX_AB: [i32; 2] = [MAIN_TEX_AB, 116];
+    pub const GAG_TEX: [i32; 2] = [MAIN_TEX, 117];
+    pub const GAG_TILES: [i32; 2] = [118, 119];
+    pub const GAG_SIZE_SPEED: [i32; 2] = [120, 121];
+    pub const GAG_SIZE_WIDTH: [i32; 2] = [122, 123];
+    pub const GAG_ANGLE_SPEED: [i32; 2] = [124, 125];
 }
 
 /// One table as stored.
@@ -163,6 +176,7 @@ impl Lists {
 
 /// `ChaListDefine.CategoryNo` values used here.
 pub mod category {
+    pub const CHA_EYESET: i32 = 2;
     pub const BO_BODY: i32 = 99;
     pub const BO_HEAD: i32 = 100;
     pub const BO_HAIR_B: i32 = 101;

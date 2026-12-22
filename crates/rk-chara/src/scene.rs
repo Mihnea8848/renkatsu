@@ -185,6 +185,9 @@ pub enum Blend {
     /// DstColor, Zero: the pixel multiplies what is behind (AiComi's
     /// eyelid shade).
     Multiply,
+    /// SrcAlpha, DstAlpha into a picture without alpha, which reads as one:
+    /// the pixel adds to what is behind (the light in AiComi's gag eyes).
+    AddAlpha,
 }
 
 impl Blend {

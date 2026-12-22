@@ -697,7 +697,7 @@ impl<'g> Builder<'g> {
                 let states = o
                     .array("eyeTypeStates")?
                     .iter()
-                    .filter_map(crate::gaze::EyeTypeState::read)
+                    .filter_map(|v| crate::gaze::EyeTypeState::read(v, None))
                     .collect();
                 let (world, _) = self.scene.world();
                 let parents = |n: usize| self.scene.nodes[n].parent;
@@ -1192,6 +1192,7 @@ impl<'g> Builder<'g> {
                     pupils: item.int("EyeHitomi").unwrap_or(0) != 0,
                     gag: item.int("EyeObjNo").unwrap_or(0),
                     expression,
+                    ..Default::default()
                 },
             );
         }

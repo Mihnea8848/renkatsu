@@ -103,6 +103,16 @@ fn pass(id: u32) -> Pass {
             blend: Blend::Alpha,
             ..p(Cull::Off, false, ShadowPass::TwoSided, Kind::Item)
         },
+        // AC/sub/namida: Cull Back, ZWrite Off, Blend SrcAlpha
+        // OneMinusSrcAlpha, no shadow caster pass, Transparent+100.
+        128 => Pass {
+            queue: 3100,
+            blend: Blend::Alpha,
+            ..p(Cull::Back, false, ShadowPass::None, Kind::Overlay)
+        },
+        // AC/sub/texture_animation: Cull Back, no shadow caster pass,
+        // AlphaTest+200. Its blend is the material's (`gag_blend`).
+        129 => marks(p(Cull::Back, true, ShadowPass::None, Kind::Overlay), 2650),
         // AC/nail: Cull Back.
         105 => p(Cull::Back, true, ShadowPass::CullBack, Kind::Item),
         // AC/acs and AC/cloth's other variants: Cull Off.
@@ -455,6 +465,18 @@ fn value(mat: &MaterialInst, name: &str, colour: bool, default: [f32; 4]) -> [f3
     }
 }
 
+/// How a gag eye's material blends (`_BlendRGBSrc`, `_BlendRGBDst`). With
+/// AlphaToMask On the alpha covers as many samples as it says, so the
+/// resolved pixel is a blend by it.
+fn gag_blend(mat: &MaterialInst) -> Blend {
+    let number = |name: &str, or: f32| mat.floats.get(name).copied().unwrap_or(or) as i32;
+    match (number("_BlendRGBSrc", 1.0), number("_BlendRGBDst", 0.0)) {
+        _ if number("_AlphaToCoverage", 1.0) != 0 => Blend::Alpha,
+        (5, 7) => Blend::AddAlpha,
+        (src, dst) => Blend::from_unity(src, dst),
+    }
+}
+
 /// The texture the vertex programs read where the socks press into the leg.
 const VERTEX_TEXTURE: &str = "_Create_dent_texture";
 
@@ -521,7 +543,7 @@ pub fn desc(mat: &MaterialInst, layout: &Layout) -> MaterialDesc {
             pass.queue
         },
         blended: false,
-        blend: pass.blend,
+        blend: if layout.id == 129 { gag_blend(mat) } else { pass.blend },
         outline: layout.line,
         zwrite: pass.zwrite,
         prepass: false,
@@ -611,6 +633,8 @@ mod tests {
         };
         assert_eq!(state("AC/eyebrow", -1), (2800, Stencil::Write, 2, false));
         assert_eq!(state("AC/eye", 2801), (2801, Stencil::Write, 2, false));
+        assert_eq!(state("AC/sub/texture_animation", 2803), (2803, Stencil::Write, 2, true));
+        assert_eq!(state("AC/sub/namida", 3000), (3000, Stencil::None, 0, false));
         assert_eq!(state("AC/hair", 2850), (2850, Stencil::Below, 1, true));
         assert_eq!(state("AC/hair_outline", -1), (2850, Stencil::Below, 1, true));
         assert_eq!(state("AC/eyelash_up", -1), (2805, Stencil::None, 0, false));

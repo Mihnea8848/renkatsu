@@ -217,6 +217,21 @@ PROGRAMS += [
     },
 ]
 
+# The tears and the gag eyes of the head.
+PROGRAMS += [
+    {
+        "file": "AC_sub_namida.0.Forward.ps", "fn": "ac_tears", "shader": "AC/sub/namida", "id": 128,
+        "slots": ["_Mat_cap_01"],
+        "inputs": {2: "world", 3: "shadow", 5: "normal", 7: "object_normal", 8: "front"},
+    },
+    {
+        "file": "AC_sub_texture_animation.0.Forward.ps", "fn": "ac_gag_eye", "shader": "AC/sub/texture_animation",
+        "id": 129,
+        "slots": ["_MainTex", "_Texture2"],
+        "inputs": {2: "world", 3: "tangent", 4: "normal", 5: "bitangent", 6: "uv01", 7: "color"},
+    },
+]
+
 # What the shadow caster programs get from their vertex programs.
 CASTER_INPUTS = {1: "clip", 2: "uv01", 3: "tangent", 4: "normal", 5: "bitangent"}
 
@@ -232,6 +247,8 @@ STANDARD_INPUT_EXPR = {
     "normal_unit": "vec4<f32>(normalize(i.normal), 0.0)",
     "tangent": "vec4<f32>(i.tangent, 0.0)",
     "normal": "vec4<f32>(i.normal, 0.0)",
+    # The mesh's own normal: the tears light it as if it were the world's.
+    "object_normal": "vec4<f32>(object_normal(i.normal), 0.0)",
     "bitangent": "vec4<f32>(i.bitangent, 0.0)",
     "color": "i.color",
     "object": "vec4<f32>(object_position(i.world), 1.0)",

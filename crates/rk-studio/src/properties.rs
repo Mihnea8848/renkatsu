@@ -2049,9 +2049,13 @@ fn face_sections(
         key_column(ui, true);
         let mut face = next.face.unwrap_or(start);
         preset_row(ui, k, st, waiting, ui_id.with("preset"), &mut face);
-        let eyebrow_name = |n: i32| rk_chara::face::eyebrow_label(n).map_or_else(|| n.to_string(), str::to_owned);
-        let mouth_name = |n: i32| rk_chara::face::mouth_label(n).map_or_else(|| n.to_string(), str::to_owned);
-        let eye_name = |n: i32| rk_chara::face::eye_label(n).map_or_else(|| n.to_string(), str::to_owned);
+        let named = |n: i32, name: fn(&rk_chara::face::Rig, i32) -> Option<&'static str>| {
+            let name = rig.as_ref().and_then(|r| name(r, n));
+            name.map_or_else(|| n.to_string(), str::to_owned)
+        };
+        let eyebrow_name = |n: i32| named(n, rk_chara::face::Rig::eyebrow_name);
+        let mouth_name = |n: i32| named(n, rk_chara::face::Rig::mouth_name);
+        let eye_name = |n: i32| named(n, rk_chara::face::Rig::eye_name);
         for (set, name, label_of, value, channel) in [
             (
                 Pictures::Eyebrows,

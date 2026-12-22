@@ -2049,6 +2049,41 @@ pub const LIF_SOCKS: Layout = Layout {
     cuts: true,
 };
 
+pub const AC_TEARS_PROPS: &[Prop] = &[
+    ("_Main_color_01", 0, 0, 4, true, [0.0, 0.0, 0.0, 0.0]),
+    ("_AlphaClip", 1, 0, 1, false, [0.9, 0.0, 0.0, 0.0]),
+];
+pub const AC_TEARS: Layout = Layout {
+    shader: "AC/sub/namida",
+    id: 128,
+    props: AC_TEARS_PROPS,
+    textures: &["_Mat_cap_01"],
+    line: false,
+    keyword: "",
+    cuts: false,
+};
+
+pub const AC_GAG_EYE_PROPS: &[Prop] = &[
+    ("_TileAnimationR", 0, 0, 4, false, [1.0, 1.0, 1.0, 0.0]),
+    ("_TileAnimation", 1, 0, 4, false, [1.0, 1.0, 1.0, 0.0]),
+    ("_SizeSpeedR", 2, 3, 1, false, [0.0, 0.0, 1.0, 0.0]),
+    ("_SizeWidthR", 3, 0, 1, false, [0.0, 0.0, 1.0, 0.0]),
+    ("_AngleSpeedR", 3, 1, 1, false, [0.0, -1.0, 1.0, 0.0]),
+    ("_SizeSpeed", 3, 2, 1, false, [0.0, 0.0, 1.0, 0.0]),
+    ("_SizeWidth", 3, 3, 1, false, [0.0, 0.0, 1.0, 0.0]),
+    ("_AngleSpeed", 4, 0, 1, false, [0.0, -1.0, 1.0, 0.0]),
+    ("_Switch1", 4, 1, 1, false, [0.0, 0.0, 0.0, 0.0]),
+];
+pub const AC_GAG_EYE: Layout = Layout {
+    shader: "AC/sub/texture_animation",
+    id: 129,
+    props: AC_GAG_EYE_PROPS,
+    textures: &["_MainTex", "_Texture2"],
+    line: false,
+    keyword: "",
+    cuts: false,
+};
+
 pub const LAYOUTS: &[&Layout] = &[
     &AC_SKIN_BODY,
     &AC_SKIN_HEAD,
@@ -2082,6 +2117,8 @@ pub const LAYOUTS: &[&Layout] = &[
     &AC_HAIR_WORLD_N,
     &LIF_CLOTH,
     &LIF_SOCKS,
+    &AC_TEARS,
+    &AC_GAG_EYE,
 ];
 
 /// The pixel program of each shader number.
@@ -2118,4 +2155,6 @@ pub const SOURCES: &[(u32, &str)] = &[
     (125, include_str!("aicomi_gen/ac_hair_world_n.wgsl")),
     (126, include_str!("aicomi_gen/lif_cloth.wgsl")),
     (127, include_str!("aicomi_gen/lif_socks.wgsl")),
+    (128, include_str!("aicomi_gen/ac_tears.wgsl")),
+    (129, include_str!("aicomi_gen/ac_gag_eye.wgsl")),
 ];

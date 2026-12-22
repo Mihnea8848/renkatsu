@@ -908,6 +908,14 @@ fn blend_state(blend: Blend) -> Option<wgpu::BlendState> {
         Blend::Off => None,
         Blend::Alpha => Some(wgpu::BlendState::ALPHA_BLENDING),
         Blend::Premultiplied => Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        Blend::AddAlpha => Some(wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::SrcAlpha,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent::OVER,
+        }),
         Blend::Multiply => Some(wgpu::BlendState {
             color: wgpu::BlendComponent {
                 src_factor: wgpu::BlendFactor::Dst,

@@ -732,6 +732,12 @@ fn object_position(world: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(dot(m.object[0], p), dot(m.object[1], p), dot(m.object[2], p));
 }
 
+// A direction of the world in the drawn object's own space.
+fn object_normal(world: vec3<f32>) -> vec3<f32> {
+    let n = vec3<f32>(dot(m.object[0].xyz, world), dot(m.object[1].xyz, world), dot(m.object[2].xyz, world));
+    return normalize(n);
+}
+
 // Skin, after the game's main_skin pixel shader. Left out: the face normal
 // and face shadow switches (_NormalMask), which the game leaves at zero.
 // m.color2: specular colour. m.color3: specular height, specular power,

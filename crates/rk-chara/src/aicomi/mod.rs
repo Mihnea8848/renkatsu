@@ -9,6 +9,7 @@
 mod bone_cloth;
 pub mod build;
 pub mod create;
+pub(crate) mod face;
 mod hair;
 pub mod lights;
 pub mod lists;

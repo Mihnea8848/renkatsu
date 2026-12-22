@@ -661,7 +661,8 @@ impl Ctx<'_, '_> {
     }
 }
 
-/// Writes the card's values into the built character's materials.
+/// Writes the card's values into the built character's materials. Returns
+/// the face's skins, where the eyes shown pick between two.
 pub fn apply(
     loader: &mut Loader,
     scene: &mut Scene,
@@ -669,7 +670,7 @@ pub fn apply(
     card: &AicomiCard,
     coord: Option<&AicomiCoordinate>,
     items: &Items,
-) {
+) -> Option<crate::face::FaceSkins> {
     let mut cx = Ctx { loader, install };
     let nil = Value::Nil;
     let (face, body) = (&card.face, &card.body);
@@ -731,7 +732,11 @@ pub fn apply(
         .collect();
 
     let body_skin = body_texture(&mut cx, body, body_makeup);
-    let head_skin = head_texture(&mut cx, card, makeup);
+    let (head_skin, head_bare) = head_texture(&mut cx, card, makeup).unzip();
+    let skins = head_skin
+        .clone()
+        .zip(head_bare.flatten())
+        .map(|(painted, no_eyeshadow)| crate::face::FaceSkins { painted, no_eyeshadow });
     let mut cloth: HashMap<usize, Arc<Image>> = HashMap::new();
     for g in &items.clothes {
         let part = parts_of(clothes).get(g.slot as usize).unwrap_or(&nil);
@@ -951,6 +956,7 @@ pub fn apply(
             h.apply(scene, part);
         }
     }
+    skins
 }
 
 /// A stored colour of a create material.
@@ -990,7 +996,8 @@ fn body_texture(cx: &mut Ctx, body: &Value, makeup: &Value) -> Option<Arc<Image>
 /// (`sSkinMaskID`) from the head's list row, by keys 34 and 6; the mouth
 /// colour and the paint mask are the create material's own, which the face's
 /// code never sets.
-fn head_texture(cx: &mut Ctx, card: &AicomiCard, makeup: &Value) -> Option<Arc<Image>> {
+/// The head's skin, and the one without eyeshadow where it has any.
+fn head_texture(cx: &mut Ctx, card: &AicomiCard, makeup: &Value) -> Option<(Arc<Image>, Option<Arc<Image>>)> {
     let mat = cx.loader.material_by_name(HEAD_CREATE.0, HEAD_CREATE.1, None);
     let mat = mat.as_ref();
     let install = cx.install;
@@ -1006,7 +1013,7 @@ fn head_texture(cx: &mut Ctx, card: &AicomiCard, makeup: &Value) -> Option<Arc<I
     });
     let mole = map_get(&card.face, "moleInfo");
     let mole = cx.painted_by_layout(mole, cat::MOLE_LAYOUT, cat::MOLE, tex_key::MOLE);
-    let made = create::Head {
+    let mut head = create::Head {
         main_color: col(&card.body, "skinMainColor")?,
         mouth_color: stored_color(mat, "_Mouth_color", [1.0, 0.5501, 0.533, 1.0]),
         skin_mask: Tex::new(skin_mask.as_deref(), create::BLACK),
@@ -1016,9 +1023,13 @@ fn head_texture(cx: &mut Ctx, card: &AicomiCard, makeup: &Value) -> Option<Arc<I
         mole: mole.layer(),
         eyeshadow: Tex::new(eyeshadow.as_deref(), create::BLACK),
         eyeshadow_color: col(makeup, "eyeshadowColor").unwrap_or([0.0, 0.0, 1.0, 1.0]),
-    }
-    .render(HEAD_SIZE);
-    Some(Arc::new(made))
+    };
+    let made = Arc::new(head.render(HEAD_SIZE));
+    let bare = (eyeshadow.is_some() && head.eyeshadow_color[3] > 0.0).then(|| {
+        head.eyeshadow_color[3] = 0.0;
+        Arc::new(head.render(HEAD_SIZE))
+    });
+    Some((made, bare))
 }
 
 /// The three textures of a garment (`CreateClothesTexture`). The list row
