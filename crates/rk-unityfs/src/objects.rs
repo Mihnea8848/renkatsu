@@ -226,7 +226,19 @@ fn half_to_f32(h: u16) -> f32 {
 }
 
 impl Mesh {
+    /// Where the vertices lie when they are not in the object itself: in a
+    /// file beside it, as a big mesh's can be since Unity 2018.
+    pub fn stream(o: &UObject) -> Option<StreamRef> {
+        StreamRef::read(o)
+    }
+
+    /// Reads a mesh that holds its own vertices.
     pub fn read(o: &UObject) -> Result<Self> {
+        Self::read_streamed(o, None)
+    }
+
+    /// Reads a mesh, its vertices from `streamed` where given (`stream`).
+    pub fn read_streamed(o: &UObject, streamed: Option<&[u8]>) -> Result<Self> {
         let mut m = Mesh {
             name: o.str("m_Name").unwrap_or_default().to_string(),
             ..Default::default()
@@ -280,7 +292,10 @@ impl Mesh {
             .and_then(UValue::as_object)
             .ok_or_else(|| missing("m_VertexData"))?;
         let count = vd.i64("m_VertexCount").unwrap_or(0) as usize;
-        let data = vd.bytes("m_DataSize").ok_or_else(|| missing("m_DataSize"))?;
+        let data = match streamed {
+            Some(data) => data,
+            None => vd.bytes("m_DataSize").ok_or_else(|| missing("m_DataSize"))?,
+        };
         struct Chan {
             stream: usize,
             offset: usize,
@@ -843,6 +858,17 @@ pub struct StreamRef {
 }
 
 impl StreamRef {
+    fn read(o: &UObject) -> Option<Self> {
+        let s = o.get("m_StreamData").and_then(UValue::as_object)?;
+        let size = s.i64("size")? as u64;
+        let path = s.str("path")?;
+        (size > 0 && !path.is_empty()).then(|| StreamRef {
+            path: path.to_string(),
+            offset: s.i64("offset").unwrap_or(0) as u64,
+            size,
+        })
+    }
+
     pub fn file_name(&self) -> &str {
         self.path.rsplit('/').next().unwrap_or(&self.path)
     }
@@ -851,15 +877,7 @@ impl StreamRef {
 impl Texture2D {
     pub fn read(o: &UObject) -> Result<Self> {
         let settings = o.get("m_TextureSettings").and_then(UValue::as_object);
-        let stream = o.get("m_StreamData").and_then(UValue::as_object).and_then(|s| {
-            let size = s.i64("size")? as u64;
-            let path = s.str("path")?;
-            (size > 0 && !path.is_empty()).then(|| StreamRef {
-                path: path.to_string(),
-                offset: s.i64("offset").unwrap_or(0) as u64,
-                size,
-            })
-        });
+        let stream = StreamRef::read(o);
         Ok(Self {
             name: o.str("m_Name").unwrap_or_default().to_string(),
             width: o.i64("m_Width").ok_or_else(|| missing("m_Width"))? as u32,

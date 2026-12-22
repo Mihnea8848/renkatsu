@@ -7,7 +7,7 @@
 use crate::index::{norm, BundleLoc, Index};
 use anyhow::{anyhow, Context, Result};
 use parking_lot::Mutex;
-use rk_unityfs::objects::{AudioClip, Texture2D};
+use rk_unityfs::objects::{AudioClip, Mesh, Texture2D};
 use rk_unityfs::objects::{ShaderPass, ShaderProp};
 use rk_unityfs::{class, Bundle, ObjectInfo, PPtr, SerializedFile, UObject, UValue};
 use std::collections::HashMap;
@@ -332,6 +332,21 @@ impl Assets {
         };
         let info = *file.sf.object(p.path_id)?;
         Some(ObjRef { file, info })
+    }
+
+    /// Reads a mesh, its vertices from the file beside it where they lie
+    /// there.
+    pub fn mesh(&self, obj: &ObjRef) -> Result<Mesh> {
+        let mesh = obj.read()?;
+        let Some(s) = Mesh::stream(&mesh) else {
+            return Ok(Mesh::read(&mesh)?);
+        };
+        let container = &obj.file.container;
+        let node = container
+            .node(s.file_name())
+            .ok_or_else(|| anyhow!("mesh stream {} not in bundle", s.path))?;
+        let vertices = container.read_range(node.offset + s.offset, s.size)?;
+        Ok(Mesh::read_streamed(&mesh, Some(&vertices))?)
     }
 
     /// Reads a Texture2D and its pixel data as stored, every mip level

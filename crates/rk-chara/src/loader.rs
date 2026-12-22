@@ -47,7 +47,7 @@ impl<'a> Loader<'a> {
         if let Some(m) = self.meshes.get(&obj.key()) {
             return Ok(m.clone());
         }
-        let m = Arc::new(Mesh::read(&obj.read()?)?);
+        let m = Arc::new(self.game.assets.mesh(obj)?);
         self.meshes.insert(obj.key(), m.clone());
         Ok(m)
     }
