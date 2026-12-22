@@ -150,7 +150,7 @@ const VIEWPORT_WORDS: &str = "child_size mousewheel arrowkeys pagekeys draggable
     xinitial yinitial scrollbars spacing transpose";
 const COMMON: &str = "at id style style_group style_prefix style_suffix focus default default_focus tooltip \
     group_alt extra_alt";
-const ALWAYS: &str = "arguments properties prefer_screen_to_id";
+const ALWAYS: &str = "arguments properties prefer_screen_to_id after_text";
 
 impl Spec {
     /// `words` are keywords as they are; `styles` are style properties, in

@@ -45,6 +45,10 @@ struct Waiting {
     ui: Box<rk_script::Ui>,
     /// Seconds it has waited, without the time the game was paused.
     seconds: f64,
+    /// When it goes on by itself, and the seconds since its line changed
+    /// last.
+    advance: Option<rk_script::Advance>,
+    still: f64,
     /// It was answered; it shows until the next one comes.
     answered: bool,
 }
@@ -63,6 +67,8 @@ pub struct Game {
     screens: Screens,
     /// Whether the scene played when the game was paused.
     paused: Option<Playback>,
+    /// Whether the scene played when the game menu opened, which holds it.
+    held: Option<Playback>,
     /// A scene builds: nothing shows until it is there.
     building: bool,
     /// A menu was open as the frame began: a click only closes it.
@@ -120,7 +126,7 @@ impl Game {
 
     /// Goes on from what waits for a click. A wait for the Timeline takes
     /// it to where the wait would have ended.
-    fn go_on(&mut self, st: &mut State) {
+    fn go_on(&mut self, st: &mut State, reply: Reply) {
         let Some(waiting) = self.waiting.as_ref().filter(|w| !w.answered) else {
             return;
         };
@@ -134,7 +140,17 @@ impl Game {
                 st.clock = st.clock.max(self.view.end().map_or(to, |end| to.min(end)));
             }
         }
-        self.answer(Reply::Continue);
+        self.answer(reply);
+    }
+
+    /// Whether the game goes on by itself, as when it skips.
+    fn advances(&self) -> bool {
+        let Some(waiting) = self.waiting.as_ref().filter(|w| !w.answered) else {
+            return false;
+        };
+        let there = |a: rk_script::Advance| self.screens.whole() || a.clicks && self.screens.still();
+        let after = |a: rk_script::Advance| there(a) && waiting.still >= a.seconds;
+        waiting.advance.is_some_and(after)
     }
 
     /// Whether what the story waits for came by itself.
@@ -299,8 +315,15 @@ pub fn launch(st: &mut State, here: bool, once: bool) {
     if let Some(label) = &from {
         command.arg("--from").arg(label);
     }
-    if once {
-        command.arg("--trust-once");
+    match persistent(st) {
+        // What a project not trusted keeps is not read again.
+        _ if once => {
+            command.arg("--trust-once");
+        }
+        Some(file) => {
+            command.arg("--persistent").arg(file);
+        }
+        None => {}
     }
     // Upright, as a phone is held.
     let [width, height] = st.settings.game_size;
@@ -315,6 +338,12 @@ pub fn launch(st: &mut State, here: bool, once: bool) {
         }
     };
     begin(st, story, script.actor_tags(), here, once);
+}
+
+/// The file the game keeps its `persistent` in.
+fn persistent(st: &State) -> Option<std::path::PathBuf> {
+    let folder = crate::project::folder_name(&st.project.file.game.save_folder);
+    Some(rk_core::data_dir()?.join("saves").join(folder).join("persistent"))
 }
 
 /// Puts what is edited aside and shows the game `story` runs.
@@ -347,6 +376,7 @@ fn begin(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, here: boo
         waiting: None,
         screens: Screens::new(st.project.root.clone()),
         paused: None,
+        held: None,
         building: true,
         menu: false,
         told: BTreeSet::new(),
@@ -393,11 +423,19 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
     ctx.request_repaint();
     if !game.building {
         let dt = ctx.input(|i| i.stable_dt).min(0.1) as f64;
-        if let Some(waiting) = game.waiting.as_mut() {
+        let still = game.screens.still();
+        // The game menu holds the game.
+        if let Some(waiting) = game.waiting.as_mut().filter(|w| !w.ui.menu) {
             waiting.seconds += dt;
-        }
-        if game.over(st) {
-            game.answer(Reply::Continue);
+            waiting.still += if still { dt } else { 0.0 };
+            if game.over(st) {
+                game.answer(Reply::Advance);
+            } else if game.advances() {
+                match game.screens.hurry() {
+                    true => game.waiting.iter_mut().for_each(|w| w.still = 0.0),
+                    false => game.go_on(st, Reply::Advance),
+                }
+            }
         }
     }
     while let Some(message) = game.story.try_message() {
@@ -409,8 +447,12 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 stage,
                 ui,
                 again,
+                advance,
                 ..
             }) => {
+                if let Some(playback) = game.held.take() {
+                    st.playback = playback;
+                }
                 let shown = game.view.apply(st, &stage, &game.actors, &commands);
                 game.building |= shown.changed;
                 for warning in shown.warnings {
@@ -425,11 +467,18 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 if !again {
                     game.screens.begin();
                 }
-                let seconds = game.waiting.as_ref().filter(|_| again).map_or(0.0, |w| w.seconds);
+                if ui.menu {
+                    game.held = Some(st.playback);
+                    st.playback = Playback::Paused;
+                }
+                let before = game.waiting.as_ref().filter(|_| again);
+                let (seconds, still) = before.map_or((0.0, 0.0), |w| (w.seconds, w.still));
                 game.waiting = Some(Waiting {
                     interaction,
                     ui,
                     seconds,
+                    advance,
+                    still,
                     answered: false,
                 });
             }
@@ -720,7 +769,13 @@ fn play(ui: &mut Ui, k: &Look, st: &mut State, game: &mut Game, area: &egui::Res
         (Some(Answer::Act(action, value)), _) => game.answer(Reply::Act { action, value }),
         // These wait for a button.
         (Some(Answer::GoOn), Interaction::Menu { .. } | Interaction::Screen { .. }) | (None, _) => {}
-        (Some(Answer::GoOn), _) => game.go_on(st),
+        (Some(Answer::GoOn), _) if waiting.ui.menu => {}
+        // The rest of the line first.
+        (Some(Answer::GoOn), _) => {
+            if !game.screens.hurry() {
+                game.go_on(st, Reply::Continue);
+            }
+        }
     }
 }
 
@@ -831,7 +886,7 @@ impl Run {
         }
         self.over = st.game.is_none();
         let ready = match &st.game {
-            Some(game) => !game.building && game.waiting.as_ref().is_some_and(|w| !w.answered),
+            Some(game) => !game.building && game.screens.still() && game.waiting.as_ref().is_some_and(|w| !w.answered),
             None => !st.live.as_ref().is_some_and(|live| live.building()),
         };
         self.frames = if ready { self.frames + 1 } else { 0 };

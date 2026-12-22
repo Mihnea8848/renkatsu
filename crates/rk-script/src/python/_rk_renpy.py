@@ -17,6 +17,7 @@ import types
 
 import _rk
 import _rk_host
+import _rk_play
 import _rk_revertable
 import _rk_rollback
 import _rk_screen
@@ -64,6 +65,18 @@ class _Context(object):
         self.image_files = None
         # How many times a screen was shown.
         self.serial = 0
+        # The game menu: its screens, in place of the game's own while it
+        # is open.
+        self.menu = None
+        # What waits now: "say", "menu", "pause", "timed" (a pause with a
+        # length), "timeline" or "screen".
+        self.waits = None
+        # How the game skips: None, "slow" or "fast". Whether what waits
+        # now was read before, and the statement read last.
+        self.skipping = None
+        self.seen = False
+        self.read = None
+        self.forward = False
         # Screen statements by (name, variant), and what kind of machine
         # the game runs on.
         self.screens = {}
@@ -214,6 +227,7 @@ def _begin(state):
     context = _context()
     # The latest state, for saves: the log's entries only have the state
     # where each entry began.
+    _rk_play.begin(state)
     context.last_state = state
     context.log.begin(state)
 
@@ -484,12 +498,42 @@ def _act(number, value):
     return _rk_screen.act(number, value)
 
 
+def _begin_interaction():
+    _rk_play.begin_interaction()
+
+
+def _advance(kind, text):
+    return _rk_play.advance(kind, text)
+
+
+def _stop_skipping():
+    return _rk_play.stop_skipping()
+
+
+def _in_menu():
+    return _context().menu is not None
+
+
 def _finish_interaction():
     """The screens that were only for this interaction go."""
+    error = sys.exc_info()[1]
+    _rk_play.end_interaction(error is None or isinstance(error, (JumpException, CallException)))
+    if isinstance(error, _RollbackRequest):
+        _rk_play.stop_skipping()
     _context().transient = []
 
 
-def _setup(root, theme, accent, tall):
+def is_skipping():
+    """Whether the game skips now."""
+    return bool(_context().skipping)
+
+
+def is_seen(ever=True):
+    """Whether the line that shows was read before."""
+    return _context().seen
+
+
+def _setup(root, theme, accent, tall, text_speed):
     """What the host tells the story before its scripts run."""
 
     context = _context()
@@ -497,6 +541,7 @@ def _setup(root, theme, accent, tall):
     gui = context.store.gui
     gui.project_theme = theme or "round dark"
     gui.project_accent_color = accent or "#f08d00"
+    context.store.preferences.text_cps = text_speed
     if tall:
         context.variants = ["touch", "phone", "small", "mobile"]
 
@@ -759,7 +804,9 @@ def _set_default(store_module, name, value):
     if not isinstance(store_module, types.ModuleType):
         # `default persistent.x = ...` fills the field only while it has
         # no value, so it never undoes what an earlier run kept.
-        if getattr(store_module, name, None) is None:
+        if isinstance(store_module, _rk_play.Preferences):
+            setattr(store_module, name, value)
+        elif getattr(store_module, name, None) is None:
             setattr(store_module, name, value)
         return
     done = context.defaults_set.setdefault(store_module.__name__, set())
@@ -843,7 +890,7 @@ class Character(object):
             name = _rk_subst.substitute(name, store)[0]
         what = _rk_subst.substitute(what, store)[0]
         restore = self._say_attributes()
-        self._show(name, what, kwargs)
+        self._show(name, what, kwargs, interact)
         if interact:
             try:
                 _rk_host.say(name, what, True, roll_forward_info(), properties)
@@ -856,7 +903,7 @@ class Character(object):
             on, kept = restore
             _context().actors[on.tag].set(on, kept)
 
-    def _show(self, name, what, line):
+    def _show(self, name, what, line, interact):
         """Shows the say screen, with the properties of the character and
         of this line."""
 
@@ -867,6 +914,8 @@ class Character(object):
             "who": {"substitute": False, "style": "say_label"}, "what": {"substitute": False, "style": "say_dialogue"},
             "window": {"style": "say_window"},
         }
+        if interact and given.get("slow", True) and not given.get("all_at_once"):
+            widgets["what"]["slow_cps"] = True
         show = {}
         for key, value in given.items():
             if key in _CHARACTER_WORDS:
@@ -881,6 +930,7 @@ class Character(object):
         if name is not None:
             name = "%s%s%s" % (given.get("who_prefix", ""), name, given.get("who_suffix", ""))
         what = "%s%s%s" % (given.get("what_prefix", ""), what, given.get("what_suffix", ""))
+        _rk_play.add_history(name, what, widgets["who"], widgets["what"], self.image_tag)
         show_screen(given.get("screen", "say"), who=name, what=what, _transient=True, _widget_properties=widgets, **show)
 
     def _say_attributes(self):
@@ -973,6 +1023,7 @@ def save_persistent():
     filename = context.persistent_file
     if not filename:
         return
+    _rk_play.begin(None)
 
     import _rk_save
     data = _rk_save.dumps(context, context.store.__dict__["persistent"])
@@ -1087,4 +1138,6 @@ def _start(store):
     _rk_revertable.current.log = context.log
     d["style"] = _rk_style.Styles()
     d["build"] = _Ignored()
+    d["preferences"] = _rk_play.Preferences()
+    d["_skipping"] = True
     _rk_screen.fill_stores(store, _namespace(store, "store.config"), _namespace(store, "store.gui"))

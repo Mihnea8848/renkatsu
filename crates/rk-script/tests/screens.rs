@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use rk_script::ui::{Kind, Length, Node, Ui};
-use rk_script::{gui, Event, Interaction, Registry, Reply, Script, Story, StoryOptions, Trusted};
+use rk_script::{gui, Advance, Event, Interaction, Registry, Reply, Script, Story, StoryOptions, Trusted};
 
 /// A story, and the interaction it waits in.
 struct Playing {
@@ -16,6 +16,7 @@ struct Playing {
     interaction: Interaction,
     ui: Ui,
     again: bool,
+    advance: Option<Advance>,
 }
 
 impl Playing {
@@ -35,6 +36,7 @@ impl Playing {
             interaction: Interaction::Pause { seconds: None },
             ui: Ui::default(),
             again: false,
+            advance: None,
         };
         playing.next();
         playing
@@ -44,11 +46,16 @@ impl Playing {
         loop {
             match self.story.next_event() {
                 Some(Event::Interact {
-                    interaction, ui, again, ..
+                    interaction,
+                    ui,
+                    again,
+                    advance,
+                    ..
                 }) => {
                     self.interaction = interaction;
                     self.ui = *ui;
                     self.again = again;
+                    self.advance = advance;
                     return;
                 }
                 Some(Event::RolledBack | Event::Loaded { .. } | Event::Saved(Ok(_))) => {}
@@ -83,8 +90,11 @@ impl Playing {
     }
 
     fn text(&self, text: &str) -> &Node {
-        find(&self.ui, &|n| matches!(&n.kind, Kind::Text { text: t } if t == text))
-            .unwrap_or_else(|| panic!("no text {text} in {:?}", self.ui.texts()))
+        find(
+            &self.ui,
+            &|n| matches!(&n.kind, Kind::Text { text: t, .. } if t == text),
+        )
+        .unwrap_or_else(|| panic!("no text {text} in {:?}", self.ui.texts()))
     }
 
     fn screens(&self) -> Vec<&str> {
@@ -110,7 +120,7 @@ fn texts(node: &Node) -> Vec<&str> {
     walk(node, &mut all);
     all.iter()
         .filter_map(|n| match &n.kind {
-            Kind::Text { text } => Some(text.as_str()),
+            Kind::Text { text, .. } => Some(text.as_str()),
             _ => None,
         })
         .collect()
@@ -140,7 +150,7 @@ fn a_line_shows_the_say_screen() {
         "define e = Character(\"Sumire\", who_color=\"#f00\", what_size=40)\n\
          label start:\n    $ mood = \"a [b] c\"\n    e \"I feel [mood].\"\n    \"Nobody speaks.\"\n",
     );
-    assert_eq!(p.screens(), ["say"]);
+    assert_eq!(p.screens(), ["say", "quick_menu"]);
     assert_eq!(p.ui.texts(), ["Sumire", "I feel a [b] c."]);
     assert_eq!(p.text("Sumire").style.color, Some([255, 0, 0, 255]));
     assert_eq!(p.text("I feel a [b] c.").style.size, Some(40.0));
@@ -155,7 +165,7 @@ fn a_choice_is_a_button() {
         "label start:\n    menu:\n        \"Where to?\"\n        \"Left\":\n            \"You went left.\"\n        \
          \"Right\":\n            \"You went right.\"\n",
     );
-    assert_eq!(p.screens(), ["say", "choice"]);
+    assert_eq!(p.screens(), ["say", "choice", "quick_menu"]);
     assert_eq!(p.ui.texts(), ["Where to?", "Left", "Right"]);
     p.click("Right");
     assert_eq!(p.ui.texts(), ["You went right."]);
@@ -284,10 +294,10 @@ label start:
 #[test]
 fn shown_screens_stay_and_roll_back() {
     let mut p = Playing::start(SHOWN);
-    assert_eq!(p.screens(), ["badge", "say"]);
+    assert_eq!(p.screens(), ["badge", "say", "quick_menu"]);
     assert_eq!(p.text("first").style.size, Some(20.0));
     p.reply(Reply::Continue);
-    assert_eq!(p.screens(), ["badge", "panel", "say"]);
+    assert_eq!(p.screens(), ["badge", "panel", "say", "quick_menu"]);
     assert_eq!(p.text("second").style.size, Some(30.0));
     let panel = |p: &Playing| p.ui.texts().into_iter().skip(1).map(str::to_owned).collect::<Vec<_>>();
     assert_eq!(panel(&p), ["One", "1", "inside Aki", "Two", "2", "Toggle", "Two."]);
@@ -313,12 +323,12 @@ fn shown_screens_stay_and_roll_back() {
     let loaded = Playing::wait(loaded.unwrap());
     assert_eq!(loaded.ui.texts(), p.ui.texts());
 
-    assert_eq!(p.screens(), ["panel", "say"]);
+    assert_eq!(p.screens(), ["panel", "say", "quick_menu"]);
     assert_eq!(p.ui.texts()[4], "12");
     p.reply(Reply::Rollback);
-    assert_eq!(p.screens(), ["badge", "panel", "say"]);
+    assert_eq!(p.screens(), ["badge", "panel", "say", "quick_menu"]);
     p.reply(Reply::Rollback);
-    assert_eq!(p.screens(), ["badge", "say"]);
+    assert_eq!(p.screens(), ["badge", "say", "quick_menu"]);
     assert_eq!(p.ui.texts(), ["first", "One."]);
 }
 
@@ -468,6 +478,13 @@ fn ren_pys_own_screens_show() {
     let mut p = Playing::wait(story);
     assert_eq!(p.screens(), ["say", "quick_menu"]);
     assert_eq!(p.ui.texts()[..2], ["Eileen", "Hi."]);
+    // Its buttons are as wide as their words: our sizes are not theirs.
+    let button = find(&p.ui, &|n| n.button.is_some()).unwrap();
+    assert_eq!((texts(button), button.style.xminimum), (vec!["Back"], None));
+    p.click("History");
+    assert!(p.ui.menu && p.ui.texts().contains(&"Hi."), "{:?}", p.ui.texts());
+    p.click("Return");
+    assert!(!p.ui.menu);
     p.reply(Reply::Continue);
     p.click("Two");
     assert!(p.ui.texts().contains(&"Name?"), "{:?}", p.ui.texts());
@@ -545,4 +562,181 @@ label start:
     let square = find(&playing.ui, &|n| matches!(n.kind, Kind::Solid { .. })).unwrap();
     assert_eq!(square.style.xmaximum, Some(Length::Pixels(40)));
     assert_eq!(square.style.ymaximum, Some(Length::Pixels(30)));
+}
+
+/// Says ten lines, with a choice among them.
+const LINES: &str = r##"
+define e = Character("Eileen", color="#c8ffc8")
+label start:
+    e "One {b}bold{/b}."
+    e "Two."
+    menu:
+        e "Which?"
+        "Left":
+            e "Went left."
+        "Right":
+            e "Went right."
+    "The end."
+"##;
+
+impl Playing {
+    fn line(&self) -> &str {
+        match &self.interaction {
+            Interaction::Say { what, .. } => what,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Clicks the quick menu's button with this symbol.
+    fn quick(&mut self, icon: &str) {
+        let action = self.icon(icon).unwrap_or_else(|| panic!("{icon} takes no clicks"));
+        self.act(action, None);
+    }
+
+    fn icon(&self, icon: &str) -> Option<usize> {
+        fn holds(n: &Node, icon: &str) -> bool {
+            n.children
+                .iter()
+                .any(|c| matches!(&c.kind, Kind::Icon { name } if name == icon))
+        }
+        find(&self.ui, &|n| n.button.is_some() && holds(n, icon))?
+            .button
+            .as_ref()?
+            .action
+    }
+
+    fn key(&mut self, key: &str) {
+        let action = self.ui.keys.iter().find(|k| k.key == key);
+        let action = action.unwrap_or_else(|| panic!("no {key}")).action;
+        self.act(action, None);
+    }
+}
+
+#[test]
+fn the_quick_menu_goes_back_and_forward() {
+    let mut p = Playing::start(LINES);
+    assert_eq!(p.icon("arrow-counter-clockwise"), None);
+    // A button that does nothing now is dim.
+    let shades: Vec<u8> = ["arrow-counter-clockwise", "list"]
+        .iter()
+        .map(|name| {
+            let icon = find(&p.ui, &|n| matches!(&n.kind, Kind::Icon { name: n } if n == name));
+            icon.unwrap().style.color.unwrap()[3]
+        })
+        .collect();
+    assert_eq!(shades, [102, 255]);
+    p.reply(Reply::Continue);
+    assert_eq!(p.line(), "Two.");
+    p.quick("arrow-counter-clockwise");
+    assert_eq!(p.line(), "One {b}bold{/b}.");
+    p.key("rollforward");
+    assert_eq!(p.line(), "Two.");
+    p.reply(Reply::Continue);
+    p.click("Right");
+    p.key("rollback");
+    assert!(matches!(p.interaction, Interaction::Menu { .. }));
+    // Forward again with the choice made before.
+    p.key("rollforward");
+    assert_eq!(p.line(), "Went right.");
+    assert!(!p.ui.keys.iter().any(|k| k.key == "rollforward"));
+}
+
+#[test]
+fn the_history_holds_the_game() {
+    let mut p = Playing::start(LINES);
+    p.reply(Reply::Continue);
+    p.quick("list");
+    assert!(p.ui.menu && p.again);
+    assert_eq!(p.screens(), ["history"]);
+    assert_eq!(
+        p.ui.texts(),
+        ["History", "Eileen", "One {b}bold{/b}.", "Eileen", "Two."]
+    );
+    // A click beside it does nothing to the game.
+    p.reply(Reply::Continue);
+    assert_eq!(p.screens(), ["history"]);
+    p.quick("x");
+    assert_eq!((p.ui.menu, p.line()), (false, "Two."));
+    p.quick("list");
+    p.key("game_menu");
+    assert!(!p.ui.menu);
+    // Going back takes the line out of it.
+    p.key("rollback");
+    p.quick("list");
+    assert_eq!(p.ui.texts().len(), 3);
+}
+
+#[test]
+fn the_game_goes_on_by_itself() {
+    let mut p = Playing::start("label start:\n    \"A line.\"\n    \"Cut off.{nw}\"\n    pause\n    \"The end.\"\n");
+    assert_eq!(p.advance, None);
+    p.quick("play");
+    // 25 and 7 letters at 15 seconds for 250.
+    let seconds = p.advance.unwrap().seconds;
+    assert!((seconds - 1.92).abs() < 1e-9, "{seconds}");
+    p.reply(Reply::Advance);
+    assert_eq!(p.advance.unwrap().seconds, 0.0);
+    p.reply(Reply::Advance);
+    assert!(p.advance.is_some());
+    p.quick("play");
+    assert_eq!(p.advance, None);
+}
+
+#[test]
+fn only_lines_read_before_are_skipped() {
+    let dir = std::env::temp_dir().join(format!("renkatsu-skip-{}", std::process::id()));
+    let options = || StoryOptions {
+        persistent: Some(dir.join("persistent")),
+        ..StoryOptions::default()
+    };
+    let mut p = Playing::with(LINES, options());
+    assert_eq!(p.icon("fast-forward"), None);
+    p.reply(Reply::Continue);
+    p.reply(Reply::Continue);
+    p.click("Left");
+    p.story.reply(Reply::Stop);
+    while p.story.next_event().is_some() {}
+    drop(p);
+
+    // The next game knows them.
+    let mut p = Playing::with(LINES, options());
+    p.quick("fast-forward");
+    assert!(p.advance.unwrap().skipping);
+    // A click only stops it.
+    p.reply(Reply::Continue);
+    assert_eq!((p.line(), p.advance), ("One {b}bold{/b}.", None));
+    p.key("skip");
+    p.reply(Reply::Advance);
+    assert!(p.advance.unwrap().skipping);
+    p.reply(Reply::Advance);
+    // Choices are the player's.
+    assert!(matches!(p.interaction, Interaction::Menu { .. }));
+    assert_eq!(p.advance, None);
+    p.click("Right");
+    assert_eq!(p.icon("fast-forward"), None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_line_appears_at_the_speed_the_player_likes() {
+    let slow = |p: &Playing, text: &str| match &p.text(text).kind {
+        Kind::Text { slow, .. } => *slow,
+        _ => None,
+    };
+    let options = StoryOptions {
+        text_speed: 40,
+        ..StoryOptions::default()
+    };
+    let p = Playing::with("label start:\n    \"A line.\"\n", options.clone());
+    assert_eq!(slow(&p, "A line."), Some(40.0));
+    let p = Playing::with(
+        "default preferences.text_cps = 0\nlabel start:\n    \"A line.\"\n",
+        options.clone(),
+    );
+    assert_eq!(slow(&p, "A line."), Some(0.0));
+    let mut p = Playing::with(LINES, options);
+    p.reply(Reply::Continue);
+    p.reply(Reply::Continue);
+    // A menu's caption is there at once.
+    assert_eq!(slow(&p, "Which?"), None);
 }

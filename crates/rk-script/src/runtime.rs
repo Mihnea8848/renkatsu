@@ -101,6 +101,19 @@ pub enum TimelineWait {
     Marker(String),
 }
 
+/// When an interaction goes on by itself, with [`Reply::Advance`].
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Advance {
+    /// Seconds after its text shows whole.
+    pub seconds: f64,
+    /// The game skips: what shows is there at once, and a click only stops
+    /// the skipping.
+    pub skipping: bool,
+    /// It stands in for the player's clicks, so where the line waits for
+    /// one (`{w}`) it goes on after as long.
+    pub clicks: bool,
+}
+
 /// What the story sends the host.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Event {
@@ -114,7 +127,8 @@ pub enum Event {
     /// rollback or a load the host shows it at once. `ui` is what the
     /// game's screens show: the say or choice screen, and those the script
     /// showed. `again`: the interaction before goes on, after an action
-    /// that did not end it.
+    /// that did not end it. `advance`: it goes on by itself, unless the
+    /// player does something first.
     Interact {
         at: StmtId,
         commands: Vec<Command>,
@@ -125,6 +139,7 @@ pub enum Event {
         stage: Box<Stage>,
         ui: Box<Ui>,
         again: bool,
+        advance: Option<Advance>,
     },
     /// The story went back. What was shown since is gone: the host shows
     /// the next interaction's `stage` at once, without blends or moves.
@@ -148,6 +163,8 @@ pub enum Event {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Reply {
     Continue,
+    /// The time of [`Advance`] is over.
+    Advance,
     Choose(usize),
     /// Runs an action of the interaction's `ui`, by its number, with the
     /// new value for a bar (a number) or an input (its text). It may end
@@ -210,6 +227,9 @@ pub struct StoryOptions {
     /// The game shows on a phone or another small touch screen
     /// (`renpy.variant("touch")`).
     pub small_touch: bool,
+    /// Letters a second at which lines show, until the player or the
+    /// script choose. 0 shows them whole.
+    pub text_speed: u32,
 }
 
 /// How a story starts.
@@ -366,7 +386,23 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
     let json: String = renpy.getattr("_stage_snapshot")?.call0()?.extract()?;
     let stage = Box::new(Stage::from_json(&json).map_err(pyo3::exceptions::PyValueError::new_err)?);
     let mut again = false;
+    renpy.getattr("_begin_interaction")?.call0()?;
+    let (kind, text) = match &interaction {
+        Interaction::Say { what, .. } => ("say", what.as_str()),
+        Interaction::Menu { .. } => ("menu", ""),
+        Interaction::Pause { seconds: None } => ("pause", ""),
+        Interaction::Pause { .. } => ("timed", ""),
+        Interaction::Timeline { .. } => ("timeline", ""),
+        Interaction::Screen { .. } => ("screen", ""),
+    };
     loop {
+        // Before the screens, whose Skip button shows whether it is on.
+        let advance: Option<(f64, bool, bool)> = renpy.getattr("_advance")?.call1((kind, text))?.extract()?;
+        let advance = advance.map(|(seconds, skipping, clicks)| Advance {
+            seconds,
+            skipping,
+            clicks,
+        });
         let ui: String = renpy.getattr("_build_ui")?.call0()?.extract()?;
         let ui = Box::new(Ui::from_json(&ui).map_err(pyo3::exceptions::PyValueError::new_err)?);
         let replies = with_host(|h| {
@@ -380,6 +416,7 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
                 stage: stage.clone(),
                 ui,
                 again,
+                advance,
             };
             h.events.send(event).ok().map(|_| h.replies.clone())
         })?;
@@ -416,14 +453,27 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
                     let Reply::Act { action, value } = &reply else {
                         unreachable!()
                     };
-                    if !renpy.getattr("_act")?.call1((*action, value))?.is_truthy()? {
-                        break;
+                    match (
+                        renpy.getattr("_act")?.call1((*action, value))?.extract::<u8>()?,
+                        &roll_forward,
+                    ) {
+                        (0, _) | (2, None) => break,
+                        (2, Some(reply)) => {
+                            renpy.getattr("_rolled_forward")?.call0()?;
+                            return Ok(reply.clone());
+                        }
+                        _ => {}
                     }
                     return Ok(if fixed { roll_forward.unwrap_or(reply) } else { reply });
                 }
+                // The game menu is open, or the player stops the skipping:
+                // the game itself does not go on.
+                Ok(Reply::Continue | Reply::Advance) if renpy.getattr("_in_menu")?.call0()?.is_truthy()? => break,
+                Ok(Reply::Continue) if renpy.getattr("_stop_skipping")?.call0()?.is_truthy()? => break,
                 // In fixed rollback the answer is the one given before, as
                 // Ren'Py's ui.interact returns it.
                 Ok(_) if fixed => return Ok(roll_forward.clone().unwrap()),
+                Ok(Reply::Advance) => return Ok(Reply::Continue),
                 Ok(reply) => return Ok(reply),
             }
         }
@@ -640,6 +690,7 @@ fn story_thread(
     let scenes: Vec<String> = options.scenes.iter().cloned().collect();
     let root = options.root.as_ref().map(|p| p.to_string_lossy().into_owned());
     let (theme, accent, touch) = (options.theme.clone(), options.accent.clone(), options.small_touch);
+    let speed = options.text_speed;
     let printing = match options.print_to_stderr {
         true => runner.renpy_call("_print_to_stderr", vec![]),
         false => Ok(()),
@@ -647,7 +698,7 @@ fn story_thread(
     let result = printing
         .and_then(|()| runner.renpy_call("_load_persistent", vec![persistent]))
         .and_then(|()| runner.renpy_call_with("_set_scenes", |py| PyTuple::new(py, [scenes])))
-        .and_then(|()| runner.renpy_call_with("_setup", |py| (root, theme, accent, touch).into_pyobject(py)))
+        .and_then(|()| runner.renpy_call_with("_setup", |py| (root, theme, accent, touch, speed).into_pyobject(py)))
         .and_then(|()| runner.builtin())
         .and_then(|()| runner.init())
         .and_then(|()| runner.styles())

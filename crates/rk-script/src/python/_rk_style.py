@@ -412,7 +412,12 @@ class Color(tuple):
 
     def __new__(cls, color=None, hls=None, hsv=None, rgb=None, alpha=1.0):
         if color is not None:
-            return tuple.__new__(cls, rgba(color))
+            c = rgba(color)
+            # A colour that does not say how see-through it is.
+            digits = len(color.lstrip("#")) if isinstance(color, str) else len(color)
+            if digits in ((3, 6) if isinstance(color, str) else (3,)):
+                c = tuple(c[:3]) + (int(alpha * 255),)
+            return tuple.__new__(cls, c)
         if hls is not None:
             rgb = colorsys.hls_to_rgb(*hls)
         elif hsv is not None:

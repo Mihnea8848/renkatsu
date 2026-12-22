@@ -91,7 +91,7 @@ screen say(who, what):
 
         text what id "what"
 
-        icon ("caret-down" if gui.boxed else "caret-circle-down") style "say_next"
+        icon ("caret-down" if gui.boxed else "caret-circle-down") style "say_next" after_text True
 
 style say_window is box:
     xalign 0.5
@@ -134,6 +134,155 @@ style say_next is icon:
     yoffset (-18 if gui.boxed else -23)
     size (24 if gui.boxed else 34)
     color gui.accent_color
+
+## The quick menu ############################################################
+
+## Set quick_menu to False to hide it.
+define quick_menu = True
+
+init python:
+    config.overlay_screens.append("quick_menu")
+
+screen quick_menu():
+    zorder 100
+    style_prefix "quick"
+
+    if quick_menu:
+        if not gui.boxed:
+            frame:
+                use quick_buttons
+        elif renpy.get_screen("say"):
+            window:
+                use quick_buttons
+
+screen quick_buttons():
+    hbox:
+        button:
+            action Rollback()
+            icon "arrow-counter-clockwise"
+        button:
+            action ShowMenu("history")
+            icon "list"
+        button:
+            action Preference("auto-forward", "toggle")
+            icon "play"
+        button:
+            action Skip()
+            icon "fast-forward"
+
+style quick_frame is box:
+    xalign 0.5
+    yalign 1.0
+    yoffset -gui.quick_bottom
+    xpadding 10
+    ypadding 0
+    rounded gui.quick_height // 2
+
+## In a boxed look the buttons are in the text box, at its top right corner.
+style quick_window is say_window:
+    background None
+    border 0
+    shadow None
+
+style quick_hbox:
+    xalign (1.0 if gui.boxed else 0.5)
+    xoffset (-11 if gui.boxed else 0)
+    ypos (14 if gui.boxed else 0)
+
+style quick_button is default:
+    xysize (gui.quick_width, gui.quick_height)
+
+style quick_icon is icon:
+    align (0.5, 0.5)
+    size gui.quick_icon_size
+    color gui.muted_color
+    hover_color gui.text_color
+    selected_color gui.accent_color
+    insensitive_color Color(gui.muted_color, alpha=0.4)
+
+## What was said ##############################################################
+
+screen history():
+    tag menu
+    style_prefix "history"
+
+    add Solid("#00000066")
+
+    frame:
+        vbox:
+            fixed:
+                label _("History")
+                button:
+                    action Return()
+                    icon "x"
+
+            viewport:
+                yinitial 1.0
+                mousewheel True
+                draggable True
+                scrollbars "vertical"
+
+                vbox:
+                    style "history_lines"
+
+                    for h in _history_list:
+                        vbox:
+                            style "history_line"
+                            if h.who:
+                                text h.who:
+                                    style "history_name"
+                                    substitute False
+                                    ## The character's own colour.
+                                    if "color" in h.who_args:
+                                        color h.who_args["color"]
+                            text renpy.filter_text_tags(h.what, allow=gui.history_allow_tags) substitute False
+
+style history_frame is box:
+    xalign 0.5
+    yalign 0.5
+    xfill True
+    xmaximum gui.textbox_width + 48
+    ysize 0.86
+    xmargin 24
+    padding (44, 30, 30, 36)
+    rounded gui.textbox_radius
+
+style history_fixed:
+    ysize 84
+
+style history_label is default:
+    yalign 0.3
+
+style history_label_text is default:
+    size gui.name_text_size + 6
+    color gui.text_color
+    bold True
+
+style history_button is default:
+    xysize (56, 56)
+    xalign 1.0
+
+style history_icon is quick_icon:
+    size 30
+
+style history_side:
+    spacing 16
+
+style history_lines is vbox:
+    xfill True
+    spacing 26
+
+style history_line is vbox:
+    spacing 4
+
+style history_name is default:
+    size gui.interface_text_size
+    color gui.accent_text_color
+    bold True
+
+style history_text is default:
+    size gui.interface_text_size
+    line_spacing gui.line_spacing
 
 ## Choices ####################################################################
 

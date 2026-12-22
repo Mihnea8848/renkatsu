@@ -56,6 +56,10 @@ pub struct Screens {
     focus: Option<Place>,
     /// What the pointer holds: a bar or a viewport.
     held: Option<Place>,
+    /// How far the line that appears letter by letter is.
+    reading: Option<Reading>,
+    /// The skip key is held.
+    skips: bool,
     /// What could not be shown, to tell once.
     pub warnings: Vec<String>,
 }
@@ -70,6 +74,150 @@ struct Typed {
     caret: usize,
     /// The text the story last heard of.
     told: String,
+}
+
+/// A line that appears letter by letter.
+struct Reading {
+    place: Place,
+    text: String,
+    pace: Pace,
+    /// The letters that show, and the next of the line's stops.
+    letters: f64,
+    stop: usize,
+    /// Seconds at that stop.
+    waited: f64,
+}
+
+/// How a line appears, by its text tags.
+#[derive(Debug, Default, PartialEq)]
+struct Pace {
+    /// From which letter on how many a second appear; 0 for all at once.
+    speeds: Vec<(usize, f64)>,
+    /// `{w}` and `{p}`: after how many letters it waits, for a click or for
+    /// some seconds.
+    stops: Vec<(usize, Option<f64>)>,
+    letters: usize,
+    /// `{fast}`: what shows from the start.
+    start: usize,
+}
+
+impl Reading {
+    fn new(place: Place, text: &str, speed: f64) -> Reading {
+        let pace = Pace::new(text, speed);
+        let letters = pace.start;
+        Reading {
+            place,
+            text: text.to_owned(),
+            stop: pace.stops.iter().filter(|(at, _)| *at < letters).count(),
+            letters: letters as f64,
+            pace,
+            waited: 0.0,
+        }
+    }
+
+    fn whole(&self) -> bool {
+        self.letters >= self.pace.letters as f64 && self.stop == self.pace.stops.len()
+    }
+
+    /// Where it stops next.
+    fn end(&self) -> f64 {
+        self.pace.stops.get(self.stop).map_or(self.pace.letters, |s| s.0) as f64
+    }
+
+    fn pass(&mut self, mut dt: f64) {
+        while !self.whole() {
+            let end = self.end();
+            if self.letters < end {
+                let at = self.letters as usize;
+                let next = self.pace.speeds.iter().find(|s| s.0 > at);
+                let to = next.map_or(end, |s| end.min(s.0 as f64));
+                let speed = self.pace.speeds.iter().rev().find(|s| s.0 <= at).map_or(0.0, |s| s.1);
+                let more = speed * dt;
+                if speed > 0.0 && self.letters + more < to {
+                    self.letters += more;
+                    return;
+                }
+                if speed > 0.0 {
+                    dt -= (to - self.letters) / speed;
+                }
+                self.letters = to;
+                continue;
+            }
+            let Some((_, Some(seconds))) = self.pace.stops.get(self.stop) else {
+                return;
+            };
+            self.waited += dt;
+            if self.waited < *seconds {
+                return;
+            }
+            dt = self.waited - seconds;
+            self.waited = 0.0;
+            self.stop += 1;
+        }
+    }
+
+    /// A click: shows it up to where it stops, or goes on from there.
+    /// Whether there was anything to do.
+    fn hurry(&mut self) -> bool {
+        if self.whole() {
+            return false;
+        }
+        if self.letters < self.end() {
+            self.letters = self.end();
+        } else {
+            self.stop += 1;
+            self.waited = 0.0;
+        }
+        true
+    }
+}
+
+impl Pace {
+    fn new(text: &str, speed: f64) -> Pace {
+        let mut pace = Pace {
+            speeds: vec![(0, speed)],
+            ..Pace::default()
+        };
+        let mut before = vec![speed];
+        let mut hidden = false;
+        for piece in pieces(text) {
+            let at = pace.letters;
+            let (name, value) = match piece {
+                Piece::Text(text) => {
+                    if !hidden {
+                        pace.letters += text.chars().count();
+                    }
+                    continue;
+                }
+                Piece::Tag(name, value) => (name, value),
+            };
+            let now = pace.speeds.last().map_or(speed, |s| s.1);
+            match name {
+                "rt" => hidden = true,
+                "/rt" => hidden = false,
+                "w" | "p" => {
+                    pace.stops.push((at, value.parse().ok()));
+                    pace.letters += usize::from(name == "p");
+                }
+                "vspace" => pace.letters += 1,
+                "fast" => {
+                    pace.start = at;
+                    pace.stops.clear();
+                }
+                "cps" => {
+                    before.push(now);
+                    let new = match value.strip_prefix('*') {
+                        Some(by) => by.parse::<f64>().map(|by| now * by),
+                        None => value.parse(),
+                    };
+                    pace.speeds.push((at, new.unwrap_or(now)));
+                }
+                "/cps" => pace.speeds.push((at, before.pop().unwrap_or(speed))),
+                _ => {}
+            }
+        }
+        pace
+    }
 }
 
 /// Whether the screens take what the player does.
@@ -219,6 +367,8 @@ struct Layout<'a, 'k> {
     scale: Vec2,
     /// Laying out the look under the pointer.
     hover: bool,
+    /// The line that appears letter by letter is in it.
+    slow: bool,
     marker: std::marker::PhantomData<&'a ()>,
 }
 
@@ -259,7 +409,13 @@ impl Screens {
         let unit = (across / short).min(along / long);
         let space = rect.size() / unit;
 
+        // The game menu hides the game, but its line stays as it is.
+        let dt = ctx.input(|i| i.stable_dt).min(0.1) as f64;
+        if let Some(reading) = self.reading.as_mut().filter(|_| !shown.menu && hears != Hears::No) {
+            reading.pass(dt);
+        }
         let mut hits = Vec::new();
+        let mut slow = false;
         for screen in &shown.screens {
             let mut layout = Layout {
                 ctx: ctx.clone(),
@@ -270,9 +426,11 @@ impl Screens {
                 lasting: LASTING,
                 scale: Vec2::splat(unit),
                 hover: false,
+                slow: false,
                 marker: std::marker::PhantomData,
             };
             let laid = layout.children(&screen.children, space);
+            slow |= layout.slow;
             if screen.modal {
                 hits.iter_mut().for_each(|h: &mut Hit| h.under = true);
             }
@@ -287,10 +445,16 @@ impl Screens {
             }
         }
 
-        // What is no longer shown is forgotten.
-        let serials: HashSet<u64> = shown.screens.iter().map(|s| s.serial).collect();
-        self.scrolled.retain(|p, _| serials.contains(&p.0));
-        self.timers.retain(|p, _| serials.contains(&p.0));
+        // What is no longer shown is forgotten, but not what the game menu
+        // hides.
+        if !shown.menu {
+            let serials: HashSet<u64> = shown.screens.iter().map(|s| s.serial).collect();
+            self.scrolled.retain(|p, _| serials.contains(&p.0));
+            self.timers.retain(|p, _| serials.contains(&p.0));
+            if !slow {
+                self.reading = None;
+            }
+        }
 
         match hears {
             Hears::Yes => {}
@@ -303,11 +467,75 @@ impl Screens {
                 return None;
             }
         }
-        let timed = self.timers(shown, ctx.input(|i| i.stable_dt).min(0.1) as f64);
+        let timed = self.timers(shown, dt);
         self.pointer(&ctx, &hits, area, unit)
             .or_else(|| self.keys(&ctx, shown, &hits))
+            .or_else(|| self.others(&ctx, shown, &hits, area))
             .or(timed)
             .or_else(|| self.outside(&ctx, shown, area))
+    }
+
+    /// Whether the line on show is there whole.
+    pub fn whole(&self) -> bool {
+        self.reading.as_ref().is_none_or(Reading::whole)
+    }
+
+    /// Whether the line changes no more until the player does something.
+    pub fn still(&self) -> bool {
+        self.reading
+            .as_ref()
+            .is_none_or(|r| r.letters >= r.end() && r.pace.stops.get(r.stop).is_none_or(|s| s.1.is_none()))
+    }
+
+    /// The player wants the rest of the line. False if it is there.
+    pub fn hurry(&mut self) -> bool {
+        self.reading.as_mut().is_some_and(Reading::hurry)
+    }
+
+    /// The keys that work whatever shows, such as going back with the
+    /// wheel, unless a screen took them or is modal.
+    fn others(&mut self, ctx: &egui::Context, shown: &Ui, hits: &[Hit], area: &egui::Response) -> Option<Answer> {
+        let act = |name: &str| {
+            let key = shown.keys.iter().find(|k| k.key == name)?;
+            Some(Answer::Act(key.action, None))
+        };
+        // The key for skipping counts while it is held, and starts again
+        // where skipping stopped by itself.
+        let held = ctx.input(|i| i.modifiers.ctrl);
+        let was = std::mem::replace(&mut self.skips, held);
+        if was && !held {
+            return act("stop_skipping");
+        }
+        if shown.screens.iter().any(|s| s.modal) {
+            return None;
+        }
+        if held && act("stop_skipping").is_none() {
+            return act("skip");
+        }
+        let (pressed, pos, wheel) = ctx.input(|i| {
+            let pressed: Vec<(Key, Modifiers)> = i.events.iter().filter_map(press).collect();
+            let wheel = i.events.iter().find_map(|e| match e {
+                egui::Event::MouseWheel { delta, .. } if delta.y != 0.0 => Some(delta.y),
+                _ => None,
+            });
+            (pressed, i.pointer.latest_pos(), wheel)
+        });
+        if !ctx.text_edit_focused() {
+            let key = shown.keys.iter().find(|k| pressed.iter().any(|p| is_key(&k.key, *p)));
+            if let Some(key) = key {
+                return Some(Answer::Act(key.action, None));
+            }
+        }
+        if area.secondary_clicked() {
+            return act("game_menu");
+        }
+        let scrolls =
+            |h: &Hit| matches!(h.does, Does::Scroll { wheel: true, .. }) && pos.is_some_and(|p| h.rect.contains(p));
+        match wheel.filter(|_| area.contains_pointer() && !hits.iter().any(scrolls)) {
+            Some(up) if up > 0.0 => act("rollback"),
+            Some(_) => act("rollforward"),
+            None => None,
+        }
     }
 
     fn timers(&mut self, shown: &Ui, dt: f64) -> Option<Answer> {
@@ -452,21 +680,7 @@ impl Screens {
             return answer;
         }
         let open: Vec<&Hit> = hits.iter().filter(|h| !h.under).collect();
-        let pressed: Vec<(Key, Modifiers)> = ctx.input(|i| {
-            i.events
-                .iter()
-                .filter_map(|e| match e {
-                    egui::Event::Key {
-                        key,
-                        pressed: true,
-                        repeat: false,
-                        modifiers,
-                        ..
-                    } => Some((*key, *modifiers)),
-                    _ => None,
-                })
-                .collect()
-        });
+        let pressed: Vec<(Key, Modifiers)> = ctx.input(|i| i.events.iter().filter_map(press).collect());
         if pressed.is_empty() {
             return None;
         }
@@ -683,6 +897,20 @@ const DIGITS: [Key; 9] = [
     Key::Num9,
 ];
 
+/// The key an event presses, once however long it is held.
+fn press(event: &egui::Event) -> Option<(Key, Modifiers)> {
+    match event {
+        egui::Event::Key {
+            key,
+            pressed: true,
+            repeat: false,
+            modifiers,
+            ..
+        } => Some((*key, *modifiers)),
+        _ => None,
+    }
+}
+
 /// How far `pos` is along a bar, from 0 to 1.
 fn part_of(pos: Pos2, along: Rect, vertical: bool) -> f32 {
     let (at, length) = match vertical {
@@ -747,7 +975,7 @@ fn is_key(name: &str, (key, pressed): (Key, Modifiers)) -> bool {
         "K_DELETE" | "save_delete" => &[Key::Delete],
         "K_BACKSPACE" => &[Key::Backspace],
         "K_SPACE" => &[Key::Space],
-        "K_TAB" => &[Key::Tab],
+        "K_TAB" | "toggle_skip" => &[Key::Tab],
         "K_HOME" => &[Key::Home],
         "K_END" => &[Key::End],
         "K_INSERT" => &[Key::Insert],
@@ -864,7 +1092,13 @@ impl<'a> Layout<'a, '_> {
         let (size, what) = match &node.kind {
             Kind::Null => (least, What::Nothing),
             Kind::Solid { color } => (space.max(least), What::Fill(*color)),
-            Kind::Text { text } => self.text(text, style, space, least),
+            Kind::Text { text, slow } => {
+                let (size, mut what) = self.text(text, style, space, least);
+                if let (Some(speed), What::Text(block)) = (slow, &mut what) {
+                    self.slow(text, *speed, block);
+                }
+                (size, what)
+            }
             Kind::Icon { name } => self.icon(name, style, least),
             Kind::Image { file } => match self.kept.picture(&self.ctx, file) {
                 Some(texture) => {
@@ -925,11 +1159,33 @@ impl<'a> Layout<'a, '_> {
                 (size.max(least), what)
             }
         };
+        let what = match node.after_text && !self.kept.whole() {
+            true => What::Nothing,
+            false => what,
+        };
         Laid {
             style,
             size,
             place,
             what,
+        }
+    }
+
+    /// Hides the letters of a line that did not appear yet.
+    fn slow(&mut self, text: &str, speed: f64, block: &mut Block) {
+        let place = self.lasting();
+        self.slow = true;
+        let same = |r: &&mut Reading| r.place == place && r.text == text;
+        let reading = match self.kept.reading.as_mut().filter(same) {
+            Some(reading) => reading,
+            None => {
+                let mut reading = Reading::new(place, text, speed);
+                reading.pass(0.0);
+                self.kept.reading.insert(reading)
+            }
+        };
+        if !reading.whole() {
+            block.galley = hide(&block.galley, reading.letters as usize);
         }
     }
 
@@ -1383,6 +1639,34 @@ impl<'a> Layout<'a, '_> {
     }
 }
 
+/// Text without its letters after the first `count`, which keep their
+/// places.
+fn hide(galley: &Arc<Galley>, count: usize) -> Arc<Galley> {
+    let mut galley = Galley::clone(galley);
+    let mut before = 0;
+    for placed in &mut galley.rows {
+        let length = placed.row.glyphs.len();
+        let shown = count.saturating_sub(before).min(length);
+        before += length + usize::from(placed.ends_with_newline);
+        if shown == length {
+            continue;
+        }
+        let row = Arc::make_mut(&mut placed.row);
+        let glyph = row.glyphs[shown];
+        let letters = row.visuals.glyph_vertex_range.clone();
+        let vertices = &mut row.visuals.mesh.vertices;
+        // A letter with no size draws nothing, in whatever colour.
+        for v in &mut vertices[(glyph.first_vertex as usize).min(letters.end)..letters.end] {
+            v.pos = Pos2::ZERO;
+        }
+        // Lines under and through the letters end with them.
+        for v in &mut vertices[letters.end..] {
+            v.pos.x = v.pos.x.min(glyph.pos.x);
+        }
+    }
+    Arc::new(galley)
+}
+
 /// How a run of text looks.
 #[derive(Clone, Debug, PartialEq)]
 struct Letters {
@@ -1418,6 +1702,38 @@ fn shade([r, g, b, a]: Color) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, a)
 }
 
+/// A part of a text: letters, or a tag with its value.
+enum Piece<'t> {
+    Text(&'t str),
+    Tag(&'t str, &'t str),
+}
+
+/// Cuts a text at Ren'Py's text tags. `{{` is a brace.
+fn pieces(text: &str) -> Vec<Piece<'_>> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('{') {
+        out.push(Piece::Text(&rest[..at]));
+        let after = &rest[at + 1..];
+        if let Some(more) = after.strip_prefix('{') {
+            out.push(Piece::Text("{"));
+            rest = more;
+            continue;
+        }
+        let Some(end) = after.find('}') else {
+            out.push(Piece::Text("{"));
+            rest = after;
+            break;
+        };
+        let tag = &after[..end];
+        let (name, value) = tag.split_once('=').unwrap_or((tag, ""));
+        out.push(Piece::Tag(name, value));
+        rest = &after[end + 1..];
+    }
+    out.push(Piece::Text(rest));
+    out
+}
+
 /// Text cut into runs of one look, by Ren'Py's text tags. Tags about how
 /// a line appears (`{w}`, `{cps}`) leave nothing, and ones there are not
 /// are left out.
@@ -1429,24 +1745,16 @@ fn runs(text: &str, style: &Style) -> Vec<(String, Letters)> {
     let mut piece = String::new();
     // Inside `{rt}`, the small text over another.
     let mut hidden = false;
-    let mut rest = text;
-    while let Some(at) = rest.find('{') {
-        if !hidden {
-            piece.push_str(&rest[..at]);
-        }
-        rest = &rest[at + 1..];
-        if let Some(after) = rest.strip_prefix('{') {
-            piece.push('{');
-            rest = after;
-            continue;
-        }
-        let Some(end) = rest.find('}') else {
-            piece.push('{');
-            break;
+    for part in pieces(text) {
+        let (name, value) = match part {
+            Piece::Text(text) => {
+                if !hidden {
+                    piece.push_str(text);
+                }
+                continue;
+            }
+            Piece::Tag(name, value) => (name, value),
         };
-        let tag = &rest[..end];
-        rest = &rest[end + 1..];
-        let (name, value) = tag.split_once('=').unwrap_or((tag, ""));
         let mut cut = |piece: &mut String, now: &mut Letters| {
             if !piece.is_empty() {
                 out.push((std::mem::take(piece), now.clone()));
@@ -1517,9 +1825,6 @@ fn runs(text: &str, style: &Style) -> Vec<(String, Letters)> {
             }
             _ => {}
         }
-    }
-    if !hidden {
-        piece.push_str(rest);
     }
     if !piece.is_empty() || out.is_empty() {
         out.push((piece, now));
@@ -1848,6 +2153,7 @@ mod tests {
                 shown: Ui {
                     size: [1920.0, 1080.0],
                     screens: vec![screen],
+                    ..Ui::default()
                 },
                 size: Vec2::new(1920.0, 1080.0),
                 hears: Hears::Yes,
@@ -1917,6 +2223,7 @@ mod tests {
                 lasting: LASTING,
                 scale: Vec2::splat(1.0),
                 hover: false,
+                slow: false,
                 marker: std::marker::PhantomData,
             };
             let laid = layout.children(&self.shown.screens[0].children, self.size);
@@ -2195,5 +2502,143 @@ mod tests {
         assert!(!is_key("K_s", (Key::S, Modifiers::COMMAND)));
         assert!(is_key("K_1", press(Key::Num1)));
         assert!(!is_key("mouseup_1", press(Key::Num1)));
+    }
+
+    fn line(text: &str, speed: f64) -> Node {
+        let kind = Kind::Text {
+            text: text.to_owned(),
+            slow: Some(speed),
+        };
+        node(kind, Style::default(), vec![])
+    }
+
+    #[test]
+    fn a_line_keeps_the_pace_of_its_tags() {
+        let mut r = Reading::new((1, 1), "ab{w}cd{w=0.5}{cps=*2}efgh{/cps}", 10.0);
+        r.pass(0.1);
+        assert_eq!(r.letters, 1.0);
+        r.pass(1.0);
+        // It waits there for a click.
+        assert_eq!((r.letters, r.whole()), (2.0, false));
+        assert!(r.hurry());
+        r.pass(0.2);
+        assert_eq!(r.letters, 4.0);
+        r.pass(0.4);
+        assert_eq!(r.letters, 4.0);
+        r.pass(0.2);
+        assert!((r.letters - 6.0).abs() < 1e-6, "{}", r.letters);
+        assert!(r.hurry() && r.whole() && !r.hurry());
+
+        let r = Reading::new((1, 1), "there{w} at once{fast} and the rest", 10.0);
+        assert_eq!((r.letters, r.end(), r.whole()), (13.0, 26.0, false));
+        // All at once, but for where it waits.
+        let mut r = Reading::new((1, 1), "one{p}two", 0.0);
+        r.pass(0.0);
+        assert_eq!((r.letters, r.whole()), (3.0, false));
+        assert!(r.hurry());
+        r.pass(0.0);
+        assert!(r.whole());
+    }
+
+    #[test]
+    fn letters_that_did_not_appear_draw_nothing_and_move_nothing() {
+        let mut game = Game::new(vec![]);
+        game.frame(vec![]);
+        let style = Style {
+            underline: true,
+            ..Style::default()
+        };
+        let whole = {
+            let mut layout = Layout {
+                ctx: game.ctx.clone(),
+                k: &game.k,
+                kept: &mut game.screens,
+                serial: 1,
+                next: 0,
+                lasting: LASTING,
+                scale: Vec2::splat(1.0),
+                hover: false,
+                slow: false,
+                marker: std::marker::PhantomData,
+            };
+            match layout.text("one\ntwo", &style, Vec2::splat(500.0), Vec2::ZERO).1 {
+                What::Text(block) => block.galley,
+                _ => unreachable!(),
+            }
+        };
+        let some = hide(&whole, 5);
+        let shown = |galley: &Galley, row: usize| {
+            let row = &galley.rows[row].row;
+            let letters = &row.visuals.mesh.vertices[row.visuals.glyph_vertex_range.clone()];
+            letters.iter().filter(|v| v.pos != Pos2::ZERO).count()
+        };
+        assert_eq!((shown(&some, 0), shown(&some, 1)), (shown(&whole, 0), 4));
+        assert_eq!(some.rect, whole.rect);
+        // The line under them ends where they do.
+        let row = &some.rows[1].row;
+        let line = &row.visuals.mesh.vertices[row.visuals.glyph_vertex_range.end..];
+        assert!(!line.is_empty() && line.iter().all(|v| v.pos.x <= row.glyphs[1].pos.x));
+    }
+
+    #[test]
+    fn what_comes_after_the_line_waits_for_it() {
+        let mark = Node {
+            after_text: true,
+            ..block(20, 20, None)
+        };
+        let mut game = Game::new(vec![line("A line.", 1.0), mark]);
+        game.frame(vec![]);
+        assert!(!game.screens.whole() && !game.screens.still());
+        // The game menu hides it, and it is as far as it was after.
+        let shown = std::mem::take(&mut game.shown.screens[0].children);
+        game.shown.menu = true;
+        game.frame(vec![]);
+        game.shown.screens[0].children = shown;
+        game.shown.menu = false;
+        game.frame(vec![]);
+        assert!(!game.screens.whole());
+        assert!(game.screens.hurry() && game.screens.whole());
+        game.shown.screens[0].children.clear();
+        game.frame(vec![]);
+        assert!(game.screens.reading.is_none());
+    }
+
+    #[test]
+    fn keys_no_screen_takes_do_what_the_game_says() {
+        let mut game = Game::new(vec![]);
+        let keys = ["rollback", "rollforward", "toggle_skip", "skip", "game_menu"];
+        let named = |(action, key): (usize, &&str)| KeyAction {
+            key: (*key).to_owned(),
+            action,
+        };
+        game.shown.keys = keys.iter().enumerate().map(named).collect();
+        let act = |action| Some(Answer::Act(action, None));
+        assert_eq!(game.key(Key::PageUp), act(0));
+        assert_eq!(game.key(Key::Tab), act(2));
+        assert_eq!(game.key(Key::Escape), act(4));
+        let wheel = |y| egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: Vec2::new(0.0, y),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        };
+        game.frame(vec![egui::Event::PointerMoved(Pos2::new(50.0, 50.0))]);
+        assert_eq!(game.frame(vec![wheel(1.0)]), act(0));
+        assert_eq!(game.frame(vec![wheel(-1.0)]), act(1));
+
+        // Held, it starts the skipping once; let go, it ends it.
+        let mut held = |down| {
+            let modifiers = if down { Modifiers::CTRL } else { Modifiers::NONE };
+            let answer = game.frame(vec![egui::Event::ModifiersChanged(modifiers)]);
+            game.shown.keys[3].key = if down { "stop_skipping" } else { "skip" }.to_owned();
+            answer
+        };
+        assert_eq!(
+            (held(true), held(true), held(false), held(false)),
+            (act(3), None, act(3), None)
+        );
+
+        game.shown.screens[0].modal = true;
+        assert_eq!(game.key(Key::PageUp), None);
     }
 }

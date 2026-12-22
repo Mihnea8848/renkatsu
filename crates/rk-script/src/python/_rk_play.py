@@ -1,0 +1,152 @@
+# Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+
+"""How a game is read: skipping, going on by itself, what was said and
+which lines were seen. The rules are Ren'Py's (display/core.py,
+display/behavior.py, common/00action_other.rpy, MIT)."""
+
+import re
+import sys
+
+import _rk_revertable
+import _rk_screen
+import _rk_style
+
+
+def _context():
+    return _rk_screen._context()
+
+
+class Preferences(object):
+    """`preferences`: how the player likes to read. They are the player's,
+    so going back in the story leaves them alone."""
+
+    def __init__(self):
+        # Letters a second; 0 shows a line whole.
+        self.text_cps = 0
+        # Going on by itself, and how long that takes: seconds for 250
+        # letters.
+        self.afm_enable = False
+        self.afm_time = 15
+        self.skip_unseen = False
+        self.skip_after_choices = False
+
+
+# Seconds a skipped line shows, and what every line counts as on top of its
+# own letters when the game goes on by itself.
+SKIP_DELAY = 0.05
+AFM_BONUS = 25
+AFM_CHARACTERS = 250
+
+NO_WAIT = re.compile(r"(?<!\{)\{nw(?:=([0-9.]+))?\}")
+
+
+def begin(state):
+    """A new statement runs: the one before it was read."""
+
+    context = _context()
+    if context.read is not None:
+        seen_ever().add(context.read)
+        context.read = None
+
+
+def seen_ever():
+    persistent = _context().store.persistent
+    if not isinstance(persistent._seen_ever, set):
+        persistent._seen_ever = set()
+    return persistent._seen_ever
+
+
+def begin_interaction():
+    context = _context()
+    context.seen = context.last_state[0] in seen_ever()
+
+
+def end_interaction(read):
+    """`read`: the player went on from it, not back."""
+
+    context = _context()
+    if read:
+        context.read = context.last_state[0]
+    context.menu = None
+
+
+def may_skip():
+    """Whether what waits now may be skipped."""
+
+    context = _context()
+    store = context.store
+    if store.__dict__.get("main_menu") or not store.__dict__.get("_skipping", True):
+        return False
+    if not getattr(store.config, "allow_skipping", True) or context.waits == "screen":
+        return False
+    if context.waits == "menu" and not store.preferences.skip_after_choices:
+        return False
+    return bool(context.seen or store.preferences.skip_unseen)
+
+
+def advance(kind, text):
+    """When the interaction goes on by itself: the seconds after its text
+    shows whole, whether it is skipped, and whether that stands in for the
+    player's clicks. None waits for the player."""
+
+    context = _context()
+    context.waits = kind
+    preferences = context.store.preferences
+    if context.menu is not None:
+        return None
+    if context.skipping:
+        if not may_skip():
+            context.skipping = None
+        elif kind != "menu":
+            return (0.0 if context.skipping == "fast" else SKIP_DELAY, True, True)
+    if kind == "say":
+        no_wait = NO_WAIT.search(text)
+        if no_wait:
+            return (float(no_wait.group(1) or 0), False, False)
+    if kind in ("say", "pause") and preferences.afm_enable and preferences.afm_time:
+        letters = len(sys.modules["renpy"].filter_text_tags(text)) if text else 1
+        return ((AFM_BONUS + letters) / float(AFM_CHARACTERS) * preferences.afm_time, False, True)
+    return None
+
+
+def stop_skipping():
+    """The player clicked. Whether that only stopped the skipping."""
+
+    context = _context()
+    was, context.skipping = context.skipping, None
+    return bool(was)
+
+
+# What was said.
+
+class HistoryEntry(_rk_revertable.RevertableObject):
+    """A line the `history` screen shows."""
+
+    kind = "adv"
+    who = None
+    what = ""
+    voice = None
+    image_tag = None
+    rollback_identifier = None
+
+
+def _kept(value):
+    return value is None or isinstance(value, (str, int, float, _rk_style.Color))
+
+
+def add_history(who, what, who_args, what_args, image_tag):
+    store = _context().store
+    length = getattr(store.config, "history_length", None)
+    if not length:
+        return
+    entry = HistoryEntry()
+    entry.who = who
+    entry.what = what
+    entry.who_args = _rk_revertable.RevertableDict({k: v for k, v in who_args.items() if _kept(v)})
+    entry.what_args = _rk_revertable.RevertableDict({k: v for k, v in what_args.items() if _kept(v)})
+    entry.image_tag = image_tag
+    lines = store._history_list
+    lines.append(entry)
+    while len(lines) > length:
+        lines.pop(0)

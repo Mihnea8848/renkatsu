@@ -26,6 +26,7 @@ import io
 import pickle
 import types
 
+import _rk_play
 import _rk_revertable
 import _rk_rollback
 import _rk_screen
@@ -59,6 +60,7 @@ SAFE.update(_names(_rk_revertable, [
     "RevertableObject", "MultiRevertable", "CompressedList", "RollbackRandom", "DetRandom",
 ]))
 SAFE.update(_names(_rk_screen, [ "Shown" ]))
+SAFE.update(_names(_rk_play, [ "HistoryEntry" ]))
 SAFE.update(_names(_rk_style, [ "Color" ]))
 SAFE.update({ ("_rk_ui", c.__name__) : c for c in vars(_rk_ui).values()
     if isinstance(c, type) and c.__module__ == "_rk_ui" })

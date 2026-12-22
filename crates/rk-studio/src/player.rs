@@ -135,6 +135,7 @@ fn start(cli: &Cli) -> Result<Story> {
         theme: Some(project.file.game.theme.clone()),
         accent: Some(project.file.game.accent.clone()),
         small_touch: cli.small,
+        text_speed: project.file.game.text_speed,
     };
     Ok(Story::start(std::sync::Arc::new(script), &trusted, options))
 }

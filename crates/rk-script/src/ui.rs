@@ -17,6 +17,10 @@ pub struct Ui {
     /// `config.screen_height`.
     pub size: [f32; 2],
     pub screens: Vec<Screen>,
+    /// What the keys do that no screen takes, such as `rollback`.
+    pub keys: Vec<KeyAction>,
+    /// The game menu is open: the game is held behind it.
+    pub menu: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -64,6 +68,9 @@ pub struct Node {
     pub button: Option<Button>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<Node>,
+    /// It shows once the line is there whole, and a click goes on.
+    #[serde(skip_serializing_if = "is_false")]
+    pub after_text: bool,
 }
 
 /// What a click does. A button with no `action` takes no clicks.
@@ -86,6 +93,10 @@ pub enum Kind {
     /// Text with Ren'Py's tags (`{b}`) still in it.
     Text {
         text: String,
+        /// It appears letter by letter, at this many a second. At 0 it is
+        /// there at once, but its `{w}` and `{p}` still wait.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slow: Option<f64>,
     },
     /// A picture, by its path in the project.
     Image {
@@ -285,7 +296,7 @@ impl Ui {
     /// Every text shown, for a host with no window.
     pub fn texts(&self) -> Vec<&str> {
         fn walk<'a>(node: &'a Node, out: &mut Vec<&'a str>) {
-            if let Kind::Text { text } = &node.kind {
+            if let Kind::Text { text, .. } = &node.kind {
                 out.push(text);
             }
             for child in &node.children {

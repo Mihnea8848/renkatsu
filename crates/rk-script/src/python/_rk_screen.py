@@ -151,7 +151,17 @@ def has_screen(name):
 
 
 def _shown():
-    return _context().store._screens
+    """The screens the script showed, or the game menu's while it is open."""
+
+    context = _context()
+    return context.store._screens if context.menu is None else context.menu
+
+
+def _for_now():
+    """Those that go when the interaction ends."""
+
+    context = _context()
+    return context.transient if context.menu is None else context.menu
 
 
 def ensure(context):
@@ -161,7 +171,9 @@ def ensure(context):
     if not isinstance(d.get("_screens"), _rk_revertable.RevertableList):
         d["_screens"] = _rk_revertable.RevertableList()
     context.log.track(context.store)
-    context.log.trackers[context.store.__name__].ever_been_changed.add("_screens")
+    changed = context.log.trackers[context.store.__name__].ever_been_changed
+    changed.add("_screens")
+    changed.add("_history_list")
 
 
 def show_screen(_screen_name, *_args, _layer=None, _zorder=None, _tag=None, _widget_properties=None,
@@ -182,17 +194,16 @@ def show_screen(_screen_name, *_args, _layer=None, _zorder=None, _tag=None, _wid
     screen.bind(context.store, _args, kwargs)
     shown = Shown(name, tag, _zorder, _args, kwargs)
     shown.widgets = _widget_properties or {}
-    old = [s for s in _shown() if s.tag == tag] + [s for s in context.transient if s.tag == tag]
+    old = [s for s in list(_shown()) + _for_now() if s.tag == tag]
     if old and old[0].name == name:
         shown.variables = old[0].variables
         shown.fresh = False
     hide_screen(tag)
-    (context.transient if _transient else _shown()).append(shown)
+    (_for_now() if _transient else _shown()).append(shown)
 
 
 def hide_screen(tag, layer=None):
-    context = _context()
-    for screens in (_shown(), context.transient):
+    for screens in (_shown(), _for_now()):
         for shown in [s for s in screens if s.tag == tag or s.name == tag]:
             screens.remove(shown)
 
@@ -203,7 +214,7 @@ def get_screen(name, layer=None):
 
     names = [name] if isinstance(name, str) else list(name)
     for n in names:
-        for shown in list(_shown()) + _context().transient:
+        for shown in list(_shown()) + _for_now():
             if n in (shown.tag, shown.name):
                 return shown
     return None
@@ -482,8 +493,8 @@ class Builder(object):
         if fresh:
             for action in self.later:
                 _rk_ui.run(action)
-        return {"name": shown.name, "serial": shown.serial, "modal": bool(words.get("modal")), "children": children, "keys": self.keys,
-                "timers": self.timers}
+        return {"name": shown.name, "serial": shown.serial, "modal": bool(words.get("modal")),
+                "children": children, "keys": self.keys, "timers": self.timers}
 
     def enter(self, shown):
         self.context.current_screen = shown
@@ -648,10 +659,14 @@ class Builder(object):
         if name != "input":
             words.pop("default", None)
         self.literal = literal
+        after = words.pop("after_text", False)
         node = getattr(self, "make_" + name, self.make_unknown)(name, args, words, block, scope)
-        if node is not None:
+        # Only a line waits for a click that goes on.
+        if node is not None and not (after and _context().waits != "say"):
             if shown_id is not None:
                 node["id"] = str(shown_id)
+            if after:
+                node["after_text"] = True
             for transform in reversed(at if isinstance(at, (list, tuple)) else [at] if at is not None else []):
                 node = self.moved(node, transform)
             out.append(node)
@@ -713,8 +728,14 @@ class Builder(object):
 
     def make_text(self, name, args, words, block, scope):
         text = self.text(args[0], scope, words.pop("substitute", None))
+        cps = words.pop("slow_cps", None) or words.pop("slow", None)
         look = self.look("text", words, (PLACE, TEXT))
-        return look.put({"kind": {"is": "text", "text": text}}, self.focus)
+        kind = {"is": "text", "text": text}
+        # What was read already is there at once.
+        context = _context()
+        if cps and not context.skipping and not context.log.in_rollback():
+            kind["slow"] = float(self.store.preferences.text_cps if cps is True else cps)
+        return look.put({"kind": kind}, self.focus)
 
     def make_icon(self, name, args, words, block, scope):
         look = self.look("icon", words, (PLACE, TEXT))
@@ -1018,20 +1039,42 @@ def build(context):
     actions = []
     screens = []
     overlay = []
-    for name in getattr(context.store.config, "overlay_screens", ()):
-        if get_screen(name) is None and has_screen(name):
+    for name in dict.fromkeys(getattr(context.store.config, "overlay_screens", ())):
+        # A project with a GUI of its own has its own overlays too.
+        ours = context.own_gui and has_screen(name) and find(name).builtin
+        if context.menu is None and get_screen(name) is None and has_screen(name) and not ours:
             shown = context.overlays.get(name)
             if shown is None:
                 shown = context.overlays[name] = Shown(name, name, zorder_of(name), (), {})
             overlay.append(shown)
-    for shown in sorted(list(_shown()) + context.transient + overlay, key=lambda s: s.zorder):
+    shows = list(_shown()) if context.menu is not None else list(_shown()) + context.transient + overlay
+    for shown in sorted(shows, key=lambda s: s.zorder):
         screen = Builder(context, shown, actions).screen()
         if screen is not None:
             screens.append(screen)
+    keys = []
+    for key, action in keymap(context):
+        if action is not None and _rk_ui.is_sensitive(action):
+            actions.append((action, False, None, ""))
+            keys.append({"key": key, "action": len(actions) - 1})
     context.actions = actions
     config = context.store.config
-    return json.dumps({"size": [float(config.screen_width), float(config.screen_height)], "screens": screens},
+    size = [float(config.screen_width), float(config.screen_height)]
+    return json.dumps({"size": size, "screens": screens, "keys": keys, "menu": context.menu is not None},
                       allow_nan=False)
+
+
+def keymap(context):
+    """What the keys no screen takes do, by Ren'Py's names for them."""
+
+    if context.menu is not None:
+        return [("game_menu", _rk_ui.Return())]
+    skip = _rk_ui.Skip()
+    return [
+        ("rollback", _rk_ui.Rollback()), ("rollforward", _rk_ui.RollForward()), ("toggle_skip", skip),
+        ("skip", _rk_ui.HoldSkip(True) if skip.get_sensitive() else None),
+        ("stop_skipping", _rk_ui.HoldSkip(False) if context.skipping else None), ("game_menu", _rk_ui.ShowMenu()),
+    ]
 
 
 def zorder_of(name):
@@ -1040,21 +1083,30 @@ def zorder_of(name):
 
 
 def act(number, value):
-    """Runs an action the player chose. Whether it ends the interaction;
-    what it gave is in the context."""
+    """Runs an action the player chose: 1 if it ends the interaction, with
+    what it gave in the context, 2 if that is to go forward again, and 0 if
+    the interaction goes on."""
 
     context = _context()
     if not 0 <= number < len(context.actions):
-        return False
+        return 0
     action, takes, shown, where = context.actions[number]
     context.current_screen = shown
-    context.current_variables = shown.scope
-    context.current_local = shown.local(where)
+    if shown is not None:
+        context.current_variables = shown.scope
+        context.current_local = shown.local(where)
+    context.forward = False
     result = action(value if value is not None else "") if takes else _rk_ui.run(action)
     if result is None:
-        return False
+        return 0
+    if context.menu is not None:
+        # The game menu closes, and the game is where it was.
+        context.menu = None
+        return 0
+    if context.forward:
+        return 2
     context.result = result
-    return True
+    return 1
 
 
 # The `gui` and `config` stores.
@@ -1066,7 +1118,7 @@ CONFIG = {
     "intra_transition": None, "after_load_transition": None, "end_game_transition": None,
     "sample_sound": None, "sample_voice": None, "main_menu_music": None, "has_autosave": True,
     "has_quicksave": True, "check_conflicting_properties": False, "say_layer": "screens",
-    "choice_layer": "screens", "renpy_base": "",
+    "choice_layer": "screens", "renpy_base": "", "allow_skipping": True,
 }
 CONFIG_LISTS = ("overlay_screens", "character_id_prefixes", "always_shown_screens", "context_clear_layers",
                 "menu_clear_layers", "start_callbacks", "interact_callbacks", "searchpath")

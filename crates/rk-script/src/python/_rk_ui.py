@@ -26,6 +26,14 @@ def _store():
     return _context().store
 
 
+def _rk_screen():
+    return sys.modules["_rk_screen"]
+
+
+def _rk_play():
+    return sys.modules["_rk_play"]
+
+
 # Displayables.
 
 class Displayable(object):
@@ -439,6 +447,74 @@ class Rollback(Action):
         return _renpy().can_rollback()
 
 
+class RollForward(Action):
+    """Goes forward again after going back, with the answer given then."""
+
+    def __call__(self):
+        _context().forward = True
+        return True
+
+    def get_sensitive(self):
+        return _renpy().roll_forward_info() is not None
+
+
+class Skip(Action):
+    """Starts skipping what was read before, or stops. `fast` shows
+    nothing on the way."""
+
+    def __init__(self, fast=False, confirm=False):
+        self.fast = fast
+
+    def __call__(self):
+        context = _context()
+        if context.skipping:
+            context.skipping = None
+            return
+        context.skipping = "fast" if self.fast else "slow"
+        context.menu = None
+
+    def get_selected(self):
+        return bool(_context().skipping)
+
+    def get_sensitive(self):
+        return bool(_context().skipping) or _rk_play().may_skip()
+
+
+class HoldSkip(Action):
+    """The skip key: skips while it is held."""
+
+    def __init__(self, on):
+        self.on = on
+
+    def __call__(self):
+        _context().skipping = "slow" if self.on else None
+
+
+class ShowMenu(Action):
+    """Opens the game menu at a screen, with the game held behind it."""
+
+    def __init__(self, screen=None, *args, **kwargs):
+        self.screen = screen
+        self.args = args
+        self.kwargs = kwargs
+
+    def _name(self):
+        name = self.screen or _store().__dict__.get("_game_menu_screen", None) or "save"
+        return next((n for n in (name, name + "_screen") if _rk_screen().has_screen(n)), None)
+
+    def __call__(self):
+        context = _context()
+        context.skipping = None
+        context.menu = []
+        _rk_screen().show_screen(self._name(), *self.args, **self.kwargs)
+
+    def get_selected(self):
+        return any(s.name == self._name() for s in _context().menu or [])
+
+    def get_sensitive(self):
+        return self._name() is not None
+
+
 class RestartStatement(Action):
     def __call__(self):
         raise _renpy()._RollbackRequest(0, True)
@@ -564,6 +640,20 @@ class _Toggle(Action):
 
     def get_selected(self):
         return self._on()
+
+
+class _PreferencePlace(object):
+    """A preference, looked up when it is needed: a save must not hold
+    the preferences themselves."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def get(self):
+        return getattr(_store().preferences, self.name)
+
+    def set(self, value):
+        setattr(_store().preferences, self.name, value)
 
 
 class _Cycle(Action):
@@ -841,6 +931,35 @@ class Later(Action):
     Enable = Disable = Toggle
 
 
+# Preferences that are on or off, by Ren'Py's names: the field, and the
+# words for on and off.
+_SWITCHES = {
+    "auto-forward": ("afm_enable", "enable", "disable"),
+    "skip": ("skip_unseen", "all", "seen"),
+    "after choices": ("skip_after_choices", "skip", "stop"),
+}
+_AMOUNTS = {"text speed": ("text_cps", 200), "auto-forward time": ("afm_time", 30)}
+
+
+def Preference(name, value=None, range=None):
+    """An action or a bar's value for one of the player's preferences.
+    Those of what the game's menus do not have yet take no clicks."""
+
+    name = name.lower()
+    if name in _SWITCHES:
+        field, on, off = _SWITCHES[name]
+        if value == "toggle":
+            return _Toggle(_PreferencePlace(field))
+        if value in (on, off):
+            return _Set(_PreferencePlace(field), value == on)
+    if name in _AMOUNTS:
+        field, most = _AMOUNTS[name]
+        if value is None:
+            return _PlaceValue(_PreferencePlace(field), range or most, max_is_zero=True, style="slider")
+        return _Set(_PreferencePlace(field), value)
+    return Later(name, value)
+
+
 def SideImage(prefix_tag="side"):
     """The speaker's side image. A 3D character has none."""
     return Null()
@@ -885,9 +1004,9 @@ def CurrentScreenName():
 
 
 LATER = """
-    ShowMenu MainMenu Start Continue Quit Skip Help Screenshot HideInterface OpenURL Preference QuickSave QuickLoad
+    MainMenu Start Continue Quit Help Screenshot HideInterface OpenURL QuickSave QuickLoad
     FileAction FileSave FileLoad FileDelete FilePage FilePageNext FilePagePrevious FilePageNameInputValue Confirm
-    Language Replay EndReplay RollbackToIdentifier RollForward SetMixer SetMute ToggleMute Play Stop Queue
+    Language Replay EndReplay RollbackToIdentifier SetMixer SetMute ToggleMute Play Stop Queue
     PlayCharacterVoice Voice MixerValue AudioPositionValue
     """.split()
 LATER_ACTIONS = {name: type(name, (Later,), {"__module__": __name__}) for name in LATER}
@@ -898,7 +1017,7 @@ STORE_NAMES = dict({
     name: globals()[name] for name in """
         Null Solid Image Borders Frame Text Transform Color
         Action NullAction Return Jump Call Show ShowTransient Hide ToggleScreen Function If SelectedIf SensitiveIf
-        InvertSelected Rollback RestartStatement Notify With AddToSet RemoveFromSet ToggleSetMembership
+        InvertSelected Rollback RollForward Skip ShowMenu Preference RestartStatement Notify With AddToSet RemoveFromSet ToggleSetMembership
         SideImage GetTooltip CurrentScreenName GamepadExists
         FileCurrentPage FileCurrentPageName FileTime FileSaveName FileScreenshot FileLoadable
         BarValue StaticValue AnimatedValue InputValue

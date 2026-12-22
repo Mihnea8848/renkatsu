@@ -74,6 +74,20 @@ define gui.dialogue_xpos = 36 if gui.boxed else 50
 define gui.dialogue_ypos = 74 if gui.boxed else 50
 define gui.dialogue_right = 36 if gui.boxed else 80
 
+## The quick menu ############################################################
+
+define gui.quick_width = 72 if gui.small else 46 if gui.boxed else 54
+define gui.quick_height = 64 if gui.small else 48
+define gui.quick_icon_size = 34 if gui.small else 26 if gui.boxed else 27
+
+## Its distance from the bottom of the screen, where it is not in the text box.
+define gui.quick_bottom = 30 if gui.small else 18
+
+## The history ################################################################
+
+## The text tags it keeps.
+define gui.history_allow_tags = {"b", "i", "u", "s", "color", "alt", "noalt"}
+
 ## Choices ####################################################################
 
 define gui.choice_button_width = 560 if gui.boxed else 640
