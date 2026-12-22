@@ -31,6 +31,17 @@ HEADER = """# Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 """
 
 
+# Channels whose fit failed, read from the native code instead
+# (ShapeBodyInfoFemale.UpdateCorrect, which finds each bone by its DstName
+# number and each source by its SrcName number).
+READ = {
+    ("cf_s_bnip02_tip_nipblow_L", "pz"): "s.cf_a_bnip02_tip_nipblow_L.pz",
+    ("cf_s_bnip02_tip_nipblow_R", "pz"): "s.cf_a_bnip02_tip_nipblow_R.pz",
+    ("cf_s_spinesk_00", "rx"): "s.cf_a_spine_sk_00_bustsize.rx + s.cf_a_spine_sk_00_bustty.rx"
+                               " + s.cf_a_spine_sk_00_bustrx.rx",
+}
+
+
 def enum(path):
     out = {}
     for line in open(path, encoding="utf-8"):
@@ -134,6 +145,10 @@ def generate(which, d, fit_path, names, rest, out_path):
         for ci in sorted(moved[bone]):
             ch = CH[ci]
             total += 1
+            if (bone, ch) in READ:
+                out.setdefault(bone, {})[ch] = READ[bone, ch]
+                notes.append(f"{bone}.{ch}: read from the game's code")
+                continue
             cands = []
             own = fit.get(bone, {}).get(ch)
             if own:

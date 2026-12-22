@@ -15,6 +15,7 @@ pub mod lists;
 mod look;
 pub mod materials;
 pub mod shape;
+mod wear;
 
 use anyhow::{anyhow, Context, Result};
 use rk_unityfs::class;

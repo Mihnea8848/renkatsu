@@ -10,7 +10,7 @@
 //! clothes rebound by bone names.
 
 use super::lists::{category, key, Row};
-use super::{materials, shape, Install};
+use super::{materials, shape, wear, Install};
 use crate::build::Character;
 use crate::loader::{assign_weights, Loader};
 use crate::scene::{Instance, Part, Scene};
@@ -23,8 +23,6 @@ use std::collections::HashMap;
 /// not in a list.
 const BODY_BONE: (&str, &str) = ("chara/body/bone/000.unity3d", "p_cf_sv_body_bone_00");
 const HEAD_BONE: (&str, &str) = ("chara/head/bone/000.unity3d", "p_cf_sv_head_bone_00");
-/// The female body's row in `bo_body`.
-const FEMALE_BODY: i32 = 1;
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -90,8 +88,8 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     // Body mesh.
     let body_row = install
         .lists
-        .get(category::BO_BODY, FEMALE_BODY)
-        .context("bo_body has no female body")?;
+        .get(category::BO_BODY, card.sex() as i32)
+        .context("bo_body has no body for the card's sex")?;
     let (ab, data) = prefab(body_row).context("the body row names no prefab")?;
     let body = loader.load_prefab(&mut scene, ab, data, None, Some(top), Part::Body)?;
     assign_weights(&mut scene, &body, &bones, "cf_j_root", hips);
@@ -191,13 +189,19 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                 hips,
             );
             if let Some(hair) = hair {
+                items
+                    .hair
+                    .extend(materials::HairParts::read(slot as u8, &game.assets, &hair));
                 super::hair::place_strands(&mut scene, &game.assets, &hair, part);
                 worn.push(hair);
             }
         }
         if opts.clothes {
+            let covered = wear::covered(install, &coord.clothes);
             for (slot, part) in parts_of(&coord.clothes).iter().enumerate().take(8) {
-                let Some(id) = id_of(part) else { continue };
+                let Some(id) = id_of(part).filter(|_| !covered.contains(&slot)) else {
+                    continue;
+                };
                 let cat = category::CLOTHES[slot];
                 let garment = load_item(
                     &mut loader,
@@ -211,6 +215,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                     hips,
                 );
                 if let (Some(garment), Some(row)) = (garment, install.lists.get(cat, id)) {
+                    wear::dress(&mut scene, install, &coord.clothes, slot, &garment);
                     let slot = slot as u8;
                     let read = materials::Garment::read(slot, row.clone(), &game.assets, &garment);
                     items.clothes.push(read);
@@ -242,8 +247,8 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
             super::bone_cloth::settle_lengths(&mut scene, &game.assets, item);
         }
         for (slot, acc) in parts_of(&coord.accessory).iter().enumerate() {
-            if let Some(used) = accessory(&mut loader, &mut scene, install, slot, acc, &all, hips) {
-                items.accessories.push(used);
+            if let Some(parts) = accessory(&mut loader, &mut scene, install, slot, acc, &all, hips) {
+                items.accessories.push(parts);
             }
         }
     }
@@ -298,8 +303,7 @@ fn fill_uvs(scene: &mut Scene) {
 /// it (read from the renderers of a capture's `dump`): the male parts, the
 /// condom, the mosaic, the silhouettes (layer 7, which the maker's camera
 /// does not draw), the body's own tongue (the head's is drawn), tears, the
-/// gag eyes, the second set of teeth (`doubleTooth` off), and the clothes'
-/// half-undressed meshes (`_b`, `rendNormal01` holds both states).
+/// gag eyes and the second set of teeth (`doubleTooth` off).
 fn hide_unshown(scene: &mut Scene) {
     const OFF: [&str; 12] = [
         "o_dan_f",
@@ -316,8 +320,8 @@ fn hide_unshown(scene: &mut Scene) {
         "cf_O_canine",
     ];
     for r in &mut scene.renderers {
-        let half = matches!(r.part, Part::Clothes(_)) && r.name.ends_with("_b");
-        if OFF.contains(&r.name.as_str()) || r.name.starts_with("n_") || half {
+        let own = matches!(r.part, Part::Body | Part::Head);
+        if own && (OFF.contains(&r.name.as_str()) || r.name.starts_with("n_")) {
             r.enabled = false;
         }
     }
@@ -395,7 +399,7 @@ fn accessory(
     acc: &Value,
     bones: &HashMap<String, usize>,
     hips: Option<usize>,
-) -> Option<materials::AccessoryColours> {
+) -> Option<materials::AccessoryParts> {
     let int = |k: &str| map_get(acc, k).and_then(Value::as_i64).unwrap_or(0) as i32;
     let (cat, id) = (int("type"), int("id"));
     if cat == category::AO_NONE || cat == 0 {
@@ -415,10 +419,7 @@ fn accessory(
             return None;
         }
     };
-    let colours = inst
-        .scripts
-        .iter()
-        .find_map(|(_, script)| materials::AccessoryColours::read(slot as u16, &script.read().ok()?));
+    let parts = materials::AccessoryParts::read(slot as u16, &loader.game.assets, &inst);
     let key = PARENT_KEYS
         .get(int("parentKeyType") as usize)
         .copied()
@@ -458,7 +459,7 @@ fn accessory(
     }
     let game = loader.game;
     super::bone_cloth::settle_lengths(scene, &game.assets, &inst);
-    colours
+    parts
 }
 
 /// Loads a list item's prefab and rebinds its skinned meshes.
@@ -481,6 +482,10 @@ fn load_item(
     let (ab, data) = prefab(row)?;
     match loader.load_prefab(scene, ab, data, None, Some(parent), part) {
         Ok(inst) => {
+            // The game leaves hair on its own bones (`copyWeights` 0).
+            if matches!(part, Part::Hair(_)) {
+                return Some(inst);
+            }
             let top_bone = if scene.find(inst.root, "cf_j_root").is_some() {
                 "cf_j_root"
             } else {

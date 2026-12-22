@@ -17,9 +17,9 @@
 # cf_hit_siri_R.sz: best rule off by 0.117
 # cf_hit_waist01.py: no rule
 # cf_hit_waist02.sx: no rule
-# cf_s_bnip02_tip_nipblow_L.pz: best rule off by 2
-# cf_s_bnip02_tip_nipblow_R.pz: best rule off by 2
-# cf_s_spinesk_00.rx: no rule
+# cf_s_bnip02_tip_nipblow_L.pz: read from the game's code
+# cf_s_bnip02_tip_nipblow_R.pz: read from the game's code
+# cf_s_spinesk_00.rx: read from the game's code
 # cf_hit_arm_L.sx: held at 1 (prefab 0.997761)
 # cf_hit_neck.sy: held at 1 (prefab 0.35)
 # cf_hit_spine01.sy: held at 0.74 (prefab 1)
@@ -201,11 +201,11 @@ bone cf_s_bnip02_tip_bustsize_L
 bone cf_s_bnip02_tip_bustsize_R
   pz = s.cf_a_bnip02_tip_bustsize_R.pz
 bone cf_s_bnip02_tip_nipblow_L
-  pz = s.cf_a_bnip02_root_nipblow_R.pz * 512.82
+  pz = s.cf_a_bnip02_tip_nipblow_L.pz
   sx = s.cf_a_bnip02_tip_nipblow_R.sx
   sy = s.cf_a_bnip02_tip_nipblow_R.sy
 bone cf_s_bnip02_tip_nipblow_R
-  pz = s.cf_a_bnip02_root_nipblow_R.pz * 512.82
+  pz = s.cf_a_bnip02_tip_nipblow_R.pz
   sx = s.cf_a_bnip02_tip_nipblow_R.sx
   sy = s.cf_a_bnip02_tip_nipblow_R.sy
 bone cf_s_bnip02_tip_nipsize_L
@@ -554,6 +554,10 @@ bone cf_s_spine02
 bone cf_s_spine03
   sx = s.cf_a_spine03.sx
   sz = s.cf_a_spine03.sz
+bone cf_s_spinesk_00
+  rx = s.cf_a_spine_sk_00_bustsize.rx + s.cf_a_spine_sk_00_bustty.rx + s.cf_a_spine_sk_00_bustrx.rx
+  ry = 0
+  rz = 0
 bone cf_s_thigh01_L
   px = s.cf_a_thigh01_L_aid.px + s.cf_a_thigh01_L.px
   pz = s.cf_a_thigh01_L.pz
