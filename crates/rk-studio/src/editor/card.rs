@@ -72,6 +72,16 @@ pub struct Card {
     /// The file of a picture of it.
     pub picture: Option<std::path::PathBuf>,
     pub texture: Option<egui::TextureHandle>,
+    /// Who the picture is of.
+    person: Option<Person>,
+}
+
+/// Who a character is, and what the scripts can use of them.
+#[derive(Default)]
+struct Person {
+    name: String,
+    about: String,
+    has: Vec<(String, String)>,
 }
 
 impl Card {
@@ -152,6 +162,7 @@ pub fn offered(st: &mut State, item: &Item) -> Option<Card> {
             code: item.name.clone(),
             inside: Inside::Python,
             picture: Some(st.project.root.join(&item.name)),
+            person: Some(person(st, &item.name)),
             ..Card::default()
         },
         Offered::Parameter if !item.detail.is_empty() => Card {
@@ -222,15 +233,81 @@ fn from_given(given: &Given) -> Card {
     }
 }
 
-/// A name the scripts give, and the picture of the character it is.
+/// A name the scripts give, and the character it is.
 fn with_picture(st: &State, found: &Given) -> Card {
     let mut card = from_given(found);
     let tag = quoted(&found.code, "image").unwrap_or(&found.name);
-    let mut all = st.story.checked.given.iter();
-    let actor = all.find(|g| g.gives == Gives::Actor && g.name == tag);
-    let file = actor.and_then(|a| quoted(&a.code, "card"));
-    card.picture = file.map(|f| st.project.root.join(f));
+    let given = &st.story.checked.given;
+    let Some(actor) = given.iter().find(|g| g.gives == Gives::Actor && g.name == tag) else {
+        return card;
+    };
+    let Some(file) = quoted(&actor.code, "card") else {
+        return card;
+    };
+    let mut person = person(st, file);
+    let text = st.story.checked.texts.get(&actor.file).map_or("", String::as_str);
+    let mut lines = text.lines().skip(actor.line as usize - 1);
+    let deep = |l: &str| l.len() - l.trim_start().len();
+    let base = lines.next().map_or(0, deep);
+    let block: Vec<&str> = lines
+        .take_while(|l| l.trim().is_empty() || deep(l) > base)
+        .map(str::trim)
+        .collect();
+    for (word, title) in [("expression", "Expressions"), ("outfit", "Outfits"), ("pose", "Poses")] {
+        let named = block.iter().filter_map(|l| l.strip_prefix(word)?.strip_prefix(' '));
+        let names: Vec<&str> = named.filter_map(|l| l.split(['=', ' ']).next()).collect();
+        if !names.is_empty() {
+            person.has.push((title.to_owned(), some(&names)));
+        }
+    }
+    let speaks = given.iter().filter(|g| g.gives == Gives::Character);
+    let speaks: Vec<&str> = speaks
+        .filter(|g| quoted(&g.code, "image") == Some(tag))
+        .map(|g| g.name.as_str())
+        .collect();
+    if found.gives == Gives::Actor {
+        if !speaks.is_empty() {
+            person.has.push(("Speaks as".to_owned(), some(&speaks)));
+        }
+        // The rest of its lines are told by the names.
+        card.code = actor.code.lines().next().unwrap_or_default().to_owned();
+    }
+    card.picture = Some(st.project.root.join(file));
+    card.person = Some(person);
     card
+}
+
+/// Who a character file is of.
+fn person(st: &State, file: &str) -> Person {
+    use crate::profile::{Profile, CLUBS, PERSONALITIES};
+    let mut person = Person::default();
+    if let Ok(card) = rk_card::Card::load(st.project.root.join(file)) {
+        let p = Profile::read(&card.parameter);
+        person.name = format!("{} {}", p.last_name, p.first_name).trim().to_owned();
+        let of = |list: &[&'static str], n: i64| usize::try_from(n).ok().and_then(|n| list.get(n).copied());
+        let about = [
+            of(&PERSONALITIES, p.personality).filter(|_| !p.male),
+            of(&CLUBS, p.club),
+        ];
+        person.about = about.into_iter().flatten().collect::<Vec<_>>().join(", ");
+    }
+    if let Some(name) = st.project.character_name(file) {
+        person.name = name.to_owned();
+    }
+    if person.name.is_empty() {
+        person.name = content::leaf(file).to_owned();
+    }
+    person
+}
+
+/// The first of some names.
+fn some(names: &[&str]) -> String {
+    let more = names.len().saturating_sub(8);
+    let mut text = names[..names.len() - more].join(", ");
+    if more > 0 {
+        text += &format!(" and {more} more");
+    }
+    text
 }
 
 /// The text in quotes after `before`.
@@ -334,12 +411,7 @@ fn scene(st: &mut State, rel: &str) -> Card {
                 .map(|o| o.name.as_str())
                 .collect();
             if !names.is_empty() {
-                let more = names.len().saturating_sub(8);
-                let mut text = names[..names.len() - more].join(", ");
-                if more > 0 {
-                    text += &format!(" and {more} more");
-                }
-                parts.push((what.to_owned(), text));
+                parts.push((what.to_owned(), some(&names)));
             }
         }
     }
@@ -349,7 +421,10 @@ fn scene(st: &mut State, rel: &str) -> Card {
         token: Some(Token::Image),
         code: rel.to_owned(),
         inside: Inside::Python,
-        parts,
+        person: Some(Person {
+            has: parts,
+            ..Person::default()
+        }),
         picture: st.scene_picture(rel),
         ..Card::default()
     }
@@ -520,17 +595,59 @@ impl Paint<'_> {
             });
     }
 
-    /// The name of a part, or of what follows, and the text beside it.
-    fn parts(&self, ui: &mut Ui, card: &Card) {
+    /// A picture, with who it is of and what they have beside it. A scene
+    /// has no name there.
+    fn person(&self, ui: &mut Ui, person: &Person, texture: Option<&egui::TextureHandle>) {
         let (k, t) = (self.k, &self.k.t);
-        let widest = card
-            .parts
-            .iter()
-            .map(|(name, _)| widgets::text_width(ui, name, k.mono()));
+        ui.horizontal_top(|ui| {
+            let mut room = WIDTH;
+            if let Some(texture) = texture {
+                let size = texture.size_vec2();
+                let frame = match person.name.is_empty() {
+                    true => size * (200.0 / size.x).min(140.0 / size.y),
+                    false => Vec2::new(120.0, 140.0),
+                };
+                let (rect, _) = ui.allocate_exact_size(frame, Sense::hover());
+                ui.painter().rect_filled(rect, k.radius(), t.input);
+                // It fills the frame, from the head down.
+                let scale = (frame.x / size.x).max(frame.y / size.y);
+                let seen = frame / (size * scale);
+                let from = Pos2::new((1.0 - seen.x) / 2.0, 0.0);
+                egui::Image::new(texture)
+                    .uv(Rect::from_min_size(from, seen))
+                    .corner_radius(t.radius)
+                    .paint_at(ui, rect);
+                let edge = Stroke::new(1.0, t.border);
+                let inside = egui::StrokeKind::Inside;
+                ui.painter().rect_stroke(rect, k.radius(), edge, inside);
+                ui.add_space(8.0);
+                room -= frame.x + 14.0;
+            }
+            ui.vertical(|ui| {
+                ui.set_max_width(room);
+                ui.add_space(2.0);
+                if !person.name.is_empty() {
+                    let font = egui::FontId::proportional(k.d.text + 3.0);
+                    ui.label(egui::RichText::new(&person.name).font(font).color(t.text_bright));
+                    if !person.about.is_empty() {
+                        self.words(ui, &person.about, t.text_dim);
+                    }
+                    ui.add_space(4.0);
+                }
+                self.parts(ui, &person.has, None);
+            });
+        });
+        ui.add_space(3.0);
+    }
+
+    /// The name of a part, or of what follows, and the text beside it.
+    fn parts(&self, ui: &mut Ui, parts: &[(String, String)], lit: Option<usize>) {
+        let (k, t) = (self.k, &self.k.t);
+        let widest = parts.iter().map(|(name, _)| widgets::text_width(ui, name, k.mono()));
         let column = widest.fold(0.0, f32::max).min(130.0) + 14.0;
         let room = ui.available_width() - column;
-        for (i, (name, about)) in card.parts.iter().enumerate() {
-            let on = card.part == Some(i);
+        for (i, (name, about)) in parts.iter().enumerate() {
+            let on = lit == Some(i);
             let mut job = LayoutJob::simple(about.clone(), k.font(), if on { t.text_bright } else { t.text }, room);
             job.wrap.max_width = room;
             let galley = ui.fonts_mut(|f| f.layout_job(job));
@@ -579,7 +696,9 @@ impl Paint<'_> {
             if !card.about.is_empty() {
                 self.words(ui, &card.about, t.text);
             }
-            if let Some(texture) = &card.texture {
+            if let Some(person) = &card.person {
+                self.person(ui, person, card.texture.as_ref());
+            } else if let Some(texture) = &card.texture {
                 let size = texture.size_vec2();
                 let scale = (WIDTH / size.x).min(150.0 / size.y).min(1.0);
                 let (rect, _) = ui.allocate_exact_size(size * scale, Sense::hover());
@@ -597,7 +716,7 @@ impl Paint<'_> {
             // example.
             if !card.parts.is_empty() && marks.is_empty() {
                 ui.add_space(3.0);
-                self.parts(ui, card);
+                self.parts(ui, &card.parts, card.part);
             }
             if !card.example.is_empty() {
                 ui.add_space(3.0);

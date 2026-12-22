@@ -9,6 +9,7 @@
 
 mod card;
 mod find;
+mod keys;
 mod look;
 mod naming;
 mod problems;
@@ -36,6 +37,7 @@ use crate::widgets::{self, bar_divider, flat_button, glyph, icon_button};
 
 use card::{Card, Paint, Pick};
 use find::{Ask, Find};
+use keys::Fold;
 use look::{Laid, Style};
 pub use look::{ScriptColors, SIZE, SIZES};
 use naming::{Link, What};
@@ -167,6 +169,14 @@ struct File {
     help: Option<Help>,
     /// What can be written at the cursor.
     tips: Tips,
+    /// The cursors besides the text box's own.
+    others: Vec<typing::Selection>,
+    /// The cursor is brought in sight.
+    seek: bool,
+    /// What to do with the blocks that are folded.
+    fold: Option<keys::Fold>,
+    /// The selection as it was when the menu of the right button came.
+    kept: Option<typing::Selection>,
     /// When the text last changed without a check since.
     changed: Option<f64>,
     /// The line the cursor is on, counted from 0.
@@ -232,6 +242,10 @@ impl File {
             marked: None,
             help: None,
             tips: Tips::default(),
+            others: Vec::new(),
+            seek: false,
+            fold: None,
+            kept: None,
             changed: None,
             line: 0,
             go: Some(0),
@@ -463,44 +477,6 @@ impl Story {
     }
 }
 
-/// The keys that a story file takes its own way.
-fn keys(ui: &Ui, id: egui::Id, text: &mut String) {
-    if !ui.is_enabled() || !ui.memory(|m| m.has_focus(id)) {
-        return;
-    }
-    let Some(mut state) = TextEditState::load(ui.ctx(), id) else {
-        return;
-    };
-    let Some(range) = state.cursor.char_range() else { return };
-    let mut selection = (range.secondary.index.0, range.primary.index.0);
-    let was = selection;
-    let mut done = false;
-    ui.input_mut(|i| {
-        let mut run = |modifiers, key, edit: &mut dyn FnMut(&mut String, typing::Selection) -> typing::Selection| {
-            while i.consume_key(modifiers, key) {
-                selection = edit(text, selection);
-                done = true;
-            }
-        };
-        run(Modifiers::SHIFT, Key::Tab, &mut typing::outdent);
-        run(Modifiers::NONE, Key::Tab, &mut typing::indent);
-        run(Modifiers::NONE, Key::Enter, &mut typing::enter);
-        run(Modifiers::COMMAND, Key::Slash, &mut typing::comment);
-        let plain = !i.modifiers.any();
-        if plain && i.key_pressed(Key::Backspace) {
-            if let Some(new) = typing::backspace(text, selection) {
-                selection = new;
-                done = true;
-                i.consume_key(Modifiers::NONE, Key::Backspace);
-            }
-        }
-    });
-    if done || selection != was {
-        select(&mut state, selection);
-        state.store(ui.ctx(), id);
-    }
-}
-
 fn select(state: &mut TextEditState, (from, to): typing::Selection) {
     let range = CCursorRange::two(CCursor::new(from), CCursor::new(to));
     state.cursor.set_char_range(Some(range));
@@ -701,6 +677,7 @@ fn change(ctx: &egui::Context, rel: &str, file: &mut File, text: String, at: Opt
     file.marked = None;
     file.help = None;
     file.tips = Tips::default();
+    file.others.clear();
     after
 }
 
@@ -948,9 +925,8 @@ fn write(
         }
     }
     let mut changed = suggest::keys(ui, id, rel, file);
-    let before = file.text.len();
-    keys(ui, id, &mut file.text);
-    changed |= file.text.len() != before;
+    let typed = suggest::Typed::read(ui);
+    changed |= keys::keys(ui, id, file, registry);
     explain(ui, id, file);
     if let Some(what) = naming::keys(ui, rel) {
         file.asked = Some((naming::cursor(ui, rel), what));
@@ -958,11 +934,52 @@ fn write(
     // With Ctrl held, a name that leads somewhere is a link.
     let linked = file.link.filter(|l| l.goes && ui.input(|i| i.modifiers.command));
     let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|p| body.contains(*p));
+    if let Some(line) = file.go {
+        file.laid.reveal(line);
+    }
+    if let Some(fold) = file.fold.take() {
+        match fold {
+            Fold::Close => {
+                if let Some(line) = file.laid.header(file.line).filter(|l| !file.laid.folded(*l)) {
+                    file.laid.toggle(line);
+                }
+            }
+            Fold::Open => {
+                if file.laid.folded(file.line) {
+                    file.laid.toggle(file.line);
+                }
+            }
+            Fold::CloseAll => file.laid.fold_all(),
+            Fold::OpenAll => file.laid.open_all(),
+        }
+        before_folds(ui, id, file);
+    }
+    // A click leaves one cursor, and with Alt one more. The menu of the
+    // right button is about what is selected.
+    let main = || {
+        let range = TextEditState::load(ui.ctx(), id)?.cursor.char_range()?;
+        Some((range.secondary.index.0, range.primary.index.0))
+    };
+    let (click, second, alt) = ui.input(|i| {
+        (
+            i.pointer.primary_pressed(),
+            i.pointer.secondary_pressed(),
+            i.modifiers.alt,
+        )
+    });
+    let covered = pointer.is_none_or(|p| ui.ctx().layer_id_at(p) != Some(ui.layer_id()));
+    let text_pressed = pointer.is_some_and(|p| p.x > body.left() + gutter) && !covered;
+    if click && text_pressed {
+        match main().filter(|_| alt) {
+            Some(main) => file.others.push(main),
+            None => file.others.clear(),
+        }
+    }
+    let selected = main().filter(|s| second && text_pressed && s.0 != s.1);
     // The word under the pointer, and where the word explained is drawn.
     let mut under_pointer = None;
     let mut explained: Option<Rect> = None;
     let mut anchors = None;
-    let typed = suggest::Typed::read(ui);
     let scroll = egui::ScrollArea::vertical().id_salt(rel).auto_shrink(false);
     let scrolled = scroll.show(&mut area, |ui| {
         let whole = ui.available_rect_before_wrap();
@@ -993,12 +1010,33 @@ fn write(
             // took the keyboard from it.
             ui.memory_mut(|m| m.request_focus(id));
         }
-        if let Some(cursor) = out.cursor_range.map(|c| c.primary) {
+        let mut cursor = out.cursor_range;
+        if let (Some(kept), Some(now)) = (selected, cursor) {
+            // A right click into what is selected leaves it so.
+            let at = now.primary.index.0;
+            if (kept.0.min(kept.1)..=kept.0.max(kept.1)).contains(&at) {
+                let mut state = out.state.clone();
+                select(&mut state, kept);
+                cursor = state.cursor.char_range();
+                state.store(ui.ctx(), id);
+            }
+        }
+        if second {
+            file.kept = cursor.map(|c| (c.secondary.index.0, c.primary.index.0));
+        }
+        if let Some(cursor) = cursor.map(|c| c.primary) {
             let before = file.text.chars().take(cursor.index.0);
             file.line = before.filter(|c| *c == '\n').count();
+            if file.laid.lines.get(file.line).is_some_and(|l| l.hidden) {
+                step_over(ui, id, file, cursor.index.0);
+            }
+            if std::mem::take(&mut file.seek) {
+                let at = out.galley.pos_from_cursor(cursor).translate(out.galley_pos.to_vec2());
+                ui.scroll_to_rect(at.expand2(Vec2::new(0.0, 6.0)), None);
+            }
         }
         let read = (registry, known.checked);
-        suggest::follow(ui, id, file, read, out.cursor_range, changed, &typed);
+        suggest::follow(ui, id, file, read, cursor, changed, &typed);
         anchors = Some(Anchors::of(file, &out.galley, out.galley_pos));
         let clip = ui.clip_rect();
         let p = ui.painter();
@@ -1007,15 +1045,21 @@ fn write(
         let step = typing::STEP as f32 * file.laid.letter;
         let mut line = 0;
         let mut starts = true;
+        let total = out.galley.end().index.0;
         // The character a row starts at.
         let mut first = 0;
+        // The arrows that fold show while the pointer is beside the text.
+        let beside = pointer.is_some_and(|p| p.x < whole.left() + gutter) && !covered;
+        let arrows = ui.ctx().animate_bool_with_time(id.with("arrows"), beside, 0.15);
+        let mut toggled = None;
         for row in &out.galley.rows {
             let rect = row.rect().translate(out.galley_pos.to_vec2());
             if starts && file.go == Some(line) {
                 ui.scroll_to_rect(rect, Some(egui::Align::Center));
                 file.go = None;
             }
-            let here = rect.bottom() >= clip.top() && rect.top() <= clip.bottom();
+            let hidden = file.laid.lines.get(line).is_some_and(|l| l.hidden);
+            let here = rect.bottom() >= clip.top() && rect.top() <= clip.bottom() && !hidden;
             if here {
                 let band = Rect::from_x_y_ranges(clip.x_range(), rect.y_range());
                 let looks = file.laid.lines.get(line);
@@ -1049,7 +1093,50 @@ fn write(
                     let place = Rect::from_x_y_ranges(x((*from).max(first))..=x((*to).min(last)), rect.y_range());
                     under.push(egui::Shape::rect_filled(place.shrink2(Vec2::new(0.0, 2.0)), 2.0, color));
                 }
-                let problem = file.marks.iter().filter(|m| m.line == line).min_by_key(|m| m.warning);
+                // The other cursors and what they have selected.
+                for (from, to) in file.others.iter().map(|s| (s.0.min(s.1), s.0.max(s.1))) {
+                    if from < to && from <= last && to > first {
+                        let right = x(to.min(last)) + if to > last { file.laid.letter * 0.5 } else { 0.0 };
+                        let place = Rect::from_x_y_ranges(x(from.max(first))..=right, rect.y_range());
+                        under.push(egui::Shape::rect_filled(place, 0.0, ui.visuals().selection.bg_fill));
+                    }
+                }
+                for at in file.others.iter().map(|s| s.1).filter(|at| (first..=last).contains(at)) {
+                    // Between two rows of a line it is in the next one.
+                    if at < last || row.ends_with_newline || glyphs.is_empty() || first + glyphs.len() == total {
+                        p.vline(x(at), rect.y_range(), Stroke::new(2.0, t.text_bright));
+                    }
+                }
+                let folded = file.laid.folded(line);
+                let lines = if folded { file.laid.block(line).end } else { line + 1 };
+                let problem = file
+                    .marks
+                    .iter()
+                    .filter(|m| (line..lines).contains(&m.line))
+                    .min_by_key(|m| m.warning);
+                if starts && (folded || arrows > 0.0 && file.laid.folds_at(line)) {
+                    let at = Pos2::new(whole.left() + gutter - 7.0, rect.center().y);
+                    let place = Rect::from_center_size(at, Vec2::new(14.0, rect.height()));
+                    let button = ui.interact(place, id.with(("fold", line)), Sense::click());
+                    let color = if button.hovered() { t.text_bright } else { t.text_dim };
+                    let shown = if folded { 1.0 } else { arrows };
+                    let mark = if folded { icon::CARET_RIGHT } else { icon::CARET_DOWN };
+                    glyph(p, k, at, mark, 11.0, color.gamma_multiply(shown));
+                    if button.clicked() {
+                        toggled = Some(line);
+                    }
+                }
+                if folded && row.ends_with_newline {
+                    let at = Pos2::new(x(last) + 8.0, rect.center().y);
+                    let place = Rect::from_center_size(at + Vec2::new(11.0, 0.0), Vec2::new(22.0, 14.0));
+                    let button = ui.interact(place, id.with(("folded", line)), Sense::click());
+                    let back = if button.hovered() { t.hover } else { t.control };
+                    p.rect_filled(place, 3.0, back);
+                    glyph(p, k, place.center(), icon::DOTS_THREE, 14.0, t.text);
+                    if button.clicked() {
+                        toggled = Some(line);
+                    }
+                }
                 if starts {
                     let color = match (problem, line == file.line) {
                         (Some(m), _) => tint(k, m),
@@ -1105,6 +1192,12 @@ fn write(
             line += usize::from(starts);
         }
         p.set(behind, egui::Shape::Vec(under));
+        if let Some(line) = toggled {
+            file.laid.toggle(line);
+            before_folds(ui, id, file);
+            ui.memory_mut(|m| m.request_focus(id));
+            ui.ctx().request_repaint();
+        }
         file.go = None;
         // Once a word, as it reads the whole text.
         let (held, pressed, clicked, moved) = ui.input(|i| {
@@ -1140,6 +1233,19 @@ fn write(
         out.response.context_menu(|ui| {
             if let (Some(what), Some(link)) = (naming::menu(ui, k, link), link) {
                 file.asked = Some((link.from, what));
+            }
+            ui.separator();
+            clipboard(ui, k, id, file);
+            ui.separator();
+            for (glyph, text, keys, fold) in [
+                (icon::ARROWS_IN_LINE_VERTICAL, "Fold", "Ctrl+Shift+[", Fold::Close),
+                (icon::ARROWS_OUT_LINE_VERTICAL, "Unfold", "Ctrl+Shift+]", Fold::Open),
+                (icon::CARET_DOUBLE_UP, "Fold all", "", Fold::CloseAll),
+                (icon::CARET_DOUBLE_DOWN, "Unfold all", "", Fold::OpenAll),
+            ] {
+                if widgets::menu_item(ui, k, glyph, text, keys, true) {
+                    file.fold = Some(fold);
+                }
             }
         });
     });
@@ -1189,6 +1295,95 @@ fn write(
         file.link = None;
     }
     (size, go)
+}
+
+/// Cut, Copy and Paste in the menu of the right button.
+fn clipboard(ui: &mut Ui, k: &Look, id: egui::Id, file: &mut File) {
+    for (glyph, text, keys, command) in [
+        (icon::SCISSORS, "Cut", "Ctrl+X", egui::ViewportCommand::RequestCut),
+        (icon::COPY, "Copy", "Ctrl+C", egui::ViewportCommand::RequestCopy),
+        (
+            icon::CLIPBOARD_TEXT,
+            "Paste",
+            "Ctrl+V",
+            egui::ViewportCommand::RequestPaste,
+        ),
+    ] {
+        if !widgets::menu_item(ui, k, glyph, text, keys, true) {
+            continue;
+        }
+        // As the keys do it, in the text again.
+        if let (Some(kept), Some(mut state)) = (file.kept, TextEditState::load(ui.ctx(), id)) {
+            select(&mut state, kept);
+            state.store(ui.ctx(), id);
+        }
+        ui.memory_mut(|m| m.request_focus(id));
+        ui.ctx().send_viewport_cmd(command);
+    }
+}
+
+/// After folding, a cursor in the block is at the end of the line that
+/// stays.
+fn before_folds(ui: &Ui, id: egui::Id, file: &mut File) {
+    file.others.clear();
+    let Some(over) = file.laid.over(file.line) else { return };
+    let Some(mut state) = TextEditState::load(ui.ctx(), id) else {
+        return;
+    };
+    let end = file
+        .text
+        .split('\n')
+        .take(over + 1)
+        .map(|l| l.chars().count() + 1)
+        .sum::<usize>()
+        - 1;
+    select(&mut state, (end, end));
+    state.store(ui.ctx(), id);
+    file.line = over;
+}
+
+/// The cursor came into lines that are folded: the arrows go over them,
+/// a click stays before them, and anything else opens them.
+fn step_over(ui: &Ui, id: egui::Id, file: &mut File, at: usize) {
+    let Some(over) = file.laid.over(file.line) else { return };
+    let (down, up, clicked, extends) = ui.input(|i| {
+        (
+            i.key_pressed(Key::ArrowDown),
+            i.key_pressed(Key::ArrowUp),
+            i.pointer.any_down() || i.pointer.any_released(),
+            i.modifiers.shift,
+        )
+    });
+    let line_at = |n: usize| {
+        let before = file.text.split('\n').take(n);
+        before.map(|l| l.chars().count() + 1).sum::<usize>()
+    };
+    let after = file.laid.block(over).end;
+    let end = line_at(over + 1) - 1;
+    let to = match (down, up || clicked) {
+        (true, _) if after < file.laid.lines.len() => {
+            let column = (at - line_at(file.line)).min(line_at(after + 1) - 1 - line_at(after));
+            (line_at(after) + column, after)
+        }
+        (true, _) | (_, true) => (end, over),
+        _ => {
+            file.laid.reveal(file.line);
+            ui.ctx().request_repaint();
+            return;
+        }
+    };
+    let Some(mut state) = TextEditState::load(ui.ctx(), id) else {
+        return;
+    };
+    let fixed = state.cursor.char_range().map_or(to.0, |c| c.secondary.index.0);
+    select(&mut state, (if extends || clicked { fixed } else { to.0 }, to.0));
+    if clicked && file.laid.over(file.line).is_some() && fixed == at {
+        select(&mut state, (to.0, to.0));
+    }
+    state.store(ui.ctx(), id);
+    file.line = to.1;
+    file.seek = true;
+    ui.ctx().request_repaint();
 }
 
 fn tint(k: &Look, mark: &Mark) -> egui::Color32 {
@@ -1764,6 +1959,157 @@ mod tests {
         std::fs::remove_dir_all(&st.project.root).unwrap();
     }
 
+    /// A studio with one script open, its cursor at a character.
+    fn writing(name: &str, text: &str, at: usize) -> (egui::Context, State) {
+        let project = project(name);
+        std::fs::write(project.root.join("Story/a.rks"), text).unwrap();
+        let mut st = State::new(project, crate::scene::Scene::new());
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        st.story.open(&st.project, "Story/a.rks").unwrap();
+        st.story.check(&st.project);
+        st.story.files.get_mut("Story/a.rks").unwrap().show(at, at);
+        panel(&ctx, &look(), &mut st, vec![vec![], vec![]]);
+        (ctx, st)
+    }
+
+    #[test]
+    fn several_cursors_write_together() {
+        let text = "label a:\n    r \"Aki\"\n    r \"Aki, Akira\"\n";
+        let (ctx, mut st) = writing("cursors", text, text.find("Aki").unwrap());
+        let k = look();
+        let run = |st: &mut State, events| panel(&ctx, &k, st, events);
+        let own = |st: &State| st.story.files["Story/a.rks"].text.clone();
+        let others = |st: &State| st.story.files["Story/a.rks"].others.len();
+        let types = |t: &str| vec![vec![egui::Event::Text(t.to_owned())], vec![]];
+        let none = Modifiers::NONE;
+        // The word, then the next one; not the start of another word.
+        let next = || key(Key::D, Modifiers::COMMAND);
+        run(&mut st, vec![next(), next(), next(), vec![]]);
+        assert_eq!(others(&st), 1);
+        run(&mut st, types("Mé"));
+        run(&mut st, types("i"));
+        let new = text.replace("Aki\"", "Méi\"").replace("Aki,", "Méi,");
+        assert_eq!(own(&st), new);
+        run(
+            &mut st,
+            vec![key(Key::Backspace, none), key(Key::ArrowLeft, none), vec![]],
+        );
+        run(&mut st, types("("));
+        assert_eq!(own(&st), text.replace("Aki\"", "M(é\"").replace("Aki,", "M(é,"));
+        run(&mut st, vec![key(Key::Escape, none), vec![]]);
+        assert_eq!(others(&st), 0);
+        run(&mut st, types("x"));
+        assert_eq!(own(&st).matches("(x").count(), 1);
+        // A line above, and both go in.
+        run(
+            &mut st,
+            vec![key(Key::ArrowUp, Modifiers::COMMAND | Modifiers::ALT), vec![]],
+        );
+        assert_eq!(others(&st), 1);
+        run(&mut st, types("yy"));
+        assert_eq!(own(&st).matches("yy").count(), 2);
+        // Undo leaves one cursor.
+        run(&mut st, vec![key(Key::Z, Modifiers::COMMAND), vec![]]);
+        assert!(!own(&st).contains("yy"));
+        assert_eq!(others(&st), 0);
+        std::fs::remove_dir_all(&st.project.root).unwrap();
+    }
+
+    #[test]
+    fn keys_of_one_frame_keep_their_order() {
+        let (ctx, mut st) = writing("order", "label a:\n    ", 13);
+        let k = look();
+        let own = |st: &State| st.story.files["Story/a.rks"].text.clone();
+        let text = |t: &str| egui::Event::Text(t.to_owned());
+        let enter = key(Key::Enter, Modifiers::NONE).remove(0);
+        let slow = vec![
+            text("r"),
+            text(" "),
+            text("\""),
+            text("Hi"),
+            text("\""),
+            enter,
+            text("p"),
+        ];
+        panel(&ctx, &k, &mut st, vec![slow, vec![]]);
+        assert_eq!(own(&st), "label a:\n    r \"Hi\"\n    p");
+        // Whole lines are copied without a selection, and go before a line.
+        let copied = panel_copies(&ctx, &k, &mut st, egui::Event::Cut);
+        assert_eq!(copied.as_deref(), Some("    p\n"));
+        assert_eq!(own(&st), "label a:\n    r \"Hi\"");
+        panel(
+            &ctx,
+            &k,
+            &mut st,
+            vec![vec![egui::Event::Paste("    p\n".to_owned())], vec![]],
+        );
+        assert_eq!(own(&st), "label a:\n    p\n    r \"Hi\"");
+        panel(&ctx, &k, &mut st, vec![key(Key::ArrowUp, Modifiers::ALT), vec![]]);
+        assert_eq!(own(&st), "label a:\n    r \"Hi\"\n    p");
+        panel(
+            &ctx,
+            &k,
+            &mut st,
+            vec![vec![egui::Event::Paste("a\tb\r\n".to_owned())], vec![]],
+        );
+        assert!(own(&st).contains("a    b\n"), "{:?}", own(&st));
+        std::fs::remove_dir_all(&st.project.root).unwrap();
+    }
+
+    /// What an event in the panel puts on the clipboard.
+    fn panel_copies(ctx: &egui::Context, k: &Look, st: &mut State, event: egui::Event) -> Option<String> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(700.0, 500.0))),
+            events: vec![event],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| show(ui, k, st));
+        out.textures_delta.clear();
+        out.platform_output.commands.into_iter().find_map(|c| match c {
+            egui::OutputCommand::CopyText(text) => Some(text),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_folded_block_hides_and_comes_back() {
+        let text = "label a:\n    one\n\n    two\n\nlabel bé:\n    three\n    four\nend\n";
+        let (ctx, mut st) = writing("fold", text, 14);
+        let k = look();
+        let run = |st: &mut State, events| panel(&ctx, &k, st, events);
+        let hidden = |st: &State| -> Vec<usize> {
+            let lines = &st.story.files["Story/a.rks"].laid.lines;
+            (0..lines.len()).filter(|n| lines[*n].hidden).collect()
+        };
+        let line = |st: &State| st.story.files["Story/a.rks"].line;
+        let both = Modifiers::COMMAND | Modifiers::SHIFT;
+        let none = Modifiers::NONE;
+        assert_eq!(line(&st), 1);
+        // From inside the block; the cursor stays in sight.
+        run(&mut st, vec![key(Key::OpenBracket, both), vec![], vec![]]);
+        assert_eq!((hidden(&st), line(&st)), (vec![1, 2, 3], 0));
+        // The arrows go over it, both ways.
+        run(&mut st, vec![key(Key::ArrowDown, none), vec![], vec![]]);
+        assert_eq!((hidden(&st), line(&st)), (vec![1, 2, 3], 4));
+        run(&mut st, vec![key(Key::ArrowUp, none), vec![], vec![]]);
+        assert_eq!((hidden(&st), line(&st)), (vec![1, 2, 3], 0));
+        // Lines added before it move it, and going there opens it.
+        run(
+            &mut st,
+            vec![key(Key::Home, none), key(Key::Enter, none), vec![], vec![]],
+        );
+        assert_eq!(hidden(&st), [2, 3, 4]);
+        st.story.files.get_mut("Story/a.rks").unwrap().show(24, 24);
+        run(&mut st, vec![vec![], vec![]]);
+        assert_eq!((hidden(&st), line(&st)), (vec![], 4));
+        st.story.files.get_mut("Story/a.rks").unwrap().fold = Some(Fold::CloseAll);
+        run(&mut st, vec![vec![], vec![], vec![]]);
+        assert_eq!(hidden(&st), [2, 3, 4, 7, 8]);
+        assert_eq!(st.story.files["Story/a.rks"].text, format!("\n{text}"));
+        std::fs::remove_dir_all(&st.project.root).unwrap();
+    }
+
     #[test]
     fn what_fits_is_offered_while_typing() {
         let project = project("suggest");
@@ -1835,6 +2181,15 @@ mod tests {
         assert_eq!(hint(&st).as_deref(), Some("times=1"));
         run(&mut st, vec![press(Key::End), vec![]]);
         assert_eq!(hint(&st), None);
+        // In quotes that closed themselves, and out of them again.
+        run(&mut st, vec![press(Key::Enter), vec![]]);
+        for typed in ["$ renpy.jump", "(", "\"", "g"] {
+            run(&mut st, types(typed));
+        }
+        assert_eq!(names(&st), "garden gate");
+        run(&mut st, vec![press(Key::Enter), vec![]]);
+        run(&mut st, types(")"));
+        assert!(own(&st).ends_with("\n    $ renpy.jump(\"garden\")"), "{}", own(&st));
         std::fs::remove_dir_all(&st.project.root).unwrap();
     }
 

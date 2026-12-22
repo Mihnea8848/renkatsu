@@ -106,7 +106,8 @@ pub fn keys(ui: &Ui, id: egui::Id, rel: &str, file: &mut File) -> bool {
     let last = list.offers.items.len() - 1;
     let mut write = None;
     ui.input_mut(|i| {
-        if i.modifiers.any() {
+        // The list is not yet about what was typed in this same frame.
+        if i.modifiers.any() || i.events.iter().any(|e| matches!(e, egui::Event::Text(_))) {
             return;
         }
         let mut go = |key, to: &dyn Fn(Option<usize>) -> usize| {
@@ -185,7 +186,10 @@ pub fn follow(
     typed: &Typed,
 ) {
     let tips = &mut file.tips;
-    let cursor = cursor.filter(|c| c.primary == c.secondary).map(|c| c.primary.index.0);
+    let one = file.others.is_empty();
+    let cursor = cursor
+        .filter(|c| one && c.primary == c.secondary)
+        .map(|c| c.primary.index.0);
     let pointer = ui.input(|i| i.pointer.hover_pos());
     let rects = tips.list.iter().flat_map(|l| l.rects.iter().flatten());
     let over = pointer.is_some_and(|p| rects.into_iter().any(|r| r.contains(p)));

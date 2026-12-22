@@ -1227,6 +1227,27 @@ fn offers(items: Vec<Item>, from: usize, typed: &str, after: Option<char>, eager
     })
 }
 
+/// What a place in a script is part of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Inside {
+    Code,
+    Comment,
+    /// A text between these quotes.
+    Quotes(char),
+}
+
+/// What the byte `at` is part of, by what is before it.
+pub fn inside(source: &str, at: usize, registry: &Registry) -> Inside {
+    let (start, _, _) = row(source, at, registry);
+    let text = &source[start..at];
+    let cut = cut(text, text.len());
+    match (cut.comment, cut.quote) {
+        (true, _) => Inside::Comment,
+        (_, Some((quote, _))) => Inside::Quotes(quote),
+        _ => Inside::Code,
+    }
+}
+
 /// How a function is written, and what it does.
 fn usage(callee: &str, world: &World<'_>) -> Option<(String, String)> {
     if let Some(given) = called(callee, world) {
@@ -1497,6 +1518,23 @@ label gate(open=True):
     }
 
     #[test]
+    fn a_place_is_in_code_a_comment_or_quotes() {
+        let registry = Registry::renkatsu();
+        for (text, is) in [
+            ("", Inside::Code),
+            ("label a:\n    r ", Inside::Code),
+            ("label a:\n    r \"It's", Inside::Quotes('"')),
+            ("label a:\n    r \"It's\"", Inside::Code),
+            ("label a:\n    r \"\"", Inside::Code),
+            ("label a:\n    r \"\"\"", Inside::Quotes('"')),
+            ("label a:\n    # it's", Inside::Comment),
+            ("label a:\n    $ x = f('a', \"#", Inside::Quotes('"')),
+        ] {
+            assert_eq!(inside(text, text.len(), &registry), is, "{text}");
+        }
+    }
+
+    #[test]
     fn a_line_begins_with_a_statement_or_who_speaks() {
         check("label end:\n    ju|", "jump", "jump |");
         check("label end:\n    r|", "", "");
@@ -1656,6 +1694,7 @@ label gate(open=True):
                         assert!(o.from <= at && text.is_char_boundary(o.from));
                     }
                     let _ = signature(text, at, &world);
+                    let _ = inside(text, at, &registry);
                 }
             }
         }

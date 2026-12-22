@@ -4,7 +4,7 @@
 //! How a script is drawn: its colours, its size, and its lines laid out
 //! one by one, so that a change lays out only the lines it touches.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
@@ -127,6 +127,9 @@ pub struct Line {
     /// The spaces it starts with; an empty line has those of the next.
     pub indent: usize,
     pub label: bool,
+    pub blank: bool,
+    /// It is in a block that is folded.
+    pub hidden: bool,
 }
 
 /// A text as it is drawn.
@@ -139,6 +142,10 @@ pub struct Laid {
     pub letter: f32,
     /// The lines laid out, by what they hold.
     known: HashMap<u64, Arc<Galley>>,
+    /// The lines whose blocks are folded.
+    folds: BTreeSet<usize>,
+    /// The folds changed since the last layout.
+    refolded: bool,
 }
 
 impl Laid {
@@ -147,22 +154,41 @@ impl Laid {
         let scale = ui.ctx().pixels_per_point();
         let key = style.key(width, scale);
         if let Some(galley) = &self.galley {
-            if self.key == key && galley.job.text == text {
+            if self.key == key && !self.refolded && galley.job.text == text {
                 return galley.clone();
             }
+            if !self.folds.is_empty() {
+                self.folds = moved(&self.folds, &galley.job.text, text);
+            }
         }
+        self.refolded = false;
         if self.key != key {
             self.known.clear();
         }
         self.key = key;
         self.letter = ui.fonts_mut(|f| f.glyph_width(&style.font(), ' '));
-        self.lines.clear();
+        self.lines = text.split('\n').map(Line::of).collect();
+        // An empty line is in the block of the line after it.
+        let mut after = 0;
+        for line in self.lines.iter_mut().rev() {
+            if line.blank {
+                line.indent = after;
+            }
+            after = line.indent;
+        }
+        let folds = std::mem::take(&mut self.folds);
+        self.folds = folds.into_iter().filter(|l| self.folds_at(*l)).collect();
+        for fold in &self.folds {
+            for n in block(&self.lines, *fold) {
+                self.lines[n].hidden = true;
+            }
+        }
         let spans = highlight(text, registry);
         let mut next = 0;
         let mut rows = Vec::new();
         let mut known = HashMap::new();
         let mut start = 0;
-        for line in text.split('\n') {
+        for (n, line) in text.split('\n').enumerate() {
             let end = start + line.len();
             // The pieces in this line; one may go on over several.
             let mut pieces = Vec::new();
@@ -180,29 +206,21 @@ impl Laid {
                 next += 1;
             }
             let indent = line.len() - line.trim_start_matches(' ').len();
-            self.lines.push(Line {
-                indent,
-                label: line.starts_with("label ") && line.trim_end().ends_with(':'),
-            });
+            let hidden = self.lines[n].hidden;
             let mut h = DefaultHasher::new();
-            (line, &pieces).hash(&mut h);
+            (line, &pieces, hidden).hash(&mut h);
             let hash = h.finish();
             let row = known
                 .get(&hash)
                 .or_else(|| self.known.get(&hash))
                 .cloned()
-                .unwrap_or_else(|| lay(ui, line, &pieces, style, width, indent as f32 * self.letter));
+                .unwrap_or_else(|| match hidden {
+                    true => flat(ui, line),
+                    false => lay(ui, line, &pieces, style, width, indent as f32 * self.letter),
+                });
             known.insert(hash, row.clone());
             rows.push(row);
             start = end + 1;
-        }
-        // An empty line is in the block of the line after it.
-        let mut after = 0;
-        for (line, text) in self.lines.iter_mut().rev().zip(text.rsplit('\n')) {
-            if text.trim().is_empty() {
-                line.indent = after;
-            }
-            after = line.indent;
         }
         self.known = known;
         // A job without a section counts as empty and would not be drawn.
@@ -211,6 +229,120 @@ impl Laid {
         self.galley = Some(galley.clone());
         galley
     }
+
+    /// Whether a line has a block that can be folded.
+    pub fn folds_at(&self, line: usize) -> bool {
+        let next = self.lines.get(line + 1);
+        let own = self.lines.get(line).filter(|l| !l.blank);
+        own.is_some_and(|own| next.is_some_and(|n| n.indent > own.indent))
+    }
+
+    pub fn folded(&self, line: usize) -> bool {
+        self.folds.contains(&line)
+    }
+
+    /// The lines of the block of a line.
+    pub fn block(&self, line: usize) -> std::ops::Range<usize> {
+        block(&self.lines, line)
+    }
+
+    /// The line whose block a line is in, for the outermost that is folded.
+    pub fn over(&self, line: usize) -> Option<usize> {
+        self.folds.iter().copied().find(|f| self.block(*f).contains(&line))
+    }
+
+    /// Folds the block of a line, or opens it.
+    pub fn toggle(&mut self, line: usize) {
+        if !self.folds.remove(&line) && self.folds_at(line) {
+            self.folds.insert(line);
+        }
+        self.refolded = true;
+    }
+
+    /// Opens every block that hides a line.
+    pub fn reveal(&mut self, line: usize) {
+        let lines = &self.lines;
+        self.folds.retain(|f| !block(lines, *f).contains(&line));
+        self.refolded = true;
+    }
+
+    /// Folds every block that is in no other.
+    pub fn fold_all(&mut self) {
+        let all = (0..self.lines.len()).filter(|n| self.lines[*n].indent == 0 && self.folds_at(*n));
+        self.folds = all.collect();
+        self.refolded = true;
+    }
+
+    pub fn open_all(&mut self) {
+        self.folds.clear();
+        self.refolded = true;
+    }
+
+    /// The line whose block is folded from a line: its own, or else the
+    /// one it is in.
+    pub fn header(&self, line: usize) -> Option<usize> {
+        if self.folds_at(line) && !self.folded(line) {
+            return Some(line);
+        }
+        let own = self.lines.get(line)?.indent;
+        (0..line)
+            .rev()
+            .find(|n| !self.lines[*n].blank && self.lines[*n].indent < own)
+    }
+}
+
+impl Line {
+    fn of(line: &str) -> Line {
+        Line {
+            indent: line.len() - line.trim_start_matches(' ').len(),
+            label: line.starts_with("label ") && line.trim_end().ends_with(':'),
+            blank: line.trim().is_empty(),
+            hidden: false,
+        }
+    }
+}
+
+/// The lines after one that are further in.
+fn block(lines: &[Line], line: usize) -> std::ops::Range<usize> {
+    let Some(own) = lines.get(line) else { return 0..0 };
+    let count = lines[line + 1..].iter().take_while(|l| l.indent > own.indent).count();
+    line + 1..line + 1 + count
+}
+
+/// The folded lines, where they are after a change of the text.
+fn moved(folds: &BTreeSet<usize>, old: &str, new: &str) -> BTreeSet<usize> {
+    let lines = |t: &str| t.matches('\n').count() + 1;
+    let (before, after) = (lines(old), lines(new));
+    let same = old.split('\n').zip(new.split('\n')).take_while(|(a, b)| a == b).count();
+    let end = old
+        .rsplit('\n')
+        .zip(new.rsplit('\n'))
+        .take_while(|(a, b)| a == b)
+        .count();
+    let end = end.min(before.min(after) - same.min(before.min(after)));
+    let keep = |line: &usize| match *line {
+        line if line < same || before == after => Some(line),
+        line if line >= before - end => Some(line + after - before),
+        _ => None,
+    };
+    folds.iter().filter_map(keep).collect()
+}
+
+/// A line that takes no room. Its characters are there, so that places
+/// in the text are where the text box expects them.
+fn flat(ui: &Ui, line: &str) -> Arc<Galley> {
+    let mut job = LayoutJob::single_section(
+        line.to_owned(),
+        TextFormat {
+            font_id: FontId::monospace(1.0),
+            color: Color32::TRANSPARENT,
+            line_height: Some(0.0),
+            ..Default::default()
+        },
+    );
+    job.wrap.max_width = f32::INFINITY;
+    job.keep_trailing_whitespace = true;
+    ui.fonts_mut(|f| f.layout_job(job))
 }
 
 /// A few lines of code on their own, coloured as if they stood between
