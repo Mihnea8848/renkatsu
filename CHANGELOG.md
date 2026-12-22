@@ -12,7 +12,7 @@ Koikatsu's vanilla character content, the bodies, faces, hair, clothes and acces
 
 AiComi character cards can be imported like Koikatsu ones. They are built from AiComi's own bodies, clothes and shaders, read from the AiComi folder when one is chosen (Add AiComi folder in the project window, or Preferences), else from AiComi's base-game content that now comes with Renkatsu.
 
-Koikatsu's poses and animations play on AiComi characters, arms and fingers included, and their skirts follow the legs.
+Koikatsu's poses and animations play on AiComi characters, arms and fingers included, and their skirts follow the legs. AiComi's arms are shorter and its knees are shaped differently, so a hand that rests on a knee, the lap, the head or the other arm is brought to the same spot and lies on the skin.
 
 ### Smaller downloads
 

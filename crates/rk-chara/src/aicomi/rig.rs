@@ -22,7 +22,8 @@ use glam::{EulerRot, Quat, Vec3};
 use rk_unityfs::animation::crc32;
 
 /// Koikatsu's joints, each with the bone above it and where it sits there.
-/// The bones between that no clip turns are named too, for the paths.
+/// Paired ones are the left side's. The bones between that no clip writes are
+/// there for the paths, and for where they put the next one.
 const JOINTS: [(&str, &str, [f32; 3]); 11] = [
     ("cf_n_height", "cf_j_root", [0.0; 3]),
     ("cf_j_hips", "cf_n_height", [0.0, 1.1435, 0.0]),
@@ -33,20 +34,27 @@ const JOINTS: [(&str, &str, [f32; 3]); 11] = [
     ("cf_j_head", "cf_j_neck", [0.0, 0.065, 0.0]),
     ("cf_j_waist01", "cf_j_hips", [0.0, -0.005, 0.0]),
     ("cf_j_waist02", "cf_j_waist01", [0.0, -0.135_26, -0.016_59]),
-    ("cf_d_shoulder", "cf_j_spine03", [0.0; 3]),
+    ("cf_d_shoulder", "cf_j_spine03", [-0.015_63, 0.0847, -0.007]),
     ("cf_j_shoulder", "cf_d_shoulder", [0.0; 3]),
 ];
-const LIMBS: [(&str, &str); 8] = [
-    ("cf_j_arm00", "cf_j_shoulder"),
-    ("cf_j_forearm01", "cf_j_arm00"),
-    ("cf_j_hand", "cf_j_forearm01"),
-    ("cf_s_hand", "cf_j_hand"),
-    ("cf_j_thigh00", "cf_j_waist02"),
-    ("cf_j_leg01", "cf_j_thigh00"),
-    ("cf_j_leg03", "cf_j_leg01"),
-    ("cf_j_foot", "cf_j_leg03"),
+const LIMBS: [(&str, &str, [f32; 3]); 8] = [
+    ("cf_j_arm00", "cf_j_shoulder", [-0.094_01, 0.0, 0.0]),
+    ("cf_j_forearm01", "cf_j_arm00", [-0.253, 0.0, 0.0]),
+    ("cf_j_hand", "cf_j_forearm01", [-0.25, 0.0, 0.0]),
+    ("cf_s_hand", "cf_j_hand", [0.0; 3]),
+    ("cf_j_thigh00", "cf_j_waist02", [-0.083_04, -0.025, 0.0]),
+    ("cf_j_leg01", "cf_j_thigh00", [0.0, -0.46, 0.0]),
+    ("cf_j_leg03", "cf_j_leg01", [0.0, -0.435, 0.0]),
+    ("cf_j_foot", "cf_j_leg03", [0.0, -0.05, -0.010_04]),
 ];
-const FINGERS: [&str; 5] = ["thumb", "index", "middle", "ring", "little"];
+/// Where a finger starts on the hand, and how far its next two joints are.
+const FINGERS: [(&str, [f32; 3], [f32; 2]); 5] = [
+    ("thumb", [-0.0023, -0.0095, 0.023_71], [0.034, 0.025]),
+    ("index", [-0.056_01, 0.001_09, 0.020_92], [0.0311, 0.0207]),
+    ("middle", [-0.058_51, 0.003_68, 0.005_39], [0.0342, 0.0228]),
+    ("ring", [-0.053_91, 0.000_76, -0.009_29], [0.0326, 0.0217]),
+    ("little", [-0.046_74, -0.005_46, -0.022_43], [0.0285, 0.0155]),
+];
 
 /// Where the middle between the hip joints is below `cf_j_waist02`.
 const HIP_JOINTS: [Vec3; 2] = [Vec3::new(0.0, -0.025, 0.0), Vec3::new(0.0, -0.039_58, 0.012_36)];
@@ -77,10 +85,12 @@ pub struct Retarget {
     /// In the stand-in, then in the character: hips, `cf_j_waist01` and
     /// `cf_j_waist02`.
     waist: [[usize; 3]; 2],
+    /// Keeps hands where they rest; none for a skeleton without arms.
+    reach: Option<super::reach::Reach>,
 }
 
 fn sided(name: &str, side: &str) -> String {
-    let paired = name.contains("shoulder") || LIMBS.iter().any(|(n, _)| *n == name);
+    let paired = name.contains("shoulder") || LIMBS.iter().any(|(n, _, _)| *n == name);
     if paired {
         format!("{name}_{side}")
     } else {
@@ -111,24 +121,22 @@ impl Retarget {
                 stand_in.add_node(name, parent, local);
             }
         };
-        for side in ["L", "R"] {
-            for (name, parent, pos) in JOINTS {
-                add(&sided(name, side), &sided(parent, side), pos);
-            }
-            for (name, parent) in LIMBS {
-                add(&sided(name, side), &sided(parent, side), [0.0; 3]);
+        for (side, out) in [("L", 1.0), ("R", -1.0)] {
+            for (name, parent, [x, y, z]) in JOINTS.into_iter().chain(LIMBS) {
+                add(&sided(name, side), &sided(parent, side), [x * out, y, z]);
             }
             add(&format!("cf_j_toes_{side}"), &format!("cf_j_foot_{side}"), [0.0; 3]);
-            for finger in FINGERS {
+            for (finger, [x, y, z], bones) in FINGERS {
                 let mut parent = format!("cf_s_hand_{side}");
                 for n in 1..=3 {
                     let name = format!("cf_j_{finger}0{n}_{side}");
-                    add(&name, &parent, [0.0; 3]);
+                    let pos = if n == 1 { [x, y, z] } else { [-bones[n - 2], 0.0, 0.0] };
+                    add(&name, &parent, [pos[0] * out, pos[1], pos[2]]);
                     parent = name;
                 }
             }
         }
-        let finger = |name: &str| FINGERS.iter().any(|f| name.starts_with(&format!("cf_j_{f}0")));
+        let finger = |name: &str| FINGERS.iter().any(|(f, ..)| name.starts_with(&format!("cf_j_{f}0")));
         let mut joints = Vec::new();
         for (from, node) in stand_in.nodes.iter().enumerate() {
             let Some(to) = node
@@ -157,6 +165,7 @@ impl Retarget {
         let waist = [find(&stand_in, top)?, find(scene, root)?];
         let own = own_paths(&stand_in, top, &Skeleton::of(scene, root));
         Some(Retarget {
+            reach: super::reach::Reach::find(&stand_in, top, scene, root),
             skeleton: Skeleton::of(&stand_in, top),
             stand_in: stand_in.nodes,
             joints,
@@ -208,10 +217,17 @@ impl Retarget {
             }
             to.scale = from.scale;
         }
-        let [theirs, ours] = self.waist;
-        if !written.contains(&theirs[0]) {
-            return;
+        if written.contains(&self.waist[0][0]) {
+            self.stand(stand_in, scene);
         }
+        if let Some(reach) = self.reach.as_ref().filter(|r| r.moved(written)) {
+            reach.apply(stand_in, scene);
+        }
+    }
+
+    /// Places the hips so that the feet stand as Koikatsu's do.
+    fn stand(&self, stand_in: &Scene, scene: &mut Scene) {
+        let [theirs, ours] = self.waist;
         // The middle of the hip joints, from the hips.
         let below = |scene: &Scene, [hips, w1, w2]: [usize; 3], middle: Vec3| {
             let at = |n: usize, p: Vec3| {
@@ -684,6 +700,18 @@ mod tests {
         // Koikatsu's own skeleton needs no stand-in.
         let theirs = retarget.stand_in();
         assert!(Retarget::of(&theirs, 0).is_none());
+    }
+
+    #[test]
+    fn the_stand_ins_arms_hang_where_koikatsus_do() {
+        let (scene, root) = skeleton();
+        let theirs = Retarget::of(&scene, root).unwrap().stand_in();
+        for (side, x) in [("L", -1.0), ("R", 1.0)] {
+            let wrist = theirs.find(0, &format!("cf_j_hand_{side}")).unwrap();
+            let at = theirs.world_of(wrist).to_scale_rotation_translation().2;
+            let there = Vec3::new(0.612_64 * x, 1.4132, -0.023_76);
+            assert!(at.distance(there) < 1e-3, "{side}: {at}");
+        }
     }
 
     #[test]
