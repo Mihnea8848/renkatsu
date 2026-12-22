@@ -169,6 +169,12 @@ screen quick_buttons():
         button:
             action Skip()
             icon "fast-forward"
+        button:
+            action ShowMenu("save")
+            icon "floppy-disk"
+        button:
+            action ShowMenu("load")
+            icon "folder-open"
 
 style quick_frame is box:
     xalign 0.5
@@ -200,75 +206,156 @@ style quick_icon is icon:
     selected_color gui.accent_color
     insensitive_color Color(gui.muted_color, alpha=0.4)
 
+## The game menu ##############################################################
+
+## A box over the game, with its pages. What a screen puts in
+## `use game_menu(title):` is inside it. `scroll` is None or "viewport".
+
+screen game_menu(title, scroll=None, yinitial=0.0):
+    style_prefix "game_menu"
+
+    add Solid(gui.dim_color)
+
+    window:
+        frame:
+            if scroll == "viewport":
+                viewport:
+                    yinitial yinitial
+                    mousewheel True
+                    draggable True
+                    scrollbars "vertical"
+                    transclude
+            else:
+                transclude
+
+        use navigation
+
+        button:
+            action Return()
+            icon "x"
+
+style game_menu_window is default:
+    align (0.5, 0.5)
+    xfill True
+    xmaximum gui.game_menu_width + 48
+    xmargin 24
+    ysize gui.game_menu_height
+
+## The menu's pages stand out at the top of a round box.
+style game_menu_frame is box:
+    top_margin (0 if gui.boxed else 40)
+    xfill True
+    yfill True
+    left_padding (308 if gui.game_menu_side else 28 if gui.boxed else 40 if gui.small else 68)
+    right_padding (28 if gui.boxed else 40 if gui.small else 68)
+    top_padding (52 if gui.game_menu_side else 92 if gui.boxed else 66)
+    bottom_padding (18 if gui.boxed else 14)
+    rounded gui.game_menu_radius
+
+style game_menu_side:
+    spacing 16
+
+style game_menu_button is default:
+    xysize (48, 48)
+    xalign 1.0
+    xoffset (-2 if gui.game_menu_side else -12)
+    ypos (2 if gui.game_menu_side else 22 if gui.boxed else 52)
+
+style game_menu_icon is quick_icon:
+    size 26
+
+## The list of its pages.
+
+screen navigation():
+    style_prefix "navigation"
+
+    frame:
+        if gui.game_menu_side:
+            vbox:
+                use navigation_pages
+        else:
+            hbox:
+                use navigation_pages
+
+screen navigation_pages():
+    use navigation_page("history", "list", _("History"))
+    use navigation_page("save", "floppy-disk", _("Save"))
+    use navigation_page("load", "folder-open", _("Load"))
+
+screen navigation_page(name, symbol, title):
+    button:
+        action ShowMenu(name)
+        hbox:
+            style "navigation_label"
+            icon symbol
+            text title
+
+style navigation_frame is box:
+    background (None if gui.boxed else "#fffbf6" if gui.light else "#1b1a19")
+    border (0 if gui.boxed else gui.box_border)
+    shadow (None if gui.boxed else gui.box_shadow)
+    xalign (0.0 if gui.game_menu_side else 0.5)
+    yalign 0.0
+    padding ((12, 20) if gui.boxed else (10, 10))
+    rounded 40
+    ## A line between the pages and what they show.
+    xsize (281 if gui.game_menu_side else None)
+    yfill gui.game_menu_side
+    foreground (Solid(gui.box_border_color, xsize=1, xalign=1.0) if gui.game_menu_side else None)
+
+style navigation_vbox:
+    spacing 6
+
+style navigation_button is default:
+    xysize ((256, 54) if gui.boxed else (190 if gui.small else 230, 60))
+    rounded (4 if gui.boxed else 30)
+    hover_background gui.soft_color
+    selected_background (gui.hover_box_color if gui.boxed else gui.accent_color)
+    selected_foreground (Solid(gui.accent_color, xsize=4) if gui.game_menu_side else None)
+
+style navigation_label is hbox:
+    xalign (0.0 if gui.game_menu_side else 0.5)
+    xoffset (21 if gui.game_menu_side else 0)
+    yalign 0.5
+    spacing 14
+
+style navigation_icon is icon:
+    yalign 0.5
+    size 27
+    color (gui.muted_color if gui.boxed else gui.text_color)
+    hover_color gui.text_color
+    selected_color (gui.accent_color if gui.boxed else "#ffffff")
+
+style navigation_text is default:
+    yalign 0.5
+    size (26 if gui.boxed else 25)
+    bold not gui.boxed
+    color (gui.muted_color if gui.boxed else gui.text_color)
+    hover_color gui.text_color
+    selected_color (gui.text_color if gui.boxed else "#ffffff")
+
 ## What was said ##############################################################
 
 screen history():
     tag menu
-    style_prefix "history"
 
-    add Solid("#00000066")
+    use game_menu(_("History"), scroll="viewport", yinitial=1.0):
+        style_prefix "history"
 
-    frame:
         vbox:
-            fixed:
-                label _("History")
-                button:
-                    action Return()
-                    icon "x"
-
-            viewport:
-                yinitial 1.0
-                mousewheel True
-                draggable True
-                scrollbars "vertical"
-
+            for h in _history_list:
                 vbox:
-                    style "history_lines"
+                    style "history_line"
+                    if h.who:
+                        text h.who:
+                            style "history_name"
+                            substitute False
+                            ## The character's own colour.
+                            if "color" in h.who_args:
+                                color h.who_args["color"]
+                    text renpy.filter_text_tags(h.what, allow=gui.history_allow_tags) substitute False
 
-                    for h in _history_list:
-                        vbox:
-                            style "history_line"
-                            if h.who:
-                                text h.who:
-                                    style "history_name"
-                                    substitute False
-                                    ## The character's own colour.
-                                    if "color" in h.who_args:
-                                        color h.who_args["color"]
-                            text renpy.filter_text_tags(h.what, allow=gui.history_allow_tags) substitute False
-
-style history_frame is box:
-    xalign 0.5
-    yalign 0.5
-    xfill True
-    xmaximum gui.textbox_width + 48
-    ysize 0.86
-    xmargin 24
-    padding (44, 30, 30, 36)
-    rounded gui.textbox_radius
-
-style history_fixed:
-    ysize 84
-
-style history_label is default:
-    yalign 0.3
-
-style history_label_text is default:
-    size gui.name_text_size + 6
-    color gui.text_color
-    bold True
-
-style history_button is default:
-    xysize (56, 56)
-    xalign 1.0
-
-style history_icon is quick_icon:
-    size 30
-
-style history_side:
-    spacing 16
-
-style history_lines is vbox:
+style history_vbox:
     xfill True
     spacing 26
 
@@ -283,6 +370,191 @@ style history_name is default:
 style history_text is default:
     size gui.interface_text_size
     line_spacing gui.line_spacing
+
+## Saves ######################################################################
+
+screen save():
+    tag menu
+    use file_slots(_("Save"))
+
+screen load():
+    tag menu
+    use file_slots(_("Load"))
+
+screen file_slots(title):
+    use game_menu(title):
+        style_prefix "slot"
+
+        fixed:
+            grid gui.file_slot_cols gui.file_slot_rows:
+                for i in range(1, gui.file_slot_cols * gui.file_slot_rows + 1):
+                    button:
+                        action FileAction(i)
+
+                        if FileLoadable(i):
+                            window:
+                                style "slot_picture"
+                                background FileScreenshot(i)
+                            text (FileSaveName(i) or FileJson(i, "_scene", missing="")) style "slot_name" substitute False
+                            text FileTime(i, _("%d %b, %H:%M")) style "slot_time"
+                            key "save_delete" action FileDelete(i)
+                        else:
+                            window:
+                                style "slot_empty"
+                                if renpy.is_sensitive(FileAction(i)):
+                                    icon "plus"
+
+                        window style "slot_outline"
+
+                        if FileLoadable(i):
+                            button:
+                                style "slot_delete"
+                                action FileDelete(i)
+                                icon "trash" style "slot_delete_icon"
+
+            hbox:
+                if config.has_autosave:
+                    textbutton _("A") action FilePage("auto") style "slot_page"
+                if config.has_quicksave:
+                    textbutton _("Q") action FilePage("quick") style "slot_page"
+                for page in range(1, gui.slot_pages + 1):
+                    textbutton "[page]" action FilePage(page) style "slot_page"
+
+style slot_grid:
+    xalign 0.5
+    xspacing (20 if gui.boxed else 24)
+    yspacing (26 if gui.boxed else 14)
+
+## A round slot leaves 6 pixels for the line around the one pointed at.
+## A round slot leaves 6 pixels around its picture for the line that shows it
+## is pointed at.
+style slot_button is default:
+    xysize ((gui.slot_width, gui.slot_height + 90) if gui.boxed else (gui.slot_width + 12, gui.slot_height + 84))
+    background (gui.soft_color if gui.boxed else None)
+    rounded gui.textbox_radius
+
+style slot_picture is default:
+    pos ((0, 0) if gui.boxed else (6, 6))
+    xysize (gui.slot_width, gui.slot_height)
+    rounded ((4, 4, 0, 0) if gui.boxed else 22)
+
+style slot_empty is slot_picture:
+    background (("#dcdcdc" if gui.light else "#0f0f0fc8") if gui.boxed else gui.soft_color)
+
+style slot_icon is icon:
+    align (0.5, 0.5)
+    size (34 if gui.boxed else 44)
+    color (("#8a8a8a" if gui.light else "#6a6a6a") if gui.boxed else gui.accent_color)
+
+style slot_outline is default:
+    xfill True
+    ysize (1.0 if gui.boxed else gui.slot_height + 12)
+    rounded (4 if gui.boxed else 28)
+    hover_border (3 if gui.boxed else 5)
+    border_color gui.accent_color
+
+style slot_name is default:
+    xpos (16 if gui.boxed else 14)
+    ypos gui.slot_height + (28 if gui.boxed else 38)
+    yanchor 0.5
+    xmaximum gui.slot_width - (32 if gui.boxed else 160)
+    layout "nobreak"
+    clipping True
+    size (24 if gui.boxed else 25)
+    bold not gui.boxed
+
+style slot_time is default:
+    xalign (0.0 if gui.boxed else 1.0)
+    xoffset (16 if gui.boxed else -14)
+    ypos gui.slot_height + (62 if gui.boxed else 38)
+    yanchor 0.5
+    size (20 if gui.boxed else 21)
+    color gui.muted_color
+
+## Shows on the slot pointed at, and always where there is no pointer.
+style slot_delete is default:
+    xysize (44, 44)
+    xalign 1.0
+    xoffset (-8 if gui.boxed else -18)
+    ypos (8 if gui.boxed else 18)
+    rounded 22
+    background ("#00000099" if gui.small else None)
+    hover_background "#000000b0"
+
+style slot_delete_icon is icon:
+    align (0.5, 0.5)
+    size 24
+    color ("#ffffff" if gui.small else "#ffffff00")
+    hover_color "#ffffff"
+
+style slot_hbox:
+    align (0.5, 1.0)
+    spacing (4 if gui.boxed else 10)
+
+style slot_page is default:
+    xysize (44, 44)
+    rounded 22
+    hover_background gui.soft_color
+    selected_background (None if gui.boxed else gui.accent_color)
+
+style slot_page_text is default:
+    align (0.5, 0.5)
+    size 24
+    bold not gui.boxed
+    color (gui.muted_color if gui.boxed else gui.text_color)
+    hover_color gui.text_color
+    selected_color (gui.accent_text_color if gui.boxed else "#ffffff")
+    selected_bold True
+
+## Questions ##################################################################
+
+## Asks before something is lost.
+
+screen confirm(message, yes_action, no_action):
+    modal True
+    zorder 200
+    style_prefix "confirm"
+
+    add Solid(gui.dim_color)
+
+    frame:
+        vbox:
+            text message
+            hbox:
+                textbutton _("Yes") action yes_action
+                textbutton _("No") action no_action
+
+    key "game_menu" action no_action
+
+style confirm_frame is box:
+    background (("#f8f8f8" if gui.light else "#1b1b1b") if gui.boxed else ("#fffbf6" if gui.light else "#1b1a19"))
+    align (0.5, 0.5)
+    xsize 720
+    padding (48, 48, 48, 44)
+    rounded gui.game_menu_radius
+
+style confirm_vbox:
+    xfill True
+    spacing 40
+
+style confirm_text is default:
+    xalign 0.5
+    text_align 0.5
+    size gui.interface_text_size
+
+style confirm_hbox:
+    xalign 0.5
+    spacing 20
+
+style confirm_button is choice_button:
+    xsize 240
+    background gui.soft_color
+    hover_background gui.hover_box_color
+    border 0
+    shadow None
+
+style confirm_button_text is choice_button_text:
+    align (0.5, 0.5)
 
 ## Choices ####################################################################
 

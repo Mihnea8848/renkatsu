@@ -148,6 +148,13 @@ pub enum Event {
     /// be made (a store variable that can not be pickled, say). The story
     /// still waits for its reply.
     Saved(Result<Vec<u8>, String>),
+    /// The host makes a picture of the scene, as the next
+    /// [`Event::Interact`] shows it, for a save: a PNG this wide and high.
+    Picture { file: PathBuf, size: [u32; 2] },
+    /// The player loads this save: the host starts a new story from it with
+    /// [`Story::load`], and ends this one once the new one shows. If it
+    /// does not load, this one goes on.
+    Load { file: PathBuf },
     /// A loaded story found where to go on. Anything but
     /// [`LoadFallback::Exact`] means the script changed since the save:
     /// tell the player.
@@ -207,6 +214,8 @@ pub struct StoryOptions {
     /// Where `persistent` is kept between runs. None keeps it only while
     /// the story runs.
     pub persistent: Option<PathBuf>,
+    /// The folder of the player's saves. None keeps none.
+    pub saves: Option<PathBuf>,
     /// The project's scene names, as `scene` takes them: each `.rkscene`
     /// file's stem in lower case (`Scenes/Great hall.rkscene` is
     /// `great hall`). Other names are 2D images.
@@ -386,7 +395,6 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
     let json: String = renpy.getattr("_stage_snapshot")?.call0()?.extract()?;
     let stage = Box::new(Stage::from_json(&json).map_err(pyo3::exceptions::PyValueError::new_err)?);
     let mut again = false;
-    renpy.getattr("_begin_interaction")?.call0()?;
     let (kind, text) = match &interaction {
         Interaction::Say { what, .. } => ("say", what.as_str()),
         Interaction::Menu { .. } => ("menu", ""),
@@ -395,6 +403,7 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
         Interaction::Timeline { .. } => ("timeline", ""),
         Interaction::Screen { .. } => ("screen", ""),
     };
+    renpy.getattr("_begin_interaction")?.call1((kind,))?;
     loop {
         // Before the screens, whose Skip button shows whether it is on.
         let advance: Option<(f64, bool, bool)> = renpy.getattr("_advance")?.call1((kind, text))?.extract()?;
@@ -429,7 +438,7 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
             match py.detach(move || replies.lock().unwrap().recv()) {
                 Ok(Reply::Stop) | Err(_) => return Err(stop_error(py)),
                 Ok(Reply::Save) => {
-                    let save = make_save(py);
+                    let save = make_save(py, None);
                     with_host(|h| {
                         let _ = h.events.send(Event::Saved(save));
                     })?;
@@ -481,7 +490,17 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
 }
 
 /// A save of the story waiting on this thread.
-fn make_save(py: Python<'_>) -> Result<Vec<u8>, String> {
+/// `info`: what the save tells of itself, as JSON.
+fn make_save(py: Python<'_>, info: Option<String>) -> Result<Vec<u8>, String> {
+    let renpy = py.import("renpy").map_err(|e| e.to_string())?;
+    let info = match info {
+        Some(info) => info,
+        None => renpy
+            .getattr("_save_info")
+            .and_then(|f| f.call0())
+            .and_then(|i| i.extract())
+            .map_err(|e| format!("The game could not be saved: {e}"))?,
+    };
     let state: Vec<u8> = py
         .import("renpy")
         .and_then(|r| r.getattr("_save"))
@@ -503,6 +522,7 @@ fn make_save(py: Python<'_>) -> Result<Vec<u8>, String> {
         line,
         renkatsu: env!("CARGO_PKG_VERSION").into(),
         python: format!("{}.{}.{}", python.major, python.minor, python.patch),
+        info: json_value(Some(info)),
     };
     Ok(SaveFile { meta, state }.to_bytes())
 }
@@ -601,6 +621,44 @@ pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
         )?,
     )?;
     module.add(
+        "save",
+        PyCFunction::new_closure(
+            py,
+            Some(c"save"),
+            None,
+            |args: &Bound<'_, PyTuple>, _| -> PyResult<Py<PyBytes>> {
+                let save = make_save(args.py(), Some(args.get_item(0)?.extract()?))
+                    .map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
+                Ok(PyBytes::new(args.py(), &save).unbind())
+            },
+        )?,
+    )?;
+    module.add(
+        "picture",
+        PyCFunction::new_closure(
+            py,
+            Some(c"picture"),
+            None,
+            |args: &Bound<'_, PyTuple>, _| -> PyResult<()> {
+                let (file, width, height) = args.extract()?;
+                let size = [width, height];
+                with_host(|h| drop(h.events.send(Event::Picture { file, size })))
+            },
+        )?,
+    )?;
+    module.add(
+        "load",
+        PyCFunction::new_closure(
+            py,
+            Some(c"load"),
+            None,
+            |args: &Bound<'_, PyTuple>, _| -> PyResult<()> {
+                let (file,) = args.extract()?;
+                with_host(|h| drop(h.events.send(Event::Load { file })))
+            },
+        )?,
+    )?;
+    module.add(
         "timeline_wait",
         PyCFunction::new_closure(
             py,
@@ -687,6 +745,7 @@ fn story_thread(
         from: options.from,
     };
     let persistent = options.persistent.as_ref().map(|p| p.to_string_lossy().into_owned());
+    let saves = options.saves.as_ref().map(|p| p.to_string_lossy().into_owned());
     let scenes: Vec<String> = options.scenes.iter().cloned().collect();
     let root = options.root.as_ref().map(|p| p.to_string_lossy().into_owned());
     let (theme, accent, touch) = (options.theme.clone(), options.accent.clone(), options.small_touch);
@@ -697,6 +756,7 @@ fn story_thread(
     };
     let result = printing
         .and_then(|()| runner.renpy_call("_load_persistent", vec![persistent]))
+        .and_then(|()| runner.renpy_call("_set_saves", vec![saves]))
         .and_then(|()| runner.renpy_call_with("_set_scenes", |py| PyTuple::new(py, [scenes])))
         .and_then(|()| runner.renpy_call_with("_setup", |py| (root, theme, accent, touch, speed).into_pyobject(py)))
         .and_then(|()| runner.builtin())

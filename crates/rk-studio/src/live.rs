@@ -5112,20 +5112,29 @@ impl Live {
     /// selector. `None` when the scene shows no character: a picture of
     /// nothing says nothing.
     pub fn snapshot(&mut self, scene: &Scene, size: [u32; 2], background: [f64; 4]) -> Result<Option<Vec<u8>>> {
+        if !self.actors.iter().any(|a| scene.shown(a.id)) {
+            return Ok(None);
+        }
+        let camera = self.cam.destination().camera();
+        self.shot(scene, &camera, size, background).map(Some)
+    }
+
+    /// A picture of the scene as the viewport shows it now, as RGBA bytes
+    /// of `size` pixels.
+    pub fn picture(&mut self, scene: &Scene, size: [u32; 2], background: [f64; 4]) -> Result<Vec<u8>> {
+        let camera = self.cam.orbit.camera();
+        self.shot(scene, &camera, size, background)
+    }
+
+    fn shot(&mut self, scene: &Scene, camera: &Camera, size: [u32; 2], background: [f64; 4]) -> Result<Vec<u8>> {
         let draws: Vec<_> = self
             .actors
             .iter()
             .filter(|a| scene.shown(a.id))
             .flat_map(|a| a.chara.scene.pose())
             .collect();
-        if draws.is_empty() {
-            return Ok(None);
-        }
         let env = self.environment(scene, background);
-        let camera = self.cam.destination().camera();
-        self.renderer
-            .render(&draws, &camera, &env, size[0], size[1], background)
-            .map(Some)
+        self.renderer.render(&draws, camera, &env, size[0], size[1], background)
     }
 }
 

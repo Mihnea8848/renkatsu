@@ -44,7 +44,7 @@ pub enum Answer {
 #[derive(Default)]
 pub struct Screens {
     root: PathBuf,
-    pictures: HashMap<String, Option<TextureHandle>>,
+    pictures: HashMap<String, (Option<u64>, Option<TextureHandle>)>,
     fonts: HashSet<String>,
     /// What was typed, by its input.
     typed: HashMap<Place, Typed>,
@@ -54,6 +54,8 @@ pub struct Screens {
     timers: HashMap<Place, (f64, bool)>,
     /// What is under the pointer, or what the arrow keys chose.
     focus: Option<Place>,
+    /// Where the parts of each button end.
+    ends: HashMap<Place, usize>,
     /// What the pointer holds: a bar or a viewport.
     held: Option<Place>,
     /// How far the line that appears letter by letter is.
@@ -250,6 +252,7 @@ enum Does {
         hovered: Option<usize>,
         unhovered: Option<usize>,
         keys: Vec<String>,
+        on_focus: Vec<KeyAction>,
     },
     Slide {
         action: usize,
@@ -703,6 +706,13 @@ impl Screens {
                 }
             }
         }
+        if let Some(Does::Press { on_focus, .. }) =
+            buttons.iter().find(|h| Some(h.place) == self.focus).map(|h| &h.does)
+        {
+            if let Some(key) = on_focus.iter().find(|k| pressed.iter().any(|p| is_key(&k.key, *p))) {
+                return Some(Answer::Act(key.action, None));
+            }
+        }
         for (key, modifiers) in pressed {
             if !modifiers.is_none() {
                 continue;
@@ -826,9 +836,13 @@ impl Screens {
         Some(Answer::GoOn)
     }
 
-    fn picture(&mut self, ctx: &egui::Context, file: &str) -> Option<TextureHandle> {
-        if let Some(known) = self.pictures.get(file) {
-            return known.clone();
+    /// `made`: when the save it is of was made. Such a picture is there a
+    /// moment later than the save, and another one can take its place.
+    fn picture(&mut self, ctx: &egui::Context, file: &str, made: Option<u64>) -> Option<TextureHandle> {
+        if let Some((when, known)) = self.pictures.get(file) {
+            if *when == made && (known.is_some() || made.is_none()) {
+                return known.clone();
+            }
         }
         let loaded = image::open(self.root.join(file)).map(|image| {
             let image = image.to_rgba8();
@@ -838,12 +852,13 @@ impl Screens {
         });
         let texture = match loaded {
             Ok(texture) => Some(texture),
+            Err(_) if made.is_some() => None,
             Err(e) => {
                 self.warnings.push(format!("{file} could not be shown: {e}"));
                 None
             }
         };
-        self.pictures.insert(file.to_owned(), texture.clone());
+        self.pictures.insert(file.to_owned(), (made, texture.clone()));
         texture
     }
 
@@ -1039,8 +1054,13 @@ impl<'a> Layout<'a, '_> {
     /// number of its own.
     fn part(&mut self, node: &'a Option<Box<Node>>, space: Vec2) -> Option<(Vec2, Laid<'a>)> {
         let next = self.next;
-        let laid = self.node(node.as_ref()?, space);
+        let node = node.as_ref()?;
+        let mut laid = self.node(node, space);
         self.next = next;
+        // The picture of a save fills it, whatever size it was made in.
+        if matches!(node.kind, Kind::Image { made: Some(_), .. }) {
+            laid.size = space;
+        }
         Some((placed(laid.style, laid.size, space), laid))
     }
 
@@ -1057,7 +1077,12 @@ impl<'a> Layout<'a, '_> {
         }
         // A button, in both its looks while it changes from one to the
         // other.
-        let on = self.kept.focus == Some(place);
+        // A button in it shows with it, and is pointed at together.
+        let end = self.kept.ends.get(&place).copied().unwrap_or(place.1 + 1);
+        let on = self
+            .kept
+            .focus
+            .is_some_and(|f| f.0 == place.0 && (place.1..end).contains(&f.1));
         let id = egui::Id::new("game button").with(place);
         let t = self.ctx.animate_bool_with_time(id, on, FADE);
         let (next, lasting) = (self.next, self.lasting);
@@ -1065,9 +1090,11 @@ impl<'a> Layout<'a, '_> {
             self.hover = true;
             let laid = self.look(node, space);
             self.hover = false;
+            self.kept.ends.insert(place, self.next);
             return laid;
         }
         let mut laid = self.look(node, space);
+        self.kept.ends.insert(place, self.next);
         if t > 0.0 {
             (self.next, self.lasting) = (next, lasting);
             self.hover = true;
@@ -1100,7 +1127,7 @@ impl<'a> Layout<'a, '_> {
                 (size, what)
             }
             Kind::Icon { name } => self.icon(name, style, least),
-            Kind::Image { file } => match self.kept.picture(&self.ctx, file) {
+            Kind::Image { file, made } => match self.kept.picture(&self.ctx, file, *made) {
                 Some(texture) => {
                     let natural = texture.size_vec2();
                     let fixed = |least: Option<Length>, most: Option<Length>, natural: f32, space: f32| match least {
@@ -1115,7 +1142,7 @@ impl<'a> Layout<'a, '_> {
                 }
                 None => (least, What::Nothing),
             },
-            Kind::Frame { file, borders, .. } => match self.kept.picture(&self.ctx, file) {
+            Kind::Frame { file, borders, .. } => match self.kept.picture(&self.ctx, file, None) {
                 Some(texture) => {
                     let what = What::Frame {
                         texture: texture.id(),
@@ -1896,10 +1923,11 @@ impl Draw<'_> {
                 }
                 match &window.over {
                     Some((t, over)) => {
-                        let hits = self.hits.len();
                         let painter = self.painter.clone();
                         self.painter.multiply_opacity(1.0 - t * t);
                         self.window(window, laid.style, at, scale);
+                        // What is in it takes clicks once, not in both looks.
+                        let hits = self.hits.len();
                         self.painter = painter.clone();
                         self.painter.multiply_opacity(*t);
                         if let What::Window(w) = &over.what {
@@ -1971,6 +1999,7 @@ impl Draw<'_> {
             hovered: button.hovered,
             unhovered: button.unhovered,
             keys: button.keys.clone(),
+            on_focus: button.on_focus.clone(),
         };
         self.hit(place, rect, does);
     }
@@ -2268,6 +2297,53 @@ mod tests {
 
     fn part(p: f64) -> Option<Length> {
         Some(Length::Part(p))
+    }
+
+    #[test]
+    fn a_button_in_a_button_is_pointed_at_with_it() {
+        // As a slot of the save screen with its button to delete it.
+        let mut slot = block(400, 200, Some(1));
+        slot.children = vec![block(50, 50, Some(2))];
+        slot.button.as_mut().unwrap().on_focus = vec![KeyAction {
+            key: "save_delete".into(),
+            action: 3,
+        }];
+        let acts = |a: Option<Answer>| match a {
+            Some(Answer::Act(action, None)) => Some(action),
+            _ => None,
+        };
+        let mut game = Game::new(vec![slot]);
+        // The key is the slot's only while it is pointed at.
+        assert_eq!(acts(game.key(Key::Delete)), None);
+        assert_eq!(acts(game.click(300.0, 100.0)), Some(1));
+        assert_eq!(acts(game.key(Key::Delete)), Some(3));
+        assert_eq!(acts(game.click(20.0, 20.0)), Some(2));
+        let id = |n: usize| egui::Id::new("game button").with((1u64, n));
+        for _ in 0..60 {
+            game.frame(vec![]);
+        }
+        assert_eq!(game.ctx.animate_bool_with_time(id(0), true, FADE), 1.0);
+    }
+
+    #[test]
+    fn the_picture_of_a_save_shows_once_it_is_there_and_again_when_it_changes() {
+        let dir = std::env::temp_dir().join(format!("renkatsu-shot-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("1-1.png");
+        let _ = std::fs::remove_file(&file);
+        let name = file.to_str().unwrap();
+        let mut game = Game::new(vec![]);
+        let ctx = game.ctx.clone();
+        assert!(game.screens.picture(&ctx, name, Some(1)).is_none());
+        assert!(game.screens.warnings.is_empty());
+        rk_render::save_png(&file, 4, 2, &[200; 32]).unwrap();
+        let first = game.screens.picture(&ctx, name, Some(1)).unwrap();
+        assert_eq!(first.size(), [4, 2]);
+        assert_eq!(game.screens.picture(&ctx, name, Some(1)).unwrap().id(), first.id());
+        rk_render::save_png(&file, 2, 2, &[100; 16]).unwrap();
+        assert_eq!(game.screens.picture(&ctx, name, Some(2)).unwrap().size(), [2, 2]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        ctx.tex_manager().write().take_delta().clear();
     }
 
     #[test]

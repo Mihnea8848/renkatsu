@@ -16,6 +16,7 @@ import threading
 import types
 
 import _rk
+import _rk_files
 import _rk_host
 import _rk_play
 import _rk_revertable
@@ -68,6 +69,13 @@ class _Context(object):
         # The game menu: its screens, in place of the game's own while it
         # is open.
         self.menu = None
+        # The folder of the player's saves, and what is known of the files
+        # in it. Whether the game just came from one.
+        self.saves = None
+        self.slots = {}
+        self.loaded = False
+        # An action runs, not a statement.
+        self.acting = False
         # What waits now: "say", "menu", "pause", "timed" (a pause with a
         # length), "timeline" or "screen".
         self.waits = None
@@ -265,6 +273,7 @@ def _load(data, saved_id):
     import _rk_save
 
     context = _context()
+    context.loaded = True
     store = context.store
 
     roots, log, last_state = _rk_save.load(data, store)
@@ -498,8 +507,18 @@ def _act(number, value):
     return _rk_screen.act(number, value)
 
 
-def _begin_interaction():
-    _rk_play.begin_interaction()
+def _begin_interaction(kind):
+    _rk_play.begin_interaction(kind)
+    _rk_files.begin_interaction(kind)
+
+
+def _set_saves(folder):
+    """Where the player's saves are kept, if they are."""
+    _context().saves = folder
+
+
+def _save_info():
+    return _rk_files.save_info(_context().store.__dict__.get("save_name", ""))
 
 
 def _advance(kind, text):
@@ -511,7 +530,7 @@ def _stop_skipping():
 
 
 def _in_menu():
-    return _context().menu is not None
+    return _rk_screen.held()
 
 
 def _finish_interaction():
@@ -640,6 +659,10 @@ def notify(message):
     if has_screen("notify"):
         hide_screen("notify")
         show_screen("notify", message=message)
+
+
+for _name in _rk_files.RENPY_NAMES:
+    globals()[_name] = getattr(_rk_files, _name)
 
 
 def display_notify(message):

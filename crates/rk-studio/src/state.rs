@@ -425,6 +425,8 @@ pub struct State {
     pub game: Option<crate::game::Game>,
     /// Whether the project at a path has a story, and when that was seen.
     pub story_seen: Option<(PathBuf, f64, bool)>,
+    /// Where the saves of games go in place of the data folder.
+    pub saves_in: Option<PathBuf>,
     /// The work that runs off the window's thread.
     pub jobs: Jobs,
     /// The project that is still opening, while its splash shows.
@@ -1083,6 +1085,7 @@ impl State {
             games: Games::default(),
             game: None,
             story_seen: None,
+            saves_in: None,
             jobs: Jobs::default(),
             opening: None,
             content_pending: None,

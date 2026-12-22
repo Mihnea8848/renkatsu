@@ -37,6 +37,12 @@ define gui.box_border = 1 if gui.boxed or not gui.light else 0
 define gui.box_border_color = ("#b8b8b8aa" if gui.light else "#57575796") if gui.boxed else "#ffffff22"
 define gui.box_shadow = (0, 6, "#00000046") if gui.light and not gui.boxed else None
 
+## What is laid over the scene behind a menu.
+define gui.dim_color = "#00000096" if gui.boxed else "#3a261a96" if gui.light else "#00000078"
+
+## A soft fill in a box, as an empty slot has.
+define gui.soft_color = ("#ececec" if gui.light else "#242424") if gui.boxed else ("#efe4d8" if gui.light else "#ffffff10")
+
 ## The part of a bar that is not filled.
 define gui.bar_color = "#00000026" if gui.light else "#ffffff2e"
 
@@ -82,6 +88,28 @@ define gui.quick_icon_size = 34 if gui.small else 26 if gui.boxed else 27
 
 ## Its distance from the bottom of the screen, where it is not in the text box.
 define gui.quick_bottom = 30 if gui.small else 18
+
+## The game menu ##############################################################
+
+## The history and the saves are its pages.
+define gui.game_menu_width = 1500 if gui.boxed else 1540
+define gui.game_menu_height = (1300 if gui.small else 754) if gui.boxed else (1240 if gui.small else 840)
+define gui.game_menu_radius = 4 if gui.boxed else 36
+
+## Whether its pages are listed at its side, not at its top.
+define gui.game_menu_side = gui.boxed and not gui.small
+
+## Saves ######################################################################
+
+define gui.file_slot_cols = 2 if gui.small else 3
+define gui.file_slot_rows = 3 if gui.small else 2
+
+## The size of a save's picture.
+define gui.slot_width = (478 if gui.small else 374) if gui.boxed else (452 if gui.small else 440)
+define gui.slot_height = gui.slot_width * 9 // 16
+
+## How many pages of saves are listed.
+define gui.slot_pages = 5
 
 ## The history ################################################################
 

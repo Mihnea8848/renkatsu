@@ -861,6 +861,11 @@ class _PlaceInput(object):
         self.place = place
         self.default = default
         self.returnable = returnable
+        self.on = default
+
+    def active(self):
+        """Whether what is typed goes there now."""
+        return self.on and self.editable
 
     def get_text(self):
         return str(self.place.get())
@@ -870,6 +875,32 @@ class _PlaceInput(object):
 
     def enter(self):
         return self.get_text() if self.returnable else None
+
+    def Enable(self):
+        return _SwitchInput(self, True)
+
+    def Disable(self):
+        return _SwitchInput(self, False)
+
+    def Toggle(self):
+        return _SwitchInput(self, None)
+
+
+class _SwitchInput(Action):
+    """Lets an input take what is typed, or stops it."""
+
+    def __init__(self, value, on):
+        self.value = value
+        self.on = on
+
+    def __call__(self):
+        self.value.on = self.on if self.on is not None else not self.value.on
+
+    def get_selected(self):
+        return self.value.active()
+
+    def get_sensitive(self):
+        return bool(self.value.editable)
 
 
 InputValue = _PlaceInput
@@ -973,39 +1004,13 @@ def GamepadExists(test=True):
     return False
 
 
-# What the save screens ask of each slot; there are no slots yet.
-
-def FileCurrentPage():
-    return "1"
-
-
-FileCurrentPageName = FileCurrentPage
-
-
-def FileTime(name, format="", empty="", page=None, slot=False):
-    return empty
-
-
-def FileSaveName(name, empty="", page=None, slot=False):
-    return empty
-
-
-def FileScreenshot(name, empty=None, page=None, slot=False):
-    return displayable(empty) if empty is not None else Null()
-
-
-def FileLoadable(name, page=None, slot=False):
-    return False
-
-
 def CurrentScreenName():
     shown = _context().current_screen
     return shown.name if shown is not None else None
 
 
 LATER = """
-    MainMenu Start Continue Quit Help Screenshot HideInterface OpenURL QuickSave QuickLoad
-    FileAction FileSave FileLoad FileDelete FilePage FilePageNext FilePagePrevious FilePageNameInputValue Confirm
+    MainMenu Start Continue Quit Help Screenshot HideInterface OpenURL
     Language Replay EndReplay RollbackToIdentifier SetMixer SetMute ToggleMute Play Stop Queue
     PlayCharacterVoice Voice MixerValue AudioPositionValue
     """.split()
@@ -1019,7 +1024,6 @@ STORE_NAMES = dict({
         Action NullAction Return Jump Call Show ShowTransient Hide ToggleScreen Function If SelectedIf SensitiveIf
         InvertSelected Rollback RollForward Skip ShowMenu Preference RestartStatement Notify With AddToSet RemoveFromSet ToggleSetMembership
         SideImage GetTooltip CurrentScreenName GamepadExists
-        FileCurrentPage FileCurrentPageName FileTime FileSaveName FileScreenshot FileLoadable
         BarValue StaticValue AnimatedValue InputValue
     """.split()
 }, **DATA_ACTIONS, **VALUES, **LATER_ACTIONS)

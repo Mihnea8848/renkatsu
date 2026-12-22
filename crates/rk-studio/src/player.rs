@@ -46,9 +46,12 @@ struct Cli {
     /// differently (`renpy.variant("small")`).
     #[arg(long)]
     small: bool,
-    /// Where `persistent` is kept between runs.
-    #[arg(long)]
-    persistent: Option<PathBuf>,
+    /// The folder of the player's saves, with `persistent` among them.
+    #[arg(long, value_name = "DIR")]
+    saves: Option<PathBuf>,
+    /// Go on from this save.
+    #[arg(long, value_name = "FILE", conflicts_with = "from")]
+    load: Option<PathBuf>,
 }
 
 /// The program that runs a story, beside the one running now.
@@ -127,7 +130,8 @@ fn start(cli: &Cli) -> Result<Story> {
         trusted(&project.root)?
     };
     let options = StoryOptions {
-        persistent: cli.persistent.clone(),
+        persistent: cli.saves.as_ref().map(|dir| dir.join("persistent")),
+        saves: cli.saves.clone(),
         scenes: crate::story::scene_names(&project).into_keys().collect(),
         from: cli.from.clone(),
         print_to_stderr: cli.host,
@@ -137,7 +141,15 @@ fn start(cli: &Cli) -> Result<Story> {
         small_touch: cli.small,
         text_speed: project.file.game.text_speed,
     };
-    Ok(Story::start(std::sync::Arc::new(script), &trusted, options))
+    let script = std::sync::Arc::new(script);
+    match &cli.load {
+        Some(file) => {
+            let save = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
+            Story::load(script, &save, &trusted, options)
+                .map_err(|e| anyhow::anyhow!("{} could not be loaded: {e}", file.display()))
+        }
+        None => Ok(Story::start(script, &trusted, options)),
+    }
 }
 
 fn trusted(root: &Path) -> Result<Trusted> {

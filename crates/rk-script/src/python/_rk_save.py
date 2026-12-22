@@ -26,6 +26,7 @@ import io
 import pickle
 import types
 
+import _rk_files
 import _rk_play
 import _rk_revertable
 import _rk_rollback
@@ -64,6 +65,8 @@ SAFE.update(_names(_rk_play, [ "HistoryEntry" ]))
 SAFE.update(_names(_rk_style, [ "Color" ]))
 SAFE.update({ ("_rk_ui", c.__name__) : c for c in vars(_rk_ui).values()
     if isinstance(c, type) and c.__module__ == "_rk_ui" })
+SAFE.update({("_rk_files", c.__name__): c for c in vars(_rk_files).values()
+             if isinstance(c, type) and c.__module__ == "_rk_files"})
 SAFE.update(_names(_rk_stage, [ "Stage", "OnStage", "Spot" ]))
 SAFE.update(_names(_rk_rollback, [ "Rollback", "RollbackLog", "StoreDeleted", "NoRollback", "SlottedNoRollback" ]))
 

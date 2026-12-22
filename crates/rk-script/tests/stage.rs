@@ -51,7 +51,7 @@ fn drive(story: Story, replies: &[Reply]) -> (Vec<Stage>, Vec<Vec<u8>>) {
                 saves.push(save.unwrap());
                 story.reply(replies.next().unwrap_or(Reply::Continue));
             }
-            Event::RolledBack | Event::Loaded { .. } => {}
+            Event::RolledBack | Event::Loaded { .. } | Event::Picture { .. } | Event::Load { .. } => {}
             Event::Ended { .. } => break,
             Event::Failed { error, .. } => panic!("{error}"),
         }

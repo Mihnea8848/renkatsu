@@ -188,6 +188,7 @@ fn helpers(py: Python<'_>) -> PyResult<&Helpers> {
             c"_rk_screen.py",
             c"_rk_screen",
         )?;
+        load_module(py, include_str!("python/_rk_files.py"), c"_rk_files.py", c"_rk_files")?;
         load_module(py, include_str!("python/_rk_play.py"), c"_rk_play.py", c"_rk_play")?;
         load_module(py, include_str!("python/_rk_save.py"), c"_rk_save.py", c"_rk_save")?;
         let renpy = load_module(py, include_str!("python/_rk_renpy.py"), c"renpy.py", c"renpy")?;

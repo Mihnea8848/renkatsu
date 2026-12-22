@@ -57,8 +57,10 @@ def seen_ever():
     return persistent._seen_ever
 
 
-def begin_interaction():
+def begin_interaction(kind):
     context = _context()
+    context.waits = kind
+    context.acting = False
     context.seen = context.last_state[0] in seen_ever()
 
 
@@ -69,6 +71,7 @@ def end_interaction(read):
     if read:
         context.read = context.last_state[0]
     context.menu = None
+    context.loaded = False
 
 
 def may_skip():
@@ -93,7 +96,7 @@ def advance(kind, text):
     context = _context()
     context.waits = kind
     preferences = context.store.preferences
-    if context.menu is not None:
+    if _rk_screen.held():
         return None
     if context.skipping:
         if not may_skip():

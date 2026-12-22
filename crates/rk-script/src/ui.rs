@@ -83,6 +83,9 @@ pub struct Button {
     pub hovered: Option<usize>,
     pub unhovered: Option<usize>,
     pub keys: Vec<String>,
+    /// Keys that work while it is under the pointer or chosen.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub on_focus: Vec<KeyAction>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -98,9 +101,13 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         slow: Option<f64>,
     },
-    /// A picture, by its path in the project.
+    /// A picture, by its path in the project. That of a save is by its
+    /// whole path, with when it was `made`: it may be there a moment later,
+    /// and another one take its place.
     Image {
         file: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        made: Option<u64>,
     },
     /// A picture stretched to the space it gets, but for its borders:
     /// left, top, right, bottom.

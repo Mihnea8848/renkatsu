@@ -4,7 +4,7 @@
 //! The game's screens: what the story sends to draw, and what its actions
 //! do.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rk_script::ui::{Kind, Length, Node, Ui};
@@ -17,6 +17,9 @@ struct Playing {
     ui: Ui,
     again: bool,
     advance: Option<Advance>,
+    /// The pictures asked for, and the save to load.
+    pictures: Vec<PathBuf>,
+    loads: Option<PathBuf>,
 }
 
 impl Playing {
@@ -37,6 +40,8 @@ impl Playing {
             ui: Ui::default(),
             again: false,
             advance: None,
+            pictures: Vec::new(),
+            loads: None,
         };
         playing.next();
         playing
@@ -58,6 +63,8 @@ impl Playing {
                     self.advance = advance;
                     return;
                 }
+                Some(Event::Picture { file, .. }) => self.pictures.push(file),
+                Some(Event::Load { file }) => self.loads = Some(file),
                 Some(Event::RolledBack | Event::Loaded { .. } | Event::Saved(Ok(_))) => {}
                 other => panic!("{other:?}"),
             }
@@ -474,7 +481,8 @@ fn ren_pys_own_screens_show() {
         ("Story/options.rks", &o),
         ("Story/start.rks", start),
     ]);
-    let story = Story::start(Arc::new(script), &Trusted::assume("tests"), StoryOptions::default());
+    let playing = Arc::new(script);
+    let story = Story::start(playing.clone(), &Trusted::assume("tests"), StoryOptions::default());
     let mut p = Playing::wait(story);
     assert_eq!(p.screens(), ["say", "quick_menu"]);
     assert_eq!(p.ui.texts()[..2], ["Eileen", "Hi."]);
@@ -518,6 +526,18 @@ fn ren_pys_own_screens_show() {
             other => panic!("{screen}: {other:?}"),
         }
     }
+
+    // Its save screen saves, asks with its own question, and loads.
+    let (dir, options) = saving("stock");
+    let mut p = Playing::wait(Story::start(playing, &Trusted::assume("tests"), options));
+    p.click("Save");
+    p.slot(1);
+    assert!(dir.join("1-1.rksave").is_file());
+    p.click("Load");
+    p.slot(1);
+    assert!(p.screens().contains(&"confirm"));
+    p.click("Yes");
+    assert_eq!(p.loads, Some(dir.join("1-1.rksave")));
 }
 
 #[test]
@@ -648,9 +668,18 @@ fn the_history_holds_the_game() {
     p.quick("list");
     assert!(p.ui.menu && p.again);
     assert_eq!(p.screens(), ["history"]);
+    let said = |p: &Playing| p.ui.texts().iter().filter(|t| t.ends_with('.')).count();
     assert_eq!(
         p.ui.texts(),
-        ["History", "Eileen", "One {b}bold{/b}.", "Eileen", "Two."]
+        [
+            "Eileen",
+            "One {b}bold{/b}.",
+            "Eileen",
+            "Two.",
+            "History",
+            "Save",
+            "Load"
+        ]
     );
     // A click beside it does nothing to the game.
     p.reply(Reply::Continue);
@@ -663,7 +692,7 @@ fn the_history_holds_the_game() {
     // Going back takes the line out of it.
     p.key("rollback");
     p.quick("list");
-    assert_eq!(p.ui.texts().len(), 3);
+    assert_eq!(said(&p), 1);
 }
 
 #[test]
@@ -739,4 +768,168 @@ fn a_line_appears_at_the_speed_the_player_likes() {
     p.reply(Reply::Continue);
     // A menu's caption is there at once.
     assert_eq!(slow(&p, "Which?"), None);
+}
+
+const SAVED: &str = "define e = Character(\"Eileen\")\ndefault met = 0\nlabel start:\n    e \"One.\"\n    \
+    $ met += 1\n    e \"Two.\"\n    menu:\n        \"Left\":\n            $ met += 10\n        \
+    \"Right\":\n            pass\n    $ save_name = \"Later\"\n    e \"Met [met].\"\n";
+
+/// A new folder for a test's saves, and a story that keeps its there.
+fn saving(name: &str) -> (PathBuf, StoryOptions) {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("rk-saves-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let options = StoryOptions {
+        saves: Some(dir.clone()),
+        persistent: Some(dir.join("persistent")),
+        ..StoryOptions::default()
+    };
+    (dir, options)
+}
+
+impl Playing {
+    fn load(source: &str, file: &Path, options: StoryOptions) -> Playing {
+        let script = script(&[("Story/start.rks", source)]);
+        let save = std::fs::read(file).unwrap();
+        Playing::wait(Story::load(Arc::new(script), &save, &Trusted::assume("tests"), options).unwrap())
+    }
+
+    /// The actions of the slots, by their order on the page.
+    fn slots(&self) -> Vec<Option<usize>> {
+        let mut all = Vec::new();
+        for node in self.ui.screens.iter().flat_map(|s| &s.children) {
+            walk(node, &mut all);
+        }
+        let grid = all
+            .iter()
+            .find(|n| matches!(n.kind, Kind::Grid { .. }))
+            .expect("no slots");
+        let action = |n: &Node| n.button.as_ref().and_then(|b| b.action);
+        grid.children.iter().map(action).collect()
+    }
+
+    fn slot(&mut self, number: usize) {
+        let action = self.slots()[number - 1].unwrap_or_else(|| panic!("slot {number} takes no clicks"));
+        self.act(action, None);
+    }
+}
+
+#[test]
+fn a_game_is_saved_and_loaded_in_its_menu() {
+    let (dir, options) = saving("menu");
+    let mut p = Playing::with(SAVED, options.clone());
+    p.reply(Reply::Continue);
+    p.quick("floppy-disk");
+    assert!(p.ui.menu);
+    assert_eq!((p.screens(), p.slots().len()), (vec!["save"], 6));
+    p.slot(2);
+    assert!(dir.join("1-2.rksave").is_file());
+    assert_eq!(p.pictures, [dir.join("1-2.png")]);
+    // Its slot shows the picture, and when it was made.
+    let back = |n: &Node| n.style.background.as_ref().map(|b| b.kind.clone());
+    let picture = find(&p.ui, &|n| matches!(back(n), Some(Kind::Image { .. })));
+    let Some(Some(Kind::Image { file, made })) = picture.map(back) else {
+        panic!("no picture")
+    };
+    assert_eq!(Path::new(&file), dir.join("1-2.png"));
+    assert!(made.is_some());
+    assert!(p.ui.texts().iter().any(|t| t.contains(", ")), "{:?}", p.ui.texts());
+
+    // Nothing but the saved slot loads, once the player agrees.
+    p.click("Load");
+    let there: Vec<bool> = p.slots().iter().map(Option::is_some).collect();
+    assert_eq!(there, [false, true, false, false, false, false]);
+    p.slot(2);
+    assert_eq!(p.screens(), ["load", "confirm"]);
+    p.click("No");
+    assert_eq!((p.screens(), p.loads.is_none()), (vec!["load"], true));
+    p.slot(2);
+    p.click("Yes");
+    let file = p.loads.take().expect("nothing loads");
+    let q = Playing::load(SAVED, &file, options);
+    assert_eq!(q.ui.texts()[..2], ["Eileen", "Two."]);
+    assert!(!q.ui.menu);
+}
+
+#[test]
+fn saving_over_a_save_and_deleting_it_ask_first() {
+    let (dir, options) = saving("over");
+    let mut p = Playing::with(SAVED, options);
+    p.quick("floppy-disk");
+    p.slot(1);
+    let first = std::fs::read(dir.join("1-1.rksave")).unwrap();
+    p.key("game_menu");
+    p.reply(Reply::Continue);
+    p.quick("floppy-disk");
+    p.slot(1);
+    assert_eq!(p.screens(), ["save", "confirm"]);
+    assert_eq!(std::fs::read(dir.join("1-1.rksave")).unwrap(), first);
+    p.click("Yes");
+    assert_eq!(p.screens(), ["save"]);
+    assert_ne!(std::fs::read(dir.join("1-1.rksave")).unwrap(), first);
+
+    std::fs::write(dir.join("1-1.png"), "a picture").unwrap();
+    p.quick("trash");
+    assert!(p.ui.texts().contains(&"Delete this save?"));
+    p.click("Yes");
+    assert!(!dir.join("1-1.rksave").exists() && !dir.join("1-1.png").exists());
+    // Other pages have slots of their own, and the page stays.
+    p.click("3");
+    p.slot(6);
+    assert!(dir.join("3-6.rksave").is_file());
+    p.key("game_menu");
+    p.quick("folder-open");
+    assert_eq!(p.slots().iter().flatten().count(), 1);
+}
+
+#[test]
+fn the_game_saves_itself_at_choices_and_by_a_key() {
+    let (dir, options) = saving("auto");
+    let mut p = Playing::with(SAVED, options.clone());
+    p.key("K_F5");
+    assert!(dir.join("quick-1.rksave").is_file());
+    assert!(p.ui.texts().contains(&"Saved"));
+    p.reply(Reply::Continue);
+    p.key("K_F5");
+    assert!(dir.join("quick-2.rksave").is_file());
+    p.reply(Reply::Continue);
+    assert!(matches!(p.interaction, Interaction::Menu { .. }));
+    assert!(dir.join("auto-1.rksave").is_file());
+    p.key("K_F9");
+    // The game waits while it asks.
+    assert!(p.ui.menu && p.screens().contains(&"confirm"));
+    p.reply(Reply::Continue);
+    p.click("Yes");
+    assert_eq!(p.loads.take(), Some(dir.join("quick-1.rksave")));
+    let q = Playing::load(SAVED, &dir.join("quick-1.rksave"), options.clone());
+    assert_eq!(q.ui.texts()[1], "Two.");
+
+    // The save of the choice waits in it again, and is not made anew.
+    let auto = dir.join("auto-1.rksave");
+    let mut q = Playing::load(SAVED, &auto, options);
+    assert!(matches!(q.interaction, Interaction::Menu { .. }));
+    assert!(!dir.join("auto-2.rksave").exists());
+    q.click("Left");
+    assert_eq!(q.ui.texts()[1], "Met 11.");
+    // `save_name` names the slot.
+    q.quick("floppy-disk");
+    q.slot(4);
+    assert!(q.ui.texts().contains(&"Later"), "{:?}", q.ui.texts());
+}
+
+#[test]
+fn a_broken_save_is_an_empty_slot() {
+    let (dir, options) = saving("broken");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("1-1.rksave"), "not a save").unwrap();
+    std::fs::write(dir.join("1-2.rksave"), b"RKSAVE1\n\xff\xff\xff\xff").unwrap();
+    let mut p = Playing::with(SAVED, options);
+    p.quick("folder-open");
+    assert_eq!(p.slots(), [None; 6]);
+}
+
+#[test]
+fn a_game_with_no_place_for_saves_makes_none() {
+    let mut p = Playing::start(SAVED);
+    p.quick("floppy-disk");
+    assert_eq!(p.slots(), [None; 6]);
 }

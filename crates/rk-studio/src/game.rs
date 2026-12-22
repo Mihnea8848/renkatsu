@@ -57,6 +57,11 @@ struct Waiting {
 pub struct Game {
     kept: Kept,
     story: RemoteStory,
+    /// The story from a save the player loads, until it shows.
+    loading: Option<RemoteStory>,
+    /// Pictures saves want of the scene, and whether what they show is
+    /// there.
+    pictures: Vec<(std::path::PathBuf, [u32; 2], bool)>,
     view: StoryView,
     actors: BTreeSet<String>,
     /// It was started from the open scene, not from the story's start.
@@ -198,13 +203,92 @@ impl Game {
                 live.restore_camera(camera);
             }
         }
-        let story = self.story;
+        let stories = (self.story, self.loading);
         if wait {
-            drop(story);
+            drop(stories);
         } else {
-            std::thread::spawn(move || drop(story));
+            std::thread::spawn(move || drop(stories));
         }
     }
+
+    /// Starts the story again from a save. The one that plays goes on until
+    /// that shows.
+    fn load(&mut self, st: &mut State, file: &std::path::Path) {
+        let mut command = player(st, self.once);
+        command.arg("--load").arg(file);
+        match RemoteStory::start(command) {
+            Ok(story) => self.replace(|game| &mut game.loading, Some(story)),
+            Err(e) => not_loaded(st, &e.to_string()),
+        }
+    }
+
+    /// Puts something new in the place of a story, which gets its time to
+    /// end.
+    fn replace<T: Send + 'static>(&mut self, place: impl Fn(&mut Game) -> &mut T, with: T) {
+        let was = std::mem::replace(place(self), with);
+        std::thread::spawn(move || drop(was));
+    }
+
+    /// The first thing the story of a loaded save shows, once it is there:
+    /// that story plays from then on.
+    fn loaded(&mut self, st: &mut State) -> Option<Message> {
+        while let Some(message) = self.loading.as_ref()?.try_message() {
+            match message {
+                Message::Printed(line) => st.log.info(line),
+                Message::Event(Event::Loaded { fallback }) => {
+                    if fallback != rk_script::LoadFallback::Exact {
+                        st.log
+                            .warn("The story changed since the save: it goes on from the nearest place still there");
+                    }
+                }
+                Message::Event(Event::Interact { .. }) => {
+                    let story = self.loading.take()?;
+                    self.replace(|game| &mut game.story, story);
+                    self.waiting = None;
+                    self.pictures.clear();
+                    self.held = None;
+                    st.playback = Playback::Playing;
+                    return Some(message);
+                }
+                Message::Event(Event::Failed { error, .. }) => {
+                    st.log.info(error.traceback);
+                    not_loaded(st, &error.message);
+                    self.replace(|game| &mut game.loading, None);
+                }
+                Message::Error(why) => {
+                    not_loaded(st, &why);
+                    self.replace(|game| &mut game.loading, None);
+                }
+                Message::Event(_) => {}
+            }
+        }
+        None
+    }
+
+    /// Takes the pictures the saves want.
+    fn take_pictures(&mut self, st: &mut State) {
+        let (due, later) = std::mem::take(&mut self.pictures).into_iter().partition(|p| p.2);
+        self.pictures = later;
+        let due: Vec<(std::path::PathBuf, [u32; 2], bool)> = due;
+        for (file, size, _) in due {
+            let Some(live) = st.live.as_mut() else { return };
+            let size = size.map(|s| s.clamp(16, 1920));
+            // Whole at once, as the save screen may look for it already.
+            let new = file.with_extension("png.new");
+            let saved = live
+                .picture(st.doc.scene(), size, [0.22, 0.22, 0.23, 1.0])
+                .and_then(|pixels| rk_render::save_png(&new, size[0], size[1], &pixels))
+                .and_then(|()| Ok(std::fs::rename(&new, &file)?));
+            if let Err(e) = saved {
+                st.log.warn(format!("The picture of a save was not made: {e:#}"));
+            }
+        }
+    }
+}
+
+fn not_loaded(st: &mut State, why: &str) {
+    st.log.error(format!("The save was not loaded: {why}"));
+    st.say("The save could not be loaded");
 }
 
 /// The clock's time at a marker of the scene on show.
@@ -311,24 +395,9 @@ pub fn launch(st: &mut State, here: bool, once: bool) {
         },
         false => None,
     };
-    let mut command = crate::player::host(&st.project.root);
+    let mut command = player(st, once);
     if let Some(label) = &from {
         command.arg("--from").arg(label);
-    }
-    match persistent(st) {
-        // What a project not trusted keeps is not read again.
-        _ if once => {
-            command.arg("--trust-once");
-        }
-        Some(file) => {
-            command.arg("--persistent").arg(file);
-        }
-        None => {}
-    }
-    // Upright, as a phone is held.
-    let [width, height] = st.settings.game_size;
-    if height > width {
-        command.arg("--small");
     }
     let story = match RemoteStory::start(command) {
         Ok(story) => story,
@@ -340,10 +409,28 @@ pub fn launch(st: &mut State, here: bool, once: bool) {
     begin(st, story, script.actor_tags(), here, once);
 }
 
-/// The file the game keeps its `persistent` in.
-fn persistent(st: &State) -> Option<std::path::PathBuf> {
+/// The command that runs the project's story.
+fn player(st: &State, once: bool) -> std::process::Command {
+    let mut command = crate::player::host(&st.project.root);
+    if once {
+        command.arg("--trust-once");
+    }
+    if let Some(folder) = saves(st) {
+        command.arg("--saves").arg(folder);
+    }
+    // Upright, as a phone is held.
+    let [width, height] = st.settings.game_size;
+    if height > width {
+        command.arg("--small");
+    }
+    command
+}
+
+/// The folder of the player's saves.
+fn saves(st: &State) -> Option<std::path::PathBuf> {
     let folder = crate::project::folder_name(&st.project.file.game.save_folder);
-    Some(rk_core::data_dir()?.join("saves").join(folder).join("persistent"))
+    let all = || Some(rk_core::data_dir()?.join("saves"));
+    Some(st.saves_in.clone().or_else(all)?.join(folder))
 }
 
 /// Puts what is edited aside and shows the game `story` runs.
@@ -369,6 +456,8 @@ fn begin(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, here: boo
     st.game = Some(Game {
         kept,
         story,
+        loading: None,
+        pictures: Vec::new(),
         view,
         actors,
         here,
@@ -438,7 +527,8 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
             }
         }
     }
-    while let Some(message) = game.story.try_message() {
+    let mut first = game.loaded(st);
+    while let Some(message) = first.take().or_else(|| game.story.try_message()) {
         match message {
             Message::Printed(line) => st.log.info(line),
             Message::Event(Event::Interact {
@@ -453,6 +543,7 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 if let Some(playback) = game.held.take() {
                     st.playback = playback;
                 }
+                game.pictures.iter_mut().for_each(|p| p.2 = true);
                 let shown = game.view.apply(st, &stage, &game.actors, &commands);
                 game.building |= shown.changed;
                 for warning in shown.warnings {
@@ -482,6 +573,8 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                     answered: false,
                 });
             }
+            Message::Event(Event::Picture { file, size }) => game.pictures.push((file, size, false)),
+            Message::Event(Event::Load { file }) => game.load(st, &file),
             Message::Event(Event::Ended { .. }) => {
                 game.finish(st, false);
                 st.say("The story ended");
@@ -742,6 +835,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, bar: Option<Rect>) {
                 k.t.text_dim,
             );
         } else {
+            game.take_pictures(st);
             let mut screen = ui.new_child(egui::UiBuilder::new().max_rect(screen));
             screen.set_clip_rect(screen.max_rect());
             play(&mut screen, k, st, &mut game, &area);
@@ -829,6 +923,8 @@ impl Run {
     pub fn frame(&mut self, st: &mut State, ctx: &egui::Context) -> bool {
         ctx.request_repaint();
         if !std::mem::replace(&mut self.started, true) {
+            // Not among the player's own.
+            st.saves_in = Some(self.dir.join("saves"));
             launch(st, self.here, true);
             return false;
         }
@@ -966,6 +1062,25 @@ mod tests {
         assert!(st.game.is_none());
         assert!(st.console_asked);
         assert_eq!(*st.doc.scene(), was);
+    }
+
+    #[test]
+    fn a_save_that_does_not_load_leaves_the_game_as_it_is() {
+        let mut st = state();
+        game(&mut st);
+        let mut game = st.game.take().unwrap();
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command.args(["--list", "--exact", "no such test"]);
+        game.loading = Some(RemoteStory::start(command).unwrap());
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while game.loading.is_some() && std::time::Instant::now() < until {
+            assert!(game.loaded(&mut st).is_none());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(game.loading.is_none());
+        assert!(st.log.lines.iter().any(|l| l.2.contains("The save was not loaded")));
+        st.game = Some(game);
+        stop(&mut st, true);
     }
 
     #[test]

@@ -151,3 +151,58 @@ fn a_story_starts_at_a_label_and_its_prints_come_beside_the_link() {
     assert_eq!(said, ["Later."]);
     assert_eq!(printed, ["hello from the script"]);
 }
+
+/// What the story shows next, with its keys.
+fn next(story: &RemoteStory) -> (Interaction, Vec<rk_script::ui::KeyAction>, Option<PathBuf>) {
+    let mut loads = None;
+    loop {
+        match story.next_message() {
+            Some(Message::Event(Event::Interact { interaction, ui, .. })) => return (interaction, ui.keys, loads),
+            Some(Message::Event(Event::Load { file })) => loads = Some(file),
+            Some(Message::Event(Event::Picture { .. } | Event::Loaded { .. })) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+fn press(story: &mut RemoteStory, keys: &[rk_script::ui::KeyAction], name: &str) {
+    let key = keys.iter().find(|k| k.key == name).expect("no such key");
+    story.reply(&Reply::Act {
+        action: key.action,
+        value: None,
+    });
+}
+
+#[test]
+fn a_save_goes_on_in_a_player_of_its_own() {
+    let root = project("load", STORY);
+    let saves = root.join("saves");
+    let saves = saves.to_str().unwrap();
+    let mut story = RemoteStory::start(player(&root, &["--host", "--trust-once", "--saves", saves])).unwrap();
+    next(&story);
+    story.reply(&Reply::Continue);
+    let (interaction, keys, _) = next(&story);
+    assert!(matches!(interaction, Interaction::Menu { .. }));
+    press(&mut story, &keys, "K_F5");
+    next(&story);
+    story.reply(&Reply::Choose(1));
+    let (_, keys, _) = next(&story);
+    press(&mut story, &keys, "K_F9");
+    // It asks first; its Escape is the question's No, so the file is
+    // loaded as the studio would.
+    let (interaction, _, loads) = next(&story);
+    assert!(format!("{interaction:?}").contains("Stayed.") && loads.is_none());
+
+    let file = Path::new(saves).join("quick-1.rksave");
+    let file = file.to_str().unwrap();
+    let args = ["--host", "--trust-once", "--saves", saves, "--load", file];
+    let loaded = RemoteStory::start(player(&root, &args)).unwrap();
+    assert!(matches!(next(&loaded).0, Interaction::Menu { .. }));
+
+    std::fs::write(file, "not a save").unwrap();
+    let loaded = RemoteStory::start(player(&root, &args)).unwrap();
+    match loaded.next_message() {
+        Some(Message::Error(why)) => assert!(why.contains("could not be loaded"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+}
