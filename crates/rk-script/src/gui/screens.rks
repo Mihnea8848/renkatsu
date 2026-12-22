@@ -175,6 +175,9 @@ screen quick_buttons():
         button:
             action ShowMenu("load")
             icon "folder-open"
+        button:
+            action ShowMenu("preferences")
+            icon "gear-six"
 
 style quick_frame is box:
     xalign 0.5
@@ -205,6 +208,91 @@ style quick_icon is icon:
     hover_color gui.text_color
     selected_color gui.accent_color
     insensitive_color Color(gui.muted_color, alpha=0.4)
+
+## The main menu ##############################################################
+
+## Shows before the game starts, over the scene it starts in.
+
+screen main_menu():
+    tag menu
+    style_prefix "main_menu"
+
+    if gui.main_menu_background:
+        add gui.main_menu_background
+
+    vbox:
+        if gui.show_name:
+            text config.name:
+                style "main_menu_title"
+                substitute False
+
+        frame:
+            vbox:
+                style "main_menu_list"
+                if renpy.newest_slot():
+                    use main_menu_first(_("Continue"), Continue())
+                    textbutton _("New game") action Start()
+                else:
+                    use main_menu_first(_("New game"), Start())
+                textbutton _("Load") action ShowMenu("load")
+                textbutton _("Settings") action ShowMenu("preferences")
+                textbutton _("Quit") action Quit()
+
+## The button at the top stands out in a round look.
+screen main_menu_first(title, does):
+    textbutton title:
+        action does
+        style ("main_menu_button" if gui.boxed else "main_menu_first")
+        text_style ("main_menu_button_text" if gui.boxed else "main_menu_first_text")
+
+style main_menu_vbox:
+    xpos (0.5 if gui.small else gui.main_menu_xpos)
+    xanchor (0.0 if gui.boxed and not gui.small else 0.5)
+    yalign (0.4 if gui.small else 0.5)
+    spacing (60 if gui.boxed else 70)
+
+style main_menu_title is default:
+    font gui.name_text_font
+    xalign (0.0 if gui.boxed and not gui.small else 0.5)
+    text_align (0.0 if gui.boxed and not gui.small else 0.5)
+    xmaximum (900 if gui.boxed or gui.small else 700)
+    size gui.title_text_size
+    bold True
+    color ("#ffffff" if gui.boxed else gui.accent_color)
+    outlines ([(0, "#000000a0", 0, 4)] if gui.boxed else [(11, "#2a1f1c", 0, 3), (7, "#ffffff", 0, 0)])
+
+style main_menu_frame is box:
+    background (gui.box_color if gui.boxed else None)
+    border (1 if gui.boxed else 0)
+    shadow None
+    xalign (0.0 if gui.boxed and not gui.small else 0.5)
+    padding (10 if gui.boxed else 0)
+    rounded 4
+
+style main_menu_list is vbox:
+    spacing (0 if gui.boxed else 20)
+
+style main_menu_button is box:
+    background (None if gui.boxed else gui.box_color)
+    border (0 if gui.boxed else gui.box_border)
+    shadow (None if gui.boxed else gui.box_shadow)
+    hover_background gui.hover_box_color
+    hover_border 0
+    hover_foreground (Solid(gui.accent_color, xsize=5) if gui.boxed else None)
+    xysize (400 if gui.boxed else 420, 68 if gui.boxed else 78)
+    xpadding (34 if gui.boxed else 32)
+    rounded (4 if gui.boxed else 39)
+
+style main_menu_button_text is choice_button_text:
+    size (32 if gui.boxed else 31)
+
+style main_menu_first is main_menu_button:
+    background gui.accent_color
+    hover_background Color(gui.accent_color).tint(0.85)
+    border 0
+
+style main_menu_first_text is main_menu_button_text:
+    color "#ffffff"
 
 ## The game menu ##############################################################
 
@@ -284,13 +372,17 @@ screen navigation():
                 use navigation_pages
 
 screen navigation_pages():
-    use navigation_page("history", "list", _("History"))
-    use navigation_page("save", "floppy-disk", _("Save"))
-    use navigation_page("load", "folder-open", _("Load"))
+    if not main_menu:
+        use navigation_page("list", _("History"), ShowMenu("history"))
+        use navigation_page("floppy-disk", _("Save"), ShowMenu("save"))
+    use navigation_page("folder-open", _("Load"), ShowMenu("load"))
+    use navigation_page("gear-six", _("Settings"), ShowMenu("preferences"))
+    if not main_menu:
+        use navigation_page("house", _("Main menu"), MainMenu())
 
-screen navigation_page(name, symbol, title):
+screen navigation_page(symbol, title, page):
     button:
-        action ShowMenu(name)
+        action page
         hbox:
             style "navigation_label"
             icon symbol
@@ -512,6 +604,82 @@ style slot_page_text is default:
     selected_color (gui.accent_text_color if gui.boxed else "#ffffff")
     selected_bold True
 
+## Settings ###################################################################
+
+screen preferences():
+    tag menu
+
+    use game_menu(_("Settings")):
+        style_prefix "setting"
+
+        vbox:
+            use setting(_("Music"), Preference("music volume"))
+            use setting(_("Sounds"), Preference("sound volume"))
+            use setting(_("Voices"), Preference("voice volume"))
+            use setting(_("Text speed"), Preference("text speed"))
+            use setting(_("Auto-play delay"), FieldValue(preferences, "afm_time", 29, offset=1, style="slider"))
+            use setting_switch(_("Skip unread text"), Preference("skip", "toggle"))
+            use setting_switch(_("Keep skipping after choices"), Preference("after choices", "toggle"))
+
+screen setting(title, setting_value):
+    window:
+        text title
+        bar value setting_value style "setting_slider"
+
+## Pressing anywhere on it turns it on or off.
+screen setting_switch(title, setting_action):
+    button:
+        action setting_action
+        text title
+        window:
+            style "setting_switch"
+            window style "setting_knob"
+
+style setting_vbox:
+    align (0.5, 0.5)
+    xfill True
+    xmaximum 1060
+    spacing (10 if gui.boxed else 14)
+
+style setting_window is default:
+    background ("#e9e9e9" if gui.boxed and gui.light else gui.soft_color)
+    xfill True
+    ysize (110 if gui.small else 76 if gui.boxed else 80)
+    left_padding (24 if gui.boxed else 36)
+    right_padding 24
+    rounded (4 if gui.boxed else 40)
+
+style setting_button is setting_window:
+    hover_background (("#dcdcdc" if gui.light else gui.hover_box_color) if gui.boxed else "#e6d6c5" if gui.light else "#ffffff20")
+
+style setting_text is default:
+    yalign 0.5
+    size gui.interface_text_size
+
+style setting_slider is slider:
+    align (1.0, 0.5)
+    xsize (420 if gui.small else 460)
+    ysize 48
+    left_bar Solid(gui.accent_color, ysize=8, yalign=0.5, rounded=(0 if gui.boxed else 4))
+    right_bar Solid(gui.bar_color, ysize=8, yalign=0.5, rounded=(0 if gui.boxed else 4))
+    thumb Solid(("#5a5a5a" if gui.light else "#f6f4f1") if gui.boxed else gui.accent_color, xsize=(14 if gui.boxed else 30), ysize=30, yalign=0.5, rounded=(3 if gui.boxed else 15))
+    hover_thumb Solid(gui.accent_color if gui.boxed else Color(gui.accent_color).tint(0.75), xsize=(14 if gui.boxed else 30), ysize=30, yalign=0.5, rounded=(3 if gui.boxed else 15))
+
+style setting_switch is default:
+    align (1.0, 0.5)
+    xysize (72, 40)
+    padding 5
+    rounded (4 if gui.boxed else 20)
+    background gui.bar_color
+    selected_background gui.accent_color
+
+style setting_knob is default:
+    xysize (30, 30)
+    xalign 0.0
+    selected_xalign 1.0
+    rounded (3 if gui.boxed else 15)
+    background "#ffffff"
+
 ## Questions ##################################################################
 
 ## Asks before something is lost.
@@ -535,7 +703,7 @@ screen confirm(message, yes_action, no_action):
 style confirm_frame is box:
     background (("#f8f8f8" if gui.light else "#1b1b1b") if gui.boxed else ("#fffbf6" if gui.light else "#1b1a19"))
     align (0.5, 0.5)
-    xsize 720
+    xsize 860
     padding (48, 48, 48, 44)
     rounded gui.game_menu_radius
 

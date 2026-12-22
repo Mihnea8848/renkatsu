@@ -93,7 +93,7 @@ fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) 
             Event::Picture { .. } => {}
             Event::Load { file } => panic!("loads {}", file.display()),
             Event::Saved(_) | Event::Loaded { .. } => unreachable!("no saves here"),
-            Event::Ended { commands } => {
+            Event::Ended { commands, .. } => {
                 show(commands, &mut out);
                 out.push("ended".into());
             }

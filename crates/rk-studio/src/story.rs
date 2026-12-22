@@ -86,6 +86,8 @@ fn fov_of(focal_length: f32) -> f32 {
 pub struct StoryView {
     /// The scene file the story opened, by its path.
     scene: Option<Option<String>>,
+    /// The scene that shows until then, if not the open one.
+    first: Option<String>,
     /// The story plays as a game does; else its stage is held still, for
     /// a picture of it.
     game: Option<Playing>,
@@ -138,6 +140,7 @@ impl StoryView {
         let rest = st.show_story_scene(scene.clone(), true);
         StoryView {
             scene: None,
+            first: None,
             game: Some(Playing {
                 shown: edited.clone(),
                 edited: (edited, scene),
@@ -147,6 +150,13 @@ impl StoryView {
                 began: BTreeMap::new(),
             }),
         }
+    }
+
+    /// The scene the game starts in, which shows until the story opens
+    /// one.
+    pub fn starts_in(mut self, rel: Option<String>) -> StoryView {
+        self.first = rel;
+        self
     }
 
     /// The path of the scene on show in a game.
@@ -224,6 +234,10 @@ impl StoryView {
         });
         // Before the story's first `scene`, the open scene stays; a 2D
         // image's `scene` leaves it under the picture.
+        let wanted = match &stage.scene {
+            None => wanted.or_else(|| self.first.clone()),
+            Some(_) => wanted,
+        };
         if wanted.is_some() && self.scene.as_ref() != Some(&wanted) {
             changed = self.open(st, wanted.as_ref(), &mut warnings);
             opened = true;
@@ -940,6 +954,25 @@ mod tests {
     #[test]
     fn a_full_frame_lens_of_35_mm_sees_about_38_degrees() {
         assert!((fov_of(35.0) - 37.85).abs() < 0.01, "{}", fov_of(35.0));
+    }
+
+    #[test]
+    fn a_game_starts_in_its_start_scene_and_the_main_menu_goes_back_there() {
+        let (mut st, _, _) = studio();
+        let scene = st.doc.scene().clone();
+        let first = Some("Scenes/First.rkscene".to_owned());
+        let mut view = StoryView::playing(&mut st, "Scenes/A.rkscene".into(), scene).starts_in(first);
+        let none = BTreeSet::new();
+        assert!(view.apply(&mut st, &Stage::default(), &none, &[]).changed);
+        assert_eq!(view.shown(), "Scenes/First.rkscene");
+        let hall = Stage {
+            scene: Some("Scenes/Hall.rkscene".into()),
+            ..Default::default()
+        };
+        view.apply(&mut st, &hall, &none, &[]);
+        assert_eq!(view.shown(), "Scenes/Hall.rkscene");
+        assert!(view.apply(&mut st, &Stage::default(), &none, &[]).changed);
+        assert_eq!(view.shown(), "Scenes/First.rkscene");
     }
 
     #[test]

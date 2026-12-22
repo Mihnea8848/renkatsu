@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use egui::{Align2, Color32, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use egui_phosphor::regular as icon;
-use rk_script::{Event, Interaction, Message, RemoteStory, Reply, Script, TimelineWait, TrustList};
+use rk_script::{Ending, Event, Interaction, Message, RemoteStory, Reply, Script, TimelineWait, TrustList};
 
 use crate::camera::ViewCamera;
 use crate::keymap::Action;
@@ -57,7 +57,8 @@ struct Waiting {
 pub struct Game {
     kept: Kept,
     story: RemoteStory,
-    /// The story from a save the player loads, until it shows.
+    /// The story that comes next, until it shows: from a save the player
+    /// loads, or from the main menu.
     loading: Option<RemoteStory>,
     /// Pictures saves want of the scene, and whether what they show is
     /// there.
@@ -66,6 +67,9 @@ pub struct Game {
     actors: BTreeSet<String>,
     /// It was started from the open scene, not from the story's start.
     here: bool,
+    /// The game goes to its main menu when the story is over; one started
+    /// from a scene does once the player went there.
+    has_menu: bool,
     /// The user trusts the project for this run only.
     once: bool,
     waiting: Option<Waiting>,
@@ -74,6 +78,10 @@ pub struct Game {
     paused: Option<Playback>,
     /// Whether the scene played when the game menu opened, which holds it.
     held: Option<Playback>,
+    /// How loud the player wants the game.
+    volumes: rk_script::ui::Volumes,
+    /// The main menu comes next: it starts as a game does.
+    menu_next: bool,
     /// A scene builds: nothing shows until it is there.
     building: bool,
     /// A menu was open as the frame began: a click only closes it.
@@ -119,6 +127,15 @@ impl Game {
     /// does.
     pub fn section(&self) -> (Option<f32>, bool) {
         (self.view.end(), self.view.rests())
+    }
+
+    /// The scene's sound, as loud as the player wants it.
+    pub fn loud(&self, sound: &mut crate::scene::SceneSound) {
+        let v = &self.volumes;
+        sound.music *= v.music;
+        sound.effects *= v.sounds;
+        sound.ambience *= v.sounds;
+        sound.voices *= v.voices;
     }
 
     /// Answers the story, once for each time it waits.
@@ -220,6 +237,21 @@ impl Game {
             Ok(story) => self.replace(|game| &mut game.loading, Some(story)),
             Err(e) => not_loaded(st, &e.to_string()),
         }
+    }
+
+    /// Goes to the main menu, with a new story. What shows stays until that
+    /// is there. Gives why it could not.
+    fn main_menu(&mut self, st: &mut State) -> Result<(), String> {
+        let mut command = player(st, self.once);
+        command.arg("--menu").arg("--again");
+        let story = RemoteStory::start(command).map_err(|e| e.to_string())?;
+        self.replace(|game| &mut game.loading, None);
+        self.replace(|game| &mut game.story, story);
+        self.waiting.iter_mut().for_each(|w| w.answered = true);
+        self.pictures.clear();
+        self.menu_next = true;
+        self.has_menu = true;
+        Ok(())
     }
 
     /// Puts something new in the place of a story, which gets its time to
@@ -400,9 +432,10 @@ pub fn launch(st: &mut State, here: bool, once: bool) {
         false => None,
     };
     let mut command = player(st, once);
-    if let Some(label) = &from {
-        command.arg("--from").arg(label);
-    }
+    match &from {
+        Some(label) => command.arg("--from").arg(label),
+        None => command.arg("--menu"),
+    };
     let story = match RemoteStory::start(command) {
         Ok(story) => story,
         Err(e) => {
@@ -456,15 +489,20 @@ fn begin(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, here: boo
     st.content_renaming = None;
     st.pair_pick = None;
     st.audio.stop_all();
-    let view = StoryView::playing(st, st.project.file.scene.clone(), scene);
+    let first = Some(st.project.file.game.start_scene.clone())
+        .filter(|rel| !here && !rel.is_empty() && st.project.root.join(rel).is_file());
+    let view = StoryView::playing(st, st.project.file.scene.clone(), scene).starts_in(first);
     st.game = Some(Game {
         kept,
         story,
         loading: None,
+        volumes: Default::default(),
+        menu_next: false,
         pictures: Vec::new(),
         view,
         actors,
         here,
+        has_menu: !here,
         once,
         waiting: None,
         screens: Screens::new(st.project.root.clone()),
@@ -547,8 +585,17 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 if let Some(playback) = game.held.take() {
                     st.playback = playback;
                 }
+                if std::mem::take(&mut game.menu_next) {
+                    game.waiting = None;
+                    st.playback = Playback::Playing;
+                }
+                game.volumes = ui.volumes;
                 game.pictures.iter_mut().for_each(|p| p.2 = true);
-                let shown = game.view.apply(st, &stage, &game.actors, &commands);
+                // The main menu shows the scene as it is saved, characters
+                // too.
+                let none = BTreeSet::new();
+                let actors = if ui.main_menu { &none } else { &game.actors };
+                let shown = game.view.apply(st, &stage, actors, &commands);
                 game.building |= shown.changed;
                 for warning in shown.warnings {
                     if game.told.insert(warning.clone()) {
@@ -579,9 +626,19 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
             }
             Message::Event(Event::Picture { file, size }) => game.pictures.push((file, size, false)),
             Message::Event(Event::Load { file }) => game.load(st, &file),
-            Message::Event(Event::Ended { .. }) => {
+            Message::Event(Event::Ended { how, .. }) => {
+                // A story that shows nothing would start over for ever.
+                let menu = how == Ending::MainMenu || how == Ending::Over && game.has_menu && !game.menu_next;
+                if menu {
+                    match game.main_menu(st) {
+                        Ok(()) => continue,
+                        Err(e) => st.log.error(format!("The main menu could not be opened: {e}")),
+                    }
+                }
                 game.finish(st, false);
-                st.say("The story has ended");
+                if how != Ending::Quit {
+                    st.say("The story has ended");
+                }
                 return;
             }
             Message::Event(Event::Failed { error, .. }) => {
@@ -1050,6 +1107,31 @@ mod tests {
         assert!(!st.dirty());
         stop(&mut st, true);
         assert!(!st.dirty());
+    }
+
+    #[test]
+    fn the_players_volumes_lie_over_the_scenes() {
+        let mut st = state();
+        game(&mut st);
+        st.settings.game_sound = true;
+        st.doc.change_now(|scene| {
+            scene.sound.effects = 0.5;
+            scene.sound.voices = 0.5;
+        });
+        if let Some(game) = st.game.as_mut() {
+            game.volumes = rk_script::ui::Volumes {
+                music: 0.0,
+                sounds: 0.5,
+                voices: 1.0,
+            };
+        }
+        st.sync_sound();
+        let v = st.audio.volumes();
+        assert_eq!((v.effects, v.voices, v.music), (0.25, 0.5, 0.0));
+        // The editor has its own again.
+        stop(&mut st, true);
+        st.sync_sound();
+        assert_ne!(st.audio.volumes().music, 0.0);
     }
 
     #[test]

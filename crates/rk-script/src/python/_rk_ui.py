@@ -656,6 +656,48 @@ class _PreferencePlace(object):
         setattr(_store().preferences, self.name, value)
 
 
+class _MixerPlace(object):
+    """A volume, or whether it is off, of some of the player's mixers."""
+
+    def __init__(self, what, mixers):
+        self.what = what
+        self.mixers = mixers
+
+    def get(self):
+        preferences = _store().preferences
+        if self.what == "mute":
+            return all(preferences.get_mute(m) for m in self.mixers)
+        return preferences.get_volume(self.mixers[0])
+
+    def set(self, value):
+        preferences = _store().preferences
+        for mixer in self.mixers:
+            if self.what == "mute":
+                preferences.set_mute(mixer, value)
+            else:
+                preferences.set_volume(mixer, value)
+
+
+def SetMixer(mixer, volume):
+    return _Set(_MixerPlace("volume", (mixer,)), volume)
+
+
+def MixerValue(mixer):
+    return _PlaceValue(_MixerPlace("volume", (mixer,)), 1.0, style="slider")
+
+
+def _mixers(mixer):
+    return tuple(mixer) if isinstance(mixer, (list, tuple)) else (mixer,)
+
+
+def SetMute(mixer, mute):
+    return _Set(_MixerPlace("mute", _mixers(mixer)), mute)
+
+
+def ToggleMute(mixer):
+    return _Toggle(_MixerPlace("mute", _mixers(mixer)))
+
+
 class _Cycle(Action):
     def __init__(self, place, values, reverse=False, loop=True):
         self.place = place
@@ -964,11 +1006,16 @@ class Later(Action):
 
 # Preferences that are on or off, by Ren'Py's names: the field, and the
 # words for on and off.
+# By name: the field, and each value's name.
 _SWITCHES = {
-    "auto-forward": ("afm_enable", "enable", "disable"),
-    "skip": ("skip_unseen", "all", "seen"),
-    "after choices": ("skip_after_choices", "skip", "stop"),
+    "auto-forward": ("afm_enable", {"enable": True, "disable": False}),
+    "skip": ("skip_unseen", {"all": True, "seen": False}),
+    "after choices": ("skip_after_choices", {"skip": True, "stop": False}),
+    "transitions": ("transitions", {"all": 2, "some": 1, "none": 0}),
+    "display": ("fullscreen", {"fullscreen": True, "window": False, "any window": False}),
 }
+_MIXERS = {"main": "main", "music": "music", "sound": "sfx", "voice": "voice"}
+ALL_MIXERS = ("main", "music", "sfx", "voice")
 _AMOUNTS = {"text speed": ("text_cps", 200), "auto-forward time": ("afm_time", 30)}
 
 
@@ -978,16 +1025,27 @@ def Preference(name, value=None, range=None):
 
     name = name.lower()
     if name in _SWITCHES:
-        field, on, off = _SWITCHES[name]
+        field, values = _SWITCHES[name]
         if value == "toggle":
-            return _Toggle(_PreferencePlace(field))
-        if value in (on, off):
-            return _Set(_PreferencePlace(field), value == on)
+            on, *_, off = values.values()
+            return _Toggle(_PreferencePlace(field), on, off)
+        if value in values:
+            return _Set(_PreferencePlace(field), values[value])
     if name in _AMOUNTS:
         field, most = _AMOUNTS[name]
         if value is None:
             return _PlaceValue(_PreferencePlace(field), range or most, max_is_zero=True, style="slider")
         return _Set(_PreferencePlace(field), value)
+    which, _, what = name.rpartition(" ")
+    mixer = which[6:] if which.startswith("mixer ") else _MIXERS.get(which)
+    if what == "volume" and mixer:
+        return MixerValue(mixer) if value is None else SetMixer(mixer, value)
+    if what == "mute" and (mixer or which == "all"):
+        mixers = ALL_MIXERS if which == "all" else (mixer,)
+        if value == "toggle":
+            return ToggleMute(mixers)
+        if value in ("enable", "disable"):
+            return SetMute(mixers, value == "enable")
     return Later(name, value)
 
 
@@ -1010,9 +1068,9 @@ def CurrentScreenName():
 
 
 LATER = """
-    MainMenu Start Continue Quit Help Screenshot HideInterface OpenURL
-    Language Replay EndReplay RollbackToIdentifier SetMixer SetMute ToggleMute Play Stop Queue
-    PlayCharacterVoice Voice MixerValue AudioPositionValue
+    Help Screenshot HideInterface OpenURL
+    Language Replay EndReplay RollbackToIdentifier Play Stop Queue
+    PlayCharacterVoice Voice AudioPositionValue
     """.split()
 LATER_ACTIONS = {name: type(name, (Later,), {"__module__": __name__}) for name in LATER}
 globals().update(LATER_ACTIONS)
@@ -1023,7 +1081,7 @@ STORE_NAMES = dict({
         Null Solid Image Borders Frame Text Transform Color
         Action NullAction Return Jump Call Show ShowTransient Hide ToggleScreen Function If SelectedIf SensitiveIf
         InvertSelected Rollback RollForward Skip ShowMenu Preference RestartStatement Notify With AddToSet RemoveFromSet ToggleSetMembership
-        SideImage GetTooltip CurrentScreenName GamepadExists
+        SetMixer SetMute ToggleMute MixerValue SideImage GetTooltip CurrentScreenName GamepadExists
         BarValue StaticValue AnimatedValue InputValue
     """.split()
 }, **DATA_ACTIONS, **VALUES, **LATER_ACTIONS)

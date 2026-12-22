@@ -74,6 +74,11 @@ class _Context(object):
         self.saves = None
         self.slots = {}
         self.loaded = False
+        # Where the player went, once they left the game: "main menu" or
+        # "quit".
+        self.ending = None
+        # The preferences the game starts with, before the player's.
+        self.first_preferences = None
         # An action runs, not a statement.
         self.acting = False
         # What waits now: "say", "menu", "pause", "timed" (a pause with a
@@ -512,6 +517,76 @@ def _begin_interaction(kind):
     _rk_files.begin_interaction(kind)
 
 
+# The main menu, and the ways out of a game. Each game is a process of its
+# own, so going to the main menu ends this one: the host starts the next.
+
+def _keep_preferences():
+    _rk_play.keep_preferences(_context())
+
+
+def _enter_main_menu():
+    context = _context()
+    context.log.block(purge=True)
+    context.store.main_menu = True
+
+
+def _in_main_menu():
+    return bool(_context().store.__dict__.get("main_menu"))
+
+
+def _main_menu():
+    """Shows the main menu until something in it starts a game."""
+    if not has_screen("main_menu"):
+        return
+    while True:
+        call_screen("main_menu", _mode="menu")
+        block_rollback(purge=True)
+
+
+def _leave_main_menu():
+    """The story starts, with nothing of what the main menu showed."""
+
+    context = _context()
+    store = context.store
+    store.main_menu = False
+    context.menu = None
+    del context.transient[:]
+    store._stage = _rk_stage.Stage()
+    store._screens = _rk_revertable.RevertableList()
+    store._history_list = _rk_revertable.RevertableList()
+    context.log.block(purge=True)
+
+
+def jump_out_of_context(label):
+    """Starts the story at a label, from the main menu."""
+    if _in_main_menu():
+        _leave_main_menu()
+    jump(label)
+
+
+def _ending():
+    return _context().ending
+
+
+def _end(how):
+    _context().ending = how
+    raise _StopStory()
+
+
+def full_restart(transition=None, label="_invoke_main_menu", target="_main_menu", save=False):
+    """Ends the game, and goes to the main menu."""
+    _end("main menu")
+
+
+def utter_restart(keep_renderer=False):
+    _end("main menu")
+
+
+def quit(relaunch=False, status=0, save=False):
+    """Quits the game."""
+    _end("quit")
+
+
 def _set_saves(folder):
     """Where the player's saves are kept, if they are."""
     _context().saves = folder
@@ -552,7 +627,7 @@ def is_seen(ever=True):
     return _context().seen
 
 
-def _setup(root, theme, accent, tall, text_speed):
+def _setup(root, theme, accent, tall, text_speed, volumes, name, version):
     """What the host tells the story before its scripts run."""
 
     context = _context()
@@ -560,7 +635,12 @@ def _setup(root, theme, accent, tall, text_speed):
     gui = context.store.gui
     gui.project_theme = theme or "round dark"
     gui.project_accent_color = accent or "#f08d00"
-    context.store.preferences.text_cps = text_speed
+    context.store.config.name = context.store.config.window_title = name
+    context.store.config.version = version
+    preferences = context.store.preferences
+    preferences.text_cps = text_speed
+    if volumes is not None:
+        preferences.volumes.update(zip(("music", "sfx", "voice"), (v / 100.0 for v in volumes)))
     if tall:
         context.variants = ["touch", "phone", "small", "mobile"]
 
@@ -1047,6 +1127,7 @@ def save_persistent():
     if not filename:
         return
     _rk_play.begin(None)
+    _rk_play.save_preferences(context)
 
     import _rk_save
     data = _rk_save.dumps(context, context.store.__dict__["persistent"])

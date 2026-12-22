@@ -1880,6 +1880,20 @@ struct Draw<'d> {
     blink: bool,
 }
 
+/// The corners of what fills `rect`: round by half its height at most.
+fn corners(style: &Style, rect: Rect, scale: Vec2) -> CornerRadius {
+    let most = rect.size().min_elem() / 2.0;
+    let corner = |r: f32| (r * scale.y).min(most).round().clamp(0.0, 255.0) as u8;
+    style
+        .rounded
+        .map_or(CornerRadius::ZERO, |[nw, ne, se, sw]| CornerRadius {
+            nw: corner(nw),
+            ne: corner(ne),
+            sw: corner(sw),
+            se: corner(se),
+        })
+}
+
 impl Draw<'_> {
     fn group(&mut self, children: &[(Vec2, Laid)], at: Pos2, scale: Vec2) {
         for (offset, child) in children {
@@ -1904,7 +1918,8 @@ impl Draw<'_> {
         match &laid.what {
             What::Nothing => {}
             What::Fill(color) => {
-                self.painter.rect_filled(rect, 0.0, shade(*color));
+                self.painter
+                    .rect_filled(rect, corners(laid.style, rect, scale), shade(*color));
             }
             What::Text(block) => self.block(block, laid.style, at, scale),
             What::Picture(texture) => {
@@ -2006,17 +2021,7 @@ impl Draw<'_> {
 
     fn window(&mut self, window: &Window, style: &Style, at: Pos2, scale: Vec2) {
         let inner = Rect::from_min_size(at + window.inner.min.to_vec2() * scale, window.inner.size() * scale);
-        // Corners are round by half the height at most.
-        let most = inner.size().min_elem() / 2.0;
-        let corner = |r: f32| (r * scale.y).min(most).round().clamp(0.0, 255.0) as u8;
-        let corners = style
-            .rounded
-            .map_or(CornerRadius::ZERO, |[nw, ne, se, sw]| CornerRadius {
-                nw: corner(nw),
-                ne: corner(ne),
-                sw: corner(sw),
-                se: corner(se),
-            });
+        let corners = corners(style, inner, scale);
         if let Some((x, y, color)) = style.shadow {
             let shadow = inner.translate(Vec2::new(x, y) * scale);
             self.painter.rect_filled(shadow, corners, shade(color));

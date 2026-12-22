@@ -30,6 +30,77 @@ class Preferences(object):
         self.afm_time = 15
         self.skip_unseen = False
         self.skip_after_choices = False
+        # Whether transitions show: 2 all of them, 0 none.
+        self.transitions = 2
+        self.fullscreen = False
+        # By mixer, from 0 to 1. "main" is over the others.
+        self.volumes = {"main": 1.0, "music": 1.0, "sfx": 1.0, "voice": 1.0}
+        self.mute = {}
+
+    def get_volume(self, mixer):
+        return self.volumes.get(mixer, 1.0)
+
+    get_mixer = get_volume
+
+    def set_volume(self, mixer, volume):
+        self.volumes[mixer] = max(0.0, min(1.0, float(volume)))
+
+    set_mixer = set_volume
+
+    def get_mute(self, mixer):
+        return self.mute.get(mixer, False)
+
+    def set_mute(self, mixer, mute):
+        self.mute[mixer] = bool(mute)
+
+    def volume(self, mixer):
+        """How loud a mixer plays."""
+        return 0.0 if self.get_mute(mixer) or self.get_mute("main") else (
+            self.get_volume(mixer) * self.get_volume("main"))
+
+
+# What the player's choices are kept for. Going on by itself is on for one
+# play only.
+KEPT = ("text_cps", "afm_time", "skip_unseen", "skip_after_choices", "transitions", "fullscreen", "volumes", "mute")
+
+
+def _values(preferences):
+    """The kept preferences, with each mixer's on its own."""
+
+    values = {}
+    for name in KEPT:
+        value = getattr(preferences, name)
+        if isinstance(value, dict):
+            values.update(((name, mixer), v) for mixer, v in value.items())
+        else:
+            values[name, None] = value
+    return values
+
+
+def keep_preferences(context):
+    """What the player chose before goes over what the game starts with."""
+
+    preferences = context.store.preferences
+    context.first_preferences = _values(preferences)
+    for name, mixer, value in context.store.persistent._preferences or ():
+        if name not in KEPT:
+            continue
+        if mixer is not None:
+            getattr(preferences, name)[mixer] = value
+        else:
+            setattr(preferences, name, value)
+
+
+def save_preferences(context):
+    """Keeps what differs from what the game starts with, so that a new
+    version of the game may start with something else."""
+
+    if context.first_preferences is None:
+        return
+    first = context.first_preferences
+    changed = [(name, mixer, value) for (name, mixer), value in _values(context.store.preferences).items()
+               if first.get((name, mixer), False if name == "mute" else None) != value]
+    context.store.persistent._preferences = changed
 
 
 # Seconds a skipped line shows, and what every line counts as on top of its

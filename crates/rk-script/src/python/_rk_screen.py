@@ -348,6 +348,7 @@ BAR = {
     "rounded": _corners, "thumb_offset": _number, "fore_gutter": _number, "aft_gutter": _number,
     "bar_vertical": _flag, "bar_invert": _flag, "unscrollable": lambda v: None if v is None else str(v),
 }
+SOLID = {"rounded": _corners}
 WINDOW_PARTS = ("background", "foreground", "child")
 BAR_PARTS = ("fore_bar", "aft_bar", "thumb")
 
@@ -373,7 +374,7 @@ def shown_node(value, state):
 
     kind, children = value._kind(_find_file, state)
     values = _rk_ui.settled(value, state)
-    groups = (PLACE, TEXT) if kind["is"] == "text" else (PLACE,)
+    groups = {"text": (PLACE, TEXT), "solid": (PLACE, SOLID)}.get(kind["is"], (PLACE,))
     node = {"kind": kind, "style": style_json(values.get, state, groups)}
     if children:
         node["children"] = [shown_node(c, state) for c in children]
@@ -1048,7 +1049,8 @@ def build(context):
     actions = []
     screens = []
     overlay = []
-    for name in dict.fromkeys(getattr(context.store.config, "overlay_screens", ())):
+    main_menu = context.store.__dict__.get("main_menu")
+    for name in () if main_menu else dict.fromkeys(getattr(context.store.config, "overlay_screens", ())):
         # A project with a GUI of its own has its own overlays too.
         ours = context.own_gui and has_screen(name) and find(name).builtin
         if context.menu is None and get_screen(name) is None and has_screen(name) and not ours:
@@ -1069,7 +1071,10 @@ def build(context):
     context.actions = actions
     config = context.store.config
     size = [float(config.screen_width), float(config.screen_height)]
-    return json.dumps({"size": size, "screens": screens, "keys": keys, "menu": held()},
+    volume = context.store.preferences.volume
+    return json.dumps({"size": size, "screens": screens, "keys": keys, "menu": held(),
+                       "main_menu": bool(context.store.__dict__.get("main_menu")),
+                       "volumes": {"music": volume("music"), "sounds": volume("sfx"), "voices": volume("voice")}},
                       allow_nan=False)
 
 
@@ -1085,6 +1090,8 @@ def keymap(context):
 
     if context.menu is not None:
         return [("game_menu", _rk_ui.Return())]
+    if context.store.__dict__.get("main_menu"):
+        return []
     skip = _rk_ui.Skip()
     files = sys.modules["_rk_files"]
     has = getattr(context.store.config, "has_quicksave", True)
@@ -1142,7 +1149,7 @@ CONFIG = {
     "intra_transition": None, "after_load_transition": None, "end_game_transition": None,
     "sample_sound": None, "sample_voice": None, "main_menu_music": None, "has_autosave": True,
     "has_quicksave": True, "check_conflicting_properties": False, "say_layer": "screens",
-    "choice_layer": "screens", "renpy_base": "", "allow_skipping": True, "save": True, "autosave_on_choice": True,
+    "choice_layer": "screens", "renpy_base": "", "allow_skipping": True, "save": True, "autosave_on_choice": True, "autosave_on_quit": True,
     "autosave_slots": 10, "quicksave_slots": 10, "linear_saves_page_size": None, "file_slotname_callback": None,
 }
 CONFIG_LISTS = ("overlay_screens", "character_id_prefixes", "always_shown_screens", "context_clear_layers",

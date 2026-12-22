@@ -774,6 +774,9 @@ impl State {
         };
         let mut sound = self.doc.scene().sound;
         sound.play &= game.is_none() || self.settings.game_sound;
+        if let Some(game) = &self.game {
+            game.loud(&mut sound);
+        }
         let (was_run, was_sound) = self.audio_seen;
         if Some(sound) != was_sound {
             self.audio.set_enabled(sound.play);

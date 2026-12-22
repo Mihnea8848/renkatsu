@@ -89,9 +89,22 @@ define gui.quick_icon_size = 34 if gui.small else 26 if gui.boxed else 27
 ## Its distance from the bottom of the screen, where it is not in the text box.
 define gui.quick_bottom = 30 if gui.small else 18
 
+## The main menu ##############################################################
+
+## A picture or a colour in place of the scene the game starts in.
+define gui.main_menu_background = None
+
+## Whether it shows the game's name, and how large.
+define gui.show_name = True
+define gui.title_text_size = 92 if gui.boxed else 100
+
+## Where its buttons are: their left edge in a boxed look, their middle in a
+## round one.
+define gui.main_menu_xpos = 120 if gui.boxed else 1540
+
 ## The game menu ##############################################################
 
-## The history and the saves are its pages.
+## The history, the saves and the settings are its pages.
 define gui.game_menu_width = 1500 if gui.boxed else 1540
 define gui.game_menu_height = (1300 if gui.small else 754) if gui.boxed else (1240 if gui.small else 840)
 define gui.game_menu_radius = 4 if gui.boxed else 36

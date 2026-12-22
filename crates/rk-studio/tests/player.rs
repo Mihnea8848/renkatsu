@@ -206,3 +206,27 @@ fn a_save_goes_on_in_a_player_of_its_own() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn a_game_opens_with_its_main_menu() {
+    let root = project(
+        "menu",
+        &format!("label splashscreen:\n    \"Splash.\"\n    return\n{STORY}"),
+    );
+    let args = ["--host", "--trust-once", "--menu"];
+    let opens = |args: &[&str]| {
+        let story = RemoteStory::start(player(&root, args)).unwrap();
+        match story.next_message() {
+            Some(Message::Event(Event::Interact { interaction, ui, .. })) => {
+                (matches!(interaction, Interaction::Screen { .. }), ui)
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(!opens(&args).0);
+    let (menu, ui) = opens(&[&args[..], &["--again"]].concat());
+    assert!(menu && ui.main_menu);
+    // The project's name and volumes.
+    assert_eq!(ui.texts()[0], "P");
+    assert_eq!((ui.volumes.music, ui.volumes.voices), (0.8, 1.0));
+}

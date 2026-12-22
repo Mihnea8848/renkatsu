@@ -358,11 +358,11 @@ class Layout(object):
     """`layout`: the questions, which a project may put in its own words."""
 
     ARE_YOU_SURE = "Are you sure?"
-    DELETE_SAVE = "Delete this save?\nThis cannot be undone."
-    OVERWRITE_SAVE = "Overwrite this save?"
-    LOADING = "Load this save?\nUnsaved progress will be lost."
-    QUIT = "Quit the game?\nUnsaved progress will be lost."
-    MAIN_MENU = "Return to the main menu?\nUnsaved progress will be lost."
+    DELETE_SAVE = "Are you sure you want to delete this save?"
+    OVERWRITE_SAVE = "Are you sure you want to overwrite this save?"
+    LOADING = "Are you sure you want to load this save?\nUnsaved progress will be lost."
+    QUIT = "Are you sure you want to quit?\nUnsaved progress will be lost."
+    MAIN_MENU = "Are you sure you want to return to the main menu?\nUnsaved progress will be lost."
 
     @staticmethod
     def yesno_screen(message, yes=None, no=None):
@@ -410,6 +410,75 @@ class Confirm(Action):
 
 
 # Actions.
+
+class Start(Action):
+    """Starts the story, from the main menu."""
+
+    def __init__(self, label="start"):
+        self.label = label
+
+    def __call__(self):
+        _renpy().jump_out_of_context(self.label)
+
+
+class Continue(Action):
+    """Loads the newest save."""
+
+    def __init__(self, regexp=r"[^_]", confirm=True):
+        self.regexp = regexp
+        self.confirm = confirm
+
+    def __call__(self):
+        newest = newest_slot(self.regexp)
+        if newest is None:
+            return None
+        if self.confirm and not _in_main_menu():
+            return ask(_store().layout.LOADING, Continue(self.regexp, False))
+        return load(newest)
+
+    def get_sensitive(self):
+        return not _store().__dict__.get("_in_replay") and newest_slot(self.regexp) is not None
+
+
+class _Leave(Action):
+    """Leaves the game, which is saved first, so that nothing is lost by
+    mistake."""
+
+    message = None
+
+    def ask(self):
+        if _config("autosave_on_quit"):
+            force_autosave()
+        return ask(getattr(_store().layout, self.message), type(self)(False))
+
+
+class MainMenu(_Leave):
+    message = "MAIN_MENU"
+
+    def __init__(self, confirm=True, save=True):
+        self.confirm = confirm
+
+    def __call__(self):
+        return self.ask() if self.confirm else _renpy().full_restart()
+
+    def get_sensitive(self):
+        return not _in_main_menu()
+
+
+class Quit(_Leave):
+    message = "QUIT"
+
+    def __init__(self, confirm=None):
+        self.confirm = confirm
+
+    def __call__(self):
+        confirm = not _in_main_menu() if self.confirm is None else self.confirm
+        return self.ask() if confirm else _renpy().quit()
+
+
+def _in_main_menu():
+    return bool(_store().__dict__.get("main_menu"))
+
 
 class _OfSlot(Action):
     """An action on a slot, looked up when it is needed."""
@@ -488,7 +557,7 @@ def FileAction(name, page=None, **kwargs):
     return kind(name, page=page, **kwargs)
 
 
-def QuickSave(message="Game saved", newest=False):
+def QuickSave(message="Progress saved", newest=False):
     return FileSave(1, page="quick", confirm=False, cycle=True, newest=newest, action=_rk_ui.Notify(message))
 
 
@@ -591,7 +660,7 @@ class FilePageNameInputValue(_rk_ui.InputValue):
 STORE_NAMES = {name: globals()[name] for name in """
     FileCurrentPage FilePageName FileCurrentPageName FileUsedSlots FileLoadable FileScreenshot FileTime FileJson
     FileSaveName FileNewest FileSlotName FileSave FileLoad FileDelete FileAction FilePage FilePageNext
-    FilePagePrevious FilePageNameInputValue QuickSave QuickLoad Confirm layout
+    FilePagePrevious FilePageNameInputValue QuickSave QuickLoad Confirm layout Start Continue MainMenu Quit
     """.split()}
 STORE_NAMES["save_name"] = ""
 STORE_NAMES["_autosave"] = True

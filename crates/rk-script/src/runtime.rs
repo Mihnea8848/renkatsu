@@ -12,7 +12,8 @@
 //! - At the start, `python early` blocks run in file order, then every
 //!   init block by priority (files in name order, then reading order),
 //!   then the `default` statements, in that order.
-//! - A new game calls `splashscreen` if there is one, then runs `start`.
+//! - A new game calls `splashscreen` if there is one, shows the main menu
+//!   if the host asks for it ([`Opening`]), then runs `start`.
 //! - `call` keeps where to return to, and starts a new dynamic scope, so
 //!   label parameters and `renpy.dynamic` values go back on return.
 //! - A `return` with no call to return to ends the game.
@@ -160,10 +161,35 @@ pub enum Event {
     /// tell the player.
     /// The host shows the next interaction's `stage` at once.
     Loaded { fallback: LoadFallback },
-    /// The game ended.
-    Ended { commands: Vec<Command> },
+    /// The game ended, and how.
+    Ended { commands: Vec<Command>, how: Ending },
     /// An error in the script stopped the story.
     Failed { commands: Vec<Command>, error: PyFailure },
+}
+
+/// How a game ended.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Ending {
+    /// The story is over. A game with a main menu goes back to it.
+    #[default]
+    Over,
+    /// The player goes to the main menu: the host starts a new story at
+    /// [`Opening::MainMenu`].
+    MainMenu,
+    /// The player quits.
+    Quit,
+}
+
+/// What a new game opens with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Opening {
+    /// The splash screen, if there is one, then the story: no main menu.
+    #[default]
+    Story,
+    /// The splash screen, then the main menu, as the player starts the game.
+    Game,
+    /// The main menu, as the player comes back to it.
+    MainMenu,
 }
 
 /// The host's answer to an interaction.
@@ -239,6 +265,15 @@ pub struct StoryOptions {
     /// Letters a second at which lines show, until the player or the
     /// script choose. 0 shows them whole.
     pub text_speed: u32,
+    /// The volumes of music, sounds and voices, in percent, until the player
+    /// chooses. None is all of them full.
+    pub volumes: Option<[u32; 3]>,
+    /// The game's name and version, for `config.name` and `config.version`.
+    pub name: String,
+    pub version: String,
+    /// What a new game opens with. One that starts at `from` opens with
+    /// nothing.
+    pub opening: Opening,
 }
 
 /// How a story starts.
@@ -743,13 +778,15 @@ fn story_thread(
         styles: Vec::new(),
         init_phase: false,
         from: options.from,
+        opening: options.opening,
     };
     let persistent = options.persistent.as_ref().map(|p| p.to_string_lossy().into_owned());
     let saves = options.saves.as_ref().map(|p| p.to_string_lossy().into_owned());
     let scenes: Vec<String> = options.scenes.iter().cloned().collect();
     let root = options.root.as_ref().map(|p| p.to_string_lossy().into_owned());
     let (theme, accent, touch) = (options.theme.clone(), options.accent.clone(), options.small_touch);
-    let speed = options.text_speed;
+    let (speed, volumes) = (options.text_speed, options.volumes);
+    let (name, version) = (options.name.clone(), options.version.clone());
     let printing = match options.print_to_stderr {
         true => runner.renpy_call("_print_to_stderr", vec![]),
         false => Ok(()),
@@ -758,7 +795,11 @@ fn story_thread(
         .and_then(|()| runner.renpy_call("_load_persistent", vec![persistent]))
         .and_then(|()| runner.renpy_call("_set_saves", vec![saves]))
         .and_then(|()| runner.renpy_call_with("_set_scenes", |py| PyTuple::new(py, [scenes])))
-        .and_then(|()| runner.renpy_call_with("_setup", |py| (root, theme, accent, touch, speed).into_pyobject(py)))
+        .and_then(|()| {
+            runner.renpy_call_with("_setup", |py| {
+                (root, theme, accent, touch, speed, volumes, name, version).into_pyobject(py)
+            })
+        })
         .and_then(|()| runner.builtin())
         .and_then(|()| runner.init())
         .and_then(|()| runner.styles())
@@ -771,9 +812,12 @@ fn story_thread(
     let result = result.and(saved);
     let commands = take_commands();
     let event = match result {
-        Ok(()) => Some(Event::Ended { commands }),
+        Ok(()) => Some(Event::Ended {
+            commands,
+            how: Ending::Over,
+        }),
         Err(PyError::Failure(error)) => Some(Event::Failed { commands, error }),
-        Err(PyError::Stop) => None,
+        Err(PyError::Stop) => runner.ending().map(|how| Event::Ended { commands, how }),
         // `run` handles these.
         Err(e @ (PyError::Jump(_) | PyError::Call { .. } | PyError::Rollback { .. })) => {
             let error = PyFailure {
@@ -808,6 +852,7 @@ struct Runner {
     init_phase: bool,
     /// The label a new game starts at in place of `start`.
     from: Option<String>,
+    opening: Opening,
 }
 
 fn failure_at(script: &Script, id: NodeId, message: String) -> PyError {
@@ -1017,6 +1062,7 @@ impl Runner {
         })
         .ok();
         self.defaults(false)?;
+        self.renpy_call("_keep_preferences", vec![])?;
         let first = match script.label("after_load") {
             Some(after) => {
                 self.stack.push(Frame {
@@ -1044,15 +1090,74 @@ impl Runner {
                 traceback: String::new(),
             }));
         };
-        let first = match script.label("splashscreen").filter(|_| from.is_none()) {
-            Some(splash) => {
-                self.stack.push(Frame { return_to: Some(start) });
-                self.renpy_call0("_push_dynamic", splash)?;
-                splash
-            }
-            None => start,
+        self.renpy_call("_keep_preferences", vec![])?;
+        let opening = match from {
+            Some(_) => return self.run(start),
+            None => self.opening,
         };
-        self.run(first)
+        let splash = script.label("splashscreen").filter(|_| opening != Opening::MainMenu);
+        if let Opening::Story = opening {
+            let first = match splash {
+                Some(splash) => {
+                    self.stack.push(Frame { return_to: Some(start) });
+                    self.renpy_call0("_push_dynamic", splash)?;
+                    splash
+                }
+                None => start,
+            };
+            return self.run(first);
+        }
+        if let Some(splash) = splash {
+            self.part(splash)?;
+        }
+        self.renpy_call("_enter_main_menu", vec![])?;
+        if let Some(before) = script.label("before_main_menu") {
+            self.part(before)?;
+        }
+        let start = match script.label("main_menu") {
+            // It returns to start the story, or jumps to where that starts.
+            Some(label) => {
+                self.part(label)?;
+                if !self.in_main_menu()? {
+                    return Ok(());
+                }
+                start
+            }
+            None => {
+                self.begin(start)?;
+                match self.renpy_call0("_main_menu", start) {
+                    Ok(()) => start,
+                    Err(PyError::Jump(label)) => self.lookup(&label, start)?,
+                    Err(e) => return Err(e),
+                }
+            }
+        };
+        self.renpy_call("_leave_main_menu", vec![])?;
+        self.run(start)
+    }
+
+    /// Runs a label to its return, before the story starts.
+    fn part(&mut self, label: NodeId) -> Result<(), PyError> {
+        self.stack.push(Frame { return_to: None });
+        self.renpy_call0("_push_dynamic", label)?;
+        self.run(label)
+    }
+
+    fn in_main_menu(&self) -> Result<bool, PyError> {
+        self.rt.with("", 0, |py| {
+            self.rt.renpy(py)?.getattr("_in_main_menu")?.call0()?.is_truthy()
+        })
+    }
+
+    /// Where the player went, if it is they who stopped the story.
+    fn ending(&self) -> Option<Ending> {
+        let ending: Result<Option<String>, PyError> = self
+            .rt
+            .with("", 0, |py| self.rt.renpy(py)?.getattr("_ending")?.call0()?.extract());
+        match ending.ok()??.as_str() {
+            "main menu" => Some(Ending::MainMenu),
+            _ => Some(Ending::Quit),
+        }
     }
 
     /// Calls a function of the `renpy` module, outside any statement.

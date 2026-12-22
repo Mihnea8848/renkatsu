@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use rk_script::{Event, Interaction, Message, Registry, Reply, Script, Story, StoryOptions, TrustList, Trusted};
+use rk_script::{
+    Event, Interaction, Message, Opening, Registry, Reply, Script, Story, StoryOptions, TrustList, Trusted,
+};
 
 use crate::project::Project;
 
@@ -49,6 +51,12 @@ struct Cli {
     /// The folder of the player's saves, with `persistent` among them.
     #[arg(long, value_name = "DIR")]
     saves: Option<PathBuf>,
+    /// Begin with the main menu, which starts the story.
+    #[arg(long, conflicts_with_all = ["from", "load"])]
+    menu: bool,
+    /// The splash screen was seen: begin with the main menu right away.
+    #[arg(long, requires = "menu")]
+    again: bool,
     /// Go on from this save.
     #[arg(long, value_name = "FILE", conflicts_with = "from")]
     load: Option<PathBuf>,
@@ -140,6 +148,14 @@ fn start(cli: &Cli) -> Result<Story> {
         accent: Some(project.file.game.accent.clone()),
         small_touch: cli.small,
         text_speed: project.file.game.text_speed,
+        volumes: Some(project.file.game.volumes),
+        name: project.file.name.clone(),
+        version: project.file.game.version.clone(),
+        opening: match (cli.menu, cli.again) {
+            (false, _) => Opening::Story,
+            (true, false) => Opening::Game,
+            (true, true) => Opening::MainMenu,
+        },
     };
     let script = std::sync::Arc::new(script);
     match &cli.load {

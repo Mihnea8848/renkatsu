@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rk_script::ui::{Kind, Length, Node, Ui};
-use rk_script::{gui, Advance, Event, Interaction, Registry, Reply, Script, Story, StoryOptions, Trusted};
+use rk_script::{
+    gui, Advance, Ending, Event, Interaction, Opening, Registry, Reply, Script, Story, StoryOptions, Trusted,
+};
 
 /// A story, and the interaction it waits in.
 struct Playing {
@@ -20,6 +22,7 @@ struct Playing {
     /// The pictures asked for, and the save to load.
     pictures: Vec<PathBuf>,
     loads: Option<PathBuf>,
+    scene: Option<String>,
 }
 
 impl Playing {
@@ -42,6 +45,7 @@ impl Playing {
             advance: None,
             pictures: Vec::new(),
             loads: None,
+            scene: None,
         };
         playing.next();
         playing
@@ -55,8 +59,10 @@ impl Playing {
                     ui,
                     again,
                     advance,
+                    stage,
                     ..
                 }) => {
+                    self.scene = stage.scene.clone();
                     self.interaction = interaction;
                     self.ui = *ui;
                     self.again = again;
@@ -678,7 +684,9 @@ fn the_history_holds_the_game() {
             "Two.",
             "History",
             "Save",
-            "Load"
+            "Load",
+            "Settings",
+            "Main menu"
         ]
     );
     // A click beside it does nothing to the game.
@@ -869,7 +877,7 @@ fn saving_over_a_save_and_deleting_it_ask_first() {
 
     std::fs::write(dir.join("1-1.png"), "a picture").unwrap();
     p.quick("trash");
-    assert!(p.ui.texts().contains(&"Delete this save?\nThis cannot be undone."));
+    assert!(p.ui.texts().contains(&"Are you sure you want to delete this save?"));
     p.click("Yes");
     assert!(!dir.join("1-1.rksave").exists() && !dir.join("1-1.png").exists());
     // Other pages have slots of their own, and the page stays.
@@ -887,7 +895,7 @@ fn the_game_saves_itself_at_choices_and_by_a_key() {
     let mut p = Playing::with(SAVED, options.clone());
     p.key("K_F5");
     assert!(dir.join("quick-1.rksave").is_file());
-    assert!(p.ui.texts().contains(&"Game saved"));
+    assert!(p.ui.texts().contains(&"Progress saved"));
     p.reply(Reply::Continue);
     p.key("K_F5");
     assert!(dir.join("quick-2.rksave").is_file());
@@ -932,4 +940,207 @@ fn a_game_with_no_place_for_saves_makes_none() {
     let mut p = Playing::start(SAVED);
     p.quick("floppy-disk");
     assert_eq!(p.slots(), [None; 6]);
+}
+
+const MENU: &str = "define e = Character(\"Eileen\")\ndefault met = 1\nlabel start:\n    e \"One.\"\n    \
+                    $ met = 2\n    e \"Two.\"\n    e \"Three.\"\n    return\n";
+
+/// The player's game: with its main menu, and a name.
+fn game(options: &StoryOptions) -> StoryOptions {
+    StoryOptions {
+        opening: Opening::Game,
+        name: "Shrine Days".into(),
+        ..options.clone()
+    }
+}
+
+impl Playing {
+    /// How the game ended.
+    fn end(&mut self) -> Ending {
+        loop {
+            match self.story.next_event() {
+                Some(Event::Ended { how, .. }) => return how,
+                Some(Event::Picture { .. }) => {}
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn a_game_begins_with_its_main_menu() {
+    let (dir, options) = saving("main");
+    let source = format!("{MENU}label splashscreen:\n    \"A splash.\"\n    return\n");
+    let mut p = Playing::with(&source, game(&options));
+    assert_eq!(p.ui.texts()[0], "A splash.");
+    assert!(!p.ui.main_menu);
+    p.reply(Reply::Continue);
+    assert!(p.ui.main_menu && !p.ui.menu && p.ui.keys.is_empty());
+    assert_eq!(p.screens(), ["main_menu"]);
+    assert_eq!(p.ui.texts(), ["Shrine Days", "New game", "Load", "Settings", "Quit"]);
+    // A click beside the buttons does nothing.
+    p.reply(Reply::Continue);
+    assert_eq!(p.screens(), ["main_menu"]);
+    // The pages over it have no game to go back to.
+    p.click("Load");
+    assert!(p.ui.main_menu && p.ui.menu);
+    assert!(!p.ui.texts().contains(&"History") && !p.ui.texts().contains(&"Main menu"));
+    p.key("game_menu");
+    assert_eq!(p.screens(), ["main_menu"]);
+
+    p.click("New game");
+    assert_eq!((p.ui.texts()[1], p.ui.main_menu), ("One.", false));
+    // Nothing to go back to before the first line.
+    p.reply(Reply::Rollback);
+    assert_eq!(p.ui.texts()[1], "One.");
+    p.reply(Reply::Continue);
+    p.quick("floppy-disk");
+    p.click("Main menu");
+    assert!(p
+        .ui
+        .texts()
+        .contains(&"Are you sure you want to return to the main menu?\nUnsaved progress will be lost."));
+    p.click("No");
+    assert_eq!(p.screens(), ["save"]);
+    p.click("Main menu");
+    let yes = p.button("Yes").unwrap();
+    p.story.reply(Reply::Act {
+        action: yes,
+        value: None,
+    });
+    assert_eq!(p.end(), Ending::MainMenu);
+    assert!(dir.join("auto-1.rksave").is_file());
+
+    // Back there, without the splash screen: the game goes on from where
+    // it was left.
+    let mut p = Playing::with(
+        &source,
+        StoryOptions {
+            opening: Opening::MainMenu,
+            ..game(&options)
+        },
+    );
+    assert_eq!(p.ui.texts()[..3], ["Shrine Days", "Continue", "New game"]);
+    p.click("Continue");
+    let file = p.loads.take().expect("nothing loads");
+    let mut q = Playing::load(&source, &file, options);
+    assert_eq!(q.ui.texts()[1], "Two.");
+    q.reply(Reply::Continue);
+    q.story.reply(Reply::Continue);
+    assert_eq!(q.end(), Ending::Over);
+
+    let quit = p.button("Quit").unwrap();
+    p.story.reply(Reply::Act {
+        action: quit,
+        value: None,
+    });
+    assert_eq!(p.end(), Ending::Quit);
+}
+
+#[test]
+fn a_script_has_its_own_way_in() {
+    // What `before_main_menu` shows is not the story's.
+    let before = format!("{MENU}label before_main_menu:\n    scene hall\n    return\n");
+    let options = StoryOptions {
+        scenes: ["hall".to_owned()].into(),
+        ..game(&StoryOptions::default())
+    };
+    let mut p = Playing::with(&before, options.clone());
+    assert_eq!((p.screens(), p.scene.as_deref()), (vec!["main_menu"], Some("hall")));
+    p.click("New game");
+    assert_eq!(p.scene, None);
+
+    // One that returns goes right to the story, and one of its own starts
+    // it.
+    let none = format!("{MENU}label main_menu:\n    return\n");
+    let mut p = Playing::with(&none, options.clone());
+    assert_eq!((p.ui.texts()[1], p.ui.main_menu), ("One.", false));
+    p.reply(Reply::Continue);
+    p.reply(Reply::Continue);
+    p.story.reply(Reply::Continue);
+    assert_eq!(p.end(), Ending::Over);
+    let own = format!(
+        "{MENU}screen title():\n    textbutton \"Go\" action Start()\nlabel main_menu:\n    call screen title\n"
+    );
+    let mut p = Playing::with(&own, options.clone());
+    assert!(p.ui.main_menu);
+    p.click("Go");
+    assert_eq!((p.ui.texts()[1], p.ui.main_menu), ("One.", false));
+    p.reply(Reply::Continue);
+    p.reply(Reply::Continue);
+    p.story.reply(Reply::Continue);
+    assert_eq!(p.end(), Ending::Over);
+
+    let quits = "label start:\n    \"Hi.\"\n    $ renpy.quit()\n    \"Never.\"\n";
+    let mut p = Playing::with(quits, StoryOptions::default());
+    p.story.reply(Reply::Continue);
+    assert_eq!(p.end(), Ending::Quit);
+}
+
+impl Playing {
+    /// The bars on show: what each is at, and what changes it.
+    fn bars(&self) -> Vec<(f64, usize)> {
+        let mut nodes = Vec::new();
+        for s in &self.ui.screens {
+            s.children.iter().for_each(|n| walk(n, &mut nodes));
+        }
+        let bar = |n: &&Node| match n.kind {
+            Kind::Bar { value, range, action } => Some((value / range, action?)),
+            _ => None,
+        };
+        nodes.iter().filter_map(bar).collect()
+    }
+}
+
+#[test]
+fn the_players_settings_are_kept() {
+    let (_, mut options) = saving("settings");
+    options.persistent = Some(options.saves.as_ref().unwrap().join("persistent"));
+    options.volumes = Some([80, 60, 100]);
+    options.text_speed = 40;
+    let mut p = Playing::with(MENU, options.clone());
+    let v = p.ui.volumes;
+    assert_eq!((v.music, v.sounds, v.voices), (0.8, 0.6, 1.0));
+    p.quick("gear-six");
+    assert_eq!((p.screens(), p.bars().len()), (vec!["preferences"], 5));
+    // The round look's knobs are round.
+    let round = |n: &Node| {
+        n.style
+            .thumb
+            .as_ref()
+            .is_some_and(|t| t.style.rounded == Some([15.0; 4]))
+    };
+    assert!(find(&p.ui, &round).is_some());
+    let (music, action) = p.bars()[0];
+    assert!((music - 0.8).abs() < 1e-6);
+    p.act(action, Some("0.25"));
+    assert_eq!(p.ui.volumes.music, 0.25);
+    let speed = p.bars()[3].1;
+    p.act(speed, Some("200"));
+    p.click("Skip unread text");
+    p.key("game_menu");
+    // At once, and whatever it shows next.
+    let slow = |p: &Playing| {
+        find(
+            &p.ui,
+            &|n| matches!(n.kind, Kind::Text { slow: Some(s), .. } if s > 0.0),
+        )
+        .is_some()
+    };
+    assert!(!slow(&p));
+    p.reply(Reply::Continue);
+    p.reply(Reply::Continue);
+    p.story.reply(Reply::Continue);
+    assert_eq!(p.end(), Ending::Over);
+
+    // The next time, with other volumes to begin with: what the player
+    // chose stays, and the rest follows the project.
+    options.volumes = Some([50, 50, 50]);
+    let p = Playing::with(MENU, options.clone());
+    let v = p.ui.volumes;
+    assert_eq!((v.music, v.sounds, v.voices), (0.25, 0.5, 0.5));
+    assert!(!slow(&p));
+    let muted = format!("{MENU}label splashscreen:\n    $ preferences.set_mute(\"voice\", True)\n    return\n");
+    let p = Playing::with(&muted, options);
+    assert_eq!((p.ui.volumes.voices, p.ui.volumes.sounds), (0.0, 0.5));
 }

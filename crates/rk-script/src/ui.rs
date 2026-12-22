@@ -21,6 +21,29 @@ pub struct Ui {
     pub keys: Vec<KeyAction>,
     /// The game menu is open: the game is held behind it.
     pub menu: bool,
+    /// The main menu, or a page over it: the story has not begun.
+    pub main_menu: bool,
+    /// How loud the player wants the game.
+    pub volumes: Volumes,
+}
+
+/// The player's volumes, from 0 to 1.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Volumes {
+    pub music: f32,
+    pub sounds: f32,
+    pub voices: f32,
+}
+
+impl Default for Volumes {
+    fn default() -> Volumes {
+        Volumes {
+            music: 1.0,
+            sounds: 1.0,
+            voices: 1.0,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
