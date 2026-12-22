@@ -90,6 +90,12 @@ pub fn known() -> Vec<Known> {
     parse(include_str!("../packages.toml")).expect("the list of packages in the app is valid")
 }
 
+/// The content built into Renkatsu, as the release workflow fetches it
+/// to put it into the app's downloads. Empty until one is uploaded.
+pub fn builtin() -> Vec<Known> {
+    parse(include_str!("../builtin.toml")).expect("the list of built-in content is valid")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +112,20 @@ mod tests {
         // A release file on GitHub stays under 2 GB.
         assert!(starter.parts.iter().all(|p| p.size < 2_000_000_000));
         assert!(starter.parts.iter().all(|p| p.url.starts_with("https://github.com/")));
+    }
+
+    #[test]
+    fn the_built_in_content_is_named_and_fits_a_release() {
+        let content = builtin();
+        let koikatsu = content
+            .iter()
+            .find(|p| p.id == rk_core::BUILTIN_KOIKATSU)
+            .expect("the built-in Koikatsu content is listed");
+        assert!(koikatsu.parts.iter().all(|p| p.size < 2_000_000_000));
+        assert!(koikatsu.parts.iter().all(|p| p.url.starts_with("https://github.com/")));
+        // Starter Content is something else: the built-in content is never
+        // offered as a package to download.
+        assert!(known().iter().all(|k| k.id != koikatsu.id));
     }
 
     #[test]

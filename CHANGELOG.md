@@ -4,6 +4,22 @@ Each section is also the text of the matching GitHub release.
 
 ## Unreleased
 
+### Characters built in
+
+Koikatsu's vanilla character content, the bodies, faces, hair, clothes and accessories, now comes with Renkatsu, so characters are built without the game and without a separate download. Starter Content: Characters & Clothing holds only the game's default characters as cards, 11 MB in place of 800 MB. A chosen Koikatsu folder is still read first, with its mods and maps. Updates download only the programs, and the content only when it changes. The Linux installer unpacks its files one at a time and no longer reads itself into memory. The portable Linux archive's `install.sh` now installs into `~/.local/share/renkatsu/app` like the installer, with links in `~/.local/bin`.
+
+### Smaller downloads
+
+Packages are packed as small as they can be: every file with xz at its highest setting, side by side, so a package unpacks on all cores. Unity bundles travel with their data stored plain, which packs several times smaller than the LZ4 the games ship them in, and are installed in LZ4HC blocks, which stay small on disk and load fast; each bundle is checked to hold the same objects in both forms. A package in parts is read in place, without joining the parts first. Older packages still install. Renkatsu's downloads now also carry AiComi's base-game character content, ready for AiComi cards; together with Koikatsu's it is 1.3 GB packed and 2.3 GB unpacked, and the installers unpack it.
+
+### Stories in their own process
+
+A second program, `renkatsu-player`, runs a project's story in a process of its own, so every run starts with a fresh Python and a script that crashes can not take the studio down. `renkatsu-player --headless --project FOLDER` tells each line with no window, and `--until LABEL` stops at a label. A project's Python runs only if it is trusted, or with `--trust-once`.
+
+## 0.4.3 - 2026-12-17
+
+Renkatsu 0.4.3 lets a project hold many scenes, marks the places a game uses with Flags, adds Project Settings and templates, and lays the groundwork for story scripts.
+
 ### Many scenes in a project
 
 A project now holds many scenes. The open scene's name at the start of the viewport's header row lists them, and so does File, Open scene. In Content, New scene makes one in the open folder, a double-click or Open opens it, and Delete asks first. Scene tiles show the picture of their map. The project opens with the scene that was open last. When a scene is renamed, moved, copied or deleted in Content, its Timeline goes with it, and the open scene cannot be deleted.
@@ -26,19 +42,22 @@ The engine for story scripts is in place, with nothing in the editor yet. It rea
 
 Stories can now drive the 3D scene. `scene` opens a project scene by name. `show` and `hide` put characters on stage, and their attributes pick an expression, outfit or pose, also from say lines as in Ren'Py. New statements change clothes, pose, animation, face, gaze, camera shot, lights, doors, props, time of day and the Timeline, which a story can wait on. Each has a twin in the `renkatsu` Python module, and `spot("Door")` names a place to stand. Rollback and loads show the scene's state at once. Lint reports names the project does not have.
 
-A second program, `renkatsu-player`, runs a project's story in a process of its own, so every run starts with a fresh Python and a script that crashes can not take the studio down. `renkatsu-player --headless --project FOLDER` tells each line with no window, and `--until LABEL` stops at a label. A project's Python runs only if it is trusted, or with `--trust-once`.
+### Downloads
+
+- Windows: `Renkatsu-0.4.3-windows-x64-setup.exe`, or `Renkatsu-0.4.3-windows-x64-portable.zip`.
+- Linux: `Renkatsu-0.4.3-linux-x86_64-installer` (make it executable with `chmod +x` and run it), or `Renkatsu-0.4.3-linux-x86_64-portable.tar.gz`.
 
 ## 0.4.2 - 2026-12-08
 
-Renkatsu 0.4.2 makes the positions that mods add fit characters of every height, as the game fits them, and takes her shoes off for footjobs.
+Renkatsu 0.4.2 makes the positions that mods add fit characters of every height, as the game fits them, and takes her shoes off for the positions that need it.
 
 ### Positions fit every height
 
-A position from an AnimationLoader pack comes as several clips made for short, middle and tall characters, and the game blends them by her height for both partners. Renkatsu now plays them the same way. Each such position is listed once more as the game plays it, beside the separate clips CharaStudio lists, and the Positions group and the paired drop use the blended one. Her feet now meet him in footjobs, and in deepthroats the two sit at the right height. Positions already copied into a project still play the single clip they were made from; drop the position in again from Positions to get the blended one.
+A position from an AnimationLoader pack comes as several clips made for short, middle and tall characters, and the game blends them by her height for both partners. Renkatsu now plays them the same way. Each such position is listed once more as the game plays it, beside the separate clips CharaStudio lists, and the Positions group and the paired drop use the blended one. The partners now meet where the position means them to, at the right height for both. Positions already copied into a project still play the single clip they were made from; drop the position in again from Positions to get the blended one.
 
-### Shoes off for footjobs
+### Shoes off where a position needs it
 
-While a footjob position plays on her Timeline card, her shoes come off, as AnimationLoader takes them off in the game. They come back when the card ends or the scene stops, and her saved clothing is left as it was.
+While a position that needs bare feet plays on her Timeline card, her shoes come off, as AnimationLoader takes them off in the game. They come back when the card ends or the scene stops, and her saved clothing is left as it was.
 
 ### Downloads
 
@@ -53,9 +72,9 @@ Renkatsu 0.4.1 brings the H positions that mods add into the library, applies a 
 
 H positions added by AnimationLoader packs are now in the animation library, grouped as CharaStudio groups them, including the positions that only free H lists hold. The library's Positions group lists each position once, sorted by type: caress, service, intercourse and the rest. Drop either half of a position on a character and her partner takes the other half; the two cards become a pair group on the Timeline. Hold Alt to drop only one half. Import from library now opens at once and reads its list in the background.
 
-Positions from AnimationLoader packs play as the game plays them: with their sounds and breathing, footjobs without bending the shaft aside, and deepthroats aimed into her mouth. Packs that happen to share a controller name no longer mix up.
+Positions from AnimationLoader packs play as the game plays them: with their sounds and breathing, and with both partners lined up as the game lines them up. Packs that happen to share a controller name no longer mix up.
 
-Licking positions open her mouth and show her tongue as the game does, and the shaft stays as animated instead of bending toward her mouth. Lip sync has a new Auto setting, the default, which keeps her mouth to the animation during oral positions.
+Positions that call for it open her mouth and show her tongue as the game does, and both partners stay as animated. Lip sync has a new Auto setting, the default, which keeps her mouth to the animation where a position sets it.
 
 ### The game's voice lines
 
@@ -121,7 +140,7 @@ Clothing options, sleeves and the skirt bones of tops now follow the game. A sce
 
 ## 0.3.0 - 2026-11-25
 
-Renkatsu 0.3.0 poses characters by hand and brings their faces to life. Turn any bone, or move a hand, a foot or the body and let the rest follow; give a character her hands, her expression and where she looks; key all of it on a timeline. The H scenes' effects now follow the BetterPenetration plugin, skirts move on a new cloth solver, and the Properties panel is redone from the ground up.
+Renkatsu 0.3.0 poses characters by hand and brings their faces to life. Turn any bone, or move a hand, a foot or the body and let the rest follow; give a character her hands, her expression and where she looks; key all of it on a timeline. Paired scenes now follow the game's plugin for them, skirts move on a new cloth solver, and the Properties panel is redone from the ground up.
 
 ### Posing by hand
 
@@ -149,13 +168,13 @@ The Timeline panel plays the scene's keys on one clock: go to the start, play an
 
 Each hand takes one of CharaStudio's hand patterns, stepped through with arrows or picked from a list, over whatever the animation does with the fingers. The face takes the game's eyebrow, eye and mouth patterns, each shown as a picture of the character herself, taken straight on in a plain light, with how open the eyes and mouth are, tears, blush, the eyes' highlights and KK_ExpressionControl's eye roll and smaller irises. Expression presets set all of it at once, from ExpressionControl's list, an Ahegao preset, or your own. KK_SkinEffects' levels show on the skin.
 
-The eyes blink as the game blinks them, each character on her own rhythm. Where she looks is set under Expression. Her eyes look ahead, at the camera, away from it, or at any object of the scene: pick another character and she looks him in the face. Her head turns toward the camera too, by the game's own rules and limits, and a new pattern blends in over a second as it does in the game. A neck posed by hand stays as posed. Mouths with the tongue out keep the game's mouth shape, as the main game does, and stay out when chosen during the H scenes.
+The eyes blink as the game blinks them, each character on her own rhythm. Where she looks is set under Expression. Her eyes look ahead, at the camera, away from it, or at any object of the scene: pick another character and she looks him in the face. Her head turns toward the camera too, by the game's own rules and limits, and a new pattern blends in over a second as it does in the game. A neck posed by hand stays as posed. Mouths with the tongue out keep the game's mouth shape, as the main game does, and stay out when chosen during paired scenes.
 
-### H scenes
+### Paired scenes
 
-The H scenes' effects follow the BetterPenetration plugin. A male character links to his partner on his own wherever the game's H position aims him, state by state, or to a partner snapped together with him, and the plugin's settings sit under H Effects on both of them: changing them on either changes the pair's. The shaft follows her body inside as the plugin does in the main game, using the plugin's config from your game folder when there is one, and the mouth and the other places it reaches move with each stroke at the main game's rates. The partners' bodies, fingers included, push the soft bones they meet.
+Paired scenes follow the plugin the game uses for them. A male character links to his partner on his own wherever the game's position aims him, state by state, or to a partner snapped together with him, and the plugin's settings sit under H Effects on both of them: changing them on either changes the pair's. The two bodies follow each other as the plugin makes them in the main game, using the plugin's config from your game folder when there is one, and move with the animation at the main game's rates. The partners' bodies, fingers included, push the soft bones they meet.
 
-Renkatsu adds its own settings on top. Depth sets how deep each stroke goes, from the animation's own to all the way, and works with any animation, from the game, a mod or your own, since it measures the motion as it plays; she leans in for it while her hands stay where the animation put them. Length sets the shaft's length, Stiffness how straight it stays, and it turns in a smooth curve where the plugin folds it at one joint. Clipping depth sets how far inside her the body keeps it. Pairs play at her height, as the game plays them.
+Renkatsu adds its own settings on top. Depth sets how far each motion goes, from the animation's own to the full range, and works with any animation, from the game, a mod or your own, since it measures the motion as it plays; she leans in for it while her hands stay where the animation put them. Length, Stiffness and Clipping depth fine-tune how the partners meet, with a smooth curve where the plugin bends at one joint. Pairs play at her height, as the game plays them.
 
 ### Skirts and cloth
 

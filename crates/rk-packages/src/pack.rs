@@ -47,6 +47,10 @@ impl Pack {
         }
     }
 
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
     pub fn manifest_mut(&mut self) -> &mut Manifest {
         &mut self.manifest
     }
@@ -147,6 +151,39 @@ impl Pack {
             size,
             sha256,
             files: self.files.len() + 2,
+            installed_size,
+        })
+    }
+
+    /// Writes the archive in its second form, as small as it can be made
+    /// (see [`crate::xz`]), packing `jobs` files at once. `done` hears the
+    /// bytes of each file finished.
+    pub fn write_xz(&self, out: &Path, jobs: usize, done: &(dyn Fn(u64) + Sync)) -> Result<Built> {
+        use crate::xz::Input;
+        self.manifest.check()?;
+        let manifest = self.manifest.to_text()?.into_bytes();
+        if let Some(dir) = out.parent() {
+            std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        }
+        let mut files = vec![(rk_core::PACKAGE_FILE.to_owned(), Input::Bytes(&manifest))];
+        for (path, source) in &self.files {
+            let input = match source {
+                Source::File(file) => Input::File(file),
+                Source::Bytes(bytes) => Input::Bytes(bytes),
+            };
+            files.push((path.clone(), input));
+        }
+        let entries = crate::xz::write(&files, out, jobs, done)?;
+        // The checksums are written when it is installed, of the files
+        // as installed; their length does not hang on the sums.
+        let sums: BTreeMap<String, String> = entries.iter().map(|e| (e.path.clone(), e.sha256.clone())).collect();
+        let installed_size = entries.iter().map(|e| e.installed).sum::<u64>() + checksums_text(&sums).len() as u64;
+        let (sha256, size) = hash::sha256_file(out, None)?;
+        Ok(Built {
+            file: out.to_owned(),
+            size,
+            sha256,
+            files: entries.len() + 1,
             installed_size,
         })
     }

@@ -860,8 +860,9 @@ fn window(ui: &mut Ui, k: &Look, sel: &mut Selector, view: ProjectView, now: u64
     // A newer Renkatsu sits just above the version, and the rows of the
     // foot of the column move up by one to make room.
     let lift = if sel.update.is_some() { 54.0 } else { 0.0 };
-    // Packages bring content for every project. Without the game and
-    // without Starter Content there are no characters at all, so the
+    // Packages bring content for every project. Characters are built from
+    // the content built into Renkatsu, but without the game and without
+    // Starter Content there is no card to start a project with, so the
     // window offers to get it, and says how large the download is.
     let offer = sel.offer.clone();
     let packages = Rect::from_min_size(

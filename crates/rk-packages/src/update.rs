@@ -60,18 +60,72 @@ pub fn assets(json: &str) -> Result<Vec<Asset>> {
         .collect())
 }
 
-/// The end of the name of the file an update is made from on this system:
-/// the Linux installer, which carries the programs, or the Windows
-/// portable archive.
-const OURS: &str = if cfg!(windows) {
-    "-windows-x64-portable.zip"
+/// The ends of the names of the files an update is made from on this
+/// system, the first found taken: the update archive, which holds the
+/// programs without the built-in content, or for releases that have none
+/// the Linux installer or the Windows portable archive.
+const OURS: &[&str] = if cfg!(windows) {
+    &["-windows-x64-update.zip", "-windows-x64-portable.zip"]
 } else {
-    "-linux-x86_64-installer"
+    &["-linux-x86_64-update.zip", "-linux-x86_64-installer"]
 };
 
 /// The release's file for this system.
 pub fn ours(assets: &[Asset]) -> Option<&Asset> {
-    assets.iter().find(|a| a.name.ends_with(OURS))
+    OURS.iter()
+        .find_map(|end| assets.iter().find(|a| a.name.ends_with(end)))
+}
+
+/// The file of an update that names the built-in content the new
+/// version comes with: the app's `builtin.toml`.
+pub const BUILTIN_LIST: &str = "content/builtin.toml";
+
+/// The archives waiting in `dir`, the `content` folder beside the
+/// programs: the downloads carry the built-in content packed, and it is
+/// unpacked on the computer it runs on.
+pub fn pending(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut archives: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == crate::EXTENSION))
+                .collect()
+        })
+        .unwrap_or_default();
+    archives.sort();
+    archives
+}
+
+/// Installs every archive waiting in `dir` (see [`pending`]) into it, and
+/// removes each once it is installed. Gives what was installed.
+pub fn install_pending(dir: &std::path::Path, task: &crate::Task) -> Result<Vec<crate::Installed>> {
+    let store = crate::Store::at(dir);
+    let mut done = Vec::new();
+    for archive in pending(dir) {
+        let installed = store
+            .install(&archive, task)
+            .with_context(|| format!("unpacking {}", archive.display()))?;
+        std::fs::remove_file(&archive).with_context(|| format!("removing {}", archive.display()))?;
+        done.push(installed);
+    }
+    let _ = std::fs::remove_dir(store.downloads());
+    Ok(done)
+}
+
+/// Brings the built-in content in `dir`, the `content` folder beside the
+/// programs, to the versions `known` names: what is missing, or there in
+/// another version, is downloaded. The rest is left as it is, so that an
+/// update does not fetch the content again.
+pub fn ensure_content(known: &[crate::Known], dir: &std::path::Path, task: &crate::Task) -> Result<()> {
+    let store = crate::Store::at(dir);
+    for k in known {
+        if store.find(&k.id).is_some_and(|have| have.manifest.version == k.version) {
+            continue;
+        }
+        crate::download::fetch(k, &store, task)?;
+    }
+    let _ = std::fs::remove_dir(store.downloads());
+    Ok(())
 }
 
 /// The files to install from a downloaded update: the payload of an
@@ -142,6 +196,10 @@ pub fn install_into(release: &Release, task: &crate::Task, dir: &std::path::Path
         task.add(1)?;
     }
     let _ = std::fs::remove_file(&download);
+    if let Some(list) = files.iter().find(|f| f.path == BUILTIN_LIST) {
+        let text = std::str::from_utf8(&list.bytes).context("reading the update's list of built-in content")?;
+        ensure_content(&crate::index::parse(text)?, &dir.join("content"), task)?;
+    }
     Ok(dir.join(program_name()))
 }
 
@@ -167,13 +225,16 @@ mod tests {
     fn a_release_gives_the_file_for_this_system_and_its_programs() {
         let json = format!(
             r#"{{"assets": [
-                {{"name": "Renkatsu-0.2.0{OURS}", "browser_download_url": "https://example.org/a", "size": 5, "digest": "sha256:ab"}},
+                {{"name": "Renkatsu-0.2.0{}", "browser_download_url": "https://example.org/a", "size": 5, "digest": "sha256:ab"}},
+                {{"name": "Renkatsu-0.2.0{}", "browser_download_url": "https://example.org/c", "size": 9, "digest": "sha256:cd"}},
                 {{"name": "notes.txt", "browser_download_url": "https://example.org/b", "size": 1}}
-            ]}}"#
+            ]}}"#,
+            OURS[1], OURS[0]
         );
         let list = assets(&json).unwrap();
-        assert_eq!(list.len(), 1, "a file without a checksum is left out");
-        assert_eq!(ours(&list).unwrap().sha256, "ab");
+        assert_eq!(list.len(), 2, "a file without a checksum is left out");
+        // The update archive, without the built-in content, comes first.
+        assert_eq!(ours(&list).unwrap().sha256, "cd");
 
         // A portable archive keeps its files in one folder; they come out.
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));

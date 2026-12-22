@@ -644,14 +644,15 @@ impl Game {
     pub fn open_with(cfg: &rk_core::Config, extra: &[std::path::PathBuf]) -> Result<Self> {
         Self::open_sources(&crate::index::Sources {
             game: Some(cfg.clone()),
+            builtin: rk_core::builtin_koikatsu(),
             packages: Vec::new(),
             mods: extra.to_vec(),
         })
     }
 
     /// Opens what this user has: the Koikatsu folder when one is chosen,
-    /// the installed packages, and the zipmods of `extra` folders. Works
-    /// with packages alone.
+    /// the built-in content, the installed packages, and the zipmods of
+    /// `extra` folders. Works without the game.
     pub fn open_user(extra: &[std::path::PathBuf]) -> Result<Self> {
         Self::open_sources(&crate::index::Sources::detect(extra))
     }

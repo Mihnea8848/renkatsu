@@ -1940,6 +1940,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "liblzma"
+version = "0.4.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa980ea6744074a5b5e0ac6b164aca94fc970121869b3e78ae12a2b0097dbea7"
+dependencies = [
+ "liblzma-sys",
+]
+
+[[package]]
+name = "liblzma-sys"
+version = "0.4.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ea5e526acedfc1ec9b7172b6705bc9d6434e1f1b51e9708e6cd6f3370f344342"
+dependencies = [
+ "cc",
+ "libc",
+ "pkg-config",
+]
+
+[[package]]
 name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2004,6 +2024,25 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+
+[[package]]
+name = "lz4"
+version = "1.28.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a20b523e860d03443e98350ceaac5e71c6ba89aea7d960769ec3ce37f4de5af4"
+dependencies = [
+ "lz4-sys",
+]
+
+[[package]]
+name = "lz4-sys"
+version = "1.11.1+lz4-1.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6bd8c0d6c6ed0cd30b3652886bb8711dc4bb01d637a68105a3d5158039b418e6"
+dependencies = [
+ "cc",
+ "libc",
+]
 
 [[package]]
 name = "lz4_flex"
@@ -3114,7 +3153,7 @@ dependencies = [
 
 [[package]]
 name = "rk-asset"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "zstd",
@@ -3122,7 +3161,7 @@ dependencies = [
 
 [[package]]
 name = "rk-audio"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "cpal",
  "lewton",
@@ -3134,7 +3173,7 @@ dependencies = [
 
 [[package]]
 name = "rk-card"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "lz4_flex",
  "rayon",
@@ -3147,7 +3186,7 @@ dependencies = [
 
 [[package]]
 name = "rk-chara"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "glam",
@@ -3169,7 +3208,7 @@ dependencies = [
 
 [[package]]
 name = "rk-cli"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -3193,7 +3232,7 @@ dependencies = [
 
 [[package]]
 name = "rk-core"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "serde",
@@ -3202,7 +3241,7 @@ dependencies = [
 
 [[package]]
 name = "rk-ik"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "glam",
  "serde_json",
@@ -3210,7 +3249,7 @@ dependencies = [
 
 [[package]]
 name = "rk-installer"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "eframe",
@@ -3221,7 +3260,7 @@ dependencies = [
 
 [[package]]
 name = "rk-map"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "glam",
@@ -3237,10 +3276,13 @@ dependencies = [
 
 [[package]]
 name = "rk-packages"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
+ "liblzma",
+ "rayon",
  "rk-core",
+ "rk-unityfs",
  "rustls",
  "serde",
  "serde_json",
@@ -3252,7 +3294,7 @@ dependencies = [
 
 [[package]]
 name = "rk-render"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3265,7 +3307,7 @@ dependencies = [
 
 [[package]]
 name = "rk-script"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "pyo3",
  "serde",
@@ -3275,7 +3317,7 @@ dependencies = [
 
 [[package]]
 name = "rk-studio"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -3304,8 +3346,9 @@ dependencies = [
 
 [[package]]
 name = "rk-unityfs"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
+ "lz4",
  "lz4_flex",
  "lzma-rs",
  "memmap2",
@@ -3317,7 +3360,7 @@ dependencies = [
 
 [[package]]
 name = "rk-vfs"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "parking_lot 0.13.0",

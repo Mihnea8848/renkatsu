@@ -13,7 +13,6 @@
 //! ```
 
 use anyhow::{Context, Result};
-use rk_packages::payload::{self, File};
 use std::path::{Path, PathBuf};
 
 /// The folders an installation uses.
@@ -118,12 +117,16 @@ pub fn uninstall_script(layout: &Layout) -> String {
     lines.join("\n") + "\n"
 }
 
-/// Puts the payload's files in place. `step` hears each thing done.
-pub fn install(files: &[File], layout: &Layout, options: Options, step: &mut dyn FnMut(&str)) -> Result<()> {
-    step("Copying the programs");
-    for file in files {
-        payload::write(&layout.app, file)?;
-    }
+/// Puts the payload's files in place: `put` writes them into the folder
+/// it is given. `step` hears each thing done.
+pub fn install(
+    put: &mut dyn FnMut(&Path) -> Result<()>,
+    layout: &Layout,
+    options: Options,
+    step: &mut dyn FnMut(&str),
+) -> Result<()> {
+    step("Copying the programs and the built-in content");
+    put(&layout.app)?;
     step("Linking the programs");
     std::fs::create_dir_all(&layout.bin).with_context(|| format!("creating {}", layout.bin.display()))?;
     for name in ["renkatsu", "rk"] {
@@ -203,7 +206,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("rk-installer-layout-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let layout = Layout::under(&root, &root.join("data"), Some(root.join("Desktop")));
-        let file = |path: &str, executable: bool| File {
+        let file = |path: &str, executable: bool| rk_packages::payload::File {
             path: path.to_owned(),
             bytes: path.as_bytes().to_vec(),
             executable,
@@ -219,7 +222,13 @@ mod tests {
             menu: true,
             desktop: true,
         };
-        install(&files, &layout, options, &mut |s| steps.push(s.to_owned())).unwrap();
+        let mut put = |dir: &Path| {
+            for file in &files {
+                rk_packages::payload::write(dir, file)?;
+            }
+            Ok(())
+        };
+        install(&mut put, &layout, options, &mut |s| steps.push(s.to_owned())).unwrap();
         assert!(layout.installed());
         assert_eq!(
             std::fs::read_link(layout.bin.join("rk")).unwrap(),
