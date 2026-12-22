@@ -681,15 +681,17 @@ impl Actor {
         let top = self.chara.top;
         let (scale, rot, pos) = (world * self.rest[top].matrix()).to_scale_rotation_translation();
         self.chara.scene.nodes[top].local = Trs { pos, rot, scale };
-        if !running {
-            // Hair and skirts move with the character and keep the shape
-            // they settled in; CharaStudio does not put them back on their
-            // rest shape, which in a sitting or lying pose is inside the
-            // legs. The first time there is nothing to carry.
-            match self.physics_at {
-                Some(was) => self.chara.physics.carry(world * was.inverse()),
-                None => self.chara.physics.reset(&self.chara.scene),
-            }
+        // Hair and skirts move with the character and keep the shape they
+        // settled in; CharaStudio does not put them back on their rest
+        // shape, which in a sitting or lying pose is inside the legs. They
+        // settled at the middle of the scene, where a character is built,
+        // so the first time they go with it even while the scene runs.
+        let from = match self.physics_at {
+            Some(_) if running => None,
+            was => Some(was.unwrap_or_default()),
+        };
+        if let Some(from) = from {
+            self.chara.physics.carry(world * from.inverse());
         }
         self.physics_at = Some(world);
         self.applied = Some(world);
