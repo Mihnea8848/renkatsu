@@ -23,6 +23,7 @@ mod reference;
 mod render;
 mod sound;
 mod state;
+mod sweep;
 mod ui;
 mod vfs;
 
@@ -283,6 +284,10 @@ enum Cmd {
         #[command(subcommand)]
         cmd: aicomi::AicomiCmd,
     },
+    /// Render cards of either game in every outfit they hold, front and
+    /// back, one picture per card (`<out>/<card>.png`), and print what each
+    /// outfit misses.
+    Sweep(sweep::Sweep),
     /// The body's inverse kinematics (FinalIK's FullBodyBipedIK).
     Ik {
         #[command(subcommand)]
@@ -1064,6 +1069,7 @@ fn main() -> Result<()> {
         }),
         Cmd::Bones { card } => pose::bones(&card),
         Cmd::Aicomi { cmd } => aicomi::run(cmd),
+        Cmd::Sweep(a) => sweep::run(a),
         Cmd::Ik {
             cmd: IkCmd::Settings { card, capture },
         } => pose::ik_settings(&card, capture.as_deref()),

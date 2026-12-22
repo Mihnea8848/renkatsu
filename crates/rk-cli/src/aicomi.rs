@@ -26,6 +26,14 @@ pub enum AicomiCmd {
     /// Print the rows of an item list, by category number
     /// (`ChaListDefine.CategoryNo`), each value under its key number.
     List { category: i32 },
+    /// Load every head, hair, garment, nail and accessory of the item lists
+    /// and print what is not read or has no shader here, with how many items
+    /// it touches and the first of them.
+    Items {
+        /// Print every item instead of only the first few.
+        #[arg(long)]
+        all: bool,
+    },
     /// Build a card's character and compare its bones with the capture
     /// plugin's dump of the game's (`<name>.shapes.json`, `card_bones`).
     Bones { card: String, dump: PathBuf },
@@ -65,6 +73,7 @@ pub fn run(cmd: AicomiCmd) -> Result<()> {
     let install = open()?;
     match cmd {
         AicomiCmd::Materials { card, dump } => materials(&install, &card, &dump)?,
+        AicomiCmd::Items { all } => items(&install, all),
         AicomiCmd::List { category } => {
             let rows = install.lists.categories.get(&category).context("no such category")?;
             let mut ids: Vec<_> = rows.keys().copied().collect();
@@ -116,7 +125,7 @@ pub fn run(cmd: AicomiCmd) -> Result<()> {
                 let mats: Vec<String> = r
                     .materials
                     .iter()
-                    .map(|m| format!("{} [{}]", m.name, m.shader))
+                    .map(|m| format!("{} [{}] {}", m.name, m.shader, m.keywords))
                     .collect();
                 println!("  {} ({:?}): {}", r.name, r.part, mats.join(", "));
             }
@@ -292,17 +301,35 @@ const GAP: u32 = 6;
 /// A card's character built from the install, in the maker's pose 0
 /// (`cus_pose_f` row 0, state f_pose_00_01 of custom_pose_f) at its first
 /// frame, as the captures hold it.
-fn posed(install: &Install, card: &str) -> Result<rk_chara::Character> {
-    let c = install.card(card)?;
-    let mut chara = aicomi::build(install, &c, &Default::default())?;
+fn posed(install: &Install, card: &str, outfit: Option<usize>) -> Result<rk_chara::Character> {
+    let chara = dressed(install, &install.card(card)?, outfit)?;
     for w in &chara.warnings {
         println!("warning: {w}");
     }
+    Ok(chara)
+}
+
+/// The same in one of the card's outfits, or the one it wears.
+pub fn dressed(
+    install: &Install,
+    card: &rk_card::aicomi::AicomiCard,
+    outfit: Option<usize>,
+) -> Result<rk_chara::Character> {
+    let options = aicomi::Options {
+        outfit,
+        ..Default::default()
+    };
+    let mut chara = aicomi::build(install, card, &options)?;
+    let sex = if card.sex() == 0 { "m" } else { "f" };
     let motion = rk_chara::motion::load(
         &install.game,
-        "custom/animation/f/000.unity3d",
-        "custom_pose_f",
-        "f_pose_00_01",
+        &format!("custom/animation/{sex}/000.unity3d"),
+        &format!("custom_pose_{sex}"),
+        if card.sex() == 0 {
+            "mannequin_pose"
+        } else {
+            "f_pose_00_01"
+        },
         None,
         &chara.parameters,
     )?;
@@ -317,6 +344,20 @@ fn posed(install: &Install, card: &str) -> Result<rk_chara::Character> {
     Ok(chara)
 }
 
+/// The shaders of a scene's materials that have no program here, but for the
+/// helpers every character has (tears, comic eyes, silhouettes), which the
+/// game only shows at times.
+pub fn unported(scene: &rk_chara::scene::Scene) -> Vec<String> {
+    scene
+        .renderers
+        .iter()
+        .flat_map(|r| &r.materials)
+        .filter(|m| !m.absent && !m.shader.starts_with("AC/sub/"))
+        .filter(|m| rk_render::aicomi::shader(&m.shader, &m.keywords).is_none())
+        .map(|m| format!("shader {} [{}] on {}", m.shader, m.keywords, m.name))
+        .collect()
+}
+
 /// Whether `rk render` should take `card` as an AiComi card: a file with
 /// AiComi's mark, or `aicomi:<preset>`.
 pub fn is_card(card: &std::path::Path) -> bool {
@@ -329,7 +370,7 @@ pub fn is_card(card: &std::path::Path) -> bool {
 pub fn render(a: &crate::render::Args) -> Result<()> {
     use rk_render::{bounds, save_png, Camera, Renderer};
     let install = open()?;
-    let chara = posed(&install, &a.card.to_string_lossy())?;
+    let chara = posed(&install, &a.card.to_string_lossy(), Some(a.outfit))?;
     let draws = chara.scene.pose();
     let (min, max) = bounds(&draws);
     let mut camera = Camera::frame(min, max, a.width as f32 / a.height as f32, a.yaw);
@@ -363,6 +404,67 @@ pub fn render(a: &crate::render::Args) -> Result<()> {
 fn floats<const N: usize>(v: &serde_json::Value) -> Option<[f32; N]> {
     let list: Vec<f32> = v.as_array()?.iter().filter_map(|n| Some(n.as_f64()? as f32)).collect();
     list.try_into().ok()
+}
+
+/// Loads every item of the lists and prints what is missing for them.
+fn items(install: &Install, all: bool) {
+    use rk_chara::aicomi::lists::key;
+    use rk_chara::scene::{Part, Scene};
+    use std::collections::BTreeMap;
+    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut drawn: BTreeMap<String, usize> = BTreeMap::new();
+    let mut count = 0;
+    let mut categories: Vec<i32> = (100..=130).filter(|c| *c != 120).chain([425]).collect();
+    categories.retain(|c| install.lists.categories.contains_key(c));
+    for category in categories {
+        let rows = &install.lists.categories[&category];
+        let mut ids: Vec<_> = rows.keys().copied().collect();
+        ids.sort();
+        for id in ids {
+            let row = &rows[&id];
+            let (Some(bundle), Some(name)) = (row.get(key::MAIN_AB), row.get(key::MAIN_DATA)) else {
+                continue;
+            };
+            count += 1;
+            let mut loader = rk_chara::loader::Loader::new(&install.game);
+            let mut scene = Scene::default();
+            let mut notes = std::collections::BTreeSet::new();
+            if let Err(e) = loader.load_prefab(&mut scene, bundle, name, None, None, Part::Clothes(0)) {
+                notes.insert(format!("not loaded: {}", e.root_cause()));
+            }
+            notes.extend(loader.warnings.iter().map(|w| match w.split_once(": ") {
+                Some((what, why)) if what.starts_with("mesh of") => format!("mesh: {why}"),
+                _ => w.clone(),
+            }));
+            for r in &scene.renderers {
+                for m in &r.materials {
+                    if m.absent {
+                        continue;
+                    }
+                    let what = format!("{} [{}]", m.shader, m.keywords);
+                    match rk_render::aicomi::shader(&m.shader, &m.keywords) {
+                        Some(_) => *drawn.entry(what).or_insert(0) += 1,
+                        None => {
+                            notes.insert(format!("shader {what}"));
+                        }
+                    }
+                }
+            }
+            for note in notes {
+                found.entry(note).or_default().push(format!("{category}/{id} {name}"));
+            }
+        }
+    }
+    println!("{count} items; materials by shader and keywords:");
+    for (what, n) in drawn {
+        println!("{n:4}  {what}");
+    }
+    println!("missing:");
+    for (note, items) in found {
+        let shown = if all { items.len() } else { 3 };
+        let names: Vec<_> = items.iter().take(shown).map(String::as_str).collect();
+        println!("{:4}  {note}: {}", items.len(), names.join(", "));
+    }
 }
 
 /// The screen effects a capture was drawn with, as the game's volumes
@@ -539,7 +641,7 @@ fn reference(
     eyes: Option<Vec<f32>>,
 ) -> Result<()> {
     use rk_render::{load_png, save_png, Environment, Renderer};
-    let mut chara = posed(install, card)?;
+    let mut chara = posed(install, card, None)?;
     if let (Some(turn), Some(gaze), Some(face)) = (eyes, &chara.gaze, &chara.face) {
         let rates = gaze.turned(0, turn[0], turn[1]);
         face.show_gazing(&mut chara.scene, None, 0.0, 1.0, Some(rates));
