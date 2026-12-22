@@ -2569,6 +2569,8 @@ pub struct Live {
     /// The first framing was looked at against the map's walls and
     /// furniture: it is turned to see past them once.
     pub view_checked: bool,
+    /// The way the camera faces before anything is framed.
+    first_orbit: Orbit,
     /// The colour tables of Studio's colour filters, once they were looked
     /// for in the game; empty when the game has none.
     filters: Option<Filters>,
@@ -2644,6 +2646,7 @@ impl Live {
             uploads_left: 0,
             target: None,
             cam: ViewCamera::new(Orbit::from_camera(&empty), None),
+            first_orbit: Orbit::from_camera(&empty),
             hold_camera: false,
             outline: None,
             gizmo: GizmoPass::new(&render_state.device),
@@ -4398,6 +4401,31 @@ impl Live {
         self.view_checked = true;
     }
 
+    /// Frames the scene's first character as a scene that is just opened
+    /// does, at once, or as soon as one is built.
+    pub fn frame_first(&mut self, scene: &Scene) {
+        let actor = |id| self.actors.iter().find(|a| a.id == id);
+        let subject = scene.objects().iter().find_map(|o| actor(o.id)).map(|a| a.subject());
+        let mut home = self.first_orbit;
+        if let Some(subject) = subject {
+            home.target = subject.center;
+            home.distance = subject.distance;
+        }
+        let glide = std::mem::replace(&mut self.cam.glide_time, 0.0);
+        self.cam.rehome(home, subject);
+        self.cam.glide_time = glide;
+        self.framed = subject.is_some();
+        self.view_checked = false;
+    }
+
+    /// Gives the view back a camera it had, with its focus and its way
+    /// home.
+    pub fn restore_camera(&mut self, camera: crate::camera::ViewCamera) {
+        self.cam = camera;
+        self.framed = true;
+        self.view_checked = true;
+    }
+
     /// Puts the camera at CharaStudio's starting view, which a new map is
     /// first seen from, and makes it the view to go back to. A character
     /// built after leaves it there.
@@ -5104,20 +5132,29 @@ impl Live {
     /// selector. `None` when the scene shows no character: a picture of
     /// nothing says nothing.
     pub fn snapshot(&mut self, scene: &Scene, size: [u32; 2], background: [f64; 4]) -> Result<Option<Vec<u8>>> {
+        if !self.actors.iter().any(|a| scene.shown(a.id)) {
+            return Ok(None);
+        }
+        let camera = self.cam.destination().camera();
+        self.shot(scene, &camera, size, background).map(Some)
+    }
+
+    /// A picture of the scene as the viewport shows it now, as RGBA bytes
+    /// of `size` pixels.
+    pub fn picture(&mut self, scene: &Scene, size: [u32; 2], background: [f64; 4]) -> Result<Vec<u8>> {
+        let camera = self.cam.orbit.camera();
+        self.shot(scene, &camera, size, background)
+    }
+
+    fn shot(&mut self, scene: &Scene, camera: &Camera, size: [u32; 2], background: [f64; 4]) -> Result<Vec<u8>> {
         let draws: Vec<_> = self
             .actors
             .iter()
             .filter(|a| scene.shown(a.id))
             .flat_map(|a| a.chara.scene.pose())
             .collect();
-        if draws.is_empty() {
-            return Ok(None);
-        }
         let env = self.environment(scene, background);
-        let camera = self.cam.destination().camera();
-        self.renderer
-            .render(&draws, &camera, &env, size[0], size[1], background)
-            .map(Some)
+        self.renderer.render(&draws, camera, &env, size[0], size[1], background)
     }
 }
 

@@ -59,6 +59,18 @@ impl StmtId {
     }
 }
 
+impl serde::Serialize for StmtId {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.0)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for StmtId {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<StmtId, D::Error> {
+        Ok(StmtId(Arc::from(String::deserialize(d)?)))
+    }
+}
+
 impl fmt::Display for StmtId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)

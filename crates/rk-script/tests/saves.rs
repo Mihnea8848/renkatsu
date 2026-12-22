@@ -34,6 +34,7 @@ fn drive(story: Story, replies: &[Reply]) -> (Vec<String>, Vec<Vec<u8>>) {
                     Interaction::Menu { choices } => format!("menu {choices:?}"),
                     Interaction::Pause { .. } => "pause".into(),
                     Interaction::Timeline { until } => format!("timeline wait {until:?}"),
+                    Interaction::Screen { name } => format!("screen {name}"),
                 });
                 story.reply(replies.next().unwrap_or(Reply::Continue));
             }
@@ -42,6 +43,8 @@ fn drive(story: Story, replies: &[Reply]) -> (Vec<String>, Vec<Vec<u8>>) {
                 story.reply(replies.next().unwrap_or(Reply::Continue));
             }
             Event::Loaded { fallback } => out.push(format!("loaded {fallback:?}")),
+            Event::Picture { .. } => {}
+            Event::Load { file } => out.push(format!("load {}", file.file_name().unwrap().display())),
             Event::RolledBack => out.push("rolled back".into()),
             Event::Ended { .. } => out.push("ended".into()),
             Event::Failed { error, .. } => out.push(format!("failed: {}", error.message)),
@@ -214,6 +217,7 @@ fn forged(pickle: &[u8]) -> Vec<u8> {
             line: String::new(),
             renkatsu: String::new(),
             python: String::new(),
+            info: Default::default(),
         },
         state: pickle.to_vec(),
     }

@@ -109,6 +109,9 @@ pub enum Modal {
     Project(ProjectForm),
     /// Scenes, or folders of them, to move to the project's trash.
     DeleteScenes(Vec<String>),
+    /// Whether to trust the project's story, before it is played: from
+    /// the open scene when true, else from its start.
+    Trust(bool),
 }
 
 /// What a system file dialog was opened for.
@@ -345,6 +348,18 @@ fn unsaved(ui: &mut Ui, k: &Look, scene: &str) -> Choice {
     }
 }
 
+/// A story's Python can do anything a program can, so the first play of a
+/// project asks.
+fn trust(ui: &mut Ui, k: &Look, project: &str) -> Choice {
+    heading(ui, k, &format!("Trust {project}?"));
+    ui.label("Its story can run code on this computer. Only play it if you trust its author.");
+    match buttons(ui, &[("Cancel", true), ("Trust and play", true)]) {
+        Some(0) => Choice::Cancel,
+        Some(_) => Choice::Accept,
+        None => Choice::Wait,
+    }
+}
+
 fn delete_scenes(ui: &mut Ui, k: &Look, items: &[String]) -> Choice {
     let names: Vec<&str> = items.iter().map(|i| crate::content::stem(i)).collect();
     let scenes = items
@@ -441,6 +456,7 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
             Modal::Unsaved(_) => unsaved(ui, k, &scene),
             Modal::Project(form) => project_form(ui, k, form),
             Modal::DeleteScenes(items) => delete_scenes(ui, k, items),
+            Modal::Trust(_) => trust(ui, k, &st.project.file.name),
         }
     });
     let choice = match shown.inner {
@@ -480,6 +496,7 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
                 st.modal = Some(Modal::Project(form));
             }
         }
+        (Choice::Accept, Modal::Trust(here)) => crate::game::trust(st, here),
         (Choice::Discard, _) => {}
     }
 }

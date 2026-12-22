@@ -37,6 +37,8 @@ Name: "starter"; Description: "Download Starter Content: Characters && Clothing,
 
 [Files]
 Source: "..\..\target\release\renkatsu.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Plays a project's game; the studio starts it too.
+Source: "..\..\target\release\renkatsu-player.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\target\release\rk.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "renkatsu.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion

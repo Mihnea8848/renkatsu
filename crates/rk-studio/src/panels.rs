@@ -228,6 +228,10 @@ impl TabViewer for Viewer<'_> {
         }
         let header = self.viewport_header(ui);
         let (k, st) = (self.k, &mut *self.st);
+        // A game plays on a copy: nothing done to it would last.
+        if st.game.is_some() && !matches!(tab, Panel::Viewport | Panel::Console) {
+            ui.disable();
+        }
         match tab {
             Panel::Viewport => viewport::show(ui, k, st, header),
             Panel::Outliner => outliner(ui, k, st),

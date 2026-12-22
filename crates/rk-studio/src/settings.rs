@@ -153,6 +153,22 @@ pub struct Settings {
     /// The sound output, as the system names it; `None` for the system's
     /// default.
     pub audio_device: Option<String>,
+    /// The size a game plays at in the viewport, in pixels; zeros fill it.
+    #[serde(default = "game_size")]
+    pub game_size: [u32; 2],
+    /// The size last typed in.
+    #[serde(default = "game_size")]
+    pub game_custom: [u32; 2],
+    /// Play game opens a window of its own, not the viewport.
+    #[serde(default)]
+    pub game_window: bool,
+    /// A game played in the studio is heard.
+    #[serde(default = "yes")]
+    pub game_sound: bool,
+}
+
+fn game_size() -> [u32; 2] {
+    [1920, 1080]
 }
 
 /// The snap steps a new install starts with.
@@ -176,6 +192,10 @@ impl Default for Settings {
             lenses: crate::camera::LENSES,
             keys: Default::default(),
             audio_device: None,
+            game_size: game_size(),
+            game_custom: game_size(),
+            game_window: false,
+            game_sound: true,
         }
     }
 }
@@ -278,6 +298,10 @@ mod tests {
             lenses: crate::camera::LENSES,
             keys: [("focus".to_owned(), vec!["Ctrl+F".to_owned()])].into(),
             audio_device: Some("alsa:pipewire".to_owned()),
+            game_size: [1080, 2340],
+            game_custom: [800, 600],
+            game_window: true,
+            game_sound: false,
         };
         s.opened_at(
             std::path::Path::new("/home/someone/Documents/Renkatsu/First"),

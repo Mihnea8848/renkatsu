@@ -12,6 +12,34 @@ Koikatsu's vanilla character content, the bodies, faces, hair, clothes and acces
 
 Packages are packed as small as they can be: every file with xz at its highest setting, side by side, so a package unpacks on all cores. Unity bundles travel with their data stored plain, which packs several times smaller than the LZ4 the games ship them in, and are installed in LZ4HC blocks, which stay small on disk and load fast; each bundle is checked to hold the same objects in both forms. A package in parts is read in place, without joining the parts first. Older packages still install. Renkatsu's downloads now also carry AiComi's base-game character content, ready for AiComi cards; together with Koikatsu's it is 1.3 GB packed and 2.3 GB unpacked, and the installers unpack it.
 
+### Play the game in the viewport
+
+A project with story files in its `Story` folder gets a second Play in the top bar, marked with a controller. It plays the story in the viewport on a copy of the scene, unsaved changes included, and Stop gives the scene back as it was, with its undo history. The arrow beside it plays from the start (F5) or from where the story shows the open scene (F6). While the game plays it can be paused, stopped (Shift+F5) and started over, and every other key is the game's. The viewport's header row sets the game's size, with common screens, a phone and a size of your own, turns it on its side and mutes it. The first play of a project asks whether to trust it, as a story can run code. What a script prints, and its errors, go to the Console.
+
+### Play the game in a window of its own
+
+The arrow beside the game's Play also chooses where it plays: in the viewport, or in a window of its own, as the finished game will look. The scene stays open for editing beside it, and Pause, Stop and Restart in the top bar still hold the game. A button in the viewport's header moves a game that plays there to a window, where it goes on from the same line at the same size. The window opens at the size, and in full screen if so set, that Project Settings give; F11 or Alt+Enter fills the screen, the game's settings have a Full screen switch, and closing the window asks as the game's own Quit does. `renkatsu-player --project FOLDER` opens the same window without the studio. In a game, a scene with no camera of its own opens with its first character in view.
+
+### A game's interface in Ren'Py's screen language
+
+The text box, choices, typing and messages of a game are screens, written in Ren'Py's own screen language. Edit > Project Settings > User Interface chooses between four looks, round or boxed and dark or light, and the accent colour they use. Customise copies the files of these screens into the project's `Story` folder, to change as you like, and a screen of your own with the same name takes the place of ours. Screens can hold boxes, grids, scrolling lists, buttons, bars, typing fields, pictures, icons, timers and keys, and share styles; `define gui.accent_color` and Ren'Py's other `gui` names work, and so do its stock `gui.rpy` and `screens.rpy` when saved as `.rks`. Renkatsu adds `rounded`, `border` and `shadow` to a box's style and an `icon` element. Buttons are chosen with the pointer, the arrow keys and Enter, or the digits in a choice.
+
+### Quick menu, history, auto and skip
+
+A quick menu in the look of the game goes back, opens the history, lets the game go on by itself and skips. Back also works with Page Up and the wheel, and Page Down goes forward again with the choices made before. Skip passes what was read before, in this play or an earlier one, and stops at new lines and at choices; Tab switches it and Ctrl skips while held. The history lists what was said and holds the scene while it is open; Escape or a right click closes it. Lines appear letter by letter at the project's text speed, and a click shows the rest first. Ren'Py's `{w}`, `{p}`, `{nw}`, `{fast}` and `{cps}` work, and so do `ShowMenu`, `Skip`, `RollForward`, `Preference` for these settings and `_history_list` in screens of your own. What a story keeps in `persistent` now stays between plays.
+
+### Saving and loading in a game
+
+The quick menu now has Save and Load, and Escape or a right click opens them too. The history, saving and loading are pages of one menu in the look of the game. A save shows a picture of the scene, its name and when it was made; the name is what the story puts in `save_name`, or else the scene's. A save is deleted with its trash button or the Delete key, and the game asks before a save is replaced, deleted or loaded. F5 saves quickly and F9 loads that again, and the game saves itself at each choice; both keep their last ten, on pages of their own. If a save can not be loaded, the game goes on as it was. Ren'Py's actions and functions for saves work in screens of your own, and so do its stock `save`, `load` and `confirm` screens. Saves are in the folder that Project Settings names, inside Renkatsu's data folder.
+
+### Main menu and settings in a game
+
+Played from the start, a game opens with its main menu, over the scene it starts in and with that scene's characters: Continue goes on from the newest save, and New game, Load, Settings and Quit do as they say. When the story is over the game goes back there, and the game menu has a Main menu button, which asks first and saves the game by itself. The game's name is the project's; `gui.main_menu_background` shows a picture in place of the scene, and a `before_main_menu` label can set the scene up. The settings hold the volumes of music, sounds and voices, the text speed, how long auto-play waits, full screen and what skipping passes. What the player sets is kept between plays, and the rest follows Project Settings. Ren'Py's `Start`, `Continue`, `MainMenu`, `Quit`, `Preference`, `SetMixer`, `SetMute` and `renpy.full_restart` work in screens and scripts of your own, and so do its stock `main_menu` and `preferences` screens, but for languages and sound samples. `label main_menu` and `label splashscreen` work as they do there.
+
+### Stories in their own process
+
+A second program, `renkatsu-player`, plays a project's story in a process of its own, so every run starts with a fresh Python and a script that crashes can not take the studio down. `renkatsu-player --headless --project FOLDER` tells each line with no window, and `--until LABEL` stops at a label. A project's Python runs only if it is trusted, or with `--trust-once`. Every download carries it, which adds about 26 MB, and the Linux installer links it in `~/.local/bin` beside `renkatsu` and `rk`.
+
 ## 0.4.3 - 2026-12-17
 
 Renkatsu 0.4.3 lets a project hold many scenes, marks the places a game uses with Flags, adds Project Settings and templates, and lays the groundwork for story scripts.

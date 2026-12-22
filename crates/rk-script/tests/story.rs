@@ -70,6 +70,7 @@ fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) 
                     },
                     Interaction::Pause { seconds } => format!("pause {seconds:?}"),
                     Interaction::Timeline { until } => format!("timeline wait {until:?}"),
+                    Interaction::Screen { name } => format!("screen {name}"),
                 };
                 if let Some(t) = transition {
                     line += &format!(" with {t}");
@@ -89,8 +90,10 @@ fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) 
                 story.reply(reply);
             }
             Event::RolledBack => out.push("rolled back".into()),
+            Event::Picture { .. } => {}
+            Event::Load { file } => panic!("loads {}", file.display()),
             Event::Saved(_) | Event::Loaded { .. } => unreachable!("no saves here"),
-            Event::Ended { commands } => {
+            Event::Ended { commands, .. } => {
                 show(commands, &mut out);
                 out.push("ended".into());
             }

@@ -117,6 +117,11 @@ pub enum Action {
     Mode(u8),
     PlayPause,
     Stop,
+    /// Plays the project's story from its start.
+    PlayGame,
+    /// Plays it from where it shows the open scene.
+    PlayGameHere,
+    StopGame,
     Shortcuts,
     Packages,
     /// Puts the cursor in the top bar's search field.
@@ -145,7 +150,7 @@ const fn def(action: Action, id: &'static str, name: &'static str, group: Group,
 
 /// Every action. Where two actions share a key, the first one listed
 /// gets it. The defaults follow Unity and Unreal, then Blender.
-pub const ACTIONS: [Def; 63] = [
+pub const ACTIONS: [Def; 66] = [
     def(
         Action::NewProject,
         "new-project",
@@ -302,6 +307,15 @@ pub const ACTIONS: [Def; 63] = [
     def(Action::Mode(6), "mode-bake", "Render", Group::Modes, &["7"]),
     def(Action::PlayPause, "play", "Play or pause", Group::Scene, &["Space"]),
     def(Action::Stop, "stop", "Stop", Group::Scene, &["Ctrl+Space"]),
+    def(Action::PlayGame, "play-game", "Play game", Group::Scene, &["F5"]),
+    def(
+        Action::PlayGameHere,
+        "play-game-here",
+        "Play game from this scene",
+        Group::Scene,
+        &["F6"],
+    ),
+    def(Action::StopGame, "stop-game", "Stop game", Group::Scene, &["Shift+F5"]),
     def(
         Action::Shortcuts,
         "shortcuts",
@@ -588,6 +602,9 @@ fn show_input(st: &mut State, keys: String, button: Option<&'static str>, action
 /// Reads this frame's keys and carries out what they stand for. Runs
 /// before anything is drawn.
 pub fn handle(ctx: &egui::Context, st: &mut State) {
+    if st.game.is_some() {
+        return crate::game::keys(ctx, st);
+    }
     let now = ctx.input(|i| i.time);
     let typing = ctx.egui_wants_keyboard_input();
     // The keys pressed this frame. Copy, cut and paste reach the window as
@@ -798,6 +815,9 @@ impl State {
                 self.inputs.clear();
             }
             A::Mode(mode) => self.pick_mode(mode as usize),
+            A::PlayGame => crate::game::start(self, false),
+            A::PlayGameHere => crate::game::start(self, true),
+            A::StopGame => crate::game::stop(self, false),
             A::PlayPause => press(self, Press::Toggle),
             A::Stop => press(self, Press::Stop),
             A::Shortcuts => self.shortcuts_open = !self.shortcuts_open,

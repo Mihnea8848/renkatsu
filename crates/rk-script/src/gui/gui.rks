@@ -1,0 +1,142 @@
+# Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+
+## The game's colours and sizes. The screens in screens.rks use them.
+##
+## Sizes are in pixels of a 1920 by 1080 screen, and grow and shrink with
+## the player's.
+
+init offset = -2
+
+init python:
+    gui.init(1920, 1080)
+
+## The look and the accent colour picked in Project Settings. Write your own
+## in their place to stop following it: "round dark", "round light",
+## "boxed dark" or "boxed light", and a colour such as "#ed5a9b".
+define gui.theme = gui.project_theme
+define gui.accent_color = gui.project_accent_color
+
+define gui.boxed = gui.theme.startswith("boxed")
+define gui.light = gui.theme.endswith("light")
+define gui.small = renpy.variant("small")
+
+## Colours ####################################################################
+
+## Text, and text that matters less.
+define gui.text_color = "#2a1f1c" if gui.light else "#f6f4f1"
+define gui.interface_text_color = gui.text_color
+define gui.muted_color = "#827066" if gui.light else "#b9b4ae"
+
+## The accent as text, deeper on a light box to stay readable.
+define gui.accent_text_color = Color(gui.accent_color).shade(0.75) if gui.light else gui.accent_color
+
+## Boxes and buttons: their colour, and the line and the shadow at their edge.
+define gui.box_color = ("#f8f8f8ec" if gui.light else "#151515e8") if gui.boxed else ("#fffbf6f4" if gui.light else "#151515cc")
+define gui.box_border = 1 if gui.boxed or not gui.light else 0
+define gui.box_border_color = ("#b8b8b8aa" if gui.light else "#57575796") if gui.boxed else "#ffffff22"
+define gui.box_shadow = (0, 6, "#00000046") if gui.light and not gui.boxed else None
+
+## What is laid over the scene behind a menu.
+define gui.dim_color = "#00000096" if gui.boxed else "#3a261a96" if gui.light else "#00000078"
+
+## A soft fill in a box, as an empty slot has.
+define gui.soft_color = ("#ececec" if gui.light else "#242424") if gui.boxed else ("#efe4d8" if gui.light else "#ffffff10")
+
+## The part of a bar that is not filled.
+define gui.bar_color = "#00000026" if gui.light else "#ffffff2e"
+
+## The button under the pointer.
+define gui.hover_box_color = ("#e4e1dd" if gui.light else "#383838") if gui.boxed else gui.accent_color
+define gui.hover_text_color = gui.text_color if gui.boxed else "#ffffff"
+
+## Text #######################################################################
+
+## A font is a .ttf or .otf file in the project's Story folder. None is
+## Renkatsu's own.
+define gui.text_font = None
+define gui.name_text_font = None
+
+define gui.text_size = 32 if gui.boxed else 33
+define gui.name_text_size = 30
+define gui.interface_text_size = 30
+define gui.line_spacing = 4
+
+## The text box ###############################################################
+
+define gui.textbox_width = 1440 if gui.boxed else 1360
+define gui.textbox_height = 330 if gui.small else 236 if gui.boxed else 214
+define gui.textbox_radius = 4 if gui.boxed else 30
+
+## Its distance from the bottom of the screen.
+define gui.textbox_bottom = 120 if gui.small else 44 if gui.boxed else 84
+
+## Where the name is, from the text box's top left corner.
+define gui.name_xpos = 36 if gui.boxed else 40
+define gui.name_ypos = 24 if gui.boxed else -30
+
+## Where the dialogue is, and the space right of it.
+define gui.dialogue_xpos = 36 if gui.boxed else 50
+define gui.dialogue_ypos = 74 if gui.boxed else 50
+define gui.dialogue_right = 36 if gui.boxed else 80
+
+## The quick menu ############################################################
+
+define gui.quick_width = 72 if gui.small else 46 if gui.boxed else 54
+define gui.quick_height = 64 if gui.small else 48
+define gui.quick_icon_size = 34 if gui.small else 26 if gui.boxed else 27
+
+## Its distance from the bottom of the screen, where it is not in the text box.
+define gui.quick_bottom = 30 if gui.small else 18
+
+## The main menu ##############################################################
+
+## A picture or a colour in place of the scene the game starts in.
+define gui.main_menu_background = None
+
+## Whether it shows the game's name, and how large.
+define gui.show_name = True
+define gui.title_text_size = 92 if gui.boxed else 100
+
+## Where its buttons are: their left edge in a boxed look, their middle in a
+## round one.
+define gui.main_menu_xpos = 120 if gui.boxed else 1540
+
+## The game menu ##############################################################
+
+## The history, the saves and the settings are its pages.
+define gui.game_menu_width = 1500 if gui.boxed else 1540
+define gui.game_menu_height = (1300 if gui.small else 754) if gui.boxed else (1240 if gui.small else 840)
+define gui.game_menu_radius = 4 if gui.boxed else 36
+
+## Whether its pages are listed at its side, not at its top.
+define gui.game_menu_side = gui.boxed and not gui.small
+
+## Saves ######################################################################
+
+define gui.file_slot_cols = 2 if gui.small else 3
+define gui.file_slot_rows = 3 if gui.small else 2
+
+## The size of a save's picture.
+define gui.slot_width = (478 if gui.small else 374) if gui.boxed else (452 if gui.small else 440)
+define gui.slot_height = gui.slot_width * 9 // 16
+
+## How many pages of saves are listed.
+define gui.slot_pages = 5
+
+## The history ################################################################
+
+## The text tags it keeps.
+define gui.history_allow_tags = {"b", "i", "u", "s", "color", "alt", "noalt"}
+
+## Choices ####################################################################
+
+define gui.choice_button_width = 560 if gui.boxed else 640
+define gui.choice_button_height = 68 if gui.boxed else 78
+define gui.choice_button_radius = 4 if gui.boxed else 39
+define gui.choice_button_text_size = 30 if gui.boxed else 31
+define gui.choice_spacing = 10 if gui.boxed else 20
+
+## Their distance from the right of the screen, and where the last one ends.
+define gui.choice_right = 240 if gui.boxed else 280
+define gui.choice_bottom = 760 if gui.boxed else 564

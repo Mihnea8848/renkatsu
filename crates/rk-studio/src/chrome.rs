@@ -267,16 +267,29 @@ pub fn menu_row(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Pane
     );
     left.spacing_mut().item_spacing.x = 2.0;
     left.spacing_mut().button_padding = Vec2::new(8.0, 4.0);
+    // The menus work on the scene being edited, which a game puts aside.
+    let game = st.game.is_some();
+    if game {
+        left.disable();
+    }
     egui::MenuBar::new().ui(&mut left, |ui| {
         menus(ui, k, st, dock, reset);
     });
 
-    play_group(ui, k, st, rect.center());
+    let mut scene = ui.new_child(UiBuilder::new().max_rect(rect));
+    if game {
+        scene.disable();
+    }
+    play_group(&mut scene, k, st, rect.center());
+    let story = crate::game::playing(st) || crate::game::has_story(st, ui.input(|i| i.time));
+    if story {
+        crate::game::bar(ui, k, st, rect.center());
+    }
 
     let mut right = ui.new_child(
         UiBuilder::new()
             .max_rect(Rect::from_min_max(
-                Pos2::new(rect.center().x + 80.0, rect.top()),
+                Pos2::new(rect.center().x + if story { 215.0 } else { 80.0 }, rect.top()),
                 Pos2::new(rect.right() - 8.0, rect.bottom() - 1.0),
             ))
             .layout(Layout::right_to_left(Align::Center)),
@@ -289,6 +302,9 @@ pub fn menu_row(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Pane
             ui.close();
         }
     });
+    if game {
+        right.disable();
+    }
     let w = (right.available_width() - 8.0).clamp(120.0, 260.0);
     let resp = widgets::search(&mut right, k, &mut st.command_search, "Search", w);
     if right
@@ -851,7 +867,9 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
     let mute_w = if muted { 16.0 } else { 0.0 };
     let size = Vec2::new(cell.x * 3.0 + gap * 3.0 + dots_w + mute_w, cell.y);
     let group = Rect::from_min_size((center - size / 2.0).round(), size);
-    let running = playing(st) || st.playback != Playback::Stopped;
+    // While a game plays the scene's own controls rest.
+    let game = st.game.is_some();
+    let running = !game && (playing(st) || st.playback != Playback::Stopped);
     {
         let p = ui.painter();
         for x in [group.left() - 8.0, group.right() + 8.0] {
@@ -881,7 +899,8 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
             }
         }
         let p = ui.painter();
-        let held = (i == 0 && playing(st)) || (i == 1 && st.playback == Playback::Paused && st.solo.is_none());
+        let held =
+            !game && ((i == 0 && playing(st)) || (i == 1 && st.playback == Playback::Paused && st.solo.is_none()));
         if held {
             p.rect_filled(rect, k.radius(), t.control);
         } else if resp.hovered() {
@@ -1094,11 +1113,13 @@ pub fn status_bar(ui: &mut Ui, k: &Look, st: &mut State) {
     let (tool_glyph, tool, _) = TOOLS[st.tool];
     glyph(p, k, Pos2::new(rect.left() + 17.0, y), tool_glyph, 13.0, t.text);
     let mut x = small(rect.left() + 29.0, Align2::LEFT_CENTER, tool, t.text).right();
-    if st.playback != Playback::Stopped {
-        let text = if st.playback == Playback::Playing {
-            "Scene playing"
-        } else {
-            "Scene paused"
+    let game = crate::game::playing(st).then(|| crate::game::paused(st));
+    if game.is_some() || st.playback != Playback::Stopped {
+        let text = match (game, st.playback) {
+            (Some(false), _) => "Game playing",
+            (Some(true), _) => "Game paused",
+            (None, Playback::Playing) => "Scene playing",
+            (None, _) => "Scene paused",
         };
         p.circle_filled(Pos2::new(x + 22.0, y), 3.0, t.accent);
         x = small(x + 31.0, Align2::LEFT_CENTER, text, t.text).right();

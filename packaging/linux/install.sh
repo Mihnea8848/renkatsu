@@ -16,7 +16,7 @@ apps="$data/applications"
 icons="$data/icons/hicolor/256x256/apps"
 
 if [ "${1:-}" = "--uninstall" ]; then
-    rm -f "$bin/renkatsu" "$bin/rk" "$apps/renkatsu.desktop" "$icons/renkatsu.png"
+    rm -f "$bin/renkatsu" "$bin/renkatsu-player" "$bin/rk" "$apps/renkatsu.desktop" "$icons/renkatsu.png"
     rm -rf "$app"
     echo "Renkatsu is uninstalled. Projects, settings and packages were kept."
     exit 0
@@ -26,7 +26,7 @@ mkdir -p "$bin" "$apps" "$icons" "$(dirname "$app")"
 # Copied beside the old copy first, so a failed copy leaves it working.
 rm -rf "$app.new"
 mkdir -p "$app.new"
-cp -R "$here/renkatsu" "$here/rk" "$here/python" "$here/renkatsu.png" "$here/LICENSE" "$here/README.md" "$here/LICENSES" "$app.new/"
+cp -R "$here/renkatsu" "$here/renkatsu-player" "$here/rk" "$here/python" "$here/renkatsu.png" "$here/LICENSE" "$here/README.md" "$here/LICENSES" "$app.new/"
 # The vanilla character content of Koikatsu and AiComi, which the programs
 # look for beside themselves. It comes packed, as small as it can be.
 if [ -d "$here/content" ]; then
@@ -38,6 +38,7 @@ rm -rf "$app"
 mv "$app.new" "$app"
 # Links, so the programs find the python folder beside them.
 ln -sf "$app/renkatsu" "$bin/renkatsu"
+ln -sf "$app/renkatsu-player" "$bin/renkatsu-player"
 ln -sf "$app/rk" "$bin/rk"
 install -m 644 "$here/renkatsu.png" "$icons/renkatsu.png"
 sed "s|^Exec=renkatsu|Exec=$app/renkatsu|" "$here/renkatsu.desktop" >"$apps/renkatsu.desktop"
