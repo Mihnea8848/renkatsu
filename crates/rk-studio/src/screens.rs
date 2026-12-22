@@ -231,6 +231,9 @@ pub enum Hears {
     Soon,
     /// The game is paused.
     No,
+    /// Nothing the player does, as something is typed elsewhere; the game
+    /// itself goes on.
+    Away,
 }
 
 /// Something the pointer or the keys can act on.
@@ -468,6 +471,10 @@ impl Screens {
             Hears::No => {
                 self.held = None;
                 return None;
+            }
+            Hears::Away => {
+                self.held = None;
+                return self.timers(shown, dt);
             }
         }
         let timed = self.timers(shown, dt);

@@ -6,7 +6,8 @@
 //!
 //! The studio writes a word a line to its standard input, `pause` or
 //! `resume`, and closes that to end it. The window sends back what belongs
-//! in the Console: a level, a space and the text.
+//! in the Console: a level, a space and the text. The line of a script the
+//! game waits at comes after an `@`, and an error in one after a `!`.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -15,7 +16,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use crate::game::Entry;
+use rk_script::PyFailure;
+
+use crate::game::{Begin, Entry};
 use crate::state::State;
 
 /// The word that holds the game, and the one that lets it go on.
@@ -32,7 +35,7 @@ pub struct Popup {
     /// The open scene as it was at the start, and a save to go on from.
     files: PathBuf,
     /// How it was started, to start it over.
-    pub here: bool,
+    pub begin: Begin,
     pub once: bool,
     pub size: Option<[u32; 2]>,
     pub paused: bool,
@@ -46,6 +49,36 @@ pub fn line(level: usize, text: &str) -> String {
         .filter(|l| !l.trim().is_empty())
         .map(|l| format!("{level} {l}\n"))
         .collect()
+}
+
+/// The line of a script the game waits at, as the window sends it.
+pub fn place(at: Option<&(String, u32)>) -> String {
+    match at {
+        Some((file, line)) => format!("@ {line} {file}\n"),
+        None => "@\n".to_owned(),
+    }
+}
+
+/// The error that stopped the game, as the window sends it.
+pub fn failure(error: &PyFailure) -> String {
+    format!("! {}\n", serde_json::to_string(error).unwrap_or_default())
+}
+
+/// Reads what is told of the scripts. False for any other line.
+fn hear(st: &mut State, line: &str) -> bool {
+    if let Some(at) = line.strip_prefix('@') {
+        let at = at.trim_start().split_once(' ');
+        let at = at.and_then(|(line, file)| Some((file.to_owned(), line.parse().ok()?)));
+        st.story.plays_at(at);
+        return true;
+    }
+    match line.strip_prefix("! ").map(serde_json::from_str) {
+        Some(Ok(error)) => {
+            crate::game::broke(st, error);
+            true
+        }
+        _ => false,
+    }
 }
 
 /// Reads such a line. Anything else is taken as information.
@@ -87,6 +120,9 @@ fn start(st: &State, entry: &Entry, once: bool, size: Option<[u32; 2]>) -> anyho
         }
         Entry::Label(label) => {
             command.arg("--from").arg(label);
+        }
+        Entry::Line(file, line) => {
+            command.arg("--from-line").arg(format!("{file}:{line}"));
         }
         Entry::Save(save) => {
             let file = files.join("Game.rksave");
@@ -131,7 +167,7 @@ fn start(st: &State, entry: &Entry, once: bool, size: Option<[u32; 2]>) -> anyho
         lines,
         root: st.project.root.clone(),
         files,
-        here: matches!(entry, Entry::Label(_)),
+        begin: Begin::Start,
         once,
         size,
         paused: false,
@@ -171,6 +207,7 @@ impl Drop for Popup {
 /// Closes the game's window, waiting for it only with `wait`.
 pub fn close(st: &mut State, wait: bool) {
     let popup = st.popup.take();
+    st.story.plays_at(None);
     if !wait {
         std::thread::spawn(move || drop(popup));
     }
@@ -185,6 +222,7 @@ pub fn frame(st: &mut State) {
     }
     loop {
         match popup.lines.try_recv() {
+            Ok(line) if hear(st, &line) => {}
             Ok(line) => match read(&line) {
                 (0, text) => st.log.info(text),
                 (1, text) => st.log.warn(text),
@@ -207,6 +245,29 @@ pub fn frame(st: &mut State) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_tells_where_the_game_is() {
+        let mut st = State::new(crate::project::Project::none(), crate::scene::Scene::new());
+        let at = ("Story/a b.rks".to_owned(), 12);
+        assert!(hear(&mut st, place(Some(&at)).trim_end()));
+        assert_eq!(st.story.playing.place, Some(at));
+        assert!(hear(&mut st, place(None).trim_end()));
+        assert_eq!(st.story.playing.place, None);
+        assert!(!hear(&mut st, "2 It broke."));
+        assert!(!hear(&mut st, "! hello"));
+        let error = PyFailure {
+            file: "Story/a.rks".to_owned(),
+            line: 1,
+            message: "NameError: name 'pionts' is not defined".to_owned(),
+            traceback: "Traceback:\n  line 1".to_owned(),
+        };
+        let text = "$ pionts += 1\n";
+        let script = rk_script::Script::load([("Story/a.rks", text)], &rk_script::Registry::renkatsu());
+        st.story.begins(&script);
+        assert!(hear(&mut st, failure(&error).trim_end()));
+        assert_eq!(st.story.playing.mark("Story/a.rks", text).unwrap().line, 0);
+    }
 
     #[test]
     fn a_line_keeps_its_level_and_one_from_elsewhere_is_information() {

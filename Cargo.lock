@@ -3391,6 +3391,7 @@ dependencies = [
  "rk-unityfs",
  "rk-vfs",
  "serde",
+ "serde_json",
  "toml",
 ]
 

@@ -95,6 +95,7 @@ class _Context(object):
         self.skipping = None
         self.seen = False
         self.read = None
+        self.passing = False
         self.forward = False
         # Screen statements by (name, variant), and what kind of machine
         # the game runs on.
@@ -621,6 +622,15 @@ def _finish_interaction():
     if isinstance(error, _RollbackRequest):
         _rk_play.stop_skipping()
     _context().transient = []
+
+
+def _pass(on):
+    """The story is on its way to the line it starts at."""
+    _context().passing = on
+
+
+def _tell(text):
+    print(text)
 
 
 def is_skipping():

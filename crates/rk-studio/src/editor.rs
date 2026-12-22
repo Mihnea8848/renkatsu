@@ -12,6 +12,7 @@ mod find;
 mod keys;
 mod look;
 mod naming;
+mod playing;
 mod problems;
 mod suggest;
 mod typing;
@@ -26,13 +27,14 @@ use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
 use egui::{Align2, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
 use egui_phosphor::regular as icon;
-use rk_script::Registry;
+use rk_script::{Registry, Script};
 
 use crate::content;
 use crate::kinds::Kind;
 use crate::panels::toolbar;
 use crate::project::{Project, STORY};
 use crate::state::{Look, State};
+use crate::timeline::time::Press;
 use crate::widgets::{self, bar_divider, flat_button, glyph, icon_button};
 
 use card::{Card, Paint, Pick};
@@ -41,7 +43,8 @@ use keys::Fold;
 use look::{Laid, Style};
 pub use look::{ScriptColors, SIZE, SIZES};
 use naming::{Link, What};
-use problems::{Checked, Mark};
+use playing::{Playing, Python};
+use problems::{Checked, Found, Mark};
 use suggest::{Anchors, Tips};
 
 /// A story file's extension.
@@ -95,7 +98,11 @@ pub struct Story {
     /// and the one that runs.
     checked: Checked,
     checks: usize,
-    checking: Option<Receiver<Checked>>,
+    checking: Option<Receiver<Found>>,
+    /// What is known of the scripts' Python.
+    python: Python,
+    /// The game that plays them.
+    pub playing: Playing,
     /// Find and replace.
     find: Find,
     /// The places left by going to a definition.
@@ -139,6 +146,8 @@ impl Default for Story {
             checked: Checked::default(),
             checks: 0,
             checking: None,
+            python: Python::default(),
+            playing: Playing::default(),
             find: Find::default(),
             trail: naming::Trail::default(),
             outline: naming::Outline::default(),
@@ -165,6 +174,13 @@ struct File {
     /// What is wrong with the text, as of a check.
     marks: Vec<Mark>,
     marked: Option<usize>,
+    /// The line a game that plays is at, and as of which of its turns.
+    played: Option<usize>,
+    turn: usize,
+    /// That line is brought in sight.
+    reach: bool,
+    /// The game was asked to play from the cursor's line.
+    play: bool,
     /// The problem being explained, by where it starts.
     help: Option<Help>,
     /// What can be written at the cursor.
@@ -240,6 +256,10 @@ impl File {
             laid: Laid::default(),
             marks: Vec::new(),
             marked: None,
+            played: None,
+            turn: 0,
+            reach: false,
+            play: false,
             help: None,
             tips: Tips::default(),
             others: Vec::new(),
@@ -330,25 +350,44 @@ impl Story {
         files.map(|(rel, f)| (rel.clone(), f.text.clone())).collect()
     }
 
-    fn take(&mut self, checked: Checked) {
-        self.checked = checked;
+    fn take(&mut self, found: Found) {
+        match found {
+            Found::All(checked) => self.checked = *checked,
+            Found::Python(found) => self.checked.add(found),
+        }
+        self.mended();
         self.checks += 1;
+    }
+
+    /// The problems of a script on its text as it is now.
+    fn marks(&self, rel: &str, text: &str) -> Vec<Mark> {
+        let mut marks = self.checked.marks(rel, text);
+        marks.extend(self.playing.mark(rel, text));
+        marks.sort_by_key(|m| m.from);
+        marks
+    }
+
+    /// The mistakes in the Python of a script that is about to play.
+    pub fn unreadable(&self, script: &Script) -> Vec<rk_script::Diagnostic> {
+        self.python.all(script)
     }
 
     /// Checks all the scripts and waits for it.
     pub fn check(&mut self, project: &Project) {
         self.stale = false;
         self.checking = None;
-        self.take(Checked::read(project, self.texts(), &self.registry));
+        let mut all = Vec::new();
+        Checked::read(project, self.texts(), &self.registry, &self.python, |f| all.push(f));
+        all.into_iter().for_each(|found| self.take(found));
     }
 
     /// Checks the scripts in the background after a change, once they were
     /// looked at.
     pub fn poll(&mut self, project: &Project, ctx: &egui::Context) {
         match self.checking.as_ref().map(Receiver::try_recv) {
-            Some(Ok(checked)) => {
-                self.checking = None;
-                self.take(checked);
+            Some(Ok(found)) => {
+                // Its end is told next.
+                self.take(found);
                 ctx.request_repaint();
             }
             Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(Duration::from_millis(30)),
@@ -360,9 +399,10 @@ impl Story {
             self.stale = false;
             let (send, receive) = channel();
             let (project, texts, registry) = (project.clone(), self.texts(), self.registry.clone());
+            let python = self.python.clone();
             std::thread::spawn(move || {
                 // Nobody waits for it any more when the project is closed.
-                let _ = send.send(Checked::read(&project, texts, &registry));
+                Checked::read(&project, texts, &registry, &python, |found| drop(send.send(found)));
             });
             self.checking = Some(receive);
             ctx.request_repaint_after(Duration::from_millis(30));
@@ -372,17 +412,21 @@ impl Story {
     /// What is wrong with the scripts, by script and line.
     pub fn problems(&self) -> impl Iterator<Item = (&str, &rk_script::Diagnostic)> {
         let all = self.checked.problems.iter();
-        all.flat_map(|(rel, list)| list.iter().map(move |d| (rel.as_str(), d)))
+        let all = all.flat_map(|(rel, list)| list.iter().map(move |d| (rel.as_str(), d)));
+        all.chain(self.playing.broke.iter().map(|d| (&*d.file, d)))
     }
 
-    /// Opens a script at a problem: the one on a line, counted from 1.
+    /// Opens a script at a problem, the one on a line, counted from 1, and
+    /// explains it.
     pub fn open_at(&mut self, project: &Project, rel: &str, line: u32) -> Result<()> {
         self.open(project, rel)?;
-        if let Some(file) = self.files.get_mut(rel) {
+        let marks = self.files.get(rel).map(|file| self.marks(rel, &file.text));
+        if let (Some(file), Some(marks)) = (self.files.get_mut(rel), marks) {
             let line = (line as usize).saturating_sub(1);
-            let marks = self.checked.marks(rel, &file.text);
-            let point = marks.iter().find(|m| m.line == line).map(|m| m.from);
-            file.go_to(line, point.unwrap_or_else(|| start_of(&file.text, line)));
+            let here = marks.iter().filter(|m| m.line == line);
+            let mark = here.min_by_key(|m| m.warning);
+            file.go_to(line, mark.map_or_else(|| start_of(&file.text, line), |m| m.from));
+            file.help = mark.map(|m| Help::new(m.from, m.to, true));
         }
         Ok(())
     }
@@ -472,6 +516,7 @@ impl Story {
     pub fn close(&mut self) {
         self.files.clear();
         self.checked = Checked::default();
+        self.playing = Playing::default();
         self.checking = None;
         self.open = None;
     }
@@ -504,6 +549,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     }
     let body = ui.available_rect_before_wrap();
     ui.painter().rect_filled(body, 0.0, k.t.input);
+    follow(ui, st, body);
     let open = st.story.open.clone();
     let Some((rel, mut file)) = open.and_then(|rel| st.story.files.remove_entry(&rel)) else {
         return empty(ui, k, st, body);
@@ -519,7 +565,16 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     }
     if file.marked != Some(st.story.checks) {
         file.marked = Some(st.story.checks);
-        file.marks = st.story.checked.marks(&rel, &file.text);
+        file.marks = st.story.marks(&rel, &file.text);
+        file.turn = 0;
+    }
+    if file.turn != st.story.playing.turns {
+        file.turn = st.story.playing.turns;
+        // While its line is being changed it stays where it was.
+        file.played = match st.story.playing.line(&rel, &file.text) {
+            Some(line) => line.or(file.played),
+            None => None,
+        };
     }
     let mut next = None;
     let mut target = None;
@@ -595,10 +650,11 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     };
     let selected = st.story.find.selected(ui, &rel);
     let marks = st.story.find.marks();
-    let found = Found {
+    let found = Known {
         places: if marks { &st.story.find.here } else { &[] },
         selected: selected.filter(|_| marks),
         checked: &st.story.checked,
+        play: st.keys.text(crate::keymap::Action::PlayGameLine),
     };
     let (size, go) = write(ui, k, &st.story.registry, &style, &rel, &mut file, &found);
     if size != st.settings.script_size {
@@ -629,7 +685,16 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         st.story.trail.leave(&rel, cursor);
     }
     let go = go.or(outlined);
+    let play = std::mem::take(&mut file.play);
+    if std::mem::take(&mut st.story.playing.began) {
+        // The keys are the game's now.
+        ui.memory_mut(|m| m.surrender_focus(text_id(&rel)));
+    }
     st.story.files.insert(rel, file);
+    if let Some(begin) = st.story.begin_here().filter(|_| play) {
+        crate::game::stop(st, false);
+        crate::game::start(st, begin);
+    }
     if let Some((rel, from, to)) = target {
         match st.story.open(&st.project, &rel) {
             Ok(()) => {
@@ -652,6 +717,31 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         }
     }
     ui.allocate_rect(body, Sense::hover());
+}
+
+/// Shows the line a game that plays is at, unless the user is busy with a
+/// script.
+fn follow(ui: &Ui, st: &mut State, body: Rect) {
+    let moved = std::mem::take(&mut st.story.playing.moved);
+    let Some((rel, _)) = st.story.playing.place.clone().filter(|_| moved) else {
+        return;
+    };
+    let writes = |rel: &str| ui.memory(|m| m.has_focus(text_id(rel)));
+    if ui.rect_contains_pointer(body) || st.story.open.as_deref().is_some_and(writes) {
+        return;
+    }
+    if !st.story.files.contains_key(&rel) {
+        let Ok(mut file) = File::read(&st.project.root.join(&rel)) else {
+            return;
+        };
+        // The keyboard stays where it is.
+        file.go = None;
+        st.story.files.insert(rel.clone(), file);
+    }
+    if let Some(file) = st.story.files.get_mut(&rel) {
+        file.reach = true;
+    }
+    st.story.open = Some(rel);
 }
 
 /// Gives a script another text, which undo takes back, and selects `at` in
@@ -875,11 +965,13 @@ fn text_id(rel: &str) -> egui::Id {
 }
 
 /// What is known of the words of a text.
-struct Found<'a> {
+struct Known<'a> {
     /// What a search found, in characters, and the place among it shown now.
     places: &'a [(usize, usize)],
     selected: Option<(usize, usize)>,
     checked: &'a Checked,
+    /// The keys that play from the cursor's line.
+    play: String,
 }
 
 /// The text with its line numbers. Returns the size asked for, and a line
@@ -891,7 +983,7 @@ fn write(
     style: &Style<'_>,
     rel: &str,
     file: &mut File,
-    known: &Found<'_>,
+    known: &Known<'_>,
 ) -> (f32, Option<(String, u32)>) {
     let t = &k.t;
     let body = ui.available_rect_before_wrap();
@@ -1058,6 +1150,15 @@ fn write(
                 ui.scroll_to_rect(rect, Some(egui::Align::Center));
                 file.go = None;
             }
+            let folded = file.laid.folded(line);
+            let lines = if folded { file.laid.block(line).end } else { line + 1 };
+            let played = file.played.is_some_and(|p| (line..lines).contains(&p));
+            if starts && played && std::mem::take(&mut file.reach) {
+                let near = clip.shrink2(Vec2::new(0.0, rect.height() * 2.0));
+                if !near.y_range().contains(rect.center().y) {
+                    ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                }
+            }
             let hidden = file.laid.lines.get(line).is_some_and(|l| l.hidden);
             let here = rect.bottom() >= clip.top() && rect.top() <= clip.bottom() && !hidden;
             if here {
@@ -1074,6 +1175,10 @@ fn write(
                     }
                 } else if line == file.line {
                     under.push(egui::Shape::rect_filled(band, 0.0, t.well));
+                }
+                if played {
+                    let color = crate::theme::Theme::glass(t.play, 34);
+                    under.push(egui::Shape::rect_filled(band, 0.0, color));
                 }
                 for block in 0..looks.map_or(0, |l| l.indent.div_ceil(typing::STEP)) {
                     let x = out.galley_pos.x + block as f32 * step + 0.5;
@@ -1107,8 +1212,6 @@ fn write(
                         p.vline(x(at), rect.y_range(), Stroke::new(2.0, t.text_bright));
                     }
                 }
-                let folded = file.laid.folded(line);
-                let lines = if folded { file.laid.block(line).end } else { line + 1 };
                 let problem = file
                     .marks
                     .iter()
@@ -1146,7 +1249,10 @@ fn write(
                     let at = Pos2::new(whole.left() + gutter - 16.0, rect.center().y - 1.5);
                     p.text(at, Align2::RIGHT_CENTER, line + 1, numbers.clone(), color);
                 }
-                if let (Some(m), true) = (problem, starts) {
+                if played && starts {
+                    let at = Pos2::new(whole.left() + 12.0, rect.center().y);
+                    crate::timeline::time::play_shape(p, at, Press::Play, 0.7, t.play);
+                } else if let (Some(m), true) = (problem, starts) {
                     let mark = if m.warning { icon::WARNING } else { icon::X_CIRCLE };
                     let at = Pos2::new(whole.left() + 12.0, rect.center().y);
                     glyph(p, k, at, mark, 13.0, tint(k, m));
@@ -1231,6 +1337,8 @@ fn write(
         }
         let link = file.link;
         out.response.context_menu(|ui| {
+            file.play |= widgets::menu_item(ui, k, icon::PLAY, "Play from this line", &known.play, true);
+            ui.separator();
             if let (Some(what), Some(link)) = (naming::menu(ui, k, link), link) {
                 file.asked = Some((link.from, what));
             }
@@ -1561,7 +1669,13 @@ mod tests {
             println!("{what}: {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
         };
         time("check", &mut || {
-            drop(Checked::read(&project, BTreeMap::new(), &Registry::renkatsu()))
+            Checked::read(
+                &project,
+                BTreeMap::new(),
+                &Registry::renkatsu(),
+                &Python::default(),
+                drop,
+            )
         });
         frames(&ctx, &mut file, vec![vec![]]);
         time("first frame", &mut || frames(&ctx, &mut file, vec![vec![]]));
@@ -1573,7 +1687,9 @@ mod tests {
             time("a letter", &mut || frames(&ctx, &mut file, letter()));
         }
         let registry = Registry::renkatsu();
-        let checked = Checked::read(&project, BTreeMap::new(), &registry);
+        let mut story = Story::default();
+        story.check(&project);
+        let checked = &story.checked;
         let world = rk_script::World {
             given: &checked.given,
             names: &checked.names,
@@ -1713,10 +1829,11 @@ mod tests {
         let (k, speakers) = (look(), look::Speakers::new());
         let registry = Registry::renkatsu();
         let checked = Checked::default();
-        let known = Found {
+        let known = Known {
             places: &[],
             selected: None,
             checked: &checked,
+            play: String::new(),
         };
         for events in events {
             let input = egui::RawInput {
@@ -2070,6 +2187,45 @@ mod tests {
             egui::OutputCommand::CopyText(text) => Some(text),
             _ => None,
         })
+    }
+
+    #[test]
+    fn the_line_a_game_is_at_goes_along_with_the_text() {
+        let text = "label start:\n    \"One\"\n    $ pionts += 1\n    return\n";
+        let (_, mut st) = writing("played", text, 0);
+        let rel = "Story/a.rks";
+        let script = Script::load([(rel, text)], &Registry::renkatsu());
+        st.story.check(&st.project.clone());
+        st.story.begins(&script);
+        st.story.plays_at(Some((rel.to_owned(), 2)));
+        let line = |st: &State, text: &str| st.story.playing.line(rel, text);
+        assert_eq!(line(&st, text), Some(Some(1)));
+        let more = text.replace("    \"One", "    \"New\"\n    \"One");
+        assert_eq!(line(&st, &more), Some(Some(2)));
+        assert_eq!(line(&st, &text.replace("One", "Two")), Some(None));
+        assert_eq!(st.story.playing.line("Story/b.rks", text), None);
+        // An error is a problem at its line until that is changed.
+        let error = rk_script::PyFailure {
+            file: rel.to_owned(),
+            line: 3,
+            message: "NameError: name 'pionts' is not defined".to_owned(),
+            traceback: String::new(),
+        };
+        crate::game::broke(&mut st, error.clone());
+        assert_eq!(st.story.marks(rel, text)[0].line, 2);
+        let problems = |st: &State| st.story.problems().filter(|(_, d)| !d.warning).count();
+        assert_eq!(problems(&st), 1);
+        assert!(st.story.files[rel].help.is_some());
+        st.story.files.get_mut(rel).unwrap().text = text.replace("pionts", "points");
+        st.story.check(&st.project.clone());
+        assert_eq!(problems(&st), 0);
+        // One that is in no script stays with the Console.
+        let elsewhere = rk_script::PyFailure {
+            file: "lib.py".to_owned(),
+            ..error
+        };
+        assert_eq!(st.story.breaks(&elsewhere), None);
+        std::fs::remove_dir_all(&st.project.root).unwrap();
     }
 
     #[test]

@@ -26,6 +26,7 @@ use pyo3::sync::PyOnceLock;
 
 use crate::ast::PyCode;
 use crate::lexer::PyExpr;
+use crate::mistakes::Slip;
 
 /// An error from script code.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -347,6 +348,22 @@ impl PyRuntime {
             builtins,
             cache: Mutex::new(HashMap::new()),
             _thread: thread,
+        })
+    }
+
+    /// What Python can not read in some code, which is not run.
+    pub(crate) fn slip(&self, source: &str, mode: &'static str, hide: bool) -> Option<Slip> {
+        Python::attach(|py| {
+            let e = self.compile(py, source, "script", 1, mode, hide).err()?;
+            let value = e.value(py);
+            let number = |name: &str| value.getattr(name).ok()?.extract::<usize>().ok();
+            let message = value.getattr("msg").ok().and_then(|m| m.extract().ok());
+            Some(Slip {
+                line: number("lineno").unwrap_or(1),
+                column: number("offset").unwrap_or(1),
+                end: number("end_lineno").zip(number("end_offset")),
+                message: message.unwrap_or_else(|| e.to_string()),
+            })
         })
     }
 

@@ -323,8 +323,9 @@ impl TabViewer for Viewer<'_> {
         }
         let header = self.viewport_header(ui);
         let (k, st) = (self.k, &mut *self.st);
-        // A game plays on a copy: nothing done to it would last.
-        if st.game.is_some() && !matches!(tab, Panel::Viewport | Panel::Console) {
+        // A game plays on a copy: nothing done to it would last. The
+        // scripts are no part of that.
+        if st.game.is_some() && !matches!(tab, Panel::Viewport | Panel::Console | Panel::Story) {
             ui.disable();
         }
         match tab {

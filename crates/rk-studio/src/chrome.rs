@@ -1177,7 +1177,11 @@ pub fn status_bar(ui: &mut Ui, k: &Look, st: &mut State) {
         let mut p = p.clone();
         p.set_opacity(opacity);
         let x = rect.center().x - 170.0;
-        glyph(&p, k, Pos2::new(x, y), icon::CHECK, 14.0, t.play);
+        let (mark, tint) = match said.wrong {
+            true => (icon::X_CIRCLE, t.stop),
+            false => (icon::CHECK, t.play),
+        };
+        glyph(&p, k, Pos2::new(x, y), mark, 14.0, tint);
         p.text(
             Pos2::new(x + 12.0, y),
             Align2::LEFT_CENTER,

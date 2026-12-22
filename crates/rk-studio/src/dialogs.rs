@@ -111,7 +111,7 @@ pub enum Modal {
     DeleteScenes(Vec<String>),
     /// Whether to trust the project's story, before it is played: from
     /// the open scene when true, else from its start.
-    Trust(bool),
+    Trust(crate::game::Begin),
 }
 
 /// What a system file dialog was opened for.
@@ -513,7 +513,7 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
                 st.modal = Some(Modal::Project(form));
             }
         }
-        (Choice::Accept, Modal::Trust(here)) => crate::game::trust(st, here),
+        (Choice::Accept, Modal::Trust(begin)) => crate::game::trust(st, begin),
         (Choice::Discard, _) => {}
     }
 }

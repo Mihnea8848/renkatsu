@@ -87,6 +87,8 @@ pub struct Said {
     /// How many lines the log had when it was said: until another one
     /// comes, the last is this news.
     pub lines: usize,
+    /// It tells of something that went wrong.
+    pub wrong: bool,
 }
 
 impl Said {
@@ -1617,12 +1619,19 @@ impl State {
         self.dirty() || self.story.unsaved().next().is_some()
     }
 
+    /// Says in the status bar what could not be done.
+    pub fn say_wrong(&mut self, text: impl Into<String>) {
+        self.say(text);
+        self.said.iter_mut().for_each(|s| s.wrong = true);
+    }
+
     /// Says in the status bar what was just done.
     pub fn say(&mut self, text: impl Into<String>) {
         self.said = Some(Said {
             text: text.into(),
             since: std::time::Instant::now(),
             lines: self.log.lines.len(),
+            wrong: false,
         });
     }
 

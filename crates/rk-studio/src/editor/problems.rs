@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use rk_script::{index, speaker_colors, Diagnostic, Fix, Given, Names, ProjectNames, Registry, Script, Span};
 
 use super::look::{readable, Speakers};
+use super::playing::Python;
 use super::{plain, scripts};
 use crate::project::Project;
 
@@ -28,10 +29,23 @@ pub struct Checked {
     pub holds: ProjectNames,
 }
 
+/// What a check gives, one after the other.
+pub enum Found {
+    All(Box<Checked>),
+    /// Mistakes in Python that it had not read before.
+    Python(Vec<Diagnostic>),
+}
+
 impl Checked {
     /// Reads the project's scripts: those in `open` as they are there, the
     /// others from the disk.
-    pub fn read(project: &Project, mut open: BTreeMap<String, String>, registry: &Registry) -> Checked {
+    pub fn read(
+        project: &Project,
+        mut open: BTreeMap<String, String>,
+        registry: &Registry,
+        python: &Python,
+        mut tell: impl FnMut(Found),
+    ) {
         let mut texts = BTreeMap::new();
         for rel in scripts(project) {
             let text = open.remove(&rel).or_else(|| {
@@ -44,6 +58,7 @@ impl Checked {
         let mut problems: BTreeMap<String, Vec<Diagnostic>> = BTreeMap::new();
         let holds = crate::story::project_names(project);
         let found = script.diagnostics.iter().cloned();
+        let (known, new) = python.known(&script);
         for d in found.chain(script.lint_project(&holds)) {
             problems.entry(d.file.to_string()).or_default().push(d);
         }
@@ -58,13 +73,31 @@ impl Checked {
         let all = || texts.iter().map(|(rel, t)| (rel.as_str(), t.as_str()));
         let names = Names::read(all(), registry);
         let given = index(all(), &names, registry);
-        Checked {
+        let mut checked = Checked {
             given,
             names,
             holds,
             texts,
             problems,
             speakers,
+        };
+        checked.add(known);
+        tell(Found::All(Box::new(checked)));
+        if !new.is_empty() {
+            python.read(new);
+            tell(Found::Python(python.known(&script).0));
+        }
+    }
+
+    /// Adds mistakes found in the Python, but for lines that have an error
+    /// told already.
+    pub fn add(&mut self, found: Vec<Diagnostic>) {
+        for d in found {
+            let list = self.problems.entry(d.file.to_string()).or_default();
+            if !list.iter().any(|told| told.line == d.line && !told.warning) {
+                list.push(d);
+                list.sort_by_key(|d| (d.line, d.span.start));
+            }
         }
     }
 
@@ -94,18 +127,12 @@ pub struct Mark {
 /// Puts what was found in `checked` on `text`, which may have changed in
 /// one place since. What was found right there is left out until the next
 /// check.
-fn marks(found: &[Diagnostic], checked: &str, text: &str) -> Vec<Mark> {
+pub fn marks(found: &[Diagnostic], checked: &str, text: &str) -> Vec<Mark> {
     let (old, new) = (checked.as_bytes(), text.as_bytes());
     let same = |(a, b): &(&u8, &u8)| a == b;
     let before = old.iter().zip(new).take_while(same).count();
-    let room = old.len().min(new.len()) - before;
-    let after = old
-        .iter()
-        .rev()
-        .zip(new.iter().rev())
-        .take_while(same)
-        .count()
-        .min(room);
+    // The two may overlap: a line put above one that begins the same way.
+    let after = old.iter().rev().zip(new.iter().rev()).take_while(same).count();
     let unchanged = old.len() == new.len() && before == old.len();
     let moved = |span: Span| {
         let (start, end) = (span.start as usize, span.end as usize);
@@ -149,6 +176,19 @@ fn marks(found: &[Diagnostic], checked: &str, text: &str) -> Vec<Mark> {
         });
     }
     out
+}
+
+/// Where a line of `checked`, counted from 1, is in `text`, counted from 0.
+/// None once it was changed.
+pub fn line_now(checked: &str, line: u32, text: &str) -> Option<usize> {
+    let start: usize = checked
+        .split_inclusive('\n')
+        .take(line as usize - 1)
+        .map(str::len)
+        .sum();
+    let end = start + checked[start..].find('\n').unwrap_or(checked.len() - start);
+    let place = Diagnostic::new("".into(), line, Span::new(start, end), "");
+    marks(&[place], checked, text).first().map(|m| m.line)
 }
 
 /// Makes a change to a text, and gives where the cursor at the character

@@ -145,6 +145,10 @@ struct Cli {
     /// With `--game-shots`: play from the open scene.
     #[arg(long, hide = true, requires = "game_shots")]
     game_here: bool,
+    /// With `--game-shots`: play from this line, such as
+    /// `Story/script.rks:12`.
+    #[arg(long, hide = true, requires = "game_shots", value_parser = player::place)]
+    game_line: Option<(String, u32)>,
     /// The size a game plays at in the viewport; 0x0 fills it.
     #[arg(long, hide = true)]
     game_size: Option<String>,
@@ -1235,7 +1239,16 @@ impl Studio {
             game_run: match &cli.game_shots {
                 Some(dir) => {
                     let clicks = cli.click.iter().map(|c| (c.at, c.right)).collect();
-                    Some(game::Run::new(dir.clone(), cli.game_here, clicks)?)
+                    let begin = match &cli.game_line {
+                        Some((file, line)) => game::Begin::Line {
+                            file: file.clone(),
+                            line: *line,
+                            text: String::new(),
+                        },
+                        None if cli.game_here => game::Begin::Scene,
+                        None => game::Begin::Start,
+                    };
+                    Some(game::Run::new(dir.clone(), begin, clicks)?)
                 }
                 None => None,
             },
