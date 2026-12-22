@@ -167,6 +167,12 @@ fn helpers(py: Python<'_>) -> PyResult<&Helpers> {
         crate::runtime::host_module(py)?;
         load_module(py, include_str!("python/_rk_wrap.py"), c"_rk_wrap.py", c"_rk_wrap")?;
         let rk = load_module(py, include_str!("python/_rk.py"), c"_rk.py", c"_rk")?;
+        load_module(
+            py,
+            include_str!("python/_rk_modules.py"),
+            c"_rk_modules.py",
+            c"_rk_modules",
+        )?;
         load_module(py, include_str!("python/_rk_subst.py"), c"_rk_subst.py", c"_rk_subst")?;
         load_module(
             py,

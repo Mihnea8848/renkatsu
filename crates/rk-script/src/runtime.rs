@@ -497,7 +497,7 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
             match py.detach(move || replies.lock().unwrap().recv()) {
                 Ok(Reply::Stop) | Err(_) => return Err(stop_error(py)),
                 Ok(Reply::Save) => {
-                    let save = make_save(py, None);
+                    let save = make_save(py, None).map_err(|e| format!("The game could not be saved: {e}"));
                     with_host(|h| {
                         let _ = h.events.send(Event::Saved(save));
                     })?;
@@ -549,7 +549,7 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
 }
 
 /// A save of the story waiting on this thread.
-/// `info`: what the save tells of itself, as JSON.
+/// `info`: what the save tells of itself, as JSON. An error is the reason alone.
 fn make_save(py: Python<'_>, info: Option<String>) -> Result<Vec<u8>, String> {
     let renpy = py.import("renpy").map_err(|e| e.to_string())?;
     let info = match info {
@@ -558,14 +558,14 @@ fn make_save(py: Python<'_>, info: Option<String>) -> Result<Vec<u8>, String> {
             .getattr("_save_info")
             .and_then(|f| f.call0())
             .and_then(|i| i.extract())
-            .map_err(|e| format!("The game could not be saved: {e}"))?,
+            .map_err(|e| e.to_string())?,
     };
     let state: Vec<u8> = py
         .import("renpy")
         .and_then(|r| r.getattr("_save"))
         .and_then(|f| f.call0())
         .and_then(|b| b.extract())
-        .map_err(|e| format!("The game could not be saved: {e}"))?;
+        .map_err(|e| e.to_string())?;
     let (statement, line) = with_host(|h| {
         let line = h
             .script
@@ -826,6 +826,7 @@ fn story_thread(
         false => Ok(()),
     };
     let result = printing
+        .and_then(|()| runner.renpy_call("_set_project", vec![root.clone()]))
         .and_then(|()| runner.renpy_call("_load_persistent", vec![persistent]))
         .and_then(|()| runner.renpy_call("_set_saves", vec![saves]))
         .and_then(|()| runner.renpy_call_with("_set_scenes", |py| PyTuple::new(py, [scenes])))

@@ -19,6 +19,7 @@ import _rk
 import _rk_files
 import _rk_host
 import _rk_play
+import _rk_modules
 import _rk_revertable
 import _rk_rollback
 import _rk_screen
@@ -1229,6 +1230,24 @@ def _fill_store(d):
     d["range"] = R.revertable_range
     d["sorted"] = R.revertable_sorted
     d["MultiRevertable"] = R.MultiRevertable
+
+
+def _fill_module(d):
+    """The names a project's own Python file starts with."""
+
+    before = set(d)
+    _fill_store(d)
+    # These it imports, as Python code does.
+    for name in ("face", "spot", "renkatsu"):
+        if name not in before:
+            del d[name]
+
+
+def _set_project(root):
+    """The folder whose Python files the story can import."""
+
+    for file in _rk_modules.set_project(root):
+        print("%s can not be imported: Python has a module of that name. Give the file another name." % file)
 
 
 def _namespace(store, name):
