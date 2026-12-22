@@ -78,6 +78,9 @@ impl<'a> Loader<'a> {
 
     /// Loads a texture asset by bundle path and name.
     pub fn image_by_name(&mut self, vpath: &str, name: &str, prefer_mod: Option<u32>) -> Option<Arc<Image>> {
+        // A picture of an AiComi mod archive is asked for by its own name.
+        let archived = name.contains(".stp:");
+        let vpath = if archived { "" } else { vpath };
         // A loose PNG in a mod wins over any bundle, as in Sideloader.
         let key = rk_vfs::png_key(vpath, name);
         if let Some(image) = self.pngs.get(&key) {
@@ -88,7 +91,9 @@ impl<'a> Loader<'a> {
             // no name, so the extension tells the two apart.
             let image = crate::material_editor::decode(&bytes, format!("{name}.png")).map(|mut image| {
                 // Sideloader takes the wrap mode from the file's path.
-                if key.contains("clamp") {
+                if archived {
+                    image.repeat = crate::aicomi::mods::repeats(name);
+                } else if key.contains("clamp") {
                     image.repeat = false;
                 }
                 Arc::new(image)

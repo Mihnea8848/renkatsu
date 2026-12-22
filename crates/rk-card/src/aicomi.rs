@@ -42,6 +42,9 @@ pub struct AicomiCard {
     pub version: String,
     pub image_len: usize,
     pub face_png: Vec<u8>,
+    /// What plugins keep with the card: a zip in a chunk of its picture
+    /// (Fishbone's `fsBN`).
+    pub extension: Option<Vec<u8>>,
     pub blocks: Vec<BlockInfo>,
     /// `HumanDataFace`.
     pub face: Value,
@@ -64,6 +67,19 @@ pub fn is_aicomi(file: &[u8]) -> bool {
     let after = &file[start.min(file.len())..];
     let head = &after[..after.len().min(64)];
     head.windows(MARK.len()).any(|w| w == MARK.as_bytes())
+}
+
+/// The contents of the first chunk of that kind in a PNG.
+fn png_chunk<'a>(png: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+    let mut pos = 8;
+    loop {
+        let head = png.get(pos..pos + 8)?;
+        let len = u32::from_be_bytes(head[..4].try_into().ok()?) as usize;
+        if head[4..] == *kind {
+            return png.get(pos + 8..pos + 8 + len);
+        }
+        pos += len + 12;
+    }
 }
 
 fn floats(v: Option<&Value>) -> Vec<f32> {
@@ -165,6 +181,7 @@ impl AicomiCard {
             version,
             image_len,
             face_png,
+            extension: png_chunk(&file[..image_len], b"fsBN").map(<[u8]>::to_vec),
             face,
             body,
             coordinates,

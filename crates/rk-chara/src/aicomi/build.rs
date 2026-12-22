@@ -54,6 +54,11 @@ fn prefab(row: &Row) -> Option<(&str, &str)> {
 pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Character> {
     let game = &install.game;
     let mut loader = Loader::new(game);
+    let (card, missing) = install.mods.resolve(card);
+    let card = card.as_ref();
+    for why in missing {
+        loader.warn(why);
+    }
     let mut scene = Scene::default();
     let top = scene.add_node("BodyTop", None, Default::default());
     let mut eyes = Vec::new();

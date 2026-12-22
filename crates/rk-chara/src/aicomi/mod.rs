@@ -15,6 +15,7 @@ pub mod lights;
 pub mod lists;
 mod look;
 pub mod materials;
+pub mod mods;
 pub mod shape;
 mod wear;
 
@@ -31,6 +32,8 @@ pub struct Install {
     pub dir: PathBuf,
     pub game: Game,
     pub lists: lists::Lists,
+    /// The items of the mod archives, whose rows are in `lists`.
+    pub mods: mods::ModItems,
 }
 
 /// The AiComi install: the one chosen (`rk_core::aicomi_dir`), else
@@ -115,10 +118,11 @@ impl Install {
         bundles.sort();
         // The game's mods: archives of bundles and item data, kept in a
         // folder of their own.
-        let mut mods = Vec::new();
-        rk_core::walk_files(&dir.join("sardines"), "stp", &mut mods);
-        mods.sort();
-        let game = Game::of_bundles_and_mods(&bundles, &mods);
+        let mut archives = Vec::new();
+        rk_core::walk_files(&dir.join("sardines"), "stp", &mut archives);
+        archives.sort();
+        let archives = mods::newest(archives);
+        let game = Game::of_bundles_and_mods(&bundles, &archives);
         let mut lists = lists::Lists::default();
         let mut list_bundles: Vec<&String> = bundles
             .iter()
@@ -141,10 +145,12 @@ impl Install {
                 }
             }
         }
+        let mods = mods::ModItems::read(&archives, &mut lists);
         Ok(Self {
             dir: dir.to_owned(),
             game,
             lists,
+            mods,
         })
     }
 

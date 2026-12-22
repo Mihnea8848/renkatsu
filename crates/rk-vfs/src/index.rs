@@ -322,6 +322,13 @@ pub fn norm(path: &str) -> String {
     path.replace('\\', "/").trim_start_matches('/').to_lowercase()
 }
 
+/// How a file of a mod archive is asked for when it must be that archive's:
+/// the archive's file name, a colon and the path in it.
+pub fn in_archive(archive: &Path, path: &str) -> String {
+    let name = archive.file_name().unwrap_or_default().to_string_lossy();
+    format!("{name}:{path}")
+}
+
 /// Key of a loose PNG that Sideloader serves in place of the texture `name`
 /// in the bundle `vpath`: the bundle path without its extension, a slash and
 /// the texture name, all lower case.
@@ -778,13 +785,22 @@ impl Index {
             let mod_idx = self.mods.len() as u32;
             let mut any = false;
             let names = zip.file_names().flatten().map(|n| n.into_owned());
-            for name in names.filter(|n| n.to_lowercase().ends_with(".unity3d")) {
-                any = true;
-                self.bundles.entry(norm(&name)).or_default().push(BundleLoc {
+            for name in names {
+                let lower = name.to_lowercase();
+                let own = in_archive(file, &name);
+                let loc = BundleLoc {
                     mod_idx: Some(mod_idx),
                     root: 0,
                     path: name,
-                });
+                };
+                if lower.ends_with(".unity3d") {
+                    any = true;
+                    self.bundles.entry(norm(&own)).or_default().push(loc.clone());
+                    self.bundles.entry(norm(&lower)).or_default().push(loc);
+                } else if lower.ends_with(".png") {
+                    any = true;
+                    self.pngs.insert(png_key("", &own), loc);
+                }
             }
             if any {
                 self.mods.push(ModInfo {
@@ -1023,7 +1039,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (good, bad) = (dir.join("good.stp"), dir.join("bad.stp"));
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&good).unwrap());
-        for name in ["chara/Item.unity3d", "values.json"] {
+        for name in ["chara/Item.unity3d", "values.json", "mt_eye/1/Tex.png"] {
             zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
         }
         zip.finish().unwrap();
@@ -1031,9 +1047,12 @@ mod tests {
         let mut idx = Index::build(PathBuf::from("/game"), Vec::new(), HashMap::new());
         idx.add_archives(&[bad, good]);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!((idx.bundles.len(), idx.mods.len(), idx.skipped.len()), (1, 1, 1));
-        let found = &idx.bundles[&norm("chara/Item.unity3d")][0];
-        assert_eq!((found.mod_idx, found.path.as_str()), (Some(0), "chara/Item.unity3d"));
+        assert_eq!((idx.bundles.len(), idx.mods.len(), idx.skipped.len()), (2, 1, 1));
+        for asked in ["chara/Item.unity3d", "good.stp:chara/Item.unity3d"] {
+            let found = &idx.bundles[&norm(asked)][0];
+            assert_eq!((found.mod_idx, found.path.as_str()), (Some(0), "chara/Item.unity3d"));
+        }
+        assert!(idx.pngs.contains_key(&png_key("", "good.stp:mt_eye/1/Tex.png")));
     }
 
     /// A scanned bundle that holds one serialized file and maybe one list.

@@ -3170,6 +3170,7 @@ dependencies = [
  "rmpv",
  "roxmltree",
  "serde",
+ "serde_json",
  "toml",
  "zip",
 ]
