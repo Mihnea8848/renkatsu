@@ -2,7 +2,8 @@
 #
 # Ported from Ren'Py's renpy/substitutions.py (Ren'Py 8.3.4), whose notice
 # follows. Changes: no translation yet (the `t` conversion keeps the
-# text), expressions are always allowed (config.interpolate_exprs), and
+# text), expressions are always allowed (config.interpolate_exprs) but
+# only those the project's own scripts hold are run (see `may_run`), and
 # the store is passed in.
 #
 # Copyright 2004-2024 Tom Rothamel <pytom@bishoujo.us>
@@ -26,8 +27,10 @@
 # OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 # WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+import ast
 import string
 import re
+import warnings
 
 flags = frozenset('rstiqulc!')
 
@@ -71,8 +74,11 @@ def interpolate(s, scope):
 
         if (code in scope) and SIMPLE_NAME.match(code):
             value = scope[code]
-        else:
+        elif PLAIN.match(code) or may_run(expr):
             value = eval(code, {}, scope)
+        else:
+            rv += '[' + expr + ('!' + conv if conv else '') + (':' + fmt if fmt else '') + ']'
+            continue
 
 
         if conv:
@@ -331,6 +337,78 @@ def substitute(s, store, scope=None):
 # A name with attributes and plain indexes, such as `sumire.mood` or
 # `scores[0]`. Nothing in it can run code of its own.
 PLAIN = re.compile(r'^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*|\[-?[0-9]+\]|\[[a-zA-Z][a-zA-Z0-9_]*\])*$')
+
+
+# A comment or a quoted string of a script, in Python or Ren'Py's language.
+QUOTED = re.compile(r'''#[^\n]*|("""|\'\'\'|```|"|'|`)((?:\\.|(?!\1)[^\\])*)\1''', re.DOTALL)
+
+
+def _key(code):
+    return ' '.join(code.split())
+
+
+class Written(object):
+    """The code that a story's scripts hold in their strings: the
+    expressions in square brackets, and whole strings, which may be the
+    name of a dynamic character."""
+
+    def __init__(self, scripts):
+        self.expressions = set()
+        self.strings = set()
+        for script in scripts:
+            for m in QUOTED.finditer(script):
+                if m.group(1) is not None:
+                    self.add(m.group(1), m.group(2))
+
+    def add(self, quote, text):
+        forms = { text }
+        if '\\' in text:
+            # As Ren'Py reads its escapes, and as Python does.
+            forms.add(re.sub(r'\\(.)', r'\1', text, flags=re.DOTALL))
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter('ignore')
+                    forms.add(ast.literal_eval(quote * (3 // len(quote)) + text + quote * (3 // len(quote))))
+            except (SyntaxError, ValueError):
+                pass
+        for form in forms:
+            self.strings.add(_key(form))
+            if '[' not in form:
+                continue
+            try:
+                self.expressions.update(_key(expr) for _, expr, _, _ in parse(form) if expr is not None)
+            except Exception:
+                # Not text with names in it. What was read counts.
+                pass
+
+
+def may_run(code, whole=False):
+    """
+    Whether `code`, found in a text, stands in a string of the project's
+    scripts: in square brackets, or as the whole string. Text may also come
+    from a save or from the player, and the code in it is not to run.
+    (Renkatsu's own; Ren'Py runs all of it.)
+    """
+
+    import renpy
+    context = renpy._context()
+    if context.written is None:
+        context.written = Written(context.scripts)
+    if _key(code) in (context.written.strings if whole else context.written.expressions):
+        return True
+
+    import _rk_screen
+    _rk_screen.warn("The code %r in a text did not run and is shown as it is: it is not written in the project's scripts." % code)
+    return False
+
+
+def dynamic_name(name, store):
+    """The name of a dynamic character: the value of the expression."""
+
+    name = str(name)
+    if PLAIN.match(name) or may_run(name, whole=True):
+        return eval(name, store.__dict__)
+    return name
 
 
 def substitute_value(s, store, scope=None):

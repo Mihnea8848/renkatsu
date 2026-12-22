@@ -20,8 +20,9 @@ fn script(text: &str) -> Arc<Script> {
     Arc::new(script)
 }
 
-/// Plays a story, answering with `replies` and then Continue. Returns the
-/// say lines and menus it showed, and the saves it made.
+/// Plays a story, answering with `replies`, then Continue and each menu's
+/// first choice. Returns the say lines and menus it showed, and the saves
+/// it made.
 fn drive(story: Story, replies: &[Reply]) -> (Vec<String>, Vec<Vec<u8>>) {
     let mut replies = replies.iter().cloned();
     let mut out = Vec::new();
@@ -29,6 +30,10 @@ fn drive(story: Story, replies: &[Reply]) -> (Vec<String>, Vec<Vec<u8>>) {
     while let Some(event) = story.next_event() {
         match event {
             Event::Interact { interaction, .. } => {
+                let answer = match interaction {
+                    Interaction::Menu { .. } => Reply::Choose(0),
+                    _ => Reply::Continue,
+                };
                 out.push(match interaction {
                     Interaction::Say { who, what, .. } => format!("{}: {what}", who.as_deref().unwrap_or("-")),
                     Interaction::Menu { choices } => format!("menu {choices:?}"),
@@ -36,7 +41,7 @@ fn drive(story: Story, replies: &[Reply]) -> (Vec<String>, Vec<Vec<u8>>) {
                     Interaction::Timeline { until } => format!("timeline wait {until:?}"),
                     Interaction::Screen { name } => format!("screen {name}"),
                 });
-                story.reply(replies.next().unwrap_or(Reply::Continue));
+                story.reply(replies.next().unwrap_or(answer));
             }
             Event::Saved(save) => {
                 saves.push(save.expect("the save failed"));
@@ -245,6 +250,93 @@ fn a_save_can_not_run_code() {
         assert!(out[0].contains(message), "{out:?}");
     }
     assert!(Story::load(script(text), b"not a save", &trusted(), StoryOptions::default()).is_err());
+}
+
+/// A story whose second line uses values set before the first, one of them
+/// by a save someone else made.
+fn story_with(value: &str, line: &str) -> String {
+    format!(
+        "init python:\n    def ran():\n        global runs\n        runs += 1\n        return \"ran\"\ndefault runs = 0\n\
+         label start:\n    $ value = {value}\n    \"A.\"\n    \"B.\"\n    {line}\n    \"Runs [runs].\"\n    return\n"
+    )
+}
+
+#[test]
+fn text_from_a_save_runs_no_code() {
+    // What the other person's story put in the save, and the line of the
+    // player's own story that uses it.
+    let cases = [
+        (r#"Character("[ran()]")"#, r#"value "Hi.""#),
+        (r#"Character("ran()", dynamic=True)"#, r#"value "Hi.""#),
+        (r#"Character("Ann").copy("[ran()]")"#, r#"value "Hi.""#),
+        (r#""[ran()]""#, r#"$ Character(value)("Hi.")"#),
+        (r#""ran()""#, r#"$ Character(value, dynamic=True)("Hi.")"#),
+        (r#""[ran()]""#, r#""[value!i]""#),
+        (r#""[ran()]""#, r#"$ narrator(value)"#),
+        (r#""[ran()]""#, r#"$ renpy.say(None, value)"#),
+        (r#""[ran()]""#, r#"$ narrator(renpy.substitute(value))"#),
+        (r#""[ran()]""#, r#"$ renpy.display_menu([(value, 1)])"#),
+    ];
+    let mut ran = Vec::new();
+    for (value, line) in cases {
+        let save = save_after(&story_with(value, line), 1);
+        let out = load(&story_with("None", line), &save);
+        assert_eq!(out[..2], ["loaded Exact", "-: B."], "{line}");
+        if out[out.len() - 2..] != ["-: Runs 0.", "ended"] {
+            ran.push((value, line, out));
+        }
+    }
+    assert!(ran.is_empty(), "{ran:#?}");
+    // It shows as it is written.
+    let line = "value \"Hi.\"";
+    let save = save_after(&story_with(r#"Character("Ann [ran()]")"#, line), 1);
+    assert_eq!(load(&story_with("None", line), &save)[2], "Ann [ran()]: Hi.");
+}
+
+#[test]
+fn code_the_scripts_hold_runs_in_text_after_a_load_too() {
+    let text = r#"init python:
+    def shout(text, mark="!"):
+        return text.upper() + mark
+default who = "Ann"
+default later = "[shout(who)] again"
+label start:
+    # It's a comment, with one quote.
+    $ a = Character("[who.upper()]")
+    $ b = Character("shout(who)", dynamic=True)
+    $ c = Character("%s [shout( who )]" % "Miss")
+    $ d = a.copy()
+    $ e = Character('[shout(who, "\x3f")]')
+    $ f = Character("""[shout(who, mark='"')]""")
+    $ g = Character("[" + "who" + "]")
+    "A."
+    "B."
+    a "Hi [who.lower()]."
+    b "Hi [shout(\"you\")]."
+    c "Hi [later!i]."
+    d "Hi."
+    e "Hi."
+    f "Hi."
+    g "Hi [len(who)=]."
+    menu:
+        "Go, [who.lower()]":
+            return
+"#;
+    let expected = [
+        "ANN: Hi ann.",
+        "ANN!: Hi YOU!.",
+        "Miss ANN!: Hi ANN! again.",
+        "ANN: Hi.",
+        "ANN?: Hi.",
+        "ANN\": Hi.",
+        "Ann: Hi len(who)=3.",
+        "menu [\"Go, ann\"]",
+        "ended",
+    ];
+    let (played, _) = drive(Story::start(script(text), &trusted(), StoryOptions::default()), &[]);
+    assert_eq!(played[2..], expected);
+    let out = load(text, &save_after(text, 1));
+    assert_eq!(out[2..], expected);
 }
 
 #[test]

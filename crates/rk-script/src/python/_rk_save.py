@@ -15,7 +15,9 @@ can run any code. Here loading goes through a restricted unpickler:
 
 A class the story defines may run its own code while it is made
 (__new__, __setstate__): that is the project's code, which the player
-trusted when they opened it. The save itself brings no code.
+trusted when they opened it. The save itself brings no code. Text in it
+may hold code in square brackets, which runs only if the project's scripts
+hold it too (_rk_subst.may_run).
 """
 
 import collections
