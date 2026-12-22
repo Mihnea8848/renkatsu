@@ -227,6 +227,23 @@ fn studio_look(game: &Game, background: [f64; 4]) -> StudioEffects {
     effects
 }
 
+/// The same for an ARP picture: the finish of AiComi's character maker,
+/// or of its maps in one, with their colour table when AiComi's content is
+/// here.
+pub(crate) fn arp_look(background: [f64; 4], in_map: bool) -> StudioEffects {
+    use rk_render::beautify::Beautify;
+    StudioEffects {
+        beautify: Some(if in_map {
+            let install = rk_chara::aicomi::shared().ok();
+            Beautify::classroom(install.and_then(|i| i.color_table()))
+        } else {
+            Beautify::maker()
+        }),
+        backdrop: Some(background),
+        ..Default::default()
+    }
+}
+
 /// A point written as `x,y,z`.
 pub(crate) fn point(text: &str) -> Result<[f32; 3]> {
     let parts: Vec<f32> = text
@@ -414,15 +431,19 @@ pub fn render(a: Args) -> Result<()> {
     if let Some(scene) = &map {
         renderer.set_map(Some(scene));
     }
+    let lit = a.lit()?;
     let env = Environment {
         ramp: chara.ramp.clone(),
-        effects: a.studio_look.then(|| studio_look(&game, background)),
+        effects: a.studio_look.then(|| match lit.pipeline {
+            Pipeline::Arp => arp_look(background, a.map.is_some()),
+            Pipeline::Krp => studio_look(&game, background),
+        }),
         shadows: ShadowSettings {
             enabled: a.shadows,
             ..Default::default()
         },
         alpha_to_coverage: a.alpha_to_coverage,
-        ..a.lit()?
+        ..lit
     };
     let meshes = draws.len();
     drop(draws);

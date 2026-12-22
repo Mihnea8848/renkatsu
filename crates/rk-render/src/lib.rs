@@ -7,6 +7,7 @@
 pub mod aicomi;
 mod aicomi_gen;
 pub mod aicomi_shadow;
+pub mod beautify;
 pub mod drape;
 pub mod effects;
 pub mod ghost;
@@ -1654,7 +1655,9 @@ impl Renderer {
         let occlude = env.effects.as_ref().is_some_and(|fx| fx.ao.is_some());
         // GlobalFog reads it too.
         let fogged = env.effects.as_ref().is_some_and(|fx| fx.fog.is_some());
-        let depth_wanted = occlude || fogged || env.camera_depth;
+        // So do AiComi's effects.
+        let finished = env.effects.as_ref().is_some_and(|fx| fx.beautify.is_some());
+        let depth_wanted = occlude || fogged || finished || env.camera_depth;
         // A map is seen to its far side.
         let (near, far) = camera.clip_planes();
         let far = self.shown_map().map_or(far, |m| far.max(m.far(camera)));
@@ -1694,6 +1697,12 @@ impl Renderer {
             .as_ref()
             .and_then(|fx| fx.color.as_ref())
             .map(|c| self.texture(&c.lut));
+        let tone_lut = env
+            .effects
+            .as_ref()
+            .and_then(|fx| fx.beautify.as_ref())
+            .and_then(|b| b.lut.as_ref())
+            .map(|lut| self.texture(lut));
         // One set of globals per view the meshes are drawn from.
         // With the lamps' atlas, or for the pass that draws it, a stand-in.
         // `lamps`: the atlas and its matrices.
@@ -2807,6 +2816,9 @@ impl Renderer {
             let hdr_views = fx_gpu
                 .as_mut()
                 .map(|gpu| gpu.hdr_targets(&self.device, width, height, SAMPLES, COLOR_FORMAT, shaft_divisor));
+            if let (Some(gpu), Some(fx)) = (fx_gpu.as_mut(), &fx_resolved) {
+                gpu.prepare_beautify(&self.device, fx, COLOR_FORMAT, [width, height]);
+            }
             let fx_frame = fx_resolved.as_ref().filter(|_| main).map(|fx| effects::Frame {
                 fx,
                 width,
@@ -2821,6 +2833,7 @@ impl Renderer {
                 scene_depth: &depth_only,
                 white: &self.white,
                 lut: lut.as_ref(),
+                tone_lut: tone_lut.as_ref(),
             });
             // A backdrop keeps the effects off the empty parts of the picture,
             // which the depth of the main pass tells.

@@ -444,7 +444,7 @@ pub fn color_filters(game: &Game) -> std::collections::BTreeMap<i32, Arc<Image>>
         .collect()
 }
 
-fn filter_table(game: &Game, bundle: &str, name: &str) -> Option<Arc<Image>> {
+pub(crate) fn filter_table(game: &Game, bundle: &str, name: &str) -> Option<Arc<Image>> {
     let image = Loader::new(game).image_by_name(bundle, name, None)?;
     // The effect reads the table as data, whatever the texture says.
     Some(Arc::new(Image {

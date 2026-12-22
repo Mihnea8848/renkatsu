@@ -279,6 +279,8 @@ struct TimeLook {
 /// What the shown map's time of day hands the screen effects.
 #[derive(Debug, Clone, Copy, Default)]
 struct MapLook {
+    /// A map is shown.
+    shown: bool,
     /// The colour filter's number among Studio's.
     filter: Option<i32>,
     /// The sun shafts' colour, and their sun in the scene.
@@ -2575,6 +2577,10 @@ pub struct Live {
     /// The job reading `filters`, apart from any character: a scene of a
     /// map alone takes its colour filter too.
     reading_luts: Option<Handle<Filters>>,
+    /// The colour table of AiComi's maps, once an ARP scene looked for it;
+    /// `None` inside when AiComi's content is not here.
+    ac_table: Option<Option<Arc<Image>>>,
+    reading_ac_table: Option<Handle<Option<Arc<Image>>>>,
     /// Where the bones are that objects are attached to, as of the last
     /// frame followed.
     poses: Poses,
@@ -2650,6 +2656,8 @@ impl Live {
             view_checked: true,
             filters: None,
             reading_luts: None,
+            ac_table: None,
+            reading_ac_table: None,
             poses: Poses::default(),
             map: MapState::default(),
         })
@@ -3973,6 +3981,7 @@ impl Live {
         self.make_pictures();
         self.follow_map(scene, project, jobs, log);
         self.follow_color_filters(project, games, jobs);
+        self.follow_ac_table(scene, jobs);
         self.follow_map_filters(project, games, jobs);
         self.send_doors(scene, &clock);
         // Map objects that do not move stand at their first frame.
@@ -4002,6 +4011,30 @@ impl Live {
         if let Some(result) = done {
             self.reading_luts = None;
             self.filters = Some(result.unwrap_or_default());
+        }
+    }
+
+    /// Reads the colour table of AiComi's maps the first time an ARP scene
+    /// shows a map.
+    fn follow_ac_table(&mut self, scene: &Scene, jobs: &mut Jobs) {
+        if self.ac_table.is_some() || scene.look != crate::scene::Look::Arp || !self.map.shown {
+            return;
+        }
+        let handle = self.reading_ac_table.get_or_insert_with(|| {
+            jobs.start("Reading AiComi's colours", Show::Quiet, false, |_| {
+                Ok(rk_chara::aicomi::shared()
+                    .ok()
+                    .and_then(|install| install.color_table()))
+            })
+        });
+        let done = if self.patient {
+            Some(handle.wait())
+        } else {
+            handle.try_take()
+        };
+        if let Some(result) = done {
+            self.reading_ac_table = None;
+            self.ac_table = Some(result.unwrap_or_default());
         }
     }
 
@@ -4238,6 +4271,7 @@ impl Live {
         MapLook {
             filter,
             shafts: Some((look.shaft_color, caster)),
+            ..Default::default()
         }
     }
 
@@ -4845,7 +4879,14 @@ impl Live {
     /// picture, as in CharaStudio.
     fn environment(&self, scene: &Scene, background: [f64; 4]) -> Environment {
         let map = self.map.shown;
-        let mut effects = scene_effects(scene, self.filters.as_ref(), self.map_look(scene));
+        let look = MapLook {
+            shown: map,
+            ..self.map_look(scene)
+        };
+        let mut effects = scene_effects(scene, self.filters.as_ref(), look);
+        if let Some(b) = effects.beautify.as_mut().filter(|_| map) {
+            b.lut = self.ac_table.clone().flatten();
+        }
         effects.backdrop = (!map).then_some(background);
         let mut env = Environment {
             pipeline: scene.look.pipeline(),
@@ -5343,7 +5384,52 @@ fn scene_effects(scene: &Scene, filters: Option<&Filters>, map: MapLook) -> Stud
             _ => {}
         }
     }
+    if scene.look == crate::scene::Look::Arp {
+        finish_as_aicomi(&mut fx, map.shown);
+    }
     fx
+}
+
+/// Trades CharaStudio's bloom, vignette and occlusion for AiComi's own
+/// finish: the character maker's, or a map's in one. The scene's sliders
+/// turn AiComi's amounts up and down from where a new scene has them. The
+/// maker has no vignette and AiComi no such occlusion: those come only when
+/// asked for.
+fn finish_as_aicomi(fx: &mut StudioEffects, in_map: bool) {
+    use rk_render::beautify::Beautify;
+    use rk_render::effects::{AmbientOcclusion, Bloom, Vignette};
+    let mut own = if in_map {
+        Beautify::classroom(None)
+    } else {
+        Beautify::maker()
+    };
+    let first = Bloom::default();
+    match fx.bloom.take() {
+        Some(b) => {
+            own.bloom_intensity *= b.intensity / first.intensity;
+            own.bloom_threshold *= b.threshold / first.threshold;
+            own.bloom_spread = (own.bloom_spread * b.blur_spread / first.blur_spread).clamp(0.0, 1.0);
+        }
+        None => own.bloom_intensity = 0.0,
+    }
+    match fx.vignette.take() {
+        Some(v) => {
+            let more = v.intensity / Vignette::default().intensity - 1.0;
+            own.vignette_outer = (own.vignette_outer + 0.3 * more).clamp(0.0, 0.95);
+            if own.vignette_outer > 0.0 {
+                own.vignette_inner = 1.0;
+            }
+        }
+        None => own.vignette_outer = 0.0,
+    }
+    if own.vignette_outer == 0.0 {
+        own.vignette_inner = 0.0;
+    }
+    fx.ao = fx.ao.take().filter(|ao| {
+        let first = AmbientOcclusion::default();
+        ao.intensity != first.intensity || ao.radius != first.radius
+    });
+    fx.beautify = Some(own);
 }
 
 #[cfg(test)]
@@ -5529,6 +5615,62 @@ mod tests {
     }
 
     #[test]
+    fn an_arp_scene_has_aicomis_finish_and_its_sliders_work() {
+        use rk_render::beautify::{Beautify, Tone};
+        let mut scene = Scene::new();
+        assert!(scene_effects(&scene, None, MapLook::default()).beautify.is_none());
+        scene.look = crate::scene::Look::Arp;
+        let fx = |scene: &Scene, shown: bool| {
+            scene_effects(
+                scene,
+                None,
+                MapLook {
+                    shown,
+                    ..Default::default()
+                },
+            )
+        };
+        // A new scene has the game's own amounts, and nothing of
+        // CharaStudio's under them.
+        let new = fx(&scene, false);
+        assert!(new.bloom.is_none() && new.vignette.is_none() && new.ao.is_none());
+        let own = new.beautify.expect("on");
+        let maker = Beautify::maker();
+        assert_eq!(own.tone, Tone::Aces);
+        assert_eq!(
+            (
+                own.bloom_intensity,
+                own.bloom_threshold,
+                own.bloom_spread,
+                own.vignette_outer
+            ),
+            (maker.bloom_intensity, maker.bloom_threshold, maker.bloom_spread, 0.0)
+        );
+        let room = fx(&scene, true).beautify.expect("on");
+        assert_eq!((room.tone, room.vignette_outer), (Tone::Agx(3.5), 0.3));
+        // Twice the bloom, no vignette.
+        let bloom = rk_render::effects::Bloom::default();
+        let find = |scene: &Scene, wanted: fn(&Effect) -> bool| {
+            let mut all = scene.objects().iter();
+            all.find(|o| matches!(&o.content, Content::Effect { effect } if wanted(effect)))
+                .expect("a new scene has it")
+                .id
+        };
+        let id = find(&scene, |e| matches!(e, Effect::Bloom { .. }));
+        scene.get_mut(id).expect("there").content = Content::Effect {
+            effect: Effect::Bloom {
+                intensity: bloom.intensity * 2.0,
+                threshold: bloom.threshold,
+                spread: bloom.blur_spread,
+            },
+        };
+        let id = find(&scene, |e| matches!(e, Effect::Vignette { .. }));
+        scene.get_mut(id).expect("there").visible = false;
+        let changed = fx(&scene, true).beautify.expect("on");
+        assert_eq!((changed.bloom_intensity, changed.vignette_outer), (4.0, 0.0));
+    }
+
+    #[test]
     fn the_scenes_filter_is_the_maps_own_and_follows_its_time() {
         let filters: Filters = [(0, table("Lut_Amount")), (1, table("Lut_TimeSunset1"))].into();
         let mut scene = Scene::new();
@@ -5538,7 +5680,7 @@ mod tests {
                 Some(&filters),
                 MapLook {
                     filter: map,
-                    shafts: None,
+                    ..Default::default()
                 },
             )
             .color

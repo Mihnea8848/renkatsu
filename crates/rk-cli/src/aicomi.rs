@@ -344,7 +344,10 @@ pub fn render(a: &crate::render::Args) -> Result<()> {
         .map(crate::render::colour)
         .transpose()?
         .unwrap_or(crate::render::BACKGROUND);
-    let env = a.lit()?;
+    let mut env = a.lit()?;
+    if a.studio_look && env.pipeline == rk_render::Pipeline::Arp {
+        env.effects = Some(crate::render::arp_look(background, false));
+    }
     let mut renderer = Renderer::new()?;
     let pixels = renderer.render(&draws, &camera, &env, a.width, a.height, background)?;
     save_png(a.out, a.width, a.height, &pixels)?;
@@ -360,6 +363,63 @@ pub fn render(a: &crate::render::Args) -> Result<()> {
 fn floats<const N: usize>(v: &serde_json::Value) -> Option<[f32; N]> {
     let list: Vec<f32> = v.as_array()?.iter().filter_map(|n| Some(n.as_f64()? as f32)).collect();
     list.try_into().ok()
+}
+
+/// The screen effects a capture was drawn with, as the game's volumes
+/// blended them.
+fn capture_effects(install: &Install, v: &serde_json::Value) -> Result<rk_render::beautify::Beautify> {
+    use rk_render::beautify::{Beautify, Tone};
+    let params = v["volume_stack"]
+        .as_array()
+        .and_then(|l| l.iter().find(|c| c["type"] == "Beautify"))
+        .map(|c| &c["params"])
+        .context("the capture holds no Beautify settings")?;
+    let number = |key: &str| {
+        params[key]["value"]
+            .as_f64()
+            .map(|n| n as f32)
+            .with_context(|| format!("the capture's Beautify has no {key}"))
+    };
+    let on = |key: &str| params[key]["value"].as_bool().unwrap_or(false);
+    let depths = floats::<2>(&params["sharpenMinMaxDepth"]["value"]).context("sharpenMinMaxDepth")?;
+    Ok(Beautify {
+        sharpen_intensity: number("sharpenIntensity")?,
+        sharpen_depth_threshold: number("sharpenDepthThreshold")?,
+        sharpen_depths: depths,
+        sharpen_relaxation: number("sharpenRelaxation")?,
+        sharpen_clamp: number("sharpenClamp")?,
+        antialias_strength: number("antialiasStrength")?,
+        antialias_depth_threshold: number("antialiasDepthThreshold")?,
+        antialias_spread: number("antialiasSpread")?,
+        antialias_depth_attenuation: number("antialiasDepthAttenuation")?,
+        tone: match params["tonemap"]["value"].as_str() {
+            Some("ACESFitted") => Tone::Aces,
+            Some("AGX") => Tone::Agx(number("tonemapAGXGamma")?),
+            other => anyhow::bail!("no such tone curve yet: {other:?}"),
+        },
+        exposure: number("tonemapExposurePre")?,
+        tone_brightness: number("tonemapBrightnessPost")?,
+        max_input: number("tonemapMaxInputBrightness")?,
+        saturate: number("saturate")?,
+        brightness: number("brightness")?,
+        contrast: number("contrast")?,
+        daltonize: number("daltonize")?,
+        sepia: number("sepia")?,
+        lut: if on("lut") { install.color_table() } else { None },
+        lut_intensity: number("lutIntensity")?,
+        bloom_intensity: number("bloomIntensity")?,
+        bloom_threshold: number("bloomThreshold")?,
+        bloom_conservative: on("bloomConservativeThreshold"),
+        bloom_spread: number("bloomSpread")?,
+        bloom_max: number("bloomMaxBrightness")?,
+        bloom_depth_atten: number("bloomDepthAtten")?,
+        bloom_near_atten: number("bloomNearAtten")?,
+        bloom_resolution: number("bloomResolution")?,
+        vignette_outer: number("vignettingOuterRing")?,
+        vignette_inner: number("vignettingInnerRing")?,
+        vignette_fade: number("vignettingFade")?,
+        vignette_color: floats::<4>(&params["vignettingColor"]["value"]).unwrap_or([0.0, 0.0, 0.0, 1.0]),
+    })
 }
 
 /// Where a capture has the character, and what lights it there.
@@ -504,7 +564,16 @@ fn reference(
     let mut renderer = Renderer::new()?;
     // The maker's light, shadows and ambient as the capture recorded them.
     let defaults = Environment::default();
+    let effects = if post {
+        Some(rk_render::StudioEffects {
+            beautify: Some(capture_effects(install, &json)?),
+            ..Default::default()
+        })
+    } else {
+        None
+    };
     let env = Environment {
+        effects,
         light_dir: cap.light_dir,
         light_intensity: cap.light_intensity,
         light_color: place.light_color,
@@ -547,7 +616,11 @@ fn reference(
         if place.in_map {
             // Only the pixels the character fills: they look the same on
             // black and on white.
-            let mut on = |shade: f64| renderer.render(&draws, camera, &env, w, h, [shade, shade, shade, 1.0]);
+            let bare = Environment {
+                effects: None,
+                ..env.clone()
+            };
+            let mut on = |shade: f64| renderer.render(&draws, camera, &bare, w, h, [shade, shade, shade, 1.0]);
             let (black, white) = (on(0.0)?, on(1.0)?);
             let filled = |i: usize| (0..3).all(|c| black[i * 4 + c].abs_diff(white[i * 4 + c]) <= 1);
             diff.mean = crate::reference::mean_over(&game, &ours, filled);

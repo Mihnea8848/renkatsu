@@ -290,6 +290,9 @@ pub struct StudioEffects {
     /// scene has no map. `None` puts the effects on the whole picture, as
     /// CharaStudio does.
     pub backdrop: Option<[f64; 4]>,
+    /// AiComi's own effects, in place of the bloom and the vignette here.
+    /// A colour filter then grades what they leave.
+    pub beautify: Option<crate::beautify::Beautify>,
 }
 
 impl StudioEffects {
@@ -309,6 +312,7 @@ impl StudioEffects {
             shafts: None,
             dof: None,
             backdrop: None,
+            beautify: None,
         }
     }
 }
@@ -764,6 +768,8 @@ pub(crate) struct Frame<'a> {
     pub white: &'a wgpu::TextureView,
     /// The colour table, uploaded.
     pub lut: Option<&'a wgpu::TextureView>,
+    /// AiComi's colour table, uploaded.
+    pub tone_lut: Option<&'a wgpu::TextureView>,
 }
 
 impl Frame<'_> {
@@ -863,6 +869,9 @@ pub(crate) struct Gpu {
     backdrop_layout: wgpu::BindGroupLayout,
     backdrop: wgpu::RenderPipeline,
     targets: Option<Targets>,
+    beautify: Option<crate::beautify::Gpu>,
+    /// AiComi's finished picture, for a colour filter to grade.
+    graded: Option<([u32; 2], wgpu::TextureView)>,
 }
 
 impl Gpu {
@@ -1089,6 +1098,39 @@ impl Gpu {
             backdrop_layout,
             backdrop,
             targets: None,
+            beautify: None,
+            graded: None,
+        }
+    }
+
+    /// Makes what AiComi's effects need for this frame.
+    pub fn prepare_beautify(
+        &mut self,
+        device: &wgpu::Device,
+        fx: &StudioEffects,
+        ldr: wgpu::TextureFormat,
+        size: [u32; 2],
+    ) {
+        let Some(b) = &fx.beautify else { return };
+        self.beautify
+            .get_or_insert_with(|| crate::beautify::Gpu::new(device, ldr))
+            .prepare(device, b, size[0], size[1]);
+        if fx.color.is_some() && self.graded.as_ref().is_none_or(|(s, _)| *s != size) {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("graded"),
+                size: wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: HDR_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            self.graded = Some((size, texture.create_view(&Default::default())));
         }
     }
 
@@ -1403,7 +1445,16 @@ impl Gpu {
             usize::from(f.fx.shafts.is_some()) + usize::from(f.fx.vignette.is_some()) + usize::from(f.fx.dof.is_some());
         let mut current = 0;
         let first = if later == 0 { out } else { &t.ldr[0] };
-        self.pass(device, encoder, f, "fs_color", ldr_format, first, base, &t.hdr, bloom);
+        match (&f.fx.beautify, &self.beautify) {
+            (Some(b), Some(gpu)) => match self.graded.as_ref().filter(|_| f.fx.color.is_some()) {
+                Some((_, graded)) => {
+                    gpu.run(device, encoder, b, f, &t.hdr, HDR_FORMAT, graded);
+                    self.pass(device, encoder, f, "fs_color", ldr_format, first, base, graded, bloom);
+                }
+                None => gpu.run(device, encoder, b, f, &t.hdr, ldr_format, first),
+            },
+            _ => self.pass(device, encoder, f, "fs_color", ldr_format, first, base, &t.hdr, bloom),
+        }
 
         if let Some(shafts) = &f.fx.shafts {
             later -= 1;

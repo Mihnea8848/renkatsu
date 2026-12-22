@@ -141,6 +141,14 @@ impl Install {
         })
     }
 
+    /// The colour table every map of the game grades its picture with. All
+    /// maps hold the same one; the smallest is asked first.
+    pub fn color_table(&self) -> Option<std::sync::Arc<crate::scene::Image>> {
+        ["env/sc/000_01/7.unity3d", "env/sc/000_00/3.unity3d"]
+            .iter()
+            .find_map(|b| crate::build::filter_table(&self.game, b, "Lut_Time1_DayTime"))
+    }
+
     /// The bytes of a text asset.
     pub fn text(&self, vpath: &str, name: &str) -> Result<Vec<u8>> {
         let obj = self
