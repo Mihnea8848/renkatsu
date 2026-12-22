@@ -207,7 +207,7 @@ fn standing(game: &rk_vfs::Game, card: &rk_card::Card, outfit: usize) -> Result<
         None,
         &chara.parameters,
     )?;
-    let bound = motion.bind(&rk_chara::motion::Skeleton::of(&chara.scene, chara.animator));
+    let bound = motion.bind(&rk_chara::motion::Skeleton::of_any(&chara.scene, chara.animator));
     let clothes = [rk_chara::clothes_state::ON; rk_chara::clothes_state::KINDS];
     chara.settle_pose(settle, options.frame_time, |c| c.animate(&bound, 0.0, &clothes));
     Ok(chara)

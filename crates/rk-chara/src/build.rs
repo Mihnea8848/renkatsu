@@ -171,6 +171,10 @@ pub struct Character {
     pub neck: Option<crate::neck::NeckLook>,
     /// The bone chains of an AiComi character, settled after each pose.
     pub strands: Option<crate::aicomi::Strands>,
+    /// The bones an AiComi character's joints drive, for poses that do not
+    /// carry them.
+    pub helpers: Option<crate::aicomi::rig::Helpers>,
+    helpers_set: bool,
     /// The mouth's sliders put on their defaults for some mouths.
     pub mouth_mask: Option<shape::MouthMask>,
     pub look_patterns: [i32; 2],
@@ -3131,6 +3135,8 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
     Ok(Character {
         home: Home::Koikatsu,
         strands: None,
+        helpers: None,
+        helpers_set: false,
         gaze,
         neck,
         mouth_mask: b.mouth_mask.take(),
@@ -3180,6 +3186,8 @@ impl Character {
             gaze: None,
             home: Home::Koikatsu,
             strands: None,
+            helpers: None,
+            helpers_set: false,
             neck: None,
             mouth_mask: None,
             look_patterns: [0, 0],
@@ -3372,6 +3380,9 @@ impl Character {
         if let Some(heels) = &self.heels {
             heels.reset(&mut self.scene);
         }
+        if let Some(helpers) = self.helpers.as_ref().filter(|_| self.helpers_set) {
+            helpers.release(&mut self.scene);
+        }
         crate::motion::apply_blended(&mut self.scene, motion, from);
         // The hand patterns over the animation's fingers, held at their
         // first frame: the clips are still to within 0.004, and the game's
@@ -3387,6 +3398,12 @@ impl Character {
         // IK over the animation and FK, before the heels go on.
         if let (Some(rig), Some(layer)) = (self.ik_rig.as_mut(), ik) {
             rig.solve(&mut self.scene, self.top, layer);
+        }
+        let foreign = |m: Option<(&crate::motion::Bound, f32)>| m.is_some_and(|(m, _)| m.needs_helpers());
+        let by_hand = !edits.is_empty() || ik.is_some();
+        self.helpers_set = by_hand || foreign(motion) || from.is_some_and(|f| foreign(f.motion));
+        if let Some(helpers) = self.helpers.as_ref().filter(|_| self.helpers_set) {
+            helpers.drive(&mut self.scene);
         }
         self.wear_heels(states);
     }

@@ -286,6 +286,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     character.face = Some(face);
     character.gaze = gaze;
     character.strands = Some(strands);
+    character.helpers = super::rig::Helpers::find(&character.scene, anim.root);
     // The neck's script turns the neck and head after the animation.
     character.neck = anim
         .scripts

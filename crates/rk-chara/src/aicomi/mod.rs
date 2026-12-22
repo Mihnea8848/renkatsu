@@ -16,6 +16,7 @@ pub mod lists;
 mod look;
 pub mod materials;
 pub mod mods;
+pub mod rig;
 pub mod shape;
 mod wear;
 

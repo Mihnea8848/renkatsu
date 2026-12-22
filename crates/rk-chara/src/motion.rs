@@ -17,6 +17,7 @@
 //! it is told and stays there), layers beyond the first, curves that are
 //! not a transform's, and inverse kinematics.
 
+use crate::aicomi::rig::Retarget;
 use crate::scene::{Scene, Trs};
 use anyhow::{Context, Result};
 use glam::{Quat, Vec3};
@@ -31,11 +32,29 @@ use std::sync::Arc;
 #[derive(Debug, Clone, Default)]
 pub struct Skeleton {
     by_hash: HashMap<u32, usize>,
+    /// On AiComi's skeleton, the way Koikatsu's clips take.
+    retarget: Option<Arc<Retarget>>,
 }
 
 impl Skeleton {
     /// Every node below `root`, under the CRC-32 of its path from there.
     pub fn of(scene: &Scene, root: usize) -> Skeleton {
+        Skeleton {
+            by_hash: Skeleton::paths(scene, root),
+            retarget: None,
+        }
+    }
+
+    /// As [`Skeleton::of`], and a clip of Koikatsu plays on AiComi's
+    /// skeleton too.
+    pub fn of_any(scene: &Scene, root: usize) -> Skeleton {
+        Skeleton {
+            retarget: Retarget::of(scene, root).map(Arc::new),
+            ..Skeleton::of(scene, root)
+        }
+    }
+
+    fn paths(scene: &Scene, root: usize) -> HashMap<u32, usize> {
         let mut by_hash = HashMap::new();
         let mut stack: Vec<(usize, String)> = scene.nodes[root]
             .children
@@ -48,7 +67,7 @@ impl Skeleton {
             }
             by_hash.entry(crc32(path.as_bytes())).or_insert(node);
         }
-        Skeleton { by_hash }
+        by_hash
     }
 
     pub fn node(&self, path_hash: u32) -> Option<usize> {
@@ -130,6 +149,15 @@ impl Motion {
 
     /// Binds the motion to a skeleton.
     pub fn bind(&self, skeleton: &Skeleton) -> Bound {
+        let paths = || self.clips.iter().flat_map(|(c, _)| &c.bindings).map(|b| b.path);
+        if let Some(retarget) = skeleton.retarget.as_ref().filter(|r| r.tells(paths())) {
+            // What the clip holds beyond the joints has no counterpart.
+            return Bound {
+                unbound: 0,
+                retarget: Some(retarget.clone()),
+                ..self.bind(retarget.skeleton())
+            };
+        }
         let mut unbound = 0;
         let clips = self
             .clips
@@ -152,7 +180,11 @@ impl Motion {
                 }
             })
             .collect();
-        Bound { clips, unbound }
+        Bound {
+            clips,
+            unbound,
+            retarget: None,
+        }
     }
 }
 
@@ -231,6 +263,9 @@ pub struct Bound {
     clips: Vec<BoundClip>,
     /// Curves whose bone the skeleton does not have.
     pub unbound: usize,
+    /// The clips are Koikatsu's and the skeleton AiComi's: they write to
+    /// the stand-in.
+    retarget: Option<Arc<Retarget>>,
 }
 
 impl Bound {
@@ -239,8 +274,22 @@ impl Bound {
         self.clips.iter().map(|c| c.tracks.len()).max().unwrap_or(0)
     }
 
+    /// Whether the motion moves AiComi's joints but not the bones they
+    /// drive.
+    pub fn needs_helpers(&self) -> bool {
+        self.retarget.is_some()
+    }
+
     /// The nodes the motion writes.
     pub fn nodes(&self) -> Vec<usize> {
+        let written = self.written();
+        match &self.retarget {
+            Some(retarget) => retarget.moved(&written),
+            None => written,
+        }
+    }
+
+    fn written(&self) -> Vec<usize> {
         let mut nodes: Vec<usize> = self
             .clips
             .iter()
@@ -256,6 +305,15 @@ impl Bound {
     /// scales as sums, rotations as a sum of quaternions turned to the
     /// same side and made unit length again.
     pub fn apply(&self, scene: &mut Scene, phase: f32) {
+        let Some(retarget) = &self.retarget else {
+            return self.write(scene, phase);
+        };
+        let mut stand_in = retarget.stand_in();
+        self.write(&mut stand_in, phase);
+        retarget.carry(&stand_in, &self.written(), scene);
+    }
+
+    fn write(&self, scene: &mut Scene, phase: f32) {
         let total: f32 = self.clips.iter().map(|c| c.weight).sum();
         if total <= 0.0 {
             return;

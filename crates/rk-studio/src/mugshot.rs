@@ -175,7 +175,7 @@ fn shoot(
     // Without the pose in the game or Starter Content, the shot keeps the
     // T pose.
     if let Ok(motion) = motion::load(game, POSE.0, POSE.1, POSE.2, None, &chara.parameters) {
-        let bound = motion.bind(&motion::Skeleton::of(&chara.scene, chara.animator));
+        let bound = motion.bind(&motion::Skeleton::of_any(&chara.scene, chara.animator));
         chara.release_strands();
         chara.animate(&bound, 0.0, &[clothes_state::ON; clothes_state::KINDS]);
     }

@@ -379,7 +379,7 @@ pub fn dressed(
         None,
         &chara.parameters,
     )?;
-    let bound = motion.bind(&rk_chara::motion::Skeleton::of(&chara.scene, chara.animator));
+    let bound = motion.bind(&rk_chara::motion::Skeleton::of_any(&chara.scene, chara.animator));
     chara.release_strands();
     bound.apply(&mut chara.scene, 0.0);
     // The captures hold neck pattern 0, front, once its blend is over: the
@@ -420,7 +420,22 @@ pub fn is_card(card: &std::path::Path) -> bool {
 pub fn render(a: &crate::render::Args) -> Result<()> {
     use rk_render::{bounds, save_png, Camera, Renderer};
     let install = open()?;
-    let mut chara = posed(&install, &a.card.to_string_lossy(), Some(a.outfit))?;
+    let mut chara = match a.pose {
+        Some(pose) => {
+            let options = aicomi::Options {
+                outfit: Some(a.outfit),
+                ..Default::default()
+            };
+            let mut chara = aicomi::build(&install, &install.card(&a.card.to_string_lossy())?, &options)?;
+            let (_, motion, bound) = crate::render::listed(&rk_vfs::Game::open_user(&[])?, pose, &chara)?;
+            chara.release_strands();
+            let on = [rk_chara::clothes_state::ON; rk_chara::clothes_state::KINDS];
+            chara.animate(&bound, motion.phase(a.time, false), &on);
+            chara.settle_strands();
+            chara
+        }
+        None => posed(&install, &a.card.to_string_lossy(), Some(a.outfit))?,
+    };
     if let (Some(spec), Some(rig)) = (a.face, &chara.face) {
         rig.show(&mut chara.scene, Some(&spec.parse()?));
     }

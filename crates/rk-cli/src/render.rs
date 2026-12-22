@@ -221,6 +221,49 @@ pub(crate) fn colour(text: &str) -> Result<[f64; 4]> {
     Ok([r.into(), g.into(), b.into(), 1.0])
 }
 
+/// Reads an animation of CharaStudio's list, given as
+/// `group/category/number`, and binds it to the character.
+pub(crate) fn listed(
+    game: &Game,
+    spec: &str,
+    chara: &rk_chara::Character,
+) -> Result<(
+    rk_chara::animations::Entry,
+    rk_chara::motion::Motion,
+    rk_chara::motion::Bound,
+)> {
+    use anyhow::Context;
+    let numbers: Vec<i32> = spec.split('/').filter_map(|n| n.parse().ok()).collect();
+    let [group, category, number] = numbers[..] else {
+        anyhow::bail!("{spec}: expected group/category/number");
+    };
+    let library = rk_chara::animations::Library::read(game);
+    let pose = library
+        .find(group, category, number)
+        .with_context(|| format!("CharaStudio's list has no animation {spec}"))?
+        .clone();
+    let motion = rk_chara::motion::load(
+        game,
+        &pose.bundle,
+        &pose.controller,
+        &pose.state,
+        pose.over(),
+        &chara.parameters,
+    )?;
+    let bound = motion.bind(&rk_chara::motion::Skeleton::of_any(&chara.scene, chara.animator));
+    println!(
+        "{} ({}/{}): {} clips, {:.2} s, {} bone properties, {} curves without a bone",
+        pose.name,
+        pose.controller,
+        pose.state,
+        motion.clips.len(),
+        motion.duration(),
+        bound.tracks(),
+        bound.unbound
+    );
+    Ok((pose, motion, bound))
+}
+
 /// The look of Renkatsu Studio's viewport: what a new CharaStudio scene has
 /// on, with its first colour filter when the game has it, around a plain
 /// `background` the effects leave alone.
@@ -347,40 +390,7 @@ pub fn render(a: Args) -> Result<()> {
             println!("this body carries no liquid mask, so none of it shows");
         }
     }
-    // Reads an animation of CharaStudio's list and binds it to the
-    // character.
-    let read = |spec: &str, chara: &rk_chara::Character| {
-        use anyhow::Context;
-        let numbers: Vec<i32> = spec.split('/').filter_map(|n| n.parse().ok()).collect();
-        let [group, category, number] = numbers[..] else {
-            anyhow::bail!("{spec}: expected group/category/number");
-        };
-        let library = rk_chara::animations::Library::read(&game);
-        let pose = library
-            .find(group, category, number)
-            .with_context(|| format!("CharaStudio's list has no animation {spec}"))?
-            .clone();
-        let motion = rk_chara::motion::load(
-            &game,
-            &pose.bundle,
-            &pose.controller,
-            &pose.state,
-            pose.over(),
-            &chara.parameters,
-        )?;
-        let bound = motion.bind(&rk_chara::motion::Skeleton::of(&chara.scene, chara.animator));
-        println!(
-            "{} ({}/{}): {} clips, {:.2} s, {} bone properties, {} curves without a bone",
-            pose.name,
-            pose.controller,
-            pose.state,
-            motion.clips.len(),
-            motion.duration(),
-            bound.tracks(),
-            bound.unbound
-        );
-        Ok((pose, motion, bound))
-    };
+    let read = |spec: &str, chara: &rk_chara::Character| listed(&game, spec, chara);
     // What plays on after the picture's first pose, and from where.
     let mut playing = None;
     if let Some(spec) = a.pose {

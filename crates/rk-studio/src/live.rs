@@ -1612,7 +1612,7 @@ impl Actor {
     ) -> Stashed {
         match game(Load::Animation(clip)) {
             Ok(motion) => {
-                let bound = motion.bind(&motion::Skeleton::of(&self.chara.scene, self.chara.animator));
+                let bound = motion.bind(&motion::Skeleton::of_any(&self.chara.scene, self.chara.animator));
                 Stashed {
                     key,
                     playing: Some(Playing { motion, bound }),
