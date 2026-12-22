@@ -35,6 +35,11 @@ struct Sub {
     // How much of the way to its neighbours' speed a point's goes in a
     // substep.
     calm: f32,
+    // How far the character is moved through the scene in a substep: cloth
+    // that lies on the floor or the map goes along.
+    along_x: f32,
+    along_y: f32,
+    along_z: f32,
 }
 
 struct Point {
@@ -802,11 +807,12 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     // What cannot give way: the floor and the map.
     var total = bodies;
+    let along = vec3<f32>(sub.along_x, sub.along_y, sub.along_z);
     if (sub.flags & 2u) != 0u {
         var plane: Plane;
         plane.n = sub.floor.xyz;
         plane.d = sub.floor.w + p.gap;
-        plane.moved = vec3<f32>(0.0);
+        plane.moved = along - plane.n * dot(along, plane.n);
         plane.pushed = 0.0;
         held[total] = plane;
         total += 1u;
@@ -820,7 +826,7 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
             var plane: Plane;
             plane.n = m.xyz;
             plane.d = m.w + p.gap;
-            plane.moved = vec3<f32>(0.0);
+            plane.moved = along - plane.n * dot(along, plane.n);
             plane.pushed = 0.0;
             held[total] = plane;
             total += 1u;

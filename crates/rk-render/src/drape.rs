@@ -43,7 +43,8 @@ struct Sub {
     own_reach: f32,
     lift: f32,
     calm: f32,
-    pad: [f32; 3],
+    /// Three numbers of their own: a vector would start on 16 bytes.
+    along: [f32; 3],
 }
 
 const ARMS: u32 = 1;
@@ -383,7 +384,7 @@ impl Gpu {
             own_reach: 2.0 * FASTEST * frame.dt + material.thickness,
             lift: frame.lift,
             calm: 1.0 - (-material.calm * h).exp(),
-            pad: [0.0; 3],
+            along: (frame.along * h).to_array(),
         };
         let mut bytes = vec![0u8; (subs as u64 * SUB_STRIDE) as usize];
         for s in 0..subs {
@@ -635,6 +636,12 @@ mod tests {
             f.map = Some(table.clone());
             f.lift = 0.5;
         }
+        // For a while the wearer is moved through the scene, once with
+        // more than the cloth feels.
+        for f in &mut frames[10..20] {
+            f.along = Vec3::new(0.3, 0.0, 0.1);
+        }
+        frames[15].begin = Begin::Carry(Mat4::from_translation(Vec3::new(0.002, 0.0, 0.001)));
         (setup, frames)
     }
 
