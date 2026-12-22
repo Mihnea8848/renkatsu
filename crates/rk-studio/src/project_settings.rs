@@ -15,8 +15,8 @@ use egui_phosphor::regular as icon;
 /// The window's pages: name and icon.
 const PAGES: [(&str, &str); 5] = [
     ("Game", icon::GAME_CONTROLLER),
-    ("Window", icon::APP_WINDOW),
-    ("Interface", icon::PAINT_BRUSH),
+    ("Window", icon::MONITOR),
+    ("User Interface", icon::APP_WINDOW),
     ("Text and sound", icon::SPEAKER_HIGH),
     ("Import", icon::DOWNLOAD_SIMPLE),
 ];
