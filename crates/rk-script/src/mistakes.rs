@@ -182,7 +182,7 @@ impl Found<'_> {
             Value::Expr(e) => self.expr([e]),
             Value::Arguments(a) => self.arguments([a]),
             Value::Dict(all) => all.iter().for_each(|(_, v)| self.value(v)),
-            Value::None | Value::Bool(_) | Value::Text(_) => {}
+            Value::None | Value::Bool(_) | Value::Text(_) | Value::Own(_) => {}
         }
     }
 

@@ -15,8 +15,8 @@
 //! way, in `renpy/common`; they are here with parsers ported from those
 //! files. Renkatsu's statements go through the same table.
 //!
-//! Only parsing is here so far. Running, lint and prediction come with the
-//! runtime.
+//! Only parsing is here. A project's own statements are found by own.rs,
+//! and run by runtime/own.rs.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -162,6 +162,13 @@ impl Registry {
         let name = def.name.clone();
         let words: Vec<&str> = name.split_whitespace().collect();
         self.trie.add(&words, Entry::User(Arc::new(def)));
+    }
+
+    /// These statements and a project's own.
+    pub(crate) fn with_own(&self, own: &[crate::OwnStatement]) -> Registry {
+        let mut registry = self.clone();
+        own.iter().for_each(|o| registry.register(o.def()));
+        registry
     }
 
     /// The names of all statements, one with several words with spaces.

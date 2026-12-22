@@ -54,7 +54,9 @@ impl Checked {
             });
             texts.extend(text.map(|text| (rel, text)));
         }
-        let script = Script::load(texts.iter().map(|(rel, text)| (rel.clone(), text)), registry);
+        let files = rk_script::remote::own_statement_files(&project.root);
+        let all = texts.iter().chain(files.iter().map(|(rel, text)| (rel, text)));
+        let script = Script::load(all.map(|(rel, text)| (rel.clone(), text)), registry);
         let mut problems: BTreeMap<String, Vec<Diagnostic>> = BTreeMap::new();
         let holds = crate::story::project_names(project);
         let found = script.diagnostics.iter().cloned();

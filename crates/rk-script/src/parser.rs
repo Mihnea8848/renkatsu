@@ -209,6 +209,9 @@ impl Parser<'_> {
                 atl,
                 translatable: def.translatable,
                 init_priority,
+                inner: Vec::new(),
+                post: None,
+                label: None,
             })),
         );
         if def.init && !l.init {
@@ -624,6 +627,9 @@ fn finish_say(
                             atl: None,
                             translatable: false,
                             init_priority: 0,
+                            inner: Vec::new(),
+                            post: None,
+                            label: None,
                         })),
                     ));
                 } else {

@@ -125,6 +125,7 @@ fn key(ast: &Ast, id: NodeId) -> String {
         // The pass after a call.
         NodeKind::Pass => ("pass", line),
         NodeKind::Return { .. } => ("return", line),
+        NodeKind::Post { .. } => ("post", line),
         NodeKind::EndTranslate => ("end translate", line),
         NodeKind::TranslateString { old, .. } => ("translate string", normalize(&old.text)),
         _ => ("statement", line),
@@ -154,6 +155,7 @@ impl Assigner<'_> {
                     }
                     Some(name.clone())
                 }
+                NodeKind::User(_) | NodeKind::Post { .. } => node.kind.label().map(str::to_owned),
                 NodeKind::Say {
                     identifier: Some(i), ..
                 } => Some(format!("id:{i}")),

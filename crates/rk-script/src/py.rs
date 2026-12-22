@@ -176,6 +176,12 @@ fn helpers(py: Python<'_>) -> PyResult<&Helpers> {
         load_module(py, include_str!("python/_rk_subst.py"), c"_rk_subst.py", c"_rk_subst")?;
         load_module(
             py,
+            include_str!("python/_rk_statements.py"),
+            c"_rk_statements.py",
+            c"_rk_statements",
+        )?;
+        load_module(
+            py,
             include_str!("python/_rk_revertable.py"),
             c"_rk_revertable.py",
             c"_rk_revertable",

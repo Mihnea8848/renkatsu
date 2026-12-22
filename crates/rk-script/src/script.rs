@@ -9,18 +9,20 @@
 //! a say line `id` used twice.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::ast::{Ast, Loc, NodeId, NodeKind};
 use crate::help::closest;
 use crate::ids::StmtId;
 use crate::lint::{self, Missing, ProjectNames};
+use crate::own::{self, OwnStatement};
 use crate::parser::parse_file;
 use crate::source::{is_word_char, Diagnostic, Fix, Span};
 use crate::statements::Registry;
 use crate::ScriptFile;
 
 /// A project's script files, read and indexed.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Script {
     pub ast: Ast,
     /// The files, in the order of their names.
@@ -29,13 +31,16 @@ pub struct Script {
     pub tops: Vec<Vec<NodeId>>,
     labels: HashMap<String, NodeId>,
     ids: HashMap<StmtId, NodeId>,
+    /// The statements the project adds.
+    pub own: Vec<OwnStatement>,
     /// Errors from reading the files and from indexing them.
     pub diagnostics: Vec<Diagnostic>,
 }
 
 impl Script {
     /// Reads and indexes `files`, each a name and its text. Names are as
-    /// the project shows them, such as `Story/start.rks`.
+    /// the project shows them, such as `Story/start.rks`. Python files
+    /// among them (`.py`) are only looked at for the statements they add.
     pub fn load<N, S>(files: impl IntoIterator<Item = (N, S)>, registry: &Registry) -> Script
     where
         N: Into<String>,
@@ -43,6 +48,7 @@ impl Script {
     {
         let mut files: Vec<(String, S)> = files.into_iter().map(|(n, s)| (n.into(), s)).collect();
         files.sort_by(|a, b| a.0.cmp(&b.0));
+        let (python, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|(name, _)| name.ends_with(".py"));
 
         let mut script = Script {
             ast: Ast::default(),
@@ -50,10 +56,28 @@ impl Script {
             tops: Vec::new(),
             labels: HashMap::new(),
             ids: HashMap::new(),
+            own: Vec::new(),
             diagnostics: Vec::new(),
         };
-        for (name, source) in files {
-            let file = ScriptFile::read(&name, source.as_ref());
+        let read = files
+            .into_iter()
+            .map(|(name, source)| ScriptFile::read(&name, source.as_ref()));
+        let files: Vec<ScriptFile> = read.collect();
+        for file in &files {
+            own::in_script(file, &mut script.own, &mut script.diagnostics);
+        }
+        for (name, source) in &python {
+            let (name, source) = (Arc::from(name.as_str()), source.as_ref());
+            own::in_python(&name, source, 0..source.len(), &mut script.own, &mut script.diagnostics);
+        }
+        let with_own;
+        let registry = if script.own.is_empty() {
+            registry
+        } else {
+            with_own = registry.with_own(&script.own);
+            &with_own
+        };
+        for file in files {
             let parsed = parse_file(&mut script.ast, registry, &file);
             script.diagnostics.extend(parsed.diagnostics);
             script.files.push(file);
@@ -86,14 +110,12 @@ impl Script {
         // Labels first. Statements under a label defined twice are not
         // reported again for their ids.
         let mut twice = std::collections::HashSet::new();
-        let labels = order.iter().filter_map(|id| match &self.ast.get(*id).kind {
-            NodeKind::Label { name, .. } => Some(name.clone()),
-            _ => None,
-        });
+        let labels = order.iter().filter_map(|id| self.ast.get(*id).kind.label());
+        let labels = labels.map(str::to_owned);
         let names: std::collections::HashSet<String> = labels.collect();
         for &id in &order {
             let node = self.ast.get(id);
-            let NodeKind::Label { name, .. } = &node.kind else {
+            let Some(name) = node.kind.label() else {
                 continue;
             };
             if let Some(old) = self.labels.get(name) {
@@ -113,15 +135,15 @@ impl Script {
                     d.fixes.push(Fix::new(format!("Rename it to '{free}'"), span, free));
                 }
                 self.diagnostics.push(d);
-                twice.insert(name.clone());
+                twice.insert(name.to_owned());
                 continue;
             }
-            self.labels.insert(name.clone(), id);
+            self.labels.insert(name.to_owned(), id);
             self.ids.insert(node.id.clone(), id);
         }
         for &id in &order {
             let node = self.ast.get(id);
-            if matches!(node.kind, NodeKind::Label { .. }) {
+            if node.kind.label().is_some() {
                 continue;
             }
             if let Some(old) = self.ids.get(&node.id) {
@@ -145,6 +167,21 @@ impl Script {
             }
             self.ids.insert(node.id.clone(), id);
         }
+    }
+
+    /// Chains, names and indexes the statements again, once the project's
+    /// own statements have read what is in them. Returns what is wrong
+    /// with them now.
+    pub(crate) fn read_again(&mut self) -> Vec<Diagnostic> {
+        for (file, top) in self.files.iter().zip(&self.tops) {
+            self.ast.chain_block(top, None);
+            crate::ids::assign_ids(&mut self.ast, top, &file.name);
+        }
+        self.labels.clear();
+        self.ids.clear();
+        let before = std::mem::take(&mut self.diagnostics);
+        self.index();
+        std::mem::replace(&mut self.diagnostics, before)
     }
 
     /// The label named `name`.

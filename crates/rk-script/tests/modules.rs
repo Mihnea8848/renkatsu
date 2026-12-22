@@ -3,92 +3,10 @@
 
 //! A project's own Python files, imported by its story.
 
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+mod common;
 
-use rk_script::{Event, Interaction, PyFailure, Registry, Reply, Script, Story, StoryOptions, Trusted};
-
-/// Python's modules belong to the whole process, and a game has it alone.
-static ALONE: Mutex<()> = Mutex::new(());
-
-/// A project folder that goes when the test is over.
-struct Project(PathBuf);
-
-impl Project {
-    fn new(name: &str, files: &[(&str, &str)]) -> Project {
-        let root = std::env::temp_dir().join(format!("renkatsu-modules-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let project = Project(root);
-        files.iter().for_each(|(file, text)| project.write(file, text));
-        project
-    }
-
-    fn write(&self, file: &str, text: &str) {
-        let path = self.0.join(file);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-
-    fn play(&self, story: &str, replies: &[Reply]) -> Played {
-        play(Story::start(script(story), &trusted(), options(&self.0)), replies)
-    }
-
-    fn load(&self, story: &str, save: &[u8]) -> Result<Played, String> {
-        Story::load(script(story), save, &trusted(), options(&self.0)).map(|s| play(s, &[]))
-    }
-}
-
-impl Drop for Project {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn trusted() -> Trusted {
-    Trusted::assume("tests")
-}
-
-fn options(root: &Path) -> StoryOptions {
-    StoryOptions {
-        root: Some(root.to_owned()),
-        ..Default::default()
-    }
-}
-
-fn script(text: &str) -> Arc<Script> {
-    let script = Script::load([("Story/script.rks", text)], &Registry::renkatsu());
-    assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
-    Arc::new(script)
-}
-
-#[derive(Default)]
-struct Played {
-    lines: Vec<String>,
-    saves: Vec<Result<Vec<u8>, String>>,
-    failure: Option<PyFailure>,
-}
-
-fn play(story: Story, replies: &[Reply]) -> Played {
-    let mut replies = replies.iter().cloned();
-    let mut out = Played::default();
-    while let Some(event) = story.next_event() {
-        match event {
-            Event::Interact { interaction, .. } => {
-                if let Interaction::Say { what, .. } = interaction {
-                    out.lines.push(what);
-                }
-                story.reply(replies.next().unwrap_or(Reply::Continue));
-            }
-            Event::Saved(save) => {
-                out.saves.push(save.map_err(|e| e.to_string()));
-                story.reply(replies.next().unwrap_or(Reply::Continue));
-            }
-            Event::Failed { error, .. } => out.failure = Some(error),
-            _ => {}
-        }
-    }
-    out
-}
+use common::{alone, options, trusted, Project};
+use rk_script::{Event, Reply, Story};
 
 const BAG: &str = "\
 import store
@@ -140,7 +58,7 @@ fn bag(name: &str) -> Project {
 
 #[test]
 fn a_story_imports_the_projects_python_files() {
-    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let _alone = alone();
     let project = bag("import");
     let played = project.play(STORY, &[Reply::Continue, Reply::Rollback]);
     assert!(played.failure.is_none(), "{:?}", played.failure);
@@ -154,7 +72,7 @@ fn a_story_imports_the_projects_python_files() {
 
 #[test]
 fn a_save_holds_what_a_module_made() {
-    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let _alone = alone();
     let project = bag("save");
     let mut played = project.play(STORY, &[Reply::Continue, Reply::Save, Reply::Stop]);
     let save = played.saves.remove(0).unwrap();
@@ -170,7 +88,7 @@ fn a_save_holds_what_a_module_made() {
 
 #[test]
 fn an_error_tells_the_line_in_the_file() {
-    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let _alone = alone();
     let project = Project::new("errors", &[("Scripts/sums.py", "def half(n):\n\n    return n / 0\n")]);
     let story = "label start:\n    python:\n        import sums\n        sums.half(4)\n    return\n";
     let error = project.play(story, &[]).failure.unwrap();
@@ -189,7 +107,7 @@ fn an_error_tells_the_line_in_the_file() {
 
 #[test]
 fn packages_from_elsewhere_stay_as_they_are() {
-    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let _alone = alone();
     let project = Project::new(
         "packages",
         &[(
@@ -219,7 +137,7 @@ label start:
 #[test]
 #[ignore = "a measurement"]
 fn a_large_save_is_made_soon() {
-    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let _alone = alone();
     let project = Project::new(
         "large",
         &[(
@@ -228,7 +146,7 @@ fn a_large_save_is_made_soon() {
         )],
     );
     let story = "init python:\n    import thing\ndefault all = []\nlabel start:\n    $ all = [thing.Thing(i) for i in range(20000)]\n    \"One.\"\n    return\n";
-    let story = Story::start(script(story), &trusted(), options(&project.0));
+    let story = Story::start(project.script(story), &trusted(), options(&project.0));
     let mut asked = None;
     while let Some(event) = story.next_event() {
         match event {

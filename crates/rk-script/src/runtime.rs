@@ -20,6 +20,8 @@
 //! - A say statement calls its character, `e("...")`, so statements and
 //!   Python end in the same place; `[name]` in the text is interpolated.
 
+mod own;
+
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
@@ -589,6 +591,7 @@ fn make_save(py: Python<'_>, info: Option<String>) -> Result<Vec<u8>, String> {
 /// The `_rk_host` module: what `renpy` calls to reach the host.
 pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
     let module = PyModule::new(py, "_rk_host")?;
+    own::add_functions(&module)?;
     module.add(
         "say",
         PyCFunction::new_closure(py, Some(c"say"), None, |args: &Bound<'_, PyTuple>, _| -> PyResult<()> {
@@ -805,6 +808,7 @@ fn story_thread(
         from: options.from,
         from_line: options.from_line.clone(),
         opening: options.opening,
+        own: own::Own::default(),
         failed: 0,
     };
     let persistent = options.persistent.as_ref().map(|p| p.to_string_lossy().into_owned());
@@ -890,6 +894,8 @@ struct Runner {
     from: Option<String>,
     from_line: Option<(String, u32)>,
     opening: Opening,
+    /// The statements the project adds.
+    own: own::Own,
     /// How many statements failed on the way to that line.
     failed: usize,
 }
@@ -1009,25 +1015,40 @@ impl Runner {
     }
 
     fn init(&mut self) -> Result<(), PyError> {
+        /// What runs at init time.
+        enum Task {
+            Block(NodeId),
+            Own(NodeId),
+        }
         let script = self.script.clone();
         let order = script.reading_order();
         self.init_phase = true;
+        self.expect_own()?;
         for &id in &order {
             if let NodeKind::EarlyPython { code, hide, store } = &script.ast.get(id).kind {
                 self.rt.exec(code, *hide, store)?;
             }
         }
-        let mut inits: Vec<(i32, NodeId)> = order
-            .iter()
-            .filter_map(|&id| match &script.ast.get(id).kind {
-                NodeKind::Init { priority, block } => block.first().map(|first| (*priority, *first)),
-                _ => None,
-            })
-            .collect();
+        self.read_own()?;
+        let script = self.script.clone();
+        let mut inits: Vec<(i32, Task)> = Vec::new();
+        for id in script.reading_order() {
+            if let NodeKind::Init { priority, block } = &script.ast.get(id).kind {
+                inits.extend(block.first().map(|first| (*priority, Task::Block(*first))));
+            }
+            let early = self.early_own().iter().filter(|(_, own)| *own == id);
+            inits.extend(early.map(|(priority, own)| (*priority, Task::Own(*own))));
+        }
         inits.sort_by_key(|i| i.0);
-        for (_, first) in inits {
+        for (_, task) in inits {
             self.stack.clear();
-            self.run(first)?;
+            match task {
+                Task::Block(first) => self.run(first)?,
+                Task::Own(id) => {
+                    self.call_own(id, "execute_init")?;
+                    self.defaults.push(id);
+                }
+            }
         }
         self.init_phase = false;
         self.stack.clear();
@@ -1040,6 +1061,7 @@ impl Runner {
         let script = self.script.clone();
         for &id in &self.defaults.clone() {
             let NodeKind::Default { store, name, expr } = &script.ast.get(id).kind else {
+                self.call_own(id, "execute_default")?;
                 continue;
             };
             self.rt.with(&expr.file, expr.line, |py| {
@@ -1419,10 +1441,10 @@ impl Runner {
                     kwargs,
                     from_current,
                 }) => {
-                    let return_to = if from_current {
-                        Some(id)
-                    } else {
-                        self.script.ast.get(id).next
+                    let return_to = match &self.script.ast.get(id).kind {
+                        _ if from_current => Some(id),
+                        NodeKind::User(u) if matches!(u.parsed, Value::Own(_)) => self.own.goes_on,
+                        _ => self.script.ast.get(id).next,
                     };
                     let target = self.lookup(&label, id)?;
                     self.call(target, return_to, Some((args, kwargs)), id)?;
@@ -1440,6 +1462,7 @@ impl Runner {
                                 let _ = h.events.send(Event::RolledBack);
                             })
                             .ok();
+                            self.own_defaults()?;
                             Some(to)
                         }
                         // Nowhere to go back to: run the statement again.
@@ -1583,7 +1606,7 @@ impl Runner {
     /// A parsed statement's value in Python, its expressions evaluated.
     fn value_to_py<'py>(&self, py: Python<'py>, value: &Value) -> PyResult<Bound<'py, PyAny>> {
         Ok(match value {
-            Value::None | Value::Arguments(_) => py.None().into_bound(py),
+            Value::None | Value::Arguments(_) | Value::Own(_) => py.None().into_bound(py),
             Value::Bool(b) => b.into_pyobject(py)?.to_owned().into_any(),
             Value::Text(t) => t.into_pyobject(py)?.into_any(),
             Value::Expr(e) => self.rt.eval_in(py, e)?,
@@ -1776,6 +1799,11 @@ impl Runner {
                 if self.init_phase {
                     self.defaults.push(id);
                 }
+                Ok(next)
+            }
+            NodeKind::User(user) if matches!(user.parsed, Value::Own(_)) => self.execute_own(id, user),
+            NodeKind::Post { of, .. } => {
+                self.call_own(*of, "post_execute")?;
                 Ok(next)
             }
             NodeKind::User(user) => {

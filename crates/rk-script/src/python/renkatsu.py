@@ -14,10 +14,11 @@ import _rk_host
 import _rk_stage
 
 from _rk_stage import face, spot, Spot
+from _rk_statements import register_statement
 
 __all__ = [
     "scene", "actor", "shot", "light", "light_group", "door", "prop",
-    "map_time", "timeline", "face", "spot", "Spot",
+    "map_time", "timeline", "face", "spot", "Spot", "register_statement",
 ]
 
 

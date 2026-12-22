@@ -260,6 +260,9 @@ pub(crate) fn check(u: &UserStatement, actors: &Actors, names: Option<&ProjectNa
     let mut out = Vec::new();
     let name = u.name.join(" ");
     let p = &u.parsed;
+    if matches!(p, Value::Own(_)) {
+        return out;
+    }
     if matches!(u.name[0].as_str(), "play" | "queue" | "voice") {
         let sounds = names.and_then(|n| n.sounds.as_ref());
         return sounds.map_or_else(Vec::new, |s| check_sounds(p, s));

@@ -36,6 +36,7 @@ import _rk_revertable
 import _rk_rollback
 import _rk_screen
 import _rk_stage
+import _rk_statements
 import _rk_style
 import _rk_ui
 
@@ -71,6 +72,7 @@ SAFE.update({ ("_rk_ui", c.__name__) : c for c in vars(_rk_ui).values()
     if isinstance(c, type) and c.__module__ == "_rk_ui" })
 SAFE.update({("_rk_files", c.__name__): c for c in vars(_rk_files).values()
              if isinstance(c, type) and c.__module__ == "_rk_files"})
+SAFE.update(_names(_rk_statements, [ "PyExpr" ]))
 SAFE.update(_names(_rk_stage, [ "Stage", "OnStage", "Spot" ]))
 SAFE.update(_names(_rk_rollback, [ "Rollback", "RollbackLog", "StoreDeleted", "NoRollback", "SlottedNoRollback" ]))
 

@@ -24,11 +24,18 @@ import _rk_revertable
 import _rk_rollback
 import _rk_screen
 import _rk_stage
+import _rk_statements
 import _rk_style
 import _rk_ui
 import json as _json
 import re as _re
 import _rk_subst
+
+from _rk_statements import register_statement, error, try_compile, try_eval
+
+# `renpy.python.py_eval`, which the functions of a project's own statements
+# use in Ren'Py.
+python = types.SimpleNamespace(py_eval=_rk_statements.py_eval)
 
 _state = threading.local()
 
@@ -1230,6 +1237,7 @@ def _fill_store(d):
     d["range"] = R.revertable_range
     d["sorted"] = R.revertable_sorted
     d["MultiRevertable"] = R.MultiRevertable
+    d["eval"] = _rk_statements.script_eval
 
 
 def _fill_module(d):
@@ -1267,6 +1275,7 @@ def _start(store):
     d = store.__dict__
     _fill_store(d)
     d["renpy"] = __import__("renpy")
+    d["store"] = store
     d["Character"] = Character
     d["narrator"] = narrator
     d["name_only"] = name_only

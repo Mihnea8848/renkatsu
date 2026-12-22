@@ -81,6 +81,7 @@ fn node(ast: &Ast, id: NodeId) -> (&'static str, J) {
             identifier, language, ..
         } => ("Translate", json!([identifier, language])),
         NodeKind::User(u) => ("UserStatement", json!([u.line])),
+        NodeKind::Post { .. } => ("PostUserStatement", json!([])),
         NodeKind::Rpy { feature } => ("RPY", json!([["python", feature]])),
         NodeKind::Pass => ("Pass", json!([])),
         NodeKind::ShowLayer { .. } => ("ShowLayer", json!([])),

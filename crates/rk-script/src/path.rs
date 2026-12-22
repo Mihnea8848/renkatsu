@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use crate::ast::{NodeId, NodeKind};
+use crate::ast::{NodeId, NodeKind, Value};
 use crate::script::Script;
 
 /// How to get to a statement from every other one.
@@ -125,6 +125,12 @@ impl Script {
                 if entries.iter().all(|(condition, _)| condition.is_some()) {
                     out.extend(node.next);
                 }
+                out
+            }
+            // Its `next` function chooses.
+            NodeKind::User(u) if matches!(u.parsed, Value::Own(_)) => {
+                let mut out: Vec<NodeId> = node.next.into_iter().collect();
+                out.extend(first(self.ast.child_blocks(id)));
                 out
             }
             NodeKind::While { .. } => {
