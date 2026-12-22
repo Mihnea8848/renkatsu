@@ -1143,7 +1143,8 @@ pub const FILTERS: [&str; 17] = [
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Effect {
     /// `filter` is one of `FILTERS` by its number; none is the map's own
-    /// filter for its time of day, or the first without a map.
+    /// filter for its time of day, or the first without a map; under ARP
+    /// no filter at all.
     ColorFilter {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         filter: Option<usize>,

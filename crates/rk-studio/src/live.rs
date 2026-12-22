@@ -5251,6 +5251,9 @@ fn scene_effects(scene: &Scene, filters: Option<&Filters>, map: MapLook) -> Stud
             continue;
         };
         match *effect {
+            // The filter a scene has by itself grades Koikatsu's picture and
+            // would deepen AiComi's colours. One picked by hand stays.
+            Effect::ColorFilter { filter: None, .. } if scene.look == crate::scene::Look::Arp => {}
             Effect::ColorFilter { filter, blend } if fx.color.is_none() => {
                 let number = filter.map_or(map_filter.unwrap_or(0), |f| f as i32);
                 let lut = filters.and_then(|f| f.get(&number)).cloned();
@@ -5572,6 +5575,16 @@ mod tests {
             })
             .unwrap()
             .id;
+        // ARP leaves out the scene's own filter, with a map or without, and
+        // keeps one picked by hand.
+        scene.look = crate::scene::Look::Arp;
+        assert_eq!(lut(&scene, Some(1)).as_deref(), Some("Lut_Amount"));
+        scene.get_mut(own).unwrap().visible = false;
+        assert_eq!(lut(&scene, None), None);
+        assert_eq!(lut(&scene, Some(1)), None);
+        scene.look = crate::scene::Look::Krp;
+        assert_eq!(lut(&scene, Some(1)).as_deref(), Some("Lut_TimeSunset1"));
+        scene.get_mut(own).unwrap().visible = true;
         scene.get_mut(first).unwrap().visible = false;
         assert_eq!(lut(&scene, Some(1)).as_deref(), Some("Lut_Amount"));
     }

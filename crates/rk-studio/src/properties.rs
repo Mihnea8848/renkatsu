@@ -1073,9 +1073,13 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                     match effect {
                         Effect::ColorFilter { filter, blend } => {
                             row(ui, k, "Filter", None, |ui, rect| {
-                                // First the map's own, then the game's list.
-                                let names: Vec<&str> =
-                                    std::iter::once("Map's own").chain(crate::scene::FILTERS).collect();
+                                // First what the scene has by itself, then
+                                // the game's list.
+                                let own = match st.doc.scene().look {
+                                    crate::scene::Look::Krp => "Map's own",
+                                    crate::scene::Look::Arp => "None",
+                                };
+                                let names: Vec<&str> = std::iter::once(own).chain(crate::scene::FILTERS).collect();
                                 let mut chosen = filter.map_or(0, |f| f + 1);
                                 widgets::combo(ui, k, rect, id.with("filter"), &mut chosen, &names);
                                 *filter = chosen.checked_sub(1);
