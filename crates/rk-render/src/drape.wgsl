@@ -35,6 +35,11 @@ struct Sub {
     // How much of the way to its neighbours' speed a point's goes in a
     // substep.
     calm: f32,
+    // How far the character is moved through the scene in a substep: cloth
+    // that lies on the floor or the map goes along.
+    along_x: f32,
+    along_y: f32,
+    along_z: f32,
 }
 
 struct Point {
@@ -105,7 +110,7 @@ const MAP_PLANES: u32 = 4u;
 const FOUND: u32 = 5u;
 const OWN: u32 = 4u;
 const OWN_NEAR: f32 = 0.01;
-const OWN_PIECE: u32 = 2u;
+const OWN_PIECE: u32 = 4u;
 const OWN_SPAN: f32 = 0.15;
 const BODY_PLANES: u32 = 16u;
 const PUSH_LEAST: f32 = 1e-9;
@@ -114,6 +119,15 @@ const SHELL: u32 = 20u;
 const TAU: f32 = 6.2831855;
 const GRAVITY: f32 = 9.81;
 const FASTEST: f32 = 4.0;
+const LEAVE: f32 = 0.3;
+const PART_OWN: f32 = 0.1;
+const STAND_OFF: f32 = 0.008;
+const BENT: vec2<f32> = vec2<f32>(0.005, 0.015);
+const EASE: f32 = 0.01;
+const LET_GO: vec2<f32> = vec2<f32>(1.15, 1.35);
+const PINCHED: f32 = -0.2;
+const REST: f32 = 0.2;
+const SIDES: f32 = 0.9;
 const NEAR: f32 = 0.02;
 const HINGE_LEAST: f32 = 30.0;
 const HINGE_SKEW: vec2<f32> = vec2<f32>(0.2, 0.5);
@@ -503,14 +517,16 @@ fn cs_find(@builtin(global_invocation_id) id: vec3<u32>) {
             if length(pos[j].xyz - p) > sub.own_reach + OWN_SPAN {
                 continue;
             }
-            for (var t = 0u; t < 2u; t++) {
-                let id = j * 2u + t;
-                let at = corners(id);
-                let dist = length(p - closest(p, pos[at.x].xyz, pos[at.y].xyz, pos[at.z].xyz));
-                if dist > sub.own_reach {
-                    continue;
-                }
-                if dist < a3 {
+            // The nearer half of each cell: with both, four kept were two
+            // cells, too little cloth to lie on.
+            {
+                let one = corners(j * 2u);
+                let two = corners(j * 2u + 1u);
+                let d1 = length(p - closest(p, pos[one.x].xyz, pos[one.y].xyz, pos[one.z].xyz));
+                let d2 = length(p - closest(p, pos[two.x].xyz, pos[two.y].xyz, pos[two.z].xyz));
+                let id = j * 2u + select(0u, 1u, d2 < d1);
+                let dist = min(d1, d2);
+                if dist < a3 && dist <= sub.own_reach {
                     a3 = dist;
                     m3 = f32(id);
                     if a3 < a2 {
@@ -592,6 +608,7 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
     // 1. Lengths.
     var sum = vec3<f32>(0.0);
     var count = 0.0;
+    var drawn = 1.0;
     for (var s = 0u; s < LINKS; s++) {
         let link = topo[i * PER_POINT + s];
         if link.x == NONE {
@@ -604,6 +621,7 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         let c = len - bitcast<f32>(link.y);
         let w = light(link.x);
+        drawn = max(drawn, len / bitcast<f32>(link.y));
         if c > 0.0 {
             sum -= d * (c / (len * (1.0 + w + bitcast<f32>(link.z) / (h * h))));
         } else {
@@ -679,6 +697,9 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     // 4. Contact: the planes of the body near the point.
     let up = above(i);
+    // Further off the more the wearer is bent there, and slowly so.
+    let hung = point_of(poses[waist_at(0u, i)].m, p.rest);
+    let bent = STAND_OFF * clamp((length(x0 - hung) - BENT.x) / (BENT.y - BENT.x), 0.0, 1.0);
     var held: array<Plane, 21>;
     var bodies = 0u;
     for (var k = 0u; k < sub.shells; k++) {
@@ -695,7 +716,10 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
             continue;
         }
         let gap = select(p.gap - p.allow, p.gap_out, outside);
-        let skin = o.r * scale + gap;
+        var skin = o.r * scale + gap;
+        if !outside {
+            skin += clamp(o.dist * scale - skin + EASE * h, 0.0, bent);
+        }
         let began = skin - o.dist * scale;
         if began < -NEAR {
             continue;
@@ -707,14 +731,14 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
         plane.pushed = 0.0;
         plane.d = dot(point_of(fin, o.on), plane.n) + skin;
         if !outside {
-            // Out of a limb no faster than a point goes, and towards
-            // the point it hangs from where the limb came between.
-            plane.d -= max(began - FASTEST * h, 0.0);
+            // Out of a limb slowly, and towards the point it hangs from
+            // where the limb came between.
+            plane.d -= max(began - LEAVE * h, 0.0);
             if up != NONE {
                 let ou = on_shell(k, point_of(start.inv, was(up)));
                 if ou.ok && length((l - o.on) + ou.dir * ou.dist) < ACROSS * o.r {
                     plane.n = normalize_or_zero(vector_of(fin, ou.dir));
-                    plane.d = min(dot(point_of(fin, o.on), plane.n) + skin, dot(point_of(fin, l), plane.n) + FASTEST * h);
+                    plane.d = min(dot(point_of(fin, o.on), plane.n) + skin, dot(point_of(fin, l), plane.n) + LEAVE * h);
                 }
             }
         }
@@ -745,7 +769,8 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
             if clear < 3.4e38 {
                 let off = vector_of(start.m, l - o.on);
                 let along = dot(off, way);
-                let far = -along + sqrt(max(along * along + skin * skin - dot(off, off), 0.0));
+                // No further than there is room to the skin.
+                let far = min(-along + sqrt(max(along * along + skin * skin - dot(off, off), 0.0)), max(clear - p.gap, 0.0));
                 plane.n = way;
                 plane.d = dot(x0 + way * far + moved, way);
             }
@@ -773,71 +798,8 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
         if deep > 0.0 {
             var plane: Plane;
             plane.n = nrm;
-            plane.d = dot(x, nrm) + deep * 0.5;
+            plane.d = dot(x, nrm) + min(deep * 0.5, max(abs(height) - dot(x - a0, nrm), 0.0) + PART_OWN * h);
             plane.moved = vec3<f32>(0.0);
-            plane.pushed = 0.0;
-            held[bodies] = plane;
-            bodies += 1u;
-        }
-    }
-    // The middles of its links, each from where it was on the limb when
-    // the substep began.
-    for (var s = 0u; s < LINKS; s++) {
-        let link = topo[i * PER_POINT + s];
-        if link.x == NONE || light(link.x) == 0.0 {
-            continue;
-        }
-        let began_at = (x0 + was(link.x)) * 0.5;
-        let middle = (x + ahead(link.x)) * 0.5;
-        // What the middle hangs from: the middle of the link a row up.
-        let up_to = above(link.x);
-        let hung = up != NONE && up_to != NONE;
-        var hangs = vec3<f32>(0.0);
-        if hung {
-            hangs = (was(up) + was(up_to)) * 0.5;
-        }
-        for (var k = 0u; k < sub.shells; k++) {
-            let outside = shell_outside(k);
-            if bodies == BODY_PLANES || (outside && (sub.flags & 1u) == 0u) {
-                continue;
-            }
-            let start = poses[pose_at(0u, k)];
-            let fin = poses[pose_at(1u, k)].m;
-            let scale = length(fin[0].xyz);
-            let l = point_of(start.inv, began_at);
-            let o = on_shell(k, l);
-            if !o.ok {
-                continue;
-            }
-            let gap = select(p.gap - p.allow, p.gap_out, outside);
-            let skin = o.r * scale + gap;
-            let began = skin - o.dist * scale;
-            if began < -NEAR {
-                continue;
-            }
-            var nrm = normalize_or_zero(vector_of(fin, o.dir));
-            var deep = dot(point_of(fin, o.on), nrm) + skin - dot(middle, nrm);
-            if !outside {
-                var across = false;
-                if hung {
-                    let ou = on_shell(k, point_of(start.inv, hangs));
-                    if ou.ok && length((l - o.on) + ou.dir * ou.dist) < ACROSS * o.r {
-                        across = true;
-                        nrm = normalize_or_zero(vector_of(fin, ou.dir));
-                        deep = min(dot(point_of(fin, o.on), nrm) + skin - dot(middle, nrm), dot(point_of(fin, l) - middle, nrm) + FASTEST * h);
-                    }
-                }
-                if !across {
-                    deep -= max(began - FASTEST * h, 0.0);
-                }
-            }
-            if deep <= 0.0 {
-                continue;
-            }
-            var plane: Plane;
-            plane.n = nrm;
-            plane.d = dot(x, nrm) + deep;
-            plane.moved = point_of(fin, l) - began_at;
             plane.pushed = 0.0;
             held[bodies] = plane;
             bodies += 1u;
@@ -845,11 +807,12 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     // What cannot give way: the floor and the map.
     var total = bodies;
+    let along = vec3<f32>(sub.along_x, sub.along_y, sub.along_z);
     if (sub.flags & 2u) != 0u {
         var plane: Plane;
         plane.n = sub.floor.xyz;
         plane.d = sub.floor.w + p.gap;
-        plane.moved = vec3<f32>(0.0);
+        plane.moved = along - plane.n * dot(along, plane.n);
         plane.pushed = 0.0;
         held[total] = plane;
         total += 1u;
@@ -863,10 +826,29 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
             var plane: Plane;
             plane.n = m.xyz;
             plane.d = m.w + p.gap;
-            plane.moved = vec3<f32>(0.0);
+            plane.moved = along - plane.n * dot(along, plane.n);
             plane.pushed = 0.0;
             held[total] = plane;
             total += 1u;
+        }
+    }
+    // Pinched between two of the body's, the point is let go as its links
+    // are drawn out.
+    var hold = 1.0;
+    if drawn > LET_GO.x {
+        var most = sub.thickness;
+        var way = vec3<f32>(0.0);
+        for (var k = 0u; k < bodies; k++) {
+            let c = dot(x, held[k].n) - held[k].d;
+            if c < most {
+                most = c;
+                way = held[k].n;
+            }
+        }
+        for (var k = 0u; k < bodies; k++) {
+            if dot(x, held[k].n) - held[k].d < sub.thickness && dot(held[k].n, way) < PINCHED {
+                hold = clamp((LET_GO.y - drawn) / (LET_GO.y - LET_GO.x), 0.0, 1.0);
+            }
         }
     }
     // Two rounds: the body's planes averaged, then the ground's.
@@ -891,7 +873,7 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
                         held[k].pushed += c * c / pushes;
                     }
                 }
-                x += push / pushes;
+                x += push / pushes * select(1.0, hold, half == 0u);
             }
         }
     }
@@ -899,11 +881,17 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
     let push = x - free;
     var rub = vec3<f32>(0.0);
     var rubs = 0.0;
+    var first = vec3<f32>(0.0);
+    var sides = false;
     var carried = vec3<f32>(0.0);
     for (var k = 0u; k < total; k++) {
         if held[k].pushed <= 0.0 {
             continue;
         }
+        if rubs == 0.0 {
+            first = held[k].n;
+        }
+        sides = sides || dot(first, held[k].n) < SIDES;
         rubs += held[k].pushed;
         carried += held[k].moved * held[k].pushed;
         let slid = x - x0 - held[k].moved;
@@ -934,6 +922,12 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
             let before = dot((y - x0) / h - base, way);
             v -= way * (away - clamp(before, 0.0, away));
         }
+    }
+    // What is held from more than one side keeps to it.
+    if sides {
+        let base = carried / (rubs * h);
+        let slip = v - base;
+        v = base + slip * smoothstep(0.0, REST, length(slip));
     }
     let speed = length(v);
     if speed > FASTEST {
@@ -971,7 +965,7 @@ fn cs_frames(@builtin(global_invocation_id) id: vec3<u32>) {
     most = max(most, bends(p.around.y, face));
     most = max(most, bends(p.around.z, face));
     most = max(most, bends(p.around.w, face));
-    if p.around.w == i && i == p.around.z + 2u * p.grid.y {
+    if p.around.w == i && i >= p.grid.x + 2u * p.grid.y {
         most = max(most, bends(i - p.grid.y, face));
     }
     frames[i * FRAME + 3u] = vec4<f32>(most, 0.0, 0.0);

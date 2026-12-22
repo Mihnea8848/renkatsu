@@ -387,8 +387,8 @@ pub struct Cloth {
     /// as it is in the world at the last step.
     pub shells: Vec<super::shell::Shell>,
     world_shells: Arc<Vec<super::shell::WorldShell>>,
-    /// The nets as the GPU solver runs them (`drape`), and whether it
-    /// does: the nets above then stand by.
+    /// The skirts as the GPU solver runs them (`drape`), on finer nets of
+    /// its own, and whether it does: the nets above then stand by.
     drape: Option<super::drape::Drape>,
     on_gpu: bool,
     /// The kind of cloth the skirts are guessed to be (`kind::guess` of
@@ -466,12 +466,18 @@ impl Cloth {
         let mut nets = Vec::new();
         let mut net_rings = Vec::new();
         for (i, ring) in rings.iter().enumerate() {
-            if let Some(net) = super::net::Net::build(scene, bones, ring) {
+            if let Some(net) = super::net::Net::build(scene, bones, ring, super::net::SPACING) {
                 nets.push(net);
                 net_rings.push(i);
             }
         }
         let bindings = Arc::new(super::net::bind(scene, &mut nets));
+        // The same skirts with their points closer together, for the GPU.
+        let mut fine: Vec<_> = net_rings
+            .iter()
+            .filter_map(|&i| super::net::Net::build(scene, bones, &rings[i], super::net::SPACING_GPU))
+            .collect();
+        let fine_bindings = Arc::new(super::net::bind(scene, &mut fine));
         let shells = if nets.is_empty() {
             Vec::new()
         } else {
@@ -506,9 +512,9 @@ impl Cloth {
         cloth.kind = cloth.guessed;
         cloth.drape = super::drape::Drape::build(
             scene,
-            &cloth.nets,
+            &fine,
             &cloth.shells,
-            &cloth.bindings,
+            &fine_bindings,
             super::drape::Material::of(cloth.kind),
         );
         cloth
@@ -617,34 +623,45 @@ impl Cloth {
         for (k, net) in self.nets.iter().enumerate() {
             let part = net.part();
             let waist = world(scene, part.waist);
-            let count = part.cols * part.rows;
-            let rest: Vec<Vec3> = part.rest_on_waist.iter().map(|r| waist.transform_point3(*r)).collect();
-            let (pos, vel, pressed): (Vec<Vec3>, Vec<Vec3>, Vec<f32>) = match (gpu, &self.drape) {
+            // The GPU's nets are finer than the CPU's: each with its own
+            // grid.
+            let (grid, rest, open, (pos, vel, pressed)) = match (gpu, &self.drape) {
                 (Some((places, speeds)), Some(drape)) if self.on_gpu => {
-                    let first = drape.live.setup.nets[k].first;
+                    let setup = &drape.live.setup;
+                    let fine = &setup.nets[k];
+                    let own = fine.first..fine.first + fine.cols * fine.rows;
                     let cut = |all: &[[f32; 4]]| -> Vec<Vec3> {
-                        all[first..first + count]
-                            .iter()
-                            .map(|p| Vec3::new(p[0], p[1], p[2]))
-                            .collect()
+                        all[own.clone()].iter().map(|p| Vec3::new(p[0], p[1], p[2])).collect()
                     };
                     (
-                        cut(places),
-                        cut(speeds),
-                        places[first..first + count].iter().map(|p| p[3]).collect(),
+                        [fine.cols, fine.rows, fine.fixed],
+                        setup.points[own.clone()].iter().map(|p| p.rest).collect(),
+                        &fine.open[..],
+                        (
+                            cut(places),
+                            cut(speeds),
+                            places[own.clone()].iter().map(|p| p[3]).collect(),
+                        ),
                     )
                 }
-                _ => net.state(),
+                _ => (
+                    [part.cols, part.rows, part.fixed],
+                    part.rest_on_waist.to_vec(),
+                    part.open,
+                    net.state(),
+                ),
             };
+            let rest: Vec<Vec3> = rest.into_iter().map(|r| waist.transform_point3(r)).collect();
+            let [cols, rows, fixed] = grid;
             let mut text = String::new();
-            let _ = writeln!(text, "{} {} {} {}", part.cols, part.rows, part.fixed, bodies.len());
+            let _ = writeln!(text, "{cols} {rows} {fixed} {}", bodies.len());
             for set in [&pos, &rest, &vel] {
                 for p in set.iter() {
                     let _ = writeln!(text, "{} {} {}", p.x, p.y, p.z);
                 }
             }
             for (i, p) in pressed.iter().enumerate() {
-                let _ = writeln!(text, "{} {}", p, part.open.get(i).copied().unwrap_or(0));
+                let _ = writeln!(text, "{} {}", p, open.get(i).copied().unwrap_or(0));
             }
             text.push_str(&body);
             out.push(text);
@@ -667,7 +684,13 @@ impl Cloth {
                     .unwrap_or(0);
                 let net = self.net_rings.iter().position(|&r| r == i);
                 let grid = net.map_or("no net".to_string(), |k| {
-                    let (cols, rows) = self.nets[k].size();
+                    let (cols, rows) = match &self.drape {
+                        Some(drape) if self.on_gpu => {
+                            let fine = &drape.live.setup.nets[k];
+                            (fine.cols, fine.rows)
+                        }
+                        _ => self.nets[k].size(),
+                    };
                     format!("net {cols}x{rows}")
                 });
                 let bound: Vec<String> = self
