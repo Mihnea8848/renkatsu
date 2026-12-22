@@ -12,6 +12,7 @@ use crate::kinds::Kind;
 use crate::modes::{MODES, PIPELINES, TOOLS};
 use crate::panels::{self, Panel};
 use crate::scene::SoundPlacement;
+use crate::settings::{Runs, Simulation};
 use crate::state::{Command, Look, Playback, Rail, State};
 use crate::timeline::time::{play_shape, playing, press, Press};
 use crate::viewport::{self, RailShape};
@@ -929,7 +930,7 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
                     st.audio_devices = None;
                 }
                 menu.show(|ui| {
-                    motion_table(ui, k, st);
+                    simulation_menu(ui, k, st);
                     ui.separator();
                     sound_menu(ui, k, st);
                 });
@@ -938,50 +939,31 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
     }
 }
 
-/// What moves by itself, in the play controls' menu: a tick for a
-/// playing scene and one for a stopped one, side by side, the column of
-/// the state the scene is in brighter.
-fn motion_table(ui: &mut Ui, k: &Look, st: &mut State) {
-    let t = &k.t;
-    let column = 58.0;
-    let now = usize::from(!playing(st));
-    let row = |ui: &mut Ui| {
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(236.0, k.d.row), Sense::hover());
-        let cell = |i: usize| {
-            let left = rect.right() - column * (2 - i) as f32;
-            Rect::from_min_size(Pos2::new(left, rect.top()), Vec2::new(column, rect.height()))
-        };
-        (rect, [cell(0), cell(1)])
-    };
-    ui.label(
-        egui::RichText::new("In-Editor Simulation")
-            .font(k.small())
-            .color(t.text_dim),
-    );
-    let (_, heads) = row(ui);
-    for (i, (name, cell)) in ["Playing", "Stopped"].into_iter().zip(heads).enumerate() {
-        let color = if i == now { t.text_bright } else { t.text_dim };
-        ui.painter()
-            .text(cell.center(), Align2::CENTER_CENTER, name, k.small(), color);
+/// In-Editor Simulation in the play controls' menu: one row that opens
+/// the choice for all and for each thing that moves by itself.
+fn simulation_menu(ui: &mut Ui, k: &Look, st: &mut State) {
+    let before = st.settings.simulation;
+    let shown = before.all().map_or(Simulation::MIXED, Runs::label);
+    let set = &mut st.settings.simulation;
+    widgets::menu_sub_set(ui, k, icon::PERSON_SIMPLE_RUN, "In-Editor Simulation", shown, |ui| {
+        simulation_rows(ui, k, set)
+    });
+    st.settings_changed |= *set != before;
+}
+
+pub(crate) fn simulation_rows(ui: &mut Ui, k: &Look, set: &mut Simulation) {
+    let options = Runs::ALL.map(Runs::label);
+    let at = |runs: Runs| Runs::ALL.iter().position(|r| *r == runs);
+    let all = set.all().and_then(at);
+    if let Some(i) = widgets::menu_choice(ui, k, Simulation::ALL, all, &options, Simulation::MIXED) {
+        *set = Simulation::of(Runs::ALL[i]);
     }
-    let mut changed = false;
-    for (name, playing, stopped) in st.settings.motions() {
-        let (rect, cells) = row(ui);
-        widgets::label(
-            ui.painter(),
-            k,
-            Pos2::new(rect.left() + 6.0, rect.center().y),
-            name,
-            t.text,
-        );
-        for (i, (on, cell)) in [playing, stopped].into_iter().zip(cells).enumerate() {
-            let was = *on;
-            let mark = Rect::from_center_size(cell.center(), Vec2::new(14.0, cell.height()));
-            widgets::checkbox(ui, k, mark, ui.id().with((name, i)), on, "");
-            changed |= *on != was;
+    ui.separator();
+    for (name, runs) in set.rows() {
+        if let Some(i) = widgets::menu_choice(ui, k, name, at(*runs), &options, "") {
+            *runs = Runs::ALL[i];
         }
     }
-    st.settings_changed |= changed;
 }
 
 /// The scene's sound in the play controls' menu: "Play scene sounds" as

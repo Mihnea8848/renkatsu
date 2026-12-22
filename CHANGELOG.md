@@ -50,7 +50,7 @@ A character dragged, turned or moved in grid steps while physics runs no longer 
 
 ### In-Editor Simulation
 
-A scene that is stopped or paused now stands completely still; until now the eyes kept blinking while everything else stood. Hair, clothes, body, accessories, blinking and map objects can each be set to go on while you work, apart from what they do while the scene plays: in the menu beside Play, or in Edit > Preferences > In-Editor Simulation.
+A scene that is stopped or paused now stands completely still; until now the eyes kept blinking while everything else stood. Hair, clothes, body, accessories, blinking and map objects can each be off, move while the scene plays, or move always, also while you work on it. All options sets them at once. They are in the menu beside Play, and in Edit > Preferences > In-Editor Simulation. What was switched off before stays off.
 
 ## 0.4.3 - 2026-12-17
 

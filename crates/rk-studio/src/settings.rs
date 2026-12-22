@@ -45,6 +45,90 @@ impl FrameRate {
     }
 }
 
+/// When something that moves by itself does so in the editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Runs {
+    Off,
+    /// Only while the scene plays; a stopped or paused scene stands still.
+    #[default]
+    WhilePlaying,
+    Always,
+}
+
+impl Runs {
+    pub const ALL: [Runs; 3] = [Runs::Off, Runs::WhilePlaying, Runs::Always];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Runs::Off => "Off",
+            Runs::WhilePlaying => "While playing",
+            Runs::Always => "Always",
+        }
+    }
+
+    /// Whether it moves in a scene that plays, or in one that does not.
+    pub fn now(self, playing: bool) -> bool {
+        self == Runs::Always || playing && self == Runs::WhilePlaying
+    }
+}
+
+/// In-Editor Simulation: when each thing that moves by itself does so.
+/// A game shows all of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Simulation {
+    pub hair: Runs,
+    pub clothes: Runs,
+    pub body: Runs,
+    pub accessories: Runs,
+    /// The eyes blink and their highlights shake.
+    pub blinking: Runs,
+    /// The map's doors swing when switched, its stage lights move.
+    pub map_objects: Runs,
+}
+
+impl Simulation {
+    /// The name of the row that sets all of them.
+    pub const ALL: &'static str = "All options";
+    /// What that row says when they differ.
+    pub const MIXED: &'static str = "Mixed";
+
+    /// Each thing with its name, as the menu and Preferences list them.
+    pub fn rows(&mut self) -> [(&'static str, &mut Runs); 6] {
+        [
+            ("Hair", &mut self.hair),
+            ("Clothes", &mut self.clothes),
+            ("Body", &mut self.body),
+            ("Accessories", &mut self.accessories),
+            ("Blinking", &mut self.blinking),
+            ("Map objects", &mut self.map_objects),
+        ]
+    }
+
+    /// The physics, in the order of `rk_chara::physics::Belongs::ALL`.
+    pub fn physics(&self) -> [Runs; 4] {
+        [self.hair, self.clothes, self.body, self.accessories]
+    }
+
+    /// What all of them are set to, or `None` when they differ.
+    pub fn all(&self) -> Option<Runs> {
+        (*self == Simulation::of(self.hair)).then_some(self.hair)
+    }
+
+    /// All of them set to `runs`.
+    pub fn of(runs: Runs) -> Simulation {
+        Simulation {
+            hair: runs,
+            clothes: runs,
+            body: runs,
+            accessories: runs,
+            blinking: runs,
+            map_objects: runs,
+        }
+    }
+}
+
 /// How the project selector lays out the recent projects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -131,20 +215,7 @@ pub struct Settings {
     /// Every flag's box or sphere shows faintly in the viewport, not only
     /// the selected flags'.
     pub flag_spaces: bool,
-    /// Whose physics moves while the scene plays: hair, clothes, the body
-    /// and accessories.
-    pub physics: [bool; 4],
-    /// The map's moving objects play while the scene plays: its doors
-    /// swing when switched, its stage lights move.
-    #[serde(default = "yes")]
-    pub map_motion: bool,
-    /// The eyes blink and their highlights shake while the scene plays.
-    pub blinking: bool,
-    /// The same six for a scene that is stopped or paused, in which
-    /// nothing moves unless the user wants it to.
-    pub stopped_physics: [bool; 4],
-    pub stopped_map_motion: bool,
-    pub stopped_blinking: bool,
+    pub simulation: Simulation,
     /// Cut-out edges, such as lashes and lace, are smoothed
     /// (alpha-to-coverage); the game draws them hard.
     pub smooth_edges: bool,
@@ -192,12 +263,7 @@ impl Default for Settings {
             show_news: true,
             show_inputs: false,
             flag_spaces: false,
-            physics: [true; 4],
-            map_motion: true,
-            blinking: true,
-            stopped_physics: [false; 4],
-            stopped_map_motion: false,
-            stopped_blinking: false,
+            simulation: Simulation::default(),
             smooth_edges: true,
             snap_steps: SNAP_STEPS,
             lenses: crate::camera::LENSES,
@@ -212,21 +278,6 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// What moves by itself in a scene: its name, whether it does while
-    /// the scene plays, and whether while it is stopped or paused.
-    pub fn motions(&mut self) -> [(&'static str, &mut bool, &mut bool); 6] {
-        let [hair, clothes, body, accessories] = &mut self.physics;
-        let [hair_s, clothes_s, body_s, accessories_s] = &mut self.stopped_physics;
-        [
-            ("Hair", hair, hair_s),
-            ("Clothes", clothes, clothes_s),
-            ("Body", body, body_s),
-            ("Accessories", accessories, accessories_s),
-            ("Blinking", &mut self.blinking, &mut self.stopped_blinking),
-            ("Map objects", &mut self.map_motion, &mut self.stopped_map_motion),
-        ]
-    }
-
     /// Puts a project at the head of the recent ones, as opened now.
     pub fn opened(&mut self, project: &std::path::Path) {
         self.opened_at(project, now());
@@ -276,8 +327,33 @@ impl Settings {
     pub fn load() -> Settings {
         Settings::path()
             .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|text| toml::from_str(&text).ok())
+            .and_then(|text| Settings::read(&text))
             .unwrap_or_default()
+    }
+
+    /// The settings in a file's text. What was switched off under the
+    /// names 0.4.3 had for it stays off.
+    fn read(text: &str) -> Option<Settings> {
+        #[derive(Deserialize)]
+        struct Old {
+            simulation: Option<serde::de::IgnoredAny>,
+            #[serde(default = "all_on")]
+            physics: [bool; 4],
+            #[serde(default = "yes")]
+            map_motion: bool,
+        }
+        let mut settings: Settings = toml::from_str(text).ok()?;
+        let old = toml::from_str::<Old>(text).ok();
+        if let Some(old) = old.filter(|old| old.simulation.is_none()) {
+            let [hair, clothes, body, accessories] = old.physics;
+            let on = [hair, clothes, body, accessories, true, old.map_motion];
+            for ((_, runs), on) in settings.simulation.rows().into_iter().zip(on) {
+                if !on {
+                    *runs = Runs::Off;
+                }
+            }
+        }
+        Some(settings)
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
@@ -296,6 +372,10 @@ fn lenses() -> [f32; 2] {
 
 fn yes() -> bool {
     true
+}
+
+fn all_on() -> [bool; 4] {
+    [true; 4]
 }
 
 #[cfg(test)]
@@ -317,12 +397,11 @@ mod tests {
             show_news: false,
             show_inputs: true,
             flag_spaces: true,
-            physics: [true; 4],
-            map_motion: true,
-            blinking: false,
-            stopped_physics: [true, false, true, false],
-            stopped_map_motion: true,
-            stopped_blinking: true,
+            simulation: Simulation {
+                hair: Runs::Always,
+                blinking: Runs::Off,
+                ..Default::default()
+            },
             smooth_edges: false,
             snap_steps: [0.5, 45.0, 0.25, 2.0],
             lenses: crate::camera::LENSES,
@@ -354,6 +433,41 @@ mod tests {
                 .unwrap()
                 .show_project_selector
         );
+    }
+
+    #[test]
+    fn a_choice_for_all_sets_the_six_and_differing_ones_have_none() {
+        let mut s = Simulation::default();
+        assert_eq!(s.all(), Some(Runs::WhilePlaying));
+        for runs in Runs::ALL {
+            s = Simulation::of(runs);
+            assert!(s.rows().iter().all(|(_, r)| **r == runs));
+            assert_eq!(s.all(), Some(runs));
+        }
+        // Any one of them that differs makes it mixed.
+        for i in 0..6 {
+            let mut s = Simulation::default();
+            *s.rows()[i].1 = Runs::Off;
+            assert_eq!(s.all(), None);
+        }
+        assert_eq!(Runs::ALL.map(|r| r.now(true)), [false, true, true]);
+        assert_eq!(Runs::ALL.map(|r| r.now(false)), [false, false, true]);
+    }
+
+    #[test]
+    fn what_runs_survives_a_restart_and_the_old_switches_stay_off() {
+        let mut s = Settings::default();
+        s.simulation.clothes = Runs::Always;
+        s.simulation.map_objects = Runs::Off;
+        let text = toml::to_string(&s).unwrap();
+        assert!(text.contains("map-objects = \"off\""), "{text}");
+        assert_eq!(Settings::read(&text).unwrap(), s);
+
+        let old = Settings::read("physics = [false, true, true, true]\nmap_motion = false").unwrap();
+        assert_eq!(old.simulation.hair, Runs::Off);
+        assert_eq!(old.simulation.map_objects, Runs::Off);
+        assert_eq!(old.simulation.clothes, Runs::WhilePlaying);
+        assert_eq!(old.simulation.blinking, Runs::WhilePlaying);
     }
 
     #[test]

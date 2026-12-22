@@ -5,7 +5,7 @@
 //! soon as they change.
 
 use crate::project_settings::{paged, ruled};
-use crate::settings::FrameRate;
+use crate::settings::{FrameRate, Runs, Simulation};
 use crate::state::{Look, State};
 use crate::widgets;
 use egui::{Rect, Ui};
@@ -109,17 +109,23 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize) {
                 ui.label(egui::RichText::new(note).color(k.t.accent));
             }
         }
-        // The table of the play controls' menu.
         3 => {
-            for (name, playing, stopped) in st.settings.motions() {
+            let s = &mut st.settings.simulation;
+            let names = Runs::ALL.map(Runs::label);
+            let at = |runs: Runs| Runs::ALL.iter().position(|r| *r == runs).unwrap_or(0);
+            ruled(ui, k, Simulation::ALL, None, |ui, rect| {
+                let mixed = names.len();
+                let mut chosen = s.all().map_or(mixed, at);
+                widgets::combo_or(ui, k, rect, id.with("all"), &mut chosen, &names, Simulation::MIXED);
+                if chosen != mixed {
+                    *s = Simulation::of(Runs::ALL[chosen]);
+                }
+            });
+            for (name, runs) in s.rows() {
                 ruled(ui, k, name, None, |ui, rect| {
-                    let half = rect.width().min(220.0) / 2.0;
-                    let at = |i: usize| {
-                        let left = rect.left() + half * i as f32;
-                        Rect::from_min_size(egui::pos2(left, rect.top()), egui::vec2(half, rect.height()))
-                    };
-                    widgets::checkbox(ui, k, at(0), id.with((name, 0)), playing, "Playing");
-                    widgets::checkbox(ui, k, at(1), id.with((name, 1)), stopped, "Stopped");
+                    let mut chosen = at(*runs);
+                    widgets::combo(ui, k, rect, id.with(name), &mut chosen, &names);
+                    *runs = Runs::ALL[chosen];
                 });
             }
         }

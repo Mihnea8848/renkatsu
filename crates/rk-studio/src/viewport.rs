@@ -2443,16 +2443,11 @@ pub fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
     // What moves by itself is the user's to choose, but a game shows all
     // of it, and its characters blink whatever its clock does.
     let game = st.game.is_some();
-    let set = &st.settings;
-    let physics = if game { [false; 4] } else { set.stopped_physics };
-    let map = set.stopped_map_motion && !game;
-    let eyes = game
-        || if crate::timeline::time::playing(st) {
-            set.blinking
-        } else {
-            set.stopped_blinking
-        };
-    let map_motion = set.map_motion || game;
+    let set = &st.settings.simulation;
+    let physics = set.physics().map(|runs| runs.now(false) && !game);
+    let map = set.map_objects.now(false) && !game;
+    let eyes = game || set.blinking.now(crate::timeline::time::playing(st));
+    let map_motion = set.map_objects.now(true) || game;
     let Some(live) = st.live.as_mut() else { return };
     live.map_motion = map_motion;
     live.hold_physics_still(&still);
