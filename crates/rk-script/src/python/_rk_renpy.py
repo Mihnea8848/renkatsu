@@ -63,6 +63,10 @@ class _Context(object):
         # for a story with no project. And the files found there.
         self.root = None
         self.files = {}
+        # The text of the story's scripts, and the code in their strings,
+        # read when first needed: what a text may run.
+        self.scripts = []
+        self.written = None
         self.image_files = None
         # How many times a screen was shown.
         self.serial = 0
@@ -629,6 +633,10 @@ def is_seen(ever=True):
     return _context().seen
 
 
+def _set_scripts(scripts):
+    _context().scripts = scripts
+
+
 def _setup(root, theme, accent, tall, text_speed, volumes, name, version, fullscreen):
     """What the host tells the story before its scripts run."""
 
@@ -992,7 +1000,7 @@ class Character(object):
         store = _context().store
         name = self.name
         if self.dynamic and name is not None:
-            name = eval(name, store.__dict__)
+            name = _rk_subst.dynamic_name(name, store)
         if name is not None:
             name = _rk_subst.substitute(name, store)[0]
         what = _rk_subst.substitute(what, store)[0]

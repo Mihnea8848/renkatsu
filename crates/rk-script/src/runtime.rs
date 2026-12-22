@@ -787,6 +787,12 @@ fn story_thread(
     let persistent = options.persistent.as_ref().map(|p| p.to_string_lossy().into_owned());
     let saves = options.saves.as_ref().map(|p| p.to_string_lossy().into_owned());
     let scenes: Vec<String> = options.scenes.iter().cloned().collect();
+    let builtin = builtin_script();
+    let scripts: Vec<String> = [&runner.script.files, &builtin.files]
+        .into_iter()
+        .flatten()
+        .map(|f| f.source.to_string())
+        .collect();
     let root = options.root.as_ref().map(|p| p.to_string_lossy().into_owned());
     let (theme, accent, touch) = (options.theme.clone(), options.accent.clone(), options.small_touch);
     let (speed, volumes) = (options.text_speed, options.volumes);
@@ -800,6 +806,7 @@ fn story_thread(
         .and_then(|()| runner.renpy_call("_load_persistent", vec![persistent]))
         .and_then(|()| runner.renpy_call("_set_saves", vec![saves]))
         .and_then(|()| runner.renpy_call_with("_set_scenes", |py| PyTuple::new(py, [scenes])))
+        .and_then(|()| runner.renpy_call_with("_set_scripts", |py| PyTuple::new(py, [scripts])))
         .and_then(|()| {
             runner.renpy_call_with("_setup", |py| {
                 (root, theme, accent, touch, speed, volumes, name, version, fullscreen).into_pyobject(py)
