@@ -352,6 +352,7 @@ pub fn desc(mat: &MaterialInst, x: Xukmi) -> MaterialDesc {
         shadow: state.shadow,
         uniform: u,
         textures,
+        vertex_texture: None,
     }
 }
 

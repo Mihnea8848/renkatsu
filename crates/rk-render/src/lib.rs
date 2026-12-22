@@ -1227,6 +1227,12 @@ impl Renderer {
         material_entries.push(sampler_entry(1 + material::SLOTS.len() as u32));
         // A sampler that always tiles.
         material_entries.push(sampler_entry(2 + material::SLOTS.len() as u32));
+        // A texture for vertex programs alone: the pixel stage has no room
+        // for one more on every graphics card.
+        material_entries.push(texture_entry(
+            3 + material::SLOTS.len() as u32,
+            wgpu::ShaderStages::VERTEX,
+        ));
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("material"),
             entries: &material_entries,
@@ -1564,7 +1570,7 @@ impl Renderer {
         for d in draws {
             for material in d.renderer.materials.iter().filter(|m| !m.absent) {
                 let desc = MaterialDesc::new(Some(material));
-                for image in desc.textures.iter().flatten() {
+                for image in desc.textures.iter().chain([&desc.vertex_texture]).flatten() {
                     let key = Arc::as_ptr(image) as usize;
                     if self.textures.contains_key(&key) || !seen.insert(key) {
                         continue;
@@ -1607,7 +1613,7 @@ impl Renderer {
     /// contents are the same.
     fn material_bind_group(&mut self, desc: &MaterialDesc) -> wgpu::BindGroup {
         let mut key = bytemuck::bytes_of::<MaterialUniform>(&desc.uniform).to_vec();
-        for t in &desc.textures {
+        for t in desc.textures.iter().chain([&desc.vertex_texture]) {
             let ptr = t.as_ref().map_or(0, |i| Arc::as_ptr(i) as usize);
             key.extend_from_slice(&ptr.to_ne_bytes());
         }
@@ -1616,7 +1622,13 @@ impl Renderer {
             return m.group.clone();
         }
         let group = self.make_material_bind_group(desc);
-        let textures = desc.textures.iter().flatten().cloned().collect();
+        let textures = desc
+            .textures
+            .iter()
+            .chain([&desc.vertex_texture])
+            .flatten()
+            .cloned()
+            .collect();
         self.materials.insert(
             key,
             MaterialGroup {
@@ -1638,6 +1650,10 @@ impl Renderer {
                     .unwrap_or_else(|| self.white.clone())
             })
             .collect();
+        let vertex_view = match &desc.vertex_texture {
+            Some(image) => self.texture(image),
+            None => self.white.clone(),
+        };
         // AiComi's programs pick the sampler per texture: this one clamps.
         let repeat = desc.uniform.info[2] < aicomi::FIRST && desc.textures[0].as_ref().is_none_or(|i| i.repeat);
         let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1666,6 +1682,10 @@ impl Renderer {
         entries.push(wgpu::BindGroupEntry {
             binding: 2 + views.len() as u32,
             resource: wgpu::BindingResource::Sampler(&self.sampler_repeat),
+        });
+        entries.push(wgpu::BindGroupEntry {
+            binding: 3 + views.len() as u32,
+            resource: wgpu::BindingResource::TextureView(&vertex_view),
         });
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,

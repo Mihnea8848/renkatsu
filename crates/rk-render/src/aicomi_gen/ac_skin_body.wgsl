@@ -4296,7 +4296,9 @@ fn ac_forward(i: VsOut, front: bool) -> vec4<f32> {
 
 // Where the forward pass puts a vertex.
 fn ac_vertex(v: VsIn) -> vec3<f32> {
-    return v.pos;
+    let reach = ac_reach(v.pos);
+    let x = ac_sample_level(over4_tex, 8u, v.uv0, vec4<f32>(0.0), 0.0).r * m.ext[22].y * -0.006;
+    return v.pos + v.normal * min(max(x, -1.0), 0.0);
 }
 
 // Where the line pass puts a vertex.

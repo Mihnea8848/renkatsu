@@ -27,10 +27,15 @@ SLOT_VARS = [
     "over2_tex", "over3_tex", "over4_tex", "over5_tex", "over6_tex", "over7_tex",
 ]
 
+# The one texture that vertex programs alone read, which has a place of its
+# own behind the slots where a program's slots are all taken.
+VERTEX_TEX = "_Create_dent_texture"
+
 # Program, the function it becomes, its shader, and its textures by slot.
 PROGRAMS = [
     {
         "file": "AC_skin_body.1.Forward.ps", "fn": "ac_skin_body", "shader": "AC/skin_body", "id": 96,
+        "vertex": "dent_body",
         "caster": "AC_skin_body.Caster.ps",
         "slots": ["_Create_main_texture", "_Detail_mask_01", "_Detail_mask_02", "_Detail_mask_03", "_Normal_map",
                   "_Under_hair_texture", "_Nip", "_expressionmap", "_Create_dent_texture", "_Cloth_alpha",
@@ -55,6 +60,7 @@ PROGRAMS = [
     },
     {
         "file": "AC_cloth.1.Forward.ps", "fn": "ac_cloth", "shader": "AC/cloth", "id": 98,
+        "vertex": "dent_cloth",
         "caster": "AC_cloth.Caster.ps",
         "slots": ["_Create_main_texture", "_ColorMask", "_Detail_mask_01", "_Detail_mask_02", "_Normal_map",
                   "_Mat_cap_01", "_Mat_cap_02", "_Mat_cap_03", "_Matcap_mask", "_Cloth_alpha", "_Cloth_alpha_bot",
@@ -183,6 +189,34 @@ def variant(name, like, shader, number, keywords):
 
 PROGRAMS += [variant(*v) for v in VARIANTS]
 
+# The cloth shaders of the developer's older games, which item mods bring
+# along in their bundles.
+LIF_INPUTS = {1: "world", 2: "shadow", 3: "uv01", 4: "tangent", 5: "normal", 6: "bitangent", 8: "screen", 9: "front"}
+PROGRAMS += [
+    {
+        "file": "LIF_lif_main_cloth.1.Forward.ps", "fn": "lif_cloth", "shader": "LIF/lif_main_cloth", "id": 126,
+        "caster": "LIF_lif_main_cloth.2.ShadowCaster.ps",
+        "caster_inputs": {1: "world", 2: "screen", 3: "uv01", 4: "tangent", 5: "normal", 6: "bitangent"},
+        "slots": ["_Create_main_texture", "_Main_color_mask", "_Detail_mask_01", "_Detail_mask_02", "_Normal_map",
+                  "_Cloth_alpha", "_Cloth_alpha_bot", "_liquidmask"],
+        "inputs": LIF_INPUTS,
+        "line": {"file": "LIF_lif_main_cloth.0.ExtraPrePass.ps", "vertex": "line_lif",
+                 "inputs": {1: "world", 2: "uv01", 3: "tangent", 4: "normal", 5: "bitangent", 6: "screen"}},
+    },
+    {
+        "file": "LIF_lif_main_cloth_socks.1.Forward.ps", "fn": "lif_socks", "shader": "LIF/lif_main_cloth_socks",
+        "id": 127, "vertex": "dent_cloth",
+        "caster": "LIF_lif_main_cloth_socks.2.ShadowCaster.ps",
+        "caster_inputs": {1: "screen", 2: "uv01"},
+        "slots": ["_Create_main_texture", "_Main_color_mask", "_Detail_mask_01", "_Detail_mask_02", "_Normal_map",
+                  "_Mat_cap_01", "_Mat_cap_02", "_Mat_cap_03", "_Matcap_mask", "_Cloth_alpha", "_Cloth_alpha_bot",
+                  "_Create_dent_texture"],
+        "inputs": LIF_INPUTS,
+        "line": {"file": "LIF_lif_main_cloth_socks.0.ExtraPrePass.ps", "vertex": "line_lif_socks",
+                 "inputs": LIF_INPUTS},
+    },
+]
+
 # What the shadow caster programs get from their vertex programs.
 CASTER_INPUTS = {1: "clip", 2: "uv01", 3: "tangent", 4: "normal", 5: "bitangent"}
 
@@ -201,6 +235,8 @@ STANDARD_INPUT_EXPR = {
     "bitangent": "vec4<f32>(i.bitangent, 0.0)",
     "color": "i.color",
     "object": "vec4<f32>(object_position(i.world), 1.0)",
+    # ComputeScreenPos: the place in the picture, 0 to 1.
+    "screen": "vec4<f32>(i.clip.xy / g.screen.xy, 0.0, 1.0)",
     # The line passes carry the view depth beside the tangent or the uv.
     "tangent_depth": "vec4<f32>(i.tangent, ac_view_depth(i))",
     "uv0_depth": "vec4<f32>(i.uv0, ac_view_depth(i), 0.0)",
@@ -256,6 +292,45 @@ def line_cloth(P, T):
     y = k * (y * 0.5 - z) + z;
     y = min(max(y * 2.0 - 1.0, -1.0), 1.0);
     return v.pos + v.normal * (y * reach + x);"""
+
+
+def line_lif(P, T):
+    # The width is read where the parallax puts the surface.
+    return f"""    let sd = {P('_Detail_mask_01_ST')};
+    let h = saturate((1.0 - {T('_Detail_mask_01', 'v.uv0 * sd.xy + sd.zw')}.g) * 3.0 - 2.5);
+    let hight = {P('_Hight')};
+    let to_eye = normalize(g.eye.xyz - v.pos);
+    let bitangent = cross(v.normal, v.tangent.xyz) * v.tangent.w;
+    let view = normalize(vec3<f32>(dot(v.tangent.xyz, to_eye), dot(bitangent, to_eye), dot(v.normal, to_eye)));
+    let uv = v.uv0 + view.xy / (view.z + 0.42) * (h * hight - hight * 0.5);
+    let w = (1.0 - {T('_Detail_mask_02', 'uv')}.b) * {P('_Line_width')} * 0.007;
+    return v.pos + v.normal * w * reach;"""
+
+
+def dent_cloth(P, T):
+    # Where the hem of the socks presses in.
+    return f"""    let sn = {P('_Create_dent_texture_ST')};
+    let x = {T('_Create_dent_texture', 'v.uv1 * sn.xy + sn.zw')}.r * {P('_Dent_power')} * -0.006;
+    return v.pos + v.normal * min(max(x, -1.0), 0.0);"""
+
+
+def dent_body(P, T):
+    return f"""    let x = {T('_Create_dent_texture', 'v.uv0')}.r * {P('_Dent_power')} * -0.006;
+    return v.pos + v.normal * min(max(x, -1.0), 0.0);"""
+
+
+def line_lif_socks(P, T):
+    return f"""    let sd = {P('_Detail_mask_02_ST')};
+    let sn = {P('_Create_dent_texture_ST')};
+    let lw = {P('_Line_width')};
+    let z = (1.0 - {T('_Detail_mask_02', 'v.uv0 * sd.xy + sd.zw')}.b) * lw * 0.0035 + 0.5;
+    let d = {T('_Create_dent_texture', 'v.uv1 * sn.xy + sn.zw')}.r * {P('_Dent_power')};
+    let x = d * -0.006;
+    var y = min(max(x, -1.0), 0.0);
+    let k = -y * (lw * -3.0 + 4.0);
+    y = k * (y * 0.5 - z) + z;
+    y = min(max(y * 2.0 - 1.0, -1.0), 1.0);
+    return v.pos + v.normal * (y * reach + x * d);"""
 
 
 def line_none(P, T):
@@ -944,6 +1019,8 @@ def tail(prog, g, folder, warns):
 
     def T(name, uv):
         default = DEFAULT_TEX.get(g.props.get(name, (0, [0, 0, 0, 0], "white"))[2], "vec4<f32>(1.0)")
+        if name == VERTEX_TEX and name not in prog["slots"]:
+            return f"ac_sample_level(vertex_tex, {len(SLOT_VARS)}u, {uv}, {default}, 0.0)"
         if name not in prog["slots"]:
             # No slot left for it: it reads as its Unity default.
             warns.add(f"{prog['fn']}: line texture {name} reads as its default")
@@ -978,7 +1055,7 @@ def tail(prog, g, folder, warns):
     else:
         body = "    return vec4<f32>(0.0);"
     if "caster" in prog:
-        cg = Gen(dict(prog, file=prog["caster"], fn=prog["fn"] + "_cut", inputs=CASTER_INPUTS), folder)
+        cg = Gen(dict(prog, file=prog["caster"], fn=prog["fn"] + "_cut", inputs=prog.get("caster_inputs", CASTER_INPUTS)), folder)
         out += [f"// {prog['shader']}, pass ShadowCaster, pixel program.", cg.run(), "",
                 "// What casts no shadow.", "fn ac_cut(i: VsOut) {", f"    _ = {prog['fn']}_cut(i, true, 1.0);", "}", ""]
         warns |= cg.warn

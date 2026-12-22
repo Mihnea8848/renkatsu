@@ -202,6 +202,8 @@ struct Material {
 @group(1) @binding(13) var samp: sampler;
 // Always tiles, for textures that repeat on a material whose main one does not.
 @group(1) @binding(14) var wrap_samp: sampler;
+// What only vertex programs read: where AiComi's socks press into the leg.
+@group(1) @binding(15) var vertex_tex: texture_2d<f32>;
 
 struct VsIn {
     @location(0) pos: vec3<f32>,

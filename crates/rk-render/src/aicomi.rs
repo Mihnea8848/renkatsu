@@ -228,7 +228,8 @@ pub fn source(id: u32) -> Option<&'static str> {
 pub fn lights(mat: Option<&MaterialInst>, uniform: &MaterialUniform) -> Option<u32> {
     let [kind, _, item, _] = uniform.info;
     // AiComi's own materials that no program is ported for, as its tears.
-    let aicomi = mat.is_some_and(|m| m.shader.starts_with("AC/") || m.shader.starts_with("Custom/"));
+    let own = ["AC/", "LIF/", "Custom/"];
+    let aicomi = mat.is_some_and(|m| own.iter().any(|p| m.shader.starts_with(p)));
     if aicomi || item >= crate::modshader::ModShader::IblAlpha as u32 {
         return None;
     }
@@ -454,6 +455,9 @@ fn value(mat: &MaterialInst, name: &str, colour: bool, default: [f32; 4]) -> [f3
     }
 }
 
+/// The texture the vertex programs read where the socks press into the leg.
+const VERTEX_TEXTURE: &str = "_Create_dent_texture";
+
 /// Render settings and uniform of an AiComi material.
 pub fn desc(mat: &MaterialInst, layout: &Layout) -> MaterialDesc {
     let pass = pass(layout.id);
@@ -497,6 +501,17 @@ pub fn desc(mat: &MaterialInst, layout: &Layout) -> MaterialDesc {
             textures[i] = Some(t.image.clone());
         }
     }
+    // Its bit is the one behind the slots.
+    let vertex_texture = mat
+        .textures
+        .get(VERTEX_TEXTURE)
+        .filter(|_| !layout.textures.contains(&VERTEX_TEXTURE));
+    if let Some(t) = vertex_texture {
+        bound |= 1 << SLOTS.len();
+        if t.image.repeat {
+            tiled |= 1 << SLOTS.len();
+        }
+    }
     uniform.p0 = [bound as f32, tiled as f32, flat as f32, 0.0];
     MaterialDesc {
         kind: pass.kind,
@@ -515,6 +530,7 @@ pub fn desc(mat: &MaterialInst, layout: &Layout) -> MaterialDesc {
         shadow: pass.shadow,
         uniform,
         textures,
+        vertex_texture: vertex_texture.map(|t| t.image.clone()),
     }
 }
 

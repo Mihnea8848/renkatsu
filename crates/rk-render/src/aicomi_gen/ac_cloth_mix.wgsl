@@ -3669,14 +3669,17 @@ fn ac_forward(i: VsOut, front: bool) -> vec4<f32> {
 
 // Where the forward pass puts a vertex.
 fn ac_vertex(v: VsIn) -> vec3<f32> {
-    return v.pos;
+    let reach = ac_reach(v.pos);
+    let sn = m.ext[11];
+    let x = ac_sample_level(vertex_tex, 12u, v.uv1 * sn.xy + sn.zw, vec4<f32>(0.0), 0.0).r * m.ext[20].x * -0.006;
+    return v.pos + v.normal * min(max(x, -1.0), 0.0);
 }
 
 // Where the line pass puts a vertex.
 fn ac_line_vertex(v: VsIn) -> vec3<f32> {
     let reach = ac_reach(v.pos);
     let sn = m.ext[11];
-    let x = vec4<f32>(0.0).r * m.ext[20].x * -0.006;
+    let x = ac_sample_level(vertex_tex, 12u, v.uv1 * sn.xy + sn.zw, vec4<f32>(0.0), 0.0).r * m.ext[20].x * -0.006;
     var y = min(max(x, -1.0), 0.0);
     let lw = m.ext[19].w * m.ext[19].z;
     let sm = m.ext[13];

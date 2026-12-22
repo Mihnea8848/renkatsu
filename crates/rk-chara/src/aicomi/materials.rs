@@ -37,8 +37,13 @@ mod tex_key {
     pub const MOLE: i32 = 41;
     pub const NIP: i32 = 43;
     pub const NOSE: i32 = 46;
+    pub const ID: i32 = 26;
     pub const OVER_TOP_MASK: i32 = 48;
     pub const OVER_TOP_MASK_AB: i32 = 49;
+    pub const DENT_AB: i32 = 113;
+    pub const DENT: i32 = 114;
+    /// Whether the row's socks press into the leg.
+    pub const SOCKS_DENT: i32 = 135;
     pub const SUNBURN: i32 = 63;
     pub const UNDERHAIR: i32 = 64;
     /// A layout's middle and travel: x, y and size.
@@ -473,6 +478,13 @@ pub fn foreground_queues(assets: &rk_vfs::Assets, scripts: &[(usize, rk_vfs::Obj
 /// The face slider the eyes' `_rotation` takes (`ChangeSettingEyeTilt`).
 const EYE_TILT_SLIDER: usize = 33;
 
+// Clothing slots of a card.
+const BRA: u8 = 2;
+const PANTYHOSE: u8 = 5;
+const SOCKS: u8 = 6;
+/// The bodysuit over the legs that `UpdateDentTexture` names by its number.
+const DENTED_BODYSUIT: i32 = 58;
+
 /// The items the builder loaded, for the values that belong to one item.
 #[derive(Default)]
 pub struct Items {
@@ -548,6 +560,8 @@ pub struct Garment {
     pub paints: [Option<PaintRange>; 3],
     /// The renderers each of its three made textures goes to.
     pub made: [Vec<usize>; 3],
+    /// Its `rendNormal01`.
+    pub normal: Vec<usize>,
 }
 
 impl Garment {
@@ -556,6 +570,7 @@ impl Garment {
     /// second on `rendNormal02` and the third on `rendNormal03`.
     pub fn read(slot: u8, row: Row, assets: &rk_vfs::Assets, inst: &Instance) -> Self {
         let mut made: [Vec<usize>; 3] = Default::default();
+        let mut normal = Vec::new();
         let mut paints = [None; 3];
         for (_, script) in &inst.scripts {
             let Ok(o) = script.read() else { continue };
@@ -573,7 +588,11 @@ impl Garment {
                 (1, "rendNormal02"),
                 (2, "rendNormal03"),
             ] {
-                made[n].extend(listed(&o, script, assets, inst, list));
+                let found = listed(&o, script, assets, inst, list);
+                if list == "rendNormal01" {
+                    normal.extend(found.iter().copied());
+                }
+                made[n].extend(found);
             }
         }
         Self {
@@ -581,6 +600,7 @@ impl Garment {
             row,
             paints,
             made,
+            normal,
         }
     }
 }
@@ -692,6 +712,24 @@ pub fn apply(
         .find(|g| g.slot == 0)
         .and_then(|g| cx.row_texture(Some(&g.row), tex_key::OVER_TOP_MASK, tex_key::OVER_TOP_MASK_AB));
 
+    // Where the socks press into the leg (`UpdateDentTexture`), and how much
+    // (`UpdateDentPower`): the body, the tights and the socks give way, and
+    // so does the one bodysuit the game names.
+    let socks = items.clothes.iter().find(|g| g.slot == SOCKS).map(|g| &g.row);
+    let dent = socks.and_then(|row| cx.row_texture(Some(row), tex_key::DENT, tex_key::DENT_AB));
+    let dent_power = socks
+        .filter(|row| row.int(tex_key::SOCKS_DENT).is_some_and(|on| on != 0))
+        .and_then(|_| num(clothes, "dentPower"))
+        .unwrap_or(0.0);
+    let dented: HashSet<usize> = items
+        .clothes
+        .iter()
+        .filter(|g| {
+            matches!(g.slot, PANTYHOSE | SOCKS) || (g.slot == BRA && g.row.int(tex_key::ID) == Some(DENTED_BODYSUIT))
+        })
+        .flat_map(|g| g.normal.iter().copied())
+        .collect();
+
     let body_skin = body_texture(&mut cx, body, body_makeup);
     let head_skin = head_texture(&mut cx, card, makeup);
     let mut cloth: HashMap<usize, Arc<Image>> = HashMap::new();
@@ -724,7 +762,7 @@ pub fn apply(
             }
         }
         for (place, m) in r.materials.iter_mut().enumerate() {
-            if !m.shader.starts_with("AC/") {
+            if !m.shader.starts_with("AC/") && !m.shader.starts_with("LIF/") {
                 continue;
             }
             // Not the eyebrows, nor the teeth and tongue (AC/acs outside an
@@ -751,6 +789,8 @@ pub fn apply(
                     set_texture(m, "_Under_hair_texture", underhair.clone());
                     set_texture(m, "_Cloth_alpha", top_mask.clone());
                     set_texture(m, "_Create_main_texture", body_skin.clone());
+                    set_texture(m, "_Create_dent_texture", dent.clone());
+                    set_float(m, "_Dent_power", Some(dent_power));
                 }
                 "AC/skin_head" => {
                     set_color(m, "_Shadow_color", col(body, "skinShadowColor"));
@@ -881,7 +921,7 @@ pub fn apply(
                     }
                     set_float(m, "_Nail_gloss_power", num(nail, "glossPower"));
                 }
-                "AC/cloth" | "AC/cloth_alpha" => {
+                "AC/cloth" | "AC/cloth_alpha" | "LIF/lif_main_cloth" | "LIF/lif_main_cloth_socks" => {
                     let Part::Clothes(slot) = r.part else { continue };
                     // Bra and shorts are cut by the top's mask, as the body is.
                     if slot == 2 || slot == 3 {
@@ -890,6 +930,10 @@ pub fn apply(
                     // `Renderer.material`: only the first one.
                     if let (0, Some(image)) = (place, cloth.get(&index)) {
                         set_texture(m, "_Create_main_texture", Some(image.clone()));
+                    }
+                    if place == 0 && dented.contains(&index) {
+                        set_texture(m, "_Create_dent_texture", dent.clone());
+                        set_float(m, "_Dent_power", Some(dent_power));
                     }
                 }
                 _ => {}

@@ -302,6 +302,7 @@ fn kkuss_alpha(mat: &MaterialInst) -> MaterialDesc {
         shadow: state.shadow,
         uniform,
         textures,
+        vertex_texture: None,
     }
 }
 
@@ -369,6 +370,7 @@ fn ibl_alpha(mat: &MaterialInst) -> MaterialDesc {
         shadow: state.shadow,
         uniform,
         textures,
+        vertex_texture: None,
     }
 }
 

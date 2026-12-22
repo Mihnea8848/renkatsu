@@ -217,6 +217,8 @@ pub struct MaterialDesc {
     pub shadow: ShadowPass,
     pub uniform: MaterialUniform,
     pub textures: [Option<Arc<Image>>; SLOTS.len()],
+    /// The texture that only the vertex program reads.
+    pub vertex_texture: Option<Arc<Image>>,
 }
 
 /// Material kind from a Unity shader name such as `Shader Forge/main_skin`.
@@ -800,6 +802,7 @@ impl MaterialDesc {
             shadow: state.shadow,
             uniform,
             textures,
+            vertex_texture: None,
         }
     }
 }
