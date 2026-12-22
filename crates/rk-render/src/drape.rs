@@ -651,6 +651,7 @@ mod tests {
         let mut worst = 0.0f32;
         let mut pressed = 0;
         for (k, frame) in frames.iter().enumerate() {
+            let began = state.clone();
             run(&setup, &mut state, frame);
             gpu.run(&device, &queue, &pipelines, &setup, frame);
             let (places, speeds) = gpu.read(&device, &queue).expect("read back");
@@ -664,12 +665,28 @@ mod tests {
             // a point on the edge of sticking can fall either way: the
             // GPU is put back on the twin each frame, so that what is
             // compared is one frame's work and not which way such a
-            // point went thirty frames ago. The way a point was pushed
-            // is the sum of pushes that may nearly cancel, and the speed
-            // taken off along it differs by more than rounding where
-            // they do: 46 um at the worst point of one frame here, 20
-            // um before that rule.
-            assert!(far < 1e-4, "frame {k}: {far} m apart");
+            // point went thirty frames ago. A contact on the edge of
+            // counting falls either way too: where the two are further
+            // apart than rounding, the twin is as far from itself when
+            // its points begin the frame a micrometre or less aside.
+            if far > 1e-5 {
+                let edge = [1e-7f32, 1e-6, -1e-6]
+                    .iter()
+                    .map(|aside| {
+                        let mut other = began.clone();
+                        for (p, _) in other.pos.iter_mut().zip(&setup.points).filter(|(_, s)| !s.fixed) {
+                            p.x += aside;
+                        }
+                        run(&setup, &mut other, frame);
+                        let far = other.pos.iter().zip(&state.pos).map(|(a, b)| (*a - *b).length());
+                        far.fold(0.0f32, f32::max)
+                    })
+                    .fold(0.0f32, f32::max);
+                assert!(
+                    far < 2.0 * edge,
+                    "frame {k}: {far} m apart, the twin from itself {edge}"
+                );
+            }
             assert_eq!(speeds.len(), state.vel.len());
             let places: Vec<[f32; 4]> = state
                 .pos

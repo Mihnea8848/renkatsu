@@ -75,6 +75,10 @@ Stories can now drive the 3D scene. `scene` opens a project scene by name. `show
 
 Renkatsu 0.4.2 makes the positions that mods add fit characters of every height, as the game fits them, and takes her shoes off for the positions that need it.
 
+### Finer skirts
+
+Improved skirts are now simulated with points 2 cm apart in place of 4, so they fold in more places and fall better over the lap when a character sits, kneels or lies down. The hip no longer shows through most sitting and kneeling skirts, hems keep a clean edge, a hand on the lap pulls the cloth less, and most gathered cloth comes to rest sooner. It takes about as long to compute as before. The game's own skirts, with Advanced Skirt Physics off, are unchanged.
+
 ### Positions fit every height
 
 A position from an AnimationLoader pack comes as several clips made for short, middle and tall characters, and the game blends them by her height for both partners. Renkatsu now plays them the same way. Each such position is listed once more as the game plays it, beside the separate clips CharaStudio lists, and the Positions group and the paired drop use the blended one. The partners now meet where the position means them to, at the right height for both. Positions already copied into a project still play the single clip they were made from; drop the position in again from Positions to get the blended one.
