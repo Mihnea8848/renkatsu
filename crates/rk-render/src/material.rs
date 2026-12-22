@@ -1519,6 +1519,20 @@ mod tests {
     }
 
     #[test]
+    fn low_detail_hair_has_no_rim() {
+        let rim = |shader: &str| {
+            let mut mat = MaterialInst {
+                shader: shader.into(),
+                ..Default::default()
+            };
+            // A value left from another shader is not read.
+            mat.floats.insert("_rimV".into(), 0.6);
+            MaterialDesc::new(Some(&mat)).uniform.p3[1]
+        };
+        assert_eq!((rim("Shader Forge/main_hair"), rim(HAIR_LOW)), (0.6, 0.0));
+    }
+
+    #[test]
     fn unread_states_are_those_of_the_game_shaders() {
         // (queue, blend after the alpha rule, outline, shadow pass)
         for (name, want) in [

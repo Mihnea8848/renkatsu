@@ -1017,6 +1017,25 @@ mod tests {
         assert_eq!(idx.skipped.len(), 2);
     }
 
+    #[test]
+    fn bundles_in_mod_archives_answer_to_their_path() {
+        let dir = std::env::temp_dir().join(format!("rk-archives-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (good, bad) = (dir.join("good.stp"), dir.join("bad.stp"));
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&good).unwrap());
+        for name in ["chara/Item.unity3d", "values.json"] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        }
+        zip.finish().unwrap();
+        std::fs::write(&bad, b"no archive").unwrap();
+        let mut idx = Index::build(PathBuf::from("/game"), Vec::new(), HashMap::new());
+        idx.add_archives(&[bad, good]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((idx.bundles.len(), idx.mods.len(), idx.skipped.len()), (1, 1, 1));
+        let found = &idx.bundles[&norm("chara/Item.unity3d")][0];
+        assert_eq!((found.mod_idx, found.path.as_str()), (Some(0), "chara/Item.unity3d"));
+    }
+
     /// A scanned bundle that holds one serialized file and maybe one list.
     fn scanned(cab: &str, list: Option<i32>) -> GameScan {
         GameScan {

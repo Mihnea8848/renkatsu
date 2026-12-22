@@ -569,6 +569,36 @@ mod tests {
     }
 
     #[test]
+    fn the_socks_dent_reaches_the_cloth_and_the_body() {
+        let mut mat = MaterialInst::default();
+        mat.textures.insert(
+            VERTEX_TEXTURE.into(),
+            rk_chara::TexSlot {
+                image: Arc::new(Image {
+                    name: "dent".into(),
+                    width: 1,
+                    height: 1,
+                    rgba: vec![255; 4],
+                    srgb: false,
+                    repeat: true,
+                    one_level: false,
+                }),
+                scale: [1.0; 2],
+                offset: [0.0; 2],
+            },
+        );
+        // The cloth has no slot left for it: it takes the place behind them.
+        let cloth = desc(&mat, shader("AC/cloth", "").unwrap());
+        let behind = (1u32 << SLOTS.len()) as f32;
+        assert_eq!(cloth.uniform.p0[..2], [behind, behind]);
+        assert!(cloth.vertex_texture.is_some() && cloth.textures.iter().all(Option::is_none));
+        // The body has one, which its pixel program reads as well.
+        let body = desc(&mat, shader("AC/skin_body", "").unwrap());
+        assert!(body.vertex_texture.is_none());
+        assert_eq!(body.textures.iter().flatten().count(), 1);
+    }
+
+    #[test]
     fn brows_and_eyes_mark_pixels_that_hair_leaves_alone() {
         let state = |name: &str, queue: i32| {
             let mat = MaterialInst {
