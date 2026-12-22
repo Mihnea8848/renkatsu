@@ -176,8 +176,13 @@ mod tests {
         let Some(dir) = rk_core::Config::load().ok().map(|c| c.game_dir) else {
             return;
         };
-        if !dir.join("BepInEx/plugins/ExpressionControl.xml").exists() {
+        let Ok(xml) = std::fs::read_to_string(dir.join("BepInEx/plugins/ExpressionControl.xml")) else {
             eprintln!("skipped: no ExpressionControl.xml");
+            return;
+        };
+        // A fresh install of the plugin has an empty list.
+        if xml.contains("<Expressions />") {
+            eprintln!("skipped: the plugin has no presets");
             return;
         }
         let presets = of_game(&dir);
