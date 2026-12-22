@@ -96,6 +96,8 @@ const SHADOW_MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm
 /// The camera's depth texture, which the shadow mask is built from.
 const DEPTH_TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const MASK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+/// Where characters with colours of their own show, in alpha.
+const OWN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Camera {
@@ -410,6 +412,8 @@ pub struct Environment {
     pub shadows: ShadowSettings,
     /// CharaStudio's screen effects. `None` draws the plain picture.
     pub effects: Option<StudioEffects>,
+    /// Characters whose colours those effects finish as another game does.
+    pub own_colors: Vec<effects::OwnColors>,
     /// Draw the camera's depth texture also when nothing of the picture
     /// reads it, for whoever asks `Renderer::camera_depth` afterwards.
     pub camera_depth: bool,
@@ -467,6 +471,7 @@ impl Default for Environment {
             light_dir: None,
             shadows: ShadowSettings::default(),
             effects: None,
+            own_colors: Vec::new(),
             camera_depth: false,
             alpha_to_coverage: false,
             highlight: None,
@@ -536,6 +541,9 @@ pub struct Renderer {
     effects: Option<effects::Gpu>,
     /// The selection outline's pipeline, once a frame asked for one.
     highlight: Option<highlight::Pass>,
+    /// What `own_colors` are marked in: the multisampled target, and what
+    /// each entry resolves to.
+    own_targets: Option<OwnTargets>,
     /// The frame whose selection the highlight's depth holds.
     highlight_frame: u64,
     /// The ghosts' pipelines and buffers, while an editor draws ghosts.
@@ -711,6 +719,12 @@ struct Targets {
     highlight: wgpu::TextureView,
 }
 
+struct OwnTargets {
+    size: [u32; 2],
+    msaa: wgpu::TextureView,
+    marks: Vec<wgpu::TextureView>,
+}
+
 /// Box-filtered mip chain for an RGBA8 image.
 fn mip_chain(width: u32, height: u32, rgba: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
     let mut out = vec![(width, height, rgba.to_vec())];
@@ -802,9 +816,38 @@ struct PipelineKey {
     arp: u32,
     /// See `DrawMesh::mirrored`.
     mirrored: bool,
+    /// The pass that marks where a mesh shows, instead of drawing it.
+    mark: Mark,
+}
+
+/// How a pass tells where a mesh shows in the finished picture.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+enum Mark {
+    /// It does not: the pass draws the mesh.
+    #[default]
+    No,
+    /// A solid mesh shows where the picture's depth is its own.
+    Solid,
+    /// A see-through one adds itself by its alpha.
+    Through,
+    /// A see-through mesh of another character covers what is marked.
+    Cover,
 }
 
 impl PipelineKey {
+    /// The pass that marks where this one drew, for a mesh with the marked
+    /// colours (`own`) or any other. `None` where it marks nothing.
+    fn marking(self, own: bool) -> Option<Self> {
+        let mark = match (own, self.blend) {
+            _ if self.zwrite => own.then_some(Mark::Solid)?,
+            (true, Blend::Alpha | Blend::Premultiplied) => Mark::Through,
+            (false, Blend::Alpha | Blend::Premultiplied) => Mark::Cover,
+            // Light added to or taken from what is there.
+            _ => return None,
+        };
+        Some(Self { mark, ..self })
+    }
+
     /// The same pass for a mirrored object.
     fn mirrored(self, mirrored: bool) -> Self {
         Self { mirrored, ..self }
@@ -839,6 +882,7 @@ impl PipelineKey {
             },
             arp: 0,
             mirrored: false,
+            mark: Mark::No,
         }
     }
 
@@ -856,6 +900,7 @@ impl PipelineKey {
             ac: 0,
             arp: 0,
             mirrored: false,
+            mark: Mark::No,
         }
     }
 
@@ -883,6 +928,7 @@ impl PipelineKey {
             },
             arp: 0,
             mirrored: false,
+            mark: Mark::No,
         }
     }
 }
@@ -1311,6 +1357,7 @@ impl Renderer {
             frame: 0,
             effects: None,
             highlight: None,
+            own_targets: None,
             highlight_frame: 0,
             ghosts: None,
             map: None,
@@ -1321,9 +1368,14 @@ impl Renderer {
     }
 
     fn make_pipeline(&self, key: PipelineKey) -> wgpu::RenderPipeline {
-        let (vs, fs, constants) = key.entry_points();
+        let (vs, mut fs, constants) = key.entry_points();
+        if key.mark == Mark::Solid {
+            fs = "fs_mark";
+        }
         let module = self.ac_shaders.get(&(key.ac, key.arp)).unwrap_or(&self.shader);
         let face = match key.stencil {
+            // The stencil is gone by then, and only its marks with it.
+            _ if key.mark != Mark::No => wgpu::StencilFaceState::IGNORE,
             Stencil::None => wgpu::StencilFaceState::IGNORE,
             Stencil::Write => wgpu::StencilFaceState {
                 compare: wgpu::CompareFunction::Always,
@@ -1361,9 +1413,27 @@ impl Renderer {
                 module,
                 entry_point: Some(fs),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: if key.hdr { effects::HDR_FORMAT } else { COLOR_FORMAT },
-                    blend: blend_state(key.blend),
-                    write_mask: if key.depth_only {
+                    format: if key.mark != Mark::No {
+                        OWN_FORMAT
+                    } else if key.hdr {
+                        effects::HDR_FORMAT
+                    } else {
+                        COLOR_FORMAT
+                    },
+                    blend: match key.mark {
+                        Mark::No => blend_state(key.blend),
+                        Mark::Solid => None,
+                        Mark::Through => Some(wgpu::BlendState::ALPHA_BLENDING),
+                        Mark::Cover => Some(wgpu::BlendState {
+                            color: wgpu::BlendComponent::REPLACE,
+                            alpha: wgpu::BlendComponent {
+                                src_factor: wgpu::BlendFactor::Zero,
+                                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                                operation: wgpu::BlendOperation::Add,
+                            },
+                        }),
+                    },
+                    write_mask: if key.depth_only && key.mark == Mark::No {
                         wgpu::ColorWrites::empty()
                     } else {
                         wgpu::ColorWrites::ALL
@@ -1396,13 +1466,17 @@ impl Renderer {
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
-                depth_write_enabled: Some(key.zwrite),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                depth_write_enabled: Some(key.zwrite && key.mark == Mark::No),
+                depth_compare: Some(if key.mark == Mark::Solid {
+                    wgpu::CompareFunction::Equal
+                } else {
+                    wgpu::CompareFunction::LessEqual
+                }),
                 stencil: wgpu::StencilState {
                     front: face,
                     back: face,
                     read_mask: 0xff,
-                    write_mask: 0xff,
+                    write_mask: if key.mark == Mark::No { 0xff } else { 0 },
                 },
                 // Layers that do not write depth lie on the surface they
                 // decorate and must win against it.
@@ -1778,6 +1852,14 @@ impl Renderer {
             .as_ref()
             .and_then(|fx| fx.color.as_ref())
             .map(|c| self.texture(&c.lut));
+        // Only the effects finish colours.
+        let own: Vec<&effects::OwnColors> = env
+            .own_colors
+            .iter()
+            .filter(|o| env.effects.is_some() && !o.draws.is_empty())
+            .collect();
+        let own_luts: Vec<_> = own.iter().map(|o| o.colors.lut().map(|l| self.texture(l))).collect();
+        self.make_own_targets(width, height, own.len());
         let tone_lut = env
             .effects
             .as_ref()
@@ -1855,6 +1937,8 @@ impl Renderer {
             mirrored: bool,
         }
         struct Item {
+            /// The mesh's place in `draws`.
+            draw: usize,
             batch: usize,
             first: u32,
             count: u32,
@@ -2112,6 +2196,7 @@ impl Renderer {
                     continue;
                 }
                 items.push(Item {
+                    draw: draw_index,
                     batch: batches.len(),
                     first: sm.first_index,
                     count: sm.index_count,
@@ -2163,6 +2248,15 @@ impl Renderer {
                 self.own_module((key.ac, key.arp));
                 let pipeline = self.make_pipeline(key);
                 self.pipelines.insert(key, pipeline);
+            }
+            for o in &own {
+                let Some(key) = key.marking(o.draws.contains(&item.draw)) else {
+                    continue;
+                };
+                if !self.pipelines.contains_key(&key) {
+                    let pipeline = self.make_pipeline(key);
+                    self.pipelines.insert(key, pipeline);
+                }
             }
         }
 
@@ -2935,10 +3029,21 @@ impl Renderer {
                 white: &self.white,
                 lut: lut.as_ref(),
                 tone_lut: tone_lut.as_ref(),
+                own: own
+                    .iter()
+                    .zip(&own_luts)
+                    .zip(self.own_targets.iter().flat_map(|t| &t.marks))
+                    .map(|((o, lut), mask)| effects::Own {
+                        colors: &o.colors,
+                        lut: lut.as_ref(),
+                        mask,
+                    })
+                    .collect(),
             });
             // A backdrop keeps the effects off the empty parts of the picture,
             // which the depth of the main pass tells.
-            let keep_depth = main && env.effects.as_ref().is_some_and(|fx| fx.backdrop.is_some());
+            // So does where the characters with colours of their own show.
+            let keep_depth = main && (env.effects.as_ref().is_some_and(|fx| fx.backdrop.is_some()) || !own.is_empty());
             // The game's occlusion effect multiplies the picture after the
             // solid queues (CameraEvent.BeforeImageEffectsOpaque).
             let occlusion = match (&fx_gpu, &fx_frame) {
@@ -3050,6 +3155,53 @@ impl Renderer {
                     gpu.draw_blended(pipes, map_target, &mut pass, frame);
                 }
             }
+            // Where those characters show: their meshes once more over the
+            // picture's depth, samples and all, so that edges blend.
+            for (o, mark) in own.iter().zip(self.own_targets.iter().flat_map(|t| &t.marks)) {
+                let Some(targets) = self.own_targets.as_ref().filter(|_| main && charas) else {
+                    break;
+                };
+                let mut pass = crate::pass::Pass::new(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("own colours' marks"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &targets.msaa,
+                        depth_slice: None,
+                        resolve_target: Some(mark),
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Discard,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth,
+                        depth_ops: None,
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                }));
+                for step in &steps {
+                    let item = &items[step.item];
+                    let key = match step.pass {
+                        Pass::Outline => item.outline_key,
+                        Pass::Surface => item.surface_key,
+                        Pass::Depth => PipelineKey::prepass(hdr, covered).mirrored(item.surface_key.mirrored),
+                    };
+                    let Some(key) = key.marking(o.draws.contains(&item.draw)) else {
+                        continue;
+                    };
+                    pass.set_pipeline(&self.pipelines[&key]);
+                    let after = own_fog.is_some() && item.queue > shadow::LAST_SOLID_QUEUE;
+                    let group = light_groups.get(&(item.light, item.lamps, after, item.aicomi));
+                    pass.set_bind_group(0, group.unwrap_or(&globals_bg), &[]);
+                    let b = &batches[item.batch];
+                    pass.set_vertex_buffer(0, b.vb.slice(..));
+                    pass.set_index_buffer(b.ib.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.set_bind_group(1, &binds[item.bind], &[]);
+                    pass.draw_indexed(item.first..item.first + item.count, 0, 0..1);
+                }
+            }
             if let (Some(gpu), Some(frame)) = (&fx_gpu, &fx_frame) {
                 gpu.finish(&self.device, &mut encoder, frame, COLOR_FORMAT, target_view);
             }
@@ -3099,6 +3251,41 @@ impl Renderer {
             }
         }
         Ok(encoder)
+    }
+
+    /// Makes the targets of `count` sets of marks when the frame has any
+    /// and they are not there yet.
+    fn make_own_targets(&mut self, width: u32, height: u32, count: usize) {
+        let kept = |t: &OwnTargets| t.size == [width, height] && t.marks.len() >= count;
+        if count == 0 || self.own_targets.as_ref().is_some_and(kept) {
+            return;
+        }
+        let make = |samples, usage| {
+            self.device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("own colours"),
+                    size: wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: samples,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: OWN_FORMAT,
+                    usage,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        let attachment = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        self.own_targets = Some(OwnTargets {
+            size: [width, height],
+            msaa: make(SAMPLES, attachment),
+            marks: (0..count)
+                .map(|_| make(1, attachment | wgpu::TextureUsages::TEXTURE_BINDING))
+                .collect(),
+        });
     }
 
     /// The colour, depth, camera depth and shadow mask targets of a frame.
@@ -3523,6 +3710,7 @@ mod tests {
             ac: 0,
             arp: 0,
             mirrored: false,
+            mark: Mark::No,
         };
         for covered in [false, true] {
             for key in [
@@ -3922,5 +4110,25 @@ mod tests {
     #[test]
     fn bounds_ignore_non_finite_points() {
         assert_eq!(bounds(&[]), (Vec3::ZERO, Vec3::ONE));
+    }
+
+    #[test]
+    fn a_mesh_is_marked_by_its_depth_or_its_alpha() {
+        let solid = PipelineKey::prepass(true, false);
+        assert_eq!(solid.marking(true).map(|k| k.mark), Some(Mark::Solid));
+        assert!(solid.marking(false).is_none());
+        let veil = PipelineKey {
+            blend: Blend::Alpha,
+            zwrite: false,
+            depth_only: false,
+            ..solid
+        };
+        assert_eq!(veil.marking(true).map(|k| k.mark), Some(Mark::Through));
+        assert_eq!(veil.marking(false).map(|k| k.mark), Some(Mark::Cover));
+        let glow = PipelineKey {
+            blend: Blend::AddAlpha,
+            ..veil
+        };
+        assert!(glow.marking(true).is_none() && glow.marking(false).is_none());
     }
 }

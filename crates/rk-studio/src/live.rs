@@ -4032,7 +4032,9 @@ impl Live {
     /// Reads the colour table of AiComi's maps the first time an ARP scene
     /// shows a map.
     fn follow_ac_table(&mut self, scene: &Scene, jobs: &mut Jobs) {
-        if self.ac_table.is_some() || scene.look != crate::scene::Look::Arp || !self.map.shown {
+        let aicomi = |a: &Actor| a.chara.home == rk_chara::build::Home::Aicomi;
+        let wanted = scene.look == crate::scene::Look::Arp || self.actors.iter().any(aicomi);
+        if self.ac_table.is_some() || !wanted || !self.map.shown {
             return;
         }
         let handle = self.reading_ac_table.get_or_insert_with(|| {
@@ -5003,6 +5005,12 @@ impl Live {
         let mut env = env;
         let mut draws = Vec::new();
         let mut outlined = Vec::new();
+        let look = MapLook {
+            shown: self.map.shown,
+            ..self.map_look(scene)
+        };
+        let colors = own_colors(scene, self.filters.as_ref(), look, self.ac_table.clone().flatten());
+        let mut homes: Vec<(rk_chara::build::Home, Vec<usize>)> = Vec::new();
         // The character lights besides the main one, as handed over.
         let mut others: Vec<ObjectId> = Vec::new();
         // The lamps: the lights that are not character lights and light
@@ -5015,6 +5023,10 @@ impl Live {
             draws.extend(actor.chara.scene.pose());
             if self.outline.as_ref().is_some_and(|o| o.objects.contains(&actor.id)) {
                 outlined.extend(from..draws.len());
+            }
+            match homes.iter_mut().find(|(home, _)| *home == actor.chara.home) {
+                Some((_, theirs)) => theirs.extend(from..draws.len()),
+                None => homes.push((actor.chara.home, (from..draws.len()).collect())),
             }
             // The character light of the character's light group; none
             // leaves it to the ambient light.
@@ -5044,6 +5056,10 @@ impl Live {
             env.draw_lamps.resize(from, u32::MAX);
             env.draw_lamps.resize(draws.len(), mask);
         }
+        env.own_colors = homes
+            .into_iter()
+            .filter_map(|(home, draws)| colors(home).map(|colors| rk_render::effects::OwnColors { draws, colors }))
+            .collect();
         // Selected map pieces and doors are outlined too: the map's objects
         // and the copies drawn for duplicates.
         let (map_objects, map_copies) = self
@@ -5300,10 +5316,78 @@ fn own_fog(
     }
 }
 
+/// A scene's colour filter: `filter`, or the map's own.
+fn color_filter(
+    scene: &Scene,
+    filters: Option<&Filters>,
+    map_filter: Option<i32>,
+    filter: Option<usize>,
+    blend: f32,
+) -> Option<rk_render::effects::ColorFilter> {
+    let number = filter.map_or(map_filter.unwrap_or(0), |f| f as i32);
+    let lut = filters?.get(&number)?.clone();
+    // The filters were made for a lit room: in a dark one their contrast
+    // turns colours deep, so the filter fades as the map's light goes, as far
+    // as the map's Filter decay says.
+    let blend = blend.max(scene.filter_fade());
+    Some(rk_render::effects::ColorFilter {
+        lut,
+        exposure: 1.0,
+        blend,
+    })
+}
+
+/// The filter a scene has by itself, when it shows: the colours Koikatsu's
+/// characters are made to be seen in. One picked by hand is for the whole
+/// picture, and no character has colours of its own under it: `Err`.
+fn own_filter(
+    scene: &Scene,
+    filters: Option<&Filters>,
+    map_filter: Option<i32>,
+) -> Result<Option<rk_render::effects::ColorFilter>, ()> {
+    use crate::scene::Effect;
+    let shown = scene
+        .objects()
+        .iter()
+        .filter(|o| scene.shown(o.id))
+        .find_map(|o| match o.content {
+            Content::Effect {
+                effect: Effect::ColorFilter { filter, blend },
+            } => Some((filter, blend)),
+            _ => None,
+        });
+    match shown {
+        Some((Some(_), _)) => Err(()),
+        Some((None, blend)) => Ok(color_filter(scene, filters, map_filter, None, blend)),
+        None => Ok(None),
+    }
+}
+
+/// The colours each game's characters keep in the scene's picture.
+fn own_colors(
+    scene: &Scene,
+    filters: Option<&Filters>,
+    map: MapLook,
+    ac_table: Option<Arc<Image>>,
+) -> impl Fn(rk_chara::build::Home) -> Option<rk_render::effects::Colors> + use<> {
+    use rk_render::beautify::Beautify;
+    let filter = own_filter(scene, filters, map.filter);
+    let finish = if map.shown {
+        Beautify::classroom(ac_table)
+    } else {
+        Beautify::maker()
+    };
+    let pipeline = scene.look.pipeline();
+    move |home| {
+        let filter = filter.as_ref().ok()?;
+        rk_render::effects::Colors::of(home, pipeline, filter.as_ref(), &finish)
+    }
+}
+
 fn scene_effects(scene: &Scene, filters: Option<&Filters>, map: MapLook) -> StudioEffects {
     let map_filter = map.filter;
     use crate::scene::Effect;
-    use rk_render::effects::{AmbientOcclusion, Bloom, ColorFilter, Vignette};
+    use rk_render::effects::{AmbientOcclusion, Bloom, Vignette};
     let mut fx = StudioEffects::default();
     // Of two shown effects of a kind, the first in the scene draws.
     let objects: Vec<_> = scene.objects().iter().filter(|o| scene.shown(o.id)).collect();
@@ -5312,21 +5396,12 @@ fn scene_effects(scene: &Scene, filters: Option<&Filters>, map: MapLook) -> Stud
             continue;
         };
         match *effect {
-            // The filter a scene has by itself grades Koikatsu's picture and
-            // would deepen AiComi's colours. One picked by hand stays.
+            // The filter a scene has by itself is for Koikatsu's characters
+            // alone here (`own_filter`). One picked by hand is for the
+            // whole picture.
             Effect::ColorFilter { filter: None, .. } if scene.look == crate::scene::Look::Arp => {}
             Effect::ColorFilter { filter, blend } if fx.color.is_none() => {
-                let number = filter.map_or(map_filter.unwrap_or(0), |f| f as i32);
-                let lut = filters.and_then(|f| f.get(&number)).cloned();
-                // The filters were made for a lit room: in a dark one their
-                // contrast turns colours deep, so the filter fades as the
-                // map's light goes, as far as the map's Filter decay says.
-                let blend = blend.max(scene.filter_fade());
-                fx.color = lut.map(|lut| ColorFilter {
-                    lut,
-                    exposure: 1.0,
-                    blend,
-                });
+                fx.color = color_filter(scene, filters, map_filter, filter, blend);
             }
             Effect::Bloom {
                 intensity,
@@ -5688,6 +5763,49 @@ mod tests {
         scene.get_mut(id).expect("there").visible = false;
         let changed = fx(&scene, true).beautify.expect("on");
         assert_eq!((changed.bloom_intensity, changed.vignette_outer), (4.0, 0.0));
+    }
+
+    #[test]
+    fn characters_keep_their_own_games_colours() {
+        use crate::scene::{Effect, Look};
+        use rk_chara::build::Home;
+        use rk_render::effects::Colors;
+        let filters: Filters = [(0, table("Lut_Amount")), (1, table("Lut_TimeSunset1"))].into();
+        let mut scene = Scene::new();
+        let of = |scene: &Scene, home| own_colors(scene, Some(&filters), MapLook::default(), None)(home);
+        // Each pipeline's own characters take the picture's colours.
+        assert!(of(&scene, Home::Koikatsu).is_none());
+        assert!(matches!(of(&scene, Home::Aicomi), Some(Colors::Finish(_))));
+        scene.look = Look::Arp;
+        assert!(of(&scene, Home::Aicomi).is_none());
+        match of(&scene, Home::Koikatsu) {
+            Some(Colors::Filter(c)) => assert_eq!(c.lut.name, "Lut_Amount"),
+            other => panic!("{other:?}"),
+        }
+        // A filter picked by hand is for everyone.
+        let filter = |o: &&crate::scene::Object| {
+            matches!(
+                o.content,
+                Content::Effect {
+                    effect: Effect::ColorFilter { .. }
+                }
+            )
+        };
+        let id = scene.objects().iter().find(filter).expect("there").id;
+        let pick = |scene: &mut Scene, filter| {
+            scene.get_mut(id).expect("there").content = Content::Effect {
+                effect: Effect::ColorFilter { filter, blend: 0.0 },
+            };
+        };
+        pick(&mut scene, Some(1));
+        assert!(of(&scene, Home::Koikatsu).is_none());
+        scene.look = Look::Krp;
+        assert!(of(&scene, Home::Aicomi).is_none());
+        // Without a filter Koikatsu's characters have the picture's colours.
+        pick(&mut scene, None);
+        scene.look = Look::Arp;
+        scene.get_mut(id).expect("there").visible = false;
+        assert!(of(&scene, Home::Koikatsu).is_none());
     }
 
     #[test]

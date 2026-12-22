@@ -29,6 +29,8 @@ pub enum Tone {
     Agx(f32),
 }
 
+const WGSL: &str = concat!(include_str!("look.wgsl"), include_str!("beautify.wgsl"));
+
 /// `Beautify.Universal.Beautify`, by the names of its settings.
 #[derive(Debug, Clone)]
 pub struct Beautify {
@@ -164,24 +166,25 @@ pub fn bloom_sizes(b: &Beautify, width: u32, height: u32) -> [[u32; 2]; BLOOM_LE
 /// `Fx` in `beautify.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct Uniform {
+pub(crate) struct Uniform {
     src: [f32; 4],
     depth: [f32; 4],
     sharpen: [f32; 4],
-    params: [f32; 4],
+    pub params: [f32; 4],
     antialias: [f32; 4],
     bloom: [f32; 4],
     bloom2: [f32; 4],
-    tone: [f32; 4],
-    boost: [f32; 4],
+    pub tone: [f32; 4],
+    pub boost: [f32; 4],
     vignette: [f32; 4],
     vignette2: [f32; 4],
     vignette_color: [f32; 4],
+    own: [f32; 4],
 }
 
 /// `UpdateMaterialProperties`, `UpdateMaterialBloomIntensityAndThreshold`
 /// and `DoVignette`, in a project with linear colours.
-fn uniform(b: &Beautify, near: f32, far: f32, lut: bool) -> Uniform {
+pub(crate) fn uniform(b: &Beautify, near: f32, far: f32, lut: bool) -> Uniform {
     let [from, to] = b.sharpen_depths;
     Uniform {
         src: [0.0; 4],
@@ -238,6 +241,30 @@ fn uniform(b: &Beautify, near: f32, far: f32, lut: bool) -> Uniform {
             if b.vignetted() { 1.0 } else { 0.0 },
         ],
         vignette_color: linear(b.vignette_color),
+        own: [0.0; 4],
+    }
+}
+
+/// The numbers of the picture for the characters of `own`: `b`'s in all but
+/// the colours.
+fn own_uniform(b: &Beautify, f: &Frame, own: &crate::effects::Own) -> Uniform {
+    use crate::effects::Colors;
+    let base = uniform(b, f.near, f.far, false);
+    match own.colors {
+        Colors::Filter(c) => Uniform {
+            params: [0.0, 0.0, base.params[2], base.params[3]],
+            own: [1.0, c.exposure, c.blend.clamp(0.0, 1.0), 0.0],
+            ..base
+        },
+        Colors::Finish(c) => {
+            let theirs = uniform(c, f.near, f.far, own.lut.is_some());
+            Uniform {
+                params: [theirs.params[0], theirs.params[1], base.params[2], base.params[3]],
+                tone: theirs.tone,
+                boost: theirs.boost,
+                ..base
+            }
+        }
     }
 }
 
@@ -261,7 +288,7 @@ impl Gpu {
     pub fn new(device: &wgpu::Device, ldr_format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("beautify"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("beautify.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(WGSL.into()),
         });
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
@@ -291,6 +318,7 @@ impl Gpu {
                 entry(3, texture(wgpu::TextureSampleType::Depth)),
                 entry(4, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
                 entry(5, texture(float)),
+                entry(6, texture(float)),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -299,6 +327,7 @@ impl Gpu {
             immediate_size: 0,
         });
         let make = |entry: &'static str, format: wgpu::TextureFormat| {
+            let blend = (entry == "fs_own").then_some(crate::effects::OWN_BLEND);
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(entry),
                 layout: Some(&pipeline_layout),
@@ -311,7 +340,7 @@ impl Gpu {
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
                     entry_point: Some(entry),
-                    targets: &[Some(format.into())],
+                    targets: &[Some(wgpu::ColorTargetState { blend, ..format.into() })],
                     compilation_options: Default::default(),
                 }),
                 primitive: Default::default(),
@@ -329,6 +358,9 @@ impl Gpu {
             // The finished picture, or what a colour filter still reads.
             ("fs_main", ldr_format),
             ("fs_main", HDR_FORMAT),
+            // Over it, the characters with colours of their own.
+            ("fs_own", ldr_format),
+            ("fs_own", HDR_FORMAT),
         ]
         .into_iter()
         .map(|(entry, format)| ((entry, format), make(entry, format)))
@@ -392,19 +424,23 @@ impl Gpu {
         target: &wgpu::TextureView,
     ) {
         let base = uniform(b, f.near, f.far, f.tone_lut.is_some());
-        let lut = f.tone_lut.unwrap_or(f.white);
         let mut pass = |entry: &'static str,
                         format: wgpu::TextureFormat,
                         to: &wgpu::TextureView,
                         [w, h]: [u32; 2],
                         way: [f32; 2],
                         main: &wgpu::TextureView,
-                        other: &wgpu::TextureView| {
+                        other: &wgpu::TextureView,
+                        own: Option<&crate::effects::Own>| {
+            let (values, lut) = match own {
+                None => (base, f.tone_lut),
+                Some(own) => (own_uniform(b, f, own), own.lut),
+            };
             let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("beautify"),
                 contents: bytemuck::bytes_of(&Uniform {
                     src: [1.0 / w as f32, 1.0 / h as f32, way[0], way[1]],
-                    ..base
+                    ..values
                 }),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
@@ -419,7 +455,8 @@ impl Gpu {
                     bind(2, view(other)),
                     bind(3, view(f.depth)),
                     bind(4, wgpu::BindingResource::Sampler(&self.sampler)),
-                    bind(5, view(lut)),
+                    bind(5, view(lut.unwrap_or(f.white))),
+                    bind(6, view(own.map_or(f.white, |o| o.mask))),
                 ],
             });
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -429,7 +466,10 @@ impl Gpu {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        load: match own {
+                            Some(_) => wgpu::LoadOp::Load,
+                            None => wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        },
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -446,12 +486,32 @@ impl Gpu {
         let still = [0.0; 2];
         let mut bloom = f.white;
         if let (Some(t), true) = (&self.targets, b.bloom_intensity > 0.0) {
-            pass("fs_bright", HDR_FORMAT, &t.down[0], full, still, hdr, f.white);
+            pass("fs_bright", HDR_FORMAT, &t.down[0], full, still, hdr, f.white, None);
             for k in 0..BLOOM_LEVELS {
                 let (small, size) = (&t.down[k + 1], t.sizes[k + 1]);
-                pass("fs_down", HDR_FORMAT, small, t.sizes[k], still, &t.down[k], f.white);
-                pass("fs_blur", HDR_FORMAT, &t.blur[k], size, [1.0, 0.0], small, f.white);
-                pass("fs_blur", HDR_FORMAT, small, size, [0.0, 1.0], &t.blur[k], f.white);
+                pass(
+                    "fs_down", HDR_FORMAT, small, t.sizes[k], still, &t.down[k], f.white, None,
+                );
+                pass(
+                    "fs_blur",
+                    HDR_FORMAT,
+                    &t.blur[k],
+                    size,
+                    [1.0, 0.0],
+                    small,
+                    f.white,
+                    None,
+                );
+                pass(
+                    "fs_blur",
+                    HDR_FORMAT,
+                    small,
+                    size,
+                    [0.0, 1.0],
+                    &t.blur[k],
+                    f.white,
+                    None,
+                );
             }
             bloom = &t.down[BLOOM_LEVELS];
             for k in (0..BLOOM_LEVELS).rev() {
@@ -463,11 +523,15 @@ impl Gpu {
                     still,
                     bloom,
                     &t.down[k],
+                    None,
                 );
                 bloom = &t.up[k];
             }
         }
-        pass("fs_main", format, target, full, still, hdr, bloom);
+        pass("fs_main", format, target, full, still, hdr, bloom, None);
+        for own in &f.own {
+            pass("fs_own", format, target, full, still, hdr, bloom, Some(own));
+        }
     }
 }
 
@@ -477,7 +541,7 @@ mod tests {
 
     #[test]
     fn the_shader_is_valid_wgsl_and_takes_the_uniform() {
-        let module = wgpu::naga::front::wgsl::parse_str(include_str!("beautify.wgsl")).expect("parses");
+        let module = wgpu::naga::front::wgsl::parse_str(WGSL).expect("parses");
         wgpu::naga::valid::Validator::new(
             wgpu::naga::valid::ValidationFlags::all(),
             wgpu::naga::valid::Capabilities::empty(),

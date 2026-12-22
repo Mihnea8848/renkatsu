@@ -224,7 +224,7 @@ pub(crate) fn colour(text: &str) -> Result<[f64; 4]> {
 /// The look of Renkatsu Studio's viewport: what a new CharaStudio scene has
 /// on, with its first colour filter when the game has it, around a plain
 /// `background` the effects leave alone.
-fn studio_look(game: &Game, background: [f64; 4]) -> StudioEffects {
+pub(crate) fn studio_look(game: &Game, background: [f64; 4]) -> StudioEffects {
     let mut effects = StudioEffects::studio(rk_chara::build::color_filter(game, 0));
     effects.backdrop = Some(background);
     effects
@@ -245,6 +245,24 @@ pub(crate) fn arp_look(background: [f64; 4], in_map: bool) -> StudioEffects {
         backdrop: Some(background),
         ..Default::default()
     }
+}
+
+/// The colours a lone character of `home` keeps in that look, on all its
+/// `draws`.
+pub(crate) fn own_colors(
+    home: rk_chara::build::Home,
+    pipeline: Pipeline,
+    filter: Option<rk_render::effects::ColorFilter>,
+    draws: usize,
+) -> Vec<rk_render::effects::OwnColors> {
+    use rk_render::effects::{Colors, OwnColors};
+    Colors::of(home, pipeline, filter.as_ref(), &rk_render::beautify::Beautify::maker())
+        .map(|colors| OwnColors {
+            draws: (0..draws).collect(),
+            colors,
+        })
+        .into_iter()
+        .collect()
 }
 
 /// A point written as `x,y,z`.
@@ -441,6 +459,12 @@ pub fn render(a: Args) -> Result<()> {
             Pipeline::Arp => arp_look(background, a.map.is_some()),
             Pipeline::Krp => studio_look(&game, background),
         }),
+        own_colors: own_colors(
+            chara.home,
+            lit.pipeline,
+            studio_look(&game, background).color,
+            draws.len(),
+        ),
         shadows: ShadowSettings {
             enabled: a.shadows,
             ..Default::default()

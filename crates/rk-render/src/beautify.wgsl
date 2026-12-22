@@ -34,6 +34,8 @@ struct Fx {
     vignette2: vec4f,
     // _Vignetting: its colour, linear.
     vignette_color: vec4f,
+    // `fs_own`. x: 1 for a colour filter, with its exposure and blend.
+    own: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> fx: Fx;
@@ -42,6 +44,7 @@ struct Fx {
 @group(0) @binding(3) var depth_tex: texture_depth_2d;
 @group(0) @binding(4) var samp: sampler;
 @group(0) @binding(5) var lut_tex: texture_2d<f32>;
+@group(0) @binding(6) var own_tex: texture_2d<f32>;
 
 struct FxOut {
     @builtin(position) pos: vec4f,
@@ -59,14 +62,6 @@ fn vs_fx(@builtin(vertex_index) i: u32) -> FxOut {
 
 fn read(uv: vec2f) -> vec4f {
     return textureSampleLevel(main_tex, samp, uv, 0.0);
-}
-
-fn luma(c: vec3f) -> f32 {
-    return dot(c, vec3f(0.299, 0.587, 0.114));
-}
-
-fn brightest(c: vec3f) -> f32 {
-    return max(c.r, max(c.g, c.b));
 }
 
 // Linear01Depth: eye depth over the game camera's far plane. Where nothing
@@ -166,73 +161,12 @@ fn fs_combine(in: FxOut) -> @location(0) vec4f {
 
 // ---- The picture ----
 
-fn fitted_aces(c: vec3f) -> vec3f {
-    let v = vec3f(
-        dot(vec3f(0.59719002, 0.35457998, 0.04823), c),
-        dot(vec3f(0.076, 0.90833998, 0.01566), c),
-        dot(vec3f(0.0284, 0.13383, 0.83776998), c),
-    );
-    let w = (v * (v + 0.024578599) - 9.0537003e-05) / (v * (v * 0.98372901 + 0.432951) + 0.23808099);
-    return vec3f(
-        dot(vec3f(1.60475, -0.53108001, -0.07367), w),
-        dot(vec3f(-0.10208, 1.10813, -0.00605), w),
-        dot(vec3f(-0.00327, -0.07276, 1.07602), w),
-    );
-}
-
-fn agx(c: vec3f, gamma: f32) -> vec3f {
-    let v = vec3f(
-        dot(vec3f(0.84247905, 0.078433603, 0.079223745), c),
-        dot(vec3f(0.042328242, 0.87846863, 0.079166129), c),
-        dot(vec3f(0.042375654, 0.078433603, 0.879143), c),
-    );
-    // The floor stands for the logarithm of black, which the clamp catches.
-    let stops = clamp(log2(max(v, vec3f(1e-12))), vec3f(-12.47393), vec3f(4.0260692)) + 12.47393;
-    let x = stops * 0.060606066;
-    let x2 = x * x;
-    let x4 = x2 * x2;
-    let y = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2
-        + 0.0072181821 * stops - 0.00232;
-    let w = vec3f(
-        dot(vec3f(1.196879, -0.098020881, -0.099029742), y),
-        dot(vec3f(-0.052896854, 1.1519032, -0.098961174), y),
-        dot(vec3f(-0.052971635, -0.098043449, 1.1510737), y),
-    );
-    return pow(max(w, vec3f(0.0)), vec3f(gamma));
-}
-
-fn to_gamma(c: vec3f) -> vec3f {
-    let high = pow(max(c, vec3f(1e-9)), vec3f(0.41666666)) * 1.055 - 0.055;
-    return select(high, c * 12.92321, c <= vec3f(0.0031308));
-}
-
-fn to_linear(c: vec3f) -> vec3f {
-    let high = pow(abs(c + 0.055) * 0.94786733, vec3f(2.4));
-    return select(high, c * 0.077399381, c <= vec3f(0.04045));
-}
-
-// The table is a strip of slices: red across a slice, green up it and blue
-// from slice to slice. Our images keep the game's rows, bottom first.
-fn table(c: vec3f) -> vec3f {
-    let size = vec2f(textureDimensions(lut_tex));
-    let last = size.y - 1.0;
-    let g = clamp(c, vec3f(0.0), vec3f(1.0)) * last;
-    let slice = floor(g.b);
-    let across = (g.r + 0.5) / size.x;
-    let v = (g.g + 0.5) / size.y;
-    let low = textureSampleLevel(lut_tex, samp, vec2f(across + slice / size.y, v), 0.0).rgb;
-    let high = textureSampleLevel(lut_tex, samp, vec2f(across + (slice + 1.0) / size.y, v), 0.0).rgb;
-    return mix(low, high, g.b - slice);
-}
-
 // Pass 2, "Main Beautify Pass (core)", with BEAUTIFY_BLOOM, _COLOR_TWEAKS,
 // _EDGE_AA and _SHARPEN, and _ACES_FITTED_TONEMAP or _AGX_TONEMAP, _LUT and
 // _VIGNETTING.
-@fragment
-fn fs_main(in: FxOut) -> @location(0) vec4f {
-    let uv = in.uv;
+// This is what comes ahead of the tone curve.
+fn picture(uv: vec2f, source: vec4f) -> vec3f {
     let t = fx.src.xy;
-    let source = read(uv);
     let right = vec2f(t.x, 0.0);
     let up = vec2f(0.0, -t.y);
     let depth_down = depth01(uv - up);
@@ -264,11 +198,8 @@ fn fs_main(in: FxOut) -> @location(0) vec4f {
         c = clamp(source.rgb, vec3f(0.0), vec3f(fx.tone.z));
     }
 
-    // Pull the colours apart, brightness kept.
     let l = luma(c);
-    let rest = 1.0 - clamp(c, vec3f(0.0), vec3f(1.0));
-    c *= 1.0 + c * rest.yxx * rest.zzy * fx.params.y;
-    c *= l / (luma(c) + 1e-4);
+    c = pulled(c, fx.params.y);
 
     let contrast = clamp(fx.sharpen.w / (most - least), 0.0, 1.0);
     let flat = clamp(fx.sharpen.y / edge, 0.0, 1.0);
@@ -277,28 +208,11 @@ fn fs_main(in: FxOut) -> @location(0) vec4f {
     c *= raise * sharpened + 1.0;
 
     c += textureSampleLevel(other_tex, samp, uv, 0.0).rgb * fx.bloom.x;
+    return c;
+}
 
-    c *= fx.tone.x;
-    if fx.boost.w > 0.0 {
-        c = clamp(agx(c, fx.boost.w) * fx.tone.y, vec3f(0.0), vec3f(1.0));
-    } else {
-        c = fitted_aces(c) * fx.tone.y;
-    }
-    if fx.tone.w > 0.0 {
-        let g = to_gamma(c);
-        c = to_linear(mix(g, table(g), fx.tone.w));
-    }
-
-    let sepia = vec3f(
-        dot(c, vec3f(0.393, 0.769, 0.189)),
-        dot(c, vec3f(0.349, 0.686, 0.168)),
-        dot(c, vec3f(0.272, 0.534, 0.131)),
-    );
-    c = mix(c, sepia, fx.params.x);
-    let vivid = clamp(brightest(c) - min(c.r, min(c.g, c.b)), 0.0, 1.0);
-    c *= 1.0 + (1.0 - vivid) * fx.boost.z * (c - luma(c));
-    c = ((c - 0.5) * fx.boost.y + 0.5) * fx.boost.x;
-
+fn framed(uv: vec2f, lit: vec3f) -> vec3f {
+    var c = lit;
     if fx.vignette2.w > 0.5 {
         let d = (uv - fx.vignette.xy) * vec2f(fx.vignette2.z, fx.vignette.z);
         let full = fx.vignette.w;
@@ -306,5 +220,25 @@ fn fs_main(in: FxOut) -> @location(0) vec4f {
         let shaded = mix(fx.vignette_color.rgb, c, clamp(clear - fx.vignette2.y, 0.0, 1.0));
         c = mix(c, shaded, fx.vignette_color.a);
     }
-    return vec4f(c, source.a);
+    return c;
+}
+
+@fragment
+fn fs_main(in: FxOut) -> @location(0) vec4f {
+    let source = read(in.uv);
+    let c = finished(lut_tex, samp, picture(in.uv, source), fx.tone, fx.boost, fx.params.x);
+    return vec4f(framed(in.uv, c), source.a);
+}
+
+// The same picture for the characters that have colours of their own:
+// `fx.own` says whose, and `own_tex` where they are.
+@fragment
+fn fs_own(in: FxOut) -> @location(0) vec4f {
+    var c = picture(in.uv, read(in.uv));
+    if fx.own.x > 0.5 {
+        c = filtered(lut_tex, samp, c * fx.own.y, fx.own.z);
+    } else {
+        c = finished(lut_tex, samp, c, fx.tone, fx.boost, fx.params.x);
+    }
+    return vec4f(framed(in.uv, c), textureSampleLevel(own_tex, samp, in.uv, 0.0).a);
 }

@@ -217,7 +217,8 @@ struct VsIn {
 };
 
 struct VsOut {
-    @builtin(position) clip: vec4<f32>,
+    // Exactly the same in the pass that marks pixels by their depth.
+    @builtin(position) @invariant clip: vec4<f32>,
     @location(0) normal: vec3<f32>,
     @location(1) uv0: vec2<f32>,
     @location(2) uv1: vec2<f32>,
@@ -2155,6 +2156,12 @@ fn item_alpha_outline(i: VsOut) -> vec4<f32> {
     alpha_test(solid, 0.5, solid < 0.5);
     let factor = item_shadow_factor(main.rgb);
     return vec4<f32>(item_lines(main.rgb * g.line_color.rgb * factor, light_color()), 1.0);
+}
+
+// Marks where a mesh shows, for characters with colours of their own.
+@fragment
+fn fs_mark() -> @location(0) vec4<f32> {
+    return vec4<f32>(1.0);
 }
 
 @fragment

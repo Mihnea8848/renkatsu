@@ -138,7 +138,16 @@ impl Default for BuildOptions {
     }
 }
 
+/// The game a character's card was made in, whose colours it keeps in every
+/// pipeline.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Home {
+    Koikatsu,
+    Aicomi,
+}
+
 pub struct Character {
+    pub home: Home,
     pub scene: Scene,
     /// Root node everything hangs from.
     pub top: usize,
@@ -3120,6 +3129,7 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
     };
     let look_patterns = [pattern("eyesLookPtn"), pattern("neckLookPtn")];
     Ok(Character {
+        home: Home::Koikatsu,
         strands: None,
         gaze,
         neck,
@@ -3168,6 +3178,7 @@ impl Character {
             ik: None,
             ik_rig: None,
             gaze: None,
+            home: Home::Koikatsu,
             strands: None,
             neck: None,
             mouth_mask: None,

@@ -744,8 +744,81 @@ struct FxUniform {
     shaft_sun: [f32; 4],
     shaft_color: [f32; 4],
     shaft_threshold: [f32; 4],
+    own: [f32; 4],
+    own_tone: [f32; 4],
+    own_boost: [f32; 4],
+    own_params: [f32; 4],
     rand: [[f32; 4]; 16],
 }
+
+const WGSL: &str = concat!(include_str!("look.wgsl"), include_str!("effects.wgsl"));
+
+/// How a game finishes its colours.
+#[derive(Debug, Clone)]
+pub enum Colors {
+    /// CharaStudio's colour filter.
+    Filter(ColorFilter),
+    /// The tone curve, colour table and saturation of AiComi's finish.
+    Finish(crate::beautify::Beautify),
+}
+
+impl Colors {
+    /// The colours a character of `home` keeps in a picture of `pipeline`:
+    /// `filter` as its scene has it, or AiComi's `finish`. `None` where the
+    /// picture's own are the character's.
+    pub fn of(
+        home: rk_chara::build::Home,
+        pipeline: crate::Pipeline,
+        filter: Option<&ColorFilter>,
+        finish: &crate::beautify::Beautify,
+    ) -> Option<Self> {
+        use crate::Pipeline;
+        use rk_chara::build::Home;
+        match (home, pipeline) {
+            (Home::Koikatsu, Pipeline::Krp) | (Home::Aicomi, Pipeline::Arp) => None,
+            (Home::Koikatsu, _) => filter.cloned().map(Colors::Filter),
+            (Home::Aicomi, _) => Some(Colors::Finish(finish.clone())),
+        }
+    }
+
+    pub(crate) fn lut(&self) -> Option<&Arc<Image>> {
+        match self {
+            Colors::Filter(c) => Some(&c.lut),
+            Colors::Finish(b) => b.lut.as_ref(),
+        }
+    }
+}
+
+/// Characters whose colours are finished their own way instead of the
+/// picture's. Light, bloom and everything else stay the picture's.
+#[derive(Debug, Clone)]
+pub struct OwnColors {
+    /// The places of their meshes in the draw list.
+    pub draws: Vec<usize>,
+    pub colors: Colors,
+}
+
+/// `OwnColors` on the GPU.
+pub(crate) struct Own<'a> {
+    pub colors: &'a Colors,
+    pub lut: Option<&'a wgpu::TextureView>,
+    /// Where the characters show, in alpha.
+    pub mask: &'a wgpu::TextureView,
+}
+
+/// Their pixels over the finished picture, whose alpha stays.
+pub(crate) const OWN_BLEND: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::SrcAlpha,
+        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    },
+};
 
 /// What the effects need to know about a frame.
 pub(crate) struct Frame<'a> {
@@ -770,6 +843,7 @@ pub(crate) struct Frame<'a> {
     pub lut: Option<&'a wgpu::TextureView>,
     /// AiComi's colour table, uploaded.
     pub tone_lut: Option<&'a wgpu::TextureView>,
+    pub own: Vec<Own<'a>>,
 }
 
 impl Frame<'_> {
@@ -831,6 +905,10 @@ impl Frame<'_> {
             shaft_sun: [sun[0], 1.0 - sun[1], shafts.max_radius, shafts.camera_far],
             shaft_color: [sr, sg, sb, screen],
             shaft_threshold: [shafts.threshold[0], shafts.threshold[1], shafts.threshold[2], 0.0],
+            own: [0.0; 4],
+            own_tone: [0.0; 4],
+            own_boost: [0.0; 4],
+            own_params: [0.0; 4],
             rand: random_data(),
         }
     }
@@ -883,7 +961,7 @@ impl Gpu {
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("effects"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("effects.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(WGSL.into()),
         });
         let texture = |binding, sample_type| wgpu::BindGroupLayoutEntry {
             binding,
@@ -979,6 +1057,11 @@ impl Gpu {
         ] {
             pipelines.insert((entry, format), make(entry, format.into(), None, 1));
         }
+        let own = wgpu::ColorTargetState {
+            blend: Some(OWN_BLEND),
+            ..ldr_format.into()
+        };
+        pipelines.insert(("fs_own", ldr_format), make("fs_own", own, None, 1));
         // Blend DstColor Zero, drawn into the camera's multisampled target
         // between the solid and the later queues.
         let multiply = wgpu::BlendComponent {
@@ -1204,6 +1287,18 @@ impl Gpu {
         b: &wgpu::TextureView,
         c: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
+        self.group_with(device, f, uniform, [a, b, c], f.lut.unwrap_or(f.white))
+    }
+
+    /// `group` with another colour table.
+    fn group_with(
+        &self,
+        device: &wgpu::Device,
+        f: &Frame,
+        uniform: FxUniform,
+        [a, b, c]: [&wgpu::TextureView; 3],
+        lut: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("effects"),
             contents: bytemuck::bytes_of(&uniform),
@@ -1236,7 +1331,7 @@ impl Gpu {
                 },
                 wgpu::BindGroupEntry {
                     binding: 5,
-                    resource: view(f.lut.unwrap_or(f.white)),
+                    resource: view(lut),
                 },
                 wgpu::BindGroupEntry {
                     binding: 6,
@@ -1294,6 +1389,58 @@ impl Gpu {
             multiview_mask: None,
         });
         pass.set_pipeline(&self.pipelines[&(entry, format)]);
+        pass.set_bind_group(0, &group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    /// Draws the characters of `own` over the finished picture again, with
+    /// their own colours.
+    #[allow(clippy::too_many_arguments)]
+    fn own(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        f: &Frame,
+        own: &Own,
+        format: wgpu::TextureFormat,
+        target: &wgpu::TextureView,
+        base: FxUniform,
+        [picture, bloom]: [&wgpu::TextureView; 2],
+    ) {
+        let uniform = match own.colors {
+            Colors::Filter(c) => FxUniform {
+                own: [1.0, c.exposure, c.blend.clamp(0.0, 1.0), 0.0],
+                ..base
+            },
+            Colors::Finish(b) => {
+                let b = crate::beautify::uniform(b, f.near, f.far, own.lut.is_some());
+                FxUniform {
+                    own_tone: b.tone,
+                    own_boost: b.boost,
+                    own_params: b.params,
+                    ..base
+                }
+            }
+        };
+        let lut = own.lut.unwrap_or(f.white);
+        let group = self.group_with(device, f, uniform, [picture, bloom, own.mask], lut);
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("own colours"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.pipelines[&("fs_own", format)]);
         pass.set_bind_group(0, &group, &[]);
         pass.draw(0..3, 0..1);
     }
@@ -1453,7 +1600,12 @@ impl Gpu {
                 }
                 None => gpu.run(device, encoder, b, f, &t.hdr, ldr_format, first),
             },
-            _ => self.pass(device, encoder, f, "fs_color", ldr_format, first, base, &t.hdr, bloom),
+            _ => {
+                self.pass(device, encoder, f, "fs_color", ldr_format, first, base, &t.hdr, bloom);
+                for own in &f.own {
+                    self.own(device, encoder, f, own, ldr_format, first, base, [&t.hdr, bloom]);
+                }
+            }
         }
 
         if let Some(shafts) = &f.fx.shafts {
@@ -1709,7 +1861,7 @@ mod tests {
 
     #[test]
     fn effects_shader_is_valid_wgsl() {
-        let module = wgpu::naga::front::wgsl::parse_str(include_str!("effects.wgsl")).expect("parses");
+        let module = wgpu::naga::front::wgsl::parse_str(WGSL).expect("parses");
         wgpu::naga::valid::Validator::new(
             wgpu::naga::valid::ValidationFlags::all(),
             wgpu::naga::valid::Capabilities::empty(),
@@ -1721,8 +1873,9 @@ mod tests {
     #[test]
     fn uniform_matches_the_shader() {
         // Eight vectors, the fog's seven, one for the depth of field, the
-        // sun shafts' three and the sixteen random pixels.
-        assert_eq!(std::mem::size_of::<FxUniform>(), (8 + 7 + 1 + 3 + 16) * 16);
+        // sun shafts' three, four for characters' own colours and the
+        // sixteen random pixels.
+        assert_eq!(std::mem::size_of::<FxUniform>(), (8 + 7 + 1 + 3 + 4 + 16) * 16);
     }
 
     #[test]
@@ -2182,7 +2335,7 @@ mod tests {
 
     #[test]
     fn disc_is_the_shaders_and_the_same_on_both_sides() {
-        let wgsl = include_str!("effects.wgsl");
+        let wgsl = WGSL;
         for [x, y, z] in DOF_DISC {
             assert!(((x * x + y * y).sqrt() - z).abs() < 2e-5, "{x} {y} {z}");
             assert!(wgsl.contains(&format!("vec3f({x}, {y}, {z}),")), "{x} {y} {z}");

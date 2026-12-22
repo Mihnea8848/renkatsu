@@ -282,6 +282,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     let mut bones = scene.name_map(top);
     bones.retain(|_, n| skeleton.contains(n));
     let mut character = Character::from_parts(scene, top, anim.root, bones, warnings);
+    character.home = crate::build::Home::Aicomi;
     character.face = Some(face);
     character.gaze = gaze;
     character.strands = Some(strands);
