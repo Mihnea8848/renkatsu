@@ -2323,6 +2323,22 @@ fn vs_caster(v: VsIn) -> CasterOut {
     return o;
 }
 
+// The same for the shadow map AiComi's materials read (URP's
+// ApplyShadowBias, in the AC/... shaders' ShadowCaster programs): away from
+// the light by shadow.x, and inwards where the light grazes by shadow.w.
+@vertex
+fn vs_caster_ac(v: VsIn) -> CasterOut {
+    var o: CasterOut;
+    let light = g.light_dir.xyz;
+    let n = v.normal / sqrt(max(dot(v.normal, v.normal), 1.17549435e-38));
+    let graze = 1.0 - clamp(dot(light, n), 0.0, 1.0);
+    let pos = v.pos + light * g.shadow.x + n * (graze * g.shadow.w);
+    o.clip = g.view_proj * vec4<f32>(pos, 1.0);
+    o.clip.z = max(o.clip.z, 0.0);
+    o.uv0 = v.uv0;
+    return o;
+}
+
 // What each shader's SHADOWCASTER pixel program keeps: at least one half.
 @fragment
 fn fs_caster(i: CasterOut, @builtin(front_facing) front: bool) {

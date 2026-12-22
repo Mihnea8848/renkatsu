@@ -6,6 +6,7 @@
 
 pub mod aicomi;
 mod aicomi_gen;
+pub mod aicomi_shadow;
 pub mod drape;
 pub mod effects;
 pub mod ghost;
@@ -466,6 +467,8 @@ pub struct Renderer {
     /// The same for the mirrors' reflected views, which have a size of
     /// their own, and their targets by that size.
     mirror_shadow_map: Option<(u32, wgpu::TextureView)>,
+    /// The light's shadow map for AiComi's materials and its side.
+    ac_shadow_map: Option<(u32, wgpu::TextureView)>,
     mirror_targets: HashMap<u32, Targets>,
     /// Counts frames, to drop what a frame no longer used.
     frame: u64,
@@ -839,6 +842,8 @@ struct CasterKey {
     /// The camera's depth texture instead of the shadow map.
     depth_texture: bool,
     cull_back: bool,
+    /// Into the shadow map AiComi's materials read.
+    aicomi: bool,
 }
 
 /// One thing to draw, in order.
@@ -1186,6 +1191,7 @@ impl Renderer {
             targets: None,
             shadow_map: None,
             mirror_shadow_map: None,
+            ac_shadow_map: None,
             mirror_targets: HashMap::new(),
             frame: 0,
             effects: None,
@@ -1312,7 +1318,7 @@ impl Renderer {
             layout: Some(&self.layout),
             vertex: wgpu::VertexState {
                 module: &self.shader,
-                entry_point: Some("vs_caster"),
+                entry_point: Some(if key.aicomi { "vs_caster_ac" } else { "vs_caster" }),
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<Vertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
@@ -1341,10 +1347,11 @@ impl Renderer {
                 depth_write_enabled: Some(true),
                 depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: Default::default(),
-                // The passes state `Offset 1, 1`.
+                // The passes state `Offset 1, 1`. URP sets the bias for its
+                // whole shadow map instead (`ShadowUtils.RenderShadowSlice`).
                 bias: wgpu::DepthBiasState {
                     constant: 1,
-                    slope_scale: 1.0,
+                    slope_scale: if key.aicomi { 2.5 } else { 1.0 },
                     clamp: 0.0,
                 },
             }),
@@ -1608,7 +1615,9 @@ impl Renderer {
             .map(|c| self.texture(&c.lut));
         // One set of globals per view the meshes are drawn from.
         // With the lamps' atlas, or for the pass that draws it, a stand-in.
-        let group_with = |r: &Self, globals: Globals, mask: &wgpu::TextureView, lamps: &wgpu::TextureView| {
+        // `lamps`: the atlas and its matrices.
+        type Lamps<'a> = (&'a wgpu::TextureView, &'a wgpu::Buffer);
+        let group_with = |r: &Self, globals: Globals, mask: &wgpu::TextureView, lamps: Lamps| {
             let buf = r.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("globals"),
                 contents: bytemuck::bytes_of(&globals),
@@ -1636,7 +1645,7 @@ impl Renderer {
                     },
                     wgpu::BindGroupEntry {
                         binding: 4,
-                        resource: wgpu::BindingResource::TextureView(lamps),
+                        resource: wgpu::BindingResource::TextureView(lamps.0),
                     },
                     wgpu::BindGroupEntry {
                         binding: 5,
@@ -1644,7 +1653,7 @@ impl Renderer {
                     },
                     wgpu::BindGroupEntry {
                         binding: 6,
-                        resource: r.lamp_buf.as_entire_binding(),
+                        resource: lamps.1.as_entire_binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 7,
@@ -1653,8 +1662,9 @@ impl Renderer {
                 ],
             })
         };
-        let globals_group =
-            |r: &Self, globals: Globals, mask: &wgpu::TextureView| group_with(r, globals, mask, &r.lamp_atlas);
+        let globals_group = |r: &Self, globals: Globals, mask: &wgpu::TextureView| {
+            group_with(r, globals, mask, (&r.lamp_atlas, &r.lamp_buf))
+        };
 
         struct Batch {
             vb: wgpu::Buffer,
@@ -1684,6 +1694,8 @@ impl Renderer {
             light: DrawLight,
             /// The lamps it takes, a bit each.
             lamps: u32,
+            /// Drawn by one of AiComi's shaders.
+            aicomi: bool,
         }
         let mut batches = Vec::new();
         let mut items = Vec::new();
@@ -1884,6 +1896,12 @@ impl Renderer {
                     desc.uniform.line = d.object.w_axis.to_array();
                 }
                 receives |= desc.uniform.info[3] != 0 && d.renderer.cast_shadows != ShadowCasting::ShadowsOnly;
+                // URP's see-through queues take shadows too (the renderers'
+                // `m_ShadowTransparentReceive`).
+                let aicomi = desc.uniform.info[2] >= aicomi::FIRST;
+                if aicomi {
+                    desc.uniform.info[3] = d.renderer.receive_shadows as u32;
+                }
                 let bind = binds.len();
                 binds.push(self.material_bind_group(&desc));
                 let role = shadow::role(d.renderer.cast_shadows, desc.shadow, desc.queue);
@@ -1921,6 +1939,7 @@ impl Renderer {
                     } else {
                         env.draw_lamps.get(draw_index).copied().unwrap_or(u32::MAX)
                     },
+                    aicomi,
                 });
             }
             if receives {
@@ -2014,13 +2033,19 @@ impl Renderer {
                 bytemuck::bytes_of(&lamp_shadow::uniform(&lamp_views, Mat4::IDENTITY)),
             );
         }
+        // AiComi's materials read a shadow map of their own.
+        let ac_cast = cast && items.iter().any(|i| i.aicomi);
         if cast || occlude || lamp_shadows {
-            for depth_texture in [false, true] {
+            for (depth_texture, aicomi) in [(false, false), (true, false), (false, true)] {
                 for cull_back in [false, true] {
                     let key = CasterKey {
                         depth_texture,
                         cull_back,
+                        aicomi,
                     };
+                    if aicomi && !ac_cast {
+                        continue;
+                    }
                     if !self.caster_pipelines.contains_key(&key) {
                         let pipeline = self.make_caster_pipeline(key);
                         self.caster_pipelines.insert(key, pipeline);
@@ -2028,13 +2053,14 @@ impl Renderer {
                 }
             }
         }
-        let draw = |pass: &mut crate::pass::Pass, r: &Self, depth_texture: bool| {
+        let draw_into = |pass: &mut crate::pass::Pass, r: &Self, depth_texture: bool, aicomi: bool| {
             for c in &casters {
                 let role = if depth_texture { c.role.depth } else { c.role.shadow_map };
                 let Some(cull_back) = role else { continue };
                 let key = CasterKey {
                     depth_texture,
                     cull_back,
+                    aicomi,
                 };
                 pass.set_pipeline(&r.caster_pipelines[&key]);
                 let b: &Batch = &batches[c.batch];
@@ -2043,6 +2069,9 @@ impl Renderer {
                 pass.set_bind_group(1, &binds[c.bind], &[]);
                 pass.draw_indexed(c.first..c.first + c.count, 0, 0..1);
             }
+        };
+        let draw = |pass: &mut crate::pass::Pass, r: &Self, depth_texture: bool| {
+            draw_into(pass, r, depth_texture, false);
         };
         // The map's frame, and its sun's shadow before the main pass.
         let map_target = map::Target {
@@ -2233,6 +2262,7 @@ impl Renderer {
                                 let key = CasterKey {
                                     depth_texture: true,
                                     cull_back,
+                                    aicomi: false,
                                 };
                                 pass.set_pipeline(&self.caster_pipelines[&key]);
                                 let b: &Batch = &batches[c.batch];
@@ -2291,12 +2321,17 @@ impl Renderer {
                             shadow: [0.0, 0.0, 0.0, 0.0],
                             ..base
                         };
-                        pass.set_bind_group(0, &group_with(self, globals, &self.white, &self.lamp_stand_in), &[]);
+                        pass.set_bind_group(
+                            0,
+                            &group_with(self, globals, &self.white, (&self.lamp_stand_in, &self.lamp_buf)),
+                            &[],
+                        );
                         for c in &casters {
                             let Some(cull_back) = c.role.shadow_map else { continue };
                             let key = CasterKey {
                                 depth_texture: true,
                                 cull_back,
+                                aicomi: false,
                             };
                             pass.set_pipeline(&self.caster_pipelines[&key]);
                             let b: &Batch = &batches[c.batch];
@@ -2501,6 +2536,71 @@ impl Renderer {
             } else {
                 None
             };
+            // The shadow map of AiComi's materials, and its matrices.
+            let ac_shadow = if ac_cast && charas {
+                let set = &env.shadows.aicomi;
+                let side = set.resolution.min(self.device.limits().max_texture_dimension_2d);
+                let half = side / 2;
+                let view = shadow::View {
+                    eye: camera.eye,
+                    forward: camera.forward(),
+                    up: plan.eye.up,
+                    fov_y_deg: camera.fov_y_deg,
+                    aspect,
+                };
+                let splits = aicomi_shadow::splits(&view, light, set, half);
+                if self.ac_shadow_map.as_ref().is_none_or(|(s, _)| *s != side) {
+                    let map = self
+                        .device
+                        .create_texture(&wgpu::TextureDescriptor {
+                            label: Some("AiComi shadow map"),
+                            size: wgpu::Extent3d {
+                                width: side,
+                                height: side,
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: SHADOW_MAP_FORMAT,
+                            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                            view_formats: &[],
+                        })
+                        .create_view(&Default::default());
+                    self.ac_shadow_map = Some((side, map));
+                }
+                let map = self.ac_shadow_map.as_ref().expect("made above").1.clone();
+                let groups = splits.map(|split| {
+                    let cascade = split?.cascade;
+                    let [along, inwards] = aicomi_shadow::caster_bias(set, cascade.texel[0]);
+                    let globals = Globals {
+                        view_proj: cascade.view_proj.to_cols_array(),
+                        shadow: [along, 0.0, 0.0, inwards],
+                        ..base
+                    };
+                    Some(globals_group(self, globals, &self.white))
+                });
+                {
+                    let mut pass = crate::pass::Pass::new(encoder.begin_render_pass(&depth_pass(&map)));
+                    for (i, group) in groups.iter().enumerate() {
+                        let Some(group) = group else { continue };
+                        let [ox, oy] = shadow::atlas_origin(i);
+                        let h = half as f32;
+                        pass.set_viewport(ox * side as f32, oy * side as f32, h, h, 0.0, 1.0);
+                        pass.set_bind_group(0, group, &[]);
+                        draw_into(&mut pass, self, false, true);
+                    }
+                }
+                let uniform = aicomi_shadow::uniform(&splits, set, env.shadows.strength, side);
+                let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("AiComi shadows"),
+                    contents: bytemuck::bytes_of(&uniform),
+                    usage: wgpu::BufferUsages::UNIFORM,
+                });
+                Some((map, buffer))
+            } else {
+                None
+            };
             let main_globals = Globals {
                 shadow: [0.0, 0.0, if mask.is_some() { 1.0 } else { 0.0 }, 0.0],
                 lamp_info: [0.0, env.light_dim, 0.0, 0.0],
@@ -2543,11 +2643,11 @@ impl Renderer {
             // What is drawn after GlobalFog (the see-through queues) takes
             // Renkatsu's own fog in its shader, in a binding of its own.
             let own_fog = scene_fog.as_ref().and_then(effects::own_fog_params).filter(|_| main);
-            let mut light_groups: HashMap<(DrawLight, u32, bool), wgpu::BindGroup> = HashMap::new();
+            let mut light_groups: HashMap<(DrawLight, u32, bool, bool), wgpu::BindGroup> = HashMap::new();
             for item in &items {
                 let after = own_fog.is_some() && item.queue > shadow::LAST_SOLID_QUEUE;
-                let key = (item.light, item.lamps, after);
-                if key == (DrawLight::Main, 0, false) || light_groups.contains_key(&key) {
+                let key = (item.light, item.lamps, after, item.aicomi);
+                if key == (DrawLight::Main, 0, false, false) || light_groups.contains_key(&key) {
                     continue;
                 }
                 let Some(mut globals) = light_globals(item.light) else {
@@ -2565,7 +2665,11 @@ impl Renderer {
                 } else {
                     &self.white
                 };
-                light_groups.insert(key, globals_group(self, globals, view));
+                let group = match &ac_shadow {
+                    Some((map, buffer)) if item.aicomi => group_with(self, globals, view, (map, buffer)),
+                    _ => globals_group(self, globals, view),
+                };
+                light_groups.insert(key, group);
             }
             // With screen effects the picture goes to a half-float target first.
             // A reflected view has none: the game's mirror camera is a bare
@@ -2696,7 +2800,7 @@ impl Renderer {
                     }
                     pass.set_stencil_reference(item.stencil_ref);
                     let after = own_fog.is_some() && item.queue > shadow::LAST_SOLID_QUEUE;
-                    let group = light_groups.get(&(item.light, item.lamps, after));
+                    let group = light_groups.get(&(item.light, item.lamps, after, item.aicomi));
                     pass.set_bind_group(0, group.unwrap_or(&globals_bg), &[]);
                     let b = &batches[item.batch];
                     pass.set_vertex_buffer(0, b.vb.slice(..));
@@ -2731,6 +2835,7 @@ impl Renderer {
                         let key = CasterKey {
                             depth_texture: true,
                             cull_back: c.role.depth.unwrap_or(true),
+                            aicomi: false,
                         };
                         pass.set_pipeline(&self.caster_pipelines[&key]);
                         let b: &Batch = &batches[c.batch];

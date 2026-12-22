@@ -212,7 +212,7 @@ fn ac_eyelid(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
 
 // The forward pass of the material.
 fn ac_forward(i: VsOut, front: bool) -> vec4<f32> {
-    let c = ac_eyelid(i, front, shadow_mask(i));
+    let c = ac_eyelid(i, front, ac_main_shadow(i));
     return vec4<f32>(mix(vec3<f32>(1.0), c.rgb, c.a), c.a);
 }
 
@@ -409,7 +409,7 @@ fn ac_eyelid_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
 
 // The line pass of the material.
 fn ac_outline(i: VsOut) -> vec4<f32> {
-    let c = ac_eyelid_line(i, false, shadow_mask(i));
+    let c = ac_eyelid_line(i, false, ac_main_shadow(i));
     if (c.a < 0.5) { discard; }
     return c;
 }

@@ -3529,7 +3529,7 @@ fn ac_acs_t1(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
 
 // The forward pass of the material.
 fn ac_forward(i: VsOut, front: bool) -> vec4<f32> {
-    return ac_acs_t1(i, front, shadow_mask(i));
+    return ac_acs_t1(i, front, ac_main_shadow(i));
 }
 
 // Where the forward pass puts a vertex.
@@ -4770,5 +4770,5 @@ fn ac_acs_t1_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
 
 // The line pass of the material.
 fn ac_outline(i: VsOut) -> vec4<f32> {
-    return ac_acs_t1_line(i, false, shadow_mask(i));
+    return ac_acs_t1_line(i, false, ac_main_shadow(i));
 }

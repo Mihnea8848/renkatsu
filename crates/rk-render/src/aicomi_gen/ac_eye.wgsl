@@ -2455,7 +2455,7 @@ fn ac_eye(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
 
 // The forward pass of the material.
 fn ac_forward(i: VsOut, front: bool) -> vec4<f32> {
-    return ac_eye(i, front, shadow_mask(i));
+    return ac_eye(i, front, ac_main_shadow(i));
 }
 
 // Where the forward pass puts a vertex.

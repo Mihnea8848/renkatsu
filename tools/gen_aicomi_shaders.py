@@ -902,10 +902,10 @@ def tail(prog, g, folder, warns):
         lg = Gen(lp, folder)
         out += [f"// {prog['shader']}, the line pass, pixel program.", lg.run(), ""]
         warns |= lg.warn
-        body = f"    return {lp['fn']}(i, false, shadow_mask(i));"
+        body = f"    return {lp['fn']}(i, false, ac_main_shadow(i));"
         if line.get("covered"):
             # AlphaToMask On: without it, the pixel is kept from half up.
-            body = (f"    let c = {lp['fn']}(i, false, shadow_mask(i));\n"
+            body = (f"    let c = {lp['fn']}(i, false, ac_main_shadow(i));\n"
                     "    if (c.a < 0.5) { discard; }\n"
                     "    return c;")
     else:
@@ -981,10 +981,10 @@ def main():
             # Blend DstColor Zero with AlphaToMask On: the samples the alpha
             # covers are multiplied, so the resolved pixel is multiplied by
             # the colour faded to white by one minus alpha.
-            wgsl += [f"    let c = {prog['fn']}(i, front, shadow_mask(i));",
+            wgsl += [f"    let c = {prog['fn']}(i, front, ac_main_shadow(i));",
                      "    return vec4<f32>(mix(vec3<f32>(1.0), c.rgb, c.a), c.a);"]
         else:
-            wgsl += [f"    return {prog['fn']}(i, front, shadow_mask(i));"]
+            wgsl += [f"    return {prog['fn']}(i, front, ac_main_shadow(i));"]
         wgsl += ["}", ""]
         wgsl += tail(prog, g, folder, warns)
         open(f"{out_dir}/{prog['fn']}.wgsl", "w").write("\n".join(wgsl))

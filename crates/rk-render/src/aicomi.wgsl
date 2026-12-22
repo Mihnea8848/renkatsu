@@ -26,12 +26,91 @@ const AC_EYELID: u32 = 104u;
 const AC_NAIL: u32 = 105u;
 const AC_ACS: u32 = 106u;
 
-// The main light's shadow map is not sampled here: the shadow term comes
-// from Renkatsu's shadow mask, and the coordinate stays inside the map.
+// The generated programs take the main light's shadow from `ac_main_shadow`,
+// so their own coordinate stays inside the map.
 const AC_SHADOW_COORD: vec4<f32> = vec4<f32>(0.5, 0.5, 0.5, 1.0);
 // LightShadows, of which the programs read _MainLightShadowParams: a
 // strength of one.
 const AC_LIGHT_SHADOWS: vec4<f32> = vec4<f32>(1.0, 0.0, 0.0, 0.0);
+
+// How much of a tent, `reach` texels to each side of its middle, lies left
+// of x. The game's filters weigh each texel by the area of the tent over it.
+fn ac_tent(x: f32, reach: f32) -> f32 {
+    let t = clamp(x / reach, -1.0, 1.0);
+    return 0.5 + t - 0.5 * t * abs(t);
+}
+
+// The main light's shadow on a pixel, 1 lit: the _SHADOWS_SOFT and
+// _MAIN_LIGHT_SHADOWS_CASCADE part of the AC/... pixel programs. AiComi's
+// draws have the light's shadow map where the others have the lamps' atlas,
+// and `ls` holds `aicomi_shadow::Uniform`: the cascades' matrices, then their
+// spheres; params: strength, softness (URP's quality), one over the map's
+// side, the side.
+fn ac_main_shadow(i: VsOut) -> f32 {
+    // Out of the light's reach is wholly in its shadow.
+    if (g.light_color.w == 0.0) {
+        return 0.0;
+    }
+    if (g.shadow.z == 0.0 || m.info.w == 0u) {
+        return 1.0;
+    }
+    // The first cascade whose sphere holds the pixel.
+    var cascade = 4;
+    for (var k = 3; k >= 0; k--) {
+        let sphere = ls.view_proj[4][k];
+        let d = i.world - sphere.xyz;
+        if (dot(d, d) < sphere.w) {
+            cascade = k;
+        }
+    }
+    if (cascade == 4) {
+        return 1.0;
+    }
+    let at = (ls.view_proj[cascade] * vec4<f32>(i.world, 1.0)).xyz;
+    if (at.z <= 0.0 || at.z >= 1.0) {
+        return 1.0;
+    }
+    let texel = ls.params.z;
+    let softness = i32(ls.params.y);
+    var lit = 0.0;
+    if (softness == 0) {
+        lit = textureSampleCompareLevel(lamp_atlas, lamp_compare, at.xy, at.z);
+    } else if (softness == 1) {
+        for (var k = 0; k < 4; k++) {
+            let side = vec2<f32>(f32(k & 1), f32(k >> 1u)) - 0.5;
+            lit += 0.25 * textureSampleCompareLevel(lamp_atlas, lamp_compare, at.xy + side * texel, at.z);
+        }
+    } else {
+        // Pairs of texels share one bilinear comparison: three to a side
+        // for the tent of five texels, four for the one of seven.
+        let taps = softness + 1;
+        let reach = f32(taps) - 0.5;
+        let place = at.xy * ls.params.w;
+        let base = floor(place + 0.5);
+        let off = place - base;
+        var weight: array<vec2<f32>, 4>;
+        var tap: array<vec2<f32>, 4>;
+        for (var k = 0; k < taps; k++) {
+            // The pair's left texel, from its left edge.
+            let edge = f32(2 * k - taps);
+            for (var axis = 0; axis < 2; axis++) {
+                let o = off[axis];
+                let middle = ac_tent(edge + 1.0 - o, reach);
+                let left = middle - ac_tent(edge - o, reach);
+                let right = ac_tent(edge + 2.0 - o, reach) - middle;
+                weight[k][axis] = left + right;
+                tap[k][axis] = edge + 0.5 + right / max(left + right, 1e-9);
+            }
+        }
+        for (var y = 0; y < taps; y++) {
+            for (var x = 0; x < taps; x++) {
+                let uv = (base + vec2<f32>(tap[x].x, tap[y].y)) * texel;
+                lit += weight[x].x * weight[y].y * textureSampleCompareLevel(lamp_atlas, lamp_compare, uv, at.z);
+            }
+        }
+    }
+    return mix(1.0, lit, ls.params.x);
+}
 
 // The clip position the vertex program hands over (its second output),
 // from the pixel's place: the programs only turn it back into the place
