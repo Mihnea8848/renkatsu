@@ -3298,9 +3298,9 @@ fn ac_acs_emit_t(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t694 = m.ext[18].y * r11.w + r11.z;
     r0i.z = bitcast<i32>(t694);
     // 995: mad r2.x, cb0[19].x, cb4[18].x, v5.x
-    r2.x = vec4<f32>(0.0).x * m.ext[18].x + v5.x;
+    r2.x = vec4<f32>(g.screen.z, sin(g.screen.z), cos(g.screen.z), 0.0).x * m.ext[18].x + v5.x;
     // 996: mad r2.y, cb0[19].x, cb4[17].x, v5.y
-    r2.y = vec4<f32>(0.0).x * m.ext[17].x + v5.y;
+    r2.y = vec4<f32>(g.screen.z, sin(g.screen.z), cos(g.screen.z), 0.0).x * m.ext[17].x + v5.y;
     // 997: sample_indexable(texture2d) r1.w, r2.xyxx, t13.yzwx, s14
     let t695 = ac_sample(over7_tex, 11u, r2.xy, vec4<f32>(1.0)).x;
     r1i.w = bitcast<i32>(t695);

@@ -278,9 +278,9 @@ GLOBALS = {
     "_MainLightPosition": "vec4<f32>(g.light_dir.xyz, 0.0)",
     "_MainLightColor": "ac_light_color()",
     "_WorldSpaceCameraPos": "vec4<f32>(g.eye.xyz, 0.0)",
-    # The clock stands still: only the sweat drops read it.
-    "_TimeParameters": "vec4<f32>(0.0)",
-    "_Time": "vec4<f32>(0.0)",
+    # The sweat drops and the glowing materials that move read the clock.
+    "_TimeParameters": "vec4<f32>(g.screen.z, sin(g.screen.z), cos(g.screen.z), 0.0)",
+    "_Time": "(g.screen.z * vec4<f32>(0.05, 1.0, 2.0, 3.0))",
     "_ScreenParams": "vec4<f32>(g.screen.xy, 1.0 + 1.0 / g.screen.x, 1.0 + 1.0 / g.screen.y)",
     "_ScaledScreenParams": "vec4<f32>(g.screen.xy, 1.0 + 1.0 / g.screen.x, 1.0 + 1.0 / g.screen.y)",
     "_ProjectionParams": "vec4<f32>(1.0, 0.01, 1000.0, 0.001)",

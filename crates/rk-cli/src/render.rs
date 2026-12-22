@@ -77,6 +77,8 @@ pub struct Args<'a> {
     pub light: Option<&'a str>,
     /// The strength of the character's own light.
     pub light_intensity: Option<f32>,
+    /// The time AiComi's moving materials are at, in seconds.
+    pub clock: f32,
     /// The rendering pipeline by its short name; `None` is the one of the
     /// card's own game.
     pub pipeline: Option<&'a str>,
@@ -100,6 +102,7 @@ impl Args<'_> {
             },
             light_dir: self.light.map(point).transpose()?,
             light_intensity: self.light_intensity.unwrap_or(defaults.light_intensity),
+            clock: self.clock,
             lamps: (0..)
                 .zip(self.lamps)
                 .map(|(slot, text)| lamp(text, slot))

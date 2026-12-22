@@ -182,7 +182,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r3i.y = bitcast<i32>(t18.y);
     r3i.z = bitcast<i32>(t18.z);
     // 92: mad r0.w, cb0[19].x, l(-2.00000003e-01), l(1.20000000e+01)
-    let t19 = vec4<f32>(0.0).x * -0.2 + 12.0;
+    let t19 = vec4<f32>(g.screen.z, sin(g.screen.z), cos(g.screen.z), 0.0).x * -0.2 + 12.0;
     r0i.w = bitcast<i32>(t19);
     // 93: mul r1.w, v2.y, cb2[5].y
     let t20 = v2.y * ac_world_to_object(1).y;
@@ -207,7 +207,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r4.x = t25.x;
     r4.y = t25.y;
     // 100: mul r4.w, cb0[19].x, l(-1.00000005e-03)
-    r4.w = vec4<f32>(0.0).x * -0.001;
+    r4.w = vec4<f32>(g.screen.z, sin(g.screen.z), cos(g.screen.z), 0.0).x * -0.001;
     // 101: mad r4.xy, r4.xyxx, l(-1.00000001e-01, -1.00000001e-01, 0.00000000e+00, 0.00000000e+00), r4.zwzz
     let t26 = r4.xy * vec2<f32>(-0.1, -0.1) + r4.zw;
     r4.x = t26.x;

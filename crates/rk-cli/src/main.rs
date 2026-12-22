@@ -257,6 +257,10 @@ enum Cmd {
         /// The strength of the character's own light.
         #[arg(long)]
         light_intensity: Option<f32>,
+        /// The time in seconds AiComi's materials that move by themselves
+        /// are at.
+        #[arg(long, default_value_t = 0.0)]
+        clock: f32,
         /// The rendering pipeline: krp (Koikatsu's look) or arp (AiComi's).
         /// Without it, the one of the card's own game.
         #[arg(long)]
@@ -1019,6 +1023,7 @@ fn main() -> Result<()> {
             light,
             lamp,
             light_intensity,
+            clock,
             pipeline,
             lights,
         } => render::render(render::Args {
@@ -1066,6 +1071,7 @@ fn main() -> Result<()> {
             lamps: &lamp,
             lights: lights.as_deref(),
             light_intensity,
+            clock,
         }),
         Cmd::Bones { card } => pose::bones(&card),
         Cmd::Aicomi { cmd } => aicomi::run(cmd),

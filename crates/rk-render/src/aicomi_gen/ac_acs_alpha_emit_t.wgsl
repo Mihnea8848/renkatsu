@@ -3198,7 +3198,7 @@ fn ac_acs_alpha_emit_t(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t680 = m.ext[21].y * bitcast<f32>(r14i.w) + r12.z;
     r0i.w = bitcast<i32>(t680);
     // 963: mad r2.xy, cb0[19].x, cb4[21].zwzz, v5.xyxx
-    let t681 = vec4<f32>(0.0).xx * m.ext[21].zw + v5.xy;
+    let t681 = vec4<f32>(g.screen.z, sin(g.screen.z), cos(g.screen.z), 0.0).xx * m.ext[21].zw + v5.xy;
     r2.x = t681.x;
     r2i.y = bitcast<i32>(t681.y);
     // 964: sample_indexable(texture2d) r2.x, r2.xyxx, t13.xyzw, s14

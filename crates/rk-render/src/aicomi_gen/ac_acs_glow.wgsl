@@ -3326,10 +3326,10 @@ fn ac_acs_glow(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t702 = m.ext[18].y * r11.w + r11.z;
     r0i.z = bitcast<i32>(t702);
     // 1003: mad r3.x, cb0[19].x, cb4[18].x, v5.x
-    let t703 = vec4<f32>(0.0).x * m.ext[18].x + v5.x;
+    let t703 = vec4<f32>(g.screen.z, sin(g.screen.z), cos(g.screen.z), 0.0).x * m.ext[18].x + v5.x;
     r3i.x = bitcast<i32>(t703);
     // 1004: mad r3.y, cb0[19].x, cb4[17].x, v5.y
-    let t704 = vec4<f32>(0.0).x * m.ext[17].x + v5.y;
+    let t704 = vec4<f32>(g.screen.z, sin(g.screen.z), cos(g.screen.z), 0.0).x * m.ext[17].x + v5.y;
     r3i.y = bitcast<i32>(t704);
     // 1005: sample_indexable(texture2d) r1.w, r3.xyxx, t13.yzwx, s14
     let t705 = ac_sample(over7_tex, 11u, vec2<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y)), vec4<f32>(1.0)).x;

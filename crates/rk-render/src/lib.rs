@@ -440,6 +440,9 @@ pub struct Environment {
     /// The lamps each mesh takes, a bit each by their place in `lamps`,
     /// by its place in the draws; a mesh not listed takes them all.
     pub draw_lamps: Vec<u32>,
+    /// The time in seconds that AiComi's materials that move by themselves
+    /// are at (Unity's `_TimeParameters`).
+    pub clock: f32,
 }
 
 impl Default for Environment {
@@ -474,6 +477,7 @@ impl Default for Environment {
             map_light_intensity: 1.0,
             light_dim: 1.0,
             draw_lamps: Vec::new(),
+            clock: 0.0,
         }
     }
 }
@@ -1729,7 +1733,7 @@ impl Renderer {
                 env.ambient_probe
             },
             reflection: [env.reflection[0], env.reflection[1], env.reflection[2], 0.0],
-            screen: [width as f32, height as f32, 0.0, 0.0],
+            screen: [width as f32, height as f32, env.clock, 0.0],
             light_color: light_color_global(env),
             lamps: [[0.0; 4]; 24],
             lamp_info: [0.0; 4],
@@ -2354,7 +2358,7 @@ impl Renderer {
             let base = Globals {
                 view_proj: view_proj.to_cols_array(),
                 eye: [camera.eye.x, camera.eye.y, camera.eye.z, 1.0],
-                screen: [width as f32, height as f32, 0.0, 0.0],
+                screen: [width as f32, height as f32, env.clock, 0.0],
                 view: unity_view(camera).to_cols_array(),
                 ..main_base
             };

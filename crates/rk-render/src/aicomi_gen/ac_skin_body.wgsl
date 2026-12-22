@@ -482,7 +482,7 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r13.y = t84.y;
     r13.z = t84.z;
     // 192: mad r4.w, cb0[19].x, l(-2.00000003e-01), l(1.20000000e+01)
-    r4.w = vec4<f32>(0.0).x * -0.2 + 12.0;
+    r4.w = vec4<f32>(g.screen.z, sin(g.screen.z), cos(g.screen.z), 0.0).x * -0.2 + 12.0;
     // 193: mul r6.z, v2.y, cb2[5].y
     let t85 = v2.y * ac_world_to_object(1).y;
     r6i.z = bitcast<i32>(t85);
@@ -507,7 +507,7 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r14i.x = bitcast<i32>(t91.x);
     r14i.y = bitcast<i32>(t91.y);
     // 200: mul r14.w, cb0[19].x, l(-1.00000005e-03)
-    let t92 = vec4<f32>(0.0).x * -0.001;
+    let t92 = vec4<f32>(g.screen.z, sin(g.screen.z), cos(g.screen.z), 0.0).x * -0.001;
     r14i.w = bitcast<i32>(t92);
     // 201: mad r14.xy, r14.xyxx, l(-1.00000001e-01, -1.00000001e-01, 0.00000000e+00, 0.00000000e+00), r14.zwzz
     let t93 = vec2<f32>(bitcast<f32>(r14i.x), bitcast<f32>(r14i.y)) * vec2<f32>(-0.1, -0.1) + vec2<f32>(bitcast<f32>(r14i.z), bitcast<f32>(r14i.w));
@@ -4775,7 +4775,7 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r13.y = t78.y;
     r13.z = t78.z;
     // 187: mad r4.w, cb0[19].x, l(-2.00000003e-01), l(1.20000000e+01)
-    r4.w = vec4<f32>(0.0).x * -0.2 + 12.0;
+    r4.w = vec4<f32>(g.screen.z, sin(g.screen.z), cos(g.screen.z), 0.0).x * -0.2 + 12.0;
     // 188: mul r6.z, v2.y, cb1[5].y
     let t79 = v2.y * ac_world_to_object(1).y;
     r6i.z = bitcast<i32>(t79);
@@ -4799,7 +4799,7 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r14.x = t84.x;
     r14.y = t84.y;
     // 195: mul r14.w, cb0[19].x, l(-1.00000005e-03)
-    let t85 = vec4<f32>(0.0).x * -0.001;
+    let t85 = vec4<f32>(g.screen.z, sin(g.screen.z), cos(g.screen.z), 0.0).x * -0.001;
     r14i.w = bitcast<i32>(t85);
     // 196: mad r14.xy, r14.xyxx, l(-1.00000001e-01, -1.00000001e-01, 0.00000000e+00, 0.00000000e+00), r14.zwzz
     let t86 = r14.xy * vec2<f32>(-0.1, -0.1) + vec2<f32>(r14.z, bitcast<f32>(r14i.w));

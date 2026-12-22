@@ -2566,6 +2566,9 @@ pub struct Live {
     /// The scene's picture keeps its depth, which the grid is drawn
     /// behind.
     pub keep_depth: bool,
+    /// The seconds played since the stop, as last followed: what AiComi's
+    /// materials that move by themselves are at.
+    clock: f32,
     /// The map's moving objects play (the Play menu's Map objects).
     pub map_motion: bool,
     /// The camera was framed on a character once.
@@ -2653,6 +2656,7 @@ impl Live {
             grid: GridPass::new(&render_state.device),
             ghost_layer: None,
             keep_depth: false,
+            clock: 0.0,
             map_motion: true,
             framed: false,
             view_checked: true,
@@ -3401,6 +3405,7 @@ impl Live {
         clock: Clock,
         log: &mut Log,
     ) {
+        self.clock = clock.time;
         let wanted: Vec<(ObjectId, Recipe)> = scene
             .objects()
             .iter()
@@ -4895,6 +4900,7 @@ impl Live {
             ramp: self.actors.first().and_then(|a| a.chara.ramp.clone()),
             effects: Some(effects),
             camera_depth: self.keep_depth,
+            clock: self.clock,
             alpha_to_coverage: self.smooth_edges,
             ..Default::default()
         };

@@ -30,7 +30,8 @@ struct Globals {
     sh: array<vec4<f32>, 7>,
     // rgb: what the scene's reflection probe shows, HDR decoded
     reflection: vec4<f32>,
-    // _ScreenParams: xy the picture's width and height in pixels
+    // _ScreenParams: xy the picture's width and height in pixels; z the
+    // clock in seconds, for materials that move by themselves
     screen: vec4<f32>,
     // _LightColor0: the light's linear colour times its intensity; w is 0
     // for meshes the light does not reach

@@ -3227,7 +3227,7 @@ fn ac_acs_alpha_glow(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t685 = m.ext[21].y * bitcast<f32>(r0i.w) + r12.z;
     r0i.w = bitcast<i32>(t685);
     // 974: mad r3.yz, cb0[19].x, cb4[21].zzwz, v5.xxyx
-    let t686 = vec4<f32>(0.0).xx * m.ext[21].zw + v5.xy;
+    let t686 = vec4<f32>(g.screen.z, sin(g.screen.z), cos(g.screen.z), 0.0).xx * m.ext[21].zw + v5.xy;
     r3i.y = bitcast<i32>(t686.x);
     r3i.z = bitcast<i32>(t686.y);
     // 975: sample_indexable(texture2d) r3.y, r3.yzyy, t13.yxzw, s14
