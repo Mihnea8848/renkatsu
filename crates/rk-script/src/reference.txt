@@ -1302,7 +1302,7 @@ Lets the player choose, and gives the value of the choice.
     renpy.show_screen(name, arguments ...)
 Shows a screen, from Python. renpy.call_screen waits for its answer and gives it.
 
-== function renpy.hide_screen, renpy.get_screen, renpy.has_screen, renpy.current_screen, renpy.get_screen_variable, renpy.set_screen_variable, renpy.variant
+== function renpy.hide_screen, renpy.get_screen, renpy.has_screen, renpy.current_screen, renpy.get_screen_variable, renpy.set_screen_variable, renpy.get_widget_properties, renpy.variant
     renpy.hide_screen(name)
 Takes a screen away, or tells about the screens that show.
 

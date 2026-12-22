@@ -495,6 +495,7 @@ get_screen = _rk_screen.get_screen
 has_screen = _rk_screen.has_screen
 current_screen = _rk_screen.current_screen
 get_screen_variable = _rk_screen.get_screen_variable
+get_widget_properties = _rk_screen.get_widget_properties
 set_screen_variable = _rk_screen.set_screen_variable
 variant = _rk_screen.variant
 loadable = _rk_screen.loadable
@@ -1037,7 +1038,7 @@ class Character(object):
         # Text that came through `substitute` once is not to again.
         widgets = {
             "who": {"substitute": False, "style": "say_label"}, "what": {"substitute": False, "style": "say_dialogue"},
-            "window": {"style": "say_window"},
+            "window": {"style": "say_window"}, "namebox": {},
         }
         if interact and given.get("slow", True) and not given.get("all_at_once"):
             widgets["what"]["slow_cps"] = True

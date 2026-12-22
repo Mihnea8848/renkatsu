@@ -421,8 +421,15 @@ impl Chord {
 }
 
 /// A key's name as people write it.
-fn key_name(key: Key) -> &'static str {
+pub fn key_name(key: Key) -> &'static str {
     match key {
+        Key::Escape => "Esc",
+        Key::Period => ".",
+        Key::Slash => "/",
+        Key::OpenBracket => "[",
+        Key::CloseBracket => "]",
+        Key::Plus => "+",
+        Key::Minus => "-",
         Key::Backtick => "`",
         Key::Backslash => "\\",
         Key::Comma => ",",
