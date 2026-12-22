@@ -164,6 +164,21 @@ impl Registry {
         self.trie.add(&words, Entry::User(Arc::new(def)));
     }
 
+    /// How many of `words`, the first ones of a line, name its statement:
+    /// none for a line that someone says.
+    pub fn statement_words(&self, words: &[&str]) -> usize {
+        let mut trie = &self.trie;
+        let mut count = 0;
+        for (i, word) in words.iter().enumerate() {
+            let Some(inner) = trie.words.get(*word) else { break };
+            trie = inner;
+            if trie.default.is_some() {
+                count = i + 1;
+            }
+        }
+        count
+    }
+
     /// Finds the statement at the lexer's position, moving past its words.
     pub fn lookup(&self, l: &mut Lexer<'_>) -> Option<&Entry> {
         self.trie.lookup(l)

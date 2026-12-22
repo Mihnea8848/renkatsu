@@ -32,7 +32,7 @@ pub fn window_title(st: &State) -> String {
         "{} - {}{} - {APP}",
         st.project.file.name,
         st.project.open_scene_name(&st.doc.scene().name),
-        if st.dirty() { " *" } else { "" }
+        if st.unsaved() { " *" } else { "" }
     )
 }
 

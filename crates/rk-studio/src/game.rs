@@ -363,6 +363,10 @@ pub fn has_story(st: &mut State, now: f64) -> bool {
 
 /// Reads the project's story, or tells what is wrong with it.
 fn read(st: &mut State) -> Option<Script> {
+    // It plays as it is written now.
+    if !st.save_scripts(true) {
+        return None;
+    }
     let sources = match rk_script::remote::project_sources(&st.project.root) {
         Ok(sources) => sources,
         Err(e) => {
@@ -568,6 +572,7 @@ fn begin(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, here: boo
         open_card: st.anim.open.take(),
         camera: st.live.as_ref().map(|live| live.cam.clone()),
     };
+    st.show_viewport = true;
     st.renaming = None;
     st.content_renaming = None;
     st.pair_pick = None;

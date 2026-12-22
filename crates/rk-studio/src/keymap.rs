@@ -724,7 +724,7 @@ impl State {
         // Keys that edit the scene act where the scene is worked on: in
         // Content, Delete takes the file or folder chosen there, and the
         // rest do nothing.
-        let in_content = matches!(self.focus, Panel::Content | Panel::Console);
+        let in_content = matches!(self.focus, Panel::Content | Panel::Console | Panel::Story);
         let scene_edit = matches!(
             action,
             A::Copy
@@ -745,6 +745,14 @@ impl State {
                 self.run(Command::DeleteFiles(self.content_targets()));
             }
             return;
+        }
+        // What was typed there is undone in the text alone.
+        if self.focus == Panel::Story {
+            match action {
+                A::Save => return self.run(Command::SaveScript),
+                A::Undo | A::Redo => return,
+                _ => {}
+            }
         }
         match action {
             A::NewProject => self.ask(Command::NewProject, ctx),

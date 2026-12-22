@@ -17,6 +17,7 @@
 pub mod ast;
 pub mod blocks;
 pub mod gui;
+pub mod highlight;
 pub mod ids;
 pub mod lexer;
 pub mod lines;
@@ -39,6 +40,7 @@ use std::sync::Arc;
 
 pub use ast::{Ast, Node, NodeId, NodeKind};
 pub use blocks::Line;
+pub use highlight::{highlight, Token};
 pub use ids::StmtId;
 pub use lexer::{Lexer, PyExpr};
 pub use lint::ProjectNames;

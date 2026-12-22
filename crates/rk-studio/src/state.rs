@@ -218,7 +218,7 @@ pub enum Command {
     /// Hide the others and turn the camera to the selection; again, show
     /// what it hid.
     Isolate,
-    /// Save the scene and the project.
+    /// Save the scene, the scripts and the project.
     Save,
     /// Save a copy of the project under another name and work on that.
     SaveAs,
@@ -227,6 +227,10 @@ pub enum Command {
     OpenProject(Option<PathBuf>),
     /// Open another of the project's scenes, named relative to it.
     OpenScene(String),
+    /// Open one of the project's story files, named relative to it.
+    OpenScript(String),
+    /// Save the story file shown.
+    SaveScript,
     /// Make a new scene in the project and open it.
     NewScene,
     /// Add a template's content to the project, by its place in
@@ -271,6 +275,9 @@ pub enum FileOp {
     NewFolder(String),
     /// Make a new scene in this folder of scenes, and start naming it.
     NewScene(String),
+    /// Make a new story file in this folder of the story, and start naming
+    /// it.
+    NewScript(String),
     /// Make a folder beside the first of these, move them all into it,
     /// and start naming it.
     IntoNewFolder(Vec<String>),
@@ -602,6 +609,10 @@ pub struct State {
     pub bone_search: String,
     pub content_search: String,
     pub console_search: String,
+    /// The story files being written in the Story panel.
+    pub story: crate::editor::Story,
+    /// The viewport is asked to come forward.
+    pub show_viewport: bool,
     pub command_search: String,
     /// The project folder open in the Content panel, as an index into
     /// `project::FOLDERS`.
@@ -652,6 +663,14 @@ pub struct State {
     pub content_folded: HashSet<String>,
     /// Seconds per frame, smoothed, for the status bar.
     pub frame_time: f32,
+}
+
+/// Writes scripts with unsaved changes into a copy of their project.
+fn write_scripts(project: &Project, edits: &[(String, String)]) -> Result<()> {
+    for (rel, text) in edits {
+        std::fs::write(project.root.join(rel), text)?;
+    }
+    Ok(())
 }
 
 impl State {
@@ -1177,6 +1196,8 @@ impl State {
             bone_search: String::new(),
             content_search: String::new(),
             console_search: String::new(),
+            story: Default::default(),
+            show_viewport: false,
             command_search: String::new(),
             folder: 0,
             asset: None,
@@ -1460,6 +1481,19 @@ impl State {
             Command::Save => {
                 self.save();
             }
+            Command::SaveScript => {
+                if self.save_scripts(false) {
+                    self.say("Saved");
+                }
+            }
+            Command::OpenScript(rel) => match self.story.open(&self.project, &rel) {
+                Ok(()) => {
+                    self.story.asked = true;
+                    self.maximised = false;
+                    self.focus = crate::panels::Panel::Story;
+                }
+                Err(e) => self.log.error(format!("The script could not be opened: {e:#}")),
+            },
             Command::DeleteFiles(items) => {
                 let (scenes, rest): (Vec<String>, Vec<String>) =
                     items.into_iter().partition(|i| content::top(i) == project::SCENES);
@@ -1569,6 +1603,11 @@ impl State {
         }
     }
 
+    /// Whether the scene or a script has changes that are not saved.
+    pub fn unsaved(&self) -> bool {
+        self.dirty() || self.story.unsaved().next().is_some()
+    }
+
     /// Says in the status bar what was just done.
     pub fn say(&mut self, text: impl Into<String>) {
         self.said = Some(Said {
@@ -1602,9 +1641,25 @@ impl State {
             .collect()
     }
 
-    /// Saves the scene and the project. Returns whether it worked.
+    /// Saves the scripts with changes: all of them, or the one shown.
+    /// Returns whether it worked.
+    pub fn save_scripts(&mut self, all: bool) -> bool {
+        match self.story.save(&self.project, all) {
+            Ok(()) => true,
+            Err(e) => {
+                self.log.error(format!("The story could not be saved: {e:#}"));
+                false
+            }
+        }
+    }
+
+    /// Saves the scene, the scripts and the project. Returns whether it
+    /// worked.
     pub fn save(&mut self) -> bool {
         if self.project.is_none() || self.game.is_some() {
+            return false;
+        }
+        if !self.save_scripts(true) {
             return false;
         }
         match self.project.save_scene(self.doc.scene()) {
@@ -1652,7 +1707,10 @@ impl State {
     /// Goes on with something unless unsaved changes stand in the way,
     /// when the user is asked about them first.
     fn request(&mut self, after: After, ctx: &egui::Context) {
-        if self.dirty() && !self.scripted {
+        // The scripts stay as they are when only the scene changes.
+        let stays = matches!(after, After::OpenScene(_) | After::NewScene | After::AddTemplate(_));
+        let unsaved = if stays { self.dirty() } else { self.unsaved() };
+        if unsaved && !self.scripted {
             self.modal = Some(Modal::Unsaved(after));
         } else {
             self.proceed(after, ctx);
@@ -1866,6 +1924,7 @@ impl State {
         self.leave();
         self.focus_pending = None;
         self.project = project;
+        self.story.close();
         self.saved = scene.clone();
         self.doc = Document::new(scene);
         let eager = self.library.eager;
@@ -1996,8 +2055,10 @@ impl State {
     /// Saves a copy of the project in another folder and goes on there.
     pub fn save_as(&mut self, root: &Path, name: &str) -> Result<()> {
         let scene = self.doc.scene().clone();
+        let edits = self.story.edits();
         if self.scripted {
             let mut copy = self.project.copy_to(root, name)?;
+            write_scripts(&copy, &edits)?;
             copy.save_scene(&scene)?;
             self.saved_as(copy, scene);
             return Ok(());
@@ -2011,6 +2072,7 @@ impl State {
             move |p| {
                 p.step(&root.display().to_string());
                 let mut copy = project.copy_to(&root, &name)?;
+                write_scripts(&copy, &edits)?;
                 copy.save_scene(&scene)?;
                 Ok((copy, scene))
             },
@@ -2027,8 +2089,12 @@ impl State {
         self.log
             .info(format!("Saved {} in {}", copy.file.name, copy.root.display()));
         let selected = self.doc.selected;
+        let script = self.story.shown().map(str::to_owned);
         self.adopt(copy, scene);
         self.doc.selected = selected;
+        if let Some(Err(e)) = script.map(|rel| self.story.open(&self.project, &rel)) {
+            self.log.error(format!("{e:#}"));
+        }
     }
 
     /// A click on the update: installs it, again after it failed, and once
@@ -2729,6 +2795,7 @@ impl State {
             }
             FileOp::Delete(rel) => {
                 let used = self.doc.scene().uses(&rel);
+                self.story.forget(&self.project, &rel);
                 content::trash(&mut self.project, &rel).map(|()| {
                     let name = content::leaf(&rel);
                     self.log
@@ -2746,6 +2813,12 @@ impl State {
                 })
             }
             FileOp::NewScene(folder) => self.project.create_scene(&folder, "Scene").map(|rel| {
+                self.content_renaming = Some((rel.clone(), content::stem(&rel).to_owned()));
+                self.renaming_in_tree = false;
+                self.asset = Some(PathBuf::from(rel));
+                None
+            }),
+            FileOp::NewScript(folder) => crate::editor::create(&self.project, &folder).map(|rel| {
                 self.content_renaming = Some((rel.clone(), content::stem(&rel).to_owned()));
                 self.renaming_in_tree = false;
                 self.asset = Some(PathBuf::from(rel));
@@ -2828,6 +2901,7 @@ impl State {
         let to = |old: &str| moved.target(old);
         self.doc.retarget(&to);
         self.saved.retarget(&to);
+        self.story.follow(&to);
         let slashes = |p: &Path| p.to_string_lossy().replace('\\', "/");
         if let Some(new) = self.asset.as_deref().and_then(|a| to(&slashes(a))) {
             self.asset = Some(PathBuf::from(new));
