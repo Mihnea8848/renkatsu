@@ -204,12 +204,6 @@ fn ac_world_to_object(k: i32) -> vec4<f32> {
     return vec4<f32>(m.object[0][k], m.object[1][k], m.object[2][k], select(0.0, 1.0, k == 3));
 }
 
-// Columns of unity_ObjectToWorld. The programs read the last one only,
-// the object's place.
-fn ac_object_to_world(k: i32) -> vec4<f32> {
-    return select(vec4<f32>(0.0), vec4<f32>(m.line.xyz, 1.0), k == 3);
-}
-
 // The light's direction in the object's space, as AC/skin_head's vertex
 // program hands it over.
 fn ac_light_object() -> vec3<f32> {
@@ -235,44 +229,6 @@ fn ac_view_col(k: i32) -> vec4<f32> {
 
 fn ac_view_proj_col(k: i32) -> vec4<f32> {
     return g.view_proj[k];
-}
-
-// A material texture. An unbound one reads as the default its property
-// names; a bound one with its own wrap mode.
-fn ac_sample(t: texture_2d<f32>, slot: u32, uv: vec2<f32>, unbound: vec4<f32>) -> vec4<f32> {
-    if (((u32(m.p0.x) >> slot) & 1u) == 0u) {
-        return unbound;
-    }
-    if (((u32(m.p0.z) >> slot) & 1u) != 0u) {
-        return ac_sample_level(t, slot, uv, unbound, 0.0);
-    }
-    if (((u32(m.p0.y) >> slot) & 1u) != 0u) {
-        return textureSample(t, wrap_samp, uv);
-    }
-    return textureSample(t, samp, uv);
-}
-
-fn ac_sample_bias(t: texture_2d<f32>, slot: u32, uv: vec2<f32>, unbound: vec4<f32>, bias: f32) -> vec4<f32> {
-    if (((u32(m.p0.x) >> slot) & 1u) == 0u) {
-        return unbound;
-    }
-    if (((u32(m.p0.z) >> slot) & 1u) != 0u) {
-        return ac_sample_level(t, slot, uv, unbound, 0.0);
-    }
-    if (((u32(m.p0.y) >> slot) & 1u) != 0u) {
-        return textureSampleBias(t, wrap_samp, uv, bias);
-    }
-    return textureSampleBias(t, samp, uv, bias);
-}
-
-fn ac_sample_level(t: texture_2d<f32>, slot: u32, uv: vec2<f32>, unbound: vec4<f32>, level: f32) -> vec4<f32> {
-    if (((u32(m.p0.x) >> slot) & 1u) == 0u) {
-        return unbound;
-    }
-    if (((u32(m.p0.y) >> slot) & 1u) != 0u) {
-        return textureSampleLevel(t, wrap_samp, uv, level);
-    }
-    return textureSampleLevel(t, samp, uv, level);
 }
 
 // How far a line reaches with distance: the clip w, at most 0.35.

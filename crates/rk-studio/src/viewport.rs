@@ -16,7 +16,7 @@ use crate::camera::{Focus, RightDrag, View};
 use crate::design::Overlays;
 use crate::keymap::Action;
 use crate::kinds::Kind;
-use crate::modes::{actions, pipeline_missing, Pipeline, LATER, MODES, PIPELINES, TOOLS};
+use crate::modes::{actions, pipeline, pipeline_missing, Pipeline, LATER, MODES, PIPELINES, TOOLS};
 use crate::panels::{dragged_over, dropped, DragCard};
 use crate::scene::ObjectId;
 use crate::state::{Command, Look, Rail, State};
@@ -966,18 +966,23 @@ fn view_items(ui: &mut Ui, k: &Look, st: &mut State) {
         }
     });
     // The rendering pipeline, by its abbreviation: the bar has little room.
-    let active = &PIPELINES[0];
+    let active = pipeline(st.doc.scene().look);
     let resp = flat_button(ui, k, Some(icon::STACK), active.short, true, false)
         .on_hover_text(format!("Rendering pipeline: {}", active.name));
     egui::Popup::menu(&resp).show(|ui| {
         for pipeline in &PIPELINES {
-            let text = format!("{} ({})", pipeline.name, pipeline.short);
             let on = pipeline.short == active.short;
             let item = ui
-                .add_enabled_ui(pipeline.available, |ui| widgets::check_item(ui, k, on, &text, ""))
+                .add_enabled_ui(pipeline.look.is_some(), |ui| {
+                    widgets::check_item(ui, k, on, pipeline.tool, "")
+                })
                 .inner
+                .on_hover_text(pipeline.name)
                 .on_disabled_hover_text(pipeline_missing(pipeline));
             if item.clicked() {
+                if let Some(look) = pipeline.look {
+                    st.doc.set_look(look);
+                }
                 ui.close();
             }
         }
@@ -1332,7 +1337,12 @@ fn palette(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
             );
             let id = ui.id().with(("tool", st.mode, index));
             if let Some(pipeline) = PIPELINES.iter().find(|p| p.tool == *name) {
-                pipeline_row(ui, k, row, id, g, pipeline);
+                let on = pipeline.look == Some(st.doc.scene().look);
+                if pipeline_row(ui, k, row, id, g, pipeline, on) {
+                    if let Some(look) = pipeline.look {
+                        st.doc.set_look(look);
+                    }
+                }
             } else {
                 if matches!(*name, "Auto key" | "Onion skin" | "Motion trail") {
                     // The same switches as the Timeline's bar has.
@@ -1986,11 +1996,15 @@ fn palette_tool(st: &mut State, name: &str, index: usize) {
 
 /// A rendering pipeline among a mode's tools: the one in use carries a
 /// check mark, and one that does not exist yet is greyed and says so.
-fn pipeline_row(ui: &mut Ui, k: &Look, row: Rect, id: egui::Id, g: &str, pipeline: &Pipeline) {
+/// Whether it was clicked.
+fn pipeline_row(ui: &mut Ui, k: &Look, row: Rect, id: egui::Id, g: &str, pipeline: &Pipeline, on: bool) -> bool {
     let at = Pos2::new(row.right() - 14.0, row.center().y);
-    if pipeline.available {
-        widgets::tool_row(ui, k, row, id, g, pipeline.tool, false).on_hover_text(pipeline.name);
-        glyph(ui.painter(), k, at, icon::CHECK, 12.0, k.t.select_bright);
+    if pipeline.look.is_some() {
+        let resp = widgets::tool_row(ui, k, row, id, g, pipeline.tool, false).on_hover_text(pipeline.name);
+        if on {
+            glyph(ui.painter(), k, at, icon::CHECK, 12.0, k.t.select_bright);
+        }
+        resp.clicked()
     } else {
         ui.interact(row, id, Sense::hover())
             .on_hover_text(pipeline_missing(pipeline));
@@ -1998,6 +2012,7 @@ fn pipeline_row(ui: &mut Ui, k: &Look, row: Rect, id: egui::Id, g: &str, pipelin
         let p = ui.painter();
         glyph(p, k, Pos2::new(row.left() + 16.0, row.center().y), g, 16.0, faint);
         widgets::label(p, k, Pos2::new(row.left() + 32.0, row.center().y), pipeline.tool, faint);
+        false
     }
 }
 

@@ -1059,6 +1059,25 @@ mod tests {
     }
 
     #[test]
+    fn a_scene_keeps_its_rendering_pipeline_and_an_older_one_has_koikatsus() {
+        use crate::scene::Look;
+        let home = scratch("look");
+        let root = home.join("P");
+        let mut project = Project::create(&root, "P").unwrap();
+        let mut scene = Scene::new();
+        project.save_scene(&scene).unwrap();
+        let path = root.join(&project.file.scene);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("look"));
+        let read = project.read_scene_at(&project.file.scene.clone()).unwrap();
+        assert_eq!(read.look, Look::Krp);
+        scene.look = Look::Arp;
+        project.save_scene(&scene).unwrap();
+        let read = project.read_scene_at(&project.file.scene.clone()).unwrap();
+        assert_eq!(read.look, Look::Arp);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
     fn an_older_toml_scene_moves_to_rkscene_when_saved() {
         let home = scratch("old-scene-file");
         let root = home.join("P");

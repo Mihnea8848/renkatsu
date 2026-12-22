@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use rk_card::Card;
 use rk_chara::BuildOptions;
 use rk_render::shadow::ShadowSettings;
-use rk_render::{bounds, save_png, Camera, Environment, Renderer, StudioEffects};
+use rk_render::{bounds, save_png, Camera, Environment, Pipeline, Renderer, StudioEffects};
 use rk_vfs::Game;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -77,6 +77,9 @@ pub struct Args<'a> {
     pub light: Option<&'a str>,
     /// The strength of the character's own light.
     pub light_intensity: Option<f32>,
+    /// The rendering pipeline by its short name; `None` is the one of the
+    /// card's own game.
+    pub pipeline: Option<&'a str>,
     /// Lamps as `lamp` reads them.
     pub lamps: &'a [String],
     /// A file of other lights to draw the same moment under.
@@ -88,6 +91,13 @@ impl Args<'_> {
     pub(crate) fn lit(&self) -> Result<Environment> {
         let defaults = Environment::default();
         Ok(Environment {
+            pipeline: match self.pipeline {
+                Some("arp") => Pipeline::Arp,
+                Some("krp") => Pipeline::Krp,
+                Some(other) => anyhow::bail!("pipeline `{other}`: expected krp or arp"),
+                None if crate::aicomi::is_card(self.card) => Pipeline::Arp,
+                None => Pipeline::Krp,
+            },
             light_dir: self.light.map(point).transpose()?,
             light_intensity: self.light_intensity.unwrap_or(defaults.light_intensity),
             lamps: (0..)

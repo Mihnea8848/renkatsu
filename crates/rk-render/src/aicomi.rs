@@ -148,11 +148,29 @@ pub fn depth_offset(id: u32, line: bool) -> (i32, f32) {
     }
 }
 
+/// The ambient light of AiComi's character maker (Trilight at 1.3, sky
+/// (0.251, 0.360, 0.502), equator 0.49, ground (0.502, 0.347, 0.251)), as the
+/// running game hands it to shaders: its probe from a capture, through
+/// `modshader::sh_constants`.
+pub const MAKER_AMBIENT: [[f32; 4]; 7] = [
+    [0.0, -0.04479601, 0.0, 0.17740741],
+    [0.0, 0.002058128, 0.0, 0.16547192],
+    [0.0, 0.04479601, 0.0, 0.17740743],
+    [0.0, 0.0, 0.011146367, 0.0],
+    [0.0, 0.0, 0.015985083, 0.0],
+    [0.0, 0.0, 0.011146367, 0.0],
+    [0.011146376, 0.015985094, 0.011146376, 1.0],
+];
+
 /// What the renderer's own module has in place of AiComi's programs, which
 /// are long: each is compiled in a module of its own when a material needs
 /// it (`source`).
 pub const STUB_WGSL: &str = "
 const AC_FIRST: u32 = 96u;
+const ARP: bool = false;
+fn arp_lit(i: VsOut, front: bool, surface: vec4<f32>) -> vec4<f32> {
+    return surface;
+}
 fn ac_forward(i: VsOut, front: bool) -> vec4<f32> {
     return vec4<f32>(0.0);
 }
@@ -170,6 +188,201 @@ fn ac_line_vertex(v: VsIn) -> vec3<f32> {
 /// The pixel program of a shader number and the `ac_forward` that runs it.
 pub fn source(id: u32) -> Option<&'static str> {
     SOURCES.iter().find(|(n, _)| *n == id).map(|(_, s)| *s)
+}
+
+/// The AiComi program that lights a Koikatsu material under ARP, by the kind
+/// of surface; `None` for what keeps its own shader. Those are the lenses of
+/// glasses, the censor and the plain colour, which take no character
+/// lighting, and mod shaders with a lighting model of their own.
+pub fn lights(mat: Option<&MaterialInst>, uniform: &MaterialUniform) -> Option<u32> {
+    let [kind, _, item, _] = uniform.info;
+    // AiComi's own materials that no program is ported for, as its tears.
+    let aicomi = mat.is_some_and(|m| m.shader.starts_with("AC/") || m.shader.starts_with("Custom/"));
+    if aicomi || item >= crate::modshader::ModShader::IblAlpha as u32 {
+        return None;
+    }
+    let is = |k: Kind| kind == k as u32;
+    if is(Kind::Skin) {
+        // The head too: AC/skin_head turns its normals in the space of
+        // AiComi's head, and one program keeps the neck without a seam.
+        Some(96)
+    } else if is(Kind::Hair) {
+        Some(99)
+    } else if is(Kind::Eye) {
+        Some(101)
+    } else if is(Kind::Overlay) {
+        // The whites share their shader with the brows and lashes.
+        let white = mat.is_some_and(|m| m.name.to_lowercase().contains("sirome"));
+        Some(if white { 101 } else { 102 })
+    } else {
+        use crate::material::ItemShader::{Color, Glasses, Mosaic};
+        let own = [Glasses, Mosaic, Color].iter().any(|&s| item == s as u32);
+        (!own).then_some(98)
+    }
+}
+
+/// Whether what a program draws casts no shadow. AiComi turns casting off on
+/// the renderers of its eyes, brows and lashes; Koikatsu's stand in front of
+/// the face with it on, and would shade the cheeks.
+pub fn casts_none(id: u32) -> bool {
+    matches!(id, 101 | 102)
+}
+
+/// What a Koikatsu material hands an AiComi program for its own: values of
+/// properties and what textures read as, in WGSL. Everything else has the
+/// default of AiComi's shader. The settings no code of the game sets are the
+/// ones most of the default character's materials carry.
+struct Glue {
+    values: &'static [(&'static str, &'static str)],
+    /// The arms of a switch over texture slots.
+    textures: &'static str,
+}
+
+/// AiComi's shadow depth as its preset characters have it; Koikatsu cards
+/// save none.
+const SHADOW_POWER: (&str, &str) = ("_Shadow_power", "0.538979053");
+const SHADOW_SETTING: (&str, &str) = ("_ShadowSetting", "vec4<f32>(1.0, 0.5, 0.6, 0.2)");
+
+fn glue(id: u32) -> Glue {
+    match id {
+        96 => Glue {
+            values: &[
+                SHADOW_POWER,
+                ("_ShadowSetting", "vec4<f32>(1.0, 0.5, 0.5, 0.75)"),
+                ("_shadowextend", "0.5"),
+                // The edge tint of the body material itself: most presets
+                // carry a stronger red, too red on Koikatsu's skin.
+                ("_Shadow_color", "vec4<f32>(1.0, 0.184475, 0.184475, 0.596078455)"),
+                ("_Dent_shadow", "0.0"),
+                ("_Dent_power", "0.0"),
+                // Koikatsu's highlight comes with the colour.
+                ("_High_light_power", "0.0"),
+            ],
+            textures: "case 0u: { return vec4<f32>(arp_color, 1.0); }
+        case 1u: { return vec4<f32>(arp.painted, 0.0, 0.0, 0.0); }
+        case 4u: { return vec4<f32>(0.5, 0.5, 1.0, 1.0); }",
+        },
+        98 => Glue {
+            values: &[
+                // The rim's strength, which Koikatsu's materials set too.
+                ("_Shadow_power", "mix(0.538979053, arp.rim.x, arp.rim.y)"),
+                SHADOW_SETTING,
+                ("_shadowextend", "0.0"),
+                ("_sss_Intensity", "1.0"),
+                ("_Matcaponoff", "0.0"),
+                ("_AlphaLine", "0.0"),
+                ("_AlphaClip", "0.0"),
+                ("_LineWidthS", "0.0"),
+                ("_Color_Cuvature", "vec4<f32>(1.0, 1.0, 1.0, 0.0)"),
+            ],
+            textures: "case 0u: { return vec4<f32>(arp_color, 1.0); }
+        case 2u: { return vec4<f32>(0.0, arp.painted, 0.0, 0.0); }
+        case 4u: { return vec4<f32>(0.5, 0.5, 1.0, 1.0); }",
+        },
+        99 => Glue {
+            values: &[
+                SHADOW_POWER,
+                SHADOW_SETTING,
+                ("_shadowextend", "0.0"),
+                ("_Main_color", "vec4<f32>(arp_color, 1.0)"),
+                ("_Shadow_color", "vec4<f32>(arp_shade_tint(arp_color), 1.0)"),
+                // Koikatsu adds its gloss to the hair's colour.
+                ("_Highlight_color", "vec4<f32>(arp_color + 1.0, 1.0)"),
+                ("_Intensity1", "3.25"),
+                ("_Intensity2", "1.3"),
+            ],
+            textures: "case 0u: { return vec4<f32>(0.0, arp.painted, 0.0, 0.0); }
+        case 1u, 2u: { return vec4<f32>(0.0); }
+        case 3u: { return vec4<f32>(arp.gloss); }",
+        },
+        101 => Glue {
+            values: &[
+                SHADOW_POWER,
+                // The colour with every mask empty.
+                ("_Eye_white_color_01", "vec4<f32>(arp_color, 1.0)"),
+                ("_multiply", "vec3<f32>(0.0)"),
+                ("_multiply2", "vec3<f32>(1.0)"),
+                ("_ViewDir", "0.5"),
+            ],
+            textures: "case 99u: { return vec4<f32>(0.0); }",
+        },
+        _ => Glue {
+            values: &[SHADOW_POWER, ("_eyebrow_color01", "vec4<f32>(arp_color, 1.0)")],
+            textures: "case 0u: { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }",
+        },
+    }
+}
+
+/// An AiComi program as the lighting of Koikatsu materials, with the part of
+/// aicomi_kk.wgsl that belongs to it. The program's reads of its material
+/// become the variables `arp_mN`, one for each vector of UnityPerMaterial.
+pub fn kk_source(id: u32) -> Option<String> {
+    const EXTRA: [&str; 7] = ["color1", "color2", "color3", "shadow", "over1", "over2", "over3"];
+    let layout = LAYOUTS.iter().find(|l| l.id == id)?;
+    let glue = glue(id);
+    let mut program = source(id)?.to_owned();
+    let mut vars = String::new();
+    let mut sets = String::new();
+    for k in 0..EXT + EXTRA.len() {
+        let read = match k.checked_sub(EXT) {
+            None => format!("m.ext[{k}]"),
+            Some(x) => format!("m.{}", EXTRA[x]),
+        };
+        if !program.contains(&read) {
+            continue;
+        }
+        program = program.replace(&read, &format!("arp_m{k}"));
+        let mut start = [0.0f32; 4];
+        for &(name, at, c, width, colour, default) in layout.props.iter().filter(|p| p.1 as usize == k) {
+            // The table has a few numbers as whole vectors.
+            let c = c as usize;
+            let width = if c + width as usize > 4 { 1 } else { width as usize };
+            if let Some((_, set)) = glue.values.iter().find(|(n, _)| *n == name) {
+                let width = if set.starts_with("vec") { width } else { 1 };
+                let part = &"xyzw"[c..c + width];
+                sets += &if width == 4 {
+                    format!("    arp_m{at} = {set};\n")
+                } else if width == 1 {
+                    format!("    arp_m{at}.{part} = {set};\n")
+                } else {
+                    // WGSL sets no part of a vector but one number.
+                    (0..width)
+                        .map(|n| {
+                            let (to, from) = (&part[n..=n], &"xyzw"[n..=n]);
+                            format!("    arp_m{at}.{to} = ({set}).{from};\n")
+                        })
+                        .collect()
+                };
+                continue;
+            }
+            let v = if name.ends_with("_ST") {
+                [1.0, 1.0, 0.0, 0.0]
+            } else if colour {
+                linear(default)
+            } else {
+                default
+            };
+            start[c..c + width].copy_from_slice(&v[..width]);
+        }
+        let [x, y, z, w] = start;
+        vars += &format!("var<private> arp_m{k}: vec4<f32> = vec4<f32>({x:?}, {y:?}, {z:?}, {w:?});\n");
+    }
+    let own = format!(
+        "
+{vars}
+fn arp_material() {{
+{sets}}}
+
+fn arp_texture(slot: u32, unbound: vec4<f32>) -> vec4<f32> {{
+    switch slot {{
+        {}
+        default: {{ return unbound; }}
+    }}
+}}
+",
+        glue.textures
+    );
+    Some(format!("{}{own}{program}", include_str!("aicomi_kk.wgsl")))
 }
 
 /// Sets vector `k` of UnityPerMaterial in the uniform: the first 24 are in

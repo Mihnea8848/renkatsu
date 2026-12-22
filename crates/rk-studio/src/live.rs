@@ -4848,6 +4848,7 @@ impl Live {
         let mut effects = scene_effects(scene, self.filters.as_ref(), self.map_look(scene));
         effects.backdrop = (!map).then_some(background);
         let mut env = Environment {
+            pipeline: scene.look.pipeline(),
             ramp: self.actors.first().and_then(|a| a.chara.ramp.clone()),
             effects: Some(effects),
             camera_depth: self.keep_depth,

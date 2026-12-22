@@ -1420,12 +1420,40 @@ impl SceneSound {
     }
 }
 
+/// The rendering pipeline a scene is drawn with, all its characters alike
+/// whichever game they come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Look {
+    /// Koikatsu's.
+    #[default]
+    Krp,
+    /// AiComi's.
+    Arp,
+}
+
+impl Look {
+    pub fn is_default(&self) -> bool {
+        *self == Look::default()
+    }
+
+    /// The same for the renderer.
+    pub fn pipeline(self) -> rk_render::Pipeline {
+        match self {
+            Look::Krp => rk_render::Pipeline::Krp,
+            Look::Arp => rk_render::Pipeline::Arp,
+        }
+    }
+}
+
 /// A scene: its name and its objects. Siblings keep the order they have
 /// in the list.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Scene {
     pub name: String,
     next_id: u64,
+    #[serde(default, skip_serializing_if = "Look::is_default")]
+    pub look: Look,
     #[serde(default)]
     objects: Vec<Object>,
     /// The light groups characters can be put in, besides the one every
@@ -1448,6 +1476,7 @@ impl Scene {
         Scene {
             name: "Untitled scene".to_owned(),
             next_id: 1,
+            look: Look::default(),
             objects: Vec::new(),
             light_groups: Vec::new(),
             sound: SceneSound::default(),
@@ -3055,6 +3084,17 @@ impl Document {
         }
         self.gesture = held;
         self.scene.sound = sound;
+        true
+    }
+
+    /// Draws the scene with another rendering pipeline, as a step of its own.
+    pub fn set_look(&mut self, look: Look) -> bool {
+        if self.scene.look == look {
+            return false;
+        }
+        self.end_gesture();
+        self.checkpoint();
+        self.scene.look = look;
         true
     }
 

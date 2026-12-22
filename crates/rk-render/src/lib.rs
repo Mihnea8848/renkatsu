@@ -46,6 +46,17 @@ const TOON_WGSL: &str = concat!(
     include_str!("modshader.wgsl")
 );
 
+/// The module of a pass that runs an AiComi program: on AiComi's own material
+/// (`ac`), or lighting a Koikatsu one (`arp`). `None` for the shared module.
+fn module_source((ac, arp): (u32, u32)) -> Option<String> {
+    let engine = include_str!("aicomi.wgsl");
+    if arp != 0 {
+        return Some(format!("{TOON_WGSL}{engine}{}", aicomi::kk_source(arp)?));
+    }
+    let own = include_str!("aicomi_own.wgsl");
+    Some(format!("{TOON_WGSL}{engine}{own}{}", aicomi::source(ac)?))
+}
+
 /// The game renders in linear colour space: shaders write linear values,
 /// blending happens on them, and the target stores them as sRGB.
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -351,9 +362,22 @@ struct ShadowUniform {
     params: [f32; 4],
 }
 
+/// A rendering pipeline: how all characters of a scene are lit, whichever
+/// game they come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Pipeline {
+    /// KRP: Koikatsu's picture. AiComi's characters keep their own shaders.
+    #[default]
+    Krp,
+    /// ARP: AiComi's lighting, on Koikatsu's characters too.
+    Arp,
+}
+
 /// Scene-wide shading settings. The defaults are the game's own.
 #[derive(Debug, Clone)]
 pub struct Environment {
+    /// How every character of the scene is lit.
+    pub pipeline: Pipeline,
     /// Light amount to brightness. `None` gives a hard light/shadow edge.
     pub ramp: Option<Arc<Image>>,
     /// Colour of shadows across the scene.
@@ -420,6 +444,7 @@ pub struct Environment {
 impl Default for Environment {
     fn default() -> Self {
         Self {
+            pipeline: Pipeline::default(),
             ramp: None,
             shadow_color: [0.5, 0.5, 0.5],
             shadow_depth: 0.26,
@@ -457,7 +482,7 @@ pub struct Renderer {
     queue: wgpu::Queue,
     shader: wgpu::ShaderModule,
     /// The modules of AiComi's shaders, by shader number.
-    ac_shaders: HashMap<u32, wgpu::ShaderModule>,
+    ac_shaders: HashMap<(u32, u32), wgpu::ShaderModule>,
     layout: wgpu::PipelineLayout,
     /// One pipeline per combination of draw settings in use.
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
@@ -765,9 +790,20 @@ struct PipelineKey {
     covered: bool,
     /// The AiComi shader the pass runs, by its number; 0 for every other.
     ac: u32,
+    /// The AiComi shader that lights a Koikatsu material under ARP; 0 for
+    /// none.
+    arp: u32,
 }
 
 impl PipelineKey {
+    /// The same pass lit by an AiComi program under ARP.
+    fn lit_by(self, arp: Option<u32>) -> Self {
+        Self {
+            arp: arp.unwrap_or(0),
+            ..self
+        }
+    }
+
     fn surface(desc: &MaterialDesc, hdr: bool, covered: bool) -> Self {
         Self {
             hdr,
@@ -787,6 +823,7 @@ impl PipelineKey {
             } else {
                 0
             },
+            arp: 0,
         }
     }
 
@@ -802,6 +839,7 @@ impl PipelineKey {
             depth_only: true,
             nearer: false,
             ac: 0,
+            arp: 0,
         }
     }
 
@@ -826,6 +864,7 @@ impl PipelineKey {
             } else {
                 0
             },
+            arp: 0,
         }
     }
 }
@@ -1238,7 +1277,7 @@ impl Renderer {
 
     fn make_pipeline(&self, key: PipelineKey) -> wgpu::RenderPipeline {
         let (vs, fs, constants) = key.entry_points();
-        let module = self.ac_shaders.get(&key.ac).unwrap_or(&self.shader);
+        let module = self.ac_shaders.get(&(key.ac, key.arp)).unwrap_or(&self.shader);
         let face = match key.stencil {
             Stencil::None => wgpu::StencilFaceState::IGNORE,
             Stencil::Write => wgpu::StencilFaceState {
@@ -1630,7 +1669,13 @@ impl Renderer {
             // A colour, which Unity hands to shaders linearised.
             ambient_light: material::linear([env.ambient_light[0], env.ambient_light[1], env.ambient_light[2], 1.0]),
             shadow: [0.0; 4],
-            sh: env.ambient_probe,
+            // The scene has one ambient light for all; ARP has AiComi's where
+            // there is none, as in CharaStudio's scenes.
+            sh: if env.pipeline == Pipeline::Arp && env.ambient_probe == [[0.0; 4]; 7] {
+                aicomi::MAKER_AMBIENT
+            } else {
+                env.ambient_probe
+            },
             reflection: [env.reflection[0], env.reflection[1], env.reflection[2], 0.0],
             screen: [width as f32, height as f32, 0.0, 0.0],
             light_color: light_color_global(env),
@@ -1910,6 +1955,9 @@ impl Renderer {
                     continue;
                 }
                 let mut desc = MaterialDesc::new(d.renderer.materials.get(mi));
+                let arp = (env.pipeline == Pipeline::Arp)
+                    .then(|| aicomi::lights(d.renderer.materials.get(mi), &desc.uniform))
+                    .flatten();
                 desc.uniform.info[3] = shadow::receives(d.renderer.receive_shadows, desc.queue) as u32;
                 // The censor reads where the object itself is
                 // (`unity_ObjectToWorld`), which is a draw's own, not the
@@ -1921,9 +1969,9 @@ impl Renderer {
                     };
                     desc.uniform.ext[1] = [at.x, at.y, at.z, 0.0];
                 }
-                // AiComi's skin backlight reads the pixel in the object's
-                // own space.
-                if desc.uniform.info[0] == material::Kind::Skin as u32 || desc.uniform.info[2] >= aicomi::FIRST {
+                // AiComi's programs read the pixel in the object's own space.
+                let aicomi = desc.uniform.info[2] >= aicomi::FIRST || arp.is_some();
+                if aicomi {
                     let rows = d.object.inverse().transpose();
                     desc.uniform.object = [rows.x_axis.to_array(), rows.y_axis.to_array(), rows.z_axis.to_array()];
                 }
@@ -1934,13 +1982,18 @@ impl Renderer {
                 receives |= desc.uniform.info[3] != 0 && d.renderer.cast_shadows != ShadowCasting::ShadowsOnly;
                 // URP's see-through queues take shadows too (the renderers'
                 // `m_ShadowTransparentReceive`).
-                let aicomi = desc.uniform.info[2] >= aicomi::FIRST;
                 if aicomi {
                     desc.uniform.info[3] = d.renderer.receive_shadows as u32;
                 }
                 let bind = binds.len();
                 binds.push(self.material_bind_group(&desc));
-                let role = shadow::role(d.renderer.cast_shadows, desc.shadow, desc.queue);
+                let mut role = shadow::role(d.renderer.cast_shadows, desc.shadow, desc.queue);
+                // Koikatsu's hidden stand-in for the head reaches past the face
+                // at the eyes and would smudge the cheeks in AiComi's
+                // shading. The face itself casts too.
+                if arp.is_some_and(aicomi::casts_none) || (arp.is_some() && shadow_only) {
+                    role.shadow_map = None;
+                }
                 if (cast && role.shadow_map.is_some())
                     || ((cast || depth_wanted) && role.depth.is_some())
                     || outlined(draw_index)
@@ -1965,8 +2018,8 @@ impl Renderer {
                     queue: desc.queue,
                     outline: desc.outline,
                     prepass: desc.prepass,
-                    surface_key: PipelineKey::surface(&desc, hdr, covered),
-                    outline_key: PipelineKey::outline(&desc, hdr, covered),
+                    surface_key: PipelineKey::surface(&desc, hdr, covered).lit_by(arp),
+                    outline_key: PipelineKey::outline(&desc, hdr, covered).lit_by(arp),
                     stencil_ref: desc.stencil_ref as u32,
                     bind,
                     light: env.draw_lights.get(draw_index).copied().unwrap_or_default(),
@@ -2003,16 +2056,15 @@ impl Renderer {
                 Pass::Depth => PipelineKey::prepass(hdr, covered),
             };
             if !self.pipelines.contains_key(&key) {
-                // An AiComi shader has a module of its own, made when a
+                // An AiComi program has a module of its own, made when a
                 // material first needs it.
-                if let Some(source) = aicomi::source(key.ac).filter(|_| !self.ac_shaders.contains_key(&key.ac)) {
+                let own = (key.ac, key.arp);
+                if let Some(source) = module_source(own).filter(|_| !self.ac_shaders.contains_key(&own)) {
                     let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
                         label: Some("aicomi"),
-                        source: wgpu::ShaderSource::Wgsl(
-                            format!("{TOON_WGSL}{}{source}", include_str!("aicomi.wgsl")).into(),
-                        ),
+                        source: wgpu::ShaderSource::Wgsl(source.into()),
                     });
-                    self.ac_shaders.insert(key.ac, module);
+                    self.ac_shaders.insert(own, module);
                 }
                 let pipeline = self.make_pipeline(key);
                 self.pipelines.insert(key, pipeline);
@@ -3313,16 +3365,20 @@ mod tests {
 
     #[test]
     fn aicomi_shaders_are_valid_wgsl() {
-        for id in aicomi::FIRST..aicomi::FIRST + 16 {
-            let Some(source) = aicomi::source(id) else { continue };
-            let text = format!("{TOON_WGSL}{}{source}", include_str!("aicomi.wgsl"));
-            let module = wgpu::naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("shader {id}: {e}"));
+        let own = (aicomi::FIRST..aicomi::FIRST + 16).map(|id| (id, 0));
+        let koikatsu = [96, 98, 99, 101, 102].map(|id| (0, id));
+        for id in own.chain(koikatsu) {
+            let Some(text) = module_source(id) else {
+                assert_eq!(id.1, 0, "{id:?}");
+                continue;
+            };
+            let module = wgpu::naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("shader {id:?}: {e}"));
             wgpu::naga::valid::Validator::new(
                 wgpu::naga::valid::ValidationFlags::all(),
                 wgpu::naga::valid::Capabilities::empty(),
             )
             .validate(&module)
-            .unwrap_or_else(|e| panic!("shader {id}: {e:?}"));
+            .unwrap_or_else(|e| panic!("shader {id:?}: {e:?}"));
         }
     }
 
@@ -3349,6 +3405,7 @@ mod tests {
             nearer: false,
             covered,
             ac: 0,
+            arp: 0,
         };
         for covered in [false, true] {
             for key in [

@@ -74,6 +74,9 @@ fn xk_saturation(c: vec3<f32>) -> vec3<f32> {
 
 // _LightColor0 * 0.6 + _CustomAmbient.
 fn xk_light() -> vec3<f32> {
+    if (ARP) {
+        return vec3<f32>(1.0);
+    }
     return g.light_color.rgb * 0.600000024 + m.ext[1].rgb;
 }
 
@@ -87,9 +90,20 @@ fn xk_ramp(x: f32) -> f32 {
     return textureSample(ramp_tex, ramp_samp, vec2<f32>(x) * m.ext[15].xy + m.ext[15].zw).r;
 }
 
+// The same as the light's own ramp, which ARP leaves to AiComi's program.
+fn xk_lit_ramp(x: f32) -> f32 {
+    if (ARP) {
+        return 1.0;
+    }
+    return xk_ramp(x);
+}
+
 // _AnotherRamp (over2_tex), white without one. The lookup stops at the
 // outermost texels, as a clamped texture does.
 fn xk_another_ramp(x: f32) -> f32 {
+    if (ARP) {
+        return 1.0;
+    }
     let half = 0.5 / vec2<f32>(textureDimensions(over2_tex));
     let uv = clamp(vec2<f32>(x) * m.ext[14].xy + m.ext[14].zw, half, 1.0 - half);
     return select(1.0, textureSample(over2_tex, samp, uv).r, has(HAS_OVER2));
@@ -151,6 +165,9 @@ fn xk_blend_normals(a: vec2<f32>, d: vec2<f32>, scale: f32, detail_scale: f32) -
 // unless _AdjustBackfaceNormals is on.
 fn xk_to_world(i: VsOut, t: vec3<f32>, front: bool) -> vec3<f32> {
     let n = normalize(t.x * i.tangent + t.y * i.bitangent + t.z * i.normal);
+    if (ARP) {
+        arp.n = n;
+    }
     return select(n, -n, floor(m.ext[7].w) != 0.0 && !front);
 }
 
@@ -198,7 +215,7 @@ fn xk_rim(n: vec3<f32>, view: vec3<f32>, front: bool, base: vec3<f32>, least: f3
     let f = clamp(pow(max(1.0 - max(dot(n, turned), least), 0.0), m.ext[6].x) * m.ext[6].y, 0.0, 1.0);
     var o: XkRim;
     o.color = xk_saturation((1.0 - f) * base + f * m.ext[2].rgb);
-    o.amount = select(0.0, f * m.ext[2].a, m.ext[5].y != 0.0);
+    o.amount = RIM * select(0.0, f * m.ext[2].a, m.ext[5].y != 0.0);
     return o;
 }
 
@@ -244,7 +261,12 @@ fn xk_emission_at(uv: vec2<f32>, rgb: vec3<f32>) -> vec3<f32> {
     let c = max(rgb, XK_TINY);
     let multiplied = c * glow * a + c;
     let mixed = c * (1.0 - a * (1.0 - m.ext[8].w)) + glow * a;
-    return max((1.0 - m.ext[8].z) * mixed + m.ext[8].z * multiplied, XK_TINY);
+    let shown = max((1.0 - m.ext[8].z) * mixed + m.ext[8].z * multiplied, XK_TINY);
+    if (ARP) {
+        arp.glow += max(shown - rgb, vec3<f32>(0.0));
+        return min(shown, max(rgb, XK_TINY));
+    }
+    return shown;
 }
 
 // The rim laid over the finished colour (the share _KKPRimAsDiffuse leaves),
@@ -314,7 +336,7 @@ fn xk_cloth(i: VsOut, front: bool) -> vec4<f32> {
     let fresnel = 1.0 - max(dot(view, nn.n), 0.0);
     let att = xk_atten(i);
     let ramp_shadows = m.ext[1].w != 0.0;
-    var ramp = xk_ramp(ndl * select(1.0, att, ramp_shadows)) * select(att, 1.0, ramp_shadows);
+    var ramp = xk_lit_ramp(ndl * select(1.0, att, ramp_shadows)) * select(att, 1.0, ramp_shadows);
 
     let dm = xk_detail(i, i.uv0);
     let lm = xk_line_mask(i);
@@ -325,7 +347,7 @@ fn xk_cloth(i: VsOut, front: bool) -> vec4<f32> {
 
     let extend = m.p0.y * -1.20000005 + 1.0;
     let power = select(1.0, dm.r, m.ext[5].x != 0.0) * m.over2.y;
-    let drawn = min(1.0 - lm.b, 1.0 - dm.g) * (1.0 - extend) + extend;
+    let drawn = painted_shadow(min(1.0 - lm.b, 1.0 - dm.g) * (1.0 - extend) + extend);
     let lit = ramp * drawn;
     let mode = xk_rim_mode(lit);
     d = mix(d, rim.color, as_diffuse * mode);
@@ -360,8 +382,9 @@ fn xk_cloth(i: VsOut, front: bool) -> vec4<f32> {
     // Rim in the specular colour, kept off the drawn lines. The KKP rim
     // replaces it.
     let rim_v = clamp(pow(max(fresnel, 1e-6), m.over3.x * 9.0 + 1.0) * ((1.0 - dm.b) * 2.77777791 - 1.77777803), 0.0, 0.600000262);
+    wants_rim(m.over3.y * clamp((1.0 - dm.b) * 2.77777791 - 1.77777803, 0.0, 1.0));
     let rim_w = mode * m.over3.y * select(1.0, 0.0, m.ext[5].y != 0.0);
-    rgb = clamp(rim_v * m.over1.rgb * rim_w * (1.0 - dm.g) + rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    rgb = clamp(RIM * rim_v * m.over1.rgb * rim_w * (1.0 - dm.g) + rgb, vec3<f32>(0.0), vec3<f32>(1.0));
 
     let light = xk_light();
     rgb *= max(light, g.ambient_shadow.rgb);
@@ -460,7 +483,7 @@ fn xk_item(i: VsOut, front: bool) -> vec4<f32> {
     let ndl = max(dot(l, nn.n), 0.0);
     let spec = max(dot(nn.spec, h), 0.0);
     let fresnel = 1.0 - max(dot(nn.n, view), 0.0);
-    let lit = xk_atten(i) * mix(xk_ramp(ndl), xk_another_ramp(spec), metal);
+    let lit = xk_atten(i) * mix(xk_lit_ramp(ndl), xk_another_ramp(spec), metal);
     let mode = xk_rim_mode(lit);
     var rgb = mix(b.base * shade, b.base, lit);
     // The KKP rim as diffuse reaches the lines only.
@@ -482,13 +505,14 @@ fn xk_item(i: VsOut, front: bool) -> vec4<f32> {
     // Rim towards the silhouette, tinted by the hue of the scene shadow.
     let hue = rgb_to_hsv(g.ambient_shadow.rgb).x;
     let rim_tint = hsv_to_rgb(vec3<f32>(hue, 1.0, 1.0)) * 0.400000006 + 0.300000012;
+    wants_rim(m.over3.y);
     let rim_v = clamp(pow(max(fresnel, 1e-6), m.over3.x * 9.0 + 1.0) * 2.5 - 0.5, 0.0, 1.0) * m.over3.y * mode
         * ((1.0 - dm.b) * 9.99999809 - 8.99999809);
-    rgb += clamp(rim_v * rim_tint * (1.0 - dm.g), vec3<f32>(0.0), vec3<f32>(0.5));
+    rgb += clamp(RIM * rim_v * rim_tint * (1.0 - dm.g), vec3<f32>(0.0), vec3<f32>(0.5));
 
     rgb *= max(xk_light(), g.ambient_shadow.rgb);
     let extend = m.p0.y * -1.20000005 + 1.0;
-    let drawn = (1.0 - dm.g) * (1.0 - extend) + extend;
+    let drawn = painted_shadow((1.0 - dm.g) * (1.0 - extend) + extend);
     rgb *= drawn * (1.0 - shade) + shade;
 
     // Lines painted into the masks; the light does not reach them. The
@@ -591,15 +615,11 @@ fn xk_skin(i: VsOut, front: bool) -> vec4<f32> {
     let att = xk_atten(i);
     let ramp_shadows = m.ext[1].w != 0.0;
     let ndl = max(dot(l, nn.n), 0.0);
-    let ramp = xk_ramp(ndl * select(1.0, att, ramp_shadows)) * select(att, 1.0, ramp_shadows);
-    let drawn = min(1.0 - dm.g, 1.0 - lm.b * strength) * (1.0 - extend) + extend;
+    let ramp = xk_lit_ramp(ndl * select(1.0, att, ramp_shadows)) * select(att, 1.0, ramp_shadows);
+    let drawn = painted_shadow(min(1.0 - dm.g, 1.0 - lm.b * strength) * (1.0 - extend) + extend);
     let lit = drawn * ramp;
     let mode = xk_rim_mode(lit);
     d = mix(d, rim.color, rim.amount * m.ext[6].z * mode);
-    // AiComi's edge tint, fresnel edge and backlight, in the skin's shade.
-    let factor = clamp(xk_factor(tint) * xk_shadow_alpha(m.shadow), vec3<f32>(0.0), vec3<f32>(1.0));
-    let ac = aicomi_skin(nn.n, view, l, d, factor, att, front, object_position(i.world));
-    let albedo = d * ac.edge;
 
     // Shine from the detail mask's red channel, shifted with the view.
     let shift = (m.ext[18].x - 1.0) * 0.800000012;
@@ -610,7 +630,7 @@ fn xk_skin(i: VsOut, front: bool) -> vec4<f32> {
     let glow = strength_s * core * spec_rgba.rgb;
     var soft = min((shine - core) * strength_s, dot(glow, vec3<f32>(0.300000012, 0.589999974, 0.109999999)));
     soft = min(min(lit, soft), dm.a);
-    let textured = albedo * (soft * warm + 1.0) + glow;
+    let textured = d * (soft * warm + 1.0) + glow;
 
     // Plain highlight, used when the material switches the textured one
     // off: in the light's colour unless _UseLightColorSpecular is off.
@@ -623,12 +643,11 @@ fn xk_skin(i: VsOut, front: bool) -> vec4<f32> {
     plain = select(plain, xk_ramp(plain), m.ext[4].w != 0.0);
     let plain_rgb = select(spec_rgba.rgb, g.light_color.rgb, m.ext[16].w != 0.0) * spec_rgba.a;
     let off = m.ext[18].w;
-    let base = off * (plain * plain_rgb + albedo) + clamp(textured * (1.0 - off), vec3<f32>(0.0), vec3<f32>(1.0));
+    let base = off * (plain * plain_rgb + d) + clamp(textured * (1.0 - off), vec3<f32>(0.0), vec3<f32>(1.0));
 
+    let factor = clamp(xk_factor(tint) * xk_shadow_alpha(m.shadow), vec3<f32>(0.0), vec3<f32>(1.0));
     let light = xk_light();
-    // AiComi's light block in place of SkinPlus' lighting (see skin_color).
-    let painted = max(dm.g, clamp(lm.b * strength, 0.0, 1.0));
-    let body = aicomi_lit(nn.n, view, l, object_position(i.world), d, base - clamp(albedo, vec3<f32>(0.0), vec3<f32>(1.0)), 0.0, painted, m.p0.y, shadow_mask(i), front);
+    let body = mix(base * factor, base, lit) * max(light, g.ambient_shadow.rgb) * mix(factor, vec3<f32>(1.0), drawn);
 
     // Lines painted into the masks.
     let ink = factor * d * ((1.0 - dm.g) * 0.5 + 0.5);
@@ -638,7 +657,7 @@ fn xk_skin(i: VsOut, front: bool) -> vec4<f32> {
     var keep = pow((1.0 - g.params.x) * 0.800000012 + 0.200000003, lm.g);
     keep = min((1.0 - lm.r * strength) * 0.5 + 0.5, keep);
     keep = m.p1.x * (keep - 1.0) + 1.0;
-    let rgb = xk_shadow_hsv(xk_saturation(mix(line_rgb, body + ac.back, keep)), lit);
+    let rgb = xk_shadow_hsv(xk_saturation(mix(line_rgb, body, keep)), lit);
     return vec4<f32>(xk_finish(i, rgb, rim, mode), 1.0);
 }
 
@@ -717,7 +736,7 @@ fn xk_hair(i: VsOut, front: bool) -> vec4<f32> {
     let mesh_rgb = mesh * select(spec_rgba.rgb, g.light_color.rgb, m.ext[16].w != 0.0) * spec_rgba.a;
 
     let ndl = clamp(dot(l, nn.n), 0.0, 1.0);
-    let ramp = xk_ramp(ndl);
+    let ramp = xk_lit_ramp(ndl);
 
     // Gloss mask, read twice a little apart along the strand.
     let slide = dot(view, i.bitangent) * (m.over3.z - 1.0) * select(1.0, -1.0, m.over3.w != 0.0);
@@ -737,16 +756,20 @@ fn xk_hair(i: VsOut, front: bool) -> vec4<f32> {
     let dark = shadow * edged;
 
     let dm = xk_detail(i, i.uv0);
-    let open = 1.0 - dm.gb;
+    let open = vec2<f32>(painted_shadow(1.0 - dm.g), 1.0 - dm.b);
     var rgb = lit * open.x * (edged - dark) + dark;
 
     // The gloss, in _GlossColor.
     let shine = select(gloss, streak * m.ext[18].z, m.ext[18].y != 0.0) * select(1.0, dm.r, m.ext[5].x != 0.0)
         * (ramp * 0.5 + 0.5);
     let gc = m.ext[17];
-    rgb = rgb * clamp(1.0 - shine * gc.a, 0.0, 1.0) + shine * gc.a * gc.rgb * gc.a;
+    if (ARP) {
+        arp.gloss = shine * gc.a;
+    } else {
+        rgb = rgb * clamp(1.0 - shine * gc.a, 0.0, 1.0) + shine * gc.a * gc.rgb * gc.a;
+    }
 
-    rgb = clamp(open.x * m.over3.y * mode * open.y * rim_rgb + rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    rgb = clamp(RIM * open.x * m.over3.y * mode * open.y * rim_rgb + rgb, vec3<f32>(0.0), vec3<f32>(1.0));
     rgb += m.ext[19].x * mesh_rgb;
     let reach = max(1.0 - m.p0.y, max(lit, open.x));
     rgb *= reach * (1.0 - shadow) + shadow;
@@ -801,11 +824,15 @@ fn xk_eye(i: VsOut) -> vec4<f32> {
     }
 
     let shade = overlay(scene_shadow(), m.shadow.rgb);
-    let base = mix(mix(iris.rgb, expr.rgb, shown), over.rgb, highlight);
+    var base = mix(mix(iris.rgb, expr.rgb, shown), over.rgb, highlight);
+    if (ARP) {
+        base = mix(iris.rgb, expr.rgb, shown);
+        arp.shine = vec4<f32>(over.rgb, highlight);
+    }
     let dark = shade * base;
-    let lit = clamp(covered + max(dot(g.light_dir.xyz, i.normal), 0.0), 0.0, 1.0);
+    let lit = select(clamp(covered + max(dot(g.light_dir.xyz, i.normal), 0.0), 0.0, 1.0), 1.0, ARP);
     var rgb = (lit * (base - dark) + dark) * max(xk_light(), g.ambient_shadow.rgb);
-    rgb = xk_shadow_hsv(xk_saturation(rgb), clamp(xk_ramp(lit), 0.0, 1.0));
+    rgb = xk_shadow_hsv(xk_saturation(rgb), clamp(xk_lit_ramp(lit), 0.0, 1.0));
 
     // The emission mask follows the iris; its placement is applied twice.
     var uv = (sunk + turned) * m.st_main.xy + m.st_main.zw;
@@ -823,7 +850,7 @@ fn xk_eyew(i: VsOut) -> vec4<f32> {
     let shade = overlay(scene_shadow(), m.shadow.rgb);
     let base = main.rgb * m.color1.rgb;
     let dark = shade * base;
-    let ramp = xk_ramp(dot(g.light_dir.xyz, i.normal));
+    let ramp = xk_lit_ramp(dot(g.light_dir.xyz, i.normal));
     var rgb = (ramp * (base - dark) + dark) * max(xk_light(), g.ambient_shadow.rgb);
     rgb = xk_shadow_hsv(xk_saturation(rgb), clamp(ramp, 0.0, 1.0));
     return vec4<f32>(xk_emission(i, rgb), select(1.0, main.a, has(BLENDED)));

@@ -256,6 +256,10 @@ enum Cmd {
         /// The strength of the character's own light.
         #[arg(long)]
         light_intensity: Option<f32>,
+        /// The rendering pipeline: krp (Koikatsu's look) or arp (AiComi's).
+        /// Without it, the one of the card's own game.
+        #[arg(long)]
+        pipeline: Option<String>,
         /// More pictures of the same moment under other lights, from a text
         /// file: a name a line, then `light=x,y,z`, `intensity=n` and
         /// `lamp=...` as the options take them. Each is saved beside the
@@ -1010,6 +1014,7 @@ fn main() -> Result<()> {
             light,
             lamp,
             light_intensity,
+            pipeline,
             lights,
         } => render::render(render::Args {
             card: &card,
@@ -1052,6 +1057,7 @@ fn main() -> Result<()> {
             face: face.as_deref(),
             skin_effects: skin_effects.as_deref(),
             light: light.as_deref(),
+            pipeline: pipeline.as_deref(),
             lamps: &lamp,
             lights: lights.as_deref(),
             light_intensity,
