@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use rk_script::{index, speaker_colors, Diagnostic, Fix, Given, Registry, Script, Span};
+use rk_script::{index, speaker_colors, Diagnostic, Fix, Given, Names, Registry, Script, Span};
 
 use super::look::{readable, Speakers};
 use super::{plain, scripts};
@@ -18,12 +18,12 @@ use crate::project::Project;
 pub struct Checked {
     pub texts: BTreeMap<String, String>,
     pub problems: BTreeMap<String, Vec<Diagnostic>>,
-    /// The labels, each with its line counted from 1.
-    pub labels: BTreeMap<String, Vec<(String, u32)>>,
     /// The colours the characters have, in every script.
     pub speakers: Speakers,
     /// Every name the scripts give.
     pub given: Vec<Given>,
+    /// Every place a name is at.
+    pub names: Names,
 }
 
 impl Checked {
@@ -48,28 +48,19 @@ impl Checked {
         for list in problems.values_mut() {
             list.sort_by_key(|d| (d.line, d.span.start));
         }
-        let mut labels: BTreeMap<String, Vec<(String, u32)>> = BTreeMap::new();
-        for name in script.label_names() {
-            if let Some(id) = script.label(name) {
-                let loc = &script.ast.get(id).loc;
-                let list = labels.entry(loc.file.to_string()).or_default();
-                list.push((name.to_owned(), loc.line));
-            }
-        }
-        for list in labels.values_mut() {
-            list.sort_by_key(|l| l.1);
-        }
         let speakers = texts
             .values()
             .flat_map(|text| speaker_colors(text))
             .map(|(name, color)| (name, readable(color)))
             .collect();
-        let given = index(texts.iter().map(|(rel, t)| (rel.as_str(), t.as_str())), registry);
+        let all = || texts.iter().map(|(rel, t)| (rel.as_str(), t.as_str()));
+        let names = Names::read(all(), registry);
+        let given = index(all(), &names, registry);
         Checked {
             given,
+            names,
             texts,
             problems,
-            labels,
             speakers,
         }
     }

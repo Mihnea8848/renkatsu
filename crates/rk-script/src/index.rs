@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use crate::highlight::{highlight, Token};
+use crate::names::{Key, Names};
 use crate::source::{is_word_char, Span};
 use crate::statements::Registry;
 
@@ -37,6 +38,8 @@ pub struct Given {
     /// Counted from 1.
     pub line: u32,
     pub span: Span,
+    /// What the name refers to.
+    pub key: Key,
     /// The code that gives it, or the first lines of a label.
     pub code: String,
     /// The comment above it, or its docstring.
@@ -100,11 +103,15 @@ fn code(text: &str, block: bool) -> String {
     out.join("\n")
 }
 
-/// Every name that `texts`, each with its file, give.
-pub fn index<'a>(texts: impl IntoIterator<Item = (&'a str, &'a str)>, registry: &Registry) -> Vec<Given> {
+/// Every name that `texts`, each with its file, give. `names` are those in
+/// the same texts.
+pub fn index<'a>(
+    texts: impl IntoIterator<Item = (&'a str, &'a str)>,
+    names: &Names,
+    registry: &Registry,
+) -> Vec<Given> {
     let mut given: Vec<Given> = Vec::new();
     let mut later: Vec<Given> = Vec::new();
-    let mut counts: HashMap<&str, usize> = HashMap::new();
     for (file, text) in texts {
         let spans = highlight(text, registry);
         let mut line = (0, 1);
@@ -152,7 +159,14 @@ pub fn index<'a>(texts: impl IntoIterator<Item = (&'a str, &'a str)>, registry: 
                 Gives::Function | Gives::Class => docstring(rest),
                 _ => None,
             };
+            // A class's own functions are no names by themselves.
+            // Of `gui.accent`, the end is what is given.
+            let key = names.in_file(file, to - 1).map(|n| n.key.clone());
+            let Some(key) = key.filter(|k| k.scope.is_none()) else {
+                continue;
+            };
             given.push(Given {
+                key,
                 gives,
                 name,
                 file: file.to_owned(),
@@ -172,7 +186,12 @@ pub fn index<'a>(texts: impl IntoIterator<Item = (&'a str, &'a str)>, registry: 
                 let plain = !name.is_empty() && name.chars().all(is_word_char);
                 if plain && !name.starts_with(|c: char| c.is_ascii_digit()) && !value.starts_with('=') {
                     let from = start + l.find(name).unwrap_or_default();
+                    let Some(key) = names.in_file(file, from).map(|n| n.key.clone()) else {
+                        start += l.len() + 1;
+                        continue;
+                    };
                     later.push(Given {
+                        key,
                         gives: Gives::Variable,
                         name: name.to_owned(),
                         file: file.to_owned(),
@@ -186,57 +205,20 @@ pub fn index<'a>(texts: impl IntoIterator<Item = (&'a str, &'a str)>, registry: 
             }
             start += l.len() + 1;
         }
-        count(text, &spans, &mut counts);
     }
     for g in later {
         if !given.iter().any(|o| o.name == g.name) {
             given.push(g);
         }
     }
+    let mut counts: HashMap<&Key, usize> = HashMap::new();
+    for name in names.files.values().flatten() {
+        *counts.entry(&name.key).or_default() += 1;
+    }
     for g in &mut given {
-        // Of a picture with several words, only the first is a name.
-        let word = g.name.split(' ').next().unwrap_or_default();
-        g.uses = counts.get(word).map_or(0, |n| n - 1);
+        g.uses = counts.get(&g.key).map_or(0, |n| n - 1);
     }
     given
-}
-
-/// Counts the names in a text: not those in what is said or in comments,
-/// but those in `[...]`, and a text in quotes that is just a name, as in
-/// `Jump("gate")`.
-fn count<'a>(text: &'a str, spans: &[(Span, Token)], counts: &mut HashMap<&'a str, usize>) {
-    let mut words = |part: &'a str| {
-        for word in part.split(|c| !is_word_char(c) && c != '.') {
-            let word = word.trim_matches('.');
-            if word.is_empty() {
-                continue;
-            }
-            *counts.entry(word).or_default() += 1;
-            // Of `points.total`, `points` is used too.
-            if let Some((owner, _)) = word.split_once('.') {
-                *counts.entry(owner).or_default() += 1;
-            }
-        }
-    };
-    let mut at = 0;
-    for (span, token) in spans {
-        let (from, to) = (span.start as usize, span.end as usize);
-        words(&text[at..from]);
-        let piece = &text[from..to];
-        match token {
-            Token::Comment | Token::Dialogue | Token::Tag | Token::Keyword | Token::Control => {}
-            Token::String | Token::Sound if piece.starts_with(['"', '\'']) => {
-                let inner = piece.trim_matches(['"', '\'']);
-                if inner.chars().all(is_word_char) {
-                    words(inner);
-                }
-            }
-            Token::String => {}
-            _ => words(piece),
-        }
-        at = to;
-    }
-    words(&text[at..]);
 }
 
 #[cfg(test)]
@@ -279,7 +261,9 @@ screen shop(money):
     textbutton "Go" action Jump("gate")
 image rin smile = "a.png"
 "##;
-        let all = index([("a.rks", a), ("b.rks", b)], &Registry::renkatsu());
+        let registry = Registry::renkatsu();
+        let names = Names::read([("a.rks", a), ("b.rks", b)], &registry);
+        let all = index([("a.rks", a), ("b.rks", b)], &names, &registry);
         let told: Vec<String> = all
             .iter()
             .map(|g| format!("{:?} {} {}:{} x{} {}", g.gives, g.name, g.file, g.line, g.uses, g.about))

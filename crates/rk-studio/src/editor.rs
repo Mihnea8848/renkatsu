@@ -10,6 +10,7 @@
 mod card;
 mod find;
 mod look;
+mod naming;
 mod problems;
 mod typing;
 
@@ -36,6 +37,7 @@ use card::{Card, Paint, Pick};
 use find::{Ask, Find};
 use look::{Laid, Style};
 pub use look::{ScriptColors, SIZE, SIZES};
+use naming::{Link, What};
 use problems::{Checked, Mark};
 
 /// A story file's extension.
@@ -92,6 +94,9 @@ pub struct Story {
     checking: Option<Receiver<Checked>>,
     /// Find and replace.
     find: Find,
+    /// The places left by going to a definition.
+    trail: naming::Trail,
+    outline: naming::Outline,
     /// Something changed that a check has not seen.
     pub stale: bool,
     pub place: Place,
@@ -131,6 +136,8 @@ impl Default for Story {
             checks: 0,
             checking: None,
             find: Find::default(),
+            trail: naming::Trail::default(),
+            outline: naming::Outline::default(),
             stale: false,
             place: Place::default(),
             asked: false,
@@ -164,6 +171,10 @@ struct File {
     /// not the start of the line.
     go: Option<usize>,
     point: Option<(usize, usize)>,
+    /// The name under the pointer while Ctrl is held, or in the menu.
+    link: Option<Link>,
+    /// What was asked about the name at a character.
+    asked: Option<(usize, What)>,
 }
 
 /// The box that explains a word, beside it.
@@ -220,6 +231,8 @@ impl File {
             line: 0,
             go: Some(0),
             point: None,
+            link: None,
+            asked: None,
         })
     }
 
@@ -376,7 +389,7 @@ impl Story {
             self.files.insert(rel.to_owned(), File::read(&project.root.join(rel))?);
         }
         if let Some(file) = self.files.get_mut(rel) {
-            change(ctx, rel, file, text);
+            change(ctx, rel, file, text, None);
             file.changed = None;
         }
         Ok(())
@@ -529,7 +542,12 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     }
     let mut next = None;
     let mut target = None;
-    toolbar(ui, k, |ui| tools(ui, k, st, &rel, &mut file, &mut next));
+    let mut goes = naming::arrow_keys(ui, &rel, ui.rect_contains_pointer(body));
+    let mut outlined = None;
+    toolbar(ui, k, |ui| {
+        goes = goes.or(naming::arrows(ui, k, &st.story.trail));
+        outlined = tools(ui, k, st, &rel, &mut file, &mut next);
+    });
     if file.outside.is_some() {
         outside(ui, k, &rel, &mut file);
     }
@@ -541,7 +559,13 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         all.insert(rel.clone(), file.text.clone());
         all
     };
-    let asked = search.show(ui, k, &rel, &file, texts, st.story.checks);
+    let around = find::Around {
+        texts: &texts,
+        checked: &st.story.checked,
+        registry: &st.story.registry,
+        checks: st.story.checks,
+    };
+    let asked = search.show(ui, k, &rel, &file, &around);
     st.story.find = search;
     match asked {
         Some(Ask::Show(from, to)) => file.show(from, to),
@@ -550,14 +574,22 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
             // A click there leaves the search.
             ui.memory_mut(|m| m.request_focus(text_id(&rel)));
         }
-        Some(Ask::Open(other, from, to)) => target = Some((other, from, to)),
-        Some(Ask::Change(texts, count)) => {
+        Some(Ask::Open(other, from, to)) => {
+            st.story.trail.leave(&rel, naming::cursor(ui, &rel));
+            target = Some((other, from, to));
+        }
+        Some(ask @ (Ask::Change(..) | Ask::Rename(..))) => {
+            let (texts, count, renamed, at) = match ask {
+                Ask::Rename(texts, count, at) => (texts, count, true, at),
+                Ask::Change(texts, count) => (texts, count, false, None),
+                _ => return,
+            };
             let scripts = texts.len();
             for (other, text) in texts {
                 if other == rel {
-                    let next = change(ui.ctx(), &rel, &mut file, text);
+                    let next = change(ui.ctx(), &rel, &mut file, text, at);
                     st.story.find.forget();
-                    if count == 1 {
+                    if at.is_none() && count == 1 {
                         file.show(next, next);
                     }
                 } else if let Err(e) = st.story.change(ui.ctx(), &st.project, &other, text) {
@@ -565,13 +597,10 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                 }
             }
             st.story.stale = true;
-            if count > 1 || scripts > 1 {
-                let in_all = if scripts > 1 {
-                    format!(" in {scripts} scripts")
-                } else {
-                    String::new()
-                };
-                st.say(format!("{count} replaced{in_all}"));
+            if renamed {
+                st.say(format!("Renamed in {}", naming::count(count, scripts)));
+            } else if count > 1 || scripts > 1 {
+                st.say(format!("Replaced in {}", naming::count(count, scripts)));
             }
         }
         None => {}
@@ -584,12 +613,13 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         speakers: &st.story.checked.speakers,
     };
     let selected = st.story.find.selected(ui, &rel);
-    let found: Found<'_> = if st.story.find.is_open() {
-        (&st.story.find.here, selected)
-    } else {
-        (&[], None)
+    let marks = st.story.find.marks();
+    let found = Found {
+        places: if marks { &st.story.find.here } else { &[] },
+        selected: selected.filter(|_| marks),
+        names: &st.story.checked.names,
     };
-    let (size, go) = write(ui, k, &st.story.registry, &style, &rel, &mut file, found);
+    let (size, go) = write(ui, k, &st.story.registry, &style, &rel, &mut file, &found);
     if size != st.settings.script_size {
         st.settings.script_size = size;
         st.settings_changed = true;
@@ -603,6 +633,21 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         Some(_) => ui.ctx().request_repaint_after_secs(REST as f32),
         None => {}
     }
+    let cursor = naming::cursor(ui, &rel);
+    if let Some(asked) = file.asked.take() {
+        let mut all = st.story.checked.texts.clone();
+        all.extend(st.story.texts());
+        all.insert(rel.clone(), file.text.clone());
+        target = naming::act(ui, st, &rel, &mut file, &all, asked).or(target);
+        ui.ctx().request_repaint();
+    }
+    if let Some(back) = goes {
+        target = st.story.trail.go(back, &rel, cursor).or(target);
+    }
+    if go.is_some() || outlined.is_some() {
+        st.story.trail.leave(&rel, cursor);
+    }
+    let go = go.or(outlined);
     st.story.files.insert(rel, file);
     if let Some((rel, from, to)) = target {
         match st.story.open(&st.project, &rel) {
@@ -628,9 +673,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     ui.allocate_rect(body, Sense::hover());
 }
 
-/// Gives a script another text, which undo takes back. Returns the
-/// character after what changed.
-fn change(ctx: &egui::Context, rel: &str, file: &mut File, text: String) -> usize {
+/// Gives a script another text, which undo takes back, and selects `at` in
+/// it, or else goes to the end of what changed. Returns that end.
+fn change(ctx: &egui::Context, rel: &str, file: &mut File, text: String, at: Option<typing::Selection>) -> usize {
     let id = text_id(rel);
     let mut state = TextEditState::load(ctx, id).unwrap_or_default();
     let cursor = state.cursor.char_range().unwrap_or_default();
@@ -641,9 +686,11 @@ fn change(ctx: &egui::Context, rel: &str, file: &mut File, text: String) -> usiz
     let same = same.take_while(|(a, b)| a == b).count();
     let after = text.chars().count() - same;
     file.text = text;
-    undoer.add_undo(&(CCursorRange::one(CCursor::new(after)), file.text.clone()));
+    select(&mut state, at.unwrap_or((after, after)));
+    // Undo steps back from exactly this, or it would only move the cursor.
+    let cursor = state.cursor.char_range().unwrap_or_default();
+    undoer.add_undo(&(cursor, file.text.clone()));
     state.set_undoer(undoer);
-    select(&mut state, (after, after));
     state.store(ctx, id);
     file.changed = Some(0.0);
     file.marked = None;
@@ -699,7 +746,14 @@ fn empty(ui: &mut Ui, k: &Look, st: &mut State, body: Rect) {
 }
 
 /// The row above the text.
-fn tools(ui: &mut Ui, k: &Look, st: &mut State, rel: &str, file: &mut File, next: &mut Option<String>) {
+fn tools(
+    ui: &mut Ui,
+    k: &Look,
+    st: &mut State,
+    rel: &str,
+    file: &mut File,
+    next: &mut Option<String>,
+) -> Option<(String, u32)> {
     let name = content::leaf(rel);
     let button = flat_button(ui, k, Some(Kind::Script.glyph()), name, true, false);
     egui::Popup::menu(&button).show(|ui| {
@@ -730,24 +784,29 @@ fn tools(ui: &mut Ui, k: &Look, st: &mut State, rel: &str, file: &mut File, next
         ui.painter().circle_filled(at, 3.0, k.t.accent);
     }
     bar_divider(ui, k);
-    let labels = st.story.checked.labels.get(rel).filter(|l| !l.is_empty());
-    if let Some(labels) = labels {
-        // The one the cursor is in.
+    let mut chosen = None;
+    if !st.story.checked.given.is_empty() {
+        // The label the cursor is in.
         let line = file.line as u32 + 1;
-        let label = labels.iter().rev().find(|l| l.1 <= line).map_or("", |l| &l.0);
-        let button = flat_button(ui, k, Some(icon::BOOKMARK_SIMPLE), label, true, false);
-        let mut go = None;
-        egui::Popup::menu(&button).show(|ui| {
-            egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-                for (name, line) in labels {
-                    if widgets::check_item(ui, k, *name == label, name, "").clicked() {
-                        go = Some(*line as usize - 1);
-                        ui.close();
-                    }
-                }
-            });
-        });
-        file.go = go.or(file.go);
+        let labels = st.story.checked.given.iter();
+        let labels = labels.filter(|g| g.file == rel && g.gives == rk_script::Gives::Label);
+        let label = labels.filter(|g| g.line <= line).max_by_key(|g| g.line);
+        let label = label.map_or_else(String::new, |g| g.name.clone());
+        let button = flat_button(ui, k, Some(icon::LIST_BULLETS), &label, true, false);
+        let button = button.on_hover_text("Outline (Ctrl+Shift+O)");
+        let id = egui::Popup::default_response_id(&button);
+        let was = egui::Popup::is_id_open(ui.ctx(), id);
+        let focus = ui.memory(|m| m.has_focus(text_id(rel)));
+        let shift = Modifiers::COMMAND | Modifiers::SHIFT;
+        if focus && ui.input_mut(|i| i.consume_key(shift, Key::O)) {
+            egui::Popup::open_id(ui.ctx(), id);
+        }
+        if !was {
+            st.story.outline.fresh = true;
+        }
+        let menu = egui::Popup::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let shown = menu.show(|ui| naming::outline(ui, k, st, rel, &label));
+        chosen = shown.and_then(|s| s.inner);
     }
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let place = &mut st.story.place;
@@ -781,6 +840,7 @@ fn tools(ui: &mut Ui, k: &Look, st: &mut State, rel: &str, file: &mut File, next
             }
         }
     });
+    chosen
 }
 
 /// The row that asks what to do about a file another program changed.
@@ -833,8 +893,13 @@ fn text_id(rel: &str) -> egui::Id {
     egui::Id::new(("story text", rel))
 }
 
-/// What a search found, in characters, and the place among it shown now.
-type Found<'a> = (&'a [(usize, usize)], Option<(usize, usize)>);
+/// What is known of the words of a text.
+struct Found<'a> {
+    /// What a search found, in characters, and the place among it shown now.
+    places: &'a [(usize, usize)],
+    selected: Option<(usize, usize)>,
+    names: &'a rk_script::Names,
+}
 
 /// The text with its line numbers. Returns the size asked for, and a line
 /// of a script to go to.
@@ -845,7 +910,7 @@ fn write(
     style: &Style<'_>,
     rel: &str,
     file: &mut File,
-    (found, selected): Found<'_>,
+    known: &Found<'_>,
 ) -> (f32, Option<(String, u32)>) {
     let t = &k.t;
     let body = ui.available_rect_before_wrap();
@@ -853,7 +918,7 @@ fn write(
     // The keyboard stays with the search while it goes through the text.
     let searching = ui.memory(|m| {
         m.focused()
-            .is_some_and(|f| f == id.with("find") || f == id.with("with"))
+            .is_some_and(|f| ["find", "with", "name"].iter().any(|own| f == id.with(own)))
     });
     let size = resize(ui, id, body, style.size);
     let mut area = ui.new_child(UiBuilder::new().max_rect(body));
@@ -882,6 +947,11 @@ fn write(
     keys(ui, id, &mut file.text);
     let mut changed = file.text.len() != before;
     explain(ui, id, file);
+    if let Some(what) = naming::keys(ui, rel) {
+        file.asked = Some((naming::cursor(ui, rel), what));
+    }
+    // With Ctrl held, a name that leads somewhere is a link.
+    let linked = file.link.filter(|l| l.goes && ui.input(|i| i.modifiers.command));
     let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|p| body.contains(*p));
     // The word under the pointer, and where the word explained is drawn.
     let mut under_pointer = None;
@@ -962,9 +1032,9 @@ fn write(
                     None => rect.left() + glyphs.last().map_or(0.0, |g| g.pos.x + g.advance_width),
                 };
                 // What the search found.
-                let next = found.partition_point(|h| h.1 <= first);
-                for (from, to) in found[next..].iter().take_while(|h| h.0 < last) {
-                    let color = if Some((*from, *to)) == selected { 130 } else { 60 };
+                let next = known.places.partition_point(|h| h.1 <= first);
+                for (from, to) in known.places[next..].iter().take_while(|h| h.0 < last) {
+                    let color = if Some((*from, *to)) == known.selected { 130 } else { 60 };
                     let color = crate::theme::Theme::glass(t.accent, color);
                     let place = Rect::from_x_y_ranges(x((*from).max(first))..=x((*to).min(last)), rect.y_range());
                     under.push(egui::Shape::rect_filled(place.shrink2(Vec2::new(0.0, 2.0)), 2.0, color));
@@ -1005,6 +1075,9 @@ fn write(
                 if let Some(help) = &file.help {
                     explained = explained.or(place(help.from, help.to));
                 }
+                if let Some(mark) = linked.and_then(|l| place(l.from, l.to)) {
+                    p.hline(mark.x_range(), mark.bottom() - 3.0, Stroke::new(1.0, t.text_bright));
+                }
                 let over = pointer.filter(|p| rect.y_range().contains(p.y) && under_pointer.is_none());
                 if let Some(x) = over.map(|p| p.x - rect.left()) {
                     let on = |g: &egui::epaint::text::Glyph| (g.pos.x..g.pos.x + g.advance_width).contains(&x);
@@ -1023,6 +1096,42 @@ fn write(
         }
         p.set(behind, egui::Shape::Vec(under));
         file.go = None;
+        // Once a word, as it reads the whole text.
+        let (held, pressed, clicked, moved) = ui.input(|i| {
+            let p = &i.pointer;
+            (
+                i.modifiers.command,
+                p.secondary_pressed(),
+                p.primary_clicked(),
+                p.is_moving(),
+            )
+        });
+        if under_pointer.is_none() && held && moved {
+            file.link = None;
+        }
+        if let Some(word) = under_pointer.filter(|_| held || pressed) {
+            if file.link.is_none_or(|l| (l.from, l.to) != word) || pressed {
+                file.link = Some(naming::link(known.names, registry, &file.text, word));
+                ui.ctx().request_repaint();
+            }
+        } else if pressed {
+            file.link = None;
+        }
+        if let Some(link) = file
+            .link
+            .filter(|l| held && l.goes && under_pointer == Some((l.from, l.to)))
+        {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            if clicked && out.response.contains_pointer() {
+                file.asked = Some((link.from, What::Go));
+            }
+        }
+        let link = file.link;
+        out.response.context_menu(|ui| {
+            if let (Some(what), Some(link)) = (naming::menu(ui, k, link), link) {
+                file.asked = Some((link.from, what));
+            }
+        });
     });
     if size != style.size {
         // The lines in sight stay in sight.
@@ -1047,6 +1156,10 @@ fn write(
             }
             changed = true;
         }
+        Some(Pick::Uses) => {
+            let from = file.help.take().map(|h| h.from);
+            file.asked = from.map(|from| (from, What::Uses));
+        }
         Some(Pick::Go(rel, line)) => {
             file.help = None;
             go = Some((rel, line));
@@ -1058,6 +1171,7 @@ fn write(
         // What was found goes along with the text until the next check.
         file.marked = None;
         file.help = None;
+        file.link = None;
     }
     (size, go)
 }
@@ -1376,6 +1490,12 @@ mod tests {
     fn frames(ctx: &egui::Context, file: &mut File, events: Vec<Vec<egui::Event>>) {
         let (k, speakers) = (look(), look::Speakers::new());
         let registry = Registry::renkatsu();
+        let names = rk_script::Names::default();
+        let known = Found {
+            places: &[],
+            selected: None,
+            names: &names,
+        };
         for events in events {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0))),
@@ -1383,7 +1503,7 @@ mod tests {
                 ..Default::default()
             };
             let mut out = ctx.run_ui(input, |ui| {
-                write(ui, &k, &registry, &style(&speakers), "a.rks", file, (&[], None));
+                write(ui, &k, &registry, &style(&speakers), "a.rks", file, &known);
             });
             out.textures_delta.clear();
         }
@@ -1500,7 +1620,7 @@ mod tests {
         ctx.set_fonts(crate::fonts());
         frames(&ctx, &mut file, vec![vec![], vec![]]);
         let new = "label a:\n    jump cc\n";
-        assert_eq!(change(&ctx, "a.rks", &mut file, new.to_owned()), 20);
+        assert_eq!(change(&ctx, "a.rks", &mut file, new.to_owned(), None), 20);
         assert!(file.unsaved());
         frames(&ctx, &mut file, vec![vec![], vec![]]);
         assert_eq!(file.text, new);
@@ -1522,6 +1642,101 @@ mod tests {
         std::fs::remove_dir_all(&project.root).unwrap();
     }
 
+    /// Shows the whole panel with these inputs, one frame each.
+    fn panel(ctx: &egui::Context, k: &Look, st: &mut State, events: Vec<Vec<egui::Event>>) {
+        for mut events in events {
+            // What is held is told apart from the key.
+            let held = events.iter().find_map(|e| match e {
+                egui::Event::Key { modifiers, .. } => Some(*modifiers),
+                egui::Event::PointerButton { modifiers, .. } => Some(*modifiers),
+                _ => None,
+            });
+            events.insert(0, egui::Event::ModifiersChanged(held.unwrap_or_default()));
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(700.0, 500.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| show(ui, k, st));
+            out.textures_delta.clear();
+        }
+    }
+
+    fn key(key: Key, modifiers: Modifiers) -> Vec<egui::Event> {
+        vec![egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }]
+    }
+
+    #[test]
+    fn names_lead_to_their_definition_and_are_renamed() {
+        let project = project("names");
+        let write = |rel: &str, text: &str| std::fs::write(project.root.join(rel), text).unwrap();
+        let a = "default gate = 1\nlabel start:\n    \"The gate.\"\n    jump gate\n";
+        let b = "label home:\n    jump gate\n# The gate.\nlabel gate:\n    $ gate += 1\n    jump gate\n";
+        write("Story/a.rks", a);
+        write("Story/b.rks", b);
+        let mut st = State::new(project, crate::scene::Scene::new());
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        st.story.open(&st.project, "Story/a.rks").unwrap();
+        st.story.check(&st.project);
+        let k = look();
+        let run = |st: &mut State, events| panel(&ctx, &k, st, events);
+        let none = Modifiers::NONE;
+        let cursor = |rel: &str| {
+            let state = TextEditState::load(&ctx, text_id(rel)).unwrap();
+            let range = state.cursor.char_range().unwrap();
+            (range.secondary.index.0, range.primary.index.0)
+        };
+        run(&mut st, vec![vec![], vec![]]);
+        // From the `gate` that is jumped to, to its label in b.
+        let at = a.rfind("gate").unwrap();
+        st.story.files.get_mut("Story/a.rks").unwrap().show(at + 2, at + 2);
+        run(&mut st, vec![vec![], key(Key::F12, none), vec![], vec![]]);
+        assert_eq!(st.story.open.as_deref(), Some("Story/b.rks"));
+        let label = b.find("label gate").unwrap() + 6;
+        assert_eq!(cursor("Story/b.rks"), (label, label + 4));
+        // And back to where it was.
+        run(&mut st, vec![key(Key::ArrowLeft, Modifiers::ALT), vec![], vec![]]);
+        assert_eq!(st.story.open.as_deref(), Some("Story/a.rks"));
+        assert_eq!(cursor("Story/a.rks"), (at + 2, at + 2));
+        // A new name for the label alone, in both scripts.
+        run(&mut st, vec![key(Key::F2, none), vec![], vec![]]);
+        assert_eq!(st.story.find.here, [(at, at + 4)]);
+        let typed = vec![egui::Event::Text("door".to_owned())];
+        run(&mut st, vec![typed, vec![], key(Key::Enter, none), vec![], vec![]]);
+        assert_eq!(st.story.files["Story/a.rks"].text, a.replace("jump gate", "jump door"));
+        let both = b.replace("jump gate", "jump door").replace("label gate", "label door");
+        assert_eq!(st.story.files["Story/b.rks"].text, both);
+        assert_eq!(cursor("Story/a.rks"), (at, at + 4));
+        // The text has the keyboard again, and undo takes it back.
+        run(&mut st, vec![key(Key::Z, Modifiers::COMMAND), vec![]]);
+        assert_eq!(st.story.files["Story/a.rks"].text, a);
+        // A name that another thing has is refused.
+        st.story.check(&st.project);
+        let start = a.find("start").unwrap();
+        st.story.files.get_mut("Story/a.rks").unwrap().show(start, start);
+        run(&mut st, vec![vec![], key(Key::F2, none), vec![], vec![]]);
+        let typed = vec![egui::Event::Text("home".to_owned())];
+        run(&mut st, vec![typed, vec![], key(Key::Enter, none), vec![], vec![]]);
+        assert_eq!(st.story.files["Story/a.rks"].text, a);
+        run(&mut st, vec![key(Key::Escape, none), vec![], vec![]]);
+        assert!(!st.story.find.marks());
+        // The outline goes to a name as well.
+        let shift = Modifiers::COMMAND | Modifiers::SHIFT;
+        let typed = vec![egui::Event::Text("hom".to_owned())];
+        run(&mut st, vec![key(Key::O, shift), vec![], vec![], typed, vec![]]);
+        run(&mut st, vec![key(Key::Enter, none), vec![], vec![]]);
+        assert_eq!(st.story.open.as_deref(), Some("Story/b.rks"));
+        assert_eq!(st.story.files["Story/b.rks"].line, 0);
+        std::fs::remove_dir_all(&st.project.root).unwrap();
+    }
+
     #[test]
     fn a_word_is_found_and_replaced_in_all_scripts() {
         let project = project("find");
@@ -1534,33 +1749,7 @@ mod tests {
         st.story.open(&st.project, "Story/a.rks").unwrap();
         st.story.check(&st.project);
         let k = look();
-        let run = |st: &mut State, events: Vec<Vec<egui::Event>>| {
-            for events in events {
-                // What is held is told apart from the key.
-                let held = events.iter().find_map(|e| match e {
-                    egui::Event::Key { modifiers, .. } => Some(*modifiers),
-                    _ => None,
-                });
-                let mut events = events;
-                events.insert(0, egui::Event::ModifiersChanged(held.unwrap_or_default()));
-                let input = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(700.0, 500.0))),
-                    events,
-                    ..Default::default()
-                };
-                let mut out = ctx.run_ui(input, |ui| show(ui, &k, st));
-                out.textures_delta.clear();
-            }
-        };
-        let key = |key, modifiers| {
-            vec![egui::Event::Key {
-                key,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers,
-            }]
-        };
+        let run = |st: &mut State, events| panel(&ctx, &k, st, events);
         let typed = |text: &str| vec![egui::Event::Text(text.to_owned())];
         let selected = |st: &mut State| {
             let state = TextEditState::load(&ctx, text_id("Story/a.rks"));
@@ -1585,6 +1774,11 @@ mod tests {
         assert_eq!(selected(&mut st), (22, 26));
         run(&mut st, vec![key(Key::F3, Modifiers::SHIFT), vec![]]);
         assert_eq!(selected(&mut st), (36, 40));
+        // Escape closes it and gives the script the keyboard.
+        ctx.memory_mut(|m| m.request_focus(text_id("Story/a.rks").with("find")));
+        run(&mut st, vec![vec![], key(Key::Escape, Modifiers::NONE), vec![]]);
+        assert!(!st.story.find.is_open());
+        assert!(ctx.memory(|m| m.has_focus(text_id("Story/a.rks"))));
         // The second one alone, then all in both scripts.
         let shift = Modifiers::COMMAND | Modifiers::SHIFT;
         run(

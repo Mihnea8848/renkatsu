@@ -83,22 +83,46 @@ pub const CLAUSES: &[&str] = &[
     "zorder",
 ];
 
-const PYTHON: &[&str] = &[
+pub(crate) const PYTHON: &[&str] = &[
     "and", "as", "assert", "class", "def", "del", "from", "global", "import", "in", "is", "lambda", "nonlocal", "not",
     "or",
 ];
 
 /// Python's words that decide what runs next, and the statements that do.
-const CONTROL: &[&str] = &[
+pub(crate) const CONTROL: &[&str] = &[
     "break", "call", "continue", "elif", "else", "except", "finally", "for", "if", "jump", "menu", "pass", "raise",
     "return", "try", "while", "with", "yield",
 ];
 
 /// Statements that begin with who they are about.
-const ABOUT: &[&str] = &["actor", "animate", "clothes", "face", "look", "pose"];
+pub(crate) const ABOUT: &[&str] = &["actor", "animate", "clothes", "face", "look", "pose"];
+
+/// How a line is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reads {
+    Python,
+    Screen,
+    /// A statement of so many words, or none when someone speaks.
+    Story(usize),
+}
+
+/// A line that begins a statement, with those its brackets go on over.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Row {
+    /// Where its first word is.
+    pub start: usize,
+    pub indent: usize,
+    pub reads: Reads,
+}
 
 /// The pieces of `source` that are not plain text, in order.
 pub fn highlight(source: &str, registry: &Registry) -> Vec<(Span, Token)> {
+    rows(source, registry).0
+}
+
+/// The pieces, and the lines they are in.
+pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Vec<Row>) {
+    let mut rows = Vec::new();
     let mut s = Scanner {
         source,
         pos: 0,
@@ -124,11 +148,19 @@ pub fn highlight(source: &str, registry: &Registry) -> Vec<(Span, Token)> {
         }
         python = python.filter(|i| indent > *i);
         screen = screen.filter(|i| indent > *i);
+        let mut row = Row {
+            start: s.pos,
+            indent,
+            reads: Reads::Python,
+        };
         if python.is_some() {
+            rows.push(row);
             s.rest(true);
             continue;
         }
         if screen.is_some() {
+            row.reads = Reads::Screen;
+            rows.push(row);
             let start = s.pos;
             if s.word().is_some() {
                 s.put(start, Token::Keyword);
@@ -137,6 +169,8 @@ pub fn highlight(source: &str, registry: &Registry) -> Vec<(Span, Token)> {
             continue;
         }
         if s.peek() == Some('$') {
+            row.reads = Reads::Story(1);
+            rows.push(row);
             s.pos += 1;
             s.put(s.pos - 1, Token::Keyword);
             s.rest(true);
@@ -152,6 +186,8 @@ pub fn highlight(source: &str, registry: &Registry) -> Vec<(Span, Token)> {
             Some(&("elif" | "else")) => 1,
             _ => registry.statement_words(&texts),
         };
+        row.reads = Reads::Story(count);
+        rows.push(row);
         if count == 0 {
             // Someone speaks, or a menu's choice.
             if let Some(first) = words.first() {
@@ -217,7 +253,7 @@ pub fn highlight(source: &str, registry: &Registry) -> Vec<(Span, Token)> {
         s.rest(expression);
         s.quoted = Token::String;
     }
-    s.out
+    (s.out, rows)
 }
 
 struct Scanner<'a> {

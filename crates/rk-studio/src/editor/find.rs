@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! Find and replace, in the script shown or in all of them, and going to
-//! a line by its number.
+//! Find and replace, in the script shown or in all of them, going to a
+//! line by its number, and the row that shows the uses of a name and
+//! renames it.
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -14,7 +15,10 @@ use egui::{Key, Modifiers, Pos2, Rect, Response, Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use regex::{Regex, RegexBuilder};
 
-use super::{start_of, text_id, File};
+use rk_script::{Names, Registry};
+
+use super::problems::Checked;
+use super::{naming, start_of, text_id, File};
 use crate::kinds::Kind;
 use crate::panels::toolbar;
 use crate::state::Look;
@@ -114,10 +118,11 @@ struct Hit {
     lit: Range<usize>,
 }
 
-fn hits(regex: &Regex, texts: &BTreeMap<String, String>) -> Vec<Hit> {
+/// The places that `found` tells of each text.
+fn hits(texts: &BTreeMap<String, String>, found: impl Fn(&str, &str) -> Vec<Range<usize>>) -> Vec<Hit> {
     let mut out = Vec::new();
     for (rel, text) in texts {
-        let found = places(regex, text);
+        let found = found(rel, text);
         let mut line = (0, 0);
         for (place, (from, to)) in found.iter().zip(characters(text, &found)) {
             line.1 += text[line.0..place.start].matches('\n').count();
@@ -149,6 +154,8 @@ enum Row {
     None,
     Find,
     Line,
+    /// The uses of a name, and a new name for it.
+    Name,
 }
 
 /// What is searched for, kept from script to script.
@@ -174,6 +181,23 @@ pub struct Find {
     here_key: u64,
     all: Vec<Hit>,
     all_key: u64,
+    /// The name whose uses are shown, what it is to be called, and whether
+    /// it can be called something else.
+    named: Option<rk_script::Key>,
+    new: String,
+    renames: bool,
+    /// The places are newer than the last check.
+    fresh: bool,
+}
+
+/// What the rows know of the scripts.
+pub struct Around<'a> {
+    /// All of them as they are now.
+    pub texts: &'a dyn Fn() -> BTreeMap<String, String>,
+    pub checked: &'a Checked,
+    pub registry: &'a Registry,
+    /// How many checks there were.
+    pub checks: usize,
 }
 
 /// What was asked for in the row.
@@ -184,6 +208,9 @@ pub enum Ask {
     Open(String, usize, usize),
     /// New texts for scripts, and how many places were replaced.
     Change(BTreeMap<String, String>, usize),
+    /// As above for a new name, with the characters of the script shown to
+    /// select then.
+    Rename(BTreeMap<String, String>, usize, Option<(usize, usize)>),
 }
 
 fn key(of: impl Hash) -> u64 {
@@ -195,6 +222,41 @@ fn key(of: impl Hash) -> u64 {
 impl Find {
     pub fn is_open(&self) -> bool {
         self.row == Row::Find
+    }
+
+    /// Something found is marked in the text.
+    pub fn marks(&self) -> bool {
+        matches!(self.row, Row::Find | Row::Name)
+    }
+
+    /// Shows the uses of a name, and with `focus` starts to rename it.
+    pub fn name(
+        &mut self,
+        key: rk_script::Key,
+        focus: bool,
+        names: &Names,
+        texts: &BTreeMap<String, String>,
+        registry: &Registry,
+    ) {
+        let own = key.name.rsplit('.').next().unwrap_or_default();
+        self.new = own.to_owned();
+        self.renames = names.refuses(&key, own, registry).is_none();
+        self.named = Some(key);
+        self.row = Row::Name;
+        self.focus = focus && self.renames;
+        self.fresh = true;
+        self.fill(names, texts);
+    }
+
+    fn fill(&mut self, names: &Names, texts: &BTreeMap<String, String>) {
+        let Some(key) = &self.named else { return };
+        let mut uses: BTreeMap<&str, Vec<Range<usize>>> = BTreeMap::new();
+        for (file, span) in names.uses(key) {
+            uses.entry(file)
+                .or_default()
+                .push(span.start as usize..span.end as usize);
+        }
+        self.all = hits(texts, |rel, _| uses.get(rel).cloned().unwrap_or_default());
     }
 
     pub fn toggle(&mut self, ui: &Ui, rel: &str) {
@@ -236,7 +298,16 @@ impl Find {
     /// the script or the row is written in.
     fn keys(&mut self, ui: &Ui, rel: &str, file: &File) -> Option<i32> {
         let id = text_id(rel);
-        let own = [id, id.with("find"), id.with("with"), id.with("line")];
+        let own = [id, id.with("find"), id.with("with"), id.with("line"), id.with("name")];
+        // Escape has taken the keyboard away from them already.
+        let had = ui.memory(|m| own.iter().any(|id| m.had_focus_last_frame(*id)));
+        if self.row != Row::None && file.help.is_none() && had {
+            let escape = |i: &mut egui::InputState| i.consume_key(Modifiers::NONE, Key::Escape);
+            if ui.input_mut(escape) {
+                self.close(ui, rel);
+                return None;
+            }
+        }
         if !ui.memory(|m| m.focused().is_some_and(|f| own.contains(&f))) {
             return None;
         }
@@ -255,6 +326,7 @@ impl Find {
                 if let Some((from, to)) = selection(ui, id).filter(|(from, to)| from < to) {
                     let text: String = file.text.chars().skip(from).take(to - from).collect();
                     if !text.contains('\n') {
+                        self.at = Some((from, to));
                         self.query = if self.how.pattern { regex::escape(&text) } else { text };
                     }
                 }
@@ -264,9 +336,6 @@ impl Find {
             self.row = Row::Line;
             self.focus = true;
             self.line.clear();
-        }
-        if self.row != Row::None && file.help.is_none() && pressed(Modifiers::NONE, Key::Escape) {
-            self.close(ui, rel);
         }
         if pressed(Modifiers::SHIFT, Key::F3) {
             return Some(-1);
@@ -289,16 +358,12 @@ impl Find {
         self.at.map(|(from, to)| Ask::Show(from, to))
     }
 
-    pub fn show(
-        &mut self,
-        ui: &mut Ui,
-        k: &Look,
-        rel: &str,
-        file: &File,
-        texts: impl Fn() -> BTreeMap<String, String>,
-        changes: usize,
-    ) -> Option<Ask> {
+    pub fn show(&mut self, ui: &mut Ui, k: &Look, rel: &str, file: &File, around: &Around<'_>) -> Option<Ask> {
+        let (texts, changes) = (around.texts, around.checks);
         let step = self.keys(ui, rel, file);
+        if self.row == Row::Name {
+            return self.name_row(ui, k, rel, file, around, step);
+        }
         if self.row == Row::Line {
             return self.line_row(ui, k, rel, file);
         }
@@ -323,17 +388,145 @@ impl Find {
             self.here = characters(&file.text, &found);
         }
         if self.replacing {
-            ask = self.replace_row(ui, k, rel, file, &texts, regex.as_ref()).or(ask);
+            ask = self.replace_row(ui, k, rel, file, texts, regex.as_ref()).or(ask);
         }
         if self.everywhere && !self.query.is_empty() {
             let new = key((&self.query, self.how, changes, new));
             if self.all_key != new {
                 self.all_key = new;
-                self.all = regex.as_ref().map(|r| hits(r, &texts())).unwrap_or_default();
+                self.all = regex
+                    .as_ref()
+                    .map(|r| hits(&texts(), |_, text| places(r, text)))
+                    .unwrap_or_default();
             }
             ask = self.list(ui, k).or(ask);
         }
         ask
+    }
+
+    /// The uses of a name, which another name can be written over.
+    fn name_row(
+        &mut self,
+        ui: &mut Ui,
+        k: &Look,
+        rel: &str,
+        file: &File,
+        around: &Around<'_>,
+        step: Option<i32>,
+    ) -> Option<Ask> {
+        let named = self.named.clone()?;
+        let own = named.name.rsplit('.').next().unwrap_or_default();
+        let checked = around.checked;
+        let new = key((around.checks, rel));
+        if self.all_key != new || self.fresh {
+            if !self.fresh {
+                self.fill(&checked.names, &checked.texts);
+            }
+            self.fresh = false;
+            self.all_key = new;
+            let here = self.all.iter().filter(|h| h.rel == rel);
+            self.here = here.map(|h| (h.from, h.to)).collect();
+            self.here_key = key(&file.text);
+        } else if self.here_key != key(&file.text) {
+            // They are elsewhere now, until the next check.
+            self.here.clear();
+        }
+        let mut ask = None;
+        toolbar(ui, k, |ui| {
+            let (picture, token) = naming::picture(&checked.given, &named);
+            let (icon, _) = ui.allocate_exact_size(Vec2::splat(k.field()), Sense::hover());
+            let color = token.map_or(k.t.text_dim, |_| k.t.text_bright);
+            crate::widgets::glyph(ui.painter(), k, icon.center(), picture, 15.0, color);
+            let mut enter = false;
+            let mut why = None;
+            if self.renames {
+                let id = text_id(rel).with("name");
+                if self.new != own {
+                    why = checked.names.refuses(&named, &self.new, around.registry);
+                }
+                let field = field(ui, k, id, &mut self.new, "New name", wide(ui), why.is_some());
+                if std::mem::take(&mut self.focus) {
+                    field.request_focus();
+                    let all = CCursorRange::two(CCursor::new(0), CCursor::new(own.chars().count()));
+                    let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
+                    state.cursor.set_char_range(Some(all));
+                    state.store(ui.ctx(), id);
+                }
+                // The text gets the keyboard back at once, but not this Enter.
+                enter = field.lost_focus() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+                let ready = why.is_none() && self.new != own;
+                let button = ui.add_enabled_ui(ready, |ui| flat_button(ui, k, None, "Rename", false, ready));
+                enter |= button.inner.clicked();
+                if enter && !ready {
+                    if why.is_some() {
+                        field.request_focus();
+                    } else {
+                        self.close(ui, rel);
+                    }
+                    enter = false;
+                }
+            } else {
+                ui.label(egui::RichText::new(own).font(k.mono()).color(k.t.text_bright));
+            }
+            ui.add_space(4.0);
+            let (text, color) = match why {
+                Some(why) => (why, k.t.stop),
+                None => {
+                    let mut scripts: Vec<&str> = self.all.iter().map(|h| h.rel.as_str()).collect();
+                    scripts.dedup();
+                    (naming::count(self.all.len(), scripts.len()), k.t.text_dim)
+                }
+            };
+            ui.add(egui::Label::new(egui::RichText::new(text).font(k.font()).color(color)).truncate());
+            if enter {
+                ask = self.rename(ui, rel, own, around);
+                self.close(ui, rel);
+            }
+            self.closing(ui, k, rel);
+        });
+        if self.row == Row::Name {
+            ask = self.list(ui, k).or(ask);
+        }
+        ask.or_else(|| step.and_then(|step| self.step(ui, rel, step)))
+    }
+
+    fn rename(&mut self, ui: &Ui, rel: &str, own: &str, around: &Around<'_>) -> Option<Ask> {
+        let named = self.named.as_ref()?;
+        // As the scripts are now, not at the last check.
+        let texts = (around.texts)();
+        let names = Names::read(texts.iter().map(|(r, t)| (r.as_str(), t.as_str())), around.registry);
+        if names.refuses(named, &self.new, around.registry).is_some() {
+            return None;
+        }
+        let cursor = naming::cursor(ui, rel);
+        let (old, new) = (own.chars().count(), self.new.chars().count());
+        let mut count = 0;
+        let mut at = None;
+        let mut changed = BTreeMap::new();
+        for (file, text) in &texts {
+            let uses = names.uses(named).filter(|u| u.0 == file);
+            let spans: Vec<Range<usize>> = uses.map(|(_, s)| s.start as usize..s.end as usize).collect();
+            if spans.is_empty() {
+                continue;
+            }
+            count += spans.len();
+            if file == rel {
+                // The cursor stays at the use it is at, or at the next.
+                let all = characters(text, &spans);
+                let n = all.iter().position(|u| u.1 >= cursor).unwrap_or(all.len() - 1);
+                let from = all[n].0 + n * new - n * old;
+                at = Some((from, from + new));
+            }
+            let mut out = String::new();
+            let mut done = 0;
+            for span in spans {
+                out += &text[done..span.start];
+                out += &self.new;
+                done = span.end;
+            }
+            changed.insert(file.clone(), out + &text[done..]);
+        }
+        Some(Ask::Rename(changed, count, at))
     }
 
     fn line_row(&mut self, ui: &mut Ui, k: &Look, rel: &str, file: &File) -> Option<Ask> {
@@ -463,7 +656,7 @@ impl Find {
         k: &Look,
         rel: &str,
         file: &File,
-        texts: &impl Fn() -> BTreeMap<String, String>,
+        texts: &dyn Fn() -> BTreeMap<String, String>,
         regex: Option<&Regex>,
     ) -> Option<Ask> {
         let mut ask = None;
@@ -525,7 +718,7 @@ impl Find {
         ask
     }
 
-    /// The places in all scripts, by script.
+    /// The places in the scripts, by script.
     fn list(&self, ui: &mut Ui, k: &Look) -> Option<Ask> {
         let t = &k.t;
         if self.all.is_empty() {
@@ -691,7 +884,7 @@ mod tests {
             ("Story/b.rks".to_owned(), "label gate:\n    jump gate\n".to_owned()),
         ];
         let regex = wanted("gate", How::default()).unwrap().unwrap();
-        let told: Vec<_> = hits(&regex, &texts.into())
+        let told: Vec<_> = hits(&texts.into(), |_, text| places(&regex, text))
             .iter()
             .map(|h| {
                 (

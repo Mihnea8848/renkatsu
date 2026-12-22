@@ -79,6 +79,8 @@ pub enum Pick {
     Fix(Fix),
     /// A script, and a line counted from 1.
     Go(String, u32),
+    /// Every place that the name is used.
+    Uses,
 }
 
 fn from_entry(entry: &Entry, part: Option<&str>) -> Card {
@@ -110,8 +112,9 @@ fn from_entry(entry: &Entry, part: Option<&str>) -> Card {
     }
 }
 
-fn from_given(given: &Given) -> Card {
-    let (glyph, kind, token) = match given.gives {
+/// A kind of name: its picture, what it is called and its colour.
+pub fn kind(gives: Gives) -> (&'static str, &'static str, Token) {
+    match gives {
         Gives::Label => (icon::BOOKMARK_SIMPLE, "Label", Token::Label),
         Gives::Character => (icon::USER, "Character", Token::Speaker),
         Gives::Variable => (icon::BRACKETS_CURLY, "Variable", Token::Name),
@@ -123,7 +126,11 @@ fn from_given(given: &Given) -> Card {
         Gives::Style => (icon::PALETTE, "Style", Token::Name),
         Gives::Image => (icon::IMAGE, "Picture", Token::Image),
         Gives::Actor => (icon::PERSON, "Actor", Token::Speaker),
-    };
+    }
+}
+
+fn from_given(given: &Given) -> Card {
+    let (glyph, kind, token) = kind(given.gives);
     let python = matches!(given.gives, Gives::Function | Gives::Class);
     Card {
         glyph,
@@ -164,6 +171,9 @@ pub fn card(st: &mut State, text: &str, at: usize) -> Option<(Range<usize>, Card
             None => from_given(given(&topic.name, &[Gives::Image])?),
         },
         About::Name => {
+            if let Some(card) = local(st, text, at) {
+                return Some((span, card));
+            }
             // Of `points.total`, what is known is `points`.
             let owner = topic.name.split('.').next().unwrap_or_default();
             let found = given(&topic.name, &[]).or_else(|| {
@@ -188,6 +198,30 @@ pub fn card(st: &mut State, text: &str, at: usize) -> Option<(Range<usize>, Card
         }
     };
     Some((span, card))
+}
+
+/// A name that only a function or a screen knows.
+fn local(st: &State, text: &str, at: usize) -> Option<Card> {
+    let registry = &st.story.registry;
+    let names = rk_script::Names::read([("", text)], registry);
+    let key = &names.in_file("", at)?.key;
+    let scope = key.scope.as_deref().filter(|_| key.space == rk_script::Space::Code)?;
+    let (_, span) = names.given(key)?;
+    let start = text[..span.start as usize].rfind('\n').map_or(0, |n| n + 1);
+    let code = text[start..].split('\n').next().unwrap_or_default().trim();
+    let owner = match scope.split_once(' ') {
+        Some((_, name)) => name,
+        None => scope.trim_start_matches('.'),
+    };
+    Some(Card {
+        glyph: icon::BRACKETS_CURLY,
+        kind: "Variable",
+        code: code.to_owned(),
+        inside: Inside::Python,
+        about: format!("Only in {owner}."),
+        uses: Some(names.uses(key).count() - 1),
+        ..Card::default()
+    })
 }
 
 /// What the statement of a line is, for a problem that is on no word.
@@ -498,7 +532,13 @@ impl Paint<'_> {
                         Some(n) => format!("Used {n} times"),
                         None => String::new(),
                     };
-                    self.words(ui, &uses, t.text_dim);
+                    if card.uses.is_some_and(|n| n > 0) {
+                        if flat_button(ui, k, Some(icon::LIST), &uses, false, false).clicked() {
+                            picked = Some(Pick::Uses);
+                        }
+                    } else {
+                        self.words(ui, &uses, t.text_dim);
+                    }
                 });
             }
             ui.add_space(ENDS - 3.0);
