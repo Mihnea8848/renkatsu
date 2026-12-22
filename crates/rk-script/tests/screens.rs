@@ -869,7 +869,7 @@ fn saving_over_a_save_and_deleting_it_ask_first() {
 
     std::fs::write(dir.join("1-1.png"), "a picture").unwrap();
     p.quick("trash");
-    assert!(p.ui.texts().contains(&"Delete this save?"));
+    assert!(p.ui.texts().contains(&"Delete this save?\nThis cannot be undone."));
     p.click("Yes");
     assert!(!dir.join("1-1.rksave").exists() && !dir.join("1-1.png").exists());
     // Other pages have slots of their own, and the page stays.
@@ -887,7 +887,7 @@ fn the_game_saves_itself_at_choices_and_by_a_key() {
     let mut p = Playing::with(SAVED, options.clone());
     p.key("K_F5");
     assert!(dir.join("quick-1.rksave").is_file());
-    assert!(p.ui.texts().contains(&"Saved"));
+    assert!(p.ui.texts().contains(&"Game saved"));
     p.reply(Reply::Continue);
     p.key("K_F5");
     assert!(dir.join("quick-2.rksave").is_file());

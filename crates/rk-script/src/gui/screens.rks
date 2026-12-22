@@ -256,13 +256,19 @@ style game_menu_side:
     spacing 16
 
 style game_menu_button is default:
-    xysize (48, 48)
+    xysize ((48, 48) if gui.boxed else (40, 40))
     xalign 1.0
-    xoffset (-2 if gui.game_menu_side else -12)
-    ypos (2 if gui.game_menu_side else 22 if gui.boxed else 52)
+    xoffset (-2 if gui.game_menu_side else -12 if gui.boxed else -16)
+    ypos (2 if gui.game_menu_side else 22 if gui.boxed else 56)
+    rounded 20
+    background (None if gui.boxed else gui.accent_color)
+    hover_background (None if gui.boxed else Color(gui.accent_color).tint(0.75))
 
+## In a round look the cross has the colour of the box.
 style game_menu_icon is quick_icon:
-    size 26
+    size (26 if gui.boxed else 24)
+    color (gui.muted_color if gui.boxed else "#fffbf6" if gui.light else "#1b1a19")
+    hover_color (gui.text_color if gui.boxed else "#fffbf6" if gui.light else "#1b1a19")
 
 ## The list of its pages.
 

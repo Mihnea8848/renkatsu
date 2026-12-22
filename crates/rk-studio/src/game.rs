@@ -238,7 +238,7 @@ impl Game {
                 Message::Event(Event::Loaded { fallback }) => {
                     if fallback != rk_script::LoadFallback::Exact {
                         st.log
-                            .warn("The story changed since the save: it goes on from the nearest place still there");
+                            .warn("The story has changed since this save was made. It continues from the nearest point that still exists.");
                     }
                 }
                 Message::Event(Event::Interact { .. }) => {
@@ -280,14 +280,15 @@ impl Game {
                 .and_then(|pixels| rk_render::save_png(&new, size[0], size[1], &pixels))
                 .and_then(|()| Ok(std::fs::rename(&new, &file)?));
             if let Err(e) = saved {
-                st.log.warn(format!("The picture of a save was not made: {e:#}"));
+                st.log
+                    .warn(format!("The picture for a save could not be created: {e:#}"));
             }
         }
     }
 }
 
 fn not_loaded(st: &mut State, why: &str) {
-    st.log.error(format!("The save was not loaded: {why}"));
+    st.log.error(format!("The save could not be loaded: {why}"));
     st.say("The save could not be loaded");
 }
 
@@ -380,7 +381,10 @@ pub fn trust(st: &mut State, here: bool) {
         .and_then(|mut list| list.trust(&root).map(|_| ()).map_err(|e| e.to_string()));
     match kept {
         Ok(()) => launch(st, here, false),
-        Err(e) => fail(st, &format!("The trust could not be kept: {e}")),
+        Err(e) => fail(
+            st,
+            &format!("The project could not be added to the trusted projects: {e}"),
+        ),
     }
 }
 
@@ -391,7 +395,7 @@ pub fn launch(st: &mut State, here: bool, once: bool) {
     let from = match here {
         true => match label_here(st, &script) {
             Some(label) => Some(label),
-            None => return st.say("The story does not show this scene"),
+            None => return st.say("The story does not use this scene"),
         },
         false => None,
     };
@@ -577,7 +581,7 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
             Message::Event(Event::Load { file }) => game.load(st, &file),
             Message::Event(Event::Ended { .. }) => {
                 game.finish(st, false);
-                st.say("The story ended");
+                st.say("The story has ended");
                 return;
             }
             Message::Event(Event::Failed { error, .. }) => {
@@ -1078,7 +1082,11 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(game.loading.is_none());
-        assert!(st.log.lines.iter().any(|l| l.2.contains("The save was not loaded")));
+        assert!(st
+            .log
+            .lines
+            .iter()
+            .any(|l| l.2.contains("The save could not be loaded")));
         st.game = Some(game);
         stop(&mut st, true);
     }

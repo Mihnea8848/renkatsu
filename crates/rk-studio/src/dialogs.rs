@@ -352,7 +352,7 @@ fn unsaved(ui: &mut Ui, k: &Look, scene: &str) -> Choice {
 /// project asks.
 fn trust(ui: &mut Ui, k: &Look, project: &str) -> Choice {
     heading(ui, k, &format!("Trust {project}?"));
-    ui.label("Its story can run code on this computer. Play it only if you trust who made it.");
+    ui.label("Its story can run code on this computer. Only play it if you trust its author.");
     match buttons(ui, &[("Cancel", true), ("Trust and play", true)]) {
         Some(0) => Choice::Cancel,
         Some(_) => Choice::Accept,

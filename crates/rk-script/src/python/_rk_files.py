@@ -204,7 +204,7 @@ def save(filename, extra_info=""):
 
     path = path_of(filename)
     if path is None:
-        raise Exception("This game keeps no saves.")
+        raise Exception("This game has no save folder.")
     data = _rk_host.save(save_info(extra_info))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + ".new", "wb") as f:
@@ -234,7 +234,7 @@ def _try_save(filename, extra_info=""):
         save(filename, extra_info)
         return True
     except Exception as e:
-        print("The game was not saved: %s" % e, file=sys.stderr)
+        print("The game could not be saved: %s" % e, file=sys.stderr)
         return False
 
 
@@ -358,11 +358,11 @@ class Layout(object):
     """`layout`: the questions, which a project may put in its own words."""
 
     ARE_YOU_SURE = "Are you sure?"
-    DELETE_SAVE = "Delete this save?"
-    OVERWRITE_SAVE = "Save over this one?"
-    LOADING = "Load this save?\nWhat you did since the last save is lost."
-    QUIT = "Quit the game?"
-    MAIN_MENU = "Go to the main menu?\nWhat you did since the last save is lost."
+    DELETE_SAVE = "Delete this save?\nThis cannot be undone."
+    OVERWRITE_SAVE = "Overwrite this save?"
+    LOADING = "Load this save?\nUnsaved progress will be lost."
+    QUIT = "Quit the game?\nUnsaved progress will be lost."
+    MAIN_MENU = "Return to the main menu?\nUnsaved progress will be lost."
 
     @staticmethod
     def yesno_screen(message, yes=None, no=None):
@@ -488,7 +488,7 @@ def FileAction(name, page=None, **kwargs):
     return kind(name, page=page, **kwargs)
 
 
-def QuickSave(message="Saved", newest=False):
+def QuickSave(message="Game saved", newest=False):
     return FileSave(1, page="quick", confirm=False, cycle=True, newest=newest, action=_rk_ui.Notify(message))
 
 
