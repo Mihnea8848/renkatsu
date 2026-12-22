@@ -587,6 +587,7 @@ struct SkinHeader {
     /// and whether there is a floor.
     push: [u32; 4],
     floor: [f32; 4],
+    origin: [f32; 4],
     /// Each capsule's ends, with the radius in the fourth float.
     capsules: [[f32; 8]; rk_chara::scene::PUSH_CAPSULES],
 }
@@ -657,6 +658,7 @@ fn skin_pose(d: &DrawMesh) -> Vec<u8> {
         normal: normal.to_cols_array(),
         push,
         floor,
+        origin: d.object.w_axis.to_array(),
         capsules,
     };
     let mut out = bytemuck::bytes_of(&header).to_vec();
@@ -3501,7 +3503,11 @@ mod tests {
         assert_eq!(floats(std::mem::size_of::<Vertex>()), 22);
         assert_eq!(floats(std::mem::offset_of!(Vertex, normal)), 3);
         assert_eq!(floats(std::mem::offset_of!(Vertex, tangent)), 18);
-        assert_eq!(std::mem::size_of::<SkinHeader>(), 1200);
+        let header = module.types.iter().find_map(|(_, t)| match t.inner {
+            wgpu::naga::TypeInner::Struct { span, .. } if t.name.as_deref() == Some("Header") => Some(span),
+            _ => None,
+        });
+        assert_eq!(header, Some(std::mem::size_of::<SkinHeader>() as u32));
         assert_eq!(std::mem::size_of::<SkinBone>(), 80);
     }
 

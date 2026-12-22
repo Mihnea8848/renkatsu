@@ -696,9 +696,10 @@ impl DrawMesh<'_> {
                 } else if bw.weights.iter().all(|w| *w <= 0.0) {
                     // Unity sums weight times bone matrix, so a vertex
                     // without weights gets the zero matrix and lands on
-                    // the origin of the skinned space. Triangles made of
-                    // such vertices have no area and are not drawn.
-                    Mat4::from_cols(Vec4::ZERO, Vec4::ZERO, Vec4::ZERO, node.w_axis)
+                    // the origin of the skinned space, which is the root
+                    // bone's (the hips for clothes). Triangles made of such
+                    // vertices have no area and are not drawn.
+                    Mat4::from_cols(Vec4::ZERO, Vec4::ZERO, Vec4::ZERO, self.object.w_axis)
                 } else {
                     *node
                 }

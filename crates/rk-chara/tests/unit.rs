@@ -238,17 +238,23 @@ fn a_nose_line_without_texture_shows_unitys_black() {
 
 #[test]
 fn vertices_without_weights_collapse_to_one_point() {
-    let (mut scene, _, node) = skinned_scene();
+    let (mut scene, bone, node) = skinned_scene();
     scene.nodes[node].local.pos = Vec3::new(0.0, 3.0, 0.0);
     let mut mesh = (*scene.renderers[0].mesh).clone();
     for bw in &mut mesh.skin {
         bw.weights = [0.0; 4];
     }
     scene.renderers[0].mesh = Arc::new(mesh);
-    let draws = scene.pose();
-    // All three corners meet, so the triangle has no area.
-    for p in &draws[0].positions() {
-        assert!(near(Vec3::from(*p), Vec3::new(0.0, 3.0, 0.0)));
+    // All three corners meet, so the triangle has no area: where the root
+    // bone is, or the renderer when it has none.
+    for (root, at) in [
+        (None, Vec3::new(0.0, 3.0, 0.0)),
+        (Some(bone), scene.world_of(bone).w_axis.truncate()),
+    ] {
+        scene.renderers[0].root_bone = root;
+        for p in &scene.pose()[0].positions() {
+            assert!(near(Vec3::from(*p), at), "{p:?} is not at {at}");
+        }
     }
 }
 

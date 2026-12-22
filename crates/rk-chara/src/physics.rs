@@ -78,10 +78,35 @@ fn set_rotation(scene: &mut Scene, node: usize, q: Quat) {
 
 fn set_position(scene: &mut Scene, node: usize, p: Vec3) {
     let local = match scene.nodes[node].parent {
-        Some(parent) => world(scene, parent).inverse().transform_point3(p),
+        Some(parent) => to_local(scene, parent, p),
         None => p,
     };
     scene.nodes[node].local.pos = local;
+}
+
+/// `Transform.InverseTransformPoint`. Unity takes the parents off one by one
+/// and divides by a scale of zero as if the result were zero, so a bone in a
+/// part that a card has flattened stays in it. The inverse of the whole
+/// matrix, which there is none of then, does for the rest.
+fn to_local(scene: &Scene, node: usize, p: Vec3) -> Vec3 {
+    /// `Vector3.kEpsilon`.
+    const FLAT: f32 = 1e-5;
+    let mut chain = vec![node];
+    while let Some(parent) = scene.nodes[chain[chain.len() - 1]].parent {
+        chain.push(parent);
+    }
+    let flat = |s: f32| s.abs() <= FLAT;
+    if !chain
+        .iter()
+        .any(|&n| scene.nodes[n].local.scale.to_array().into_iter().any(flat))
+    {
+        return world(scene, node).inverse().transform_point3(p);
+    }
+    chain.iter().rev().fold(p, |p, &n| {
+        let l = &scene.nodes[n].local;
+        let over = Vec3::from(l.scale.to_array().map(|s| if flat(s) { 0.0 } else { s.recip() }));
+        l.rot.inverse() * (p - l.pos) * over
+    })
 }
 
 /// `Transform.lossyScale.x`.
@@ -973,7 +998,7 @@ impl Ver01 {
                 p.init_pos = scene.nodes[n].local.pos;
                 p.init_rot = scene.nodes[n].local.rot;
                 if let Some(pn) = parent_node {
-                    p.local_pos = world(scene, pn).inverse().transform_point3(p.pos);
+                    p.local_pos = to_local(scene, pn, p.pos);
                 }
             }
             None => {
@@ -1326,7 +1351,7 @@ impl Ver02 {
             p.init_rot = scene.nodes[bone].local.rot;
             p.ref_node = Some(bone);
             if let Some(pn) = p.parent.and_then(|pi| self.particles[pi].node) {
-                p.local_pos = world(scene, pn).inverse().transform_point3(p.pos);
+                p.local_pos = to_local(scene, pn, p.pos);
             }
             self.particles.push(p);
         }
@@ -1366,7 +1391,7 @@ impl Ver02 {
             }
             for m in 1..pattern.params.len().min(ptns.len()) {
                 if let (Some(a), Some(b)) = (pattern.params[m].ref_node, pattern.params[m - 1].ref_node) {
-                    ptns[m].local_pos = world(scene, b).inverse().transform_point3(position(scene, a));
+                    ptns[m].local_pos = to_local(scene, b, position(scene, a));
                 }
             }
         }
@@ -1559,7 +1584,7 @@ impl Ver02 {
             }
             let Some(n) = p.node else { continue };
             if p.crush {
-                let z = world(scene, n).inverse().transform_point3(p.pos).z;
+                let z = to_local(scene, n, p.pos).z;
                 let inverse_lerp = |a: f32, b: f32, v: f32| {
                     if a != b {
                         ((v - a) / (b - a)).clamp(0.0, 1.0)
@@ -3067,6 +3092,27 @@ mod tests {
         assert_eq!(joined.len(), 2);
         assert_eq!(joined[0].0, 1);
         assert_eq!(joined[1].1.iter().map(|s| s.radius).collect::<Vec<_>>(), vec![1.0, 3.0]);
+    }
+
+    #[test]
+    fn a_bone_in_a_flattened_part_stays_in_it() {
+        let mut scene = Scene::default();
+        let turned = Quat::from_rotation_y(0.4);
+        let flat = scene.add_node(
+            "flat",
+            None,
+            Trs {
+                pos: Vec3::new(0.1, 1.0, 0.0),
+                rot: turned,
+                scale: Vec3::new(1.0, 2.0, 0.0),
+            },
+        );
+        let bone = scene.add_node("bone", Some(flat), Trs::default());
+        // Half a metre out of the plane, which is where it cannot go.
+        let within = Vec3::new(0.1, 1.0, 0.0) + turned * Vec3::new(0.3, -0.4, 0.0);
+        set_position(&mut scene, bone, within + turned * Vec3::Z * 0.5);
+        assert!((position(&scene, bone) - within).length() < 1e-5);
+        assert_eq!(scene.nodes[bone].local.pos.z, 0.0);
     }
 
     #[test]
