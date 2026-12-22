@@ -180,6 +180,14 @@ fn helpers(py: Python<'_>) -> PyResult<&Helpers> {
             c"_rk_rollback",
         )?;
         load_module(py, include_str!("python/_rk_stage.py"), c"_rk_stage.py", c"_rk_stage")?;
+        load_module(py, include_str!("python/_rk_style.py"), c"_rk_style.py", c"_rk_style")?;
+        load_module(py, include_str!("python/_rk_ui.py"), c"_rk_ui.py", c"_rk_ui")?;
+        load_module(
+            py,
+            include_str!("python/_rk_screen.py"),
+            c"_rk_screen.py",
+            c"_rk_screen",
+        )?;
         load_module(py, include_str!("python/_rk_save.py"), c"_rk_save.py", c"_rk_save")?;
         let renpy = load_module(py, include_str!("python/_rk_renpy.py"), c"renpy.py", c"renpy")?;
         load_module(py, include_str!("python/renkatsu.py"), c"renkatsu.py", c"renkatsu")?;

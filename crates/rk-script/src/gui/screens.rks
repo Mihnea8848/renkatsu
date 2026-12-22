@@ -1,0 +1,224 @@
+# Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+
+## The game's screens. A screen of the same name in any file of the project
+## takes the place of the one here.
+
+init offset = -1
+
+## Styles #####################################################################
+
+style default:
+    font gui.text_font
+    size gui.text_size
+    color gui.text_color
+
+style button_text:
+    size gui.interface_text_size
+    color gui.interface_text_color
+    hover_color gui.accent_text_color
+    insensitive_color gui.muted_color
+
+style label_text:
+    size gui.interface_text_size
+    color gui.accent_text_color
+    bold True
+
+## A box, as the text box and a choice are.
+style box is default:
+    background gui.box_color
+    border gui.box_border
+    border_color gui.box_border_color
+    shadow gui.box_shadow
+
+style frame:
+    background gui.box_color
+    padding 24
+
+## Bars: a `bar` shows a value, a slider changes one.
+
+style bar:
+    ysize 14
+    left_bar gui.accent_color
+    right_bar gui.bar_color
+
+style vbar:
+    xsize 14
+    top_bar gui.bar_color
+    bottom_bar gui.accent_color
+
+style slider:
+    ysize 24
+    left_bar gui.accent_color
+    right_bar gui.bar_color
+    thumb Solid(gui.text_color, xsize=12)
+
+style vslider:
+    xsize 24
+    top_bar gui.bar_color
+    bottom_bar gui.accent_color
+    thumb Solid(gui.text_color, ysize=12)
+
+style scrollbar:
+    ysize 10
+    base_bar gui.bar_color
+    thumb gui.muted_color
+    hover_thumb gui.accent_color
+    unscrollable "hide"
+
+style vscrollbar:
+    xsize 10
+    base_bar gui.bar_color
+    thumb gui.muted_color
+    hover_thumb gui.accent_color
+    unscrollable "hide"
+
+## Dialogue ###################################################################
+
+## `who` says `what`. The ids let a Character change how each looks.
+
+screen say(who, what):
+    style_prefix "say"
+
+    window:
+        id "window"
+
+        if who is not None:
+            window:
+                id "namebox"
+                style "namebox"
+                text who id "who"
+
+        text what id "what"
+
+        icon ("caret-down" if gui.boxed else "caret-circle-down") style "say_next"
+
+style say_window is box:
+    xalign 0.5
+    yalign 1.0
+    yoffset -gui.textbox_bottom
+    xfill True
+    xmaximum gui.textbox_width + 48
+    xmargin 24
+    ysize gui.textbox_height
+    rounded gui.textbox_radius
+
+style namebox is default:
+    xpos gui.name_xpos
+    ypos gui.name_ypos
+    xanchor 0.0
+    yanchor 0.0
+    yminimum (0 if gui.boxed else 58)
+    xpadding (0 if gui.boxed else 30)
+    rounded (0 if gui.boxed else 29)
+    background (None if gui.boxed else gui.accent_color)
+
+style say_label:
+    font gui.name_text_font
+    size gui.name_text_size
+    color (gui.accent_text_color if gui.boxed else "#ffffff")
+    bold True
+    yalign 0.5
+
+style say_dialogue:
+    xpos gui.dialogue_xpos
+    ypos gui.dialogue_ypos
+    xsize 1.0
+    xmaximum gui.textbox_width - gui.dialogue_xpos - gui.dialogue_right
+    line_spacing gui.line_spacing
+
+style say_next is icon:
+    xalign 1.0
+    yalign 1.0
+    xoffset (-22 if gui.boxed else -27)
+    yoffset (-18 if gui.boxed else -23)
+    size (24 if gui.boxed else 34)
+    color gui.accent_color
+
+## Choices ####################################################################
+
+screen choice(items):
+    style_prefix "choice"
+
+    vbox:
+        for i in items:
+            textbutton i.caption action i.action
+
+style choice_vbox:
+    xalign 1.0
+    xoffset -gui.choice_right
+    ypos gui.choice_bottom
+    yanchor 1.0
+    spacing gui.choice_spacing
+
+style choice_button is box:
+    hover_background gui.hover_box_color
+    hover_foreground (Solid(gui.accent_color, xsize=5) if gui.boxed else None)
+    hover_border 0
+    hover_shadow (None if gui.boxed else (0, 6, "#00000046"))
+    rounded gui.choice_button_radius
+    xsize gui.choice_button_width
+    yminimum gui.choice_button_height
+    xpadding 32
+    ypadding 12
+
+style choice_button_text is button_text:
+    xalign (0.0 if gui.boxed else 0.5)
+    yalign 0.5
+    text_align (0.0 if gui.boxed else 0.5)
+    size gui.choice_button_text_size
+    bold not gui.boxed
+    hover_color gui.hover_text_color
+    insensitive_color gui.muted_color
+
+## Typing #####################################################################
+
+## Asks the player to type something, for renpy.input().
+
+screen input(prompt):
+    style_prefix "input"
+
+    window:
+        style "say_window"
+
+        vbox:
+            text prompt style "input_prompt"
+            input id "input"
+
+style input_prompt is default:
+    color gui.muted_color
+    size gui.interface_text_size
+
+style input_vbox:
+    xpos gui.dialogue_xpos
+    yalign 0.5
+    spacing 16
+
+style input:
+    color gui.accent_text_color
+    size gui.text_size
+
+## Messages ###################################################################
+
+## A short message at the top of the screen, for renpy.notify().
+
+screen notify(message):
+    zorder 100
+    style_prefix "notify"
+
+    frame:
+        text "[message]"
+
+    timer 3.25 action Hide("notify")
+
+style notify_frame is box:
+    xpos 40
+    ypos 40
+    xanchor 0.0
+    yanchor 0.0
+    xpadding 30
+    ypadding 14
+    rounded gui.choice_button_radius
+
+style notify_text is default:
+    size gui.interface_text_size

@@ -6,14 +6,14 @@
 //! ([`Node::next`]), which [`Ast::chain_block`] sets by Ren'Py's rules.
 //!
 //! Python stays text ([`PyExpr`], [`PyCode`]). Blocks in languages that
-//! later phases read (ATL, screen language, tests, layered images) are
-//! kept as their lines ([`RawBlock`]).
+//! later phases read (ATL, tests, layered images) are kept as their lines ([`RawBlock`]).
 
 use std::sync::Arc;
 
 use crate::blocks::Line;
 use crate::ids::StmtId;
 use crate::lexer::PyExpr;
+use crate::screen::ScreenBody;
 use crate::source::Span;
 
 /// A node's index in its [`Ast`].
@@ -278,13 +278,10 @@ pub enum NodeKind {
         name: String,
         expr: PyExpr,
     },
-    /// A screen. Its language is read in a later phase.
     Screen {
         name: String,
         parameters: Option<Signature>,
-        /// The rest of the first line, after the name and parameters.
-        header: String,
-        block: RawBlock,
+        body: Box<ScreenBody>,
     },
     Translate {
         identifier: String,

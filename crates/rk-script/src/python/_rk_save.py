@@ -28,7 +28,10 @@ import types
 
 import _rk_revertable
 import _rk_rollback
+import _rk_screen
 import _rk_stage
+import _rk_style
+import _rk_ui
 
 PROTOCOL = 4
 
@@ -55,6 +58,10 @@ SAFE.update(_names(_rk_revertable, [
     "RevertableList", "RevertableDict", "RevertableDefaultDict", "RevertableSet",
     "RevertableObject", "MultiRevertable", "CompressedList", "RollbackRandom", "DetRandom",
 ]))
+SAFE.update(_names(_rk_screen, [ "Shown" ]))
+SAFE.update(_names(_rk_style, [ "Color" ]))
+SAFE.update({ ("_rk_ui", c.__name__) : c for c in vars(_rk_ui).values()
+    if isinstance(c, type) and c.__module__ == "_rk_ui" })
 SAFE.update(_names(_rk_stage, [ "Stage", "OnStage", "Spot" ]))
 SAFE.update(_names(_rk_rollback, [ "Rollback", "RollbackLog", "StoreDeleted", "NoRollback", "SlottedNoRollback" ]))
 

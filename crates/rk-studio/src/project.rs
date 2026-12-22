@@ -153,6 +153,10 @@ pub struct GameSettings {
     pub text_speed: u32,
     /// The starting volumes of music, sounds and voices, in percent.
     pub volumes: [u32; 3],
+    /// The look of the built-in screens (`rk_script::gui::THEMES`), and
+    /// their accent colour.
+    pub theme: String,
+    pub accent: String,
 }
 
 impl Default for GameSettings {
@@ -165,6 +169,8 @@ impl Default for GameSettings {
             fullscreen: false,
             text_speed: 40,
             volumes: [80, 80, 100],
+            theme: rk_script::gui::THEMES[0].to_owned(),
+            accent: rk_script::gui::ACCENT.to_owned(),
         }
     }
 }

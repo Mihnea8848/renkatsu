@@ -17,6 +17,7 @@ use rk_script::{Event, Interaction, Message, RemoteStory, Reply, Script, Timelin
 use crate::camera::ViewCamera;
 use crate::keymap::Action;
 use crate::scene::{Document, ObjectId, Scene};
+use crate::screens::{Answer, Hears, Screens};
 use crate::state::{Playback, State};
 use crate::story::StoryView;
 use crate::timeline::time::{play_shape, Press};
@@ -40,14 +41,12 @@ struct Kept {
 /// What the story waits for.
 struct Waiting {
     interaction: Interaction,
-    /// The line over a menu: who says it, and what.
-    caption: Option<(Option<String>, String)>,
+    /// The game's screens as it shows them.
+    ui: Box<rk_script::Ui>,
     /// Seconds it has waited, without the time the game was paused.
     seconds: f64,
     /// It was answered; it shows until the next one comes.
     answered: bool,
-    /// The choice the arrow keys are on.
-    choice: Option<usize>,
 }
 
 /// A game that plays.
@@ -61,6 +60,7 @@ pub struct Game {
     /// The user trusts the project for this run only.
     once: bool,
     waiting: Option<Waiting>,
+    screens: Screens,
     /// Whether the scene played when the game was paused.
     paused: Option<Playback>,
     /// A scene builds: nothing shows until it is there.
@@ -302,6 +302,11 @@ pub fn launch(st: &mut State, here: bool, once: bool) {
     if once {
         command.arg("--trust-once");
     }
+    // Upright, as a phone is held.
+    let [width, height] = st.settings.game_size;
+    if height > width {
+        command.arg("--small");
+    }
     let story = match RemoteStory::start(command) {
         Ok(story) => story,
         Err(e) => {
@@ -340,6 +345,7 @@ fn begin(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, here: boo
         here,
         once,
         waiting: None,
+        screens: Screens::new(st.project.root.clone()),
         paused: None,
         building: true,
         menu: false,
@@ -401,6 +407,8 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 commands,
                 interaction,
                 stage,
+                ui,
+                again,
                 ..
             }) => {
                 let shown = game.view.apply(st, &stage, &game.actors, &commands);
@@ -410,20 +418,19 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                         st.log.warn(warning);
                     }
                 }
-                let caption = commands.into_iter().rev().find_map(|c| match c {
-                    rk_script::Command::Say { who, what, .. } => Some((who, what)),
-                    _ => None,
-                });
                 // The first scene shows once the story has begun.
                 if game.waiting.is_none() {
                     game.building = true;
                 }
+                if !again {
+                    game.screens.begin();
+                }
+                let seconds = game.waiting.as_ref().filter(|_| again).map_or(0.0, |w| w.seconds);
                 game.waiting = Some(Waiting {
                     interaction,
-                    caption,
-                    seconds: 0.0,
+                    ui,
+                    seconds,
                     answered: false,
-                    choice: None,
                 });
             }
             Message::Event(Event::Ended { .. }) => {
@@ -662,7 +669,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, bar: Option<Rect>) {
     });
     header(ui, k, st, bar);
     ui.painter().rect_filled(full, 0.0, Color32::BLACK);
-    let area = ui.interact(full, ui.id().with("game screen"), Sense::click());
+    let area = ui.interact(full, ui.id().with("game screen"), Sense::CLICK | Sense::DRAG);
     let screen = fit(full.shrink(2.0), st.settings.game_size);
     if let Some(live) = st.live.as_mut() {
         live.smooth_edges = st.settings.smooth_edges;
@@ -696,162 +703,25 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, bar: Option<Rect>) {
         .rect_stroke(full, 0.0, Stroke::new(2.0, k.t.accent), StrokeKind::Inside);
 }
 
-/// What the story waits for, in plain boxes over the picture, and the
-/// player's answers. Clicks and keys count unless the game is paused.
+/// The game's screens over the picture, and the player's answers. Clicks
+/// and keys count unless the game is paused.
 fn play(ui: &mut Ui, k: &Look, st: &mut State, game: &mut Game, area: &egui::Response) {
-    let screen = ui.max_rect();
-    // A 1080 pixel screen's measures, as Ren'Py's interface has them.
-    let unit = screen.width().min(screen.height()) / 1080.0;
     let Some(waiting) = &game.waiting else { return };
-    let listens = game.paused.is_none() && !waiting.answered && !game.menu && st.modal.is_none();
-    let typing = ui.ctx().egui_wants_keyboard_input();
-    let pressed = |ui: &Ui, key: Key| {
-        listens
-            && !typing
-            && ui.input(|i| {
-                i.events.iter().any(|e| {
-                    matches!(e, egui::Event::Key { key: pressed, pressed: true, repeat: false, modifiers, .. }
-                        if *pressed == key && modifiers.is_none())
-                })
-            })
+    let hears = match waiting.answered {
+        _ if game.paused.is_some() || game.menu || st.modal.is_some() => Hears::No,
+        true => Hears::Soon,
+        false => Hears::Yes,
     };
-    let enter = pressed(ui, Key::Enter);
-    let clicked = listens && area.clicked();
-    let mut go_on = clicked || enter || pressed(ui, Key::Space);
-    let mut chosen = None;
-    let mut choice = waiting.choice;
-    match &waiting.interaction {
-        Interaction::Say { who, what, .. } => say(ui, k, unit, who.as_deref(), what),
-        Interaction::Menu { choices } => {
-            go_on = false;
-            if let Some((who, what)) = &waiting.caption {
-                say(ui, k, unit, who.as_deref(), what);
-            }
-            let last = choices.len().saturating_sub(1);
-            if pressed(ui, Key::ArrowDown) {
-                choice = Some(choice.map_or(0, |c| if c == last { 0 } else { c + 1 }));
-            }
-            if pressed(ui, Key::ArrowUp) {
-                choice = Some(choice.map_or(last, |c| if c == 0 { last } else { c - 1 }));
-            }
-            let digits = [
-                Key::Num1,
-                Key::Num2,
-                Key::Num3,
-                Key::Num4,
-                Key::Num5,
-                Key::Num6,
-                Key::Num7,
-                Key::Num8,
-                Key::Num9,
-            ];
-            chosen = digits
-                .into_iter()
-                .take(choices.len())
-                .position(|key| pressed(ui, key))
-                .or(choice.filter(|_| enter));
-            if let Some(i) = menu(ui, k, unit, choices, choice).filter(|_| listens) {
-                chosen = Some(i);
-            }
-        }
-        Interaction::Pause { .. } | Interaction::Timeline { .. } => {}
+    let answer = game.screens.show(ui, k, &waiting.ui, ui.max_rect(), area, hears);
+    for warning in game.screens.warnings.drain(..) {
+        st.log.warn(warning);
     }
-    if let Some(waiting) = game.waiting.as_mut() {
-        waiting.choice = choice;
+    match (answer, &waiting.interaction) {
+        (Some(Answer::Act(action, value)), _) => game.answer(Reply::Act { action, value }),
+        // These wait for a button.
+        (Some(Answer::GoOn), Interaction::Menu { .. } | Interaction::Screen { .. }) | (None, _) => {}
+        (Some(Answer::GoOn), _) => game.go_on(st),
     }
-    if let Some(i) = chosen {
-        game.answer(Reply::Choose(i));
-    } else if go_on {
-        game.go_on(st);
-    }
-}
-
-/// The dark under plain text.
-const SHADE: Color32 = Color32::from_black_alpha(190);
-
-/// A line of dialogue along the foot of the screen.
-fn say(ui: &Ui, k: &Look, unit: f32, who: Option<&str>, what: &str) {
-    let screen = ui.max_rect();
-    let p = ui.painter();
-    let width = (1200.0 * unit).min(screen.width() - 80.0 * unit);
-    let pad = 30.0 * unit;
-    let size = 34.0 * unit;
-    let layout = |text: String, font, color| p.layout(text, font, color, width - 2.0 * pad);
-    let who = who
-        .map(plain)
-        .filter(|w| !w.is_empty())
-        .map(|w| layout(w, k.bold(size), k.t.accent));
-    let what = layout(plain(what), egui::FontId::proportional(size), Color32::WHITE);
-    let named = who.as_ref().map_or(0.0, |w| w.size().y + 8.0 * unit);
-    let height = (named + what.size().y + 2.0 * pad).max(190.0 * unit);
-    let foot = Pos2::new(screen.center().x, screen.bottom() - 40.0 * unit);
-    let shade = Rect::from_min_size(foot - Vec2::new(width / 2.0, height), Vec2::new(width, height));
-    p.rect_filled(shade, 0.0, SHADE);
-    let at = shade.min + Vec2::splat(pad);
-    if let Some(who) = who {
-        p.galley(at, who, Color32::WHITE);
-    }
-    p.galley(at + Vec2::new(0.0, named), what, Color32::WHITE);
-}
-
-/// The choices of a menu in the middle of the screen; gives the one
-/// clicked. `on` is the one the arrow keys chose.
-fn menu(ui: &Ui, k: &Look, unit: f32, choices: &[String], on: Option<usize>) -> Option<usize> {
-    let screen = ui.max_rect();
-    let p = ui.painter();
-    let width = (1000.0 * unit).min(screen.width() - 80.0 * unit);
-    let gap = 16.0 * unit;
-    let pad = 18.0 * unit;
-    let font = egui::FontId::proportional(32.0 * unit);
-    let rows: Vec<_> = choices
-        .iter()
-        .map(|c| {
-            let galley = p.layout(plain(c), font.clone(), Color32::WHITE, width - 2.0 * pad);
-            let height = galley.size().y + 2.0 * pad;
-            (galley, height)
-        })
-        .collect();
-    let height: f32 = rows.iter().map(|(_, h)| h + gap).sum::<f32>() - gap;
-    let mut y = (screen.center().y - 90.0 * unit - height / 2.0).max(screen.top() + 40.0 * unit);
-    let mut clicked = None;
-    for (i, (galley, height)) in rows.into_iter().enumerate() {
-        let rect = Rect::from_min_size(Pos2::new(screen.center().x - width / 2.0, y), Vec2::new(width, height));
-        y += height + gap;
-        let resp = ui.interact(rect, ui.id().with(("choice", i)), Sense::click());
-        p.rect_filled(rect, 0.0, SHADE);
-        if resp.hovered() || on == Some(i) {
-            p.rect_stroke(
-                rect,
-                0.0,
-                Stroke::new((3.0 * unit).max(1.0), k.t.accent),
-                StrokeKind::Inside,
-            );
-        }
-        let at = rect.center() - galley.size() / 2.0;
-        p.galley(at, galley, Color32::WHITE);
-        if resp.clicked() {
-            clicked = Some(i);
-        }
-    }
-    clicked
-}
-
-/// Text without Ren'Py's tags (`{b}`, `{w}`); `{{` is a brace.
-fn plain(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find('{') {
-        out.push_str(&rest[..at]);
-        rest = &rest[at + 1..];
-        if let Some(after) = rest.strip_prefix('{') {
-            out.push('{');
-            rest = after;
-        } else if let Some(end) = rest.find('}') {
-            rest = &rest[end + 1..];
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 /// A game played with no one there, as `--game-shots` asks: it presses the
@@ -866,7 +736,8 @@ pub struct Run {
     /// The input to give next, the last first, one a frame.
     next: Vec<egui::Event>,
     /// Clicks to make in place of the answers, one after each picture.
-    clicks: Vec<Pos2>,
+    /// The pointer only rests at one marked so.
+    clicks: Vec<(Pos2, bool)>,
     asked: bool,
     count: u32,
     over: bool,
@@ -876,7 +747,7 @@ pub struct Run {
 const SETTLE: u32 = 30;
 
 impl Run {
-    pub fn new(dir: std::path::PathBuf, here: bool, mut clicks: Vec<Pos2>) -> std::io::Result<Run> {
+    pub fn new(dir: std::path::PathBuf, here: bool, mut clicks: Vec<(Pos2, bool)>) -> std::io::Result<Run> {
         clicks.reverse();
         std::fs::create_dir_all(&dir)?;
         Ok(Run {
@@ -928,7 +799,11 @@ impl Run {
                 return true;
             }
             let modifiers = Default::default();
-            if let Some(pos) = self.clicks.pop() {
+            if let Some((pos, rests)) = self.clicks.pop() {
+                if rests {
+                    self.next = vec![egui::Event::PointerMoved(pos)];
+                    return false;
+                }
                 let button = |pressed| egui::Event::PointerButton {
                     pos,
                     button: egui::PointerButton::Primary,
@@ -938,19 +813,20 @@ impl Run {
                 self.next = vec![button(false), button(true), egui::Event::PointerMoved(pos)];
                 return false;
             }
-            let key = match waiting.map(|w| &w.interaction) {
-                Some(Interaction::Menu { .. }) => Key::Num1,
-                _ => Key::Space,
+            // The last first.
+            let keys: &[Key] = match waiting.map(|w| &w.interaction) {
+                Some(Interaction::Menu { .. }) => &[Key::Num1],
+                Some(Interaction::Screen { .. }) => &[Key::Enter, Key::ArrowDown],
+                _ => &[Key::Space],
             };
-            self.next = [false, true]
-                .map(|pressed| egui::Event::Key {
-                    key,
-                    physical_key: None,
-                    pressed,
-                    repeat: false,
-                    modifiers,
-                })
-                .into();
+            let press = |key, pressed| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            };
+            self.next = keys.iter().flat_map(|k| [press(*k, false), press(*k, true)]).collect();
             return false;
         }
         self.over = st.game.is_none();
@@ -1056,13 +932,5 @@ mod tests {
         assert_eq!(wide.height(), 700.0);
         assert!((wide.width() / wide.height() - 16.0 / 9.0).abs() < 1e-3);
         assert_eq!(wide.center(), full.center());
-    }
-
-    #[test]
-    fn text_shows_without_its_tags() {
-        assert_eq!(
-            plain("{b}Hi{/b} there{w=0.5}. {{ok} is a brace"),
-            "Hi there. {ok} is a brace"
-        );
     }
 }

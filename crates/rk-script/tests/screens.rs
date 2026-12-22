@@ -1,0 +1,548 @@
+// Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+
+//! The game's screens: what the story sends to draw, and what its actions
+//! do.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use rk_script::ui::{Kind, Length, Node, Ui};
+use rk_script::{gui, Event, Interaction, Registry, Reply, Script, Story, StoryOptions, Trusted};
+
+/// A story, and the interaction it waits in.
+struct Playing {
+    story: Story,
+    interaction: Interaction,
+    ui: Ui,
+    again: bool,
+}
+
+impl Playing {
+    fn start(source: &str) -> Playing {
+        Playing::with(source, StoryOptions::default())
+    }
+
+    fn with(source: &str, options: StoryOptions) -> Playing {
+        let script = script(&[("Story/start.rks", source)]);
+        let story = Story::start(Arc::new(script), &Trusted::assume("tests"), options);
+        Playing::wait(story)
+    }
+
+    fn wait(story: Story) -> Playing {
+        let mut playing = Playing {
+            story,
+            interaction: Interaction::Pause { seconds: None },
+            ui: Ui::default(),
+            again: false,
+        };
+        playing.next();
+        playing
+    }
+
+    fn next(&mut self) {
+        loop {
+            match self.story.next_event() {
+                Some(Event::Interact {
+                    interaction, ui, again, ..
+                }) => {
+                    self.interaction = interaction;
+                    self.ui = *ui;
+                    self.again = again;
+                    return;
+                }
+                Some(Event::RolledBack | Event::Loaded { .. } | Event::Saved(Ok(_))) => {}
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    fn reply(&mut self, reply: Reply) {
+        self.story.reply(reply);
+        self.next();
+    }
+
+    /// Clicks the button with this text in it.
+    fn click(&mut self, text: &str) {
+        let action = self.button(text).unwrap_or_else(|| panic!("{text} takes no clicks"));
+        self.act(action, None);
+    }
+
+    fn act(&mut self, action: usize, value: Option<&str>) {
+        let value = value.map(str::to_owned);
+        self.reply(Reply::Act { action, value });
+    }
+
+    fn button(&self, text: &str) -> Option<usize> {
+        find(&self.ui, &|n| n.button.is_some() && texts(n).contains(&text))
+            .unwrap_or_else(|| panic!("no button {text} in {:?}", self.ui.texts()))
+            .button
+            .as_ref()
+            .unwrap()
+            .action
+    }
+
+    fn text(&self, text: &str) -> &Node {
+        find(&self.ui, &|n| matches!(&n.kind, Kind::Text { text: t } if t == text))
+            .unwrap_or_else(|| panic!("no text {text} in {:?}", self.ui.texts()))
+    }
+
+    fn screens(&self) -> Vec<&str> {
+        self.ui.screens.iter().map(|s| s.name.as_str()).collect()
+    }
+}
+
+fn script(files: &[(&str, &str)]) -> Script {
+    let script = Script::load(files.iter().copied(), &Registry::renkatsu());
+    assert!(script.diagnostics.is_empty(), "{:#?}", script.diagnostics);
+    script
+}
+
+fn walk<'a>(node: &'a Node, out: &mut Vec<&'a Node>) {
+    out.push(node);
+    for child in &node.children {
+        walk(child, out);
+    }
+}
+
+fn texts(node: &Node) -> Vec<&str> {
+    let mut all = Vec::new();
+    walk(node, &mut all);
+    all.iter()
+        .filter_map(|n| match &n.kind {
+            Kind::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn find<'a>(ui: &'a Ui, wanted: &dyn Fn(&Node) -> bool) -> Option<&'a Node> {
+    let mut all = Vec::new();
+    for node in ui.screens.iter().flat_map(|s| &s.children) {
+        walk(node, &mut all);
+    }
+    all.into_iter().find(|n| wanted(n))
+}
+
+/// The one element of a kind.
+fn kind<'a>(ui: &'a Ui, wanted: &dyn Fn(&Kind) -> bool) -> &'a Kind {
+    &find(ui, &|n| wanted(&n.kind)).expect("no such element").kind
+}
+
+#[test]
+fn the_built_in_files_read() {
+    script(gui::FILES);
+}
+
+#[test]
+fn a_line_shows_the_say_screen() {
+    let mut p = Playing::start(
+        "define e = Character(\"Sumire\", who_color=\"#f00\", what_size=40)\n\
+         label start:\n    $ mood = \"a [b] c\"\n    e \"I feel [mood].\"\n    \"Nobody speaks.\"\n",
+    );
+    assert_eq!(p.screens(), ["say"]);
+    assert_eq!(p.ui.texts(), ["Sumire", "I feel a [b] c."]);
+    assert_eq!(p.text("Sumire").style.color, Some([255, 0, 0, 255]));
+    assert_eq!(p.text("I feel a [b] c.").style.size, Some(40.0));
+    p.reply(Reply::Continue);
+    assert_eq!(p.ui.texts(), ["Nobody speaks."]);
+    assert_eq!(p.text("Nobody speaks.").style.size, Some(33.0));
+}
+
+#[test]
+fn a_choice_is_a_button() {
+    let mut p = Playing::start(
+        "label start:\n    menu:\n        \"Where to?\"\n        \"Left\":\n            \"You went left.\"\n        \
+         \"Right\":\n            \"You went right.\"\n",
+    );
+    assert_eq!(p.screens(), ["say", "choice"]);
+    assert_eq!(p.ui.texts(), ["Where to?", "Left", "Right"]);
+    p.click("Right");
+    assert_eq!(p.ui.texts(), ["You went right."]);
+    // Back, and forward again the same way.
+    p.reply(Reply::Rollback);
+    assert_eq!(p.ui.texts(), ["Where to?", "Left", "Right"]);
+    p.reply(Reply::RollForward);
+    assert_eq!(p.ui.texts(), ["You went right."]);
+}
+
+#[test]
+fn the_look_comes_from_the_settings_and_the_script() {
+    let line = "label start:\n    \"Hi.\"\n";
+    let window = |p: &Playing| find(&p.ui, &|n| n.id == "window").unwrap().style.clone();
+    let icon = |p: &Playing| {
+        find(&p.ui, &|n| matches!(n.kind, Kind::Icon { .. }))
+            .unwrap()
+            .style
+            .color
+    };
+    let p = Playing::start(line);
+    assert_eq!(window(&p).rounded, Some([30.0; 4]));
+    assert_eq!(icon(&p), Some([0xf0, 0x8d, 0, 255]));
+
+    let options = StoryOptions {
+        theme: Some("boxed light".into()),
+        accent: Some("#112233".into()),
+        ..Default::default()
+    };
+    let p = Playing::with(line, options.clone());
+    assert_eq!(window(&p).rounded, Some([4.0; 4]));
+    assert_eq!(icon(&p), Some([0x11, 0x22, 0x33, 255]));
+
+    // The script's own accent wins, and what is made from it follows.
+    let own = "define gui.accent_color = \"#804020\"\nstyle say_window:\n    rounded 12\n\
+               define e = Character(\"E\")\nlabel start:\n    e \"Hi.\"\n";
+    let p = Playing::with(own, options);
+    assert_eq!(window(&p).rounded, Some([12.0; 4]));
+    assert_eq!(window(&p).border, Some(1.0));
+    assert_eq!(icon(&p), Some([0x80, 0x40, 0x20, 255]));
+    assert_eq!(p.text("E").style.color, Some([0x60, 0x30, 0x18, 255]));
+}
+
+#[test]
+fn a_project_replaces_a_screen() {
+    let p = Playing::start(
+        "screen say(who, what):\n    text \"[who]: [what]\" id \"what\"\nlabel start:\n    \"Bob\" \"Hello.\"\n",
+    );
+    assert_eq!(p.ui.texts(), ["Bob: Hello."]);
+}
+
+const COUNTER: &str = r#"
+default total = 0
+screen counter(step, title="Counter"):
+    default clicks = 0
+    modal True
+    vbox:
+        label title
+        text "[clicks] of [total]"
+        for i, name in enumerate(["Add", "Skip", "Never"]):
+            if name == "Skip":
+                continue
+            textbutton "[name] [i]":
+                action [SetScreenVariable("clicks", clicks + 1), SetVariable("total", total + step)]
+                sensitive name != "Never"
+        textbutton "Done" action Return(clicks)
+        textbutton "Leave" action Jump("left")
+label start:
+    call screen counter(5)
+    "You clicked [_return] times, for [total]."
+    return
+label left:
+    "You left."
+"#;
+
+#[test]
+fn a_called_screen_keeps_its_variables() {
+    let mut p = Playing::start(COUNTER);
+    assert_eq!(p.interaction, Interaction::Screen { name: "counter".into() });
+    assert_eq!(p.ui.texts(), ["Counter", "0 of 0", "Add 0", "Never 2", "Done", "Leave"]);
+    assert!(p.ui.screens[0].modal && !p.again);
+    assert_eq!(p.button("Never 2"), None);
+    p.click("Add 0");
+    assert!(p.again);
+    p.click("Add 0");
+    assert_eq!(p.ui.texts()[1], "2 of 10");
+    p.click("Done");
+    assert_eq!(p.ui.texts(), ["You clicked 2 times, for 10."]);
+    p.reply(Reply::Rollback);
+    assert_eq!(p.ui.texts()[1], "0 of 0");
+    p.click("Leave");
+    assert_eq!(p.ui.texts(), ["You left."]);
+}
+
+const SHOWN: &str = r#"
+default name = "Aki"
+screen badge(text_shown, size=20):
+    zorder -1
+    frame:
+        style_prefix "badge"
+        text text_shown size size
+screen panel():
+    default open = False
+    use section("One", 1):
+        text "inside [name]"
+    use section("Two", 2):
+        if open:
+            text "open"
+        textbutton "Toggle" action ToggleScreenVariable("open")
+screen section(title, number):
+    default count = number
+    vbox:
+        textbutton title action SetLocalVariable("count", count + 10)
+        text "[count]"
+        transclude
+label start:
+    show screen badge("first")
+    "One."
+    show screen badge("second", size=30)
+    show screen panel
+    "Two."
+    hide screen badge
+    "Three."
+"#;
+
+#[test]
+fn shown_screens_stay_and_roll_back() {
+    let mut p = Playing::start(SHOWN);
+    assert_eq!(p.screens(), ["badge", "say"]);
+    assert_eq!(p.text("first").style.size, Some(20.0));
+    p.reply(Reply::Continue);
+    assert_eq!(p.screens(), ["badge", "panel", "say"]);
+    assert_eq!(p.text("second").style.size, Some(30.0));
+    let panel = |p: &Playing| p.ui.texts().into_iter().skip(1).map(str::to_owned).collect::<Vec<_>>();
+    assert_eq!(panel(&p), ["One", "1", "inside Aki", "Two", "2", "Toggle", "Two."]);
+    p.click("Toggle");
+    p.click("Two");
+    assert_eq!(
+        panel(&p),
+        ["One", "1", "inside Aki", "Two", "12", "open", "Toggle", "Two."]
+    );
+    p.reply(Reply::Continue);
+    // A save keeps them, with their variables.
+    p.story.reply(Reply::Save);
+    let Some(Event::Saved(Ok(save))) = p.story.next_event() else {
+        panic!("no save")
+    };
+    let script = script(&[("Story/start.rks", SHOWN)]);
+    let loaded = Story::load(
+        Arc::new(script),
+        &save,
+        &Trusted::assume("tests"),
+        StoryOptions::default(),
+    );
+    let loaded = Playing::wait(loaded.unwrap());
+    assert_eq!(loaded.ui.texts(), p.ui.texts());
+
+    assert_eq!(p.screens(), ["panel", "say"]);
+    assert_eq!(p.ui.texts()[4], "12");
+    p.reply(Reply::Rollback);
+    assert_eq!(p.screens(), ["badge", "panel", "say"]);
+    p.reply(Reply::Rollback);
+    assert_eq!(p.screens(), ["badge", "say"]);
+    assert_eq!(p.ui.texts(), ["first", "One."]);
+}
+
+#[test]
+fn bars_and_inputs_give_their_value() {
+    let mut p = Playing::start(
+        "default volume = 3\nscreen mixer():\n    bar value VariableValue(\"volume\", 10)\n    \
+         text \"[volume]\"\n    key \"K_x\" action Return(\"x\")\n    timer 2.5 action Return(\"late\")\n\
+         label start:\n    call screen mixer\n    $ name = renpy.input(\"Who are you?\", default=\"Aki\", length=8)\n    \
+         \"[name], [volume], [_return]\"\n",
+    );
+    let &Kind::Bar { value, range, action } = kind(&p.ui, &|k| matches!(k, Kind::Bar { .. })) else {
+        unreachable!()
+    };
+    assert_eq!((value, range), (3.0, 10.0));
+    p.act(action.unwrap(), Some("7.2"));
+    assert_eq!(p.ui.texts(), ["7"]);
+    let screen = &p.ui.screens[0];
+    assert_eq!((screen.timers[0].seconds, screen.timers[0].repeat), (2.5, false));
+    assert_eq!(screen.keys[0].key, "K_x");
+    let action = screen.keys[0].action;
+    p.act(action, None);
+
+    assert_eq!(p.ui.texts(), ["Who are you?"]);
+    let Kind::Input {
+        text, length, entered, ..
+    } = kind(&p.ui, &|k| matches!(k, Kind::Input { .. }))
+    else {
+        unreachable!()
+    };
+    assert_eq!((text.as_str(), *length), ("Aki", Some(8)));
+    let entered = entered.unwrap();
+    p.act(entered, Some("[1/0]"));
+    assert_eq!(p.ui.texts(), ["[1/0], 7, x"]);
+}
+
+/// Text from a variable may come from the player or a save, so it only
+/// takes plain names, never code.
+#[test]
+fn text_from_a_variable_runs_no_code() {
+    let p = Playing::start(
+        "default a = \"[b] and [__import__('os').getcwd()]\"\ndefault b = \"bee\"\ndefault c = \"say [b!u]\"\n\
+         screen s():\n    text a\n    text c\n    text \"[1 + 1]\"\nlabel start:\n    call screen s\n",
+    );
+    assert_eq!(p.ui.texts(), ["[b] and [__import__('os').getcwd()]", "say BEE", "2"]);
+}
+
+#[test]
+fn a_menu_may_name_its_screen() {
+    let mut p = Playing::start(
+        "screen cards(items, heading):\n    text heading\n    for i in items:\n        \
+         textbutton \"[i.caption] ([i.kwargs[cost]])\" action i.action\n\
+         label start:\n    $ cost = \"cost\"\n    menu (screen=\"cards\", heading=\"Shop\"):\n        \"Tea\" (cost=2):\n            \
+         \"Tea it is.\"\n        \"Cake\" (cost=5):\n            \"Cake it is.\"\n",
+    );
+    assert_eq!(p.ui.texts(), ["Shop", "Tea (2)", "Cake (5)"]);
+    p.click("Cake (5)");
+    assert_eq!(p.ui.texts(), ["Cake it is."]);
+}
+
+#[test]
+fn an_error_in_a_screen_says_where() {
+    let script = script(&[(
+        "Story/start.rks",
+        "screen s():\n    vbox:\n        text \"a\"\n        text missing\nlabel start:\n    call screen s\n",
+    )]);
+    let story = Story::start(Arc::new(script), &Trusted::assume("tests"), StoryOptions::default());
+    let Some(Event::Failed { error, .. }) = story.next_event() else {
+        panic!("it should fail")
+    };
+    assert_eq!((error.file.as_str(), error.line), ("Story/start.rks", 4), "{error:?}");
+    assert!(error.message.contains("missing"), "{error:?}");
+}
+
+#[test]
+fn styles_settle_as_in_ren_py() {
+    let p = Playing::start(
+        "style button:\n    hover_background \"#111\"\n    background \"#222\"\n    padding (1, 2)\n    align (0.5, 1.0)\n\
+         style big_button is button:\n    selected_background \"#333\"\n    xpadding 9\n\
+         style big_button_text:\n    size 50\nscreen s():\n    style_prefix \"big\"\n    \
+         textbutton \"a\" action Return() selected False\n    textbutton \"b\" action Return() selected True text_size 10\n\
+         label start:\n    call screen s\n",
+    );
+    let fill = |s: &rk_script::ui::Style| match &s.background.as_ref().unwrap().kind {
+        Kind::Solid { color } => color[0],
+        other => panic!("{other:?}"),
+    };
+    let button = |t: &str| find(&p.ui, &|n| n.button.is_some() && texts(n) == [t]).unwrap();
+    let (a, b) = (button("a"), button("b"));
+    assert_eq!((fill(&a.style), fill(a.hover.as_ref().unwrap())), (0x22, 0x11));
+    assert_eq!(fill(&b.style), 0x33);
+    assert!(b.hover.is_none());
+    let px = Length::Pixels;
+    assert_eq!(a.style.padding, Some([px(9), px(2), px(9), px(2)]));
+    assert_eq!(
+        (a.style.xpos, a.style.yanchor),
+        (Some(Length::Part(0.5)), Some(Length::Part(1.0)))
+    );
+    assert_eq!(p.text("a").style.size, Some(50.0));
+    assert_eq!(p.text("b").style.size, Some(10.0));
+}
+
+/// A project that has its own full copy of our files, as Customise makes
+/// it, looks the same until it is changed.
+#[test]
+fn a_customised_project_looks_the_same() {
+    let start = ("Story/start.rks", "label start:\n    \"Bob\" \"Hi.\"\n");
+    let copies = [
+        (gui::COPIES[0], gui::FILES[0].1),
+        (gui::COPIES[1], gui::FILES[1].1),
+        start,
+    ];
+    let show = |files: &[(&str, &str)]| {
+        let story = Story::start(
+            Arc::new(script(files)),
+            &Trusted::assume("tests"),
+            StoryOptions {
+                theme: Some("boxed dark".into()),
+                ..Default::default()
+            },
+        );
+        Playing::wait(story).ui
+    };
+    assert_eq!(show(&copies), show(&[start]));
+}
+
+/// The files Ren'Py makes for a new project, when it is installed:
+/// `RK_RENPY_GAME` names a game folder with `gui.rpy` and `screens.rpy`.
+#[test]
+fn ren_pys_own_screens_show() {
+    let Some(game) = std::env::var_os("RK_RENPY_GAME") else {
+        return;
+    };
+    let game = Path::new(&game);
+    let read = |name: &str| std::fs::read_to_string(game.join(name)).unwrap();
+    let (g, s, o) = (read("gui.rpy"), read("screens.rpy"), read("options.rpy"));
+    let start = "define e = Character(\"Eileen\", color=\"#c8ffc8\")\nlabel start:\n    e \"Hi.\"\n    menu:\n        \
+                 \"One\":\n            pass\n        \"Two\":\n            pass\n    \
+                 $ renpy.notify(\"Noted.\")\n    $ renpy.input(\"Name?\")\n";
+    let script = script(&[
+        ("Story/gui.rks", &g),
+        ("Story/screens.rks", &s),
+        ("Story/options.rks", &o),
+        ("Story/start.rks", start),
+    ]);
+    let story = Story::start(Arc::new(script), &Trusted::assume("tests"), StoryOptions::default());
+    let mut p = Playing::wait(story);
+    assert_eq!(p.screens(), ["say", "quick_menu"]);
+    assert_eq!(p.ui.texts()[..2], ["Eileen", "Hi."]);
+    p.reply(Reply::Continue);
+    p.click("Two");
+    assert!(p.ui.texts().contains(&"Name?"), "{:?}", p.ui.texts());
+    assert!(p.ui.texts().contains(&"Noted."), "{:?}", p.ui.texts());
+
+    // Every other screen there shows too. Buttons of what comes later
+    // (saves, preferences) are there, but take no clicks.
+    for screen in [
+        "main_menu",
+        "navigation",
+        "about",
+        "save",
+        "load",
+        "preferences",
+        "history",
+        "help",
+        "confirm(\"Sure?\", Return(), Return())",
+        "skip_indicator",
+        "nvl([], [])",
+    ] {
+        let start = format!("label start:\n    call screen {screen}\n");
+        let script = self::script(&[
+            ("Story/gui.rks", &g),
+            ("Story/screens.rks", &s),
+            ("Story/options.rks", &o),
+            ("Story/start.rks", &start),
+        ]);
+        let story = Story::start(Arc::new(script), &Trusted::assume("tests"), StoryOptions::default());
+        match story.next_event() {
+            Some(Event::Interact { .. }) => {}
+            other => panic!("{screen}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_gui_of_the_projects_own_has_none_of_our_styles() {
+    // Ren'Py's stock files style `window`, not `say_window`, and count
+    // on nothing else having styled it.
+    let own = "\
+init offset = -2
+init python:
+    gui.init(1280, 720)
+screen say(who, what):
+    style_prefix \"say\"
+    window:
+        id \"window\"
+        text what id \"what\"
+style window:
+    ysize 185
+label start:
+    \"Hello.\"
+";
+    let playing = Playing::start(own);
+    assert_eq!(playing.ui.size, [1280.0, 720.0]);
+    let window = find(&playing.ui, &|n| n.kind == Kind::Window).unwrap();
+    assert_eq!(
+        window.style.margin.map(|m| m.map(|l| l.of(100.0))).unwrap_or_default(),
+        [0.0; 4]
+    );
+    assert_eq!(window.style.rounded, None);
+    assert_eq!(window.style.yoffset.unwrap_or_default(), 0.0);
+}
+
+#[test]
+fn what_is_added_takes_a_size() {
+    let source = "\
+screen square():
+    add Solid(\"#fff\") size (40, 30)
+label start:
+    show screen square
+    \"Hello.\"
+";
+    let playing = Playing::start(source);
+    let square = find(&playing.ui, &|n| matches!(n.kind, Kind::Solid { .. })).unwrap();
+    assert_eq!(square.style.xmaximum, Some(Length::Pixels(40)));
+    assert_eq!(square.style.ymaximum, Some(Length::Pixels(30)));
+}

@@ -16,6 +16,7 @@
 
 pub mod ast;
 pub mod blocks;
+pub mod gui;
 pub mod ids;
 pub mod lexer;
 pub mod lines;
@@ -26,11 +27,13 @@ pub mod remote;
 pub mod renkatsu;
 pub mod runtime;
 pub mod save;
+pub mod screen;
 pub mod script;
 pub mod source;
 pub mod stage;
 pub mod statements;
 pub mod trust;
+pub mod ui;
 
 use std::sync::Arc;
 
@@ -49,6 +52,7 @@ pub use source::{Diagnostic, Span};
 pub use stage::Stage;
 pub use statements::Registry;
 pub use trust::{TrustList, Trusted};
+pub use ui::Ui;
 
 /// One script file, split into its blocks of lines.
 #[derive(Debug)]

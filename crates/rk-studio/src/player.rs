@@ -42,6 +42,10 @@ struct Cli {
     /// question once does.
     #[arg(long)]
     trust_once: bool,
+    /// The game shows on a phone, whose screens a project may make
+    /// differently (`renpy.variant("small")`).
+    #[arg(long)]
+    small: bool,
     /// Where `persistent` is kept between runs.
     #[arg(long)]
     persistent: Option<PathBuf>,
@@ -127,6 +131,10 @@ fn start(cli: &Cli) -> Result<Story> {
         scenes: crate::story::scene_names(&project).into_keys().collect(),
         from: cli.from.clone(),
         print_to_stderr: cli.host,
+        root: Some(project.root.clone()),
+        theme: Some(project.file.game.theme.clone()),
+        accent: Some(project.file.game.accent.clone()),
+        small_touch: cli.small,
     };
     Ok(Story::start(std::sync::Arc::new(script), &trusted, options))
 }
@@ -187,5 +195,6 @@ pub fn tell(interaction: &Interaction) -> (String, Reply) {
         Interaction::Menu { choices } => (format!("menu {choices:?} -> 0"), Reply::Choose(0)),
         Interaction::Pause { seconds } => (format!("pause {seconds:?}"), Reply::Continue),
         Interaction::Timeline { until } => (format!("timeline wait {until:?}"), Reply::Continue),
+        Interaction::Screen { name } => (format!("screen {name}"), Reply::Continue),
     }
 }

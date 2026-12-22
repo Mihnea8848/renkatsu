@@ -326,3 +326,27 @@ def substitute(s, store, scope=None):
 
     rv = interpolate(s, variables)
     return rv, (rv != s)
+
+
+# A name with attributes and plain indexes, such as `sumire.mood` or
+# `scores[0]`. Nothing in it can run code of its own.
+PLAIN = re.compile(r'^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*|\[-?[0-9]+\]|\[[a-zA-Z][a-zA-Z0-9_]*\])*$')
+
+
+def substitute_value(s, store, scope=None):
+    """
+    Like substitute, for text that is not written in the script but came
+    from a variable, and so maybe from the player or from a save: only
+    plain names are filled in, and text that does not read is left as it
+    is. (Renkatsu's own; Ren'Py treats both alike.)
+    """
+
+    try:
+        for _, expr, conv, fmt in parse(s):
+            if expr is None:
+                continue
+            if not PLAIN.match(expr.strip()) or 'i' in (conv or '') or '[' in (fmt or ''):
+                return s
+        return substitute(s, store, scope)[0]
+    except Exception:
+        return s

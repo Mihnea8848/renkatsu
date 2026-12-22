@@ -34,6 +34,7 @@ fn drive(story: Story, replies: &[Reply]) -> (Vec<String>, Vec<Vec<u8>>) {
                     Interaction::Menu { choices } => format!("menu {choices:?}"),
                     Interaction::Pause { .. } => "pause".into(),
                     Interaction::Timeline { until } => format!("timeline wait {until:?}"),
+                    Interaction::Screen { name } => format!("screen {name}"),
                 });
                 story.reply(replies.next().unwrap_or(Reply::Continue));
             }

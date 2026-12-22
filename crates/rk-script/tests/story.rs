@@ -70,6 +70,7 @@ fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) 
                     },
                     Interaction::Pause { seconds } => format!("pause {seconds:?}"),
                     Interaction::Timeline { until } => format!("timeline wait {until:?}"),
+                    Interaction::Screen { name } => format!("screen {name}"),
                 };
                 if let Some(t) = transition {
                     line += &format!(" with {t}");

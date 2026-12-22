@@ -1328,20 +1328,9 @@ fn screen_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResult<
     let w = l.word();
     let name = require(l, w, "word")?.to_string();
     let parameters = parse_parameters(l)?;
-    let header = l.rest_statement();
-    let block = RawBlock {
-        lines: l.subblock().to_vec(),
-    };
+    let body = Box::new(crate::screen::parse_body(l)?);
     l.advance();
-    let node = p.push(
-        &loc,
-        NodeKind::Screen {
-            name,
-            parameters,
-            header,
-            block,
-        },
-    );
+    let node = p.push(&loc, NodeKind::Screen { name, parameters, body });
     Ok(Parsed::One(p.init_wrap(l, &loc, node, -500)))
 }
 

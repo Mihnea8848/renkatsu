@@ -638,6 +638,24 @@ pub fn value_box(ui: &mut Ui, k: &Look, rect: Rect, text: &str) {
 /// A colour as its swatch and hex value in a field's box, which opens a
 /// colour picker.
 pub fn color_field(ui: &mut Ui, k: &Look, rect: Rect, id: Id, color: &mut [f32; 3]) {
+    color_field_from(ui, k, rect, id, color, &LIGHTS);
+}
+
+/// Colours with their names, for a picker to start from.
+pub type Presets = [(&'static str, [u8; 3]); 7];
+
+const LIGHTS: Presets = [
+    ("Candle", [255, 147, 41]),
+    ("Warm", [255, 197, 143]),
+    ("Neutral", [255, 241, 224]),
+    ("White", [255, 255, 255]),
+    ("Cool", [201, 226, 255]),
+    ("Sunset", [255, 140, 80]),
+    ("Moonlight", [160, 180, 255]),
+];
+
+/// `color_field` with colours of its own to start from.
+pub fn color_field_from(ui: &mut Ui, k: &Look, rect: Rect, id: Id, color: &mut [f32; 3], presets: &Presets) {
     let resp = ui.interact(rect, id, Sense::click());
     let hex = color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
     let p = ui.painter();
@@ -653,24 +671,19 @@ pub fn color_field(ui: &mut Ui, k: &Look, rect: Rect, id: Id, color: &mut [f32; 
     p.rect_filled(swatch, 1.0, Color32::from_rgb(hex[0], hex[1], hex[2]));
     egui::Popup::menu(&resp)
         .close_behavior(picker_closing(ui.ctx(), id))
-        .show(|ui| color_picker(ui, k, id, color));
+        .show(|ui| color_picker_from(ui, k, id, color, presets));
 }
 
 /// A colour picker over a colour of 0 to 1 per channel: light colours to
 /// start from, the colour as hex, and its hue. The swatch beside the hex
 /// opens a finer picker.
 pub fn color_picker(ui: &mut Ui, k: &Look, id: Id, color: &mut [f32; 3]) {
-    const PRESETS: [(&str, [u8; 3]); 7] = [
-        ("Candle", [255, 147, 41]),
-        ("Warm", [255, 197, 143]),
-        ("Neutral", [255, 241, 224]),
-        ("White", [255, 255, 255]),
-        ("Cool", [201, 226, 255]),
-        ("Sunset", [255, 140, 80]),
-        ("Moonlight", [160, 180, 255]),
-    ];
+    color_picker_from(ui, k, id, color, &LIGHTS);
+}
+
+fn color_picker_from(ui: &mut Ui, k: &Look, id: Id, color: &mut [f32; 3], presets: &Presets) {
     let (side, gap) = (20.0, 5.0);
-    let width = PRESETS.len() as f32 * (side + gap) - gap;
+    let width = presets.len() as f32 * (side + gap) - gap;
     // Each row under its name, as the Add menu's headings.
     let line = |ui: &mut Ui, name: &str, add: &mut dyn FnMut(&mut Ui)| {
         ui.label(egui::RichText::new(name).font(k.small()).color(k.t.text_dim));
@@ -683,7 +696,7 @@ pub fn color_picker(ui: &mut Ui, k: &Look, id: Id, color: &mut [f32; 3]) {
         line(ui, "Preset", &mut |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                for (name, rgb) in PRESETS {
+                for &(name, rgb) in presets {
                     let (rect, resp) = ui.allocate_exact_size(Vec2::new(side, k.field()), Sense::click());
                     let swatch = Rect::from_center_size(rect.center(), Vec2::splat(side));
                     let on = to_bytes(*color) == rgb;
@@ -712,6 +725,18 @@ pub fn color_picker(ui: &mut Ui, k: &Look, id: Id, color: &mut [f32; 3]) {
             ui.add_space(3.0);
         });
     });
+}
+
+/// A colour of `#rrggbb`, and back.
+pub fn hex_color(text: &str) -> Option<[f32; 3]> {
+    let digits = text.strip_prefix('#').filter(|d| d.len() == 6 && d.is_ascii())?;
+    let part = |i: usize| u8::from_str_radix(&digits[i..i + 2], 16).ok();
+    Some(from_bytes([part(0)?, part(2)?, part(4)?]))
+}
+
+pub fn color_hex(color: [f32; 3]) -> String {
+    let [r, g, b] = to_bytes(color);
+    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 fn to_bytes(color: [f32; 3]) -> [u8; 3] {

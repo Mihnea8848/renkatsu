@@ -13,9 +13,10 @@ use egui::{Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
 use egui_phosphor::regular as icon;
 
 /// The window's pages: name and icon.
-const PAGES: [(&str, &str); 4] = [
+const PAGES: [(&str, &str); 5] = [
     ("Game", icon::GAME_CONTROLLER),
     ("Window", icon::APP_WINDOW),
+    ("Interface", icon::PAINT_BRUSH),
     ("Text and sound", icon::SPEAKER_HIGH),
     ("Import", icon::DOWNLOAD_SIMPLE),
 ];
@@ -50,6 +51,9 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
 /// One page's rows.
 fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
     let id = ui.id().with(("project settings", page));
+    let root = st.project.root.clone();
+    let mut customise = false;
+    let mut show_files = false;
     let file = &mut st.project.file;
     let game = &mut file.game;
     match page {
@@ -76,6 +80,29 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
             });
         }
         2 => {
+            ruled(ui, k, "Theme", None, |ui, rect| {
+                theme_field(ui, k, rect, id.with("theme"), &mut game.theme);
+            });
+            ruled(ui, k, "Accent", None, |ui, rect| {
+                let mut color = widgets::hex_color(&game.accent).unwrap_or([1.0; 3]);
+                let before = color;
+                widgets::color_field_from(ui, k, rect, id.with("accent"), &mut color, &ACCENTS);
+                if color != before {
+                    game.accent = widgets::color_hex(color);
+                }
+            });
+            ruled(ui, k, "Screens", None, |ui, rect| {
+                let own = rk_script::gui::customised(&root);
+                let (sign, text) = match own {
+                    true => (icon::FOLDER_OPEN, "Show files"),
+                    false => (icon::PENCIL_SIMPLE, "Customise"),
+                };
+                let clicked = widgets::action_button(ui, k, rect, id.with("screens"), Some(sign), text, true).clicked();
+                customise = clicked && !own;
+                show_files = clicked && own;
+            });
+        }
+        3 => {
             ruled(ui, k, "Text speed", None, |ui, rect| {
                 whole(ui, k, rect, id.with("speed"), &mut game.text_speed, 0, 400);
             });
@@ -94,6 +121,52 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
             });
         }
     }
+    if customise {
+        match rk_script::gui::customise(&root) {
+            Ok(()) => {
+                st.story_seen = None;
+                st.refresh_content();
+                st.say("The screens are in the Story folder");
+            }
+            Err(e) => {
+                st.log.error(format!("The screens could not be copied: {e}"));
+                st.say("The screens could not be copied");
+            }
+        }
+    }
+    if show_files {
+        if let Err(e) = crate::content::reveal(&root.join("Story")) {
+            st.log.error(format!("The Story folder could not be shown: {e:#}"));
+        }
+    }
+}
+
+/// Accent colours to start from, the usual one first.
+const ACCENTS: [(&str, [u8; 3]); 7] = [
+    ("Orange", [0xf0, 0x8d, 0x00]),
+    ("Pink", [0xed, 0x5a, 0x9b]),
+    ("Red", [0xd9, 0x4a, 0x4a]),
+    ("Green", [0x3f, 0x9d, 0x5c]),
+    ("Teal", [0x1f, 0x9c, 0xa6]),
+    ("Blue", [0x3f, 0x7f, 0xe0]),
+    ("Purple", [0x8a, 0x5c, 0xd6]),
+];
+
+/// The built-in screens' look, chosen by name.
+fn theme_field(ui: &mut Ui, k: &Look, rect: Rect, id: egui::Id, theme: &mut String) {
+    let shown = |name: &str| {
+        let mut letters = name.chars();
+        let first = letters.next().map(|c| c.to_uppercase().to_string());
+        first.unwrap_or_default() + letters.as_str()
+    };
+    let resp = widgets::dropdown_field(ui, k, rect, id, &shown(theme));
+    egui::Popup::menu(&resp).show(|ui| {
+        for name in rk_script::gui::THEMES {
+            if widgets::check_item(ui, k, theme == name, &shown(name), "").clicked() {
+                *theme = (*name).to_owned();
+            }
+        }
+    });
 }
 
 fn text_row(ui: &mut Ui, k: &Look, id: egui::Id, name: &str, value: &mut String) {

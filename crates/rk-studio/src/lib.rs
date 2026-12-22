@@ -54,6 +54,7 @@ mod properties;
 mod scene;
 mod scene_keys;
 mod scene_sound;
+mod screens;
 mod selector;
 mod self_update;
 mod sequence;
@@ -264,7 +265,8 @@ struct Cli {
     /// May be given several times; the clicks happen in order. A point
     /// that starts with `r`, as in `r120,48`, is clicked with the right
     /// button, one that starts with `d` is double clicked, and one that
-    /// starts with `c` is clicked with Ctrl held.
+    /// starts with `c` is clicked with Ctrl held. With `--game-shots`,
+    /// `r` only rests the pointer there.
     #[arg(long, value_parser = parse_click)]
     click: Vec<Click>,
     /// Leave the pointer at X,Y for the screenshot, to picture hover.
@@ -1227,7 +1229,7 @@ impl Studio {
             screenshot: cli.screenshot.clone(),
             game_run: match &cli.game_shots {
                 Some(dir) => {
-                    let clicks = cli.click.iter().map(|c| c.at).collect();
+                    let clicks = cli.click.iter().map(|c| (c.at, c.right)).collect();
                     Some(game::Run::new(dir.clone(), cli.game_here, clicks)?)
                 }
                 None => None,
