@@ -229,6 +229,8 @@ pub enum Command {
     OpenScene(String),
     /// Open one of the project's story files, named relative to it.
     OpenScript(String),
+    /// Open a script at a problem on a line, counted from 1.
+    ShowProblem(String, u32),
     /// Save the story file shown.
     SaveScript,
     /// Make a new scene in the project and open it.
@@ -1486,14 +1488,21 @@ impl State {
                     self.say("Saved");
                 }
             }
-            Command::OpenScript(rel) => match self.story.open(&self.project, &rel) {
-                Ok(()) => {
-                    self.story.asked = true;
-                    self.maximised = false;
-                    self.focus = crate::panels::Panel::Story;
+            command @ (Command::OpenScript(_) | Command::ShowProblem(..)) => {
+                let opened = match &command {
+                    Command::ShowProblem(rel, line) => self.story.open_at(&self.project, rel, *line),
+                    Command::OpenScript(rel) => self.story.open(&self.project, rel),
+                    _ => Ok(()),
+                };
+                match opened {
+                    Ok(()) => {
+                        self.story.asked = true;
+                        self.maximised = false;
+                        self.focus = crate::panels::Panel::Story;
+                    }
+                    Err(e) => self.log.error(format!("The script could not be opened: {e:#}")),
                 }
-                Err(e) => self.log.error(format!("The script could not be opened: {e:#}")),
-            },
+            }
             Command::DeleteFiles(items) => {
                 let (scenes, rest): (Vec<String>, Vec<String>) =
                     items.into_iter().partition(|i| content::top(i) == project::SCENES);
@@ -1664,6 +1673,7 @@ impl State {
         }
         match self.project.save_scene(self.doc.scene()) {
             Ok(()) => {
+                self.story.stale = true;
                 self.scene_pictures.clear();
                 self.saved = self.doc.scene().clone();
                 self.log.info(format!("Saved {}", self.project.file.name));
@@ -2636,6 +2646,7 @@ impl State {
 
     /// Lists the project's files again, after they changed on disk.
     pub fn refresh_content(&mut self) {
+        self.story.stale = true;
         self.scene_pictures.clear();
         crate::templates::refresh();
         self.library.refresh(&self.project);

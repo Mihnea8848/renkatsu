@@ -10,12 +10,12 @@
 
 use std::collections::HashMap;
 
-use crate::ast::{Ast, NodeId, NodeKind};
+use crate::ast::{Ast, Loc, NodeId, NodeKind};
+use crate::help::closest;
 use crate::ids::StmtId;
-use crate::lint::{self, ProjectNames};
+use crate::lint::{self, Missing, ProjectNames};
 use crate::parser::parse_file;
-use crate::renkatsu::STATEMENTS;
-use crate::source::Diagnostic;
+use crate::source::{is_word_char, Diagnostic, Fix, Span};
 use crate::statements::Registry;
 use crate::ScriptFile;
 
@@ -86,6 +86,11 @@ impl Script {
         // Labels first. Statements under a label defined twice are not
         // reported again for their ids.
         let mut twice = std::collections::HashSet::new();
+        let labels = order.iter().filter_map(|id| match &self.ast.get(*id).kind {
+            NodeKind::Label { name, .. } => Some(name.clone()),
+            _ => None,
+        });
+        let names: std::collections::HashSet<String> = labels.collect();
         for &id in &order {
             let node = self.ast.get(id);
             let NodeKind::Label { name, .. } = &node.kind else {
@@ -93,15 +98,21 @@ impl Script {
             };
             if let Some(old) = self.labels.get(name) {
                 let old = &self.ast.get(*old).loc;
-                self.diagnostics.push(Diagnostic {
-                    file: node.loc.file.clone(),
-                    line: node.loc.line,
-                    span: node.loc.span,
-                    message: format!(
-                        "The label {name} is defined twice, at File \"{}\", line {} and File \"{}\", line {}.",
-                        old.file, old.line, node.loc.file, node.loc.line
-                    ),
-                });
+                let place = if old.file == node.loc.file {
+                    format!("on line {}", old.line)
+                } else {
+                    format!("in {}, line {}", old.file, old.line)
+                };
+                let span = self.place(&node.loc, name);
+                let message = format!("The label '{name}' is already {place}.");
+                let mut d = Diagnostic::new(node.loc.file.clone(), node.loc.line, span, message);
+                let free = (2..)
+                    .map(|n| format!("{name}_{n}"))
+                    .find(|n| !names.contains(n.as_str()));
+                if let Some(free) = free {
+                    d.fixes.push(Fix::new(format!("Rename it to '{free}'"), span, free));
+                }
+                self.diagnostics.push(d);
                 twice.insert(name.clone());
                 continue;
             }
@@ -121,18 +132,15 @@ impl Script {
                 let what = match &node.kind {
                     NodeKind::Say {
                         identifier: Some(i), ..
-                    } => format!("The say id {i}"),
-                    _ => format!("The statement id {}", node.id),
+                    } => format!("The id '{i}'"),
+                    _ => format!("The statement's id '{}'", node.id),
                 };
-                self.diagnostics.push(Diagnostic {
-                    file: node.loc.file.clone(),
-                    line: node.loc.line,
-                    span: node.loc.span,
-                    message: format!(
-                        "{what} is used twice, at File \"{}\", line {} and File \"{}\", line {}.",
-                        old.file, old.line, node.loc.file, node.loc.line
-                    ),
-                });
+                self.diagnostics.push(Diagnostic::new(
+                    node.loc.file.clone(),
+                    node.loc.line,
+                    node.loc.span,
+                    format!("{what} is already used in {}, line {}.", old.file, old.line),
+                ));
                 continue;
             }
             self.ids.insert(node.id.clone(), id);
@@ -215,61 +223,139 @@ impl Script {
         self.lint_with(Some(names))
     }
 
+    /// The source of a file.
+    fn source(&self, file: &str) -> &str {
+        let at = self.files.binary_search_by(|f| (*f.name).cmp(file));
+        at.map_or("", |i| &self.files[i].source)
+    }
+
+    /// Where a statement names `word`: after its first word, or the whole
+    /// line when it is not there as written.
+    fn place(&self, loc: &Loc, word: &str) -> Span {
+        let start = loc.span.start as usize;
+        let line = self.source(&loc.file).get(start..loc.span.end as usize);
+        let Some(line) = line.filter(|_| !word.is_empty()) else {
+            return loc.span;
+        };
+        let indent = line.len() - line.trim_start().len();
+        let first = line[indent..].find(' ').map_or(indent, |n| indent + n);
+        let found = line[first..].match_indices(word).find(|(at, _)| {
+            let (before, after) = (&line[..first + at], &line[first + at + word.len()..]);
+            !before.ends_with(is_word_char) && !after.starts_with(is_word_char)
+        });
+        match found {
+            Some((at, _)) => Span::new(start + first + at, start + first + at + word.len()),
+            None => Span::new(start + indent, loc.span.end as usize),
+        }
+    }
+
+    /// The names that a file with errors makes, read or not, so that one
+    /// error does not make others.
+    fn unread(&self, statement: &str) -> Vec<&str> {
+        let broken = |f: &&ScriptFile| self.diagnostics.iter().any(|d| d.file == f.name);
+        let lines = self.files.iter().filter(broken).flat_map(|f| f.source.lines());
+        lines
+            .filter_map(|l| l.trim_start().strip_prefix(statement))
+            .filter_map(|l| l.trim_start().split(|c| !is_word_char(c) && c != '.').next())
+            .collect()
+    }
+
     fn lint_with(&self, names: Option<&ProjectNames>) -> Vec<Diagnostic> {
         let actors = lint::actors(&self.ast);
         let images = lint::images(&self.ast);
+        let known = lint::speakers(&self.ast);
+        let characters = lint::characters(&self.ast);
+        let unread = self.unread("label ");
+        let unread_characters = self.unread("define ");
+        let mut strangers = std::collections::HashSet::new();
         let mut out = Vec::new();
         for node in &self.ast.nodes {
-            let messages = match &node.kind {
-                NodeKind::User(u) if STATEMENTS.contains(&u.name.join(" ").as_str()) => {
-                    Some(lint::check(u, &actors, names))
-                }
-                NodeKind::Show { imspec, .. } => Some(lint::check_show(imspec, &actors)),
+            let mut create = None;
+            let missing = match &node.kind {
+                NodeKind::User(u) => lint::check(u, &actors, names),
+                NodeKind::Show { imspec, .. } => lint::check_show(imspec, &actors),
                 NodeKind::Scene {
                     imspec: Some(imspec), ..
-                } => Some(
-                    names
-                        .and_then(|n| lint::check_scene(imspec, &images, n))
-                        .into_iter()
-                        .collect(),
-                ),
-                _ => None,
-            };
-            if let Some(messages) = messages {
-                for message in messages {
-                    out.push(Diagnostic {
-                        file: node.loc.file.clone(),
-                        line: node.loc.line,
-                        span: node.loc.span,
-                        message,
-                    });
+                } => names
+                    .and_then(|n| lint::check_scene(imspec, &images, n))
+                    .into_iter()
+                    .collect(),
+                NodeKind::Say { who: Some(who), .. } => {
+                    let missing = known
+                        .as_ref()
+                        .and_then(|known| lint::check_say(who, known, &characters));
+                    // Told once, not at every line they say.
+                    let missing = missing.filter(|m| !unread_characters.contains(&m.name.as_str()));
+                    let missing = missing.filter(|m| strangers.insert(m.name.clone()));
+                    if let Some(m) = &missing {
+                        create = Some(self.define_character(&node.loc.file, &m.name));
+                    }
+                    missing.into_iter().collect()
                 }
-                continue;
-            }
-            let message = match &node.kind {
                 NodeKind::Jump {
                     target,
                     expression: None,
                     ..
-                } if !self.has_label(target) => {
-                    format!("The jump is to nonexistent label '{target}'.")
                 }
-                NodeKind::Call {
+                | NodeKind::Call {
                     target,
                     expression: None,
                     ..
-                } if !self.has_label(target) => {
-                    format!("The call is to nonexistent label '{target}'.")
+                } if !self.has_label(target) && !unread.contains(&target.as_str()) => {
+                    create = Some(self.add_label(&node.loc.file, target));
+                    vec![Missing {
+                        message: format!("No label is named '{target}'."),
+                        name: target.clone(),
+                        span: None,
+                        near: closest(target, self.label_names()).map(str::to_owned),
+                    }]
                 }
                 _ => continue,
             };
-            out.push(Diagnostic {
-                file: node.loc.file.clone(),
-                line: node.loc.line,
-                span: node.loc.span,
-                message,
-            });
+            for m in missing {
+                let span = m.span.unwrap_or_else(|| self.place(&node.loc, &m.name));
+                let mut d = Diagnostic::new(node.loc.file.clone(), node.loc.line, span, m.message);
+                d.warning = true;
+                if let Some(near) = m.near {
+                    d.message += &format!(" Did you mean '{near}'?");
+                    d.fixes.push(Fix::new(format!("Change to '{near}'"), span, near));
+                }
+                d.fixes.extend(create.take());
+                out.push(d);
+            }
         }
         out
+    }
+
+    /// Adds a label at the end of a file.
+    fn add_label(&self, file: &str, name: &str) -> Fix {
+        let source = self.source(file);
+        let end = if source.ends_with('\n') { "" } else { "\n" };
+        Fix::new(
+            format!("Add the label '{name}'"),
+            Span::at(source.len()),
+            format!("{end}\nlabel {name}:\n    return\n"),
+        )
+    }
+
+    /// Defines a character above the first statement of a file.
+    fn define_character(&self, file: &str, name: &str) -> Fix {
+        let source = self.source(file);
+        let mut at = 0;
+        for line in source.split_inclusive('\n') {
+            if !line.trim().is_empty() && !line.starts_with('#') {
+                break;
+            }
+            at += line.len();
+        }
+        let mut shown = name.to_owned();
+        if let Some(first) = shown.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
+        Fix::new(
+            format!("Define '{name}'"),
+            Span::at(at),
+            format!("define {name} = Character(\"{shown}\")\n"),
+        )
     }
 }

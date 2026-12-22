@@ -1718,6 +1718,7 @@ impl Studio {
                     viewport::show(ui, &k, &mut self.state, None);
                     return;
                 }
+                self.state.story.poll(&self.state.project, ui.ctx());
                 if panels::settle_story(&mut self.dock, &mut self.state.story) {
                     self.state.say("Story stays with the viewport");
                 }

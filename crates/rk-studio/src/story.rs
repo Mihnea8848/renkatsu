@@ -16,7 +16,8 @@ use glam::{Mat4, Vec3};
 use rk_script::stage::{Clothing, OnStage, Stage};
 use rk_script::ProjectNames;
 
-use crate::project::Project;
+use crate::content;
+use crate::project::{Project, STORY};
 use crate::scene::{Content, ObjectId, Scene};
 use crate::state::{Playback, State};
 
@@ -72,6 +73,26 @@ pub fn project_names(project: &Project) -> ProjectNames {
     }
     names.poses = crate::poses::scan(project).iter().map(|rel| stem(rel)).collect();
     names.animations = crate::animations::scan(project).into_iter().map(|a| a.name).collect();
+    // Pictures and sounds, by the names the story finds them under.
+    let mut sounds = BTreeSet::new();
+    for top in [STORY, crate::scene_sound::SOUNDS] {
+        let mut folders = vec![top.to_owned()];
+        folders.extend(content::folders(project, top));
+        for rel in folders.iter().flat_map(|f| content::files(project, f)) {
+            let inside = rel.strip_prefix("Story/");
+            let lower = rel.to_lowercase();
+            if [".wav", ".ogg", ".opus", ".mp3", ".flac"]
+                .iter()
+                .any(|e| lower.ends_with(e))
+            {
+                sounds.extend(inside.map(str::to_owned));
+                sounds.insert(rel);
+            } else if inside.is_some_and(|i| i.starts_with("images/")) {
+                names.images.insert(scene_name(&rel));
+            }
+        }
+    }
+    names.sounds = Some(sounds);
     names
 }
 

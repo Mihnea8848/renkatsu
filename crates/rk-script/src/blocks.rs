@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use crate::lines::{LogicalLine, TextMap};
-use crate::source::{Diagnostic, Span};
+use crate::source::{Diagnostic, Fix, Span};
 
 /// A logical line with its block.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,12 +54,12 @@ pub fn group(file: &Arc<str>, lines: Vec<LogicalLine>, diags: &mut Vec<Diagnosti
     let mut lines = lines.into_iter().peekable();
     if let Some(first) = lines.peek() {
         if indent_of(&first.text) != 0 {
-            diags.push(Diagnostic {
-                file: file.clone(),
-                line: first.number,
-                span: Span::at(first.span.start as usize),
-                message: "Unexpected indentation at start of file.".into(),
-            });
+            let start = first.span.start as usize;
+            let span = Span::new(start, start + indent_of(&first.text) as usize);
+            let message = "The first line of a script cannot be indented.";
+            let mut d = Diagnostic::new(file.clone(), first.number, span, message);
+            d.fixes.push(Fix::new("Remove the indentation", span, ""));
+            diags.push(d);
         }
     }
     group_core(file, &mut lines, 0, diags)
@@ -80,12 +80,12 @@ fn group_core(
         }
         let depth = *depth.get_or_insert(line_depth);
         if depth != line_depth {
-            diags.push(Diagnostic {
-                file: file.clone(),
-                line: next.number,
-                span: Span::at(next.span.start as usize + line_depth as usize),
-                message: "Indentation mismatch.".into(),
-            });
+            let start = next.span.start as usize;
+            let span = Span::new(start, start + line_depth as usize);
+            let message = "This line does not line up with the ones before it.";
+            let mut d = Diagnostic::new(file.clone(), next.number, span, message);
+            d.fixes.push(Fix::new("Line it up", span, " ".repeat(depth as usize)));
+            diags.push(d);
         }
         let l = lines.next().unwrap();
         let block = group_core(file, lines, depth + 1, diags);

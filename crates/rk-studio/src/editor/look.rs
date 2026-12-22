@@ -49,30 +49,33 @@ impl ScriptColors {
     }
 
     fn color(self, token: Token) -> Color32 {
-        let [keyword, speaker, name, dialogue, string, tag, field, number, comment] = match self {
-            ScriptColors::ScriptPage => [
-                0x7fa6cf, 0xf2a94b, 0xffffff, 0xeccaa6, 0xc4c4c4, 0xa995d6, 0x74cfb8, 0x9fcf8a, 0x7c7c7c,
-            ],
-            ScriptColors::Studio => [
-                0x6cb0f5, 0xf2a94b, 0xe6d38a, 0xdedede, 0xc4c4c4, 0xb39ae6, 0x74cfb8, 0x9fcf8a, 0x8a8a8a,
-            ],
-            ScriptColors::Quiet => [
-                0x8f9aa8, 0xf0a040, 0xd0d0d0, 0xf4f4f4, 0xb0b0b0, 0x7d8590, 0x7d8590, 0xb0b0b0, 0x6e6e6e,
-            ],
-            ScriptColors::Vivid => [
-                0xc78be0, 0x62b6ff, 0xf0d070, 0xe6a784, 0xc98f70, 0x6fd0c8, 0x6fd0c8, 0xa8d48c, 0x6d9a5b,
-            ],
+        // The kinds and their hues follow what code editors have in common:
+        // yellow functions, teal classes, pale green numbers, violet for
+        // the words that decide what comes next.
+        let [page, studio, quiet, vivid]: [u32; 4] = match token {
+            Token::Keyword => [0x7fa6cf, 0x6cb0f5, 0x8f9aa8, 0x5fa8e6],
+            Token::Control => [0xc295c8, 0xc48fd6, 0xa9b4c2, 0xd187dc],
+            Token::Speaker => [0xf2a94b, 0xf2a94b, 0xf0a040, 0xf07f8a],
+            Token::Name => [0xffffff, 0xa6d5fa, 0xd0d0d0, 0x9cdcfe],
+            Token::Label => [0xffffff, 0xe6d38a, 0xe8e8e8, 0xf0d070],
+            Token::Function => [0xdcd3a0, 0xdcdcaa, 0xc0c0c0, 0xe6e08a],
+            Token::Type => [0x7cc4ae, 0x4ec9b0, 0xc0c0c0, 0x3fd6b4],
+            Token::Parameter => [0xa5b9c9, 0x9cc4dc, 0x9a9a9a, 0x8fcbe8],
+            Token::Constant => [0x6fbfe0, 0x4fc1ff, 0xb0b0b0, 0x4fc1ff],
+            Token::Image => [0x8cc79c, 0x7fd0a0, 0xc4ccd4, 0x86d98f],
+            Token::Sound => [0xdb9db8, 0xe59cc0, 0xc4ccd4, 0xf08fc0],
+            Token::Dialogue => [0xeccaa6, 0xdedede, 0xf4f4f4, 0xe6a784],
+            Token::String => [0xc4c4c4, 0xc4c4c4, 0xb0b0b0, 0xc98f70],
+            Token::Tag => [0xa995d6, 0xb39ae6, 0x7d8590, 0xb9a0f0],
+            Token::Field => [0x74cfb8, 0x74cfb8, 0x7d8590, 0x6fd0c8],
+            Token::Number => [0xb5cea8, 0xb5cea8, 0xb0b0b0, 0xb5e08c],
+            Token::Comment => [0x7c7c7c, 0x8a8a8a, 0x6e6e6e, 0x6d9a5b],
         };
-        let hex: u32 = match token {
-            Token::Keyword => keyword,
-            Token::Speaker => speaker,
-            Token::Name => name,
-            Token::Dialogue => dialogue,
-            Token::String => string,
-            Token::Tag => tag,
-            Token::Field => field,
-            Token::Number => number,
-            Token::Comment => comment,
+        let hex = match self {
+            ScriptColors::ScriptPage => page,
+            ScriptColors::Studio => studio,
+            ScriptColors::Quiet => quiet,
+            ScriptColors::Vivid => vivid,
         };
         Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
     }
@@ -238,7 +241,9 @@ fn lay(
             job.append(&line[at..*from], 0.0, format(style.plain));
         }
         let text = &line[*from..*to];
-        let own = (*token == Token::Speaker).then(|| style.speakers.get(text)).flatten();
+        let own = matches!(token, Token::Speaker | Token::Image)
+            .then(|| style.speakers.get(text))
+            .flatten();
         job.append(text, 0.0, format(own.copied().unwrap_or(style.colors.color(*token))));
         at = *to;
     }

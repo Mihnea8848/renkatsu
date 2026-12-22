@@ -164,6 +164,12 @@ impl Registry {
         self.trie.add(&words, Entry::User(Arc::new(def)));
     }
 
+    /// The words that statements start with.
+    pub fn first_words(&self) -> Vec<&str> {
+        let words = self.trie.words.keys().map(String::as_str);
+        words.filter(|w| w.starts_with(char::is_alphabetic)).collect()
+    }
+
     /// How many of `words`, the first ones of a line, name its statement:
     /// none for a line that someone says.
     pub fn statement_words(&self, words: &[&str]) -> usize {
@@ -186,7 +192,7 @@ impl Registry {
 }
 
 fn expected_eol(l: &Lexer<'_>) -> crate::Diagnostic {
-    l.error("expected end of line")
+    crate::help::too_much(l)
 }
 
 fn simple(l: &mut Lexer<'_>) -> PResult<Option<Value>> {
@@ -194,7 +200,7 @@ fn simple(l: &mut Lexer<'_>) -> PResult<Option<Value>> {
 }
 
 fn need_simple(l: &mut Lexer<'_>) -> PResult<Value> {
-    simple(l)?.ok_or_else(|| l.error("expected simple expression"))
+    simple(l)?.ok_or_else(|| l.missing("A value"))
 }
 
 fn text(s: &str) -> Value {
@@ -208,7 +214,7 @@ fn loop_value(loop_: Option<bool>) -> Value {
 /// `play music` (common/000statements.rpy, parse_play_music).
 fn parse_play_music(l: &mut Lexer<'_>) -> PResult<Value> {
     let Some(file) = simple(l)? else {
-        return Err(l.error("play requires a file"));
+        return Err(l.missing("The sound to play"));
     };
     let mut fadeout = text("None");
     let mut fadein = text("0");
@@ -249,7 +255,7 @@ fn parse_play_music(l: &mut Lexer<'_>) -> PResult<Value> {
 /// `queue music` (parse_queue_music).
 fn parse_queue_music(l: &mut Lexer<'_>) -> PResult<Value> {
     let Some(file) = simple(l)? else {
-        return Err(l.error("queue requires a file"));
+        return Err(l.missing("The sound to play"));
     };
     let mut channel = Value::None;
     let mut loop_ = None;
@@ -302,7 +308,7 @@ fn parse_stop_music(l: &mut Lexer<'_>) -> PResult<Value> {
 /// `channel` clause wins over it.
 fn with_channel(l: &mut Lexer<'_>, verb: &str, inner: ParseFn) -> PResult<Value> {
     let Some(channel) = l.name() else {
-        return Err(l.error(format!("{verb} requires a channel")));
+        return Err(l.missing(&format!("The channel to {verb}, such as music or sound,")));
     };
     let channel = format!("'{channel}'");
     let mut rv = inner(l)?;
@@ -332,7 +338,7 @@ fn parse_stop_generic(l: &mut Lexer<'_>) -> PResult<Value> {
 fn parse_pause(l: &mut Lexer<'_>) -> PResult<Value> {
     let delay = simple(l)?.unwrap_or(Value::None);
     if !l.eol() {
-        return Err(l.error("expected end of line."));
+        return Err(expected_eol(l));
     }
     Ok(Value::Dict(vec![("delay".into(), delay)]))
 }
@@ -449,7 +455,7 @@ fn parse_window_auto(l: &mut Lexer<'_>) -> PResult<Value> {
 /// `voice` (common/00voice.rpy, parse_voice).
 fn parse_voice(l: &mut Lexer<'_>) -> PResult<Value> {
     let Some(f) = simple(l)? else {
-        return Err(l.error("expected simple expression (string)"));
+        return Err(l.missing("The voice file"));
     };
     if !l.eol() {
         return Err(expected_eol(l));

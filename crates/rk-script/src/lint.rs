@@ -10,7 +10,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{Ast, ImageSpec, NodeKind, UserStatement, Value};
+use crate::help::closest;
 use crate::lexer::PyExpr;
+use crate::source::{is_word_char, Span};
 
 /// The names a project's scenes hold, as the host reads them. Statements
 /// may name things of any scene, so each set holds them all.
@@ -30,6 +32,8 @@ pub struct ProjectNames {
     pub markers: BTreeSet<String>,
     pub poses: BTreeSet<String>,
     pub animations: BTreeSet<String>,
+    /// The sound files, by the names `play` takes; none are checked without.
+    pub sounds: Option<BTreeSet<String>>,
 }
 
 /// The text of a plain string literal, or None for any other expression.
@@ -52,6 +56,92 @@ fn expr(v: Option<&Value>) -> Option<&PyExpr> {
         Some(Value::Expr(e)) => Some(e),
         _ => None,
     }
+}
+
+/// A name in a statement that is nowhere.
+pub(crate) struct Missing {
+    pub message: String,
+    pub name: String,
+    /// Where it is in the source, when it is known.
+    pub span: Option<Span>,
+    /// The name likely meant.
+    pub near: Option<String>,
+}
+
+impl Missing {
+    fn new<'a>(message: String, name: &str, among: impl IntoIterator<Item = &'a String>) -> Missing {
+        Missing {
+            message,
+            name: name.to_owned(),
+            span: None,
+            near: closest(name, among.into_iter().map(String::as_str)).map(str::to_owned),
+        }
+    }
+}
+
+/// Speakers that the script language has by itself.
+const SPEAKERS: &[&str] = &[
+    "adv",
+    "centered",
+    "extend",
+    "name_only",
+    "narrator",
+    "nvl",
+    "nvl_narrator",
+    "vcentered",
+];
+
+/// The names that may speak: those defined, and every word of the
+/// script's Python, which may define more. Nothing when it takes in names
+/// that only running it would tell.
+pub(crate) fn speakers(ast: &Ast) -> Option<BTreeSet<String>> {
+    let mut names: BTreeSet<String> = SPEAKERS.iter().map(|s| s.to_string()).collect();
+    for node in &ast.nodes {
+        match &node.kind {
+            NodeKind::Define { name, .. } | NodeKind::Default { name, .. } => {
+                names.insert(name.clone());
+            }
+            NodeKind::Python { code, .. } | NodeKind::EarlyPython { code, .. } => {
+                if code.source.contains("import *") {
+                    return None;
+                }
+                let words = code.source.split(|c| !is_word_char(c));
+                names.extend(words.filter(|w| !w.is_empty()).map(str::to_owned));
+            }
+            NodeKind::Label {
+                parameters: Some(p), ..
+            } => {
+                names.extend(p.parameters.iter().map(|p| p.name.clone()));
+            }
+            _ => {}
+        }
+    }
+    names.extend(actors(ast).into_keys());
+    Some(names)
+}
+
+/// The names defined as characters.
+pub(crate) fn characters(ast: &Ast) -> BTreeSet<String> {
+    let nodes = ast.nodes.iter();
+    let names = nodes.filter_map(|n| match &n.kind {
+        NodeKind::Define { name, expr, .. } | NodeKind::Default { name, expr, .. }
+            if expr.text.contains("Character(") =>
+        {
+            Some(name.clone())
+        }
+        _ => None,
+    });
+    names.collect()
+}
+
+/// Who speaks, when it is a plain name that nothing defines.
+pub(crate) fn check_say(who: &PyExpr, known: &BTreeSet<String>, characters: &BTreeSet<String>) -> Option<Missing> {
+    let name = who.text.as_str();
+    let plain = name.chars().all(is_word_char) && name.starts_with(char::is_alphabetic);
+    (plain && !known.contains(name)).then(|| Missing {
+        span: Some(who.span),
+        ..Missing::new(format!("No character is defined as '{name}'."), name, characters)
+    })
 }
 
 /// The actors declared, by tag, with their attributes' names.
@@ -86,7 +176,7 @@ pub(crate) fn images(ast: &Ast) -> BTreeSet<String> {
 }
 
 /// Problems in a `show` of an actor: attributes it does not declare.
-pub(crate) fn check_show(imspec: &ImageSpec, actors: &Actors) -> Vec<String> {
+pub(crate) fn check_show(imspec: &ImageSpec, actors: &Actors) -> Vec<Missing> {
     let Some(declared) = imspec.name.first().and_then(|tag| actors.get(tag)) else {
         return Vec::new();
     };
@@ -94,43 +184,96 @@ pub(crate) fn check_show(imspec: &ImageSpec, actors: &Actors) -> Vec<String> {
         .iter()
         .map(|a| a.trim_start_matches('-'))
         .filter(|a| !declared.contains(*a))
-        .map(|a| format!("The actor {} has no attribute '{a}'.", imspec.name[0]))
+        .map(|a| {
+            Missing::new(
+                format!("The actor {} has no attribute '{a}'.", imspec.name[0]),
+                a,
+                declared,
+            )
+        })
         .collect()
 }
 
 /// Problems in a `scene`: a name that is no scene of the project and no
 /// image. `black` is Ren'Py's own.
-pub(crate) fn check_scene(imspec: &ImageSpec, images: &BTreeSet<String>, names: &ProjectNames) -> Option<String> {
+pub(crate) fn check_scene(imspec: &ImageSpec, images: &BTreeSet<String>, names: &ProjectNames) -> Option<Missing> {
     if imspec.expression.is_some() {
         return None;
     }
     let name = imspec.name.join(" ");
     let known =
         name == "black" || names.scenes.contains(&name) || names.images.contains(&name) || images.contains(&name);
-    (!known).then(|| format!("The project has no scene or image named '{name}'."))
+    (!known).then(|| {
+        let all = names.scenes.iter().chain(&names.images).chain(images);
+        Missing::new(format!("The project has no scene or image named '{name}'."), &name, all)
+    })
 }
 
-fn missing(p: &Value, field: &str, kind: &str, set: &BTreeSet<String>) -> Option<String> {
-    let n = expr(p.get(field)).and_then(literal)?;
-    (!set.contains(n)).then(|| format!("The project has no {kind} named '{n}'."))
+fn missing(p: &Value, field: &str, kind: &str, set: &BTreeSet<String>) -> Option<Missing> {
+    let e = expr(p.get(field))?;
+    let n = literal(e)?;
+    (!set.contains(n)).then(|| Missing {
+        span: inside(e),
+        ..Missing::new(format!("The project has no {kind} named '{n}'."), n, set)
+    })
 }
 
-/// Problems in one Renkatsu statement, as messages.
-pub(crate) fn check(u: &UserStatement, actors: &Actors, names: Option<&ProjectNames>) -> Vec<String> {
+/// Where the text of a literal is, without its quotes.
+fn inside(e: &PyExpr) -> Option<Span> {
+    let (start, end) = (e.span.start as usize, e.span.end as usize);
+    (end - start == e.text.len() && end > start + 1).then(|| Span::new(start + 1, end - 1))
+}
+
+/// The sound files that a `play`, a `queue` or a `voice` names and the
+/// project does not have.
+fn check_sounds(p: &Value, sounds: &BTreeSet<String>) -> Vec<Missing> {
+    let Some(e) = expr(p.get("file")).or_else(|| expr(Some(p))) else {
+        return Vec::new();
+    };
+    let Some(file) = literal(e) else { return Vec::new() };
+    // `<loop 2.0>` before the name, and silence, are Ren'Py's.
+    if sounds.contains(file) || file.starts_with('<') || file.contains(['[', '{']) {
+        return Vec::new();
+    }
+    let leaf = |f: &str| f.rsplit('/').next().unwrap_or(f).to_lowercase();
+    let mut found = Missing::new(format!("The project has no sound file '{file}'."), file, sounds);
+    let same = sounds.iter().find(|s| leaf(s) == leaf(file));
+    found.near = same.cloned().or(found.near);
+    found.span = inside(e);
+    vec![found]
+}
+
+fn undeclared(tag: &str, actors: &Actors) -> Missing {
+    Missing::new(
+        format!("'{tag}' is not declared with an actor statement."),
+        tag,
+        actors.keys(),
+    )
+}
+
+/// Problems in one of the registered statements.
+pub(crate) fn check(u: &UserStatement, actors: &Actors, names: Option<&ProjectNames>) -> Vec<Missing> {
     let mut out = Vec::new();
     let name = u.name.join(" ");
     let p = &u.parsed;
+    if matches!(u.name[0].as_str(), "play" | "queue" | "voice") {
+        let sounds = names.and_then(|n| n.sounds.as_ref());
+        return sounds.map_or_else(Vec::new, |s| check_sounds(p, s));
+    }
+    if !crate::renkatsu::STATEMENTS.contains(&name.as_str()) {
+        return out;
+    }
     if name != "actor" {
         if let Some(tag) = text(p.get("tag")) {
             if !actors.contains_key(tag) {
-                out.push(format!("'{tag}' is not declared with an actor statement."));
+                out.push(undeclared(tag, actors));
             }
         }
     }
     if name == "look" {
         if let Some(other) = p.get("at").and_then(|at| text(at.get("tag"))) {
             if !actors.contains_key(other) {
-                out.push(format!("'{other}' is not declared with an actor statement."));
+                out.push(undeclared(other, actors));
             }
         }
     }

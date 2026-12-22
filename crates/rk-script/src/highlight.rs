@@ -13,15 +13,31 @@ use crate::statements::Registry;
 pub enum Token {
     /// The words that start a statement, its clauses, and Python's own.
     Keyword,
-    /// Who speaks.
+    /// The words that decide what comes next: `if`, `jump`, `return`.
+    Control,
+    /// Who speaks, and who a statement is about.
     Speaker,
-    /// The name a statement makes or goes to: a label, a variable.
+    /// The name a statement makes, such as a variable.
     Name,
+    /// The name of a label.
+    Label,
+    /// A function, where it is made and where it is called.
+    Function,
+    /// A class, told by its capital letter as is the custom in Python.
+    Type,
+    /// The name of a value given to a function, as in `color="#fff"`.
+    Parameter,
+    /// `True`, `False` and `None`.
+    Constant,
+    /// The scene or the picture that `scene`, `show` and `hide` name.
+    Image,
+    /// What `play`, `queue` and `voice` let hear.
+    Sound,
     /// What is said, and the choices of a menu.
     Dialogue,
     /// Any other text in quotes, such as a file's name.
     String,
-    /// `{b}` in a string.
+    /// `{b}` in a string, and characters written with a backslash.
     Tag,
     /// `[name]` in a string.
     Field,
@@ -30,7 +46,7 @@ pub enum Token {
 }
 
 /// Words that start a clause of a statement.
-const CLAUSES: &[&str] = &[
+pub(crate) const CLAUSES: &[&str] = &[
     "as",
     "at",
     "behind",
@@ -68,10 +84,18 @@ const CLAUSES: &[&str] = &[
 ];
 
 const PYTHON: &[&str] = &[
-    "False", "None", "True", "and", "as", "assert", "break", "class", "continue", "def", "del", "elif", "else",
-    "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or",
-    "pass", "raise", "return", "try", "while", "with", "yield",
+    "and", "as", "assert", "class", "def", "del", "from", "global", "import", "in", "is", "lambda", "nonlocal", "not",
+    "or",
 ];
+
+/// Python's words that decide what runs next, and the statements that do.
+const CONTROL: &[&str] = &[
+    "break", "call", "continue", "elif", "else", "except", "finally", "for", "if", "jump", "menu", "pass", "raise",
+    "return", "try", "while", "with", "yield",
+];
+
+/// Statements that begin with who they are about.
+const ABOUT: &[&str] = &["actor", "animate", "clothes", "face", "look", "pose"];
 
 /// The pieces of `source` that are not plain text, in order.
 pub fn highlight(source: &str, registry: &Registry) -> Vec<(Span, Token)> {
@@ -79,7 +103,7 @@ pub fn highlight(source: &str, registry: &Registry) -> Vec<(Span, Token)> {
         source,
         pos: 0,
         out: Vec::new(),
-        said: false,
+        quoted: Token::String,
     };
     // The indentation of the statement whose block is Python, or a screen.
     let mut python: Option<usize> = None;
@@ -133,16 +157,19 @@ pub fn highlight(source: &str, registry: &Registry) -> Vec<(Span, Token)> {
             if let Some(first) = words.first() {
                 s.out.push((*first, Token::Speaker));
                 s.pos = first.end as usize;
+                s.image();
             } else {
                 s.unnamed();
             }
-            s.said = true;
+            s.quoted = Token::Dialogue;
             s.rest(false);
-            s.said = false;
+            s.quoted = Token::String;
             continue;
         }
-        for word in &words[..count] {
-            s.out.push((*word, Token::Keyword));
+        for (word, text) in words.iter().zip(&texts).take(count) {
+            let control = CONTROL.contains(text) && *text != "with";
+            s.out
+                .push((*word, if control { Token::Control } else { Token::Keyword }));
         }
         s.pos = words[count - 1].end as usize;
         let last = texts[count - 1];
@@ -158,23 +185,37 @@ pub fn highlight(source: &str, registry: &Registry) -> Vec<(Span, Token)> {
         } else if texts[0] == "screen" {
             screen = Some(indent);
         }
-        if matches!(
-            last,
-            "label" | "jump" | "call" | "define" | "default" | "screen" | "transform" | "style" | "image"
-        ) && texts.get(count) != Some(&"expression")
-        {
-            s.spaces();
-            let start = s.pos;
-            while s.peek().is_some_and(|c| is_word_char(c) || c == '.') {
-                s.next();
+        let next = texts.get(count).copied().unwrap_or_default();
+        match last {
+            _ if next == "expression" => {}
+            "label" | "jump" | "call" => s.dotted(Token::Label),
+            "define" | "default" | "screen" | "transform" | "style" => s.dotted(Token::Name),
+            "scene" | "show" | "hide" | "image" => s.image(),
+            _ if ABOUT.contains(&last) => s.dotted(Token::Speaker),
+            _ => {}
+        }
+        if matches!(texts[0], "play" | "queue" | "voice") {
+            if count == 1 && texts[0] != "voice" {
+                s.dotted(Token::Keyword);
             }
-            s.put(start, Token::Name);
+            s.spaces();
+            // A name that holds the sound, unless it is a call.
+            let start = s.pos;
+            if s.word().is_some() && matches!(s.peek(), Some('(' | '.')) {
+                s.pos = start;
+            }
+            if CLAUSES.contains(&&source[start..s.pos]) {
+                s.pos = start;
+            }
+            s.put(start, Token::Sound);
+            s.quoted = Token::Sound;
         }
         let expression = matches!(
             last,
             "if" | "elif" | "while" | "define" | "default" | "return" | "screen" | "python"
         );
         s.rest(expression);
+        s.quoted = Token::String;
     }
     s.out
 }
@@ -183,8 +224,8 @@ struct Scanner<'a> {
     source: &'a str,
     pos: usize,
     out: Vec<(Span, Token)>,
-    /// Quoted text is what someone says.
-    said: bool,
+    /// What text in quotes is in this statement.
+    quoted: Token,
 }
 
 impl Scanner<'_> {
@@ -239,6 +280,32 @@ impl Scanner<'_> {
         words
     }
 
+    /// A name with dots in it, after spaces.
+    fn dotted(&mut self, token: Token) {
+        self.spaces();
+        let start = self.pos;
+        while self.peek().is_some_and(|c| is_word_char(c) || c == '.') {
+            self.next();
+        }
+        self.put(start, token);
+    }
+
+    /// The words of a picture's name, up to the first clause.
+    fn image(&mut self) {
+        loop {
+            self.spaces();
+            let start = self.pos;
+            while self.peek().is_some_and(|c| is_word_char(c) || c == '-') {
+                self.next();
+            }
+            if self.pos == start || CLAUSES.contains(&&self.source[start..self.pos]) {
+                self.pos = start;
+                return;
+            }
+            self.put(start, Token::Image);
+        }
+    }
+
     fn comment(&mut self) {
         let start = self.pos;
         self.pos = self.source[start..].find('\n').map_or(self.source.len(), |n| start + n);
@@ -267,6 +334,8 @@ impl Scanner<'_> {
     /// and strings, up to and with the end of its line.
     fn rest(&mut self, python: bool) {
         let mut depth = 0_u32;
+        // What the name after `def` or `class` is.
+        let mut making = None;
         while let Some(c) = self.peek() {
             let start = self.pos;
             match c {
@@ -278,8 +347,8 @@ impl Scanner<'_> {
                 }
                 '#' => self.comment(),
                 '"' | '\'' | '`' => {
-                    let said = self.said && depth == 0;
-                    self.string(c, if said { Token::Dialogue } else { Token::String });
+                    let inside = self.quoted == Token::Dialogue && depth > 0;
+                    self.string(c, if inside { Token::String } else { self.quoted });
                 }
                 '(' | '[' | '{' => {
                     depth += 1;
@@ -299,14 +368,42 @@ impl Scanner<'_> {
                     self.word();
                     let word = &self.source[start..self.pos];
                     let field = self.source[..start].ends_with('.');
-                    let known = if python || depth > 0 { PYTHON } else { CLAUSES };
+                    let code = python || depth > 0;
+                    let after = &self.source[self.pos..];
+                    let value = after.trim_start_matches(' ');
+                    let token = match word {
+                        "True" | "False" | "None" => Some(Token::Constant),
+                        "if" => Some(Token::Control),
+                        _ if field => None,
+                        _ if code && CONTROL.contains(&word) && !matches!(word, "call" | "jump" | "menu") => {
+                            Some(Token::Control)
+                        }
+                        _ if code && PYTHON.contains(&word) => Some(Token::Keyword),
+                        _ if !code && CLAUSES.contains(&word) => Some(Token::Keyword),
+                        _ => None,
+                    };
+                    let made = making.take();
+                    making = match (token, word) {
+                        (Some(Token::Keyword), "def") => Some(Token::Function),
+                        (Some(Token::Keyword), "class") => Some(Token::Type),
+                        _ => None,
+                    };
+                    let token = token.or(made).or_else(|| {
+                        if after.starts_with('(') {
+                            let class = word.starts_with(char::is_uppercase);
+                            Some(if class { Token::Type } else { Token::Function })
+                        } else if depth > 0 && !field && value.starts_with('=') && !value.starts_with("==") {
+                            Some(Token::Parameter)
+                        } else {
+                            None
+                        }
+                    });
                     // What comes after a choice's `if` is not said.
-                    let ends = word == "if" && depth == 0;
-                    if !field && known.contains(&word) {
-                        self.put(start, Token::Keyword);
+                    if word == "if" && depth == 0 && self.quoted == Token::Dialogue {
+                        self.quoted = Token::String;
                     }
-                    if ends {
-                        self.said = false;
+                    if let Some(token) = token {
+                        self.put(start, token);
                     }
                 }
                 _ => {
@@ -333,8 +430,14 @@ impl Scanner<'_> {
             }
             let (token, end) = match c {
                 '\\' => {
+                    self.put(start, text);
+                    start = self.pos;
                     self.next();
-                    self.next();
+                    if self.peek() != Some('\n') {
+                        self.next();
+                    }
+                    self.put(start, Token::Tag);
+                    start = self.pos;
                     continue;
                 }
                 '{' => (Token::Tag, '}'),
@@ -481,23 +584,25 @@ mod tests {
             ),
             [
                 ("label", Keyword),
-                ("start", Name),
+                ("start", Label),
                 ("scene", Keyword),
+                ("hall", Image),
                 ("with", Keyword),
                 ("r", Speaker),
+                ("happy", Image),
                 ("\"Hi, ", Dialogue),
                 ("{b}", Tag),
                 ("[name]", Field),
                 ("{/b}", Tag),
                 ("!\"", Dialogue),
                 ("# wave", Comment),
-                ("jump", Keyword),
-                ("end", Name),
+                ("jump", Control),
+                ("end", Label),
             ]
         );
         assert_eq!(
             pieces("if a:\n    pass\nelse:\n    pass\n"),
-            [("if", Keyword), ("pass", Keyword), ("else", Keyword), ("pass", Keyword)]
+            [("if", Control), ("pass", Control), ("else", Control), ("pass", Control)]
         );
         assert_eq!(
             pieces("init python:\n    def go(n):\n        return n.pass + 10\n\"End.\"\n"),
@@ -505,14 +610,20 @@ mod tests {
                 ("init", Keyword),
                 ("python", Keyword),
                 ("def", Keyword),
-                ("return", Keyword),
+                ("go", Function),
+                ("return", Control),
                 ("10", Number),
                 ("\"End.\"", Dialogue),
             ]
         );
         assert_eq!(
-            pieces("play music \"a.ogg\" fadein 1.5\n")[..2],
-            [("play", Keyword), ("music", Keyword)]
+            pieces("play music \"a.ogg\" fadein 1.5\n")[..4],
+            [
+                ("play", Keyword),
+                ("music", Keyword),
+                ("\"a.ogg\"", Sound),
+                ("fadein", Keyword)
+            ]
         );
     }
 
@@ -521,7 +632,7 @@ mod tests {
         // The open quote ends with its line.
         let out = pieces("label a:\n    \"Not closed\n    \"Closed.\"\n    jump b\n");
         assert!(out.contains(&("\"Not closed", Token::Dialogue)) && out.contains(&("\"Closed.\"", Token::Dialogue)));
-        assert!(out.contains(&("b", Token::Name)));
+        assert!(out.contains(&("b", Token::Label)));
         // A string over two lines is one.
         assert_eq!(pieces("\"One\ntwo.\"\n"), [("\"One\ntwo.\"", Token::Dialogue)]);
         // Any cut of a script reads, and the pieces stay in order.
@@ -543,15 +654,72 @@ mod tests {
                 ("\"Hi.\"", Dialogue),
                 ("play", Keyword),
                 ("sound", Keyword),
-                ("\"a.ogg\"", String),
+                ("\"a.ogg\"", Sound),
                 ("r", Speaker),
                 ("\"Go\"", Dialogue),
+                ("who", Parameter),
                 ("\"x\"", String),
             ]
         );
         assert_eq!(
             pieces("menu:\n    \"Stay\" if a == \"b\":\n        pass\n")[1..4],
-            [("\"Stay\"", Dialogue), ("if", Keyword), ("\"b\"", String)]
+            [("\"Stay\"", Dialogue), ("if", Control), ("\"b\"", String)]
+        );
+    }
+
+    #[test]
+    fn names_are_coloured_by_what_they_are() {
+        use Token::*;
+        assert_eq!(
+            pieces("define r = Character(\"R\", color=c, what=None)\n$ x.go(a == 1)\n"),
+            [
+                ("define", Keyword),
+                ("r", Name),
+                ("Character", Type),
+                ("\"R\"", String),
+                ("color", Parameter),
+                ("what", Parameter),
+                ("None", Constant),
+                ("$", Keyword),
+                ("go", Function),
+                ("1", Number),
+            ]
+        );
+        assert_eq!(
+            pieces(
+                "show rin happy at spot(\"Bench\")\npose r \"Leaning\"\nplay ambient rain loop\nqueue music [\"a\"]\n"
+            ),
+            [
+                ("show", Keyword),
+                ("rin", Image),
+                ("happy", Image),
+                ("at", Keyword),
+                ("spot", Function),
+                ("\"Bench\"", String),
+                ("pose", Keyword),
+                ("r", Speaker),
+                ("\"Leaning\"", String),
+                ("play", Keyword),
+                ("ambient", Keyword),
+                ("rain", Sound),
+                ("loop", Keyword),
+                ("queue", Keyword),
+                ("music", Keyword),
+                ("\"a\"", Sound),
+            ]
+        );
+        assert_eq!(
+            pieces("\"A\\nb\"\ninit python:\n    class Cat(Pet):\n        pass\n")[..8],
+            [
+                ("\"A", Dialogue),
+                ("\\n", Tag),
+                ("b\"", Dialogue),
+                ("init", Keyword),
+                ("python", Keyword),
+                ("class", Keyword),
+                ("Cat", Type),
+                ("pass", Control),
+            ]
         );
     }
 

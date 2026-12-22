@@ -1329,7 +1329,8 @@ fn console(ui: &mut Ui, k: &Look, st: &mut State) {
         }
         bar_divider(ui, k);
         for (i, (g, name, _)) in levels.iter().enumerate() {
-            let count = st.log.lines.iter().filter(|l| l.0 == i).count();
+            let problems = st.story.problems().filter(|(_, d)| i == 2 - usize::from(d.warning));
+            let count = st.log.lines.iter().filter(|l| l.0 == i).count() + problems.count();
             if flat_button(ui, k, Some(g), &format!("{name}  {count}"), false, st.levels[i]).clicked() {
                 st.levels[i] = !st.levels[i];
             }
@@ -1343,42 +1344,45 @@ fn console(ui: &mut Ui, k: &Look, st: &mut State) {
     let mut area = ui.new_child(UiBuilder::new().max_rect(body));
     area.set_clip_rect(body.intersect(ui.clip_rect()));
     let search = st.console_search.trim().to_lowercase();
+    let mut go = None;
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .stick_to_bottom(true)
         .show(&mut area, |ui| {
             ui.add_space(4.0);
-            for (level, time, text) in &st.log.lines {
-                if !st.levels[*level] || !(search.is_empty() || text.to_lowercase().contains(&search)) {
-                    continue;
+            let row = |ui: &mut Ui, level: usize, start: &str, text: &str, sense: Sense| {
+                let shown = search.is_empty() || format!("{start} {text}").to_lowercase().contains(&search);
+                if !st.levels[level] || !shown {
+                    return false;
                 }
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), k.d.row - 2.0), Sense::hover());
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), k.d.row - 2.0), sense);
                 let p = ui.painter();
                 if ui.rect_contains_pointer(rect) {
                     p.rect_filled(rect, 0.0, t.well);
                 }
                 let y = rect.center().y;
-                glyph(
-                    p,
-                    k,
-                    Pos2::new(rect.left() + 18.0, y),
-                    levels[*level].0,
-                    14.0,
-                    levels[*level].2,
-                );
-                let x = p
-                    .text(
-                        Pos2::new(rect.left() + 32.0, y),
-                        Align2::LEFT_CENTER,
-                        time,
-                        k.mono(),
-                        t.text_dim,
-                    )
-                    .right();
-                let color = if *level == 0 { t.text } else { levels[*level].2 };
+                let (mark, _, tint) = levels[level];
+                glyph(p, k, Pos2::new(rect.left() + 18.0, y), mark, 14.0, tint);
+                let at = Pos2::new(rect.left() + 32.0, y);
+                let x = p.text(at, Align2::LEFT_CENTER, start, k.mono(), t.text_dim).right();
+                let color = if level == 0 { t.text } else { tint };
                 p.text(Pos2::new(x + 12.0, y), Align2::LEFT_CENTER, text, k.mono(), color);
+                resp.clicked()
+            };
+            for (level, time, text) in &st.log.lines {
+                row(ui, *level, time, text, Sense::hover());
+            }
+            // What is wrong with the scripts now: a click goes there.
+            for (rel, d) in st.story.problems() {
+                let place = format!("{}:{}", rel.strip_prefix("Story/").unwrap_or(rel), d.line);
+                if row(ui, 2 - usize::from(d.warning), &place, &d.message, Sense::click()) {
+                    go = Some(Command::ShowProblem(rel.to_owned(), d.line));
+                }
             }
         });
+    if let Some(command) = go {
+        st.run(command);
+    }
     ui.allocate_rect(body, Sense::hover());
 }
 

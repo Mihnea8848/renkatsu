@@ -17,6 +17,7 @@
 pub mod ast;
 pub mod blocks;
 pub mod gui;
+pub mod help;
 pub mod highlight;
 pub mod ids;
 pub mod lexer;
@@ -53,7 +54,7 @@ pub use runtime::{
 };
 pub use save::{SaveFile, SaveMeta};
 pub use script::Script;
-pub use source::{Diagnostic, Span};
+pub use source::{Diagnostic, Fix, Span};
 pub use stage::Stage;
 pub use statements::Registry;
 pub use trust::{TrustList, Trusted};

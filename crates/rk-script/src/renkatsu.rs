@@ -11,6 +11,7 @@
 //! notes/research/renpy-checks/3-game-export-ide.md, section 2.3.
 
 use crate::ast::Value;
+use crate::help;
 use crate::lexer::Lexer;
 use crate::parser::{self, PResult};
 use crate::statements::{BlockKind, Registry, StatementDef};
@@ -93,7 +94,7 @@ fn one_of(l: &mut Lexer<'_>, words: &[&str]) -> PResult<Value> {
             return Ok(text(w));
         }
     }
-    Err(l.error(format!("expected one of: {}.", words.join(", "))))
+    Err(help::choice(l, words))
 }
 
 /// Options after the statement's main part: `option value` pairs, or
@@ -109,12 +110,16 @@ fn options(l: &mut Lexer<'_>, valued: &[&str], flags: &[&str]) -> PResult<Vec<(S
         let Some((word, has_value)) = found else {
             let mut all: Vec<&str> = valued.to_vec();
             all.extend(flags);
-            return Err(l.error(format!("expected one of: {}.", all.join(", "))));
+            return Err(help::choice(l, &all));
         };
         if out.iter().any(|(k, _)| k == *word) {
-            return Err(l.error(format!("{word} is given twice.")));
+            return Err(l.error_before(format!("'{word}' is given twice.")));
         }
-        let value = if has_value { simple(l, word)? } else { Value::Bool(true) };
+        let value = if has_value {
+            simple(l, &format!("value for '{word}'"))?
+        } else {
+            Value::Bool(true)
+        };
         out.push((word.to_string(), value));
     }
     Ok(out)
@@ -148,7 +153,7 @@ fn parse_actor(l: &mut Lexer<'_>) -> PResult<Value> {
                 parser::require_str(&mut b, "=")?;
                 let value = Value::Expr(b.rest());
                 if attributes.iter().any(|(n, _)| *n == name) {
-                    return Err(b.error(format!("the attribute {name} is declared twice.")));
+                    return Err(b.error(format!("The attribute '{name}' is already declared above.")));
                 }
                 attributes.push((name, dict(vec![("kind", kind), ("value", value)])));
                 continue;
@@ -193,7 +198,7 @@ fn parse_animate(l: &mut Lexer<'_>) -> PResult<Value> {
     let clip = simple(l, "clip")?;
     let options = options(l, &["speed", "blend"], &["loop", "once"])?;
     if options.iter().any(|(k, _)| k == "loop") && options.iter().any(|(k, _)| k == "once") {
-        return Err(l.error("a clip plays with loop or once, not both."));
+        return Err(l.error("An animation plays with 'loop' or 'once', not both."));
     }
     Ok(with_options(vec![("tag", tag), ("clip", clip)], options))
 }
@@ -203,7 +208,7 @@ fn parse_face(l: &mut Lexer<'_>) -> PResult<Value> {
     let tag = tag(l)?;
     let values = options(l, FACE_VALUES, &[])?;
     if values.is_empty() {
-        return Err(l.error(format!("expected one of: {}.", FACE_VALUES.join(", "))));
+        return Err(help::choice(l, FACE_VALUES));
     }
     Ok(dict(vec![("tag", tag), ("values", Value::Dict(values))]))
 }
@@ -248,10 +253,10 @@ fn parse_light(l: &mut Lexer<'_>) -> PResult<Value> {
     let name = simple(l, "light")?;
     let options = options(l, &["intensity", "color", "over"], &["on", "off"])?;
     if options.iter().any(|(k, _)| k == "on") && options.iter().any(|(k, _)| k == "off") {
-        return Err(l.error("a light is on or off, not both."));
+        return Err(l.error("A light is 'on' or 'off', not both."));
     }
     if options.iter().all(|(k, _)| k == "over") {
-        return Err(l.error("expected one of: on, off, intensity, color."));
+        return Err(help::choice(l, &["on", "off", "intensity", "color"]));
     }
     Ok(with_options(
         vec![("light", name), ("group", Value::Bool(group))],

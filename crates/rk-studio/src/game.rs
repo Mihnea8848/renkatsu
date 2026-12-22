@@ -380,11 +380,11 @@ fn read(st: &mut State) -> Option<Script> {
     }
     let script = Script::load(sources, &rk_script::Registry::renkatsu());
     if script.diagnostics.is_empty() {
+        st.story.stale = true;
         return Some(script);
     }
-    for d in &script.diagnostics {
-        st.log.error(d.to_string());
-    }
+    // The Console lists them.
+    st.story.check(&st.project);
     fail(st, "The story has errors");
     None
 }

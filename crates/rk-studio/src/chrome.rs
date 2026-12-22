@@ -1130,7 +1130,10 @@ pub fn status_bar(ui: &mut Ui, k: &Look, st: &mut State) {
     x += 12.0;
     hair_v(p, x, rect.top() + 6.0, rect.bottom() - 5.0, t.border);
     let start = x + 6.0;
-    let count = |level: usize| st.log.lines.iter().filter(|l| l.0 == level).count();
+    let count = |level: usize| {
+        let problems = st.story.problems().filter(|(_, d)| level == 2 - usize::from(d.warning));
+        st.log.lines.iter().filter(|l| l.0 == level).count() + problems.count()
+    };
     let color = if st.console_open { t.text_bright } else { t.text_dim };
     glyph(p, k, Pos2::new(start + 12.0, y), Panel::Console.glyph(), 14.0, color);
     x = start + 22.0;
