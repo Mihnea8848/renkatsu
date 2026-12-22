@@ -245,9 +245,8 @@ pub fn lights(mat: Option<&MaterialInst>, uniform: &MaterialUniform) -> Option<u
     }
     let is = |k: Kind| kind == k as u32;
     if is(Kind::Skin) {
-        // The head too: AC/skin_head turns its normals in the space of
-        // AiComi's head, and one program keeps the neck without a seam.
-        Some(96)
+        let face = mat.is_some_and(|m| m.name.to_lowercase().contains("_face"));
+        Some(if face { 97 } else { 96 })
     } else if is(Kind::Hair) {
         Some(99)
     } else if is(Kind::Eye) {
@@ -304,6 +303,22 @@ fn glue(id: u32) -> Glue {
         case 1u: { return vec4<f32>(arp.painted, 0.0, 0.0, 0.0); }
         case 4u: { return vec4<f32>(0.5, 0.5, 1.0, 1.0); }",
         },
+        // The body's values, as AiComi has them the same on both. The evened
+        // out normal (`_multiply`, `_multiply2`) is `arp_even`.
+        97 => Glue {
+            values: &[
+                SHADOW_POWER,
+                ("_ShadowSetting", "vec4<f32>(1.0, 0.5, 0.5, 0.75)"),
+                ("_shadowextend", "0.5"),
+                ("_Shadow_color", "vec4<f32>(1.0, 0.184475, 0.184475, 0.596078455)"),
+                ("_ViewDir", "0.66"),
+                ("_NormalMapScale", "0.0"),
+            ],
+            textures: "case 0u: { return vec4<f32>(arp_color, 1.0); }
+        case 1u: { return vec4<f32>(0.0, arp.painted, 0.0, 0.0); }
+        case 2u: { return vec4<f32>(0.0, 0.0, arp_front, 0.0); }
+        case 3u: { return vec4<f32>(0.5, 0.5, 1.0, 1.0); }",
+        },
         98 => Glue {
             values: &[
                 // The rim's strength, which Koikatsu's materials set too.
@@ -354,6 +369,11 @@ fn glue(id: u32) -> Glue {
         },
     }
 }
+
+/// Where AC/skin_head evens out the face's normal, along the axes of the
+/// world (instructions 660 and 661). A Koikatsu face does it along its own,
+/// so that it looks the same wherever the character is turned.
+const FACE_NORMAL: &str = "vec3<f32>(r7.x, bitcast<f32>(r7i.y), bitcast<f32>(r7i.z))";
 
 /// An AiComi program as the lighting of Koikatsu materials, with the part of
 /// aicomi_kk.wgsl that belongs to it. The program's reads of its material
@@ -408,6 +428,12 @@ pub fn kk_source(id: u32) -> Option<String> {
         }
         let [x, y, z, w] = start;
         vars += &format!("var<private> arp_m{k}: vec4<f32> = vec4<f32>({x:?}, {y:?}, {z:?}, {w:?});\n");
+    }
+    if id == 97 {
+        let world = format!("{FACE_NORMAL} * arp_m22.xyz");
+        let rest = format!("{FACE_NORMAL} * arp_m23.xyz + r8.xyz");
+        program = program.replacen(&world, &format!("arp_even({FACE_NORMAL})"), 1);
+        program = program.replacen(&rest, "r8.xyz", 1);
     }
     let own = format!(
         "
@@ -559,6 +585,13 @@ pub fn desc(mat: &MaterialInst, layout: &Layout) -> MaterialDesc {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn koikatsu_faces_are_evened_out_along_their_own_axes() {
+        let face = kk_source(97).unwrap();
+        assert!(face.contains(&format!("= arp_even({FACE_NORMAL});")));
+        assert!(!face.contains("* arp_m22.xyz") && !face.contains("* arp_m23.xyz"));
+    }
 
     #[test]
     fn names_match_whole() {

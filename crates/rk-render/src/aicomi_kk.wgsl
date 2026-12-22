@@ -12,6 +12,28 @@ const ARP: bool = true;
 // Koikatsu's colour, for the program to take as its material's.
 var<private> arp_color: vec3<f32>;
 
+// How much of the face's normal is evened out here.
+var<private> arp_front: f32;
+
+// The part of a Koikatsu face that AiComi evens out on its own: what is seen
+// from the front, up to the ears and just under the edge of the jaw. AiComi
+// has it painted (`_Detail_mask_02`, blue); this is that boundary carried
+// over by place and normal to the texture layout all Koikatsu faces share.
+fn arp_face(uv: vec2<f32>) -> f32 {
+    let at = abs(uv - vec2<f32>(0.5, 0.511)) / vec2<f32>(0.329, select(0.377, 0.281, uv.y > 0.511));
+    let far = pow(pow(at.x, 2.26) + pow(at.y, 2.26), 1.0 / 2.26);
+    return 1.0 - smoothstep(0.856, 1.125, far);
+}
+
+// AC/skin_head's `n * _multiply + n * _multiply2`, along the face's axes.
+fn arp_even(n: vec3<f32>) -> vec3<f32> {
+    let a = m.object[0].xyz;
+    let b = m.object[1].xyz;
+    let c = m.object[2].xyz;
+    let e = vec3<f32>(dot(a, n), dot(b, n), dot(c, n)) * vec3<f32>(1.0, 0.25, 1.5);
+    return a * e.x + b * e.y + c * e.z;
+}
+
 // The surface lit by AiComi's program. `surface` is the colour as if fully
 // lit, and its alpha, which stays.
 fn arp_lit(i: VsOut, front: bool, surface: vec4<f32>) -> vec4<f32> {
@@ -21,6 +43,7 @@ fn arp_lit(i: VsOut, front: bool, surface: vec4<f32>) -> vec4<f32> {
     if (dot(arp.n, arp.n) > 0.25) {
         j.normal = arp.n;
     }
+    arp_front = arp_face(i.uv0);
     arp_material();
     let lit = ac_forward(j, front).rgb + arp.glow;
     return vec4<f32>(mix(lit, arp.shine.rgb, arp.shine.a), surface.a);
