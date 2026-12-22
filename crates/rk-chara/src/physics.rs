@@ -172,6 +172,7 @@ pub mod drape;
 pub mod kind;
 pub mod net;
 pub mod shell;
+mod split;
 
 // ---------------------------------------------------------------------------
 // DynamicBoneCollider.

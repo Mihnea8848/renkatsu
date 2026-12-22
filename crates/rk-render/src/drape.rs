@@ -69,6 +69,7 @@ struct Point {
     pad: u32,
     around: [u32; 4],
     grid: [u32; 4],
+    near: [u32; 4],
     prop: [f32; 4],
 }
 
@@ -218,6 +219,7 @@ impl Gpu {
                 pad: 0,
                 around: p.around,
                 grid: [p.grid[0], p.grid[1], p.grid[2], 0],
+                near: p.near,
                 prop: [p.prop.x, p.prop.y, p.prop.z, 0.0],
             })
             .collect();

@@ -389,11 +389,9 @@ pub const HINGE_LEAST: f32 = 30.0;
 /// The sines of the angle between the two lines of a hinge under which
 /// it holds nothing and from which it holds fully: 12 and 30 degrees.
 pub const HINGE_SKEW: (f32, f32) = (0.2, 0.5);
-/// How much of being pressed is left 1/60 s after the cloth came off,
-/// and how much of what a layer stands off the net by goes where it is
-/// pressed: as the net before this (`net.rs`).
+/// How much of being pressed is left 1/60 s after the cloth came off, as
+/// the net before this (`net.rs`).
 pub const PRESSED_FADE: f32 = 0.7;
-pub const FLATTEN: f32 = 0.8;
 /// How far a vertex on the net is kept off the skin.
 pub const VERTEX_GAP: f32 = 0.003;
 /// Frames the body is moved into its pose over when the cloth starts,
@@ -447,6 +445,9 @@ pub struct Point {
     pub turn: f32,
     /// Its net's first point, columns and rows.
     pub grid: [u32; 3],
+    /// The points next to it, as `around`, one cell to each side: what the
+    /// drawn cloth is eased by (`net::eased`).
+    pub near: [u32; 4],
     /// Whether the cell that has this point as its first corner (with
     /// the next round the skirt and the two below) has cloth.
     pub cell: bool,
@@ -1660,6 +1661,7 @@ impl Drape {
                     around: [round[0], round[1], down[0], down[1]].map(|j| (first + j) as u32),
                     turn,
                     grid: [first as u32, cols as u32, rows as u32],
+                    near: super::net::next_to(i, cols, rows, part.open).map(|j| (first + j) as u32),
                     cell: cell(i),
                     prop: Vec3::ZERO,
                 });
@@ -2079,6 +2081,7 @@ pub mod sample {
                 .map(|j| j as u32),
                 turn: 1.0,
                 grid: [0, cols as u32, rows as u32],
+                near: super::super::net::next_to(i, cols, rows, &[]).map(|j| j as u32),
                 cell: r + 1 < rows,
                 prop: Vec3::ZERO,
             });
@@ -2245,6 +2248,7 @@ mod tests {
                 around: [0; 4],
                 turn: 1.0,
                 grid: [0, 1, count as u32],
+                near: [0; 4],
                 cell: false,
                 prop: Vec3::ZERO,
             });

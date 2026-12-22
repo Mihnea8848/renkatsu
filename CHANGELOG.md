@@ -44,6 +44,10 @@ A second program, `renkatsu-player`, plays a project's story in a process of its
 
 Improved skirts are now simulated with points 2 cm apart in place of 4, so they fold in more places and fall better over the lap when a character sits, kneels or lies down. The hip no longer shows through most sitting and kneeling skirts, hems keep a clean edge, a hand on the lap pulls the cloth less, and most gathered cloth comes to rest sooner. It takes about as long to compute as before. The game's own skirts, with Advanced Skirt Physics off, are unchanged.
 
+### Round folds and hems
+
+With Advanced Skirt Physics a skirt is now drawn much finer than the game's own mesh, which has a corner every 5 to 10 cm on a long dress. Hems, folds and lifted cloth are round where they were made of straight pieces; pressed pleats keep their creases. The lining of a jacket or shirt no longer comes through its hem where it lies on a skirt. With it off the skirt is the game's own, as before.
+
 ### Skirts fall back into place when a character is moved
 
 A character dragged, turned or moved in grid steps while physics runs no longer leaves an improved skirt bunched up at the waist or caught on a hand. The cloth feels a move as far as a person could make it and goes along with the rest, and cloth that lies on the floor or on furniture goes with its wearer. The same goes for an animation that starts from another pose: the body takes the skirt into it in place of jumping through it. Walking, running and slow moves look as before.

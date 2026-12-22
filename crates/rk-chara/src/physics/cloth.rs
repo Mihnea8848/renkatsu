@@ -471,13 +471,13 @@ impl Cloth {
                 net_rings.push(i);
             }
         }
-        let bindings = Arc::new(super::net::bind(scene, &mut nets));
+        let bindings = Arc::new(super::net::bind(scene, &mut nets, None));
         // The same skirts with their points closer together, for the GPU.
         let mut fine: Vec<_> = net_rings
             .iter()
             .filter_map(|&i| super::net::Net::build(scene, bones, &rings[i], super::net::SPACING_GPU))
             .collect();
-        let fine_bindings = Arc::new(super::net::bind(scene, &mut fine));
+        let fine_bindings = Arc::new(super::net::bind(scene, &mut fine, Some(super::split::LONGEST)));
         let shells = if nets.is_empty() {
             Vec::new()
         } else {
