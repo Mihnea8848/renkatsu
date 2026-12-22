@@ -17,6 +17,9 @@ pub enum Token {
     Speaker,
     /// The name a statement makes or goes to: a label, a variable.
     Name,
+    /// What is said, and the choices of a menu.
+    Dialogue,
+    /// Any other text in quotes, such as a file's name.
     String,
     /// `{b}` in a string.
     Tag,
@@ -76,6 +79,7 @@ pub fn highlight(source: &str, registry: &Registry) -> Vec<(Span, Token)> {
         source,
         pos: 0,
         out: Vec::new(),
+        said: false,
     };
     // The indentation of the statement whose block is Python, or a screen.
     let mut python: Option<usize> = None;
@@ -129,8 +133,12 @@ pub fn highlight(source: &str, registry: &Registry) -> Vec<(Span, Token)> {
             if let Some(first) = words.first() {
                 s.out.push((*first, Token::Speaker));
                 s.pos = first.end as usize;
+            } else {
+                s.unnamed();
             }
+            s.said = true;
             s.rest(false);
+            s.said = false;
             continue;
         }
         for word in &words[..count] {
@@ -175,6 +183,8 @@ struct Scanner<'a> {
     source: &'a str,
     pos: usize,
     out: Vec<(Span, Token)>,
+    /// Quoted text is what someone says.
+    said: bool,
 }
 
 impl Scanner<'_> {
@@ -235,6 +245,24 @@ impl Scanner<'_> {
         self.put(start, Token::Comment);
     }
 
+    /// A speaker without a definition, as in `"Girl" "Hi."`.
+    fn unnamed(&mut self) {
+        let start = self.pos;
+        let Some(quote @ ('"' | '\'' | '`')) = self.peek() else {
+            return;
+        };
+        let line = self.source[start..].split('\n').next().unwrap_or_default();
+        let Some(length) = line[1..].find(quote).filter(|n| *n > 0) else {
+            return;
+        };
+        let end = start + length + 2;
+        let after = self.source[end..].trim_start_matches(' ');
+        if after.starts_with(['"', '\'', '`']) && !after.starts_with(&quote.to_string().repeat(3)) {
+            self.pos = end;
+            self.put(start, Token::Speaker);
+        }
+    }
+
     /// The rest of a statement, which goes on over lines inside brackets
     /// and strings, up to and with the end of its line.
     fn rest(&mut self, python: bool) {
@@ -249,7 +277,10 @@ impl Scanner<'_> {
                     }
                 }
                 '#' => self.comment(),
-                '"' | '\'' | '`' => self.string(c),
+                '"' | '\'' | '`' => {
+                    let said = self.said && depth == 0;
+                    self.string(c, if said { Token::Dialogue } else { Token::String });
+                }
                 '(' | '[' | '{' => {
                     depth += 1;
                     self.pos += 1;
@@ -269,8 +300,13 @@ impl Scanner<'_> {
                     let word = &self.source[start..self.pos];
                     let field = self.source[..start].ends_with('.');
                     let known = if python || depth > 0 { PYTHON } else { CLAUSES };
+                    // What comes after a choice's `if` is not said.
+                    let ends = word == "if" && depth == 0;
                     if !field && known.contains(&word) {
                         self.put(start, Token::Keyword);
+                    }
+                    if ends {
+                        self.said = false;
                     }
                 }
                 _ => {
@@ -280,7 +316,7 @@ impl Scanner<'_> {
         }
     }
 
-    fn string(&mut self, quote: char) {
+    fn string(&mut self, quote: char, text: Token) {
         let triple = self.source[self.pos..].starts_with(&String::from(quote).repeat(3));
         let marks = if triple { 3 } else { 1 };
         let mut start = self.pos;
@@ -318,13 +354,13 @@ impl Scanner<'_> {
                 self.pos += 1;
                 continue;
             };
-            self.put(start, Token::String);
+            self.put(start, text);
             start = self.pos;
             self.pos += length + 1;
             self.put(start, token);
             start = self.pos;
         }
-        self.put(start, Token::String);
+        self.put(start, text);
     }
 
     /// Whether the string at the end of this line goes on: its next lines
@@ -342,6 +378,86 @@ impl Scanner<'_> {
             }
         }
         false
+    }
+}
+
+/// The colours a script gives its characters, by the name that speaks:
+/// `define r = Character("Rin", color="#f80")`. Reads the text alone, so
+/// a colour that is worked out by Python is not known.
+pub fn speaker_colors(source: &str) -> Vec<(String, [u8; 3])> {
+    let mut out = Vec::new();
+    for (at, _) in source.match_indices("Character(") {
+        let line = source[..at].rfind('\n').map_or(0, |n| n + 1);
+        let before = source[line..at].trim();
+        let Some(name) = before.strip_suffix('=').map(str::trim_end) else {
+            continue;
+        };
+        let name = name.rsplit([' ', '$']).next().unwrap_or_default();
+        if name.is_empty() || !name.chars().all(|c| is_word_char(c) || c == '.') || before.starts_with('#') {
+            continue;
+        }
+        if let Some(color) = color_argument(&source[at + "Character(".len()..]) {
+            out.push((name.to_owned(), color));
+        }
+    }
+    out
+}
+
+/// The `color` or `who_color` among a call's arguments, up to its end.
+fn color_argument(arguments: &str) -> Option<[u8; 3]> {
+    let mut depth = 1;
+    let mut quote = None;
+    let mut word = String::new();
+    let mut key = String::new();
+    let mut value = String::new();
+    for c in arguments.chars().take(4000) {
+        if let Some(q) = quote {
+            if c != q {
+                value.push(c);
+                continue;
+            }
+            quote = None;
+            if depth == 1 && matches!(key.as_str(), "color" | "who_color") {
+                return hex_color(&value);
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => {
+                quote = Some(c);
+                value.clear();
+            }
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return None;
+                }
+            }
+            '=' => key = std::mem::take(&mut word),
+            ',' => {
+                key.clear();
+                word.clear();
+            }
+            c if is_word_char(c) => word.push(c),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`, without the alpha.
+fn hex_color(text: &str) -> Option<[u8; 3]> {
+    let digits: Option<Vec<u8>> = text
+        .strip_prefix('#')?
+        .chars()
+        .map(|c| c.to_digit(16).map(|d| d as u8))
+        .collect();
+    let d = digits?;
+    match d.len() {
+        3 | 4 => Some([d[0] * 17, d[1] * 17, d[2] * 17]),
+        6 | 8 => Some([d[0] * 16 + d[1], d[2] * 16 + d[3], d[4] * 16 + d[5]]),
+        _ => None,
     }
 }
 
@@ -369,11 +485,11 @@ mod tests {
                 ("scene", Keyword),
                 ("with", Keyword),
                 ("r", Speaker),
-                ("\"Hi, ", String),
+                ("\"Hi, ", Dialogue),
                 ("{b}", Tag),
                 ("[name]", Field),
                 ("{/b}", Tag),
-                ("!\"", String),
+                ("!\"", Dialogue),
                 ("# wave", Comment),
                 ("jump", Keyword),
                 ("end", Name),
@@ -391,7 +507,7 @@ mod tests {
                 ("def", Keyword),
                 ("return", Keyword),
                 ("10", Number),
-                ("\"End.\"", String),
+                ("\"End.\"", Dialogue),
             ]
         );
         assert_eq!(
@@ -404,10 +520,10 @@ mod tests {
     fn half_typed_text_is_coloured_without_spilling_over() {
         // The open quote ends with its line.
         let out = pieces("label a:\n    \"Not closed\n    \"Closed.\"\n    jump b\n");
-        assert!(out.contains(&("\"Not closed", Token::String)) && out.contains(&("\"Closed.\"", Token::String)));
+        assert!(out.contains(&("\"Not closed", Token::Dialogue)) && out.contains(&("\"Closed.\"", Token::Dialogue)));
         assert!(out.contains(&("b", Token::Name)));
         // A string over two lines is one.
-        assert_eq!(pieces("\"One\ntwo.\"\n"), [("\"One\ntwo.\"", Token::String)]);
+        assert_eq!(pieces("\"One\ntwo.\"\n"), [("\"One\ntwo.\"", Token::Dialogue)]);
         // Any cut of a script reads, and the pieces stay in order.
         let text = "label é:\n    e \"[a{b}\\\" ]\" (x=1)\n    $ y = '''z\n";
         for end in (0..=text.len()).filter(|i| text.is_char_boundary(*i)) {
@@ -415,5 +531,40 @@ mod tests {
             assert!(spans.windows(2).all(|w| w[0].0.end <= w[1].0.start), "{end}");
             assert!(spans.iter().all(|s| s.0.end as usize <= end), "{end}");
         }
+    }
+
+    #[test]
+    fn what_is_said_is_told_from_other_text() {
+        use Token::*;
+        assert_eq!(
+            pieces("\"Girl\" \"Hi.\"\nplay sound \"a.ogg\"\nr \"Go\" (who=\"x\")\n"),
+            [
+                ("\"Girl\"", Speaker),
+                ("\"Hi.\"", Dialogue),
+                ("play", Keyword),
+                ("sound", Keyword),
+                ("\"a.ogg\"", String),
+                ("r", Speaker),
+                ("\"Go\"", Dialogue),
+                ("\"x\"", String),
+            ]
+        );
+        assert_eq!(
+            pieces("menu:\n    \"Stay\" if a == \"b\":\n        pass\n")[1..4],
+            [("\"Stay\"", Dialogue), ("if", Keyword), ("\"b\"", String)]
+        );
+    }
+
+    #[test]
+    fn characters_have_the_colours_they_are_defined_with() {
+        let source = "define r = Character(\"Rin, (color)\", what_color=\"#fff\", color=\"#f08d00\")\n\
+            define b.c = Character(_(\"Bo\"),\n    who_color='#0fc8')\n\
+            default d = Character(\"D\")\ndefine e = Character(\"E\", color=gui.accent)\n\
+            # define f = Character(\"F\", color=\"#fff\")\ndefine g = Character(\"G\", color=\"red\")\n";
+        assert_eq!(
+            speaker_colors(source),
+            [("r".to_owned(), [0xf0, 0x8d, 0]), ("b.c".to_owned(), [0, 0xff, 0xcc]),]
+        );
+        assert!(speaker_colors("define r = Character(\"R\", color=\"#f0").is_empty());
     }
 }

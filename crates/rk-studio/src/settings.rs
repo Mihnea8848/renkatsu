@@ -5,6 +5,7 @@
 //! small text file in the user's configuration folder: `~/.config/renkatsu`
 //! on Linux (or `$XDG_CONFIG_HOME/renkatsu`), `%APPDATA%\Renkatsu` on Windows.
 
+use crate::editor::ScriptColors;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -165,6 +166,15 @@ pub struct Settings {
     /// A game played in the studio is heard.
     #[serde(default = "yes")]
     pub game_sound: bool,
+    /// The colours and the text size of the script editor.
+    #[serde(default)]
+    pub script_colors: ScriptColors,
+    #[serde(default = "script_size")]
+    pub script_size: f32,
+}
+
+fn script_size() -> f32 {
+    crate::editor::SIZE
 }
 
 fn game_size() -> [u32; 2] {
@@ -196,6 +206,8 @@ impl Default for Settings {
             game_custom: game_size(),
             game_window: false,
             game_sound: true,
+            script_colors: ScriptColors::default(),
+            script_size: script_size(),
         }
     }
 }
@@ -302,6 +314,8 @@ mod tests {
             game_custom: [800, 600],
             game_window: true,
             game_sound: false,
+            script_colors: ScriptColors::Vivid,
+            script_size: 17.0,
         };
         s.opened_at(
             std::path::Path::new("/home/someone/Documents/Renkatsu/First"),

@@ -7,18 +7,18 @@
 //! project is left. The files are plain text that other programs may
 //! change too, so the open one is compared with the disk now and then.
 
+mod look;
 mod typing;
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
 
 use anyhow::{bail, Context as _, Result};
-use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
+use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
-use egui::{Align2, Color32, Galley, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
+use egui::{Align2, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
 use egui_phosphor::regular as icon;
-use rk_script::{highlight, Diagnostic, Registry, Script, Token};
+use rk_script::{speaker_colors, Diagnostic, Registry, Script};
 
 use crate::content;
 use crate::kinds::Kind;
@@ -26,6 +26,9 @@ use crate::panels::toolbar;
 use crate::project::{Project, STORY};
 use crate::state::{Look, State};
 use crate::widgets::{self, bar_divider, flat_button, glyph, icon_button};
+
+use look::{Laid, Speakers, Style};
+pub use look::{ScriptColors, SIZE, SIZES};
 
 /// A story file's extension.
 pub const EXTENSION: &str = "rks";
@@ -74,6 +77,8 @@ pub struct Story {
     /// The file shown, such as `Story/script.rks`.
     open: Option<String>,
     registry: Registry,
+    /// The colours the characters have, by the script that says so.
+    speakers: BTreeMap<String, Speakers>,
     pub place: Place,
     /// The panel is asked to go to its place, and to come forward.
     pub asked: bool,
@@ -107,6 +112,7 @@ impl Default for Story {
             files: BTreeMap::new(),
             open: None,
             registry: Registry::renkatsu(),
+            speakers: BTreeMap::new(),
             place: Place::default(),
             asked: false,
             placed: false,
@@ -124,8 +130,8 @@ struct File {
     /// What another program wrote over unsaved changes.
     outside: Option<String>,
     looked: f64,
-    /// The text as it is drawn, for the width it was laid out at.
-    laid: Option<(f32, Arc<Galley>)>,
+    /// The text as it is drawn.
+    laid: Laid,
     /// What is wrong with the text, and its labels with their lines.
     problems: Vec<Diagnostic>,
     labels: Vec<(String, u32)>,
@@ -156,7 +162,7 @@ impl File {
             crlf,
             outside: None,
             looked: 0.0,
-            laid: None,
+            laid: Laid::default(),
             problems: Vec::new(),
             labels: Vec::new(),
             changed: None,
@@ -241,18 +247,41 @@ impl File {
     }
 }
 
+/// The colours a script gives its characters.
+fn speakers_of(text: &str) -> Speakers {
+    let found = speaker_colors(text).into_iter();
+    found.map(|(name, color)| (name, look::readable(color))).collect()
+}
+
 impl Story {
+    /// Checks an open file again after a change.
+    fn check(&mut self, rel: &str, file: &mut File) {
+        file.check(rel, &self.registry);
+        self.speakers.insert(rel.to_owned(), speakers_of(&file.text));
+    }
+
+    /// Reads the characters' colours of the scripts that are not open.
+    fn read_speakers(&mut self, project: &Project) {
+        let scripts = scripts(project);
+        self.speakers.retain(|rel, _| scripts.contains(rel));
+        for rel in scripts.into_iter().filter(|rel| !self.files.contains_key(rel)) {
+            let text = std::fs::read_to_string(project.root.join(&rel)).unwrap_or_default();
+            self.speakers.insert(rel, speakers_of(&text));
+        }
+    }
+
     /// Shows a story file, from the disk the first time.
     pub fn open(&mut self, project: &Project, rel: &str) -> Result<()> {
         if !self.files.contains_key(rel) {
             let mut file = File::read(&project.root.join(rel))?;
-            file.check(rel, &self.registry);
+            self.check(rel, &mut file);
             self.files.insert(rel.to_owned(), file);
         }
         if let Some(file) = self.files.get_mut(rel) {
             file.go = file.go.or(Some(file.line));
         }
         self.open = Some(rel.to_owned());
+        self.read_speakers(project);
         Ok(())
     }
 
@@ -313,48 +342,9 @@ impl Story {
     /// Another project is open.
     pub fn close(&mut self) {
         self.files.clear();
+        self.speakers.clear();
         self.open = None;
     }
-}
-
-/// The colours of a script's pieces.
-fn color(k: &Look, token: Token) -> Color32 {
-    match token {
-        Token::Keyword => Color32::from_rgb(0x6c, 0xb0, 0xf5),
-        Token::Speaker => Color32::from_rgb(0xf2, 0xa9, 0x4b),
-        Token::Name => Color32::from_rgb(0xe6, 0xd3, 0x8a),
-        Token::String => Color32::from_rgb(0xd8, 0xd8, 0xd8),
-        Token::Tag => Color32::from_rgb(0xb3, 0x9a, 0xe6),
-        Token::Field => Color32::from_rgb(0x74, 0xcf, 0xb8),
-        Token::Number => Color32::from_rgb(0x9f, 0xcf, 0x8a),
-        Token::Comment => k.t.text_dim,
-    }
-}
-
-fn job(k: &Look, text: &str, registry: &Registry, width: f32) -> LayoutJob {
-    let font = k.mono();
-    let height = Some(k.d.row - 4.0);
-    let format = |color| TextFormat {
-        font_id: font.clone(),
-        color,
-        line_height: height,
-        valign: egui::Align::Center,
-        ..Default::default()
-    };
-    let mut job = LayoutJob::default();
-    job.wrap.max_width = width;
-    job.keep_trailing_whitespace = true;
-    let mut at = 0;
-    for (span, token) in highlight(text, registry) {
-        let (start, end) = (span.start as usize, span.end as usize);
-        if start > at {
-            job.append(&text[at..start], 0.0, format(k.t.text));
-        }
-        job.append(&text[start..end], 0.0, format(color(k, token)));
-        at = end;
-    }
-    job.append(&text[at..], 0.0, format(k.t.text));
-    job
 }
 
 /// The keys that a story file takes its own way.
@@ -431,7 +421,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     if now - file.looked > LOOK {
         file.looked = now;
         if file.look(&path) {
-            file.check(&rel, &st.story.registry);
+            st.story.check(&rel, &mut file);
         }
     }
     let mut next = None;
@@ -439,9 +429,27 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     if file.outside.is_some() {
         outside(ui, k, &rel, &mut file);
     }
-    write(ui, k, &st.story.registry, &rel, &mut file);
+    let speakers: Speakers = st
+        .story
+        .speakers
+        .values()
+        .flatten()
+        .map(|(n, c)| (n.clone(), *c))
+        .collect();
+    let style = Style {
+        colors: st.settings.script_colors,
+        size: st.settings.script_size,
+        plain: k.t.text,
+        speakers: &speakers,
+    };
+    let size = write(ui, k, &st.story.registry, &style, &rel, &mut file);
+    if size != st.settings.script_size {
+        st.settings.script_size = size;
+        st.settings_changed = true;
+        st.say(format!("Text size {}", size.round()));
+    }
     match file.changed {
-        Some(at) if now - at >= REST => file.check(&rel, &st.story.registry),
+        Some(at) if now - at >= REST => st.story.check(&rel, &mut file),
         Some(_) => ui.ctx().request_repaint_after_secs(REST as f32),
         None => {}
     }
@@ -564,16 +572,41 @@ fn outside(ui: &mut Ui, k: &Look, rel: &str, file: &mut File) {
     });
 }
 
-/// The text with its line numbers.
-fn write(ui: &mut Ui, k: &Look, registry: &Registry, rel: &str, file: &mut File) {
+/// The size the keys and the wheel ask for: Ctrl with plus, minus or the
+/// wheel changes it, and with zero it is as at first.
+fn resize(ui: &Ui, id: egui::Id, body: Rect, size: f32) -> f32 {
+    let over = ui.rect_contains_pointer(body);
+    let mut new = size;
+    if over || ui.memory(|m| m.has_focus(id)) {
+        ui.input_mut(|i| {
+            let mut pressed = |key| i.count_and_consume_key(Modifiers::COMMAND, key) as f32;
+            let steps = pressed(Key::Plus) + pressed(Key::Equals) - pressed(Key::Minus);
+            if steps != 0.0 {
+                new = new.round() + steps;
+            }
+            if pressed(Key::Num0) > 0.0 {
+                new = SIZE;
+            }
+        });
+    }
+    if over {
+        new *= ui.input(|i| i.zoom_delta());
+    }
+    new.clamp(*SIZES.start(), *SIZES.end())
+}
+
+/// The text with its line numbers. Returns the size asked for.
+fn write(ui: &mut Ui, k: &Look, registry: &Registry, style: &Style<'_>, rel: &str, file: &mut File) -> f32 {
     let t = &k.t;
     let body = ui.available_rect_before_wrap();
+    let id = egui::Id::new(("story text", rel));
+    let size = resize(ui, id, body, style.size);
     let mut area = ui.new_child(UiBuilder::new().max_rect(body));
     area.set_clip_rect(body.intersect(ui.clip_rect()));
-    let lines = file.text.matches('\n').count() + 1;
-    let digits = lines.to_string().len().max(3) as f32;
-    let gutter = digits * 8.0 + 34.0;
-    let id = egui::Id::new(("story text", rel));
+    let count = file.text.matches('\n').count() + 1;
+    let digits = count.to_string().len().max(3) as f32;
+    let numbers = egui::FontId::monospace((style.size - 1.5).max(8.0));
+    let gutter = digits * ui.fonts_mut(|f| f.glyph_width(&numbers, '0')) + 38.0;
     if let Some(line) = file.go {
         let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
         let at = start_of(&file.text, line);
@@ -588,24 +621,16 @@ fn write(ui: &mut Ui, k: &Look, registry: &Registry, rel: &str, file: &mut File)
     keys(ui, id, &mut file.text);
     let mut changed = file.text.len() != before;
     let scroll = egui::ScrollArea::vertical().id_salt(rel).auto_shrink(false);
-    scroll.show(&mut area, |ui| {
+    let scrolled = scroll.show(&mut area, |ui| {
         let whole = ui.available_rect_before_wrap();
         let laid = &mut file.laid;
-        let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
-            if let Some((w, galley)) = laid.as_ref() {
-                if *w == width && galley.job.text == text.as_str() {
-                    return galley.clone();
-                }
-            }
-            let galley = ui.fonts_mut(|f| f.layout_job(job(k, text.as_str(), registry, width)));
-            *laid = Some((width, galley.clone()));
-            galley
-        };
+        let mut layouter =
+            |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| laid.get(ui, text.as_str(), registry, style, width);
         let mut inner = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(
             Pos2::new(whole.left() + gutter, whole.top() + 6.0),
             Pos2::new(whole.right() - 12.0, whole.bottom()),
         )));
-        let current = inner.painter().add(egui::Shape::Noop);
+        let behind = inner.painter().add(egui::Shape::Noop);
         let out = egui::TextEdit::multiline(&mut file.text)
             .id(id)
             .frame(egui::Frame::NONE)
@@ -632,6 +657,9 @@ fn write(ui: &mut Ui, k: &Look, registry: &Registry, rel: &str, file: &mut File)
         let clip = ui.clip_rect();
         let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|p| clip.contains(*p));
         let p = ui.painter();
+        // Bands and block lines, under the text.
+        let mut under = Vec::new();
+        let step = typing::STEP as f32 * file.laid.letter;
         let mut line = 0;
         let mut starts = true;
         let mut wrong = None;
@@ -644,8 +672,22 @@ fn write(ui: &mut Ui, k: &Look, registry: &Registry, rel: &str, file: &mut File)
             let here = rect.bottom() >= clip.top() && rect.top() <= clip.bottom();
             if here {
                 let band = Rect::from_x_y_ranges(clip.x_range(), rect.y_range());
-                if line == file.line {
-                    p.set(current, egui::Shape::rect_filled(band, 0.0, t.well));
+                let looks = file.laid.lines.get(line);
+                if looks.is_some_and(|l| l.label) {
+                    under.push(egui::Shape::rect_filled(band, 0.0, t.panel));
+                    if starts {
+                        under.push(egui::Shape::hline(
+                            band.x_range(),
+                            band.top(),
+                            Stroke::new(1.0, t.border),
+                        ));
+                    }
+                } else if line == file.line {
+                    under.push(egui::Shape::rect_filled(band, 0.0, t.well));
+                }
+                for block in 0..looks.map_or(0, |l| l.indent.div_ceil(typing::STEP)) {
+                    let x = out.galley_pos.x + block as f32 * step + 0.5;
+                    under.push(egui::Shape::vline(x, rect.y_range(), Stroke::new(1.0, t.border)));
                 }
                 let problem = file.problems.iter().find(|d| d.line as usize == line + 1);
                 if starts {
@@ -654,8 +696,8 @@ fn write(ui: &mut Ui, k: &Look, registry: &Registry, rel: &str, file: &mut File)
                         (_, true) => t.text,
                         _ => t.text_dim,
                     };
-                    let at = Pos2::new(whole.left() + gutter - 16.0, rect.center().y);
-                    p.text(at, Align2::RIGHT_CENTER, line + 1, k.mono(), color);
+                    let at = Pos2::new(whole.left() + gutter - 16.0, rect.center().y - 1.5);
+                    p.text(at, Align2::RIGHT_CENTER, line + 1, numbers.clone(), color);
                 }
                 if let Some(problem) = problem {
                     if starts {
@@ -674,6 +716,7 @@ fn write(ui: &mut Ui, k: &Look, registry: &Registry, rel: &str, file: &mut File)
             starts = row.ends_with_newline;
             line += usize::from(starts);
         }
+        p.set(behind, egui::Shape::Vec(under));
         file.go = None;
         if let Some(message) = wrong {
             egui::Tooltip::always_open(
@@ -685,67 +728,122 @@ fn write(ui: &mut Ui, k: &Look, registry: &Registry, rel: &str, file: &mut File)
             .show(|ui| ui.label(message));
         }
     });
+    if size != style.size {
+        // The lines in sight stay in sight.
+        let mut state = scrolled.state;
+        state.offset.y *= Style { size, ..*style }.row() / style.row();
+        state.store(ui.ctx(), scrolled.id);
+    }
     if changed {
         file.changed = Some(ui.input(|i| i.time));
     }
+    size
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn look() -> Look {
+        Look {
+            t: crate::theme::THEME,
+            d: crate::design::Design::D.spec(),
+        }
+    }
+
+    fn style(speakers: &Speakers) -> Style<'_> {
+        Style {
+            colors: ScriptColors::default(),
+            size: SIZE,
+            plain: look().t.text,
+            speakers,
+        }
+    }
+
     /// Prints how long a frame takes with a script of 15,000 lines.
     #[test]
     #[ignore = "a measurement"]
     fn a_long_script_stays_quick() {
-        let k = Look {
-            t: crate::theme::THEME,
-            d: crate::design::Design::D.spec(),
-        };
-        let piece = std::fs::read_to_string(std::env::var("RK_SCRIPT").unwrap()).unwrap();
+        let project = project("long");
+        let path = project.root.join("Story/a.rks");
         let mut text = String::new();
-        let mut n = 0;
-        while text.matches('\n').count() < 15_000 {
-            text += &piece.replace("label ", &format!("label l{n}_"));
-            n += 1;
+        for n in 0..1500 {
+            text += &format!("label l{n}:\n    scene hall with fade\n");
+            for m in 0..7 {
+                text += &format!("    r happy \"Line {n} {m}, {{b}}[points]{{/b}} and so on.\"\n");
+            }
+            text += "\n";
         }
-        let registry = Registry::renkatsu();
+        std::fs::write(&path, &text).unwrap();
+        let mut file = File::read(&path).unwrap();
         let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        println!("{} lines, {} KB", text.lines().count(), text.len() / 1024);
         let time = |what: &str, f: &mut dyn FnMut()| {
             let t = std::time::Instant::now();
             f();
             println!("{what}: {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
         };
-        println!("{} lines, {} KB", text.matches('\n').count(), text.len() / 1024);
-        time("read and check", &mut || {
-            drop(Script::load([("a.rks", text.as_str())], &registry))
-        });
-        time("colours", &mut || drop(highlight(&text, &registry)));
-        let mut last = None;
-        for (what, at) in [
-            ("first", 0),
-            ("same", 0),
-            ("letter at the top", 5),
-            ("in the middle", text.len() / 2),
-        ] {
-            if at > 0 {
-                text.insert(text.char_indices().map(|c| c.0).find(|i| *i >= at).unwrap(), 'x');
-            }
-            let mut out = None;
-            time(&format!("frame, {what}"), &mut || {
-                out = Some(ctx.run_ui(egui::RawInput::default(), |ui| {
-                    let mut made = None;
-                    time("  job", &mut || made = Some(job(&k, &text, &registry, 700.0)));
-                    time("  layout", &mut || {
-                        last = Some(ui.fonts_mut(|f| f.layout_job(made.take().unwrap())))
-                    });
-                    ui.painter().galley(Pos2::ZERO, last.clone().unwrap(), Color32::WHITE);
-                }));
-            });
-            let mut out = out.unwrap();
-            out.textures_delta.clear();
-            time("  to triangles", &mut || drop(ctx.tessellate(out.shapes.clone(), 1.0)));
+        time("check", &mut || file.check("a.rks", &Registry::renkatsu()));
+        frames(&ctx, &mut file, vec![vec![]]);
+        time("first frame", &mut || frames(&ctx, &mut file, vec![vec![]]));
+        for _ in 0..3 {
+            time("same frame", &mut || frames(&ctx, &mut file, vec![vec![]]));
         }
+        for _ in 0..3 {
+            let letter = || vec![vec![egui::Event::Text("x".to_owned())]];
+            time("a letter", &mut || frames(&ctx, &mut file, letter()));
+        }
+        std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    #[test]
+    fn a_wrapped_line_goes_on_as_far_in_as_it_starts() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        let text = "label a:\n    r \"One two three four five six seven eight nine ten.\"\n\n    jump a\n";
+        let speakers = Speakers::new();
+        let mut laid = Laid::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let galley = laid.get(ui, text, &Registry::renkatsu(), &style(&speakers), 200.0);
+            assert!(!galley.is_empty());
+            let rows = &galley.rows;
+            assert!(rows.len() > 6, "{}", rows.len());
+            let first = rows[1].rect().left() + 4.0 * laid.letter;
+            assert!((rows[2].rect().left() - first).abs() < 1.0);
+            assert!(rows.iter().all(|r| r.rect().right() <= 201.0));
+            // Every row is as high as the others, the empty ones too.
+            assert!(rows.windows(2).all(|r| (r[1].pos.y - r[0].pos.y - 24.0).abs() < 0.1));
+            assert_eq!(rows.iter().filter(|r| r.ends_with_newline).count(), 4);
+            // Every place in the text is found again from where it is drawn.
+            for i in 0..=text.chars().count() {
+                let at = galley.pos_from_cursor(CCursor::new(i)).center();
+                let back = galley.cursor_from_pos(at.to_vec2()).index.0;
+                assert!(back.abs_diff(i) <= 1, "{i} {back}");
+            }
+        });
+        out.textures_delta.clear();
+        let indents: Vec<usize> = laid.lines.iter().map(|l| l.indent).collect();
+        assert_eq!(indents, [0, 4, 4, 4, 0]);
+        assert!(laid.lines[0].label && !laid.lines[1].label);
+    }
+
+    #[test]
+    fn characters_keep_their_colours_across_scripts() {
+        let project = project("colours");
+        std::fs::write(
+            project.root.join("Story/who.rks"),
+            "define r = Character(\"R\", color=\"#f08d00\")\ndefine n = Character(\"N\", color=\"#000\")\n",
+        )
+        .unwrap();
+        std::fs::write(project.root.join("Story/a.rks"), "r \"Hi.\"\n").unwrap();
+        let mut story = Story::default();
+        story.open(&project, "Story/a.rks").unwrap();
+        let who = &story.speakers["Story/who.rks"];
+        assert_eq!(who["r"], egui::Color32::from_rgb(0xf0, 0x8d, 0));
+        // Black on black is made light enough to read.
+        assert!(who["n"].r() > 100);
+        std::fs::remove_dir_all(&project.root).unwrap();
     }
 
     fn project(name: &str) -> Project {
@@ -821,10 +919,7 @@ mod tests {
 
     /// Draws the text of a file with these inputs, one frame each.
     fn frames(ctx: &egui::Context, file: &mut File, events: Vec<Vec<egui::Event>>) {
-        let k = Look {
-            t: crate::theme::THEME,
-            d: crate::design::Design::D.spec(),
-        };
+        let (k, speakers) = (look(), Speakers::new());
         let registry = Registry::renkatsu();
         for events in events {
             let input = egui::RawInput {
@@ -832,7 +927,9 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let mut out = ctx.run_ui(input, |ui| write(ui, &k, &registry, "a.rks", file));
+            let mut out = ctx.run_ui(input, |ui| {
+                write(ui, &k, &registry, &style(&speakers), "a.rks", file);
+            });
             out.textures_delta.clear();
         }
     }
