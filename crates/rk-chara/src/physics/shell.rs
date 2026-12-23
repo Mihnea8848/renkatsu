@@ -19,7 +19,7 @@
 
 use super::{position, world};
 use crate::scene::{Part, Scene, Skinning};
-use glam::{Mat4, Vec3};
+use glam::{Mat3, Mat4, Vec3, Vec3A};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -387,16 +387,178 @@ const LIMBS: [(&str, &str, &str, usize); 6] = [
 /// Places up the pelvis shell.
 const PELVIS_STATIONS: usize = 7;
 
+/// How far past the ends of a shell's line, as a share of its length, and
+/// how far from the thickness measured there, in metres, skin counts as
+/// that shell's own (`Skin`).
+const PAST: f32 = 0.2;
+const OWN_SKIN: f32 = 0.02;
+/// Skin that moved less than this, in metres, is not measured again.
+const STILL: f32 = 2e-4;
+
+/// The skin the pelvis and the thighs were measured from. Bent, it moves
+/// over the bones, a hip goes out and a buttock up, and a table that only
+/// moves with its bone is up to 1.5 cm behind it: with this the same skin
+/// is measured again in the pose of the moment.
+#[derive(Debug, Clone)]
+pub struct Skin {
+    /// The body's bones, and what takes a vertex into each one's space.
+    bones: Vec<(usize, Mat4)>,
+    patches: Vec<Patch>,
+    /// What the last measurement gave.
+    radii: Arc<[f32]>,
+}
+
+/// One shell's skin.
+#[derive(Debug, Clone)]
+struct Patch {
+    /// The shell as it was fitted, and where its thicknesses start among
+    /// those of all shells.
+    shell: Shell,
+    first: usize,
+    /// The bones that move it (among `Skin::bones`).
+    bones: Vec<usize>,
+    /// Each vertex before posing, with its weights and which of `bones`
+    /// they are for.
+    vertices: Vec<(Vec3A, [f32; 4], [u16; 4])>,
+    triangles: Vec<[u32; 3]>,
+    /// The middle of the vertices and how far they are from it.
+    middle: Vec3,
+    reach: f32,
+    /// Where the bones were at the last measurement, seen from the shell.
+    last: Vec<Mat4>,
+}
+
+impl Skin {
+    /// The thicknesses of all shells, one after another, with the body as
+    /// it is posed in `scene`.
+    pub fn measure(&mut self, scene: &Scene) -> Arc<[f32]> {
+        let world_of: Vec<Mat4> = self.bones.iter().map(|&(n, bind)| world(scene, n) * bind).collect();
+        let found: Vec<Option<Vec<f32>>> = self
+            .patches
+            .iter_mut()
+            .map(|p| {
+                let inv = world(scene, p.shell.node).inverse();
+                let now: Vec<Mat4> = p.bones.iter().map(|&b| inv * world_of[b]).collect();
+                p.moved(&now).then(|| {
+                    let out = p.measure(&now);
+                    p.last = now;
+                    out
+                })
+            })
+            .collect();
+        if found.iter().any(Option::is_some) {
+            let mut radii = self.radii.to_vec();
+            for (p, new) in self.patches.iter().zip(&found) {
+                if let Some(new) = new {
+                    radii[p.first..p.first + new.len()].copy_from_slice(new);
+                }
+            }
+            self.radii = radii.into();
+        }
+        self.radii.clone()
+    }
+}
+
+impl Patch {
+    /// Whether any of its skin is further than `STILL` from where it was
+    /// at the last measurement.
+    fn moved(&self, now: &[Mat4]) -> bool {
+        self.last.len() != now.len()
+            || self.last.iter().zip(now).any(|(a, b)| {
+                let by = *b - *a;
+                let turned = Mat3::from_mat4(by).to_cols_array().iter().map(|v| v * v).sum::<f32>();
+                by.transform_point3(self.middle).length() + turned.sqrt() * self.reach > STILL
+            })
+    }
+
+    /// Measures the skin with its bones at `matrices`, in the shell's own
+    /// space. A direction no skin lies in any more keeps the thickness it
+    /// was fitted with.
+    fn measure(&self, matrices: &[Mat4]) -> Vec<f32> {
+        let s = &self.shell;
+        let axis = s.b - s.a;
+        let len2 = axis.length_squared().max(1e-12);
+        // Each vertex: its place, how far along the line it is in steps
+        // of the table and in which step that is (counted from well
+        // before the line, so that cutting off rounds down).
+        let step = std::f32::consts::TAU / ANGLES as f32;
+        let along = axis * ((s.stations - 1) as f32 / len2);
+        let places: Vec<(Vec3, f32, i32)> = self
+            .vertices
+            .iter()
+            .map(|(p, weights, bones)| {
+                let mut at = Vec3A::ZERO;
+                for (&w, &b) in weights.iter().zip(bones) {
+                    if w > 0.0 {
+                        at += matrices[b as usize].transform_point3a(*p) * w;
+                    }
+                }
+                let at = Vec3::from(at);
+                let t = (at - s.a).dot(along);
+                (at, t, (t + 1000.0) as i32)
+            })
+            .collect();
+        let mut found = vec![0.0f32; s.radii.len()];
+        let around = ANGLES as f32;
+        let ways: [Vec3; ANGLES] = std::array::from_fn(|k| {
+            let (sin, cos) = (k as f32 * step).sin_cos();
+            s.e1 * cos + s.e2 * sin
+        });
+        for t in &self.triangles {
+            let [a, b, c] = t.map(|i| places[i as usize]);
+            // Most lie between two of the table's lines.
+            if a.2 == b.2 && b.2 == c.2 {
+                continue;
+            }
+            let (low, high) = (a.1.min(b.1).min(c.1), a.1.max(b.1).max(c.1));
+            let first = low.ceil().max(0.0) as i32;
+            let last = high.floor().min((s.stations - 1) as f32) as i32;
+            if first > last {
+                continue;
+            }
+            // Which directions round the line it lies in, the others' as
+            // seen from the first's.
+            let round = |p: Vec3| {
+                let off = p - s.a;
+                off.dot(s.e2).atan2(off.dot(s.e1)) / step
+            };
+            let ka = round(a.0);
+            let near = |k: f32| ka + (k - ka + around * 0.5).rem_euclid(around) - around * 0.5;
+            let (kb, kc) = (near(round(b.0)), near(round(c.0)));
+            let (from, to) = (ka.min(kb).min(kc), ka.max(kb).max(kc));
+            if to - from > around * 0.5 {
+                continue;
+            }
+            for station in first..=last {
+                let o = s.a + axis * (station as f32 / (s.stations - 1) as f32);
+                for k in from.ceil() as i32..=to.floor() as i32 {
+                    let k = k.rem_euclid(ANGLES as i32) as usize;
+                    let Some(r) = ray_triangle(o, ways[k], [a.0, b.0, c.0]) else {
+                        continue;
+                    };
+                    let at = &mut found[station as usize * ANGLES + k];
+                    *at = at.max(r);
+                }
+            }
+        }
+        found
+            .iter()
+            .zip(s.radii.iter())
+            .map(|(&new, &fitted)| if new > 0.0 { new.min(fitted * WIDEST) } else { fitted })
+            .collect()
+    }
+}
+
 /// Fits the shells to the body as it is posed now, which should be the
-/// pose it was built in.
-pub fn fit(scene: &Scene, names: &HashMap<String, usize>) -> Vec<Shell> {
+/// pose it was built in, and finds the skin they go on following.
+pub fn fit(scene: &Scene, names: &HashMap<String, usize>) -> (Vec<Shell>, Option<Skin>) {
     let posed = scene.pose();
     let Some(body) = posed
         .iter()
         .filter(|m| m.renderer.part == Part::Body && matches!(m.skinning, Skinning::Bones { .. }))
         .max_by_key(|m| m.base_positions.len())
     else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
     let positions: Vec<Vec3> = body.positions().into_iter().map(Vec3::from).collect();
     // The group of each bone: 0 the trunk, then each leg and each arm.
@@ -516,7 +678,110 @@ pub fn fit(scene: &Scene, names: &HashMap<String, usize>) -> Vec<Shell> {
             }
         }
     }
-    out
+    // The skin of the pelvis and the thighs.
+    let mut patches: Vec<Patch> = Vec::new();
+    let mut slots: Vec<usize> = Vec::new();
+    let mut first = 0;
+    for shell in &out {
+        let at = first;
+        first += shell.radii.len();
+        let pelvis = shell.caps == [false, false];
+        let leg = ["L", "R"]
+            .iter()
+            .position(|side| names.get(&format!("cf_j_thigh00_{side}")) == Some(&shell.node));
+        let own = match leg {
+            Some(side) => side as u8 + 1,
+            None if pelvis => 0,
+            None => continue,
+        };
+        let m = world(scene, shell.node);
+        let (inv, scale) = (m.inverse(), m.x_axis.truncate().length());
+        let axis = shell.b - shell.a;
+        let placed = shell.in_world(&m);
+        // Which vertices lie on the shell as it was measured.
+        let on: Vec<bool> = positions
+            .iter()
+            .zip(&group)
+            .map(|(p, &g)| {
+                if g != 0 && g != own && !(pelvis && g <= 2) {
+                    return false;
+                }
+                let l = inv.transform_point3(*p);
+                let t = (l - shell.a).dot(axis) / axis.length_squared().max(1e-12);
+                let off = l - (shell.a + axis * t);
+                let r = placed.radius(t, off.dot(shell.e2).atan2(off.dot(shell.e1)));
+                (-PAST..=1.0 + PAST).contains(&t) && (off.length() * scale - r).abs() < OWN_SKIN
+            })
+            .collect();
+        let mut patch = Patch {
+            shell: shell.clone(),
+            first: at,
+            bones: Vec::new(),
+            vertices: Vec::new(),
+            triangles: Vec::new(),
+            middle: Vec3::ZERO,
+            reach: 0.0,
+            last: Vec::new(),
+        };
+        let mut place: HashMap<u32, u32> = HashMap::new();
+        for t in body.renderer.mesh.indices.chunks_exact(3) {
+            if !t.iter().all(|&i| on.get(i as usize).copied().unwrap_or(false)) {
+                continue;
+            }
+            let corner = |i: u32| {
+                *place.entry(i).or_insert_with(|| {
+                    let sv = &body.renderer.mesh.skin[i as usize];
+                    let (mut weights, mut bones) = ([0.0f32; 4], [0u16; 4]);
+                    for k in 0..4 {
+                        let slot = sv.bones[k] as usize;
+                        if sv.weights[k] <= 0.0 || body.renderer.bones.get(slot).copied().flatten().is_none() {
+                            continue;
+                        }
+                        let bone = slots.iter().position(|&s| s == slot).unwrap_or_else(|| {
+                            slots.push(slot);
+                            slots.len() - 1
+                        });
+                        let mine = patch.bones.iter().position(|&b| b == bone).unwrap_or_else(|| {
+                            patch.bones.push(bone);
+                            patch.bones.len() - 1
+                        });
+                        weights[k] = sv.weights[k];
+                        bones[k] = mine as u16;
+                    }
+                    let total: f32 = weights.iter().sum();
+                    let weights = weights.map(|w| w / total.max(f32::EPSILON));
+                    patch
+                        .vertices
+                        .push((Vec3A::from(body.base_positions[i as usize]), weights, bones));
+                    patch.vertices.len() as u32 - 1
+                })
+            };
+            let corners = [t[0], t[1], t[2]].map(corner);
+            patch.triangles.push(corners);
+        }
+        let count = patch.vertices.len().max(1) as f32;
+        let middle = patch.vertices.iter().map(|v| v.0).sum::<Vec3A>() / count;
+        patch.reach = patch
+            .vertices
+            .iter()
+            .map(|v| (v.0 - middle).length())
+            .fold(0.0, f32::max);
+        patch.middle = middle.into();
+        patches.push(patch);
+    }
+    let mesh = &body.renderer.mesh;
+    let bones: Option<Vec<(usize, Mat4)>> = slots
+        .iter()
+        .map(|&slot| {
+            let bind = Mat4::from_cols_array(mesh.bind_poses.get(slot)?).transpose();
+            Some((body.renderer.bones[slot]?, bind))
+        })
+        .collect();
+    let radii: Arc<[f32]> = out.iter().flat_map(|s| s.radii.iter().copied()).collect();
+    let skin = bones
+        .filter(|_| !patches.is_empty())
+        .map(|bones| Skin { bones, patches, radii });
+    (out, skin)
 }
 
 #[cfg(test)]
@@ -554,6 +819,54 @@ mod tests {
             outside: false,
         }
         .in_world(&Mat4::IDENTITY)
+    }
+
+    /// The side towards x moves out 2 cm with a bone of its own: the
+    /// thickness follows there and stays as it was everywhere else.
+    #[test]
+    fn the_thickness_follows_the_skin() {
+        let (a, b) = (Vec3::new(0.0, 0.0, 0.1), Vec3::new(0.0, 0.0, 0.9));
+        let (e1, e2, radii) = measure(a, b, Vec3::X, 3, &slab(), &[], Take::First, 0.5).expect("measured");
+        let shell = Shell {
+            node: 0,
+            a,
+            b,
+            e1,
+            e2,
+            stations: 3,
+            radii: radii.into(),
+            caps: [true, true],
+            outside: false,
+        };
+        let mut patch = Patch {
+            shell: shell.clone(),
+            first: 0,
+            bones: vec![0, 1],
+            vertices: Vec::new(),
+            triangles: Vec::new(),
+            middle: Vec3::ZERO,
+            reach: 0.0,
+            last: Vec::new(),
+        };
+        for t in slab() {
+            let moves = u16::from(t.iter().all(|p| p.x > 0.099));
+            let first = patch.vertices.len() as u32;
+            patch
+                .vertices
+                .extend(t.map(|p| (p.into(), [1.0, 0.0, 0.0, 0.0], [moves, 0, 0, 0])));
+            patch.triangles.push([first, first + 1, first + 2]);
+        }
+        let out = patch.measure(&[Mat4::IDENTITY; 2]);
+        for (new, fitted) in out.iter().zip(shell.radii.iter()) {
+            assert!((new - fitted).abs() < 1e-5, "{new} was {fitted}");
+        }
+        let out = patch.measure(&[Mat4::IDENTITY, Mat4::from_translation(Vec3::new(0.02, 0.0, 0.0))]);
+        for station in 0..3 {
+            let at = |k: usize| out[station * ANGLES + k];
+            assert!((at(0) - 0.12).abs() < 1e-5, "{}", at(0));
+            assert!((at(ANGLES / 2) - 0.1).abs() < 1e-5);
+            assert!((at(ANGLES / 4) - 0.05).abs() < 1e-5);
+        }
     }
 
     #[test]

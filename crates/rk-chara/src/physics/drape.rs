@@ -82,8 +82,8 @@
 //! is guessed from the clothing (`kind::guess`) unless one is chosen.
 
 use super::cloth::{Nearby, Obstacles};
-use super::net::{Binding, Net};
-use super::shell::{Shell, ANGLES};
+use super::net::{between, turn, Binding, Net};
+use super::shell::{Shell, Skin, ANGLES};
 use super::world;
 use crate::scene::Scene;
 use glam::{Mat4, Quat, Vec3};
@@ -407,6 +407,11 @@ const JUMP: f32 = 0.25;
 /// and the limbs then take it with them at `TAKEN`, over more frames.
 const PUT: f32 = 8.0;
 const TAKEN: f32 = 1.5;
+/// How fast the body's thickness follows the skin where it grows and
+/// where it shrinks, m/s. In a fold, as of a lap, a direction meets now
+/// the outer skin and now the inner with every breath: the outer stays.
+const THICKER: f32 = 1.0;
+const THINNER: f32 = 0.05;
 /// How fast the cloth feels the character's own place in the scene speed
 /// up or slow down, m/s2, and its turning, 1/s2. A character dragged
 /// with the mouse goes at ten times gravity and more: that threw a skirt
@@ -636,6 +641,20 @@ impl Setup {
     pub fn slots(&self) -> usize {
         self.shells.len() + self.nets.len()
     }
+
+    /// The shells as thick as they are in `frame`.
+    fn shells_in(&self, frame: &Frame) -> Vec<Shell> {
+        let mut shells = self.shells.clone();
+        if let Some(radii) = &frame.radii {
+            let mut first = 0;
+            for s in &mut shells {
+                let n = s.radii.len();
+                s.radii = radii[first..first + n].into();
+                first += n;
+            }
+        }
+        shells
+    }
 }
 
 /// How a frame begins.
@@ -659,6 +678,9 @@ pub struct Frame {
     /// Where each slot is in the world at each boundary between
     /// substeps: `(substeps + 1) * slots`, the frame's start first.
     pub poses: Vec<Mat4>,
+    /// The shells' thicknesses, one shell after another, with the skin
+    /// as it lies in this pose; none for as they were fitted.
+    pub radii: Option<Arc<[f32]>>,
     pub begin: Begin,
     /// Whether arms and hands are there.
     pub arms: bool,
@@ -918,6 +940,7 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
             state.own[i] = out;
         }
     }
+    let shells = setup.shells_in(frame);
     let ends: Vec<[f32; 2]> = setup.shells.iter().map(Shell::ends).collect();
     let damp = (-material.damping * h).exp();
     let calm = 1.0 - (-material.calm * h).exp();
@@ -1067,7 +1090,7 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
             let off = STAND_OFF * (((x0 - hung).length() - BENT[0]) / (BENT[1] - BENT[0])).clamp(0.0, 1.0);
             let mut body = [Plane::default(); BODY_PLANES];
             let mut bodies = 0;
-            for (k, s) in setup.shells.iter().enumerate() {
+            for (k, s) in shells.iter().enumerate() {
                 if bodies == BODY_PLANES || (s.outside && !frame.arms) {
                     continue;
                 }
@@ -1118,7 +1141,7 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
                     // towards the body: it is under a hand on a lap. No
                     // further than there is room to the skin.
                     let mut best = (f32::MAX, Vec3::ZERO);
-                    for (j, t) in setup.shells.iter().enumerate() {
+                    for (j, t) in shells.iter().enumerate() {
                         if t.outside {
                             continue;
                         }
@@ -1345,17 +1368,6 @@ pub struct Dress {
     pub binding: usize,
 }
 
-/// The transform `f` of the way from one to another: the place and the
-/// size straight, the turn the short way round.
-fn between(from: &Mat4, to: &Mat4, f: f32) -> Mat4 {
-    if from == to {
-        return *to;
-    }
-    let (s0, r0, t0) = from.to_scale_rotation_translation();
-    let (s1, r1, t1) = to.to_scale_rotation_translation();
-    Mat4::from_scale_rotation_translation(s0.lerp(s1, f), r0.slerp(r1, f), t0.lerp(t1, f))
-}
-
 /// The poses of a frame of `substeps` in which every slot goes from
 /// `from` to `to`.
 fn poses(from: &[Mat4], to: &[Mat4], substeps: u32) -> Vec<Mat4> {
@@ -1409,7 +1421,7 @@ impl Moved {
     /// cloth and the body around it before the frame, so that from there
     /// to `now` is the way that is felt. None where all of it is.
     fn go(&mut self, now: Mat4, dt: f32) -> Option<Mat4> {
-        let (_, rot, pos) = now.to_scale_rotation_translation();
+        let (rot, pos) = (turn(&now), now.w_axis.truncate());
         let (from, turned) = self.was.replace((pos, rot))?;
         let speed = (pos - from) / dt;
         let mut way = rot * turned.inverse();
@@ -1461,6 +1473,11 @@ pub struct Drape {
     down: Vec3,
     /// Time that passed and no substep stood for yet.
     owed: f32,
+    /// The skin the shells follow, and their thicknesses as they were
+    /// fitted and at the frame before.
+    skin: Option<Skin>,
+    fitted: Arc<[f32]>,
+    radii: Arc<[f32]>,
 }
 
 /// How many rows of a net of `cols` by `rows` points resting at `rest`
@@ -1546,6 +1563,9 @@ impl Clone for Drape {
             down: self.down,
             owed: 0.0,
             spans: self.spans.clone(),
+            skin: self.skin.clone(),
+            fitted: self.fitted.clone(),
+            radii: self.fitted.clone(),
         }
     }
 }
@@ -1577,6 +1597,7 @@ impl Drape {
         nets: &[Net],
         shells: &[Shell],
         bindings: &Arc<Vec<Binding>>,
+        skin: Option<Skin>,
         material: Material,
     ) -> Option<Drape> {
         if nets.is_empty() {
@@ -1779,7 +1800,11 @@ impl Drape {
         while let Some(over) = scene.nodes[top].parent {
             top = over;
         }
+        let fitted: Arc<[f32]> = shells.iter().flat_map(|s| s.radii.iter().copied()).collect();
         Some(Drape {
+            skin,
+            radii: fitted.clone(),
+            fitted,
             live: Arc::new(Live {
                 setup: Setup {
                     material,
@@ -1836,6 +1861,7 @@ impl Drape {
             dt: 0.0,
             substeps: 0,
             poses: poses(&self.was, &self.was, 0),
+            radii: Some(self.radii.clone()),
             begin: Begin::Carry(moved),
             arms: false,
             floor: None,
@@ -1863,6 +1889,10 @@ impl Drape {
         let shells = live.setup.shells.len();
         let now: Vec<Mat4> = self.nodes.iter().map(|&n| world(scene, n)).collect();
         let waist = now[shells];
+        let radii = match &mut self.skin {
+            Some(skin) => skin.measure(scene),
+            None => self.fitted.clone(),
+        };
         // The garment's make holds its shape for a wearer who is
         // upright, and less the more she leans: lying, cloth falls as
         // cloth.
@@ -1907,6 +1937,7 @@ impl Drape {
                     dt: WARM_UP_STEP,
                     substeps: subs,
                     poses: poses(&from, &to, subs),
+                    radii: Some(thick(&self.fitted, &radii, f)),
                     begin: if k == 1 { Begin::Reset } else { Begin::Keep },
                     arms: false,
                     floor: None,
@@ -1917,6 +1948,7 @@ impl Drape {
                 from = to;
             }
             self.was.clone_from(&now);
+            self.radii = radii.clone();
             self.moved = Moved::default();
             self.ready = true;
             self.owed = 0.0;
@@ -1952,9 +1984,8 @@ impl Drape {
             };
             let mut taken = 0;
             if far(&self.was) > PUT * dt.max(real) {
-                let (_, r0, t0) = self.was[shells].to_scale_rotation_translation();
-                let (_, r1, t1) = waist.to_scale_rotation_translation();
-                let with = Mat4::from_rotation_translation(r1, t1) * Mat4::from_rotation_translation(r0, t0).inverse();
+                let stands = |m: &Mat4| Mat4::from_rotation_translation(turn(m), m.w_axis.truncate());
+                let with = stands(&waist) * stands(&self.was[shells]).inverse();
                 self.was.iter_mut().for_each(|m| *m = with * *m);
                 along = Some(with * along.unwrap_or(Mat4::IDENTITY));
                 taken = ((far(&self.was) / (TAKEN * WARM_UP_STEP)).ceil() as u32).min(WARM_UP);
@@ -1983,6 +2014,7 @@ impl Drape {
                     dt: WARM_UP_STEP,
                     substeps: subs,
                     poses: poses(&part(k - 1), &part(k), subs),
+                    radii: Some(thick(&self.radii, &radii, k as f32 / taken as f32)),
                     begin: std::mem::replace(&mut begin, Begin::Keep),
                     arms: false,
                     floor,
@@ -1993,11 +2025,14 @@ impl Drape {
             }
             if taken > 0 {
                 self.was.clone_from(&now);
+                self.radii = radii.clone();
             }
+            self.radii = eased(&self.radii, &radii, dt);
             live.push(Frame {
                 dt,
                 substeps: subs,
                 poses: poses(&self.was, &now, subs),
+                radii: Some(self.radii.clone()),
                 begin,
                 arms: true,
                 floor,
@@ -2008,6 +2043,20 @@ impl Drape {
         }
         self.was = now;
     }
+}
+
+/// The thicknesses of a body measured `now`, `dt` seconds after `was`:
+/// see `THICKER`.
+fn eased(was: &[f32], now: &[f32], dt: f32) -> Arc<[f32]> {
+    was.iter()
+        .zip(now)
+        .map(|(&was, &now)| now.clamp(was - THINNER * dt, was + THICKER * dt))
+        .collect()
+}
+
+/// The thicknesses `f` of the way from `a` to `b`.
+fn thick(a: &[f32], b: &[f32], f: f32) -> Arc<[f32]> {
+    a.iter().zip(b).map(|(a, b)| a + (b - a) * f).collect()
 }
 
 /// Small nets made in memory, for the tests of the solver here and of the
@@ -2022,6 +2071,7 @@ pub mod sample {
             dt: 1.0 / 60.0,
             substeps: subs,
             poses: vec![Mat4::IDENTITY; (subs as usize + 1) * setup.slots()],
+            radii: None,
             begin,
             arms: true,
             floor,
@@ -2194,6 +2244,7 @@ pub mod sample {
                     dt: 1.0 / 60.0,
                     substeps: subs,
                     poses: poses(&at(k as f32 / frames as f32), &at((k + 1) as f32 / frames as f32), subs),
+                    radii: None,
                     begin: if k == 0 { Begin::Reset } else { Begin::Keep },
                     arms: true,
                     floor,
@@ -2457,6 +2508,9 @@ mod tests {
             spans: Vec::new(),
             down: Vec3::NEG_Y,
             owed: 0.0,
+            skin: None,
+            fitted: vec![0.03; 2 * ANGLES].into(),
+            radii: vec![0.03; 2 * ANGLES].into(),
         };
         let mut frames = |scene: &Scene| {
             drape.step(scene, true, None, None, 1.0 / 60.0);

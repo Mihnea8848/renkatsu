@@ -106,6 +106,10 @@ Improved skirts are now simulated with points 2 cm apart in place of 4, so they 
 
 With Advanced Skirt Physics a skirt is now drawn much finer than the game's own mesh, which has a corner every 5 to 10 cm on a long dress. Hems, folds and lifted cloth are round where they were made of straight pieces; pressed pleats keep their creases. The lining of a jacket or shirt no longer comes through its hem where it lies on a skirt. Cloth bunched up in tight folds no longer shows black patches. With it off the skirt is the game's own, as before.
 
+### Skirts keep still, and keep to the hip
+
+An improved skirt on a character with changed body proportions no longer trembles, and one no longer jumps up around the waist and stays there when a pose starts. Skirts now follow the skin as it bends, so the hip stays covered when a character sits or kneels.
+
 ### Skirts fall back into place when a character is moved
 
 A character dragged, turned or moved in grid steps while physics runs no longer leaves an improved skirt bunched up at the waist or caught on a hand. The cloth feels a move as far as a person could make it and goes along with the rest, and cloth that lies on the floor or on furniture goes with its wearer. The same goes for an animation that starts from another pose: the body takes the skirt into it in place of jumping through it. Walking, running and slow moves look as before.
