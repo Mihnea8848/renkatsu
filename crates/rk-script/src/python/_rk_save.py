@@ -32,6 +32,8 @@ import types
 import _rk_files
 import _rk_modules
 import _rk_play
+import _rk_atl
+import _rk_pictures
 import _rk_revertable
 import _rk_rollback
 import _rk_screen
@@ -82,11 +84,14 @@ SAFE.update(_names(_rk_stage, [ "Stage", "OnStage", "Spot" ]))
 SAFE.update(_names(_rk_rollback, [ "Rollback", "RollbackLog", "StoreDeleted", "NoRollback", "SlottedNoRollback" ]))
 
 SAFE.update(_names(_rk_transition, [ k.__name__ for k in _rk_transition.KINDS ]))
+SAFE.update(_names(_rk_atl, [ k.__name__ for k in _rk_atl.KINDS ]))
+SAFE.update(_names(_rk_pictures, [ k.__name__ for k in _rk_pictures.KINDS ]))
 
 # Things a save may name but not call.
 VALUES = { }
 VALUES.update(_names(_rk_rollback, [ "deleted" ]))
-VALUES.update(_names(_rk_transition, [ w.__name__ for w in _rk_transition.WARPERS ]))
+VALUES.update(_names(_rk_atl, list(_rk_atl.WARPERS)))
+VALUES.update(_names(_rk_ui, [ "_switch", "_switch_shown" ]))
 
 
 def _add_renpy_names():

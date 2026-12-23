@@ -510,6 +510,75 @@ renpy.dynamic(names ...)
 
 Variables that go back to their old values when the label returns.
 
+### `renpy.show`, `renpy.hide`, `renpy.scene`
+
+Also `renpy.image`, `renpy.copy_images`.
+
+```text
+renpy.show(name, at_list=[], layer=None, what=None, zorder=None, tag=None, behind=[])
+```
+
+Shows a picture, from Python. renpy.hide takes one away, renpy.scene clears a layer, and renpy.image gives a picture a name before the story starts.
+
+- `name`: The picture's name in quotes.
+- `at_list`: Transforms in a list.
+- `what`: What to show under this name.
+
+```renpy
+$ renpy.show("rin smile", at_list=[left])
+```
+
+### `renpy.showing`, `renpy.get_showing_tags`, `renpy.get_attributes`
+
+Also `renpy.get_at_list`, `renpy.set_tag_attributes`, `renpy.get_zorder_list`, `renpy.change_zorder`.
+
+```text
+renpy.showing(name, layer=None)
+```
+
+Tells about the pictures that show: whether one does, their names, the other words of their names, their transforms and their order.
+
+### `renpy.has_image`, `renpy.list_images`, `renpy.can_show`
+
+Also `renpy.get_available_image_tags`, `renpy.get_available_image_attributes`, `renpy.get_registered_image`.
+
+```text
+renpy.has_image(name, exact=False)
+```
+
+Tells which pictures there are.
+
+### `renpy.show_layer_at`, `renpy.layer_at_list`, `renpy.add_layer`
+
+```text
+renpy.show_layer_at(transforms, layer="master", reset=True)
+```
+
+Does what show layer does, from Python. renpy.add_layer makes a layer before the story starts.
+
+### `renpy.displayable`
+
+```text
+renpy.displayable(value)
+```
+
+Makes a picture of a name, a file, a colour or a picture.
+
+### `renpy.atl_warper`
+
+```text
+@renpy.atl_warper
+```
+
+Makes a function a word for movements, beside linear and ease. It takes how far the time is, from 0 to 1, and gives how far the movement is.
+
+```renpy
+python early:
+    @renpy.atl_warper
+    def jumpy(t):
+        return 0.0 if t < 0.5 else 1.0
+```
+
 ### `renpy.transition`
 
 ```text
@@ -673,6 +742,78 @@ A plain colour.
 
 - `color`: As "#rrggbb", with two more digits for how solid it is.
 
+### `Fixed`
+
+```text
+Fixed(picture, ..., xysize=(width, height))
+```
+
+Pictures in one box, each at its own place, the last in front.
+
+### `Composite`
+
+```text
+Composite((width, height), (x, y), picture, ...)
+```
+
+Puts pictures together into one, each at the point before it.
+
+- `width, height`: The size of the whole, in pixels.
+
+```renpy
+image rin sad = Composite((500, 900), (0, 0), "rin body", (180, 120), "rin mouth sad")
+```
+
+### `Crop`
+
+```text
+Crop((x, y, width, height), picture)
+```
+
+A part of a picture.
+
+### `At`
+
+```text
+At(picture, transform, ...)
+```
+
+A picture with transforms around it, the last outermost.
+
+```renpy
+image rin small = At("rin smile", sway)
+```
+
+### `ConditionSwitch`
+
+```text
+ConditionSwitch("condition", picture, ...)
+```
+
+The first picture whose condition is true. The conditions are Python code in quotes.
+
+```renpy
+image window = ConditionSwitch("night", "window dark.png", "True", "window bright.png")
+```
+
+### `ShowingSwitch`
+
+```text
+ShowingSwitch("name", picture, ..., None, picture)
+```
+
+The first picture whose name shows at the moment. None is for when no other does.
+
+### `DynamicDisplayable`
+
+```text
+DynamicDisplayable(function, arguments ...)
+```
+
+A picture that a function gives.
+
+- `function`: Called with (seconds shown, seconds shown, arguments ...). Gives a picture, and the seconds until it is called again or None.
+
 ### `Text`
 
 ```text
@@ -805,12 +946,52 @@ Puts transitions together: before changes the old picture and after the new one,
 ### `MoveTransition`
 
 ```text
-MoveTransition(seconds)
+MoveTransition(seconds, enter=None, leave=None, time_warp=function)
 ```
 
 Moves the pictures that changed to their new places.
 
-> The change shows at once for now.
+- `seconds`: How long it takes.
+- `enter`: The transform a new picture comes from, such as offscreenleft.
+- `leave`: The transform one that is gone goes to.
+- `time_warp`: How the time passes.
+
+```renpy
+define slow_move = MoveTransition(2.0, enter=offscreenright)
+```
+
+### `SnowBlossom`
+
+```text
+SnowBlossom(picture, count=10, border=50, xspeed=(20, 50), yspeed=(100, 200), start=0, fast=False, horizontal=False)
+```
+
+Many of one picture that fall: snow, petals or rain.
+
+- `picture`: The picture of one.
+- `count`: How many there are.
+- `border`: Pixels past the edge where they start and end.
+- `xspeed`: Pixels a second to the side. Two numbers give each its own between them.
+- `yspeed`: Pixels a second down. Below zero they rise.
+- `start`: Seconds in which they start, one after the other.
+- `fast`: True when they are all there from the start.
+- `horizontal`: True when they come from the sides.
+
+```renpy
+image petals = SnowBlossom("petal", count=30, fast=True)
+```
+
+### `ParameterizedText`
+
+```text
+ParameterizedText(style="default", properties ...)
+```
+
+A picture that shows the words after its name. text is one that is there already.
+
+```renpy
+show text "Three years later" at truecenter
+```
 
 ### `renkatsu.actor`
 
@@ -1368,9 +1549,25 @@ Also `zoomout`, `zoominout`, `moveinright`, `moveinleft`, `moveintop`, `moveinbo
 with move
 ```
 
-Moves the pictures that changed to their new places.
+Moves the pictures that changed to their new places, or in from a side, or out to one. The 3D scene changes at once.
 
-> The change shows at once for now.
+```renpy
+show rin smile at left with move
+```
+
+### `left`, `right`, `center`
+
+Also `truecenter`, `top`, `topleft`, `topright`, `offscreenleft`, `offscreenright`, `reset`, `default`.
+
+```text
+at left
+```
+
+Where a picture stands. left, right and center are at the bottom of the screen, truecenter is in the middle. reset puts everything back, and default is where a picture is that has no place.
+
+```renpy
+show rin smile at right
+```
 
 ### `config.enter_transition`, `config.exit_transition`, `config.intra_transition`
 

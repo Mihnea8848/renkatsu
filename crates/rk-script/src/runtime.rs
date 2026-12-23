@@ -34,7 +34,7 @@ use std::thread::JoinHandle;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyCFunction, PyDict, PyList, PyModule, PyTuple};
 
-use crate::ast::{Arguments, Loc, NodeId, NodeKind, ParamKind, Signature, UserStatement, Value};
+use crate::ast::{Arguments, ImageSpec, Loc, NodeId, NodeKind, ParamKind, Signature, UserStatement, Value};
 use crate::ids::StmtId;
 use crate::lexer::PyExpr;
 use crate::py::{rollback_error, stop_error, PyError, PyFailure, PyRuntime};
@@ -170,6 +170,8 @@ pub enum Event {
     /// be made (a store variable that can not be pickled, say). The story
     /// still waits for its reply.
     Saved(Result<Vec<u8>, String>),
+    /// The answer to [`Reply::Frame`].
+    Frame(Option<Box<crate::pictures::Pictures>>),
     /// The host makes a picture of the scene, as the next
     /// [`Event::Interact`] shows it, for a save: a PNG this wide and high.
     Picture { file: PathBuf, size: [u32; 2] },
@@ -235,6 +237,12 @@ pub enum Reply {
     },
     /// What plays now, told before the reply itself. It answers nothing.
     Heard(Vec<Heard>),
+    /// Seconds since the interaction began, told before the reply itself
+    /// for the pictures that move. It answers nothing.
+    Time(f64),
+    /// Asks how the 2D pictures look so many seconds after the interaction
+    /// began: [`Event::Frame`] brings it, and the story still waits.
+    Frame(f64),
     /// How far the line shows, where the interaction `follows` it: part
     /// `part` appears, or with `whole` all of it is there. `{w}` and `{p}`
     /// end a part. The interaction comes again.
@@ -500,6 +508,8 @@ fn show_marked(
                 let heard = serde_json::to_string(&heard).unwrap_or_default();
                 py.import("renpy")?.getattr("_heard")?.call1((heard,))?;
             }
+            // The next interaction counts the time.
+            Ok(Reply::Time(_)) => {}
             Ok(reply) => return Ok(reply),
         }
     }
@@ -544,8 +554,6 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
     renpy.getattr("_begin_interaction")?.call1((kind,))?;
     loop {
         renpy.getattr("_tell_interact")?.call1((again,))?;
-        let json: String = renpy.getattr("_stage_snapshot")?.call0()?.extract()?;
-        let stage = Box::new(Stage::from_json(&json).map_err(pyo3::exceptions::PyValueError::new_err)?);
         let follows = kind == "say" && renpy.getattr("_follows_text")?.call0()?.is_truthy()?;
         // Before the screens, whose Skip button shows whether it is on.
         let advance: Option<(f64, bool, bool, Option<f64>)> =
@@ -565,6 +573,9 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
             .transpose()
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?
             .unwrap_or_default();
+        // After the transitions, one of which may move its pictures.
+        let json: String = renpy.getattr("_stage_snapshot")?.call0()?.extract()?;
+        let stage = Box::new(Stage::from_json(&json).map_err(pyo3::exceptions::PyValueError::new_err)?);
         let replies = with_host(|h| {
             h.mark = None;
             let event = Event::Interact {
@@ -605,6 +616,17 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
                 Ok(Reply::Heard(heard)) => {
                     let heard = serde_json::to_string(&heard).unwrap_or_default();
                     renpy.getattr("_heard")?.call1((heard,))?;
+                }
+                Ok(Reply::Time(seconds)) => {
+                    renpy.getattr("_passed")?.call1((seconds,))?;
+                }
+                Ok(Reply::Frame(seconds)) => {
+                    let json: String = renpy.getattr("_frame")?.call1((seconds,))?.extract()?;
+                    let pictures = serde_json::from_str(&json)
+                        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+                    with_host(|h| {
+                        let _ = h.events.send(Event::Frame(pictures));
+                    })?;
                 }
                 Ok(Reply::Shown { part, whole }) => {
                     renpy.getattr("_text_shown")?.call1((part, whole))?;
@@ -886,6 +908,34 @@ pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
                 };
                 interact(args.py(), Interaction::Timeline { until }, &args.get_item(2)?)?;
                 Ok(())
+            },
+        )?,
+    )?;
+    // The ATL of a statement, by its id; None if the script has no such.
+    module.add(
+        "atl",
+        PyCFunction::new_closure(
+            py,
+            Some(c"atl"),
+            None,
+            |args: &Bound<'_, PyTuple>, _| -> PyResult<Option<Py<PyTuple>>> {
+                let py = args.py();
+                let id: String = args.get_item(0)?.extract()?;
+                let script = with_host(|h| h.script.clone())?;
+                let Some(id) = script.node(&StmtId::new(&id)) else {
+                    return Ok(None);
+                };
+                let atl = match &script.ast.get(id).kind {
+                    NodeKind::Show { atl, .. }
+                    | NodeKind::Scene { atl, .. }
+                    | NodeKind::ShowLayer { atl, .. }
+                    | NodeKind::Camera { atl, .. } => atl,
+                    NodeKind::User(user) => &user.atl,
+                    _ => &None,
+                };
+                atl.as_ref()
+                    .map(|a| Ok(a.to_py(py, &|e| expr_code(py, e))?.unbind()))
+                    .transpose()
             },
         )?,
     )?;
@@ -2240,69 +2290,80 @@ impl Runner {
                 }
                 Ok(next)
             }
-            NodeKind::Show { imspec, .. } => {
-                let mut values = None;
-                if imspec.expression.is_none() && on_master(&imspec.layer) {
-                    let (words, as_tag) = (imspec.name.clone(), imspec.tag.clone());
-                    values = self.rt.with(&loc.file, loc.line, |py| {
-                        let renpy = self.rt.renpy(py)?;
-                        if !renpy.getattr("_is_actor")?.call1((&words[0],))?.is_truthy()? {
-                            return Ok(None);
-                        }
-                        let at = PyList::empty(py);
-                        for e in &imspec.at_list {
-                            at.append(self.rt.eval_in(py, e)?)?;
-                        }
-                        renpy.getattr("_stage_show")?.call1((words, as_tag, at))?.extract()
-                    })?;
-                }
+            NodeKind::Show { imspec, atl } => {
+                let values = self.rt.with(&loc.file, loc.line, |py| {
+                    let renpy = self.rt.renpy(py)?;
+                    let at = self.values_of(py, &imspec.at_list)?;
+                    if imspec.expression.is_none()
+                        && on_master(&imspec.layer)
+                        && renpy.getattr("_is_actor")?.call1((&imspec.name[0],))?.is_truthy()?
+                    {
+                        let shown = (imspec.name.clone(), &imspec.tag, at, atl.is_some());
+                        return renpy.getattr("_stage_show")?.call1(shown)?.extract();
+                    }
+                    self.show_picture(py, id, imspec, at, atl.is_some(), false)?;
+                    Ok(None)
+                })?;
                 self.command_with(id, "show", json_value(values));
                 Ok(next)
             }
-            NodeKind::Scene { imspec, layer, .. } => {
+            NodeKind::Scene { imspec, layer, atl } => {
                 let layer = imspec.as_ref().and_then(|i| i.layer.clone()).or(layer.clone());
-                let mut values = None;
-                if on_master(&layer) {
-                    values = self.rt.with(&loc.file, loc.line, |py| {
-                        let (words, path) = match imspec {
-                            None => (None, py.None().into_bound(py)),
-                            Some(i) => match &i.expression {
-                                Some(e) => (None, self.rt.eval_in(py, e)?),
-                                None => (Some(i.name.clone()), py.None().into_bound(py)),
-                            },
-                        };
-                        self.rt
-                            .renpy(py)?
-                            .getattr("_stage_scene")?
-                            .call1((words, path))?
-                            .extract()
-                    })?;
-                }
-                self.command_with(id, "scene", json_value(values));
+                let values: Option<String> = self.rt.with(&loc.file, loc.line, |py| {
+                    let renpy = self.rt.renpy(py)?;
+                    if !on_master(&layer) {
+                        renpy.getattr("_clear_layer")?.call1((&layer,))?;
+                        return Ok(None);
+                    }
+                    let (words, path) = match imspec {
+                        None => (None, py.None().into_bound(py)),
+                        Some(i) => match &i.expression {
+                            Some(e) => (None, self.rt.eval_in(py, e)?),
+                            None => (Some(i.name.clone()), py.None().into_bound(py)),
+                        },
+                    };
+                    renpy.getattr("_stage_scene")?.call1((words, path))?.extract().map(Some)
+                })?;
+                let values = json_value(values);
+                let opened = !values["scene"].is_null();
+                self.command_with(id, "scene", values);
                 let layer = layer.unwrap_or_else(|| "master".into());
                 self.rt.with(&loc.file, loc.line, |py| {
                     self.rt.renpy(py)?.getattr("_scene_ran")?.call1((layer,))?;
+                    if let Some(imspec) = imspec.as_ref().filter(|_| !opened) {
+                        let at = self.values_of(py, &imspec.at_list)?;
+                        self.show_picture(py, id, imspec, at, atl.is_some(), true)?;
+                    }
                     Ok(())
                 })?;
                 Ok(next)
             }
             NodeKind::Hide { imspec } => {
-                let mut values = None;
-                if imspec.expression.is_none() && on_master(&imspec.layer) {
-                    let tag = imspec.tag.clone().unwrap_or_else(|| imspec.name[0].clone());
-                    values = self.rt.with(&loc.file, loc.line, |py| {
-                        self.rt.renpy(py)?.getattr("_stage_hide")?.call1((tag,))?.extract()
-                    })?;
-                }
+                let tag = imspec.tag.clone().unwrap_or_else(|| imspec.name[0].clone());
+                let values = self.rt.with(&loc.file, loc.line, |py| {
+                    let renpy = self.rt.renpy(py)?;
+                    let gone: Option<String> = match on_master(&imspec.layer) {
+                        true => renpy.getattr("_stage_hide")?.call1((&tag,))?.extract()?,
+                        false => None,
+                    };
+                    if gone.is_none() {
+                        renpy.getattr("hide")?.call1((&tag, &imspec.layer))?;
+                    }
+                    Ok(gone)
+                })?;
                 self.command_with(id, "hide", json_value(values));
                 Ok(next)
             }
-            NodeKind::ShowLayer { .. } => {
-                self.command(id, "show layer");
-                Ok(next)
-            }
-            NodeKind::Camera { .. } => {
-                self.command(id, "camera");
+            NodeKind::ShowLayer { layer, at_list, atl } | NodeKind::Camera { layer, at_list, atl } => {
+                let camera = matches!(node.kind, NodeKind::Camera { .. });
+                self.rt.with(&loc.file, loc.line, |py| {
+                    let at = self.values_of(py, at_list)?;
+                    let atl = atl.is_some().then(|| node.id.as_str());
+                    let shown = (layer, at, atl, camera);
+                    self.rt.renpy(py)?.getattr("_show_layer_statement")?.call1(shown)?;
+                    Ok(())
+                })?;
+                self.command(id, if camera { "camera" } else { "show layer" });
                 Ok(next)
             }
             NodeKind::With { expr, paired } => {
@@ -2323,45 +2384,43 @@ impl Runner {
                 }
                 Ok(next)
             }
-            NodeKind::Image { name, expr, .. } => {
+            NodeKind::Image { name, expr, atl } => {
                 self.rt.with(&loc.file, loc.line, |py| {
-                    // Read when a screen first shows it.
+                    // Read when it first shows.
                     let value = match expr {
-                        Some(e) => code(py, &e.text, &e.file, e.line, "eval")?,
-                        None => code(py, "Null()", &loc.file, loc.line, "eval")?,
+                        Some(e) => expr_code(py, e)?,
+                        None => py.None().into_bound(py),
                     };
+                    let atl = atl.as_ref().map(|a| a.to_py(py, &|e| expr_code(py, e))).transpose()?;
                     self.rt
                         .renpy(py)?
                         .getattr("_image_statement")?
-                        .call1((name.join(" "), value))?;
+                        .call1((name.join(" "), value, atl))?;
                     Ok(())
                 })?;
                 Ok(next)
             }
-            NodeKind::Transform { store, name, .. } => {
+            NodeKind::Transform {
+                store,
+                name,
+                atl,
+                parameters,
+            } => {
                 self.rt.with(&loc.file, loc.line, |py| {
                     let namespace = self.rt.namespace(py, store)?;
+                    let atl = atl.to_py(py, &|e| expr_code(py, e))?;
+                    let parameters = self.parameters(py, parameters.as_ref(), loc)?;
                     self.rt
                         .renpy(py)?
                         .getattr("_transform_statement")?
-                        .call1((namespace, name))?;
+                        .call1((namespace, name, atl, parameters))?;
                     Ok(())
                 })?;
                 Ok(next)
             }
             NodeKind::Screen { name, parameters, body } => {
                 self.rt.with(&loc.file, loc.line, |py| {
-                    let parameters = match parameters {
-                        Some(p) => self.rt.compile(
-                            py,
-                            &format!("def _rk_label({}):\n    return dict(locals())\n", signature_source(p)),
-                            &loc.file,
-                            loc.line,
-                            "exec",
-                            false,
-                        )?,
-                        None => py.None().into_bound(py),
-                    };
+                    let parameters = self.parameters(py, parameters.as_ref(), loc)?;
                     let block = block_to_py(py, &body.block)?;
                     py.import("_rk_screen")?.getattr("define")?.call1((
                         name,
@@ -2378,6 +2437,54 @@ impl Runner {
             // story they are passed over. The rest is for later phases.
             _ => Ok(next),
         }
+    }
+
+    /// Code that makes `_rk_label`, a function that gives the values of
+    /// these parameters by name; None for no parameters.
+    fn parameters<'py>(&self, py: Python<'py>, p: Option<&Signature>, loc: &Loc) -> PyResult<Bound<'py, PyAny>> {
+        let Some(p) = p else {
+            return Ok(py.None().into_bound(py));
+        };
+        let source = format!("def _rk_label({}):\n    return dict(locals())\n", signature_source(p));
+        self.rt.compile(py, &source, &loc.file, loc.line, "exec", false)
+    }
+
+    /// The values of some expressions.
+    fn values_of<'py>(&self, py: Python<'py>, all: &[PyExpr]) -> PyResult<Bound<'py, PyList>> {
+        let list = PyList::empty(py);
+        for e in all {
+            list.append(self.rt.eval_in(py, e)?)?;
+        }
+        Ok(list)
+    }
+
+    /// Shows the 2D picture of `show`, or the one that `scene` puts behind
+    /// all others.
+    fn show_picture(
+        &self,
+        py: Python<'_>,
+        id: NodeId,
+        imspec: &ImageSpec,
+        at: Bound<'_, PyList>,
+        atl: bool,
+        back: bool,
+    ) -> PyResult<()> {
+        let value = |e: &Option<PyExpr>| match e {
+            Some(e) => self.rt.eval_in(py, e),
+            None => Ok(py.None().into_bound(py)),
+        };
+        let fields = PyDict::new(py);
+        fields.set_item("name", &imspec.name)?;
+        fields.set_item("what", value(&imspec.expression)?)?;
+        fields.set_item("tag", &imspec.tag)?;
+        fields.set_item("at", at)?;
+        fields.set_item("layer", &imspec.layer)?;
+        fields.set_item("zorder", value(&imspec.zorder)?)?;
+        fields.set_item("behind", &imspec.behind)?;
+        fields.set_item("atl", atl.then(|| self.script.ast.get(id).id.as_str()))?;
+        fields.set_item("back", back)?;
+        self.rt.renpy(py)?.getattr("_show_statement")?.call((), Some(&fields))?;
+        Ok(())
     }
 
     /// A label name from `jump expression` or `call expression`.

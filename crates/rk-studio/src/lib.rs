@@ -45,6 +45,7 @@ mod news_pictures;
 mod packages;
 mod pair_drop;
 mod panels;
+pub mod pictures;
 pub mod player;
 mod popup;
 mod poses;

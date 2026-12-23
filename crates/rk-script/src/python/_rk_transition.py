@@ -15,7 +15,9 @@ import sys
 import time
 import types
 
+import _rk_atl
 import _rk_host
+import _rk_pictures
 import _rk_ui
 
 # A transition inside a transition, at most.
@@ -303,15 +305,97 @@ class ComposeTransition(Transition):
         return _delay(whole), lambda deep: _tree(whole, deep)
 
 
-class _Later(Transition):
-    """One of 2D pictures that move, which shows its change at once."""
+class MoveTransition(Transition):
+    """2D pictures move from where they were to where they are. The story
+    moves them (_rk_pictures.look): the host only shows the new picture."""
 
-    def apply(self, old, new, *args, **kwargs):
-        return 0.0, lambda deep: _tree(new, deep)
+    def apply(self, before, after, delay, enter=None, leave=None, old=False, layers=("master",), time_warp=None,
+              enter_time_warp=None, leave_time_warp=None):
+        delay = _number("The delay", delay)
+        self.old = bool(old)
+        self.layers = (layers,) if isinstance(layers, str) else tuple(layers)
+        self.time_warp = time_warp
+        self.enter = _way(enter, enter_time_warp)
+        self.leave = _way(leave, leave_time_warp)
+        return delay, lambda deep: {"does": "rest", "seconds": delay, "of": _tree(after, deep)}
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        self.apply(OLD, NEW, *self.args, **self.kwargs)
 
 
-class MoveTransition(_Later):
-    pass
+def _way(transform, time_warp):
+    Way = _rk_pictures.Way
+    if transform is None or isinstance(transform, Way):
+        return transform
+    return Way(transform, time_warp=time_warp)
+
+
+def OldMoveTransition(delay, old_widget=None, new_widget=None, factory=None, enter_factory=None, leave_factory=None,
+                      old=False, layers=("master",)):
+    """The earlier form, with functions for what comes and goes. Those of
+    Ren'Py work: MoveIn, MoveOut and ZoomInOut."""
+
+    for made in (factory, enter_factory, leave_factory):
+        if made is not None and not isinstance(made, _rk_pictures.Way):
+            raise Exception("%r can not move pictures: MoveIn, MoveOut and ZoomInOut can." % (made,))
+    return MoveTransition(delay, enter=enter_factory, leave=leave_factory, old=old, layers=layers,
+                          time_warp=factory.time_warp if factory is not None else None)
+
+
+def MoveFactory(time_warp=None, **kwargs):
+    return _rk_pictures.Way(time_warp=time_warp)
+
+
+def MoveIn(pos, time_warp=None, **kwargs):
+    places = zip(("xpos", "ypos", "xanchor", "yanchor"), pos)
+    return _rk_pictures.Way(_rk_ui.Transform(**{k: v for k, v in places if v is not None}), time_warp=time_warp)
+
+
+MoveOut = MoveIn
+
+
+def ZoomInOut(start, end, time_warp=None, **kwargs):
+    return _rk_pictures.Way(zoom=(float(start), float(end)), time_warp=time_warp)
+
+
+def _moves_in(trans):
+    """The move of 2D pictures a transition has, if it does."""
+
+    if isinstance(trans, MoveTransition):
+        return trans
+    if isinstance(trans, ComposeTransition):
+        given = dict(zip(("trans", "before", "after"), trans.args), **trans.kwargs)
+        return _moves_in(given.get("trans")) or _moves_in(given.get("after"))
+    return None
+
+
+SIDES = {
+    "right": {"xpos": 1.0, "xanchor": 0.0}, "left": {"xpos": 0.0, "xanchor": 1.0},
+    "top": {"ypos": 0.0, "yanchor": 1.0}, "bottom": {"ypos": 1.0, "yanchor": 0.0},
+}
+
+
+def move_family(delay, time_warp=None, in_time_warp=None, out_time_warp=None, old=False, layers=("master",)):
+    """The moves of one pace, by the end of their names: "" for pictures
+    that stay, "inleft" and so on for those that come, "outleft" for those
+    that go."""
+
+    def one(**ways):
+        return MoveTransition(delay, old=old, layers=tuple(layers), time_warp=time_warp, **ways)
+
+    out = {"": one()}
+    for side, place in SIDES.items():
+        out["in" + side] = one(enter=_rk_ui.Transform(**place), enter_time_warp=in_time_warp)
+        out["out" + side] = one(leave=_rk_ui.Transform(**place), leave_time_warp=out_time_warp)
+    return out
+
+
+def _define_moves(prefix, delay, *args, **kwargs):
+    """`define.move_transitions`"""
+
+    for name, made in move_family(delay, *args, **kwargs).items():
+        setattr(_context().store, prefix + name, made)
 
 
 def _applied(transition, old, new):
@@ -333,31 +417,6 @@ def _delay(applied):
 def Tile(child, **properties):
     """A picture that repeats over its place."""
     return _rk_ui.Frame(child, tile=True, **properties)
-
-
-# `_warper`: the ways time passes in a transition.
-
-def linear(x):
-    return x
-
-
-def pause(x):
-    return 1.0 if x >= 1.0 else 0.0
-
-
-def ease(x):
-    return 0.5 - math.cos(math.pi * x) / 2.0
-
-
-def easein(x):
-    return math.cos((1.0 - x) * math.pi / 2.0)
-
-
-def easeout(x):
-    return 1.0 - math.cos(x * math.pi / 2.0)
-
-
-WARPERS = (linear, pause, ease, easein, easeout)
 
 
 # Which picture a transition of a layer changes: that of the scene, or the
@@ -443,6 +502,9 @@ def taken():
         applied = _applied(trans, OLD, NEW)
         if _delay(applied) > 0:
             changes[_layer(layer)] = _tree(applied)
+            moves = _moves_in(trans) if layer in (None, "master") else None
+            if moves is not None:
+                _rk_pictures.move(context, moves)
             context.ongoing[layer] = (trans, now + _delay(applied))
     context.pictured = _pictured(context)
     context.marked = False
@@ -454,6 +516,7 @@ def ends(context):
     it."""
 
     context.ongoing.pop(None, None)
+    _rk_pictures.over(context)
     if context.waits != "with":
         context.returned = False
 
@@ -462,7 +525,8 @@ def _pictured(context):
     """What the picture shows but for what goes with the interaction."""
 
     screens = [(s.name, s.serial) for s in context.store._screens]
-    return context.store._stage.snapshot(), screens
+    stage = context.store._stage
+    return stage.snapshot(), _rk_pictures.seen(stage), dict(stage.moved), dict(stage.cameras), screens
 
 
 def with_statement(trans, always=False, paired=None, clear=True):
@@ -511,6 +575,7 @@ def _mark(context):
     renpy = _renpy()
     _rk_host.mark(renpy._stage_snapshot(), renpy._build_ui())
     context.marked = True
+    context.before = _rk_pictures.seen(context.store._stage)
 
 
 def _wait(seconds):
@@ -520,17 +585,20 @@ def _wait(seconds):
         _renpy()._finish_interaction()
 
 
-_move = {name: MoveTransition(0.5) for name in """
-    move moveinright moveinleft moveintop moveinbottom moveoutright moveoutleft moveouttop moveoutbottom ease
-    easeinright easeinleft easeintop easeinbottom easeoutright easeoutleft easeouttop easeoutbottom zoomin zoomout
-    zoominout
-    """.split()}
+_ease = [_rk_atl.WARPERS[n] for n in ("ease", "easein", "easeout")]
+_moves = {prefix + name: made for prefix, family in (("move", move_family(0.5)), ("ease", move_family(0.5, *_ease)))
+          for name, made in family.items()}
 
 STORE_NAMES = dict(
-    _move, Pause=Pause, Dissolve=Dissolve, Fade=Fade, Pixellate=Pixellate, ImageDissolve=ImageDissolve,
+    _moves, Pause=Pause, Dissolve=Dissolve, Fade=Fade, Pixellate=Pixellate, ImageDissolve=ImageDissolve,
     CropMove=CropMove, PushMove=PushMove, Move=Move, MultipleTransition=MultipleTransition,
     ComposeTransition=ComposeTransition, MoveTransition=MoveTransition, Tile=Tile,
-    _warper=types.SimpleNamespace(**{w.__name__: w for w in WARPERS}),
+    OldMoveTransition=OldMoveTransition, MoveFactory=MoveFactory, MoveIn=MoveIn, MoveOut=MoveOut,
+    ZoomInOut=ZoomInOut, define=types.SimpleNamespace(move_transitions=_define_moves),
+    _warper=types.SimpleNamespace(**_rk_atl.WARPERS),
+    zoomin=OldMoveTransition(0.5, enter_factory=ZoomInOut(0.01, 1.0)),
+    zoomout=OldMoveTransition(0.5, leave_factory=ZoomInOut(1.0, 0.01)),
+    zoominout=OldMoveTransition(0.5, enter_factory=ZoomInOut(0.01, 1.0), leave_factory=ZoomInOut(1.0, 0.01)),
     dissolve=Dissolve(0.5), fade=Fade(0.5, 0.0, 0.5), pixellate=Pixellate(1.0, 5),
     vpunch=Move((0, 10), (0, -10), 0.10, bounce=True, repeat=True, delay=0.275),
     hpunch=Move((15, 0), (-15, 0), 0.10, bounce=True, repeat=True, delay=0.275),

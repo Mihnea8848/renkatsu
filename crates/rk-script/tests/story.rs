@@ -92,6 +92,7 @@ fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) 
                 out.push(line);
                 story.reply(reply);
             }
+            Event::Frame(_) => {}
             Event::RolledBack => out.push("rolled back".into()),
             Event::Picture { .. } => {}
             Event::Load { file } => panic!("loads {}", file.display()),

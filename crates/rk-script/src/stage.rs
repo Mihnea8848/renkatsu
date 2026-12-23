@@ -31,6 +31,8 @@ pub struct Stage {
     pub map_time: Option<MapTime>,
     pub timeline: Option<TimelinePlay>,
     pub sound: crate::sound::Sounds,
+    /// None while there are none and the 3D view shows as it is.
+    pub pictures: Option<Box<crate::pictures::Pictures>>,
 }
 
 /// A character on stage.

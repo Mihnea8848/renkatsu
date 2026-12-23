@@ -1219,6 +1219,7 @@ def fill_stores(store, config, gui):
     store.__dict__.update(sys.modules["_rk_files"].STORE_NAMES)
     store.__dict__.update(voice.STORE_NAMES)
     store.__dict__["_voice"] = voice._Voice()
+    sys.modules["_rk_pictures"].fill(_context(), store, config)
     store.__dict__["absolute"] = absolute
     store.__dict__["Style"] = __import__("_rk_style").Style
     store.__dict__["main_menu"] = False

@@ -7,6 +7,7 @@
 | [Writing stories](stories.md) | Your first story, and the Story panel you write it in |
 | [The story language](coding/language.md) | Lines, choices, variables, conditions and labels |
 | [Characters and scenes](coding/scenes.md) | Actors, cameras, lights, doors and the Timeline |
+| [Pictures and movement](coding/pictures.md) | 2D pictures, moving them, shaking the screen |
 | [Python in a project](coding/python.md) | Python files, what saves keep, and going back |
 | [What happens in the game](coding/callbacks.md) | Functions the game calls when something happens |
 | [Statements of your own](coding/statements.md) | Adding words to the story language |

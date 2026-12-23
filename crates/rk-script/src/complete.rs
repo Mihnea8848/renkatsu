@@ -1751,7 +1751,7 @@ label gate(open=True):
         check(&own("if poi|:"), "points", "if points|:");
         check(&own("$ prai|"), "praise", "$ praise(|)");
         check(&own("$ prai|(1)"), "praise", "$ praise|(1)");
-        check(&own("$ praise(t|"), "times, try, tuple, Text", "$ praise(times=|");
+        check(&own("$ praise(t|"), "times, top, topleft, topright", "$ praise(times=|");
         assert_eq!(
             offered(&own("$ praise(1, |"), true).0,
             "times, left_side, m, persistent.seen"

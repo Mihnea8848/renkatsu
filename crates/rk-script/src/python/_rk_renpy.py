@@ -21,6 +21,8 @@ import _rk_files
 import _rk_host
 import _rk_play
 import _rk_modules
+import _rk_atl
+import _rk_pictures
 import _rk_revertable
 import _rk_rollback
 import _rk_screen
@@ -366,12 +368,14 @@ def _load(data, saved_id):
         else:
             module.__dict__[name] = value
 
-    # Exact when the place the newest entry starts at is still there.
-    newest = log.log[-1].current if log.log else None
+    # Exact when every place it goes back over is still there. A script
+    # that saves between two lines goes on at the first of them.
+    places = [entry.current for entry in log.log]
     greedy = store.__dict__.get("_greedy_rollback", True)
     state = log.rollback(0, force=True, greedy=greedy, on_load=True)
     if state is not None:
-        return ("exact" if state[0] == newest else "earlier", state)
+        over = places[len(places) - 1 - places[::-1].index(state[0]):] if state[0] in places else [None]
+        return ("exact" if all(p is not None and _rk_host.has_statement(p) for p in over) else "earlier", state)
 
     label = _label_of(saved_id)
     if label is None and _rk_host.has_label(saved_id):
@@ -415,7 +419,7 @@ def _is_actor(tag):
     return tag in _context().actors
 
 
-def _stage_show(words, as_tag, at):
+def _stage_show(words, as_tag, at, atl=False):
     """`show` of an actor's image name, placed at the last of `at`. Gives
     what was shown as JSON for the host's command."""
 
@@ -425,6 +429,8 @@ def _stage_show(words, as_tag, at):
         raise Exception("No actor is declared with the tag %s." % words[0])
     if as_tag is not None:
         raise Exception("The actor %s can not be shown as %s." % (words[0], as_tag))
+    if atl:
+        raise Exception("ATL moves pictures. %s is a character of the 3D scene: `animate` and `timeline` move those." % words[0])
     on = _rk_stage.show(context.store._stage, actor, tuple(words[1:]), at)
     return _json.dumps({ "tag": on.tag, "attributes": list(on.attributes), "at": on.at }, sort_keys=True)
 
@@ -442,7 +448,7 @@ def _stage_hide(tag):
 def _stage_scene(words, path):
     """`scene`: a project scene by name, or by path with `scene expression`.
     Anything else is a 2D image, which closes the 3D scene. Gives JSON for
-    the host's command."""
+    the host's command: its scene is None if a picture is to show."""
 
     context = _context()
     name = None
@@ -450,8 +456,51 @@ def _stage_scene(words, path):
         name = " ".join(words)
     elif isinstance(path, str) and path.endswith(".rkscene"):
         name = path
+    _rk_pictures.clear(_rk_pictures.MASTER)
     _rk_stage.scene(context.store._stage, name)
     return _json.dumps({ "scene": name })
+
+
+def _clear_layer(layer):
+    _rk_pictures.clear(_rk_pictures.layer_of(layer, None))
+
+
+def _clear_scene():
+    _stage_scene(None, None)
+    _scene_ran(_rk_pictures.MASTER)
+
+
+# 2D pictures.
+
+globals().update(_rk_pictures.RENPY_NAMES)
+atl = types.SimpleNamespace(interpolate=lambda t, a, b, type=None: _rk_atl.between(t, a, b, _rk_atl.NUMBER),
+                            Matrix=_rk_atl.Matrix)
+_show_statement = _rk_pictures._show_statement
+_show_layer_statement = _rk_pictures._show_layer_statement
+
+
+def displayable(d):
+    """What Ren'Py makes of a value where a picture goes."""
+    return _rk_ui.displayable(d)
+
+
+def atl_warper(f):
+    """A function for ATL to pace a move with, by its name after `warp`."""
+    setattr(_context().store._warper, f.__name__, f)
+    return f
+
+
+def _frame(seconds):
+    """The pictures at a time of this interaction, as JSON."""
+
+    context = _context()
+    context.elapsed = max(0.0, float(seconds))
+    return _json.dumps(_rk_pictures.look(context, context.elapsed), allow_nan=False)
+
+
+def _passed(seconds):
+    """How long the interaction has shown."""
+    _context().elapsed = max(0.0, float(seconds))
 
 
 def _run_stage(name, fields):
@@ -493,7 +542,8 @@ def _set_say_attributes(attributes, temporary):
 
 def _stage_snapshot():
     context = _context()
-    return _rk_stage.snapshot(context.store, _rk_sound.snapshot(context))
+    pictures = _rk_pictures.look(context, context.elapsed, first=True)
+    return _rk_stage.snapshot(context.store, _rk_sound.snapshot(context), pictures)
 
 
 # Sound: `renpy.music`, `renpy.sound` and `renpy.play`.
@@ -818,12 +868,27 @@ def _style_statement(name, parent, clear, take, delete, variant, properties, bui
     context.store.style.statement(name, parent, clear, take, delete, properties)
 
 
-def _image_statement(name, value):
-    _context().images[name] = value
+def _image_statement(name, value, raw=None):
+    """`image`: the code of its value, or a block of ATL."""
+
+    context = _context()
+    if raw is not None:
+        origin = ("image", name)
+        context.atl[origin] = (raw, None)
+        value = _rk_pictures.Ready(_rk_atl.ATLTransform(origin, raw))
+    context.images[name] = value
 
 
-def _transform_statement(namespace, name):
-    setattr(namespace, name, _rk_ui.ATLTransform(name))
+def _transform_statement(namespace, name, raw, parameters):
+    """`parameters`: code that makes a function that gives their values."""
+
+    if parameters is not None:
+        out = {}
+        exec(parameters, namespace.__dict__, out)
+        parameters = out["_rk_label"]
+    origin = ("transform", namespace.__name__, name)
+    _context().atl[origin] = (raw, parameters)
+    setattr(namespace, name, _rk_atl.ATLTransform(origin, raw, parameters))
 
 
 def call_screen(_screen_name, *args, _with_none=None, _mode="screen", _layer=None, _zorder=None, _tag=None, **kwargs):
@@ -1227,8 +1292,7 @@ class Character(object):
         finally:
             context.line = before
         if restore is not None:
-            on, kept = restore
-            _context().actors[on.tag].set(on, kept)
+            restore()
 
     def _say(self, name, what, line, interact, properties):
         told = _context().line
@@ -1283,8 +1347,9 @@ class Character(object):
         show_screen(given.get("screen", "say"), who=name, what=what, _transient=True, _widget_properties=widgets, **show)
 
     def _say_attributes(self):
-        """Applies the line's attributes to this character's actor
-        (resolve_say_attributes in character.py)."""
+        """Applies the line's attributes to this character's actor or
+        picture (resolve_say_attributes in character.py). Gives what puts
+        the `@` ones back, or None."""
 
         context = _context()
         attributes = context.say_attributes
@@ -1295,10 +1360,12 @@ class Character(object):
         if self.image_tag is None:
             raise Exception("Say has image attributes %r, but there's no image tag associated with the speaking character."
                 % (tuple(attributes or ()) + tuple(temporary or ()),))
+        attributes, temporary = tuple(attributes or ()), tuple(temporary or ())
         actor = context.actors.get(self.image_tag)
         if actor is None:
-            return None
-        return _rk_stage.say_attributes(context.store._stage, actor, tuple(attributes or ()), tuple(temporary or ()))
+            return _rk_pictures.say_attributes(self.image_tag, attributes, temporary)
+        kept = _rk_stage.say_attributes(context.store._stage, actor, attributes, temporary)
+        return (lambda: actor.set(*kept)) if kept is not None else None
 
     def __repr__(self):
         return "<Character %r>" % (self.name,)
@@ -1488,6 +1555,7 @@ def _start(store):
     _rk_revertable.current.log = context.log
     _rk_sound.begin(context)
     _rk_transition.begin(context)
+    _rk_pictures.begin(context)
     d["style"] = _rk_style.Styles()
     d["build"] = _Ignored()
     d["preferences"] = _rk_play.Preferences()

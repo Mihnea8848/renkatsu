@@ -51,7 +51,8 @@ fn drive(story: Story, replies: &[Reply]) -> (Vec<Stage>, Vec<Vec<u8>>) {
                 saves.push(save.unwrap());
                 story.reply(replies.next().unwrap_or(Reply::Continue));
             }
-            Event::RolledBack | Event::Loaded { .. } | Event::Picture { .. } | Event::Load { .. } => {}
+            Event::RolledBack | Event::Loaded { .. } | Event::Picture { .. } | Event::Load { .. } | Event::Frame(_) => {
+            }
             Event::Ended { .. } => break,
             Event::Failed { error, .. } => panic!("{error}"),
         }
@@ -467,7 +468,8 @@ fn world_statements_change_the_stage() {
     assert_eq!(stage.shot, Some(Shot::default()));
 
     // A new scene opens as saved.
-    let stage = last_stage("    door \"Hall door\" open\n    scene black\n").unwrap();
+    let mut stage = last_stage("    door \"Hall door\" open\n    scene black\n").unwrap();
+    assert!(stage.pictures.take().is_some_and(|p| p.flat));
     assert_eq!(stage, Stage::default());
 }
 

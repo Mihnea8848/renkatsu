@@ -51,6 +51,7 @@ fn drive(story: Story, replies: &[Reply]) -> (Vec<String>, Vec<Vec<u8>>) {
             Event::Loaded { fallback } => out.push(format!("loaded {fallback:?}")),
             Event::Picture { .. } => {}
             Event::Load { file } => out.push(format!("load {}", file.file_name().unwrap().display())),
+            Event::Frame(_) => {}
             Event::RolledBack => out.push("rolled back".into()),
             Event::Ended { .. } => out.push("ended".into()),
             Event::Failed { error, .. } => out.push(format!("failed: {}", error.message)),
@@ -132,6 +133,25 @@ fn a_loaded_save_goes_on_where_it_was_saved() {
         "{loaded:?}"
     );
     assert!(loaded[2].contains("'trip'"), "{loaded:?}");
+}
+
+#[test]
+fn a_script_that_saves_goes_on_after_the_last_answer() {
+    let text = "label start:\n    \"One.\"\n    pause 1.0\n    pause 2.0\n    $ renpy.save('1-1')\n    \"Two.\"\n";
+    let folder = std::env::temp_dir().join(format!("rk-script-saves-{}", std::process::id()));
+    let options = || StoryOptions {
+        saves: Some(folder.clone()),
+        ..StoryOptions::default()
+    };
+    drive(Story::start(script(text), &trusted(), options()), &[]);
+    let save = std::fs::read(folder.join("1-1.rksave")).unwrap();
+    let load = |text: &str| drive(Story::load(script(text), &save, &trusted(), options()).unwrap(), &[]).0;
+    // Pauses that end by themselves are played again.
+    assert_eq!(load(text), ["loaded Exact", "pause", "pause", "-: Two.", "ended"]);
+    // Without the pause before it, it goes on where it was saved.
+    let changed = text.replace("    pause 2.0\n", "");
+    assert_eq!(load(&changed), ["loaded Exact", "-: Two.", "ended"]);
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 #[test]

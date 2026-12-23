@@ -568,9 +568,11 @@ def passes(key):
 
 
 def execute(key, atl):
+    """`atl`: the statement's name for saves, if it has a block of ATL."""
+
     if atl:
-        import _rk_ui
-        call(key, "execute", atl=_rk_ui.ATLTransform("atl"))
+        import _rk_atl
+        call(key, "execute", atl=_rk_atl.ATLTransform(("show", atl)))
     else:
         call(key, "execute")
 

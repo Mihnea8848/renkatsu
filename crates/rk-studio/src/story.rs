@@ -268,6 +268,8 @@ impl StoryView {
         // Before the story's first `scene`, the open scene stays; a 2D
         // image's `scene` leaves it under the picture.
         let wanted = match &stage.scene {
+            // It stays the scene the characters are lit in.
+            None if flat(stage) && self.scene.is_some() => None,
             None => wanted.or_else(|| self.first.clone()),
             Some(_) => wanted,
         };
@@ -303,6 +305,9 @@ impl StoryView {
         self.characters(st, stage, actors, &mut warnings);
         self.start_animations(st, stage, commands);
         self.world(st, stage, &mut warnings);
+        if flat(stage) {
+            alone(st, stage);
+        }
         if opened && self.game.is_some() && stage.shot.as_ref().is_none_or(|s| s.camera.is_none()) {
             first_view(st);
         }
@@ -621,6 +626,34 @@ impl StoryView {
         crate::timeline::go_to(st, at as f32 / fps);
         st.playback = if t.playing { Playback::Playing } else { Playback::Paused };
     }
+}
+
+/// Whether `scene` closed the 3D scene, for a picture or for nothing.
+fn flat(stage: &Stage) -> bool {
+    stage.pictures.as_ref().is_some_and(|p| p.flat)
+}
+
+/// Leaves only the characters on stage of a scene, and what lights them.
+fn alone(st: &mut State, stage: &Stage) {
+    let scene = st.doc.scene();
+    let on: Vec<ObjectId> = stage
+        .characters
+        .iter()
+        .filter_map(|c| find(scene, &c.tag, is_character))
+        .collect();
+    let around = |o: &crate::scene::Object| match &o.content {
+        Content::Character { .. } => !on.contains(&o.id),
+        Content::Item | Content::MapPiece { .. } | Content::MapDoor { .. } | Content::Map { .. } => true,
+        _ => false,
+    };
+    let hidden: Vec<ObjectId> = scene.objects().iter().filter(|o| around(o)).map(|o| o.id).collect();
+    st.doc.change_now(|scene| {
+        for id in hidden {
+            if let Some(o) = scene.get_mut(id) {
+                o.visible = false;
+            }
+        }
+    });
 }
 
 /// The names of the statements among commands, with the character each is

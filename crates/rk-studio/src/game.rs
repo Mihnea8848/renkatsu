@@ -17,6 +17,7 @@ use rk_script::{Ending, Event, Interaction, Message, RemoteStory, Reply, Script,
 
 use crate::camera::ViewCamera;
 use crate::keymap::Action;
+use crate::pictures::{Board, Frame as Frame2d};
 use crate::scene::{Document, ObjectId, Scene};
 use crate::screens::{Answer, Hears, Screens};
 use crate::state::{Command, Playback, State};
@@ -81,6 +82,9 @@ pub struct Game {
     waiting: Option<Waiting>,
     screens: Screens,
     transitions: Transitions,
+    /// The 2D pictures; none while the 3D view shows as it is.
+    look: Option<Look2d>,
+    board: Board,
     /// What the player saw last.
     drawn: Option<Drawn>,
     /// What the main menu shows with, as it comes next.
@@ -109,6 +113,15 @@ pub struct Game {
     menu: bool,
     /// What was said to be wrong already.
     told: BTreeSet<String>,
+}
+
+/// The 2D pictures as the story told them last.
+struct Look2d {
+    pictures: Box<rk_script::pictures::Pictures>,
+    /// Seconds into the interaction they are from.
+    at: f64,
+    /// Later ones were asked for, for this second.
+    asked: Option<f64>,
 }
 
 /// Where the user starts a game.
@@ -195,7 +208,42 @@ impl Game {
                 self.hears = !heard.is_empty();
                 self.story.reply(&Reply::Heard(heard.to_vec()));
             }
+            if self.look.is_some() {
+                self.story.reply(&Reply::Time(waiting.seconds));
+            }
             self.story.reply(&reply);
+        }
+    }
+
+    /// Whether `scene` closed the 3D scene: only its characters show.
+    pub fn flat(&self) -> bool {
+        self.look.as_ref().is_some_and(|l| l.pictures.flat)
+    }
+
+    /// Takes the pictures an interaction or a frame came with.
+    fn takes(&mut self, pictures: Option<Box<rk_script::pictures::Pictures>>, at: f64) {
+        self.look = pictures.map(|pictures| {
+            self.board.soon(&pictures.soon);
+            Look2d {
+                pictures,
+                at,
+                asked: None,
+            }
+        });
+    }
+
+    /// Asks the story how its pictures look now, once they change.
+    fn moves(&mut self) {
+        let Some(waiting) = self.waiting.as_ref().filter(|w| !w.answered) else {
+            return;
+        };
+        let now = waiting.seconds;
+        let Some(look) = self.look.as_mut().filter(|l| l.asked.is_none()) else {
+            return;
+        };
+        if now > look.at && look.pictures.next.is_some_and(|next| now >= look.at + next) {
+            look.asked = Some(now);
+            self.story.reply(&Reply::Frame(now));
         }
     }
 
@@ -395,17 +443,28 @@ impl Game {
     }
 
     /// Takes the pictures the saves want.
-    fn take_pictures(&mut self, st: &mut State) {
+    fn take_pictures(&mut self, ui: &Ui, k: &Look, st: &mut State) {
         let (due, later) = std::mem::take(&mut self.pictures).into_iter().partition(|p| p.2);
         self.pictures = later;
         let due: Vec<(std::path::PathBuf, [u32; 2], bool)> = due;
+        let background = if self.flat() { [0.0; 4] } else { [0.22, 0.22, 0.23, 1.0] };
         for (file, size, _) in due {
             let Some(live) = st.live.as_mut() else { return };
             let size = size.map(|s| s.clamp(16, 1920));
             // Whole at once, as the save screen may look for it already.
             let new = file.with_extension("png.new");
             let saved = live
-                .picture(st.doc.scene(), size, [0.22, 0.22, 0.23, 1.0])
+                .picture(st.doc.scene(), size, background)
+                .map(|pixels| match &self.look {
+                    Some(look) => {
+                        let gpu = live.gpu();
+                        let scene = Some(crate::pictures::uploaded(gpu, &pixels, size));
+                        let lay = &mut |node: &_, space| self.screens.piece(ui, k, node, space, 1.0);
+                        let ctx = ui.ctx();
+                        self.board.bytes(gpu, &look.pictures, Frame2d { ctx, scene, lay }, size)
+                    }
+                    None => pixels,
+                })
                 .and_then(|pixels| rk_render::save_png(&new, size[0], size[1], &pixels))
                 .and_then(|()| Ok(std::fs::rename(&new, &file)?));
             if let Err(e) = saved {
@@ -748,6 +807,8 @@ fn show_story(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, from
         waiting: None,
         screens: Screens::new(st.project.root.clone()),
         transitions: Transitions::new(st.project.root.clone()),
+        look: None,
+        board: Board::new(st.project.root.clone()),
         drawn: None,
         last: None,
         paused: None,
@@ -855,6 +916,7 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
         if let Some(waiting) = game.waiting.as_mut().filter(|w| !w.ui.menu) {
             waiting.seconds += dt;
             waiting.still += if still { dt } else { 0.0 };
+            game.moves();
             if let Some(reply) = game.unheard() {
                 game.answer(reply);
             } else if game.over(st) {
@@ -905,7 +967,7 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                     let frame = Frame {
                         ctx,
                         gpu: live.gpu(),
-                        picture: live.shown(),
+                        picture: game.board.shown().or_else(|| live.shown()),
                     };
                     game.transitions.start(changes, &frame, game.drawn.as_ref(), again);
                 }
@@ -939,6 +1001,7 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 }
                 let before = game.waiting.as_ref().filter(|_| again);
                 let (seconds, still, heard) = before.map_or((0.0, 0.0, (0, false)), |w| (w.seconds, w.still, w.heard));
+                game.takes(stage.pictures, seconds);
                 game.waiting = Some(Waiting {
                     interaction,
                     ui,
@@ -968,6 +1031,12 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                     st.say_wrong("The game could not move to a window");
                 }
             },
+            Message::Event(Event::Frame(pictures)) => {
+                let at = game.look.as_ref().and_then(|l| l.asked);
+                if let Some(at) = at {
+                    game.takes(pictures, at);
+                }
+            }
             Message::Event(Event::Picture { file, size }) => game.pictures.push((file, size, false)),
             Message::Event(Event::Load { file }) => game.load(st, &file),
             Message::Event(Event::Ended { how, change, .. }) => {
@@ -1300,7 +1369,7 @@ fn picture(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, screen: Rect) {
                 k.t.text_dim,
             );
         } else {
-            game.take_pictures(st);
+            game.take_pictures(ui, k, st);
             let mut screen = ui.new_child(egui::UiBuilder::new().max_rect(screen));
             screen.set_clip_rect(screen.max_rect());
             play(&mut screen, k, st, &mut game, &area);
@@ -1360,13 +1429,33 @@ fn play(ui: &mut Ui, k: &Look, st: &mut State, game: &mut Game, area: &egui::Res
         true => Hears::Soon,
         false => Hears::Yes,
     };
+    // The 2D pictures and the 3D view, as one. A transition shows them
+    // itself.
+    let mut board = None;
+    if let (Some(look), Some(live)) = (&game.look, st.live.as_ref()) {
+        let (rect, size) = crate::pictures::whole_pixels(ui.ctx(), ui.max_rect());
+        let unit = crate::pictures::unit(size, &look.pictures);
+        let screens = &mut game.screens;
+        let frame = Frame2d {
+            ctx: ui.ctx(),
+            scene: live.shown(),
+            lay: &mut |node, space| screens.piece(ui, k, node, space, unit),
+        };
+        let view = game.board.draw(live.gpu(), &look.pictures, frame, size);
+        if !game.transitions.active() {
+            lay(ui, (game.board.show(live.gpu(), &view), rect));
+        }
+        board = Some(view);
+    } else {
+        game.board.forget();
+    }
     let answer = game.screens.show(ui, k, &waiting.ui, ui.max_rect(), area, hears);
     let painted = &mut game.screens.painted;
     if let Some(live) = st.live.as_ref().filter(|_| game.transitions.active()) {
         let frame = Frame {
             ctx: ui.ctx(),
             gpu: live.gpu(),
-            picture: live.shown(),
+            picture: board.or_else(|| live.shown()),
         };
         let shapes = painted.screens.iter().flat_map(|(_, shapes)| shapes.iter().cloned());
         let whole = [Layer::All, Layer::Screens].iter().any(|l| game.transitions.runs(*l));
@@ -1392,6 +1481,7 @@ fn play(ui: &mut Ui, k: &Look, st: &mut State, game: &mut Game, area: &egui::Res
         .warnings
         .drain(..)
         .chain(game.transitions.warnings.drain(..))
+        .chain(game.board.warnings.drain(..))
     {
         st.log.warn(warning);
     }

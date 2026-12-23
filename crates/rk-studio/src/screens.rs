@@ -525,6 +525,45 @@ impl Screens {
             .or_else(|| self.outside(&ctx, shown, area))
     }
 
+    /// The shapes of something a screen can show, apart from any screen,
+    /// from the corner, and its size. `unit`: pixels to one of the game's.
+    pub fn piece(&mut self, ui: &egui::Ui, k: &Look, node: &Node, space: Vec2, unit: f32) -> (Vec<ClippedShape>, Vec2) {
+        let ctx = ui.ctx().clone();
+        let scale = Vec2::splat(unit / ctx.pixels_per_point());
+        let mut layout = Layout {
+            ctx: ctx.clone(),
+            k,
+            kept: self,
+            // No screen has it.
+            serial: u64::MAX,
+            next: 0,
+            lasting: LASTING,
+            scale,
+            hover: false,
+            slow: false,
+            marker: std::marker::PhantomData,
+        };
+        let laid = layout.node(node, space);
+        let size = laid.size;
+        let layer = egui::LayerId::new(egui::Order::Background, egui::Id::new("game picture"));
+        let mut draw = Draw {
+            painter: Painter::new(ctx.clone(), layer, Rect::EVERYTHING),
+            hits: &mut Vec::new(),
+            screen: "",
+            blink: false,
+        };
+        draw.laid(&laid, Pos2::ZERO, scale);
+        // They are for the picture alone, not for the window.
+        let shapes = ctx.graphics_mut(|g| {
+            let list = g.entry(layer);
+            let shapes: Vec<ClippedShape> = list.all_entries().cloned().collect();
+            (0..shapes.len()).for_each(|i| list.reset_shape(egui::layers::ShapeIdx(i)));
+            shapes
+        });
+        let drawn = |s: &ClippedShape| !matches!(s.shape, egui::Shape::Noop);
+        (shapes.into_iter().filter(drawn).collect(), size)
+    }
+
     /// Whether the line on show is there whole.
     pub fn whole(&self) -> bool {
         self.reading.as_ref().is_none_or(Reading::whole)

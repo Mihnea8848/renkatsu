@@ -11,6 +11,8 @@ marks one that the project does not have.
 words: `Scenes/School Yard.rkscene` is `scene school yard`. A story starts
 in the project's own first scene.
 
+A picture's name works too: see [Pictures and movement](pictures.md).
+
 `scene` without a name only takes away the characters and pictures that
 were shown.
 

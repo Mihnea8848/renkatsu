@@ -196,9 +196,9 @@ menu:
 scene name [at place] [with transition]
 ```
 
-Opens a scene of the project and takes away what was shown before. Without a name it only clears.
+Opens a scene of the project and takes away what was shown before. The name of a picture shows that in place of a 3D scene. Without a name it only clears.
 
-- `name`: The scene's name in small letters, without its ending. Words are parted by spaces.
+- `name`: The scene's or the picture's name in small letters, without its ending. Words are parted by spaces.
 - `expression`: Takes the scene's name from a value.
 - `at`: Where a picture goes.
 - `with`: The transition to change with.
@@ -213,11 +213,11 @@ scene school yard
 show name [attributes] [at place] [with transition]
 ```
 
-Shows a character, or changes how one looks that is shown already.
+Shows a character or a picture, or changes how one looks that is shown already. A block of movements may stand under a picture.
 
-- `name`: The name an actor statement gave the character.
-- `attributes`: Expressions, outfits and poses that the actor statement names. A minus takes one away.
-- `at`: The place to stand, such as spot("Door").
+- `name`: The name an actor statement gave the character, or a picture's.
+- `attributes`: Expressions, outfits and poses that the actor statement names, or the other words of a picture's name. A minus takes one away.
+- `at`: The place to stand, such as spot("Door"). For a picture, left, right, center or a transform.
 - `as`: Another name to show it under.
 - `behind`: Names it is shown behind.
 - `onlayer`: The layer it is on.
@@ -250,9 +250,14 @@ hide rin
 show layer name at transform
 ```
 
-Places everything on a layer.
+Places, colours or moves everything on a layer together, until a scene statement or the same without at.
 
-> The game does not do this yet.
+- `name`: The layer. The pictures and the 3D scene are on master.
+- `at`: The transform.
+
+```renpy
+show layer master at quake
+```
 
 ## `camera`
 
@@ -260,9 +265,14 @@ Places everything on a layer.
 camera [layer] at transform
 ```
 
-Moves Ren'Py's 2D camera. For the 3D camera, use shot.
+Moves, turns, colours or blurs the whole picture, 3D scene and all, until camera without anything. For the 3D camera, use shot.
 
-> The game does not do this yet.
+- `at`: The transform. A block of movements may stand under it instead.
+
+```renpy
+camera:
+    ease 1.0 zoom 1.2
+```
 
 ## `with`
 
@@ -285,9 +295,9 @@ with fade
 image name = "file"
 ```
 
-Gives a picture a name.
+Gives a picture a name. Files in Story/images have their own: "rin smile.png" is rin smile. A block of movements may stand in place of the file.
 
-- `name`: One or more words, parted by spaces.
+- `name`: One or more words, parted by spaces. Pictures with the same first word take each other's place.
 
 ```renpy
 image rin smile = "images/rin_smile.png"
@@ -398,15 +408,24 @@ A label whose lines run before the game starts.
 transform name(parameters):
 ```
 
-Names a way to place, size and move something.
+Names a way to place, size, colour and move a picture. On a screen things are placed, but do not move yet.
 
 - `name`: What to write after at.
-
-> Things are placed but do not move yet.
+- `linear, ease, easein, easeout`: Goes to the values after the seconds, evenly or slower at the ends.
+- `pause`: Waits so many seconds. A number alone does too.
+- `repeat`: Starts again from the first line, for ever or so many times.
+- `parallel`: A block that runs beside the parallel blocks next to it.
+- `block`: Lines that a repeat in them repeats.
+- `choice`: One of the choice blocks next to each other, by chance.
+- `on`: What to do when it is shown, hidden or replaced: on show, on hide, on replace.
+- `contains`: A picture inside this one, with movements of its own.
+- `function`: Python code called with (transform, seconds, seconds shown), which gives the seconds until its next call.
 
 ```renpy
-transform left_side:
-    xalign 0.2
+transform sway:
+    ease 0.6 rotate 8
+    ease 0.6 rotate -8
+    repeat
 ```
 
 ## `screen`

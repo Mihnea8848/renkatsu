@@ -207,6 +207,8 @@ class Stage(RevertableObject):
         self.timeline = None
         # Sound channel to what loops there and how (_rk_sound.Kept).
         self.sound = RevertableDict()
+        import _rk_pictures
+        _rk_pictures.stage_fields(self)
         # Attributes say lines gave actors not on stage, for their next
         # show, as Ren'Py keeps them (predict_show with show=False).
         self.remembered = RevertableDict()
@@ -278,8 +280,12 @@ def scene(stage, name):
     """`scene`: what is shown goes, and the scene `name` (or none) opens as
     saved, its Timeline stopped."""
 
+    kept = { k : stage.__dict__[k] for k in ("pictures", "attributes", "moved", "cameras", "clock", "shown") }
     stage.__init__()
+    for k, v in kept.items():
+        setattr(stage, k, v)
     stage.scene = name
+    stage.flat = name is None
 
 
 def say_attributes(stage, actor, attributes, temporary):
@@ -542,11 +548,15 @@ def ensure(store, log):
     # A save made before stories had sound.
     if "sound" not in stage.__dict__:
         stage.sound = RevertableDict()
+    # And one made before they had 2D pictures.
+    import _rk_pictures
+    _rk_pictures.stage_fields(stage)
     log.track(store)
     log.trackers[store.__name__].ever_been_changed.add("_stage")
 
 
-def snapshot(store, sound):
+def snapshot(store, sound, pictures):
     """The stage of `store` as JSON, for the host (crate::stage::Stage)."""
 
-    return json.dumps(dict(store.__dict__["_stage"].snapshot(), sound=sound), sort_keys=True)
+    return json.dumps(dict(store.__dict__["_stage"].snapshot(), sound=sound, pictures=pictures), sort_keys=True,
+                      allow_nan=False)

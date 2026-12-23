@@ -115,8 +115,8 @@ Does nothing. It fills a block that must not be empty.
 
 == statement scene
     scene name [at place] [with transition]
-Opens a scene of the project and takes away what was shown before. Without a name it only clears.
-- name: The scene's name in small letters, without its ending. Words are parted by spaces.
+Opens a scene of the project and takes away what was shown before. The name of a picture shows that in place of a 3D scene. Without a name it only clears.
+- name: The scene's or the picture's name in small letters, without its ending. Words are parted by spaces.
 - expression: Takes the scene's name from a value.
 - at: Where a picture goes.
 - with: The transition to change with.
@@ -124,10 +124,10 @@ Opens a scene of the project and takes away what was shown before. Without a nam
 
 == statement show
     show name [attributes] [at place] [with transition]
-Shows a character, or changes how one looks that is shown already.
-- name: The name an actor statement gave the character.
-- attributes: Expressions, outfits and poses that the actor statement names. A minus takes one away.
-- at: The place to stand, such as spot("Door").
+Shows a character or a picture, or changes how one looks that is shown already. A block of movements may stand under a picture.
+- name: The name an actor statement gave the character, or a picture's.
+- attributes: Expressions, outfits and poses that the actor statement names, or the other words of a picture's name. A minus takes one away.
+- at: The place to stand, such as spot("Door"). For a picture, left, right, center or a transform.
 - as: Another name to show it under.
 - behind: Names it is shown behind.
 - onlayer: The layer it is on.
@@ -145,13 +145,17 @@ Takes a character or a picture away.
 
 == statement show layer
     show layer name at transform
-Places everything on a layer.
-! The game does not do this yet.
+Places, colours or moves everything on a layer together, until a scene statement or the same without at.
+- name: The layer. The pictures and the 3D scene are on master.
+- at: The transform.
+> show layer master at quake
 
 == statement camera
     camera [layer] at transform
-Moves Ren'Py's 2D camera. For the 3D camera, use shot.
-! The game does not do this yet.
+Moves, turns, colours or blurs the whole picture, 3D scene and all, until camera without anything. For the 3D camera, use shot.
+- at: The transform. A block of movements may stand under it instead.
+> camera:
+>     ease 1.0 zoom 1.2
 
 == statement with
     with transition
@@ -162,8 +166,8 @@ Changes the picture with a transition, such as dissolve or fade.
 
 == statement image
     image name = "file"
-Gives a picture a name.
-- name: One or more words, parted by spaces.
+Gives a picture a name. Files in Story/images have their own: "rin smile.png" is rin smile. A block of movements may stand in place of the file.
+- name: One or more words, parted by spaces. Pictures with the same first word take each other's place.
 > image rin smile = "images/rin_smile.png"
 
 == statement define
@@ -217,11 +221,21 @@ A label whose lines run before the game starts.
 
 == statement transform
     transform name(parameters):
-Names a way to place, size and move something.
+Names a way to place, size, colour and move a picture. On a screen things are placed, but do not move yet.
 - name: What to write after at.
-! Things are placed but do not move yet.
-> transform left_side:
->     xalign 0.2
+- linear, ease, easein, easeout: Goes to the values after the seconds, evenly or slower at the ends.
+- pause: Waits so many seconds. A number alone does too.
+- repeat: Starts again from the first line, for ever or so many times.
+- parallel: A block that runs beside the parallel blocks next to it.
+- block: Lines that a repeat in them repeats.
+- choice: One of the choice blocks next to each other, by chance.
+- on: What to do when it is shown, hidden or replaced: on show, on hide, on replace.
+- contains: A picture inside this one, with movements of its own.
+- function: Python code called with (transform, seconds, seconds shown), which gives the seconds until its next call.
+> transform sway:
+>     ease 0.6 rotate 8
+>     ease 0.6 rotate -8
+>     repeat
 
 == statement screen
     screen name(parameters):
@@ -1295,6 +1309,39 @@ A picture whose edges keep their size while its middle stretches.
 A plain colour.
 - color: As "#rrggbb", with two more digits for how solid it is.
 
+== type Fixed
+    Fixed(picture, ..., xysize=(width, height))
+Pictures in one box, each at its own place, the last in front.
+
+== type Composite
+    Composite((width, height), (x, y), picture, ...)
+Puts pictures together into one, each at the point before it.
+- width, height: The size of the whole, in pixels.
+> image rin sad = Composite((500, 900), (0, 0), "rin body", (180, 120), "rin mouth sad")
+
+== type Crop
+    Crop((x, y, width, height), picture)
+A part of a picture.
+
+== type At
+    At(picture, transform, ...)
+A picture with transforms around it, the last outermost.
+> image rin small = At("rin smile", sway)
+
+== type ConditionSwitch
+    ConditionSwitch("condition", picture, ...)
+The first picture whose condition is true. The conditions are Python code in quotes.
+> image window = ConditionSwitch("night", "window dark.png", "True", "window bright.png")
+
+== type ShowingSwitch
+    ShowingSwitch("name", picture, ..., None, picture)
+The first picture whose name shows at the moment. None is for when no other does.
+
+== type DynamicDisplayable
+    DynamicDisplayable(function, arguments ...)
+A picture that a function gives.
+- function: Called with (seconds shown, seconds shown, arguments ...). Gives a picture, and the seconds until it is called again or None.
+
 == type Text
     Text(text, slow, ...)
 A text as a thing to show.
@@ -1753,8 +1800,8 @@ Shakes the picture for a moment, up and down or from side to side.
 
 == value move, ease, zoomin, zoomout, zoominout, moveinright, moveinleft, moveintop, moveinbottom, moveoutright, moveoutleft, moveouttop, moveoutbottom, easeinright, easeinleft, easeintop, easeinbottom, easeoutright, easeoutleft, easeouttop, easeoutbottom
     with move
-Moves the pictures that changed to their new places.
-! The change shows at once for now.
+Moves the pictures that changed to their new places, or in from a side, or out to one. The 3D scene changes at once.
+> show rin smile at left with move
 
 == type Dissolve
     Dissolve(seconds, time_warp=function)
@@ -1812,9 +1859,68 @@ Shows pictures one after the other, with a transition between each.
 Puts transitions together: before changes the old picture and after the new one, while transition goes from one to the other.
 
 == type MoveTransition
-    MoveTransition(seconds)
+    MoveTransition(seconds, enter=None, leave=None, time_warp=function)
 Moves the pictures that changed to their new places.
-! The change shows at once for now.
+- seconds: How long it takes.
+- enter: The transform a new picture comes from, such as offscreenleft.
+- leave: The transform one that is gone goes to.
+- time_warp: How the time passes.
+> define slow_move = MoveTransition(2.0, enter=offscreenright)
+
+== value left, right, center, truecenter, top, topleft, topright, offscreenleft, offscreenright, reset, default
+    at left
+Where a picture stands. left, right and center are at the bottom of the screen, truecenter is in the middle. reset puts everything back, and default is where a picture is that has no place.
+> show rin smile at right
+
+== type SnowBlossom
+    SnowBlossom(picture, count=10, border=50, xspeed=(20, 50), yspeed=(100, 200), start=0, fast=False, horizontal=False)
+Many of one picture that fall: snow, petals or rain.
+- picture: The picture of one.
+- count: How many there are.
+- border: Pixels past the edge where they start and end.
+- xspeed: Pixels a second to the side. Two numbers give each its own between them.
+- yspeed: Pixels a second down. Below zero they rise.
+- start: Seconds in which they start, one after the other.
+- fast: True when they are all there from the start.
+- horizontal: True when they come from the sides.
+> image petals = SnowBlossom("petal", count=30, fast=True)
+
+== type ParameterizedText
+    ParameterizedText(style="default", properties ...)
+A picture that shows the words after its name. text is one that is there already.
+> show text "Three years later" at truecenter
+
+== function renpy.show, renpy.hide, renpy.scene, renpy.image, renpy.copy_images
+    renpy.show(name, at_list=[], layer=None, what=None, zorder=None, tag=None, behind=[])
+Shows a picture, from Python. renpy.hide takes one away, renpy.scene clears a layer, and renpy.image gives a picture a name before the story starts.
+- name: The picture's name in quotes.
+- at_list: Transforms in a list.
+- what: What to show under this name.
+> $ renpy.show("rin smile", at_list=[left])
+
+== function renpy.showing, renpy.get_showing_tags, renpy.get_attributes, renpy.get_at_list, renpy.set_tag_attributes, renpy.get_zorder_list, renpy.change_zorder
+    renpy.showing(name, layer=None)
+Tells about the pictures that show: whether one does, their names, the other words of their names, their transforms and their order.
+
+== function renpy.has_image, renpy.list_images, renpy.can_show, renpy.get_available_image_tags, renpy.get_available_image_attributes, renpy.get_registered_image
+    renpy.has_image(name, exact=False)
+Tells which pictures there are.
+
+== function renpy.show_layer_at, renpy.layer_at_list, renpy.add_layer
+    renpy.show_layer_at(transforms, layer="master", reset=True)
+Does what show layer does, from Python. renpy.add_layer makes a layer before the story starts.
+
+== function renpy.displayable
+    renpy.displayable(value)
+Makes a picture of a name, a file, a colour or a picture.
+
+== function renpy.atl_warper
+    @renpy.atl_warper
+Makes a function a word for movements, beside linear and ease. It takes how far the time is, from 0 to 1, and gives how far the movement is.
+> python early:
+>     @renpy.atl_warper
+>     def jumpy(t):
+>         return 0.0 if t < 0.5 else 1.0
 
 == function renpy.transition
     renpy.transition(transition, layer=None)

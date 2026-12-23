@@ -42,7 +42,7 @@ pub fn send(output: &mut impl Write, message: &Message) -> io::Result<()> {
 pub fn serve(story: &Story, input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     let mut lines = input.lines();
     while let Some(event) = story.next_event() {
-        let waits = matches!(event, Event::Interact { .. } | Event::Saved(_));
+        let waits = matches!(event, Event::Interact { .. } | Event::Saved(_) | Event::Frame(_));
         let over = matches!(event, Event::Ended { .. } | Event::Failed { .. });
         send(&mut output, &Message::Event(event))?;
         if over {
@@ -58,7 +58,7 @@ pub fn serve(story: &Story, input: impl BufRead, mut output: impl Write) -> io::
                 // The studio is gone.
                 None => Reply::Stop,
             };
-            more = matches!(reply, Reply::Heard(_));
+            more = matches!(reply, Reply::Heard(_) | Reply::Time(_));
             story.reply(reply);
         }
     }
