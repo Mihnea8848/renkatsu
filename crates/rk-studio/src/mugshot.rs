@@ -166,14 +166,15 @@ fn shoot(
     let game = &*job.game;
     let card = rk_chara::import::Card::load(&job.card).with_context(|| format!("loading {}", job.card.display()))?;
     let mut chara = card.build(game, &Default::default())?;
+    let dressed = [clothes_state::ON; clothes_state::KINDS];
+    chara.release_strands();
     // Without the pose in the game or Starter Content, the shot keeps the
     // T pose.
     if let Ok(motion) = motion::load(game, POSE.0, POSE.1, POSE.2, None, &chara.parameters) {
         let bound = motion.bind(&motion::Skeleton::of_any(&chara.scene, chara.animator));
-        chara.release_strands();
-        chara.animate(&bound, 0.0, &[clothes_state::ON; clothes_state::KINDS]);
+        chara.animate(&bound, 0.0, &dressed);
     }
-    chara.settle_strands();
+    chara.settle_strands(&dressed);
     let draws = chara.scene.pose();
     // The face alone frames the shot; hair may reach far below it.
     let head: Vec<_> = chara

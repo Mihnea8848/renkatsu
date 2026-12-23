@@ -14,6 +14,7 @@ use super::{materials, shape, wear, Install};
 use crate::build::Character;
 use crate::clothes_state::GLOVES;
 use crate::loader::{assign_weights, Loader};
+use crate::physics::Belongs;
 use crate::scene::{Instance, Part, Scene};
 use anyhow::{Context, Result};
 use rk_card::aicomi::{parts_of, AicomiCard};
@@ -167,7 +168,15 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
 
     // Hair and clothes of the outfit, rebound to every bone by name.
     let male = card.sex() == 0;
-    let mut strands = super::bone_cloth::Strands::new(&scene, &anim, male);
+    let shape = card.body_shape();
+    let slider = |i: usize| shape.get(i).copied().unwrap_or(0.5);
+    let bust = |key: &str| map_get(&card.body, key).and_then(Value::as_f64).unwrap_or(0.5) as f32;
+    let chest = super::bone_spring::Chest {
+        softness: [bust("bustSoftness"), bust("bustSoftness2")],
+        weight: bust("bustWeight"),
+        size: slider(BUST_SIZE),
+    };
+    let mut strands = super::bone_cloth::Strands::new(&scene, &game.assets, &anim, male, &chest);
     let outfit = opts.outfit.unwrap_or_else(|| card.worn_outfit());
     let mut items = materials::Items {
         eyes,
@@ -212,7 +221,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                     .hair
                     .extend(materials::HairParts::read(slot as u8, &game.assets, &hair));
                 super::hair::place_strands(&mut scene, &game.assets, &hair, part);
-                strands.read(&scene, &game.assets, &hair, None);
+                strands.read(&scene, &game.assets, &hair, Belongs::Hair, None);
                 worn.push(hair);
             }
         }
@@ -243,7 +252,8 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                     let slot = slot as u8;
                     let read = materials::Garment::read(slot, row.clone(), &game.assets, &garment);
                     items.clothes.push(read);
-                    strands.read(&scene, &game.assets, &garment, Some(&all));
+                    strands.read(&scene, &game.assets, &garment, Belongs::Clothes, Some(&all));
+                    strands.hold(usize::from(slot), row.int(key::NO_SHAKE).unwrap_or(0));
                     worn.push(garment);
                 }
             }
@@ -328,9 +338,6 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     character.finish = crate::build::Finish::ToneCurve;
     character.clothes = rig;
     character.accessories = accessories;
-    // `BodyShapeIdx`: Height and BustSize.
-    let shape = card.body_shape();
-    let slider = |i: usize| shape.get(i).copied().unwrap_or(0.5);
     character.sliders = shape::common(&shape);
     character.shaft = {
         let (world, _) = character.scene.world();
@@ -338,8 +345,8 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
         crate::better_penetration::Shaft::find(&character.scene, &world, |n| named.get(n).copied())
     };
     character.parameters = crate::motion::Parameters {
-        height: slider(0),
-        breast: slider(3),
+        height: slider(HEIGHT),
+        breast: slider(BUST_SIZE),
         options: None,
         other: None,
     };
@@ -356,6 +363,10 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     character.look_patterns = [pattern("eyesLookPtn"), pattern("neckLookPtn")];
     Ok(character)
 }
+
+/// `BodyShapeIdx`.
+const HEIGHT: usize = 0;
+const BUST_SIZE: usize = 3;
 
 /// Unity hands a shader the first texture coordinates where the mesh lacks
 /// the set it asks for: AC/eyelid reads the second set, and the eyelids'
@@ -522,7 +533,7 @@ fn accessory(
         local.scale = s;
     }
     let game = loader.game;
-    strands.read(scene, &game.assets, &inst, None);
+    strands.read(scene, &game.assets, &inst, Belongs::Accessory, None);
     super::bone_cloth::settle_lengths(scene, &game.assets, &inst);
     let item = crate::accessories::Accessory {
         slot,

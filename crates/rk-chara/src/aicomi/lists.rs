@@ -45,6 +45,9 @@ pub mod key {
     pub const HALF_UNDRESS: i32 = 108;
     /// 1 for gloves the nails are hidden under.
     pub const NAIL_HIDE: i32 = 127;
+    /// Which springs of the body a garment holds still: 1 the breasts, 2
+    /// the hips.
+    pub const NO_SHAKE: i32 = 128;
     /// 1 for a bottom a shirt's hem hangs wide over.
     pub const SKIRT_TYPE: i32 = 136;
     pub const COLOR_MASK_AB: i32 = 5;

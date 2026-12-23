@@ -70,7 +70,7 @@ fn play(
         c.animate(&bound, phase, &clothes)
     });
     chara.animate(&bound, phase, &clothes);
-    chara.settle_strands();
+    chara.settle_strands(&clothes);
     Ok(chara)
 }
 

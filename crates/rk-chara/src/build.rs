@@ -11,7 +11,7 @@ use crate::overlays::{self, kind, ClothOverlay};
 use crate::scene::{euler_deg, Image, Instance, Part, Scene, TexSlot};
 use crate::shape::{self, Rules, ShapeSet};
 use anyhow::{Context, Result};
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 use rk_card::Card;
 use rk_unityfs::UValue;
 use rk_vfs::uncensor::ColorMatch;
@@ -185,7 +185,7 @@ pub struct Character {
     pub gaze: Option<crate::gaze::EyeLook>,
     /// The neck's look (`crate::neck`).
     pub neck: Option<crate::neck::NeckLook>,
-    /// The bone chains of an AiComi character, settled after each pose.
+    /// The bone chains and springs of an AiComi character.
     pub strands: Option<crate::aicomi::Strands>,
     /// The bones the joints drive, for poses that do not carry them.
     pub helpers: Option<crate::aicomi::rig::Driven>,
@@ -3320,19 +3320,43 @@ impl Character {
         self.pose_frame(Some((motion, phase)), &[], None, states);
     }
 
-    /// Puts an AiComi character's bone chains back where their prefabs have
-    /// them, before a new pose.
+    /// Puts an AiComi character's bone chains and springs back where their
+    /// prefabs have them, before a new pose.
     pub fn release_strands(&mut self) {
         if let Some(strands) = &self.strands {
             strands.release(&mut self.scene);
         }
     }
 
-    /// Puts an AiComi character's bone chains where they come to rest in the
-    /// pose it holds.
-    pub fn settle_strands(&mut self) {
+    /// Puts them where they come to rest in the pose it holds.
+    pub fn settle_strands(&mut self, clothes: &crate::clothes_state::States) {
+        if let Some(strands) = &mut self.strands {
+            strands.settle(&mut self.scene, clothes);
+        }
+    }
+
+    /// Moves the physics with the character, with nothing to react to.
+    pub fn carry_physics(&mut self, moved: Mat4) {
+        self.physics.carry(moved);
+        if let Some(strands) = &mut self.strands {
+            strands.carry(moved);
+        }
+    }
+
+    /// The first half of a frame while a scene plays: the physics puts its
+    /// bones back for the animation to write.
+    pub fn begin_physics(&mut self) {
+        self.physics.begin_frame(&mut self.scene);
         if let Some(strands) = &self.strands {
-            strands.settle(&mut self.scene);
+            strands.begin(&mut self.scene, self.physics.held());
+        }
+    }
+
+    /// The second half: the physics moves on by `dt` seconds.
+    pub fn end_physics(&mut self, clothes: &crate::clothes_state::States, dt: f32) {
+        self.physics.end_frame(&mut self.scene, dt);
+        if let Some(strands) = &mut self.strands {
+            strands.run(&mut self.scene, clothes, self.physics.held(), dt);
         }
     }
 

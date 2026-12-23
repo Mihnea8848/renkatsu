@@ -388,7 +388,7 @@ pub fn dressed(
         neck.posed(&chara.scene);
         neck.update(&mut chara.scene, glam::Vec3::new(0.0, 1.4, 10.0), 0, 1.0);
     }
-    chara.settle_strands();
+    chara.settle_strands(&[rk_chara::clothes_state::ON; rk_chara::clothes_state::KINDS]);
     Ok(chara)
 }
 
@@ -431,7 +431,7 @@ pub fn render(a: &crate::render::Args) -> Result<()> {
             chara.release_strands();
             let on = [rk_chara::clothes_state::ON; rk_chara::clothes_state::KINDS];
             chara.animate(&bound, motion.phase(a.time, false), &on);
-            chara.settle_strands();
+            chara.settle_strands(&on);
             chara
         }
         None => posed(&install, &a.card.to_string_lossy(), Some(a.outfit))?,

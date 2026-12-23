@@ -2063,6 +2063,11 @@ impl Physics {
         !self.still.contains(&belongs)
     }
 
+    /// The kinds `hold_still` holds.
+    pub fn held(&self) -> &[Belongs] {
+        &self.still
+    }
+
     /// Holds the kinds in `still` at their rest pose. A kind that moves
     /// again starts from where its bones are, without a jump.
     pub fn hold_still(&mut self, scene: &Scene, still: &[Belongs]) {

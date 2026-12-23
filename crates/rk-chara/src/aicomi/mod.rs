@@ -9,10 +9,12 @@
 pub(crate) mod aims;
 pub mod animations;
 mod bone_cloth;
+mod bone_spring;
 pub mod build;
 pub mod create;
 pub(crate) mod face;
 mod flesh;
+mod follow;
 mod hair;
 mod koikatsu_rig;
 pub mod lights;

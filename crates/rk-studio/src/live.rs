@@ -758,7 +758,7 @@ impl Actor {
             was => Some(was.unwrap_or_default()),
         };
         if let Some(from) = from {
-            self.chara.physics.carry(world * from.inverse());
+            self.chara.carry_physics(world * from.inverse());
         }
         self.physics_at = Some(world);
         self.applied = Some(world);
@@ -1602,11 +1602,11 @@ impl Actor {
             // back, the animation writes, the physics simulates.
             let moved = self.place(world, true);
             if *simulate {
-                self.chara.physics.begin_frame(&mut self.chara.scene);
+                self.chara.begin_physics();
             }
             self.pose_frame(phase, &states, clock.dt);
             if *simulate {
-                self.chara.physics.end_frame(&mut self.chara.scene, clock.dt);
+                self.chara.end_physics(&states, clock.dt);
             }
             self.phase = phase;
             self.cloth_owed = 0;
@@ -1688,9 +1688,8 @@ impl Actor {
                 );
             }
         }
-        // While a scene plays the chains keep the shape they settled in.
         if *simulate {
-            self.chara.settle_strands();
+            self.chara.settle_strands(&states);
         }
         self.cloth_owed = if lazy { rk_chara::physics::SETTLE_FRAMES } else { 0 };
         self.settle_cloth(CLOTH_FRAMES);
@@ -5004,7 +5003,8 @@ impl Live {
         let fk = rk_chara::bone_info::on_character(fk_table(game), &chara.scene, chara.animator, chara.top, !male);
         hand_lists(game);
         let rest = chara.scene.nodes.iter().map(|n| n.local).collect();
-        chara.settle_strands();
+        chara.release_strands();
+        chara.settle_strands(&[rk_chara::clothes_state::ON; rk_chara::clothes_state::KINDS]);
         let (min, max) = bounds(&chara.scene.pose());
         let home = Camera::frame(min, max, 16.0 / 9.0, 0.0);
         // Fingers push vaginas, this character's own and others'.
@@ -5999,6 +5999,75 @@ mod tests {
         if let Some(mut live) = st.live.take() {
             live.release();
         }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Hair and chest swing when a playing scene pushes the character, and
+    /// the Play menu's switches hold them still.
+    #[test]
+    fn a_pushed_character_swings_unless_held() {
+        use rk_chara::physics::Belongs;
+        let Ok(install) = rk_chara::aicomi::shared() else {
+            eprintln!("no AiComi here; skipped");
+            return;
+        };
+        let card = install
+            .text("custom/presets_f_00.unity3d", "ill_Default_Female")
+            .unwrap();
+        let home = std::env::temp_dir().join(format!("rk-push-{}", std::process::id()));
+        let Some((mut st, mut live)) = playing(&home, &[("Her".to_owned(), card.to_vec())], &[]) else {
+            return;
+        };
+        let id = live.actors[0].id;
+        let around = |live: &Live, middle: &str, name: &str| {
+            let chara = &live.actors[0].chara;
+            let middle = chara.scene.find(chara.top, middle).unwrap();
+            let back = chara.scene.world_of(middle).inverse();
+            let nodes = chara.scene.subtree(chara.top).into_iter();
+            nodes
+                .filter(|&n| chara.scene.nodes[n].name.starts_with(name))
+                .map(|n| back.transform_point3(chara.scene.world_of(n).w_axis.truncate()))
+                .collect::<Vec<_>>()
+        };
+        let parts = [("cf_j_head", "cf_J_hair"), ("cf_j_spine03", "cf_j_bust01")];
+        let mut swing = |live: &mut Live, still: &[Belongs], settled: &[Vec<glam::Vec3>; 2]| {
+            live.hold_physics_still(still);
+            let mut most = [0.0f32; 2];
+            for frame in 0..60 {
+                let push = 0.05 * (frame as f32 * 0.15).sin();
+                st.doc.move_now(id, [push, 0.0, 0.0]);
+                let clock = Clock {
+                    was: Playback::Playing,
+                    now: Playback::Playing,
+                    dt: 1.0 / 60.0,
+                    time: 0.3,
+                    solo: None,
+                };
+                live.follow(
+                    st.doc.scene(),
+                    &st.project,
+                    &mut st.games,
+                    &mut st.jobs,
+                    clock,
+                    &mut st.log,
+                );
+                for (most, ((middle, name), start)) in most.iter_mut().zip(parts.iter().zip(settled)) {
+                    let now = around(live, middle, name);
+                    *most = now.iter().zip(start).map(|(a, b)| a.distance(*b)).fold(*most, f32::max);
+                }
+            }
+            most
+        };
+        // Two frames of the scene ran before, with nothing to move her.
+        let settled = parts.map(|(middle, name)| around(&live, middle, name));
+        let [hair, chest] = swing(&mut live, &[], &settled);
+        assert!(hair > 0.005 && hair < 0.3, "{hair}");
+        assert!(chest > 0.001 && chest < 0.05, "{chest}");
+        let [hair, chest] = swing(&mut live, &[Belongs::Hair], &settled);
+        assert!(hair < 2e-3 && chest > 0.001, "{hair} {chest}");
+        let [_, chest] = swing(&mut live, &[Belongs::Body], &settled);
+        assert!(chest < 1e-3, "{chest}");
+        live.release();
         let _ = std::fs::remove_dir_all(&home);
     }
 
