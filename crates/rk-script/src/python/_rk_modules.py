@@ -119,6 +119,9 @@ def _python_in(folder):
 
 _finder = _Finder()
 
+# The modules are the whole process's, and two stories may start at once.
+_changing = threading.Lock()
+
 
 def set_project(root):
     """The project of this thread's story, whose files load anew. Tells
@@ -128,14 +131,14 @@ def set_project(root):
     sys.dont_write_bytecode = True
 
     root = os.path.abspath(root) if root else None
-    for name in _loaded:
-        sys.modules.pop(name, None)
-    _loaded.clear()
-    importlib.invalidate_caches()
-
+    with _changing:
+        for name in tuple(_loaded):
+            sys.modules.pop(name, None)
+        _loaded.clear()
+        importlib.invalidate_caches()
+        if _finder not in sys.meta_path:
+            sys.meta_path.insert(0, _finder)
     _current.root = root
-    if _finder not in sys.meta_path:
-        sys.meta_path.insert(0, _finder)
 
     if root is None or not os.path.isdir(os.path.join(root, "Scripts")):
         return [ ]
