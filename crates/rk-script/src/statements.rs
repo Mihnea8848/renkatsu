@@ -19,7 +19,7 @@
 //! and run by runtime/own.rs.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::ast::{Loc, Value};
 use crate::lexer::Lexer;
@@ -133,6 +133,7 @@ impl Trie {
 pub struct Registry {
     trie: Trie,
     own: Arc<[OwnStatement]>,
+    python: bool,
 }
 
 impl Registry {
@@ -150,6 +151,28 @@ impl Registry {
         let mut r = Registry::renpy();
         crate::renkatsu::add_statements(&mut r);
         r
+    }
+
+    /// For a text that is Python alone, which has no statements of scripts.
+    pub fn python() -> &'static Registry {
+        static PYTHON: OnceLock<Registry> = OnceLock::new();
+        PYTHON.get_or_init(|| Registry {
+            python: true,
+            ..Registry::default()
+        })
+    }
+
+    pub fn is_python(&self) -> bool {
+        self.python
+    }
+
+    /// What a file of a project is read with: these, unless it is Python.
+    pub fn of(&self, file: &str) -> &Registry {
+        if crate::is_python(file) {
+            Registry::python()
+        } else {
+            self
+        }
     }
 
     /// Adds a statement built into the parser.

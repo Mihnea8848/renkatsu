@@ -11,7 +11,7 @@ use egui::text::{LayoutJob, TextFormat};
 use egui::{Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use rk_script::reference::{Entry, Kind};
-use rk_script::{topic, About, Fix, Given, Gives, Item, Offered, Registry, Token};
+use rk_script::{topic, About, Fix, Given, Gives, Item, Offered, Registry, Space, Token};
 
 use super::look::{snippet, Style};
 use super::problems::Mark;
@@ -215,12 +215,13 @@ pub fn kind(gives: Gives) -> (&'static str, &'static str, Token) {
         Gives::Image => (icon::IMAGE, "Picture", Token::Image),
         Gives::Statement => (icon::TERMINAL, "Statement", Token::Keyword),
         Gives::Actor => (icon::PERSON, "Actor", Token::Speaker),
+        Gives::Module => (icon::FILE_PY, "Python file", Token::Type),
     }
 }
 
 fn from_given(given: &Given) -> Card {
     let (glyph, kind, token) = kind(given.gives);
-    let python = matches!(given.gives, Gives::Function | Gives::Class);
+    let python = matches!(given.gives, Gives::Function | Gives::Class) || rk_script::is_python(&given.file);
     Card {
         glyph,
         kind,
@@ -321,7 +322,8 @@ fn quoted<'a>(code: &'a str, before: &str) -> Option<&'a str> {
 /// What there is to tell about the byte `at` of a text, and the bytes it
 /// is about.
 pub fn card(st: &mut State, text: &str, at: usize) -> Option<(Range<usize>, Card)> {
-    let topic = topic(text, at, &st.story.registry)?;
+    let rel = st.story.open.clone().unwrap_or_default();
+    let topic = topic(text, at, st.story.registry.of(&rel))?;
     let span = topic.span.start as usize..topic.span.end as usize;
     let given = |name: &str, gives: &[Gives]| {
         let all = st.story.checked.given.iter();
@@ -338,8 +340,20 @@ pub fn card(st: &mut State, text: &str, at: usize) -> Option<(Range<usize>, Card
             None => from_given(given(&topic.name, &[Gives::Image])?),
         },
         About::Name => {
-            if let Some(card) = local(st, text, at) {
+            if let Some(card) = local(st, &rel, text, at) {
                 return Some((span, card));
+            }
+            let checked = &st.story.checked;
+            let key = checked.names.at(&rel, text, at, &st.story.registry).map(|n| n.key);
+            let module = key.as_ref().filter(|k| k.space == Space::Module);
+            if let Some(key) = module {
+                let own = checked.given.iter().find(|g| g.key == *key);
+                return own.map(|own| (span, with_picture(st, own)));
+            }
+            // The story's names are not known by themselves in Python files.
+            let apart = key.is_some_and(|k| k.scope.is_some_and(|s| s.starts_with("module ")));
+            if apart {
+                return topic.entry.map(|entry| (span, from_entry(entry, topic.part)));
             }
             // Of `points.total`, what is known is `points`.
             let owner = topic.name.split('.').next().unwrap_or_default();
@@ -361,17 +375,17 @@ pub fn card(st: &mut State, text: &str, at: usize) -> Option<(Range<usize>, Card
 }
 
 /// A name that only a function or a screen knows.
-fn local(st: &State, text: &str, at: usize) -> Option<Card> {
+fn local(st: &State, rel: &str, text: &str, at: usize) -> Option<Card> {
     let registry = &st.story.registry;
-    let names = rk_script::Names::read([("", text)], registry);
-    let key = &names.in_file("", at)?.key;
-    let scope = key.scope.as_deref().filter(|_| key.space == rk_script::Space::Code)?;
+    let names = rk_script::Names::read([(rel, text)], registry);
+    let key = &names.in_file(rel, at)?.key;
+    let scope = key.scope.as_deref().filter(|_| key.space == Space::Code)?;
     let (_, span) = names.given(key)?;
     let start = text[..span.start as usize].rfind('\n').map_or(0, |n| n + 1);
     let code = text[start..].split('\n').next().unwrap_or_default().trim();
     let owner = match scope.split_once(' ') {
         Some((_, name)) => name,
-        None => scope.trim_start_matches('.'),
+        None => scope.rsplit('.').next().unwrap_or(scope),
     };
     Some(Card {
         glyph: icon::BRACKETS_CURLY,
@@ -388,7 +402,8 @@ fn local(st: &State, text: &str, at: usize) -> Option<Card> {
 pub fn line_card(st: &State, text: &str, at: usize) -> Option<Card> {
     let start = text[..at].rfind('\n').map_or(0, |n| n + 1);
     let first = start + text[start..].len() - text[start..].trim_start_matches(' ').len();
-    let topic = topic(text, first, &st.story.registry)?;
+    let rel = st.story.open.as_deref().unwrap_or_default();
+    let topic = topic(text, first, st.story.registry.of(rel))?;
     Some(from_entry(topic.entry?, None))
 }
 

@@ -202,6 +202,13 @@ pub fn project_sources(project: &Path) -> io::Result<Vec<(String, String)>> {
 /// The project's Python files that add statements to the script language, by
 /// name in the project, with their text.
 pub fn own_statement_files(project: &Path) -> Vec<(String, String)> {
+    let mut files = python_files(project);
+    files.retain(|(_, text)| text.contains(crate::own::REGISTER));
+    files
+}
+
+/// The project's own Python files, by name in the project, with their text.
+pub fn python_files(project: &Path) -> Vec<(String, String)> {
     fn walk(dir: &Path, name: &str, out: &mut Vec<(String, String)>) {
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let named = format!("{name}/{}", entry.file_name().to_string_lossy());
@@ -212,10 +219,7 @@ pub fn own_statement_files(project: &Path) -> Vec<(String, String)> {
                     walk(&path, &named, out);
                 }
             } else if named.ends_with(".py") {
-                let text = std::fs::read_to_string(&path).unwrap_or_default();
-                if text.contains(crate::own::REGISTER) {
-                    out.push((named, text));
-                }
+                out.push((named, std::fs::read_to_string(&path).unwrap_or_default()));
             }
         }
     }

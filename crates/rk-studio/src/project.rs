@@ -58,6 +58,8 @@ pub const SCENES: &str = "Scenes";
 pub const SOUNDS: &str = crate::scene_sound::SOUNDS;
 /// The story's scripts.
 pub const STORY: &str = "Story";
+/// The project's own Python files, which the story can import.
+pub const SCRIPTS: &str = "Scripts";
 /// The extension of a scene file.
 pub const SCENE_EXTENSION: &str = "rkscene";
 /// The extension scenes had before they had one of their own.
@@ -67,7 +69,7 @@ pub(crate) const MODS: &str = "Mods";
 pub const OLD_LINK: &str = "rkpose";
 /// Folders every project has, as the Content browser shows them: the ones
 /// in use and the ones kept for later.
-pub const FOLDERS: [&str; 11] = [
+pub const FOLDERS: [&str; 12] = [
     CHARACTERS,
     OUTFITS,
     ANIMATIONS,
@@ -77,6 +79,7 @@ pub const FOLDERS: [&str; 11] = [
     "Items",
     SCENES,
     STORY,
+    SCRIPTS,
     "Renders",
     MODS,
 ];

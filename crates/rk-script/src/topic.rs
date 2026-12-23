@@ -132,12 +132,15 @@ pub fn topic(source: &str, at: usize, registry: &Registry) -> Option<Topic> {
     let line = &source[start..end];
     let above = above(source, start);
     let under = |words: &[&str]| above.iter().any(|l| words.contains(&first_word(l)));
-    let in_screen = under(&["screen"]);
+    let python = registry.is_python();
+    let in_screen = !python && under(&["screen"]);
     // Read from the nearest line that is under nothing: what a line is
     // depends on the lines it is under.
     let top = above
         .last()
         .map_or(start, |l| l.as_ptr() as usize - source.as_ptr() as usize);
+    // What a Python file says at its start may be long.
+    let top = if python { 0 } else { top };
     let spans = highlight(&source[top..end], registry);
     let inside = |s: &Span| top + (s.start as usize) <= at && at < top + s.end as usize;
     let piece = spans.iter().find(|(s, _)| inside(s));
@@ -229,7 +232,7 @@ pub fn topic(source: &str, at: usize, registry: &Registry) -> Option<Topic> {
         }
         return named(span, About::Name, name);
     }
-    if under(&["python", "init"]) && above.iter().any(|l| l.contains("python")) {
+    if python || under(&["python", "init"]) && above.iter().any(|l| l.contains("python")) {
         return named(span, About::Name, name);
     }
 

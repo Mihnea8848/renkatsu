@@ -505,7 +505,9 @@ impl Find {
         let mut changed = BTreeMap::new();
         for (file, text) in &texts {
             let uses = names.uses(named).filter(|u| u.0 == file);
-            let spans: Vec<Range<usize>> = uses.map(|(_, s)| s.start as usize..s.end as usize).collect();
+            let uses = uses.map(|(_, s)| s.start as usize..s.end as usize);
+            // One that Python imports under another name keeps that.
+            let spans: Vec<Range<usize>> = uses.filter(|s| text[s.clone()] == *own).collect();
             if spans.is_empty() {
                 continue;
             }

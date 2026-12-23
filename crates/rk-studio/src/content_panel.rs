@@ -39,8 +39,18 @@ fn folder_kind(top: &str) -> (Kind, &'static str) {
         "Items" => (Kind::Item, "Not available yet"),
         project::SCENES => (Kind::Scene, "This folder is empty"),
         project::STORY => (Kind::Script, "This project has no scripts yet"),
+        project::SCRIPTS => (Kind::Script, "This project has no Python files yet"),
         "Renders" => (Kind::Camera, "This project has no renders yet"),
         _ => (Kind::Folder, "This project has no mods yet"),
+    }
+}
+
+/// What makes a script in a folder is called.
+fn new_script(folder: &str) -> &'static str {
+    if content::top(folder) == project::SCRIPTS {
+        "New Python file"
+    } else {
+        "New script"
     }
 }
 
@@ -119,8 +129,8 @@ fn import_items(ui: &mut Ui, k: &Look, folder: &str, asks: &mut Asks) {
             }
             ui.separator();
         }
-        project::STORY => {
-            if widgets::menu_item(ui, k, icon::PLUS, "New script", "", true) {
+        project::STORY | project::SCRIPTS => {
+            if widgets::menu_item(ui, k, icon::PLUS, new_script(folder), "", true) {
                 asks.open = Some(folder.to_owned());
                 asks.file(FileOp::NewScript(folder.to_owned()));
             }
@@ -261,8 +271,9 @@ fn file_menu(ui: &mut Ui, k: &Look, st: &State, rel: &str, asks: &mut Asks) {
                 asks.commands.push(Command::OpenScene(rel.to_owned()));
             }
         }
-        project::STORY
-            if crate::editor::is_script(rel) && widgets::menu_item(ui, k, icon::FOLDER_OPEN, "Open", "", true) =>
+        project::STORY | project::SCRIPTS
+            if (crate::editor::is_script(rel) || crate::editor::is_python(rel))
+                && widgets::menu_item(ui, k, icon::FOLDER_OPEN, "Open", "", true) =>
         {
             asks.commands.push(Command::OpenScript(rel.to_owned()));
         }
@@ -489,7 +500,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
             project::SCENES if flat_button(ui, k, Some(icon::PLUS), "New scene", false, false).clicked() => {
                 asks.file(FileOp::NewScene(open.clone()));
             }
-            project::STORY if flat_button(ui, k, Some(icon::PLUS), "New script", false, false).clicked() => {
+            project::STORY | project::SCRIPTS
+                if flat_button(ui, k, Some(icon::PLUS), new_script(&open), false, false).clicked() =>
+            {
                 asks.file(FileOp::NewScript(open.clone()));
             }
             project::SOUNDS => {
@@ -1494,6 +1507,8 @@ fn files(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, kind: Ki
             Kind::Pose.glyph()
         } else if crate::editor::is_script(rel) {
             Kind::Script.glyph()
+        } else if crate::editor::is_python(rel) {
+            icon::FILE_PY
         } else if crate::scene_sound::is_sound_file(rel) {
             icon::WAVEFORM
         } else {
@@ -1503,9 +1518,12 @@ fn files(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, kind: Ki
         // does; other files by their file name and size.
         let pose = is_pose(rel);
         let scene = content::top(rel) == project::SCENES && project::is_scene_file(Path::new(rel));
-        let script = crate::editor::is_script(rel);
+        let python = crate::editor::is_python(rel);
+        let script = crate::editor::is_script(rel) || python;
         let caption = if pose {
             "Pose".to_owned()
+        } else if python {
+            "Python".to_owned()
         } else if script {
             "Script".to_owned()
         } else if scene {

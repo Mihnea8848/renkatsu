@@ -178,7 +178,7 @@ impl Typed {
 /// Goes along with the text and its cursor.
 pub fn follow(
     ui: &Ui,
-    id: egui::Id,
+    (id, rel): (egui::Id, &str),
     file: &mut File,
     (registry, checked): (&Registry, &Checked),
     cursor: Option<CCursorRange>,
@@ -210,6 +210,7 @@ pub fn follow(
         names: &checked.names,
         project: &checked.holds,
         registry,
+        file: rel,
     };
     let count = |from: usize| at - text[from..byte].chars().count();
     let was = tips.list.take();

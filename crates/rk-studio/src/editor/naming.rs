@@ -81,9 +81,9 @@ pub fn byte(text: &str, at: usize) -> usize {
 }
 
 /// What can be done with the word at some characters.
-pub fn link(checked: &Checked, registry: &Registry, text: &str, (from, to): (usize, usize)) -> Link {
+pub fn link(checked: &Checked, registry: &Registry, (rel, text): (&str, &str), (from, to): (usize, usize)) -> Link {
     let names = &checked.names;
-    let name = names.at(text, byte(text, from), registry);
+    let name = names.at(rel, text, byte(text, from), registry);
     let key = name.as_ref().map(|n| &n.key);
     Link {
         from,
@@ -202,6 +202,7 @@ pub fn act(
 /// The parts of an outline, in the order shown.
 const KINDS: &[(&str, &[Gives])] = &[
     ("Labels", &[Gives::Label]),
+    ("Statements", &[Gives::Statement]),
     ("Characters", &[Gives::Character, Gives::Actor]),
     ("Variables", &[Gives::Variable, Gives::Constant]),
     ("Functions", &[Gives::Function, Gives::Class]),

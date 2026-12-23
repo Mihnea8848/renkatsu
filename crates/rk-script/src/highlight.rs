@@ -84,8 +84,8 @@ pub const CLAUSES: &[&str] = &[
 ];
 
 pub(crate) const PYTHON: &[&str] = &[
-    "and", "as", "assert", "class", "def", "del", "from", "global", "import", "in", "is", "lambda", "nonlocal", "not",
-    "or",
+    "and", "as", "assert", "async", "await", "class", "def", "del", "from", "global", "import", "in", "is", "lambda",
+    "nonlocal", "not", "or",
 ];
 
 /// Python's words that decide what runs next, and the statements that do.
@@ -130,6 +130,7 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
         pos: 0,
         out: Vec::new(),
         quoted: Token::String,
+        python: registry.is_python(),
     };
     // The indentation of the statement whose block is Python, or a screen.
     let mut python: Option<usize> = None;
@@ -158,7 +159,7 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
             indent,
             reads: Reads::Python,
         };
-        if python.is_some() {
+        if s.python || python.is_some() {
             rows.push(row);
             s.rest(true);
             continue;
@@ -284,6 +285,8 @@ struct Scanner<'a> {
     out: Vec<(Span, Token)>,
     /// What text in quotes is in this statement.
     quoted: Token,
+    /// All of it is Python.
+    python: bool,
 }
 
 impl Scanner<'_> {
@@ -404,7 +407,7 @@ impl Scanner<'_> {
                     }
                 }
                 '#' => self.comment(),
-                '"' | '\'' | '`' => {
+                '"' | '\'' | '`' if c != '`' || !self.python => {
                     let inside = self.quoted == Token::Dialogue && depth > 0;
                     self.string(c, if inside { Token::String } else { self.quoted });
                 }
@@ -475,6 +478,8 @@ impl Scanner<'_> {
         let triple = self.source[self.pos..].starts_with(&String::from(quote).repeat(3));
         let marks = if triple { 3 } else { 1 };
         let mut start = self.pos;
+        let lead = self.source[..start].trim_end_matches(is_word_char);
+        let formatted = self.source[lead.len()..start].contains(['f', 'F']);
         self.pos += marks;
         while let Some(c) = self.peek() {
             if c == quote && (!triple || self.source[self.pos..].starts_with(&String::from(quote).repeat(3))) {
@@ -483,7 +488,7 @@ impl Scanner<'_> {
             }
             // A quote not closed yet colours its own line, not the rest of
             // the script.
-            if c == '\n' && !triple && !self.closes(quote) {
+            if c == '\n' && !triple && (self.python || !self.closes(quote)) {
                 break;
             }
             let (token, end) = match c {
@@ -498,8 +503,8 @@ impl Scanner<'_> {
                     start = self.pos;
                     continue;
                 }
-                '{' => (Token::Tag, '}'),
-                '[' => (Token::Field, ']'),
+                '{' if formatted || !self.python => (Token::Tag, '}'),
+                '[' if !self.python => (Token::Field, ']'),
                 _ => {
                     self.next();
                     continue;

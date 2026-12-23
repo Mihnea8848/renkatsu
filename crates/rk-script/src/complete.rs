@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use crate::highlight::{rows, Reads, CLAUSES};
 use crate::index::{Given, Gives};
 use crate::lint::ProjectNames;
+use crate::modules::absolute;
 use crate::names::{locals, Names, Role, Space};
 use crate::reference::{entries, find, in_code, Entry, Kind};
 use crate::source::is_word_char;
@@ -23,6 +24,16 @@ pub struct World<'a> {
     pub names: &'a Names,
     pub project: &'a ProjectNames,
     pub registry: &'a Registry,
+    /// The file that is written.
+    pub file: &'a str,
+}
+
+impl<'a> World<'a> {
+    /// What the project's Python files give by a name of this one.
+    fn module_gives(&self, chain: &str) -> Option<&'a Given> {
+        let key = self.names.resolve(self.file, chain)?;
+        self.given.iter().find(|g| g.key == key)
+    }
 }
 
 /// What something offered is.
@@ -370,19 +381,106 @@ impl<'a> Collect<'a> {
         }
     }
 
+    /// Something the project gives, by the name it has here.
+    fn give(&mut self, i: usize, name: &str, order: u8) {
+        let g = &self.world.given[i];
+        match g.gives {
+            Gives::Function | Gives::Class => {
+                let empty = g.code.contains("()");
+                self.call(name, Offered::Given(i), "", order, empty);
+            }
+            _ => self.put(name, name.to_owned(), Offered::Given(i), "", order),
+        }
+    }
+
+    /// The names the stories give.
     fn given(&mut self, kinds: &[Gives], order: u8) {
         for (i, g) in self.world.given.iter().enumerate() {
-            if !kinds.contains(&g.gives) {
-                continue;
-            }
-            match g.gives {
-                Gives::Function | Gives::Class => {
-                    let empty = g.code.contains("()");
-                    self.call(&g.name, Offered::Given(i), "", order, empty);
-                }
-                _ => self.put(&g.name, g.name.clone(), Offered::Given(i), "", order),
+            if kinds.contains(&g.gives) && g.key.space != Space::Module {
+                self.give(i, &g.name, order);
             }
         }
+    }
+
+    /// What Python files give that has a name of its own here: in the file
+    /// itself, and where it is imported.
+    fn imported(&mut self, order: u8) {
+        let place = self.world.names.place(self.world.file);
+        let own = place.own.map(|(name, _)| format!("{name}."));
+        for (i, g) in self.world.given.iter().enumerate() {
+            if g.key.space != Space::Module {
+                continue;
+            }
+            let alone = own.as_ref().and_then(|o| g.key.name.strip_prefix(o.as_str()));
+            if let Some(name) = alone.filter(|n| !n.contains('.') && g.gives != Gives::Module) {
+                self.give(i, name, order);
+            }
+            for (name, _) in place.imported.iter().filter(|(_, key)| **key == g.key) {
+                self.give(i, name, order);
+            }
+        }
+    }
+
+    /// The project's Python files, by the names they are imported by.
+    fn modules(&mut self) {
+        for (i, g) in self.world.given.iter().enumerate() {
+            if g.gives == Gives::Module && g.file != self.world.file {
+                self.put(&g.name, g.name.clone(), Offered::Given(i), "", 0);
+            }
+        }
+        for name in ["renkatsu", "renpy", "store"] {
+            self.put(name, name.to_owned(), Offered::Word(None, None), "", 1);
+        }
+    }
+
+    /// What a module gives, and those inside it. With `calls` functions
+    /// come with their brackets.
+    fn members(&mut self, module: &str, calls: bool) {
+        for (i, g) in self.world.given.iter().enumerate() {
+            let inside = g.key.name.strip_prefix(module).and_then(|n| n.strip_prefix('.'));
+            let Some(name) = inside.filter(|n| g.key.space == Space::Module && !n.contains('.')) else {
+                continue;
+            };
+            // Those that begin with _ are its own business.
+            let order = u8::from(name.starts_with('_')) * 3;
+            if calls {
+                self.give(i, name, order);
+            } else {
+                self.put(name, name.to_owned(), Offered::Given(i), "", order);
+            }
+        }
+    }
+
+    /// What can come in a line that imports. False if `words` are no such
+    /// line.
+    fn import(&mut self, words: &[&str], text: &str) -> bool {
+        match words {
+            ["import", ..] | ["from"] => {
+                // Not a new name after `as`.
+                if words.last() != Some(&"as") {
+                    self.modules();
+                }
+            }
+            ["from", _] => self.put("import", "import ".to_owned(), Offered::Word(None, None), "", 0),
+            ["from", module, "import", ..] => {
+                let dots = text.split(module).next().unwrap_or_default().matches('.').count();
+                let own = self.world.names.place(self.world.file).own;
+                let own = own.map(|(name, m)| (name, m.package));
+                let module = absolute(dots, module, own).unwrap_or_default();
+                if words.last() == Some(&"as") {
+                } else if matches!(module.as_str(), "store" | "renpy.store") {
+                    self.given(&[Gives::Variable, Gives::Constant, Gives::Character], 0);
+                    self.given(&[Gives::Function, Gives::Class], 0);
+                    self.items.iter_mut().for_each(|i| {
+                        (i.insert, i.back) = (i.name.clone(), 0);
+                    });
+                } else {
+                    self.members(&module, false);
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn labels(&mut self, within: &str) {
@@ -487,8 +585,12 @@ impl<'a> Collect<'a> {
         for (name, owner) in own(source, at, self.world.registry) {
             self.put(&name, name.clone(), Offered::Local, &owner, 0);
         }
-        self.given(&[Gives::Variable, Gives::Constant, Gives::Character], 1);
-        self.given(&[Gives::Function, Gives::Class, Gives::Transform], 1);
+        self.imported(1);
+        // A Python file does not see the story's names by themselves.
+        if !self.world.registry.is_python() {
+            self.given(&[Gives::Variable, Gives::Constant, Gives::Character], 1);
+            self.given(&[Gives::Function, Gives::Class, Gives::Transform], 1);
+        }
         for entry in entries() {
             let order = match entry.kind {
                 Kind::Action if actions => 0,
@@ -514,6 +616,11 @@ impl<'a> Collect<'a> {
     /// What comes after `chain` and its dot.
     fn inside(&mut self, chain: &str) {
         let mut seen = BTreeSet::new();
+        let module = self.world.names.resolve(self.world.file, chain);
+        if let Some(key) = module.filter(|k| k.space == Space::Module) {
+            self.members(&key.name, true);
+            seen.extend(self.items.iter().map(|i| i.name.clone()));
+        }
         for entry in entries() {
             for name in &entry.names {
                 let Some(rest) = name.strip_prefix(chain).and_then(|r| r.strip_prefix('.')) else {
@@ -658,13 +765,20 @@ fn plain(argument: &str) -> &str {
 
 /// What the scripts give that `callee` calls.
 fn called<'a>(callee: &str, world: &World<'a>) -> Option<&'a Given> {
-    let callee = callee.strip_prefix("store.").unwrap_or(callee);
+    let plain = callee.strip_prefix("store.").unwrap_or(callee);
+    if let Some(given) = world.module_gives(callee) {
+        return (given.gives == Gives::Function).then_some(given);
+    }
+    if world.registry.is_python() && plain.len() == callee.len() {
+        return None;
+    }
+    let callee = plain;
     let fits = |g: &&Given| {
         let kind = matches!(
             g.gives,
             Gives::Function | Gives::Screen | Gives::Label | Gives::Transform
         );
-        kind && g.name == callee
+        kind && g.name == callee && g.key.space != Space::Module
     };
     world.given.iter().find(fits)
 }
@@ -745,7 +859,8 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
     let mut whole = false;
     let after = source[at..].chars().next();
     let inside = |word: &str| above.iter().any(|l| first_word(l) == word);
-    let python = reads == Some(Reads::Python)
+    let python = world.registry.is_python()
+        || reads == Some(Reads::Python)
         || above
             .iter()
             .any(|l| matches!(first_word(l), "init" | "python") && l.contains("python"));
@@ -758,7 +873,10 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
             free.then_some(open + at + c.len_utf8())
         };
         let close = String::from(quote);
-        if let Some(field) = last('[', ']').or_else(|| last('{', '}').filter(|_| cut.formatted)) {
+        if let Some(field) = last('[', ']')
+            .filter(|_| !world.registry.is_python())
+            .or_else(|| last('{', '}').filter(|_| cut.formatted))
+        {
             let end = if cut.formatted { '}' } else { ']' };
             let word = &text[field..];
             if word.contains(|c| !is_word_char(c) && c != '.') {
@@ -772,6 +890,7 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
                 for (name, owner) in own(source, at, world.registry) {
                     c.put(&name, name.clone(), Offered::Local, &owner, 0);
                 }
+                c.imported(1);
                 c.given(&[Gives::Variable, Gives::Constant, Gives::Character], 1);
             }
             for item in &mut c.items {
@@ -779,7 +898,7 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
                     item.insert.push(end);
                 }
             }
-        } else if let Some(tag) = last('{', '}') {
+        } else if let Some(tag) = last('{', '}').filter(|_| !world.registry.is_python()) {
             from = tag;
             let word = text[tag..].trim_start_matches('/');
             if word.contains(|c| !is_word_char(c)) {
@@ -846,6 +965,11 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
         if !chain.is_empty() {
             c.inside(chain);
         }
+        return offers(c.items, start + from, &text[from..], after, true, asked);
+    }
+
+    let brackets = cut.frames.iter().any(|f| !f.callee.is_empty());
+    if (python || text.starts_with('$')) && !brackets && c.import(&cut.words, text) {
         return offers(c.items, start + from, &text[from..], after, true, asked);
     }
 
@@ -1397,6 +1521,7 @@ label gate(open=True):
             names: &names,
             project: &project,
             registry: &registry,
+            file: "a",
         };
         let text = format!("{STORY}{lines}");
         let at = text.rfind('|').unwrap();
@@ -1525,6 +1650,7 @@ label gate(open=True):
             names: &names,
             project: &project,
             registry: &registry,
+            file: "a",
         };
         for (line, needed) in [
             ("jump ", true),
@@ -1675,6 +1801,7 @@ label gate(open=True):
             names: &names,
             project: &project,
             registry: &registry,
+            file: "a",
         };
         let told = |line: &str| {
             let s = signature(line, line.len(), &world)?;
@@ -1712,6 +1839,7 @@ label gate(open=True):
             names: &names,
             project: &project,
             registry: &registry,
+            file: "a",
         };
         let odd = "label é:\n    é \"ü [é {ß\" 'a\n    $ é(ü, f'{é.\n\n    scene é ü with (\n  \"\"\"a\n b {/";
         for text in [STORY, odd] {

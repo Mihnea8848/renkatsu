@@ -33,7 +33,7 @@ use rk_script::{Registry, Script};
 use crate::content;
 use crate::kinds::Kind;
 use crate::panels::toolbar;
-use crate::project::{Project, STORY};
+use crate::project::{Project, SCRIPTS, STORY};
 use crate::state::{Look, State};
 use crate::timeline::time::Press;
 use crate::widgets::{self, bar_divider, flat_button, glyph, icon_button};
@@ -64,6 +64,12 @@ pub fn is_script(rel: &str) -> bool {
     known && content::top(rel) == STORY
 }
 
+/// Whether a file of the project is a Python file that its story can
+/// import.
+pub fn is_python(rel: &str) -> bool {
+    rk_script::is_python(rel) && matches!(content::top(rel), STORY | SCRIPTS)
+}
+
 /// The project's story files, by name.
 fn scripts(project: &Project) -> Vec<String> {
     let mut folders = vec![STORY.to_owned()];
@@ -72,14 +78,38 @@ fn scripts(project: &Project) -> Vec<String> {
     files.filter(|f| is_script(f)).collect()
 }
 
-/// Makes a story file in a folder of the story, and gives its place. The
-/// first one of a story holds its start.
+/// The project's own Python files, by name, without the packages from
+/// elsewhere.
+fn python_files(project: &Project) -> Vec<String> {
+    let mut folders = Vec::new();
+    for top in [SCRIPTS, STORY] {
+        folders.push(top.to_owned());
+        folders.extend(content::folders(project, top));
+    }
+    folders.retain(|f| !f.starts_with("Scripts/python-packages"));
+    let files = folders.iter().flat_map(|f| content::files(project, f));
+    files.filter(|f| is_python(f)).collect()
+}
+
+/// Makes a story file in a folder of the story, or a Python file in one of
+/// the scripts, and gives its place. The first one of a story holds its
+/// start.
 pub fn create(project: &Project, folder: &str) -> Result<String> {
-    if content::top(folder) != STORY {
+    if !matches!(content::top(folder), STORY | SCRIPTS) {
         bail!("{folder} is not a folder of the story");
     }
     let dir = project.root.join(folder);
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    if content::top(folder) == SCRIPTS {
+        // A name with a space can not be imported.
+        let mut names = (2..).map(|n| format!("module_{n}.py"));
+        let mut leaf = "module.py".to_owned();
+        while dir.join(&leaf).exists() {
+            leaf = names.next().unwrap_or_default();
+        }
+        std::fs::write(dir.join(&leaf), "").with_context(|| format!("writing {leaf}"))?;
+        return Ok(format!("{folder}/{leaf}"));
+    }
     let text = if scripts(project).is_empty() {
         "label start:\n    \"The story starts here.\"\n    return\n"
     } else {
@@ -382,9 +412,10 @@ impl Story {
         marks
     }
 
-    /// The mistakes in the Python of a script that is about to play.
-    pub fn unreadable(&self, script: &Script) -> Vec<rk_script::Diagnostic> {
-        self.python.all(script)
+    /// The mistakes in the Python of a story that is about to play, and of
+    /// its Python `files`.
+    pub fn unreadable(&self, script: &Script, files: &[(String, String)]) -> Vec<rk_script::Diagnostic> {
+        self.python.all(script, files)
     }
 
     /// Checks all the scripts and waits for it.
@@ -569,8 +600,9 @@ fn start_of(text: &str, line: usize) -> usize {
 
 pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     if st.story.open.is_none() && !st.project.is_none() {
-        if let Some(first) = scripts(&st.project).first() {
-            if let Err(e) = st.story.open(&st.project, first) {
+        let all = scripts(&st.project).into_iter().chain(python_files(&st.project));
+        if let Some(first) = { all }.next() {
+            if let Err(e) = st.story.open(&st.project, &first) {
                 st.log.error(format!("{e:#}"));
             }
         }
@@ -859,9 +891,17 @@ fn tools(
     next: &mut Option<String>,
 ) -> Option<(String, u32)> {
     let name = content::leaf(rel);
-    let button = flat_button(ui, k, Some(Kind::Script.glyph()), name, true, false);
+    let python = rk_script::is_python(rel);
+    let picture = if python { icon::FILE_PY } else { Kind::Script.glyph() };
+    let button = flat_button(ui, k, Some(picture), name, true, false);
     egui::Popup::menu(&button).show(|ui| {
-        for other in scripts(&st.project) {
+        let stories = scripts(&st.project);
+        let count = stories.len();
+        let all = stories.into_iter().chain(python_files(&st.project));
+        for (i, other) in all.enumerate() {
+            if i == count {
+                ui.separator();
+            }
             // Its place inside the story.
             let short = other.strip_prefix("Story/").unwrap_or(&other);
             let dot = match st.story.files.get(&other) {
@@ -874,12 +914,20 @@ fn tools(
             }
         }
         ui.separator();
-        if widgets::menu_item(ui, k, icon::PLUS, "New script", "", true) {
-            match create(&st.project, content::parent(rel)) {
-                Ok(new) => *next = Some(new),
-                Err(e) => st.log.error(format!("{e:#}")),
+        // Beside this one, if it is of the same kind.
+        let folder = |top: &'static str| {
+            Some(content::parent(rel))
+                .filter(|_| content::top(rel) == top)
+                .unwrap_or(top)
+        };
+        for (text, folder) in [("New script", folder(STORY)), ("New Python file", folder(SCRIPTS))] {
+            if widgets::menu_item(ui, k, icon::PLUS, text, "", true) {
+                match create(&st.project, folder) {
+                    Ok(new) => *next = Some(new),
+                    Err(e) => st.log.error(format!("{e:#}")),
+                }
+                st.refresh_content();
             }
-            st.refresh_content();
         }
     });
     if file.unsaved() {
@@ -890,10 +938,14 @@ fn tools(
     bar_divider(ui, k);
     let mut chosen = None;
     if !st.story.checked.given.is_empty() {
-        // The label the cursor is in.
+        // The label the cursor is in, or the function or class.
         let line = file.line as u32 + 1;
         let labels = st.story.checked.given.iter();
-        let labels = labels.filter(|g| g.file == rel && g.gives == rk_script::Gives::Label);
+        let labels = labels.filter(|g| match g.gives {
+            _ if g.file != rel => false,
+            rk_script::Gives::Function | rk_script::Gives::Class => python,
+            gives => gives == rk_script::Gives::Label,
+        });
         let label = labels.filter(|g| g.line <= line).max_by_key(|g| g.line);
         let label = label.map_or_else(String::new, |g| g.name.clone());
         let button = flat_button(ui, k, Some(icon::LIST_BULLETS), &label, true, false);
@@ -1019,6 +1071,8 @@ fn write(
     known: &Known<'_>,
 ) -> (f32, Option<(String, u32)>) {
     let t = &k.t;
+    // What the text is read with.
+    let language = registry.of(rel);
     let body = ui.available_rect_before_wrap();
     let id = text_id(rel);
     // The keyboard stays with the search while it goes through the text.
@@ -1051,7 +1105,7 @@ fn write(
     }
     let mut changed = suggest::keys(ui, id, rel, file);
     let typed = suggest::Typed::read(ui);
-    changed |= keys::keys(ui, id, file, registry);
+    changed |= keys::keys(ui, id, file, language);
     explain(ui, id, file);
     if let Some(what) = naming::keys(ui, rel) {
         file.asked = Some((naming::cursor(ui, rel), what));
@@ -1110,7 +1164,7 @@ fn write(
         let whole = ui.available_rect_before_wrap();
         let laid = &mut file.laid;
         let mut layouter =
-            |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| laid.get(ui, text.as_str(), registry, style, width);
+            |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| laid.get(ui, text.as_str(), language, style, width);
         let mut inner = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(
             Pos2::new(whole.left() + gutter, whole.top() + 6.0),
             Pos2::new(whole.right() - 12.0, whole.bottom()),
@@ -1160,8 +1214,8 @@ fn write(
                 ui.scroll_to_rect(at.expand2(Vec2::new(0.0, 6.0)), None);
             }
         }
-        let read = (registry, known.checked);
-        suggest::follow(ui, id, file, read, cursor, changed, &typed);
+        let read = (language, known.checked);
+        suggest::follow(ui, (id, rel), file, read, cursor, changed, &typed);
         anchors = Some(Anchors::of(file, &out.galley, out.galley_pos));
         let clip = ui.clip_rect();
         let p = ui.painter();
@@ -1353,7 +1407,7 @@ fn write(
         }
         if let Some(word) = under_pointer.filter(|_| held || pressed) {
             if file.link.is_none_or(|l| (l.from, l.to) != word) || pressed {
-                file.link = Some(naming::link(known.checked, registry, &file.text, word));
+                file.link = Some(naming::link(known.checked, registry, (rel, &file.text), word));
                 ui.ctx().request_repaint();
             }
         } else if pressed {
@@ -1370,8 +1424,10 @@ fn write(
         }
         let link = file.link;
         out.response.context_menu(|ui| {
-            file.play |= widgets::menu_item(ui, k, icon::PLAY, "Play from this line", &known.play, true);
-            ui.separator();
+            if !language.is_python() {
+                file.play |= widgets::menu_item(ui, k, icon::PLAY, "Play from this line", &known.play, true);
+                ui.separator();
+            }
             if let (Some(what), Some(link)) = (naming::menu(ui, k, link), link) {
                 file.asked = Some((link.from, what));
             }
@@ -1728,6 +1784,7 @@ mod tests {
             names: &checked.names,
             project: &checked.holds,
             registry: &registry,
+            file: "",
         };
         for end in ["    jump l1", "    r h", "    $ store.l", "    $ f(l"] {
             let text = format!("{text}{end}");
@@ -2229,7 +2286,7 @@ mod tests {
         let rel = "Story/a.rks";
         let script = Script::load([(rel, text)], &Registry::renkatsu());
         st.story.check(&st.project.clone());
-        st.story.begins(&script);
+        st.story.begins(&script, Vec::new());
         st.story.plays_at(Some((rel.to_owned(), 2)));
         let line = |st: &State, text: &str| st.story.playing.line(rel, text);
         assert_eq!(line(&st, text), Some(Some(1)));
@@ -2259,6 +2316,82 @@ mod tests {
         };
         assert_eq!(st.story.breaks(&elsewhere), None);
         std::fs::remove_dir_all(&st.project.root).unwrap();
+    }
+
+    #[test]
+    fn python_files_are_part_of_the_story() {
+        let story = "init python:\n    import quests\nlabel start:\n    $ quests.begin(\"Cat\")\n    $ quests.stop()\n";
+        let code = "def begin(title):\n    return title.nothing\n";
+        let (ctx, mut st) = writing("python", story, story.find("begin(").unwrap());
+        let k = look();
+        let rel = "Scripts/module.py";
+        let project = st.project.clone();
+        assert_eq!(create(&project, SCRIPTS).unwrap(), rel);
+        assert_eq!(create(&project, SCRIPTS).unwrap(), "Scripts/module_2.py");
+        std::fs::remove_file(project.root.join("Scripts/module_2.py")).unwrap();
+        std::fs::rename(project.root.join(rel), project.root.join("Scripts/quests.py")).unwrap();
+        let rel = "Scripts/quests.py";
+        std::fs::write(project.root.join(rel), code.replace("begin", "start")).unwrap();
+        assert!(is_python(rel) && !is_script(rel) && !is_python("Mods/a.py"));
+        assert_eq!(python_files(&project), [rel]);
+
+        // As it is in the editor, not as it is saved.
+        st.story.open(&project, rel).unwrap();
+        st.story.files.get_mut(rel).unwrap().text = code.to_owned();
+        st.story.open(&project, "Story/a.rks").unwrap();
+        st.story.check(&project);
+        let told = |st: &State| -> Vec<(String, u32, String)> {
+            let all = st.story.problems();
+            all.map(|(rel, d)| (rel.to_owned(), d.line, d.message.clone()))
+                .collect()
+        };
+        let missing = (
+            "Story/a.rks".to_owned(),
+            5,
+            "'stop' is not in Scripts/quests.py.".to_owned(),
+        );
+        assert_eq!(told(&st), std::slice::from_ref(&missing));
+
+        // From the story to the function and back to where it is used.
+        panel(
+            &ctx,
+            &k,
+            &mut st,
+            vec![vec![], key(Key::F12, Modifiers::NONE), vec![], vec![]],
+        );
+        assert_eq!(st.story.shown(), Some(rel));
+        let id = text_id(rel);
+        let cursor = TextEditState::load(&ctx, id).unwrap().cursor.char_range().unwrap();
+        let [from, to] = cursor.sorted_cursors();
+        assert_eq!((from.index.0, to.index.0), (4, 9));
+        assert!(st.story.begin_here().is_none());
+
+        // What stops a game there is shown at its line.
+        let script = Script::load([("Story/a.rks", story)], &Registry::renkatsu());
+        st.story
+            .begins(&script, vec![(rel.to_owned(), code.replace('\n', "\r\n"))]);
+        let error = rk_script::PyFailure {
+            file: rel.to_owned(),
+            line: 2,
+            message: "AttributeError: 'str' object has no attribute 'nothing'".to_owned(),
+            traceback: String::new(),
+        };
+        assert_eq!(st.story.breaks(&error), Some((rel.to_owned(), 2)));
+        let marks = st.story.marks(rel, code);
+        let from = code.find("nothing").unwrap();
+        assert_eq!((marks.len(), marks[0].line, marks[0].from), (1, 1, from));
+
+        // A name that no story can write.
+        std::fs::write(project.root.join("Scripts/my code.py"), "a = 1\n").unwrap();
+        st.story.playing.broke = None;
+        st.story.check(&project);
+        let told = told(&st);
+        assert_eq!(
+            (told.len(), told[0].0.as_str(), told[0].1),
+            (2, "Scripts/my code.py", 1)
+        );
+        assert_eq!(told[1], missing);
+        std::fs::remove_dir_all(&project.root).unwrap();
     }
 
     #[test]

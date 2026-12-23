@@ -395,10 +395,11 @@ fn read(st: &mut State) -> Option<Script> {
     }
     let script = Script::load(sources, &rk_script::Registry::renkatsu());
     // The studio has looked at it before it opened this window.
-    let readable = script.diagnostics.is_empty() && (st.own_window || st.story.unreadable(&script).is_empty());
+    let python = rk_script::remote::python_files(&st.project.root);
+    let readable = script.diagnostics.is_empty() && (st.own_window || st.story.unreadable(&script, &python).is_empty());
     if readable {
         st.story.stale = true;
-        st.story.begins(&script);
+        st.story.begins(&script, python);
         return Some(script);
     }
     // The first one shows; the Console lists them all.

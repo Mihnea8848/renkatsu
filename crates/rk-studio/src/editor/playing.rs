@@ -11,10 +11,10 @@ use std::io::Write;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
-use rk_script::{index, mistakes, Code, Diagnostic, Names, PyFailure, Script, Slip};
+use rk_script::{index, mistakes, Code, Diagnostic, Names, Piece, PyFailure, Script, Slip};
 
 use super::problems::{self, Mark};
-use super::Story;
+use super::{plain, Story};
 use crate::game::Begin;
 
 /// The game that plays, or the last one.
@@ -55,7 +55,7 @@ impl Playing {
 impl Story {
     /// The line being written, to play from.
     pub fn begin_here(&self) -> Option<Begin> {
-        let file = self.open.as_ref()?;
+        let file = self.open.as_ref().filter(|rel| !rk_script::is_python(rel))?;
         let shown = self.files.get(file)?;
         Some(Begin::Line {
             file: file.clone(),
@@ -64,11 +64,13 @@ impl Story {
         })
     }
 
-    /// A game starts with these scripts.
-    pub fn begins(&mut self, script: &Script) {
+    /// A game starts with these scripts and Python files.
+    pub fn begins(&mut self, script: &Script, python: Vec<(String, String)>) {
         let texts = script.files.iter();
+        let texts = texts.map(|f| (f.name.to_string(), f.source.to_string()));
+        let python = python.into_iter().map(|(rel, text)| (rel, plain(text).0));
         self.playing = Playing {
-            texts: texts.map(|f| (f.name.to_string(), f.source.to_string())).collect(),
+            texts: texts.chain(python).collect(),
             turns: self.playing.turns + 1,
             began: true,
             ..Default::default()
@@ -116,12 +118,15 @@ impl Story {
 pub struct Python(Arc<Mutex<HashMap<Code, Option<Slip>>>>);
 
 impl Python {
-    /// The mistakes known in a script's Python, and the code not read yet.
-    pub fn known(&self, script: &Script) -> (Vec<Diagnostic>, Vec<Code>) {
+    /// The mistakes known in a script's Python and in Python `files`, and
+    /// the code not read yet.
+    pub fn known(&self, script: &Script, files: &[(String, String)]) -> (Vec<Diagnostic>, Vec<Code>) {
         let mut read = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let (mut found, mut new) = (Vec::new(), Vec::new());
         let mut used = HashMap::new();
-        for piece in script.python() {
+        let own = script.python().into_iter().map(|piece| (None, piece));
+        let files = files.iter().map(|(rel, text)| (Some(rel), Piece::file(text)));
+        for (rel, piece) in own.chain(files) {
             match read.remove(&piece.code) {
                 Some(slip) => {
                     used.insert(piece.code.clone(), slip);
@@ -133,7 +138,10 @@ impl Python {
                 }
             }
             if let Some(Some(slip)) = used.get(&piece.code) {
-                found.push(script.slip(&piece, slip));
+                found.push(match rel {
+                    Some(rel) => piece.slip(rel, slip),
+                    None => script.slip(&piece, slip),
+                });
             }
         }
         *read = used;
@@ -157,14 +165,14 @@ impl Python {
         }
     }
 
-    /// All the mistakes in a script's Python.
-    pub fn all(&self, script: &Script) -> Vec<Diagnostic> {
-        let (found, new) = self.known(script);
+    /// All the mistakes in a script's Python and in Python `files`.
+    pub fn all(&self, script: &Script, files: &[(String, String)]) -> Vec<Diagnostic> {
+        let (found, new) = self.known(script, files);
         if new.is_empty() {
             return found;
         }
         self.read(new);
-        self.known(script).0
+        self.known(script, files).0
     }
 }
 

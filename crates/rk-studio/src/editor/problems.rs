@@ -12,7 +12,7 @@ use rk_script::{index, speaker_colors, Diagnostic, Fix, Given, Key, Names, Proje
 use super::look::{readable, Speakers};
 use super::playing::Python;
 use super::statements::{trusted, Ask};
-use super::{plain, scripts};
+use super::{plain, python_files, scripts};
 use crate::project::Project;
 
 /// What reading all the scripts gave, by script.
@@ -49,8 +49,8 @@ pub enum Found {
 }
 
 impl Checked {
-    /// Reads the project's scripts: those in `open` as they are there, the
-    /// others from the disk.
+    /// Reads the project's scripts and Python files: those in `open` as they
+    /// are there, the others from the disk.
     pub fn read(
         project: &Project,
         mut open: BTreeMap<String, String>,
@@ -61,7 +61,7 @@ impl Checked {
         let mut texts = BTreeMap::new();
         // The texts on the disk of those with unsaved changes.
         let mut saved = BTreeMap::new();
-        for rel in scripts(project) {
+        for rel in scripts(project).into_iter().chain(python_files(project)) {
             let disk = std::fs::read_to_string(project.root.join(&rel)).ok();
             let disk = disk.map(|text| plain(text).0);
             let text = match open.remove(&rel) {
@@ -74,31 +74,38 @@ impl Checked {
             };
             texts.extend(text.map(|text| (rel, text)));
         }
-        let files = rk_script::remote::own_statement_files(&project.root);
-        let all = texts.iter().chain(files.iter().map(|(rel, text)| (rel, text)));
-        let script = Script::load(all.map(|(rel, text)| (rel.clone(), text)), registry);
+        let script = Script::load(texts.iter().map(|(rel, text)| (rel.clone(), text)), registry);
+        let files: Vec<(String, String)> = texts
+            .iter()
+            .filter(|(rel, _)| rk_script::is_python(rel))
+            .map(|(rel, text)| (rel.clone(), text.clone()))
+            .collect();
         let mut problems: BTreeMap<String, Vec<Diagnostic>> = BTreeMap::new();
         let holds = crate::story::project_names(project);
         let found = script.diagnostics.iter().cloned();
-        let (known, new) = python.known(&script);
+        let (known, new) = python.known(&script, &files);
         for d in found.chain(script.lint_project(&holds)) {
             problems.entry(d.file.to_string()).or_default().push(d);
         }
-        for list in problems.values_mut() {
-            list.sort_by_key(|d| (d.line, d.span.start));
-        }
         let speakers = texts
-            .values()
-            .flat_map(|text| speaker_colors(text))
+            .iter()
+            .filter(|(rel, _)| !rk_script::is_python(rel))
+            .flat_map(|(_, text)| speaker_colors(text))
             .map(|(name, color)| (name, readable(color)))
             .collect();
         let all = || texts.iter().map(|(rel, t)| (rel.as_str(), t.as_str()));
         let registry = registry.with_own(&script.own);
         let names = Names::read(all(), &registry);
         let given = index(all(), &names, &registry);
+        for d in names.missing(all()) {
+            problems.entry(d.file.to_string()).or_default().push(d);
+        }
+        for list in problems.values_mut() {
+            list.sort_by_key(|d| (d.line, d.span.start));
+        }
         let mut checked = Checked {
             unsure: script.unsure_labels(),
-            ask: Ask::new(project, &script, &texts, &files, &saved).filter(|_| trusted(&project.root)),
+            ask: Ask::new(project, &script, &texts, &saved).filter(|_| trusted(&project.root)),
             own: Vec::new(),
             written: given.len(),
             registry,
@@ -113,7 +120,7 @@ impl Checked {
         tell(Found::All(Box::new(checked)));
         if !new.is_empty() {
             python.read(new);
-            tell(Found::Python(python.known(&script).0));
+            tell(Found::Python(python.known(&script, &files).0));
         }
     }
 

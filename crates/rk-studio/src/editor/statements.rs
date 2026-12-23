@@ -40,37 +40,45 @@ pub struct Ask {
 
 impl Ask {
     /// What to ask about the scripts, if their statements can be read.
-    /// `saved` are the texts on the disk of the scripts that were changed.
+    /// `saved` are the texts on the disk of the files that were changed.
     pub fn new(
         project: &Project,
         script: &Script,
         texts: &BTreeMap<String, String>,
-        python: &[(String, String)],
         saved: &BTreeMap<String, String>,
     ) -> Option<Ask> {
         let first = script.own.first()?;
+        // What adds the statements is run before the scripts are read.
+        let adds = |rel: &str, text: &str| match rk_script::is_python(rel) {
+            true if text.contains("register_statement") => text.to_owned(),
+            true => String::new(),
+            false => early_code(rel, text),
+        };
         let same = |(rel, old): (&String, &String)| {
             let new = texts.get(rel).map_or("", String::as_str);
-            early_code(rel, old) == early_code(rel, new)
+            adds(rel, old) == adds(rel, new)
         };
         if !script.diagnostics.is_empty() || !saved.iter().all(same) {
             return None;
         }
         let lint = saved.is_empty();
         let mut code = DefaultHasher::new();
-        (python, lint).hash(&mut code);
+        lint.hash(&mut code);
         for (rel, text) in texts {
             // At init time any of it may run.
             if lint {
                 text.hash(&mut code);
             } else {
-                early_code(rel, text).hash(&mut code);
+                adds(rel, text).hash(&mut code);
             }
         }
-        let files = texts.iter().map(|(rel, text)| (rel.clone(), text.clone()));
+        let files = texts
+            .iter()
+            .filter(|(rel, text)| !rk_script::is_python(rel) || !adds(rel, text).is_empty());
+        let files = files.map(|(rel, text)| (rel.clone(), text.clone()));
         Some(Ask {
             project: project.root.clone(),
-            files: files.chain(python.iter().cloned()).collect(),
+            files: files.collect(),
             lint,
             code: code.finish(),
             first: OwnProblem {
@@ -205,9 +213,12 @@ impl Statements {
             .chain(self.lint.found.iter().map(|p| (&self.lint.texts, p)))
         {
             let mut d = p.diagnostic();
-            // Python files are not checked here, and are as they were.
             if let Some(now) = checked.texts.get(&p.file) {
-                let Some(before) = texts.get(&p.file) else { continue };
+                // A Python file that adds none was not sent.
+                let python = rk_script::is_python(&p.file).then_some(now);
+                let Some(before) = texts.get(&p.file).or(python) else {
+                    continue;
+                };
                 let Some(span) = move_span(before, now)(d.span) else {
                     continue;
                 };
@@ -265,7 +276,10 @@ impl Statements {
 }
 
 fn texts_match(read: &BTreeMap<String, String>, now: &BTreeMap<String, String>) -> bool {
-    now.iter().all(|(rel, text)| read.get(rel) == Some(text))
+    let sent = |rel: &str| read.contains_key(rel) || !rk_script::is_python(rel);
+    now.iter()
+        .filter(|(rel, _)| sent(rel))
+        .all(|(rel, text)| read.get(rel) == Some(text))
 }
 
 fn answer(ask: &Ask) -> Answer {
@@ -376,15 +390,12 @@ mod tests {
     }
 
     fn ask(project: &Project, story: &str, saved: &str) -> Option<Ask> {
-        let python = [("Scripts/quests.py".to_owned(), CODE.to_owned())];
-        let files = python
-            .iter()
-            .cloned()
-            .chain([("Story/a.rks".to_owned(), story.to_owned())]);
-        let script = Script::load(files, &Registry::renkatsu());
-        let of = |text: &str| BTreeMap::from([("Story/a.rks".to_owned(), text.to_owned())]);
-        let changed = if story == saved { BTreeMap::new() } else { of(saved) };
-        Ask::new(project, &script, &of(story), &python, &changed)
+        let python = ("Scripts/quests.py".to_owned(), CODE.to_owned());
+        let texts = BTreeMap::from([python, ("Story/a.rks".to_owned(), story.to_owned())]);
+        let script = Script::load(&texts, &Registry::renkatsu());
+        let changed = [("Story/a.rks".to_owned(), saved.to_owned())];
+        let changed = changed.into_iter().filter(|_| story != saved).collect();
+        Ask::new(project, &script, &texts, &changed)
     }
 
     fn problem(line: u32, word: &str, warning: bool) -> OwnProblem {
@@ -455,6 +466,19 @@ mod tests {
         // Other lines are only read by it.
         let changed = with(early).replace("one", "three");
         assert!(ask(&project, &changed, &with(early)).is_some_and(|a| !a.lint));
+        // The same for a Python file, if it adds statements.
+        let script = Script::load(
+            [("Story/a.rks", STORY), ("Scripts/quests.py", CODE)],
+            &Registry::renkatsu(),
+        );
+        let of = |file: &str, code: &str| {
+            let texts = [("Story/a.rks", STORY), ("Scripts/quests.py", CODE), (file, code)];
+            let texts = texts.map(|(rel, text)| (rel.to_owned(), text.to_owned()));
+            let saved = BTreeMap::from([(file.to_owned(), "import renpy\n".to_owned())]);
+            Ask::new(&project, &script, &BTreeMap::from(texts), &saved)
+        };
+        assert!(of("Scripts/quests.py", CODE).is_none());
+        assert_eq!(of("Scripts/more.py", "a = 1\n").map(|a| a.files.len()), Some(2));
         // A script with errors is not read.
         assert!(ask(&project, &with("jump\n"), &with("jump\n")).is_none());
         // Nobody trusted this project.

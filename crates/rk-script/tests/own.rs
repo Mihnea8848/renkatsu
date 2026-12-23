@@ -506,6 +506,7 @@ fn an_editor_knows_the_statements() {
         names: &names,
         project: &project,
         registry: &registry,
+        file: "Story/script.rks",
     };
     let offered = |typed: &str| {
         let text = STORY.replace("        reward 5\n", &format!("{typed}\n"));

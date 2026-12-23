@@ -264,7 +264,7 @@ mod tests {
         };
         let text = "$ pionts += 1\n";
         let script = rk_script::Script::load([("Story/a.rks", text)], &rk_script::Registry::renkatsu());
-        st.story.begins(&script);
+        st.story.begins(&script, Vec::new());
         assert!(hear(&mut st, failure(&error).trim_end()));
         assert_eq!(st.story.playing.mark("Story/a.rks", text).unwrap().line, 0);
     }
