@@ -18,7 +18,7 @@ const PAGES: [(&str, &str); 5] = [
     ("Koikatsu", icon::FOLDER_OPEN),
     ("Viewport", icon::MONITOR),
     ("Sound", icon::SPEAKER_HIGH),
-    ("Script editor", icon::CODE),
+    ("Script Editor", icon::CODE),
 ];
 
 pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {

@@ -1184,7 +1184,8 @@ fn picture(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, screen: Rect) {
     if let Some(mut game) = st.game.take() {
         if game.building && game.waiting.is_some() {
             let mods = st.project.mods_dir();
-            let content = st.games.ready(&mods).is_some() || st.content_failed();
+            // A scripted run opens it only for what needs it.
+            let content = st.scripted || st.games.ready(&mods).is_some() || st.content_failed();
             game.building = !content || st.live.as_ref().is_some_and(|live| live.building());
         }
         if game.building {

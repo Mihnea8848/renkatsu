@@ -39,6 +39,7 @@ Goes to a label, and comes back here at its return.
 > label start:
 >     call greet("Aki")
 >     "Then the bell rings."
+>     return
 > label greet(who):
 >     "Hello, [who]."
 >     return

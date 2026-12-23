@@ -1,0 +1,22 @@
+# Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+
+# The list of errands, in the corner of the game.
+
+style errands_frame is frame:
+    padding (24, 18)
+    rounded 14
+
+style errands_text:
+    size 26
+
+screen errand_list():
+    style_prefix "errands"
+
+    frame:
+        align (0.98, 0.03)
+        vbox:
+            spacing 8
+            text "Coins: [coins]"
+            for errand in errands.values():
+                text "[errand.title]: [errand.next_step]"

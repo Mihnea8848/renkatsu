@@ -1821,6 +1821,7 @@ impl Runner {
                         with_host(|h| h.transition = Some(with.text.trim().to_string())).ok();
                     }
                 }
+                let source = who.as_ref().map(|w| w.text.trim().to_owned());
                 self.rt.with(&loc.file, loc.line, |py| {
                     let who = match who {
                         Some(w) => self.rt.eval_in(py, w)?,
@@ -1834,7 +1835,8 @@ impl Runner {
                     if !kwargs.contains("interact")? {
                         kwargs.set_item("interact", *interact)?;
                     }
-                    let mut all = vec![who, what.into_pyobject(py)?.into_any()];
+                    let source = source.as_deref().into_pyobject(py)?;
+                    let mut all = vec![source, who, what.into_pyobject(py)?.into_any()];
                     all.extend(args.try_iter()?.collect::<PyResult<Vec<_>>>()?);
                     self.rt
                         .renpy(py)?
@@ -2192,7 +2194,7 @@ impl Runner {
             if !narration.is_empty() {
                 renpy
                     .getattr("_say_statement")?
-                    .call1((py.None(), narration.join("\n"), false))?;
+                    .call1((py.None(), py.None(), narration.join("\n"), false))?;
             }
             let menuset = match set {
                 Some(s) => self.rt.eval_in(py, s)?,

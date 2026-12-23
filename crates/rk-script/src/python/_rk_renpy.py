@@ -877,8 +877,43 @@ def _filtered(text):
     return text if change is None else change(text)
 
 
-def _say_statement(who, what, *args, **kwargs):
-    say(who, _filtered(what), *args, **kwargs)
+def _say_statement(source, who, what, *args, **kwargs):
+    """A line of the script. `source` is the code `who` came from."""
+
+    what = _filtered(what)
+    if who is not extend:
+        store = _context().store
+        store._last_say_who = source
+        store._last_say_what = what
+        store._last_say_args = args
+        store._last_say_kwargs = kwargs
+    say(who, what, *args, **kwargs)
+
+
+class _Extend(object):
+    """`extend`: goes on with the line before, which shows at once."""
+
+    def __call__(self, what, interact=True, *args, **kwargs):
+        store = _context().store
+        who = store._last_say_who
+        if who is not None:
+            who = eval(who, store.__dict__)
+        lines = getattr(store, "_history_list", None)
+        if lines:
+            # The whole line takes the place of its beginning.
+            lines.pop()
+        given = dict(store._last_say_kwargs)
+        given.update(kwargs)
+        given["interact"] = interact and given.get("interact", True)
+        what = "%s{fast}%s" % (store._last_say_what, what)
+        store._last_say_what = what
+        say(who, what, *(args + tuple(store._last_say_args)), **given)
+
+    def __reduce__(self):
+        return "extend"
+
+
+extend = _Extend()
 
 
 class _Choice(_rk_revertable.RevertableObject):
@@ -1361,6 +1396,11 @@ def _start(store):
     d["store"] = store
     d["Character"] = Character
     d["narrator"] = narrator
+    d["extend"] = extend
+    d["_last_say_who"] = None
+    d["_last_say_what"] = ""
+    d["_last_say_args"] = ()
+    d["_last_say_kwargs"] = {}
     d["name_only"] = name_only
     d["persistent"] = Persistent()
     d["_"] = _translate
