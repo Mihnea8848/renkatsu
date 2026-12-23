@@ -227,6 +227,8 @@ fn has(flag: u32) -> bool {
 // the picture's own alpha do not change. With it off, each test is the
 // shader's own.
 override ALPHA_TO_COVERAGE: bool = false;
+// The outline of cloth the solver in `drape.wgsl` moves.
+override SOLVED_CLOTH: bool = false;
 // The samples the alpha tests of this pixel keep.
 var<private> coverage: u32 = 0xffffffffu;
 
@@ -1985,6 +1987,16 @@ fn fs_outline_covered(i: VsOut) -> Covered {
 }
 
 fn outline(i: VsOut) -> vec4<f32> {
+    // Where a layer of cloth is turned inside out in a tight fold its
+    // normals point out of the side its faces turn away from. The outline
+    // is then pushed in front of its own cloth and covers it in black. A
+    // line round a shape is always pushed behind the faces it is made of.
+    if (SOLVED_CLOTH) {
+        let face = cross(dpdxFine(i.world), dpdyFine(i.world));
+        if (dot(i.normal, face) * dot(g.eye.xyz - i.world, face) > 0.0) {
+            discard;
+        }
+    }
     if (m.info.z >= XK_FIRST) {
         return xk_outline(i);
     }
