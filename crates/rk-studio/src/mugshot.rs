@@ -164,14 +164,8 @@ fn shoot(
     job: &Job,
 ) -> Result<bool> {
     let game = &*job.game;
-    let mut chara = if rk_chara::aicomi::is_card_file(&job.card) {
-        let card =
-            rk_card::aicomi::AicomiCard::load(&job.card).with_context(|| format!("loading {}", job.card.display()))?;
-        rk_chara::aicomi::build(&*rk_chara::aicomi::shared()?, &card, &Default::default())?
-    } else {
-        let card = rk_card::Card::load(&job.card).with_context(|| format!("loading {}", job.card.display()))?;
-        rk_chara::build(game, &card, &rk_chara::BuildOptions::default())?
-    };
+    let card = rk_chara::import::Card::load(&job.card).with_context(|| format!("loading {}", job.card.display()))?;
+    let mut chara = card.build(game, &Default::default())?;
     // Without the pose in the game or Starter Content, the shot keeps the
     // T pose.
     if let Ok(motion) = motion::load(game, POSE.0, POSE.1, POSE.2, None, &chara.parameters) {

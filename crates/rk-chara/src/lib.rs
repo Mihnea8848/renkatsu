@@ -44,6 +44,7 @@ pub mod hair_accessories;
 pub mod hand_pattern;
 pub mod hand_size;
 pub mod ik;
+pub mod import;
 pub mod invisible_body;
 pub mod keys;
 pub mod loader;

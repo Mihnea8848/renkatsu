@@ -674,9 +674,8 @@ impl State {
         self.profiles
             .entry(path)
             .or_insert_with_key(|path| {
-                rk_card::Card::load(path)
-                    .ok()
-                    .map(|c| crate::profile::Profile::read(&c.parameter))
+                let card = rk_chara::import::Card::load(path).ok()?;
+                card.profile().map(crate::profile::Profile::read)
             })
             .clone()
     }
@@ -1915,36 +1914,12 @@ impl State {
     /// Brings a card into the project: works out the mods it needs and
     /// either asks about copying them or goes ahead.
     fn begin_import(&mut self, import: Import) {
-        // An AiComi card needs no mods from the Koikatsu folders.
-        if rk_chara::aicomi::is_card_file(&import.path) {
-            let own = rk_card::aicomi::AicomiCard::load(&import.path)
-                .map(|c| c.full_name())
-                .unwrap_or_default();
-            let stem = import.path.file_stem().map(|s| s.to_string_lossy().into_owned());
-            let title = import
-                .name
-                .clone()
-                .or_else(|| Some(own).filter(|n| !n.trim().is_empty()))
-                .or(stem)
-                .unwrap_or_else(|| "Character".to_owned());
-            self.finish_import(PendingImport {
-                import,
-                title,
-                plan: mods::Plan::default(),
-                missing: Vec::new(),
-                dont_ask: false,
-            });
-            return;
-        }
         // A card, or an outfit file, whose mods are worked out as those of
         // a card wearing it.
-        let (card, own_name) = match rk_card::Card::load(&import.path) {
-            Ok(card) => {
-                let name = card.full_name();
-                (card, name)
-            }
+        let (card, own_name) = match rk_chara::import::Card::load(&import.path) {
+            Ok(card) => (card.zipmods().cloned(), card.name()),
             Err(e) => match rk_card::CoordinateFile::load(&import.path) {
-                Ok(file) => (rk_chara::coordinate_file::as_card(&file), file.name),
+                Ok(file) => (Some(rk_chara::coordinate_file::as_card(&file)), file.name),
                 Err(rk_card::CardError::Marker(_)) => {
                     self.log.error(format!(
                         "{} is not a card that can be read: {e:#}",
@@ -1969,12 +1944,13 @@ impl State {
             .or(stem)
             .unwrap_or_else(|| "Character".to_owned());
         let mods_dir = self.project.mods_dir();
-        let (plan, missing) = match self.games.get(&mods_dir) {
-            Ok(game) => {
+        let (plan, missing) = match card.map(|card| (self.games.get(&mods_dir), card)) {
+            None => (mods::Plan::default(), Vec::new()),
+            Some((Ok(game), card)) => {
                 let needed = mods::needed(game, &card);
                 (mods::plan(&needed.mods, &mods::in_folder(&mods_dir)), needed.missing)
             }
-            Err(e) => {
+            Some((Err(e), _)) => {
                 self.log
                     .warn(format!("The mods {title} needs could not be worked out: {e:#}"));
                 (mods::Plan::default(), Vec::new())

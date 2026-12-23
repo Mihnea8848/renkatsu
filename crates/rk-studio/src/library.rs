@@ -194,8 +194,8 @@ pub fn picture(card: &Path) -> Option<egui::ColorImage> {
     decode(std::io::BufReader::new(std::fs::File::open(card).ok()?)).or_else(|| {
         // A card saved without its picture still holds the face the game
         // shows in its lists.
-        let face = rk_card::Card::load(card).ok()?.face_png;
-        decode(std::io::Cursor::new(face))
+        let card = rk_chara::import::Card::load(card).ok()?;
+        decode(std::io::Cursor::new(card.face_png()))
     })
 }
 

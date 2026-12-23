@@ -73,11 +73,6 @@ pub fn shared() -> Result<std::sync::Arc<Install>> {
     Ok(install)
 }
 
-/// Whether the file at `path` is an AiComi card.
-pub fn is_card_file(path: &Path) -> bool {
-    std::fs::read(path).is_ok_and(|b| rk_card::aicomi::is_aicomi(&b))
-}
-
 impl Install {
     /// The AiComi install when there is one (`default_dir`), else the
     /// content built into Renkatsu, so that AiComi cards are read without

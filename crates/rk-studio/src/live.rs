@@ -4738,60 +4738,29 @@ impl Live {
     /// The half of a build that needs no GPU: the card, its bundles,
     /// meshes and textures. It runs on a job's thread.
     fn build(game: &rk_vfs::Game, id: ObjectId, recipe: &Recipe) -> Result<Actor> {
-        // An AiComi card is built from AiComi's content (its install, or the
-        // content built into Renkatsu); the rest of the actor is the same.
-        let (mut chara, male, outfits, outfit_names) = if rk_chara::aicomi::is_card_file(&recipe.card) {
-            let install = rk_chara::aicomi::shared()?;
-            let card = rk_card::aicomi::AicomiCard::load(&recipe.card)
-                .with_context(|| format!("loading {}", recipe.card.display()))?;
-            let outfits = card.coordinates.len();
-            let options = rk_chara::aicomi::Options {
-                outfit: Some(recipe.outfit.min(outfits.saturating_sub(1))),
-                ..Default::default()
-            };
-            let chara = rk_chara::aicomi::build(&install, &card, &options)?;
-            (chara, card.sex() == 0, outfits, Default::default())
-        } else {
-            let load = |file: &Path| rk_card::Card::load(file).with_context(|| format!("loading {}", file.display()));
-            let mut card = load(&recipe.card)?;
-            if let Some(outfits) = &recipe.outfits_from {
-                card = rk_chara::body_only::body_only(&card, &load(outfits)?);
-            }
-            if !recipe.outfit_files.is_empty() {
-                let files = recipe
-                    .outfit_files
-                    .iter()
-                    .map(|f| {
-                        rk_card::CoordinateFile::load(&f.file).with_context(|| format!("loading {}", f.file.display()))
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                let loads: Vec<rk_chara::coordinate_file::Load> = recipe
-                    .outfit_files
-                    .iter()
-                    .zip(&files)
-                    .map(|(f, file)| rk_chara::coordinate_file::Load {
-                        file,
-                        outfit: f.outfit,
-                        parts: f.parts(),
-                    })
-                    .collect();
-                rk_chara::coordinate_file::apply(&mut card, &loads, &mut |card, outfit, slot| {
-                    rk_chara::coordinate_file::is_hair_accessory(game, card, outfit, slot)
-                });
-            }
-            let options = rk_chara::BuildOptions {
-                outfit: recipe.outfit.min(card.coordinates.len().saturating_sub(1)),
+        let mut card =
+            rk_chara::import::Card::load(&recipe.card).with_context(|| format!("loading {}", recipe.card.display()))?;
+        let files: Vec<rk_chara::import::Wear> = recipe
+            .outfit_files
+            .iter()
+            .map(|f| rk_chara::import::Wear {
+                file: f.file.clone(),
+                outfit: f.outfit,
+                parts: f.parts(),
+            })
+            .collect();
+        card.wear(game, recipe.outfits_from.as_deref(), &files)?;
+        let mut chara = card.build(
+            game,
+            &rk_chara::import::Options {
+                outfit: Some(recipe.outfit),
                 outdoor_shoes: recipe.outdoor_shoes,
                 // The cloth solver on the GPU moves the skirts: the CPU's
                 // nets shake and throw points about while a scene plays.
                 skirts_on_gpu: true,
-                ..Default::default()
-            };
-            let chara = rk_chara::build(game, &card, &options)?;
-            let outfits = card.coordinates.len();
-            let names = rk_chara::more_outfits::names(&card.ext, outfits);
-            (chara, card.sex() == 0, outfits, names)
-        };
+            },
+        )?;
+        let (male, outfits, outfit_names) = (card.male(), card.outfits(), card.outfit_names());
         let fk = rk_chara::bone_info::on_character(fk_table(game), &chara.scene, chara.animator, chara.top, !male);
         hand_lists(game);
         let rest = chara.scene.nodes.iter().map(|n| n.local).collect();
