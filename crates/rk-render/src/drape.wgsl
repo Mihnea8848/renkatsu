@@ -139,6 +139,10 @@ const HINGE_SKEW: vec2<f32> = vec2<f32>(0.2, 0.5);
 const ROUND: f32 = 0.75;
 const BULGE: f32 = 0.15;
 const VERTEX_GAP: f32 = 0.003;
+// The hips end at the crotch, below which only the thighs are: pushed out
+// by the whole of the hips just above and by nothing below, the cloth had
+// a step there over a thigh swung forward.
+const OPEN: f32 = 0.25;
 const ACROSS: f32 = 1.4142135;
 // As `ACROSS` and `LIKE` of the twin.
 const LIKE: f32 = 0.866;
@@ -291,6 +295,9 @@ struct OnShell {
     dir: vec3<f32>,
     dist: f32,
     r: f32,
+    // How much of it is there: it comes in from nothing over `OPEN` of
+    // its line from an end that is open.
+    whole: f32,
 }
 
 // Where `l`, in shell `k`'s own space, is on the shell.
@@ -305,6 +312,7 @@ fn on_shell(k: u32, l: vec3<f32>) -> OnShell {
     if (t < 0.0 && (caps & 1u) == 0u) || (t > 1.0 && (caps & 2u) == 0u) {
         return o;
     }
+    o.whole = select(smoothstep(0.0, OPEN, t), 1.0, (caps & 1u) != 0u);
     let beyond = t < 0.0 || t > 1.0;
     t = clamp(t, 0.0, 1.0);
     o.on = a + axis * t;
@@ -1160,7 +1168,7 @@ fn cs_dress(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         let deep = s.r * scale + VERTEX_GAP - s.dist * scale;
         if deep > 0.0 {
-            p += normalize_or_zero(vector_of(pose.m, s.dir)) * (deep * weight);
+            p += normalize_or_zero(vector_of(pose.m, s.dir)) * (deep * weight * s.whole);
         }
     }
     if (sub.flags & 2u) != 0u {

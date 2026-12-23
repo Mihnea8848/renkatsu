@@ -1173,10 +1173,13 @@ impl Net {
         }
         let mut chains = Vec::new();
         let mut chain_nodes = Vec::new();
-        let Bone::Dynamic(first) = &bones[*ring.first()?] else {
-            return None;
-        };
-        let waist = scene.nodes[first.particles.first()?.node?].parent?;
+        // What the chains hang on; not one a card has flattened to
+        // nothing, which has no way back out of its space.
+        let waist = ring.iter().find_map(|&b| {
+            let Bone::Dynamic(d) = &bones[b] else { return None };
+            let on = scene.nodes[d.particles.first()?.node?].parent?;
+            (world(scene, on).determinant().abs() > 1e-6).then_some(on)
+        })?;
         for &b in ring {
             let Bone::Dynamic(d) = &bones[b] else { return None };
             let points = chain_rest(scene, &d.particles)?;
@@ -2186,6 +2189,14 @@ pub(super) fn bind(scene: &Scene, nets: &mut [Net], longest: Option<f32>) -> Vec
     for (k, net) in nets.iter().enumerate() {
         for &n in &net.chain_nodes {
             of_net[n] = k as u32;
+        }
+    }
+    // A chain may leave out the last bones of its strip, which a longer
+    // skirt has a use for: what hangs on them hangs on the skirt too.
+    for n in 0..scene.nodes.len() {
+        let above = std::iter::successors(Some(n), |&i| scene.nodes[i].parent);
+        if let Some(net) = above.map(|i| of_net[i]).find(|&k| k != u32::MAX) {
+            of_net[n] = net;
         }
     }
     // The rest nets' triangles, two per cell.

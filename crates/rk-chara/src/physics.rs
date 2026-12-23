@@ -78,10 +78,30 @@ fn set_rotation(scene: &mut Scene, node: usize, q: Quat) {
 
 fn set_position(scene: &mut Scene, node: usize, p: Vec3) {
     let local = match scene.nodes[node].parent {
-        Some(parent) => world(scene, parent).inverse().transform_point3(p),
+        Some(parent) => to_local(scene, parent, p),
         None => p,
     };
     scene.nodes[node].local.pos = local;
+}
+
+/// `Transform.InverseTransformPoint`. A bone may be flattened to nothing
+/// along an axis, as cards do with a body modifier to take a strip of a
+/// skirt away: Unity gives nothing for that axis, where the inverse of
+/// the matrix throws the point millions of metres off.
+fn to_local(scene: &Scene, node: usize, p: Vec3) -> Vec3 {
+    let mut chain = vec![node];
+    while let Some(i) = scene.nodes[chain[chain.len() - 1]].parent {
+        chain.push(i);
+    }
+    let flat = |i: &usize| scene.nodes[*i].local.scale.cmpeq(Vec3::ZERO).any();
+    if !chain.iter().any(flat) {
+        return world(scene, node).inverse().transform_point3(p);
+    }
+    chain.iter().rev().fold(p, |p, &i| {
+        let l = &scene.nodes[i].local;
+        let p = l.rot.inverse() * (p - l.pos);
+        Vec3::select(l.scale.cmpeq(Vec3::ZERO), Vec3::ZERO, p / l.scale)
+    })
 }
 
 /// `Transform.lossyScale.x`.
@@ -974,7 +994,7 @@ impl Ver01 {
                 p.init_pos = scene.nodes[n].local.pos;
                 p.init_rot = scene.nodes[n].local.rot;
                 if let Some(pn) = parent_node {
-                    p.local_pos = world(scene, pn).inverse().transform_point3(p.pos);
+                    p.local_pos = to_local(scene, pn, p.pos);
                 }
             }
             None => {
@@ -1327,7 +1347,7 @@ impl Ver02 {
             p.init_rot = scene.nodes[bone].local.rot;
             p.ref_node = Some(bone);
             if let Some(pn) = p.parent.and_then(|pi| self.particles[pi].node) {
-                p.local_pos = world(scene, pn).inverse().transform_point3(p.pos);
+                p.local_pos = to_local(scene, pn, p.pos);
             }
             self.particles.push(p);
         }
@@ -1367,7 +1387,7 @@ impl Ver02 {
             }
             for m in 1..pattern.params.len().min(ptns.len()) {
                 if let (Some(a), Some(b)) = (pattern.params[m].ref_node, pattern.params[m - 1].ref_node) {
-                    ptns[m].local_pos = world(scene, b).inverse().transform_point3(position(scene, a));
+                    ptns[m].local_pos = to_local(scene, b, position(scene, a));
                 }
             }
         }
@@ -1560,7 +1580,7 @@ impl Ver02 {
             }
             let Some(n) = p.node else { continue };
             if p.crush {
-                let z = world(scene, n).inverse().transform_point3(p.pos).z;
+                let z = to_local(scene, n, p.pos).z;
                 let inverse_lerp = |a: f32, b: f32, v: f32| {
                     if a != b {
                         ((v - a) / (b - a)).clamp(0.0, 1.0)
@@ -3190,5 +3210,29 @@ mod tests {
         // A world position lands in the mirrored local space.
         set_position(&mut scene, child, Vec3::new(0.3, 0.2, 0.1));
         assert!(close(position(&scene, child), Vec3::new(0.3, 0.2, 0.1), 1e-6));
+    }
+
+    #[test]
+    fn a_bone_flattened_to_nothing_keeps_what_hangs_on_it() {
+        // A side strip of a skirt as a card takes it away: nothing of it
+        // is left from front to back.
+        let mut scene = Scene::default();
+        let turned = Trs {
+            pos: Vec3::new(0.1, 1.0, 0.0),
+            rot: Quat::from_rotation_y(0.4) * Quat::from_rotation_z(0.2),
+            scale: Vec3::new(1.0, 1.0, 0.0),
+        };
+        let strip = scene.add_node("strip", None, turned);
+        let first = scene.add_node("first", Some(strip), Trs::default());
+        let second = scene.add_node("second", Some(first), Trs::default());
+        let to = Vec3::new(0.15, 0.9, 0.02);
+        for node in [first, second] {
+            set_position(&mut scene, node, to);
+            // As near as the flat bone's plane lets it.
+            let at = position(&scene, node);
+            assert!((at - to).length() < 0.1, "{at}");
+            let across = turned.rot * Vec3::Z;
+            assert!(close(at, to - across * (to - turned.pos).dot(across), 1e-5), "{at}");
+        }
     }
 }
