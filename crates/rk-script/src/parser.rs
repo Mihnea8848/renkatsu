@@ -125,8 +125,28 @@ impl Parser<'_> {
         }
     }
 
-    fn push(&mut self, loc: &Loc, kind: NodeKind) -> NodeId {
+    pub(crate) fn push(&mut self, loc: &Loc, kind: NodeKind) -> NodeId {
         self.ast.push(loc.clone(), kind)
+    }
+
+    /// `nodes` as one statement, after the label it may have.
+    pub(crate) fn labelled(&mut self, loc: &Loc, label: Option<String>, nodes: Vec<NodeId>) -> Parsed {
+        let label = label.map(|name| {
+            self.push(
+                loc,
+                NodeKind::Label {
+                    name,
+                    block: Vec::new(),
+                    parameters: None,
+                    hide: false,
+                },
+            )
+        });
+        let all: Vec<NodeId> = label.into_iter().chain(nodes).collect();
+        for id in &all {
+            self.ast.get_mut(*id).statement_start = Some(all[0]);
+        }
+        Parsed::Many(all)
     }
 
     /// Parses the statement at the lexer's line and moves past it.
@@ -156,7 +176,7 @@ impl Parser<'_> {
         rv
     }
 
-    fn parse_sub_block(&mut self, l: &Lexer<'_>, init: bool) -> Vec<NodeId> {
+    pub(crate) fn parse_sub_block(&mut self, l: &Lexer<'_>, init: bool) -> Vec<NodeId> {
         let mut sub = l.subblock_lexer(init);
         self.parse_block(&mut sub)
     }
@@ -672,7 +692,7 @@ fn say_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResult<Par
 }
 
 /// A condition. One that sets a value is told, and read all the same.
-fn read_condition(p: &mut Parser<'_>, l: &mut Lexer<'_>) -> PResult<PyExpr> {
+pub(crate) fn read_condition(p: &mut Parser<'_>, l: &mut Lexer<'_>) -> PResult<PyExpr> {
     let e = l.python_expression()?;
     if let Some(at) = help::sets(&e.text) {
         let mut d = l.error("'=' sets a value. To compare two values, use '=='.");
@@ -744,24 +764,7 @@ fn menu_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResult<Pa
     l.expect_eol()?;
     let menu = parse_menu(p, l, &loc, arguments)?;
     l.advance();
-    let mut rv = Vec::new();
-    if let Some(name) = label {
-        rv.push(p.push(
-            &loc,
-            NodeKind::Label {
-                name,
-                block: Vec::new(),
-                parameters: None,
-                hide: false,
-            },
-        ));
-    }
-    rv.extend(menu);
-    let start = rv[0];
-    for id in &rv {
-        p.ast.get_mut(*id).statement_start = Some(start);
-    }
-    Ok(Parsed::Many(rv))
+    Ok(p.labelled(&loc, label, menu))
 }
 
 fn parse_menu(

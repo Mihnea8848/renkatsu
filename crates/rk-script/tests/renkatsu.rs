@@ -200,7 +200,7 @@ fn lint_finds_names_the_project_lacks() {
     assert_eq!(
         lint(STORY, Some(&names)),
         [
-            "1: The project has no pose named 'Lie'.",
+            "3: The project has no pose named 'Lie'.",
             "6: 'aoi' is not declared with an actor statement.",
             "7: 'aoi' is not declared with an actor statement.",
             "9: The project has no camera named 'Cam Z'. Did you mean 'Cam A'?",
@@ -279,10 +279,10 @@ label start:
 "##;
     let found = [
         "1: The project has no picture file 'sun.png'.",
-        "4: The project has no picture file 'gui/lago.webp'. Did you mean 'gui/logo.webp'?",
+        "7: The project has no picture file 'gui/lago.webp'. Did you mean 'gui/logo.webp'?",
         "12: No picture of 'rin' is named 'smil'. Did you mean 'smile'?",
         "14: The project has no character or picture named 'ron'. Did you mean 'rin'?",
-        "15: The project has no picture file 'images/mon.png'. Did you mean 'images/moon.png'?",
+        "17: The project has no picture file 'images/mon.png'. Did you mean 'images/moon.png'?",
         "20: The project has no scene or image named 'bg streat'. Did you mean 'bg street'?",
         "24: Nothing in the story is shown as 'rinn'. Did you mean 'rin'?",
     ];

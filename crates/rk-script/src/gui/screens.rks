@@ -885,6 +885,13 @@ screen choice(items):
         for i in items:
             textbutton i.caption action i.action
 
+screen pick(items):
+    style_prefix "choice"
+
+    vbox:
+        for i in items:
+            textbutton (i.caption or i.tag or i.name) action i.action
+
 style choice_vbox:
     xalign 1.0
     xoffset -gui.choice_right

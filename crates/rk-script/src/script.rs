@@ -365,6 +365,7 @@ impl Script {
                     found.extend(atl.iter().flat_map(|a| media.check_atl(a)));
                     found
                 }
+                NodeKind::Pick { items } => media.check_pick(items),
                 NodeKind::Hide { imspec } => media.check_hide(imspec).into_iter().collect(),
                 NodeKind::Image { expr, atl, .. } => {
                     let mut found: Vec<Missing> = expr.iter().filter_map(|e| media.check_file(e)).collect();
@@ -420,7 +421,10 @@ impl Script {
                     continue;
                 }
                 let span = m.span.unwrap_or_else(|| self.place(&node.loc, &m.name));
-                let mut d = Diagnostic::new(node.loc.file.clone(), node.loc.line, span, m.message);
+                // It may be further down than where the statement starts.
+                let before = self.source(&node.loc.file).get(..span.start as usize);
+                let line = before.map_or(node.loc.line, |b| b.matches('\n').count() as u32 + 1);
+                let mut d = Diagnostic::new(node.loc.file.clone(), line, span, m.message);
                 d.warning = true;
                 if let Some(near) = m.near {
                     d.message += &format!(" Did you mean '{near}'?");

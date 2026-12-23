@@ -30,6 +30,7 @@ pub const STATEMENTS: &[&str] = &[
     "door",
     "prop",
     "map time",
+    "pick",
     "timeline play",
     "timeline wait",
     "timeline loop",
@@ -336,6 +337,7 @@ fn parse_timeline_seek(l: &mut Lexer<'_>) -> PResult<Value> {
 }
 
 pub(crate) fn add_statements(r: &mut Registry) {
+    r.add_builtin("pick", crate::pick::pick_statement);
     let parsers: [(&str, crate::statements::ParseFn); 16] = [
         ("actor", parse_actor),
         ("clothes", parse_clothes),

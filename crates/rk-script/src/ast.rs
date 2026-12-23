@@ -124,6 +124,35 @@ pub struct MenuItem {
     pub arguments: Option<Arguments>,
 }
 
+/// Something the player can pick, in a `pick`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PickItem {
+    pub target: PickTarget,
+    pub caption: Option<PyExpr>,
+    /// One of [`crate::renkatsu::MARKS`].
+    pub mark: Option<String>,
+    /// Its place in a 2D picture: `(x, y, width, height)`.
+    pub area: Option<PyExpr>,
+    pub condition: Option<PyExpr>,
+    pub block: Vec<NodeId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PickTarget {
+    /// An actor or a shown picture.
+    Tag(PyExpr),
+    /// A thing of the scene, by its name.
+    Name(PyExpr),
+}
+
+impl PickTarget {
+    pub fn text(&self) -> &str {
+        match self {
+            PickTarget::Tag(e) | PickTarget::Name(e) => &e.text,
+        }
+    }
+}
+
 /// A value a creator-defined statement's parser returns, standing in for
 /// the Python object Ren'Py's parse functions return.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -272,6 +301,9 @@ pub enum NodeKind {
         with: Option<PyExpr>,
         has_caption: bool,
         arguments: Option<Arguments>,
+    },
+    Pick {
+        items: Vec<PickItem>,
     },
     Jump {
         target: String,
@@ -437,6 +469,10 @@ impl Ast {
                     .map(|b| (b, next))
                     .collect();
             }
+            NodeKind::Pick { items } => {
+                own_next = next;
+                blocks = items.iter().map(|i| (i.block.clone(), next)).collect();
+            }
             NodeKind::While { block, .. } => {
                 own_next = next;
                 blocks = vec![(block.clone(), Some(id))];
@@ -470,6 +506,7 @@ impl Ast {
             | NodeKind::TranslateBlock { block, .. }
             | NodeKind::While { block, .. } => vec![block],
             NodeKind::Menu { items, .. } => items.iter().filter_map(|i| i.block.as_deref()).collect(),
+            NodeKind::Pick { items } => items.iter().map(|i| i.block.as_slice()).collect(),
             NodeKind::If { entries } => entries.iter().map(|(_, b)| b.as_slice()).collect(),
             NodeKind::User(u) => {
                 let inside = u.code_block.iter().chain(&u.inner).map(Vec::as_slice);

@@ -240,6 +240,7 @@ fn helpers(py: Python<'_>) -> PyResult<&Helpers> {
         load_module(py, include_str!("python/_rk_play.py"), c"_rk_play.py", c"_rk_play")?;
         load_module(py, include_str!("python/_rk_save.py"), c"_rk_save.py", c"_rk_save")?;
         let renpy = load_module(py, include_str!("python/_rk_renpy.py"), c"renpy.py", c"renpy")?;
+        load_module(py, include_str!("python/_rk_pick.py"), c"_rk_pick.py", c"_rk_pick")?;
         load_module(py, include_str!("python/renkatsu.py"), c"renkatsu.py", c"renkatsu")?;
         Ok(Helpers {
             rk: rk.unbind(),

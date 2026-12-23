@@ -42,7 +42,10 @@ impl Script {
         if let Some(after) = after.filter(|_| text.ends_with(':')) {
             let opens = |id: &NodeId| {
                 let node = self.ast.get(*id);
-                let branches = matches!(node.kind, NodeKind::Menu { .. } | NodeKind::If { .. });
+                let branches = matches!(
+                    node.kind,
+                    NodeKind::Menu { .. } | NodeKind::Pick { .. } | NodeKind::If { .. }
+                );
                 let blocks = self.ast.child_blocks(*id);
                 branches && node.loc.line < line && blocks.iter().any(|b| b.first() == Some(&after))
             };
@@ -120,6 +123,7 @@ impl Script {
                 }
                 out
             }
+            NodeKind::Pick { .. } => first(self.ast.child_blocks(id)),
             NodeKind::If { entries } => {
                 let mut out = first(self.ast.child_blocks(id));
                 if entries.iter().all(|(condition, _)| condition.is_some()) {

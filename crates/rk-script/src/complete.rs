@@ -6,6 +6,8 @@
 //! it fits. As the colours do, it reads the text by itself, up to the
 //! cursor.
 
+mod pick;
+
 use std::collections::BTreeSet;
 
 use crate::highlight::{rows, Reads, CLAUSES};
@@ -1081,6 +1083,7 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
             match cut.frames.last() {
                 Some(frame) => c.argument(frame, &close),
                 None if above.iter().any(|l| is_movement(l)) => c.picture_files(&close),
+                None if cut.words.is_empty() && pick::is_item(&above) => c.pick_names(Some(&close)),
                 None if entry.is_some() => match cut.words.first() {
                     Some(&"card") => c.quoted(&world.project.cards, Offered::Card, Some(&close)),
                     Some(&"pose") => c.quoted(&world.project.poses, Offered::Pose, Some(&close)),
@@ -1154,6 +1157,8 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
         c.parts(find(Kind::Statement, "actor"), &[]);
     } else if moves && !cut.equals {
         eager = c.movement(&cut, &text[from..]);
+    } else if pick::is_item(&above) {
+        eager = c.pick_item(source, at, &cut.words);
     } else if begun {
         c.given(&[Gives::Character], 0);
         begin(&mut c, "");
@@ -1445,7 +1450,7 @@ fn clause(c: &mut Collect<'_>, source: &str, at: usize, statement: &str, words: 
                 c.inside(&chain[start..]);
             }
         }
-        "label" | "define" | "default" | "screen" | "transform" | "image" | "actor" | "menu" => {}
+        "label" | "define" | "default" | "screen" | "transform" | "image" | "actor" | "menu" | "pick" => {}
         // A number is what each of these takes.
         "face" if count.is_multiple_of(2) => return false,
         _ => {
@@ -1788,6 +1793,18 @@ label gate(open=True):
             "animate rin \"Walk cycle\"|",
         );
         check(&own("look rin at |"), "camera, rin", "look rin at camera|");
+        let item = |s: &str| own(&format!("pick:\n        {s}"));
+        check(&item("ri|"), "rin", "rin|");
+        check(&item("\"d|"), "Desk, Door", "\"Desk\"|");
+        check(&item("rin |"), "area, caption, if, mark", "rin area|");
+        check(
+            &item("\"Desk\" caption \"Work\" m|"),
+            "mark",
+            "\"Desk\" caption \"Work\" mark|",
+        );
+        check(&item("rin mark |"), "exit, look, none, talk", "rin mark exit|");
+        check(&item("rin if poi|"), "points", "rin if points|");
+        assert_eq!(offered(&item("|"), true).0, "Desk, Door, flower, rin");
         check(&own("clothes rin to|"), "top", "clothes rin top|");
         check(&own("clothes rin top |"), "half, off, on", "clothes rin top half|");
         check(

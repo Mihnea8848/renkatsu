@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ast::{Ast, ImageSpec, NodeKind, UserStatement, Value};
+use crate::ast::{Ast, ImageSpec, NodeKind, PickItem, PickTarget, UserStatement, Value};
 use crate::atl::{Atl, Step};
 use crate::help::closest;
 use crate::lexer::PyExpr;
@@ -349,6 +349,33 @@ impl<'a> Media<'a> {
             tag,
             shown,
         ))
+    }
+
+    /// What a `pick` names and nothing in the project is called. An area of
+    /// a picture may have any name.
+    pub fn check_pick(&self, items: &[PickItem]) -> Vec<Missing> {
+        let items = items.iter().filter(|i| i.area.is_none());
+        items
+            .filter_map(|item| match &item.target {
+                PickTarget::Tag(tag) => {
+                    let shown = self.shown.as_ref().filter(|s| !s.contains(&tag.text))?;
+                    let message = format!("The project has no character or picture named '{}'.", tag.text);
+                    Some(Missing {
+                        span: Some(tag.span),
+                        ..Missing::new(message, &tag.text, shown)
+                    })
+                }
+                PickTarget::Name(e) => {
+                    let names = self.names?;
+                    let name = literal(e).filter(|n| !names.spots.contains(*n) && !names.props.contains(*n))?;
+                    let message = format!("No scene of the project has anything named '{name}'.");
+                    Some(Missing {
+                        span: inside(e),
+                        ..Missing::new(message, name, names.spots.iter().chain(&names.props))
+                    })
+                }
+            })
+            .collect()
     }
 
     /// `scene` with a picture's words in another order, or with some of them.

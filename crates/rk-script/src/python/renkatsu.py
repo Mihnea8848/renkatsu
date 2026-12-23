@@ -11,14 +11,16 @@ so a store variable may keep them and saves keep them.
 
 import renpy
 import _rk_host
+import _rk_pick
 import _rk_stage
 
+from _rk_pick import target
 from _rk_stage import face, spot, Spot
 from _rk_statements import register_statement
 
 __all__ = [
     "scene", "current_scene", "actor", "shot", "light", "light_group", "door", "prop",
-    "map_time", "timeline", "face", "spot", "Spot", "register_statement",
+    "map_time", "pick", "target", "timeline", "face", "spot", "Spot", "register_statement",
 ]
 
 
@@ -194,6 +196,17 @@ def map_time(time):
     """"day", "evening" or "night"."""
 
     _run("map time", time=time)
+
+
+def pick(*targets):
+    """`pick`: waits until the player picks one of `targets`, and returns
+    its name, or the actor's tag."""
+
+    all = [target(t) for t in targets]
+    if not all:
+        raise TypeError("pick() needs something to pick.")
+    chosen = _rk_pick.pick(all)
+    return None if chosen is None else all[chosen].tag or all[chosen].name
 
 
 class _Timeline(object):

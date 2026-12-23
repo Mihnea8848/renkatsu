@@ -102,6 +102,8 @@ def _add_renpy_names():
     VALUES[("renpy", "_MISSING")] = renpy._MISSING
     import renkatsu
     SAFE.update(_names(renkatsu, [ "actor", "light", "door", "prop" ]))
+    import _rk_pick
+    SAFE.update(_names(_rk_pick, [ "Target" ]))
     VALUES[("renkatsu", "timeline")] = renkatsu.timeline
 
 

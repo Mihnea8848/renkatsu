@@ -5,6 +5,7 @@
 //! text by itself, line by line, so that a script with errors, or one
 //! being typed, is coloured too. It never runs anything.
 
+use crate::pick::{MARKS, OPTIONS};
 use crate::source::{is_word_char, Span};
 use crate::statements::Registry;
 
@@ -90,8 +91,8 @@ pub(crate) const PYTHON: &[&str] = &[
 
 /// Python's words that decide what runs next, and the statements that do.
 pub(crate) const CONTROL: &[&str] = &[
-    "break", "call", "continue", "elif", "else", "except", "finally", "for", "if", "jump", "menu", "pass", "raise",
-    "return", "try", "while", "with", "yield",
+    "break", "call", "continue", "elif", "else", "except", "finally", "for", "if", "jump", "menu", "pass", "pick",
+    "raise", "return", "try", "while", "with", "yield",
 ];
 
 /// Statements that begin with who they are about.
@@ -106,6 +107,8 @@ pub(crate) enum Reads {
     Story(usize),
     /// What the code of the project's own statement reads.
     Raw,
+    /// Something to pick, under `pick:`.
+    Pick,
 }
 
 /// A line that begins a statement, with those its brackets go on over.
@@ -131,12 +134,15 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
         out: Vec::new(),
         quoted: Token::String,
         python: registry.is_python(),
+        item: false,
     };
     // The indentation of the statement whose block is Python, or a screen.
     let mut python: Option<usize> = None;
     let mut screen: Option<usize> = None;
     // The same for a block that a project's own statement reads.
     let mut raw: Option<usize> = None;
+    // The indentation of each `pick` the line is in, and of its items.
+    let mut picks: Vec<(usize, Option<usize>)> = Vec::new();
     while s.pos < source.len() {
         let indent = s.spaces();
         match s.peek() {
@@ -154,6 +160,7 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
         python = python.filter(|i| indent > *i);
         screen = screen.filter(|i| indent > *i);
         raw = raw.filter(|i| indent > *i);
+        picks.retain(|p| indent > p.0);
         let mut row = Row {
             start: s.pos,
             indent,
@@ -172,6 +179,18 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
                 s.put(start, Token::Keyword);
             }
             s.rest(true);
+            continue;
+        }
+        if picks.last_mut().is_some_and(|p| *p.1.get_or_insert(indent) == indent) {
+            row.reads = Reads::Pick;
+            rows.push(row);
+            let start = s.pos;
+            if s.word().is_some() {
+                s.put(start, Token::Speaker);
+            }
+            s.item = true;
+            s.rest(false);
+            s.item = false;
             continue;
         }
         if s.peek() == Some('$') {
@@ -224,6 +243,9 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
                 .push((*word, if control { Token::Control } else { Token::Keyword }));
         }
         s.pos = words[count - 1].end as usize;
+        if texts[0] == "pick" {
+            picks.push((indent, None));
+        }
         if let Some(own) = registry.own_named(&texts[..count].join(" ")) {
             if own.raw() {
                 raw = Some(indent);
@@ -287,6 +309,8 @@ struct Scanner<'a> {
     quoted: Token,
     /// All of it is Python.
     python: bool,
+    /// The line is something to pick.
+    item: bool,
 }
 
 impl Scanner<'_> {
@@ -436,10 +460,12 @@ impl Scanner<'_> {
                         "True" | "False" | "None" => Some(Token::Constant),
                         "if" => Some(Token::Control),
                         _ if field => None,
-                        _ if code && CONTROL.contains(&word) && !matches!(word, "call" | "jump" | "menu") => {
+                        _ if code && CONTROL.contains(&word) && !matches!(word, "call" | "jump" | "menu" | "pick") => {
                             Some(Token::Control)
                         }
                         _ if code && PYTHON.contains(&word) => Some(Token::Keyword),
+                        _ if !code && self.item && OPTIONS.contains(&word) => Some(Token::Keyword),
+                        _ if !code && self.item && MARKS.contains(&word) => Some(Token::Constant),
                         _ if !code && CLAUSES.contains(&word) => Some(Token::Keyword),
                         _ => None,
                     };
@@ -727,6 +753,26 @@ mod tests {
         assert_eq!(
             pieces("menu:\n    \"Stay\" if a == \"b\":\n        pass\n")[1..4],
             [("\"Stay\"", Dialogue), ("if", Control), ("\"b\"", String)]
+        );
+        let nested = "pick:\n  rin mark look:\n    pick:\n      \"Cup\":\n        r \"Hi\"\n  mia area (1, x) if a:\n    r \"Hi\"\n";
+        assert_eq!(
+            pieces(nested),
+            [
+                ("pick", Control),
+                ("rin", Speaker),
+                ("mark", Keyword),
+                ("look", Constant),
+                ("pick", Control),
+                ("\"Cup\"", String),
+                ("r", Speaker),
+                ("\"Hi\"", Dialogue),
+                ("mia", Speaker),
+                ("area", Keyword),
+                ("1", Number),
+                ("if", Control),
+                ("r", Speaker),
+                ("\"Hi\"", Dialogue),
+            ]
         );
     }
 

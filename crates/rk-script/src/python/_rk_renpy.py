@@ -1115,10 +1115,9 @@ extend = _Extend()
 class _Choice(_rk_revertable.RevertableObject):
     """An item of the `choice` screen."""
 
-    def __init__(self, caption, value, chosen, args, kwargs):
+    def __init__(self, caption, args, kwargs):
         self.caption = caption
-        self.action = _rk_ui.Return(value) if value is not None else None
-        self.chosen = chosen
+        self.chosen = False
         self.args = args
         self.kwargs = kwargs
 
@@ -1133,20 +1132,26 @@ def _choose(items, screen, args, kwargs, nvl=False):
         screen, shown, widgets = _rk_window.menu_screen()
         kwargs = dict(shown, **kwargs)
         _context().boxed = True
-    choices = []
-    for index, (caption, a, k) in enumerate(items):
+    choices = [_Choice(caption, a, k) for caption, a, k in items]
+    return _ask(screen, choices, [c for c, _, _ in items], args, kwargs, nvl, widgets)
+
+
+def _ask(screen, items, captions, args=(), kwargs={}, nvl=False, widgets=None):
+    """Shows `items` in a screen and returns the index of the one chosen."""
+
+    for index, item in enumerate(items):
         # Return(None) would give True, so the action gives a tuple.
-        choices.append(_Choice(caption, (index,), False, a, k))
-    show_screen(screen, *args, _transient=True, _box=nvl, _widget_properties=widgets, items=choices, **kwargs)
+        item.action = _rk_ui.Return((index,))
+    show_screen(screen, *args, _transient=True, _box=nvl, _widget_properties=widgets, items=items, **kwargs)
     _rk_window.show(_context())
     try:
-        index = _rk_host.menu([c for c, _, _ in items], roll_forward_info())
+        index = _rk_host.menu(captions, roll_forward_info())
     finally:
         _finish_interaction()
     if index is None:
         result = _context().result
         if not (isinstance(result, tuple) and len(result) == 1):
-            raise Exception("The %s screen returned %r, which is not a choice of the menu." % (screen, result))
+            raise Exception("The %s screen returned %r, which is not one of its items." % (screen, result))
         index = result[0]
     _interacted(index)
     return index

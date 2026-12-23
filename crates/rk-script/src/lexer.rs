@@ -792,7 +792,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// Python text from `start` to `end` in the line, stripped.
-    fn expr(&self, start: usize, end: usize) -> PyExpr {
+    pub(crate) fn expr(&self, start: usize, end: usize) -> PyExpr {
         let (start, end) = py_strip_range(self.text(), start, end);
         PyExpr {
             text: self.text()[start..end].to_string(),

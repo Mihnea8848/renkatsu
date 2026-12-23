@@ -716,7 +716,7 @@ fn line(
                     "if" | "elif" | "else" | "for" | "while" | "showif" | "default" | "python"
                 )
         }
-        Reads::Story(_) => {
+        Reads::Story(_) | Reads::Pick => {
             matches!(
                 statement.as_str(),
                 "$" | "define" | "default" | "if" | "elif" | "while" | "return"
@@ -878,7 +878,7 @@ fn line(
             Some(Token::Speaker) => {
                 if word.starts_with(['"', '\'', '`']) {
                     speaker = String::from("\0");
-                } else if ABOUT.contains(&statement.as_str()) {
+                } else if ABOUT.contains(&statement.as_str()) || row.reads == Reads::Pick {
                     if statement == "actor" || actor.is_some() {
                         r.role = Role::Gives;
                     }
@@ -969,7 +969,7 @@ fn line(
             if last == "from" && statement.starts_with("call") {
                 continue;
             }
-            if statement == "menu" && words == count + 1 {
+            if matches!(statement.as_str(), "menu" | "pick") && words == count + 1 {
                 r.role = Role::Gives;
                 r.put(Space::Label, span, word, None);
                 continue;
@@ -1453,6 +1453,9 @@ label .inside:
     call screen shop(points)
     play music gate fadein points
     return points
+    pick:
+        rin caption "[points]" if late:
+            pass
 "##;
     const B: &str = r##"actor rin:
     card "Characters/Rin.png"
@@ -1519,7 +1522,7 @@ label end:
         // A function's own name is not the story's.
         assert_eq!(
             places("default points", "points"),
-            "a2 a5 a8 a10 a10 a12 a15 a17 a18 a19 b7 b11 b12 b13 b13 b19 b22 b23 b28"
+            "a2 a5 a8 a10 a10 a12 a15 a17 a18 a19 a21 b7 b11 b12 b13 b13 b19 b22 b23 b28"
         );
         assert_eq!(places("        points = n", "points"), "b8 b9");
         assert_eq!(places("def twice", "gate"), "b7 b9");
@@ -1529,7 +1532,7 @@ label end:
         assert_eq!(places("points = late", "late"), "b12");
         assert_eq!(places("global points", "points"), places("default points", "points"));
         assert_eq!(places("        late = 1", "late"), "b15");
-        assert_eq!(places("            late\n", "late"), "a12 b18 b24");
+        assert_eq!(places("            late\n", "late"), "a12 a21 b18 b24");
         // A screen's own.
         assert_eq!(places("default late", "late"), "b21 b23 b24");
         assert_eq!(places("screen shop(gate", "n="), "b20 b23 b24");
@@ -1537,7 +1540,7 @@ label end:
         assert_eq!(places("screen shop", "shop"), "a17 b20 b24 b25");
         assert_eq!(places("style gate", "gate"), "b23 b26");
         // Who is shown, and how.
-        assert_eq!(places("actor rin", "rin"), "a1 a7 a9 b1 b5");
+        assert_eq!(places("actor rin", "rin"), "a1 a7 a9 a21 b1 b5");
         assert_eq!(places("expression happy", "happy"), "a7 b3");
         assert_eq!(places("pose smile", "smile"), "a8 b4");
         assert_eq!(places("-sad", "sad"), "a7 b5");

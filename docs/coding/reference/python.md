@@ -675,6 +675,33 @@ Shows the scene from one of its cameras.
 - `ease`: Starts and ends the move softly.
 - `free`: Whether the player may turn the view.
 
+### `renkatsu.pick`
+
+```text
+renkatsu.pick(*targets)
+```
+
+Lets the player click on one of these things, and returns its name, or the character's tag. None if none of them is there.
+
+- `targets`: Names of things in the scene, actors, or what renkatsu.target gives.
+
+```renpy
+$ chosen = renkatsu.pick("Fridge", renkatsu.target("Hall door", mark="exit"))
+```
+
+### `renkatsu.target`
+
+```text
+renkatsu.target(what, caption, mark, area)
+```
+
+Something for renkatsu.pick, with the options of a line of the pick statement.
+
+- `what`: The name of a thing in the scene, or an actor.
+- `caption`: What is written beside it.
+- `mark`: "talk", "look", "exit", "use" or "none".
+- `area`: Its place in a 2D picture: (x, y, width, height).
+
 ### `renkatsu.map_time`
 
 ```text

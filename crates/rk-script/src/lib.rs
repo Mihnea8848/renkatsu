@@ -33,6 +33,7 @@ pub mod names;
 pub mod own;
 pub mod parser;
 pub mod path;
+pub mod pick;
 pub mod pictures;
 pub mod py;
 pub mod reference;

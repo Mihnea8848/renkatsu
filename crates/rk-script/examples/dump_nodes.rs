@@ -58,6 +58,10 @@ fn node(ast: &Ast, id: NodeId) -> (&'static str, J) {
                 e(with)
             ]),
         ),
+        NodeKind::Pick { items } => (
+            "Pick",
+            json!([items.iter().map(|i| i.target.text()).collect::<Vec<_>>()]),
+        ),
         NodeKind::If { entries } => (
             "If",
             json!([entries.iter().map(|(c, _)| or_true(c)).collect::<Vec<_>>()]),

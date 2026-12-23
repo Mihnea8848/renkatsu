@@ -34,7 +34,9 @@ use std::thread::JoinHandle;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyCFunction, PyDict, PyList, PyModule, PyTuple};
 
-use crate::ast::{Arguments, ImageSpec, Loc, NodeId, NodeKind, ParamKind, Signature, UserStatement, Value};
+use crate::ast::{
+    Arguments, ImageSpec, Loc, NodeId, NodeKind, ParamKind, PickItem, PickTarget, Signature, UserStatement, Value,
+};
 use crate::ids::StmtId;
 use crate::lexer::PyExpr;
 use crate::py::{rollback_error, stop_error, PyError, PyFailure, PyRuntime};
@@ -1138,6 +1140,7 @@ fn statement_name(kind: &NodeKind) -> String {
         } if on_the_page(given) => "menu-nvl",
         NodeKind::Menu { items, .. } if items.iter().any(|i| i.block.is_none()) => "menu-with-caption",
         NodeKind::Menu { .. } => "menu",
+        NodeKind::Pick { .. } => "pick",
         NodeKind::Label { .. } => "label",
         NodeKind::Python { .. } | NodeKind::EarlyPython { .. } => "python",
         NodeKind::If { .. } => "if",
@@ -1668,7 +1671,7 @@ impl Runner {
             passed.insert(at);
             let Some(planned) = way.next(at) else { return Ok(()) };
             let enters = match &script.ast.get(at).kind {
-                NodeKind::Menu { .. } => {
+                NodeKind::Menu { .. } | NodeKind::Pick { .. } => {
                     at = planned;
                     continue;
                 }
@@ -2326,6 +2329,10 @@ impl Runner {
                 self.shows_with(with.as_ref())?;
                 self.menu(id, items, set.as_ref(), arguments.as_ref(), next)
             }
+            NodeKind::Pick { items } => {
+                let chosen = self.pick(id, items)?;
+                Ok(chosen.and_then(|i| items[i].block.first().copied()).or(next))
+            }
             NodeKind::Define {
                 store,
                 name,
@@ -2661,6 +2668,33 @@ impl Runner {
         Ok(match chosen {
             Some(i) => items[i].block.as_ref().and_then(|b| b.first().copied()).or(next),
             None => next,
+        })
+    }
+
+    /// Which of the items the player picks.
+    fn pick(&self, id: NodeId, items: &[PickItem]) -> Result<Option<usize>, PyError> {
+        let loc = &self.script.ast.get(id).loc;
+        let mut open = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            if item.condition.as_ref().map_or(Ok(true), |c| self.rt.eval_bool(c))? {
+                open.push((i, item));
+            }
+        }
+        self.rt.with(&loc.file, loc.line, |py| {
+            let value = |e: Option<&PyExpr>| e.map(|e| self.rt.eval_in(py, e)).transpose();
+            let list = PyList::empty(py);
+            for (i, item) in open {
+                let (tag, name) = match &item.target {
+                    PickTarget::Tag(tag) => (Some(&tag.text), None),
+                    PickTarget::Name(name) => (None, Some(name)),
+                };
+                let caption = value(item.caption.as_ref())?;
+                list.append((i, tag, value(name)?, caption, &item.mark, value(item.area.as_ref())?))?;
+            }
+            PyModule::import(py, "_rk_pick")?
+                .getattr("statement")?
+                .call1((list,))?
+                .extract()
         })
     }
 }

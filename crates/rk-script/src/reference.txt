@@ -64,6 +64,24 @@ Lets the player choose. Each choice is a line in quotes with a colon, and the li
 >     "Stay":
 >         pass
 
+== statement pick
+    pick [name]:
+    "Name" [caption "Text"] [mark talk] [area (x, y, width, height)] [if condition]:
+Lets the player click on things in the scene or the picture. Each line names one, and the lines under it run when it is picked.
+- name: A label for the pick, to jump back to it.
+- caption: What is written beside it. Without it, a hotspot has its own.
+- mark: What a click does: talk, look, exit, use or none.
+- area: Its place in a 2D picture, in pixels.
+- if: It can only be picked when this is true.
+! A character or a picture goes without quotes, and can be picked only while shown.
+> actor hana
+> label kitchen:
+>     pick:
+>         hana caption "Talk":
+>             "Hello."
+>         "Window" area (1200, 200, 300, 420) mark look:
+>             "It rains."
+
 == statement if
     if condition:
 Runs the lines under it when the condition is true.
@@ -2053,6 +2071,20 @@ Shows the scene from one of its cameras.
 - fov: How wide the view is, in degrees.
 - ease: Starts and ends the move softly.
 - free: Whether the player may turn the view.
+
+== function renkatsu.pick
+    renkatsu.pick(*targets)
+Lets the player click on one of these things, and returns its name, or the character's tag. None if none of them is there.
+- targets: Names of things in the scene, actors, or what renkatsu.target gives.
+> $ chosen = renkatsu.pick("Fridge", renkatsu.target("Hall door", mark="exit"))
+
+== function renkatsu.target
+    renkatsu.target(what, caption, mark, area)
+Something for renkatsu.pick, with the options of a line of the pick statement.
+- what: The name of a thing in the scene, or an actor.
+- caption: What is written beside it.
+- mark: "talk", "look", "exit", "use" or "none".
+- area: Its place in a 2D picture: (x, y, width, height).
 
 == type renkatsu.light, renkatsu.light_group
     renkatsu.light(name)

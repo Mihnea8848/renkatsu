@@ -59,7 +59,7 @@ def fill(store, config):
     config.window_auto_show = _rk_revertable.RevertableList(
         ["say", "say-nvl", "menu-with-caption", "menu-nvl", "nvl-menu", "nvl-menu-with-caption"])
     config.window_auto_hide = _rk_revertable.RevertableList(
-        ["scene", "call screen", "menu", "say-centered", "say-bubble"])
+        ["scene", "call screen", "menu", "pick", "say-centered", "say-bubble"])
     config.empty_window = empty_window
     config.nvl_list_length = None
     config.nvl_paged_rollback = False
@@ -331,7 +331,7 @@ def ends_page():
     for name, _ in _ahead(PAGE)[1:]:
         if name == "nvl clear":
             return True
-        if name in ("say", "menu", "menu-with-caption", "menu-nvl", "pause", "call screen"):
+        if name in ("say", "menu", "menu-with-caption", "menu-nvl", "pick", "pause", "call screen"):
             return False
     return False
 
