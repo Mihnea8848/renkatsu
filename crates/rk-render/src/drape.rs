@@ -354,6 +354,11 @@ impl Gpu {
             .map(|m| [m.to_cols_array_2d(), m.inverse().to_cols_array_2d()])
             .collect();
         queue.write_buffer(&self.buffers[&7], 0, bytemuck::cast_slice(&poses));
+        // The body's thicknesses in this pose, behind the shells' rows.
+        if let Some(radii) = frame.radii.as_ref().filter(|r| !r.is_empty()) {
+            let first = (setup.shells.len() * SHELL * 4) as u64;
+            queue.write_buffer(&self.buffers[&6], first, bytemuck::cast_slice(radii));
+        }
         let (mut floor, mut carry) = ([0.0; 4], Mat4::IDENTITY);
         if let Some((at, up)) = frame.floor {
             floor = up.extend(at.dot(up)).to_array();

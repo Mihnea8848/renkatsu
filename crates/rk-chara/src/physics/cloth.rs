@@ -478,8 +478,8 @@ impl Cloth {
             .filter_map(|&i| super::net::Net::build(scene, bones, &rings[i], super::net::SPACING_GPU))
             .collect();
         let fine_bindings = Arc::new(super::net::bind(scene, &mut fine, Some(super::split::LONGEST)));
-        let shells = if nets.is_empty() {
-            Vec::new()
+        let (shells, skin) = if nets.is_empty() {
+            (Vec::new(), None)
         } else {
             super::shell::fit(scene, names)
         };
@@ -515,6 +515,7 @@ impl Cloth {
             &fine,
             &cloth.shells,
             &fine_bindings,
+            skin,
             super::drape::Material::of(cloth.kind),
         );
         cloth

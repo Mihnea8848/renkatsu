@@ -169,12 +169,29 @@ const SETTLE_BEND: f32 = 0.02;
 /// garment.
 const FLUFF: f32 = 0.0;
 
+/// The turn of `m`, whatever else it does: a body's bones, scaled by
+/// different amounts one after another, are skewed as well, and then what
+/// glam takes for the turn is none.
+pub(super) fn turn(m: &Mat4) -> Quat {
+    let x = m.x_axis.truncate().normalize_or(Vec3::X);
+    let y = m.y_axis.truncate();
+    let y = (y - x * y.dot(x)).normalize_or(x.any_orthonormal_vector());
+    Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))).normalize()
+}
+
 /// The transform `f` of the way from one to another: the place and the
-/// size straight, the turn the short way round.
-fn between(from: &Mat4, to: &Mat4, f: f32) -> Mat4 {
-    let (s0, r0, t0) = from.to_scale_rotation_translation();
-    let (s1, r1, t1) = to.to_scale_rotation_translation();
-    Mat4::from_scale_rotation_translation(s0.lerp(s1, f), r0.slerp(r1, f), t0.lerp(t1, f))
+/// size straight, the turn the short way round. Both ends come out as
+/// they went in, skewed ones too: put together again from size and turn
+/// alone, a waist jumped by centimetres and back within each frame, which
+/// threw its skirt about.
+pub(super) fn between(from: &Mat4, to: &Mat4, f: f32) -> Mat4 {
+    let (r0, r1) = (turn(from), turn(to));
+    let rest = |m: &Mat4, r: Quat| Mat3::from_quat(r.inverse()) * Mat3::from_mat4(*m);
+    let (s0, s1) = (rest(from, r0), rest(to, r1));
+    let all = Mat3::from_quat(r0.slerp(r1, f)) * (s0 + (s1 - s0) * f);
+    let mut out = Mat4::from_mat3(all);
+    out.w_axis = from.w_axis.lerp(to.w_axis, f);
+    out
 }
 
 /// The kinds of link, which give its compliance and its length.
@@ -3188,6 +3205,27 @@ mod tests {
         let (_, turn, place) = half.to_scale_rotation_translation();
         assert!((place - Vec3::new(2.0, 0.0, 0.0)).length() < 1e-5);
         assert!(turn.angle_between(Quat::from_rotation_z(0.5)) < 1e-4);
+    }
+
+    /// Bones of a body made narrower than deep, bent, are skewed: they
+    /// go from place to place without a jump at either end.
+    #[test]
+    fn a_skewed_bone_goes_its_way_without_a_jump() {
+        let skew = |turned: f32| {
+            Mat4::from_scale(Vec3::new(0.8, 1.1, 1.3))
+                * Mat4::from_rotation_x(turned)
+                * Mat4::from_scale(Vec3::new(1.2, 0.9, 1.0))
+        };
+        let (from, to) = (skew(0.60), skew(0.61));
+        assert!(between(&from, &to, 0.0).abs_diff_eq(from, 1e-5));
+        assert!(between(&from, &to, 1.0).abs_diff_eq(to, 1e-5));
+        let far = |a: &Mat4, b: &Mat4| (a.transform_point3(Vec3::ONE) - b.transform_point3(Vec3::ONE)).length();
+        let whole = far(&from, &to);
+        for k in 0..8 {
+            let at = |k: i32| between(&from, &to, k as f32 / 8.0);
+            let step = far(&at(k), &at(k + 1));
+            assert!((step - whole / 8.0).abs() < whole * 0.01, "{step} of {whole}");
+        }
     }
 
     #[test]
