@@ -1082,7 +1082,7 @@ def build(context):
     return json.dumps({"size": size, "screens": screens, "keys": keys, "menu": held(),
                        "fullscreen": bool(context.store.preferences.fullscreen) if context.window else None,
                        "main_menu": bool(context.store.__dict__.get("main_menu")),
-                       "volumes": {"music": volume("music"), "sounds": volume("sfx"), "voices": volume("voice")}},
+                       "volumes": {m: volume(m) for m in sys.modules["_rk_sound"].get_all_mixers()}},
                       allow_nan=False)
 
 
@@ -1156,10 +1156,10 @@ def act(number, value):
 
 CONFIG = {
     "screen_width": 1920, "screen_height": 1080, "name": "", "version": "", "window_title": None, "developer": False,
-    "history_length": 250, "thumbnail_width": 512, "thumbnail_height": 288, "has_sound": True, "has_music": True,
-    "has_voice": True, "window": None, "enter_transition": None, "exit_transition": None,
+    "history_length": 250, "thumbnail_width": 512, "thumbnail_height": 288,
+    "window": None, "enter_transition": None, "exit_transition": None,
     "intra_transition": None, "after_load_transition": None, "end_game_transition": None,
-    "sample_sound": None, "sample_voice": None, "main_menu_music": None, "has_autosave": True,
+    "sample_sound": None, "sample_voice": None, "has_autosave": True,
     "has_quicksave": True, "check_conflicting_properties": False, "say_layer": "screens",
     "choice_layer": "screens", "renpy_base": "", "allow_skipping": True, "save": True, "autosave_on_choice": True, "autosave_on_quit": True,
     "autosave_slots": 10, "quicksave_slots": 10, "linear_saves_page_size": None, "file_slotname_callback": None,
@@ -1176,6 +1176,7 @@ def fill_stores(store, config, gui):
     for name in CONFIG_LISTS:
         setattr(config, name, R.RevertableList())
     sys.modules["_rk_callbacks"].fill(config)
+    sys.modules["_rk_sound"].fill(config)
     store.__dict__.update(_rk_ui.STORE_NAMES)
     store.__dict__.update(sys.modules["_rk_files"].STORE_NAMES)
     store.__dict__["absolute"] = absolute

@@ -39,6 +39,7 @@ fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) 
             out.push(match c {
                 Command::Say { who, what, .. } => format!("show {}: {what}", who.as_deref().unwrap_or("-")),
                 Command::Statement { name, line, .. } => format!("{name}: {line}"),
+                Command::Sound(c) => format!("sound on {}", c.channel),
             });
         }
     };
@@ -185,7 +186,7 @@ fn a_story_plays_from_start_to_end() {
         "say -: Hi Bob! False",
         "pause Some(0.5)",
         "say -: After a Python call: BOB",
-        "play music: play music \"theme.ogg\"",
+        "sound on music",
         "window show: window show",
         "say -: Done: True.",
         "ended",
@@ -197,7 +198,7 @@ fn a_story_plays_from_start_to_end() {
 fn leaving_by_the_menu_jumps() {
     let out = play(&[("game/script.rks", STORY)], &[1]);
     assert_eq!(out[6], "menu [\"Add a point\", \"Leave\"] -> 1");
-    assert_eq!(out[7], "play music: play music \"theme.ogg\"");
+    assert_eq!(out[7], "sound on music");
     assert_eq!(out.last().unwrap(), "ended");
 }
 

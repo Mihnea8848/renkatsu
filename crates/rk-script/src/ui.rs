@@ -7,6 +7,8 @@
 //! draws it, and answers with the number of the action the player chose
 //! ([`crate::Reply::Act`]).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// The screens shown, the lowest first.
@@ -30,22 +32,14 @@ pub struct Ui {
     pub fullscreen: Option<bool>,
 }
 
-/// The player's volumes, from 0 to 1.
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(default)]
-pub struct Volumes {
-    pub music: f32,
-    pub sounds: f32,
-    pub voices: f32,
-}
+/// The player's volumes, from 0 to 1, by mixer: "music", "sfx", "voice"
+/// and those the story adds. A mixer that is not here is at 1.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+pub struct Volumes(pub BTreeMap<String, f32>);
 
-impl Default for Volumes {
-    fn default() -> Volumes {
-        Volumes {
-            music: 1.0,
-            sounds: 1.0,
-            voices: 1.0,
-        }
+impl Volumes {
+    pub fn of(&self, mixer: &str) -> f32 {
+        self.0.get(mixer).copied().unwrap_or(1.0)
     }
 }
 

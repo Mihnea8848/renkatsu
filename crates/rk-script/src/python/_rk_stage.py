@@ -205,6 +205,8 @@ class Stage(RevertableObject):
         # (section, to, looping, playing): the Timeline from the marker
         # `section` to the marker `to` (None for the next one), or None.
         self.timeline = None
+        # Sound channel to what loops there and how (_rk_sound.Kept).
+        self.sound = RevertableDict()
         # Attributes say lines gave actors not on stage, for their next
         # show, as Ren'Py keeps them (predict_show with show=False).
         self.remembered = RevertableDict()
@@ -536,11 +538,15 @@ def ensure(store, log):
 
     if not isinstance(store.__dict__.get("_stage", None), Stage):
         store.__dict__["_stage"] = Stage()
+    stage = store.__dict__["_stage"]
+    # A save made before stories had sound.
+    if "sound" not in stage.__dict__:
+        stage.sound = RevertableDict()
     log.track(store)
     log.trackers[store.__name__].ever_been_changed.add("_stage")
 
 
-def snapshot(store):
+def snapshot(store, sound):
     """The stage of `store` as JSON, for the host (crate::stage::Stage)."""
 
-    return json.dumps(store.__dict__["_stage"].snapshot(), sort_keys=True)
+    return json.dumps(dict(store.__dict__["_stage"].snapshot(), sound=sound), sort_keys=True)

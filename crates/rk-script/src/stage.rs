@@ -30,6 +30,7 @@ pub struct Stage {
     pub props: BTreeMap<String, Prop>,
     pub map_time: Option<MapTime>,
     pub timeline: Option<TimelinePlay>,
+    pub sound: crate::sound::Sounds,
 }
 
 /// A character on stage.

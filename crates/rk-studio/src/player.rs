@@ -338,6 +338,8 @@ fn headless(story: &Story, until: Option<&str>) -> Result<()> {
                 }
                 let (line, reply) = tell(&interaction);
                 writeln!(out, "{line}")?;
+                // Nothing plays, so no story waits for a sound to end.
+                story.reply(Reply::Heard(Vec::new()));
                 story.reply(reply);
             }
             Event::Ended { .. } => {

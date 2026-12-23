@@ -24,6 +24,7 @@ import _rk_modules
 import _rk_revertable
 import _rk_rollback
 import _rk_screen
+import _rk_sound
 import _rk_stage
 import _rk_statements
 import _rk_style
@@ -112,6 +113,8 @@ class _Context(object):
         self.seen = False
         self.read = None
         self.passing = False
+        # Init code runs.
+        self.starting = True
         self.forward = False
         # Screen statements by (name, variant), and what kind of machine
         # the game runs on.
@@ -486,7 +489,34 @@ def _set_say_attributes(attributes, temporary):
 
 
 def _stage_snapshot():
-    return _rk_stage.snapshot(_context().store)
+    context = _context()
+    return _rk_stage.snapshot(context.store, _rk_sound.snapshot(context))
+
+
+# Sound: `renpy.music`, `renpy.sound` and `renpy.play`.
+
+music = _rk_sound
+sound = _rk_sound.sound
+audio = types.SimpleNamespace(music=music, sound=sound)
+play = _rk_sound.play_once
+_sound_statement = _rk_sound.statement
+_heard = _rk_sound.heard
+
+
+def _init_ran():
+    _context().starting = False
+
+
+def is_init_phase():
+    """Whether init code runs."""
+    return _context().starting
+
+
+def _tell_once(text):
+    told = _context().told
+    if text not in told:
+        told.add(text)
+        print(text, file=sys.stderr)
 
 
 def _needs_default(module, name):
@@ -583,6 +613,9 @@ def _enter_main_menu():
     context = _context()
     context.log.block(purge=True)
     context.store.main_menu = True
+    for channel in context.store.config.main_menu_stop_channels:
+        if music.channel_defined(channel):
+            music.stop(channel, fadeout=0)
 
 
 def _in_main_menu():
@@ -593,6 +626,8 @@ def _main_menu():
     """Shows the main menu until something in it starts a game."""
     if not has_screen("main_menu"):
         return
+    if not _context().store.config.main_menu_music:
+        music.stop()
     while True:
         call_screen("main_menu", _mode="menu")
         block_rollback(purge=True)
@@ -711,6 +746,7 @@ def _setup(root, theme, accent, tall, text_speed, volumes, name, version, fullsc
     preferences.fullscreen = bool(fullscreen)
     if volumes is not None:
         preferences.volumes.update(zip(("music", "sfx", "voice"), (v / 100.0 for v in volumes)))
+    _rk_sound.name_files(_namespace(context.store, "store.audio"))
     if tall:
         context.variants = ["touch", "phone", "small", "mobile"]
 
@@ -1414,6 +1450,7 @@ def _start(store):
     context = _Context(store)
     _state.context = context
     _rk_revertable.current.log = context.log
+    _rk_sound.begin(context)
     d["style"] = _rk_style.Styles()
     d["build"] = _Ignored()
     d["preferences"] = _rk_play.Preferences()

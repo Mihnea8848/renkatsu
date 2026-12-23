@@ -228,7 +228,7 @@ fn a_game_opens_with_its_main_menu() {
     assert!(menu && ui.main_menu);
     // The project's name and volumes.
     assert_eq!(ui.texts()[0], "P");
-    assert_eq!((ui.volumes.music, ui.volumes.voices), (0.8, 1.0));
+    assert_eq!((ui.volumes.of("music"), ui.volumes.of("voice")), (0.8, 1.0));
 }
 
 /// The project in `examples`, played by itself.

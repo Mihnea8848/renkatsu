@@ -272,8 +272,8 @@ A picture put together from parts.
 == statement play music, play
     play channel "file" [fadein seconds] [fadeout seconds] [loop]
 Starts music, or a sound on another channel. Music goes on until it is stopped or replaced.
-- channel: music, sound, or a channel of the project.
-- file: A sound file, such as "Sounds/theme.ogg". A list plays one after another.
+- channel: music, sound, audio, or a channel of the project. Sounds on audio play over each other.
+- file: A sound file, such as "Sounds/theme.ogg" or "theme.ogg", or theme alone. A list plays one after another. Words in front take a part of it: "<from 2 to 8>theme.ogg".
 - fadein: Seconds to get louder at the start.
 - fadeout: Seconds the one before takes to end.
 - loop: Starts again at the end. Music does so by itself.
@@ -281,7 +281,7 @@ Starts music, or a sound on another channel. Music goes on until it is stopped o
 - if_changed: Goes on when the same file plays already.
 - volume: How loud, from 0 to 1.
 - channel: The channel to play on.
-! The game does not play these sounds yet.
+! Files are Ogg Vorbis or WAV.
 > play music "Sounds/theme.ogg" fadein 1.0
 
 == statement play sound
@@ -292,7 +292,7 @@ Plays a sound once, over the music.
 - fadeout: Seconds the one before takes to end.
 - loop: Starts again at the end.
 - volume: How loud, from 0 to 1.
-! The game does not play these sounds yet.
+! Files are Ogg Vorbis or WAV.
 > play sound "Sounds/bell.ogg"
 
 == statement queue music, queue sound, queue
@@ -303,14 +303,13 @@ Plays a file after the one that plays now.
 - loop: Starts again at the end.
 - noloop: Plays once.
 - volume: How loud, from 0 to 1.
-! The game does not play these sounds yet.
+> play music "Sounds/intro.ogg" noloop
 > queue music "Sounds/night.ogg"
 
 == statement stop music, stop sound, stop
     stop channel [fadeout seconds]
 Stops the music, or the sound of another channel.
 - fadeout: Seconds to get quieter before it ends.
-! The game does not play these sounds yet.
 > stop music fadeout 2.0
 
 == statement voice
@@ -1170,6 +1169,21 @@ How loud a kind of sound is, or whether it is heard.
 - mixer: "music", "sfx" or "voice".
 - volume: From 0 to 1.
 
+== action Play, Queue
+    Play(channel, file)
+Plays a sound file. Queue plays it after the one that plays now. The button of music is selected while it plays.
+- channel: "music", "sound", "audio" or a channel of the project.
+- file: A sound file, such as "Sounds/theme.ogg".
+- selected: Whether the button shows that its file plays.
+> screen music_room():
+>     textbutton "Theme" action Play("music", "Sounds/theme.ogg")
+
+== action Stop, PauseAudio
+    Stop(channel)
+Stops what plays on a channel. PauseAudio holds it.
+- channel: "music", "sound" or a channel of the project.
+- value: True holds it, False lets it go on, "toggle" changes between the two.
+
 == action With
     With(transition)
 Changes the picture with a transition.
@@ -1179,7 +1193,7 @@ Changes the picture with a transition.
     RestartStatement()
 Runs the statement that shows now from its start.
 
-== action Help, Screenshot, HideInterface, OpenURL, Language, Replay, EndReplay, RollbackToIdentifier, Play, Stop, Queue, PlayCharacterVoice, Voice, AudioPositionValue
+== action Help, Screenshot, HideInterface, OpenURL, Language, Replay, EndReplay, RollbackToIdentifier, PlayCharacterVoice, Voice, AudioPositionValue
     OpenURL(address)
 An action of Ren'Py.
 ! Buttons with this action take no clicks yet.
@@ -1257,6 +1271,85 @@ Things that screens and styles are made of.
 Waits for a click, or some seconds.
 - delay: The seconds.
 > $ renpy.pause(1.0)
+
+== function renpy.music.play, renpy.sound.play, renpy.play
+    renpy.music.play(filenames, channel="music", loop, fadeout, fadein)
+Plays a sound file, or a list of them. renpy.sound.play does it on the sound channel.
+- filenames: A sound file, such as "Sounds/theme.ogg".
+- channel: The channel to play on.
+- loop: Whether it starts again at the end.
+- fadeout: Seconds the one before takes to end.
+- fadein: Seconds to get louder at the start.
+- if_changed: Goes on when the same file plays already.
+- relative_volume: How loud, from 0 to 1.
+> $ renpy.music.play("Sounds/theme.ogg", fadein=1.0)
+
+== function renpy.music.queue, renpy.sound.queue
+    renpy.music.queue(filenames, channel="music", loop, clear_queue=True)
+Plays a sound file, or a list of them, after the one that plays now.
+- filenames: A sound file, such as "Sounds/theme.ogg".
+- clear_queue: False keeps what was queued before.
+> $ renpy.music.queue("Sounds/night.ogg")
+
+== function renpy.music.stop, renpy.sound.stop
+    renpy.music.stop(channel="music", fadeout)
+Stops what plays on a channel, and what is queued there.
+- fadeout: Seconds to get quieter before it ends.
+> $ renpy.music.stop(fadeout=2.0)
+
+== function renpy.music.set_volume, renpy.sound.set_volume
+    renpy.music.set_volume(volume, delay=0, channel="music")
+How loud a channel is, under the player's own volume. It stays until it is changed, and goes back with the player.
+- volume: From 0 to 1.
+- delay: Seconds the change takes.
+> $ renpy.music.set_volume(0.3, delay=1.0)
+
+== function renpy.music.set_pan, renpy.sound.set_pan
+    renpy.music.set_pan(pan, delay, channel="music")
+Moves a channel to a side.
+- pan: From -1, left, to 1, right.
+- delay: Seconds the change takes.
+> $ renpy.sound.set_pan(-0.5, 0)
+
+== function renpy.music.set_pause, renpy.sound.set_pause
+    renpy.music.set_pause(value, channel="music")
+Holds what plays on a channel, or lets it go on.
+- value: True holds it.
+> $ renpy.music.set_pause(True)
+
+== function renpy.music.get_playing, renpy.music.is_playing, renpy.sound.get_playing, renpy.sound.is_playing
+    renpy.music.get_playing(channel="music")
+The file that plays on a channel, or None. is_playing says whether there is one.
+> if renpy.music.get_playing() == "Sounds/theme.ogg":
+>     "You know this song."
+
+== function renpy.music.get_pos, renpy.music.get_duration
+    renpy.music.get_pos(channel="music")
+How many seconds into its file a channel is, or how long that file is.
+> $ at = renpy.music.get_pos()
+
+== function renpy.music.register_channel
+    renpy.music.register_channel(name, mixer, loop)
+Adds a channel, for a sound that plays beside the music and the others. Only init code can.
+- name: The word after play, queue and stop.
+- mixer: The player's volume it goes by: "music", "sfx", "voice", or one of your own.
+- loop: Whether its sounds start again at the end.
+- tight: Goes round while it fades out.
+- file_prefix: What is put before each file name.
+- file_suffix: What is put after each file name.
+> init python:
+>     renpy.music.register_channel("ambience", "sfx", loop=True)
+
+== function renpy.music.playable
+    renpy.music.playable(filename)
+Whether the project has a sound file.
+- filename: Such as "Sounds/theme.ogg".
+> if renpy.music.playable("Sounds/theme.ogg"):
+>     play music "Sounds/theme.ogg"
+
+== function renpy.is_init_phase
+    renpy.is_init_phase()
+Whether init code runs, before the game starts.
 
 == function renpy.notify, renpy.display_notify
     renpy.notify(message)
@@ -1393,6 +1486,16 @@ Functions called when a save was loaded, before the story goes on.
 >     def loaded():
 >         renpy.notify("Welcome back.")
 > define config.after_load_callbacks += [loaded]
+
+== value config.main_menu_music, config.game_menu_music
+    define config.main_menu_music = "file"
+The music of the main menu, or of the menu that opens over the game. The game's own comes back with the game.
+> define config.main_menu_music = "Sounds/theme.ogg"
+
+== value config.fadeout_audio
+    define config.fadeout_audio = seconds
+Seconds that music and sounds take to end where fadeout is not given.
+> define config.fadeout_audio = 0.5
 
 == value config.before_load_callbacks
     define config.before_load_callbacks += [function]

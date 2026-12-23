@@ -29,8 +29,7 @@ Ren'Py's stock `gui.rpy` and `screens.rpy` work when saved as `.rks`.
 
 These are read, but the game does not do them yet:
 
-- Music, sounds and voices from a script: `play`, `queue`, `stop` and
-  `voice`. The sounds of a scene's Timeline do play
+- `voice`
 - Transitions. After `with`, the change shows at once
 - 2D pictures: `image`, `layeredimage` and moving `transform`s
 - `window` and `nvl`

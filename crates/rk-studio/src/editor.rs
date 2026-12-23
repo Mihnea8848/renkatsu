@@ -1941,10 +1941,10 @@ mod tests {
     #[test]
     fn a_problem_is_explained_and_fixed_with_the_keyboard() {
         let project = project("fixes");
-        let text = "label start:\n    shwo a\n    jump nowhere\n    play music \"Sounds/Yard.ogg\"\n";
+        let text = "label start:\n    shwo a\n    jump nowhere\n    play music \"Sounds/bel.ogg\"\n";
         std::fs::write(project.root.join("Story/a.rks"), text).unwrap();
         std::fs::create_dir_all(project.root.join("Sounds")).unwrap();
-        std::fs::write(project.root.join("Sounds/yard.ogg"), "").unwrap();
+        std::fs::write(project.root.join("Sounds/bell.ogg"), "").unwrap();
         let mut story = Story::default();
         story.open_at(&project, "Story/a.rks", 2).unwrap();
         story.check(&project);
@@ -1956,7 +1956,7 @@ mod tests {
                 (3, "No label is named 'nowhere'."),
                 (
                     4,
-                    "The project has no sound file 'Sounds/Yard.ogg'. Did you mean 'Sounds/yard.ogg'?"
+                    "The project has no sound file 'Sounds/bel.ogg'. Did you mean 'Sounds/bell.ogg'?"
                 ),
             ]
         );

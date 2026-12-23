@@ -20,6 +20,7 @@ use crate::scene::{Document, ObjectId, Scene};
 use crate::screens::{Answer, Hears, Screens};
 use crate::state::{Command, Playback, State};
 use crate::story::StoryView;
+use crate::story_sound::StorySound;
 use crate::timeline::time::{play_shape, Press};
 use crate::widgets::{self, bar_divider, flat_button, glyph, hair_v, icon_button};
 use crate::Look;
@@ -83,6 +84,10 @@ pub struct Game {
     held: Option<Playback>,
     /// How loud the player wants the game.
     volumes: rk_script::ui::Volumes,
+    sound: StorySound,
+    /// Whether the story takes something to play, and is told when
+    /// nothing does.
+    hears: bool,
     /// The main menu comes next: it starts as a game does.
     menu_next: bool,
     /// It goes on in a window of its own once the story gave a save.
@@ -164,16 +169,21 @@ impl Game {
     /// The scene's sound, as loud as the player wants it.
     pub fn loud(&self, sound: &mut crate::scene::SceneSound) {
         let v = &self.volumes;
-        sound.music *= v.music;
-        sound.effects *= v.sounds;
-        sound.ambience *= v.sounds;
-        sound.voices *= v.voices;
+        sound.music *= v.of("music");
+        sound.effects *= v.of("sfx");
+        sound.ambience *= v.of("sfx");
+        sound.voices *= v.of("voice");
     }
 
     /// Answers the story, once for each time it waits.
     fn answer(&mut self, reply: Reply) {
         if let Some(waiting) = self.waiting.as_mut().filter(|w| !w.answered) {
             waiting.answered = true;
+            let heard = self.sound.heard();
+            if !heard.is_empty() || self.hears {
+                self.hears = !heard.is_empty();
+                self.story.reply(&Reply::Heard(heard.to_vec()));
+            }
             self.story.reply(&reply);
         }
     }
@@ -258,6 +268,7 @@ impl Game {
         st.anim.open = kept.open_card;
         st.focus_pending = None;
         st.audio.stop_all();
+        st.audio.channels(|c| c.clear());
         if let Some(live) = st.live.as_mut() {
             if !same {
                 live.reset();
@@ -322,6 +333,7 @@ impl Game {
                 Message::Event(Event::Interact { .. }) => {
                     let story = self.loading.take()?;
                     self.replace(|game| &mut game.story, story);
+                    self.sound.settle(&mut st.audio);
                     self.waiting = None;
                     self.pictures.clear();
                     self.held = None;
@@ -682,6 +694,8 @@ fn show_story(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, from
         story,
         loading: None,
         volumes: Default::default(),
+        sound: StorySound::new(st.project.root.clone()),
+        hears: false,
         menu_next: false,
         leaves: false,
         pictures: Vec::new(),
@@ -776,6 +790,14 @@ pub fn pause(st: &mut State) {
 pub fn frame(ctx: &egui::Context, st: &mut State) {
     let Some(mut game) = st.game.take() else { return };
     game.menu = egui::Popup::is_any_open(ctx);
+    st.audio.channels(|c| c.hold(game.paused()));
+    let silent = !st.settings.game_sound;
+    for wrong in game
+        .sound
+        .tick(&mut st.audio, &game.volumes, silent, !game.building && !game.paused())
+    {
+        st.log.warn(wrong);
+    }
     if game.paused() {
         st.game = Some(game);
         return;
@@ -823,7 +845,10 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                     game.waiting = None;
                     st.playback = Playback::Playing;
                 }
-                game.volumes = ui.volumes;
+                game.volumes = ui.volumes.clone();
+                game.sound.apply(&mut st.audio, &commands, &stage.sound);
+                // A sound that can not play is told to the story as well.
+                game.hears |= commands.iter().any(|c| matches!(c, rk_script::Command::Sound(_)));
                 game.pictures.iter_mut().for_each(|p| p.2 = true);
                 // The main menu shows the scene as it is saved, characters
                 // too.
@@ -1469,11 +1494,8 @@ mod tests {
             scene.sound.voices = 0.5;
         });
         if let Some(game) = st.game.as_mut() {
-            game.volumes = rk_script::ui::Volumes {
-                music: 0.0,
-                sounds: 0.5,
-                voices: 1.0,
-            };
+            let volumes = [("music", 0.0), ("sfx", 0.5), ("voice", 1.0)];
+            game.volumes = rk_script::ui::Volumes(volumes.map(|(m, v)| (m.to_owned(), v)).into());
         }
         st.sync_sound();
         let v = st.audio.volumes();

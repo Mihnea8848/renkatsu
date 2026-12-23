@@ -387,6 +387,34 @@ How loud a kind of sound is, or whether it is heard.
 - `mixer`: "music", "sfx" or "voice".
 - `volume`: From 0 to 1.
 
+## `Play`, `Queue`
+
+```text
+Play(channel, file)
+```
+
+Plays a sound file. Queue plays it after the one that plays now. The button of music is selected while it plays.
+
+- `channel`: "music", "sound", "audio" or a channel of the project.
+- `file`: A sound file, such as "Sounds/theme.ogg".
+- `selected`: Whether the button shows that its file plays.
+
+```renpy
+screen music_room():
+    textbutton "Theme" action Play("music", "Sounds/theme.ogg")
+```
+
+## `Stop`, `PauseAudio`
+
+```text
+Stop(channel)
+```
+
+Stops what plays on a channel. PauseAudio holds it.
+
+- `channel`: "music", "sound" or a channel of the project.
+- `value`: True holds it, False lets it go on, "toggle" changes between the two.
+
 ## `With`
 
 ```text
@@ -407,7 +435,7 @@ Runs the statement that shows now from its start.
 
 ## `Help`, `Screenshot`, `HideInterface`
 
-Also `OpenURL`, `Language`, `Replay`, `EndReplay`, `RollbackToIdentifier`, `Play`, `Stop`, `Queue`, `PlayCharacterVoice`, `Voice`, `AudioPositionValue`.
+Also `OpenURL`, `Language`, `Replay`, `EndReplay`, `RollbackToIdentifier`, `PlayCharacterVoice`, `Voice`, `AudioPositionValue`.
 
 ```text
 OpenURL(address)

@@ -6,18 +6,22 @@
 //! and the output to the speakers. The mixer has no device of its own, so
 //! it runs the same in tests, in scripted runs and behind the speakers.
 
+pub mod channel;
 pub mod clip;
 pub mod fsb5;
 pub mod mixer;
 pub mod ogg;
 pub mod output;
+pub mod sound;
 pub mod stretch;
 pub mod vorbis;
 pub mod wav;
 
+pub use channel::{Channel, Channels, Part, Status};
 pub use clip::{decode, ClipCache, Decoded};
 pub use mixer::{Bus, Envelope, Listener, Mixer, Placement, PlayParams, Rolloff, SourceId, Spatial, Volumes};
 pub use output::{output_devices, Engine, OutputDevice};
+pub use sound::Sound;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

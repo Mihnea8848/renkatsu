@@ -41,6 +41,7 @@ use crate::py::{rollback_error, stop_error, PyError, PyFailure, PyRuntime};
 use crate::save::{SaveFile, SaveMeta};
 use crate::screen::{Block, Item, ItemKind, UseTarget};
 use crate::script::Script;
+use crate::sound::{Heard, SoundCommand};
 use crate::stage::Stage;
 use crate::statements::Registry;
 use crate::trust::Trusted;
@@ -66,6 +67,8 @@ pub enum Command {
         line: String,
         values: serde_json::Value,
     },
+    /// A channel plays something, or changes how it does.
+    Sound(SoundCommand),
 }
 
 /// A say line's display properties: the character's, then the line's own
@@ -201,7 +204,7 @@ pub enum Opening {
 }
 
 /// The host's answer to an interaction.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Reply {
     Continue,
     /// The time of [`Advance`] is over.
@@ -215,6 +218,8 @@ pub enum Reply {
         action: usize,
         value: Option<String>,
     },
+    /// What plays now, told before the reply itself. It answers nothing.
+    Heard(Vec<Heard>),
     /// How far the line shows, where the interaction `follows` it: part
     /// `part` appears, or with `whole` all of it is there. `{w}` and `{p}`
     /// end a part. The interaction comes again.
@@ -525,6 +530,10 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
                     // Nowhere to go back to: ask again.
                     break;
                 }
+                Ok(Reply::Heard(heard)) => {
+                    let heard = serde_json::to_string(&heard).unwrap_or_default();
+                    renpy.getattr("_heard")?.call1((heard,))?;
+                }
                 Ok(Reply::Shown { part, whole }) => {
                     renpy.getattr("_text_shown")?.call1((part, whole))?;
                     break;
@@ -701,6 +710,21 @@ pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
         )?,
     )?;
     module.add(
+        "sound",
+        PyCFunction::new_closure(
+            py,
+            Some(c"sound"),
+            None,
+            |args: &Bound<'_, PyTuple>, _| -> PyResult<()> {
+                let json: String = args.get_item(0)?.extract()?;
+                let command =
+                    serde_json::from_str(&json).map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+                push_command(Command::Sound(command));
+                Ok(())
+            },
+        )?,
+    )?;
+    module.add(
         "save",
         PyCFunction::new_closure(
             py,
@@ -820,6 +844,7 @@ fn story_thread(
     let result = runner
         .set_up(&options)
         .and_then(|()| runner.init())
+        .and_then(|()| runner.renpy_call("_init_ran", vec![]))
         .and_then(|()| runner.styles())
         .and_then(|()| runner.renpy_call("_tell_unheard", vec![]))
         .and_then(|()| match start {
@@ -1773,6 +1798,37 @@ impl Runner {
         })
     }
 
+    /// `play`, `queue` and `stop`. The sound's name may be one of the
+    /// `audio` store.
+    fn sound_statement(&self, name: &str, fields: &Value, loc: &Loc) -> Result<(), PyError> {
+        self.rt.with(&loc.file, loc.line, |py| {
+            let values = PyDict::new(py);
+            let Value::Dict(fields) = fields else { return Ok(()) };
+            for (key, value) in fields {
+                let value = match value {
+                    Value::Expr(file) if key == "file" => {
+                        let audio = self.rt.namespace(py, "store.audio")?;
+                        self.rt.eval_beside(py, file, &audio)?
+                    }
+                    // As written, or what Ren'Py's parser puts there.
+                    Value::Text(source) => {
+                        let source = PyExpr {
+                            text: source.clone(),
+                            file: loc.file.clone(),
+                            line: loc.line,
+                            span: Default::default(),
+                        };
+                        self.rt.eval_in(py, &source)?
+                    }
+                    _ => self.value_to_py(py, value)?,
+                };
+                values.set_item(key, value)?;
+            }
+            self.rt.renpy(py)?.getattr("_sound_statement")?.call1((name, values))?;
+            Ok(())
+        })
+    }
+
     /// A parsed statement's value in Python, its expressions evaluated.
     fn value_to_py<'py>(&self, py: Python<'py>, value: &Value) -> PyResult<Bound<'py, PyAny>> {
         Ok(match value {
@@ -2005,6 +2061,8 @@ impl Runner {
                     })?;
                 } else if matches!(name.as_str(), "show screen" | "call screen" | "hide screen") {
                     self.screen_statement(&name, &user.parsed, loc)?;
+                } else if matches!(user.name[0].as_str(), "play" | "queue" | "stop") {
+                    self.sound_statement(&name, &user.parsed, loc)?;
                 } else if name == "actor" {
                     self.declare_actor(user, loc)?;
                 } else if STAGE_STATEMENTS.contains(&name.as_str()) {

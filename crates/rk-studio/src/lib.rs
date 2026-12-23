@@ -65,6 +65,7 @@ mod shortcuts;
 mod sources;
 mod state;
 mod story;
+mod story_sound;
 mod surface;
 mod templates;
 mod theme;

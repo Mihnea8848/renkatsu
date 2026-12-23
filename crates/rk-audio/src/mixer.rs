@@ -210,7 +210,7 @@ struct Source {
 
 /// A sample at a fractional frame of what `get` gives by whole frames, by
 /// cubic (Catmull-Rom) interpolation.
-fn cubic(get: impl Fn(i64) -> f32, at: f64) -> f32 {
+pub(crate) fn cubic(get: impl Fn(i64) -> f32, at: f64) -> f32 {
     let i = at.floor() as i64;
     let t = (at - i as f64) as f32;
     let (p0, p1, p2, p3) = (get(i - 1), get(i), get(i + 1), get(i + 2));
@@ -438,6 +438,8 @@ pub struct Mixer {
     /// The scene's "Play scene sounds": off, nothing starts.
     disabled: bool,
     next: u64,
+    /// What a story plays, which none of the scene's settings touch.
+    channels: crate::channel::Channels,
 }
 
 impl Mixer {
@@ -477,6 +479,10 @@ impl Mixer {
             ears: params.spatial.is_some().then(|| Box::new(Binaural::new())),
         });
         Some(id)
+    }
+
+    pub fn channels(&mut self) -> &mut crate::channel::Channels {
+        &mut self.channels
     }
 
     pub fn stop(&mut self, id: SourceId) {
@@ -661,6 +667,7 @@ impl Mixer {
         }
         self.sources
             .retain(|s| !s.done && (s.params.looping || s.at < s.length()));
+        self.channels.render(out, channels, rate);
     }
 }
 

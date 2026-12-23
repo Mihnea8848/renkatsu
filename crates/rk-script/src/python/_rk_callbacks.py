@@ -81,6 +81,8 @@ def label(name, abnormal):
 def interact(again):
     """The game is about to wait for the player."""
 
+    if not again:
+        sys.modules["_rk_sound"].interacts(_context())
     if sys.modules["_rk_screen"].held():
         return
     if not again:

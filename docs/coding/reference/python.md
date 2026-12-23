@@ -111,6 +111,169 @@ Waits for a click, or some seconds.
 $ renpy.pause(1.0)
 ```
 
+### `renpy.music.play`, `renpy.sound.play`, `renpy.play`
+
+```text
+renpy.music.play(filenames, channel="music", loop, fadeout, fadein)
+```
+
+Plays a sound file, or a list of them. renpy.sound.play does it on the sound channel.
+
+- `filenames`: A sound file, such as "Sounds/theme.ogg".
+- `channel`: The channel to play on.
+- `loop`: Whether it starts again at the end.
+- `fadeout`: Seconds the one before takes to end.
+- `fadein`: Seconds to get louder at the start.
+- `if_changed`: Goes on when the same file plays already.
+- `relative_volume`: How loud, from 0 to 1.
+
+```renpy
+$ renpy.music.play("Sounds/theme.ogg", fadein=1.0)
+```
+
+### `renpy.music.queue`, `renpy.sound.queue`
+
+```text
+renpy.music.queue(filenames, channel="music", loop, clear_queue=True)
+```
+
+Plays a sound file, or a list of them, after the one that plays now.
+
+- `filenames`: A sound file, such as "Sounds/theme.ogg".
+- `clear_queue`: False keeps what was queued before.
+
+```renpy
+$ renpy.music.queue("Sounds/night.ogg")
+```
+
+### `renpy.music.stop`, `renpy.sound.stop`
+
+```text
+renpy.music.stop(channel="music", fadeout)
+```
+
+Stops what plays on a channel, and what is queued there.
+
+- `fadeout`: Seconds to get quieter before it ends.
+
+```renpy
+$ renpy.music.stop(fadeout=2.0)
+```
+
+### `renpy.music.set_volume`, `renpy.sound.set_volume`
+
+```text
+renpy.music.set_volume(volume, delay=0, channel="music")
+```
+
+How loud a channel is, under the player's own volume. It stays until it is changed, and goes back with the player.
+
+- `volume`: From 0 to 1.
+- `delay`: Seconds the change takes.
+
+```renpy
+$ renpy.music.set_volume(0.3, delay=1.0)
+```
+
+### `renpy.music.set_pan`, `renpy.sound.set_pan`
+
+```text
+renpy.music.set_pan(pan, delay, channel="music")
+```
+
+Moves a channel to a side.
+
+- `pan`: From -1, left, to 1, right.
+- `delay`: Seconds the change takes.
+
+```renpy
+$ renpy.sound.set_pan(-0.5, 0)
+```
+
+### `renpy.music.set_pause`, `renpy.sound.set_pause`
+
+```text
+renpy.music.set_pause(value, channel="music")
+```
+
+Holds what plays on a channel, or lets it go on.
+
+- `value`: True holds it.
+
+```renpy
+$ renpy.music.set_pause(True)
+```
+
+### `renpy.music.get_playing`, `renpy.music.is_playing`, `renpy.sound.get_playing`
+
+Also `renpy.sound.is_playing`.
+
+```text
+renpy.music.get_playing(channel="music")
+```
+
+The file that plays on a channel, or None. is_playing says whether there is one.
+
+```renpy
+if renpy.music.get_playing() == "Sounds/theme.ogg":
+    "You know this song."
+```
+
+### `renpy.music.get_pos`, `renpy.music.get_duration`
+
+```text
+renpy.music.get_pos(channel="music")
+```
+
+How many seconds into its file a channel is, or how long that file is.
+
+```renpy
+$ at = renpy.music.get_pos()
+```
+
+### `renpy.music.register_channel`
+
+```text
+renpy.music.register_channel(name, mixer, loop)
+```
+
+Adds a channel, for a sound that plays beside the music and the others. Only init code can.
+
+- `name`: The word after play, queue and stop.
+- `mixer`: The player's volume it goes by: "music", "sfx", "voice", or one of your own.
+- `loop`: Whether its sounds start again at the end.
+- `tight`: Goes round while it fades out.
+- `file_prefix`: What is put before each file name.
+- `file_suffix`: What is put after each file name.
+
+```renpy
+init python:
+    renpy.music.register_channel("ambience", "sfx", loop=True)
+```
+
+### `renpy.music.playable`
+
+```text
+renpy.music.playable(filename)
+```
+
+Whether the project has a sound file.
+
+- `filename`: Such as "Sounds/theme.ogg".
+
+```renpy
+if renpy.music.playable("Sounds/theme.ogg"):
+    play music "Sounds/theme.ogg"
+```
+
+### `renpy.is_init_phase`
+
+```text
+renpy.is_init_phase()
+```
+
+Whether init code runs, before the game starts.
+
 ### `renpy.notify`, `renpy.display_notify`
 
 ```text
@@ -603,6 +766,30 @@ init python:
     def loaded():
         renpy.notify("Welcome back.")
 define config.after_load_callbacks += [loaded]
+```
+
+### `config.main_menu_music`, `config.game_menu_music`
+
+```text
+define config.main_menu_music = "file"
+```
+
+The music of the main menu, or of the menu that opens over the game. The game's own comes back with the game.
+
+```renpy
+define config.main_menu_music = "Sounds/theme.ogg"
+```
+
+### `config.fadeout_audio`
+
+```text
+define config.fadeout_audio = seconds
+```
+
+Seconds that music and sounds take to end where fadeout is not given.
+
+```renpy
+define config.fadeout_audio = 0.5
 ```
 
 ### `config.before_load_callbacks`

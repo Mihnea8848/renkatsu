@@ -39,6 +39,7 @@ pub mod runtime;
 pub mod save;
 pub mod screen;
 pub mod script;
+pub mod sound;
 pub mod source;
 pub mod stage;
 pub mod statements;

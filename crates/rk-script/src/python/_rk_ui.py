@@ -986,6 +986,67 @@ VALUES = _values()
 globals().update(VALUES)
 
 
+def _music():
+    return sys.modules["_rk_sound"]
+
+
+class Play(Action):
+    """Plays a sound file on a channel. Its button is selected while a
+    channel of music plays it."""
+
+    def __init__(self, channel, file, selected=None, **kwargs):
+        self.channel = channel
+        self.file = file
+        self.selected = selected
+        self.kwargs = kwargs
+
+    def __call__(self):
+        _music().play(self.file, channel=self.channel, **self.kwargs)
+
+    def get_selected(self):
+        shown = _music().is_music(self.channel) if self.selected is None else self.selected
+        return bool(shown) and _music().get_playing(self.channel) == self.file
+
+
+class Queue(Action):
+    """Plays a sound file after what plays on a channel."""
+
+    def __init__(self, channel, file, **kwargs):
+        self.channel = channel
+        self.file = file
+        self.kwargs = kwargs
+
+    def __call__(self):
+        _music().queue(self.file, channel=self.channel, **self.kwargs)
+
+
+class Stop(Action):
+    """Stops a channel."""
+
+    def __init__(self, channel, **kwargs):
+        self.channel = channel
+        self.kwargs = kwargs
+
+    def __call__(self):
+        _music().stop(channel=self.channel, **self.kwargs)
+
+
+class PauseAudio(Action):
+    """Holds a channel, lets it go on, or changes between the two."""
+
+    def __init__(self, channel, value=True):
+        self.channel = channel
+        self.value = value
+
+    def __call__(self):
+        held = _music().get_pause(self.channel)
+        _music().set_pause(not held if self.value == "toggle" else self.value, self.channel)
+
+    def get_selected(self):
+        held = _music().get_pause(self.channel)
+        return held if self.value == "toggle" else held == bool(self.value)
+
+
 class Later(Action):
     """An action of a part of the game's menus that does not work yet: its
     buttons are there, but take no clicks."""
@@ -1088,7 +1149,7 @@ def CurrentScreenName():
 
 LATER = """
     Help Screenshot HideInterface OpenURL
-    Language Replay EndReplay RollbackToIdentifier Play Stop Queue
+    Language Replay EndReplay RollbackToIdentifier
     PlayCharacterVoice Voice AudioPositionValue
     """.split()
 LATER_ACTIONS = {name: type(name, (Later,), {"__module__": __name__}) for name in LATER}
@@ -1100,7 +1161,7 @@ STORE_NAMES = dict({
         Null Solid Image Borders Frame Text Transform Color
         Action NullAction Return Jump Call Show ShowTransient Hide ToggleScreen Function If SelectedIf SensitiveIf
         InvertSelected Rollback RollForward Skip ShowMenu Preference RestartStatement Notify With AddToSet RemoveFromSet ToggleSetMembership
-        SetMixer SetMute ToggleMute MixerValue SideImage GetTooltip CurrentScreenName GamepadExists
+        SetMixer SetMute ToggleMute MixerValue Play Queue Stop PauseAudio SideImage GetTooltip CurrentScreenName GamepadExists
         BarValue StaticValue AnimatedValue InputValue
     """.split()
 }, **DATA_ACTIONS, **VALUES, **LATER_ACTIONS)

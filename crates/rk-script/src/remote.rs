@@ -48,7 +48,9 @@ pub fn serve(story: &Story, input: impl BufRead, mut output: impl Write) -> io::
         if over {
             break;
         }
-        if waits {
+        // What it hears comes before the reply itself.
+        let mut more = waits;
+        while more {
             let reply = match lines.next() {
                 Some(line) => {
                     serde_json::from_str(&line?).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
@@ -56,6 +58,7 @@ pub fn serve(story: &Story, input: impl BufRead, mut output: impl Write) -> io::
                 // The studio is gone.
                 None => Reply::Stop,
             };
+            more = matches!(reply, Reply::Heard(_));
             story.reply(reply);
         }
     }

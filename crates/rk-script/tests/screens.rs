@@ -1125,8 +1125,8 @@ fn the_players_settings_are_kept() {
     options.volumes = Some([80, 60, 100]);
     options.text_speed = 40;
     let mut p = Playing::with(MENU, options.clone());
-    let v = p.ui.volumes;
-    assert_eq!((v.music, v.sounds, v.voices), (0.8, 0.6, 1.0));
+    let v = &p.ui.volumes;
+    assert_eq!((v.of("music"), v.of("sfx"), v.of("voice")), (0.8, 0.6, 1.0));
     p.quick("gear-six");
     assert_eq!((p.screens(), p.bars().len()), (vec!["preferences"], 5));
     // The round look's knobs are round.
@@ -1140,7 +1140,7 @@ fn the_players_settings_are_kept() {
     let (music, action) = p.bars()[0];
     assert!((music - 0.8).abs() < 1e-6);
     p.act(action, Some("0.25"));
-    assert_eq!(p.ui.volumes.music, 0.25);
+    assert_eq!(p.ui.volumes.of("music"), 0.25);
     let speed = p.bars()[3].1;
     p.act(speed, Some("200"));
     p.click("Skip unread text");
@@ -1163,12 +1163,12 @@ fn the_players_settings_are_kept() {
     // chose stays, and the rest follows the project.
     options.volumes = Some([50, 50, 50]);
     let p = Playing::with(MENU, options.clone());
-    let v = p.ui.volumes;
-    assert_eq!((v.music, v.sounds, v.voices), (0.25, 0.5, 0.5));
+    let v = &p.ui.volumes;
+    assert_eq!((v.of("music"), v.of("sfx"), v.of("voice")), (0.25, 0.5, 0.5));
     assert!(!slow(&p));
     let muted = format!("{MENU}label splashscreen:\n    $ preferences.set_mute(\"voice\", True)\n    return\n");
     let p = Playing::with(&muted, options);
-    assert_eq!((p.ui.volumes.voices, p.ui.volumes.sounds), (0.0, 0.5));
+    assert_eq!((p.ui.volumes.of("voice"), p.ui.volumes.of("sfx")), (0.0, 0.5));
 }
 
 #[test]

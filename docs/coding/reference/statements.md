@@ -503,8 +503,8 @@ play channel "file" [fadein seconds] [fadeout seconds] [loop]
 
 Starts music, or a sound on another channel. Music goes on until it is stopped or replaced.
 
-- `channel`: music, sound, or a channel of the project.
-- `file`: A sound file, such as "Sounds/theme.ogg". A list plays one after another.
+- `channel`: music, sound, audio, or a channel of the project. Sounds on audio play over each other.
+- `file`: A sound file, such as "Sounds/theme.ogg" or "theme.ogg", or theme alone. A list plays one after another. Words in front take a part of it: "<from 2 to 8>theme.ogg".
 - `fadein`: Seconds to get louder at the start.
 - `fadeout`: Seconds the one before takes to end.
 - `loop`: Starts again at the end. Music does so by itself.
@@ -513,7 +513,7 @@ Starts music, or a sound on another channel. Music goes on until it is stopped o
 - `volume`: How loud, from 0 to 1.
 - `channel`: The channel to play on.
 
-> The game does not play these sounds yet.
+> Files are Ogg Vorbis or WAV.
 
 ```renpy
 play music "Sounds/theme.ogg" fadein 1.0
@@ -533,7 +533,7 @@ Plays a sound once, over the music.
 - `loop`: Starts again at the end.
 - `volume`: How loud, from 0 to 1.
 
-> The game does not play these sounds yet.
+> Files are Ogg Vorbis or WAV.
 
 ```renpy
 play sound "Sounds/bell.ogg"
@@ -553,9 +553,8 @@ Plays a file after the one that plays now.
 - `noloop`: Plays once.
 - `volume`: How loud, from 0 to 1.
 
-> The game does not play these sounds yet.
-
 ```renpy
+play music "Sounds/intro.ogg" noloop
 queue music "Sounds/night.ogg"
 ```
 
@@ -568,8 +567,6 @@ stop channel [fadeout seconds]
 Stops the music, or the sound of another channel.
 
 - `fadeout`: Seconds to get quieter before it ends.
-
-> The game does not play these sounds yet.
 
 ```renpy
 stop music fadeout 2.0

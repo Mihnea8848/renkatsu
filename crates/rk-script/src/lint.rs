@@ -235,8 +235,24 @@ fn check_sounds(p: &Value, sounds: &BTreeSet<String>) -> Vec<Missing> {
         return Vec::new();
     };
     let Some(file) = literal(e) else { return Vec::new() };
-    // `<loop 2.0>` before the name, and silence, are Ren'Py's.
-    if sounds.contains(file) || file.starts_with('<') || file.contains(['[', '{']) {
+    // `<loop 2.0>` before the name, and silence, are Ren'Py's. The game
+    // finds a file without its folder, and whatever its letters are.
+    let lower = file.to_lowercase();
+    let named = |s: &String| {
+        let s = s.to_lowercase();
+        s == lower || ["sounds/", "audio/"].iter().any(|f| s.strip_prefix(f) == Some(&lower))
+    };
+    if let Some(kind) = [".mp3", ".opus", ".flac", ".m4a"].iter().find(|e| lower.ends_with(**e)) {
+        return vec![Missing {
+            span: inside(e),
+            ..Missing::new(
+                format!("The game plays Ogg Vorbis and WAV files, not {kind} files."),
+                file,
+                None::<&String>,
+            )
+        }];
+    }
+    if sounds.iter().any(named) || file.starts_with('<') || file.contains(['[', '{']) {
         return Vec::new();
     }
     let leaf = |f: &str| f.rsplit('/').next().unwrap_or(f).to_lowercase();
@@ -264,7 +280,10 @@ pub(crate) fn check(u: &UserStatement, actors: &Actors, names: Option<&ProjectNa
         return out;
     }
     if matches!(u.name[0].as_str(), "play" | "queue" | "voice") {
-        let sounds = names.and_then(|n| n.sounds.as_ref());
+        // A channel of the project may put a folder before its names.
+        let own = text(p.get("channel"))
+            .is_some_and(|c| !["music", "sound", "audio", "voice"].contains(&c.trim_matches('\'')));
+        let sounds = names.and_then(|n| n.sounds.as_ref()).filter(|_| !own);
         return sounds.map_or_else(Vec::new, |s| check_sounds(p, s));
     }
     if !crate::renkatsu::STATEMENTS.contains(&name.as_str()) {
