@@ -192,6 +192,12 @@ fn helpers(py: Python<'_>) -> PyResult<&Helpers> {
             c"_rk_rollback.py",
             c"_rk_rollback",
         )?;
+        load_module(
+            py,
+            include_str!("python/_rk_callbacks.py"),
+            c"_rk_callbacks.py",
+            c"_rk_callbacks",
+        )?;
         load_module(py, include_str!("python/_rk_stage.py"), c"_rk_stage.py", c"_rk_stage")?;
         load_module(py, include_str!("python/_rk_style.py"), c"_rk_style.py", c"_rk_style")?;
         load_module(py, include_str!("python/_rk_ui.py"), c"_rk_ui.py", c"_rk_ui")?;

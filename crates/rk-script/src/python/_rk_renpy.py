@@ -16,6 +16,7 @@ import threading
 import types
 
 import _rk
+import _rk_callbacks
 import _rk_files
 import _rk_host
 import _rk_play
@@ -142,6 +143,10 @@ class _Context(object):
         # ones.
         self.say_attributes = None
         self.temporary_attributes = None
+        # The line being said, for the functions told of it; and the kind
+        # of statement that runs.
+        self.line = None
+        self.statement = None
         self.rng = _rk_revertable.DetRandom()
         self.log = _rk_rollback.RollbackLog(self, _rk_host.has_statement, self.rng)
         self.log.track(store)
@@ -258,13 +263,40 @@ def rollback(force=False, checkpoints=1, greedy=True):
     raise _RollbackRequest(checkpoints, force is True, greedy)
 
 
-def _begin(state):
+def _begin(state, statement):
+    """A statement runs. `statement`: its name for the story's functions,
+    or None."""
+
     context = _context()
     # The latest state, for saves: the log's entries only have the state
     # where each entry began.
     _rk_play.begin(state)
     context.last_state = state
     context.log.begin(state)
+    if statement is not None:
+        context.statement = statement
+        _rk_callbacks.each("statement_callbacks", statement)
+
+
+def get_statement_name():
+    """The kind of statement that runs, such as "say" or "scene"."""
+    return _context().statement
+
+
+# Where the story loop tells the story's functions of something.
+
+_tell_list = _rk_callbacks.each
+_hears = _rk_callbacks.one
+_tell_label = _rk_callbacks.label
+_tell_interact = _rk_callbacks.interact
+_tell_quitting = _rk_callbacks.quitting
+_tell_unheard = _rk_callbacks.unheard
+_follows_text = _rk_callbacks.follows
+_text_shown = _rk_callbacks.shown
+
+
+def _scene_ran(layer):
+    _rk_callbacks.each("scene_callbacks", layer)
 
 
 def _rollback(checkpoints, force, greedy):
@@ -828,11 +860,25 @@ def say(who, what, *args, **kwargs):
     try:
         if who is None:
             who = _context().store.__dict__.get("narrator", narrator)
-        elif isinstance(who, str):
+        change = _rk_callbacks.one("say_arguments_callback")
+        if change is not None:
+            args, kwargs = change(who, *args, **kwargs)
+        if isinstance(who, str):
             who = Character(who, kind=_context().store.__dict__.get("name_only", None))
         who(what, *args, **kwargs)
     finally:
         _set_say_attributes(None, None)
+
+
+def _filtered(text):
+    """What the script has a line or a choice say, as the story changes it."""
+
+    change = _rk_callbacks.one("say_menu_text_filter")
+    return text if change is None else change(text)
+
+
+def _say_statement(who, what, *args, **kwargs):
+    say(who, _filtered(what), *args, **kwargs)
 
 
 class _Choice(_rk_revertable.RevertableObject):
@@ -868,11 +914,17 @@ def _choose(items, screen, args, kwargs):
     return index
 
 
+def _menu_arguments(args, kwargs):
+    change = _rk_callbacks.one("menu_arguments_callback")
+    return (args, kwargs) if change is None else change(*args, **kwargs)
+
+
 def display_menu(items, interact=True, screen="choice", _args=(), _kwargs={}, **kwargs):
     """Shows a menu of (caption, value) items and returns the value of the
     one chosen. Items whose value is None are captions."""
 
     store = _context().store
+    _args, _kwargs = _menu_arguments(_args, _kwargs)
     choices = []
     for caption, value in items:
         if value is None:
@@ -890,8 +942,10 @@ def _menu_statement(items, menuset, arguments=None):
     store = _context().store
     args, kwargs = arguments or ((), {})
     kwargs = dict(kwargs)
-    screen = kwargs.pop("screen", "choice")
     kwargs.pop("nvl", None)
+    args, kwargs = _menu_arguments(args, kwargs)
+    kwargs = dict(kwargs)
+    screen = kwargs.pop("screen", "choice")
     shown = []
     for caption, enabled, index, given in items:
         if menuset is not None and caption in menuset:
@@ -902,7 +956,7 @@ def _menu_statement(items, menuset, arguments=None):
         shown.append((caption, index, a, k))
     if not shown:
         return None
-    chosen = _choose([(_rk_subst.substitute(c, store)[0], a, k) for c, _, a, k in shown], screen, args, kwargs)
+    chosen = _choose([(_rk_subst.substitute(_filtered(c), store)[0], a, k) for c, _, a, k in shown], screen, args, kwargs)
     caption, index = shown[chosen][:2]
     if menuset is not None:
         if isinstance(menuset, set):
@@ -916,7 +970,12 @@ def _pack(*args, **kwargs):
     return args, kwargs
 
 
-def _enter_label(code, has_parameters):
+def _enter_label(code, has_parameters, name, abnormal):
+    _label_arguments(code, has_parameters)
+    _tell_label(name, abnormal)
+
+
+def _label_arguments(code, has_parameters):
     """Gives a label's parameters their values from `_args` and `_kwargs`,
     as dynamic variables. `code` defines _rk_label with the label's
     parameters, compiled with the label's file and line."""
@@ -990,7 +1049,7 @@ def _define(namespace, name, index, operator, value):
 
 # What a Character takes that is not a property of its name.
 _CHARACTER_WORDS = frozenset("""
-    interact slow afm ctc ctc_pause ctc_timedpause ctc_position all_at_once with_none callback cb_ type advance
+    interact slow afm ctc ctc_pause ctc_timedpause ctc_position all_at_once with_none callback type advance
     retain condition voice_tag mode screen who_prefix who_suffix what_prefix what_suffix statement_name multiple
     substitute show_function clear
     """.split())
@@ -1020,9 +1079,10 @@ class Character(object):
     def __call__(self, what, interact=True, **kwargs):
         # The line's own properties (`e "Hi." (what_color="#f00")`) over the
         # character's, as text for the host.
-        properties = dict(self.properties)
-        properties.update(kwargs)
-        properties = [ (k, repr(v)) for k, v in sorted(properties.items()) ]
+        given = dict(self.properties)
+        given.update(kwargs)
+        # Its functions are not the host's.
+        properties = [ (k, repr(v)) for k, v in sorted(given.items()) if k != "callback" and not k.startswith("cb_") ]
         store = _context().store
         name = self.name
         if self.dynamic and name is not None:
@@ -1031,7 +1091,24 @@ class Character(object):
             name = _rk_subst.substitute(name, store)[0]
         what = _rk_subst.substitute(what, store)[0]
         restore = self._say_attributes()
-        self._show(name, what, kwargs, interact)
+        context = _context()
+        before, context.line = context.line, _rk_callbacks.line(given, interact, what)
+        try:
+            self._say(name, what, kwargs, interact, properties)
+        finally:
+            context.line = before
+        if restore is not None:
+            on, kept = restore
+            _context().actors[on.tag].set(on, kept)
+
+    def _say(self, name, what, line, interact, properties):
+        told = _context().line
+        if told is not None:
+            told.tell("begin")
+            told.tell("show", 0)
+        self._show(name, what, line, interact)
+        if told is not None:
+            told.tell("show_done", 0)
         if interact:
             try:
                 _rk_host.say(name, what, True, roll_forward_info(), properties)
@@ -1040,9 +1117,8 @@ class Character(object):
             _interacted(True)
         else:
             _rk_host.say(name, what, False, None, properties)
-        if restore is not None:
-            on, kept = restore
-            _context().actors[on.tag].set(on, kept)
+        if told is not None:
+            told.over()
 
     def _show(self, name, what, line, interact):
         """Shows the say screen, with the properties of the character and
@@ -1059,7 +1135,7 @@ class Character(object):
             widgets["what"]["slow_cps"] = True
         show = {}
         for key, value in given.items():
-            if key in _CHARACTER_WORDS:
+            if key in _CHARACTER_WORDS or key.startswith("cb_"):
                 continue
             part, _, rest = key.partition("_")
             if part == "show":

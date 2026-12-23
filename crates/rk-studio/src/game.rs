@@ -49,6 +49,9 @@ struct Waiting {
     /// last.
     advance: Option<rk_script::Advance>,
     still: f64,
+    /// The story wants to hear how its line appears; and how far it heard.
+    follows: bool,
+    heard: (usize, bool),
     /// It was answered; it shows until the next one comes.
     answered: bool,
 }
@@ -173,6 +176,19 @@ impl Game {
             waiting.answered = true;
             self.story.reply(&reply);
         }
+    }
+
+    /// What the story does not know yet of how its line appears. When the
+    /// game skips, nothing of that is seen.
+    fn unheard(&mut self) -> Option<Reply> {
+        let now = self.screens.shows()?;
+        let waiting = self.waiting.as_mut().filter(|w| w.follows && !w.answered)?;
+        if waiting.ui.menu || waiting.advance.is_some_and(|a| a.skipping) || now <= waiting.heard {
+            return None;
+        }
+        waiting.heard = now;
+        let (part, whole) = now;
+        Some(Reply::Shown { part, whole })
     }
 
     /// Goes on from what waits for a click. A wait for the Timeline takes
@@ -772,7 +788,9 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
         if let Some(waiting) = game.waiting.as_mut().filter(|w| !w.ui.menu) {
             waiting.seconds += dt;
             waiting.still += if still { dt } else { 0.0 };
-            if game.over(st) {
+            if let Some(reply) = game.unheard() {
+                game.answer(reply);
+            } else if game.over(st) {
                 game.answer(Reply::Advance);
             } else if game.advances() {
                 match game.screens.hurry() {
@@ -794,6 +812,7 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 again,
                 advance,
                 place,
+                follows,
                 ..
             }) => {
                 st.story.plays_at(place.map(|p| *p).filter(|_| !ui.main_menu));
@@ -829,13 +848,15 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                     st.playback = Playback::Paused;
                 }
                 let before = game.waiting.as_ref().filter(|_| again);
-                let (seconds, still) = before.map_or((0.0, 0.0), |w| (w.seconds, w.still));
+                let (seconds, still, heard) = before.map_or((0.0, 0.0, (0, false)), |w| (w.seconds, w.still, w.heard));
                 game.waiting = Some(Waiting {
                     interaction,
                     ui,
                     seconds,
                     advance,
                     still,
+                    follows,
+                    heard,
                     answered: false,
                 });
             }
@@ -1424,6 +1445,8 @@ mod tests {
                 seconds: 0.0,
                 advance: None,
                 still: 0.0,
+                follows: false,
+                heard: (0, false),
                 answered: false,
             });
         };

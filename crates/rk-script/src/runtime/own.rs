@@ -602,6 +602,14 @@ impl Runner {
             Ok((runs, own.getattr("following")?.call1((id.0, block))?.extract()?))
         })?;
         let after = user.post.or(node.next);
+        if let Some(label) = &user.label {
+            self.rt.with(&loc.file, loc.line, |py| {
+                let label = (label.as_str(), self.came_abnormally);
+                self.rt.renpy(py)?.getattr("_tell_label")?.call1(label)?;
+                Ok(())
+            })?;
+        }
+        self.abnormal = matches!(&to, Some((what, _)) if what != "inner");
         self.own.goes_on = match to {
             None => after,
             Some((what, index)) if what == "inner" => {

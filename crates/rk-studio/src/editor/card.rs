@@ -60,7 +60,7 @@ pub struct Card {
     /// The code tells how a word is written, with words in the place of
     /// what goes there.
     usage: bool,
-    about: String,
+    pub(super) about: String,
     note: &'static str,
     parts: Vec<(String, String)>,
     /// The part the word is.
@@ -80,7 +80,7 @@ pub struct Card {
 #[derive(Default)]
 struct Person {
     name: String,
-    about: String,
+    pub(super) about: String,
     has: Vec<(String, String)>,
 }
 
@@ -365,6 +365,8 @@ pub fn card(st: &mut State, text: &str, at: usize) -> Option<(Range<usize>, Card
                 })
             });
             match (found, topic.entry) {
+                // A setting of the game, which the project only fills.
+                (_, Some(entry)) if topic.name.starts_with("config.") => from_entry(entry, topic.part),
                 (Some(found), _) => with_picture(st, found),
                 (None, Some(entry)) => from_entry(entry, topic.part),
                 (None, None) => return None,

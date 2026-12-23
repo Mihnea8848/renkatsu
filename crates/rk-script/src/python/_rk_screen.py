@@ -1165,8 +1165,7 @@ CONFIG = {
     "autosave_slots": 10, "quicksave_slots": 10, "linear_saves_page_size": None, "file_slotname_callback": None,
 }
 CONFIG_LISTS = ("overlay_screens", "character_id_prefixes", "always_shown_screens", "context_clear_layers",
-                "menu_clear_layers", "start_callbacks", "interact_callbacks", "searchpath",
-                "save_json_callbacks")
+                "menu_clear_layers", "searchpath")
 
 
 def fill_stores(store, config, gui):
@@ -1176,6 +1175,7 @@ def fill_stores(store, config, gui):
     config.__dict__.update(CONFIG)
     for name in CONFIG_LISTS:
         setattr(config, name, R.RevertableList())
+    sys.modules["_rk_callbacks"].fill(config)
     store.__dict__.update(_rk_ui.STORE_NAMES)
     store.__dict__.update(sys.modules["_rk_files"].STORE_NAMES)
     store.__dict__["absolute"] = absolute

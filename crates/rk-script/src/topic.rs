@@ -307,6 +307,7 @@ label start:
     play music "Sounds/a.ogg" fadein 1.0
     r "It is {b}[points]{/b}." with fade
     $ renpy.notify("Hi")
+    $ config.scene_callbacks = []
     timeline play "a" to "b"
     face rin eyes 3
     if points > 3 and not late:
@@ -363,6 +364,11 @@ screen shop():
             ("$ renpy", "$", "$: Language Statement $ "),
             ("$ renpy", "notify", "renpy.notify: Name Function renpy.notify "),
             ("$ renpy", "renpy", "renpy: Name Value renpy "),
+            (
+                "$ config",
+                "scene_callbacks",
+                "config.scene_callbacks: Name Value config.scene_callbacks ",
+            ),
             (
                 "timeline play",
                 "play",

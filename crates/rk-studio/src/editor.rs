@@ -2319,6 +2319,17 @@ mod tests {
     }
 
     #[test]
+    fn a_setting_is_explained_where_the_project_fills_it() {
+        let story = "define config.label_callbacks += [print]\ndefine config.mine = 1\n";
+        let (_, mut st) = writing("settings", story, 0);
+        let project = st.project.clone();
+        st.story.check(&project);
+        let mut about = |word: &str| card::card(&mut st, story, story.find(word).unwrap()).unwrap().1.about;
+        assert!(about("label_callbacks").contains("reaches a label"));
+        assert_eq!(about("mine"), "");
+    }
+
+    #[test]
     fn python_files_are_part_of_the_story() {
         let story = "init python:\n    import quests\nlabel start:\n    $ quests.begin(\"Cat\")\n    $ quests.stop()\n";
         let code = "def begin(title):\n    return title.nothing\n";

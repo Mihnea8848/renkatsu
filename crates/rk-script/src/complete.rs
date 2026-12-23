@@ -357,6 +357,21 @@ fn fits(name: &str, typed: &str) -> Option<(u32, Vec<usize>)> {
 struct Collect<'a> {
     world: &'a World<'a>,
     items: Vec<Item>,
+    /// A function is given here, for the game to call.
+    hands_over: bool,
+}
+
+/// Whether a function that comes after this is given to the game, which
+/// calls it: `config.label_callbacks += [` or `callback=`.
+fn hands_over(before: &str) -> bool {
+    let before = before
+        .trim_end_matches(|c: char| is_word_char(c) || c == '.')
+        .trim_end();
+    let list = before.strip_suffix('[').unwrap_or(before).trim_end();
+    let named = list.strip_suffix("+=").or_else(|| list.strip_suffix('='));
+    let named = named.or_else(|| before.strip_suffix(".append("));
+    let name = named.unwrap_or_default().trim_end();
+    name.ends_with("callback") || name.ends_with("callbacks")
 }
 
 impl<'a> Collect<'a> {
@@ -375,6 +390,9 @@ impl<'a> Collect<'a> {
 
     /// A name, with brackets that the cursor goes into if it is called.
     fn call(&mut self, name: &str, offered: Offered, detail: &str, order: u8, empty: bool) {
+        if self.hands_over {
+            return self.put(name, name.to_owned(), offered, detail, order);
+        }
         self.put(name, format!("{name}()"), offered, detail, order);
         if let Some(item) = self.items.last_mut() {
             item.back = usize::from(!empty);
@@ -852,6 +870,7 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
     let mut c = Collect {
         world,
         items: Vec::new(),
+        hands_over: hands_over(text),
     };
     // A place that takes one of a few names offers them before a letter,
     // though the line may be whole without one.
@@ -1020,6 +1039,7 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
                 let mut offered = Collect {
                     world,
                     items: Vec::new(),
+                    hands_over: false,
                 };
                 for scene in &world.project.scenes {
                     offered.put(scene, scene.clone(), Offered::Scene, "", 0);
@@ -1260,6 +1280,14 @@ fn clause(c: &mut Collect<'_>, source: &str, at: usize, statement: &str, words: 
         "prop" if count == 1 => c.words(&["show", "hide", "move"], entry),
         "map time" if count == 0 => c.words(&["day", "evening", "night"], entry),
         "style" | "init" | "python" | "stop music" | "stop sound" | "stop" => c.parts(entry, words),
+        // What the game's settings are called; other names are new.
+        "define" | "default" if count == 0 => {
+            let chain = source[..at - typed.len()].strip_suffix('.').unwrap_or_default();
+            let start = chain.rfind(|c: char| !is_word_char(c) && c != '.').map_or(0, |i| i + 1);
+            if !chain[start..].is_empty() {
+                c.inside(&chain[start..]);
+            }
+        }
         "label" | "define" | "default" | "screen" | "transform" | "image" | "actor" | "menu" => {}
         // A number is what each of these takes.
         "face" if count.is_multiple_of(2) => return false,
@@ -1729,6 +1757,27 @@ label gate(open=True):
         );
         check(&own("r \"It is {co|"), "color", "r \"It is {color=|");
         check(&own("r \"It is {b}so{/|"), "a, alpha, alt, b", "r \"It is {b}so{/a}|");
+        check(
+            "define config.label_c|",
+            "label_callback, label_callbacks",
+            "define config.label_callback|",
+        );
+        check(
+            "define config.start_callbacks += [prai|]",
+            "praise",
+            "define config.start_callbacks += [praise|]",
+        );
+        check(
+            &own("$ config.label_callbacks.append(prai|)"),
+            "praise",
+            "$ config.label_callbacks.append(praise|)",
+        );
+        check(
+            "define r = Character(callback=prai|)",
+            "praise",
+            "define r = Character(callback=praise|)",
+        );
+        check("define con|", "", "");
         check(
             "define x = Cha|",
             "Character, PlayCharacterVoice",
