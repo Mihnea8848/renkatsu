@@ -12,15 +12,19 @@ use std::collections::{BTreeSet, HashSet};
 
 use egui::{Align2, Color32, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use egui_phosphor::regular as icon;
+use rk_script::transition::{Change, Layer};
 use rk_script::{Ending, Event, Interaction, Message, RemoteStory, Reply, Script, TimelineWait, TrustList};
 
 use crate::camera::ViewCamera;
 use crate::keymap::Action;
+use crate::pictures::{Board, Frame as Frame2d};
 use crate::scene::{Document, ObjectId, Scene};
 use crate::screens::{Answer, Hears, Screens};
 use crate::state::{Command, Playback, State};
 use crate::story::StoryView;
+use crate::story_sound::StorySound;
 use crate::timeline::time::{play_shape, Press};
+use crate::transitions::{Drawn, Frame, Transitions};
 use crate::widgets::{self, bar_divider, flat_button, glyph, hair_v, icon_button};
 use crate::Look;
 
@@ -77,12 +81,28 @@ pub struct Game {
     once: bool,
     waiting: Option<Waiting>,
     screens: Screens,
+    transitions: Transitions,
+    /// The 2D pictures; none while the 3D view shows as it is.
+    look: Option<Look2d>,
+    board: Board,
+    /// What the player saw last.
+    drawn: Option<Drawn>,
+    /// What the main menu shows with, as it comes next.
+    last: Option<Box<Change>>,
     /// Whether the scene played when the game was paused.
     paused: Option<Playback>,
     /// Whether the scene played when the game menu opened, which holds it.
     held: Option<Playback>,
     /// How loud the player wants the game.
     volumes: rk_script::ui::Volumes,
+    sound: StorySound,
+    /// Whether the story takes something to play, and is told when
+    /// nothing does.
+    hears: bool,
+    /// The actor who says what the story's voice channel plays.
+    speaker: Option<String>,
+    /// Seconds since a voice played last; endless before the first.
+    quiet: f64,
     /// The main menu comes next: it starts as a game does.
     menu_next: bool,
     /// It goes on in a window of its own once the story gave a save.
@@ -93,6 +113,15 @@ pub struct Game {
     menu: bool,
     /// What was said to be wrong already.
     told: BTreeSet<String>,
+}
+
+/// The 2D pictures as the story told them last.
+struct Look2d {
+    pictures: Box<rk_script::pictures::Pictures>,
+    /// Seconds into the interaction they are from.
+    at: f64,
+    /// Later ones were asked for, for this second.
+    asked: Option<f64>,
 }
 
 /// Where the user starts a game.
@@ -164,17 +193,81 @@ impl Game {
     /// The scene's sound, as loud as the player wants it.
     pub fn loud(&self, sound: &mut crate::scene::SceneSound) {
         let v = &self.volumes;
-        sound.music *= v.music;
-        sound.effects *= v.sounds;
-        sound.ambience *= v.sounds;
-        sound.voices *= v.voices;
+        sound.music *= v.of("music");
+        sound.effects *= v.of("sfx");
+        sound.ambience *= v.of("sfx");
+        sound.voices *= v.of("voice");
     }
 
     /// Answers the story, once for each time it waits.
     fn answer(&mut self, reply: Reply) {
         if let Some(waiting) = self.waiting.as_mut().filter(|w| !w.answered) {
             waiting.answered = true;
+            let heard = self.sound.heard();
+            if !heard.is_empty() || self.hears {
+                self.hears = !heard.is_empty();
+                self.story.reply(&Reply::Heard(heard.to_vec()));
+            }
+            if self.look.is_some() {
+                self.story.reply(&Reply::Time(waiting.seconds));
+            }
             self.story.reply(&reply);
+        }
+    }
+
+    /// Whether `scene` closed the 3D scene: only its characters show.
+    pub fn flat(&self) -> bool {
+        self.look.as_ref().is_some_and(|l| l.pictures.flat)
+    }
+
+    /// Takes the pictures an interaction or a frame came with.
+    fn takes(&mut self, pictures: Option<Box<rk_script::pictures::Pictures>>, at: f64) {
+        self.look = pictures.map(|pictures| {
+            self.board.soon(&pictures.soon);
+            Look2d {
+                pictures,
+                at,
+                asked: None,
+            }
+        });
+    }
+
+    /// Asks the story how its pictures look now, once they change.
+    fn moves(&mut self) {
+        let Some(waiting) = self.waiting.as_ref().filter(|w| !w.answered) else {
+            return;
+        };
+        let now = waiting.seconds;
+        let Some(look) = self.look.as_mut().filter(|l| l.asked.is_none()) else {
+            return;
+        };
+        if now > look.at && look.pictures.next.is_some_and(|next| now >= look.at + next) {
+            look.asked = Some(now);
+            self.story.reply(&Reply::Frame(now));
+        }
+    }
+
+    /// Follows the voice: the mouth of who speaks moves with it, and the
+    /// story hears when it is over.
+    fn listen(&mut self, st: &mut State, dt: f64) {
+        let heard = st.audio.channels(|c| c.get("voice").listen());
+        let who = self
+            .speaker
+            .as_ref()
+            .and_then(|tag| crate::story::actor(st.doc.scene(), tag));
+        st.voices.story = heard
+            .zip(who)
+            .map(|(samples, who)| crate::voices::StoryVoice { who, samples });
+        if self.sound.plays("voice") {
+            self.quiet = 0.0;
+            return;
+        }
+        let over = self.quiet == 0.0;
+        self.quiet += dt.max(f64::EPSILON);
+        if over && self.waiting.as_ref().is_some_and(|w| !w.answered) {
+            let heard = self.sound.heard();
+            self.hears = !heard.is_empty();
+            self.story.reply(&Reply::Heard(heard.to_vec()));
         }
     }
 
@@ -216,7 +309,8 @@ impl Game {
             return false;
         };
         let there = |a: rk_script::Advance| self.screens.whole() || a.clicks && self.screens.still();
-        let after = |a: rk_script::Advance| there(a) && waiting.still >= a.seconds;
+        let said = |a: rk_script::Advance| a.voice.is_none_or(|rest| self.quiet > rest);
+        let after = |a: rk_script::Advance| there(a) && waiting.still >= a.seconds && said(a);
         waiting.advance.is_some_and(after)
     }
 
@@ -234,6 +328,7 @@ impl Game {
                     marker(st, name).is_none_or(|at| st.clock >= at) || st.playback != Playback::Playing
                 }
             },
+            Interaction::With { .. } => waiting.seconds > 0.0 && !self.transitions.runs(Layer::All),
             _ => false,
         }
     }
@@ -241,6 +336,7 @@ impl Game {
     /// Gives back what was being edited. The story's process gets a moment
     /// to end, which the window waits for only with `wait`.
     fn finish(self, st: &mut State, wait: bool) {
+        st.voices.story = None;
         st.story.plays_at(None);
         let same = self.view.shows_edited();
         let kept = self.kept;
@@ -258,6 +354,7 @@ impl Game {
         st.anim.open = kept.open_card;
         st.focus_pending = None;
         st.audio.stop_all();
+        st.audio.channels(|c| c.clear());
         if let Some(live) = st.live.as_mut() {
             if !same {
                 live.reset();
@@ -322,7 +419,9 @@ impl Game {
                 Message::Event(Event::Interact { .. }) => {
                     let story = self.loading.take()?;
                     self.replace(|game| &mut game.story, story);
+                    self.sound.settle(&mut st.audio);
                     self.waiting = None;
+                    self.transitions.clear();
                     self.pictures.clear();
                     self.held = None;
                     st.playback = Playback::Playing;
@@ -344,17 +443,28 @@ impl Game {
     }
 
     /// Takes the pictures the saves want.
-    fn take_pictures(&mut self, st: &mut State) {
+    fn take_pictures(&mut self, ui: &Ui, k: &Look, st: &mut State) {
         let (due, later) = std::mem::take(&mut self.pictures).into_iter().partition(|p| p.2);
         self.pictures = later;
         let due: Vec<(std::path::PathBuf, [u32; 2], bool)> = due;
+        let background = if self.flat() { [0.0; 4] } else { [0.22, 0.22, 0.23, 1.0] };
         for (file, size, _) in due {
             let Some(live) = st.live.as_mut() else { return };
             let size = size.map(|s| s.clamp(16, 1920));
             // Whole at once, as the save screen may look for it already.
             let new = file.with_extension("png.new");
             let saved = live
-                .picture(st.doc.scene(), size, [0.22, 0.22, 0.23, 1.0])
+                .picture(st.doc.scene(), size, background)
+                .map(|pixels| match &self.look {
+                    Some(look) => {
+                        let gpu = live.gpu();
+                        let scene = Some(crate::pictures::uploaded(gpu, &pixels, size));
+                        let lay = &mut |node: &_, space| self.screens.piece(ui, k, node, space, 1.0);
+                        let ctx = ui.ctx();
+                        self.board.bytes(gpu, &look.pictures, Frame2d { ctx, scene, lay }, size)
+                    }
+                    None => pixels,
+                })
                 .and_then(|pixels| rk_render::save_png(&new, size[0], size[1], &pixels))
                 .and_then(|()| Ok(std::fs::rename(&new, &file)?));
             if let Err(e) = saved {
@@ -682,6 +792,10 @@ fn show_story(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, from
         story,
         loading: None,
         volumes: Default::default(),
+        sound: StorySound::new(st.project.root.clone()),
+        hears: false,
+        speaker: None,
+        quiet: f64::INFINITY,
         menu_next: false,
         leaves: false,
         pictures: Vec::new(),
@@ -692,6 +806,11 @@ fn show_story(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, from
         once,
         waiting: None,
         screens: Screens::new(st.project.root.clone()),
+        transitions: Transitions::new(st.project.root.clone()),
+        look: None,
+        board: Board::new(st.project.root.clone()),
+        drawn: None,
+        last: None,
         paused: None,
         held: None,
         building: true,
@@ -776,10 +895,19 @@ pub fn pause(st: &mut State) {
 pub fn frame(ctx: &egui::Context, st: &mut State) {
     let Some(mut game) = st.game.take() else { return };
     game.menu = egui::Popup::is_any_open(ctx);
+    st.audio.channels(|c| c.hold(game.paused()));
+    let silent = !st.settings.game_sound;
+    for wrong in game
+        .sound
+        .tick(&mut st.audio, &game.volumes, silent, !game.building && !game.paused())
+    {
+        st.log.warn(wrong);
+    }
     if game.paused() {
         st.game = Some(game);
         return;
     }
+    game.listen(st, ctx.input(|i| i.stable_dt).min(0.1) as f64);
     ctx.request_repaint();
     if !game.building {
         let dt = ctx.input(|i| i.stable_dt).min(0.1) as f64;
@@ -788,6 +916,7 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
         if let Some(waiting) = game.waiting.as_mut().filter(|w| !w.ui.menu) {
             waiting.seconds += dt;
             waiting.still += if still { dt } else { 0.0 };
+            game.moves();
             if let Some(reply) = game.unheard() {
                 game.answer(reply);
             } else if game.over(st) {
@@ -812,6 +941,7 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 again,
                 advance,
                 place,
+                mut changes,
                 follows,
                 ..
             }) => {
@@ -823,7 +953,29 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                     game.waiting = None;
                     st.playback = Playback::Playing;
                 }
-                game.volumes = ui.volumes;
+                // It starts from what the window shows, before that changes.
+                let opens = ui.menu && game.waiting.as_ref().is_some_and(|w| !w.ui.menu);
+                if opens {
+                    game.transitions.clear();
+                } else if !again {
+                    game.transitions.next();
+                }
+                if let Some(last) = game.last.take().filter(|_| changes.is_empty()) {
+                    changes.insert(Layer::All, *last);
+                }
+                if let Some(live) = st.live.as_ref() {
+                    let frame = Frame {
+                        ctx,
+                        gpu: live.gpu(),
+                        picture: game.board.shown().or_else(|| live.shown()),
+                    };
+                    game.transitions.start(changes, &frame, game.drawn.as_ref(), again);
+                }
+                game.volumes = ui.volumes.clone();
+                game.sound.apply(&mut st.audio, &commands, &stage.sound);
+                game.speaker = stage.sound.speaker.clone();
+                // A sound that can not play is told to the story as well.
+                game.hears |= commands.iter().any(|c| matches!(c, rk_script::Command::Sound(_)));
                 game.pictures.iter_mut().for_each(|p| p.2 = true);
                 // The main menu shows the scene as it is saved, characters
                 // too.
@@ -849,11 +1001,12 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 }
                 let before = game.waiting.as_ref().filter(|_| again);
                 let (seconds, still, heard) = before.map_or((0.0, 0.0, (0, false)), |w| (w.seconds, w.still, w.heard));
+                game.takes(stage.pictures, seconds);
                 game.waiting = Some(Waiting {
                     interaction,
                     ui,
                     seconds,
-                    advance,
+                    advance: advance.map(|a| *a),
                     still,
                     follows,
                     heard,
@@ -878,14 +1031,23 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                     st.say_wrong("The game could not move to a window");
                 }
             },
+            Message::Event(Event::Frame(pictures)) => {
+                let at = game.look.as_ref().and_then(|l| l.asked);
+                if let Some(at) = at {
+                    game.takes(pictures, at);
+                }
+            }
             Message::Event(Event::Picture { file, size }) => game.pictures.push((file, size, false)),
             Message::Event(Event::Load { file }) => game.load(st, &file),
-            Message::Event(Event::Ended { how, .. }) => {
+            Message::Event(Event::Ended { how, change, .. }) => {
                 // A story that shows nothing would start over for ever.
                 let menu = how == Ending::MainMenu || how == Ending::Over && game.has_menu && !game.menu_next;
                 if menu {
                     match game.main_menu(st) {
-                        Ok(()) => continue,
+                        Ok(()) => {
+                            game.last = change;
+                            continue;
+                        }
                         Err(e) => st.log.error(format!("The main menu could not be opened: {e}")),
                     }
                 }
@@ -1186,9 +1348,17 @@ fn picture(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, screen: Rect) {
             let mods = st.project.mods_dir();
             // A scripted run opens it only for what needs it.
             let content = st.scripted || st.games.ready(&mods).is_some() || st.content_failed();
-            game.building = !content || st.live.as_ref().is_some_and(|live| live.building());
+            game.building = !content || st.live.as_ref().is_some_and(|live| live.arriving());
         }
-        if game.building {
+        let dt = if game.paused() {
+            0.0
+        } else {
+            ui.input(|i| i.stable_dt).min(0.1)
+        };
+        game.transitions.tick(dt as f64, game.building);
+        if game.building && game.transitions.holds() {
+            hold(ui, k, st, &mut game, screen);
+        } else if game.building {
             let p = ui.painter();
             p.rect_filled(screen, 0.0, Color32::BLACK);
             p.text(
@@ -1199,12 +1369,52 @@ fn picture(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, screen: Rect) {
                 k.t.text_dim,
             );
         } else {
-            game.take_pictures(st);
+            game.take_pictures(ui, k, st);
             let mut screen = ui.new_child(egui::UiBuilder::new().max_rect(screen));
             screen.set_clip_rect(screen.max_rect());
             play(&mut screen, k, st, &mut game, &area);
         }
         st.game = Some(game);
+    }
+}
+
+/// Seconds the old picture waits for the new scene before the game says
+/// that it loads.
+const PATIENT: f64 = 1.0;
+
+/// Shows a picture a transition made.
+fn lay(ui: &Ui, (id, rect): (egui::TextureId, Rect)) {
+    let all = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    ui.painter().image(id, rect, all, Color32::WHITE);
+}
+
+/// A transition as far as it goes without the scene that is being built.
+fn hold(ui: &Ui, k: &Look, st: &State, game: &mut Game, screen: Rect) {
+    let Some(live) = &st.live else { return };
+    let frame = Frame {
+        ctx: ui.ctx(),
+        gpu: live.gpu(),
+        picture: None,
+    };
+    let unit = game.screens.painted.unit;
+    let pictures = game.transitions.draw(&frame, screen, unit, None);
+    pictures.into_iter().for_each(|p| lay(ui, p));
+    if let Some(drawn) = game.drawn.as_ref().filter(|_| !game.transitions.runs(Layer::All)) {
+        for shape in drawn.screens.iter().flat_map(|(_, shapes)| shapes) {
+            ui.painter().with_clip_rect(shape.clip_rect).add(shape.shape.clone());
+        }
+    }
+    let shows = ((game.transitions.waited() - PATIENT) / 0.25).clamp(0.0, 1.0) as f32;
+    if shows > 0.0 {
+        let p = ui.painter();
+        let text = p.layout_no_wrap("Loading".to_owned(), k.font(), Color32::WHITE.gamma_multiply(shows));
+        let around = Rect::from_center_size(screen.center(), text.size() + Vec2::new(28.0, 14.0));
+        p.rect_filled(
+            around,
+            around.height() / 2.0,
+            Color32::from_black_alpha((170.0 * shows) as u8),
+        );
+        p.galley(around.center() - text.size() / 2.0, text, Color32::WHITE);
     }
 }
 
@@ -1219,8 +1429,60 @@ fn play(ui: &mut Ui, k: &Look, st: &mut State, game: &mut Game, area: &egui::Res
         true => Hears::Soon,
         false => Hears::Yes,
     };
+    // The 2D pictures and the 3D view, as one. A transition shows them
+    // itself.
+    let mut board = None;
+    if let (Some(look), Some(live)) = (&game.look, st.live.as_ref()) {
+        let (rect, size) = crate::pictures::whole_pixels(ui.ctx(), ui.max_rect());
+        let unit = crate::pictures::unit(size, &look.pictures);
+        let screens = &mut game.screens;
+        let frame = Frame2d {
+            ctx: ui.ctx(),
+            scene: live.shown(),
+            lay: &mut |node, space| screens.piece(ui, k, node, space, unit),
+        };
+        let view = game.board.draw(live.gpu(), &look.pictures, frame, size);
+        if !game.transitions.active() {
+            lay(ui, (game.board.show(live.gpu(), &view), rect));
+        }
+        board = Some(view);
+    } else {
+        game.board.forget();
+    }
     let answer = game.screens.show(ui, k, &waiting.ui, ui.max_rect(), area, hears);
-    for warning in game.screens.warnings.drain(..) {
+    let painted = &mut game.screens.painted;
+    if let Some(live) = st.live.as_ref().filter(|_| game.transitions.active()) {
+        let frame = Frame {
+            ctx: ui.ctx(),
+            gpu: live.gpu(),
+            picture: board.or_else(|| live.shown()),
+        };
+        let shapes = painted.screens.iter().flat_map(|(_, shapes)| shapes.iter().cloned());
+        let whole = [Layer::All, Layer::Screens].iter().any(|l| game.transitions.runs(*l));
+        let pictures = game
+            .transitions
+            .draw(&frame, ui.max_rect(), painted.unit, Some(shapes.collect()));
+        painted.take_back(ui.ctx());
+        pictures.into_iter().for_each(|p| lay(ui, p));
+        if !whole {
+            // They lie over the scene's picture as they are.
+            for shape in painted.screens.iter().flat_map(|(_, shapes)| shapes) {
+                ui.painter().with_clip_rect(shape.clip_rect).add(shape.shape.clone());
+            }
+        }
+    }
+    game.drawn = Some(Drawn {
+        rect: ui.max_rect(),
+        screens: std::mem::take(&mut painted.screens),
+        menu: waiting.ui.menu,
+    });
+    for warning in game
+        .screens
+        .warnings
+        .drain(..)
+        .chain(game.transitions.warnings.drain(..))
+        .chain(game.board.warnings.drain(..))
+    {
         st.log.warn(warning);
     }
     match (answer, &waiting.interaction) {
@@ -1460,6 +1722,54 @@ mod tests {
     }
 
     #[test]
+    fn who_speaks_moves_her_mouth_and_the_game_waits_for_her() {
+        use rk_script::sound::{Next, SoundChange, SoundCommand, Sounds, Track};
+        let mut st = state();
+        let mary = st
+            .doc
+            .add("Mary", crate::scene::Content::character("Characters/a.png".into()));
+        game(&mut st);
+        let mut game = st.game.take().unwrap();
+        // Half a second, as loud as half.
+        let part = Track {
+            name: "<silence 0.5>".into(),
+            to: Some(0.5),
+            volume: 1.0,
+            ..Default::default()
+        };
+        let play = rk_script::Command::Sound(SoundCommand {
+            channel: "voice".into(),
+            mixer: "voice".into(),
+            change: SoundChange::Play {
+                fade_out: 0.0,
+                next: Next {
+                    tracks: vec![part],
+                    ..Default::default()
+                },
+            },
+        });
+        let hears = |game: &mut Game, st: &mut State, seconds: f32| {
+            let mut out = vec![0.0; (seconds * 8000.0) as usize];
+            st.audio.render(&mut out, 1, 8000);
+            game.sound.tick(&mut st.audio, &Default::default(), false, true);
+            game.listen(st, seconds as f64);
+            (st.voices.story.as_ref().map(|s| s.who), game.quiet)
+        };
+        assert_eq!(hears(&mut game, &mut st, 0.1), (None, f64::INFINITY));
+        game.sound.apply(&mut st.audio, &[play], &Sounds::default());
+        game.speaker = Some("mary".into());
+        hears(&mut game, &mut st, 0.1);
+        assert_eq!(hears(&mut game, &mut st, 0.1), (Some(mary), 0.0));
+        // The box does not speak.
+        game.speaker = Some("box".into());
+        assert_eq!(hears(&mut game, &mut st, 0.1), (None, 0.0));
+        let (who, quiet) = hears(&mut game, &mut st, 0.4);
+        assert!(who.is_none() && (0.3..0.5).contains(&quiet), "{quiet}");
+        game.finish(&mut st, true);
+        assert!(st.voices.story.is_none());
+    }
+
+    #[test]
     fn the_players_volumes_lie_over_the_scenes() {
         let mut st = state();
         game(&mut st);
@@ -1469,11 +1779,8 @@ mod tests {
             scene.sound.voices = 0.5;
         });
         if let Some(game) = st.game.as_mut() {
-            game.volumes = rk_script::ui::Volumes {
-                music: 0.0,
-                sounds: 0.5,
-                voices: 1.0,
-            };
+            let volumes = [("music", 0.0), ("sfx", 0.5), ("voice", 1.0)];
+            game.volumes = rk_script::ui::Volumes(volumes.map(|(m, v)| (m.to_owned(), v)).into());
         }
         st.sync_sound();
         let v = st.audio.volumes();

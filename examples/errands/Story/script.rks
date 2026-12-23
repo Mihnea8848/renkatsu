@@ -8,6 +8,26 @@ init python:
     import watch
 
 define a = Character("Aki", color="#f08d00")
+# Whoever speaks through this one writes on a page.
+define page = Character(kind=nvl)
+
+# The pictures are named after their files in Story/images, the sounds after
+# those in Sounds.
+image street evening = Transform("street", matrixcolor=TintMatrix("#ffb98c"))
+image home evening = Transform("home", matrixcolor=TintMatrix("#ffc49c"))
+
+transform on_table:
+    anchor (0.5, 1.0) pos (760, 775) zoom 0.55
+
+transform in_hand:
+    anchor (0.5, 0.5) pos (960, 430) zoom 0.0
+    ease_back 0.5 zoom 1.0
+
+# From the hand into the post box.
+transform posted:
+    anchor (0.5, 0.5) pos (960, 430)
+    ease 0.9 pos (469, 625) zoom 0.24
+    linear 0.15 alpha 0.0
 
 default coins = 0
 default errands = {}
@@ -17,6 +37,10 @@ define config.label_callbacks += [watch.arrive]
 define config.save_json_callbacks += [watch.describe_save]
 
 label start:
+    play music theme fadein 2.0
+    scene home
+    show letter at on_table
+    with fade
     show screen errand_list
     a "Good that you are here. I need a hand."
 
@@ -25,9 +49,27 @@ label start:
         "Go to the post box"
 
     a "It has to go out today."
+    menu:
+        "Take the letter":
+            pass
+        "Read it first":
+            call read_letter
     jump place_street
 
+label read_letter:
+    hide screen errand_list
+    nvl clear
+    page "Dear grandmother,"
+    page "the trees in our street are green again, and the shop has new stamps."
+    page "Come and see us soon."
+    page "Aki"
+    nvl clear
+    show screen errand_list
+    a "Did you read that? Never mind. Off you go."
+    return
+
 label place_street:
+    scene street with dissolve
     if visits["place_street"] == 1:
         "The street is quiet."
     else:
@@ -37,21 +79,41 @@ label place_street:
         "Go to the shop" if coins == 0 and errands["Post the letter"].done == 0:
             jump place_shop
         "Go to the post box" if errands["Post the letter"].done == 1:
-            $ errand_code.step("Post the letter")
-            "The letter drops into the box."
-            jump place_street
+            jump post_box
         "Go home":
             jump home
 
 label place_shop:
+    play sound bell
+    scene shop with dissolve
     "A bell rings as you open the door."
     $ errand_code.step("Post the letter")
+    show stamp at in_hand
     "You buy a stamp."
     jump place_street
 
+label post_box:
+    window hide
+    show letter at posted
+    pause 1.0
+    window auto
+    play sound post_box
+    with vpunch
+    $ errand_code.step("Post the letter")
+    play audio coins
+    "The letter drops into the box."
+    scene street evening with Dissolve(1.5)
+    "It gets late."
+    jump home
+
 label home:
     if errands["Post the letter"].finished:
+        scene home evening with fade
         a "Thank you! Here are your [coins] coins."
     else:
+        scene home
+        show letter at on_table
+        with fade
         a "The letter is still here."
+    stop music fadeout 2.0
     return

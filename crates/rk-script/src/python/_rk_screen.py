@@ -83,6 +83,9 @@ class Screen(object):
 class Shown(_rk_revertable.RevertableObject):
     """A screen that is shown: its arguments and its variables."""
 
+    # The text box or a page.
+    box = False
+
     def __init__(self, name, tag, zorder, args, kwargs):
         context = _context()
         context.serial += 1
@@ -174,12 +177,15 @@ def ensure(context):
     changed = context.log.trackers[context.store.__name__].ever_been_changed
     changed.add("_screens")
     changed.add("_history_list")
+    changed.add("_voice")
+    changed.update(("_modes", "nvl_list", "_window", "_window_auto", "_window_next"))
 
 
 def show_screen(_screen_name, *_args, _layer=None, _zorder=None, _tag=None, _widget_properties=None,
-                _transient=False, **kwargs):
+                _transient=False, _box=False, **kwargs):
     """Shows a screen, in place of one with the same tag. With
-    `_transient` it goes when the interaction ends."""
+    `_transient` it goes when the interaction ends. `_box`: it is the text
+    box or a page."""
 
     name = _screen_name
     screen = find(name)
@@ -194,6 +200,7 @@ def show_screen(_screen_name, *_args, _layer=None, _zorder=None, _tag=None, _wid
     screen.bind(context.store, _args, kwargs)
     shown = Shown(name, tag, _zorder, _args, kwargs)
     shown.widgets = _widget_properties or {}
+    shown.box = _box
     old = [s for s in list(_shown()) + _for_now() if s.tag == tag]
     if old and old[0].name == name:
         shown.variables = old[0].variables
@@ -464,6 +471,16 @@ BUTTON_WORDS = ("action", "clicked", "hovered", "unhovered", "alternate", "selec
                 "alternate_keysym")
 
 
+class Sounds(_rk_ui.Action):
+    """Plays a sound of the interface."""
+
+    def __init__(self, sound):
+        self.sound = sound
+
+    def __call__(self):
+        sys.modules["_rk_sound"].play_once(self.sound)
+
+
 class Builder(object):
     """Makes one screen's tree."""
 
@@ -504,6 +521,9 @@ class Builder(object):
             for action in self.later:
                 _rk_ui.run(action)
         return {"name": shown.name, "serial": shown.serial, "modal": bool(words.get("modal")),
+                "passing": any(shown is s for s in self.context.transient)
+                # A text box that stays in sight is there for what comes next.
+                and not (shown.box and self.context.store._window),
                 "children": children, "keys": self.keys, "timers": self.timers}
 
     def enter(self, shown):
@@ -811,10 +831,26 @@ class Builder(object):
             button["keys"] = [keys] if isinstance(keys, str) else list(keys)
         return button
 
+    def sounds(self, button, look):
+        """The sounds of its style come before what it does."""
+
+        if "action" not in button:
+            return
+        for word, sound in (("action", look.get(self.focus[1], "activate_sound")),
+                            ("hovered", look.get(self.focus[1], "hover_sound"))):
+            if sound is None:
+                continue
+            if word in button:
+                action, *rest = self.actions[button[word]]
+                self.actions[button[word]] = ([Sounds(sound), action], *rest)
+            else:
+                button[word] = self.act(Sounds(sound))
+
     def make_button(self, name, args, words, block, scope):
         button = self.press(words)
         look = self.look(name, words, (PLACE, WINDOW), WINDOW_PARTS)
         node = look.put({"kind": {"is": "window"}, "button": button}, self.focus)
+        self.sounds(button, look)
         outer, self.button = self.button, button
         node["children"] = self.inside(block, scope)
         self.button = outer
@@ -839,6 +875,7 @@ class Builder(object):
         button = self.press(words)
         look = self.look("button", words, (PLACE, WINDOW), WINDOW_PARTS)
         node = look.put({"kind": {"is": "window"}, "button": button}, self.focus)
+        self.sounds(button, look)
         node["children"] = [self.caption(args[0], look, text_words, scope, substitute)]
         return node
 
@@ -873,6 +910,7 @@ class Builder(object):
         for state, own in look.own.items():
             tried = [state, state.replace("selected_", ""), "idle_"]
             own["child"] = next((pictures[t] for t in tried if t in pictures), None)
+        self.sounds(button, look)
         return look.put({"kind": {"is": "window"}, "button": button}, self.focus)
 
     def make_add(self, name, args, words, block, scope):
@@ -904,7 +942,8 @@ class Builder(object):
     def make_key(self, name, args, words, block, scope):
         action = words.get("action")
         if action is not None and _rk_ui.is_sensitive(action):
-            number = self.act(action)
+            sound = words.get("activate_sound")
+            number = self.act(action if sound is None else [Sounds(sound), action])
             # In a button it works while the button has the focus.
             keys = self.keys if self.button is None else self.button.setdefault("on_focus", [])
             for key in [args[0]] if isinstance(args[0], str) else args[0]:
@@ -1082,7 +1121,7 @@ def build(context):
     return json.dumps({"size": size, "screens": screens, "keys": keys, "menu": held(),
                        "fullscreen": bool(context.store.preferences.fullscreen) if context.window else None,
                        "main_menu": bool(context.store.__dict__.get("main_menu")),
-                       "volumes": {"music": volume("music"), "sounds": volume("sfx"), "voices": volume("voice")}},
+                       "volumes": {m: volume(m) for m in sys.modules["_rk_sound"].get_all_mixers()}},
                       allow_nan=False)
 
 
@@ -1145,6 +1184,9 @@ def act(number, value):
     if context.menu is not None:
         # The game menu closes, and the game is where it was.
         context.menu = None
+        config = context.store.config
+        sys.modules["_rk_transition"].transition(
+            config.game_main_transition if context.store.__dict__.get("main_menu") else config.exit_transition)
         return 0
     if context.forward:
         return 2
@@ -1156,10 +1198,12 @@ def act(number, value):
 
 CONFIG = {
     "screen_width": 1920, "screen_height": 1080, "name": "", "version": "", "window_title": None, "developer": False,
-    "history_length": 250, "thumbnail_width": 512, "thumbnail_height": 288, "has_sound": True, "has_music": True,
-    "has_voice": True, "window": None, "enter_transition": None, "exit_transition": None,
+    "history_length": 250, "thumbnail_width": 512, "thumbnail_height": 288,
+    "window": None, "enter_transition": None, "exit_transition": None,
     "intra_transition": None, "after_load_transition": None, "end_game_transition": None,
-    "sample_sound": None, "sample_voice": None, "main_menu_music": None, "has_autosave": True,
+    "main_game_transition": None, "game_main_transition": None, "end_splash_transition": None,
+    "enter_yesno_transition": None, "exit_yesno_transition": None,
+    "sample_sound": None, "sample_voice": None, "has_autosave": True,
     "has_quicksave": True, "check_conflicting_properties": False, "say_layer": "screens",
     "choice_layer": "screens", "renpy_base": "", "allow_skipping": True, "save": True, "autosave_on_choice": True, "autosave_on_quit": True,
     "autosave_slots": 10, "quicksave_slots": 10, "linear_saves_page_size": None, "file_slotname_callback": None,
@@ -1176,8 +1220,15 @@ def fill_stores(store, config, gui):
     for name in CONFIG_LISTS:
         setattr(config, name, R.RevertableList())
     sys.modules["_rk_callbacks"].fill(config)
+    sys.modules["_rk_sound"].fill(config)
+    voice = sys.modules["_rk_voice"]
+    voice.fill(config)
     store.__dict__.update(_rk_ui.STORE_NAMES)
     store.__dict__.update(sys.modules["_rk_files"].STORE_NAMES)
+    store.__dict__.update(voice.STORE_NAMES)
+    store.__dict__["_voice"] = voice._Voice()
+    sys.modules["_rk_pictures"].fill(_context(), store, config)
+    sys.modules["_rk_window"].fill(store, config)
     store.__dict__["absolute"] = absolute
     store.__dict__["Style"] = __import__("_rk_style").Style
     store.__dict__["main_menu"] = False

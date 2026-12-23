@@ -12,6 +12,7 @@ import _rk_callbacks
 import _rk_revertable
 import _rk_screen
 import _rk_style
+import _rk_voice
 
 
 def _context():
@@ -34,6 +35,13 @@ class Preferences(object):
         # Whether transitions show: 2 all of them, 0 none.
         self.transitions = 2
         self.fullscreen = False
+        # Whether the text box may stay in sight between lines.
+        self.show_empty_window = True
+        # Going on by itself waits for the voice; a voice goes on through
+        # the next line; it goes on in the game menu.
+        self.wait_voice = True
+        self.voice_sustain = False
+        self.voice_after_game_menu = False
         # By mixer, from 0 to 1. "main" is over the others.
         self.volumes = {"main": 1.0, "music": 1.0, "sfx": 1.0, "voice": 1.0}
         self.mute = {}
@@ -62,7 +70,9 @@ class Preferences(object):
 
 # What the player's choices are kept for. Going on by itself is on for one
 # play only.
-KEPT = ("text_cps", "afm_time", "skip_unseen", "skip_after_choices", "transitions", "fullscreen", "volumes", "mute")
+KEPT = ("text_cps", "afm_time", "skip_unseen", "skip_after_choices", "transitions", "fullscreen", "volumes", "mute",
+        "wait_voice", "voice_sustain", "voice_after_game_menu",
+        "show_empty_window")
 
 
 def _values(preferences):
@@ -162,8 +172,9 @@ def may_skip():
 
 def advance(kind, text):
     """When the interaction goes on by itself: the seconds after its text
-    shows whole, whether it is skipped, and whether that stands in for the
-    player's clicks. None waits for the player."""
+    shows whole, whether it is skipped, whether that stands in for the
+    player's clicks, and the seconds of silence it wants after a voice, or
+    None. None waits for the player."""
 
     context = _context()
     context.waits = kind
@@ -174,14 +185,16 @@ def advance(kind, text):
         if not may_skip():
             context.skipping = None
         elif kind != "menu":
-            return (0.0 if context.skipping == "fast" else SKIP_DELAY, True, True)
+            return (0.0 if context.skipping == "fast" else SKIP_DELAY, True, True, None)
     if kind == "say":
         no_wait = NO_WAIT.search(text)
         if no_wait:
-            return (float(no_wait.group(1) or 0), False, False)
+            waits = _rk_voice.waits_for() if _rk_voice._config("nw_voice") else None
+            return (float(no_wait.group(1) or 0), False, False, waits)
     if kind in ("say", "pause") and preferences.afm_enable and preferences.afm_time:
         letters = len(sys.modules["renpy"].filter_text_tags(text)) if text else 1
-        return ((AFM_BONUS + letters) / float(AFM_CHARACTERS) * preferences.afm_time, False, True)
+        seconds = (AFM_BONUS + letters) / float(AFM_CHARACTERS) * preferences.afm_time
+        return (seconds, False, True, _rk_voice.waits_for())
     return None
 
 
@@ -210,17 +223,19 @@ def _kept(value):
     return value is None or isinstance(value, (str, int, float, _rk_style.Color))
 
 
-def add_history(who, what, who_args, what_args, image_tag):
+def add_history(who, what, who_args, what_args, image_tag, kind="adv"):
     store = _context().store
     length = getattr(store.config, "history_length", None)
     if not length:
         return
     entry = HistoryEntry()
+    entry.kind = kind
     entry.who = who
     entry.what = what
     entry.who_args = _rk_revertable.RevertableDict({k: v for k, v in who_args.items() if _kept(v)})
     entry.what_args = _rk_revertable.RevertableDict({k: v for k, v in what_args.items() if _kept(v)})
     entry.image_tag = image_tag
+    entry.voice = _rk_voice.info()
     _rk_callbacks.each("history_callbacks", entry)
     lines = store._history_list
     lines.append(entry)

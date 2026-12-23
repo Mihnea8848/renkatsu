@@ -337,7 +337,12 @@ fn headless(story: &Story, until: Option<&str>) -> Result<()> {
                     }
                 }
                 let (line, reply) = tell(&interaction);
-                writeln!(out, "{line}")?;
+                // A transition, also the text box's own, is nothing to read.
+                if !matches!(interaction, Interaction::With { .. }) {
+                    writeln!(out, "{line}")?;
+                }
+                // Nothing plays, so no story waits for a sound to end.
+                story.reply(Reply::Heard(Vec::new()));
                 story.reply(reply);
             }
             Event::Ended { .. } => {
@@ -363,5 +368,6 @@ pub fn tell(interaction: &Interaction) -> (String, Reply) {
         Interaction::Pause { seconds } => (format!("pause {seconds:?}"), Reply::Continue),
         Interaction::Timeline { until } => (format!("timeline wait {until:?}"), Reply::Continue),
         Interaction::Screen { name } => (format!("screen {name}"), Reply::Continue),
+        Interaction::With { seconds } => (format!("with {seconds}"), Reply::Advance),
     }
 }

@@ -382,6 +382,7 @@ class _Answered(Action):
 
     def __call__(self):
         _renpy().hide_screen("confirm")
+        _renpy().transition(_config("exit_yesno_transition"))
         return _rk_ui.run(self.action)
 
 
@@ -390,6 +391,7 @@ def ask(message, yes=None, no=None):
         return _rk_ui.run(yes)
     _renpy().show_screen("confirm", message=message, yes_action=_Answered(yes), no_action=_Answered(no),
                          _transient=True)
+    _renpy().transition(_config("enter_yesno_transition"))
 
 
 class Confirm(Action):
@@ -461,7 +463,9 @@ class MainMenu(_Leave):
         self.confirm = confirm
 
     def __call__(self):
-        return self.ask() if self.confirm else _renpy().full_restart()
+        if self.confirm:
+            return self.ask()
+        return _renpy().full_restart(_store().config.game_main_transition)
 
     def get_sensitive(self):
         return not _in_main_menu()

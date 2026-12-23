@@ -106,7 +106,8 @@ screen say(who, what):
 
         text what id "what"
 
-        icon ("caret-down" if gui.boxed else "caret-circle-down") style "say_next" after_text True
+        if what:
+            icon ("caret-down" if gui.boxed else "caret-circle-down") style "say_next" after_text True
 
 style say_window is box:
     xalign 0.5
@@ -149,6 +150,99 @@ style say_next is icon:
     yoffset (-18 if gui.boxed else -23)
     size (24 if gui.boxed else 34)
     color gui.accent_color
+
+## A page #####################################################################
+
+## Lines of characters made with kind=nvl fill a page. `items` are the choices
+## of a menu on it.
+
+screen nvl(dialogue, items=None):
+    style_prefix "nvl"
+
+    window:
+        ## A page that is longer than the screen shows its end.
+        viewport:
+            yinitial 1.0
+            mousewheel True
+
+            vbox:
+                for d in dialogue:
+                    vbox:
+                        style "nvl_entry"
+                        id d.window_id
+                        if d.who is not None:
+                            text d.who id d.who_id
+                        text d.what id d.what_id
+
+                if items:
+                    vbox:
+                        style "nvl_choices"
+                        for i in items:
+                            textbutton i.caption action i.action
+
+        if dialogue and dialogue[-1].what and not items:
+            icon ("caret-down" if gui.boxed else "caret-circle-down") style "say_next" after_text True
+
+    if gui.boxed and quick_menu:
+        window:
+            style_prefix "quick"
+            style "nvl_quick"
+            use quick_buttons
+
+style nvl_window is box:
+    xfill True
+    yfill True
+    xmargin (30 if gui.small else 60 if gui.boxed else 80)
+    top_margin (30 if gui.small else 60)
+    bottom_margin gui.nvl_bottom
+    xpadding (60 if gui.small else 230)
+    top_padding 56
+    bottom_padding (76 if gui.boxed else 56)
+    rounded gui.game_menu_radius
+
+style nvl_vbox:
+    xfill True
+    spacing gui.nvl_spacing
+
+style nvl_entry is vbox:
+    spacing 4
+
+style nvl_label:
+    font gui.name_text_font
+    size gui.name_text_size
+    color gui.accent_text_color
+    bold True
+
+style nvl_dialogue:
+    line_spacing gui.line_spacing + 4
+
+style nvl_thought is nvl_dialogue
+
+style nvl_choices is vbox:
+    xfill True
+    spacing 10
+
+style nvl_button is default:
+    background ("#0000000f" if gui.light else "#ffffff12")
+    hover_background gui.hover_box_color
+    hover_foreground (Solid(gui.accent_color, xsize=5) if gui.boxed else None)
+    rounded (4 if gui.boxed else 33)
+    xfill True
+    yminimum 66
+    xpadding 32
+    ypadding 10
+
+style nvl_button_text is choice_button_text:
+    xalign 0.0
+    text_align 0.0
+
+## In a boxed look the quick menu is at the page's bottom right corner.
+style nvl_quick is default:
+    xfill True
+    yalign 1.0
+    ysize gui.quick_height + 14
+    xmargin (30 if gui.small else 60)
+    bottom_margin gui.nvl_bottom
 
 ## The quick menu ############################################################
 
@@ -459,14 +553,34 @@ screen history():
             for h in _history_list:
                 vbox:
                     style "history_line"
+                    $ voiced = h.voice and h.voice.filename
+
                     if h.who:
-                        text h.who:
-                            style "history_name"
-                            substitute False
-                            ## The character's own colour.
-                            if "color" in h.who_args:
-                                color h.who_args["color"]
-                    text renpy.filter_text_tags(h.what, allow=gui.history_allow_tags) substitute False
+                        hbox:
+                            style "history_speaker"
+                            text h.who:
+                                style "history_name"
+                                substitute False
+                                ## The character's own colour.
+                                if "color" in h.who_args:
+                                    color h.who_args["color"]
+                            if voiced:
+                                use history_voice(h.voice)
+                        text renpy.filter_text_tags(h.what, allow=gui.history_allow_tags) substitute False
+                    else:
+                        hbox:
+                            style "history_speaker"
+                            if voiced:
+                                use history_voice(h.voice)
+                            text renpy.filter_text_tags(h.what, allow=gui.history_allow_tags) substitute False
+
+## Plays the voice of a line again.
+
+screen history_voice(voice):
+    button:
+        style "history_voice"
+        action PlayCharacterVoice(voice.tag, voice.filename)
+        icon "speaker-high" style "history_voice_icon"
 
 style history_vbox:
     xfill True
@@ -474,6 +588,18 @@ style history_vbox:
 
 style history_line is vbox:
     spacing 4
+
+style history_speaker is hbox:
+    spacing 6
+
+style history_voice is default:
+    xysize (40, 40)
+
+style history_voice_icon is icon:
+    align (0.5, 0.5)
+    size 26
+    color gui.muted_color
+    hover_color gui.text_color
 
 style history_name is default:
     size gui.interface_text_size

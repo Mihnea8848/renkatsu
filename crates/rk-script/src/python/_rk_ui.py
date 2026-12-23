@@ -49,6 +49,9 @@ class Displayable(object):
     def _style(self):
         return self.properties
 
+    def _live(self):
+        return sys.modules["_rk_pictures"].Still(self)
+
     def __eq__(self, other):
         return type(self) is type(other) and self.__dict__ == other.__dict__
 
@@ -152,27 +155,26 @@ class Text(Displayable):
         return dict(base, **self.properties)
 
 
-# A transform's properties that are not a place or a size.
-_TRANSFORM = ("alpha", "zoom", "xzoom", "yzoom")
-
-
 class Transform(Displayable):
-    """A child with a place, a size and how see-through it is. Moving over
-    time is for later."""
+    """A child with a place, a size, colours and more. `function` may
+    change them over time, for a picture (_rk_atl.Moving)."""
 
-    def __init__(self, child=None, function=None, style=None, **properties):
+    def __init__(self, child=None, function=None, style=None, focus=None, default=False, reset=False, **properties):
+        if reset:
+            properties = dict({"_reset": True}, **properties)
         super(Transform, self).__init__(**properties)
         self.child = displayable(child) if child is not None else None
+        self.function = function
 
-    def __call__(self, child=None, **properties):
-        return Transform(child if child is not None else self.child, **dict(self.properties, **properties))
+    def __call__(self, child=None, take_state=True, **properties):
+        return Transform(child if child is not None else self.child, self.function,
+                         **dict(self.properties, **properties))
+
+    def _live(self):
+        return sys.modules["_rk_atl"].Moving(self, live(self.child))
 
     def _look(self):
-        """Its opacity and its size against the child's, across and down."""
-        p = self.properties
-        zoom = p.get("zoom", 1.0)
-        return {"is": "transform", "alpha": float(p.get("alpha", 1.0)),
-                "zoom": [float(zoom * p.get("xzoom", 1.0)), float(zoom * p.get("yzoom", 1.0))]}
+        return look_of(self.properties)
 
     def _kind(self, find, state):
         return self._look(), [self.child] if self.child is not None else []
@@ -181,17 +183,131 @@ class Transform(Displayable):
         return place_only(self.properties)
 
 
-class ATLTransform(Transform):
-    """A `transform` statement. Screens do not move yet, so it shows its
-    child as it is."""
+def look_of(properties):
+    """How see-through a transform is, and its size against its child's,
+    across and down."""
 
-    def __init__(self, name):
-        super(ATLTransform, self).__init__()
-        self.name = name
+    zoom = properties.get("zoom", 1.0)
+    return {"is": "transform", "alpha": float(properties.get("alpha", 1.0)),
+            "zoom": [float(zoom * properties.get("xzoom", 1.0)), float(zoom * properties.get("yzoom", 1.0))]}
 
-    def __call__(self, *args, **kwargs):
-        children = [a for a in args if isinstance(a, (Displayable, str))]
-        return Transform(children[-1]) if children else self
+
+class Fixed(Displayable):
+    """Displayables over each other, each at its own place."""
+
+    # Its own size, where it does not fill what there is.
+    size = None
+
+    def __init__(self, *children, **properties):
+        super(Fixed, self).__init__(**properties)
+        self.children = [displayable(c) for c in children]
+
+    def add(self, child):
+        self.children.append(displayable(child))
+
+    def _live(self):
+        return sys.modules["_rk_pictures"].Together(self)
+
+    def _kind(self, find, state):
+        return {"is": "fixed"}, self.children
+
+    def _style(self):
+        if self.size is None:
+            return self.properties
+        return dict({"xsize": self.size[0], "ysize": self.size[1]}, **self.properties)
+
+
+def Composite(size, *args, **properties):
+    """A picture of `size`, made of others, each after its place."""
+
+    if len(args) % 2:
+        raise Exception("Composite takes a size, then places and pictures by turns.")
+    out = Fixed(*[Transform(shown, pos=tuple(at), anchor=(0, 0)) for at, shown in zip(args[0::2], args[1::2])],
+                **properties)
+    out.size = tuple(size)
+    return out
+
+
+def Crop(rect, child, **properties):
+    return Transform(child, crop=tuple(rect), **properties)
+
+
+def At(child, *transforms):
+    """A picture with transforms, the last around the others."""
+
+    child = displayable(child)
+    for transform in transforms:
+        child = around(transform, child)
+    return child
+
+
+def around(transform, child):
+    """A transform with something in it. One with parameters is told which
+    is the child; any other function takes it alone."""
+
+    return transform(child=child) if isinstance(transform, Transform) else transform(child)
+
+
+class DynamicDisplayable(Displayable):
+    """What `function(st, at, ...)` gives: a picture, and how long until it
+    is called again."""
+
+    def __init__(self, function, *args, **kwargs):
+        super(DynamicDisplayable, self).__init__()
+        self.function = function
+        self.args = args
+        self.kwargs = kwargs
+
+    def now(self, st, at):
+        function = self.function
+        if isinstance(function, str):
+            function = _store().__dict__[function]
+        made = function(st, at, *self.args, **self.kwargs)
+        shown, wait = made if isinstance(made, tuple) else (made, None)
+        return displayable(shown), wait
+
+    def _live(self):
+        return sys.modules["_rk_pictures"].Changing(self)
+
+    def _now(self):
+        return self.now(0.0, 0.0)[0] or Null()
+
+    def _kind(self, find, state):
+        return self._now()._kind(find, state)
+
+    def _style(self):
+        return self._now()._style()
+
+
+def _switch(st, at, choices):
+    for condition, shown in choices:
+        # A condition may come from a save: only what the scripts say runs.
+        if condition in (None, True, "True") or (_rk_subst.may_run(condition, whole=True)
+                                                 and eval(condition, _store().__dict__)):
+            return shown, None
+    raise Exception("No condition of the ConditionSwitch is true.")
+
+
+def ConditionSwitch(*args, predict_all=None, **properties):
+    """The picture after the first condition that is true."""
+    return DynamicDisplayable(_switch, tuple(zip(args[0::2], args[1::2])))
+
+
+def _switch_shown(st, at, choices, layer):
+    for name, shown in choices:
+        if name is None or _renpy().showing(name, layer):
+            return shown, None
+    return None, None
+
+
+def ShowingSwitch(*args, layer=None, predict_all=None, **properties):
+    """The picture after the first image name that is shown."""
+    return DynamicDisplayable(_switch_shown, tuple(zip(args[0::2], args[1::2])), layer)
+
+
+def live(shown):
+    """A displayable as it runs on the screen; None for none."""
+    return shown._live() if shown is not None else None
 
 
 PLACE = frozenset("xpos ypos xanchor yanchor xoffset yoffset xminimum yminimum xmaximum ymaximum xfill yfill".split())
@@ -343,16 +459,24 @@ class Call(Action):
         _renpy().call(self.label, *self.args, **self.kwargs)
 
 
+def _changes(transition):
+    """An action's own transition, if it has one."""
+    if transition is not None:
+        _renpy().transition(transition)
+
+
 class Show(Action):
     _transient = False
 
     def __init__(self, screen, transition=None, *args, **kwargs):
         self.screen = screen
+        self.transition = transition
         self.args = args
         self.kwargs = kwargs
 
     def __call__(self):
         _renpy().show_screen(self.screen, *self.args, _transient=self._transient, **self.kwargs)
+        _changes(self.transition)
 
     def get_selected(self):
         return _renpy().get_screen(self.screen) is not None
@@ -366,6 +490,7 @@ class ShowTransient(Show):
 class Hide(Action):
     def __init__(self, screen=None, transition=None, _layer=None):
         self.screen = screen
+        self.transition = transition
 
     def __call__(self):
         screen = self.screen
@@ -374,12 +499,14 @@ class Hide(Action):
             screen = current.tag if current is not None else None
         if screen is not None:
             _renpy().hide_screen(screen)
+            _changes(self.transition)
 
 
 class ToggleScreen(Show):
     def __call__(self):
         if self.get_selected():
             _renpy().hide_screen(self.screen)
+            _changes(self.transition)
         else:
             super(ToggleScreen, self).__call__()
 
@@ -495,6 +622,7 @@ class ShowMenu(Action):
 
     def __init__(self, screen=None, *args, **kwargs):
         self.screen = screen
+        self.transition = kwargs.pop("_transition", False)
         self.args = args
         self.kwargs = kwargs
 
@@ -504,9 +632,17 @@ class ShowMenu(Action):
 
     def __call__(self):
         context = _context()
+        config = context.store.config
+        if context.menu is not None:
+            usual = config.intra_transition
+        elif context.store.__dict__.get("main_menu"):
+            usual = config.main_game_transition or config.intra_transition
+        else:
+            usual = config.enter_transition
         context.skipping = None
         context.menu = []
         _rk_screen().show_screen(self._name(), *self.args, **self.kwargs)
+        _changes(usual if self.transition is False else self.transition)
 
     def get_selected(self):
         return any(s.name == self._name() for s in _context().menu or [])
@@ -529,13 +665,13 @@ class Notify(Action):
 
 
 class With(Action):
-    """A transition. The change shows at once for now."""
+    """Shows a transition."""
 
     def __init__(self, transition):
         self.transition = transition
 
     def __call__(self):
-        return None
+        _changes(self.transition)
 
 
 # What data actions and values read and set.
@@ -986,6 +1122,67 @@ VALUES = _values()
 globals().update(VALUES)
 
 
+def _music():
+    return sys.modules["_rk_sound"]
+
+
+class Play(Action):
+    """Plays a sound file on a channel. Its button is selected while a
+    channel of music plays it."""
+
+    def __init__(self, channel, file, selected=None, **kwargs):
+        self.channel = channel
+        self.file = file
+        self.selected = selected
+        self.kwargs = kwargs
+
+    def __call__(self):
+        _music().play(self.file, channel=self.channel, **self.kwargs)
+
+    def get_selected(self):
+        shown = _music().is_music(self.channel) if self.selected is None else self.selected
+        return bool(shown) and _music().get_playing(self.channel) == self.file
+
+
+class Queue(Action):
+    """Plays a sound file after what plays on a channel."""
+
+    def __init__(self, channel, file, **kwargs):
+        self.channel = channel
+        self.file = file
+        self.kwargs = kwargs
+
+    def __call__(self):
+        _music().queue(self.file, channel=self.channel, **self.kwargs)
+
+
+class Stop(Action):
+    """Stops a channel."""
+
+    def __init__(self, channel, **kwargs):
+        self.channel = channel
+        self.kwargs = kwargs
+
+    def __call__(self):
+        _music().stop(channel=self.channel, **self.kwargs)
+
+
+class PauseAudio(Action):
+    """Holds a channel, lets it go on, or changes between the two."""
+
+    def __init__(self, channel, value=True):
+        self.channel = channel
+        self.value = value
+
+    def __call__(self):
+        held = _music().get_pause(self.channel)
+        _music().set_pause(not held if self.value == "toggle" else self.value, self.channel)
+
+    def get_selected(self):
+        held = _music().get_pause(self.channel)
+        return held if self.value == "toggle" else held == bool(self.value)
+
+
 class Later(Action):
     """An action of a part of the game's menus that does not work yet: its
     buttons are there, but take no clicks."""
@@ -1029,6 +1226,10 @@ _SWITCHES = {
     "skip": ("skip_unseen", {"all": True, "seen": False}),
     "after choices": ("skip_after_choices", {"skip": True, "stop": False}),
     "transitions": ("transitions", {"all": 2, "some": 1, "none": 0}),
+    "wait for voice": ("wait_voice", {"enable": True, "disable": False}),
+    "show empty window": ("show_empty_window", {"show": True, "hide": False}),
+    "voice sustain": ("voice_sustain", {"enable": True, "disable": False}),
+    "voice after game menu": ("voice_after_game_menu", {"enable": True, "disable": False}),
     "display": ("fullscreen", {"fullscreen": True, "window": False, "any window": False}),
 }
 _MIXERS = {"main": "main", "music": "music", "sound": "sfx", "voice": "voice"}
@@ -1088,8 +1289,8 @@ def CurrentScreenName():
 
 LATER = """
     Help Screenshot HideInterface OpenURL
-    Language Replay EndReplay RollbackToIdentifier Play Stop Queue
-    PlayCharacterVoice Voice AudioPositionValue
+    Language Replay EndReplay RollbackToIdentifier
+    AudioPositionValue
     """.split()
 LATER_ACTIONS = {name: type(name, (Later,), {"__module__": __name__}) for name in LATER}
 globals().update(LATER_ACTIONS)
@@ -1097,10 +1298,11 @@ globals().update(LATER_ACTIONS)
 
 STORE_NAMES = dict({
     name: globals()[name] for name in """
-        Null Solid Image Borders Frame Text Transform Color
+        Null Solid Image Borders Frame Text Transform Color Fixed Composite Crop At DynamicDisplayable
+        ConditionSwitch ShowingSwitch
         Action NullAction Return Jump Call Show ShowTransient Hide ToggleScreen Function If SelectedIf SensitiveIf
         InvertSelected Rollback RollForward Skip ShowMenu Preference RestartStatement Notify With AddToSet RemoveFromSet ToggleSetMembership
-        SetMixer SetMute ToggleMute MixerValue SideImage GetTooltip CurrentScreenName GamepadExists
+        SetMixer SetMute ToggleMute MixerValue Play Queue Stop PauseAudio SideImage GetTooltip CurrentScreenName GamepadExists
         BarValue StaticValue AnimatedValue InputValue
     """.split()
-}, **DATA_ACTIONS, **VALUES, **LATER_ACTIONS)
+}, LiveComposite=Composite, LiveCrop=Crop, **DATA_ACTIONS, **VALUES, **LATER_ACTIONS)

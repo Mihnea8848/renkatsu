@@ -4,16 +4,18 @@
 //! Stories that start at the same moment in a process where Python was not
 //! used yet. Alone in this file, so that nothing starts it before.
 
+mod common;
+
 use std::sync::{Arc, Barrier};
 
 use pyo3::types::PyAnyMethods;
 use pyo3::Python;
-use rk_script::{Event, Registry, Reply, Script, Story, StoryOptions, Trusted};
+use rk_script::{Event, Reply, Story, StoryOptions, Trusted};
 
 const STORY: &str = "default bag = [1]\nlabel start:\n    $ bag.append(2)\n    \"[bag]\"\n    \"Done.\"\n    return\n";
 
 fn play() -> Vec<String> {
-    let script = Script::load([("a.rks", STORY)], &Registry::renkatsu());
+    let script = common::load([("a.rks", STORY)]);
     let story = Story::start(Arc::new(script), &Trusted::assume("tests"), StoryOptions::default());
     let mut told = Vec::new();
     while let Some(event) = story.next_event() {

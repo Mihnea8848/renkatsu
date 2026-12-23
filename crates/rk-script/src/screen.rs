@@ -140,7 +140,7 @@ const BAR: &str = "bar_vertical bar_invert bar_resizing left_gutter right_gutter
 const BAR_WORDS: &str = "adjustment range value changed hovered unhovered released action";
 const BOX: &str = "box_align box_justify box_layout box_wrap box_wrap_spacing box_reverse justify order_reverse \
     spacing first_spacing fit_first xfit yfit";
-const TRANSFORM: &str = "additive alpha around align alignaround anchor angle blend blur corner1 corner2 crop \
+const TRANSFORM: &str = "additive alpha anchorangle anchoraround anchorradius around align alignaround anchor angle blend blur corner1 corner2 crop \
     crop_relative debug delay events fit gl_anisotropic gl_blend_func gl_color_mask gl_cull_face gl_depth gl_drawable_resolution \
     gl_mipmap gl_pixel_perfect gl_texture_scaling gl_texture_wrap maxsize matrixanchor matrixcolor matrixtransform mesh mesh_pad \
     nearest offset orientation perspective point_to poi pos radius rotate rotate_pad shader show_cancels_hide size subpixel \
@@ -152,6 +152,15 @@ const VIEWPORT_WORDS: &str = "child_size mousewheel arrowkeys pagekeys draggable
 const COMMON: &str = "at id style style_group style_prefix style_suffix focus default default_focus tooltip \
     group_alt extra_alt";
 const ALWAYS: &str = "arguments properties prefer_screen_to_id after_text";
+
+/// The properties of transforms, as ATL and `Transform` take them.
+pub fn transform_properties() -> impl Iterator<Item = &'static str> {
+    TRANSFORM.split_whitespace()
+}
+
+pub(crate) fn is_transform_property(name: &str) -> bool {
+    transform_properties().any(|p| p == name)
+}
 
 impl Spec {
     /// `words` are keywords as they are; `styles` are style properties, in

@@ -2579,7 +2579,12 @@ pub fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
     ];
     // The grid and the onion skin's ghosts lie behind the scene's depth.
     live.keep_depth = (st.gizmo.grid || st.anim.onion) && !game;
-    match live.paint(st.doc.scene(), size, [0.22, 0.22, 0.23, 1.0]) {
+    // Pictures of a game may lie behind the characters.
+    let background = match st.game.as_ref().is_some_and(|g| g.flat()) {
+        true => [0.0; 4],
+        false => [0.22, 0.22, 0.23, 1.0],
+    };
+    match live.paint(st.doc.scene(), size, background) {
         Ok(id) => {
             ui.painter().image(
                 id,

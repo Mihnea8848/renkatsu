@@ -32,13 +32,17 @@ import types
 import _rk_files
 import _rk_modules
 import _rk_play
+import _rk_atl
+import _rk_pictures
 import _rk_revertable
 import _rk_rollback
 import _rk_screen
 import _rk_stage
 import _rk_statements
 import _rk_style
+import _rk_transition
 import _rk_ui
+import _rk_voice
 
 PROTOCOL = 4
 
@@ -67,6 +71,9 @@ SAFE.update(_names(_rk_revertable, [
 ]))
 SAFE.update(_names(_rk_screen, [ "Shown" ]))
 SAFE.update(_names(_rk_play, [ "HistoryEntry" ]))
+SAFE.update(_names(_rk_voice, [
+    "_Voice", "VoiceInfo", "PlayCharacterVoice", "VoiceReplay", "_MutePlace", "_VolumePlace",
+]))
 SAFE.update(_names(_rk_style, [ "Color" ]))
 SAFE.update({ ("_rk_ui", c.__name__) : c for c in vars(_rk_ui).values()
     if isinstance(c, type) and c.__module__ == "_rk_ui" })
@@ -76,14 +83,21 @@ SAFE.update(_names(_rk_statements, [ "PyExpr" ]))
 SAFE.update(_names(_rk_stage, [ "Stage", "OnStage", "Spot" ]))
 SAFE.update(_names(_rk_rollback, [ "Rollback", "RollbackLog", "StoreDeleted", "NoRollback", "SlottedNoRollback" ]))
 
+SAFE.update(_names(_rk_transition, [ k.__name__ for k in _rk_transition.KINDS ]))
+SAFE.update(_names(_rk_atl, [ k.__name__ for k in _rk_atl.KINDS ]))
+SAFE.update(_names(_rk_pictures, [ k.__name__ for k in _rk_pictures.KINDS ]))
+
 # Things a save may name but not call.
 VALUES = { }
 VALUES.update(_names(_rk_rollback, [ "deleted" ]))
+VALUES.update(_names(_rk_atl, list(_rk_atl.WARPERS)))
+VALUES.update(_names(_rk_ui, [ "_switch", "_switch_shown" ]))
 
 
 def _add_renpy_names():
     import renpy
     SAFE[("renpy", "Character")] = renpy.Character
+    SAFE[("renpy", "NVLCharacter")] = renpy.NVLCharacter
     SAFE[("renpy", "Persistent")] = renpy.Persistent
     VALUES[("renpy", "_MISSING")] = renpy._MISSING
     import renkatsu

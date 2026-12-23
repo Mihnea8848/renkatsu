@@ -11,6 +11,8 @@ marks one that the project does not have.
 words: `Scenes/School Yard.rkscene` is `scene school yard`. A story starts
 in the project's own first scene.
 
+A picture's name works too: see [Pictures and movement](pictures.md).
+
 `scene` without a name only takes away the characters and pictures that
 were shown.
 
@@ -80,6 +82,35 @@ is said: `r shy "Do I look all right?"`.
 | `prop "Vase" hide` | Shows, hides or moves an item or a piece of the map |
 | `prop "Vase" move spot("Table") over 1.0` | Moves it to a place of the scene |
 | `map time evening` | Changes the time of day of the map |
+
+## Transitions
+
+`with` shows what changed with a transition, and waits until it is over:
+
+```renpy
+define slow = Dissolve(2.0)
+
+label start:
+    "It gets late."
+    with fade
+    "Morning." with dissolve
+    with slow
+    $ renpy.transition(slow, "master")
+    "The scene still changes behind this line."
+    return
+```
+
+It goes after `scene`, `show`, `hide`, `show screen` and a line too, as in
+`scene school yard with dissolve`. The names are Ren'Py's: `dissolve`, `fade`,
+`pixellate`, `blinds`, `squares`, `wipeleft`, `slideleft`, `pushleft`,
+`irisout`, `vpunch` and more, which the editor lists after `with`. `Dissolve`,
+`Fade` and the others with a capital letter make one of its own length.
+
+- `with None` ends a group of changes: the next transition starts from there.
+- `renpy.transition` does not wait. With `"master"` it changes the scene and
+  leaves the screens as they are.
+- While a new scene loads the old picture stays.
+- The menus have theirs in `gui.rks`, such as `config.enter_transition`.
 
 ## The Timeline
 

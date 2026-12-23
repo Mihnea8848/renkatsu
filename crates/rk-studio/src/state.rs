@@ -165,7 +165,7 @@ pub enum Command {
     MapLibrary,
     /// Pick a map file and copy it into the project.
     ImportMapFile,
-    /// Pick a WAV or Ogg file and copy it into the project's sounds.
+    /// Pick a sound file and copy it into the project's sounds.
     ImportSoundFile,
     /// Open the Voice lines library, to copy the game's lines into the
     /// project's sounds.

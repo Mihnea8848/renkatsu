@@ -6,10 +6,11 @@
 //! ([`Node::next`]), which [`Ast::chain_block`] sets by Ren'Py's rules.
 //!
 //! Python stays text ([`PyExpr`], [`PyCode`]). Blocks in languages that
-//! later phases read (ATL, tests, layered images) are kept as their lines ([`RawBlock`]).
+//! later phases read (tests, layered images) are kept as their lines ([`RawBlock`]).
 
 use std::sync::Arc;
 
+use crate::atl::Atl;
 use crate::blocks::Line;
 use crate::ids::StmtId;
 use crate::lexer::PyExpr;
@@ -172,7 +173,7 @@ pub struct UserStatement {
     /// Its block read as script, for statements that take one.
     pub code_block: Option<Vec<NodeId>>,
     /// Its ATL block, for statements that take one.
-    pub atl: Option<RawBlock>,
+    pub atl: Option<Arc<Atl>>,
     pub translatable: bool,
     pub init_priority: i32,
     /// What the project's own `parse` read as script (`renpy_block` and
@@ -220,32 +221,32 @@ pub enum NodeKind {
     Image {
         name: Vec<String>,
         expr: Option<PyExpr>,
-        atl: Option<RawBlock>,
+        atl: Option<Arc<Atl>>,
     },
     Transform {
         store: String,
         name: String,
-        atl: RawBlock,
+        atl: Arc<Atl>,
         parameters: Option<Signature>,
     },
     Show {
         imspec: ImageSpec,
-        atl: Option<RawBlock>,
+        atl: Option<Arc<Atl>>,
     },
     ShowLayer {
         layer: String,
         at_list: Vec<PyExpr>,
-        atl: Option<RawBlock>,
+        atl: Option<Arc<Atl>>,
     },
     Camera {
         layer: String,
         at_list: Vec<PyExpr>,
-        atl: Option<RawBlock>,
+        atl: Option<Arc<Atl>>,
     },
     Scene {
         imspec: Option<ImageSpec>,
         layer: Option<String>,
-        atl: Option<RawBlock>,
+        atl: Option<Arc<Atl>>,
     },
     Hide {
         imspec: ImageSpec,

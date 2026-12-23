@@ -86,24 +86,29 @@ pub fn project_names(project: &Project) -> ProjectNames {
     names.animations = crate::animations::scan(project).into_iter().map(|a| a.name).collect();
     // Pictures and sounds, by the names the story finds them under.
     let mut sounds = BTreeSet::new();
-    for top in [STORY, crate::scene_sound::SOUNDS] {
+    let mut pictures = BTreeSet::new();
+    for top in [STORY, crate::scene_sound::SOUNDS, "audio"] {
         let mut folders = vec![top.to_owned()];
         folders.extend(content::folders(project, top));
         for rel in folders.iter().flat_map(|f| content::files(project, f)) {
             let inside = rel.strip_prefix("Story/");
-            let lower = rel.to_lowercase();
-            if [".wav", ".ogg", ".opus", ".mp3", ".flac"]
-                .iter()
-                .any(|e| lower.ends_with(e))
-            {
+            if crate::scene_sound::is_sound_file(&rel) {
                 sounds.extend(inside.map(str::to_owned));
                 sounds.insert(rel);
-            } else if inside.is_some_and(|i| i.starts_with("images/")) {
-                names.images.insert(scene_name(&rel));
+            } else if let Some(inside) = inside.filter(|i| rk_script::lint::is_picture_file(i)) {
+                if inside.starts_with("images/") {
+                    names.images.insert(scene_name(&rel));
+                }
+                pictures.insert(inside.to_owned());
             }
         }
     }
     names.sounds = Some(sounds);
+    names.pictures = Some(pictures);
+    let python = crate::editor::python_files(project).into_iter();
+    names.python = python
+        .filter_map(|rel| std::fs::read_to_string(project.root.join(rel)).ok())
+        .collect();
     names
 }
 
@@ -154,6 +159,11 @@ fn find(scene: &Scene, name: &str, pick: impl Fn(&Content) -> bool) -> Option<Ob
                 .find(|o| o.name.eq_ignore_ascii_case(name) && pick(&o.content))
         })
         .map(|o| o.id)
+}
+
+/// The character of the scene that is an actor of the story.
+pub fn actor(scene: &Scene, tag: &str) -> Option<ObjectId> {
+    find(scene, tag, is_character)
 }
 
 fn is_character(c: &Content) -> bool {
@@ -267,6 +277,8 @@ impl StoryView {
         // Before the story's first `scene`, the open scene stays; a 2D
         // image's `scene` leaves it under the picture.
         let wanted = match &stage.scene {
+            // It stays the scene the characters are lit in.
+            None if flat(stage) && self.scene.is_some() => None,
             None => wanted.or_else(|| self.first.clone()),
             Some(_) => wanted,
         };
@@ -302,6 +314,9 @@ impl StoryView {
         self.characters(st, stage, actors, &mut warnings);
         self.start_animations(st, stage, commands);
         self.world(st, stage, &mut warnings);
+        if flat(stage) {
+            alone(st, stage);
+        }
         if opened && self.game.is_some() && stage.shot.as_ref().is_none_or(|s| s.camera.is_none()) {
             first_view(st);
         }
@@ -622,12 +637,40 @@ impl StoryView {
     }
 }
 
+/// Whether `scene` closed the 3D scene, for a picture or for nothing.
+fn flat(stage: &Stage) -> bool {
+    stage.pictures.as_ref().is_some_and(|p| p.flat)
+}
+
+/// Leaves only the characters on stage of a scene, and what lights them.
+fn alone(st: &mut State, stage: &Stage) {
+    let scene = st.doc.scene();
+    let on: Vec<ObjectId> = stage
+        .characters
+        .iter()
+        .filter_map(|c| find(scene, &c.tag, is_character))
+        .collect();
+    let around = |o: &crate::scene::Object| match &o.content {
+        Content::Character { .. } => !on.contains(&o.id),
+        Content::Item | Content::MapPiece { .. } | Content::MapDoor { .. } | Content::Map { .. } => true,
+        _ => false,
+    };
+    let hidden: Vec<ObjectId> = scene.objects().iter().filter(|o| around(o)).map(|o| o.id).collect();
+    st.doc.change_now(|scene| {
+        for id in hidden {
+            if let Some(o) = scene.get_mut(id) {
+                o.visible = false;
+            }
+        }
+    });
+}
+
 /// The names of the statements among commands, with the character each is
 /// about.
 fn started(commands: &[rk_script::Command]) -> impl Iterator<Item = (&str, Option<&str>)> {
     commands.iter().filter_map(|c| match c {
         rk_script::Command::Statement { name, values, .. } => Some((name.as_str(), values["tag"].as_str())),
-        rk_script::Command::Say { .. } => None,
+        rk_script::Command::Say { .. } | rk_script::Command::Sound(_) => None,
     })
 }
 

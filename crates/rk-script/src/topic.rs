@@ -4,7 +4,9 @@
 //! What a place in a script is about: the word there, and where to look
 //! for its explanation. As the colours do, it reads the text by itself.
 
+use crate::complete::is_movement;
 use crate::highlight::{highlight, Token};
+use crate::lint::is_picture_file;
 use crate::reference::{find, in_code, property, Entry, Kind};
 use crate::source::{is_word_char, Span};
 use crate::statements::Registry;
@@ -21,6 +23,8 @@ pub enum About {
     Scene,
     /// A sound file.
     Sound,
+    /// A picture's file.
+    Picture,
     /// A statement of the project's own.
     Statement,
 }
@@ -149,7 +153,7 @@ pub fn topic(source: &str, at: usize, registry: &Registry) -> Option<Topic> {
     let text = |s: Span| &source[s.start as usize..s.end as usize];
 
     let language = |span: Span, entry: &'static Entry, part: Option<&str>| {
-        let part = part.and_then(|p| entry.parts.iter().map(|x| x.0).find(|x| *x == p));
+        let part = part.and_then(|p| entry.part_name(p));
         Some(Topic {
             span,
             about: About::Language,
@@ -169,6 +173,9 @@ pub fn topic(source: &str, at: usize, registry: &Registry) -> Option<Topic> {
     };
 
     match (token, whole) {
+        (Some(Token::String), Some(span)) if is_picture_file(text(span).trim_matches(['"', '\''])) => {
+            return named(span, About::Picture, text(span).trim_matches(['"', '\'']));
+        }
         (Some(Token::Comment | Token::Dialogue | Token::String | Token::Number), _) => return None,
         (Some(Token::Tag), Some(span)) => {
             let name = text(span).trim_start_matches(['{', '/']);
@@ -233,6 +240,21 @@ pub fn topic(source: &str, at: usize, registry: &Registry) -> Option<Topic> {
         return named(span, About::Name, name);
     }
     if python || under(&["python", "init"]) && above.iter().any(|l| l.contains("python")) {
+        return named(span, About::Name, name);
+    }
+
+    // What moves a picture, in its block or a transform's.
+    if !python && above.iter().any(|l| is_movement(l)) && call(source, start, at).is_none() {
+        let entry = find(Kind::Statement, "transform")?;
+        if entry.part(name).is_some() {
+            return language(span, entry, Some(name));
+        }
+        if crate::screen::is_transform_property(name) {
+            return language(span, property(name)?, None);
+        }
+        if crate::atl::WARPERS.contains(&name) {
+            return language(span, entry, Some("linear"));
+        }
         return named(span, About::Name, name);
     }
 
@@ -395,5 +417,34 @@ screen shop():
         for (before, word, expected) in cases {
             assert_eq!(told(before, word), expected, "at {word} in {before}");
         }
+    }
+
+    #[test]
+    fn a_movement_and_a_picture_are_told() {
+        let story = "transform sway:\n    ease_back 0.6 rotate 8\n    parallel:\n        linear 1.0 blur 3\nimage moon = \"images/moon.png\"\nlabel a:\n    show moon at sway:\n        xalign 0.5\n    r \"moon.png\"\n";
+        for (word, expected) in [
+            (
+                "ease_back",
+                "ease_back: Statement transform linear, ease, easein, easeout",
+            ),
+            ("rotate", "rotate: Property rotate "),
+            ("parallel", "parallel: Statement transform parallel"),
+            ("linear", "linear: Statement transform linear, ease, easein, easeout"),
+            ("blur", "blur: Property blur "),
+            ("xalign", "xalign: Property align "),
+            ("\"images", "\"images/moon.png\": Picture"),
+            ("at sway", "at: Statement show at"),
+        ] {
+            let t = topic(story, story.find(word).unwrap(), &Registry::renkatsu()).unwrap();
+            let span = &story[t.span.start as usize..t.span.end as usize];
+            let found = match (t.about, t.entry) {
+                (About::Language, Some(e)) => format!("{:?} {} {}", e.kind, e.names[0], t.part.unwrap_or_default()),
+                (about, _) => format!("{about:?}"),
+            };
+            assert_eq!(format!("{span}: {found}"), expected);
+        }
+        // What someone says is only words.
+        let said = story.rfind("moon.png").unwrap();
+        assert!(topic(story, said, &Registry::renkatsu()).is_none());
     }
 }

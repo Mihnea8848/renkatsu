@@ -15,6 +15,7 @@
 //! one label namespace over all of them, and checks them ([`Script::lint`]).
 
 pub mod ast;
+pub mod atl;
 pub mod blocks;
 pub mod complete;
 pub mod gui;
@@ -23,6 +24,7 @@ pub mod highlight;
 pub mod ids;
 pub mod index;
 pub mod lexer;
+pub mod line_ids;
 pub mod lines;
 pub mod lint;
 pub mod mistakes;
@@ -31,6 +33,7 @@ pub mod names;
 pub mod own;
 pub mod parser;
 pub mod path;
+pub mod pictures;
 pub mod py;
 pub mod reference;
 pub mod remote;
@@ -39,10 +42,12 @@ pub mod runtime;
 pub mod save;
 pub mod screen;
 pub mod script;
+pub mod sound;
 pub mod source;
 pub mod stage;
 pub mod statements;
 pub mod topic;
+pub mod transition;
 pub mod trust;
 pub mod ui;
 

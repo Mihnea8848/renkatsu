@@ -2656,6 +2656,12 @@ impl Live {
         !self.pending.is_empty() || self.map.pending.is_some()
     }
 
+    /// Whether something is still to come before the picture shows all of
+    /// the scene: it builds, or goes to the graphics card.
+    pub fn arriving(&self) -> bool {
+        self.building() || self.actors.iter().any(|a| !a.warm)
+    }
+
     /// Another renderer on the same device with a scene of its own, for a
     /// preview beside the viewport. It waits for its builds.
     pub fn sibling(&self) -> Result<Live> {
@@ -4955,6 +4961,19 @@ impl Live {
             }
         }
         env
+    }
+
+    pub fn gpu(&self) -> &egui_wgpu::RenderState {
+        &self.render_state
+    }
+
+    /// The picture `paint` drew last, as egui reads it.
+    pub fn shown(&self) -> Option<wgpu::TextureView> {
+        let target = self.target.as_ref()?;
+        Some(target.texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(wgpu::TextureFormat::Rgba8Unorm),
+            ..Default::default()
+        }))
     }
 
     /// Draws the scene's characters that show into a texture of `size`

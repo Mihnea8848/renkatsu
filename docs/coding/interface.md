@@ -26,7 +26,7 @@ define gui.text_size = 36
 ```
 
 A screen of your own with the same name takes the place of the built-in
-one. These are the names: `say`, `choice`, `input`, `notify`,
+one. These are the names: `say`, `nvl`, `choice`, `input`, `notify`,
 `quick_menu`, `main_menu`, `game_menu`, `history`, `save`, `load`,
 `preferences` and `confirm`.
 

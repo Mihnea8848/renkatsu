@@ -32,6 +32,7 @@ fn project(name: &str, story: &str) -> PathBuf {
     )
     .unwrap();
     std::fs::write(root.join("Story/script.rks"), story).unwrap();
+    std::fs::write(root.join("Story/box.rks"), "define config.window = \"hide\"\n").unwrap();
     std::fs::write(
         root.join("Story/chapter/two.rks"),
         "label two:\n    \"Chapter two.\"\n    return\n",
@@ -61,6 +62,8 @@ label start:
 #[test]
 fn headless_tells_every_line_and_stops_at_a_label() {
     let root = project("headless", STORY);
+    // The text box comes and goes by itself, which is not told.
+    std::fs::remove_file(root.join("Story/box.rks")).unwrap();
     let run = player(&root, &["--headless", "--trust-once"]).output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
     assert_eq!(
@@ -228,7 +231,7 @@ fn a_game_opens_with_its_main_menu() {
     assert!(menu && ui.main_menu);
     // The project's name and volumes.
     assert_eq!(ui.texts()[0], "P");
-    assert_eq!((ui.volumes.music, ui.volumes.voices), (0.8, 1.0));
+    assert_eq!((ui.volumes.of("music"), ui.volumes.of("voice")), (0.8, 1.0));
 }
 
 /// The project in `examples`, played by itself.
@@ -237,6 +240,7 @@ fn the_example_plays_to_its_end() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/errands");
     let run = player(&root, &["--headless", "--trust-once"]).output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    assert!(!String::from_utf8_lossy(&run.stderr).contains("There is no"), "{run:?}");
     let told = String::from_utf8_lossy(&run.stdout);
     assert!(
         told.contains("Here are your 5 coins.") && told.ends_with("ended\n"),

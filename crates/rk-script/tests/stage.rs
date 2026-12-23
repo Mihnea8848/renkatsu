@@ -4,11 +4,13 @@
 //! The stage rolls back and saves with the story, and the host gets it
 //! whole after a rollback or a load.
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rk_script::stage::{Animation, Clothing, Light, Look, MapTime, OnStage, Prop, Shot, TimelinePlay};
-use rk_script::{Event, Registry, Reply, Script, Stage, Story, StoryOptions, Trusted};
+use rk_script::{Event, Reply, Script, Stage, Story, StoryOptions, Trusted};
 
 const STORY: &str = r#"label start:
     $ _stage.scene = "kitchen"
@@ -31,7 +33,7 @@ const STORY: &str = r#"label start:
 "#;
 
 fn script() -> Arc<Script> {
-    let script = Script::load([("game/script.rks", STORY)], &Registry::renkatsu());
+    let script = common::load([("game/script.rks", STORY)]);
     assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
     Arc::new(script)
 }
@@ -51,7 +53,8 @@ fn drive(story: Story, replies: &[Reply]) -> (Vec<Stage>, Vec<Vec<u8>>) {
                 saves.push(save.unwrap());
                 story.reply(replies.next().unwrap_or(Reply::Continue));
             }
-            Event::RolledBack | Event::Loaded { .. } | Event::Picture { .. } | Event::Load { .. } => {}
+            Event::RolledBack | Event::Loaded { .. } | Event::Picture { .. } | Event::Load { .. } | Event::Frame(_) => {
+            }
             Event::Ended { .. } => break,
             Event::Failed { error, .. } => panic!("{error}"),
         }
@@ -160,7 +163,7 @@ actor sumire:
 
 fn run(body: &str, replies: &[Reply]) -> Result<Vec<String>, String> {
     let src = format!("{ACTORS}label start:\n{body}");
-    let script = Script::load([("game/script.rks", src.as_str())], &Registry::renkatsu());
+    let script = common::load([("game/script.rks", src.as_str())]);
     assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
     let options = StoryOptions {
         scenes: ["great hall".to_string()].into(),
@@ -273,7 +276,7 @@ fn wrong_attributes_stop_the_story() {
 /// The stage at the story's last line.
 fn last_stage(body: &str) -> Result<Stage, String> {
     let src = format!("{ACTORS}label start:\n{body}    \"End.\"\n");
-    let script = Script::load([("game/script.rks", src.as_str())], &Registry::renkatsu());
+    let script = common::load([("game/script.rks", src.as_str())]);
     assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
     let story = Story::start(Arc::new(script), &Trusted::assume("tests"), StoryOptions::default());
     let mut last = None;
@@ -368,7 +371,7 @@ fn commands_carry_the_values_to_blend_by() {
     let src = format!(
         "{ACTORS}label start:\n    show sumire\n    $ t = 0.25\n    pose sumire \"Sit\" blend t * 2\n    \"End.\"\n"
     );
-    let script = Script::load([("game/script.rks", src.as_str())], &Registry::renkatsu());
+    let script = common::load([("game/script.rks", src.as_str())]);
     let story = Story::start(Arc::new(script), &Trusted::assume("tests"), StoryOptions::default());
     let Some(Event::Interact { commands, .. }) = story.next_event() else {
         panic!()
@@ -467,7 +470,8 @@ fn world_statements_change_the_stage() {
     assert_eq!(stage.shot, Some(Shot::default()));
 
     // A new scene opens as saved.
-    let stage = last_stage("    door \"Hall door\" open\n    scene black\n").unwrap();
+    let mut stage = last_stage("    door \"Hall door\" open\n    scene black\n").unwrap();
+    assert!(stage.pictures.take().is_some_and(|p| p.flat));
     assert_eq!(stage, Stage::default());
 }
 
@@ -504,7 +508,7 @@ fn world_statements_check_their_values() {
 /// Each interaction with the Timeline as the host gets it.
 fn timeline(body: &str, replies: &[Reply]) -> Result<Vec<String>, String> {
     let src = format!("label start:\n{body}");
-    let script = Script::load([("game/script.rks", src.as_str())], &Registry::renkatsu());
+    let script = common::load([("game/script.rks", src.as_str())]);
     assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
     let story = Story::start(Arc::new(script), &Trusted::assume("tests"), StoryOptions::default());
     let mut replies = replies.iter().cloned();
@@ -697,7 +701,7 @@ fn twins_check_their_values() {
 fn renkatsu_objects_survive_saves() {
     let body = "    $ a = renkatsu.actor(\"sumire\")\n    $ where = spot(\"Door\")\n    $ lamp = renkatsu.light(\"Lamp\", group=True)\n    $ t = renkatsu.timeline\n    \"Saved.\"\n    $ a.show(\"happy\", at=where)\n    $ lamp.off()\n    $ t.loop(\"idle\")\n    \"Loaded.\"\n";
     let src = format!("{ACTORS}label start:\n{body}");
-    let script = Arc::new(Script::load([("game/script.rks", src.as_str())], &Registry::renkatsu()));
+    let script = Arc::new(common::load([("game/script.rks", src.as_str())]));
     let story = Story::start(script.clone(), &Trusted::assume("tests"), StoryOptions::default());
     let (_, saves) = drive(story, &[Reply::Save, Reply::Stop]);
     let story = Story::load(script, &saves[0], &Trusted::assume("tests"), StoryOptions::default()).unwrap();

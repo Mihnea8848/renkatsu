@@ -14,19 +14,19 @@ LISTS = (
     "start_callbacks", "after_load_callbacks", "before_load_callbacks", "save_callbacks", "save_json_callbacks",
     "after_default_callbacks", "quit_callbacks", "at_exit_callbacks", "label_callbacks", "scene_callbacks",
     "statement_callbacks", "python_callbacks", "start_interact_callbacks", "interact_callbacks",
-    "all_character_callbacks", "history_callbacks",
+    "all_character_callbacks", "history_callbacks", "nointeract_callbacks",
 )
 ONES = (
     "label_callback", "character_callback", "say_arguments_callback", "menu_arguments_callback",
-    "say_menu_text_filter",
+    "say_menu_text_filter", "voice_tag_callback", "with_callback",
 )
 
 # What a story may fill as in Ren'Py, though nothing calls it yet.
 LATER_LISTS = (
-    "periodic_callbacks", "say_sustain_callbacks", "nointeract_callbacks", "fast_skipping_callbacks",
+    "periodic_callbacks", "say_sustain_callbacks", "fast_skipping_callbacks",
 )
 LATER = (
-    "periodic_callback", "with_callback", "context_callback", "voice_tag_callback", "autosave_callback",
+    "periodic_callback", "context_callback", "autosave_callback",
     "missing_label_callback",
 )
 
@@ -81,9 +81,15 @@ def label(name, abnormal):
 def interact(again):
     """The game is about to wait for the player."""
 
+    if not again:
+        sys.modules["_rk_sound"].interacts(_context())
+    sys.modules["_rk_voice"].in_menu(_context())
     if sys.modules["_rk_screen"].held():
         return
     if not again:
+        # A voice waits for its line past a transition.
+        if _context().waits != "with":
+            sys.modules["_rk_voice"].interacts(_context())
         each("start_interact_callbacks")
     each("interact_callbacks")
 

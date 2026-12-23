@@ -110,6 +110,8 @@ These hold one function instead of a list, and use what it gives back:
 - `config.say_arguments_callback` gets the character and the arguments of a
   line, and gives the arguments back.
 - `config.menu_arguments_callback` does the same for a menu.
+- `config.with_callback` gets the transition of a `with` and the one of the
+  statement it belongs to, and gives the transition to show.
 
 ```renpy
 define config.say_menu_text_filter = lambda text: text.replace("--", "...")
@@ -121,6 +123,6 @@ label start:
 
 ## Not yet
 
-`periodic_callbacks`, `with_callback`, `voice_tag_callback` and the others
-for sounds, transitions and timers can be set, but nothing calls them yet.
+`periodic_callbacks`, `say_sustain_callbacks` and the others for timers can
+be set, but nothing calls them yet.
 The Console says so when the game starts.

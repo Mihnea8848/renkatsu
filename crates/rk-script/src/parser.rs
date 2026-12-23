@@ -14,6 +14,7 @@
 use std::sync::Arc;
 
 use crate::ast::*;
+use crate::atl::Atl;
 use crate::help;
 use crate::lexer::{Lexer, PyExpr, TripleString};
 use crate::source::{Diagnostic, Fix, Span};
@@ -184,11 +185,11 @@ impl Parser<'_> {
             }
             BlockKind::Atl => {
                 l.expect_block(&what)?;
-                atl = Some(block.clone());
+                atl = Some(atl_block(self, l, &loc)?);
             }
             BlockKind::AtlPossible => {
                 if l.has_block() {
-                    atl = Some(block.clone());
+                    atl = Some(atl_block(self, l, &loc)?);
                 }
             }
         }
@@ -965,20 +966,23 @@ fn call_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResult<Pa
     Ok(Parsed::Many(rv))
 }
 
+/// The block under the line, as ATL.
+fn atl_block(p: &mut Parser<'_>, l: &Lexer<'_>, loc: &Loc) -> PResult<Arc<Atl>> {
+    crate::atl::parse(l, loc, &mut p.diagnostics).map(Arc::new)
+}
+
 /// The ATL block after a `:`, or no block.
-fn atl_after_colon(l: &mut Lexer<'_>, stmt: &str) -> PResult<Option<RawBlock>> {
+fn atl_after_colon(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: &Loc, stmt: &str) -> PResult<Option<Arc<Atl>>> {
     if l.match_str(":") {
         l.expect_block(stmt)?;
-        Ok(Some(RawBlock {
-            lines: l.subblock().to_vec(),
-        }))
+        Ok(Some(atl_block(p, l, loc)?))
     } else {
         l.expect_noblock(stmt)?;
         Ok(None)
     }
 }
 
-fn set_atl(p: &mut Parser<'_>, id: NodeId, atl: Option<RawBlock>) {
+fn set_atl(p: &mut Parser<'_>, id: NodeId, atl: Option<Arc<Atl>>) {
     match &mut p.ast.get_mut(id).kind {
         NodeKind::Scene { atl: a, .. } | NodeKind::Show { atl: a, .. } => *a = atl,
         _ => unreachable!(),
@@ -1014,7 +1018,7 @@ fn scene_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResult<P
         },
     );
     let rv = parse_with(p, l, stmt)?;
-    let atl = atl_after_colon(l, "scene statement")?;
+    let atl = atl_after_colon(p, l, &loc, "scene statement")?;
     set_atl(p, stmt, atl);
     l.expect_eol()?;
     l.advance();
@@ -1025,20 +1029,25 @@ fn show_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResult<Pa
     let imspec = parse_image_specifier(l)?;
     let stmt = p.push(&loc, NodeKind::Show { imspec, atl: None });
     let rv = parse_with(p, l, stmt)?;
-    let atl = atl_after_colon(l, "show statement")?;
+    let atl = atl_after_colon(p, l, &loc, "show statement")?;
     set_atl(p, stmt, atl);
     l.expect_eol()?;
     l.advance();
     Ok(rv)
 }
 
-fn layer_at_atl(l: &mut Lexer<'_>, stmt: &str) -> PResult<(Vec<PyExpr>, Option<RawBlock>)> {
+fn layer_at_atl(
+    p: &mut Parser<'_>,
+    l: &mut Lexer<'_>,
+    loc: &Loc,
+    stmt: &str,
+) -> PResult<(Vec<PyExpr>, Option<Arc<Atl>>)> {
     let at_list = if l.keyword("at") {
         parse_simple_expression_list(l, false)?
     } else {
         Vec::new()
     };
-    let atl = atl_after_colon(l, stmt)?;
+    let atl = atl_after_colon(p, l, loc, stmt)?;
     l.expect_eol()?;
     l.advance();
     Ok((at_list, atl))
@@ -1047,13 +1056,13 @@ fn layer_at_atl(l: &mut Lexer<'_>, stmt: &str) -> PResult<(Vec<PyExpr>, Option<R
 fn show_layer_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResult<Parsed> {
     let c = l.image_name_component();
     let layer = require(l, c, "image_name_component")?.to_string();
-    let (at_list, atl) = layer_at_atl(l, "show layer statement")?;
+    let (at_list, atl) = layer_at_atl(p, l, &loc, "show layer statement")?;
     Ok(Parsed::One(p.push(&loc, NodeKind::ShowLayer { layer, at_list, atl })))
 }
 
 fn camera_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResult<Parsed> {
     let layer = l.image_name_component().unwrap_or("master").to_string();
-    let (at_list, atl) = layer_at_atl(l, "camera statement")?;
+    let (at_list, atl) = layer_at_atl(p, l, &loc, "camera statement")?;
     Ok(Parsed::One(p.push(&loc, NodeKind::Camera { layer, at_list, atl })))
 }
 
@@ -1086,12 +1095,7 @@ fn image_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResult<P
     let (expr, atl) = if l.match_str(":") {
         l.expect_eol()?;
         l.expect_block("image statement")?;
-        (
-            None,
-            Some(RawBlock {
-                lines: l.subblock().to_vec(),
-            }),
-        )
+        (None, Some(atl_block(p, l, &loc)?))
     } else {
         require_str(l, "=")?;
         let expr = l.rest();
@@ -1197,9 +1201,7 @@ fn transform_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResu
     require_str(l, ":")?;
     l.expect_eol()?;
     l.expect_block("transform statement")?;
-    let atl = RawBlock {
-        lines: l.subblock().to_vec(),
-    };
+    let atl = atl_block(p, l, &loc)?;
     let node = p.push(
         &loc,
         NodeKind::Transform {

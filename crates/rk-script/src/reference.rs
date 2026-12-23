@@ -45,7 +45,16 @@ pub struct Entry {
 
 impl Entry {
     pub fn part(&self, name: &str) -> Option<&'static str> {
-        self.parts.iter().find(|p| p.0 == name).map(|p| p.1)
+        self.find(name).map(|p| p.1)
+    }
+
+    /// What `parts` calls it: some are explained together.
+    pub fn part_name(&self, name: &str) -> Option<&'static str> {
+        self.find(name).map(|p| p.0)
+    }
+
+    fn find(&self, name: &str) -> Option<&(&'static str, &'static str)> {
+        self.parts.iter().find(|p| p.0.split(", ").any(|n| n == name))
     }
 }
 

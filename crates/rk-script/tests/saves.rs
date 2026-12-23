@@ -4,18 +4,18 @@
 //! Saves: a story saved at one place goes on from there when loaded, also
 //! after the script changed, and a save can not run code.
 
+mod common;
+
 use std::sync::Arc;
 
-use rk_script::{
-    Event, Interaction, Registry, Reply, SaveFile, SaveMeta, Script, StmtId, Story, StoryOptions, Trusted,
-};
+use rk_script::{Event, Interaction, Reply, SaveFile, SaveMeta, Script, StmtId, Story, StoryOptions, Trusted};
 
 fn trusted() -> Trusted {
     Trusted::assume("tests")
 }
 
 fn script(text: &str) -> Arc<Script> {
-    let script = Script::load([("game/script.rks", text)], &Registry::renkatsu());
+    let script = common::load([("game/script.rks", text)]);
     assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
     Arc::new(script)
 }
@@ -40,6 +40,7 @@ fn drive(story: Story, replies: &[Reply]) -> (Vec<String>, Vec<Vec<u8>>) {
                     Interaction::Pause { .. } => "pause".into(),
                     Interaction::Timeline { until } => format!("timeline wait {until:?}"),
                     Interaction::Screen { name } => format!("screen {name}"),
+                    Interaction::With { seconds } => format!("with {seconds}"),
                 });
                 story.reply(replies.next().unwrap_or(answer));
             }
@@ -50,6 +51,7 @@ fn drive(story: Story, replies: &[Reply]) -> (Vec<String>, Vec<Vec<u8>>) {
             Event::Loaded { fallback } => out.push(format!("loaded {fallback:?}")),
             Event::Picture { .. } => {}
             Event::Load { file } => out.push(format!("load {}", file.file_name().unwrap().display())),
+            Event::Frame(_) => {}
             Event::RolledBack => out.push("rolled back".into()),
             Event::Ended { .. } => out.push("ended".into()),
             Event::Failed { error, .. } => out.push(format!("failed: {}", error.message)),
@@ -131,6 +133,25 @@ fn a_loaded_save_goes_on_where_it_was_saved() {
         "{loaded:?}"
     );
     assert!(loaded[2].contains("'trip'"), "{loaded:?}");
+}
+
+#[test]
+fn a_script_that_saves_goes_on_after_the_last_answer() {
+    let text = "label start:\n    \"One.\"\n    pause 1.0\n    pause 2.0\n    $ renpy.save('1-1')\n    \"Two.\"\n";
+    let folder = std::env::temp_dir().join(format!("rk-script-saves-{}", std::process::id()));
+    let options = || StoryOptions {
+        saves: Some(folder.clone()),
+        ..StoryOptions::default()
+    };
+    drive(Story::start(script(text), &trusted(), options()), &[]);
+    let save = std::fs::read(folder.join("1-1.rksave")).unwrap();
+    let load = |text: &str| drive(Story::load(script(text), &save, &trusted(), options()).unwrap(), &[]).0;
+    // Pauses that end by themselves are played again.
+    assert_eq!(load(text), ["loaded Exact", "pause", "pause", "-: Two.", "ended"]);
+    // Without the pause before it, it goes on where it was saved.
+    let changed = text.replace("    pause 2.0\n", "");
+    assert_eq!(load(&changed), ["loaded Exact", "-: Two.", "ended"]);
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 #[test]
@@ -292,6 +313,27 @@ fn text_from_a_save_runs_no_code() {
     let line = "value \"Hi.\"";
     let save = save_after(&story_with(r#"Character("Ann [ran()]")"#, line), 1);
     assert_eq!(load(&story_with("None", line), &save)[2], "Ann [ran()]: Hi.");
+}
+
+#[test]
+fn the_last_speaker_of_a_save_runs_no_code() {
+    let story = |set: &str| {
+        format!(
+            "init python:\n    def ran():\n        global runs\n        runs += 1\n        return narrator\n    def fill():\n        {set}\ndefault runs = 0\n\
+             default people = [Character(\"Ann\"), Character(\"Bea\")]\n\
+             label start:\n    window show None\n    people[len(people) - 1] \"A.\"\n    $ fill()\n    pause\n    pause\n    extend \" More.\"\n    \"Runs [runs].\"\n    return\n"
+        )
+    };
+    let theirs = story("store._last_say_who = 'ran()'");
+    let ours = story("pass");
+    let out = load(&ours, &save_after(&theirs, 2));
+    assert_eq!(
+        out[..],
+        ["loaded Exact", "pause", "-: A.{fast} More.", "-: Runs 0.", "ended"]
+    );
+    // A speaker that a line of the story names goes on speaking.
+    let out = load(&ours, &save_after(&ours, 2));
+    assert_eq!(out[2], "Bea: A.{fast} More.");
 }
 
 #[test]

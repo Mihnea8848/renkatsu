@@ -206,9 +206,30 @@ fn helpers(py: Python<'_>) -> PyResult<&Helpers> {
             c"_rk_callbacks.py",
             c"_rk_callbacks",
         )?;
+        load_module(py, include_str!("python/_rk_sound.py"), c"_rk_sound.py", c"_rk_sound")?;
         load_module(py, include_str!("python/_rk_stage.py"), c"_rk_stage.py", c"_rk_stage")?;
         load_module(py, include_str!("python/_rk_style.py"), c"_rk_style.py", c"_rk_style")?;
         load_module(py, include_str!("python/_rk_ui.py"), c"_rk_ui.py", c"_rk_ui")?;
+        load_module(py, include_str!("python/_rk_atl.py"), c"_rk_atl.py", c"_rk_atl")?;
+        load_module(
+            py,
+            include_str!("python/_rk_pictures.py"),
+            c"_rk_pictures.py",
+            c"_rk_pictures",
+        )?;
+        load_module(
+            py,
+            include_str!("python/_rk_window.py"),
+            c"_rk_window.py",
+            c"_rk_window",
+        )?;
+        load_module(
+            py,
+            include_str!("python/_rk_transition.py"),
+            c"_rk_transition.py",
+            c"_rk_transition",
+        )?;
+        load_module(py, include_str!("python/_rk_voice.py"), c"_rk_voice.py", c"_rk_voice")?;
         load_module(
             py,
             include_str!("python/_rk_screen.py"),
@@ -533,6 +554,23 @@ impl PyRuntime {
         let compiled = self.compile(py, &expr.text, &expr.file, expr.line, "eval", false)?;
         let globals = self.store.bind(py).getattr("__dict__")?;
         self.builtins.bind(py).getattr("eval")?.call1((compiled, globals))
+    }
+
+    /// The value of an expression, in the store, where the names of
+    /// `beside`, another store, come first.
+    pub(crate) fn eval_beside<'py>(
+        &self,
+        py: Python<'py>,
+        expr: &PyExpr,
+        beside: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let compiled = self.compile(py, &expr.text, &expr.file, expr.line, "eval", false)?;
+        let globals = self.store.bind(py).getattr("__dict__")?;
+        let locals = beside.getattr("__dict__")?;
+        self.builtins
+            .bind(py)
+            .getattr("eval")?
+            .call1((compiled, globals, locals))
     }
 
     /// The value of an expression, in the store.

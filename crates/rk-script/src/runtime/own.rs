@@ -624,7 +624,8 @@ impl Runner {
         if runs {
             self.rt.with(&loc.file, loc.line, |py| {
                 let own = py.import("_rk_statements")?;
-                own.getattr("execute")?.call1((id.0, user.atl.is_some()))?;
+                own.getattr("execute")?
+                    .call1((id.0, user.atl.is_some().then(|| node.id.as_str())))?;
                 Ok(())
             })?;
         }
@@ -714,7 +715,7 @@ pub fn read_statements(script: Script, _trust: &Trusted, options: &StoryOptions,
         replies: Arc::new(Mutex::new(replies)),
         commands: Vec::new(),
         at: StmtId::default(),
-        transition: None,
+        mark: None,
         passing: false,
     }));
     let read = PyRuntime::new().map(|rt| {

@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{Ast, ImageSpec, NodeKind, UserStatement, Value};
+use crate::atl::{Atl, Step};
 use crate::help::closest;
 use crate::lexer::PyExpr;
 use crate::source::{is_word_char, Span};
@@ -38,6 +39,11 @@ pub struct ProjectNames {
     pub cards: BTreeSet<String>,
     /// The sound files, by the names `play` takes; none are checked without.
     pub sounds: Option<BTreeSet<String>>,
+    /// The picture files in `Story`, as they are named from there; none are
+    /// checked without.
+    pub pictures: Option<BTreeSet<String>>,
+    /// The project's Python files, which may add pictures and sounds.
+    pub python: Vec<String>,
 }
 
 /// The text of a plain string literal, or None for any other expression.
@@ -46,6 +52,38 @@ pub fn literal(e: &PyExpr) -> Option<&str> {
     let quote = t.chars().next().filter(|c| *c == '"' || *c == '\'')?;
     let inner = t.strip_prefix(quote)?.strip_suffix(quote)?;
     (t.len() >= 2 && !inner.contains(quote) && !inner.contains('\\')).then_some(inner)
+}
+
+/// The string literals of an expression that is one, or a list of them,
+/// each with where it is, if that is known.
+fn literals(e: &PyExpr) -> Vec<(&str, Option<Span>)> {
+    let t = e.text.as_str();
+    if let Some(one) = literal(e) {
+        return vec![(one, inside(e))];
+    }
+    let list = t.starts_with('[') && t.ends_with(']') || t.starts_with('(') && t.ends_with(')');
+    if !list || t.contains(['\\', '#', '+', '%']) {
+        return Vec::new();
+    }
+    let known = (e.span.end - e.span.start) as usize == t.len();
+    let start = e.span.start as usize;
+    let mut out = Vec::new();
+    let mut at = 1;
+    while let Some(open) = t[at..].find(['"', '\'']).map(|n| at + n + 1) {
+        let quote = &t[open - 1..open];
+        let Some(close) = t[open..].find(quote).map(|n| open + n) else {
+            break;
+        };
+        // An f-string or a call is worked out by the game.
+        if t[..open - 1].ends_with([' ', '\n', ',', '[', '(']) {
+            out.push((&t[open..close], known.then(|| Span::new(start + open, start + close))));
+        }
+        at = close + 1;
+    }
+    match t[1..t.len() - 1].contains(['(', '[']) {
+        true => Vec::new(),
+        false => out,
+    }
 }
 
 fn text(v: Option<&Value>) -> Option<&str> {
@@ -179,6 +217,216 @@ pub(crate) fn images(ast: &Ast) -> BTreeSet<String> {
         .collect()
 }
 
+/// Pictures the game has by itself.
+const PICTURES: &[&str] = &["black", "text"];
+/// The channels every story has.
+const CHANNELS: &[&str] = &["music", "sound", "audio", "voice"];
+const PICTURE_ENDS: &[&str] = &[".png", ".jpg", ".jpeg", ".webp"];
+
+pub fn is_picture_file(name: &str) -> bool {
+    let name = name.to_lowercase();
+    PICTURE_ENDS.iter().any(|end| name.ends_with(end))
+}
+
+/// The pictures and sounds that a script may name.
+pub(crate) struct Media<'a> {
+    names: Option<&'a ProjectNames>,
+    /// The attributes that pictures have, by tag. None if Python may make
+    /// more of them.
+    pictures: Option<BTreeMap<String, BTreeSet<String>>>,
+    /// What `hide` may take away. None if Python may show things.
+    shown: Option<BTreeSet<String>>,
+    /// The names that `play` takes without quotes. None if they are not all
+    /// known.
+    audio: Option<BTreeSet<String>>,
+    channels: BTreeSet<String>,
+}
+
+impl<'a> Media<'a> {
+    pub fn read(ast: &Ast, actors: &Actors, names: Option<&'a ProjectNames>, known: Option<&BTreeSet<String>>) -> Self {
+        let own = ast.nodes.iter().filter_map(|n| match &n.kind {
+            NodeKind::Python { code, .. } | NodeKind::EarlyPython { code, .. } => Some(code.source.as_ref()),
+            _ => None,
+        });
+        let files = names.iter().flat_map(|n| n.python.iter().map(String::as_str));
+        let python: Vec<&str> = own.chain(files).collect();
+        let says = |words: &[&str]| python.iter().any(|c| words.iter().any(|w| c.contains(w)));
+
+        let mut pictures = BTreeMap::<String, BTreeSet<String>>::new();
+        let files = names.iter().flat_map(|n| n.images.iter().cloned());
+        let all = images(ast).into_iter().chain(files);
+        for name in all.chain(PICTURES.iter().map(|p| (*p).to_owned())) {
+            let mut words = name.split_whitespace().map(str::to_owned);
+            if let Some(tag) = words.next() {
+                pictures.entry(tag).or_default().extend(words);
+            }
+        }
+        let mut shown: BTreeSet<String> = pictures.keys().chain(actors.keys()).cloned().collect();
+        let mut layered = false;
+        for node in &ast.nodes {
+            match &node.kind {
+                NodeKind::Show { imspec, .. }
+                | NodeKind::Scene {
+                    imspec: Some(imspec), ..
+                } => {
+                    shown.extend(imspec.tag.clone());
+                    // `show expression` is known by its code.
+                    shown.extend(imspec.expression.iter().map(|e| e.text.clone()));
+                }
+                NodeKind::User(u) => layered |= u.name == ["layeredimage"],
+                _ => {}
+            }
+        }
+        let more = layered || says(&["image(", "copy_images", "adjust_attributes", "attribute_callbacks"]);
+
+        let sounds = names.and_then(|n| n.sounds.as_ref());
+        let audio = sounds.zip(known).filter(|_| !says(&["audio."])).map(|(files, known)| {
+            let stem = |f: &String| {
+                let file = f.rsplit('/').next().unwrap_or(f);
+                file.rsplit_once('.').map_or(file, |s| s.0).to_lowercase()
+            };
+            let files = files.iter().map(stem).filter(|s| s.chars().all(is_word_char));
+            let defined = ast.nodes.iter().filter_map(|n| match &n.kind {
+                NodeKind::Define { store, name, .. } | NodeKind::Default { store, name, .. } => {
+                    (store.ends_with("audio")).then(|| name.clone())
+                }
+                _ => None,
+            });
+            files.chain(defined).chain(known.iter().cloned()).collect()
+        });
+
+        let mut channels: BTreeSet<String> = CHANNELS.iter().map(|c| (*c).to_owned()).collect();
+        for code in python.iter().filter(|c| c.contains("_channel")) {
+            channels.extend(code.split(['"', '\'']).map(str::to_owned));
+        }
+        Media {
+            names,
+            pictures: names.filter(|_| !more).map(|_| pictures),
+            shown: names
+                .filter(|_| !more && !says(&["renpy.show", "renpy.scene"]))
+                .map(|_| shown),
+            audio,
+            channels,
+        }
+    }
+
+    /// The words of a `show` or a `scene` that no picture has.
+    fn picture(&self, imspec: &ImageSpec, actors: &Actors) -> Vec<Missing> {
+        let Some(pictures) = &self.pictures else {
+            return Vec::new();
+        };
+        let Some(tag) = imspec.name.first().filter(|_| imspec.expression.is_none()) else {
+            return Vec::new();
+        };
+        let Some(known) = pictures.get(tag) else {
+            let all: BTreeSet<String> = pictures.keys().chain(actors.keys()).cloned().collect();
+            let message = format!("The project has no character or picture named '{tag}'.");
+            return vec![Missing::new(message, tag, &all)];
+        };
+        // `show text "Words"` ends with what it shows.
+        if imspec.name.last().is_some_and(|w| w.ends_with(['"', '\''])) {
+            return Vec::new();
+        }
+        let words = imspec.name[1..].iter().map(|w| w.trim_start_matches('-'));
+        let words = words.filter(|w| !known.contains(*w));
+        words
+            .map(|w| Missing::new(format!("No picture of '{tag}' is named '{w}'."), w, known))
+            .collect()
+    }
+
+    pub fn check_show(&self, imspec: &ImageSpec, actors: &Actors) -> Vec<Missing> {
+        match imspec.name.first().is_some_and(|tag| actors.contains_key(tag)) {
+            true => check_show(imspec, actors),
+            false => self.picture(imspec, actors),
+        }
+    }
+
+    pub fn check_hide(&self, imspec: &ImageSpec) -> Option<Missing> {
+        let tag = imspec.name.first().filter(|_| imspec.expression.is_none())?;
+        let shown = self.shown.as_ref().filter(|s| !s.contains(tag))?;
+        Some(Missing::new(
+            format!("Nothing in the story is shown as '{tag}'."),
+            tag,
+            shown,
+        ))
+    }
+
+    /// `scene` with a picture's words in another order, or with some of them.
+    fn finds(&self, imspec: &ImageSpec) -> bool {
+        self.pictures.is_none() || self.picture(imspec, &Actors::new()).is_empty()
+    }
+
+    /// A picture's file that is not there.
+    pub fn check_file(&self, e: &PyExpr) -> Option<Missing> {
+        let files = self.names?.pictures.as_ref()?;
+        let file = literal(e).filter(|f| is_picture_file(f) && !f.contains(['[', '{']))?;
+        let inside = file.strip_prefix("Story/").unwrap_or(file);
+        if files.contains(inside) || files.contains(&format!("images/{inside}")) {
+            return None;
+        }
+        // Another folder of the project: its files are not known here.
+        let top = |f: &str| f.split_once('/').map(|s| s.0.to_owned());
+        let folders: BTreeSet<_> = files.iter().filter_map(|f| top(f)).collect();
+        if top(inside).is_some_and(|t| t != "images" && !folders.contains(&t)) {
+            return None;
+        }
+        let mut found = Missing::new(format!("The project has no picture file '{file}'."), file, files);
+        found.near = near_file(file, files).or(found.near);
+        found.span = self::inside(e);
+        Some(found)
+    }
+
+    /// The files that a block of movements shows.
+    pub fn check_atl(&self, atl: &Atl) -> Vec<Missing> {
+        let mut out = Vec::new();
+        for step in &atl.steps {
+            match step {
+                Step::Contains(e) => out.extend(self.check_file(e)),
+                Step::Line(moves) => out.extend(moves.expressions.iter().filter_map(|(e, _)| self.check_file(e))),
+                Step::Block(a) => out.extend(self.check_atl(a)),
+                Step::Children(all) | Step::Parallel(all) => all.iter().for_each(|a| out.extend(self.check_atl(a))),
+                Step::Choice(all) => all.iter().for_each(|(_, a)| out.extend(self.check_atl(a))),
+                Step::On(all) => all.iter().for_each(|(_, a)| out.extend(self.check_atl(a))),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Problems in `play`, `queue`, `stop` and `voice`.
+    fn check_sound(&self, statement: &str, p: &Value) -> Vec<Missing> {
+        let channel = p.get("channel");
+        let channel = text(channel).map(|c| c.trim_matches(['"', '\'']));
+        if statement != "voice" {
+            let plain = channel.filter(|c| !c.is_empty() && c.chars().all(is_word_char) && *c != "None");
+            if let Some(c) = plain.filter(|c| self.names.is_some() && !self.channels.contains(*c)) {
+                let message = format!("There is no sound channel named '{c}'.");
+                return vec![Missing::new(message, c, &self.channels)];
+            }
+        }
+        if statement == "stop" {
+            return Vec::new();
+        }
+        let Some(e) = expr(p.get("file")).or_else(|| expr(Some(p))) else {
+            return Vec::new();
+        };
+        if let Some(audio) = &self.audio {
+            let name = e.text.trim();
+            let plain = name.chars().all(is_word_char) && name.starts_with(|c: char| c.is_alphabetic());
+            if plain && !audio.contains(name) && !matches!(name, "None" | "True" | "False") {
+                return vec![Missing {
+                    span: Some(e.span),
+                    ..Missing::new(format!("The project has no sound named '{name}'."), name, audio)
+                }];
+            }
+        }
+        // A channel of the project may put a folder before its names.
+        let own = channel.is_some_and(|c| !CHANNELS.contains(&c));
+        let sounds = self.names.and_then(|n| n.sounds.as_ref()).filter(|_| !own);
+        sounds.map_or_else(Vec::new, |s| check_sounds(e, s))
+    }
+}
+
 /// Problems in a `show` of an actor: attributes it does not declare.
 pub(crate) fn check_show(imspec: &ImageSpec, actors: &Actors) -> Vec<Missing> {
     let Some(declared) = imspec.name.first().and_then(|tag| actors.get(tag)) else {
@@ -200,14 +448,19 @@ pub(crate) fn check_show(imspec: &ImageSpec, actors: &Actors) -> Vec<Missing> {
 
 /// Problems in a `scene`: a name that is no scene of the project and no
 /// image. `black` is Ren'Py's own.
-pub(crate) fn check_scene(imspec: &ImageSpec, images: &BTreeSet<String>, names: &ProjectNames) -> Option<Missing> {
+pub(crate) fn check_scene(
+    imspec: &ImageSpec,
+    images: &BTreeSet<String>,
+    media: &Media<'_>,
+    names: &ProjectNames,
+) -> Option<Missing> {
     if imspec.expression.is_some() {
         return None;
     }
     let name = imspec.name.join(" ");
     let known =
         name == "black" || names.scenes.contains(&name) || names.images.contains(&name) || images.contains(&name);
-    (!known).then(|| {
+    (!known && !media.finds(imspec)).then(|| {
         let all = names.scenes.iter().chain(&names.images).chain(images);
         Missing::new(format!("The project has no scene or image named '{name}'."), &name, all)
     })
@@ -228,23 +481,60 @@ fn inside(e: &PyExpr) -> Option<Span> {
     (end - start == e.text.len() && end > start + 1).then(|| Span::new(start + 1, end - 1))
 }
 
+/// The file likely meant, whatever folder it is in.
+fn near_file(file: &str, files: &BTreeSet<String>) -> Option<String> {
+    let leaf = |f: &str| f.rsplit('/').next().unwrap_or(f).to_lowercase();
+    let wanted = leaf(file);
+    let leaves: Vec<String> = files.iter().map(|f| leaf(f)).collect();
+    let near = match leaves.contains(&wanted) {
+        true => wanted.as_str(),
+        false => closest(&wanted, leaves.iter().map(String::as_str))?,
+    };
+    files.iter().find(|f| leaf(f) == near).cloned()
+}
+
 /// The sound files that a `play`, a `queue` or a `voice` names and the
 /// project does not have.
-fn check_sounds(p: &Value, sounds: &BTreeSet<String>) -> Vec<Missing> {
-    let Some(e) = expr(p.get("file")).or_else(|| expr(Some(p))) else {
-        return Vec::new();
+fn check_sounds(e: &PyExpr, sounds: &BTreeSet<String>) -> Vec<Missing> {
+    let all = literals(e).into_iter();
+    all.filter_map(|(file, span)| check_sound_file(file, span, sounds))
+        .collect()
+}
+
+fn check_sound_file(file: &str, span: Option<Span>, sounds: &BTreeSet<String>) -> Option<Missing> {
+    // `<loop 2.0>` before the name, and silence, are Ren'Py's. The game
+    // finds a file without its folder, and whatever its letters are.
+    let whole = file;
+    let file = match file.strip_prefix('<').and_then(|f| f.split_once('>')) {
+        Some((_, rest)) => rest,
+        None => file,
     };
-    let Some(file) = literal(e) else { return Vec::new() };
-    // `<loop 2.0>` before the name, and silence, are Ren'Py's.
-    if sounds.contains(file) || file.starts_with('<') || file.contains(['[', '{']) {
-        return Vec::new();
+    let span = span.map(|s| Span::new(s.start as usize + whole.len() - file.len(), s.end as usize));
+    if file.is_empty() || file.contains(['[', '{', '<']) {
+        return None;
     }
-    let leaf = |f: &str| f.rsplit('/').next().unwrap_or(f).to_lowercase();
+    let lower = file.to_lowercase();
+    let named = |s: &String| {
+        let s = s.to_lowercase();
+        s == lower || ["sounds/", "audio/"].iter().any(|f| s.strip_prefix(f) == Some(&lower))
+    };
+    if let Some(kind) = [".m4a", ".aac", ".wma"].iter().find(|e| lower.ends_with(**e)) {
+        return Some(Missing {
+            span,
+            ..Missing::new(
+                format!("The game does not play {kind} files. Save it as Opus, Ogg Vorbis, MP3, FLAC or WAV."),
+                file,
+                None::<&String>,
+            )
+        });
+    }
+    if sounds.iter().any(named) {
+        return None;
+    }
     let mut found = Missing::new(format!("The project has no sound file '{file}'."), file, sounds);
-    let same = sounds.iter().find(|s| leaf(s) == leaf(file));
-    found.near = same.cloned().or(found.near);
-    found.span = inside(e);
-    vec![found]
+    found.near = near_file(file, sounds).or(found.near);
+    found.span = span;
+    Some(found)
 }
 
 fn undeclared(tag: &str, actors: &Actors) -> Missing {
@@ -256,16 +546,15 @@ fn undeclared(tag: &str, actors: &Actors) -> Missing {
 }
 
 /// Problems in one of the registered statements.
-pub(crate) fn check(u: &UserStatement, actors: &Actors, names: Option<&ProjectNames>) -> Vec<Missing> {
+pub(crate) fn check(u: &UserStatement, actors: &Actors, media: &Media<'_>) -> Vec<Missing> {
     let mut out = Vec::new();
     let name = u.name.join(" ");
     let p = &u.parsed;
     if matches!(p, Value::Own(_)) {
         return out;
     }
-    if matches!(u.name[0].as_str(), "play" | "queue" | "voice") {
-        let sounds = names.and_then(|n| n.sounds.as_ref());
-        return sounds.map_or_else(Vec::new, |s| check_sounds(p, s));
+    if matches!(u.name[0].as_str(), "play" | "queue" | "stop" | "voice") {
+        return media.check_sound(&u.name[0], p);
     }
     if !crate::renkatsu::STATEMENTS.contains(&name.as_str()) {
         return out;
@@ -284,7 +573,7 @@ pub(crate) fn check(u: &UserStatement, actors: &Actors, names: Option<&ProjectNa
             }
         }
     }
-    let Some(names) = names else {
+    let Some(names) = media.names else {
         return out;
     };
     let mut want = |field: &str, kind: &str, set: &BTreeSet<String>| out.extend(missing(p, field, kind, set));

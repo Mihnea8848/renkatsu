@@ -80,7 +80,7 @@ fn scripts(project: &Project) -> Vec<String> {
 
 /// The project's own Python files, by name, without the packages from
 /// elsewhere.
-fn python_files(project: &Project) -> Vec<String> {
+pub(crate) fn python_files(project: &Project) -> Vec<String> {
     let mut folders = Vec::new();
     for top in [SCRIPTS, STORY] {
         folders.push(top.to_owned());
@@ -1941,10 +1941,10 @@ mod tests {
     #[test]
     fn a_problem_is_explained_and_fixed_with_the_keyboard() {
         let project = project("fixes");
-        let text = "label start:\n    shwo a\n    jump nowhere\n    play music \"Sounds/Yard.ogg\"\n";
+        let text = "label start:\n    shwo a\n    jump nowhere\n    play music \"Sounds/bel.ogg\"\n";
         std::fs::write(project.root.join("Story/a.rks"), text).unwrap();
         std::fs::create_dir_all(project.root.join("Sounds")).unwrap();
-        std::fs::write(project.root.join("Sounds/yard.ogg"), "").unwrap();
+        std::fs::write(project.root.join("Sounds/bell.ogg"), "").unwrap();
         let mut story = Story::default();
         story.open_at(&project, "Story/a.rks", 2).unwrap();
         story.check(&project);
@@ -1956,7 +1956,7 @@ mod tests {
                 (3, "No label is named 'nowhere'."),
                 (
                     4,
-                    "The project has no sound file 'Sounds/Yard.ogg'. Did you mean 'Sounds/yard.ogg'?"
+                    "The project has no sound file 'Sounds/bel.ogg'. Did you mean 'Sounds/bell.ogg'?"
                 ),
             ]
         );
@@ -2327,6 +2327,60 @@ mod tests {
         let mut about = |word: &str| card::card(&mut st, story, story.find(word).unwrap()).unwrap().1.about;
         assert!(about("label_callbacks").contains("reaches a label"));
         assert_eq!(about("mine"), "");
+    }
+
+    #[test]
+    fn the_example_has_no_problems() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/errands");
+        let (project, scene, _) = Project::open(&root).unwrap();
+        let mut st = State::new(project.clone(), scene);
+        st.story.open(&project, "Story/script.rks").unwrap();
+        st.story.check(&project);
+        let problems: Vec<String> = st.story.problems().map(|(_, d)| d.to_string()).collect();
+        assert_eq!(problems, [""; 0]);
+        assert!(st.story.checked.holds.images.contains("letter"));
+    }
+
+    #[test]
+    fn a_picture_shows_in_the_help_box() {
+        let story = "image moon = \"moon.png\"\nlabel start:\n    show rin smile at left\n    show moon\n    scene bg street\n    show nobody\n";
+        let (ctx, mut st) = writing("pictures", story, 0);
+        let images = st.project.root.join("Story/images/people");
+        std::fs::create_dir_all(&images).unwrap();
+        for (file, w) in [("people/rin smile.webp", 30), ("moon.png", 20), ("bg street.jpg", 2000)] {
+            let picture = image::RgbImage::from_pixel(w, 10, image::Rgb([200, 40, 40]));
+            picture.save(images.parent().unwrap().join(file)).unwrap();
+        }
+        let project = st.project.clone();
+        st.story.check(&project);
+        let mut told = |word: &str| {
+            let (_, card) = card::card(&mut st, story, story.find(word).unwrap())?;
+            let file = card.picture?;
+            let size = crate::library::picture(&file).map(|p| p.size[0]);
+            let file = file
+                .strip_prefix(&project.root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            Some((file, card.about, size))
+        };
+        let shown =
+            |file: &str, about: &str, width| Some((format!("Story/images/{file}"), about.to_owned(), Some(width)));
+        assert_eq!(told("smile"), shown("people/rin smile.webp", "30 x 10", 30));
+        assert_eq!(told("rin"), shown("people/rin smile.webp", "30 x 10", 30));
+        assert_eq!(told("moon ="), shown("moon.png", "20 x 10", 20));
+        assert_eq!(told("moon.png"), shown("moon.png", "20 x 10", 20));
+        // A large one is made smaller.
+        assert_eq!(told("street"), shown("bg street.jpg", "2000 x 10", 1024));
+        assert_eq!(told("nobody"), None);
+        // What the checks say of the same script.
+        let problems: Vec<_> = st.story.problems().map(|(_, d)| d.message.clone()).collect();
+        assert_eq!(problems, ["The project has no character or picture named 'nobody'."]);
+        // The suggestions show them too.
+        let item = st.story.checked.holds.images.iter().next().cloned();
+        assert_eq!(item.as_deref(), Some("bg street"));
+        drop(ctx);
+        std::fs::remove_dir_all(&st.project.root).unwrap();
     }
 
     #[test]

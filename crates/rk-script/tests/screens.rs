@@ -4,13 +4,13 @@
 //! The game's screens: what the story sends to draw, and what its actions
 //! do.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rk_script::ui::{Kind, Length, Node, Ui};
-use rk_script::{
-    gui, Advance, Ending, Event, Interaction, Opening, Registry, Reply, Script, Story, StoryOptions, Trusted,
-};
+use rk_script::{gui, Advance, Ending, Event, Interaction, Opening, Reply, Script, Story, StoryOptions, Trusted};
 
 /// A story, and the interaction it waits in.
 struct Playing {
@@ -54,6 +54,11 @@ impl Playing {
     fn next(&mut self) {
         loop {
             match self.story.next_event() {
+                // The text box of Ren'Py's own files comes and goes.
+                Some(Event::Interact {
+                    interaction: Interaction::With { .. },
+                    ..
+                }) => self.story.reply(Reply::Advance),
                 Some(Event::Interact {
                     interaction,
                     ui,
@@ -66,7 +71,7 @@ impl Playing {
                     self.interaction = interaction;
                     self.ui = *ui;
                     self.again = again;
-                    self.advance = advance;
+                    self.advance = advance.map(|a| *a);
                     return;
                 }
                 Some(Event::Picture { file, .. }) => self.pictures.push(file),
@@ -116,7 +121,7 @@ impl Playing {
 }
 
 fn script(files: &[(&str, &str)]) -> Script {
-    let script = Script::load(files.iter().copied(), &Registry::renkatsu());
+    let script = common::load(files.iter().copied());
     assert!(script.diagnostics.is_empty(), "{:#?}", script.diagnostics);
     script
 }
@@ -1125,8 +1130,8 @@ fn the_players_settings_are_kept() {
     options.volumes = Some([80, 60, 100]);
     options.text_speed = 40;
     let mut p = Playing::with(MENU, options.clone());
-    let v = p.ui.volumes;
-    assert_eq!((v.music, v.sounds, v.voices), (0.8, 0.6, 1.0));
+    let v = &p.ui.volumes;
+    assert_eq!((v.of("music"), v.of("sfx"), v.of("voice")), (0.8, 0.6, 1.0));
     p.quick("gear-six");
     assert_eq!((p.screens(), p.bars().len()), (vec!["preferences"], 5));
     // The round look's knobs are round.
@@ -1140,7 +1145,7 @@ fn the_players_settings_are_kept() {
     let (music, action) = p.bars()[0];
     assert!((music - 0.8).abs() < 1e-6);
     p.act(action, Some("0.25"));
-    assert_eq!(p.ui.volumes.music, 0.25);
+    assert_eq!(p.ui.volumes.of("music"), 0.25);
     let speed = p.bars()[3].1;
     p.act(speed, Some("200"));
     p.click("Skip unread text");
@@ -1163,12 +1168,12 @@ fn the_players_settings_are_kept() {
     // chose stays, and the rest follows the project.
     options.volumes = Some([50, 50, 50]);
     let p = Playing::with(MENU, options.clone());
-    let v = p.ui.volumes;
-    assert_eq!((v.music, v.sounds, v.voices), (0.25, 0.5, 0.5));
+    let v = &p.ui.volumes;
+    assert_eq!((v.of("music"), v.of("sfx"), v.of("voice")), (0.25, 0.5, 0.5));
     assert!(!slow(&p));
     let muted = format!("{MENU}label splashscreen:\n    $ preferences.set_mute(\"voice\", True)\n    return\n");
     let p = Playing::with(&muted, options);
-    assert_eq!((p.ui.volumes.voices, p.ui.volumes.sounds), (0.0, 0.5));
+    assert_eq!((p.ui.volumes.of("voice"), p.ui.volumes.of("sfx")), (0.0, 0.5));
 }
 
 #[test]

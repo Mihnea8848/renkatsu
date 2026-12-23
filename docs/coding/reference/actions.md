@@ -368,7 +368,7 @@ Preference(name, value)
 
 One of the player's settings, for a button or a bar.
 
-- `name`: Such as "text speed", "music volume" or "display".
+- `name`: Such as "text speed", "music volume", "display", "wait for voice" or "voice sustain".
 - `value`: What a button sets it to, such as "fullscreen".
 
 ```renpy
@@ -387,6 +387,97 @@ How loud a kind of sound is, or whether it is heard.
 - `mixer`: "music", "sfx" or "voice".
 - `volume`: From 0 to 1.
 
+## `Play`, `Queue`
+
+```text
+Play(channel, file)
+```
+
+Plays a sound file. Queue plays it after the one that plays now. The button of music is selected while it plays.
+
+- `channel`: "music", "sound", "audio" or a channel of the project.
+- `file`: A sound file, such as "Sounds/theme.ogg".
+- `selected`: Whether the button shows that its file plays.
+
+```renpy
+screen music_room():
+    textbutton "Theme" action Play("music", "Sounds/theme.ogg")
+```
+
+## `Stop`, `PauseAudio`
+
+```text
+Stop(channel)
+```
+
+Stops what plays on a channel. PauseAudio holds it.
+
+- `channel`: "music", "sound" or a channel of the project.
+- `value`: True holds it, False lets it go on, "toggle" changes between the two.
+
+## `SetCharacterVolume`
+
+```text
+SetCharacterVolume(voice_tag)
+```
+
+How loud one character's voice is, for a bar, or for a button with a volume.
+
+- `voice_tag`: The voice_tag the character is made with.
+- `volume`: From 0 to 1.
+
+```renpy
+screen voices():
+    bar value SetCharacterVolume("rin")
+```
+
+## `SetVoiceMute`, `ToggleVoiceMute`
+
+```text
+ToggleVoiceMute(voice_tag)
+```
+
+Whether one character's voice is heard.
+
+- `voice_tag`: The voice_tag the character is made with.
+- `mute`: True silences it, False lets it be heard.
+- `invert`: The button is selected while the voice is heard.
+
+```renpy
+screen voices():
+    textbutton "Rin" action ToggleVoiceMute("rin", invert=True)
+```
+
+## `PlayCharacterVoice`
+
+```text
+PlayCharacterVoice(voice_tag, sample)
+```
+
+Plays a file as loud as a character's voice is, so that the player hears what they set.
+
+- `voice_tag`: The voice_tag the character is made with.
+- `sample`: A sound file, such as "Sounds/rin_01.ogg".
+- `selected`: The button shows that its file plays.
+
+```renpy
+screen voices():
+    textbutton "Test" action PlayCharacterVoice("rin", "Sounds/rin_01.ogg")
+```
+
+## `VoiceReplay`
+
+```text
+VoiceReplay()
+```
+
+Plays the voice of the line that shows again.
+
+```renpy
+screen again():
+    textbutton "Again" action VoiceReplay()
+```
+
 ## `With`
 
 ```text
@@ -394,8 +485,6 @@ With(transition)
 ```
 
 Changes the picture with a transition.
-
-> The change shows at once for now.
 
 ## `RestartStatement`
 
@@ -407,7 +496,7 @@ Runs the statement that shows now from its start.
 
 ## `Help`, `Screenshot`, `HideInterface`
 
-Also `OpenURL`, `Language`, `Replay`, `EndReplay`, `RollbackToIdentifier`, `Play`, `Stop`, `Queue`, `PlayCharacterVoice`, `Voice`, `AudioPositionValue`.
+Also `OpenURL`, `Language`, `Replay`, `EndReplay`, `RollbackToIdentifier`, `AudioPositionValue`.
 
 ```text
 OpenURL(address)

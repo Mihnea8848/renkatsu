@@ -196,9 +196,9 @@ menu:
 scene name [at place] [with transition]
 ```
 
-Opens a scene of the project and takes away what was shown before. Without a name it only clears.
+Opens a scene of the project and takes away what was shown before. The name of a picture shows that in place of a 3D scene. Without a name it only clears.
 
-- `name`: The scene's name in small letters, without its ending. Words are parted by spaces.
+- `name`: The scene's or the picture's name in small letters, without its ending. Words are parted by spaces.
 - `expression`: Takes the scene's name from a value.
 - `at`: Where a picture goes.
 - `with`: The transition to change with.
@@ -213,11 +213,11 @@ scene school yard
 show name [attributes] [at place] [with transition]
 ```
 
-Shows a character, or changes how one looks that is shown already.
+Shows a character or a picture, or changes how one looks that is shown already. A block of movements may stand under a picture.
 
-- `name`: The name an actor statement gave the character.
-- `attributes`: Expressions, outfits and poses that the actor statement names. A minus takes one away.
-- `at`: The place to stand, such as spot("Door").
+- `name`: The name an actor statement gave the character, or a picture's.
+- `attributes`: Expressions, outfits and poses that the actor statement names, or the other words of a picture's name. A minus takes one away.
+- `at`: The place to stand, such as spot("Door"). For a picture, left, right, center or a transform.
 - `as`: Another name to show it under.
 - `behind`: Names it is shown behind.
 - `onlayer`: The layer it is on.
@@ -250,9 +250,14 @@ hide rin
 show layer name at transform
 ```
 
-Places everything on a layer.
+Places, colours or moves everything on a layer together, until a scene statement or the same without at.
 
-> The game does not do this yet.
+- `name`: The layer. The pictures and the 3D scene are on master.
+- `at`: The transform.
+
+```renpy
+show layer master at quake
+```
 
 ## `camera`
 
@@ -260,9 +265,14 @@ Places everything on a layer.
 camera [layer] at transform
 ```
 
-Moves Ren'Py's 2D camera. For the 3D camera, use shot.
+Moves, turns, colours or blurs the whole picture, 3D scene and all, until camera without anything. For the 3D camera, use shot.
 
-> The game does not do this yet.
+- `at`: The transform. A block of movements may stand under it instead.
+
+```renpy
+camera:
+    ease 1.0 zoom 1.2
+```
 
 ## `with`
 
@@ -272,9 +282,7 @@ with transition
 
 Changes the picture with a transition, such as dissolve or fade.
 
-- `transition`: One of the transitions, or a call such as Dissolve(0.5).
-
-> The change shows at once for now.
+- `transition`: One of the transitions, or a call such as Dissolve(0.5). None ends what changed so far, so that the next transition starts from it.
 
 ```renpy
 scene school yard
@@ -287,9 +295,9 @@ with fade
 image name = "file"
 ```
 
-Gives a picture a name.
+Gives a picture a name. Files in Story/images have their own: "rin smile.png" is rin smile. A block of movements may stand in place of the file.
 
-- `name`: One or more words, parted by spaces.
+- `name`: One or more words, parted by spaces. Pictures with the same first word take each other's place.
 
 ```renpy
 image rin smile = "images/rin_smile.png"
@@ -400,15 +408,24 @@ A label whose lines run before the game starts.
 transform name(parameters):
 ```
 
-Names a way to place, size and move something.
+Names a way to place, size, colour and move a picture. On a screen things are placed, but do not move yet.
 
 - `name`: What to write after at.
-
-> Things are placed but do not move yet.
+- `linear, ease, easein, easeout`: Goes to the values after the seconds, evenly or slower at the ends.
+- `pause`: Waits so many seconds. A number alone does too.
+- `repeat`: Starts again from the first line, for ever or so many times.
+- `parallel`: A block that runs beside the parallel blocks next to it.
+- `block`: Lines that a repeat in them repeats.
+- `choice`: One of the choice blocks next to each other, by chance.
+- `on`: What to do when it is shown, hidden or replaced: on show, on hide, on replace.
+- `contains`: A picture inside this one, with movements of its own.
+- `function`: Python code called with (transform, seconds, seconds shown), which gives the seconds until its next call.
 
 ```renpy
-transform left_side:
-    xalign 0.2
+transform sway:
+    ease 0.6 rotate 8
+    ease 0.6 rotate -8
+    repeat
 ```
 
 ## `screen`
@@ -503,8 +520,8 @@ play channel "file" [fadein seconds] [fadeout seconds] [loop]
 
 Starts music, or a sound on another channel. Music goes on until it is stopped or replaced.
 
-- `channel`: music, sound, or a channel of the project.
-- `file`: A sound file, such as "Sounds/theme.ogg". A list plays one after another.
+- `channel`: music, sound, audio, or a channel of the project. Sounds on audio play over each other.
+- `file`: A sound file, such as "Sounds/theme.ogg" or "theme.ogg", or theme alone. A list plays one after another. Words in front take a part of it: "<from 2 to 8>theme.ogg".
 - `fadein`: Seconds to get louder at the start.
 - `fadeout`: Seconds the one before takes to end.
 - `loop`: Starts again at the end. Music does so by itself.
@@ -513,7 +530,7 @@ Starts music, or a sound on another channel. Music goes on until it is stopped o
 - `volume`: How loud, from 0 to 1.
 - `channel`: The channel to play on.
 
-> The game does not play these sounds yet.
+> Files are Opus, Ogg Vorbis, MP3, MP2, FLAC or WAV.
 
 ```renpy
 play music "Sounds/theme.ogg" fadein 1.0
@@ -533,7 +550,7 @@ Plays a sound once, over the music.
 - `loop`: Starts again at the end.
 - `volume`: How loud, from 0 to 1.
 
-> The game does not play these sounds yet.
+> Files are Opus, Ogg Vorbis, MP3, MP2, FLAC or WAV.
 
 ```renpy
 play sound "Sounds/bell.ogg"
@@ -553,9 +570,8 @@ Plays a file after the one that plays now.
 - `noloop`: Plays once.
 - `volume`: How loud, from 0 to 1.
 
-> The game does not play these sounds yet.
-
 ```renpy
+play music "Sounds/intro.ogg" noloop
 queue music "Sounds/night.ogg"
 ```
 
@@ -569,8 +585,6 @@ Stops the music, or the sound of another channel.
 
 - `fadeout`: Seconds to get quieter before it ends.
 
-> The game does not play these sounds yet.
-
 ```renpy
 stop music fadeout 2.0
 ```
@@ -581,11 +595,9 @@ stop music fadeout 2.0
 voice "file"
 ```
 
-Plays a voice with the line that comes next.
+Says the line that comes next. The voice ends with the line after it. The mouth of who speaks moves with it, when the character has an image.
 
-- `file`: A sound file.
-
-> The game does not play these sounds yet.
+- `file`: A sound file, such as "Sounds/rin_01.ogg".
 
 ```renpy
 voice "Sounds/rin_01.ogg"
@@ -598,9 +610,14 @@ r "Good morning."
 voice sustain
 ```
 
-Lets the voice of the line before go on.
+Lets the voice of the line before go on through the next one.
 
-> The game does not play these sounds yet.
+```renpy
+voice "Sounds/rin_02.ogg"
+r "I will tell you."
+voice sustain
+r "Soon."
+```
 
 ## `pause`
 
@@ -674,9 +691,17 @@ hide screen score
 window show, window hide or window auto
 ```
 
-Keeps the text box in sight between lines, or lets it go.
+without a line.
 
-> The game does not do this yet.
+- `transition`: How the box comes or goes, in place of the project's own.
+
+> config.window says how a story starts: "auto", "show" or "hide".
+
+```renpy
+window hide
+pause 2.0
+window auto
+```
 
 ## `nvl show`, `nvl hide`, `nvl clear`
 
@@ -684,9 +709,20 @@ Keeps the text box in sight between lines, or lets it go.
 nvl show, nvl hide or nvl clear
 ```
 
-Shows, hides or empties the page of a story told over the whole screen.
+other, until nvl clear.
 
-> The game does not do this yet.
+- `transition`: How the page comes or goes.
+
+> The page is the screen nvl, and a menu is on it with (nvl=True).
+
+```renpy
+define page = nvl_narrator
+label start:
+    page "It had rained all night."
+    page "In the morning the street was a river."
+    nvl clear
+    page "Nobody went to school."
+```
 
 ## `actor`
 

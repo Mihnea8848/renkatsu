@@ -28,7 +28,7 @@ def _run(name, **fields):
 
 def scene(name=None):
     """`scene`: a project scene by name, or by path ending in `.rkscene`;
-    None or a 2D image's name closes the 3D scene."""
+    None or a 2D image's name closes the 3D scene, and the image shows."""
 
     if name is not None and not isinstance(name, str):
         raise TypeError("scene() takes a scene's name, not %r." % (name,))
@@ -36,6 +36,8 @@ def scene(name=None):
     words = None if name is None or path is not None else name.split()
     _rk_host.stage_command("scene", renpy._stage_scene(words, path))
     renpy._scene_ran("master")
+    if words and current_scene() is None:
+        renpy._show_statement(words, back=True)
 
 
 def current_scene():

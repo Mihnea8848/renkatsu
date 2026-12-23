@@ -115,8 +115,8 @@ Does nothing. It fills a block that must not be empty.
 
 == statement scene
     scene name [at place] [with transition]
-Opens a scene of the project and takes away what was shown before. Without a name it only clears.
-- name: The scene's name in small letters, without its ending. Words are parted by spaces.
+Opens a scene of the project and takes away what was shown before. The name of a picture shows that in place of a 3D scene. Without a name it only clears.
+- name: The scene's or the picture's name in small letters, without its ending. Words are parted by spaces.
 - expression: Takes the scene's name from a value.
 - at: Where a picture goes.
 - with: The transition to change with.
@@ -124,10 +124,10 @@ Opens a scene of the project and takes away what was shown before. Without a nam
 
 == statement show
     show name [attributes] [at place] [with transition]
-Shows a character, or changes how one looks that is shown already.
-- name: The name an actor statement gave the character.
-- attributes: Expressions, outfits and poses that the actor statement names. A minus takes one away.
-- at: The place to stand, such as spot("Door").
+Shows a character or a picture, or changes how one looks that is shown already. A block of movements may stand under a picture.
+- name: The name an actor statement gave the character, or a picture's.
+- attributes: Expressions, outfits and poses that the actor statement names, or the other words of a picture's name. A minus takes one away.
+- at: The place to stand, such as spot("Door"). For a picture, left, right, center or a transform.
 - as: Another name to show it under.
 - behind: Names it is shown behind.
 - onlayer: The layer it is on.
@@ -145,26 +145,29 @@ Takes a character or a picture away.
 
 == statement show layer
     show layer name at transform
-Places everything on a layer.
-! The game does not do this yet.
+Places, colours or moves everything on a layer together, until a scene statement or the same without at.
+- name: The layer. The pictures and the 3D scene are on master.
+- at: The transform.
+> show layer master at quake
 
 == statement camera
     camera [layer] at transform
-Moves Ren'Py's 2D camera. For the 3D camera, use shot.
-! The game does not do this yet.
+Moves, turns, colours or blurs the whole picture, 3D scene and all, until camera without anything. For the 3D camera, use shot.
+- at: The transform. A block of movements may stand under it instead.
+> camera:
+>     ease 1.0 zoom 1.2
 
 == statement with
     with transition
 Changes the picture with a transition, such as dissolve or fade.
-- transition: One of the transitions, or a call such as Dissolve(0.5).
-! The change shows at once for now.
+- transition: One of the transitions, or a call such as Dissolve(0.5). None ends what changed so far, so that the next transition starts from it.
 > scene school yard
 > with fade
 
 == statement image
     image name = "file"
-Gives a picture a name.
-- name: One or more words, parted by spaces.
+Gives a picture a name. Files in Story/images have their own: "rin smile.png" is rin smile. A block of movements may stand in place of the file.
+- name: One or more words, parted by spaces. Pictures with the same first word take each other's place.
 > image rin smile = "images/rin_smile.png"
 
 == statement define
@@ -218,11 +221,21 @@ A label whose lines run before the game starts.
 
 == statement transform
     transform name(parameters):
-Names a way to place, size and move something.
+Names a way to place, size, colour and move a picture. On a screen things are placed, but do not move yet.
 - name: What to write after at.
-! Things are placed but do not move yet.
-> transform left_side:
->     xalign 0.2
+- linear, ease, easein, easeout: Goes to the values after the seconds, evenly or slower at the ends.
+- pause: Waits so many seconds. A number alone does too.
+- repeat: Starts again from the first line, for ever or so many times.
+- parallel: A block that runs beside the parallel blocks next to it.
+- block: Lines that a repeat in them repeats.
+- choice: One of the choice blocks next to each other, by chance.
+- on: What to do when it is shown, hidden or replaced: on show, on hide, on replace.
+- contains: A picture inside this one, with movements of its own.
+- function: Python code called with (transform, seconds, seconds shown), which gives the seconds until its next call.
+> transform sway:
+>     ease 0.6 rotate 8
+>     ease 0.6 rotate -8
+>     repeat
 
 == statement screen
     screen name(parameters):
@@ -272,8 +285,8 @@ A picture put together from parts.
 == statement play music, play
     play channel "file" [fadein seconds] [fadeout seconds] [loop]
 Starts music, or a sound on another channel. Music goes on until it is stopped or replaced.
-- channel: music, sound, or a channel of the project.
-- file: A sound file, such as "Sounds/theme.ogg". A list plays one after another.
+- channel: music, sound, audio, or a channel of the project. Sounds on audio play over each other.
+- file: A sound file, such as "Sounds/theme.ogg" or "theme.ogg", or theme alone. A list plays one after another. Words in front take a part of it: "<from 2 to 8>theme.ogg".
 - fadein: Seconds to get louder at the start.
 - fadeout: Seconds the one before takes to end.
 - loop: Starts again at the end. Music does so by itself.
@@ -281,7 +294,7 @@ Starts music, or a sound on another channel. Music goes on until it is stopped o
 - if_changed: Goes on when the same file plays already.
 - volume: How loud, from 0 to 1.
 - channel: The channel to play on.
-! The game does not play these sounds yet.
+! Files are Opus, Ogg Vorbis, MP3, MP2, FLAC or WAV.
 > play music "Sounds/theme.ogg" fadein 1.0
 
 == statement play sound
@@ -292,7 +305,7 @@ Plays a sound once, over the music.
 - fadeout: Seconds the one before takes to end.
 - loop: Starts again at the end.
 - volume: How loud, from 0 to 1.
-! The game does not play these sounds yet.
+! Files are Opus, Ogg Vorbis, MP3, MP2, FLAC or WAV.
 > play sound "Sounds/bell.ogg"
 
 == statement queue music, queue sound, queue
@@ -303,28 +316,29 @@ Plays a file after the one that plays now.
 - loop: Starts again at the end.
 - noloop: Plays once.
 - volume: How loud, from 0 to 1.
-! The game does not play these sounds yet.
+> play music "Sounds/intro.ogg" noloop
 > queue music "Sounds/night.ogg"
 
 == statement stop music, stop sound, stop
     stop channel [fadeout seconds]
 Stops the music, or the sound of another channel.
 - fadeout: Seconds to get quieter before it ends.
-! The game does not play these sounds yet.
 > stop music fadeout 2.0
 
 == statement voice
     voice "file"
-Plays a voice with the line that comes next.
-- file: A sound file.
-! The game does not play these sounds yet.
+Says the line that comes next. The voice ends with the line after it. The mouth of who speaks moves with it, when the character has an image.
+- file: A sound file, such as "Sounds/rin_01.ogg".
 > voice "Sounds/rin_01.ogg"
 > r "Good morning."
 
 == statement voice sustain
     voice sustain
-Lets the voice of the line before go on.
-! The game does not play these sounds yet.
+Lets the voice of the line before go on through the next one.
+> voice "Sounds/rin_02.ogg"
+> r "I will tell you."
+> voice sustain
+> r "Soon."
 
 == statement pause
     pause [seconds]
@@ -361,13 +375,28 @@ Takes a screen away that show screen opened.
 
 == statement window show, window hide, window auto
     window show, window hide or window auto
-Keeps the text box in sight between lines, or lets it go.
-! The game does not do this yet.
+Keeps the text box in sight between lines, or lets it go. After window
+auto it stays while people talk, and goes for a new scene and for a menu
+without a line.
+- transition: How the box comes or goes, in place of the project's own.
+! config.window says how a story starts: "auto", "show" or "hide".
+> window hide
+> pause 2.0
+> window auto
 
 == statement nvl show, nvl hide, nvl clear
     nvl show, nvl hide or nvl clear
 Shows, hides or empties the page of a story told over the whole screen.
-! The game does not do this yet.
+Lines said by characters made with kind=nvl fill the page one below the
+other, until nvl clear.
+- transition: How the page comes or goes.
+! The page is the screen nvl, and a menu is on it with (nvl=True).
+> define page = nvl_narrator
+> label start:
+>     page "It had rained all night."
+>     page "In the morning the street was a river."
+>     nvl clear
+>     page "Nobody went to school."
 
 == statement actor
     actor name:
@@ -843,6 +872,36 @@ How solid it is: 0.0 cannot be seen, 1.0 hides what is behind.
 == property rotate
     rotate degrees
 Turns it.
+== property xcenter, ycenter, xycenter
+    xcenter number
+Where its middle goes. For a transform.
+== property blur
+    blur number
+How soft it is, in pixels. For a transform.
+== property matrixcolor
+    matrixcolor TintMatrix("#6070c0")
+Changes its colours: TintMatrix, SaturationMatrix, BrightnessMatrix and others. For a transform.
+== property additive
+    additive number
+1.0 adds its light to what is behind, as for fire or a glow. For a transform.
+== property crop
+    crop (x, y, width, height)
+The part of the picture that shows. For a transform.
+== property fit
+    fit "cover"
+How it fills xysize: "contain" shows all of it, "cover" leaves no room, "fill" stretches it. For a transform.
+== property xtile, ytile
+    xtile number
+How often it repeats beside itself. For a transform.
+== property xpan, ypan
+    xpan degrees
+Turns a picture that goes all around, from -180 to 180. For a transform.
+== property around, angle, radius
+    around (0.5, 0.5) angle 90 radius 200
+A place on a circle: its middle, the angle and how far from the middle. For a transform.
+== property subpixel
+    subpixel True
+Slow movement goes smoothly between pixels. For a transform.
 == property modal
     modal True
 What is behind it takes no clicks.
@@ -858,6 +917,12 @@ Whether a button shows as chosen, and whether it takes clicks.
 == property hovered, unhovered
     hovered action
 What happens when the pointer comes, or goes.
+== property hover_sound, activate_sound
+    hover_sound "file"
+The sound of a button when the pointer comes to it, or when it is used. In a style it is that of every button.
+> style button:
+>     activate_sound "Sounds/click.ogg"
+
 == property scrollbars, mousewheel, draggable
     scrollbars "vertical"
 How a viewport scrolls.
@@ -945,7 +1010,7 @@ Someone who speaks. Write its variable before a line to let it speak.
 - what_suffix: Put after each line.
 - who_color: The colour of the name.
 - dynamic: The name is Python, worked out for each line.
-- voice_tag: What the player can set the voice's loudness by.
+- voice_tag: The name the character's voice has, for SetCharacterVolume and SetVoiceMute.
 - callback: A function told how each line appears, as config.character_callback is.
 - cb_name: A value the callback gets as name.
 > define r = Character("Rin", color="#f08d00", image="rin")
@@ -1159,7 +1224,7 @@ Shows another page of saves.
 == action Preference
     Preference(name, value)
 One of the player's settings, for a button or a bar.
-- name: Such as "text speed", "music volume" or "display".
+- name: Such as "text speed", "music volume", "display", "wait for voice" or "voice sustain".
 - value: What a button sets it to, such as "fullscreen".
 > screen a():
 >     bar value Preference("music volume")
@@ -1170,16 +1235,62 @@ How loud a kind of sound is, or whether it is heard.
 - mixer: "music", "sfx" or "voice".
 - volume: From 0 to 1.
 
+== action Play, Queue
+    Play(channel, file)
+Plays a sound file. Queue plays it after the one that plays now. The button of music is selected while it plays.
+- channel: "music", "sound", "audio" or a channel of the project.
+- file: A sound file, such as "Sounds/theme.ogg".
+- selected: Whether the button shows that its file plays.
+> screen music_room():
+>     textbutton "Theme" action Play("music", "Sounds/theme.ogg")
+
+== action Stop, PauseAudio
+    Stop(channel)
+Stops what plays on a channel. PauseAudio holds it.
+- channel: "music", "sound" or a channel of the project.
+- value: True holds it, False lets it go on, "toggle" changes between the two.
+
+== action SetCharacterVolume
+    SetCharacterVolume(voice_tag)
+How loud one character's voice is, for a bar, or for a button with a volume.
+- voice_tag: The voice_tag the character is made with.
+- volume: From 0 to 1.
+> screen voices():
+>     bar value SetCharacterVolume("rin")
+
+== action SetVoiceMute, ToggleVoiceMute
+    ToggleVoiceMute(voice_tag)
+Whether one character's voice is heard.
+- voice_tag: The voice_tag the character is made with.
+- mute: True silences it, False lets it be heard.
+- invert: The button is selected while the voice is heard.
+> screen voices():
+>     textbutton "Rin" action ToggleVoiceMute("rin", invert=True)
+
+== action PlayCharacterVoice
+    PlayCharacterVoice(voice_tag, sample)
+Plays a file as loud as a character's voice is, so that the player hears what they set.
+- voice_tag: The voice_tag the character is made with.
+- sample: A sound file, such as "Sounds/rin_01.ogg".
+- selected: The button shows that its file plays.
+> screen voices():
+>     textbutton "Test" action PlayCharacterVoice("rin", "Sounds/rin_01.ogg")
+
+== action VoiceReplay
+    VoiceReplay()
+Plays the voice of the line that shows again.
+> screen again():
+>     textbutton "Again" action VoiceReplay()
+
 == action With
     With(transition)
 Changes the picture with a transition.
-! The change shows at once for now.
 
 == action RestartStatement
     RestartStatement()
 Runs the statement that shows now from its start.
 
-== action Help, Screenshot, HideInterface, OpenURL, Language, Replay, EndReplay, RollbackToIdentifier, Play, Stop, Queue, PlayCharacterVoice, Voice, AudioPositionValue
+== action Help, Screenshot, HideInterface, OpenURL, Language, Replay, EndReplay, RollbackToIdentifier, AudioPositionValue
     OpenURL(address)
 An action of Ren'Py.
 ! Buttons with this action take no clicks yet.
@@ -1243,6 +1354,39 @@ A picture whose edges keep their size while its middle stretches.
 A plain colour.
 - color: As "#rrggbb", with two more digits for how solid it is.
 
+== type Fixed
+    Fixed(picture, ..., xysize=(width, height))
+Pictures in one box, each at its own place, the last in front.
+
+== type Composite
+    Composite((width, height), (x, y), picture, ...)
+Puts pictures together into one, each at the point before it.
+- width, height: The size of the whole, in pixels.
+> image rin sad = Composite((500, 900), (0, 0), "rin body", (180, 120), "rin mouth sad")
+
+== type Crop
+    Crop((x, y, width, height), picture)
+A part of a picture.
+
+== type At
+    At(picture, transform, ...)
+A picture with transforms around it, the last outermost.
+> image rin small = At("rin smile", sway)
+
+== type ConditionSwitch
+    ConditionSwitch("condition", picture, ...)
+The first picture whose condition is true. The conditions are Python code in quotes.
+> image window = ConditionSwitch("night", "window dark.png", "True", "window bright.png")
+
+== type ShowingSwitch
+    ShowingSwitch("name", picture, ..., None, picture)
+The first picture whose name shows at the moment. None is for when no other does.
+
+== type DynamicDisplayable
+    DynamicDisplayable(function, arguments ...)
+A picture that a function gives.
+- function: Called with (seconds shown, seconds shown, arguments ...). Gives a picture, and the seconds until it is called again or None.
+
 == type Text
     Text(text, slow, ...)
 A text as a thing to show.
@@ -1257,6 +1401,85 @@ Things that screens and styles are made of.
 Waits for a click, or some seconds.
 - delay: The seconds.
 > $ renpy.pause(1.0)
+
+== function renpy.music.play, renpy.sound.play, renpy.play
+    renpy.music.play(filenames, channel="music", loop, fadeout, fadein)
+Plays a sound file, or a list of them. renpy.sound.play does it on the sound channel.
+- filenames: A sound file, such as "Sounds/theme.ogg".
+- channel: The channel to play on.
+- loop: Whether it starts again at the end.
+- fadeout: Seconds the one before takes to end.
+- fadein: Seconds to get louder at the start.
+- if_changed: Goes on when the same file plays already.
+- relative_volume: How loud, from 0 to 1.
+> $ renpy.music.play("Sounds/theme.ogg", fadein=1.0)
+
+== function renpy.music.queue, renpy.sound.queue
+    renpy.music.queue(filenames, channel="music", loop, clear_queue=True)
+Plays a sound file, or a list of them, after the one that plays now.
+- filenames: A sound file, such as "Sounds/theme.ogg".
+- clear_queue: False keeps what was queued before.
+> $ renpy.music.queue("Sounds/night.ogg")
+
+== function renpy.music.stop, renpy.sound.stop
+    renpy.music.stop(channel="music", fadeout)
+Stops what plays on a channel, and what is queued there.
+- fadeout: Seconds to get quieter before it ends.
+> $ renpy.music.stop(fadeout=2.0)
+
+== function renpy.music.set_volume, renpy.sound.set_volume
+    renpy.music.set_volume(volume, delay=0, channel="music")
+How loud a channel is, under the player's own volume. It stays until it is changed, and goes back with the player.
+- volume: From 0 to 1.
+- delay: Seconds the change takes.
+> $ renpy.music.set_volume(0.3, delay=1.0)
+
+== function renpy.music.set_pan, renpy.sound.set_pan
+    renpy.music.set_pan(pan, delay, channel="music")
+Moves a channel to a side.
+- pan: From -1, left, to 1, right.
+- delay: Seconds the change takes.
+> $ renpy.sound.set_pan(-0.5, 0)
+
+== function renpy.music.set_pause, renpy.sound.set_pause
+    renpy.music.set_pause(value, channel="music")
+Holds what plays on a channel, or lets it go on.
+- value: True holds it.
+> $ renpy.music.set_pause(True)
+
+== function renpy.music.get_playing, renpy.music.is_playing, renpy.sound.get_playing, renpy.sound.is_playing
+    renpy.music.get_playing(channel="music")
+The file that plays on a channel, or None. is_playing says whether there is one.
+> if renpy.music.get_playing() == "Sounds/theme.ogg":
+>     "You know this song."
+
+== function renpy.music.get_pos, renpy.music.get_duration
+    renpy.music.get_pos(channel="music")
+How many seconds into its file a channel is, or how long that file is.
+> $ at = renpy.music.get_pos()
+
+== function renpy.music.register_channel
+    renpy.music.register_channel(name, mixer, loop)
+Adds a channel, for a sound that plays beside the music and the others. Only init code can.
+- name: The word after play, queue and stop.
+- mixer: The player's volume it goes by: "music", "sfx", "voice", or one of your own.
+- loop: Whether its sounds start again at the end.
+- tight: Goes round while it fades out.
+- file_prefix: What is put before each file name.
+- file_suffix: What is put after each file name.
+> init python:
+>     renpy.music.register_channel("ambience", "sfx", loop=True)
+
+== function renpy.music.playable
+    renpy.music.playable(filename)
+Whether the project has a sound file.
+- filename: Such as "Sounds/theme.ogg".
+> if renpy.music.playable("Sounds/theme.ogg"):
+>     play music "Sounds/theme.ogg"
+
+== function renpy.is_init_phase
+    renpy.is_init_phase()
+Whether init code runs, before the game starts.
 
 == function renpy.notify, renpy.display_notify
     renpy.notify(message)
@@ -1284,6 +1507,27 @@ Goes to a label, from Python.
 Goes to a label from Python, and comes back after this statement.
 - label: The label's name, in quotes.
 
+== function voice
+    voice(filename)
+Does what the voice statement does.
+- filename: A sound file, such as "Sounds/rin_01.ogg".
+- tag: Whose voice it is, if not that of who says the line.
+> $ voice("Sounds/rin_01.ogg")
+> r "Good morning."
+
+== function voice_sustain, voice_replay, voice_can_replay
+    voice_sustain()
+Lets the voice go on through the next line, plays it again, or tells whether there is one to play again.
+
+== function GetCharacterVolume
+    GetCharacterVolume(voice_tag)
+How loud one character's voice is, from 0 to 1.
+- voice_tag: The voice_tag the character is made with.
+
+== function renpy.get_translation_identifier
+    renpy.get_translation_identifier()
+The name of the line that is said, as config.auto_voice has it.
+
 == function renpy.has_label
     renpy.has_label(name)
 Whether the scripts have a label of this name.
@@ -1294,6 +1538,26 @@ Whether the scripts have a label of this name.
 Lets someone speak, from Python.
 - who: The character, or None for the narrator.
 - what: The words.
+
+== function renpy.NVLCharacter
+    renpy.NVLCharacter(name=None, kind=nvl)
+Makes a character whose lines fill a page over the whole screen. The same
+as Character(name, kind=nvl).
+- name: The name shown with a line.
+- kind: A character to take everything else from.
+> define rin = Character("Rin", kind=nvl)
+
+== function renpy.mode, renpy.get_mode
+    renpy.get_mode()
+How the story is told at the moment: "say", "menu", "nvl", "nvl_menu",
+"pause", "screen" and others. renpy.mode(name) sets it and tells
+the functions of config.mode_callbacks.
+- name: The new one.
+
+== function renpy.shown_window
+    renpy.shown_window()
+Says that a screen of the story shows a text box of its own, so that no
+empty one is shown while it waits.
 
 == function renpy.display_menu
     renpy.display_menu(items)
@@ -1394,6 +1658,43 @@ Functions called when a save was loaded, before the story goes on.
 >         renpy.notify("Welcome back.")
 > define config.after_load_callbacks += [loaded]
 
+== value config.main_menu_music, config.game_menu_music
+    define config.main_menu_music = "file"
+The music of the main menu, or of the menu that opens over the game. The game's own comes back with the game.
+> define config.main_menu_music = "Sounds/theme.ogg"
+
+== value config.auto_voice
+    define config.auto_voice = "voice/{id}.ogg"
+Finds the voice of each line by the line's name, so that no voice statement is needed. The name is the one after id, or the one Ren'Py gives the line, such as start_4e73b00f. A line without a file has no voice.
+- id: The line's name. A function in place of the text gets it and gives the file.
+> define config.auto_voice = "voice/{id}.ogg"
+
+== value config.voice_filename_format
+    define config.voice_filename_format = "voice/{filename}.ogg"
+Makes the file of a voice statement from what it says.
+- filename: What the voice statement says.
+> define config.voice_filename_format = "voice/{filename}.ogg"
+
+== value config.voice_callbacks
+    define config.voice_callbacks += [function]
+Functions called when a voice starts and ends.
+- event: "play" or "stop".
+- info: The voice, with filename and tag.
+> init python:
+>     def quieter(event, info, **kwargs):
+>         renpy.music.set_volume(0.4 if event == "play" else 1.0, 0.3)
+> define config.voice_callbacks += [quieter]
+
+== value config.afm_voice_delay
+    define config.afm_voice_delay = seconds
+Seconds the game waits after a voice before it goes on by itself.
+> define config.afm_voice_delay = 1.0
+
+== value config.fadeout_audio
+    define config.fadeout_audio = seconds
+Seconds that music and sounds take to end where fadeout is not given.
+> define config.fadeout_audio = 0.5
+
 == value config.before_load_callbacks
     define config.before_load_callbacks += [function]
 Functions called before a save is loaded.
@@ -1482,6 +1783,15 @@ Functions told how each line appears. The first name is for characters with no c
 Functions called with each line that is added to the history.
 - entry: The line, with who and what. What is set on it is kept.
 
+== value config.nointeract_callbacks
+    define config.nointeract_callbacks += [function]
+Functions called when a line is said that does not wait for the player, such as the question of a menu.
+
+== value config.voice_tag_callback
+    define config.voice_tag_callback = function
+Called with the voice_tag of who speaks, in place of Ren'Py's own that gives the voice its tag.
+- voice_tag: The one the character is made with, or None.
+
 == value config.say_arguments_callback
     define config.say_arguments_callback = function
 A function that can change how each line is said. It gives the arguments back.
@@ -1514,16 +1824,206 @@ The player's settings, such as preferences.text_cps.
     extend "words"
 Goes on with the line before, in the same box.
 
-== value dissolve, fade, pixellate, move, ease, zoomin, zoomout, zoominout, vpunch, hpunch, blinds, squares, moveinright, moveinleft, moveintop, moveinbottom, moveoutright, moveoutleft, moveouttop, moveoutbottom, easeinright, easeinleft, easeintop, easeinbottom, easeoutright, easeoutleft, easeouttop, easeoutbottom, wipeleft, wiperight, wipeup, wipedown, slideleft, slideright, slideup, slidedown
+== value dissolve
     with dissolve
-A transition: how one picture changes into the next.
-! The change shows at once for now.
+The new picture comes through the old one, in half a second. Dissolve(seconds) is one of another length.
 > scene school yard with dissolve
 
-== type Dissolve, Fade, Pixellate, ImageDissolve, MoveTransition, CropMove, PushMove, ComposeTransition
-    Dissolve(seconds)
-Makes a transition of its own length.
-! The change shows at once for now.
+== value fade
+    with fade
+The picture goes to black and comes back as the new one, in a second. Fade(0.3, 0.2, 0.8) is one of other lengths.
+> scene school yard with fade
+
+== value pixellate
+    with pixellate
+The old picture breaks into squares, which become the new one.
+
+== value blinds, squares
+    with blinds
+The new picture comes in strips, as through blinds, or in small squares.
+
+== value wipeleft, wiperight, wipeup, wipedown
+    with wipeleft
+An edge goes over the screen that way, with the new picture behind it.
+
+== value slideleft, slideright, slideup, slidedown, slideawayleft, slideawayright, slideawayup, slideawaydown
+    with slideleft
+The new picture slides in that way over the old one. With away, the old one slides off the new one.
+
+== value pushleft, pushright, pushup, pushdown
+    with pushleft
+The new picture pushes the old one out that way.
+
+== value irisout, irisin
+    with irisout
+The new picture opens from the middle of the screen, or the old one closes to it.
+
+== value vpunch, hpunch
+    with vpunch
+Shakes the picture for a moment, up and down or from side to side.
+> "It hits the wall." with vpunch
+
+== value move, ease, zoomin, zoomout, zoominout, moveinright, moveinleft, moveintop, moveinbottom, moveoutright, moveoutleft, moveouttop, moveoutbottom, easeinright, easeinleft, easeintop, easeinbottom, easeoutright, easeoutleft, easeouttop, easeoutbottom
+    with move
+Moves the pictures that changed to their new places, or in from a side, or out to one. The 3D scene changes at once.
+> show rin smile at left with move
+
+== type Dissolve
+    Dissolve(seconds, time_warp=function)
+A dissolve of its own length.
+- seconds: How long it takes.
+- time_warp: How the time passes: _warper.ease starts and ends slowly.
+> scene school yard with Dissolve(2.0)
+
+== type Fade
+    Fade(out_time, hold_time, in_time, color="#000")
+A fade of its own lengths, through a colour.
+- out_time: Seconds until only the colour shows.
+- hold_time: Seconds it stays so.
+- in_time: Seconds until the new picture shows.
+- color: The colour between the two.
+> scene school yard with Fade(0.3, 0.2, 0.8, color="#fff")
+
+== type Pixellate
+    Pixellate(seconds, steps)
+A pixellate of its own length.
+- seconds: How long it takes.
+- steps: How often the squares double their size.
+
+== type ImageDissolve
+    ImageDissolve(picture, seconds, ramplen=8, reverse=False)
+A dissolve in the shape of a picture: the new one comes first where that is white, and last where it is black.
+- picture: A picture file in shades of grey.
+- seconds: How long it takes.
+- ramplen: How soft the edge is, from 1 to 256.
+- reverse: True to begin where it is black.
+> define spiral = ImageDissolve("spiral.png", 1.0, 32)
+
+== type CropMove
+    CropMove(seconds, mode)
+A wipe, slide or iris of its own length.
+- seconds: How long it takes.
+- mode: Its name in quotes, such as "wipeleft", "slideup", "slideawaydown" or "irisout".
+> scene school yard with CropMove(2.0, "irisout")
+
+== type PushMove
+    PushMove(seconds, mode)
+A push of its own length.
+- seconds: How long it takes.
+- mode: "pushleft", "pushright", "pushup" or "pushdown".
+
+== type MultipleTransition
+    MultipleTransition([False, transition, picture, transition, True])
+Shows pictures one after the other, with a transition between each.
+- transition: The one between the two beside it.
+- picture: A picture file or a colour. False is the old picture and True the new one.
+> define flash = MultipleTransition([False, Dissolve(0.1), "#fff", Dissolve(0.6), True])
+
+== type ComposeTransition
+    ComposeTransition(transition, before=None, after=None)
+Puts transitions together: before changes the old picture and after the new one, while transition goes from one to the other.
+
+== type MoveTransition
+    MoveTransition(seconds, enter=None, leave=None, time_warp=function)
+Moves the pictures that changed to their new places.
+- seconds: How long it takes.
+- enter: The transform a new picture comes from, such as offscreenleft.
+- leave: The transform one that is gone goes to.
+- time_warp: How the time passes.
+> define slow_move = MoveTransition(2.0, enter=offscreenright)
+
+== value left, right, center, truecenter, top, topleft, topright, offscreenleft, offscreenright, reset, default
+    at left
+Where a picture stands. left, right and center are at the bottom of the screen, truecenter is in the middle. reset puts everything back, and default is where a picture is that has no place.
+> show rin smile at right
+
+== value nvl, adv
+    kind=nvl
+How a character's lines show: adv in the text box, nvl on a page that fills with lines.
+> define n = Character(kind=nvl)
+
+== type SnowBlossom
+    SnowBlossom(picture, count=10, border=50, xspeed=(20, 50), yspeed=(100, 200), start=0, fast=False, horizontal=False)
+Many of one picture that fall: snow, petals or rain.
+- picture: The picture of one.
+- count: How many there are.
+- border: Pixels past the edge where they start and end.
+- xspeed: Pixels a second to the side. Two numbers give each its own between them.
+- yspeed: Pixels a second down. Below zero they rise.
+- start: Seconds in which they start, one after the other.
+- fast: True when they are all there from the start.
+- horizontal: True when they come from the sides.
+> image petals = SnowBlossom("petal", count=30, fast=True)
+
+== type ParameterizedText
+    ParameterizedText(style="default", properties ...)
+A picture that shows the words after its name. text is one that is there already.
+> show text "Three years later" at truecenter
+
+== function renpy.show, renpy.hide, renpy.scene, renpy.image, renpy.copy_images
+    renpy.show(name, at_list=[], layer=None, what=None, zorder=None, tag=None, behind=[])
+Shows a picture, from Python. renpy.hide takes one away, renpy.scene clears a layer, and renpy.image gives a picture a name before the story starts.
+- name: The picture's name in quotes.
+- at_list: Transforms in a list.
+- what: What to show under this name.
+> $ renpy.show("rin smile", at_list=[left])
+
+== function renpy.showing, renpy.get_showing_tags, renpy.get_attributes, renpy.get_at_list, renpy.set_tag_attributes, renpy.get_zorder_list, renpy.change_zorder
+    renpy.showing(name, layer=None)
+Tells about the pictures that show: whether one does, their names, the other words of their names, their transforms and their order.
+
+== function renpy.has_image, renpy.list_images, renpy.can_show, renpy.get_available_image_tags, renpy.get_available_image_attributes, renpy.get_registered_image
+    renpy.has_image(name, exact=False)
+Tells which pictures there are.
+
+== function renpy.show_layer_at, renpy.layer_at_list, renpy.add_layer
+    renpy.show_layer_at(transforms, layer="master", reset=True)
+Does what show layer does, from Python. renpy.add_layer makes a layer before the story starts.
+
+== function renpy.displayable
+    renpy.displayable(value)
+Makes a picture of a name, a file, a colour or a picture.
+
+== function renpy.atl_warper
+    @renpy.atl_warper
+Makes a function a word for movements, beside linear and ease. It takes how far the time is, from 0 to 1, and gives how far the movement is.
+> python early:
+>     @renpy.atl_warper
+>     def jumpy(t):
+>         return 0.0 if t < 0.5 else 1.0
+
+== function renpy.transition
+    renpy.transition(transition, layer=None)
+Shows what comes next with a transition, without waiting for it.
+- transition: The transition, or None to take back the last one.
+- layer: "master" for the scene alone, "screens" for the screens alone. Without it, everything.
+> $ renpy.transition(dissolve, "master")
+
+== function renpy.with_statement
+    renpy.with_statement(transition)
+Does what the statement with does, and gives True if the player ended it early.
+
+== function renpy.get_transition, renpy.get_ongoing_transition
+    renpy.get_transition(layer=None)
+The transition the next change shows with, or the one that runs now, or None.
+
+== value config.enter_transition, config.exit_transition, config.intra_transition
+    define config.enter_transition = transition
+What the game menu opens with, closes with, and changes its page with. None shows it at once.
+> define config.enter_transition = Dissolve(0.4)
+
+== value config.main_game_transition, config.game_main_transition, config.end_splash_transition, config.end_game_transition, config.after_load_transition
+    define config.end_game_transition = transition
+What a menu opens with from the main menu, what the main menu shows with after a game is left, after the splash screen and after the story ends, and what a loaded game shows with.
+> define config.end_game_transition = Fade(1.0, 0.5, 1.0)
+
+== value config.enter_yesno_transition, config.exit_yesno_transition
+    define config.enter_yesno_transition = transition
+What a question, such as whether to quit, comes and goes with.
+
+== value config.with_callback
+    define config.with_callback = function
+A function that can change the transition of each with statement. It gets it and the one of the statement it belongs to, and gives a transition back.
 
 == value renkatsu
     renkatsu.name(...)

@@ -453,7 +453,7 @@ fn the_lines_are_read_without_playing() {
 fn an_editor_knows_the_statements() {
     use rk_script::{complete, highlight, index, topic, About, Gives, Names, Registry, Space, Token, World};
     let files = [("Story/script.rks", STORY), ("Scripts/quests.py", QUESTS)];
-    let script = rk_script::Script::load(files, &Registry::renkatsu());
+    let script = common::load(files);
     let registry = Registry::renkatsu().with_own(&script.own);
 
     // A label that one of them may make is not told as missing.
