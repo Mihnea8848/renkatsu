@@ -245,7 +245,7 @@ fn lint_checks_markers_waited_for() {
 
 #[test]
 fn lint_finds_sounds_as_the_game_does() {
-    let src = "label start:\n    play music \"Theme.ogg\"\n    play sound \"sounds/bell.WAV\"\n    play audio [\"theme.ogg\"]\n    play music theme\n    play music \"<loop 2>theme.ogg\"\n    play ambience \"owl\"\n    play audio \"nothing.ogg\"\n    play music \"bel.wav\"\n    queue music \"theme.mp3\"\n    voice \"line.ogg\"\n";
+    let src = "label start:\n    play music \"Theme.ogg\"\n    play sound \"sounds/bell.WAV\"\n    play audio [\"theme.ogg\"]\n    play music theme\n    play music \"<loop 2>theme.ogg\"\n    play ambience \"owl\"\n    play audio \"nothing.ogg\"\n    play music \"bel.wav\"\n    queue music \"theme.m4a\"\n    voice \"line.ogg\"\n";
     let names = ProjectNames {
         sounds: Some(["Sounds/theme.ogg", "Sounds/bell.wav"].map(str::to_owned).into()),
         ..Default::default()
@@ -255,7 +255,7 @@ fn lint_finds_sounds_as_the_game_does() {
         [
             "8: The project has no sound file 'nothing.ogg'.",
             "9: The project has no sound file 'bel.wav'.",
-            "10: The game plays Ogg Vorbis and WAV files, not .mp3 files.",
+            "10: The game does not play .m4a files. Save it as Opus, Ogg Vorbis, MP3, FLAC or WAV.",
             "11: The project has no sound file 'line.ogg'.",
         ]
     );

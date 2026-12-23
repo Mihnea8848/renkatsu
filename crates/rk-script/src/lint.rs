@@ -242,11 +242,11 @@ fn check_sounds(p: &Value, sounds: &BTreeSet<String>) -> Vec<Missing> {
         let s = s.to_lowercase();
         s == lower || ["sounds/", "audio/"].iter().any(|f| s.strip_prefix(f) == Some(&lower))
     };
-    if let Some(kind) = [".mp3", ".opus", ".flac", ".m4a"].iter().find(|e| lower.ends_with(**e)) {
+    if let Some(kind) = [".m4a", ".aac", ".wma"].iter().find(|e| lower.ends_with(**e)) {
         return vec![Missing {
             span: inside(e),
             ..Missing::new(
-                format!("The game plays Ogg Vorbis and WAV files, not {kind} files."),
+                format!("The game does not play {kind} files. Save it as Opus, Ogg Vorbis, MP3, FLAC or WAV."),
                 file,
                 None::<&String>,
             )

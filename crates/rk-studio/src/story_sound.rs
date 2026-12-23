@@ -326,12 +326,7 @@ fn read(path: &Path, file: &str) -> Result<Sound, String> {
         return Err(format!("The project has no sound file '{file}'."));
     }
     let bytes = std::fs::read(path).map_err(|e| format!("The sound {file} could not be read: {e}"))?;
-    if !bytes.starts_with(b"OggS") && !bytes.starts_with(b"RIFF") {
-        return Err(format!(
-            "The sound {file} can not be played: save it as Ogg Vorbis or WAV."
-        ));
-    }
-    Sound::open(&bytes).map_err(|e| format!("The sound {file} could not be read: {e}"))
+    Sound::open(&bytes).map_err(|e| format!("The sound {file} can not be played: {e}."))
 }
 
 #[cfg(test)]
@@ -539,7 +534,7 @@ mod tests {
             wrong,
             [
                 "The project has no sound file 'none.wav'.",
-                "The sound song.mp3 can not be played: save it as Ogg Vorbis or WAV.",
+                "The sound song.mp3 can not be played: save it as Opus, Ogg Vorbis, MP3, FLAC or WAV.",
             ]
         );
         assert_eq!(rig.play(0.5), 0.5, "the one that is there plays");

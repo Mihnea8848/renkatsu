@@ -281,7 +281,7 @@ Starts music, or a sound on another channel. Music goes on until it is stopped o
 - if_changed: Goes on when the same file plays already.
 - volume: How loud, from 0 to 1.
 - channel: The channel to play on.
-! Files are Ogg Vorbis or WAV.
+! Files are Opus, Ogg Vorbis, MP3, MP2, FLAC or WAV.
 > play music "Sounds/theme.ogg" fadein 1.0
 
 == statement play sound
@@ -292,7 +292,7 @@ Plays a sound once, over the music.
 - fadeout: Seconds the one before takes to end.
 - loop: Starts again at the end.
 - volume: How loud, from 0 to 1.
-! Files are Ogg Vorbis or WAV.
+! Files are Opus, Ogg Vorbis, MP3, MP2, FLAC or WAV.
 > play sound "Sounds/bell.ogg"
 
 == statement queue music, queue sound, queue

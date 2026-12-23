@@ -2,17 +2,15 @@
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
 //! A sound file kept as it is and decoded while it plays, so that a long
-//! song starts at once and takes little memory. Only Ogg Vorbis is worth
-//! that; the others are decoded whole.
+//! song starts at once and takes little memory: Ogg Vorbis, Opus, MP3 and
+//! FLAC. The others are decoded whole.
 
+use std::io::Cursor;
 use std::sync::Arc;
 
-use lewton::audio::{get_decoded_sample_count, read_audio_packet_generic, PreviousWindowRight};
-use lewton::header::{IdentHeader, SetupHeader};
-use lewton::samples::InterleavedSamples;
-
 use crate::clip::Decoded;
-use crate::Result;
+use crate::packets::{self, Packets, State};
+use crate::{format, Result};
 
 /// Frames kept before the one asked for last, for the interpolation.
 const BEHIND: i64 = 4;
@@ -27,52 +25,77 @@ pub struct Sound {
 enum Kind {
     Silence,
     Whole(Arc<[f32]>),
-    Ogg(Box<Ogg>),
+    Packets(Box<Packets>),
+    Mp3(Arc<[u8]>),
 }
 
-pub(crate) struct Ogg {
-    pub ident: IdentHeader,
-    pub setup: SetupHeader,
-    /// The audio packets.
-    pub packets: Vec<Vec<u8>>,
-    /// The first frame each packet gives, and the end.
-    starts: Vec<i64>,
+type Mp3 = nanomp3::Reader<Cursor<Arc<[u8]>>>;
+
+/// How a sound file is written, by its first bytes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Format {
+    Wav,
+    Ogg,
+    Flac,
+    Mp3,
+    Bank,
 }
 
-impl Ogg {
-    pub fn new(ident: IdentHeader, setup: SetupHeader, packets: Vec<Vec<u8>>) -> Ogg {
-        let mut starts = vec![0];
-        for (i, packet) in packets.iter().enumerate() {
-            // The first only begins the overlap.
-            let frames = match i {
-                0 => 0,
-                _ => get_decoded_sample_count(&ident, &setup, packet).unwrap_or(0),
-            };
-            starts.push(starts[i] + frames as i64);
-        }
-        Ogg {
-            ident,
-            setup,
-            packets,
-            starts,
-        }
+impl Format {
+    pub fn of(bytes: &[u8]) -> Option<Format> {
+        let inside = &bytes[packets::id3_len(bytes)..];
+        Some(match bytes {
+            _ if bytes.starts_with(b"RIFF") => Format::Wav,
+            _ if bytes.starts_with(b"OggS") => Format::Ogg,
+            _ if bytes.starts_with(b"FSB5") => Format::Bank,
+            _ if inside.starts_with(b"fLaC") => Format::Flac,
+            _ if nanomp3::detect(bytes) => Format::Mp3,
+            _ => return None,
+        })
     }
 }
 
 impl Sound {
-    /// Reads a sound file: Ogg Vorbis, WAV, or an FSB5 bank.
+    /// Reads a sound file: Ogg Vorbis, Opus, MP3, MP2, FLAC, WAV, or an
+    /// FSB5 bank.
     pub fn open(bytes: &[u8]) -> Result<Sound> {
-        if bytes.starts_with(b"OggS") {
-            let (ogg, frames) = crate::vorbis::open_ogg(bytes)?;
-            let end = *ogg.starts.last().unwrap();
-            return Ok(Sound {
-                rate: ogg.ident.audio_sample_rate,
-                channels: ogg.ident.audio_channels as usize,
-                frames: frames.map_or(end, |f| end.min(f as i64)),
-                kind: Kind::Ogg(Box::new(ogg)),
-            });
+        let packets = match Format::of(bytes) {
+            Some(Format::Ogg) => packets::open_ogg(bytes)?,
+            Some(Format::Flac) => packets::open_flac(bytes)?,
+            Some(Format::Mp3) => return Sound::open_mp3(bytes),
+            Some(Format::Wav | Format::Bank) => return Ok(crate::decode(bytes)?.into()),
+            None => return Err(format("save it as Opus, Ogg Vorbis, MP3, FLAC or WAV")),
+        };
+        Ok(Sound {
+            rate: packets.rate,
+            channels: packets.channels,
+            frames: packets.frames,
+            kind: Kind::Packets(Box::new(packets)),
+        })
+    }
+
+    fn open_mp3(bytes: &[u8]) -> Result<Sound> {
+        let bytes: Arc<[u8]> = bytes.into();
+        let mp3 = Mp3::new(Cursor::new(bytes.clone())).map_err(|e| format(format!("MP3: {e}")))?;
+        let channels = mp3.channels().ok_or_else(|| format("MP3: it has no sound"))?;
+        Ok(Sound {
+            rate: mp3.sample_rate(),
+            channels: channels as usize,
+            frames: mp3.total_samples().unwrap_or(0) as i64,
+            kind: Kind::Mp3(bytes),
+        })
+    }
+
+    /// The whole of it, decoded.
+    pub(crate) fn decoded(self) -> Decoded {
+        let (rate, frames, channels) = (self.rate, self.frames, self.channels.min(2));
+        let mut reader = Reader::new(Arc::new(self));
+        let samples = (0..frames).flat_map(|k| reader.frame(k).into_iter().take(channels));
+        Decoded {
+            rate,
+            channels: channels as u16,
+            samples: samples.collect::<Vec<f32>>().into(),
         }
-        Ok(crate::decode(bytes)?.into())
     }
 
     pub fn silence(seconds: f64) -> Sound {
@@ -102,11 +125,8 @@ impl Sound {
         match &self.kind {
             Kind::Silence => 0,
             Kind::Whole(samples) => std::mem::size_of_val::<[f32]>(samples),
-            Kind::Ogg(ogg) => ogg
-                .packets
-                .iter()
-                .map(|p| p.len() + std::mem::size_of::<Vec<u8>>() + 8)
-                .sum(),
+            Kind::Packets(packets) => packets.bytes(),
+            Kind::Mp3(bytes) => bytes.len(),
         }
     }
 }
@@ -125,22 +145,37 @@ impl From<Decoded> for Sound {
 /// Reads the frames of a sound, best one after the other.
 pub struct Reader {
     sound: Arc<Sound>,
-    window: PreviousWindowRight,
-    /// The packet to decode next.
-    next: usize,
+    decoder: Decoder,
     /// Decoded frames, from the frame `first`.
     samples: Vec<f32>,
     first: i64,
 }
 
+enum Decoder {
+    None,
+    /// With the packet to decode next.
+    Packets(State, usize),
+    /// None once it can not be read.
+    Mp3(Option<Box<Mp3>>),
+}
+
 impl Reader {
     pub fn new(sound: Arc<Sound>) -> Reader {
+        let (decoder, first) = match &sound.kind {
+            Kind::Silence | Kind::Whole(_) => (Decoder::None, 0),
+            Kind::Packets(p) => (Decoder::Packets(p.state(), 0), p.starts[0]),
+            Kind::Mp3(bytes) => {
+                // Its length is known already.
+                let options = nanomp3::Options::default().skip_scan(true);
+                let mp3 = Mp3::with_options(Cursor::new(bytes.clone()), options);
+                (Decoder::Mp3(mp3.ok().map(Box::new)), 0)
+            }
+        };
         Reader {
             sound,
-            window: PreviousWindowRight::new(),
-            next: 0,
+            decoder,
             samples: Vec::new(),
-            first: 0,
+            first,
         }
     }
 
@@ -158,8 +193,12 @@ impl Reader {
         let (samples, at) = match &sound.kind {
             Kind::Silence => return [0.0; 2],
             Kind::Whole(samples) => (&samples[..], k as usize * channels),
-            Kind::Ogg(ogg) => {
-                self.reach(ogg, channels, k);
+            Kind::Packets(packets) => {
+                self.reach(packets, k);
+                (&self.samples[..], (k - self.first) as usize * channels)
+            }
+            Kind::Mp3(_) => {
+                self.reach_mp3(k);
                 (&self.samples[..], (k - self.first) as usize * channels)
             }
         };
@@ -170,42 +209,76 @@ impl Reader {
         }
     }
 
+    /// The frame after the decoded ones.
+    fn end(&self) -> i64 {
+        self.first + (self.samples.len() / self.sound.channels) as i64
+    }
+
+    /// Lets go of the frames well before `k`.
+    fn drop_before(&mut self, k: i64) {
+        let old = (k - BEHIND - self.first).clamp(0, self.end() - self.first);
+        self.samples.drain(..old as usize * self.sound.channels);
+        self.first += old;
+    }
+
     /// Decodes until the frame `k` is there.
-    fn reach(&mut self, ogg: &Ogg, channels: usize, k: i64) {
-        let end = self.first + (self.samples.len() / channels) as i64;
-        if (self.first..end).contains(&k) {
+    fn reach(&mut self, packets: &Packets, k: i64) {
+        if (self.first..self.end()).contains(&k) {
             return;
         }
-        let holds = ogg.starts.partition_point(|s| *s <= k).saturating_sub(1);
-        // Not among the next few: starts over from the packet before it.
-        if k < self.first || holds > self.next + 4 {
-            self.next = holds.saturating_sub(1);
-            self.window = PreviousWindowRight::new();
+        let holds = packets.starts.partition_point(|s| *s <= k).saturating_sub(1);
+        let Decoder::Packets(_, next) = self.decoder else {
+            return;
+        };
+        // Not among the next few: starts over from a little before it.
+        if k < self.first || holds > next + 4 {
+            self.decoder = Decoder::Packets(packets.state(), packets.lead(holds));
             self.samples.clear();
-            self.first = ogg.starts[holds];
+            self.first = packets.starts[holds];
         } else {
-            let old = (k - BEHIND - self.first).clamp(0, end - self.first);
-            self.samples.drain(..old as usize * channels);
-            self.first += old;
+            self.drop_before(k);
         }
-        while self.next <= holds && self.next < ogg.packets.len() {
-            let got = read_audio_packet_generic::<InterleavedSamples<f32>>(
-                &ogg.ident,
-                &ogg.setup,
-                &ogg.packets[self.next],
-                &mut self.window,
-            );
-            // The packet before the first wanted gives none.
-            if ogg.starts[self.next] >= self.first {
-                let frames = ogg.starts[self.next + 1] - ogg.starts[self.next];
-                let whole = self.samples.len() + frames as usize * channels;
-                if let Ok(got) = got {
-                    self.samples.extend_from_slice(&got.samples);
-                }
-                // A broken packet is silent.
-                self.samples.resize(whole, 0.0);
+        let Decoder::Packets(state, next) = &mut self.decoder else {
+            return;
+        };
+        while *next <= holds && *next < packets.len() {
+            let was = self.samples.len();
+            packets.decode(*next, state, &mut self.samples);
+            // Those before the first wanted only lead to it.
+            let wanted = packets.starts[*next] >= self.first;
+            let frames = packets.starts[*next + 1] - packets.starts[*next];
+            let whole = was + if wanted { frames as usize * packets.channels } else { 0 };
+            // A broken packet is silent.
+            self.samples.resize(whole, 0.0);
+            *next += 1;
+        }
+    }
+
+    fn reach_mp3(&mut self, k: i64) {
+        if (self.first..self.end()).contains(&k) {
+            return;
+        }
+        let far = k < self.first || k > self.end() + 5000;
+        match far {
+            true => {
+                self.samples.clear();
+                self.first = k;
             }
-            self.next += 1;
+            false => self.drop_before(k),
+        }
+        let channels = self.sound.channels;
+        let Decoder::Mp3(mp3) = &mut self.decoder else { return };
+        let mut wrong = far && mp3.as_mut().is_some_and(|m| m.seek(k as u64).is_err());
+        while !wrong && self.samples.len() as i64 <= (k - self.first) * channels as i64 {
+            match mp3.as_mut().map(|m| m.read_frame()) {
+                Some(Ok(Some(samples))) => self.samples.extend_from_slice(samples),
+                _ => wrong = true,
+            }
+        }
+        if wrong {
+            // Silent from here on.
+            let whole = (k - self.first + 1) as usize * channels;
+            self.samples.resize(whole.max(self.samples.len()), 0.0);
         }
     }
 }

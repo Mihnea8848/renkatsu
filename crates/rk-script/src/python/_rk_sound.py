@@ -17,7 +17,7 @@ import types
 
 import _rk_host
 
-EXTENSIONS = (".ogg", ".wav")
+EXTENSIONS = (".opus", ".ogg", ".mp3", ".mp2", ".flac", ".wav")
 
 # Where sounds are: the project's own folder, and `audio`, where a game made
 # with Ren'Py has them.

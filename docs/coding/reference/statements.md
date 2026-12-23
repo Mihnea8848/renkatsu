@@ -513,7 +513,7 @@ Starts music, or a sound on another channel. Music goes on until it is stopped o
 - `volume`: How loud, from 0 to 1.
 - `channel`: The channel to play on.
 
-> Files are Ogg Vorbis or WAV.
+> Files are Opus, Ogg Vorbis, MP3, MP2, FLAC or WAV.
 
 ```renpy
 play music "Sounds/theme.ogg" fadein 1.0
@@ -533,7 +533,7 @@ Plays a sound once, over the music.
 - `loop`: Starts again at the end.
 - `volume`: How loud, from 0 to 1.
 
-> Files are Ogg Vorbis or WAV.
+> Files are Opus, Ogg Vorbis, MP3, MP2, FLAC or WAV.
 
 ```renpy
 play sound "Sounds/bell.ogg"

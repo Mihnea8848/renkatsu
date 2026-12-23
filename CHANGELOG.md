@@ -18,7 +18,11 @@ A project's scripts are in a `Story` folder in Content now, where New script mak
 
 ### Music and sounds in a story
 
-`play`, `queue` and `stop` are heard in a game, with fades, loops, lists, volumes and parts of a file as in Ren'Py, on the music and sound channels, on `audio`, where sounds play over each other, and on channels a project adds with `renpy.music.register_channel`. A file is named by its path, by its name in the `Sounds` folder, or by that name alone, as in `play music theme`. Files are Ogg Vorbis or WAV. Music comes back when the player goes back or loads a save, goes on behind the game menu, and holds when the game is paused in the studio. `config.main_menu_music` and `config.game_menu_music` give the menus their own. The functions of `renpy.music` and `renpy.sound` and the actions `Play`, `Queue`, `Stop` and `PauseAudio` work too, and the player's volumes reach every channel.
+`play`, `queue` and `stop` are heard in a game, with fades, loops, lists, volumes and parts of a file as in Ren'Py, on the music and sound channels, on `audio`, where sounds play over each other, and on channels a project adds with `renpy.music.register_channel`. A file is named by its path, by its name in the `Sounds` folder, or by that name alone, as in `play music theme`. Music comes back when the player goes back or loads a save, goes on behind the game menu, and holds when the game is paused in the studio. `config.main_menu_music` and `config.game_menu_music` give the menus their own. The functions of `renpy.music` and `renpy.sound` and the actions `Play`, `Queue`, `Stop` and `PauseAudio` work too, and the player's volumes reach every channel.
+
+### More kinds of sound file
+
+Besides WAV and Ogg Vorbis, a project's sounds can be Opus, MP3, MP2 and FLAC files, in stories and on a scene's Timeline.
 
 ### Python files in a project
 

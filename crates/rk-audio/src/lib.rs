@@ -12,6 +12,7 @@ pub mod fsb5;
 pub mod mixer;
 pub mod ogg;
 pub mod output;
+mod packets;
 pub mod sound;
 pub mod stretch;
 pub mod vorbis;
