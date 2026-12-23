@@ -20,6 +20,10 @@
 //! - A say statement calls its character, `e("...")`, so statements and
 //!   Python end in the same place; `[name]` in the text is interpolated.
 
+mod own;
+
+pub use own::{read_statements, OwnProblem, OwnRead};
+
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
@@ -129,7 +133,8 @@ pub enum Event {
     /// game's screens show: the say or choice screen, and those the script
     /// showed. `again`: the interaction before goes on, after an action
     /// that did not end it. `advance`: it goes on by itself, unless the
-    /// player does something first.
+    /// player does something first. `follows`: the story wants to hear how
+    /// its line appears, with [`Reply::Shown`].
     Interact {
         at: StmtId,
         /// The file and the line of that statement.
@@ -143,6 +148,7 @@ pub enum Event {
         ui: Box<Ui>,
         again: bool,
         advance: Option<Advance>,
+        follows: bool,
     },
     /// The story went back. What was shown since is gone: the host shows
     /// the next interaction's `stage` at once, without blends or moves.
@@ -208,6 +214,13 @@ pub enum Reply {
     Act {
         action: usize,
         value: Option<String>,
+    },
+    /// How far the line shows, where the interaction `follows` it: part
+    /// `part` appears, or with `whole` all of it is there. `{w}` and `{p}`
+    /// end a part. The interaction comes again.
+    Shown {
+        part: usize,
+        whole: bool,
     },
     /// Goes back to the last checkpoint, as the player's rollback does.
     /// When there is nowhere to go, the same interaction comes again.
@@ -447,8 +460,6 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
     let renpy = py.import("renpy")?;
     let fixed = roll_forward.is_some() && renpy.getattr("in_fixed_rollback")?.call0()?.is_truthy()?;
     let mut transition = with_host(|h| h.transition.take())?;
-    let json: String = renpy.getattr("_stage_snapshot")?.call0()?.extract()?;
-    let stage = Box::new(Stage::from_json(&json).map_err(pyo3::exceptions::PyValueError::new_err)?);
     let mut again = false;
     let (kind, text) = match &interaction {
         Interaction::Say { what, .. } => ("say", what.as_str()),
@@ -460,6 +471,10 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
     };
     renpy.getattr("_begin_interaction")?.call1((kind,))?;
     loop {
+        renpy.getattr("_tell_interact")?.call1((again,))?;
+        let json: String = renpy.getattr("_stage_snapshot")?.call0()?.extract()?;
+        let stage = Box::new(Stage::from_json(&json).map_err(pyo3::exceptions::PyValueError::new_err)?);
+        let follows = kind == "say" && renpy.getattr("_follows_text")?.call0()?.is_truthy()?;
         // Before the screens, whose Skip button shows whether it is on.
         let advance: Option<(f64, bool, bool)> = renpy.getattr("_advance")?.call1((kind, text))?.extract()?;
         let advance = advance.map(|(seconds, skipping, clicks)| Advance {
@@ -481,10 +496,11 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
                 roll_forward: roll_forward.clone(),
                 fixed,
                 transition: transition.take(),
-                stage: stage.clone(),
+                stage,
                 ui,
                 again,
                 advance,
+                follows,
             };
             h.events.send(event).ok().map(|_| h.replies.clone())
         })?;
@@ -497,7 +513,7 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
             match py.detach(move || replies.lock().unwrap().recv()) {
                 Ok(Reply::Stop) | Err(_) => return Err(stop_error(py)),
                 Ok(Reply::Save) => {
-                    let save = make_save(py, None);
+                    let save = make_save(py, None).map_err(|e| format!("The game could not be saved: {e}"));
                     with_host(|h| {
                         let _ = h.events.send(Event::Saved(save));
                     })?;
@@ -507,6 +523,10 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
                         return Err(rollback_error(py));
                     }
                     // Nowhere to go back to: ask again.
+                    break;
+                }
+                Ok(Reply::Shown { part, whole }) => {
+                    renpy.getattr("_text_shown")?.call1((part, whole))?;
                     break;
                 }
                 Ok(Reply::RollForward) => match &roll_forward {
@@ -549,7 +569,7 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
 }
 
 /// A save of the story waiting on this thread.
-/// `info`: what the save tells of itself, as JSON.
+/// `info`: what the save tells of itself, as JSON. An error is the reason alone.
 fn make_save(py: Python<'_>, info: Option<String>) -> Result<Vec<u8>, String> {
     let renpy = py.import("renpy").map_err(|e| e.to_string())?;
     let info = match info {
@@ -558,14 +578,14 @@ fn make_save(py: Python<'_>, info: Option<String>) -> Result<Vec<u8>, String> {
             .getattr("_save_info")
             .and_then(|f| f.call0())
             .and_then(|i| i.extract())
-            .map_err(|e| format!("The game could not be saved: {e}"))?,
+            .map_err(|e| e.to_string())?,
     };
     let state: Vec<u8> = py
         .import("renpy")
         .and_then(|r| r.getattr("_save"))
         .and_then(|f| f.call0())
         .and_then(|b| b.extract())
-        .map_err(|e| format!("The game could not be saved: {e}"))?;
+        .map_err(|e| e.to_string())?;
     let (statement, line) = with_host(|h| {
         let line = h
             .script
@@ -589,6 +609,7 @@ fn make_save(py: Python<'_>, info: Option<String>) -> Result<Vec<u8>, String> {
 /// The `_rk_host` module: what `renpy` calls to reach the host.
 pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
     let module = PyModule::new(py, "_rk_host")?;
+    own::add_functions(&module)?;
     module.add(
         "say",
         PyCFunction::new_closure(py, Some(c"say"), None, |args: &Bound<'_, PyTuple>, _| -> PyResult<()> {
@@ -795,53 +816,19 @@ fn story_thread(
             return;
         }
     };
-    let mut runner = Runner {
-        script,
-        rt,
-        stack: Vec::new(),
-        defaults: Vec::new(),
-        styles: Vec::new(),
-        init_phase: false,
-        from: options.from,
-        from_line: options.from_line.clone(),
-        opening: options.opening,
-        failed: 0,
-    };
-    let persistent = options.persistent.as_ref().map(|p| p.to_string_lossy().into_owned());
-    let saves = options.saves.as_ref().map(|p| p.to_string_lossy().into_owned());
-    let scenes: Vec<String> = options.scenes.iter().cloned().collect();
-    let builtin = builtin_script();
-    let scripts: Vec<String> = [&runner.script.files, &builtin.files]
-        .into_iter()
-        .flatten()
-        .map(|f| f.source.to_string())
-        .collect();
-    let root = options.root.as_ref().map(|p| p.to_string_lossy().into_owned());
-    let (theme, accent, touch) = (options.theme.clone(), options.accent.clone(), options.small_touch);
-    let (speed, volumes) = (options.text_speed, options.volumes);
-    let (name, version) = (options.name.clone(), options.version.clone());
-    let fullscreen = options.window.then_some(options.fullscreen);
-    let printing = match options.print_to_stderr {
-        true => runner.renpy_call("_print_to_stderr", vec![]),
-        false => Ok(()),
-    };
-    let result = printing
-        .and_then(|()| runner.renpy_call("_load_persistent", vec![persistent]))
-        .and_then(|()| runner.renpy_call("_set_saves", vec![saves]))
-        .and_then(|()| runner.renpy_call_with("_set_scenes", |py| PyTuple::new(py, [scenes])))
-        .and_then(|()| runner.renpy_call_with("_set_scripts", |py| PyTuple::new(py, [scripts])))
-        .and_then(|()| {
-            runner.renpy_call_with("_setup", |py| {
-                (root, theme, accent, touch, speed, volumes, name, version, fullscreen).into_pyobject(py)
-            })
-        })
-        .and_then(|()| runner.builtin())
+    let mut runner = Runner::new(script, rt, &options);
+    let result = runner
+        .set_up(&options)
         .and_then(|()| runner.init())
         .and_then(|()| runner.styles())
+        .and_then(|()| runner.renpy_call("_tell_unheard", vec![]))
         .and_then(|()| match start {
             Start::New => runner.new_game(),
             Start::Load(save) => runner.load_game(save),
         });
+    if matches!(result, Err(PyError::Stop)) && matches!(runner.ending(), Some(Ending::Quit)) {
+        runner.renpy_call("_tell_quitting", vec![]).ok();
+    }
     // Persistent data is kept however the story ended.
     let saved = runner.renpy_call("save_persistent", vec![]);
     let result = result.and(saved);
@@ -873,6 +860,18 @@ fn story_thread(
 /// A call to return from.
 struct Frame {
     return_to: Option<NodeId>,
+    /// Whether the call itself was reached from elsewhere than the line
+    /// above, which is so again for where it returns to.
+    abnormal: bool,
+}
+
+impl Frame {
+    fn to(return_to: Option<NodeId>) -> Frame {
+        Frame {
+            return_to,
+            abnormal: false,
+        }
+    }
 }
 
 struct Runner {
@@ -889,8 +888,39 @@ struct Runner {
     from: Option<String>,
     from_line: Option<(String, u32)>,
     opening: Opening,
+    /// The statements the project adds.
+    own: own::Own,
     /// How many statements failed on the way to that line.
     failed: usize,
+    /// The next statement is reached from elsewhere than the line above it;
+    /// and whether the one that runs was.
+    abnormal: bool,
+    came_abnormally: bool,
+}
+
+/// What a statement is called where the story is told that it runs. The
+/// names are Ren'Py's.
+fn statement_name(kind: &NodeKind) -> String {
+    match kind {
+        NodeKind::Say { .. } => "say",
+        NodeKind::Menu { items, .. } if items.iter().any(|i| i.block.is_none()) => "menu-with-caption",
+        NodeKind::Menu { .. } => "menu",
+        NodeKind::Label { .. } => "label",
+        NodeKind::Python { .. } | NodeKind::EarlyPython { .. } => "python",
+        NodeKind::If { .. } => "if",
+        NodeKind::While { .. } => "while",
+        NodeKind::Jump { .. } => "jump",
+        NodeKind::Call { .. } => "call",
+        NodeKind::Return { .. } => "return",
+        NodeKind::Scene { .. } => "scene",
+        NodeKind::Show { .. } => "show",
+        NodeKind::ShowLayer { .. } | NodeKind::Camera { .. } => "show layer",
+        NodeKind::Hide { .. } => "hide",
+        NodeKind::With { .. } => "with",
+        NodeKind::User(user) => return user.name.join(" "),
+        _ => "pass",
+    }
+    .into()
 }
 
 fn failure_at(script: &Script, id: NodeId, message: String) -> PyError {
@@ -904,6 +934,59 @@ fn failure_at(script: &Script, id: NodeId, message: String) -> PyError {
 }
 
 impl Runner {
+    fn new(script: Arc<Script>, rt: PyRuntime, options: &StoryOptions) -> Runner {
+        Runner {
+            script,
+            rt,
+            stack: Vec::new(),
+            defaults: Vec::new(),
+            styles: Vec::new(),
+            init_phase: false,
+            from: options.from.clone(),
+            from_line: options.from_line.clone(),
+            opening: options.opening,
+            own: own::Own::default(),
+            failed: 0,
+            abnormal: true,
+            came_abnormally: true,
+        }
+    }
+
+    /// What comes before the story's own code: the project's folders and
+    /// settings, and the built-in screens.
+    fn set_up(&mut self, options: &StoryOptions) -> Result<(), PyError> {
+        let persistent = options.persistent.as_ref().map(|p| p.to_string_lossy().into_owned());
+        let saves = options.saves.as_ref().map(|p| p.to_string_lossy().into_owned());
+        let scenes: Vec<String> = options.scenes.iter().cloned().collect();
+        let builtin = builtin_script();
+        let scripts: Vec<String> = [&self.script.files, &builtin.files]
+            .into_iter()
+            .flatten()
+            .map(|f| f.source.to_string())
+            .collect();
+        let root = options.root.as_ref().map(|p| p.to_string_lossy().into_owned());
+        let (theme, accent, touch) = (options.theme.clone(), options.accent.clone(), options.small_touch);
+        let (speed, volumes) = (options.text_speed, options.volumes);
+        let (name, version) = (options.name.clone(), options.version.clone());
+        let fullscreen = options.window.then_some(options.fullscreen);
+        let printing = match options.print_to_stderr {
+            true => self.renpy_call("_print_to_stderr", vec![]),
+            false => Ok(()),
+        };
+        printing
+            .and_then(|()| self.renpy_call("_set_project", vec![root.clone()]))
+            .and_then(|()| self.renpy_call("_load_persistent", vec![persistent]))
+            .and_then(|()| self.renpy_call("_set_saves", vec![saves]))
+            .and_then(|()| self.renpy_call_with("_set_scenes", |py| PyTuple::new(py, [scenes])))
+            .and_then(|()| self.renpy_call_with("_set_scripts", |py| PyTuple::new(py, [scripts])))
+            .and_then(|()| {
+                self.renpy_call_with("_setup", |py| {
+                    (root, theme, accent, touch, speed, volumes, name, version, fullscreen).into_pyobject(py)
+                })
+            })
+            .and_then(|()| self.builtin())
+    }
+
     /// Runs Renkatsu's own `gui.rks` and `screens.rks`, before any script
     /// of the project's. The project's `define gui.x` statements run first,
     /// and again in their own turn, so that a colour made from
@@ -1007,29 +1090,57 @@ impl Runner {
         Ok(())
     }
 
-    fn init(&mut self) -> Result<(), PyError> {
+    /// Runs the code that adds statements.
+    fn early(&mut self) -> Result<(), PyError> {
         let script = self.script.clone();
-        let order = script.reading_order();
         self.init_phase = true;
-        for &id in &order {
+        self.expect_own()?;
+        for id in script.reading_order() {
             if let NodeKind::EarlyPython { code, hide, store } = &script.ast.get(id).kind {
                 self.rt.exec(code, *hide, store)?;
             }
         }
-        let mut inits: Vec<(i32, NodeId)> = order
-            .iter()
-            .filter_map(|&id| match &script.ast.get(id).kind {
-                NodeKind::Init { priority, block } => block.first().map(|first| (*priority, *first)),
-                _ => None,
-            })
-            .collect();
+        self.import_own()
+    }
+
+    fn init(&mut self) -> Result<(), PyError> {
+        self.early()?;
+        if let Some(d) = self.read_own(false)?.first() {
+            return Err(own::told(d));
+        }
+        self.inits()
+    }
+
+    /// Runs what the scripts have for init time.
+    fn inits(&mut self) -> Result<(), PyError> {
+        /// What runs at init time.
+        enum Task {
+            Block(NodeId),
+            Own(NodeId),
+        }
+        let script = self.script.clone();
+        let mut inits: Vec<(i32, Task)> = Vec::new();
+        for id in script.reading_order() {
+            if let NodeKind::Init { priority, block } = &script.ast.get(id).kind {
+                inits.extend(block.first().map(|first| (*priority, Task::Block(*first))));
+            }
+            let early = self.early_own().iter().filter(|(_, own)| *own == id);
+            inits.extend(early.map(|(priority, own)| (*priority, Task::Own(*own))));
+        }
         inits.sort_by_key(|i| i.0);
-        for (_, first) in inits {
+        for (_, task) in inits {
             self.stack.clear();
-            self.run(first)?;
+            match task {
+                Task::Block(first) => self.run(first)?,
+                Task::Own(id) => {
+                    self.call_own(id, "execute_init")?;
+                    self.defaults.push(id);
+                }
+            }
         }
         self.init_phase = false;
         self.stack.clear();
+        self.abnormal = true;
         Ok(())
     }
 
@@ -1039,6 +1150,7 @@ impl Runner {
         let script = self.script.clone();
         for &id in &self.defaults.clone() {
             let NodeKind::Default { store, name, expr } = &script.ast.get(id).kind else {
+                self.call_own(id, "execute_default")?;
                 continue;
             };
             self.rt.with(&expr.file, expr.line, |py| {
@@ -1057,7 +1169,7 @@ impl Runner {
                 Ok(())
             })?;
         }
-        Ok(())
+        self.renpy_call("_tell_list", vec![Some("after_default_callbacks".into())])
     }
 
     /// Goes on from a save.
@@ -1090,8 +1202,8 @@ impl Runner {
         self.stack = stack
             .iter()
             .filter_map(|r| match r {
-                Some(id) => script.node(&StmtId::new(id)).map(|n| Frame { return_to: Some(n) }),
-                None => Some(Frame { return_to: None }),
+                Some(id) => script.node(&StmtId::new(id)).map(|n| Frame::to(Some(n))),
+                None => Some(Frame::to(None)),
             })
             .collect();
         self.renpy_call("_stage_ensure", vec![])?;
@@ -1101,11 +1213,11 @@ impl Runner {
         .ok();
         self.defaults(false)?;
         self.renpy_call("_keep_preferences", vec![])?;
+        let told = self.tell("after_load_callbacks", current, Some(current))?;
+        let current = told.unwrap_or(current);
         let first = match script.label("after_load") {
             Some(after) => {
-                self.stack.push(Frame {
-                    return_to: Some(current),
-                });
+                self.stack.push(Frame::to(Some(current)));
                 self.renpy_call0("_push_dynamic", after)?;
                 after
             }
@@ -1132,6 +1244,14 @@ impl Runner {
             }));
         };
         self.renpy_call("_keep_preferences", vec![])?;
+        let depth = self.stack.len();
+        if let Some(to) = self.tell("start_callbacks", start, None)? {
+            let called = self.stack.len() > depth;
+            self.run(to)?;
+            if !called {
+                return Ok(());
+            }
+        }
         let opening = match from {
             Some(_) => return self.run(start),
             None => self.opening,
@@ -1140,7 +1260,7 @@ impl Runner {
         if let Opening::Story = opening {
             let first = match splash {
                 Some(splash) => {
-                    self.stack.push(Frame { return_to: Some(start) });
+                    self.stack.push(Frame::to(Some(start)));
                     self.renpy_call0("_push_dynamic", splash)?;
                     splash
                 }
@@ -1165,7 +1285,7 @@ impl Runner {
                 start
             }
             None => {
-                self.begin(start)?;
+                self.begin(start, false)?;
                 match self.renpy_call0("_main_menu", start) {
                     Ok(()) => start,
                     Err(PyError::Jump(label)) => self.lookup(&label, start)?,
@@ -1190,20 +1310,70 @@ impl Runner {
         };
         self.renpy_call("_keep_preferences", vec![])?;
         self.passing(true)?;
-        let passed = self.pass_to(to);
+        let passed = self.tell("start_callbacks", to, None).and_then(|told| {
+            // A label they call is passed, and one they jump to is not on
+            // the way to the line.
+            if let Some(called) = told.filter(|_| !self.stack.is_empty()) {
+                self.pass_call(called, 0)?;
+            }
+            self.pass_to(to)
+        });
         self.passing(false)?;
         passed?;
         // The first thing shown has the scene as it became.
         take_commands();
         let first = match script.label("after_warp") {
             Some(after) => {
-                self.stack.push(Frame { return_to: Some(to) });
+                self.stack.push(Frame::to(Some(to)));
                 self.renpy_call0("_push_dynamic", after)?;
                 after
             }
             None => to,
         };
         self.run(first)
+    }
+
+    /// Tells the story's functions that the game started or was loaded,
+    /// before the statement `at`. They may show things and go elsewhere, as
+    /// a statement does: gives where to, or None to go on. A label they call
+    /// returns to `back`.
+    fn tell(&mut self, name: &str, at: NodeId, back: Option<NodeId>) -> Result<Option<NodeId>, PyError> {
+        let hears = self.rt.with("", 0, |py| {
+            self.rt.renpy(py)?.getattr("_hears")?.call1((name,))?.is_truthy()
+        })?;
+        if !hears {
+            return Ok(None);
+        }
+        let place = self.script.ast.get(at).id.clone();
+        loop {
+            with_host(|h| h.at = place.clone()).ok();
+            self.begin(at, false)?;
+            match self.tell_list(name, at) {
+                Ok(()) => return Ok(None),
+                Err(PyError::Jump(label)) => {
+                    self.abnormal = true;
+                    return self.lookup(&label, at).map(Some);
+                }
+                Err(PyError::Call {
+                    label, args, kwargs, ..
+                }) => {
+                    let target = self.lookup(&label, at)?;
+                    self.call(target, back, Some((args, kwargs)), at)?;
+                    return Ok(Some(target));
+                }
+                Err(PyError::Rollback {
+                    checkpoints,
+                    force,
+                    greedy,
+                }) => {
+                    let to = self.rollback(checkpoints, force, greedy, at)?;
+                    if let Some(to) = to.filter(|to| *to != at) {
+                        return Ok(Some(to));
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
     }
 
     fn passing(&self, on: bool) -> Result<(), PyError> {
@@ -1282,10 +1452,14 @@ impl Runner {
     /// None after one that failed, which is told, or that ends something.
     fn pass(&mut self, at: NodeId) -> Result<Option<NodeId>, PyError> {
         with_host(|h| h.at = self.script.ast.get(at).id.clone()).ok();
-        self.begin(at)?;
-        match self.execute(at) {
+        self.came_abnormally = std::mem::take(&mut self.abnormal);
+        let begun = self.begin(at, true);
+        match begun.and_then(|()| self.execute(at)) {
             Ok(next) => Ok(next),
-            Err(PyError::Jump(label)) => Ok(self.script.label(&label)),
+            Err(PyError::Jump(label)) => {
+                self.abnormal = true;
+                Ok(self.script.label(&label))
+            }
             Err(PyError::Failure(e)) => {
                 // Enough to see what is missing.
                 self.failed += 1;
@@ -1301,7 +1475,7 @@ impl Runner {
 
     /// Runs a label to its return, before the story starts.
     fn part(&mut self, label: NodeId) -> Result<(), PyError> {
-        self.stack.push(Frame { return_to: None });
+        self.stack.push(Frame::to(None));
         self.renpy_call0("_push_dynamic", label)?;
         self.run(label)
     }
@@ -1382,6 +1556,15 @@ impl Runner {
         })
     }
 
+    /// Calls the functions of one of the lists of `config`.
+    fn tell_list(&self, name: &str, at: NodeId) -> Result<(), PyError> {
+        let loc = &self.script.ast.get(at).loc;
+        self.rt.with(&loc.file, loc.line, |py| {
+            self.rt.renpy(py)?.getattr("_tell_list")?.call1((name,))?;
+            Ok(())
+        })
+    }
+
     fn renpy_call0(&self, name: &str, at: NodeId) -> Result<(), PyError> {
         let loc = &self.script.ast.get(at).loc;
         self.rt.with(&loc.file, loc.line, |py| {
@@ -1406,22 +1589,27 @@ impl Runner {
                     h.at = node_id;
                 }
             });
-            if !self.init_phase {
-                self.begin(id)?;
-            }
-            next = match self.execute(id) {
+            let begun = match self.init_phase {
+                true => Ok(()),
+                false => self.begin(id, true),
+            };
+            self.came_abnormally = std::mem::take(&mut self.abnormal);
+            next = match begun.and_then(|()| self.execute(id)) {
                 Ok(n) => n,
-                Err(PyError::Jump(label)) => Some(self.lookup(&label, id)?),
+                Err(PyError::Jump(label)) => {
+                    self.abnormal = true;
+                    Some(self.lookup(&label, id)?)
+                }
                 Err(PyError::Call {
                     label,
                     args,
                     kwargs,
                     from_current,
                 }) => {
-                    let return_to = if from_current {
-                        Some(id)
-                    } else {
-                        self.script.ast.get(id).next
+                    let return_to = match &self.script.ast.get(id).kind {
+                        _ if from_current => Some(id),
+                        NodeKind::User(u) if matches!(u.parsed, Value::Own(_)) => self.own.goes_on,
+                        _ => self.script.ast.get(id).next,
                     };
                     let target = self.lookup(&label, id)?;
                     self.call(target, return_to, Some((args, kwargs)), id)?;
@@ -1439,6 +1627,7 @@ impl Runner {
                                 let _ = h.events.send(Event::RolledBack);
                             })
                             .ok();
+                            self.own_defaults()?;
                             Some(to)
                         }
                         // Nowhere to go back to: run the statement again.
@@ -1458,12 +1647,14 @@ impl Runner {
         (id(at), self.stack.iter().map(|f| f.return_to.map(id)).collect())
     }
 
-    /// Tells the rollback log a statement starts.
-    fn begin(&self, at: NodeId) -> Result<(), PyError> {
+    /// Tells the rollback log a statement starts, and with `told` the
+    /// story's functions too.
+    fn begin(&self, at: NodeId, told: bool) -> Result<(), PyError> {
         let state = self.state(at);
-        let loc = &self.script.ast.get(at).loc;
-        self.rt.with(&loc.file, loc.line, |py| {
-            self.rt.renpy(py)?.getattr("_begin")?.call1((state,))?;
+        let node = self.script.ast.get(at);
+        let name = told.then(|| statement_name(&node.kind));
+        self.rt.with(&node.loc.file, node.loc.line, |py| {
+            self.rt.renpy(py)?.getattr("_begin")?.call1((state, name))?;
             Ok(())
         })
     }
@@ -1488,11 +1679,10 @@ impl Runner {
         let current = node(&current)?;
         let mut frames = Vec::with_capacity(stack.len());
         for r in &stack {
-            frames.push(Frame {
-                return_to: r.as_deref().map(node).transpose()?,
-            });
+            frames.push(Frame::to(r.as_deref().map(node).transpose()?));
         }
         self.stack = frames;
+        self.abnormal = true;
         Ok(Some(current))
     }
 
@@ -1505,7 +1695,11 @@ impl Runner {
         arguments: Option<(Py<PyAny>, Py<PyAny>)>,
         at: NodeId,
     ) -> Result<(), PyError> {
-        self.stack.push(Frame { return_to });
+        self.stack.push(Frame {
+            return_to,
+            abnormal: self.came_abnormally,
+        });
+        self.abnormal = true;
         let loc = self.script.ast.get(at).loc.clone();
         self.rt.with(&loc.file, loc.line, |py| {
             self.rt.renpy(py)?.getattr("_push_dynamic")?.call0()?;
@@ -1582,7 +1776,7 @@ impl Runner {
     /// A parsed statement's value in Python, its expressions evaluated.
     fn value_to_py<'py>(&self, py: Python<'py>, value: &Value) -> PyResult<Bound<'py, PyAny>> {
         Ok(match value {
-            Value::None | Value::Arguments(_) => py.None().into_bound(py),
+            Value::None | Value::Arguments(_) | Value::Own(_) => py.None().into_bound(py),
             Value::Bool(b) => b.into_pyobject(py)?.to_owned().into_any(),
             Value::Text(t) => t.into_pyobject(py)?.into_any(),
             Value::Expr(e) => self.rt.eval_in(py, e)?,
@@ -1627,6 +1821,7 @@ impl Runner {
                         with_host(|h| h.transition = Some(with.text.trim().to_string())).ok();
                     }
                 }
+                let source = who.as_ref().map(|w| w.text.trim().to_owned());
                 self.rt.with(&loc.file, loc.line, |py| {
                     let who = match who {
                         Some(w) => self.rt.eval_in(py, w)?,
@@ -1640,7 +1835,8 @@ impl Runner {
                     if !kwargs.contains("interact")? {
                         kwargs.set_item("interact", *interact)?;
                     }
-                    let mut all = vec![who, what.into_pyobject(py)?.into_any()];
+                    let source = source.as_deref().into_pyobject(py)?;
+                    let mut all = vec![source, who, what.into_pyobject(py)?.into_any()];
                     all.extend(args.try_iter()?.collect::<PyResult<Vec<_>>>()?);
                     self.rt
                         .renpy(py)?
@@ -1648,15 +1844,18 @@ impl Runner {
                         .call1((attributes.clone(), temporary_attributes.clone()))?;
                     self.rt
                         .renpy(py)?
-                        .getattr("say")?
+                        .getattr("_say_statement")?
                         .call(PyTuple::new(py, all)?, Some(&kwargs))?;
                     Ok(())
                 })?;
                 Ok(next)
             }
             NodeKind::Python { code, hide, store } => {
-                self.rt.exec(code, *hide, store)?;
-                Ok(next)
+                let ran = self.rt.exec(code, *hide, store);
+                if !self.init_phase && !matches!(ran, Err(PyError::Failure(_))) {
+                    self.tell_list("python_callbacks", id)?;
+                }
+                ran.map(|()| next)
             }
             NodeKind::If { entries } => {
                 for (condition, block) in entries {
@@ -1677,7 +1876,7 @@ impl Runner {
                     Ok(next)
                 }
             }
-            NodeKind::Label { parameters, .. } => {
+            NodeKind::Label { name, parameters, .. } => {
                 let source = parameters.as_ref().map(signature_source);
                 self.rt.with(&loc.file, loc.line, |py| {
                     let code = match &source {
@@ -1691,10 +1890,12 @@ impl Runner {
                         )?,
                         None => py.None().into_bound(py),
                     };
-                    self.rt
-                        .renpy(py)?
-                        .getattr("_enter_label")?
-                        .call1((code, source.is_some()))?;
+                    self.rt.renpy(py)?.getattr("_enter_label")?.call1((
+                        code,
+                        source.is_some(),
+                        name,
+                        self.came_abnormally,
+                    ))?;
                     Ok(())
                 })?;
                 Ok(next)
@@ -1708,6 +1909,7 @@ impl Runner {
                     Some(e) => self.label_value(e, global_label)?,
                     None => target.clone(),
                 };
+                self.abnormal = true;
                 Ok(Some(self.lookup(&label, id)?))
             }
             NodeKind::Call {
@@ -1739,6 +1941,7 @@ impl Runner {
                 })?;
                 match self.stack.pop() {
                     Some(frame) => {
+                        self.abnormal = frame.abnormal;
                         self.renpy_call0("_pop_dynamic", id)?;
                         Ok(frame.return_to)
                     }
@@ -1775,6 +1978,11 @@ impl Runner {
                 if self.init_phase {
                     self.defaults.push(id);
                 }
+                Ok(next)
+            }
+            NodeKind::User(user) if matches!(user.parsed, Value::Own(_)) => self.execute_own(id, user),
+            NodeKind::Post { of, .. } => {
+                self.call_own(*of, "post_execute")?;
                 Ok(next)
             }
             NodeKind::User(user) => {
@@ -1845,6 +2053,11 @@ impl Runner {
                     })?;
                 }
                 self.command_with(id, "scene", json_value(values));
+                let layer = layer.unwrap_or_else(|| "master".into());
+                self.rt.with(&loc.file, loc.line, |py| {
+                    self.rt.renpy(py)?.getattr("_scene_ran")?.call1((layer,))?;
+                    Ok(())
+                })?;
                 Ok(next)
             }
             NodeKind::Hide { imspec } => {
@@ -1979,7 +2192,9 @@ impl Runner {
         let chosen: Option<usize> = self.rt.with(&loc.file, loc.line, |py| {
             let renpy = self.rt.renpy(py)?;
             if !narration.is_empty() {
-                renpy.getattr("say")?.call1((py.None(), narration.join("\n"), false))?;
+                renpy
+                    .getattr("_say_statement")?
+                    .call1((py.None(), py.None(), narration.join("\n"), false))?;
             }
             let menuset = match set {
                 Some(s) => self.rt.eval_in(py, s)?,

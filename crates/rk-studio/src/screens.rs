@@ -60,6 +60,8 @@ pub struct Screens {
     held: Option<Place>,
     /// How far the line that appears letter by letter is.
     reading: Option<Reading>,
+    /// What the story shows now was drawn, so its line is known.
+    drawn: bool,
     /// The skip key is held.
     skips: bool,
     /// What could not be shown, to tell once.
@@ -394,6 +396,7 @@ impl Screens {
     pub fn begin(&mut self) {
         self.focus = None;
         self.typed.clear();
+        self.drawn = false;
     }
 
     /// Shows the screens in `rect`, and gives what the player did.
@@ -451,6 +454,7 @@ impl Screens {
             }
         }
 
+        self.drawn = true;
         // What is no longer shown is forgotten, but not what the game menu
         // hides.
         if !shown.menu {
@@ -488,6 +492,14 @@ impl Screens {
     /// Whether the line on show is there whole.
     pub fn whole(&self) -> bool {
         self.reading.as_ref().is_none_or(Reading::whole)
+    }
+
+    /// How far the line shows: which of its parts, as `{w}` and `{p}` make
+    /// them, and whether all of that is there. None until it was drawn.
+    pub fn shows(&self) -> Option<(usize, bool)> {
+        let whole = (usize::MAX, true);
+        let far = |r: &Reading| (r.stop, r.letters >= r.end());
+        self.drawn.then(|| self.reading.as_ref().map_or(whole, far))
     }
 
     /// Whether the line changes no more until the player does something.
@@ -2677,6 +2689,7 @@ mod tests {
         let mut game = Game::new(vec![line("A line.", 1.0), mark]);
         game.frame(vec![]);
         assert!(!game.screens.whole() && !game.screens.still());
+        assert_eq!(game.screens.shows(), Some((0, false)));
         // The game menu hides it, and it is as far as it was after.
         let shown = std::mem::take(&mut game.shown.screens[0].children);
         game.shown.menu = true;
@@ -2689,6 +2702,9 @@ mod tests {
         game.shown.screens[0].children.clear();
         game.frame(vec![]);
         assert!(game.screens.reading.is_none());
+        assert_eq!(game.screens.shows(), Some((usize::MAX, true)));
+        game.screens.begin();
+        assert_eq!(game.screens.shows(), None);
     }
 
     #[test]

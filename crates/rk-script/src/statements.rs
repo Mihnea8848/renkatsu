@@ -15,14 +15,15 @@
 //! way, in `renpy/common`; they are here with parsers ported from those
 //! files. Renkatsu's statements go through the same table.
 //!
-//! Only parsing is here so far. Running, lint and prediction come with the
-//! runtime.
+//! Only parsing is here. A project's own statements are found by own.rs,
+//! and run by runtime/own.rs.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::ast::{Loc, Value};
 use crate::lexer::Lexer;
+use crate::own::OwnStatement;
 use crate::parser::{self, PResult, Parsed, Parser};
 
 /// What a creator-defined statement does with the lines under it, as
@@ -131,6 +132,8 @@ impl Trie {
 #[derive(Clone, Default)]
 pub struct Registry {
     trie: Trie,
+    own: Arc<[OwnStatement]>,
+    python: bool,
 }
 
 impl Registry {
@@ -150,6 +153,28 @@ impl Registry {
         r
     }
 
+    /// For a text that is Python alone, which has no statements of scripts.
+    pub fn python() -> &'static Registry {
+        static PYTHON: OnceLock<Registry> = OnceLock::new();
+        PYTHON.get_or_init(|| Registry {
+            python: true,
+            ..Registry::default()
+        })
+    }
+
+    pub fn is_python(&self) -> bool {
+        self.python
+    }
+
+    /// What a file of a project is read with: these, unless it is Python.
+    pub fn of(&self, file: &str) -> &Registry {
+        if crate::is_python(file) {
+            Registry::python()
+        } else {
+            self
+        }
+    }
+
     /// Adds a statement built into the parser.
     pub fn add_builtin(&mut self, name: &str, f: BuiltinFn) {
         let words: Vec<&str> = name.split_whitespace().collect();
@@ -162,6 +187,35 @@ impl Registry {
         let name = def.name.clone();
         let words: Vec<&str> = name.split_whitespace().collect();
         self.trie.add(&words, Entry::User(Arc::new(def)));
+    }
+
+    /// These statements and a project's own.
+    pub fn with_own(&self, own: &[OwnStatement]) -> Registry {
+        let mut registry = self.clone();
+        own.iter().for_each(|o| registry.register(o.def()));
+        registry.own = own.into();
+        registry
+    }
+
+    /// The statements of the project's own.
+    pub fn own(&self) -> &[OwnStatement] {
+        &self.own
+    }
+
+    /// The project's own statement of these words. Of several, the last one
+    /// holds.
+    pub fn own_named(&self, name: &str) -> Option<&OwnStatement> {
+        self.own.iter().rev().find(|o| o.name == name)
+    }
+
+    /// The project's own statement that a line starts with.
+    pub(crate) fn own_at(&self, line: &str) -> Option<&OwnStatement> {
+        if self.own.is_empty() {
+            return None;
+        }
+        let words = line.trim_start().split(|c: char| c.is_whitespace() || c == ':');
+        let words: Vec<&str> = words.filter(|w| !w.is_empty()).take(4).collect();
+        self.own_named(&words[..self.statement_words(&words)].join(" "))
     }
 
     /// The names of all statements, one with several words with spaces.

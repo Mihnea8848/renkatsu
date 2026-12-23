@@ -39,97 +39,24 @@ blocks under a line are indented by four spaces.
 The first play of a project asks whether to trust it, because a story can
 run code on your computer.
 
-## Characters
+## Go on from here
 
-An `actor` block names a character of the project, with the looks the
-story can ask for:
-
-```renpy
-define r = Character("Rin", image="rin")
-
-actor rin:
-    card "Characters/Rin.png"
-    expression happy = face(eyes=1, mouth=1)
-    expression shy = face(eyes=3, mouth=6, blush=0.8)
-    outfit sport = 2
-    pose sit = "Sit"
-
-label start:
-    show rin happy
-    r "Hello."
-    r shy "Do I look all right?"
-    show rin sport at spot("Door")
-    hide rin
-    return
-```
-
-If the scene holds a character with the actor's name, the story uses that
-one. Otherwise `show` adds the character from its card. `spot` takes the
-name of a flag or an object of the scene. With `image="rin"`, a look can
-be written in the line that is said.
-
-## Scenes
-
-`scene` opens a scene of the project by its file's name in small letters.
-The scenes, cameras, lights, doors and markers have the names you gave
-them in the studio:
-
-```renpy
-label gate:
-    scene school yard
-    shot "Close up" move 1.5 ease
-    light "Lamp" intensity 0.5 over 1.0
-    door "Hall door" open
-    timeline play "enter" to "greet" wait
-    "She waves."
-    return
-```
-
-| Statement | What it does |
-|---|---|
-| `clothes rin top off` | Puts a piece of clothing on, half on or off |
-| `pose rin "Sit" blend 0.3` | Puts a character in a pose of the project |
-| `animate rin "Wave" loop` | Plays an animation of the project |
-| `face rin eyes 3 blush 0.5` | Changes single values of a face |
-| `look rin at camera` | Turns the eyes and the neck |
-| `shot "Front"` | Shows the scene from one of its cameras |
-| `light "Lamp" off` | Changes a light |
-| `door "Hall door" open` | Opens or closes a door of the map |
-| `prop "Vase" hide` | Shows, hides or moves an item |
-| `map time evening` | Changes the time of day of the map |
-| `timeline play "enter" wait` | Plays the Timeline between two markers |
-
-## Variables and Python
-
-`default` gives a variable its first value, and `$` runs a line of Python.
-Saves keep the variables, and going back in the story takes changes back.
-
-```renpy
-default points = 0
-
-init python:
-    def praise(name, times=2):
-        return ", ".join([name] * times) + "!"
-
-label start:
-    $ points += 3
-    if points > 2:
-        "You have [points] points. [praise('Rin')]"
-    else:
-        "Not yet."
-    jump ending
-
-label ending:
-    "The end."
-    return
-```
-
-The Python is a complete Python 3.12 that comes with Renkatsu.
+- [The story language](coding/language.md): choices, variables, conditions
+  and labels
+- [Characters and scenes](coding/scenes.md): show characters, change their
+  looks and poses, move the camera, and use lights, doors and the Timeline
+- [The game's interface](coding/interface.md): the look of the text box and
+  the menus, and screens of your own
+- [Python in a project](coding/python.md): code in files of its own
+- [What happens in the game](coding/callbacks.md) and
+  [Statements of your own](coding/statements.md): for larger projects
+- [Coming from Ren'Py](coding/renpy.md): what is the same, what differs and
+  what does not work yet
 
 ## The Story panel
 
 The panel sits beside the viewport or takes its place; a button in its
-toolbar switches. Edit, Preferences, Script editor changes the colours and
+toolbar switches. Edit, Preferences, Script Editor changes the colours and
 the text size.
 
 - **Suggestions** show while you type, with an explanation. Ctrl+Space
@@ -168,19 +95,5 @@ The arrow beside the game's Play chooses whether it plays in the viewport
 or in a window of its own. `renkatsu-player --project FOLDER` plays a
 project without the studio.
 
-## The game's interface
-
-Edit, Project Settings, User Interface has four looks for the text box,
-the choices and the menus, and their accent colour. Customise copies their
-screens into the `Story` folder, written in Ren'Py's screen language, to
-change as you like.
-
-## What does not work yet
-
-These are read, but the game does not do them yet:
-
-- Music, sounds and voices from a script (`play`, `queue`, `stop`,
-  `voice`). The sounds of a scene's Timeline do play
-- Transitions: after `with`, the change shows at once
-- 2D pictures, `window` and `nvl`
-- Exporting a game
+[Playing and testing](coding/testing.md) has more, such as playing without
+the studio and what the most common errors mean.

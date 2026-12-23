@@ -171,6 +171,7 @@ pub fn has_story(project: &Path) -> bool {
 
 /// A project's story files: every `.rks` under `Story/`, by its name in
 /// the project (`Story/sumire/events.rks`), in name order.
+/// After them the Python files that add statements, if there is a story.
 pub fn project_sources(project: &Path) -> io::Result<Vec<(String, String)>> {
     fn walk(dir: &Path, name: &str, out: &mut Vec<(String, String)>) -> io::Result<()> {
         for entry in std::fs::read_dir(dir)? {
@@ -192,5 +193,40 @@ pub fn project_sources(project: &Path) -> io::Result<Vec<(String, String)>> {
         walk(&story, "Story", &mut out)?;
     }
     out.sort();
+    if !out.is_empty() {
+        out.extend(own_statement_files(project));
+    }
     Ok(out)
+}
+
+/// The project's Python files that add statements to the script language, by
+/// name in the project, with their text.
+pub fn own_statement_files(project: &Path) -> Vec<(String, String)> {
+    let mut files = python_files(project);
+    files.retain(|(_, text)| text.contains(crate::own::REGISTER));
+    files
+}
+
+/// The project's own Python files, by name in the project, with their text.
+pub fn python_files(project: &Path) -> Vec<(String, String)> {
+    fn walk(dir: &Path, name: &str, out: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let named = format!("{name}/{}", entry.file_name().to_string_lossy());
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                // Packages from elsewhere, as python/_rk_modules.py has it.
+                if named != "Scripts/python-packages" {
+                    walk(&path, &named, out);
+                }
+            } else if named.ends_with(".py") {
+                out.push((named, std::fs::read_to_string(&path).unwrap_or_default()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for folder in ["Scripts", "Story"] {
+        walk(&project.join(folder), folder, &mut out);
+    }
+    out.sort();
+    out
 }

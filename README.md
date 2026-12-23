@@ -304,7 +304,9 @@ Packages bring content to every project;
 [docs/packages.md](docs/packages.md) explains how to make your own.
 
 A project can also hold a story with choices, played in its scenes;
-[docs/stories.md](docs/stories.md) explains how to write one.
+[docs/stories.md](docs/stories.md) explains how to write one. All guides,
+with the coding guide and its reference, are listed in
+[docs/README.md](docs/README.md).
 
 ### Command line tools
 

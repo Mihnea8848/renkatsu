@@ -49,6 +49,9 @@ struct Waiting {
     /// last.
     advance: Option<rk_script::Advance>,
     still: f64,
+    /// The story wants to hear how its line appears; and how far it heard.
+    follows: bool,
+    heard: (usize, bool),
     /// It was answered; it shows until the next one comes.
     answered: bool,
 }
@@ -173,6 +176,19 @@ impl Game {
             waiting.answered = true;
             self.story.reply(&reply);
         }
+    }
+
+    /// What the story does not know yet of how its line appears. When the
+    /// game skips, nothing of that is seen.
+    fn unheard(&mut self) -> Option<Reply> {
+        let now = self.screens.shows()?;
+        let waiting = self.waiting.as_mut().filter(|w| w.follows && !w.answered)?;
+        if waiting.ui.menu || waiting.advance.is_some_and(|a| a.skipping) || now <= waiting.heard {
+            return None;
+        }
+        waiting.heard = now;
+        let (part, whole) = now;
+        Some(Reply::Shown { part, whole })
     }
 
     /// Goes on from what waits for a click. A wait for the Timeline takes
@@ -395,10 +411,11 @@ fn read(st: &mut State) -> Option<Script> {
     }
     let script = Script::load(sources, &rk_script::Registry::renkatsu());
     // The studio has looked at it before it opened this window.
-    let readable = script.diagnostics.is_empty() && (st.own_window || st.story.unreadable(&script).is_empty());
+    let python = rk_script::remote::python_files(&st.project.root);
+    let readable = script.diagnostics.is_empty() && (st.own_window || st.story.unreadable(&script, &python).is_empty());
     if readable {
         st.story.stale = true;
-        st.story.begins(&script);
+        st.story.begins(&script, python);
         return Some(script);
     }
     // The first one shows; the Console lists them all.
@@ -771,7 +788,9 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
         if let Some(waiting) = game.waiting.as_mut().filter(|w| !w.ui.menu) {
             waiting.seconds += dt;
             waiting.still += if still { dt } else { 0.0 };
-            if game.over(st) {
+            if let Some(reply) = game.unheard() {
+                game.answer(reply);
+            } else if game.over(st) {
                 game.answer(Reply::Advance);
             } else if game.advances() {
                 match game.screens.hurry() {
@@ -793,6 +812,7 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 again,
                 advance,
                 place,
+                follows,
                 ..
             }) => {
                 st.story.plays_at(place.map(|p| *p).filter(|_| !ui.main_menu));
@@ -828,13 +848,15 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                     st.playback = Playback::Paused;
                 }
                 let before = game.waiting.as_ref().filter(|_| again);
-                let (seconds, still) = before.map_or((0.0, 0.0), |w| (w.seconds, w.still));
+                let (seconds, still, heard) = before.map_or((0.0, 0.0, (0, false)), |w| (w.seconds, w.still, w.heard));
                 game.waiting = Some(Waiting {
                     interaction,
                     ui,
                     seconds,
                     advance,
                     still,
+                    follows,
+                    heard,
                     answered: false,
                 });
             }
@@ -1162,7 +1184,8 @@ fn picture(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, screen: Rect) {
     if let Some(mut game) = st.game.take() {
         if game.building && game.waiting.is_some() {
             let mods = st.project.mods_dir();
-            let content = st.games.ready(&mods).is_some() || st.content_failed();
+            // A scripted run opens it only for what needs it.
+            let content = st.scripted || st.games.ready(&mods).is_some() || st.content_failed();
             game.building = !content || st.live.as_ref().is_some_and(|live| live.building());
         }
         if game.building {
@@ -1423,6 +1446,8 @@ mod tests {
                 seconds: 0.0,
                 advance: None,
                 still: 0.0,
+                follows: false,
+                heard: (0, false),
                 answered: false,
             });
         };

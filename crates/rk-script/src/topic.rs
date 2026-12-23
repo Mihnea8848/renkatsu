@@ -21,6 +21,8 @@ pub enum About {
     Scene,
     /// A sound file.
     Sound,
+    /// A statement of the project's own.
+    Statement,
 }
 
 /// The word at a place.
@@ -130,12 +132,15 @@ pub fn topic(source: &str, at: usize, registry: &Registry) -> Option<Topic> {
     let line = &source[start..end];
     let above = above(source, start);
     let under = |words: &[&str]| above.iter().any(|l| words.contains(&first_word(l)));
-    let in_screen = under(&["screen"]);
+    let python = registry.is_python();
+    let in_screen = !python && under(&["screen"]);
     // Read from the nearest line that is under nothing: what a line is
     // depends on the lines it is under.
     let top = above
         .last()
         .map_or(start, |l| l.as_ptr() as usize - source.as_ptr() as usize);
+    // What a Python file says at its start may be long.
+    let top = if python { 0 } else { top };
     let spans = highlight(&source[top..end], registry);
     let inside = |s: &Span| top + (s.start as usize) <= at && at < top + s.end as usize;
     let piece = spans.iter().find(|(s, _)| inside(s));
@@ -227,12 +232,23 @@ pub fn topic(source: &str, at: usize, registry: &Registry) -> Option<Topic> {
         }
         return named(span, About::Name, name);
     }
-    if under(&["python", "init"]) && above.iter().any(|l| l.contains("python")) {
+    if python || under(&["python", "init"]) && above.iter().any(|l| l.contains("python")) {
         return named(span, About::Name, name);
     }
 
     let (words, words_end) = statement(line, registry);
     let joined = words.join(" ");
+    let own = registry.own_named(&joined).is_some();
+    if own && at < start + words_end {
+        let first = start + line.len() - line.trim_start().len();
+        return Some(Topic {
+            span: Span::new(first, start + words_end),
+            about: About::Statement,
+            name: joined,
+            entry: None,
+            part: None,
+        });
+    }
     if !words.is_empty() && at < start + words_end {
         let first = start + line.len() - line.trim_start().len();
         return language(
@@ -253,6 +269,8 @@ pub fn topic(source: &str, at: usize, registry: &Registry) -> Option<Topic> {
             let whole = Span::new(all.first()?.start as usize, all.last()?.end as usize);
             named(whole, About::Scene, &names.join(" "))
         }
+        // What a word means there, only the project knows.
+        Some(Token::Keyword) if own => None,
         Some(Token::Keyword | Token::Control) => {
             // A word inside a statement, such as `at`, is a part of it; in
             // a line someone says there is only `with`.
@@ -289,6 +307,7 @@ label start:
     play music "Sounds/a.ogg" fadein 1.0
     r "It is {b}[points]{/b}." with fade
     $ renpy.notify("Hi")
+    $ config.scene_callbacks = []
     timeline play "a" to "b"
     face rin eyes 3
     if points > 3 and not late:
@@ -345,6 +364,11 @@ screen shop():
             ("$ renpy", "$", "$: Language Statement $ "),
             ("$ renpy", "notify", "renpy.notify: Name Function renpy.notify "),
             ("$ renpy", "renpy", "renpy: Name Value renpy "),
+            (
+                "$ config",
+                "scene_callbacks",
+                "config.scene_callbacks: Name Value config.scene_callbacks ",
+            ),
             (
                 "timeline play",
                 "play",

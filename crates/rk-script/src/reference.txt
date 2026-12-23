@@ -39,6 +39,7 @@ Goes to a label, and comes back here at its return.
 > label start:
 >     call greet("Aki")
 >     "Then the bell rings."
+>     return
 > label greet(who):
 >     "Hello, [who]."
 >     return
@@ -945,6 +946,8 @@ Someone who speaks. Write its variable before a line to let it speak.
 - who_color: The colour of the name.
 - dynamic: The name is Python, worked out for each line.
 - voice_tag: What the player can set the voice's loudness by.
+- callback: A function told how each line appears, as config.character_callback is.
+- cb_name: A value the callback gets as name.
 > define r = Character("Rin", color="#f08d00", image="rin")
 
 == function spot
@@ -1325,6 +1328,10 @@ How far the player can go back in the story. After renpy.block_rollback() they c
     renpy.full_restart()
 Ends the game and goes to the main menu. renpy.quit() closes it.
 
+== function renpy.get_statement_name
+    renpy.get_statement_name()
+The kind of statement that runs, such as "say" or "scene".
+
 == function renpy.is_skipping, renpy.is_seen
     renpy.is_seen()
 Whether the player skips now, or has read this line before.
@@ -1371,6 +1378,130 @@ The one who speaks lines without a name.
     config.name
 The game's settings, set with define before it starts.
 
+== value config.start_callbacks
+    define config.start_callbacks += [function]
+Functions called when a game starts, before its splash screen and main menu.
+> init python:
+>     def begin():
+>         store.visits = {}
+> define config.start_callbacks += [begin]
+
+== value config.after_load_callbacks
+    define config.after_load_callbacks += [function]
+Functions called when a save was loaded, before the story goes on.
+> init python:
+>     def loaded():
+>         renpy.notify("Welcome back.")
+> define config.after_load_callbacks += [loaded]
+
+== value config.before_load_callbacks
+    define config.before_load_callbacks += [function]
+Functions called before a save is loaded.
+
+== value config.save_callbacks
+    define config.save_callbacks += [function]
+Functions called when the game was saved, with the name of the slot.
+- slot: The slot's name, such as "1-3" or "auto-1".
+
+== value config.save_json_callbacks
+    define config.save_json_callbacks += [function]
+Functions that add to what a save tells of itself, for FileJson to show.
+- info: A dict to put the values in.
+> init python:
+>     def chapter(info):
+>         info["chapter"] = store.chapter
+> define config.save_json_callbacks += [chapter]
+> default chapter = 1
+
+== value config.after_default_callbacks
+    define config.after_default_callbacks += [function]
+Functions called when the default variables have their values, in a new game and after a load.
+
+== value config.at_exit_callbacks, config.quit_callbacks
+    define config.quit_callbacks += [function]
+Functions called when the player quits the game.
+
+== value config.label_callback, config.label_callbacks
+    define config.label_callbacks += [function]
+Functions called when the story reaches a label, with its name.
+- name: The label's name.
+- abnormal: False if the story came from the line above, True if it jumped or was called.
+> init python:
+>     def reached(name, abnormal):
+>         store.visited.add(name)
+> default visited = set()
+> define config.label_callbacks += [reached]
+
+== value config.scene_callbacks
+    define config.scene_callbacks += [function]
+Functions called when a scene opens. renkatsu.current_scene() tells which one.
+- layer: The layer that was cleared, "master" for the scene itself.
+> init python:
+>     def opened(layer):
+>         if renkatsu.current_scene() == "school yard":
+>             renkatsu.map_time("evening")
+> define config.scene_callbacks += [opened]
+
+== value config.statement_callbacks
+    define config.statement_callbacks += [function]
+Functions called before each statement of the story, with its kind.
+- name: The kind, such as "say", "menu", "scene" or "jump".
+
+== value config.python_callbacks
+    define config.python_callbacks += [function]
+Functions called after each line and block of Python in the story.
+
+== value config.start_interact_callbacks
+    define config.start_interact_callbacks += [function]
+Functions called each time the game is about to wait for the player.
+
+== value config.interact_callbacks
+    define config.interact_callbacks += [function]
+Functions called each time the game waits for the player, and again when a button changed something.
+
+== value config.character_callback, config.all_character_callbacks
+    define config.all_character_callbacks += [function]
+Functions told how each line appears. The first name is for characters with no callback of their own, the second for every line.
+- event: "begin", "show", "show_done", "slow_done" when the letters are all there, or "end".
+- interact: Whether the line waits for the player.
+- what: The words.
+- start: The letter this part of the line starts at.
+- end: The letter this part of the line ends at.
+- last_segment: Whether this is the last part. A {w} or {p} ends one.
+> init python:
+>     def typing(event, **kwargs):
+>         if event == "show":
+>             store.typing_now = True
+>         elif event == "slow_done":
+>             store.typing_now = False
+> default typing_now = False
+> define config.all_character_callbacks += [typing]
+
+== value config.history_callbacks
+    define config.history_callbacks += [function]
+Functions called with each line that is added to the history.
+- entry: The line, with who and what. What is set on it is kept.
+
+== value config.say_arguments_callback
+    define config.say_arguments_callback = function
+A function that can change how each line is said. It gives the arguments back.
+- who: The character who speaks.
+> init python:
+>     def quoted(who, *args, **kwargs):
+>         if who.name:
+>             kwargs["what_prefix"] = "- "
+>         return args, kwargs
+> define config.say_arguments_callback = quoted
+
+== value config.menu_arguments_callback
+    define config.menu_arguments_callback = function
+A function that can change how each menu is shown. It gives the arguments back.
+
+== value config.say_menu_text_filter
+    define config.say_menu_text_filter = function
+A function that can change the words of each line and choice of the script. It gives the words back.
+> define config.say_menu_text_filter = lambda text: text.replace("--", "-")
+
 == value gui
     gui.name
 The sizes and colours of the built-in menus.
@@ -1403,6 +1534,10 @@ The 3D scene from Python: each function does what the statement of the same name
     renkatsu.scene(name)
 Opens a scene of the project, as the statement scene does.
 - name: The scene's name, or None to close it.
+
+== function renkatsu.current_scene
+    renkatsu.current_scene()
+The project scene that is open, as the story named it, or None.
 
 == type renkatsu.actor
     renkatsu.actor(tag)

@@ -63,11 +63,11 @@ fn drive(story: Story, replies: &[Reply]) -> (Vec<String>, Vec<Vec<u8>>) {
 fn save_after(text: &str, before: usize) -> Vec<u8> {
     let mut replies = vec![Reply::Continue; before];
     replies.extend([Reply::Save, Reply::Stop]);
-    let (_, saves) = drive(
+    let (told, saves) = drive(
         Story::start(script(text), &trusted(), StoryOptions::default()),
         &replies,
     );
-    assert_eq!(saves.len(), 1);
+    assert_eq!(saves.len(), 1, "{told:?}");
     saves.into_iter().next().unwrap()
 }
 
@@ -108,6 +108,7 @@ label trip:
 #[test]
 fn a_loaded_save_goes_on_where_it_was_saved() {
     let (full, _) = drive(Story::start(script(STORY), &trusted(), StoryOptions::default()), &[]);
+    assert_eq!(full.len(), 5, "{full:?}");
     // Saved at "Still away.", inside the call.
     let save = save_after(STORY, 2);
     let meta = SaveFile::from_bytes(&save).unwrap().meta;

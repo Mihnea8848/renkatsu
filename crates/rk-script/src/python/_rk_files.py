@@ -12,6 +12,7 @@ import re
 import sys
 import time
 
+import _rk_callbacks
 import _rk_host
 import _rk_ui
 from _rk_ui import Action
@@ -194,8 +195,7 @@ def save_info(extra_info=""):
         "_save_name": str(extra_info or ""), "_version": str(_config("version", "")), "_ctime": time.time(),
         "_scene": scene[:1].upper() + scene[1:],
     }
-    for callback in _config("save_json_callbacks", ()):
-        callback(info)
+    _rk_callbacks.each("save_json_callbacks", info)
     return json.dumps(info)
 
 
@@ -213,6 +213,7 @@ def save(filename, extra_info=""):
     _remove(path_of(filename, ".png"))
     os.replace(path + ".new", path)
     _rk_host.picture(path_of(filename, ".png"), int(_config("thumbnail_width")), int(_config("thumbnail_height")))
+    _rk_callbacks.each("save_callbacks", filename)
 
 
 def load(filename):
@@ -221,6 +222,7 @@ def load(filename):
 
     if not can_load(filename):
         raise Exception("There is no save %s to load." % filename)
+    _rk_callbacks.each("before_load_callbacks")
     _renpy().save_persistent()
     _rk_host.load(path_of(filename))
     if not _context().acting:

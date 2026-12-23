@@ -84,8 +84,8 @@ pub const CLAUSES: &[&str] = &[
 ];
 
 pub(crate) const PYTHON: &[&str] = &[
-    "and", "as", "assert", "class", "def", "del", "from", "global", "import", "in", "is", "lambda", "nonlocal", "not",
-    "or",
+    "and", "as", "assert", "async", "await", "class", "def", "del", "from", "global", "import", "in", "is", "lambda",
+    "nonlocal", "not", "or",
 ];
 
 /// Python's words that decide what runs next, and the statements that do.
@@ -104,6 +104,8 @@ pub(crate) enum Reads {
     Screen,
     /// A statement of so many words, or none when someone speaks.
     Story(usize),
+    /// What the code of the project's own statement reads.
+    Raw,
 }
 
 /// A line that begins a statement, with those its brackets go on over.
@@ -128,10 +130,13 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
         pos: 0,
         out: Vec::new(),
         quoted: Token::String,
+        python: registry.is_python(),
     };
     // The indentation of the statement whose block is Python, or a screen.
     let mut python: Option<usize> = None;
     let mut screen: Option<usize> = None;
+    // The same for a block that a project's own statement reads.
+    let mut raw: Option<usize> = None;
     while s.pos < source.len() {
         let indent = s.spaces();
         match s.peek() {
@@ -148,12 +153,13 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
         }
         python = python.filter(|i| indent > *i);
         screen = screen.filter(|i| indent > *i);
+        raw = raw.filter(|i| indent > *i);
         let mut row = Row {
             start: s.pos,
             indent,
             reads: Reads::Python,
         };
-        if python.is_some() {
+        if s.python || python.is_some() {
             rows.push(row);
             s.rest(true);
             continue;
@@ -187,6 +193,16 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
             _ => registry.statement_words(&texts),
         };
         row.reads = Reads::Story(count);
+        if count == 0 && raw.is_some() {
+            row.reads = Reads::Raw;
+            rows.push(row);
+            let start = s.pos;
+            if s.word().is_some() {
+                s.put(start, Token::Parameter);
+            }
+            s.rest(false);
+            continue;
+        }
         rows.push(row);
         if count == 0 {
             // Someone speaks, or a menu's choice.
@@ -208,6 +224,13 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
                 .push((*word, if control { Token::Control } else { Token::Keyword }));
         }
         s.pos = words[count - 1].end as usize;
+        if let Some(own) = registry.own_named(&texts[..count].join(" ")) {
+            if own.raw() {
+                raw = Some(indent);
+            }
+            s.rest(false);
+            continue;
+        }
         let last = texts[count - 1];
         let is_python = match texts[0] {
             "init" | "python" => {
@@ -262,6 +285,8 @@ struct Scanner<'a> {
     out: Vec<(Span, Token)>,
     /// What text in quotes is in this statement.
     quoted: Token,
+    /// All of it is Python.
+    python: bool,
 }
 
 impl Scanner<'_> {
@@ -382,7 +407,7 @@ impl Scanner<'_> {
                     }
                 }
                 '#' => self.comment(),
-                '"' | '\'' | '`' => {
+                '"' | '\'' | '`' if c != '`' || !self.python => {
                     let inside = self.quoted == Token::Dialogue && depth > 0;
                     self.string(c, if inside { Token::String } else { self.quoted });
                 }
@@ -453,6 +478,8 @@ impl Scanner<'_> {
         let triple = self.source[self.pos..].starts_with(&String::from(quote).repeat(3));
         let marks = if triple { 3 } else { 1 };
         let mut start = self.pos;
+        let lead = self.source[..start].trim_end_matches(is_word_char);
+        let formatted = self.source[lead.len()..start].contains(['f', 'F']);
         self.pos += marks;
         while let Some(c) = self.peek() {
             if c == quote && (!triple || self.source[self.pos..].starts_with(&String::from(quote).repeat(3))) {
@@ -461,7 +488,7 @@ impl Scanner<'_> {
             }
             // A quote not closed yet colours its own line, not the rest of
             // the script.
-            if c == '\n' && !triple && !self.closes(quote) {
+            if c == '\n' && !triple && (self.python || !self.closes(quote)) {
                 break;
             }
             let (token, end) = match c {
@@ -476,8 +503,8 @@ impl Scanner<'_> {
                     start = self.pos;
                     continue;
                 }
-                '{' => (Token::Tag, '}'),
-                '[' => (Token::Field, ']'),
+                '{' if formatted || !self.python => (Token::Tag, '}'),
+                '[' if !self.python => (Token::Field, ']'),
                 _ => {
                     self.next();
                     continue;

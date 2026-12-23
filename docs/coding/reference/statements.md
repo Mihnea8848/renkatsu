@@ -1,0 +1,956 @@
+<!-- Made from crates/rk-script/src/reference.txt by its test docs.rs. Change it there. -->
+
+# Statements
+
+What a line of a story can start with. The Story panel shows the same texts while you write.
+
+## `label`
+
+```text
+label name(parameters):
+```
+
+Starts a named part of the story. The game begins at the label "start".
+
+- `name`: What jump and call go to. A name that starts with a dot belongs to the label above it.
+- `parameters`: Values the label is given by call.
+
+```renpy
+label gate:
+    "You wait by the gate."
+```
+
+## `jump`
+
+```text
+jump label
+jump expression value
+```
+
+Goes to a label and goes on from there. The story does not come back.
+
+- `label`: The label to go to, in any script.
+- `expression`: Takes the label's name from a value.
+
+```renpy
+label start:
+    jump gate
+label gate:
+    "Here."
+```
+
+## `call`
+
+```text
+call label(arguments) [from name]
+```
+
+Goes to a label, and comes back here at its return.
+
+- `label`: The label to go to, in any script.
+- `arguments`: Values for the label's parameters.
+- `from`: A name for this place, so that old saves still find it.
+- `expression`: Takes the label's name from a value.
+
+```renpy
+label start:
+    call greet("Aki")
+    "Then the bell rings."
+    return
+label greet(who):
+    "Hello, [who]."
+    return
+```
+
+## `return`
+
+```text
+return [value]
+```
+
+Goes back to where the label was called from. When nothing called it, the game ends and the main menu shows.
+
+- `value`: What the variable _return holds afterwards.
+
+```renpy
+label add(a, b):
+    return a + b
+```
+
+## `menu`
+
+```text
+menu [name]:
+```
+
+Lets the player choose. Each choice is a line in quotes with a colon, and the lines under it run when it is picked.
+
+- `name`: A label for the menu, to jump back to it.
+- `if`: After a choice's text: the choice only shows when this is true.
+- `set`: Under the menu: a set that remembers the choices made, which are then left out.
+
+```renpy
+menu:
+    "Where to?"
+    "The gate" if points > 0:
+        "You walk."
+    "Stay":
+        pass
+```
+
+## `if`
+
+```text
+if condition:
+```
+
+Runs the lines under it when the condition is true.
+
+- `condition`: A comparison such as points > 3 or name == "Aki". Two equals signs compare, one gives a value.
+- `elif`: Another condition, tried when those above were not true.
+- `else`: Runs when no condition was true.
+
+```renpy
+if points > 3:
+    "Well done."
+elif points > 0:
+    "Not bad."
+else:
+    "Next time."
+```
+
+## `elif`
+
+```text
+elif condition:
+```
+
+Another condition for the if above, tried when those before it were not true.
+
+- `condition`: A comparison such as points > 3.
+
+```renpy
+if points > 3:
+    "Well done."
+elif points > 0:
+    "Not bad."
+```
+
+## `else`
+
+```text
+else:
+```
+
+Runs the lines under it when no condition of the if above was true.
+
+```renpy
+if points > 3:
+    "Well done."
+else:
+    "Next time."
+```
+
+## `while`
+
+```text
+while condition:
+```
+
+Runs the lines under it again and again, for as long as the condition is true.
+
+- `condition`: A comparison such as points < 3.
+
+```renpy
+while points < 3:
+    $ points += 1
+```
+
+## `IF`
+
+```text
+IF condition:
+```
+
+Chooses what is in the script while it is read, before the game starts.
+
+- `condition`: What can be told without running the story.
+
+## `pass`
+
+```text
+pass
+```
+
+Does nothing. It fills a block that must not be empty.
+
+```renpy
+menu:
+    "Say nothing":
+        pass
+```
+
+## `scene`
+
+```text
+scene name [at place] [with transition]
+```
+
+Opens a scene of the project and takes away what was shown before. Without a name it only clears.
+
+- `name`: The scene's name in small letters, without its ending. Words are parted by spaces.
+- `expression`: Takes the scene's name from a value.
+- `at`: Where a picture goes.
+- `with`: The transition to change with.
+
+```renpy
+scene school yard
+```
+
+## `show`
+
+```text
+show name [attributes] [at place] [with transition]
+```
+
+Shows a character, or changes how one looks that is shown already.
+
+- `name`: The name an actor statement gave the character.
+- `attributes`: Expressions, outfits and poses that the actor statement names. A minus takes one away.
+- `at`: The place to stand, such as spot("Door").
+- `as`: Another name to show it under.
+- `behind`: Names it is shown behind.
+- `onlayer`: The layer it is on.
+- `zorder`: What is in front: higher numbers are.
+- `with`: The transition to show with.
+- `expression`: Takes what to show from a value.
+
+```renpy
+show rin happy at spot("Door")
+```
+
+## `hide`
+
+```text
+hide name [with transition]
+```
+
+Takes a character or a picture away.
+
+- `name`: The name it was shown under.
+- `with`: The transition to hide with.
+
+```renpy
+hide rin
+```
+
+## `show layer`
+
+```text
+show layer name at transform
+```
+
+Places everything on a layer.
+
+> The game does not do this yet.
+
+## `camera`
+
+```text
+camera [layer] at transform
+```
+
+Moves Ren'Py's 2D camera. For the 3D camera, use shot.
+
+> The game does not do this yet.
+
+## `with`
+
+```text
+with transition
+```
+
+Changes the picture with a transition, such as dissolve or fade.
+
+- `transition`: One of the transitions, or a call such as Dissolve(0.5).
+
+> The change shows at once for now.
+
+```renpy
+scene school yard
+with fade
+```
+
+## `image`
+
+```text
+image name = "file"
+```
+
+Gives a picture a name.
+
+- `name`: One or more words, parted by spaces.
+
+```renpy
+image rin smile = "images/rin_smile.png"
+```
+
+## `define`
+
+```text
+define name = value
+```
+
+Gives a name to something that never changes, such as a character. It is not kept in saves.
+
+- `name`: The name to use in the scripts.
+- `value`: Python code that makes it.
+
+```renpy
+define r = Character("Rin", color="#f08d00")
+```
+
+## `default`
+
+```text
+default name = value
+```
+
+Sets the value a variable has when a new game starts. It is kept in saves, so use it for what the story changes.
+
+- `name`: The variable.
+- `value`: What it holds at first.
+
+```renpy
+default points = 0
+```
+
+## `$`
+
+```text
+$ code
+```
+
+Runs one line of Python.
+
+```renpy
+$ points += 1
+```
+
+## `python`
+
+```text
+python [hide] [in store]:
+```
+
+Runs the lines under it as Python.
+
+- `hide`: The names made here are gone afterwards.
+- `in`: The store the names go to.
+- `early`: Runs before the scripts are read.
+
+```renpy
+python:
+    points = 0
+    names = ["Rin", "Aki"]
+```
+
+## `init`
+
+```text
+init [priority] [python]:
+```
+
+Runs the lines under it before the game starts, on every start.
+
+- `priority`: Lower numbers run first. It is 0 when not given.
+- `python`: The lines are Python.
+- `hide`: The names made here are gone afterwards.
+- `in`: The store the names go to.
+
+```renpy
+init python:
+    def double(n):
+        return n * 2
+```
+
+## `init offset`
+
+```text
+init offset = number
+```
+
+Moves the priority of every init, define and default after it in this script.
+
+```renpy
+init offset = -1
+```
+
+## `init label`
+
+```text
+init label name:
+```
+
+A label whose lines run before the game starts.
+
+## `transform`
+
+```text
+transform name(parameters):
+```
+
+Names a way to place, size and move something.
+
+- `name`: What to write after at.
+
+> Things are placed but do not move yet.
+
+```renpy
+transform left_side:
+    xalign 0.2
+```
+
+## `screen`
+
+```text
+screen name(parameters):
+```
+
+Makes a screen of the game: menus, buttons, texts and bars.
+
+- `name`: What show screen and call screen open.
+- `parameters`: Values the screen is given when it opens.
+- `modal`: What is behind the screen takes no clicks.
+- `zorder`: What is in front: higher numbers are.
+- `tag`: Screens with the same tag replace each other.
+
+```renpy
+screen score():
+    frame:
+        align (0.98, 0.02)
+        text "Points: [points]"
+```
+
+## `style`
+
+```text
+style name [is parent]:
+```
+
+Sets how a kind of thing looks in screens.
+
+- `name`: The style, such as button or say_dialogue.
+- `is`: The style to begin from.
+
+```renpy
+style menu_button is button:
+    padding (24, 12)
+```
+
+## `testcase`
+
+```text
+testcase name:
+```
+
+A test of the story.
+
+> Tests do not run yet.
+
+## `translate`
+
+```text
+translate language name:
+```
+
+Lines in another language, in place of the original ones.
+
+- `language`: The language, or None for the original.
+- `strings`: Pairs of old and new texts.
+
+## `rpy monologue`
+
+```text
+rpy monologue single, double or none
+```
+
+How a text in three quotes is split into lines.
+
+## `rpy python`
+
+```text
+rpy python feature
+```
+
+Turns on a feature of Python for this script.
+
+## `layeredimage`
+
+```text
+layeredimage name:
+```
+
+A picture put together from parts.
+
+> The game does not show these yet.
+
+## `play music`, `play`
+
+```text
+play channel "file" [fadein seconds] [fadeout seconds] [loop]
+```
+
+Starts music, or a sound on another channel. Music goes on until it is stopped or replaced.
+
+- `channel`: music, sound, or a channel of the project.
+- `file`: A sound file, such as "Sounds/theme.ogg". A list plays one after another.
+- `fadein`: Seconds to get louder at the start.
+- `fadeout`: Seconds the one before takes to end.
+- `loop`: Starts again at the end. Music does so by itself.
+- `noloop`: Plays once.
+- `if_changed`: Goes on when the same file plays already.
+- `volume`: How loud, from 0 to 1.
+- `channel`: The channel to play on.
+
+> The game does not play these sounds yet.
+
+```renpy
+play music "Sounds/theme.ogg" fadein 1.0
+```
+
+## `play sound`
+
+```text
+play sound "file" [fadein seconds]
+```
+
+Plays a sound once, over the music.
+
+- `file`: A sound file, such as "Sounds/bell.ogg".
+- `fadein`: Seconds to get louder at the start.
+- `fadeout`: Seconds the one before takes to end.
+- `loop`: Starts again at the end.
+- `volume`: How loud, from 0 to 1.
+
+> The game does not play these sounds yet.
+
+```renpy
+play sound "Sounds/bell.ogg"
+```
+
+## `queue music`, `queue sound`, `queue`
+
+```text
+queue channel "file"
+```
+
+Plays a file after the one that plays now.
+
+- `file`: A sound file, such as "Sounds/theme.ogg".
+- `fadein`: Seconds to get louder at the start.
+- `loop`: Starts again at the end.
+- `noloop`: Plays once.
+- `volume`: How loud, from 0 to 1.
+
+> The game does not play these sounds yet.
+
+```renpy
+queue music "Sounds/night.ogg"
+```
+
+## `stop music`, `stop sound`, `stop`
+
+```text
+stop channel [fadeout seconds]
+```
+
+Stops the music, or the sound of another channel.
+
+- `fadeout`: Seconds to get quieter before it ends.
+
+> The game does not play these sounds yet.
+
+```renpy
+stop music fadeout 2.0
+```
+
+## `voice`
+
+```text
+voice "file"
+```
+
+Plays a voice with the line that comes next.
+
+- `file`: A sound file.
+
+> The game does not play these sounds yet.
+
+```renpy
+voice "Sounds/rin_01.ogg"
+r "Good morning."
+```
+
+## `voice sustain`
+
+```text
+voice sustain
+```
+
+Lets the voice of the line before go on.
+
+> The game does not play these sounds yet.
+
+## `pause`
+
+```text
+pause [seconds]
+```
+
+Waits for a click.
+
+- `seconds`: Goes on by itself after this time.
+
+```renpy
+pause 1.5
+```
+
+## `show screen`
+
+```text
+show screen name(arguments)
+```
+
+Shows a screen and goes on with the story. It stays until it is hidden.
+
+- `name`: A screen of the scripts.
+- `arguments`: Values for the screen's parameters.
+- `with`: The transition to show with.
+- `expression`: Takes the screen's name from a value.
+
+```renpy
+show screen score
+```
+
+## `call screen`
+
+```text
+call screen name(arguments)
+```
+
+Shows a screen and waits until one of its buttons gives an answer.
+
+- `name`: A screen of the scripts.
+- `arguments`: Values for the screen's parameters.
+- `with`: The transition to show with.
+- `expression`: Takes the screen's name from a value.
+
+> The answer is in the variable _return.
+
+```renpy
+call screen shop(20)
+"You chose [_return]."
+```
+
+## `hide screen`
+
+```text
+hide screen name
+```
+
+Takes a screen away that show screen opened.
+
+- `name`: The screen.
+- `with`: The transition to hide with.
+
+```renpy
+hide screen score
+```
+
+## `window show`, `window hide`, `window auto`
+
+```text
+window show, window hide or window auto
+```
+
+Keeps the text box in sight between lines, or lets it go.
+
+> The game does not do this yet.
+
+## `nvl show`, `nvl hide`, `nvl clear`
+
+```text
+nvl show, nvl hide or nvl clear
+```
+
+Shows, hides or empties the page of a story told over the whole screen.
+
+> The game does not do this yet.
+
+## `actor`
+
+```text
+actor name:
+```
+
+Names a character of the project, with the looks that show can ask for.
+
+- `card`: The character's file, such as "Characters/Rin.png".
+- `expression`: A name for a face, given as face(...).
+- `outfit`: A name for one of the card's outfits, by its number.
+- `pose`: A name for a pose of the project.
+
+```renpy
+actor rin:
+    card "Characters/Rin.png"
+    expression happy = face(eyes=3, mouth=5)
+    outfit uniform = 0
+    pose sit = "Sit"
+```
+
+## `clothes`
+
+```text
+clothes character slot state
+```
+
+Puts a piece of clothing on, half on or off.
+
+- `character`: The name an actor statement gave the character.
+- `slot`: all, top, bottom, bra, underwear, gloves, pantyhose, socks, shoes or outdoor_shoes.
+- `state`: on, half or off.
+
+```renpy
+clothes rin gloves off
+```
+
+## `pose`
+
+```text
+pose character "Pose" [blend seconds]
+```
+
+Puts a character in a pose of the project.
+
+- `character`: The name an actor statement gave the character.
+- `blend`: Seconds to move there. Without it the pose changes at once.
+
+```renpy
+pose rin "Sit" blend 0.3
+```
+
+## `animate`
+
+```text
+animate character "Animation" [loop] [speed number] [blend seconds]
+animate character stop
+```
+
+Plays an animation of the project on a character, while the story goes on.
+
+- `character`: The name an actor statement gave the character.
+- `loop`: Starts again at the end.
+- `once`: Plays one time, then stops.
+- `speed`: 1 is as made, 2 is twice as fast.
+- `blend`: Seconds to move into it.
+- `stop`: Ends the animation that plays.
+
+```renpy
+animate rin "Wave" loop speed 1.2
+```
+
+## `face`
+
+```text
+face character value number ...
+```
+
+Changes single values of a character's face, over the expression that shows.
+
+- `character`: The name an actor statement gave the character.
+- `eyebrows`: The number of the eyebrows' shape.
+- `eyes`: The number of the eyes' shape.
+- `mouth`: The number of the mouth's shape.
+- `open`: How far the eyes are open, from 0 to 1.
+- `mouth_open`: How far the mouth is open, from 0 to 1.
+- `blink`: Whether the character blinks, 0 or 1.
+- `tears`: The number of the tears.
+- `blush`: How red the cheeks are, from 0 to 1.
+
+```renpy
+face rin eyes 3 mouth 5 blush 0.5
+```
+
+## `look`
+
+```text
+look character at target [eyes] [neck]
+look character away
+```
+
+Turns the eyes and the neck to the camera or another character.
+
+- `character`: The name an actor statement gave the character.
+- `at`: camera, or the name of another character.
+- `eyes`: Only the eyes turn.
+- `neck`: Only the neck turns.
+- `away`: Stops looking.
+
+```renpy
+look rin at camera eyes
+```
+
+## `shot`
+
+```text
+shot "Camera" [move seconds] [ease] [fov degrees]
+shot free
+shot lock
+```
+
+Shows the scene from one of its cameras.
+
+- `move`: Seconds to move there. Without it the view changes at once.
+- `ease`: Starts and ends the move softly.
+- `fov`: How wide the view is, in degrees.
+- `free`: The player may turn the view.
+- `lock`: The player may not turn the view.
+
+```renpy
+shot "Close up" move 1.5 ease
+```
+
+## `light`
+
+```text
+light "Light" [on] [off] [intensity number] [color "#rrggbb"] [over seconds]
+light group "Group" ...
+```
+
+Changes a light of the scene. What is not given stays.
+
+- `group`: Changes every light of a group.
+- `on`: Turns it on.
+- `off`: Turns it off.
+- `intensity`: How bright it is.
+- `color`: Its colour, as "#ffeecc".
+- `over`: Seconds the change takes.
+
+```renpy
+light "Lamp" intensity 0.5 color "#ffd8a8" over 1.0
+```
+
+## `door`
+
+```text
+door "Door" open or close [now]
+```
+
+Opens or closes a door of the map.
+
+- `open`: Opens it.
+- `close`: Closes it.
+- `now`: Without the movement.
+
+```renpy
+door "Hall door" open
+```
+
+## `prop`
+
+```text
+prop "Item" show or hide
+prop "Item" move spot("Place") [over seconds]
+```
+
+Shows, hides or moves an item or a piece of the map.
+
+- `show`: Shows it.
+- `hide`: Hides it.
+- `move`: Moves it to a place of the scene.
+- `over`: Seconds the move takes.
+
+```renpy
+prop "Vase" move spot("Table") over 1.0
+```
+
+## `map time`
+
+```text
+map time day, evening or night
+```
+
+Changes the time of day of the map.
+
+```renpy
+map time evening
+```
+
+## `timeline play`
+
+```text
+timeline play "marker" [to "marker"] [loop] [wait]
+```
+
+Plays the scene's Timeline from a marker to the next one, while the story goes on.
+
+- `to`: The marker to stop at.
+- `loop`: Starts again at the end.
+- `wait`: The story waits for the end. A click goes there at once.
+
+```renpy
+timeline play "enter" to "greet" wait
+```
+
+## `timeline wait`
+
+```text
+timeline wait [seconds or "marker"]
+```
+
+Waits for the part of the Timeline that plays, for some seconds, or for a marker.
+
+```renpy
+timeline play "enter"
+timeline wait
+```
+
+## `timeline loop`
+
+```text
+timeline loop "marker"
+```
+
+Plays a part of the Timeline again and again.
+
+```renpy
+timeline loop "idle"
+```
+
+## `timeline stop`
+
+```text
+timeline stop [hold or rest]
+```
+
+Stops the Timeline.
+
+- `hold`: Everything stays as it is. This is what happens without a word.
+- `rest`: Everything goes back to how the scene was made.
+
+```renpy
+timeline stop rest
+```
+
+## `timeline seek`
+
+```text
+timeline seek "marker"
+```
+
+Goes to a marker of the Timeline at once.
+
+```renpy
+timeline seek "after"
+```

@@ -22,7 +22,7 @@ use std::sync::{Mutex, OnceLock};
 
 use pyo3::ffi;
 use pyo3::prelude::*;
-use pyo3::sync::PyOnceLock;
+use pyo3::sync::{MutexExt, PyOnceLock};
 
 use crate::ast::PyCode;
 use crate::lexer::PyExpr;
@@ -158,16 +158,36 @@ struct Helpers {
 
 static HELPERS: PyOnceLock<Helpers> = PyOnceLock::new();
 
+/// Held while the helpers load. Python may go to another thread meanwhile,
+/// which would load them again and mix the two.
+static LOADING: Mutex<()> = Mutex::new(());
+
 fn load_module<'py>(py: Python<'py>, source: &str, file: &CStr, name: &CStr) -> PyResult<Bound<'py, PyModule>> {
     PyModule::from_code(py, &CString::new(source).unwrap(), file, name)
 }
 
 fn helpers(py: Python<'_>) -> PyResult<&Helpers> {
+    if let Some(helpers) = HELPERS.get(py) {
+        return Ok(helpers);
+    }
+    let _alone = LOADING.lock_py_attached(py).unwrap_or_else(|e| e.into_inner());
     HELPERS.get_or_try_init(py, || {
         crate::runtime::host_module(py)?;
         load_module(py, include_str!("python/_rk_wrap.py"), c"_rk_wrap.py", c"_rk_wrap")?;
         let rk = load_module(py, include_str!("python/_rk.py"), c"_rk.py", c"_rk")?;
+        load_module(
+            py,
+            include_str!("python/_rk_modules.py"),
+            c"_rk_modules.py",
+            c"_rk_modules",
+        )?;
         load_module(py, include_str!("python/_rk_subst.py"), c"_rk_subst.py", c"_rk_subst")?;
+        load_module(
+            py,
+            include_str!("python/_rk_statements.py"),
+            c"_rk_statements.py",
+            c"_rk_statements",
+        )?;
         load_module(
             py,
             include_str!("python/_rk_revertable.py"),
@@ -179,6 +199,12 @@ fn helpers(py: Python<'_>) -> PyResult<&Helpers> {
             include_str!("python/_rk_rollback.py"),
             c"_rk_rollback.py",
             c"_rk_rollback",
+        )?;
+        load_module(
+            py,
+            include_str!("python/_rk_callbacks.py"),
+            c"_rk_callbacks.py",
+            c"_rk_callbacks",
         )?;
         load_module(py, include_str!("python/_rk_stage.py"), c"_rk_stage.py", c"_rk_stage")?;
         load_module(py, include_str!("python/_rk_style.py"), c"_rk_style.py", c"_rk_style")?;

@@ -8,6 +8,7 @@ display/behavior.py, common/00action_other.rpy, MIT)."""
 import re
 import sys
 
+import _rk_callbacks
 import _rk_revertable
 import _rk_screen
 import _rk_style
@@ -220,6 +221,7 @@ def add_history(who, what, who_args, what_args, image_tag):
     entry.who_args = _rk_revertable.RevertableDict({k: v for k, v in who_args.items() if _kept(v)})
     entry.what_args = _rk_revertable.RevertableDict({k: v for k, v in what_args.items() if _kept(v)})
     entry.image_tag = image_tag
+    _rk_callbacks.each("history_callbacks", entry)
     lines = store._history_list
     lines.append(entry)
     while len(lines) > length:

@@ -8,9 +8,9 @@
 use std::collections::HashMap;
 
 use crate::highlight::{highlight, Token};
-use crate::names::{Key, Names};
+use crate::names::{Key, Names, Role, Space};
 use crate::source::{is_word_char, Span};
-use crate::statements::Registry;
+use crate::statements::{BlockKind, Registry};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Gives {
@@ -27,6 +27,10 @@ pub enum Gives {
     Style,
     Image,
     Actor,
+    /// A statement of the project's own.
+    Statement,
+    /// One of the project's Python files.
+    Module,
 }
 
 /// Where a name is given.
@@ -56,7 +60,7 @@ fn indent(line: &str) -> usize {
 }
 
 /// The comment right above a line.
-fn comment(before: &str) -> String {
+pub(crate) fn comment(before: &str) -> String {
     let above = before.strip_suffix('\n').unwrap_or(before).rsplit('\n');
     let lines = above.map_while(|l| l.trim().strip_prefix('#'));
     let mut lines: Vec<&str> = lines.map(|l| l.trim_start_matches('#').trim()).collect();
@@ -103,6 +107,62 @@ fn code(text: &str, block: bool) -> String {
     out.join("\n")
 }
 
+/// A Python file as what a story imports.
+fn module(file: &str, text: &str, names: &Names) -> Option<Given> {
+    let (name, _) = crate::modules::named(file)?;
+    // Another file may have taken its name.
+    names.place(file).own?;
+    // What its first text says, after the comments above it.
+    let first = |l: &&str| !l.trim().is_empty() && !l.trim_start().starts_with('#');
+    let begins = text
+        .split('\n')
+        .find(first)
+        .map_or(0, |l| l.as_ptr() as usize - text.as_ptr() as usize);
+    Some(Given {
+        gives: Gives::Module,
+        file: file.to_owned(),
+        line: 1,
+        span: Span::new(0, 0),
+        key: Key::module(&name),
+        code: format!("import {name}"),
+        about: docstring(&format!("\n{}", &text[begins..])).unwrap_or_default(),
+        name,
+        uses: 0,
+    })
+}
+
+/// The variables of a Python file, where each is first given a value.
+fn variables(given: &mut Vec<Given>, file: &str, text: &str, names: &Names) {
+    let Some((module, _)) = names.place(file).own else {
+        return;
+    };
+    let mut line = (0, 1);
+    for n in names.files.get(file).into_iter().flatten() {
+        let own = n.key.name.strip_prefix(module).and_then(|k| k.strip_prefix('.'));
+        let Some(name) = own.filter(|k| n.key.space == Space::Module && n.role > Role::Uses && !k.contains('.')) else {
+            continue;
+        };
+        if given.iter().any(|g| g.key == n.key) {
+            continue;
+        }
+        let from = n.span.start as usize;
+        line.1 += text[line.0..from].matches('\n').count() as u32;
+        line.0 = from;
+        let start = text[..from].rfind('\n').map_or(0, |n| n + 1);
+        given.push(Given {
+            gives: Gives::Variable,
+            name: name.to_owned(),
+            file: file.to_owned(),
+            line: line.1,
+            span: n.span,
+            key: n.key.clone(),
+            code: code(&text[start..], false),
+            about: comment(&text[..start]),
+            uses: 0,
+        });
+    }
+}
+
 /// Every name that `texts`, each with its file, give. `names` are those in
 /// the same texts.
 pub fn index<'a>(
@@ -113,7 +173,10 @@ pub fn index<'a>(
     let mut given: Vec<Given> = Vec::new();
     let mut later: Vec<Given> = Vec::new();
     for (file, text) in texts {
-        let spans = highlight(text, registry);
+        let spans = highlight(text, registry.of(file));
+        let module = module(file, text, names);
+        let python = module.is_some();
+        given.extend(module);
         let mut line = (0, 1);
         let mut image_line = 0;
         for (span, token) in &spans {
@@ -123,7 +186,8 @@ pub fn index<'a>(
             line.0 = from;
             let start = text[..from].rfind('\n').map_or(0, |n| n + 1);
             let head = text[start..from].trim();
-            let first = head.split(' ').next().unwrap_or_default();
+            let first = head.strip_prefix("async ").unwrap_or(head).split(' ').next();
+            let first = first.unwrap_or_default();
             let mut name = word.to_owned();
             let gives = match token {
                 Token::Label if first == "label" => Gives::Label,
@@ -177,6 +241,10 @@ pub fn index<'a>(
                 uses: 0,
             });
         }
+        if python {
+            variables(&mut given, file, text, names);
+            continue;
+        }
         // A variable that Python alone gives a value.
         let mut start = 0;
         for (n, l) in text.split('\n').enumerate() {
@@ -211,12 +279,29 @@ pub fn index<'a>(
             given.push(g);
         }
     }
+    given.extend(registry.own().iter().map(|o| Given {
+        gives: Gives::Statement,
+        name: o.name.clone(),
+        file: o.file.to_string(),
+        line: o.line,
+        span: o.span,
+        key: Key::statement(&o.name),
+        code: match (o.usage.is_empty(), o.def().block) {
+            (false, _) => o.usage.join("\n"),
+            (true, BlockKind::Yes | BlockKind::Script | BlockKind::Atl) => format!("{}:", o.name),
+            _ => o.name.clone(),
+        },
+        about: o.about.clone(),
+        uses: 0,
+    }));
     let mut counts: HashMap<&Key, usize> = HashMap::new();
     for name in names.files.values().flatten() {
         *counts.entry(&name.key).or_default() += 1;
     }
     for g in &mut given {
-        g.uses = counts.get(&g.key).map_or(0, |n| n - 1);
+        let here = g.span.end > 0 && names.in_file(&g.file, g.span.end as usize - 1).is_some();
+        let here = usize::from(here);
+        g.uses = counts.get(&g.key).map_or(0, |n| n - here);
     }
     given
 }

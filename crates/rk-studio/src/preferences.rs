@@ -19,7 +19,7 @@ const PAGES: [(&str, &str); 6] = [
     ("Viewport", icon::MONITOR),
     ("In-Editor Simulation", icon::PERSON_SIMPLE_RUN),
     ("Sound", icon::SPEAKER_HIGH),
-    ("Script editor", icon::CODE),
+    ("Script Editor", icon::CODE),
 ];
 
 pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {

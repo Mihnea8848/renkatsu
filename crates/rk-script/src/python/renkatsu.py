@@ -14,10 +14,11 @@ import _rk_host
 import _rk_stage
 
 from _rk_stage import face, spot, Spot
+from _rk_statements import register_statement
 
 __all__ = [
-    "scene", "actor", "shot", "light", "light_group", "door", "prop",
-    "map_time", "timeline", "face", "spot", "Spot",
+    "scene", "current_scene", "actor", "shot", "light", "light_group", "door", "prop",
+    "map_time", "timeline", "face", "spot", "Spot", "register_statement",
 ]
 
 
@@ -34,6 +35,13 @@ def scene(name=None):
     path = name if name is not None and name.endswith(".rkscene") else None
     words = None if name is None or path is not None else name.split()
     _rk_host.stage_command("scene", renpy._stage_scene(words, path))
+    renpy._scene_ran("master")
+
+
+def current_scene():
+    """The open project scene as the story named it, or None."""
+
+    return renpy._context().store._stage.scene
 
 
 class actor(object):

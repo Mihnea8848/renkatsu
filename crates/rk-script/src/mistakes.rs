@@ -78,37 +78,63 @@ impl Script {
     /// What Python found wrong with a piece, at its place in the script.
     pub fn slip(&self, piece: &Piece, slip: &Slip) -> Diagnostic {
         let file = &self.files[piece.file];
-        let place = |line: usize, column: usize| -> Option<usize> {
-            let written = piece.code.source.lines().nth(line.checked_sub(1)?)?;
-            let code = written.trim_start();
-            let indent = written.chars().count() - code.chars().count();
-            // The code may be indented less than in the file.
-            let (start, text) = lines(&file.source).nth(piece.line as usize + line - 2)?;
-            let from = match piece.span.filter(|_| line == 1) {
-                Some(span) => span.start as usize,
-                None => start + text.find(code.trim_end())?,
-            };
-            let inside = (column.max(1) - 1).saturating_sub(indent);
-            let skipped: usize = code.chars().take(inside).map(char::len_utf8).sum();
-            Some(from + skipped)
-        };
-        // An error at the code's end may be told on the line after it.
-        let count = piece.code.source.lines().count().max(1);
-        let past = slip.line > count;
-        let line = slip.line.clamp(1, count);
-        let start = place(line, if past { usize::MAX } else { slip.column });
-        let end = slip.end.filter(|_| !past).and_then(|(l, c)| place(l, c));
-        let number = piece.line + line as u32 - 1;
-        let whole = line_span(&file.source, number);
-        let span = match (start, end) {
-            (Some(a), Some(b)) if b > a => Span::new(a, b),
-            (Some(a), _) => Span::at(a),
-            _ => whole,
-        };
-        let mut d = Diagnostic::new(file.name.clone(), number, span, String::new());
-        d.message = syntax(&slip.message, piece, &file.source, whole, &mut d);
-        d
+        slipped(&file.name, &file.source, piece, slip)
     }
+}
+
+impl Piece {
+    /// A Python file, all of it.
+    pub fn file(source: &str) -> Piece {
+        Piece {
+            code: Code {
+                source: source.to_owned(),
+                expression: false,
+                hide: false,
+            },
+            file: 0,
+            line: 1,
+            span: None,
+        }
+    }
+
+    /// What Python found wrong with the file `name`, if this is all of it.
+    pub fn slip(&self, name: &str, slip: &Slip) -> Diagnostic {
+        slipped(name, &self.code.source, self, slip)
+    }
+}
+
+/// What Python found wrong with a piece of a file, at its place there.
+fn slipped(name: &str, source: &str, piece: &Piece, slip: &Slip) -> Diagnostic {
+    let place = |line: usize, column: usize| -> Option<usize> {
+        let written = piece.code.source.lines().nth(line.checked_sub(1)?)?;
+        let code = written.trim_start();
+        let indent = written.chars().count() - code.chars().count();
+        // The code may be indented less than in the file.
+        let (start, text) = lines(source).nth(piece.line as usize + line - 2)?;
+        let from = match piece.span.filter(|_| line == 1) {
+            Some(span) => span.start as usize,
+            None => start + text.find(code.trim_end())?,
+        };
+        let inside = (column.max(1) - 1).saturating_sub(indent);
+        let skipped: usize = code.chars().take(inside).map(char::len_utf8).sum();
+        Some(from + skipped)
+    };
+    // An error at the code's end may be told on the line after it.
+    let count = piece.code.source.lines().count().max(1);
+    let past = slip.line > count;
+    let line = slip.line.clamp(1, count);
+    let start = place(line, if past { usize::MAX } else { slip.column });
+    let end = slip.end.filter(|_| !past).and_then(|(l, c)| place(l, c));
+    let number = piece.line + line as u32 - 1;
+    let whole = line_span(source, number);
+    let span = match (start, end) {
+        (Some(a), Some(b)) if b > a => Span::new(a, b),
+        (Some(a), _) => Span::at(a),
+        _ => whole,
+    };
+    let mut d = Diagnostic::new(name.into(), number, span, String::new());
+    d.message = syntax(&slip.message, piece, source, whole, &mut d);
+    d
 }
 
 /// A file's lines, each with where it starts.
@@ -182,7 +208,7 @@ impl Found<'_> {
             Value::Expr(e) => self.expr([e]),
             Value::Arguments(a) => self.arguments([a]),
             Value::Dict(all) => all.iter().for_each(|(_, v)| self.value(v)),
-            Value::None | Value::Bool(_) | Value::Text(_) => {}
+            Value::None | Value::Bool(_) | Value::Text(_) | Value::Own(_) => {}
         }
     }
 

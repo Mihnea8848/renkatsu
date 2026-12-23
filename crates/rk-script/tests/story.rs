@@ -656,3 +656,43 @@ fn a_far_line_is_reached_soon() {
     assert_eq!(from_line(&text, lines), ["There 5000"]);
     println!("{lines} lines: {:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
 }
+
+#[test]
+fn a_line_goes_on_with_extend() {
+    let story = r##"
+define r = Character("Rin")
+default points = 1
+default told = []
+init python:
+    def told_lines():
+        return [entry.what for entry in _history_list]
+label start:
+    "Nobody waits."
+    r "One [points]" (what_color="#f00")
+    extend ", two"
+    $ points = 2
+    extend ", three." (what_color="#0f0")
+    "[len(told_lines())] [told_lines()[1]]"
+    extend " And on."
+"##;
+    let continued = play_replies(
+        &[("a.rks", story)],
+        &[Reply::Continue, Reply::Continue, Reply::Continue, Reply::Rollback],
+    );
+    let whole = "say Rin: One 2{fast}, two{fast}, three. what_color='#0f0'";
+    assert_eq!(
+        continued,
+        [
+            "say -: Nobody waits.",
+            "say Rin: One 1 what_color='#f00'",
+            "say Rin: One 1{fast}, two what_color='#f00'",
+            &format!("{whole} <- back"),
+            "rolled back",
+            "say Rin: One 1{fast}, two what_color='#f00' (was Continue)",
+            whole,
+            "say -: 2 One 2{fast}, two{fast}, three.",
+            "say -: 2 One 2{fast}, two{fast}, three.{fast} And on.",
+            "ended",
+        ]
+    );
+}

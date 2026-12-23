@@ -1,0 +1,57 @@
+# Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+
+# The story. Play it with F5, or from any line with Ctrl+F5.
+
+init python:
+    import errands as errand_code
+    import watch
+
+define a = Character("Aki", color="#f08d00")
+
+default coins = 0
+default errands = {}
+default visits = {}
+
+define config.label_callbacks += [watch.arrive]
+define config.save_json_callbacks += [watch.describe_save]
+
+label start:
+    show screen errand_list
+    a "Good that you are here. I need a hand."
+
+    errand "Post the letter" for 5:
+        "Buy a stamp"
+        "Go to the post box"
+
+    a "It has to go out today."
+    jump place_street
+
+label place_street:
+    if visits["place_street"] == 1:
+        "The street is quiet."
+    else:
+        "You are in the street again."
+
+    menu:
+        "Go to the shop" if coins == 0 and errands["Post the letter"].done == 0:
+            jump place_shop
+        "Go to the post box" if errands["Post the letter"].done == 1:
+            $ errand_code.step("Post the letter")
+            "The letter drops into the box."
+            jump place_street
+        "Go home":
+            jump home
+
+label place_shop:
+    "A bell rings as you open the door."
+    $ errand_code.step("Post the letter")
+    "You buy a stamp."
+    jump place_street
+
+label home:
+    if errands["Post the letter"].finished:
+        a "Thank you! Here are your [coins] coins."
+    else:
+        a "The letter is still here."
+    return

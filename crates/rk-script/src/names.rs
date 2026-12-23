@@ -9,9 +9,11 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::help;
 use crate::highlight::{rows, Reads, Row, Token, ABOUT, CONTROL, PYTHON};
+use crate::modules::{self, absolute, imports, known, Import, Imported, Module, Modules, Place};
 use crate::reference::{find, in_code, property, Kind};
-use crate::source::{is_word_char, Span};
+use crate::source::{is_word_char, Diagnostic, Span};
 use crate::statements::Registry;
 
 /// The kinds of names: each kind has its own.
@@ -28,6 +30,11 @@ pub enum Space {
     Attribute,
     /// What `scene` opens, with single spaces.
     Scene,
+    /// The project's own statements, with single spaces.
+    Statement,
+    /// The project's Python files by the names they are imported by, and
+    /// with a dot after that what they give.
+    Module,
 }
 
 /// What a name refers to. Two words with the same key are the same thing.
@@ -38,6 +45,28 @@ pub struct Key {
     pub name: String,
     /// The function or screen whose own name it is, or an attribute's tag.
     pub scope: Option<String>,
+}
+
+impl Key {
+    pub(crate) fn statement(name: &str) -> Key {
+        Key::of(Space::Statement, name)
+    }
+
+    pub fn label(name: &str) -> Key {
+        Key::of(Space::Label, name)
+    }
+
+    pub(crate) fn module(name: &str) -> Key {
+        Key::of(Space::Module, name)
+    }
+
+    pub(crate) fn of(space: Space, name: &str) -> Key {
+        Key {
+            space,
+            name: name.to_owned(),
+            scope: None,
+        }
+    }
 }
 
 /// What a place does with a name.
@@ -68,6 +97,11 @@ pub struct Names {
     images: HashMap<String, String>,
     /// What `style_prefix` puts before the names of styles.
     prefixes: HashSet<String>,
+    modules: Modules,
+    /// What the stories import, which all of them share, and what each
+    /// Python file does.
+    stories: Imported,
+    imported: HashMap<String, Imported>,
 }
 
 /// Python's names that only a function, a class or a screen knows.
@@ -171,10 +205,39 @@ fn is_reserved(word: &str) -> bool {
     PYTHON.contains(&word) || CONTROL.contains(&word) || matches!(word, "True" | "False" | "None")
 }
 
+/// Python without what its strings and comments say.
+fn bare(line: &str) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    while let Some(c) = line[at..].chars().next() {
+        if c == '#' {
+            at += line[at..].find('\n').unwrap_or(line.len() - at);
+            continue;
+        }
+        out.push(c);
+        at += c.len_utf8();
+        if !matches!(c, '"' | '\'') {
+            continue;
+        }
+        let one = String::from(c);
+        let quotes = if line[at..].starts_with(&one.repeat(2)) { 3 } else { 1 };
+        at += quotes - 1;
+        while at < line.len() && !line[at..].starts_with(&one.repeat(quotes)) {
+            let skip = usize::from(line[at..].starts_with('\\'));
+            at += line[at..].chars().take(1 + skip).map(char::len_utf8).sum::<usize>();
+        }
+        at = (at + quotes).min(line.len());
+        out.push(c);
+    }
+    out
+}
+
 /// The names that a line of Python gives a value, and those it takes from
 /// outside its function.
 fn binds(line: &str, bound: &mut HashSet<String>, outside: &mut HashSet<String>) {
+    let line = &bare(line);
     let line = line.trim();
+    let line = line.strip_prefix("async ").unwrap_or(line);
     let names = |text: &str, out: &mut HashSet<String>| {
         let names = text.split([',', '(', ')', '[', ']', '*']).map(str::trim);
         out.extend(names.filter(|n| is_name(n)).map(str::to_owned));
@@ -206,9 +269,6 @@ fn binds(line: &str, bound: &mut HashSet<String>, outside: &mut HashSet<String>)
     while let Some(at) = word(rest, "as") {
         rest = &rest[at + 3..];
         names(rest.split(|c| !is_word_char(c)).next().unwrap_or_default(), bound);
-    }
-    if let Some(rest) = line.strip_prefix("import ") {
-        return names(rest, bound);
     }
     // What is before each `=` outside brackets and quotes.
     let (mut depth, mut quote, mut from) = (0_i32, None, 0);
@@ -281,7 +341,10 @@ fn second(line: &str) -> &str {
     &rest[..rest.find(|c| !is_word_char(c)).unwrap_or(rest.len())]
 }
 
-fn scopes(source: &str, rows: &[Row]) -> Vec<Scope> {
+/// The functions, classes and screens of a text, and the names that its
+/// Python gives outside them. What is `imported` belongs to none.
+fn scopes(source: &str, rows: &[Row], imported: &Imported) -> (Vec<Scope>, HashSet<String>) {
+    let mut top = HashSet::new();
     let end = |i: usize| rows.get(i + 1).map_or(source.len(), |r| r.start);
     let mut out: Vec<Scope> = Vec::new();
     // Those open, by the indentation of their first line.
@@ -298,8 +361,24 @@ fn scopes(source: &str, rows: &[Row]) -> Vec<Scope> {
     for (i, row) in rows.iter().enumerate() {
         close(&mut open, &mut out, row.indent, row.start);
         let line = &source[row.start..end(i)];
+        let async_def = line.strip_prefix("async ").map(str::trim_start);
+        let line = async_def.filter(|_| row.reads == Reads::Python).unwrap_or(line);
+        let start = end(i) - line.len();
         let first = line.split(|c| !is_word_char(c)).next().unwrap_or_default();
         let screen = first == "screen" && matches!(row.reads, Reads::Story(_));
+        if row.reads == Reads::Python && matches!(first, "import" | "from") {
+            if let Some((_, scope, _)) = open.last() {
+                for import in imports(source, row.start, end(i)) {
+                    let name = import.alias.or(import.name).unwrap_or(import.module);
+                    let name = &source[name.start as usize..name.end as usize];
+                    let name = name.split('.').next().unwrap_or_default();
+                    if is_name(name) && !imported.contains_key(name) {
+                        out[*scope].bound.insert(name.to_owned());
+                    }
+                }
+            }
+            continue;
+        }
         // What the line itself gives belongs to the scope it is in.
         if let Some((_, scope, outside)) = open.last_mut() {
             let line = match row.reads {
@@ -308,8 +387,14 @@ fn scopes(source: &str, rows: &[Row]) -> Vec<Scope> {
             };
             let gives = row.reads == Reads::Python || matches!(first, "default" | "for" | "");
             if gives {
+                let before = outside.len();
                 binds(line, &mut out[*scope].bound, outside);
+                if outside.len() > before {
+                    top.extend(outside.iter().cloned());
+                }
             }
+        } else if row.reads == Reads::Python {
+            binds(line, &mut top, &mut HashSet::new());
         }
         let python = row.reads == Reads::Python && matches!(first, "def" | "class");
         if !(screen || python) {
@@ -332,7 +417,7 @@ fn scopes(source: &str, rows: &[Row]) -> Vec<Scope> {
         };
         out.push(Scope {
             id,
-            from: row.start + head,
+            from: start + head,
             to: source.len(),
             class: first == "class",
             body: end(i),
@@ -342,11 +427,12 @@ fn scopes(source: &str, rows: &[Row]) -> Vec<Scope> {
         open.push((row.indent, out.len() - 1, HashSet::new()));
     }
     close(&mut open, &mut out, 0, source.len());
-    out
+    (out, top)
 }
 
 struct Reader<'a> {
     source: &'a str,
+    place: Place<'a>,
     scopes: Vec<Scope>,
     /// What the next name does.
     role: Role,
@@ -368,16 +454,83 @@ impl Reader<'_> {
 
     /// A name in code. `chain` is the name with what is before its dots.
     fn code(&mut self, span: Span, chain: &str) {
+        let python = self.place.own.is_some();
+        let whole = chain;
         let chain = chain.strip_prefix("store.").unwrap_or(chain);
         let root = chain.split('.').next().unwrap_or_default();
         let at = span.start as usize;
+        if python && chain.len() < whole.len() {
+            return self.put(Space::Code, span, chain, None);
+        }
         let mut inside = self.scopes.iter().filter(|s| s.from <= at && at < s.to).rev();
         let own = |s: &&Scope| if at < s.body { &s.takes } else { &s.bound }.contains(root);
         let scope = match inside.next() {
             Some(s) if own(&s) => Some(s.id.clone()),
             _ => inside.filter(|s| !s.class).find(own).map(|s| s.id.clone()),
         };
+        if scope.is_none() {
+            if let Some(key) = self.place.resolve(chain) {
+                let role = self.role;
+                return self.out.push(Name { span, key, role });
+            }
+        }
+        // A Python file does not see the story's names.
+        let scope = scope.or_else(|| {
+            let (name, _) = self.place.own?;
+            let all = matches!(root, "renpy" | "renkatsu" | "store") || in_code(root).is_some();
+            (!all).then(|| format!("module {name}"))
+        });
         self.put(Space::Code, span, chain, scope);
+    }
+
+    /// What a function's own names belong to, by how it is called.
+    fn callee(&self, chain: &str) -> String {
+        match (self.place.member(chain), chain.rsplit_once('.')) {
+            (Some(name), _) => name,
+            (None, Some((_, last))) => format!(".{last}"),
+            _ => chain.to_owned(),
+        }
+    }
+
+    /// The names in lines that import some.
+    fn imports(&mut self, all: &[Import]) {
+        let source = self.source;
+        let text = |s: Span| &source[s.start as usize..s.end as usize];
+        let own = self.place.own.map(|(name, m)| (name, m.package));
+        let mut told = None;
+        for import in all {
+            let Some(module) = absolute(import.dots, text(import.module), own) else {
+                continue;
+            };
+            let ours = known(self.place.all, &module);
+            if told != Some(import.module) && import.module.start < import.module.end {
+                told = Some(import.module);
+                if ours {
+                    let before = module.len() - text(import.module).len();
+                    let start = import.module.start as usize;
+                    let mut at = 0;
+                    for part in text(import.module).split('.') {
+                        let end = at + part.len();
+                        let span = Span::new(start + at, start + end);
+                        self.put(Space::Module, span, &module[..before + end], None);
+                        at = end + 1;
+                    }
+                } else {
+                    self.chain(import.module);
+                }
+            }
+            let given = modules::given(source, import, own, self.place.all);
+            for span in [import.name, import.alias].into_iter().flatten() {
+                match given.first().filter(|_| text(span) != "*") {
+                    Some((_, key)) => {
+                        let (key, role) = (key.clone(), Role::Uses);
+                        self.out.push(Name { span, key, role });
+                    }
+                    None if is_name(text(span)) => self.code(span, text(span)),
+                    None => {}
+                }
+            }
+        }
     }
 
     /// Every part of a name with dots.
@@ -474,11 +627,19 @@ impl Reader<'_> {
 /// The names in a text, in order. The attributes of who speaks have the
 /// tag `@` with the speaker's name: which tag that is may be in another
 /// text.
-fn read<'a>(source: &'a str, registry: &Registry) -> Reader<'a> {
+fn read<'a>(source: &'a str, registry: &Registry, place: Place<'a>) -> Reader<'a> {
     let (spans, rows) = rows(source, registry);
+    let (mut scopes, _) = scopes(source, &rows, place.imported);
+    for scope in &mut scopes {
+        // Two files may have functions of one name.
+        if let (Some((name, _)), false) = (place.own, scope.id.contains(['.', ' '])) {
+            scope.id = format!("{name}.{}", scope.id);
+        }
+    }
     let mut r = Reader {
         source,
-        scopes: scopes(source, &rows),
+        place,
+        scopes,
         role: Role::Uses,
         out: Vec::new(),
         images: Vec::new(),
@@ -501,7 +662,7 @@ fn read<'a>(source: &'a str, registry: &Registry) -> Reader<'a> {
         if block == Some(Block::Other) {
             continue;
         }
-        let opens = line(&mut r, *row, end, &spans[from..token], block, &mut within);
+        let opens = line(&mut r, registry, *row, end, &spans[from..token], block, &mut within);
         blocks.extend(opens.map(|b| (row.indent, b)));
     }
     r
@@ -511,6 +672,7 @@ fn read<'a>(source: &'a str, registry: &Registry) -> Reader<'a> {
 /// statements.
 fn line(
     r: &mut Reader<'_>,
+    registry: &Registry,
     row: Row,
     end: usize,
     spans: &[(Span, Token)],
@@ -532,13 +694,21 @@ fn line(
     if matches!(first, "translate" | "testcase") && story {
         return Some(Block::Other);
     }
+    if row.reads == Reads::Python || statement == "$" {
+        let line = source[row.start..end].trim_start_matches(['$', ' ']);
+        let found = imports(source, end - line.len(), end);
+        if !found.is_empty() {
+            r.imports(&found);
+            return None;
+        }
+    }
     let actor = match &block {
         Some(Block::Actor(tag)) => Some(tag.clone()),
         _ => None,
     };
     // Where every word that is not Python's is a name.
     let mut code = match row.reads {
-        Reads::Python => true,
+        Reads::Python | Reads::Raw => true,
         Reads::Screen => {
             source[row.start..].starts_with('$')
                 || matches!(
@@ -557,6 +727,23 @@ fn line(
 
     let mut at = row.start;
     let mut next = 0;
+    let named = statement.trim_end_matches(':');
+    let own = count > 0 && registry.own_named(named).is_some();
+    if own || row.reads == Reads::Raw {
+        // The words that start it are no names of the code.
+        next = match spans.first() {
+            _ if own => count,
+            Some((_, Token::Parameter)) => 1,
+            _ => 0,
+        };
+        if let Some((last, _)) = next.checked_sub(1).and_then(|n| spans.get(n)) {
+            if own {
+                let span = Span::new(row.start, last.end as usize);
+                r.put(Space::Statement, span, named, None);
+            }
+            at = last.end as usize;
+        }
+    }
     let mut frames: Vec<Frame> = Vec::new();
     let mut words = 0;
     // The word before, if only spaces are between.
@@ -595,14 +782,12 @@ fn line(
                                 Some(format!("screen {last}"))
                             } else if before == "\0label" || callee.is_empty() {
                                 None
-                            } else if first == "def" && frames.is_empty() {
+                            } else if matches!(first, "def" | "async") && frames.is_empty() {
                                 // The scope that begins right here.
                                 let own = r.scopes.iter().find(|s| s.from == at);
                                 own.map(|s| s.id.clone())
-                            } else if plain.contains('.') {
-                                Some(format!(".{last}"))
                             } else {
-                                Some(plain.to_owned())
+                                Some(r.callee(plain))
                             };
                             frames.push(Frame {
                                 callee,
@@ -732,7 +917,7 @@ fn line(
         }
         words += 1;
         let last = std::mem::replace(&mut before, word);
-        let defines = row.reads == Reads::Python && matches!(first, "def" | "class")
+        let defines = row.reads == Reads::Python && matches!(first, "def" | "class" | "async")
             || matches!(statement.as_str(), "screen" | "label");
         let lead = source[..span.start as usize].trim_end_matches(' ');
         let after = source[at..].trim_start_matches(' ');
@@ -747,6 +932,8 @@ fn line(
             Role::Gives
         } else if last == "for"
             || frames.is_empty() && code && words == 1 && after.starts_with('=') && !after.starts_with("==")
+            // `points: int = 0`
+            || frames.is_empty() && r.place.own.is_some() && words == 1 && after.starts_with(':')
         {
             Role::Sets
         } else {
@@ -925,7 +1112,7 @@ fn string(r: &mut Reader<'_>, span: Span, frame: Option<&mut Frame>, before: &st
 /// where each belongs.
 pub(crate) fn locals(source: &str, at: usize, registry: &Registry) -> Vec<(String, String)> {
     let (_, rows) = rows(source, registry);
-    let all = scopes(source, &rows);
+    let (all, _) = scopes(source, &rows, &Imported::new());
     let inside: Vec<&Scope> = all.iter().filter(|s| s.from <= at && at <= s.to).collect();
     let mut out: Vec<(String, String)> = Vec::new();
     for (i, scope) in inside.iter().enumerate().rev() {
@@ -956,23 +1143,178 @@ impl Names {
 
     /// Reads `texts`, each with its file.
     pub fn read<'a>(texts: impl IntoIterator<Item = (&'a str, &'a str)>, registry: &Registry) -> Names {
+        let texts: Vec<(&str, &str)> = texts.into_iter().collect();
         let mut names = Names::default();
+        names.find_modules(&texts, registry);
         for (file, text) in texts {
-            let found = read(text, registry);
-            names.files.insert(file.to_owned(), found.out);
-            names.images.extend(found.images);
-            names.prefixes.extend(found.prefixes);
+            let Reader {
+                mut out,
+                images,
+                prefixes,
+                ..
+            } = read(text, registry.of(file), names.place(file));
+            // Where the project's own statements are added.
+            for own in registry.own().iter().filter(|o| *o.file == *file) {
+                // Without its quotes. The text may have changed since.
+                let span = Span::new(own.span.start as usize + 1, own.span.end as usize - 1);
+                let written = text.get(span.start as usize..span.end as usize);
+                if written.is_some_and(|w| w.split_whitespace().eq(own.name.split(' '))) {
+                    let at = out.partition_point(|n| n.span.start < span.start);
+                    let key = Key::statement(&own.name);
+                    let role = Role::Gives;
+                    out.insert(at, Name { span, key, role });
+                }
+            }
+            names.files.insert(file.to_owned(), out);
+            names.images.extend(images);
+            names.prefixes.extend(prefixes);
         }
         let mut files = std::mem::take(&mut names.files);
         for found in files.values_mut() {
-            names.resolve(found);
+            names.put_tags(found);
         }
         names.files = files;
         names
     }
 
+    /// Reads what the Python files give, and what every file imports.
+    fn find_modules(&mut self, texts: &[(&str, &str)], registry: &Registry) {
+        for (file, _) in texts {
+            if let Some((name, package)) = modules::named(file) {
+                let module = Module {
+                    file: (*file).to_owned(),
+                    package,
+                    ..Module::default()
+                };
+                self.modules.entry(name).or_insert(module);
+            }
+        }
+        if self.modules.is_empty() {
+            return;
+        }
+        let mut found = Vec::new();
+        for (file, text) in texts {
+            let python = crate::is_python(file);
+            if !python && !text.contains("import") {
+                continue;
+            }
+            let (_, rows) = rows(text, registry.of(file));
+            let mut all = Vec::new();
+            for (i, row) in rows.iter().enumerate() {
+                if matches!(row.reads, Reads::Python | Reads::Story(1)) {
+                    let end = rows.get(i + 1).map_or(text.len(), |r| r.start);
+                    let line = text[row.start..end].trim_start_matches(['$', ' ']);
+                    all.extend(imports(text, end - line.len(), end));
+                }
+            }
+            if let Some(module) = self.module_mut(file) {
+                module.gives = scopes(text, &rows, &Imported::new()).1;
+                for import in &all {
+                    let name = import.alias.or(import.name).unwrap_or(import.module);
+                    let name = &text[name.start as usize..name.end as usize];
+                    module.open |= name == "*";
+                    module.has.extend(name.split('.').next().map(str::to_owned));
+                }
+                let open = ["__getattr__", "globals(", "setattr(", "exec("];
+                module.open |= open.iter().any(|word| text.contains(word));
+            }
+            found.push((*file, *text, all));
+        }
+        for (file, text, all) in found {
+            let own = modules::named(file).filter(|(name, _)| self.modules.get(name).is_some_and(|m| m.file == file));
+            let own = own.as_ref().map(|(name, package)| (name.as_str(), *package));
+            let given = |import| modules::given(text, import, own, &self.modules);
+            let imported: Vec<_> = all.iter().flat_map(given).collect();
+            if crate::is_python(file) {
+                self.imported.insert(file.to_owned(), imported.into_iter().collect());
+            } else {
+                self.stories.extend(imported);
+            }
+        }
+    }
+
+    fn module_mut(&mut self, file: &str) -> Option<&mut Module> {
+        let (name, _) = modules::named(file)?;
+        self.modules.get_mut(&name).filter(|m| m.file == file)
+    }
+
+    pub(crate) fn place(&self, file: &str) -> Place<'_> {
+        static NONE: std::sync::LazyLock<Imported> = std::sync::LazyLock::new(Imported::new);
+        let named = modules::named(file).and_then(|(name, _)| self.modules.get_key_value(&name));
+        Place {
+            all: &self.modules,
+            imported: if crate::is_python(file) {
+                self.imported.get(file).unwrap_or(&NONE)
+            } else {
+                &self.stories
+            },
+            own: named
+                .filter(|(_, m)| m.file == file)
+                .map(|(name, m)| (name.as_str(), m)),
+        }
+    }
+
+    /// What a name with dots stands for in a file, if one of the project's
+    /// Python files gives it.
+    pub fn resolve(&self, file: &str, chain: &str) -> Option<Key> {
+        self.place(file).resolve(chain)
+    }
+
+    /// Whether a file, or a folder with some in it, is imported by a name.
+    pub(crate) fn is_module(&self, name: &str) -> bool {
+        known(&self.modules, name)
+    }
+
+    /// Names that are asked of a Python file that does not give them.
+    /// `texts` are those that were read.
+    pub fn missing<'a>(&self, texts: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<Diagnostic> {
+        let mut out = Vec::new();
+        let set = |key: &Key| self.given(key).is_some();
+        for (file, text) in texts {
+            // The one that Ren'Py reads as a script has its name from that.
+            let named = modules::named(file).filter(|(name, _)| !name.ends_with("_ren"));
+            if named.is_some_and(|(name, _)| !name.split('.').all(is_name)) {
+                let message =
+                    "A story can not import a file with this name. Use letters, digits and _, and no digit first.";
+                let end = text.find('\n').unwrap_or(text.len());
+                let mut d = Diagnostic::new(file.into(), 1, Span::new(0, end), message);
+                d.warning = true;
+                out.push(d);
+            }
+            for name in self.files.get(file).into_iter().flatten() {
+                let Some((of, own)) = name
+                    .key
+                    .name
+                    .rsplit_once('.')
+                    .filter(|_| name.key.space == Space::Module)
+                else {
+                    continue;
+                };
+                let Some(module) = self.modules.get(of).filter(|m| !m.open) else {
+                    continue;
+                };
+                if module.gives.contains(own)
+                    || module.has.contains(own)
+                    || own.starts_with("__")
+                    || self.is_module(&name.key.name)
+                    || in_code(own).is_some()
+                    || matches!(own, "renpy" | "renkatsu")
+                    || set(&name.key)
+                {
+                    continue;
+                }
+                let line = text[..name.span.start as usize].matches('\n').count() as u32 + 1;
+                let message = format!("'{own}' is not in {}.", module.file);
+                let mut d = Diagnostic::new(file.into(), line, name.span, message);
+                d.warning = true;
+                out.push(help::suggest(d, own, module.gives.iter().map(String::as_str)));
+            }
+        }
+        out
+    }
+
     /// Puts the tag of who speaks on their attributes.
-    fn resolve(&self, found: &mut [Name]) {
+    fn put_tags(&self, found: &mut [Name]) {
         for name in found {
             let speaker = name.key.scope.as_deref().and_then(|s| s.strip_prefix('@'));
             if let Some(tag) = speaker.and_then(|s| self.images.get(s)) {
@@ -983,9 +1325,9 @@ impl Names {
 
     /// The name at a byte of a file, whose text may have changed since the
     /// others were read.
-    pub fn at(&self, text: &str, at: usize, registry: &Registry) -> Option<Name> {
-        let mut found = read(text, registry).out;
-        self.resolve(&mut found);
+    pub fn at(&self, file: &str, text: &str, at: usize, registry: &Registry) -> Option<Name> {
+        let mut found = read(text, registry.of(file), self.place(file)).out;
+        self.put_tags(&mut found);
         in_order(&found, at).cloned()
     }
 
@@ -1006,7 +1348,10 @@ impl Names {
         let own = own.filter(|(_, n)| n.key == *key && n.role > Role::Uses);
         // Of several, the first.
         let best = own.rev().max_by_key(|(_, n)| n.role);
-        best.map(|(file, n)| (file.as_str(), n.span))
+        best.map(|(file, n)| (file.as_str(), n.span)).or_else(|| {
+            let module = self.modules.get(&key.name).filter(|_| key.space == Space::Module)?;
+            Some((module.file.as_str(), Span::new(0, 0)))
+        })
     }
 
     /// The name at a byte of a file as it was read.
@@ -1019,6 +1364,14 @@ impl Names {
         let own = key.name.rsplit('.').next().unwrap_or_default();
         if key.space == Space::Scene {
             return Some("A scene has the name of its file".to_owned());
+        }
+        if key.space == Space::Statement {
+            return Some(format!(
+                "'{own}' is a statement, and its name is changed where the project adds it"
+            ));
+        }
+        if key.space == Space::Module && self.is_module(&key.name) {
+            return Some("A Python file is imported by its own name".to_owned());
         }
         let class = key.scope.as_deref().is_some_and(|s| s.starts_with("class "));
         if class {
@@ -1042,7 +1395,7 @@ impl Names {
         if is_reserved(new) || statement {
             return Some(format!("'{new}' is a word of the language"));
         }
-        if key.space == Space::Code && in_code(new).is_some() {
+        if matches!(key.space, Space::Code | Space::Module) && in_code(new).is_some() {
             return Some(format!("The game already has '{new}'"));
         }
         let name = match key.name.rsplit_once('.') {
@@ -1054,7 +1407,16 @@ impl Names {
             let near = key.space == Space::Code || k.scope == key.scope;
             k.space == key.space && k.name == name && near
         };
-        if all.any(|n| taken(&n.key)) {
+        // Where the name is used without its module, others may have it.
+        let meets = |(file, names): (&String, &Vec<Name>)| {
+            let place = self.place(file);
+            let alone = place.imported.values().any(|k| k == key)
+                || place
+                    .own
+                    .is_some_and(|(m, _)| key.name.rsplit_once('.').map(|k| k.0) == Some(m));
+            alone && names.iter().any(|n| n.key.space == Space::Code && n.key.name == new)
+        };
+        if all.any(|n| taken(&n.key)) || key.space == Space::Module && self.files.iter().any(meets) {
             return Some(format!("The scripts already use '{new}'"));
         }
         None
@@ -1136,7 +1498,7 @@ label end:
         let Some(name) = names.in_file(file, at) else {
             return "nothing".to_owned();
         };
-        assert_eq!(names.at(text, at, &registry).as_ref(), Some(name));
+        assert_eq!(names.at(file, text, at, &registry).as_ref(), Some(name));
         let own = name.key.name.rsplit('.').next().unwrap();
         let told = names.uses(&name.key).map(|(file, span)| {
             let text = if file == "a" { A } else { B };

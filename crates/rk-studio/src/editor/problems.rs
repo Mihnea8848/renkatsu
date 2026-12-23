@@ -7,11 +7,12 @@
 
 use std::collections::BTreeMap;
 
-use rk_script::{index, speaker_colors, Diagnostic, Fix, Given, Names, ProjectNames, Registry, Script, Span};
+use rk_script::{index, speaker_colors, Diagnostic, Fix, Given, Key, Names, ProjectNames, Registry, Script, Span};
 
 use super::look::{readable, Speakers};
 use super::playing::Python;
-use super::{plain, scripts};
+use super::statements::{trusted, Ask};
+use super::{plain, python_files, scripts};
 use crate::project::Project;
 
 /// What reading all the scripts gave, by script.
@@ -27,6 +28,17 @@ pub struct Checked {
     pub names: Names,
     /// What the project holds.
     pub holds: ProjectNames,
+    /// The statements the scripts know, the project's own among them.
+    pub registry: Registry,
+    /// What the project's own code says of the lines it reads.
+    pub own: Vec<Diagnostic>,
+    /// The labels that only its statements may make, with what is wrong if
+    /// they do not.
+    pub unsure: Vec<(String, Diagnostic)>,
+    /// How many of `given` are written in the scripts.
+    pub written: usize,
+    /// What to ask the project's own code.
+    pub ask: Option<Ask>,
 }
 
 /// What a check gives, one after the other.
@@ -37,8 +49,8 @@ pub enum Found {
 }
 
 impl Checked {
-    /// Reads the project's scripts: those in `open` as they are there, the
-    /// others from the disk.
+    /// Reads the project's scripts and Python files: those in `open` as they
+    /// are there, the others from the disk.
     pub fn read(
         project: &Project,
         mut open: BTreeMap<String, String>,
@@ -47,33 +59,56 @@ impl Checked {
         mut tell: impl FnMut(Found),
     ) {
         let mut texts = BTreeMap::new();
-        for rel in scripts(project) {
-            let text = open.remove(&rel).or_else(|| {
-                let text = std::fs::read_to_string(project.root.join(&rel)).ok()?;
-                Some(plain(text).0)
-            });
+        // The texts on the disk of those with unsaved changes.
+        let mut saved = BTreeMap::new();
+        for rel in scripts(project).into_iter().chain(python_files(project)) {
+            let disk = std::fs::read_to_string(project.root.join(&rel)).ok();
+            let disk = disk.map(|text| plain(text).0);
+            let text = match open.remove(&rel) {
+                Some(text) if disk.as_ref() != Some(&text) => {
+                    saved.insert(rel.clone(), disk.unwrap_or_default());
+                    Some(text)
+                }
+                Some(text) => Some(text),
+                None => disk,
+            };
             texts.extend(text.map(|text| (rel, text)));
         }
         let script = Script::load(texts.iter().map(|(rel, text)| (rel.clone(), text)), registry);
+        let files: Vec<(String, String)> = texts
+            .iter()
+            .filter(|(rel, _)| rk_script::is_python(rel))
+            .map(|(rel, text)| (rel.clone(), text.clone()))
+            .collect();
         let mut problems: BTreeMap<String, Vec<Diagnostic>> = BTreeMap::new();
         let holds = crate::story::project_names(project);
         let found = script.diagnostics.iter().cloned();
-        let (known, new) = python.known(&script);
+        let (known, new) = python.known(&script, &files);
         for d in found.chain(script.lint_project(&holds)) {
+            problems.entry(d.file.to_string()).or_default().push(d);
+        }
+        let speakers = texts
+            .iter()
+            .filter(|(rel, _)| !rk_script::is_python(rel))
+            .flat_map(|(_, text)| speaker_colors(text))
+            .map(|(name, color)| (name, readable(color)))
+            .collect();
+        let all = || texts.iter().map(|(rel, t)| (rel.as_str(), t.as_str()));
+        let registry = registry.with_own(&script.own);
+        let names = Names::read(all(), &registry);
+        let given = index(all(), &names, &registry);
+        for d in names.missing(all()) {
             problems.entry(d.file.to_string()).or_default().push(d);
         }
         for list in problems.values_mut() {
             list.sort_by_key(|d| (d.line, d.span.start));
         }
-        let speakers = texts
-            .values()
-            .flat_map(|text| speaker_colors(text))
-            .map(|(name, color)| (name, readable(color)))
-            .collect();
-        let all = || texts.iter().map(|(rel, t)| (rel.as_str(), t.as_str()));
-        let names = Names::read(all(), registry);
-        let given = index(all(), &names, registry);
         let mut checked = Checked {
+            unsure: script.unsure_labels(),
+            ask: Ask::new(project, &script, &texts, &saved).filter(|_| trusted(&project.root)),
+            own: Vec::new(),
+            written: given.len(),
+            registry,
             given,
             names,
             holds,
@@ -85,8 +120,18 @@ impl Checked {
         tell(Found::All(Box::new(checked)));
         if !new.is_empty() {
             python.read(new);
-            tell(Found::Python(python.known(&script).0));
+            tell(Found::Python(python.known(&script, &files).0));
         }
+    }
+
+    /// A label that one of the project's own statements makes.
+    pub fn made(&self, key: &Key) -> Option<&Given> {
+        self.given.get(self.written..)?.iter().find(|g| g.key == *key)
+    }
+
+    /// Whether something is wrong.
+    pub fn any(&self) -> bool {
+        !self.problems.is_empty() || !self.own.is_empty()
     }
 
     /// Adds mistakes found in the Python, but for lines that have an error
@@ -103,10 +148,12 @@ impl Checked {
 
     /// The problems of a script on its text as it is now.
     pub fn marks(&self, rel: &str, text: &str) -> Vec<Mark> {
-        match (self.problems.get(rel), self.texts.get(rel)) {
-            (Some(found), Some(checked)) => marks(found, checked, text),
-            _ => Vec::new(),
-        }
+        let Some(checked) = self.texts.get(rel) else {
+            return Vec::new();
+        };
+        let found = self.problems.get(rel).into_iter().flatten();
+        let own = self.own.iter().filter(|d| *d.file == *rel);
+        marks(&found.chain(own).cloned().collect::<Vec<_>>(), checked, text)
     }
 }
 
@@ -124,26 +171,33 @@ pub struct Mark {
     pub fixes: Vec<Fix>,
 }
 
-/// Puts what was found in `checked` on `text`, which may have changed in
-/// one place since. What was found right there is left out until the next
-/// check.
-pub fn marks(found: &[Diagnostic], checked: &str, text: &str) -> Vec<Mark> {
+/// Where the places of `checked` are in `text`, which may have changed in
+/// one place since: nowhere, for those right there.
+pub fn move_span(checked: &str, text: &str) -> impl Fn(Span) -> Option<Span> {
     let (old, new) = (checked.as_bytes(), text.as_bytes());
     let same = |(a, b): &(&u8, &u8)| a == b;
     let before = old.iter().zip(new).take_while(same).count();
     // The two may overlap: a line put above one that begins the same way.
     let after = old.iter().rev().zip(new.iter().rev()).take_while(same).count();
-    let unchanged = old.len() == new.len() && before == old.len();
-    let moved = |span: Span| {
+    let (old, new) = (old.len(), new.len());
+    let unchanged = old == new && before == old;
+    move |span: Span| {
         let (start, end) = (span.start as usize, span.end as usize);
         if unchanged || end < before {
             Some(span)
-        } else if start + usize::from(start < end) > old.len() - after {
-            Some(Span::new(start + new.len() - old.len(), end + new.len() - old.len()))
+        } else if start + usize::from(start < end) > old - after {
+            Some(Span::new(start + new - old, end + new - old))
         } else {
             None
         }
-    };
+    }
+}
+
+/// Puts what was found in `checked` on `text`, which may have changed in
+/// one place since. What was found right there is left out until the next
+/// check.
+pub fn marks(found: &[Diagnostic], checked: &str, text: &str) -> Vec<Mark> {
+    let moved = move_span(checked, text);
     let mut out: Vec<Mark> = Vec::new();
     // The byte, the character and the line reached.
     let mut at = (0, 0, 0);

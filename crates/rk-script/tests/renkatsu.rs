@@ -31,7 +31,7 @@ fn parsed(line: &str) -> String {
 
 fn short(v: &Value) -> String {
     match v {
-        Value::None => "None".into(),
+        Value::None | Value::Own(_) => "None".into(),
         Value::Bool(b) => b.to_string(),
         Value::Text(t) => t.clone(),
         Value::Expr(e) => e.text.clone(),

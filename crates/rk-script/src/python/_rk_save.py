@@ -21,6 +21,7 @@ hold it too (_rk_subst.may_run).
 """
 
 import collections
+import copyreg
 import datetime
 import decimal
 import fractions
@@ -29,11 +30,13 @@ import pickle
 import types
 
 import _rk_files
+import _rk_modules
 import _rk_play
 import _rk_revertable
 import _rk_rollback
 import _rk_screen
 import _rk_stage
+import _rk_statements
 import _rk_style
 import _rk_ui
 
@@ -69,6 +72,7 @@ SAFE.update({ ("_rk_ui", c.__name__) : c for c in vars(_rk_ui).values()
     if isinstance(c, type) and c.__module__ == "_rk_ui" })
 SAFE.update({("_rk_files", c.__name__): c for c in vars(_rk_files).values()
              if isinstance(c, type) and c.__module__ == "_rk_files"})
+SAFE.update(_names(_rk_statements, [ "PyExpr" ]))
 SAFE.update(_names(_rk_stage, [ "Stage", "OnStage", "Spot" ]))
 SAFE.update(_names(_rk_rollback, [ "Rollback", "RollbackLog", "StoreDeleted", "NoRollback", "SlottedNoRollback" ]))
 
@@ -95,6 +99,10 @@ class RestrictedUnpickler(pickle._Unpickler):
 
     def __init__(self, data, stores):
         pickle._Unpickler.__init__(self, io.BytesIO(data))
+
+        if ("renpy", "Character") not in SAFE:
+            _add_renpy_names()
+
         # The story's stores, by name.
         self.stores = stores
         # What find_class gave, by id, to tell classes we may call.
@@ -119,6 +127,18 @@ class RestrictedUnpickler(pickle._Unpickler):
 
             # Only what the story's code defined there, not what a store
             # variable points to (renpy, builtins, an imported module).
+            if getattr(obj, "__module__", None) == module:
+                if isinstance(obj, type):
+                    self.callable.add(id(obj))
+                    return obj
+                if isinstance(obj, types.FunctionType):
+                    return obj
+
+        # Or in a Python file of the project's own.
+        own = _rk_modules.own_module(module) if store is None else None
+
+        if own is not None and "." not in name and not name.startswith("__"):
+            obj = own.__dict__.get(name, None)
             if getattr(obj, "__module__", None) == module:
                 if isinstance(obj, type):
                     self.callable.add(id(obj))
@@ -187,6 +207,52 @@ def _store_tree(store):
     return rv
 
 
+class _Pickler(pickle.Pickler):
+    """
+    Refuses what `RestrictedUnpickler` would, so that a save which is made
+    can be loaded.
+    """
+
+    def __init__(self, out, stores):
+        pickle.Pickler.__init__(self, out, protocol=PROTOCOL)
+        self.finds = RestrictedUnpickler(b"", stores)
+        self.known = set()
+
+    def reducer_override(self, obj):
+        kind = type(obj)
+
+        if kind not in self.known:
+            if isinstance(obj, (type, types.FunctionType)):
+                self.check(obj)
+            else:
+                self.check_made(obj, kind)
+                self.known.add(kind)
+
+        return NotImplemented
+
+    def check_made(self, obj, kind):
+        if isinstance(obj, types.ModuleType):
+            raise UnsafeSave("a save can not hold the module %s: import it in an init python block" % obj.__name__)
+
+        reduce = copyreg.dispatch_table.get(kind, None)
+        made = reduce(obj) if reduce is not None else obj.__reduce_ex__(PROTOCOL)
+
+        # A string is the name of something the save finds again.
+        if isinstance(made, str):
+            return
+
+        makes = made[0]
+        self.check(made[1][0] if makes in (copyreg.__newobj__, copyreg.__newobj_ex__) else makes)
+
+    def check(self, obj):
+        module, name = getattr(obj, "__module__", None), getattr(obj, "__qualname__", repr(obj))
+
+        try:
+            self.finds.find_class(module, name)
+        except UnsafeSave:
+            raise UnsafeSave("a save can not hold %s.%s" % (module, name)) from None
+
+
 def dumps(context, value):
     """Pickles `value`, finding the story's classes in its stores."""
 
@@ -200,7 +266,9 @@ def dumps(context, value):
         old = { name : sys.modules.get(name, None) for name in stores }
         sys.modules.update(stores)
         try:
-            return pickle.dumps(value, protocol=PROTOCOL)
+            out = io.BytesIO()
+            _Pickler(out, stores).dump(value)
+            return out.getvalue()
         finally:
             for name, module in old.items():
                 if module is None:
@@ -244,9 +312,6 @@ def load(data, store):
     save.
     """
 
-    if not SAFE.get(("renpy", "Character")):
-        _add_renpy_names()
-
     unpickler = RestrictedUnpickler(data, _store_tree(store))
     value = unpickler.load()
 
@@ -262,9 +327,6 @@ def load_persistent(data):
     Unpickles persistent data. It is read before the story's init code
     runs, so it may hold only the types in SAFE.
     """
-
-    if not SAFE.get(("renpy", "Character")):
-        _add_renpy_names()
 
     value = RestrictedUnpickler(data, { }).load()
 

@@ -26,7 +26,9 @@ pub mod lexer;
 pub mod lines;
 pub mod lint;
 pub mod mistakes;
+pub mod modules;
 pub mod names;
+pub mod own;
 pub mod parser;
 pub mod path;
 pub mod py;
@@ -55,13 +57,15 @@ pub use index::{index, Given, Gives};
 pub use lexer::{Lexer, PyExpr};
 pub use lint::ProjectNames;
 pub use mistakes::{Code, Piece, Slip};
+pub use modules::is_python;
 pub use names::{Key, Name, Names, Role, Space};
+pub use own::OwnStatement;
 pub use parser::{parse_file, ParsedFile};
 pub use py::{PyError, PyFailure, PyRuntime};
 pub use remote::{Message, RemoteStory};
 pub use runtime::{
-    Advance, Command, Ending, Event, Interaction, LoadFallback, Opening, Properties, Reply, Story, StoryOptions,
-    TimelineWait,
+    read_statements, Advance, Command, Ending, Event, Interaction, LoadFallback, Opening, OwnProblem, OwnRead,
+    Properties, Reply, Story, StoryOptions, TimelineWait,
 };
 pub use save::{SaveFile, SaveMeta};
 pub use script::Script;
@@ -73,7 +77,7 @@ pub use trust::{TrustList, Trusted};
 pub use ui::Ui;
 
 /// One script file, split into its blocks of lines.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ScriptFile {
     /// The file's name as the project shows it, such as `Story/start.rks`.
     pub name: Arc<str>,
