@@ -163,11 +163,7 @@ fn labels_are_shared_by_all_files() {
         .collect();
     assert_eq!(
         lint,
-        vec![(
-            "game/a.rpy".into(),
-            3,
-            "The jump is to nonexistent label 'nowhere'.".into()
-        )]
+        vec![("game/a.rpy".into(), 3, "No label is named 'nowhere'.".into())]
     );
 }
 
@@ -181,8 +177,8 @@ fn labels_and_say_ids_may_not_repeat() {
     assert_eq!(
         m,
         vec![
-            "The label start is defined twice, at File \"game/a.rpy\", line 1 and File \"game/b.rpy\", line 1.",
-            "The say id same is used twice, at File \"game/a.rpy\", line 2 and File \"game/b.rpy\", line 2.",
+            "The label 'start' is already in game/a.rpy, line 1.",
+            "The id 'same' is already used in game/a.rpy, line 2.",
         ]
     );
 }

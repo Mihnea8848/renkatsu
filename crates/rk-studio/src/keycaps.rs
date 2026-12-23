@@ -57,12 +57,7 @@ pub fn of_key(key: egui::Key) -> Cap {
         K::ArrowDown => Cap::Symbol(icon::ARROW_DOWN, ""),
         K::ArrowLeft => Cap::Symbol(icon::ARROW_LEFT, ""),
         K::ArrowRight => Cap::Symbol(icon::ARROW_RIGHT, ""),
-        K::Escape => Cap::Key("Esc".into()),
-        K::Delete => Cap::Key("Del".into()),
-        K::Backtick => Cap::Key("`".into()),
-        K::Backslash => Cap::Key("\\".into()),
-        K::Comma => Cap::Key(",".into()),
-        other => Cap::Key(other.name().into()),
+        other => Cap::Key(crate::keymap::key_name(other).into()),
     }
 }
 

@@ -20,6 +20,7 @@ mod content_panel;
 mod cues;
 mod design;
 mod dialogs;
+mod editor;
 mod game;
 mod game_voices;
 mod gizmo;
@@ -144,6 +145,10 @@ struct Cli {
     /// With `--game-shots`: play from the open scene.
     #[arg(long, hide = true, requires = "game_shots")]
     game_here: bool,
+    /// With `--game-shots`: play from this line, such as
+    /// `Story/script.rks:12`.
+    #[arg(long, hide = true, requires = "game_shots", value_parser = player::place)]
+    game_line: Option<(String, u32)>,
     /// The size a game plays at in the viewport; 0x0 fills it.
     #[arg(long, hide = true)]
     game_size: Option<String>,
@@ -1234,7 +1239,16 @@ impl Studio {
             game_run: match &cli.game_shots {
                 Some(dir) => {
                     let clicks = cli.click.iter().map(|c| (c.at, c.right)).collect();
-                    Some(game::Run::new(dir.clone(), cli.game_here, clicks)?)
+                    let begin = match &cli.game_line {
+                        Some((file, line)) => game::Begin::Line {
+                            file: file.clone(),
+                            line: *line,
+                            text: String::new(),
+                        },
+                        None if cli.game_here => game::Begin::Scene,
+                        None => game::Begin::Start,
+                    };
+                    Some(game::Run::new(dir.clone(), begin, clicks)?)
                 }
                 None => None,
             },
@@ -1477,6 +1491,13 @@ impl eframe::App for Studio {
             }
         }
 
+        // A game starts: the viewport it plays in comes forward.
+        if std::mem::take(&mut self.state.show_viewport) {
+            if let Some(tab) = self.dock.find_tab(&Panel::Viewport) {
+                let _ = self.dock.set_active_tab(tab);
+            }
+        }
+
         // The status bar's Console switch opens the Console among the
         // bottom panels and closes it again.
         let console = self.dock.find_tab(&Panel::Console);
@@ -1710,6 +1731,10 @@ impl Studio {
                     viewport::show(ui, &k, &mut self.state, None);
                     return;
                 }
+                self.state.story.poll(&self.state.project, ui.ctx());
+                if panels::settle_story(&mut self.dock, &mut self.state.story) {
+                    self.state.say("Story stays with the viewport");
+                }
                 let style = panels::dock_style(ui, &k);
                 let active = self
                     .dock
@@ -1815,7 +1840,7 @@ impl Studio {
             self.title = title;
         }
         let asked = ctx.input(|i| i.viewport().close_requested());
-        if asked && !self.state.quit && self.screenshot.is_none() && self.state.dirty() {
+        if asked && !self.state.quit && self.screenshot.is_none() && self.state.unsaved() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.state.ask(Command::Quit, ctx);
         }

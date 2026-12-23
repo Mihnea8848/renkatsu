@@ -2,6 +2,30 @@
 # The format is described in README.md, beside this file.
 
 [[post]]
+date = 2026-12-23
+title = "Stories play as games"
+author = "Mihnea8848"
+summary = "Coming in 0.5.0: press Play and a story runs as a game, with a text box, choices, saves, a main menu and four looks."
+body = """
+A project's story can be played as a game now, and it comes with 0.5.0, the next release. A second Play in the top bar starts it in the viewport, on a copy of the scene, so Stop gives everything back as it was. It can also open in a window of its own, the way the finished game will look, with the studio free for editing beside it.
+
+A game comes with what a visual novel needs: a text box, choices, a history, auto-play, skipping, and going back to an earlier line. It opens with a main menu over its first scene, and its settings hold the volumes, the text speed and full screen.
+
+There are four looks to start from, round or boxed and dark or light, with an accent colour of your choice. They are written in Ren'Py's own screen language, so you can change every part of them, or put a screen of your own in place of one.
+
+Saves show a picture of the scene and when they were made. There are quick saves, and the game saves by itself at each choice.
+
+Skirts got better too. They are simulated with points twice as close together, so they fold in more places and sit better on the lap, in about the same time as before. And a character can be dragged through the scene without the skirt catching on a hand.
+
+Before 0.5.0 is out I want to finish the script editor, which marks mistakes as you type and explains them, and the export of a finished game for Linux and Windows.
+"""
+pictures = [
+    { file = "images/2026-12-23-story-playing.png", caption = "A story playing in the viewport", after = 1 },
+    { file = "images/2026-12-23-main-menus.jpg", caption = "The main menu in the four looks", after = 3 },
+    { file = "images/2026-12-23-saves.jpg", caption = "Saving, in the round dark and the boxed light look", after = 4 },
+]
+
+[[post]]
 date = 2026-12-17
 title = "Scenes, flags and the start of stories"
 author = "Mihnea8848"

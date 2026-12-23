@@ -1,0 +1,1495 @@
+# Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+#
+# What each word of a script does, for the editor's help.
+#
+# == KIND NAME      starts an entry; more names after commas share it
+#    USAGE          four spaces: how it is written
+# text              what it does
+# - NAME: text      one of its parts
+# ! text            what to know before using it
+# > line            an example, which the tests read as a script
+
+== statement label
+    label name(parameters):
+Starts a named part of the story. The game begins at the label "start".
+- name: What jump and call go to. A name that starts with a dot belongs to the label above it.
+- parameters: Values the label is given by call.
+> label gate:
+>     "You wait by the gate."
+
+== statement jump
+    jump label
+    jump expression value
+Goes to a label and goes on from there. The story does not come back.
+- label: The label to go to, in any script.
+- expression: Takes the label's name from a value.
+> label start:
+>     jump gate
+> label gate:
+>     "Here."
+
+== statement call
+    call label(arguments) [from name]
+Goes to a label, and comes back here at its return.
+- label: The label to go to, in any script.
+- arguments: Values for the label's parameters.
+- from: A name for this place, so that old saves still find it.
+- expression: Takes the label's name from a value.
+> label start:
+>     call greet("Aki")
+>     "Then the bell rings."
+> label greet(who):
+>     "Hello, [who]."
+>     return
+
+== statement return
+    return [value]
+Goes back to where the label was called from. When nothing called it, the game ends and the main menu shows.
+- value: What the variable _return holds afterwards.
+> label add(a, b):
+>     return a + b
+
+== statement menu
+    menu [name]:
+Lets the player choose. Each choice is a line in quotes with a colon, and the lines under it run when it is picked.
+- name: A label for the menu, to jump back to it.
+- if: After a choice's text: the choice only shows when this is true.
+- set: Under the menu: a set that remembers the choices made, which are then left out.
+> menu:
+>     "Where to?"
+>     "The gate" if points > 0:
+>         "You walk."
+>     "Stay":
+>         pass
+
+== statement if
+    if condition:
+Runs the lines under it when the condition is true.
+- condition: A comparison such as points > 3 or name == "Aki". Two equals signs compare, one gives a value.
+- elif: Another condition, tried when those above were not true.
+- else: Runs when no condition was true.
+> if points > 3:
+>     "Well done."
+> elif points > 0:
+>     "Not bad."
+> else:
+>     "Next time."
+
+== statement elif
+    elif condition:
+Another condition for the if above, tried when those before it were not true.
+- condition: A comparison such as points > 3.
+> if points > 3:
+>     "Well done."
+> elif points > 0:
+>     "Not bad."
+
+== statement else
+    else:
+Runs the lines under it when no condition of the if above was true.
+> if points > 3:
+>     "Well done."
+> else:
+>     "Next time."
+
+== statement while
+    while condition:
+Runs the lines under it again and again, for as long as the condition is true.
+- condition: A comparison such as points < 3.
+> while points < 3:
+>     $ points += 1
+
+== statement IF
+    IF condition:
+Chooses what is in the script while it is read, before the game starts.
+- condition: What can be told without running the story.
+
+== statement pass
+    pass
+Does nothing. It fills a block that must not be empty.
+> menu:
+>     "Say nothing":
+>         pass
+
+== statement scene
+    scene name [at place] [with transition]
+Opens a scene of the project and takes away what was shown before. Without a name it only clears.
+- name: The scene's name in small letters, without its ending. Words are parted by spaces.
+- expression: Takes the scene's name from a value.
+- at: Where a picture goes.
+- with: The transition to change with.
+> scene school yard
+
+== statement show
+    show name [attributes] [at place] [with transition]
+Shows a character, or changes how one looks that is shown already.
+- name: The name an actor statement gave the character.
+- attributes: Expressions, outfits and poses that the actor statement names. A minus takes one away.
+- at: The place to stand, such as spot("Door").
+- as: Another name to show it under.
+- behind: Names it is shown behind.
+- onlayer: The layer it is on.
+- zorder: What is in front: higher numbers are.
+- with: The transition to show with.
+- expression: Takes what to show from a value.
+> show rin happy at spot("Door")
+
+== statement hide
+    hide name [with transition]
+Takes a character or a picture away.
+- name: The name it was shown under.
+- with: The transition to hide with.
+> hide rin
+
+== statement show layer
+    show layer name at transform
+Places everything on a layer.
+! The game does not do this yet.
+
+== statement camera
+    camera [layer] at transform
+Moves Ren'Py's 2D camera. For the 3D camera, use shot.
+! The game does not do this yet.
+
+== statement with
+    with transition
+Changes the picture with a transition, such as dissolve or fade.
+- transition: One of the transitions, or a call such as Dissolve(0.5).
+! The change shows at once for now.
+> scene school yard
+> with fade
+
+== statement image
+    image name = "file"
+Gives a picture a name.
+- name: One or more words, parted by spaces.
+> image rin smile = "images/rin_smile.png"
+
+== statement define
+    define name = value
+Gives a name to something that never changes, such as a character. It is not kept in saves.
+- name: The name to use in the scripts.
+- value: Python code that makes it.
+> define r = Character("Rin", color="#f08d00")
+
+== statement default
+    default name = value
+Sets the value a variable has when a new game starts. It is kept in saves, so use it for what the story changes.
+- name: The variable.
+- value: What it holds at first.
+> default points = 0
+
+== statement $
+    $ code
+Runs one line of Python.
+> $ points += 1
+
+== statement python
+    python [hide] [in store]:
+Runs the lines under it as Python.
+- hide: The names made here are gone afterwards.
+- in: The store the names go to.
+- early: Runs before the scripts are read.
+> python:
+>     points = 0
+>     names = ["Rin", "Aki"]
+
+== statement init
+    init [priority] [python]:
+Runs the lines under it before the game starts, on every start.
+- priority: Lower numbers run first. It is 0 when not given.
+- python: The lines are Python.
+- hide: The names made here are gone afterwards.
+- in: The store the names go to.
+> init python:
+>     def double(n):
+>         return n * 2
+
+== statement init offset
+    init offset = number
+Moves the priority of every init, define and default after it in this script.
+> init offset = -1
+
+== statement init label
+    init label name:
+A label whose lines run before the game starts.
+
+== statement transform
+    transform name(parameters):
+Names a way to place, size and move something.
+- name: What to write after at.
+! Things are placed but do not move yet.
+> transform left_side:
+>     xalign 0.2
+
+== statement screen
+    screen name(parameters):
+Makes a screen of the game: menus, buttons, texts and bars.
+- name: What show screen and call screen open.
+- parameters: Values the screen is given when it opens.
+- modal: What is behind the screen takes no clicks.
+- zorder: What is in front: higher numbers are.
+- tag: Screens with the same tag replace each other.
+> screen score():
+>     frame:
+>         align (0.98, 0.02)
+>         text "Points: [points]"
+
+== statement style
+    style name [is parent]:
+Sets how a kind of thing looks in screens.
+- name: The style, such as button or say_dialogue.
+- is: The style to begin from.
+> style menu_button is button:
+>     padding (24, 12)
+
+== statement testcase
+    testcase name:
+A test of the story.
+! Tests do not run yet.
+
+== statement translate
+    translate language name:
+Lines in another language, in place of the original ones.
+- language: The language, or None for the original.
+- strings: Pairs of old and new texts.
+
+== statement rpy monologue
+    rpy monologue single, double or none
+How a text in three quotes is split into lines.
+
+== statement rpy python
+    rpy python feature
+Turns on a feature of Python for this script.
+
+== statement layeredimage
+    layeredimage name:
+A picture put together from parts.
+! The game does not show these yet.
+
+== statement play music, play
+    play channel "file" [fadein seconds] [fadeout seconds] [loop]
+Starts music, or a sound on another channel. Music goes on until it is stopped or replaced.
+- channel: music, sound, or a channel of the project.
+- file: A sound file, such as "Sounds/theme.ogg". A list plays one after another.
+- fadein: Seconds to get louder at the start.
+- fadeout: Seconds the one before takes to end.
+- loop: Starts again at the end. Music does so by itself.
+- noloop: Plays once.
+- if_changed: Goes on when the same file plays already.
+- volume: How loud, from 0 to 1.
+- channel: The channel to play on.
+! The game does not play these sounds yet.
+> play music "Sounds/theme.ogg" fadein 1.0
+
+== statement play sound
+    play sound "file" [fadein seconds]
+Plays a sound once, over the music.
+- file: A sound file, such as "Sounds/bell.ogg".
+- fadein: Seconds to get louder at the start.
+- fadeout: Seconds the one before takes to end.
+- loop: Starts again at the end.
+- volume: How loud, from 0 to 1.
+! The game does not play these sounds yet.
+> play sound "Sounds/bell.ogg"
+
+== statement queue music, queue sound, queue
+    queue channel "file"
+Plays a file after the one that plays now.
+- file: A sound file, such as "Sounds/theme.ogg".
+- fadein: Seconds to get louder at the start.
+- loop: Starts again at the end.
+- noloop: Plays once.
+- volume: How loud, from 0 to 1.
+! The game does not play these sounds yet.
+> queue music "Sounds/night.ogg"
+
+== statement stop music, stop sound, stop
+    stop channel [fadeout seconds]
+Stops the music, or the sound of another channel.
+- fadeout: Seconds to get quieter before it ends.
+! The game does not play these sounds yet.
+> stop music fadeout 2.0
+
+== statement voice
+    voice "file"
+Plays a voice with the line that comes next.
+- file: A sound file.
+! The game does not play these sounds yet.
+> voice "Sounds/rin_01.ogg"
+> r "Good morning."
+
+== statement voice sustain
+    voice sustain
+Lets the voice of the line before go on.
+! The game does not play these sounds yet.
+
+== statement pause
+    pause [seconds]
+Waits for a click.
+- seconds: Goes on by itself after this time.
+> pause 1.5
+
+== statement show screen
+    show screen name(arguments)
+Shows a screen and goes on with the story. It stays until it is hidden.
+- name: A screen of the scripts.
+- arguments: Values for the screen's parameters.
+- with: The transition to show with.
+- expression: Takes the screen's name from a value.
+> show screen score
+
+== statement call screen
+    call screen name(arguments)
+Shows a screen and waits until one of its buttons gives an answer.
+- name: A screen of the scripts.
+- arguments: Values for the screen's parameters.
+- with: The transition to show with.
+- expression: Takes the screen's name from a value.
+! The answer is in the variable _return.
+> call screen shop(20)
+> "You chose [_return]."
+
+== statement hide screen
+    hide screen name
+Takes a screen away that show screen opened.
+- name: The screen.
+- with: The transition to hide with.
+> hide screen score
+
+== statement window show, window hide, window auto
+    window show, window hide or window auto
+Keeps the text box in sight between lines, or lets it go.
+! The game does not do this yet.
+
+== statement nvl show, nvl hide, nvl clear
+    nvl show, nvl hide or nvl clear
+Shows, hides or empties the page of a story told over the whole screen.
+! The game does not do this yet.
+
+== statement actor
+    actor name:
+Names a character of the project, with the looks that show can ask for.
+- card: The character's file, such as "Characters/Rin.png".
+- expression: A name for a face, given as face(...).
+- outfit: A name for one of the card's outfits, by its number.
+- pose: A name for a pose of the project.
+> actor rin:
+>     card "Characters/Rin.png"
+>     expression happy = face(eyes=3, mouth=5)
+>     outfit uniform = 0
+>     pose sit = "Sit"
+
+== statement clothes
+    clothes character slot state
+Puts a piece of clothing on, half on or off.
+- character: The name an actor statement gave the character.
+- slot: all, top, bottom, bra, underwear, gloves, pantyhose, socks, shoes or outdoor_shoes.
+- state: on, half or off.
+> clothes rin gloves off
+
+== statement pose
+    pose character "Pose" [blend seconds]
+Puts a character in a pose of the project.
+- character: The name an actor statement gave the character.
+- blend: Seconds to move there. Without it the pose changes at once.
+> pose rin "Sit" blend 0.3
+
+== statement animate
+    animate character "Animation" [loop] [speed number] [blend seconds]
+    animate character stop
+Plays an animation of the project on a character, while the story goes on.
+- character: The name an actor statement gave the character.
+- loop: Starts again at the end.
+- once: Plays one time, then stops.
+- speed: 1 is as made, 2 is twice as fast.
+- blend: Seconds to move into it.
+- stop: Ends the animation that plays.
+> animate rin "Wave" loop speed 1.2
+
+== statement face
+    face character value number ...
+Changes single values of a character's face, over the expression that shows.
+- character: The name an actor statement gave the character.
+- eyebrows: The number of the eyebrows' shape.
+- eyes: The number of the eyes' shape.
+- mouth: The number of the mouth's shape.
+- open: How far the eyes are open, from 0 to 1.
+- mouth_open: How far the mouth is open, from 0 to 1.
+- blink: Whether the character blinks, 0 or 1.
+- tears: The number of the tears.
+- blush: How red the cheeks are, from 0 to 1.
+> face rin eyes 3 mouth 5 blush 0.5
+
+== statement look
+    look character at target [eyes] [neck]
+    look character away
+Turns the eyes and the neck to the camera or another character.
+- character: The name an actor statement gave the character.
+- at: camera, or the name of another character.
+- eyes: Only the eyes turn.
+- neck: Only the neck turns.
+- away: Stops looking.
+> look rin at camera eyes
+
+== statement shot
+    shot "Camera" [move seconds] [ease] [fov degrees]
+    shot free
+    shot lock
+Shows the scene from one of its cameras.
+- move: Seconds to move there. Without it the view changes at once.
+- ease: Starts and ends the move softly.
+- fov: How wide the view is, in degrees.
+- free: The player may turn the view.
+- lock: The player may not turn the view.
+> shot "Close up" move 1.5 ease
+
+== statement light
+    light "Light" [on] [off] [intensity number] [color "#rrggbb"] [over seconds]
+    light group "Group" ...
+Changes a light of the scene. What is not given stays.
+- group: Changes every light of a group.
+- on: Turns it on.
+- off: Turns it off.
+- intensity: How bright it is.
+- color: Its colour, as "#ffeecc".
+- over: Seconds the change takes.
+> light "Lamp" intensity 0.5 color "#ffd8a8" over 1.0
+
+== statement door
+    door "Door" open or close [now]
+Opens or closes a door of the map.
+- open: Opens it.
+- close: Closes it.
+- now: Without the movement.
+> door "Hall door" open
+
+== statement prop
+    prop "Item" show or hide
+    prop "Item" move spot("Place") [over seconds]
+Shows, hides or moves an item or a piece of the map.
+- show: Shows it.
+- hide: Hides it.
+- move: Moves it to a place of the scene.
+- over: Seconds the move takes.
+> prop "Vase" move spot("Table") over 1.0
+
+== statement map time
+    map time day, evening or night
+Changes the time of day of the map.
+> map time evening
+
+== statement timeline play
+    timeline play "marker" [to "marker"] [loop] [wait]
+Plays the scene's Timeline from a marker to the next one, while the story goes on.
+- to: The marker to stop at.
+- loop: Starts again at the end.
+- wait: The story waits for the end. A click goes there at once.
+> timeline play "enter" to "greet" wait
+
+== statement timeline wait
+    timeline wait [seconds or "marker"]
+Waits for the part of the Timeline that plays, for some seconds, or for a marker.
+> timeline play "enter"
+> timeline wait
+
+== statement timeline loop
+    timeline loop "marker"
+Plays a part of the Timeline again and again.
+> timeline loop "idle"
+
+== statement timeline stop
+    timeline stop [hold or rest]
+Stops the Timeline.
+- hold: Everything stays as it is. This is what happens without a word.
+- rest: Everything goes back to how the scene was made.
+> timeline stop rest
+
+== statement timeline seek
+    timeline seek "marker"
+Goes to a marker of the Timeline at once.
+> timeline seek "after"
+
+== screen text
+    text "words"
+Shows a text.
+- size: The size of the letters.
+- color: The colour of the letters, as "#ffffff".
+- slow: Shows it letter by letter.
+> screen a():
+>     text "Points: [points]" size 32
+
+== screen textbutton
+    textbutton "words" action what
+A button with a text on it.
+- action: What a click does, such as Jump("gate") or Return("yes").
+- hovered: What happens when the pointer comes over it.
+- selected: Shows it as the chosen one when true.
+- sensitive: It takes clicks when true.
+> screen a():
+>     textbutton "Leave" action Jump("gate")
+
+== screen button
+    button:
+A button that holds what is under it.
+- action: What a click does, such as Jump("gate").
+- selected: Shows it as the chosen one when true.
+- sensitive: It takes clicks when true.
+> screen a():
+>     button:
+>         action Return(True)
+>         text "Yes"
+
+== screen imagebutton
+    imagebutton auto "file_%s.png" action what
+A button made of pictures.
+- auto: The pictures' name, with %s where idle, hover and the other states go.
+- idle: The picture while the pointer is elsewhere.
+- hover: The picture under the pointer.
+- action: What a click does.
+> screen a():
+>     imagebutton auto "images/bell_%s.png" action Return("bell")
+
+== screen frame, window
+    frame:
+A box with a background around what is under it.
+- background: A colour as "#000a", or a picture.
+- padding: The room inside the edge, in pixels.
+- rounded: How round the corners are, in pixels.
+- border: How thick the line along the edge is.
+- border_color: The colour of that line.
+- shadow: Its distance to the side and down, and its colour.
+> screen a():
+>     frame:
+>         padding (20, 12)
+>         text "Hello"
+
+== screen vbox
+    vbox:
+Puts what is under it one below the other.
+- spacing: The room between, in pixels.
+> screen a():
+>     vbox:
+>         spacing 8
+>         text "One"
+>         text "Two"
+
+== screen hbox
+    hbox:
+Puts what is under it side by side.
+- spacing: The room between, in pixels.
+- box_wrap: Goes on in a new row where it does not fit.
+> screen a():
+>     hbox:
+>         spacing 8
+>         text "One"
+>         text "Two"
+
+== screen fixed
+    fixed:
+Lays what is under it on top of each other, each at its own place.
+
+== screen grid
+    grid columns rows:
+Puts what is under it in columns and rows.
+- spacing: The room between, in pixels.
+> screen a():
+>     grid 2 1:
+>         text "One"
+>         text "Two"
+
+== screen side
+    side "places":
+Puts things along the edges: c is the middle, t the top, b the bottom, l the left and r the right.
+
+== screen null
+    null height number
+Leaves room between things.
+- width: In pixels.
+- height: In pixels.
+
+== screen label
+    label "words"
+A heading.
+
+== screen add, image
+    add "picture"
+Shows a picture.
+> screen a():
+>     add "images/logo.png" xalign 0.5
+
+== screen bar, vbar
+    bar value what
+A bar that shows a value, or that the player drags. A vbar stands up.
+- value: What it shows, such as VariableValue("points", 10).
+- range: The value it is full at.
+- changed: What is called when the player moves it.
+> screen a():
+>     bar value VariableValue("points", 10) xsize 300
+
+== screen input
+    input default "words" value where
+A field the player types in.
+- value: Where what is typed goes, such as VariableInputValue("name").
+- length: The most letters it takes.
+- allow: The only letters it takes.
+> screen a():
+>     input value VariableInputValue("name") length 12
+
+== screen viewport
+    viewport:
+A window onto something larger, which scrolls.
+- scrollbars: "vertical", "horizontal" or "both".
+- mousewheel: The wheel scrolls it.
+- draggable: Dragging scrolls it.
+> screen a():
+>     viewport:
+>         scrollbars "vertical"
+>         mousewheel True
+>         text "A long text"
+
+== screen vpgrid
+    vpgrid:
+A grid that scrolls.
+- cols: The number of columns.
+- rows: The number of rows.
+- spacing: The room between, in pixels.
+
+== screen key
+    key "name" action what
+Does something when a key is pressed.
+- action: What the key does.
+> screen a():
+>     key "K_m" action ShowMenu("load")
+
+== screen timer
+    timer seconds action what
+Does something after a time.
+- action: What happens then.
+- repeat: Does it again and again.
+> screen a():
+>     timer 3.0 action Return(None)
+
+== screen on
+    on "show" action what
+Does something when the screen shows or goes.
+- action: What happens then.
+
+== screen imagemap, hotspot, hotbar
+    imagemap:
+A picture with parts to click.
+- ground: The picture.
+- hover: The picture whose part shows under the pointer.
+- hotspot: A part to click: its place, its size and an action.
+
+== screen use
+    use screen(arguments)
+Shows another screen inside this one.
+> screen title(words):
+>     label words
+> screen a():
+>     use title("Shop")
+
+== screen transclude
+    transclude
+Where the block given to use goes.
+
+== screen has
+    has vbox
+Puts everything after it into one box.
+> screen a():
+>     frame:
+>         has vbox
+>         text "One"
+>         text "Two"
+
+== screen for
+    for name in list:
+Shows what is under it once for each thing in a list.
+> screen a():
+>     vbox:
+>         for word in ["One", "Two"]:
+>             text word
+
+== screen if, showif
+    if condition:
+Shows what is under it when the condition is true.
+- elif: Another condition, tried when those above were not true.
+- else: Shows when no condition was true.
+> screen a():
+>     if points > 3:
+>         text "Well done"
+
+== screen elif, else
+    elif condition:
+Another way for the if above, shown when the conditions before it were not true.
+
+== screen default
+    default name = value
+A variable of the screen, with its first value.
+> screen a():
+>     default page = 1
+>     textbutton "Next" action SetScreenVariable("page", page + 1)
+
+== screen python, $
+    $ code
+Runs Python each time the screen is drawn. It must not change the story.
+
+== screen continue, break
+    continue or break
+Goes on with the next thing of a for, or ends it.
+
+== screen tag
+    tag name
+Screens with the same tag replace each other.
+
+== screen transform
+    transform:
+Places, sizes or turns what is under it.
+
+== screen drag, draggroup, mousearea, nearrect, dismiss, areapicker
+    drag:
+Parts for dragging, for areas under the pointer, and for things that open beside others.
+
+== screen icon
+    icon "name"
+One of the built-in symbols.
+- size: In pixels.
+- color: As "#ffffff".
+
+== property action
+    action what
+What a click does: Jump, Return, SetVariable, Show and others, or a list of them.
+== property align, xalign, yalign
+    align (x, y)
+The place in what holds it, from 0 to 1: 0.5 is the middle, 1.0 the right or the bottom.
+== property pos, xpos, ypos
+    pos (x, y)
+The place in pixels, or a share of the room when written with a point, as 0.5.
+== property anchor, xanchor, yanchor
+    anchor (x, y)
+The part of the thing that goes to its place: 0.5 is its middle.
+== property offset, xoffset, yoffset
+    offset (x, y)
+Moves it by pixels from its place.
+== property xysize, xsize, ysize
+    xysize (width, height)
+Its size in pixels.
+== property xmaximum, ymaximum, maximum, xminimum, yminimum, minimum
+    xmaximum number
+The most or the least room it takes, in pixels.
+== property xfill, yfill
+    xfill True
+Takes all the room there is.
+== property area
+    area (x, y, width, height)
+Its place and its size together.
+== property size
+    size number
+The size of the letters, in pixels of a 1920 by 1080 screen.
+== property color
+    color "#rrggbb"
+The colour of the letters.
+== property font
+    font "file"
+A font file in the Story folder.
+== property bold, italic, underline, strikethrough
+    bold True
+How the letters are drawn.
+== property outlines
+    outlines [(width, "#color", x, y)]
+Lines around the letters.
+== property text_align, textalign
+    text_align 0.5
+Where lines of a text begin: 0 is left, 0.5 the middle and 1 the right.
+== property background, foreground
+    background "#000a"
+A colour, a picture or a Frame behind it, or over it.
+== property padding, xpadding, ypadding, left_padding, right_padding, top_padding, bottom_padding
+    padding (left and right, top and bottom)
+The room between the edge and what is inside.
+== property margin, xmargin, ymargin, left_margin, right_margin, top_margin, bottom_margin
+    margin (left and right, top and bottom)
+The room outside the edge.
+== property rounded
+    rounded number
+How round the corners are, in pixels.
+== property border, border_color, shadow
+    border number
+A line along the edge, its colour, and a shadow. These are Renkatsu's own.
+== property spacing
+    spacing number
+The room between things, in pixels.
+== property style, style_prefix
+    style "name"
+The style it looks like. A prefix is put before the names of the styles of all that is inside.
+== property tooltip
+    tooltip "words"
+What GetTooltip() gives while the pointer is on it.
+== property at
+    at transform
+Placed and sized by a transform.
+== property id
+    id "name"
+A name for it, which the say, choice and input screens need.
+== property zoom, xzoom, yzoom
+    zoom number
+Its size: 1.0 is as made, 2.0 twice as large.
+== property alpha
+    alpha number
+How solid it is: 0.0 cannot be seen, 1.0 hides what is behind.
+== property rotate
+    rotate degrees
+Turns it.
+== property modal
+    modal True
+What is behind it takes no clicks.
+== property zorder
+    zorder number
+What is in front: higher numbers are.
+== property value
+    value what
+What a bar shows or an input fills, such as VariableValue("points", 10).
+== property selected, sensitive
+    sensitive condition
+Whether a button shows as chosen, and whether it takes clicks.
+== property hovered, unhovered
+    hovered action
+What happens when the pointer comes, or goes.
+== property scrollbars, mousewheel, draggable
+    scrollbars "vertical"
+How a viewport scrolls.
+== property idle, hover, insensitive, auto
+    auto "file_%s.png"
+The pictures of a button in each of its states.
+
+== tag b
+    {b}words{/b}
+Bold.
+== tag i
+    {i}words{/i}
+Italic.
+== tag u
+    {u}words{/u}
+Underlined.
+== tag s
+    {s}words{/s}
+Struck through.
+== tag color
+    {color=#f08d00}words{/color}
+Another colour.
+== tag outlinecolor
+    {outlinecolor=#000}words{/outlinecolor}
+Another colour for the lines around the letters.
+== tag size
+    {size=+8}words{/size}
+Larger or smaller letters: {size=40}, {size=+8} or {size=*1.5}.
+== tag font
+    {font=file.ttf}words{/font}
+A font file in the Story folder.
+== tag alpha
+    {alpha=0.5}words{/alpha}
+How solid the letters are, from 0 to 1.
+== tag k
+    {k=2}words{/k}
+More or less room between the letters.
+== tag plain
+    {plain}words{/plain}
+Without bold, italic and lines.
+== tag cps
+    {cps=20}words{/cps}
+How many letters show in a second. {cps=*2} is twice as fast.
+== tag w
+    {w}
+Waits for a click in the middle of a line. {w=1.0} waits a second.
+== tag p
+    {p}
+Waits for a click, then goes on in a new line. {p=1.0} waits a second.
+== tag nw
+    {nw}
+Goes on to the next line without a click.
+== tag fast
+    {fast}
+Everything before it shows at once.
+== tag space
+    {space=30}
+Leaves room, in pixels.
+== tag vspace
+    {vspace=30}
+A new line with room above it, in pixels.
+== tag a
+    {a=address}words{/a}
+A link: to a label, a web page or an action.
+== tag image
+    {image=file.png}
+A picture in the line.
+! The game does not show it yet.
+== tag rb, rt
+    {rb}words{/rb}{rt}reading{/rt}
+Small letters above the words.
+== tag alt, noalt
+    {alt}words{/alt}
+Words only for players who listen to the text, or only for those who read it.
+
+== type Character
+    Character(name, color, image, kind, ...)
+Someone who speaks. Write its variable before a line to let it speak.
+- name: The name above the text.
+- kind: Another character to take the rest from.
+- image: The name of the actor whose looks change with the lines.
+- color: The colour of the name, as "#f08d00".
+- what_color: The colour of what is said.
+- what_prefix: Put before each line, such as a quotation mark.
+- what_suffix: Put after each line.
+- who_color: The colour of the name.
+- dynamic: The name is Python, worked out for each line.
+- voice_tag: What the player can set the voice's loudness by.
+> define r = Character("Rin", color="#f08d00", image="rin")
+
+== function spot
+    spot(name)
+A place in the scene, for show ... at and prop ... move.
+- name: The name of a flag or an object of the scene.
+> show rin at spot("Door")
+
+== function face
+    face(eyes, mouth, blush, ...)
+A face for an actor's expression.
+- eyebrows: The number of the eyebrows' shape.
+- eyes: The number of the eyes' shape.
+- mouth: The number of the mouth's shape.
+- open: How far the eyes are open, from 0 to 1.
+- mouth_open: How far the mouth is open, from 0 to 1.
+- blink: Whether the character blinks.
+- tears: The number of the tears.
+- blush: How red the cheeks are, from 0 to 1.
+- hide_highlight: Eyes without a shine.
+- eye_y: Moves the eyes up or down.
+- eye_small: Makes the pupils smaller.
+- shaking: Lets the pupils tremble.
+- tongue: The number of the tongue's shape.
+> actor rin:
+>     expression shy = face(eyes=2, blush=0.7)
+
+== action Jump
+    Jump(label)
+Goes to a label.
+- label: The label's name, in quotes.
+> screen a():
+>     textbutton "Leave" action Jump("gate")
+
+== action Call
+    Call(label, arguments ...)
+Goes to a label, and comes back at its return.
+- label: The label's name, in quotes.
+
+== action Return
+    Return(value)
+Closes the screen that call screen opened, with an answer.
+- value: What the variable _return holds afterwards.
+> screen a():
+>     textbutton "Yes" action Return(True)
+
+== action Show, ShowTransient, ToggleScreen
+    Show(screen, transition, arguments ...)
+Shows a screen. ShowTransient closes it again when the story goes on, ToggleScreen when it shows already.
+- screen: The screen's name, in quotes.
+- transition: The transition to show with.
+
+== action Hide
+    Hide(screen, transition)
+Takes a screen away. Without a name, the one the button is in.
+- screen: The screen's name, in quotes.
+- transition: The transition to hide with.
+
+== action SetVariable
+    SetVariable(name, value)
+Gives a variable another value.
+- name: The variable's name, in quotes.
+- value: The new value.
+> screen a():
+>     textbutton "Reset" action SetVariable("points", 0)
+
+== action ToggleVariable
+    ToggleVariable(name, true_value, false_value)
+Turns a variable on and off.
+- name: The variable's name, in quotes.
+- true_value: What on is, if not True.
+- false_value: What off is, if not False.
+
+== action CycleVariable
+    CycleVariable(name, values, reverse, loop)
+Goes to the next of some values with each click.
+- name: The variable's name, in quotes.
+- values: A list of values.
+
+== action IncrementVariable
+    IncrementVariable(name, amount)
+Adds to a variable.
+- name: The variable's name, in quotes.
+- amount: How much, 1 when not given.
+
+== action SetScreenVariable, SetLocalVariable
+    SetScreenVariable(name, value)
+Gives a variable of the screen another value.
+- name: The variable's name, in quotes.
+- value: The new value.
+
+== action ToggleScreenVariable, ToggleLocalVariable
+    ToggleScreenVariable(name, true_value, false_value)
+Turns a variable of the screen on and off.
+- name: The variable's name, in quotes.
+
+== action CycleScreenVariable, CycleLocalVariable, IncrementScreenVariable, IncrementLocalVariable
+    CycleScreenVariable(name, values)
+Changes a variable of the screen with each click.
+- name: The variable's name, in quotes.
+
+== action SetField, ToggleField, CycleField, IncrementField
+    SetField(object, field, value)
+Changes a value that an object holds.
+- object: The object.
+- field: The value's name, in quotes.
+- value: The new value.
+
+== action SetDict, ToggleDict, CycleDict, IncrementDict
+    SetDict(dict, key, value)
+Changes a value in a dictionary or a list.
+- dict: The dictionary.
+- key: Where in it.
+- value: The new value.
+
+== action AddToSet, RemoveFromSet, ToggleSetMembership
+    AddToSet(set, value)
+Puts something into a set or a list, or takes it out.
+- set: The set or list.
+- value: What goes in or out.
+
+== action Function
+    Function(callable, arguments ...)
+Calls a function of the scripts.
+- callable: The function, without brackets.
+> screen a():
+>     textbutton "Ring" action Function(renpy.notify, "Ding")
+
+== action If
+    If(condition, true, false)
+One of two actions, by a condition.
+- true: What to do when it is true.
+- false: What to do when not. Without it the button takes no clicks.
+
+== action SelectedIf, SensitiveIf, InvertSelected
+    SelectedIf(condition)
+Whether a button shows as chosen or takes clicks, beside its other actions.
+
+== action NullAction
+    NullAction()
+Does nothing, but lets a button react to the pointer.
+
+== action Notify
+    Notify(message)
+Shows a short message for a moment.
+- message: The words.
+
+== action Rollback, RollForward
+    Rollback()
+Goes a step back in the story, or forward again.
+
+== action Skip, HoldSkip
+    Skip(fast, confirm)
+Starts skipping what was read before, or stops.
+- fast: Goes to the next choice at once.
+- confirm: Asks first.
+
+== action ShowMenu
+    ShowMenu(screen)
+Opens the game's menu at a screen, such as "save", "load" or "preferences".
+- screen: The screen's name, in quotes.
+
+== action Start
+    Start(label)
+Starts a new game.
+- label: Where it begins, "start" when not given.
+
+== action Continue
+    Continue()
+Goes on from the newest save.
+- confirm: Asks first when a game is on.
+
+== action MainMenu
+    MainMenu(confirm)
+Goes back to the main menu.
+- confirm: Asks first.
+
+== action Quit
+    Quit(confirm)
+Closes the game.
+- confirm: Asks first.
+
+== action Confirm
+    Confirm(prompt, yes, no)
+Asks the player before doing something.
+- prompt: The question.
+- yes: What to do on Yes.
+- no: What to do on No.
+> screen a():
+>     textbutton "Give up" action Confirm("Give up now?", yes=Jump("ending"))
+
+== action FileSave, FileLoad, FileDelete, FileAction
+    FileSave(slot)
+Saves to a slot, loads from it, or empties it. FileAction does what the screen it is in is for.
+- name: The slot.
+- confirm: Asks first when something would be lost.
+- page: The page, if not the one that shows.
+
+== action QuickSave, QuickLoad
+    QuickSave()
+Saves to the quick slots, or loads the newest of them.
+- message: What is shown after saving.
+
+== action FilePage, FilePageNext, FilePagePrevious
+    FilePage(page)
+Shows another page of saves.
+- page: A number, "auto" or "quick".
+
+== action Preference
+    Preference(name, value)
+One of the player's settings, for a button or a bar.
+- name: Such as "text speed", "music volume" or "display".
+- value: What a button sets it to, such as "fullscreen".
+> screen a():
+>     bar value Preference("music volume")
+
+== action SetMixer, SetMute, ToggleMute
+    SetMixer(mixer, volume)
+How loud a kind of sound is, or whether it is heard.
+- mixer: "music", "sfx" or "voice".
+- volume: From 0 to 1.
+
+== action With
+    With(transition)
+Changes the picture with a transition.
+! The change shows at once for now.
+
+== action RestartStatement
+    RestartStatement()
+Runs the statement that shows now from its start.
+
+== action Help, Screenshot, HideInterface, OpenURL, Language, Replay, EndReplay, RollbackToIdentifier, Play, Stop, Queue, PlayCharacterVoice, Voice, AudioPositionValue
+    OpenURL(address)
+An action of Ren'Py.
+! Buttons with this action take no clicks yet.
+
+== type VariableValue, FieldValue, DictValue, ScreenVariableValue, LocalVariableValue
+    VariableValue(name, range)
+Lets a bar show a value, and change it when dragged.
+- name: The variable's name, in quotes.
+- range: The value the bar is full at.
+- step: How much one step changes.
+- action: What happens after a change.
+
+== type VariableInputValue, FieldInputValue, DictInputValue, ScreenVariableInputValue, LocalVariableInputValue, FilePageNameInputValue
+    VariableInputValue(name, default, returnable)
+Where what the player types in an input goes.
+- name: The variable's name, in quotes.
+- default: Takes what is typed from the start.
+- returnable: Enter closes the screen, with what was typed as the answer.
+
+== type StaticValue, AnimatedValue
+    StaticValue(value, range)
+A bar that only shows something.
+- value: What it shows.
+- range: The value it is full at.
+
+== function MixerValue
+    MixerValue(mixer)
+Lets a bar change how loud a kind of sound is.
+- mixer: "music", "sfx" or "voice".
+
+== function FileTime, FileSaveName, FileLoadable, FileScreenshot, FileJson, FileNewest, FileSlotName, FileUsedSlots, FileCurrentPage, FilePageName, FileCurrentPageName
+    FileTime(slot, format)
+What a save slot holds: its time, its name, its picture.
+- name: The slot.
+- format: How the time is written.
+- empty: What to give when the slot is empty.
+
+== function GetTooltip
+    GetTooltip()
+The tooltip of what the pointer is on, or None.
+
+== function CurrentScreenName
+    CurrentScreenName()
+The name of the screen this is in.
+
+== function SideImage, GamepadExists
+    SideImage()
+Parts of Ren'Py's screens.
+! There is no side image, and no gamepad is told about yet.
+
+== type Frame
+    Frame(image, left, top, right, bottom, tile)
+A picture whose edges keep their size while its middle stretches.
+- image: The picture's file.
+- left: How wide the edge is, in pixels.
+- top: How high the edge is, in pixels.
+- tile: Repeats the middle in place of stretching it.
+
+== type Solid
+    Solid(color)
+A plain colour.
+- color: As "#rrggbb", with two more digits for how solid it is.
+
+== type Text
+    Text(text, slow, ...)
+A text as a thing to show.
+- text: The words.
+
+== type Image, Null, Borders, Transform, Color, Style
+    Image(filename)
+Things that screens and styles are made of.
+
+== function renpy.pause
+    renpy.pause(delay)
+Waits for a click, or some seconds.
+- delay: The seconds.
+> $ renpy.pause(1.0)
+
+== function renpy.notify, renpy.display_notify
+    renpy.notify(message)
+Shows a short message for a moment.
+- message: The words.
+> $ renpy.notify("Points added")
+
+== function renpy.input
+    renpy.input(prompt, default, length, allow)
+Asks the player to type something, and gives what was typed.
+- prompt: The question.
+- default: What is in the field at first.
+- length: The most letters it takes.
+- allow: The only letters it takes.
+- exclude: Letters it does not take.
+> $ name = renpy.input("Your name?", length=12)
+
+== function renpy.jump
+    renpy.jump(label)
+Goes to a label, from Python.
+- label: The label's name, in quotes.
+
+== function renpy.call
+    renpy.call(label, arguments ...)
+Goes to a label from Python, and comes back after this statement.
+- label: The label's name, in quotes.
+
+== function renpy.has_label
+    renpy.has_label(name)
+Whether the scripts have a label of this name.
+- name: The label's name, in quotes.
+
+== function renpy.say
+    renpy.say(who, what)
+Lets someone speak, from Python.
+- who: The character, or None for the narrator.
+- what: The words.
+
+== function renpy.display_menu
+    renpy.display_menu(items)
+Lets the player choose, and gives the value of the choice.
+- items: Pairs of a text and a value.
+> $ answer = renpy.display_menu([("Yes", True), ("No", False)])
+
+== function renpy.show_screen, renpy.call_screen
+    renpy.show_screen(name, arguments ...)
+Shows a screen, from Python. renpy.call_screen waits for its answer and gives it.
+
+== function renpy.hide_screen, renpy.get_screen, renpy.has_screen, renpy.current_screen, renpy.get_screen_variable, renpy.set_screen_variable, renpy.get_widget_properties, renpy.variant
+    renpy.hide_screen(name)
+Takes a screen away, or tells about the screens that show.
+
+== function renpy.save, renpy.load
+    renpy.save(filename, extra_info)
+Saves the game, or loads a save.
+- filename: The slot, such as "1-1".
+- extra_info: A name for the save.
+
+== function renpy.can_load, renpy.list_slots, renpy.newest_slot, renpy.slot_mtime, renpy.slot_json, renpy.slot_screenshot, renpy.scan_saved_game, renpy.unlink_save, renpy.rename_save, renpy.copy_save, renpy.force_autosave
+    renpy.can_load(filename)
+Tells about the saves, or changes them.
+- filename: The slot, such as "1-1".
+
+== function renpy.block_rollback, renpy.fix_rollback, renpy.checkpoint, renpy.rollback, renpy.can_rollback, renpy.in_rollback, renpy.in_fixed_rollback, renpy.suspend_rollback, renpy.roll_forward_info
+    renpy.block_rollback()
+How far the player can go back in the story. After renpy.block_rollback() they cannot go back past this point, and after renpy.fix_rollback() they can look but not choose again.
+
+== function renpy.full_restart, renpy.utter_restart, renpy.quit
+    renpy.full_restart()
+Ends the game and goes to the main menu. renpy.quit() closes it.
+
+== function renpy.is_skipping, renpy.is_seen
+    renpy.is_seen()
+Whether the player skips now, or has read this line before.
+
+== function renpy.restart_interaction
+    renpy.restart_interaction()
+Draws the screens again after a change made by Python.
+
+== function renpy.save_persistent
+    renpy.save_persistent()
+Saves what persistent holds now. It is also saved with each save and at the end.
+
+== function renpy.substitute, renpy.filter_text_tags
+    renpy.substitute(s)
+A text with its [names] put in, or without its text tags.
+
+== function renpy.dynamic
+    renpy.dynamic(names ...)
+Variables that go back to their old values when the label returns.
+
+== value renpy.random
+    renpy.random.randint(a, b)
+Random numbers that stay the same when the player goes back and forth. Use it in place of Python's own random.
+> $ dice = renpy.random.randint(1, 6)
+
+== value renpy
+    renpy.name(...)
+What the engine can do from Python, such as renpy.notify and renpy.input.
+
+== value persistent
+    persistent.name
+Values kept over every game and save, such as endings that were seen. A name not set yet is None.
+> $ persistent.good_ending = True
+
+== value _return
+    _return
+What the last return or screen gave.
+
+== value narrator
+    narrator
+The one who speaks lines without a name.
+
+== value config
+    config.name
+The game's settings, set with define before it starts.
+
+== value gui
+    gui.name
+The sizes and colours of the built-in menus.
+
+== value preferences
+    preferences.name
+The player's settings, such as preferences.text_cps.
+
+== value extend
+    extend "words"
+Goes on with the line before, in the same box.
+
+== value dissolve, fade, pixellate, move, ease, zoomin, zoomout, zoominout, vpunch, hpunch, blinds, squares, moveinright, moveinleft, moveintop, moveinbottom, moveoutright, moveoutleft, moveouttop, moveoutbottom, easeinright, easeinleft, easeintop, easeinbottom, easeoutright, easeoutleft, easeouttop, easeoutbottom, wipeleft, wiperight, wipeup, wipedown, slideleft, slideright, slideup, slidedown
+    with dissolve
+A transition: how one picture changes into the next.
+! The change shows at once for now.
+> scene school yard with dissolve
+
+== type Dissolve, Fade, Pixellate, ImageDissolve, MoveTransition, CropMove, PushMove, ComposeTransition
+    Dissolve(seconds)
+Makes a transition of its own length.
+! The change shows at once for now.
+
+== value renkatsu
+    renkatsu.name(...)
+The 3D scene from Python: each function does what the statement of the same name does.
+> $ renkatsu.actor("rin").pose("Sit", blend=0.3)
+
+== function renkatsu.scene
+    renkatsu.scene(name)
+Opens a scene of the project, as the statement scene does.
+- name: The scene's name, or None to close it.
+
+== type renkatsu.actor
+    renkatsu.actor(tag)
+A character by its actor name, with show, hide, pose, animate, clothes, face and look.
+- tag: The name an actor statement gave the character, in quotes.
+> $ renkatsu.actor("rin").animate("Wave", loop=True)
+
+== function renkatsu.shot
+    renkatsu.shot(camera, move, fov, ease, free)
+Shows the scene from one of its cameras.
+- camera: The camera's name.
+- move: Seconds to move there.
+- fov: How wide the view is, in degrees.
+- ease: Starts and ends the move softly.
+- free: Whether the player may turn the view.
+
+== type renkatsu.light, renkatsu.light_group
+    renkatsu.light(name)
+A light of the scene, or a group of them, with on, off and set.
+- name: The light's name.
+> $ renkatsu.light("Lamp").set(intensity=0.5, over=1.0)
+
+== type renkatsu.door
+    renkatsu.door(name)
+A door of the map, with open and close.
+- name: The door's name.
+
+== type renkatsu.prop
+    renkatsu.prop(name)
+An item or a piece of the map, with show, hide and move.
+- name: The item's name.
+
+== function renkatsu.map_time
+    renkatsu.map_time(time)
+Changes the time of day of the map.
+- time: "day", "evening" or "night".
+
+== value renkatsu.timeline
+    renkatsu.timeline.play(marker, to, loop, wait)
+The scene's Timeline, with play, loop, wait, stop and seek. Its section is the marker that plays.
+- marker: Where to start.
+- to: The marker to stop at.
+- loop: Starts again at the end.
+- wait: The story waits for the end.
+
+== word and, or, not
+    a and b
+Puts conditions together: both, one of them, or the opposite.
+== word in
+    value in list
+Whether something is in a list, a set or a text. After for, it names what to go through.
+== word is
+    value is None
+Whether two names hold the very same thing. Use it with None, and == for anything else.
+== word True, False
+    True
+Yes and no.
+== word None
+    None
+No value.
+== word def
+    def name(parameters):
+Makes a function.
+> init python:
+>     def double(n):
+>         return n * 2
+== word class
+    class Name:
+Makes a kind of object.
+== word import, from
+    import module
+Takes in a Python module, or some of its names.
+== word lambda
+    lambda n: n * 2
+A small function without a name.
+== word for
+    for name in list:
+Runs the lines under it once for each thing in a list.
+== word try, except, finally, raise, assert
+    try:
+What to do when something goes wrong.
+== word global, nonlocal, del, yield
+    global name
+Words of Python that change which variable a name means, or end one.
+== word range
+    range(count)
+The numbers from 0 up to, but without, count.
+== word len
+    len(list)
+How many things a list, a set or a text has.

@@ -111,7 +111,7 @@ pub enum Modal {
     DeleteScenes(Vec<String>),
     /// Whether to trust the project's story, before it is played: from
     /// the open scene when true, else from its start.
-    Trust(bool),
+    Trust(crate::game::Begin),
 }
 
 /// What a system file dialog was opened for.
@@ -337,9 +337,26 @@ fn voice_import(ui: &mut Ui, k: &Look, pending: &crate::game_voices::PendingVoic
     }
 }
 
-fn unsaved(ui: &mut Ui, k: &Look, scene: &str) -> Choice {
+/// Names what has unsaved changes.
+fn changed(st: &State, scene: &str) -> String {
+    let scripts: Vec<&str> = st.story.unsaved().map(crate::content::leaf).collect();
+    let scripts = match scripts.as_slice() {
+        [] => return scene.to_owned(),
+        [one] => (*one).to_owned(),
+        [one, two] if !st.dirty() => format!("{one} and {two}"),
+        more => format!("{} scripts", more.len()),
+    };
+    if st.dirty() {
+        format!("{scene} and {scripts}")
+    } else {
+        scripts
+    }
+}
+
+/// `what` has the changes: the scene, scripts or both.
+fn unsaved(ui: &mut Ui, k: &Look, what: &str) -> Choice {
     heading(ui, k, "Unsaved changes");
-    ui.label(format!("Save the changes to {scene}?"));
+    ui.label(format!("Save the changes to {what}?"));
     match buttons(ui, &[("Cancel", true), ("Discard", true), ("Save", true)]) {
         Some(0) => Choice::Cancel,
         Some(1) => Choice::Discard,
@@ -453,7 +470,7 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
         match &mut modal {
             Modal::Import(pending) => import(ui, k, pending),
             Modal::VoiceImport(pending) => voice_import(ui, k, pending),
-            Modal::Unsaved(_) => unsaved(ui, k, &scene),
+            Modal::Unsaved(_) => unsaved(ui, k, &changed(st, &scene)),
             Modal::Project(form) => project_form(ui, k, form),
             Modal::DeleteScenes(items) => delete_scenes(ui, k, items),
             Modal::Trust(_) => trust(ui, k, &st.project.file.name),
@@ -496,7 +513,7 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
                 st.modal = Some(Modal::Project(form));
             }
         }
-        (Choice::Accept, Modal::Trust(here)) => crate::game::trust(st, here),
+        (Choice::Accept, Modal::Trust(begin)) => crate::game::trust(st, begin),
         (Choice::Discard, _) => {}
     }
 }

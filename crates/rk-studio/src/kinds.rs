@@ -32,7 +32,6 @@ pub enum Kind {
     Animation,
     /// A pose made by hand with FK and IK.
     Pose,
-    #[allow(dead_code)]
     Script,
     /// A sound of the scene's own sound rows.
     Sound,

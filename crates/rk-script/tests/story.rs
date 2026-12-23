@@ -559,3 +559,100 @@ label start:
     assert_eq!(std::fs::read(&file).unwrap(), b"cos\nsystem\n(S'echo pwned'\ntR.");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Plays `text` from a line: what the first two interactions say, and the
+/// `n` of the store as the last one shows it.
+fn from_line(text: &str, line: u32) -> Vec<String> {
+    let script = Script::load([("a.rks", text)], &Registry::renkatsu());
+    assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
+    let options = StoryOptions {
+        from_line: Some(("a.rks".into(), line)),
+        ..Default::default()
+    };
+    let story = Story::start(Arc::new(script), &trusted(), options);
+    let mut out = Vec::new();
+    while let Some(event) = story.next_event() {
+        match event {
+            Event::Interact {
+                interaction, commands, ..
+            } => {
+                if out.is_empty() {
+                    assert_eq!(commands, []);
+                }
+                match interaction {
+                    Interaction::Say { what, .. } => out.push(what),
+                    other => out.push(format!("{other:?}")),
+                }
+                story.reply(Reply::Continue);
+            }
+            Event::Ended { .. } => break,
+            Event::Failed { error, .. } => {
+                out.push(error.to_string());
+                break;
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    out
+}
+
+#[test]
+fn a_story_starts_at_a_line_as_if_it_was_played_to_there() {
+    let text = r#"default n = 0
+default who = "?"
+label start:
+    $ n += 1
+    "Never seen."
+    pause
+    call set_up("Aki")
+    if n > 5:
+        $ n = 100
+    else:
+        $ n += 10
+    while n < 1000:
+        $ n += 5000
+        "Loop [n]"
+    $ missing.thing()
+    menu:
+        "One":
+            $ n += 100
+            jump far
+        "Two":
+            "Two [n]"
+    return
+label set_up(name):
+    $ who = name
+    menu:
+        "Yes":
+            $ n += 1000
+    return
+label far:
+    "Far [n] [who]"
+    return
+"#;
+    // The call added 1000 and gave the name, and the condition, which is
+    // true then, set 100.
+    assert_eq!(from_line(text, 21), ["Two 100"]);
+    assert_eq!(from_line(text, 30), ["Far 200 Aki"]);
+    // Inside the called label it returns to where the call was.
+    assert!(from_line(text, 24)[0].starts_with("Menu"));
+    assert_eq!(from_line(text, 5)[0], "Never seen.");
+    assert!(from_line(text, 1)[0].contains("line 1: The story can not start here"));
+    let warp = format!("{text}label after_warp:\n    $ n = 7\n    return\n");
+    assert_eq!(from_line(&warp, 30), ["Far 7 Aki"]);
+}
+
+/// Only measures: `cargo test --release -- --ignored`.
+#[test]
+#[ignore = "measures"]
+fn a_far_line_is_reached_soon() {
+    let mut text = "default n = 0\nlabel start:\n".to_owned();
+    for i in 0..5000 {
+        text += &format!("    \"Line {i} [n]\"\n    $ n += 1\n");
+    }
+    text += "    \"There [n]\"\n";
+    let lines = text.lines().count() as u32;
+    let start = std::time::Instant::now();
+    assert_eq!(from_line(&text, lines), ["There 5000"]);
+    println!("{lines} lines: {:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
+}

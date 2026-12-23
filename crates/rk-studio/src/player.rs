@@ -42,6 +42,10 @@ struct Cli {
     /// Start at this label in place of `start`.
     #[arg(long, value_name = "LABEL")]
     from: Option<String>,
+    /// Start at this line of a story file, such as `Story/script.rks:12`,
+    /// passing what leads there.
+    #[arg(long, value_name = "FILE:LINE", value_parser = place, conflicts_with_all = ["from", "load", "menu"])]
+    from_line: Option<(String, u32)>,
     /// Trust the project for this run only, as saying yes to the trust
     /// question once does.
     #[arg(long)]
@@ -87,6 +91,12 @@ struct Cli {
     click: Vec<crate::Click>,
 }
 
+pub fn place(text: &str) -> Result<(String, u32), String> {
+    text.rsplit_once(':')
+        .and_then(|(file, line)| Some((file.to_owned(), line.parse().ok()?)))
+        .ok_or_else(|| "a line looks like Story/script.rks:12".to_owned())
+}
+
 fn size(text: &str) -> Result<[u32; 2], String> {
     text.split_once('x')
         .and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))
@@ -112,8 +122,15 @@ pub fn host(root: &Path) -> std::process::Command {
 
 /// A command that plays the project at `root` in a window of its own.
 pub fn command(root: &Path) -> std::process::Command {
-    let mut command = std::process::Command::new(program());
+    let mut command = quiet(&program());
     command.arg("--project").arg(root);
+    command
+}
+
+/// A command for a program that shows no window of its own.
+pub fn quiet(program: &Path) -> std::process::Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut command = std::process::Command::new(program);
     // Windows would open a console for it.
     #[cfg(windows)]
     {
@@ -130,6 +147,10 @@ pub fn trust_file() -> Option<PathBuf> {
 }
 
 pub fn main() -> Result<()> {
+    // The studio asks, with no project to play.
+    if std::env::args_os().nth(1).is_some_and(|a| a == READ_PYTHON) {
+        return read_python();
+    }
     let cli = Cli::parse();
     if !cli.host && !cli.headless {
         return window(cli);
@@ -151,12 +172,27 @@ pub fn main() -> Result<()> {
     }
 }
 
+/// Asks for what is wrong with the Python on standard input, as JSON, and
+/// nothing else. None of it is run.
+pub const READ_PYTHON: &str = "--read-python";
+
+fn read_python() -> Result<()> {
+    let codes: Vec<rk_script::Code> = serde_json::from_reader(std::io::stdin().lock())?;
+    let slips = rk_script::mistakes::read(&codes).map_err(anyhow::Error::msg)?;
+    serde_json::to_writer(std::io::stdout().lock(), &slips)?;
+    Ok(())
+}
+
 /// Plays the project in a window of its own.
 fn window(cli: Cli) -> Result<()> {
     if cli.script.is_some() {
         anyhow::bail!("--script needs --headless");
     }
     let entry = match (cli.load, cli.from) {
+        _ if cli.from_line.is_some() => {
+            let (file, line) = cli.from_line.unwrap_or_default();
+            Entry::Line(file, line)
+        }
         (Some(file), _) => Entry::Save(file),
         (None, Some(label)) => Entry::Label(label),
         (None, None) if cli.again => Entry::MainMenu,
@@ -207,6 +243,7 @@ fn start(cli: &Cli) -> Result<Story> {
         saves: cli.saves.clone(),
         scenes: crate::story::scene_names(&project).into_keys().collect(),
         from: cli.from.clone(),
+        from_line: cli.from_line.clone(),
         print_to_stderr: cli.host,
         root: Some(project.root.clone()),
         theme: Some(project.file.game.theme.clone()),

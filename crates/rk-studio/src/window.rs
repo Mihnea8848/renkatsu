@@ -47,6 +47,8 @@ struct Window {
     asked: Option<Receiver<Asked>>,
     run: Option<Run>,
     /// How many lines of the log were told.
+    /// The game's turns as they were told last.
+    turns: usize,
     told: usize,
     /// The size it opens with, until it has it.
     size: Option<[u32; 2]>,
@@ -115,6 +117,7 @@ impl Window {
             asked: options.studio.then(|| listen(cc.egui_ctx.clone())),
             run,
             told: 0,
+            turns: 0,
             size: Some(size).filter(|_| options.shots.is_none()),
             fullscreen: false,
             closing: false,
@@ -142,14 +145,25 @@ impl Window {
 
     /// Tells the log's new lines: to the studio, or to the terminal.
     fn tell(&mut self) {
-        let new = &self.state.log.lines[self.told..];
         let mut out = std::io::stdout().lock();
-        for (level, _, text) in new {
+        let turns = self.state.story.playing.turns;
+        if self.studio && std::mem::replace(&mut self.turns, turns) != turns {
+            let at = self.state.story.playing.place.as_ref();
+            let _ = out.write_all(popup::place(at).as_bytes());
+        }
+        let failure = self.state.story.playing.failure.take().filter(|_| self.studio);
+        // The studio tells it in its own way.
+        let told = failure.as_ref().map(|e| e.to_string());
+        let new = self.state.log.lines[self.told..].iter();
+        for (level, _, text) in new.filter(|l| told.as_ref() != Some(&l.2)) {
             // A studio that is gone reads nothing.
             let _ = match self.studio {
                 true => out.write_all(popup::line(*level, text).as_bytes()),
                 false => writeln!(out, "{text}"),
             };
+        }
+        if let Some(e) = &failure {
+            let _ = out.write_all(popup::failure(e).as_bytes());
         }
         let _ = out.flush();
         self.told = self.state.log.lines.len();

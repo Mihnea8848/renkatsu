@@ -121,6 +121,8 @@ pub enum Action {
     PlayGame,
     /// Plays it from where it shows the open scene.
     PlayGameHere,
+    /// Plays it from the line of the script being written.
+    PlayGameLine,
     StopGame,
     Shortcuts,
     Packages,
@@ -150,7 +152,7 @@ const fn def(action: Action, id: &'static str, name: &'static str, group: Group,
 
 /// Every action. Where two actions share a key, the first one listed
 /// gets it. The defaults follow Unity and Unreal, then Blender.
-pub const ACTIONS: [Def; 66] = [
+pub const ACTIONS: [Def; 67] = [
     def(
         Action::NewProject,
         "new-project",
@@ -315,6 +317,13 @@ pub const ACTIONS: [Def; 66] = [
         Group::Scene,
         &["F6"],
     ),
+    def(
+        Action::PlayGameLine,
+        "play-game-line",
+        "Play game from this line",
+        Group::Scene,
+        &["Ctrl+F5"],
+    ),
     def(Action::StopGame, "stop-game", "Stop game", Group::Scene, &["Shift+F5"]),
     def(
         Action::Shortcuts,
@@ -412,8 +421,15 @@ impl Chord {
 }
 
 /// A key's name as people write it.
-fn key_name(key: Key) -> &'static str {
+pub fn key_name(key: Key) -> &'static str {
     match key {
+        Key::Escape => "Esc",
+        Key::Period => ".",
+        Key::Slash => "/",
+        Key::OpenBracket => "[",
+        Key::CloseBracket => "]",
+        Key::Plus => "+",
+        Key::Minus => "-",
         Key::Backtick => "`",
         Key::Backslash => "\\",
         Key::Comma => ",",
@@ -688,7 +704,8 @@ pub fn handle(ctx: &egui::Context, st: &mut State) {
     let undo_through = st.scene_sound.picker.as_ref().is_some_and(|p| p.search.is_empty());
     for (chord, repeat) in presses {
         let def = st.keys.find(chord).filter(|def| {
-            // Typing keeps every key but those of the File menu; a held
+            // Typing keeps every key but those of the File menu and those
+            // that play the game; a held
             // key repeats only undo and redo; and while the right button
             // flies the camera, plain keys steer it. The fly keys and
             // cancelling a drag are read where they act, and stay unread.
@@ -697,7 +714,13 @@ pub fn handle(ctx: &egui::Context, st: &mut State) {
                 return false;
             }
             let undo = matches!(def.action, Action::Undo | Action::Redo);
-            (!typing || def.group == Group::File || undo && undo_through) && (!repeat || undo) && !(flying && plain)
+            let plays = matches!(
+                def.action,
+                Action::PlayGame | Action::PlayGameHere | Action::PlayGameLine
+            );
+            (!typing || plays || def.group == Group::File || undo && undo_through)
+                && (!repeat || undo)
+                && !(flying && plain)
         });
         match def {
             Some(def) => {
@@ -715,6 +738,7 @@ pub fn handle(ctx: &egui::Context, st: &mut State) {
 impl State {
     /// Carries out an action of the keymap.
     pub fn act(&mut self, action: Action, ctx: &egui::Context) {
+        use crate::game::Begin;
         use crate::panels::Panel;
         use Action as A;
         // The Timeline takes the keys that act on its keys.
@@ -724,7 +748,7 @@ impl State {
         // Keys that edit the scene act where the scene is worked on: in
         // Content, Delete takes the file or folder chosen there, and the
         // rest do nothing.
-        let in_content = matches!(self.focus, Panel::Content | Panel::Console);
+        let in_content = matches!(self.focus, Panel::Content | Panel::Console | Panel::Story);
         let scene_edit = matches!(
             action,
             A::Copy
@@ -745,6 +769,14 @@ impl State {
                 self.run(Command::DeleteFiles(self.content_targets()));
             }
             return;
+        }
+        // What was typed there is undone in the text alone.
+        if self.focus == Panel::Story {
+            match action {
+                A::Save => return self.run(Command::SaveScript),
+                A::Undo | A::Redo => return,
+                _ => {}
+            }
         }
         match action {
             A::NewProject => self.ask(Command::NewProject, ctx),
@@ -815,8 +847,13 @@ impl State {
                 self.inputs.clear();
             }
             A::Mode(mode) => self.pick_mode(mode as usize),
-            A::PlayGame => crate::game::start(self, false),
-            A::PlayGameHere => crate::game::start(self, true),
+            A::PlayGame => crate::game::start(self, Begin::Start),
+            A::PlayGameHere => crate::game::start(self, Begin::Scene),
+            A::PlayGameLine => {
+                if let Some(begin) = self.story.begin_here() {
+                    crate::game::start(self, begin);
+                }
+            }
             A::StopGame => crate::game::stop(self, false),
             A::PlayPause => press(self, Press::Toggle),
             A::Stop => press(self, Press::Stop),

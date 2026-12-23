@@ -14,8 +14,9 @@
 use std::sync::Arc;
 
 use crate::ast::*;
+use crate::help;
 use crate::lexer::{Lexer, PyExpr, TripleString};
-use crate::source::Diagnostic;
+use crate::source::{Diagnostic, Fix, Span};
 use crate::statements::{BlockKind, Entry, Registry, StatementDef};
 use crate::ScriptFile;
 
@@ -42,7 +43,17 @@ impl Parsed {
 
 /// `v`, or Ren'Py's error for a missing `name`.
 pub fn require<T>(l: &Lexer<'_>, v: Option<T>, name: &str) -> PResult<T> {
-    v.ok_or_else(|| l.error(format!("expected '{name}' not found.")))
+    v.ok_or_else(|| {
+        l.missing(&match name {
+            "name" | "word" | "dotted_name" | "attribute name" | "__future__ name" | "hash" => "A name".to_owned(),
+            "simple_expression" | "say_expression" => "A value".to_owned(),
+            "image_name_component" => "The name of a picture or a character".to_owned(),
+            "image tag" => "The name of a character".to_owned(),
+            "label_name" | "label_name_declare" => "The name of a label".to_owned(),
+            "integer" => "A whole number".to_owned(),
+            other => format!("The {other}"),
+        })
+    })
 }
 
 /// Matches the literal `lit`, or gives Ren'Py's error.
@@ -50,7 +61,11 @@ pub fn require_str(l: &mut Lexer<'_>, lit: &str) -> PResult<()> {
     if l.match_str(lit) {
         Ok(())
     } else {
-        Err(l.error(format!("expected '{lit}' not found.")))
+        Err(if lit == ":" && l.here().is_none() {
+            help::colon(l)
+        } else {
+            l.missing(&format!("'{lit}'"))
+        })
     }
 }
 
@@ -73,7 +88,7 @@ pub fn parse_file(ast: &mut Ast, registry: &Registry, file: &ScriptFile) -> Pars
     let mut p = Parser {
         registry,
         ast,
-        diagnostics: file.diagnostics.clone(),
+        diagnostics: Vec::new(),
     };
     let mut l = file.lexer();
     let mut top = p.parse_block(&mut l);
@@ -83,10 +98,13 @@ pub fn parse_file(ast: &mut Ast, registry: &Registry, file: &ScriptFile) -> Pars
     }
     p.ast.chain_block(&top, None);
     crate::ids::assign_ids(p.ast, &top, &file.name);
-    ParsedFile {
-        top,
-        diagnostics: p.diagnostics,
-    }
+    // A line that could not be split has its error already.
+    let mut diagnostics = file.diagnostics.clone();
+    let split = |d: &Diagnostic| file.diagnostics.iter().any(|s| s.line == d.line);
+    diagnostics.extend(p.diagnostics.into_iter().filter(|d| !split(d)));
+    help::open_quotes(file, &mut diagnostics);
+    diagnostics.sort_by_key(|d| d.line);
+    ParsedFile { top, diagnostics }
 }
 
 /// Reads statements into an [`Ast`].
@@ -115,7 +133,7 @@ impl Parser<'_> {
         let loc = Self::loc(l);
         let registry = self.registry;
         match registry.lookup(l) {
-            None => Err(l.error("expected statement.")),
+            None => Err(help::no_statement(l, registry)),
             Some(Entry::Builtin(f)) => f(self, l, loc),
             Some(Entry::User(def)) => self.parse_user(l, loc, def),
         }
@@ -252,7 +270,7 @@ fn parse_image_name(l: &mut Lexer<'_>, string: bool, nodash: bool) -> PResult<Ve
             if i.starts_with('-') {
                 l.revert(p);
                 l.skip_whitespace();
-                return Err(l.error("image name components may not begin with a '-'."));
+                return Err(l.error("The name of a picture cannot start with '-'."));
             }
         }
     }
@@ -282,29 +300,29 @@ fn parse_image_specifier(l: &mut Lexer<'_>) -> PResult<ImageSpec> {
     loop {
         if l.keyword("onlayer") {
             if spec.layer.is_some() {
-                return Err(l.error("multiple onlayer clauses are prohibited."));
+                return Err(l.error_before("'onlayer' is given twice."));
             }
             let c = l.image_name_component();
             spec.layer = Some(require(l, c, "image_name_component")?.to_string());
         } else if l.keyword("at") {
             if !spec.at_list.is_empty() {
-                return Err(l.error("multiple at clauses are prohibited."));
+                return Err(l.error_before("'at' is given twice."));
             }
             spec.at_list = parse_simple_expression_list(l, true)?;
         } else if l.keyword("as") {
             if spec.tag.is_some() {
-                return Err(l.error("multiple as clauses are prohibited."));
+                return Err(l.error_before("'as' is given twice."));
             }
             let n = l.name();
             spec.tag = Some(require(l, n, "name")?.to_string());
         } else if l.keyword("zorder") {
             if spec.zorder.is_some() {
-                return Err(l.error("multiple zorder clauses are prohibited."));
+                return Err(l.error_before("'zorder' is given twice."));
             }
             spec.zorder = Some(require_simple(l, true)?);
         } else if l.keyword("behind") {
             if !spec.behind.is_empty() {
-                return Err(l.error("multiple behind clauses are prohibited."));
+                return Err(l.error_before("'behind' is given twice."));
             }
             loop {
                 let n = l.name();
@@ -358,7 +376,7 @@ pub fn parse_parameters(l: &mut Lexer<'_>) -> PResult<Option<Signature>> {
     let mut now_default = false;
     let check = |l: &Lexer<'_>, params: &[Parameter], name: &str| -> PResult<()> {
         if params.iter().any(|p| p.name == name) {
-            return Err(l.error(format!("duplicate parameter name '{name}'")));
+            return Err(l.error(format!("The parameter '{name}' is given twice.")));
         }
         Ok(())
     };
@@ -375,17 +393,17 @@ pub fn parse_parameters(l: &mut Lexer<'_>) -> PResult<Option<Signature>> {
             });
             if l.match_str("=") {
                 return Err(l.error(format!(
-                    "a var-keyword parameter (**{name}) cannot have a default value"
+                    "'**{name}' takes any number of values, so it cannot have a default."
                 )));
             }
             l.match_str(",");
             if !l.match_str(")") {
-                return Err(l.error(format!("no parameter can follow a var-keyword parameter (**{name})")));
+                return Err(l.error(format!("No parameter can come after '**{name}'.")));
             }
             break;
         } else if l.match_str("*") {
             if now_kwonly {
-                return Err(l.error("* may appear only once"));
+                return Err(l.error("'*' may be given only once."));
             }
             now_kwonly = true;
             kind = ParamKind::KeywordOnly;
@@ -399,20 +417,22 @@ pub fn parse_parameters(l: &mut Lexer<'_>) -> PResult<Option<Signature>> {
                         default: None,
                     });
                     if l.match_str("=") {
-                        return Err(l.error(format!("a var-positional parameter (*{n}) cannot have a default value")));
+                        return Err(l.error(format!(
+                            "'*{n}' takes any number of values, so it cannot have a default."
+                        )));
                     }
                 }
                 None => missing_kwonly = true,
             }
         } else if l.match_str("/*") {
-            return Err(l.error("expected comma between / and *"));
+            return Err(l.error("A comma is missing between '/' and '*'."));
         } else if l.match_str("/") {
             if now_kwonly {
-                return Err(l.error("/ must be ahead of *"));
+                return Err(l.error("'/' must come before '*'."));
             } else if got_slash {
-                return Err(l.error("/ may appear only once"));
+                return Err(l.error("'/' may be given only once."));
             } else if params.is_empty() {
-                return Err(l.error("at least one parameter must precede /"));
+                return Err(l.error("A parameter must come before '/'."));
             }
             for p in &mut params {
                 p.kind = ParamKind::PositionalOnly;
@@ -428,11 +448,13 @@ pub fn parse_parameters(l: &mut Lexer<'_>) -> PResult<Option<Signature>> {
                 let d = l.delimited_python_stripped("),")?;
                 now_default = true;
                 if d.text.is_empty() {
-                    return Err(l.error(format!("empty default value for parameter '{name}'")));
+                    return Err(l.error(format!("The default value of '{name}' is missing.")));
                 }
                 default = Some(d);
             } else if now_default && !now_kwonly {
-                return Err(l.error(format!("non-default parameter '{name}' follows a default parameter")));
+                return Err(l.error(format!(
+                    "'{name}' needs a default value, as the parameter before it has one."
+                )));
             }
             check(l, &params, &name)?;
             params.push(Parameter { name, kind, default });
@@ -443,7 +465,7 @@ pub fn parse_parameters(l: &mut Lexer<'_>) -> PResult<Option<Signature>> {
         require_str(l, ",")?;
     }
     if missing_kwonly {
-        return Err(l.error("a bare * must be followed by a parameter"));
+        return Err(l.error("A parameter must come after '*'."));
     }
     Ok(Some(Signature { parameters: params }))
 }
@@ -478,13 +500,13 @@ pub fn parse_arguments(l: &mut Lexer<'_>) -> PResult<Option<Arguments>> {
             };
             if let Some(word) = keyword {
                 if names.iter().any(|n| n == word) {
-                    return Err(l.error(format!("keyword argument repeated: '{word}'")));
+                    return Err(l.error_before(format!("'{word}' is given twice.")));
                 }
                 names.push(word.to_string());
                 name = Some(word.to_string());
                 keyword_parsed = true;
             } else if keyword_parsed {
-                return Err(l.error("positional argument follows keyword argument"));
+                return Err(l.error("A value without a name cannot come after one with a name."));
             } else {
                 l.revert(state);
             }
@@ -549,7 +571,7 @@ fn finish_say(
             interact = false;
         } else if l.keyword("with") {
             if with.is_some() {
-                return Err(l.error("say can only take a single with clause"));
+                return Err(l.error_before("'with' is given twice."));
             }
             with = Some(require_simple(l, false)?);
         } else if l.keyword("id") {
@@ -560,7 +582,7 @@ fn finish_say(
                 None => break,
                 Some(a) => {
                     if arguments.is_some() {
-                        return Err(l.error("say can only take a single set of arguments"));
+                        return Err(l.error("Only one pair of brackets may come here."));
                     }
                     arguments = Some(a);
                 }
@@ -586,7 +608,7 @@ fn finish_say(
         What::One(s) => Ok(Some(Parsed::One(say(p, s)))),
         What::Many(lines) => {
             if lines.len() > 1 && identifier.is_some() {
-                return Err(l.error("Monologue mode say statements cannot have an id clause."));
+                return Err(l.error("Text in triple quotes is several lines, so it cannot have an 'id'."));
             }
             let mut rv = Vec::new();
             for s in lines {
@@ -639,19 +661,32 @@ fn say_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResult<Par
         l.advance();
         return Ok(rv);
     }
-    Err(l.error("expected statement."))
+    Err(help::no_statement(l, p.registry))
+}
+
+/// A condition. One that sets a value is told, and read all the same.
+fn read_condition(p: &mut Parser<'_>, l: &mut Lexer<'_>) -> PResult<PyExpr> {
+    let e = l.python_expression()?;
+    if let Some(at) = help::sets(&e.text) {
+        let mut d = l.error("'=' sets a value. To compare two values, use '=='.");
+        let at = e.span.start as usize + at;
+        d.span = Span::new(at, at + 1);
+        d.fixes.push(Fix::new("Change to '=='", d.span, "=="));
+        p.diagnostics.push(d);
+    }
+    Ok(e)
 }
 
 fn if_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResult<Parsed> {
     let mut entries = Vec::new();
-    let condition = l.python_expression()?;
+    let condition = read_condition(p, l)?;
     require_str(l, ":")?;
     l.expect_eol()?;
     l.expect_block("if statement")?;
     entries.push((Some(condition), p.parse_sub_block(l, false)));
     l.advance();
     while l.keyword("elif") {
-        let condition = l.python_expression()?;
+        let condition = read_condition(p, l)?;
         require_str(l, ":")?;
         l.expect_eol()?;
         l.expect_block("elif clause")?;
@@ -675,7 +710,7 @@ fn big_if_statement(_p: &mut Parser<'_>, l: &mut Lexer<'_>, _loc: Loc) -> PResul
 }
 
 fn while_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResult<Parsed> {
-    let condition = l.python_expression()?;
+    let condition = read_condition(p, l)?;
     require_str(l, ":")?;
     l.expect_eol()?;
     l.expect_block("while statement")?;
@@ -758,17 +793,17 @@ fn parse_menu(
         let what = what_string(&mut l);
         if who.is_some() && what.is_some() {
             if has_caption {
-                return Err(l.error("Say menuitems and captions may not exist in the same menu."));
+                return Err(l.error("A menu has either a caption or a line someone says, not both."));
             }
             if say_ast.is_some() {
-                return Err(l.error("Only one say menuitem may exist per menu."));
+                return Err(l.error("Only one line may be said in a menu."));
             }
             let say_loc = Parser::loc(&l);
             let said = finish_say(p, &mut l, &say_loc, who, what, attributes, temporary, false)?.unwrap();
             say_ast = match said {
                 Parsed::One(id) => Some(id),
                 Parsed::Many(v) if v.len() == 1 => Some(v[0]),
-                Parsed::Many(_) => return Err(l.error("Monologue mode cannot be used in a menu.")),
+                Parsed::Many(_) => return Err(l.error("Text in triple quotes cannot be used in a menu.")),
             };
             l.expect_eol()?;
             l.expect_noblock("say menuitem")?;
@@ -780,17 +815,16 @@ fn parse_menu(
         let label = l.string();
         let label = match label {
             Some(s) => s,
-            None => return Err(l.error("expected menuitem")),
+            None => return Err(l.missing("A choice in quotes")),
         };
         if l.eol() {
             if l.has_block() {
-                return Err(l.error(
-                    "Line is followed by a block, despite not being a menu choice. \
-                     Did you forget a colon at the end of the line?",
-                ));
+                let mut d = help::colon(&l);
+                d.message = "This choice has lines under it, so it needs a colon at its end.".into();
+                return Err(d);
             }
             if !label.is_empty() && say_ast.is_some() {
-                return Err(l.error("Captions and say menuitems may not exist in the same menu."));
+                return Err(l.error("A menu has either a caption or a line someone says, not both."));
             }
             if !label.is_empty() {
                 has_caption = true;
@@ -806,7 +840,7 @@ fn parse_menu(
         has_choice = true;
         let item_arguments = parse_arguments(&mut l)?;
         let condition = if l.keyword("if") {
-            Some(l.python_expression()?)
+            Some(read_condition(p, &mut l)?)
         } else {
             None
         };
@@ -823,7 +857,7 @@ fn parse_menu(
     }
 
     if !has_choice {
-        return Err(stmtl.error("Menu does not contain any choices."));
+        return Err(stmtl.error("This menu has no choices. A choice is text in quotes with a colon after it."));
     }
     let mut rv = Vec::new();
     if let Some(s) = say_ast {
@@ -1056,7 +1090,7 @@ fn image_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResult<P
         require_str(l, "=")?;
         let expr = l.rest();
         if expr.text.is_empty() {
-            return Err(l.error("expected expression"));
+            return Err(l.missing("A value"));
         }
         l.expect_noblock("image statement")?;
         (Some(expr), None)
@@ -1104,7 +1138,7 @@ fn define_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResult<
     };
     let expr = l.rest();
     if expr.text.is_empty() {
-        return Err(l.error("expected expression"));
+        return Err(l.missing("A value"));
     }
     l.expect_noblock("define statement")?;
     let node = p.push(
@@ -1128,7 +1162,7 @@ fn default_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResult
     require_str(l, "=")?;
     let expr = l.rest();
     if expr.text.is_empty() {
-        return Err(l.error("expected expression"));
+        return Err(l.missing("A value"));
     }
     l.expect_noblock("default statement")?;
     let node = p.push(&loc, NodeKind::Default { store, name, expr });
@@ -1145,20 +1179,10 @@ fn transform_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResu
         for param in &sig.parameters {
             let n = &param.name;
             match param.kind {
-                ParamKind::VarPositional => {
-                    return Err(l.error(format!(
-                        "the transform statement does not take *args (*{n} is not allowed)"
-                    )))
-                }
-                ParamKind::VarKeyword => {
-                    return Err(l.error(format!(
-                        "the transform statement does not take **kwargs (**{n} is not allowed)"
-                    )))
-                }
+                ParamKind::VarPositional => return Err(l.error(format!("A transform cannot take '*{n}'."))),
+                ParamKind::VarKeyword => return Err(l.error(format!("A transform cannot take '**{n}'."))),
                 ParamKind::KeywordOnly if param.default.is_none() => {
-                    return Err(l.error(format!(
-                        "the transform statement does not take required keyword-only parameters ({n} is not allowed)"
-                    )))
+                    return Err(l.error(format!("'{n}' needs a default value here.")))
                 }
                 _ => {}
             }
@@ -1187,7 +1211,7 @@ fn transform_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResu
 fn one_line_python(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResult<Parsed> {
     let source = l.rest_statement();
     if source.is_empty() {
-        return Err(l.error("expected python code"));
+        return Err(l.missing("A line of Python"));
     }
     l.expect_noblock("one-line python statement")?;
     l.advance();
@@ -1294,7 +1318,7 @@ fn init_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResult<Pa
             Parsed::One(id) => vec![id],
             Parsed::Many(_) => {
                 l.revert(checkpoint);
-                return Err(l.error("init expects a block or statement"));
+                return Err(l.error("'init' needs a statement after it, or lines under it."));
             }
         }
     };
@@ -1310,7 +1334,7 @@ fn rpy_monologue_statement(_p: &mut Parser<'_>, l: &mut Lexer<'_>, _loc: Loc) ->
     } else if l.keyword("none") {
         String::new()
     } else {
-        return Err(l.error("rpy monologue expects either none, single or double."));
+        return Err(l.error("'none', 'single' or 'double' is expected here."));
     };
     l.expect_eol()?;
     l.expect_noblock("rpy monologue")?;
@@ -1322,7 +1346,7 @@ fn screen_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResult<
     if let Some(v) = l.integer() {
         let v: i64 = v.parse().unwrap_or(-1);
         if !(0..=2).contains(&v) {
-            return Err(l.error("Bad screen language version."));
+            return Err(l.error("Only version 1 of the screen language is known."));
         }
     }
     let w = l.word();
@@ -1358,22 +1382,22 @@ fn translate_strings(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: &Loc, language:
     while ll.advance() {
         if ll.keyword("old") {
             if old.is_some() {
-                return Err(ll.error("previous string is missing a translation"));
+                return Err(ll.error("The 'old' text above has no 'new' one."));
             }
             let at = Parser::loc(&ll);
             let s = ll.rest();
             if s.text.is_empty() {
-                return Err(ll.error("Could not parse string."));
+                return Err(ll.missing("Text in quotes"));
             }
             old = Some((s, at));
         } else if ll.keyword("new") {
             let Some((old_text, old_loc)) = old.take() else {
-                return Err(ll.error("no string to translate"));
+                return Err(ll.error("A 'new' text needs an 'old' one above it."));
             };
             let new_line = ll.number();
             let new = ll.rest();
             if new.text.is_empty() {
-                return Err(ll.error("Could not parse string."));
+                return Err(ll.missing("Text in quotes"));
             }
             block.push(p.push(
                 &old_loc,
@@ -1385,11 +1409,11 @@ fn translate_strings(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: &Loc, language:
                 },
             ));
         } else {
-            return Err(ll.error("unknown statement"));
+            return Err(ll.error("Only 'old' and 'new' may come here."));
         }
     }
     if old.is_some() {
-        return Err(ll.error("final string is missing a translation"));
+        return Err(ll.error("The last 'old' text has no 'new' one."));
     }
     l.advance();
     if l.init {
@@ -1461,7 +1485,7 @@ struct StyleClauses {
 fn style_clause(l: &mut Lexer<'_>, s: &mut StyleClauses) -> PResult<bool> {
     if l.keyword("is") {
         if s.parent.is_some() {
-            return Err(l.error("parent clause appears twice."));
+            return Err(l.error_before("'parent' is given twice."));
         }
         let w = l.word();
         s.parent = Some(require(l, w, "word")?.to_string());
@@ -1469,7 +1493,7 @@ fn style_clause(l: &mut Lexer<'_>, s: &mut StyleClauses) -> PResult<bool> {
         s.clear = true;
     } else if l.keyword("take") {
         if s.take.is_some() {
-            return Err(l.error("take clause appears twice."));
+            return Err(l.error_before("'take' is given twice."));
         }
         let n = l.name();
         s.take = Some(require(l, n, "name")?.to_string());
@@ -1478,12 +1502,12 @@ fn style_clause(l: &mut Lexer<'_>, s: &mut StyleClauses) -> PResult<bool> {
         s.delattr.push(require(l, n, "name")?.to_string());
     } else if l.keyword("variant") {
         if s.variant.is_some() {
-            return Err(l.error("variant clause appears twice."));
+            return Err(l.error_before("'variant' is given twice."));
         }
         s.variant = Some(require_simple(l, false)?);
     } else if let Some(prop) = l.name() {
         if s.properties.iter().any(|(k, _)| k == prop) {
-            return Err(l.error(format!("style property {prop} appears twice.")));
+            return Err(l.error_before(format!("'{prop}' is given twice.")));
         }
         let value = require_simple(l, false)?;
         s.properties.push((prop.to_string(), value));

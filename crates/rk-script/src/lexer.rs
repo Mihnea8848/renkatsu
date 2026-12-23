@@ -17,7 +17,7 @@
 use std::sync::Arc;
 
 use crate::blocks::Line;
-use crate::source::{is_py_space, is_word_char, py_strip_range, Diagnostic, Span};
+use crate::source::{is_py_space, is_word_char, py_strip_range, Diagnostic, Fix, Span};
 
 /// Words that are never names, because they would be read wrongly.
 pub const KEYWORDS: &[&str] = &["as", "if", "in", "return", "with", "while"];
@@ -322,21 +322,70 @@ impl<'a> Lexer<'a> {
         &self.text()[self.pos..]
     }
 
+    /// The word, the text in quotes or the sign at the position, after
+    /// spaces; nothing at the end of the line.
+    fn token(&self) -> (usize, usize) {
+        let text = self.text();
+        let end = text.trim_end().len();
+        let pos = self.pos.min(end);
+        let start = pos + (text[pos..end].len() - text[pos..end].trim_start().len());
+        let rest = &text[start..end];
+        let length = match rest.chars().next() {
+            None => 0,
+            Some(q @ ('"' | '\'' | '`')) => rest[1..].find([q, '\n']).map_or(1, |n| n + 2),
+            Some(c) if is_word_char(c) => run_len(rest, is_word_char),
+            Some(c) => c.len_utf8(),
+        };
+        (start, start + length)
+    }
+
+    /// The text of the word or sign at the position.
+    pub fn here(&self) -> Option<&'a str> {
+        let (start, end) = self.token();
+        (end > start).then(|| &self.text()[start..end])
+    }
+
+    /// The end of the line's text in the source.
+    pub fn end(&self) -> Span {
+        let line = self.current;
+        line.map_or_else(Span::default, |l| Span::at(l.source_offset(l.text().trim_end().len())))
+    }
+
+    /// An error for something that should be at the position.
+    pub fn missing(&self, what: &str) -> Diagnostic {
+        match self.here() {
+            None => self.error(format!("{what} is missing here.")),
+            Some(word) if KEYWORDS.contains(&word) && what.contains("name") => self.error(format!(
+                "'{word}' is a word of the script language, so it cannot be a name."
+            )),
+            Some(word) => self.error(format!("{what} is expected here, not '{word}'.")),
+        }
+    }
+
+    /// An error about the word just read.
+    pub fn error_before(&self, message: impl Into<String>) -> Diagnostic {
+        let mut d = self.error(message);
+        if let Some(line) = self.current {
+            let read = self.text()[..self.pos].trim_end();
+            let start = read.trim_end_matches(is_word_char).len();
+            d.span = line.source_span(start, read.len());
+        }
+        d
+    }
+
     /// An error at the current position.
     pub fn error(&self, message: impl Into<String>) -> Diagnostic {
         let line = self
             .current
             .or_else(|| if self.line == -1 { self.block.first() } else { None });
         let (number, span) = match line {
-            Some(l) => (l.number, Span::at(l.source_offset(self.pos.min(l.text().len())))),
+            Some(l) => {
+                let (start, end) = self.token();
+                (l.number, l.source_span(start, end))
+            }
             None => (0, Span::default()),
         };
-        Diagnostic {
-            file: self.file.clone(),
-            line: number,
-            span,
-            message: message.into(),
-        }
+        Diagnostic::new(self.file.clone(), number, span, message)
     }
 
     /// Matches at the position without skipping white space. `f` gives
@@ -398,20 +447,30 @@ impl<'a> Lexer<'a> {
 
     pub fn expect_eol(&mut self) -> Result<(), Diagnostic> {
         if !self.eol() {
-            return Err(self.error("end of line expected."));
+            return Err(crate::help::too_much(self));
         }
         Ok(())
     }
 
     /// An error if the line has a block, for statements that take none.
-    pub fn expect_noblock(&self, stmt: &str) -> Result<(), Diagnostic> {
+    pub fn expect_noblock(&self, _stmt: &str) -> Result<(), Diagnostic> {
         if !self.subblock().is_empty() {
             let mut ll = self.subblock_lexer(false);
             ll.advance();
-            return Err(ll.error(format!(
-                "Line is indented, but the preceding {stmt} statement does not expect a block. \
-                 Please check this line's indentation. You may have forgotten a colon (:)."
-            )));
+            let message = "This line is further in than the one above it, which takes no lines under it.";
+            let mut d = ll.error(message);
+            let deeper = self.subblock()[0]
+                .indent
+                .saturating_sub(self.current.map_or(0, |l| l.indent));
+            let mut edits = Vec::new();
+            shift(self.subblock(), &mut |at| {
+                edits.push((Span::new(at, at + deeper as usize), String::new()));
+            });
+            d.fixes.push(Fix {
+                label: "Remove the indentation".into(),
+                edits,
+            });
+            return Err(d);
         }
         Ok(())
     }
@@ -419,7 +478,46 @@ impl<'a> Lexer<'a> {
     /// An error if the line has no block, for statements that need one.
     pub fn expect_block(&self, stmt: &str) -> Result<(), Diagnostic> {
         if self.subblock().is_empty() {
-            return Err(self.error(format!("{stmt} expects a non-empty block.")));
+            let end = self.end();
+            let mut d = self.error(format!("The {stmt} needs lines under it, further in."));
+            d.span = end;
+            // The lines below may have been meant for it.
+            let line = self.line.max(0) as usize;
+            let next = self.block.get(line + 1);
+            let own = |l: &Line| {
+                let word = l
+                    .text()
+                    .trim_start()
+                    .split(|c| !is_word_char(c))
+                    .next()
+                    .unwrap_or_default();
+                !matches!(
+                    word,
+                    "label"
+                        | "define"
+                        | "default"
+                        | "init"
+                        | "screen"
+                        | "image"
+                        | "transform"
+                        | "style"
+                        | "elif"
+                        | "else"
+                )
+            };
+            if next.is_some_and(own) {
+                let mut edits = Vec::new();
+                shift(&self.block[line + 1..line + 2], &mut |at| {
+                    edits.push((Span::at(at), "    ".to_owned()));
+                });
+                d.fixes.push(Fix {
+                    label: "Indent the line below".into(),
+                    edits,
+                });
+            }
+            let indent = " ".repeat(self.current.map_or(0, |l| l.indent as usize) + 4);
+            d.fixes.push(Fix::new("Add 'pass'", end, format!("\n{indent}pass")));
+            return Err(d);
         }
         Ok(())
     }
@@ -657,7 +755,7 @@ impl<'a> Lexer<'a> {
         let delim = start.trim_start_matches(|c| "urfURF".contains(c));
         loop {
             if self.eol() {
-                return Err(self.error("end of line reached while parsing string."));
+                return Err(self.error("The text in quotes does not end on this line."));
             }
             if self.match_str(delim) {
                 break;
@@ -685,7 +783,7 @@ impl<'a> Lexer<'a> {
         let mut rv = first.to_string();
         while self.match_str(".") {
             let Some(n) = self.name() else {
-                return Err(self.error("expecting name."));
+                return Err(self.missing("A name after the dot"));
             };
             rv.push('.');
             rv.push_str(n);
@@ -722,7 +820,10 @@ impl<'a> Lexer<'a> {
             }
             self.pos += c.len_utf8();
         }
-        Err(self.error(format!("reached end of line when expecting '{delim}'.")))
+        if delim.contains(':') {
+            return Err(crate::help::colon(self));
+        }
+        Err(self.error(format!("'{delim}' is missing before the end of this line.")))
     }
 
     /// Python up to one of the characters in `delim`, unstripped.
@@ -744,7 +845,7 @@ impl<'a> Lexer<'a> {
     pub fn python_expression(&mut self) -> Result<PyExpr, Diagnostic> {
         let (start, end) = self.delimited_range(":")?;
         if start == end {
-            return Err(self.error("expected python_expression"));
+            return Err(self.missing("A condition or a value"));
         }
         Ok(self.expr(start, end))
     }
@@ -793,7 +894,7 @@ impl<'a> Lexer<'a> {
                 }
                 if self.match_str(".") {
                     if self.word().is_none() {
-                        return Err(self.error("expecting name after dot."));
+                        return Err(self.missing("A name after the dot"));
                     }
                     continue;
                 }
@@ -890,6 +991,14 @@ impl<'a> Lexer<'a> {
         let mut line = self.number();
         process(self.subblock(), "", &mut rv, &mut line);
         rv
+    }
+}
+
+/// Gives the place where each line of a block starts, inner ones too.
+fn shift(lines: &[Line], edit: &mut impl FnMut(usize)) {
+    for l in lines {
+        edit(l.span.start as usize);
+        shift(&l.block, edit);
     }
 }
 
@@ -1036,6 +1145,10 @@ mod tests {
         let ok = ScriptFile::read("t.rpy", "pass\n    x\n");
         let mut l = ok.lexer();
         l.advance();
-        assert!(l.expect_noblock("pass").unwrap_err().message.contains("pass statement"));
+        assert!(l
+            .expect_noblock("pass")
+            .unwrap_err()
+            .message
+            .contains("takes no lines under it"));
     }
 }

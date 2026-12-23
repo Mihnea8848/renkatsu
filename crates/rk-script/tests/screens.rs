@@ -165,7 +165,8 @@ fn a_line_shows_the_say_screen() {
     );
     assert_eq!(p.screens(), ["say", "quick_menu"]);
     assert_eq!(p.ui.texts(), ["Sumire", "I feel a [b] c."]);
-    assert_eq!(p.text("Sumire").style.color, Some([255, 0, 0, 255]));
+    // The plate behind the name is red.
+    assert_eq!(p.text("Sumire").style.color, Some([255; 4]));
     assert_eq!(p.text("I feel a [b] c.").style.size, Some(40.0));
     p.reply(Reply::Continue);
     assert_eq!(p.ui.texts(), ["Nobody speaks."]);
@@ -573,6 +574,31 @@ label start:
     );
     assert_eq!(window.style.rounded, None);
     assert_eq!(window.style.yoffset.unwrap_or_default(), 0.0);
+}
+
+#[test]
+fn a_name_can_be_read_on_its_plate() {
+    let look = |character: &str, theme: &str| {
+        let source =
+            format!("define gui.theme = \"{theme}\"\ndefine e = {character}\nlabel start:\n    e \"Hello.\"\n");
+        let playing = Playing::start(&source);
+        let name = |n: &Node| matches!(&n.kind, Kind::Text { .. }) && format!("{n:?}").contains("Eileen");
+        let plate = find(&playing.ui, &|n| n.kind == Kind::Window && n.children.iter().any(name)).unwrap();
+        let text = plate.children.iter().find(|n| name(n)).unwrap();
+        (format!("{:?}", plate.style.background), text.style.color)
+    };
+    let round = "round dark";
+    let (plain, white) = look("Character(\"Eileen\")", round);
+    let (orange, on_orange) = look("Character(\"Eileen\", color=\"#f08d00\")", round);
+    let (pale, on_pale) = look("Character(\"Eileen\", color=\"#c8ffc8\")", round);
+    assert_eq!(on_orange, white);
+    assert_ne!(on_pale, white);
+    assert_ne!(pale, plain);
+    assert_ne!(pale, orange);
+    // A boxed look has no plate, so the name itself has the colour.
+    let (none, own) = look("Character(\"Eileen\", color=\"#c8ffc8\")", "boxed dark");
+    assert_eq!(none, "None");
+    assert_eq!(format!("{own:?}"), "Some([200, 255, 200, 255])");
 }
 
 #[test]
