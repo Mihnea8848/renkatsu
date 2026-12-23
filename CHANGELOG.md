@@ -56,6 +56,10 @@ With Advanced Skirt Physics a skirt is now drawn much finer than the game's own 
 
 A character dragged, turned or moved in grid steps while physics runs no longer leaves an improved skirt bunched up at the waist or caught on a hand. The cloth feels a move as far as a person could make it and goes along with the rest, and cloth that lies on the floor or on furniture goes with its wearer. The same goes for an animation that starts from another pose: the body takes the skirt into it in place of jumping through it. Walking, running and slow moves look as before.
 
+### In-Editor Simulation
+
+A scene that is stopped or paused now stands completely still; until now the eyes kept blinking while everything else stood. Hair, clothes, body, accessories, blinking and map objects can each be off, move while the scene plays, or move always, also while you work on it. All options sets them at once. They are in the menu beside Play, and in Edit > Preferences > In-Editor Simulation. What was switched off before stays off.
+
 ## 0.4.3 - 2026-12-17
 
 Renkatsu 0.4.3 lets a project hold many scenes, marks the places a game uses with Flags, adds Project Settings and templates, and lays the groundwork for story scripts.

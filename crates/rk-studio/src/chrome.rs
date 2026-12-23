@@ -12,6 +12,7 @@ use crate::kinds::Kind;
 use crate::modes::{MODES, PIPELINES, TOOLS};
 use crate::panels::{self, Panel};
 use crate::scene::SoundPlacement;
+use crate::settings::{Runs, Simulation};
 use crate::state::{Command, Look, Playback, Rail, State};
 use crate::timeline::time::{play_shape, playing, press, Press};
 use crate::viewport::{self, RailShape};
@@ -880,7 +881,7 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
         st.keys.tip("Play", Action::PlayPause),
         st.keys.tip("Pause", Action::PlayPause),
         st.keys.tip("Stop", Action::Stop),
-        "Physics and sound".to_owned(),
+        "Simulation and sound".to_owned(),
     ];
     let mut x = group.left();
     for (i, tip) in tips.into_iter().enumerate() {
@@ -929,23 +930,38 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
                     st.audio_devices = None;
                 }
                 menu.show(|ui| {
-                    ui.label(egui::RichText::new("Physics").font(k.small()).color(t.text_dim));
-                    let names = ["Hair", "Clothes", "Body", "Accessories"];
-                    for (i, name) in names.into_iter().enumerate() {
-                        if widgets::check_item(ui, k, st.settings.physics[i], name, "").clicked() {
-                            st.settings.physics[i] = !st.settings.physics[i];
-                            st.settings_changed = true;
-                        }
-                    }
-                    ui.separator();
-                    if widgets::check_item(ui, k, st.settings.map_motion, "Map objects", "").clicked() {
-                        st.settings.map_motion = !st.settings.map_motion;
-                        st.settings_changed = true;
-                    }
+                    simulation_menu(ui, k, st);
                     ui.separator();
                     sound_menu(ui, k, st);
                 });
             }
+        }
+    }
+}
+
+/// In-Editor Simulation in the play controls' menu: one row that opens
+/// the choice for all and for each thing that moves by itself.
+fn simulation_menu(ui: &mut Ui, k: &Look, st: &mut State) {
+    let before = st.settings.simulation;
+    let shown = before.all().map_or(Simulation::MIXED, Runs::label);
+    let set = &mut st.settings.simulation;
+    widgets::menu_sub_set(ui, k, icon::PERSON_SIMPLE_RUN, "In-Editor Simulation", shown, |ui| {
+        simulation_rows(ui, k, set)
+    });
+    st.settings_changed |= *set != before;
+}
+
+pub(crate) fn simulation_rows(ui: &mut Ui, k: &Look, set: &mut Simulation) {
+    let options = Runs::ALL.map(Runs::label);
+    let at = |runs: Runs| Runs::ALL.iter().position(|r| *r == runs);
+    let all = set.all().and_then(at);
+    if let Some(i) = widgets::menu_choice(ui, k, Simulation::ALL, all, &options, Simulation::MIXED) {
+        *set = Simulation::of(Runs::ALL[i]);
+    }
+    ui.separator();
+    for (name, runs) in set.rows() {
+        if let Some(i) = widgets::menu_choice(ui, k, name, at(*runs), &options, "") {
+            *runs = Runs::ALL[i];
         }
     }
 }
