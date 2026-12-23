@@ -3376,10 +3376,9 @@ fn key_section(ui: &mut Ui, k: &Look, st: &mut State, id: crate::scene::ObjectId
     section_end(ui, k);
 }
 
-/// Who the character is (part 1), what it likes (part 2) or what it is
-/// like in bed (part 3), as sections of the Profile page. The values start
-/// as the card's; changing one keeps the change in the scene, for this
-/// character only.
+/// Who the character is and what it likes, as sections of the Profile
+/// page. The values start as the card's; changing one keeps the change in
+/// the scene, for this character only.
 fn profile_page(ui: &mut Ui, k: &Look, st: &mut State, p: &mut Profile) {
     let id = ui.id().with("profile");
     if section(ui, k, st, 7, "Name") {
@@ -3421,27 +3420,14 @@ fn profile_page(ui: &mut Ui, k: &Look, st: &mut State, p: &mut Profile) {
         row(ui, k, "Birthday", None, |ui, rect| birthday(ui, k, rect, id, p));
         few(ui, k, id, "Blood type", &profile::BLOOD_TYPES, &mut p.blood_type);
         word_row(ui, k, id, "Club", &profile::CLUBS, true, &mut p.club);
+        words_row(ui, k, id, "Traits", &profile::TRAITS, true, &mut p.traits);
+        words_row(ui, k, id, "Likes", &profile::LIKES, true, &mut p.likes);
         section_end(ui, k);
     }
-    let mut chips = |n: usize, title: &str, words: Words, has: &mut Vec<String>| {
-        if !section(ui, k, st, n, title) {
-            return;
-        }
-        // A search that finds the section's title shows all of it.
-        let query = searched(ui);
-        let query = if matches(ui, title, &query) { "" } else { &query };
-        if words::chips(ui, k, id.with(title), words, has, query) {
-            row_shown(ui);
-        }
-        section_end(ui, k);
-    };
-    let words = |list, own| Words { list, own };
-    chips(9, "Traits", words(&profile::TRAITS, true), &mut p.traits);
-    chips(10, "Likes", words(&profile::LIKES, true), &mut p.likes);
-    chips(12, "H traits", words(&profile::H_TRAITS, true), &mut p.h_traits);
-    chips(13, "Refuses", words(&profile::REFUSES, false), &mut p.refuses);
-    if section(ui, k, st, 14, "Weak point") {
-        few(ui, k, id, "Weakest at", &profile::WEAK_POINTS, &mut p.weak_point);
+    if section(ui, k, st, 12, "H") {
+        words_row(ui, k, id, "H traits", &profile::H_TRAITS, true, &mut p.h_traits);
+        words_row(ui, k, id, "Refuses", &profile::REFUSES, false, &mut p.refuses);
+        few(ui, k, id, "Weak point", &profile::WEAK_POINTS, &mut p.weak_point);
         section_end(ui, k);
     }
 }
@@ -3465,6 +3451,22 @@ fn card_data(ui: &mut Ui, k: &Look, st: &mut State, p: &mut Profile, card: &Prof
 fn word_row(ui: &mut Ui, k: &Look, id: Id, name: &str, list: &[Entry], own: bool, word: &mut String) {
     row(ui, k, name, None, |ui, rect| {
         words::pick(ui, k, rect, id.with(name), Words { list, own }, word);
+    });
+}
+
+/// A property that is several words of a long list, its field as tall as
+/// they need. The panel's search finds it by its words too.
+fn words_row(ui: &mut Ui, k: &Look, id: Id, name: &str, list: &[Entry], own: bool, has: &mut Vec<String>) {
+    let words = Words { list, own };
+    let query = searched(ui);
+    if !matches(ui, name, &query) && !words::joined(words, has).to_lowercase().contains(&query) {
+        return;
+    }
+    let id = id.with(name);
+    let (from, to) = value_span(ui.available_width());
+    let extra = words::extra(ui, k, to - from, id, words, has);
+    sized_row_shown(ui, k, name, None, extra, |ui, rect| {
+        words::several(ui, k, rect, id, words, has);
     });
 }
 

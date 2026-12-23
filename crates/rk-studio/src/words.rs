@@ -1,15 +1,15 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! Fields for the words of a list too long to show whole: one word chosen
-//! from a list with a search, and the few a character has of many, with
-//! a button that adds others. Both can take a word of the user's own.
+//! Dropdowns for the words of a list too long to show whole, with a
+//! search: one word, or the few a character has of many. Both can take a
+//! word of the user's own.
 
 use crate::state::Look;
-use crate::widgets::{self, check_item, glyph, text_width};
-use egui::{Align2, Id, Key, Pos2, Rect, Sense, Ui, Vec2};
-use egui_phosphor::regular as icon;
+use crate::widgets::{self, check_item};
+use egui::{Galley, Id, Key, Pos2, Rect, Ui};
 use rk_chara::profile::{self, Entry};
+use std::sync::Arc;
 
 /// A list of words to choose from.
 #[derive(Clone, Copy)]
@@ -23,6 +23,9 @@ pub struct Words<'a> {
 pub const NOT_SET: &str = "Not set";
 
 const SECONDS: f32 = 0.15;
+
+/// Where a field's text starts.
+const TEXT_LEFT: f32 = 8.0;
 
 /// How tall a list grows before it scrolls.
 const LIST: f32 = 300.0;
@@ -113,117 +116,67 @@ pub fn pick(ui: &mut Ui, k: &Look, rect: Rect, id: Id, words: Words, word: &mut 
         });
 }
 
-/// Where boxes of these widths go, in lines no wider than `room`: each
-/// box's left edge and line.
-fn flow(widths: &[f32], room: f32, gap: f32) -> Vec<(f32, usize)> {
-    let (mut x, mut line) = (0.0, 0);
-    let mut out = Vec::new();
-    for w in widths {
-        if x > 0.0 && x + w > room {
-            (x, line) = (0.0, line + 1);
-        }
-        out.push((x, line));
-        x += w + gap;
+/// The names of the words a character has, as the text of a field.
+pub fn joined(words: Words, has: &[String]) -> String {
+    if has.is_empty() {
+        return "None".to_owned();
     }
-    out
+    let names: Vec<String> = has.iter().map(|w| profile::name(words.list, w)).collect();
+    names.join(", ")
 }
 
-/// The words a character has, each with a button that takes it away, and
-/// one that adds more. A panel's search, `query`, keeps those it finds.
-/// Gives whether anything showed.
-pub fn chips(ui: &mut Ui, k: &Look, id: Id, words: Words, has: &mut Vec<String>, query: &str) -> bool {
-    const PAD: f32 = 14.0;
-    const GAP: f32 = 6.0;
-    const CROSS: f32 = 20.0;
-    let shown: Vec<(String, String)> = has
-        .iter()
-        .map(|w| (w.clone(), profile::name(words.list, w)))
-        .filter(|(_, name)| name.to_lowercase().contains(query))
-        .collect();
-    let adds = query.is_empty();
-    if shown.is_empty() && !adds {
-        return false;
-    }
-    let width = ui.available_width();
-    let room = width - 2.0 * PAD;
-    let add_width = 20.0 + text_width(ui, "Add", k.font()).ceil() + 16.0;
-    let mut widths: Vec<f32> = shown
-        .iter()
-        .map(|(_, name)| (8.0 + text_width(ui, name, k.font()).ceil() + CROSS).min(room))
-        .collect();
-    if adds {
-        widths.push(add_width);
-    }
-    let places = flow(&widths, room, GAP);
-    let lines = places.last().map_or(0, |p| p.1) + 1;
-    let line = k.field() + GAP;
-    let height = 6.0 + lines as f32 * line;
-    let height = widgets::eased(ui.ctx(), id.with("height"), height, SECONDS);
-    let (area, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-    let cell = |i: usize| {
-        let (x, n) = places[i];
-        let at = Pos2::new(area.left() + PAD + x, area.top() + 4.0 + n as f32 * line);
-        Rect::from_min_size(at, Vec2::new(widths[i], k.field()))
+/// The text of a field `width` wide, in as many lines as it needs, no
+/// name broken over two.
+fn lines(ui: &Ui, k: &Look, width: f32, words: Words, has: &[String]) -> Arc<Galley> {
+    let whole = |w: &String| profile::name(words.list, w).replace(' ', "\u{a0}");
+    let text = match has.is_empty() {
+        true => joined(words, has),
+        false => has.iter().map(whole).collect::<Vec<_>>().join(", "),
     };
-    let p = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
-    let mut gone = None;
-    for (i, (word, name)) in shown.iter().enumerate() {
-        let rect = cell(i);
-        let cross = rect.with_min_x(rect.right() - CROSS);
-        let resp = ui
-            .interact(cross, id.with(("remove", word)), Sense::click())
-            .on_hover_text("Remove");
-        p.rect_filled(rect, k.radius(), k.t.control);
-        let text = rect.with_max_x(cross.left());
-        widgets::elided_text(
-            &p,
-            Pos2::new(rect.left() + 8.0, rect.center().y),
-            name,
-            k.font(),
-            k.t.text,
-            text.right() - rect.left() - 8.0,
-        );
-        let hot = widgets::eased_on(ui.ctx(), id.with(("hot", word)), resp.hovered(), SECONDS);
-        let color = k.t.text_dim.lerp_to_gamma(k.t.text_bright, hot);
-        glyph(&p, k, cross.center(), icon::X, 11.0, color);
-        if resp.clicked() {
-            gone = Some(word.clone());
-        }
-    }
-    if let Some(word) = gone {
-        profile::set(words.list, has, &word, false);
-    }
-    if !adds {
-        return true;
-    }
-    let rect = cell(widths.len() - 1);
-    let resp = ui.interact(rect, id.with("add"), Sense::click());
-    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
-    let hot = widgets::eased_on(ui.ctx(), id.with("add hot"), resp.hovered() || open, SECONDS);
-    p.rect_filled(rect, k.radius(), k.t.control.gamma_multiply(hot));
-    let color = k.t.text_dim.lerp_to_gamma(k.t.text_bright, hot);
-    glyph(
-        &p,
-        k,
-        Pos2::new(rect.left() + 13.0, rect.center().y),
-        icon::PLUS,
-        12.0,
-        color,
+    ui.painter().layout(text, k.font(), k.t.text, width - TEXT_LEFT - 24.0)
+}
+
+/// How much taller than one line a field of several words is now; it
+/// grows and shrinks smoothly.
+pub fn extra(ui: &Ui, k: &Look, width: f32, id: Id, words: Words, has: &[String]) -> f32 {
+    let text = lines(ui, k, width, words, has);
+    let first = text.rows.first().map_or(0.0, |r| r.height());
+    let extra = (text.size().y - first).max(0.0).ceil();
+    widgets::eased(ui.ctx(), id.with("extra"), extra, SECONDS)
+}
+
+/// A dropdown of several words: the field shows all of them, and its list
+/// stays open to tick others.
+pub fn several(ui: &mut Ui, k: &Look, rect: Rect, id: Id, words: Words, has: &mut Vec<String>) {
+    let resp = widgets::dropdown_field(ui, k, rect, id, "");
+    let text = lines(ui, k, rect.width(), words, has);
+    let first = text.rows.first().map_or(0.0, |r| r.height());
+    let color = if resp.hovered() { k.t.text_bright } else { k.t.text };
+    let at = Pos2::new(
+        rect.left() + TEXT_LEFT,
+        (rect.top() + (k.field() - first) / 2.0).round(),
     );
-    let at = Pos2::new(rect.left() + 24.0, rect.center().y);
-    p.text(at, Align2::LEFT_CENTER, "Add", k.font(), color);
+    ui.painter()
+        .with_clip_rect(rect.intersect(ui.clip_rect()))
+        .galley_with_override_text_color(at, text, color);
+    // The list stays where it opened when the field gets another line, so
+    // that the next word does not move from under the pointer.
     let opened = resp.clicked();
+    let key = id.with("opened at");
+    if opened {
+        ui.data_mut(|d| d.insert_temp(key, rect));
+    }
+    let anchor = ui.data(|d| d.get_temp::<Rect>(key)).unwrap_or(rect);
     egui::Popup::menu(&resp)
+        .anchor(anchor)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
-            ui.set_width(210.0);
-            // It stays open, for several in a row.
+            ui.set_width((rect.width() - 10.0).max(180.0));
             if let Some(word) = menu(ui, k, id, opened, words, &|w| has.iter().any(|h| h == w)) {
                 let on = !has.contains(&word);
                 profile::set(words.list, has, &word, on);
             }
         });
-    true
 }
 
 #[cfg(test)]
@@ -240,8 +193,14 @@ mod tests {
     }
 
     #[test]
-    fn boxes_flow_into_lines() {
-        let at = flow(&[40.0, 40.0, 40.0, 200.0], 100.0, 6.0);
-        assert_eq!(at, [(0.0, 0), (46.0, 0), (0.0, 1), (0.0, 2)]);
+    fn a_field_names_every_word_it_has() {
+        let words = Words {
+            list: &profile::TRAITS,
+            own: true,
+        };
+        assert_eq!(joined(words, &[]), "None");
+        let (word, name) = profile::TRAITS[0];
+        let has = [word.to_owned(), "Jazz".to_owned()];
+        assert_eq!(joined(words, &has), format!("{name}, Jazz"));
     }
 }

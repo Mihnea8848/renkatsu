@@ -22,7 +22,7 @@ The window that imports characters lists AiComi's cards beside Koikatsu's, your 
 
 ### One profile for every character
 
-Every character's Profile page is the same, whatever card it came from and for men as for women. Personalities, clubs, traits and likes are one list each, with 14 personalities, 4 clubs, 7 traits and 11 likes new from AiComi's cards. The page shows what the character has, and Add finds more or takes your own. Anything can be Not set. A character speaks with the voice of its personality until you choose another; the new personalities have no voice of their own yet. Scenes you saved before open as they were.
+Every character's Profile page is the same, whatever card it came from and for men as for women. Personalities, clubs, traits and likes are one list each, with 14 personalities, 4 clubs, 7 traits and 11 likes new from AiComi's cards. Traits and likes are dropdowns that show what the character has; their lists have a search, stay open to tick several, and take words of your own. Anything can be left empty. A character speaks with the voice of its personality until you choose another; the new personalities have no voice of their own yet. Scenes you saved before open as they were.
 
 ### Names in Properties
 
