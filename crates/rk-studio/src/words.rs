@@ -1,15 +1,15 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! Dropdowns for the words of a list too long to show whole, with a
-//! search: one word, or the few a character has of many. Both can take a
-//! word of the user's own.
+//! Fields for the words of a list too long to show whole: a dropdown of
+//! one word, with a search, and check boxes for the few a character has
+//! of many. Both can take a word that is not in the list.
 
 use crate::state::Look;
-use crate::widgets::{self, check_item};
-use egui::{Galley, Id, Key, Pos2, Rect, Ui};
+use crate::widgets::{self, check_item, glyph, text_width};
+use egui::{Align2, Id, Key, Pos2, Rect, Sense, Ui, Vec2};
+use egui_phosphor::regular as icon;
 use rk_chara::profile::{self, Entry};
-use std::sync::Arc;
 
 /// A list of words to choose from.
 #[derive(Clone, Copy)]
@@ -24,8 +24,11 @@ pub const NOT_SET: &str = "Not set";
 
 const SECONDS: f32 = 0.15;
 
-/// Where a field's text starts.
-const TEXT_LEFT: f32 = 8.0;
+/// A check box's mark and the gap before its name.
+const MARK: f32 = 21.0;
+
+/// The room between two columns of check boxes.
+const COLUMN_GAP: f32 = 6.0;
 
 /// How tall a list grows before it scrolls.
 const LIST: f32 = 300.0;
@@ -116,67 +119,164 @@ pub fn pick(ui: &mut Ui, k: &Look, rect: Rect, id: Id, words: Words, word: &mut 
         });
 }
 
-/// The names of the words a character has, as the text of a field.
-pub fn joined(words: Words, has: &[String]) -> String {
-    if has.is_empty() {
-        return "None".to_owned();
-    }
-    let names: Vec<String> = has.iter().map(|w| profile::name(words.list, w)).collect();
-    names.join(", ")
+/// Check boxes in two columns for what a character has of a list.
+pub struct Checks<'a> {
+    pub list: &'a [Entry],
+    /// What the field for a word that is not in the list says while
+    /// empty; none for a list that takes no others.
+    pub custom: Option<&'a str>,
+    /// Whose words they are: another character starts anew.
+    pub owner: u64,
+    /// Where the boxes start and end, from the left of the panel.
+    pub span: (f32, f32),
 }
 
-/// The text of a field `width` wide, in as many lines as it needs, no
-/// name broken over two.
-fn lines(ui: &Ui, k: &Look, width: f32, words: Words, has: &[String]) -> Arc<Galley> {
-    let whole = |w: &String| profile::name(words.list, w).replace(' ', "\u{a0}");
-    let text = match has.is_empty() {
-        true => joined(words, has),
-        false => has.iter().map(whole).collect::<Vec<_>>().join(", "),
+/// What a grid of check boxes keeps while its page shows.
+#[derive(Clone, Default)]
+struct Kept {
+    owner: u64,
+    /// The last pass that drew it.
+    pass: u64,
+    /// The words that show while the rest is folded: those the character
+    /// has and those just taken away, so that a wrong click is undone
+    /// where it was made.
+    shown: Vec<String>,
+}
+
+/// The boxes of a grid, by word and name: all of the list or only those
+/// in `shown`, those a search finds, then the words not in the list.
+fn boxes(list: &[Entry], shown: &[String], all: bool, query: &str) -> Vec<(String, String)> {
+    let listed = list.iter().filter(|e| all || shown.iter().any(|w| w == e.0));
+    let own = shown.iter().filter(|w| !list.iter().any(|e| e.0 == w.as_str()));
+    listed
+        .map(|e| (e.0.to_owned(), e.1.to_owned()))
+        .chain(own.map(|w| (w.clone(), profile::name(list, w))))
+        .filter(|(_, name)| name.to_lowercase().contains(query))
+        .collect()
+}
+
+/// Whether a search finds any box of a grid.
+pub fn finds(list: &[Entry], has: &[String], query: &str) -> bool {
+    !boxes(list, has, true, query).is_empty()
+}
+
+/// Check boxes for the words a character has, and a line that unfolds the
+/// whole list in place, with a field for a word that is not in it. A
+/// panel's search, `query`, shows the boxes it finds of the whole list,
+/// and nothing else.
+pub fn checks(ui: &mut Ui, k: &Look, id: Id, checks: &Checks, has: &mut Vec<String>, query: Option<&str>) {
+    let list = checks.list;
+    let searching = query.is_some();
+    let (open_key, kept_key) = (id.with("open"), id.with("kept"));
+    let mut open = ui.data(|d| d.get_temp::<bool>(open_key)).unwrap_or(false);
+    let mut kept = ui.data(|d| d.get_temp::<Kept>(kept_key)).unwrap_or_default();
+    let pass = ui.ctx().cumulative_pass_nr();
+    if kept.owner != checks.owner || kept.pass + 1 < pass {
+        kept.shown.clear();
+    }
+    (kept.owner, kept.pass) = (checks.owner, pass);
+    for word in has
+        .iter()
+        .filter(|w| !kept.shown.contains(w))
+        .cloned()
+        .collect::<Vec<_>>()
+    {
+        profile::set(list, &mut kept.shown, &word, true);
+    }
+    let items = boxes(list, &kept.shown, open || searching, query.unwrap_or_default());
+    let custom = checks.custom.filter(|_| open && !searching);
+    let line = k.d.row + 1.0;
+    let lines = (items.len() + usize::from(custom.is_some())).div_ceil(2);
+    let tall = lines as f32 * line;
+    // A search shows what it finds at once, as it does with rows.
+    let tall = match searching {
+        true => tall,
+        false => widgets::eased(ui.ctx(), id.with("height"), tall, SECONDS),
     };
-    ui.painter().layout(text, k.font(), k.t.text, width - TEXT_LEFT - 24.0)
-}
-
-/// How much taller than one line a field of several words is now; it
-/// grows and shrinks smoothly.
-pub fn extra(ui: &Ui, k: &Look, width: f32, id: Id, words: Words, has: &[String]) -> f32 {
-    let text = lines(ui, k, width, words, has);
-    let first = text.rows.first().map_or(0.0, |r| r.height());
-    let extra = (text.size().y - first).max(0.0).ceil();
-    widgets::eased(ui.ctx(), id.with("extra"), extra, SECONDS)
-}
-
-/// A dropdown of several words: the field shows all of them, and its list
-/// stays open to tick others.
-pub fn several(ui: &mut Ui, k: &Look, rect: Rect, id: Id, words: Words, has: &mut Vec<String>) {
-    let resp = widgets::dropdown_field(ui, k, rect, id, "");
-    let text = lines(ui, k, rect.width(), words, has);
-    let first = text.rows.first().map_or(0.0, |r| r.height());
-    let color = if resp.hovered() { k.t.text_bright } else { k.t.text };
-    let at = Pos2::new(
-        rect.left() + TEXT_LEFT,
-        (rect.top() + (k.field() - first) / 2.0).round(),
-    );
-    ui.painter()
-        .with_clip_rect(rect.intersect(ui.clip_rect()))
-        .galley_with_override_text_color(at, text, color);
-    // The list stays where it opened when the field gets another line, so
-    // that the next word does not move from under the pointer.
-    let opened = resp.clicked();
-    let key = id.with("opened at");
-    if opened {
-        ui.data_mut(|d| d.insert_temp(key, rect));
+    let more = if searching { 0.0 } else { line };
+    let (area, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), tall + more), Sense::hover());
+    let left = area.left() + checks.span.0;
+    let column = ((checks.span.1 - checks.span.0) / 2.0).floor();
+    let cell = |x: f32, y: f32| {
+        let at = Pos2::new(left + x * column, area.top() + y * line + (line - k.field()) / 2.0);
+        Rect::from_min_size(at, Vec2::new(column - COLUMN_GAP, k.field()))
+    };
+    let clip = ui.clip_rect();
+    let grid = area.with_max_y(area.top() + tall).intersect(clip);
+    for (i, (word, name)) in items.iter().enumerate() {
+        // A box slides to its place among the others when they unfold.
+        let place = |axis: &str, to: usize| match searching {
+            true => to as f32,
+            false => widgets::eased(ui.ctx(), id.with((axis, word)), to as f32, SECONDS),
+        };
+        let rect = cell(place("x", i % 2), place("y", i / 2));
+        ui.set_clip_rect(rect.intersect(grid));
+        let mut on = has.contains(word);
+        let was = on;
+        let room = rect.width() - MARK;
+        let cut = text_width(ui, name, k.font()) > room;
+        let text = if cut { "" } else { name };
+        widgets::checkbox(ui, k, rect, id.with(("box", word)), &mut on, text);
+        if on != was {
+            profile::set(list, has, word, on);
+        }
+        // A name wider than its column is cut short, and told whole.
+        if cut {
+            let at = Pos2::new(rect.left() + MARK, rect.center().y);
+            let hot = ui.rect_contains_pointer(rect);
+            let color = if hot { k.t.text_bright } else { k.t.text };
+            widgets::elided_text(ui.painter(), at, name, k.font(), color, room);
+            ui.interact(rect, id.with(("name", word)), Sense::hover())
+                .on_hover_text(name);
+        }
     }
-    let anchor = ui.data(|d| d.get_temp::<Rect>(key)).unwrap_or(rect);
-    egui::Popup::menu(&resp)
-        .anchor(anchor)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| {
-            ui.set_width((rect.width() - 10.0).max(180.0));
-            if let Some(word) = menu(ui, k, id, opened, words, &|w| has.iter().any(|h| h == w)) {
-                let on = !has.contains(&word);
-                profile::set(words.list, has, &word, on);
+    ui.set_clip_rect(grid);
+    if let Some(hint) = custom {
+        let rect = cell((items.len() % 2) as f32, (items.len() / 2) as f32);
+        custom_box(ui, k, id, rect, hint, list, has);
+    }
+    ui.set_clip_rect(clip);
+    if !searching {
+        let rect = cell(0.0, 0.0).translate(Vec2::new(0.0, tall));
+        let resp = ui.interact(rect, id.with("more"), Sense::click());
+        let color = if resp.hovered() { k.t.text_bright } else { k.t.text_dim };
+        let (caret, text) = match open {
+            true => (icon::CARET_UP, "Show less".to_owned()),
+            false => (icon::CARET_DOWN, format!("Show all {}", list.len())),
+        };
+        let p = ui.painter();
+        glyph(p, k, Pos2::new(rect.left() + 7.0, rect.center().y), caret, 10.0, color);
+        let at = Pos2::new(rect.left() + MARK, rect.center().y);
+        p.text(at, Align2::LEFT_CENTER, text, k.font(), color);
+        if resp.clicked() {
+            open = !open;
+            if !open {
+                kept.shown.clone_from(has);
             }
-        });
+            ui.data_mut(|d| d.insert_temp(open_key, open));
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(kept_key, kept));
+}
+
+/// An empty check box with a field for its name: what is typed is added
+/// ticked, by Enter, by the box or by a click elsewhere.
+fn custom_box(ui: &mut Ui, k: &Look, id: Id, rect: Rect, hint: &str, list: &[Entry], has: &mut Vec<String>) {
+    let field_id = id.with("custom");
+    let mut on = false;
+    let mark = rect.with_max_x(rect.left() + MARK - 4.0);
+    widgets::checkbox(ui, k, mark, id.with("custom box"), &mut on, "");
+    let field = rect.with_min_x(rect.left() + MARK - 1.0);
+    let typed = widgets::text_field(ui, k, field, field_id, "", hint);
+    let enter = ui.input(|i| i.key_pressed(Key::Enter));
+    let word = typed.and_then(|t| profile::word_for(list, &t));
+    if let Some(word) = &word {
+        profile::set(list, has, word, true);
+    }
+    // Ready for another, or for the name of the box just ticked.
+    if (word.is_some() && enter) || (word.is_none() && on) {
+        ui.memory_mut(|m| m.request_focus(field_id));
+    }
 }
 
 #[cfg(test)]
@@ -193,14 +293,16 @@ mod tests {
     }
 
     #[test]
-    fn a_field_names_every_word_it_has() {
-        let words = Words {
-            list: &profile::TRAITS,
-            own: true,
+    fn folded_boxes_are_those_shown_and_a_search_looks_through_all() {
+        let list = &profile::TRAITS;
+        let has = [list[3].0.to_owned(), "Jazz".to_owned()];
+        let names = |all, query: &str| -> Vec<String> {
+            let found = boxes(list, &has, all, query);
+            found.into_iter().map(|b| b.1).collect()
         };
-        assert_eq!(joined(words, &[]), "None");
-        let (word, name) = profile::TRAITS[0];
-        let has = [word.to_owned(), "Jazz".to_owned()];
-        assert_eq!(joined(words, &has), format!("{name}, Jazz"));
+        assert_eq!(names(false, ""), [list[3].1, "Jazz"]);
+        assert_eq!(names(true, "").len(), list.len() + 1);
+        assert_eq!(names(true, "jaz"), ["Jazz"]);
+        assert_eq!(names(true, &list[0].1.to_lowercase()), [list[0].1]);
     }
 }

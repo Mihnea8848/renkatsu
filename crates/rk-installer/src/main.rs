@@ -308,7 +308,7 @@ impl eframe::App for Installer {
                         let to = self
                             .layout
                             .as_ref()
-                            .map(|l| format!("For your user, into {}", l.app.display()))
+                            .map(|l| format!("For the current user, into {}", l.app.display()))
                             .unwrap_or_else(|| "No home folder is known, so Renkatsu cannot be installed.".to_owned());
                         p.text(Pos2::new(x, top + 30.0), Align2::LEFT_TOP, to, font(12.0), DIM);
                         let mut y = top + 72.0;

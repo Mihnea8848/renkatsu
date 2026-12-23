@@ -306,7 +306,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         // bed, as sections of one page, and a way back to the card's.
         if let (Some(p), true) = (shown.as_mut(), has(Part::Profile)) {
             if let Some(card) = &card_profile {
-                profile_page(ui, k, st, p);
+                profile_page(ui, k, st, before.id, p);
                 card_data(ui, k, st, p, card);
             }
         }
@@ -3379,7 +3379,7 @@ fn key_section(ui: &mut Ui, k: &Look, st: &mut State, id: crate::scene::ObjectId
 /// Who the character is and what it likes, as sections of the Profile
 /// page. The values start as the card's; changing one keeps the change in
 /// the scene, for this character only.
-fn profile_page(ui: &mut Ui, k: &Look, st: &mut State, p: &mut Profile) {
+fn profile_page(ui: &mut Ui, k: &Look, st: &mut State, owner: ObjectId, p: &mut Profile) {
     let id = ui.id().with("profile");
     if section(ui, k, st, 7, "Name") {
         let names = [
@@ -3420,14 +3420,46 @@ fn profile_page(ui: &mut Ui, k: &Look, st: &mut State, p: &mut Profile) {
         row(ui, k, "Birthday", None, |ui, rect| birthday(ui, k, rect, id, p));
         few(ui, k, id, "Blood type", &profile::BLOOD_TYPES, &mut p.blood_type);
         word_row(ui, k, id, "Club", &profile::CLUBS, true, &mut p.club);
-        words_row(ui, k, id, "Traits", &profile::TRAITS, true, &mut p.traits);
-        words_row(ui, k, id, "Likes", &profile::LIKES, true, &mut p.likes);
+        section_end(ui, k);
+    }
+    if section(ui, k, st, 9, "Traits") {
+        checks(
+            ui,
+            k,
+            owner,
+            "Traits",
+            &profile::TRAITS,
+            Some("Custom trait"),
+            &mut p.traits,
+        );
+        section_end(ui, k);
+    }
+    if section(ui, k, st, 13, "Likes") {
+        checks(
+            ui,
+            k,
+            owner,
+            "Likes",
+            &profile::LIKES,
+            Some("Custom like"),
+            &mut p.likes,
+        );
         section_end(ui, k);
     }
     if section(ui, k, st, 12, "H") {
-        words_row(ui, k, id, "H traits", &profile::H_TRAITS, true, &mut p.h_traits);
-        words_row(ui, k, id, "Refuses", &profile::REFUSES, false, &mut p.refuses);
         few(ui, k, id, "Weak point", &profile::WEAK_POINTS, &mut p.weak_point);
+        sub(ui, k, "Traits");
+        checks(
+            ui,
+            k,
+            owner,
+            "H traits",
+            &profile::H_TRAITS,
+            Some("Custom H trait"),
+            &mut p.h_traits,
+        );
+        sub(ui, k, "Refuses");
+        checks(ui, k, owner, "Refuses", &profile::REFUSES, None, &mut p.refuses);
         section_end(ui, k);
     }
 }
@@ -3454,20 +3486,37 @@ fn word_row(ui: &mut Ui, k: &Look, id: Id, name: &str, list: &[Entry], own: bool
     });
 }
 
-/// A property that is several words of a long list, its field as tall as
-/// they need. The panel's search finds it by its words too.
-fn words_row(ui: &mut Ui, k: &Look, id: Id, name: &str, list: &[Entry], own: bool, has: &mut Vec<String>) {
-    let words = Words { list, own };
-    let query = searched(ui);
-    if !matches(ui, name, &query) && !words::joined(words, has).to_lowercase().contains(&query) {
-        return;
+/// Check boxes for what a character has of a list. A search shows those
+/// it finds, or all for one that finds `name` or the section's title,
+/// under their name.
+fn checks(
+    ui: &mut Ui,
+    k: &Look,
+    owner: ObjectId,
+    name: &str,
+    list: &[Entry],
+    custom: Option<&str>,
+    has: &mut Vec<String>,
+) {
+    let search = searched(ui);
+    let query = if matches(ui, name, &search) { "" } else { &search };
+    let searching = !search.is_empty();
+    if searching {
+        if !words::finds(list, has, query) {
+            return;
+        }
+        row_shown(ui);
+        sub_shown(ui, k, name);
     }
-    let id = id.with(name);
-    let (from, to) = value_span(ui.available_width());
-    let extra = words::extra(ui, k, to - from, id, words, has);
-    sized_row_shown(ui, k, name, None, extra, |ui, rect| {
-        words::several(ui, k, rect, id, words, has);
-    });
+    let (_, to) = value_span(ui.available_width());
+    let checks = words::Checks {
+        list,
+        custom,
+        owner: owner.0,
+        span: (NAME_LEFT, to),
+    };
+    let id = ui.id().with(("checks", name));
+    words::checks(ui, k, id, &checks, has, searching.then_some(query));
 }
 
 /// A property that is a word of a short list.
@@ -4216,9 +4265,12 @@ fn section_end(ui: &mut Ui, k: &Look) {
 /// with a line to the section's right end. Not while a search shows the
 /// rows alone.
 fn sub(ui: &mut Ui, k: &Look, name: &str) {
-    if !searched(ui).is_empty() {
-        return;
+    if searched(ui).is_empty() {
+        sub_shown(ui, k, name);
     }
+}
+
+fn sub_shown(ui: &mut Ui, k: &Look, name: &str) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::hover());
     let y = rect.center().y + 2.0;
     let p = ui.painter();
