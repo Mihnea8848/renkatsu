@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 mod aicomi;
+mod aicomi_content;
 mod audit;
 mod bench;
 mod bp_check;
@@ -602,6 +603,28 @@ enum PackageCmd {
         #[arg(long, default_value_t = 4)]
         jobs: usize,
     },
+    /// Build Starter Content from an AiComi install: its characters, its
+    /// everyday animations or its H scenes' animations, without add-on sets
+    /// or mods.
+    StarterAicomi {
+        /// Which package.
+        package: aicomi_content::Starter,
+        /// The AiComi folder; RENKATSU_AICOMI_DIR when left out.
+        #[arg(long)]
+        game: Option<PathBuf>,
+        /// The folder the package file is written to.
+        #[arg(long)]
+        out: PathBuf,
+        /// Only say what the package would hold.
+        #[arg(long)]
+        list: bool,
+        /// Cut the package into parts of at most this many megabytes.
+        #[arg(long)]
+        part_size: Option<u64>,
+        /// How many files are packed at once; each takes about 700 MB.
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
+    },
     /// Put the content built into Renkatsu into a folder, as the release
     /// workflow does for the `content` folder beside the programs.
     FetchBuiltin {
@@ -892,6 +915,21 @@ fn main() -> Result<()> {
                 part_size,
                 jobs,
             } => package::builtin(&out, list, part_size.map(|mb| mb * 1024 * 1024), jobs),
+            PackageCmd::StarterAicomi {
+                package,
+                game,
+                out,
+                list,
+                part_size,
+                jobs,
+            } => aicomi_content::build(
+                package,
+                game.as_deref(),
+                &out,
+                list,
+                part_size.map(|mb| mb * 1024 * 1024),
+                jobs,
+            ),
             PackageCmd::BuiltinAicomi {
                 game,
                 out,

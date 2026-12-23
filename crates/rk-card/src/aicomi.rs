@@ -279,23 +279,53 @@ pub fn parts_of(v: &Value) -> &[Value] {
 mod tests {
     use super::*;
 
-    fn card_bytes() -> Vec<u8> {
-        fn mp(v: &Value) -> Vec<u8> {
-            let mut out = Vec::new();
-            rmpv::encode::write_value(&mut out, v).unwrap();
-            out
+    fn mp(v: &Value) -> Vec<u8> {
+        let mut out = Vec::new();
+        rmpv::encode::write_value(&mut out, v).unwrap();
+        out
+    }
+
+    fn s(v: &str) -> Value {
+        Value::from(v)
+    }
+
+    fn map(entries: Vec<(&str, Value)>) -> Value {
+        Value::Map(entries.into_iter().map(|(k, v)| (s(k), v)).collect())
+    }
+
+    /// A card without a picture made of these blocks.
+    fn file_of(blocks: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let mut data = Vec::new();
+        let mut info = Vec::new();
+        for (name, b) in blocks {
+            info.push(map(vec![
+                ("name", s(name)),
+                ("version", s("0.0.0")),
+                ("pos", (data.len() as u64).into()),
+                ("size", (b.len() as u64).into()),
+            ]));
+            data.extend_from_slice(b);
         }
+        let header = mp(&map(vec![("lstInfo", Value::Array(info))]));
+        let mut file = 100i32.to_le_bytes().to_vec();
+        for t in [MARK, "0.0.0"] {
+            file.push(t.len() as u8);
+            file.extend_from_slice(t.as_bytes());
+        }
+        file.extend_from_slice(&0i32.to_le_bytes());
+        file.extend_from_slice(&(header.len() as i32).to_le_bytes());
+        file.extend_from_slice(&header);
+        file.extend_from_slice(&(data.len() as i64).to_le_bytes());
+        file.extend_from_slice(&data);
+        file
+    }
+
+    fn card_bytes() -> Vec<u8> {
         fn lp(parts: &[Vec<u8>]) -> Vec<u8> {
             parts
                 .iter()
                 .flat_map(|p| (p.len() as i32).to_le_bytes().into_iter().chain(p.iter().copied()))
                 .collect()
-        }
-        fn s(v: &str) -> Value {
-            Value::from(v)
-        }
-        fn map(entries: Vec<(&str, Value)>) -> Value {
-            Value::Map(entries.into_iter().map(|(k, v)| (s(k), v)).collect())
         }
         let face = map(vec![
             ("shapeValueFace", Value::Array(vec![0.25f32.into(); 51])),
@@ -319,29 +349,7 @@ mod tests {
             ("Status", status),
             ("Graphic", graphic),
         ];
-        let mut data = Vec::new();
-        let mut info = Vec::new();
-        for (name, b) in &blocks {
-            info.push(map(vec![
-                ("name", s(name)),
-                ("version", s("0.0.0")),
-                ("pos", (data.len() as u64).into()),
-                ("size", (b.len() as u64).into()),
-            ]));
-            data.extend_from_slice(b);
-        }
-        let header = mp(&map(vec![("lstInfo", Value::Array(info))]));
-        let mut file = 100i32.to_le_bytes().to_vec();
-        for t in [MARK, "0.0.0"] {
-            file.push(t.len() as u8);
-            file.extend_from_slice(t.as_bytes());
-        }
-        file.extend_from_slice(&0i32.to_le_bytes());
-        file.extend_from_slice(&(header.len() as i32).to_le_bytes());
-        file.extend_from_slice(&header);
-        file.extend_from_slice(&(data.len() as i64).to_le_bytes());
-        file.extend_from_slice(&data);
-        file
+        file_of(&blocks)
     }
 
     #[test]
@@ -362,6 +370,19 @@ mod tests {
         assert_eq!(c.ramp_id(), Some(2));
         assert_eq!(c.shadow_depth(), Some(0.5));
         assert_eq!(c.worn_outfit(), 0);
+    }
+
+    #[test]
+    fn the_name_and_sex_are_read_without_the_rest() {
+        let name = |v: &str| Value::from(v);
+        let parameter = map(vec![
+            ("lastname", name("Hino")),
+            ("firstname", name("Aoi")),
+            ("sex", 0u64.into()),
+        ]);
+        let bytes = file_of(&[("Custom", vec![0; 9]), ("Parameter", mp(&parameter))]);
+        let read = crate::Card::name_in(&mut std::io::Cursor::new(&bytes)).unwrap();
+        assert_eq!(read, "Hino Aoi");
     }
 
     #[test]

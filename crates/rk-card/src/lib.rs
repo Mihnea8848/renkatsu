@@ -225,9 +225,10 @@ impl Card {
         })
     }
 
-    /// The character's name, read without the rest of the card: only
-    /// the block that holds it is taken from the file, so that a folder
-    /// of thousands of cards can be named without reading all of them.
+    /// The character's name, read without the rest of the card, which may
+    /// be one of Koikatsu's or AiComi's: only the block that holds it is
+    /// taken from the file, so that a folder of thousands of cards can be
+    /// named without reading all of them.
     pub fn name_of(path: impl AsRef<Path>) -> Result<String> {
         Self::name_in(&mut std::io::BufReader::new(std::fs::File::open(path)?))
     }
@@ -302,7 +303,11 @@ impl Card {
             let text = take(file, len, what)?;
             if what == "marker" {
                 let marker = String::from_utf8_lossy(&text).into_owned();
-                CardKind::from_marker(&marker).ok_or(CardError::Marker(marker))?;
+                // AiComi's cards keep the character's name and sex in the
+                // same block under the same names.
+                if marker != aicomi::MARK && CardKind::from_marker(&marker).is_none() {
+                    return Err(CardError::Marker(marker));
+                }
             }
         }
         let face = i32_of(file, "face image")?;
