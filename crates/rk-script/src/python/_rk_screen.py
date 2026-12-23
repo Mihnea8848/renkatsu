@@ -174,6 +174,7 @@ def ensure(context):
     changed = context.log.trackers[context.store.__name__].ever_been_changed
     changed.add("_screens")
     changed.add("_history_list")
+    changed.add("_voice")
 
 
 def show_screen(_screen_name, *_args, _layer=None, _zorder=None, _tag=None, _widget_properties=None,
@@ -462,6 +463,16 @@ PLAIN = ("insensitive_", None)
 
 BUTTON_WORDS = ("action", "clicked", "hovered", "unhovered", "alternate", "selected", "sensitive", "keysym",
                 "alternate_keysym")
+
+
+class Sounds(_rk_ui.Action):
+    """Plays a sound of the interface."""
+
+    def __init__(self, sound):
+        self.sound = sound
+
+    def __call__(self):
+        sys.modules["_rk_sound"].play_once(self.sound)
 
 
 class Builder(object):
@@ -811,10 +822,26 @@ class Builder(object):
             button["keys"] = [keys] if isinstance(keys, str) else list(keys)
         return button
 
+    def sounds(self, button, look):
+        """The sounds of its style come before what it does."""
+
+        if "action" not in button:
+            return
+        for word, sound in (("action", look.get(self.focus[1], "activate_sound")),
+                            ("hovered", look.get(self.focus[1], "hover_sound"))):
+            if sound is None:
+                continue
+            if word in button:
+                action, *rest = self.actions[button[word]]
+                self.actions[button[word]] = ([Sounds(sound), action], *rest)
+            else:
+                button[word] = self.act(Sounds(sound))
+
     def make_button(self, name, args, words, block, scope):
         button = self.press(words)
         look = self.look(name, words, (PLACE, WINDOW), WINDOW_PARTS)
         node = look.put({"kind": {"is": "window"}, "button": button}, self.focus)
+        self.sounds(button, look)
         outer, self.button = self.button, button
         node["children"] = self.inside(block, scope)
         self.button = outer
@@ -839,6 +866,7 @@ class Builder(object):
         button = self.press(words)
         look = self.look("button", words, (PLACE, WINDOW), WINDOW_PARTS)
         node = look.put({"kind": {"is": "window"}, "button": button}, self.focus)
+        self.sounds(button, look)
         node["children"] = [self.caption(args[0], look, text_words, scope, substitute)]
         return node
 
@@ -873,6 +901,7 @@ class Builder(object):
         for state, own in look.own.items():
             tried = [state, state.replace("selected_", ""), "idle_"]
             own["child"] = next((pictures[t] for t in tried if t in pictures), None)
+        self.sounds(button, look)
         return look.put({"kind": {"is": "window"}, "button": button}, self.focus)
 
     def make_add(self, name, args, words, block, scope):
@@ -904,7 +933,8 @@ class Builder(object):
     def make_key(self, name, args, words, block, scope):
         action = words.get("action")
         if action is not None and _rk_ui.is_sensitive(action):
-            number = self.act(action)
+            sound = words.get("activate_sound")
+            number = self.act(action if sound is None else [Sounds(sound), action])
             # In a button it works while the button has the focus.
             keys = self.keys if self.button is None else self.button.setdefault("on_focus", [])
             for key in [args[0]] if isinstance(args[0], str) else args[0]:
@@ -1177,8 +1207,12 @@ def fill_stores(store, config, gui):
         setattr(config, name, R.RevertableList())
     sys.modules["_rk_callbacks"].fill(config)
     sys.modules["_rk_sound"].fill(config)
+    voice = sys.modules["_rk_voice"]
+    voice.fill(config)
     store.__dict__.update(_rk_ui.STORE_NAMES)
     store.__dict__.update(sys.modules["_rk_files"].STORE_NAMES)
+    store.__dict__.update(voice.STORE_NAMES)
+    store.__dict__["_voice"] = voice._Voice()
     store.__dict__["absolute"] = absolute
     store.__dict__["Style"] = __import__("_rk_style").Style
     store.__dict__["main_menu"] = False

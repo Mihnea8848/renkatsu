@@ -73,8 +73,19 @@ pub struct Picker {
     pub reveal: bool,
 }
 
+/// What a game's story lets a character say: the last samples of it.
+pub struct StoryVoice {
+    pub who: ObjectId,
+    pub samples: [f32; rk_audio::TAP],
+}
+
 #[derive(Default)]
 pub struct Voices {
+    /// The voice of the story that plays, and whose mouth moved with it
+    /// last frame.
+    pub story: Option<StoryVoice>,
+    story_lip: rk_chara::voices::LipSync,
+    story_was: Option<ObjectId>,
     /// CharaStudio's voice library, and the content it was read from.
     library: Option<(PathBuf, Arc<VoiceLibrary>)>,
     slots: HashMap<ObjectId, Slot>,
@@ -927,6 +938,22 @@ pub fn tick(st: &mut State) {
         if let Some(live) = st.live.as_mut() {
             live.set_voice(id, open);
         }
+    }
+    story_voice(st);
+}
+
+/// The mouth of who the story lets speak. Her own lines have it back once
+/// the story's voice is over.
+fn story_voice(st: &mut State) {
+    let now = st.voices.story.as_ref().map(|s| s.who);
+    let now = now.filter(|id| settings(st, *id).lip_sync.follows(oral_now(st, *id)));
+    let was = std::mem::replace(&mut st.voices.story_was, now);
+    let Some(live) = st.live.as_mut() else { return };
+    if let Some(was) = was.filter(|w| now != Some(*w) && !st.voices.slots.contains_key(w)) {
+        live.set_voice(was, None);
+    }
+    if let (Some(id), Some(story)) = (now, &st.voices.story) {
+        live.set_voice(id, Some(st.voices.story_lip.value(Some(&story.samples))));
     }
 }
 

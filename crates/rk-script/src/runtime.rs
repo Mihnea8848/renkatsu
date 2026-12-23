@@ -120,6 +120,9 @@ pub struct Advance {
     /// It stands in for the player's clicks, so where the line waits for
     /// one (`{w}`) it goes on after as long.
     pub clicks: bool,
+    /// While a voice plays it waits, and these seconds after its end.
+    #[serde(default)]
+    pub voice: Option<f64>,
 }
 
 /// What the story sends the host.
@@ -150,7 +153,7 @@ pub enum Event {
         stage: Box<Stage>,
         ui: Box<Ui>,
         again: bool,
-        advance: Option<Advance>,
+        advance: Option<Box<Advance>>,
         follows: bool,
     },
     /// The story went back. What was shown since is gone: the host shows
@@ -481,12 +484,15 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
         let stage = Box::new(Stage::from_json(&json).map_err(pyo3::exceptions::PyValueError::new_err)?);
         let follows = kind == "say" && renpy.getattr("_follows_text")?.call0()?.is_truthy()?;
         // Before the screens, whose Skip button shows whether it is on.
-        let advance: Option<(f64, bool, bool)> = renpy.getattr("_advance")?.call1((kind, text))?.extract()?;
-        let advance = advance.map(|(seconds, skipping, clicks)| Advance {
+        let advance: Option<(f64, bool, bool, Option<f64>)> =
+            renpy.getattr("_advance")?.call1((kind, text))?.extract()?;
+        let advance = advance.map(|(seconds, skipping, clicks, voice)| Advance {
             seconds,
             skipping,
             clicks,
+            voice,
         });
+        let advance = advance.map(Box::new);
         let ui: String = renpy.getattr("_build_ui")?.call0()?.extract()?;
         let ui = Box::new(Ui::from_json(&ui).map_err(pyo3::exceptions::PyValueError::new_err)?);
         let replies = with_host(|h| {
@@ -801,6 +807,20 @@ pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
             |args: &Bound<'_, PyTuple>, _| -> PyResult<bool> {
                 let id: String = args.get_item(0)?.extract()?;
                 with_host(|h| h.script.node(&StmtId::new(&id)).is_some())
+            },
+        )?,
+    )?;
+    module.add(
+        "line_ids",
+        PyCFunction::new_closure(
+            py,
+            Some(c"line_ids"),
+            None,
+            |_: &Bound<'_, PyTuple>, _| -> PyResult<(Option<String>, Option<String>)> {
+                with_host(|h| {
+                    let line = h.script.node(&h.at).and_then(|n| h.script.line_id(n));
+                    line.map_or((None, None), |l| (Some(l.name.clone()), l.other.clone()))
+                })
             },
         )?,
     )?;
@@ -1829,6 +1849,22 @@ impl Runner {
         })
     }
 
+    /// `voice` and `voice sustain`.
+    fn voice_statement(&self, file: &Value, loc: &Loc) -> Result<(), PyError> {
+        self.rt.with(&loc.file, loc.line, |py| {
+            let renpy = self.rt.renpy(py)?;
+            match file {
+                Value::Expr(file) => {
+                    let audio = self.rt.namespace(py, "store.audio")?;
+                    let file = self.rt.eval_beside(py, file, &audio)?;
+                    renpy.getattr("_voice_statement")?.call1((file,))?
+                }
+                _ => renpy.getattr("_voice_sustain")?.call0()?,
+            };
+            Ok(())
+        })
+    }
+
     /// A parsed statement's value in Python, its expressions evaluated.
     fn value_to_py<'py>(&self, py: Python<'py>, value: &Value) -> PyResult<Bound<'py, PyAny>> {
         Ok(match value {
@@ -2063,6 +2099,8 @@ impl Runner {
                     self.screen_statement(&name, &user.parsed, loc)?;
                 } else if matches!(user.name[0].as_str(), "play" | "queue" | "stop") {
                     self.sound_statement(&name, &user.parsed, loc)?;
+                } else if user.name[0] == "voice" {
+                    self.voice_statement(&user.parsed, loc)?;
                 } else if name == "actor" {
                     self.declare_actor(user, loc)?;
                 } else if STAGE_STATEMENTS.contains(&name.as_str()) {

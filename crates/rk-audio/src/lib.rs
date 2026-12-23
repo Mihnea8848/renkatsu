@@ -20,7 +20,7 @@ pub mod wav;
 
 pub use channel::{Channel, Channels, Part, Status};
 pub use clip::{decode, ClipCache, Decoded};
-pub use mixer::{Bus, Envelope, Listener, Mixer, Placement, PlayParams, Rolloff, SourceId, Spatial, Volumes};
+pub use mixer::{Bus, Envelope, Listener, Mixer, Placement, PlayParams, Rolloff, SourceId, Spatial, Volumes, TAP};
 pub use output::{output_devices, Engine, OutputDevice};
 pub use sound::Sound;
 

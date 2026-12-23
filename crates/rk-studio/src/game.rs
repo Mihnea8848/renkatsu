@@ -88,6 +88,10 @@ pub struct Game {
     /// Whether the story takes something to play, and is told when
     /// nothing does.
     hears: bool,
+    /// The actor who says what the story's voice channel plays.
+    speaker: Option<String>,
+    /// Seconds since a voice played last; endless before the first.
+    quiet: f64,
     /// The main menu comes next: it starts as a game does.
     menu_next: bool,
     /// It goes on in a window of its own once the story gave a save.
@@ -188,6 +192,30 @@ impl Game {
         }
     }
 
+    /// Follows the voice: the mouth of who speaks moves with it, and the
+    /// story hears when it is over.
+    fn listen(&mut self, st: &mut State, dt: f64) {
+        let heard = st.audio.channels(|c| c.get("voice").listen());
+        let who = self
+            .speaker
+            .as_ref()
+            .and_then(|tag| crate::story::actor(st.doc.scene(), tag));
+        st.voices.story = heard
+            .zip(who)
+            .map(|(samples, who)| crate::voices::StoryVoice { who, samples });
+        if self.sound.plays("voice") {
+            self.quiet = 0.0;
+            return;
+        }
+        let over = self.quiet == 0.0;
+        self.quiet += dt.max(f64::EPSILON);
+        if over && self.waiting.as_ref().is_some_and(|w| !w.answered) {
+            let heard = self.sound.heard();
+            self.hears = !heard.is_empty();
+            self.story.reply(&Reply::Heard(heard.to_vec()));
+        }
+    }
+
     /// What the story does not know yet of how its line appears. When the
     /// game skips, nothing of that is seen.
     fn unheard(&mut self) -> Option<Reply> {
@@ -226,7 +254,8 @@ impl Game {
             return false;
         };
         let there = |a: rk_script::Advance| self.screens.whole() || a.clicks && self.screens.still();
-        let after = |a: rk_script::Advance| there(a) && waiting.still >= a.seconds;
+        let said = |a: rk_script::Advance| a.voice.is_none_or(|rest| self.quiet > rest);
+        let after = |a: rk_script::Advance| there(a) && waiting.still >= a.seconds && said(a);
         waiting.advance.is_some_and(after)
     }
 
@@ -251,6 +280,7 @@ impl Game {
     /// Gives back what was being edited. The story's process gets a moment
     /// to end, which the window waits for only with `wait`.
     fn finish(self, st: &mut State, wait: bool) {
+        st.voices.story = None;
         st.story.plays_at(None);
         let same = self.view.shows_edited();
         let kept = self.kept;
@@ -696,6 +726,8 @@ fn show_story(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, from
         volumes: Default::default(),
         sound: StorySound::new(st.project.root.clone()),
         hears: false,
+        speaker: None,
+        quiet: f64::INFINITY,
         menu_next: false,
         leaves: false,
         pictures: Vec::new(),
@@ -802,6 +834,7 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
         st.game = Some(game);
         return;
     }
+    game.listen(st, ctx.input(|i| i.stable_dt).min(0.1) as f64);
     ctx.request_repaint();
     if !game.building {
         let dt = ctx.input(|i| i.stable_dt).min(0.1) as f64;
@@ -847,6 +880,7 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 }
                 game.volumes = ui.volumes.clone();
                 game.sound.apply(&mut st.audio, &commands, &stage.sound);
+                game.speaker = stage.sound.speaker.clone();
                 // A sound that can not play is told to the story as well.
                 game.hears |= commands.iter().any(|c| matches!(c, rk_script::Command::Sound(_)));
                 game.pictures.iter_mut().for_each(|p| p.2 = true);
@@ -878,7 +912,7 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                     interaction,
                     ui,
                     seconds,
-                    advance,
+                    advance: advance.map(|a| *a),
                     still,
                     follows,
                     heard,
@@ -1211,7 +1245,7 @@ fn picture(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, screen: Rect) {
             let mods = st.project.mods_dir();
             // A scripted run opens it only for what needs it.
             let content = st.scripted || st.games.ready(&mods).is_some() || st.content_failed();
-            game.building = !content || st.live.as_ref().is_some_and(|live| live.building());
+            game.building = !content || st.live.as_ref().is_some_and(|live| live.arriving());
         }
         if game.building {
             let p = ui.painter();
@@ -1482,6 +1516,54 @@ mod tests {
         waits(&mut st, "confirm");
         assert!(!quit(&mut st));
         stop(&mut st, true);
+    }
+
+    #[test]
+    fn who_speaks_moves_her_mouth_and_the_game_waits_for_her() {
+        use rk_script::sound::{Next, SoundChange, SoundCommand, Sounds, Track};
+        let mut st = state();
+        let mary = st
+            .doc
+            .add("Mary", crate::scene::Content::character("Characters/a.png".into()));
+        game(&mut st);
+        let mut game = st.game.take().unwrap();
+        // Half a second, as loud as half.
+        let part = Track {
+            name: "<silence 0.5>".into(),
+            to: Some(0.5),
+            volume: 1.0,
+            ..Default::default()
+        };
+        let play = rk_script::Command::Sound(SoundCommand {
+            channel: "voice".into(),
+            mixer: "voice".into(),
+            change: SoundChange::Play {
+                fade_out: 0.0,
+                next: Next {
+                    tracks: vec![part],
+                    ..Default::default()
+                },
+            },
+        });
+        let hears = |game: &mut Game, st: &mut State, seconds: f32| {
+            let mut out = vec![0.0; (seconds * 8000.0) as usize];
+            st.audio.render(&mut out, 1, 8000);
+            game.sound.tick(&mut st.audio, &Default::default(), false, true);
+            game.listen(st, seconds as f64);
+            (st.voices.story.as_ref().map(|s| s.who), game.quiet)
+        };
+        assert_eq!(hears(&mut game, &mut st, 0.1), (None, f64::INFINITY));
+        game.sound.apply(&mut st.audio, &[play], &Sounds::default());
+        game.speaker = Some("mary".into());
+        hears(&mut game, &mut st, 0.1);
+        assert_eq!(hears(&mut game, &mut st, 0.1), (Some(mary), 0.0));
+        // The box does not speak.
+        game.speaker = Some("box".into());
+        assert_eq!(hears(&mut game, &mut st, 0.1), (None, 0.0));
+        let (who, quiet) = hears(&mut game, &mut st, 0.4);
+        assert!(who.is_none() && (0.3..0.5).contains(&quiet), "{quiet}");
+        game.finish(&mut st, true);
+        assert!(st.voices.story.is_none());
     }
 
     #[test]

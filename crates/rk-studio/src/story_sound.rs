@@ -194,6 +194,11 @@ impl StorySound {
         &self.heard
     }
 
+    /// Whether a channel plays something, or is about to.
+    pub fn plays(&self, channel: &str) -> bool {
+        self.heard.iter().any(|h| h.channel == channel)
+    }
+
     /// The files of all that waits to play.
     fn wanted(&self) -> impl Iterator<Item = &str> {
         let next = self.lines.values().flat_map(|l| &l.todo).map(|t| &t.next);

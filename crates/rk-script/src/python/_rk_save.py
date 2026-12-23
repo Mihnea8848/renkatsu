@@ -39,6 +39,7 @@ import _rk_stage
 import _rk_statements
 import _rk_style
 import _rk_ui
+import _rk_voice
 
 PROTOCOL = 4
 
@@ -67,6 +68,9 @@ SAFE.update(_names(_rk_revertable, [
 ]))
 SAFE.update(_names(_rk_screen, [ "Shown" ]))
 SAFE.update(_names(_rk_play, [ "HistoryEntry" ]))
+SAFE.update(_names(_rk_voice, [
+    "_Voice", "VoiceInfo", "PlayCharacterVoice", "VoiceReplay", "_MutePlace", "_VolumePlace",
+]))
 SAFE.update(_names(_rk_style, [ "Color" ]))
 SAFE.update({ ("_rk_ui", c.__name__) : c for c in vars(_rk_ui).values()
     if isinstance(c, type) and c.__module__ == "_rk_ui" })

@@ -152,6 +152,11 @@ fn find(scene: &Scene, name: &str, pick: impl Fn(&Content) -> bool) -> Option<Ob
         .map(|o| o.id)
 }
 
+/// The character of the scene that is an actor of the story.
+pub fn actor(scene: &Scene, tag: &str) -> Option<ObjectId> {
+    find(scene, tag, is_character)
+}
+
 fn is_character(c: &Content) -> bool {
     matches!(c, Content::Character { .. })
 }

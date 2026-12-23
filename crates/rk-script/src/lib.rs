@@ -23,6 +23,7 @@ pub mod highlight;
 pub mod ids;
 pub mod index;
 pub mod lexer;
+pub mod line_ids;
 pub mod lines;
 pub mod lint;
 pub mod mistakes;

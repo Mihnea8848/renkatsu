@@ -578,11 +578,9 @@ stop music fadeout 2.0
 voice "file"
 ```
 
-Plays a voice with the line that comes next.
+Says the line that comes next. The voice ends with the line after it. The mouth of who speaks moves with it, when the character has an image.
 
-- `file`: A sound file.
-
-> The game does not play these sounds yet.
+- `file`: A sound file, such as "Sounds/rin_01.ogg".
 
 ```renpy
 voice "Sounds/rin_01.ogg"
@@ -595,9 +593,14 @@ r "Good morning."
 voice sustain
 ```
 
-Lets the voice of the line before go on.
+Lets the voice of the line before go on through the next one.
 
-> The game does not play these sounds yet.
+```renpy
+voice "Sounds/rin_02.ogg"
+r "I will tell you."
+voice sustain
+r "Soon."
+```
 
 ## `pause`
 

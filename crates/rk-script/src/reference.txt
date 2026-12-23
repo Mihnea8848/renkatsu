@@ -314,16 +314,18 @@ Stops the music, or the sound of another channel.
 
 == statement voice
     voice "file"
-Plays a voice with the line that comes next.
-- file: A sound file.
-! The game does not play these sounds yet.
+Says the line that comes next. The voice ends with the line after it. The mouth of who speaks moves with it, when the character has an image.
+- file: A sound file, such as "Sounds/rin_01.ogg".
 > voice "Sounds/rin_01.ogg"
 > r "Good morning."
 
 == statement voice sustain
     voice sustain
-Lets the voice of the line before go on.
-! The game does not play these sounds yet.
+Lets the voice of the line before go on through the next one.
+> voice "Sounds/rin_02.ogg"
+> r "I will tell you."
+> voice sustain
+> r "Soon."
 
 == statement pause
     pause [seconds]
@@ -857,6 +859,12 @@ Whether a button shows as chosen, and whether it takes clicks.
 == property hovered, unhovered
     hovered action
 What happens when the pointer comes, or goes.
+== property hover_sound, activate_sound
+    hover_sound "file"
+The sound of a button when the pointer comes to it, or when it is used. In a style it is that of every button.
+> style button:
+>     activate_sound "Sounds/click.ogg"
+
 == property scrollbars, mousewheel, draggable
     scrollbars "vertical"
 How a viewport scrolls.
@@ -944,7 +952,7 @@ Someone who speaks. Write its variable before a line to let it speak.
 - what_suffix: Put after each line.
 - who_color: The colour of the name.
 - dynamic: The name is Python, worked out for each line.
-- voice_tag: What the player can set the voice's loudness by.
+- voice_tag: The name the character's voice has, for SetCharacterVolume and SetVoiceMute.
 - callback: A function told how each line appears, as config.character_callback is.
 - cb_name: A value the callback gets as name.
 > define r = Character("Rin", color="#f08d00", image="rin")
@@ -1158,7 +1166,7 @@ Shows another page of saves.
 == action Preference
     Preference(name, value)
 One of the player's settings, for a button or a bar.
-- name: Such as "text speed", "music volume" or "display".
+- name: Such as "text speed", "music volume", "display", "wait for voice" or "voice sustain".
 - value: What a button sets it to, such as "fullscreen".
 > screen a():
 >     bar value Preference("music volume")
@@ -1184,6 +1192,38 @@ Stops what plays on a channel. PauseAudio holds it.
 - channel: "music", "sound" or a channel of the project.
 - value: True holds it, False lets it go on, "toggle" changes between the two.
 
+== action SetCharacterVolume
+    SetCharacterVolume(voice_tag)
+How loud one character's voice is, for a bar, or for a button with a volume.
+- voice_tag: The voice_tag the character is made with.
+- volume: From 0 to 1.
+> screen voices():
+>     bar value SetCharacterVolume("rin")
+
+== action SetVoiceMute, ToggleVoiceMute
+    ToggleVoiceMute(voice_tag)
+Whether one character's voice is heard.
+- voice_tag: The voice_tag the character is made with.
+- mute: True silences it, False lets it be heard.
+- invert: The button is selected while the voice is heard.
+> screen voices():
+>     textbutton "Rin" action ToggleVoiceMute("rin", invert=True)
+
+== action PlayCharacterVoice
+    PlayCharacterVoice(voice_tag, sample)
+Plays a file as loud as a character's voice is, so that the player hears what they set.
+- voice_tag: The voice_tag the character is made with.
+- sample: A sound file, such as "Sounds/rin_01.ogg".
+- selected: The button shows that its file plays.
+> screen voices():
+>     textbutton "Test" action PlayCharacterVoice("rin", "Sounds/rin_01.ogg")
+
+== action VoiceReplay
+    VoiceReplay()
+Plays the voice of the line that shows again.
+> screen again():
+>     textbutton "Again" action VoiceReplay()
+
 == action With
     With(transition)
 Changes the picture with a transition.
@@ -1193,7 +1233,7 @@ Changes the picture with a transition.
     RestartStatement()
 Runs the statement that shows now from its start.
 
-== action Help, Screenshot, HideInterface, OpenURL, Language, Replay, EndReplay, RollbackToIdentifier, PlayCharacterVoice, Voice, AudioPositionValue
+== action Help, Screenshot, HideInterface, OpenURL, Language, Replay, EndReplay, RollbackToIdentifier, AudioPositionValue
     OpenURL(address)
 An action of Ren'Py.
 ! Buttons with this action take no clicks yet.
@@ -1377,6 +1417,27 @@ Goes to a label, from Python.
 Goes to a label from Python, and comes back after this statement.
 - label: The label's name, in quotes.
 
+== function voice
+    voice(filename)
+Does what the voice statement does.
+- filename: A sound file, such as "Sounds/rin_01.ogg".
+- tag: Whose voice it is, if not that of who says the line.
+> $ voice("Sounds/rin_01.ogg")
+> r "Good morning."
+
+== function voice_sustain, voice_replay, voice_can_replay
+    voice_sustain()
+Lets the voice go on through the next line, plays it again, or tells whether there is one to play again.
+
+== function GetCharacterVolume
+    GetCharacterVolume(voice_tag)
+How loud one character's voice is, from 0 to 1.
+- voice_tag: The voice_tag the character is made with.
+
+== function renpy.get_translation_identifier
+    renpy.get_translation_identifier()
+The name of the line that is said, as config.auto_voice has it.
+
 == function renpy.has_label
     renpy.has_label(name)
 Whether the scripts have a label of this name.
@@ -1492,6 +1553,33 @@ Functions called when a save was loaded, before the story goes on.
 The music of the main menu, or of the menu that opens over the game. The game's own comes back with the game.
 > define config.main_menu_music = "Sounds/theme.ogg"
 
+== value config.auto_voice
+    define config.auto_voice = "voice/{id}.ogg"
+Finds the voice of each line by the line's name, so that no voice statement is needed. The name is the one after id, or the one Ren'Py gives the line, such as start_4e73b00f. A line without a file has no voice.
+- id: The line's name. A function in place of the text gets it and gives the file.
+> define config.auto_voice = "voice/{id}.ogg"
+
+== value config.voice_filename_format
+    define config.voice_filename_format = "voice/{filename}.ogg"
+Makes the file of a voice statement from what it says.
+- filename: What the voice statement says.
+> define config.voice_filename_format = "voice/{filename}.ogg"
+
+== value config.voice_callbacks
+    define config.voice_callbacks += [function]
+Functions called when a voice starts and ends.
+- event: "play" or "stop".
+- info: The voice, with filename and tag.
+> init python:
+>     def quieter(event, info, **kwargs):
+>         renpy.music.set_volume(0.4 if event == "play" else 1.0, 0.3)
+> define config.voice_callbacks += [quieter]
+
+== value config.afm_voice_delay
+    define config.afm_voice_delay = seconds
+Seconds the game waits after a voice before it goes on by itself.
+> define config.afm_voice_delay = 1.0
+
 == value config.fadeout_audio
     define config.fadeout_audio = seconds
 Seconds that music and sounds take to end where fadeout is not given.
@@ -1584,6 +1672,15 @@ Functions told how each line appears. The first name is for characters with no c
     define config.history_callbacks += [function]
 Functions called with each line that is added to the history.
 - entry: The line, with who and what. What is set on it is kept.
+
+== value config.nointeract_callbacks
+    define config.nointeract_callbacks += [function]
+Functions called when a line is said that does not wait for the player, such as the question of a menu.
+
+== value config.voice_tag_callback
+    define config.voice_tag_callback = function
+Called with the voice_tag of who speaks, in place of Ren'Py's own that gives the voice its tag.
+- voice_tag: The one the character is made with, or None.
 
 == value config.say_arguments_callback
     define config.say_arguments_callback = function

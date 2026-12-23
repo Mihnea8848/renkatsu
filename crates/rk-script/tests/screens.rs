@@ -66,7 +66,7 @@ impl Playing {
                     self.interaction = interaction;
                     self.ui = *ui;
                     self.again = again;
-                    self.advance = advance;
+                    self.advance = advance.map(|a| *a);
                     return;
                 }
                 Some(Event::Picture { file, .. }) => self.pictures.push(file),

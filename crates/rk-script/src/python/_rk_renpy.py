@@ -25,6 +25,7 @@ import _rk_revertable
 import _rk_rollback
 import _rk_screen
 import _rk_sound
+import _rk_voice
 import _rk_stage
 import _rk_statements
 import _rk_style
@@ -501,6 +502,14 @@ audio = types.SimpleNamespace(music=music, sound=sound)
 play = _rk_sound.play_once
 _sound_statement = _rk_sound.statement
 _heard = _rk_sound.heard
+_voice_statement = _rk_voice.voice
+_voice_sustain = _rk_voice.voice_sustain
+
+
+def get_translation_identifier():
+    """The name Ren'Py gives the line that is said, or None."""
+    ids = _rk_voice._line_ids()
+    return ids[0] if ids else None
 
 
 def _init_ran():
@@ -1164,6 +1173,7 @@ class Character(object):
         restore = self._say_attributes()
         context = _context()
         before, context.line = context.line, _rk_callbacks.line(given, interact, what)
+        _rk_voice.said(given.get("voice_tag"), self.image_tag, what)
         try:
             self._say(name, what, kwargs, interact, properties)
         finally:
@@ -1183,11 +1193,14 @@ class Character(object):
         if interact:
             try:
                 _rk_host.say(name, what, True, roll_forward_info(), properties)
+                _rk_voice.passed(_context())
             finally:
                 _finish_interaction()
             _interacted(True)
         else:
             _rk_host.say(name, what, False, None, properties)
+            _rk_voice.not_waited(_context())
+            _rk_callbacks.each("nointeract_callbacks")
         if told is not None:
             told.over()
 

@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 pub struct Sounds {
     /// By name. A channel that is not here loops nothing.
     pub channels: BTreeMap<String, Channel>,
+    /// The actor who says what plays on the channel `voice`.
+    pub speaker: Option<String>,
     /// Seconds for a loop to come in and go out where no command says so:
     /// after a rollback, a load, or when a menu has music of its own.
     pub fade_in: f64,
@@ -25,6 +27,7 @@ impl Default for Sounds {
     fn default() -> Sounds {
         Sounds {
             channels: BTreeMap::new(),
+            speaker: None,
             fade_in: 0.0,
             // Ren'Py's `config.fadeout_audio`: too short to hear.
             fade_out: 0.016,

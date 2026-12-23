@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
-use crate::mixer::cubic;
+use crate::mixer::{cubic, TAP};
 use crate::sound::{Reader, Sound};
 
 /// Seconds a change of the player's volume takes, so that it does not click.
@@ -123,6 +123,9 @@ pub struct Channel {
     pan: Ramp,
     level: Ramp,
     paused: bool,
+    /// The last samples of what plays, and where the next goes, once
+    /// someone listens.
+    tap: Option<Box<([f32; TAP], usize)>>,
 }
 
 impl Default for Channel {
@@ -137,11 +140,19 @@ impl Default for Channel {
             pan: Ramp::at(0.0),
             level: Ramp::at(1.0),
             paused: false,
+            tap: None,
         }
     }
 }
 
 impl Channel {
+    /// The last [`TAP`] samples of what plays, in any order, as loud as
+    /// its file is: no volume changes them. `None` while nothing plays.
+    pub fn listen(&mut self) -> Option<[f32; TAP]> {
+        let tap = self.tap.get_or_insert_with(|| Box::new(([0.0; TAP], 0)));
+        (self.now.is_some() && !self.paused).then_some(tap.0)
+    }
+
     /// Fades out what plays over `seconds`, and forgets what was queued.
     /// With `tight`, a loop goes round while it fades.
     pub fn stop(&mut self, seconds: f32, tight: bool) {
@@ -306,6 +317,11 @@ impl Channel {
             p.at += f64::from(part.sound.rate()) / f64::from(rate);
             p.played += second;
             let ended = p.at >= p.end;
+            if let Some(tap) = &mut self.tap {
+                let (samples, at) = &mut **tap;
+                samples[*at] = 0.5 * (l + r) * rise;
+                *at = (*at + 1) % TAP;
+            }
             gain *= self.volume.step(second) * self.level.step(second);
             let mut over = false;
             if let Some(fall) = &mut self.out {
@@ -412,6 +428,25 @@ mod tests {
         c.stop(0.0, false);
         assert!(c.is_idle());
         assert_eq!(heard(&mut c, 2), [0.0; 2]);
+    }
+
+    #[test]
+    fn it_is_heard_as_loud_as_the_file_is() {
+        let mut c = Channel::default();
+        assert_eq!(c.listen(), None);
+        c.set_volume(0.1, 0.0);
+        c.set_level(0.0);
+        c.queue([part(0.5, 2 * TAP, 1)], vec![]);
+        assert_eq!(heard(&mut c, TAP / 2), vec![0.0; TAP / 2]);
+        let samples = c.listen().unwrap();
+        assert_eq!(samples.iter().filter(|s| **s == 0.5).count(), TAP / 2);
+        heard(&mut c, TAP);
+        assert_eq!(c.listen(), Some([0.5; TAP]));
+        c.set_paused(true);
+        assert_eq!(c.listen(), None);
+        c.set_paused(false);
+        heard(&mut c, TAP);
+        assert_eq!(c.listen(), None);
     }
 
     #[test]

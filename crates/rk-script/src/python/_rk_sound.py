@@ -85,6 +85,7 @@ def begin(context):
     # The channels something was queued on since the last interaction.
     context.queued = set()
     context.sound_files = {}
+    sys.modules["_rk_voice"].begin(context)
 
 
 def fill(config):
@@ -327,7 +328,7 @@ def snapshot(context):
             "mixer": channel.mixer, "looped": [track(channel, n, value.gain) for n in value.names],
             "tight": bool(value.tight), "volume": value.volume, "pan": value.pan, "paused": value.paused,
         }
-    return {"channels": channels, "fade_in": float(fade_in or 0),
+    return {"channels": channels, "speaker": context.store._voice.speaker, "fade_in": float(fade_in or 0),
             "fade_out": float(max(_config("context_fadeout_music") or 0, _config("fadeout_audio") or 0))}
 
 
@@ -340,7 +341,9 @@ def heard(json_text):
     """What plays, as the host hears it."""
 
     now = time.monotonic()
-    _context().heard = {h["channel"]: (h["name"], h["at"], h["length"], now) for h in json.loads(json_text)}
+    context = _context()
+    context.heard = {h["channel"]: (h["name"], h["at"], h["length"], now) for h in json.loads(json_text)}
+    sys.modules["_rk_voice"].heard(context)
 
 
 def _send(channel, does, **values):

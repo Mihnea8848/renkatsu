@@ -121,6 +121,6 @@ label start:
 
 ## Not yet
 
-`periodic_callbacks`, `with_callback`, `voice_tag_callback` and the others
-for sounds, transitions and timers can be set, but nothing calls them yet.
+`periodic_callbacks`, `with_callback`, `say_sustain_callbacks` and the others
+for transitions and timers can be set, but nothing calls them yet.
 The Console says so when the game starts.

@@ -741,6 +741,19 @@ hovered action
 
 What happens when the pointer comes, or goes.
 
+### `hover_sound`, `activate_sound`
+
+```text
+hover_sound "file"
+```
+
+The sound of a button when the pointer comes to it, or when it is used. In a style it is that of every button.
+
+```renpy
+style button:
+    activate_sound "Sounds/click.ogg"
+```
+
 ### `scrollbars`, `mousewheel`, `draggable`
 
 ```text

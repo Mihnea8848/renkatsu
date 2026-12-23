@@ -1090,6 +1090,9 @@ _SWITCHES = {
     "skip": ("skip_unseen", {"all": True, "seen": False}),
     "after choices": ("skip_after_choices", {"skip": True, "stop": False}),
     "transitions": ("transitions", {"all": 2, "some": 1, "none": 0}),
+    "wait for voice": ("wait_voice", {"enable": True, "disable": False}),
+    "voice sustain": ("voice_sustain", {"enable": True, "disable": False}),
+    "voice after game menu": ("voice_after_game_menu", {"enable": True, "disable": False}),
     "display": ("fullscreen", {"fullscreen": True, "window": False, "any window": False}),
 }
 _MIXERS = {"main": "main", "music": "music", "sound": "sfx", "voice": "voice"}
@@ -1150,7 +1153,7 @@ def CurrentScreenName():
 LATER = """
     Help Screenshot HideInterface OpenURL
     Language Replay EndReplay RollbackToIdentifier
-    PlayCharacterVoice Voice AudioPositionValue
+    AudioPositionValue
     """.split()
 LATER_ACTIONS = {name: type(name, (Later,), {"__module__": __name__}) for name in LATER}
 globals().update(LATER_ACTIONS)

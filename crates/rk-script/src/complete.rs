@@ -1780,7 +1780,7 @@ label gate(open=True):
         check("define con|", "", "");
         check(
             "define x = Cha|",
-            "Character, PlayCharacterVoice",
+            "Character, GetCharacterVolume, PlayCharacterVoice, SetCharacterVolume",
             "define x = Character(|)",
         );
         check(
@@ -1813,7 +1813,11 @@ label gate(open=True):
     fn a_screen_takes_its_elements_and_properties() {
         let own = |s: &str| format!("screen a(money):\n    {s}");
         check(&own("textb|"), "textbutton", "textbutton |");
-        check(&own("textbutton \"A\" ac|"), "action", "textbutton \"A\" action |");
+        check(
+            &own("textbutton \"A\" ac|"),
+            "action, activate_sound",
+            "textbutton \"A\" action |",
+        );
         check(
             &own("textbutton \"A\" action Ju|"),
             "Jump",

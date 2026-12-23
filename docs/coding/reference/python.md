@@ -326,6 +326,48 @@ Goes to a label from Python, and comes back after this statement.
 
 - `label`: The label's name, in quotes.
 
+### `voice`
+
+```text
+voice(filename)
+```
+
+Does what the voice statement does.
+
+- `filename`: A sound file, such as "Sounds/rin_01.ogg".
+- `tag`: Whose voice it is, if not that of who says the line.
+
+```renpy
+$ voice("Sounds/rin_01.ogg")
+r "Good morning."
+```
+
+### `voice_sustain`, `voice_replay`, `voice_can_replay`
+
+```text
+voice_sustain()
+```
+
+Lets the voice go on through the next line, plays it again, or tells whether there is one to play again.
+
+### `GetCharacterVolume`
+
+```text
+GetCharacterVolume(voice_tag)
+```
+
+How loud one character's voice is, from 0 to 1.
+
+- `voice_tag`: The voice_tag the character is made with.
+
+### `renpy.get_translation_identifier`
+
+```text
+renpy.get_translation_identifier()
+```
+
+The name of the line that is said, as config.auto_voice has it.
+
 ### `renpy.has_label`
 
 ```text
@@ -529,7 +571,7 @@ Someone who speaks. Write its variable before a line to let it speak.
 - `what_suffix`: Put after each line.
 - `who_color`: The colour of the name.
 - `dynamic`: The name is Python, worked out for each line.
-- `voice_tag`: What the player can set the voice's loudness by.
+- `voice_tag`: The name the character's voice has, for SetCharacterVolume and SetVoiceMute.
 - `callback`: A function told how each line appears, as config.character_callback is.
 - `cb_name`: A value the callback gets as name.
 
@@ -780,6 +822,64 @@ The music of the main menu, or of the menu that opens over the game. The game's 
 define config.main_menu_music = "Sounds/theme.ogg"
 ```
 
+### `config.auto_voice`
+
+```text
+define config.auto_voice = "voice/{id}.ogg"
+```
+
+Finds the voice of each line by the line's name, so that no voice statement is needed. The name is the one after id, or the one Ren'Py gives the line, such as start_4e73b00f. A line without a file has no voice.
+
+- `id`: The line's name. A function in place of the text gets it and gives the file.
+
+```renpy
+define config.auto_voice = "voice/{id}.ogg"
+```
+
+### `config.voice_filename_format`
+
+```text
+define config.voice_filename_format = "voice/{filename}.ogg"
+```
+
+Makes the file of a voice statement from what it says.
+
+- `filename`: What the voice statement says.
+
+```renpy
+define config.voice_filename_format = "voice/{filename}.ogg"
+```
+
+### `config.voice_callbacks`
+
+```text
+define config.voice_callbacks += [function]
+```
+
+Functions called when a voice starts and ends.
+
+- `event`: "play" or "stop".
+- `info`: The voice, with filename and tag.
+
+```renpy
+init python:
+    def quieter(event, info, **kwargs):
+        renpy.music.set_volume(0.4 if event == "play" else 1.0, 0.3)
+define config.voice_callbacks += [quieter]
+```
+
+### `config.afm_voice_delay`
+
+```text
+define config.afm_voice_delay = seconds
+```
+
+Seconds the game waits after a voice before it goes on by itself.
+
+```renpy
+define config.afm_voice_delay = 1.0
+```
+
 ### `config.fadeout_audio`
 
 ```text
@@ -950,6 +1050,24 @@ define config.history_callbacks += [function]
 Functions called with each line that is added to the history.
 
 - `entry`: The line, with who and what. What is set on it is kept.
+
+### `config.nointeract_callbacks`
+
+```text
+define config.nointeract_callbacks += [function]
+```
+
+Functions called when a line is said that does not wait for the player, such as the question of a menu.
+
+### `config.voice_tag_callback`
+
+```text
+define config.voice_tag_callback = function
+```
+
+Called with the voice_tag of who speaks, in place of Ren'Py's own that gives the voice its tag.
+
+- `voice_tag`: The one the character is made with, or None.
 
 ### `config.say_arguments_callback`
 

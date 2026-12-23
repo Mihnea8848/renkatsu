@@ -9,11 +9,12 @@
 //! a say line `id` used twice.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::ast::{Ast, Loc, NodeId, NodeKind};
 use crate::help::closest;
 use crate::ids::StmtId;
+use crate::line_ids::{line_ids, LineId};
 use crate::lint::{self, Missing, ProjectNames};
 use crate::own::{self, OwnStatement};
 use crate::parser::parse_file;
@@ -31,6 +32,8 @@ pub struct Script {
     pub tops: Vec<Vec<NodeId>>,
     labels: HashMap<String, NodeId>,
     ids: HashMap<StmtId, NodeId>,
+    /// The names Ren'Py gives the lines, made when first asked for.
+    lines: OnceLock<HashMap<NodeId, LineId>>,
     /// The statements the project adds.
     pub own: Vec<OwnStatement>,
     /// Errors from reading the files and from indexing them.
@@ -56,6 +59,7 @@ impl Script {
             tops: Vec::new(),
             labels: HashMap::new(),
             ids: HashMap::new(),
+            lines: OnceLock::new(),
             own: Vec::new(),
             diagnostics: Vec::new(),
         };
@@ -103,6 +107,12 @@ impl Script {
             walk(&self.ast, top, &mut out);
         }
         out
+    }
+
+    /// The name Ren'Py gives a say line.
+    pub fn line_id(&self, id: NodeId) -> Option<&LineId> {
+        let all = || self.tops.iter().flat_map(|top| line_ids(&self.ast, top)).collect();
+        self.lines.get_or_init(all).get(&id)
     }
 
     fn index(&mut self) {

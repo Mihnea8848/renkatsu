@@ -368,7 +368,7 @@ Preference(name, value)
 
 One of the player's settings, for a button or a bar.
 
-- `name`: Such as "text speed", "music volume" or "display".
+- `name`: Such as "text speed", "music volume", "display", "wait for voice" or "voice sustain".
 - `value`: What a button sets it to, such as "fullscreen".
 
 ```renpy
@@ -415,6 +415,69 @@ Stops what plays on a channel. PauseAudio holds it.
 - `channel`: "music", "sound" or a channel of the project.
 - `value`: True holds it, False lets it go on, "toggle" changes between the two.
 
+## `SetCharacterVolume`
+
+```text
+SetCharacterVolume(voice_tag)
+```
+
+How loud one character's voice is, for a bar, or for a button with a volume.
+
+- `voice_tag`: The voice_tag the character is made with.
+- `volume`: From 0 to 1.
+
+```renpy
+screen voices():
+    bar value SetCharacterVolume("rin")
+```
+
+## `SetVoiceMute`, `ToggleVoiceMute`
+
+```text
+ToggleVoiceMute(voice_tag)
+```
+
+Whether one character's voice is heard.
+
+- `voice_tag`: The voice_tag the character is made with.
+- `mute`: True silences it, False lets it be heard.
+- `invert`: The button is selected while the voice is heard.
+
+```renpy
+screen voices():
+    textbutton "Rin" action ToggleVoiceMute("rin", invert=True)
+```
+
+## `PlayCharacterVoice`
+
+```text
+PlayCharacterVoice(voice_tag, sample)
+```
+
+Plays a file as loud as a character's voice is, so that the player hears what they set.
+
+- `voice_tag`: The voice_tag the character is made with.
+- `sample`: A sound file, such as "Sounds/rin_01.ogg".
+- `selected`: The button shows that its file plays.
+
+```renpy
+screen voices():
+    textbutton "Test" action PlayCharacterVoice("rin", "Sounds/rin_01.ogg")
+```
+
+## `VoiceReplay`
+
+```text
+VoiceReplay()
+```
+
+Plays the voice of the line that shows again.
+
+```renpy
+screen again():
+    textbutton "Again" action VoiceReplay()
+```
+
 ## `With`
 
 ```text
@@ -435,7 +498,7 @@ Runs the statement that shows now from its start.
 
 ## `Help`, `Screenshot`, `HideInterface`
 
-Also `OpenURL`, `Language`, `Replay`, `EndReplay`, `RollbackToIdentifier`, `PlayCharacterVoice`, `Voice`, `AudioPositionValue`.
+Also `OpenURL`, `Language`, `Replay`, `EndReplay`, `RollbackToIdentifier`, `AudioPositionValue`.
 
 ```text
 OpenURL(address)
