@@ -98,7 +98,7 @@ struct Bound {
 @group(0) @binding(8) var<storage, read_write> planes: array<vec4<f32>>;
 // Three corners per triangle.
 @group(0) @binding(9) var<storage, read> triangles: array<vec4<f32>>;
-// Per point: place and pressed, round and inner, down, and how sharply
+// Per point: the place it is drawn at, round and inner, down, and how sharply
 // the net bends towards its outside and its inside there.
 @group(0) @binding(10) var<storage, read_write> frames: array<vec4<f32>>;
 @group(0) @binding(11) var<storage, read> bound: array<Bound>;
@@ -144,10 +144,6 @@ const ACROSS: f32 = 1.4142135;
 const LIKE: f32 = 0.866;
 // Vectors per point in `frames`.
 const FRAME: u32 = 4u;
-// How much of a fold's radius a layer may stand off the net by, at the
-// most. With a quarter the layers of cloth in gentle folds were drawn
-// together, which showed as lines on a lap.
-const FOLD: f32 = 0.7;
 
 // A vertex: floats, and where the posed fields sit, as in skin.wgsl.
 const STRIDE: u32 = 22u;
@@ -945,6 +941,18 @@ fn all_zero(v: vec3<f32>) -> bool {
     return v.x == 0.0 && v.y == 0.0 && v.z == 0.0;
 }
 
+// Where the drawn cloth runs at each point, for `cs_frames`.
+@compute @workgroup_size(64)
+fn cs_ease(@builtin(global_invocation_id) id: vec3<u32>) {
+    if id.x < sub.points {
+        frames[id.x * FRAME] = vec4<f32>(drawn(id.x), 0.0);
+    }
+}
+
+fn eased(i: u32) -> vec3<f32> {
+    return frames[i * FRAME].xyz;
+}
+
 // Each point with the directions round the skirt and down it there, for
 // the vertices bound to it.
 @compute @workgroup_size(64)
@@ -954,9 +962,13 @@ fn cs_frames(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let p = points[i];
-    let ring = (drawn(p.around.y) - drawn(p.around.x)) * p.turn;
-    let down = drawn(p.around.w) - drawn(p.around.z);
-    frames[i * FRAME] = vec4<f32>(drawn(i), 0.0);
+    // The directions are taken together with those of the points around:
+    // layers stand off the net by more than its folds are wide, and where
+    // they turned at once from one point to the next they crossed, which
+    // showed as ragged lines and black patches along a fold.
+    let a = p.around;
+    let ring = (2.0 * round_at(i) + round_at(a.x) + round_at(a.y) + round_at(a.z) + round_at(a.w)) / 6.0;
+    let down = (2.0 * down_at(i) + down_at(a.x) + down_at(a.y) + down_at(a.z) + down_at(a.w)) / 6.0;
     frames[i * FRAME + 1u] = vec4<f32>(ring, p.inner);
     frames[i * FRAME + 2u] = vec4<f32>(down, 0.0);
     // How sharply the net bends here and at the points next to it, round
@@ -973,6 +985,17 @@ fn cs_frames(@builtin(global_invocation_id) id: vec3<u32>) {
         most = max(most, bends(i - p.grid.y, face));
     }
     frames[i * FRAME + 3u] = vec4<f32>(most, 0.0, 0.0);
+}
+
+// The way round the skirt at point `i`, and down it.
+fn round_at(i: u32) -> vec3<f32> {
+    let p = points[i];
+    return (eased(p.around.y) - eased(p.around.x)) * p.turn;
+}
+
+fn down_at(i: u32) -> vec3<f32> {
+    let p = points[i];
+    return eased(p.around.w) - eased(p.around.z);
 }
 
 // Where the drawn cloth runs at point `i`, as `eased` in `net.rs`: without
@@ -1034,9 +1057,9 @@ fn bend(i: u32, a: u32, b: u32) -> vec3<f32> {
     if a == i || b == i {
         return vec3<f32>(0.0);
     }
-    let at = drawn(i);
-    let u = drawn(a) - at;
-    let v = drawn(b) - at;
+    let at = eased(i);
+    let u = eased(a) - at;
+    let v = eased(b) - at;
     let sides = length(u) * length(v) * length(u - v);
     if sides < 1e-12 {
         return vec3<f32>(0.0);
@@ -1096,9 +1119,10 @@ fn cs_dress(@builtin(global_invocation_id) id: vec3<u32>) {
     // A layer that stands off the net further than the net's fold is
     // round turns inside out on the inside of the fold: its faces flip
     // while their normals do not, and the outline shows through as
-    // black triangles. It stands off less than `FOLD` of the fold's
-    // radius there, and the layers keep their order: at one distance the
-    // lining of a jacket came through its hem.
+    // black triangles. It stands off no further than the fold's radius
+    // there, and the layers keep their order: at one distance the lining
+    // of a jacket came through its hem. In a wider fold a layer stays
+    // where it is; drawn in by a little it showed as ripples.
     // Only away from the body. On it the net's dips are the body's, the
     // net may be under the skin by what its layers stand off it, and a
     // layer drawn in let a thigh show through the lap of a sitting
@@ -1117,8 +1141,8 @@ fn cs_dress(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     let away = clamp((-under - sub.thickness) / sub.thickness, 0.0, 1.0);
-    let tight = off * select(folds.x, folds.y, off < 0.0) / FOLD;
-    let folded = max(off / sqrt(1.0 + tight * tight), min(off, max(inner, 0.0)));
+    let tight = off * select(folds.x, folds.y, off < 0.0);
+    let folded = max(off / sqrt(sqrt(1.0 + tight * tight * tight * tight)), min(off, max(inner, 0.0)));
     off = mix(off, folded, away);
     let moved = at.xyz + e1 * b.place.x + e2 * b.place.y + e3 * off;
     var p = mix(skinned, moved, weight);

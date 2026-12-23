@@ -2315,7 +2315,15 @@ pub(super) fn bind(scene: &Scene, nets: &mut [Net], longest: Option<f32>) -> Vec
         .iter()
         .map(|n| {
             let points = eased(&n.rest, n.cols, n.rows, &n.open);
-            frames(&points, n.cols, n.rows, &n.open, n.span)
+            let flat = frames(&points, n.cols, n.rows, &n.open, n.span);
+            // Each with those around it, as `cs_frames` in `drape.wgsl`.
+            (0..flat.len())
+                .map(|i| {
+                    let ([a, b], [c, d], _) = beside(i, n.cols, n.rows, &n.open, n.span);
+                    let mean = |k: usize| (flat[i][k] * 2.0 + flat[a][k] + flat[b][k] + flat[c][k] + flat[d][k]) / 6.0;
+                    [flat[i][0], mean(1), mean(2)]
+                })
+                .collect()
         })
         .collect();
     for ((binding, places), &own) in out.iter_mut().zip(&resting).zip(&owns) {
@@ -2324,12 +2332,13 @@ pub(super) fn bind(scene: &Scene, nets: &mut [Net], longest: Option<f32>) -> Vec
             let (at, turn) = surface(&rest_frames[k], bound);
             let back = turn.transpose();
             let flat = back * (p - at);
-            let round = if longest.is_some() {
-                back * (p - rounded(&round_frames[k], bound))
+            bound.local = if longest.is_some() {
+                let back = surface(&round_frames[k], bound).1.transpose();
+                let at = rounded(&round_frames[k], bound);
+                [back * (p - at), back * normal, back * tangent]
             } else {
-                flat
+                [flat, back * normal, back * tangent]
             };
-            bound.local = [round, back * normal, back * tangent];
             // The cloth is kept off by the mesh's own corners.
             if i < own && bound.weight > 0.5 {
                 let out_of = flat.z * nets[k].outward;
