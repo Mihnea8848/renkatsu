@@ -4,9 +4,11 @@
 //! Playing stories headless: a driver answers every interaction and
 //! writes down what the story sent.
 
+mod common;
+
 use std::sync::Arc;
 
-use rk_script::{Command, Event, Interaction, Registry, Reply, Script, Story, StoryOptions, Trusted};
+use rk_script::{Command, Event, Interaction, Reply, Story, StoryOptions, Trusted};
 
 /// Plays `files` to the end, choosing menu items from `choices` in turn,
 /// and returns what happened, one line per thing shown.
@@ -30,7 +32,7 @@ fn play_replies(files: &[(&str, &str)], replies: &[Reply]) -> Vec<String> {
 }
 
 fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) -> Vec<String> {
-    let script = Script::load(files.iter().copied(), &Registry::renkatsu());
+    let script = common::load(files.iter().copied());
     assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
     let story = Story::start(Arc::new(script), &trusted(), StoryOptions::default());
     let mut out = Vec::new();
@@ -190,7 +192,7 @@ fn a_story_plays_from_start_to_end() {
         "pause Some(0.5)",
         "say -: After a Python call: BOB",
         "sound on music",
-        "window show: window show",
+        "with 0.2 (All in 0.2)",
         "say -: Done: True.",
         "ended",
     ];
@@ -281,10 +283,7 @@ fn errors_stop_the_story_at_their_line() {
 
 #[test]
 fn the_host_can_stop_a_story() {
-    let script = Script::load(
-        [("game/script.rks", "label start:\n    while True:\n        \"Again.\"\n")],
-        &Registry::renpy(),
-    );
+    let script = common::load([("game/script.rks", "label start:\n    while True:\n        \"Again.\"\n")]);
     let story = Story::start(Arc::new(script), &trusted(), StoryOptions::default());
     for _ in 0..3 {
         assert!(matches!(story.next_event(), Some(Event::Interact { .. })));
@@ -532,7 +531,7 @@ label start:
     "Run [persistent.runs]. [persistent.names]"
 "#;
     let run = || {
-        let script = Script::load([("game/script.rks", script)], &Registry::renkatsu());
+        let script = common::load([("game/script.rks", script)]);
         let options = StoryOptions {
             persistent: Some(file.clone()),
             ..Default::default()
@@ -566,7 +565,7 @@ label start:
 /// Plays `text` from a line: what the first two interactions say, and the
 /// `n` of the store as the last one shows it.
 fn from_line(text: &str, line: u32) -> Vec<String> {
-    let script = Script::load([("a.rks", text)], &Registry::renkatsu());
+    let script = common::load([("a.rks", text)]);
     assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
     let options = StoryOptions {
         from_line: Some(("a.rks".into(), line)),

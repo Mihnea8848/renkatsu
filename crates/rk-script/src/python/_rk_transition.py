@@ -18,6 +18,7 @@ import types
 import _rk_atl
 import _rk_host
 import _rk_pictures
+import _rk_window
 import _rk_ui
 
 # A transition inside a transition, at most.
@@ -526,7 +527,8 @@ def _pictured(context):
 
     screens = [(s.name, s.serial) for s in context.store._screens]
     stage = context.store._stage
-    return stage.snapshot(), _rk_pictures.seen(stage), dict(stage.moved), dict(stage.cameras), screens
+    pictures = _rk_pictures.seen(stage), dict(stage.moved), dict(stage.cameras)
+    return stage.snapshot(), pictures, screens, bool(context.store._window)
 
 
 def with_statement(trans, always=False, paired=None, clear=True):
@@ -561,7 +563,8 @@ def with_statement(trans, always=False, paired=None, clear=True):
     if context.marked:
         # The picture it starts from was not seen yet.
         context.marked = False
-        _rk_host.with_(0.0)
+        with _rk_window.Kept(context):
+            _rk_host.with_(0.0)
     context.transitions[None] = (trans, 0)
     return _wait(seconds)
 
@@ -573,12 +576,14 @@ def _mark(context):
     if not context.marked and _pictured(context) == context.pictured:
         return
     renpy = _renpy()
-    _rk_host.mark(renpy._stage_snapshot(), renpy._build_ui())
+    with _rk_window.Kept(context):
+        _rk_host.mark(renpy._stage_snapshot(), renpy._build_ui())
     context.marked = True
     context.before = _rk_pictures.seen(context.store._stage)
 
 
 def _wait(seconds):
+    _rk_window.show(_context())
     try:
         return _rk_host.with_(seconds)
     finally:

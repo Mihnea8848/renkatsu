@@ -337,7 +337,10 @@ fn headless(story: &Story, until: Option<&str>) -> Result<()> {
                     }
                 }
                 let (line, reply) = tell(&interaction);
-                writeln!(out, "{line}")?;
+                // A transition, also the text box's own, is nothing to read.
+                if !matches!(interaction, Interaction::With { .. }) {
+                    writeln!(out, "{line}")?;
+                }
                 // Nothing plays, so no story waits for a sound to end.
                 story.reply(Reply::Heard(Vec::new()));
                 story.reply(reply);

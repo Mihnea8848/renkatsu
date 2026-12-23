@@ -389,6 +389,39 @@ Lets someone speak, from Python.
 - `who`: The character, or None for the narrator.
 - `what`: The words.
 
+### `renpy.NVLCharacter`
+
+```text
+renpy.NVLCharacter(name=None, kind=nvl)
+```
+
+as Character(name, kind=nvl).
+
+- `name`: The name shown with a line.
+- `kind`: A character to take everything else from.
+
+```renpy
+define rin = Character("Rin", kind=nvl)
+```
+
+### `renpy.mode`, `renpy.get_mode`
+
+```text
+renpy.get_mode()
+```
+
+the functions of config.mode_callbacks.
+
+- `name`: The new one.
+
+### `renpy.shown_window`
+
+```text
+renpy.shown_window()
+```
+
+empty one is shown while it waits.
+
 ### `renpy.display_menu`
 
 ```text

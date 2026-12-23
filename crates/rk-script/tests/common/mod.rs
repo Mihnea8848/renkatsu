@@ -38,7 +38,7 @@ impl Project {
     pub fn script(&self, text: &str) -> Arc<Script> {
         let mut files = vec![("Story/script.rks".to_owned(), text.to_owned())];
         files.extend(rk_script::remote::own_statement_files(&self.0));
-        let script = Script::load(files, &Registry::renkatsu());
+        let script = load(files);
         assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
         Arc::new(script)
     }
@@ -56,6 +56,17 @@ impl Drop for Project {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// Reads a story whose text box goes with its line, so that nothing but what
+/// the story says is waited for.
+pub fn load<N: Into<String>, S: Into<String>>(files: impl IntoIterator<Item = (N, S)>) -> Script {
+    let files = files.into_iter().map(|(n, s)| (n.into(), s.into()));
+    let hide = (
+        "~box.rks".to_owned(),
+        "init -1 python:\n    config.window = 'hide'\n".to_owned(),
+    );
+    Script::load(files.chain([hide]), &Registry::renkatsu())
 }
 
 pub fn trusted() -> Trusted {

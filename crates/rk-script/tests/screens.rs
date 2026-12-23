@@ -4,13 +4,13 @@
 //! The game's screens: what the story sends to draw, and what its actions
 //! do.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rk_script::ui::{Kind, Length, Node, Ui};
-use rk_script::{
-    gui, Advance, Ending, Event, Interaction, Opening, Registry, Reply, Script, Story, StoryOptions, Trusted,
-};
+use rk_script::{gui, Advance, Ending, Event, Interaction, Opening, Reply, Script, Story, StoryOptions, Trusted};
 
 /// A story, and the interaction it waits in.
 struct Playing {
@@ -54,6 +54,11 @@ impl Playing {
     fn next(&mut self) {
         loop {
             match self.story.next_event() {
+                // The text box of Ren'Py's own files comes and goes.
+                Some(Event::Interact {
+                    interaction: Interaction::With { .. },
+                    ..
+                }) => self.story.reply(Reply::Advance),
                 Some(Event::Interact {
                     interaction,
                     ui,
@@ -116,7 +121,7 @@ impl Playing {
 }
 
 fn script(files: &[(&str, &str)]) -> Script {
-    let script = Script::load(files.iter().copied(), &Registry::renkatsu());
+    let script = common::load(files.iter().copied());
     assert!(script.diagnostics.is_empty(), "{:#?}", script.diagnostics);
     script
 }

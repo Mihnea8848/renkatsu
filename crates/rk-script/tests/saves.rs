@@ -4,18 +4,18 @@
 //! Saves: a story saved at one place goes on from there when loaded, also
 //! after the script changed, and a save can not run code.
 
+mod common;
+
 use std::sync::Arc;
 
-use rk_script::{
-    Event, Interaction, Registry, Reply, SaveFile, SaveMeta, Script, StmtId, Story, StoryOptions, Trusted,
-};
+use rk_script::{Event, Interaction, Reply, SaveFile, SaveMeta, Script, StmtId, Story, StoryOptions, Trusted};
 
 fn trusted() -> Trusted {
     Trusted::assume("tests")
 }
 
 fn script(text: &str) -> Arc<Script> {
-    let script = Script::load([("game/script.rks", text)], &Registry::renkatsu());
+    let script = common::load([("game/script.rks", text)]);
     assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
     Arc::new(script)
 }
@@ -313,6 +313,27 @@ fn text_from_a_save_runs_no_code() {
     let line = "value \"Hi.\"";
     let save = save_after(&story_with(r#"Character("Ann [ran()]")"#, line), 1);
     assert_eq!(load(&story_with("None", line), &save)[2], "Ann [ran()]: Hi.");
+}
+
+#[test]
+fn the_last_speaker_of_a_save_runs_no_code() {
+    let story = |set: &str| {
+        format!(
+            "init python:\n    def ran():\n        global runs\n        runs += 1\n        return narrator\n    def fill():\n        {set}\ndefault runs = 0\n\
+             default people = [Character(\"Ann\"), Character(\"Bea\")]\n\
+             label start:\n    window show None\n    people[len(people) - 1] \"A.\"\n    $ fill()\n    pause\n    pause\n    extend \" More.\"\n    \"Runs [runs].\"\n    return\n"
+        )
+    };
+    let theirs = story("store._last_say_who = 'ran()'");
+    let ours = story("pass");
+    let out = load(&ours, &save_after(&theirs, 2));
+    assert_eq!(
+        out[..],
+        ["loaded Exact", "pause", "-: A.{fast} More.", "-: Runs 0.", "ended"]
+    );
+    // A speaker that a line of the story names goes on speaking.
+    let out = load(&ours, &save_after(&ours, 2));
+    assert_eq!(out[2], "Bea: A.{fast} More.");
 }
 
 #[test]

@@ -964,6 +964,33 @@ pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
         )?,
     )?;
     module.add(
+        "ahead",
+        PyCFunction::new_closure(
+            py,
+            Some(c"ahead"),
+            None,
+            |args: &Bound<'_, PyTuple>, _| -> PyResult<Vec<(String, Option<String>)>> {
+                let count: usize = args.get_item(0)?.extract()?;
+                with_host(|h| ahead(&h.script, &h.at, count))
+            },
+        )?,
+    )?;
+    module.add(
+        "speaks",
+        PyCFunction::new_closure(
+            py,
+            Some(c"speaks"),
+            None,
+            |args: &Bound<'_, PyTuple>, _| -> PyResult<bool> {
+                let code: String = args.get_item(0)?.extract()?;
+                with_host(|h| {
+                    let mut nodes = h.script.ast.nodes.iter();
+                    nodes.any(|n| matches!(&n.kind, NodeKind::Say { who: Some(who), .. } if who.text.trim() == code))
+                })
+            },
+        )?,
+    )?;
+    module.add(
         "line_ids",
         PyCFunction::new_closure(
             py,
@@ -1106,6 +1133,9 @@ struct Runner {
 fn statement_name(kind: &NodeKind) -> String {
     match kind {
         NodeKind::Say { .. } => "say",
+        NodeKind::Menu {
+            arguments: Some(given), ..
+        } if on_the_page(given) => "menu-nvl",
         NodeKind::Menu { items, .. } if items.iter().any(|i| i.block.is_none()) => "menu-with-caption",
         NodeKind::Menu { .. } => "menu",
         NodeKind::Label { .. } => "label",
@@ -1124,6 +1154,42 @@ fn statement_name(kind: &NodeKind) -> String {
         _ => "pass",
     }
     .into()
+}
+
+/// `menu (nvl=True)`.
+fn on_the_page(given: &Arguments) -> bool {
+    let mut names = given.arguments.iter();
+    names.any(|(name, value)| name.as_deref() == Some("nvl") && value.text.trim() == "True")
+}
+
+/// The statement at `at` and up to `count` in all of those that surely come
+/// after it: what each is called, and for a line the code of who says it.
+fn ahead(script: &Script, at: &StmtId, count: usize) -> Vec<(String, Option<String>)> {
+    let mut next = script.node(at);
+    let mut out = Vec::new();
+    while let Some(id) = next.filter(|_| out.len() < count) {
+        let node = script.ast.get(id);
+        let who = match &node.kind {
+            NodeKind::Say { who: Some(who), .. } => Some(who.text.clone()),
+            _ => None,
+        };
+        out.push((statement_name(&node.kind), who));
+        next = match &node.kind {
+            NodeKind::Jump {
+                target,
+                expression: None,
+                ..
+            } => script.label(target),
+            NodeKind::Jump { .. }
+            | NodeKind::Call { .. }
+            | NodeKind::Return { .. }
+            | NodeKind::Menu { .. }
+            | NodeKind::If { .. }
+            | NodeKind::While { .. } => None,
+            _ => node.next,
+        };
+    }
+    out
 }
 
 fn failure_at(script: &Script, id: NodeId, message: String) -> PyError {
@@ -2031,6 +2097,42 @@ impl Runner {
         })
     }
 
+    /// `window show`, `nvl clear` and the others of the text box.
+    fn window_statement(&self, name: &str, given: &Value, loc: &Loc) -> Result<(), PyError> {
+        self.rt.with(&loc.file, loc.line, |py| {
+            let renpy = self.rt.renpy(py)?;
+            let value = |v: &Value| match v {
+                // What Ren'Py's parser puts where nothing is written.
+                Value::Text(source) => {
+                    let source = PyExpr {
+                        text: source.clone(),
+                        file: loc.file.clone(),
+                        line: loc.line,
+                        span: Default::default(),
+                    };
+                    self.rt.eval_in(py, &source)
+                }
+                _ => self.value_to_py(py, v),
+            };
+            if name.starts_with("nvl") {
+                renpy.getattr("_nvl_statement")?.call1((name, value(given)?))?;
+                return Ok(());
+            }
+            let values = PyDict::new(py);
+            match given {
+                Value::Dict(fields) => {
+                    for (key, v) in fields {
+                        values.set_item(key, value(v)?)?;
+                    }
+                }
+                Value::None => values.set_item(&name["window ".len()..], false)?,
+                v => values.set_item(&name["window ".len()..], value(v)?)?,
+            }
+            renpy.getattr("_window_statement")?.call1((name, values))?;
+            Ok(())
+        })
+    }
+
     /// `voice` and `voice sustain`.
     fn voice_statement(&self, file: &Value, loc: &Loc) -> Result<(), PyError> {
         self.rt.with(&loc.file, loc.line, |py| {
@@ -2281,6 +2383,8 @@ impl Runner {
                     self.sound_statement(&name, &user.parsed, loc)?;
                 } else if user.name[0] == "voice" {
                     self.voice_statement(&user.parsed, loc)?;
+                } else if matches!(user.name[0].as_str(), "window" | "nvl") {
+                    self.window_statement(&name, &user.parsed, loc)?;
                 } else if name == "actor" {
                     self.declare_actor(user, loc)?;
                 } else if STAGE_STATEMENTS.contains(&name.as_str()) {

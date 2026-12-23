@@ -32,6 +32,7 @@ fn project(name: &str, story: &str) -> PathBuf {
     )
     .unwrap();
     std::fs::write(root.join("Story/script.rks"), story).unwrap();
+    std::fs::write(root.join("Story/box.rks"), "define config.window = \"hide\"\n").unwrap();
     std::fs::write(
         root.join("Story/chapter/two.rks"),
         "label two:\n    \"Chapter two.\"\n    return\n",
@@ -61,6 +62,8 @@ label start:
 #[test]
 fn headless_tells_every_line_and_stops_at_a_label() {
     let root = project("headless", STORY);
+    // The text box comes and goes by itself, which is not told.
+    std::fs::remove_file(root.join("Story/box.rks")).unwrap();
     let run = player(&root, &["--headless", "--trust-once"]).output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
     assert_eq!(

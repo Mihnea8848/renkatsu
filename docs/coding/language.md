@@ -98,6 +98,60 @@ label start:
 - `set` remembers the choices made and leaves them out the next time.
 - A menu with a name is a label too.
 
+## The text box
+
+The text box stays in sight while people talk, and goes for a new scene and
+for a menu without a line of its own. `window hide` takes it away for longer,
+and `window auto` lets it come back by itself:
+
+```renpy
+label start:
+    "Look at that."
+    window hide
+    pause 2.0
+    window auto
+    "Snow, in April."
+    return
+```
+
+`window show` keeps it there until `window hide`. All three take a
+transition, as in `window hide dissolve`. To start a story another way, set
+`define config.window = "hide"` or `"show"`.
+
+## A page of text
+
+A story can also be told over the whole screen, each line below the one
+before. Characters made with `kind=nvl` do that, and `nvl_narrator` tells
+what nobody says:
+
+```renpy
+define page = nvl_narrator
+define rin = Character("Rin", kind=nvl)
+
+label start:
+    page "It had rained all night."
+    rin "The bridge is gone. How do we get to school?"
+    menu (nvl=True):
+        "By boat":
+            page "We found one behind the mill."
+        "Not at all":
+            page "Nobody said a word against it."
+    nvl clear
+    page "Years later I still think of that morning."
+    return
+```
+
+`nvl clear` starts a new page. A page that grows longer than the screen
+shows its end, and the mouse wheel moves it. `nvl show` and `nvl hide` take
+a transition: `nvl hide dissolve`.
+
+If the whole story is told like this, make it so for all lines and menus:
+
+```renpy
+define narrator = nvl_narrator
+define menu = nvl_menu
+```
+
 ## Variables
 
 ```renpy

@@ -21,6 +21,7 @@ statements of your own.
 | Python modules beside the scripts | Also in `Scripts/`, and what they make rolls back too |
 | Packages in `game/python-packages` | Packages in `Scripts/python-packages` |
 | `gui.rpy` and `screens.rpy` in each project | Built in. Customise copies them |
+| Without `config.window` the text box goes with each line | It stays while people talk, as with `define config.window = "auto"` |
 
 Ren'Py's stock `gui.rpy` and `screens.rpy` work when saved as `.rks`.
 
@@ -33,7 +34,6 @@ These are read, but the game does not do them yet:
 - `layeredimage`, films, side images, and movement on screens
 - Depth, shaders and meshes in transforms: `perspective`, `zpos`,
   `shader`, `mesh`
-- `window` and `nvl`
 - Translations, `testcase` and gamepads
 - Exporting a game
 

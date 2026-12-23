@@ -80,6 +80,16 @@ define gui.dialogue_xpos = 36 if gui.boxed else 50
 define gui.dialogue_ypos = 74 if gui.boxed else 50
 define gui.dialogue_right = 36 if gui.boxed else 80
 
+## A page of text #############################################################
+
+## The space between its lines, and its distance from the bottom of the
+## screen.
+define gui.nvl_spacing = 28
+define gui.nvl_bottom = 110 if gui.small else 60 if gui.boxed else 90
+
+## How many lines stay on it: None for all, until nvl clear.
+define config.nvl_list_length = None
+
 ## The quick menu ############################################################
 
 define gui.quick_width = 72 if gui.small else 46 if gui.boxed else 54
@@ -145,6 +155,11 @@ define gui.choice_bottom = 760 if gui.boxed else 564
 
 ## The game menu opens, closes and changes its page with these; a question
 ## comes and goes with the last two. None for none.
+## The text box stays while people talk, and goes for scenes and menus.
+define config.window = "auto"
+define config.window_show_transition = Dissolve(0.2)
+define config.window_hide_transition = Dissolve(0.2)
+
 define config.enter_transition = Dissolve(0.2)
 define config.exit_transition = Dissolve(0.2)
 define config.intra_transition = Dissolve(0.2)

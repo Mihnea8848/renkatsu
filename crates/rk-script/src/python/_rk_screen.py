@@ -83,6 +83,9 @@ class Screen(object):
 class Shown(_rk_revertable.RevertableObject):
     """A screen that is shown: its arguments and its variables."""
 
+    # The text box or a page.
+    box = False
+
     def __init__(self, name, tag, zorder, args, kwargs):
         context = _context()
         context.serial += 1
@@ -175,12 +178,14 @@ def ensure(context):
     changed.add("_screens")
     changed.add("_history_list")
     changed.add("_voice")
+    changed.update(("_modes", "nvl_list", "_window", "_window_auto", "_window_next"))
 
 
 def show_screen(_screen_name, *_args, _layer=None, _zorder=None, _tag=None, _widget_properties=None,
-                _transient=False, **kwargs):
+                _transient=False, _box=False, **kwargs):
     """Shows a screen, in place of one with the same tag. With
-    `_transient` it goes when the interaction ends."""
+    `_transient` it goes when the interaction ends. `_box`: it is the text
+    box or a page."""
 
     name = _screen_name
     screen = find(name)
@@ -195,6 +200,7 @@ def show_screen(_screen_name, *_args, _layer=None, _zorder=None, _tag=None, _wid
     screen.bind(context.store, _args, kwargs)
     shown = Shown(name, tag, _zorder, _args, kwargs)
     shown.widgets = _widget_properties or {}
+    shown.box = _box
     old = [s for s in list(_shown()) + _for_now() if s.tag == tag]
     if old and old[0].name == name:
         shown.variables = old[0].variables
@@ -515,7 +521,9 @@ class Builder(object):
             for action in self.later:
                 _rk_ui.run(action)
         return {"name": shown.name, "serial": shown.serial, "modal": bool(words.get("modal")),
-                "passing": any(shown is s for s in self.context.transient),
+                "passing": any(shown is s for s in self.context.transient)
+                # A text box that stays in sight is there for what comes next.
+                and not (shown.box and self.context.store._window),
                 "children": children, "keys": self.keys, "timers": self.timers}
 
     def enter(self, shown):
@@ -1220,6 +1228,7 @@ def fill_stores(store, config, gui):
     store.__dict__.update(voice.STORE_NAMES)
     store.__dict__["_voice"] = voice._Voice()
     sys.modules["_rk_pictures"].fill(_context(), store, config)
+    sys.modules["_rk_window"].fill(store, config)
     store.__dict__["absolute"] = absolute
     store.__dict__["Style"] = __import__("_rk_style").Style
     store.__dict__["main_menu"] = False

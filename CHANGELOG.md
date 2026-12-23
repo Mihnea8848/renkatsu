@@ -32,6 +32,10 @@ A project's scripts are in a `Story` folder in Content now, where New script mak
 
 `image`, `scene`, `show` and `hide` show 2D pictures as in Ren'Py: files in `Story/images` by their names, colours, words, and pictures put together from others. They stand beside the 3D characters, in front of the 3D scene, or behind the characters as a drawn background. `at`, `zorder` and `behind` place them, and transforms move, turn, size, colour, blur and crop them over time, with all of Ren'Py's movement language. `camera` and `show layer` do the same to the whole picture with its 3D scene, for a screen that shakes, tilts or turns grey. `move`, `ease`, `moveinleft`, `zoomin` and the others of their kind move the pictures that changed, and `SnowBlossom` lets snow or petals fall. Not there yet: `layeredimage`, films, depth, shaders, and movement on screens.
 
+### The text box and full-page text
+
+The text box now stays in sight while people talk, and eases away for a new scene and for a menu without a line. `window show`, `window hide` and `window auto` change that in a story, and `define config.window = "hide"` for a whole project. A story can also be told over the whole screen, one line below the other: characters made with `kind=nvl` write on a page until `nvl clear`, and menus can be on it too. The page has a look in each of the four themes, and a project can make its own with a screen named `nvl`. All of it follows Ren'Py's rules and names.
+
 ### More kinds of sound file
 
 Besides WAV and Ogg Vorbis, a project's sounds can be Opus, MP3, MP2 and FLAC files, in stories and on a scene's Timeline.

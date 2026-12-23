@@ -1227,6 +1227,7 @@ _SWITCHES = {
     "after choices": ("skip_after_choices", {"skip": True, "stop": False}),
     "transitions": ("transitions", {"all": 2, "some": 1, "none": 0}),
     "wait for voice": ("wait_voice", {"enable": True, "disable": False}),
+    "show empty window": ("show_empty_window", {"show": True, "hide": False}),
     "voice sustain": ("voice_sustain", {"enable": True, "disable": False}),
     "voice after game menu": ("voice_after_game_menu", {"enable": True, "disable": False}),
     "display": ("fullscreen", {"fullscreen": True, "window": False, "any window": False}),

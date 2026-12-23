@@ -35,6 +35,8 @@ class Preferences(object):
         # Whether transitions show: 2 all of them, 0 none.
         self.transitions = 2
         self.fullscreen = False
+        # Whether the text box may stay in sight between lines.
+        self.show_empty_window = True
         # Going on by itself waits for the voice; a voice goes on through
         # the next line; it goes on in the game menu.
         self.wait_voice = True
@@ -69,7 +71,8 @@ class Preferences(object):
 # What the player's choices are kept for. Going on by itself is on for one
 # play only.
 KEPT = ("text_cps", "afm_time", "skip_unseen", "skip_after_choices", "transitions", "fullscreen", "volumes", "mute",
-        "wait_voice", "voice_sustain", "voice_after_game_menu")
+        "wait_voice", "voice_sustain", "voice_after_game_menu",
+        "show_empty_window")
 
 
 def _values(preferences):
@@ -220,12 +223,13 @@ def _kept(value):
     return value is None or isinstance(value, (str, int, float, _rk_style.Color))
 
 
-def add_history(who, what, who_args, what_args, image_tag):
+def add_history(who, what, who_args, what_args, image_tag, kind="adv"):
     store = _context().store
     length = getattr(store.config, "history_length", None)
     if not length:
         return
     entry = HistoryEntry()
+    entry.kind = kind
     entry.who = who
     entry.what = what
     entry.who_args = _rk_revertable.RevertableDict({k: v for k, v in who_args.items() if _kept(v)})

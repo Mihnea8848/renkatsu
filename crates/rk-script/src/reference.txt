@@ -375,13 +375,28 @@ Takes a screen away that show screen opened.
 
 == statement window show, window hide, window auto
     window show, window hide or window auto
-Keeps the text box in sight between lines, or lets it go.
-! The game does not do this yet.
+Keeps the text box in sight between lines, or lets it go. After window
+auto it stays while people talk, and goes for a new scene and for a menu
+without a line.
+- transition: How the box comes or goes, in place of the project's own.
+! config.window says how a story starts: "auto", "show" or "hide".
+> window hide
+> pause 2.0
+> window auto
 
 == statement nvl show, nvl hide, nvl clear
     nvl show, nvl hide or nvl clear
 Shows, hides or empties the page of a story told over the whole screen.
-! The game does not do this yet.
+Lines said by characters made with kind=nvl fill the page one below the
+other, until nvl clear.
+- transition: How the page comes or goes.
+! The page is the screen nvl, and a menu is on it with (nvl=True).
+> define page = nvl_narrator
+> label start:
+>     page "It had rained all night."
+>     page "In the morning the street was a river."
+>     nvl clear
+>     page "Nobody went to school."
 
 == statement actor
     actor name:
@@ -1493,6 +1508,26 @@ Whether the scripts have a label of this name.
 Lets someone speak, from Python.
 - who: The character, or None for the narrator.
 - what: The words.
+
+== function renpy.NVLCharacter
+    renpy.NVLCharacter(name=None, kind=nvl)
+Makes a character whose lines fill a page over the whole screen. The same
+as Character(name, kind=nvl).
+- name: The name shown with a line.
+- kind: A character to take everything else from.
+> define rin = Character("Rin", kind=nvl)
+
+== function renpy.mode, renpy.get_mode
+    renpy.get_mode()
+How the story is told at the moment: "say", "menu", "nvl", "nvl_menu",
+"pause", "screen" and others. renpy.mode(name) sets it and tells
+the functions of config.mode_callbacks.
+- name: The new one.
+
+== function renpy.shown_window
+    renpy.shown_window()
+Says that a screen of the story shows a text box of its own, so that no
+empty one is shown while it waits.
 
 == function renpy.display_menu
     renpy.display_menu(items)

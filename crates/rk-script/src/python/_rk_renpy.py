@@ -29,6 +29,7 @@ import _rk_screen
 import _rk_sound
 import _rk_transition
 import _rk_voice
+import _rk_window
 import _rk_stage
 import _rk_statements
 import _rk_style
@@ -281,8 +282,21 @@ def _begin(state, statement):
     context.last_state = state
     context.log.begin(state)
     if statement is not None:
+        # What it is called while the box comes or goes, and then in full.
         context.statement = statement
+        context.statement = statement = _rk_window.statement(statement)
         _rk_callbacks.each("statement_callbacks", statement)
+
+
+mode = _rk_window.mode
+get_mode = _rk_window.get_mode
+_window_statement = _rk_window.window_statement
+_nvl_statement = _rk_window.nvl_statement
+
+
+def shown_window():
+    """The story shows a text box of its own: no empty one comes too."""
+    _context().boxed = True
 
 
 def get_statement_name():
@@ -526,6 +540,7 @@ def _stage_wait():
     if wait is None:
         return
     kind, value = wait
+    _rk_window.show(context)
     try:
         _rk_host.timeline_wait(kind, value, roll_forward_info())
     finally:
@@ -618,6 +633,8 @@ def pause(delay=None):
     """Waits for a click, or `delay` seconds."""
     if delay is not None:
         delay = float(delay)
+    mode("pause")
+    _rk_window.show(_context())
     try:
         _rk_host.pause(delay, roll_forward_info())
     finally:
@@ -692,6 +709,8 @@ def _begin_interaction(kind):
 def _keep_preferences():
     context = _context()
     _rk_play.keep_preferences(context)
+    if not context.loaded:
+        _rk_window.start(context.store)
     if context.loaded and context.store.config.after_load_transition:
         transition(context.store.config.after_load_transition, priority=1)
 
@@ -797,6 +816,7 @@ def _finish_interaction():
     if isinstance(error, _RollbackRequest):
         _rk_play.stop_skipping()
     _context().transient = []
+    _context().boxed = False
     _rk_transition.ends(_context())
 
 
@@ -895,7 +915,9 @@ def call_screen(_screen_name, *args, _with_none=None, _mode="screen", _layer=Non
     """Shows a screen and waits until one of its actions gives a value;
     returns that value."""
 
+    mode(_mode)
     show_screen(_screen_name, *args, _transient=True, _zorder=100 if _zorder is None else _zorder, _tag=_tag, **kwargs)
+    _rk_window.show(_context())
     forward = roll_forward_info()
     try:
         ended = _rk_host.screen(_screen_name, forward)
@@ -932,6 +954,8 @@ def input(prompt, default="", allow=None, exclude="{}", length=None, with_none=N
           screen="input", mask=None, copypaste=True, multiline=False, **kwargs):
     """Asks the player to type something."""
 
+    mode("input")
+    _context().boxed = True
     fixed = in_fixed_rollback()
     forward = roll_forward_info()
     if isinstance(forward, str):
@@ -1048,18 +1072,32 @@ def _say_statement(source, who, what, *args, **kwargs):
     say(who, what, *args, **kwargs)
 
 
+def _last_speaker():
+    """Who said the last line. The code that names them may come from a
+    save, so it runs only if a line of the scripts says it."""
+
+    store = _context().store
+    code = store._last_say_who
+    if code is None:
+        return None
+    code = str(code)
+    if _rk_subst.PLAIN.match(code) or _rk_host.speaks(code):
+        return eval(code, store.__dict__)
+    return None
+
+
 class _Extend(object):
     """`extend`: goes on with the line before, which shows at once."""
 
     def __call__(self, what, interact=True, *args, **kwargs):
         store = _context().store
-        who = store._last_say_who
-        if who is not None:
-            who = eval(who, store.__dict__)
+        who = _last_speaker()
         lines = getattr(store, "_history_list", None)
         if lines:
             # The whole line takes the place of its beginning.
             lines.pop()
+        if isinstance(who, NVLCharacter):
+            _rk_window.nvl_erase()
         given = dict(store._last_say_kwargs)
         given.update(kwargs)
         given["interact"] = interact and given.get("interact", True)
@@ -1085,15 +1123,22 @@ class _Choice(_rk_revertable.RevertableObject):
         self.kwargs = kwargs
 
 
-def _choose(items, screen, args, kwargs):
+def _choose(items, screen, args, kwargs, nvl=False):
     """Shows (caption, args, kwargs) items to choose from, and returns the
-    index of the one chosen."""
+    index of the one chosen. With `nvl` they are on the page."""
 
+    mode("nvl_menu" if nvl else "menu")
+    widgets = None
+    if nvl:
+        screen, shown, widgets = _rk_window.menu_screen()
+        kwargs = dict(shown, **kwargs)
+        _context().boxed = True
     choices = []
     for index, (caption, a, k) in enumerate(items):
         # Return(None) would give True, so the action gives a tuple.
         choices.append(_Choice(caption, (index,), False, a, k))
-    show_screen(screen, *args, _transient=True, items=choices, **kwargs)
+    show_screen(screen, *args, _transient=True, _box=nvl, _widget_properties=widgets, items=choices, **kwargs)
+    _rk_window.show(_context())
     try:
         index = _rk_host.menu([c for c, _, _ in items], roll_forward_info())
     finally:
@@ -1112,7 +1157,7 @@ def _menu_arguments(args, kwargs):
     return (args, kwargs) if change is None else change(*args, **kwargs)
 
 
-def display_menu(items, interact=True, screen="choice", _args=(), _kwargs={}, **kwargs):
+def display_menu(items, interact=True, screen="choice", _args=(), _kwargs={}, _nvl=False, **kwargs):
     """Shows a menu of (caption, value) items and returns the value of the
     one chosen. Items whose value is None are captions."""
 
@@ -1124,7 +1169,7 @@ def display_menu(items, interact=True, screen="choice", _args=(), _kwargs={}, **
             say(None, caption, interact=False)
         else:
             choices.append((_rk_subst.substitute(caption, store)[0], value))
-    return choices[_choose([(c, (), {}) for c, _ in choices], screen, _args, _kwargs)][1]
+    return choices[_choose([(c, (), {}) for c, _ in choices], screen, _args, _kwargs, _nvl)][1]
 
 
 def _menu_statement(items, menuset, arguments=None):
@@ -1135,7 +1180,8 @@ def _menu_statement(items, menuset, arguments=None):
     store = _context().store
     args, kwargs = arguments or ((), {})
     kwargs = dict(kwargs)
-    kwargs.pop("nvl", None)
+    # A project may have its own `menu` in place of the one built in.
+    menu = _rk_window.nvl_menu if kwargs.pop("nvl", False) else store.__dict__.get("menu", display_menu)
     args, kwargs = _menu_arguments(args, kwargs)
     kwargs = dict(kwargs)
     screen = kwargs.pop("screen", "choice")
@@ -1149,7 +1195,13 @@ def _menu_statement(items, menuset, arguments=None):
         shown.append((caption, index, a, k))
     if not shown:
         return None
-    chosen = _choose([(_rk_subst.substitute(_filtered(c), store)[0], a, k) for c, _, a, k in shown], screen, args, kwargs)
+    ready = [(_rk_subst.substitute(_filtered(c), store)[0], a, k) for c, _, a, k in shown]
+    if menu in (display_menu, _rk_window.nvl_menu):
+        chosen = _choose(ready, screen, args, kwargs, menu is _rk_window.nvl_menu)
+    else:
+        chosen = menu([(caption, i) for i, (caption, _, _) in enumerate(ready)], *args, **kwargs)
+        if chosen is None:
+            return None
     caption, index = shown[chosen][:2]
     if menuset is not None:
         if isinstance(menuset, set):
@@ -1254,6 +1306,10 @@ class Character(object):
     `who_`, one for the line's with `what_`, one for the window with
     `window_`; `show_` ones go to the say screen."""
 
+    def __new__(cls, name=None, kind=None, **properties):
+        # One made after a character of the page is on the page too.
+        return object.__new__(type(kind) if cls is Character and isinstance(kind, Character) else cls)
+
     def __init__(self, name=None, kind=None, **properties):
         if kind is not None:
             base = dict(kind.properties)
@@ -1295,6 +1351,7 @@ class Character(object):
             restore()
 
     def _say(self, name, what, line, interact, properties):
+        mode(self._mode)
         told = _context().line
         if told is not None:
             told.tell("begin")
@@ -1308,17 +1365,20 @@ class Character(object):
                 _rk_voice.passed(_context())
             finally:
                 _finish_interaction()
-            _interacted(True)
+            page = _context().store.config.nvl_paged_rollback and self._mode == "nvl"
+            _interacted(True, hard=not page or bool(self.properties.get("clear")) or _rk_window.ends_page())
         else:
             _rk_host.say(name, what, False, None, properties)
             _rk_voice.not_waited(_context())
             _rk_callbacks.each("nointeract_callbacks")
+        self._passed(line)
         if told is not None:
             told.over()
 
-    def _show(self, name, what, line, interact):
-        """Shows the say screen, with the properties of the character and
-        of this line."""
+    def _parts(self, name, what, line, interact):
+        """The name and the line as they show, the properties of their
+        parts, and what the screen is given, by the character and by this
+        line."""
 
         given = dict(self.properties)
         given.update(line)
@@ -1343,8 +1403,31 @@ class Character(object):
         if name is not None:
             name = "%s%s%s" % (given.get("who_prefix", ""), name, given.get("who_suffix", ""))
         what = "%s%s%s" % (given.get("what_prefix", ""), what, given.get("what_suffix", ""))
-        _rk_play.add_history(name, what, widgets["who"], widgets["what"], self.image_tag)
-        show_screen(given.get("screen", "say"), who=name, what=what, _transient=True, _widget_properties=widgets, **show)
+        return name, what, widgets, show, given.get("screen", "say")
+
+    # The kind of its lines, for `renpy.mode` and the history.
+    _mode = "say"
+    _kind = "adv"
+
+    def _show(self, name, what, line, interact):
+        """Shows the say screen."""
+
+        name, what, widgets, show, screen = self._parts(name, what, line, interact)
+        _rk_play.add_history(name, what, widgets["who"], widgets["what"], self.image_tag, self._kind)
+        self._put(name, what, widgets, show, screen)
+
+    def _put(self, name, what, widgets, show, screen):
+        _context().boxed = True
+        show_screen(screen, who=name, what=what, _transient=True, _box=True, _widget_properties=widgets, **show)
+
+    def _passed(self, line):
+        """The line was read."""
+
+    def empty_window(self):
+        """Shows the box with nothing in it."""
+
+        name, what, widgets, show, screen = self._parts(None, "", {}, False)
+        self._put(None, what, widgets, show, screen)
 
     def _say_attributes(self):
         """Applies the line's attributes to this character's actor or
@@ -1371,8 +1454,34 @@ class Character(object):
         return "<Character %r>" % (self.name,)
 
 
+class NVLCharacter(Character):
+    """One whose lines are on a page over the whole screen: made with
+    `Character("Rin", kind=nvl)`. With `clear` the page is empty after each
+    line."""
+
+    _mode = "nvl"
+    _kind = "nvl"
+
+    def __init__(self, name=None, kind=None, **properties):
+        kind = _rk_window.nvl if kind is None else kind
+        super(NVLCharacter, self).__init__(name, kind=kind, **properties)
+
+    def _put(self, name, what, widgets, show, screen):
+        _rk_window.add_line(name, what, widgets, show)
+        _rk_window.nvl_show_core()
+
+    def _passed(self, line):
+        _rk_window.said()
+        if line.get("clear", self.properties.get("clear", False)):
+            _rk_window.nvl_clear()
+
+    def empty_window(self):
+        _rk_window.nvl_show_core()
+
+
 narrator = Character(None)
 name_only = Character(None)
+_rk_window._fill_names(sys.modules[__name__])
 
 
 class Persistent(object):
@@ -1556,6 +1665,7 @@ def _start(store):
     _rk_sound.begin(context)
     _rk_transition.begin(context)
     _rk_pictures.begin(context)
+    _rk_window.begin(context)
     d["style"] = _rk_style.Styles()
     d["build"] = _Ignored()
     d["preferences"] = _rk_play.Preferences()

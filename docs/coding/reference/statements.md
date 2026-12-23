@@ -691,9 +691,17 @@ hide screen score
 window show, window hide or window auto
 ```
 
-Keeps the text box in sight between lines, or lets it go.
+without a line.
 
-> The game does not do this yet.
+- `transition`: How the box comes or goes, in place of the project's own.
+
+> config.window says how a story starts: "auto", "show" or "hide".
+
+```renpy
+window hide
+pause 2.0
+window auto
+```
 
 ## `nvl show`, `nvl hide`, `nvl clear`
 
@@ -701,9 +709,20 @@ Keeps the text box in sight between lines, or lets it go.
 nvl show, nvl hide or nvl clear
 ```
 
-Shows, hides or empties the page of a story told over the whole screen.
+other, until nvl clear.
 
-> The game does not do this yet.
+- `transition`: How the page comes or goes.
+
+> The page is the screen nvl, and a menu is on it with (nvl=True).
+
+```renpy
+define page = nvl_narrator
+label start:
+    page "It had rained all night."
+    page "In the morning the street was a river."
+    nvl clear
+    page "Nobody went to school."
+```
 
 ## `actor`
 

@@ -3,10 +3,12 @@
 
 //! The link a story in another process talks over.
 
+mod common;
+
 use std::sync::Arc;
 
 use rk_script::remote::{project_sources, serve};
-use rk_script::{Event, Interaction, Message, Registry, Script, Story, StoryOptions, Trusted};
+use rk_script::{Event, Interaction, Message, Story, StoryOptions, Trusted};
 
 fn messages(output: &[u8]) -> Vec<Message> {
     String::from_utf8_lossy(output)
@@ -17,13 +19,11 @@ fn messages(output: &[u8]) -> Vec<Message> {
 
 #[test]
 fn serve_sends_events_and_reads_a_reply_after_each_wait() {
-    let script = Script::load(
+    let script = common::load(
         [(
             "s.rks",
             "actor c:\n    card \"c.png\"\nlabel start:\n    scene room\n    show c\n    \"Hi.\"\n    menu:\n        \"A\":\n            \"Took A.\"\n        \"B\":\n            \"Took B.\"\n",
-        )],
-        &Registry::renkatsu(),
-    );
+        )]);
     assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
     let options = StoryOptions {
         scenes: ["room".to_string()].into(),
@@ -62,10 +62,7 @@ fn serve_sends_events_and_reads_a_reply_after_each_wait() {
 
 #[test]
 fn a_closed_link_stops_the_story() {
-    let script = Script::load(
-        [("s.rks", "label start:\n    \"One.\"\n    \"Two.\"\n")],
-        &Registry::renkatsu(),
-    );
+    let script = common::load([("s.rks", "label start:\n    \"One.\"\n    \"Two.\"\n")]);
     let story = Story::start(Arc::new(script), &Trusted::assume("tests"), StoryOptions::default());
     let mut output = Vec::new();
     serve(&story, &b""[..], &mut output).unwrap();
@@ -87,13 +84,11 @@ fn a_projects_story_is_every_rks_file_under_story() {
 
 #[test]
 fn a_scene_is_played_from_the_label_that_opens_it_soonest() {
-    let script = Script::load(
+    let script = common::load(
         [(
             "s.rks",
             "label start:\n    scene room\n    \"Hi.\"\n    scene great hall\n    \"Hall.\"\nlabel hall:\n    if True:\n        scene great hall\n    \"Hall again.\"\n",
-        )],
-        &Registry::renkatsu(),
-    );
+        )]);
     assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
     assert_eq!(script.label_showing("room"), Some("start"));
     assert_eq!(script.label_showing("great hall"), Some("hall"));

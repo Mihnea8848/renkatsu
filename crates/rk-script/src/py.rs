@@ -219,6 +219,12 @@ fn helpers(py: Python<'_>) -> PyResult<&Helpers> {
         )?;
         load_module(
             py,
+            include_str!("python/_rk_window.py"),
+            c"_rk_window.py",
+            c"_rk_window",
+        )?;
+        load_module(
+            py,
             include_str!("python/_rk_transition.py"),
             c"_rk_transition.py",
             c"_rk_transition",

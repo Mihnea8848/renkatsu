@@ -97,6 +97,7 @@ VALUES.update(_names(_rk_ui, [ "_switch", "_switch_shown" ]))
 def _add_renpy_names():
     import renpy
     SAFE[("renpy", "Character")] = renpy.Character
+    SAFE[("renpy", "NVLCharacter")] = renpy.NVLCharacter
     SAFE[("renpy", "Persistent")] = renpy.Persistent
     VALUES[("renpy", "_MISSING")] = renpy._MISSING
     import renkatsu
