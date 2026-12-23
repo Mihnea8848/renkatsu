@@ -173,6 +173,9 @@ struct Joint {
     /// Fingers: the bone, and the one above it, have their axes half a turn
     /// round Z.
     turned: [bool; 2],
+    /// The bone everything hangs on, which some clips move to where the
+    /// character is beside a partner or on a seat.
+    places: bool,
 }
 
 /// The other game's joints as a stand-in, and the bones of a character they
@@ -215,6 +218,7 @@ impl Retarget {
                 from,
                 to,
                 turned: [finger(above), finger(&node.name)],
+                places: node.name == "cf_j_root",
             });
         }
         let waist = ["cf_j_hips", "cf_j_waist01", "cf_j_waist02"];
@@ -280,6 +284,9 @@ impl Retarget {
                 to.rot *= HALF;
             }
             to.scale = from.scale;
+            if j.places {
+                to.pos = from.pos;
+            }
         }
         if written.contains(&self.waist[0][0]) {
             self.stand(stand_in, scene);
@@ -827,6 +834,9 @@ mod tests {
         }
         let hips = koikatsu.find(0, "cf_j_hips").unwrap();
         koikatsu.nodes[hips].local.pos = Vec3::new(0.1, 0.9, -0.2);
+        // Beside a partner, as a clip for two may put her.
+        let root = koikatsu.find(0, "cf_j_root").unwrap();
+        koikatsu.nodes[root].local.pos = Vec3::new(0.3, 0.0, -0.5);
         let there = Retarget::of(&aicomi, 0).unwrap();
         there.carry(&koikatsu, &written, &mut aicomi);
         let moved = there.moved(&written);
@@ -838,6 +848,7 @@ mod tests {
         }
         let (a, b) = (koikatsu.nodes[hips].local.pos, again.nodes[hips].local.pos);
         assert!(a.distance(b) < 1e-4, "{a} {b}");
+        assert_eq!(koikatsu.nodes[root].local.pos, again.nodes[root].local.pos);
     }
 
     #[test]

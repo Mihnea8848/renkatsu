@@ -211,10 +211,8 @@ struct Actor {
     /// The clips of her other cards, read and bound, so that a card that
     /// comes up plays at once.
     stash: Vec<Stashed>,
-    /// The body height the animation plays at in place of the character's
-    /// own: the female's, while it plays the male's half of her H position,
-    /// as the main game's H scenes set it.
-    paired_height: Option<f32>,
+    /// The heights her animation goes by besides her own.
+    heights: Heights,
     /// That animation, when it could be read.
     playing: Option<Playing>,
     /// Why it could not be read.
@@ -566,7 +564,7 @@ fn pass_times(pass: f32, fps: f32) -> Vec<f32> {
     (0..=frames).map(|f| (f as f32 / fps).min(pass.max(0.0))).collect()
 }
 
-fn clip_key(clip: &crate::scene::ClipRef, paired_height: Option<f32>) -> ClipKey {
+fn clip_key(clip: &crate::scene::ClipRef, heights: Heights) -> ClipKey {
     [
         clip.file.clone().unwrap_or_default(),
         clip.bundle.clone(),
@@ -575,8 +573,56 @@ fn clip_key(clip: &crate::scene::ClipRef, paired_height: Option<f32>) -> ClipKey
         clip.override_bundle.clone(),
         clip.override_controller.clone(),
         clip.options.map(|[a, b]| format!("{a} {b}")).unwrap_or_default(),
-        paired_height.map(|h| h.to_string()).unwrap_or_default(),
+        [heights.own, heights.other]
+            .map(|h| h.map(|h| h.to_string()).unwrap_or_default())
+            .join(" "),
     ]
+}
+
+/// The body heights an animation plays at for the sake of the others in
+/// its position, as the games' H scenes set them.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Heights {
+    /// In place of the character's own: a male goes by the female's.
+    own: Option<f32>,
+    /// The other female's, for two of them together.
+    other: Option<f32>,
+}
+
+/// The heights each of several characters plays at, from the part each has,
+/// how tall each is and who is snapped together: where several couples do
+/// the same, each goes by their own.
+fn heights_together(
+    parts: &[Option<std::sync::Arc<rk_chara::dan_look::Pairing>>],
+    tall: &[f32],
+    bound: impl Fn(usize, usize) -> bool,
+) -> Vec<Heights> {
+    let of = |i: usize| {
+        let Some(part) = &parts[i] else {
+            return Heights::default();
+        };
+        let plays = |wanted: &rk_chara::dan_look::Part| {
+            let playing = |j: &usize| {
+                let other = parts[*j].as_ref().filter(|_| *j != i);
+                other.is_some_and(|o| o.position.eq_ignore_ascii_case(&wanted.controller) && part.pairs_with(o))
+            };
+            let mut all = (0..parts.len()).filter(playing);
+            let first = all.clone().next();
+            all.find(|&j| bound(i, j)).or(first)
+        };
+        let height = part.heights().find_map(plays).map(|j| tall[j]);
+        match part.female {
+            true => Heights {
+                own: None,
+                other: height,
+            },
+            false => Heights {
+                own: height,
+                other: None,
+            },
+        }
+    };
+    (0..parts.len()).map(of).collect()
 }
 
 /// A clip kept for a card that does not show now: read and bound, or why
@@ -1268,13 +1314,13 @@ impl Actor {
         // A card of keys alone has no clip: her bones as loaded, posed
         // by its keys.
         let pose = on_card.map(|s| &s.card.clip).filter(|c| !c.is_keyed());
-        let key = pose.map(|p| clip_key(p, self.paired_height));
+        let key = pose.map(|p| clip_key(p, self.heights));
         // The clips her cards play; the ones no card plays any more go.
         let cards = track.map_or(&[][..], |t| &t.cards);
         let wanted: Vec<(ClipKey, &crate::scene::ClipRef)> = cards
             .iter()
             .filter(|c| !c.off && !c.is_keyed())
-            .map(|c| (clip_key(&c.clip, self.paired_height), &c.clip))
+            .map(|c| (clip_key(&c.clip, self.heights), &c.clip))
             .collect();
         self.stash.retain(|s| wanted.iter().any(|(k, _)| *k == s.key));
         if key != self.pose {
@@ -1491,7 +1537,7 @@ impl Actor {
                     Some(s) if s.card.baked_on().is_some() => return None,
                     Some(s) => {
                         let p = self.playing_of(s.card)?;
-                        Some((clip_key(&s.card.clip, self.paired_height), p.phase(s.card, s.seconds)))
+                        Some((clip_key(&s.card.clip, self.heights), p.phase(s.card, s.seconds)))
                     }
                     None => None,
                 };
@@ -1634,7 +1680,7 @@ impl Actor {
     /// The clip read for a card, when it is: the one that shows or one
     /// kept for another card.
     fn playing_of(&self, card: &crate::sequence::Card) -> Option<&Playing> {
-        let key = clip_key(&card.clip, self.paired_height);
+        let key = clip_key(&card.clip, self.heights);
         if self.pose.as_ref() == Some(&key) {
             return self.playing.as_ref();
         }
@@ -2183,79 +2229,64 @@ impl Live {
         }
     }
 
-    /// The heights H pairs play at: a character playing the male's half of
-    /// an H position plays it at the height of the one playing the female's
-    /// half of the same position, as `HActionBase` sets the male's `height`
-    /// to the female's body. CharaStudio leaves each at its own, so the two
-    /// halves of a pair of different heights miss each other.
+    /// The heights those in an H position play at, however many they are:
+    /// a male at the height of the female his part goes by, as
+    /// `HActionBase` sets it and AiComi's lists say which, and two females
+    /// together each with the other's height as well. CharaStudio leaves
+    /// each at its own, so those of different heights miss each other.
     fn pair_heights(&mut self, scene: &Scene, time: f32, project: &Project, games: &mut Games, mods: &Path) {
-        let halves: Vec<Option<(bool, String)>> = (0..self.actors.len())
-            .map(|i| match scene.sequence.shown_at(self.actors[i].id, time) {
-                Some(shown) => self.h_half_of(project, &shown.card.clip, games, mods),
-                None => None,
+        let parts: Vec<_> = (0..self.actors.len())
+            .map(|i| {
+                let shown = scene.sequence.shown_at(self.actors[i].id, time)?;
+                self.h_part_of(project, &shown.card.clip, games, mods)
             })
             .collect();
-        for i in 0..self.actors.len() {
-            let paired = match &halves[i] {
-                Some((false, position)) => halves
-                    .iter()
-                    .position(|h| h.as_ref().is_some_and(|(female, p)| *female && p == position))
-                    .map(|j| self.actors[j].chara.parameters.height),
-                _ => None,
-            };
-            self.actors[i].paired_height = paired;
+        let tall: Vec<f32> = self.actors.iter().map(|a| a.chara.parameters.height).collect();
+        let bound = |a: usize, b: usize| scene.bound(self.actors[a].id, self.actors[b].id);
+        let heights = heights_together(&parts, &tall, bound);
+        for (actor, heights) in self.actors.iter_mut().zip(heights) {
+            actor.heights = heights;
         }
     }
 
-    /// Whether an animation is the female's half of an H position, and the
-    /// position by its category's name: named in CharaStudio's list for one
-    /// played from the game, or in its file.
-    fn h_half_of(
+    /// The part of an H position an animation is and who else is in it:
+    /// from its file, or from the games' lists for one played from what is
+    /// installed and for a file that does not say.
+    fn h_part_of(
         &mut self,
         project: &Project,
         a: &crate::scene::ClipRef,
         games: &mut Games,
         mods: &Path,
-    ) -> Option<(bool, String)> {
+    ) -> Option<std::sync::Arc<rk_chara::dan_look::Pairing>> {
         let file = own_file(project, a);
-        if let Some(known) = file.as_ref().and_then(|f| self.h_halves.get(f)) {
-            return known.clone();
-        }
         if file.is_none() && a.override_controller.is_empty() {
             return None;
         }
-        if self.h_library.is_none() {
+        let key = file
+            .clone()
+            .unwrap_or_else(|| Path::new(&a.bundle).join(&a.controller).join(&a.override_controller));
+        if let Some(known) = self.h_parts.get(&key) {
+            return known.clone();
+        }
+        let meta = file.as_ref().and_then(|f| rk_chara::animation_file::read_meta(f).ok());
+        let said = meta.as_ref().and_then(|m| m.pairing());
+        let found = if said.is_some() || meta.as_ref().is_some_and(|m| !m.h) || (file.is_some() && meta.is_none()) {
+            said
+        } else {
             let game = games.get(mods).ok()?;
-            self.h_library = Some(std::sync::Arc::new(rk_chara::animations::Library::of_koikatsu(game)));
-        }
-        let library = self.h_library.clone()?;
-        let half = |group: &str, category: &str| {
-            let category = category.rsplit(": ").next().unwrap_or(category).to_owned();
-            (rk_chara::animations::is_female_group(group), category)
+            if self.h_library.is_none() {
+                self.h_library = Some(std::sync::Arc::new(rk_chara::animations::Library::of_koikatsu(game)));
+            }
+            let casts = self
+                .casts
+                .get_or_insert_with(|| std::sync::Arc::new(rk_chara::dan_look::Halves::read_all(game)))
+                .clone();
+            self.h_position_of(project, a)
+                .and_then(|(controller, _)| casts.pairing(&controller))
         };
-        let found = match &file {
-            Some(f) => rk_chara::animation_file::read_meta(f)
-                .ok()
-                .filter(|m| m.h)
-                .map(|m| match m.pairing() {
-                    // A file that names its half says whose it is.
-                    Some(p) => (p.female, half(&m.group, &m.category).1),
-                    None => half(&m.group, &m.category),
-                }),
-            None => library
-                .entries
-                .iter()
-                .find(|e| e.h && e.override_controller == a.override_controller && e.state == a.state)
-                .map(|e| {
-                    half(
-                        &library.group_name(e.group),
-                        &library.category_name(e.group, e.category),
-                    )
-                }),
-        };
-        if let Some(f) = file {
-            self.h_halves.insert(f, found.clone());
-        }
+        let found = found.map(std::sync::Arc::new);
+        self.h_parts.insert(key, found.clone());
         found
     }
 
@@ -2539,9 +2570,11 @@ pub struct Live {
     /// for, read once a card plays.
     foot_jobs: Option<std::sync::Arc<rk_chara::foot_job::FootJobs>>,
     h_positions: std::collections::HashMap<std::path::PathBuf, Option<(String, String)>>,
-    /// The half and the position of each animation file an H pair plays,
-    /// once found.
-    h_halves: std::collections::HashMap<std::path::PathBuf, Option<(bool, String)>>,
+    /// The part of an H position each animation that played is, once found.
+    h_parts: std::collections::HashMap<std::path::PathBuf, Option<std::sync::Arc<rk_chara::dan_look::Pairing>>>,
+    /// Who takes part in each position the games' lists have, read for the
+    /// first animation that does not say it itself.
+    casts: Option<std::sync::Arc<rk_chara::dan_look::Halves>>,
     /// The map as the characters' skirts rest on it, and what it was made
     /// from, so that it is made again only when the map moves.
     obstacles: Option<(ObstaclesKey, std::sync::Arc<rk_chara::physics::cloth::Obstacles>)>,
@@ -2645,7 +2678,8 @@ impl Live {
             whole_library: None,
             foot_jobs: None,
             h_positions: Default::default(),
-            h_halves: Default::default(),
+            h_parts: Default::default(),
+            casts: None,
             smooth_edges: true,
             renderer,
             render_state: render_state.clone(),
@@ -2958,10 +2992,10 @@ impl Live {
         if nodes.is_empty() {
             return None;
         }
-        let (shows_key, paired_height) = (actor.pose.clone(), actor.paired_height);
+        let (shows_key, heights) = (actor.pose.clone(), actor.heights);
         let (shows, stash) = (actor.playing.as_ref(), &actor.stash);
         let of = |card: &crate::sequence::Card| {
-            let key = clip_key(&card.clip, paired_height);
+            let key = clip_key(&card.clip, heights);
             if shows_key.as_ref() == Some(&key) {
                 return shows;
             }
@@ -3007,7 +3041,7 @@ impl Live {
     /// the clip is not read yet.
     pub fn bake_card(&mut self, id: ObjectId, card: &crate::sequence::Card, fps: f32) -> Option<rk_chara::keys::Keys> {
         let actor = self.actors.iter_mut().find(|a| a.id == id)?;
-        let key = clip_key(&card.clip, actor.paired_height);
+        let key = clip_key(&card.clip, actor.heights);
         let playing = if actor.pose.as_ref() == Some(&key) {
             actor.playing.as_ref()
         } else {
@@ -3200,10 +3234,10 @@ impl Live {
         let mut written: Vec<usize> = clips.flat_map(|p| p.bound.nodes()).collect();
         written.extend(actor.edits.iter().map(|&(n, _)| n));
         // The clip of the card that shows at each time, where it is read.
-        let (shows_key, paired_height) = (actor.pose.clone(), actor.paired_height);
+        let (shows_key, heights) = (actor.pose.clone(), actor.heights);
         let (shows, stash) = (actor.playing.as_ref(), &actor.stash);
         let playing_of = |card: &crate::sequence::Card| {
-            let key = clip_key(&card.clip, paired_height);
+            let key = clip_key(&card.clip, heights);
             if shows_key.as_ref() == Some(&key) {
                 return shows;
             }
@@ -3747,7 +3781,7 @@ impl Live {
             // A map that came or changed has the skirts settle on it.
             actor.among_changed |= actor.chara.physics.set_obstacles(obstacles.clone());
             let Some(object) = scene.get(actor.id) else { continue };
-            let (body, paired_height) = (actor.chara.parameters, actor.paired_height);
+            let (body, heights) = (actor.chara.parameters, actor.heights);
             let mut read = |what: Load| -> Result<Motion> {
                 if let Load::Hand(side, pattern) = what {
                     let game = games.get(&mods)?;
@@ -3767,9 +3801,8 @@ impl Live {
                     anyhow::bail!("the character has no animation");
                 };
                 let mut parameters = body.with_options(animation.options);
-                if let Some(height) = paired_height {
-                    parameters.height = height;
-                }
+                parameters.height = heights.own.unwrap_or(parameters.height);
+                parameters.other = heights.other;
                 // The project's own file first; what is installed plays
                 // an animation the project never copied.
                 if let Some(file) = own_file(project, animation) {
@@ -4814,7 +4847,7 @@ impl Live {
             liquid: ([0; rk_chara::siru::PARTS], true),
             pose: None,
             stash: Vec::new(),
-            paired_height: None,
+            heights: Heights::default(),
             layer: None,
             baked: None,
             edits: Vec::new(),
@@ -5506,6 +5539,50 @@ fn finish_as_aicomi(fx: &mut StudioEffects, in_map: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Males go by the height of the female their part names first, or of
+    /// the next when nobody plays her; two females by each other's too;
+    /// and couples who do the same each by their own.
+    #[test]
+    fn everyone_together_goes_by_the_right_height() {
+        use rk_chara::dan_look::{Pairing, Part};
+        let part = |own: &str, others: &[&str]| {
+            // The females' names start with an f.
+            let part = |c: &&str| Part {
+                controller: (*c).into(),
+                female: c.starts_with('f'),
+            };
+            Some(std::sync::Arc::new(Pairing {
+                position: own.into(),
+                female: own.starts_with('f'),
+                others: others.iter().map(part).collect(),
+            }))
+        };
+        let own = |h: &[Heights]| h.iter().map(|h| h.own).collect::<Vec<_>>();
+        let three = [
+            part("m", &["f2", "f1"]),
+            part("f1", &["f2", "m"]),
+            part("f2", &["f1", "m"]),
+            None,
+        ];
+        let tall = [0.6, 0.1, 0.9, 0.4];
+        let heights = heights_together(&three, &tall, |_, _| true);
+        assert_eq!(own(&heights), [Some(0.9), None, None, None]);
+        assert_eq!((heights[1].other, heights[2].other), (Some(0.9), Some(0.1)));
+        let heights = heights_together(&three[..2], &tall[..2], |_, _| true);
+        assert_eq!(own(&heights), [Some(0.1), None]);
+        // Two couples: 0 with 3, 1 with 2.
+        let couples = [
+            part("m", &["f"]),
+            part("m", &["f"]),
+            part("f", &["m"]),
+            part("f", &["m"]),
+        ];
+        let heights = heights_together(&couples, &tall, |a, b| a + b == 3);
+        assert_eq!(own(&heights), [Some(0.4), Some(0.9), None, None]);
+        let heights = heights_together(&couples, &tall, |_, _| false);
+        assert_eq!(own(&heights), [Some(0.9), Some(0.9), None, None]);
+    }
 
     /// An AiComi card goes through the same build as a Koikatsu one, from
     /// AiComi's install or the built-in AiComi content; skipped when

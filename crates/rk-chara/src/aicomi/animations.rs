@@ -199,6 +199,9 @@ struct Position {
     name: String,
     mode: i32,
     parts: Vec<Part>,
+    /// Which of the females the male's height goes by
+    /// (`AnimationListInfo.GetAdjustHeightFemale`).
+    leads: usize,
 }
 
 fn positions(bytes: &[u8]) -> Result<Vec<Position>> {
@@ -258,8 +261,9 @@ fn positions(bytes: &[u8]) -> Result<Vec<Position>> {
         r.string()?;
         r.i32()?;
         r.i32()?;
+        // The turn the females are taken in, which the parts are already in.
         r.take(1)?;
-        r.i32()?;
+        p.leads = r.i32()?.max(0) as usize;
         out.push(p);
     }
     if r.i != bytes.len() {
@@ -332,6 +336,15 @@ pub fn casts(game: &Game, install: Option<&super::Install>) -> Vec<Cast> {
     listed.read(game, PREFIX);
     let positions = listed.positions.into_values();
     positions
+        .map(|mut p| {
+            // The females in turn from the one whose height counts, as
+            // `RotationAdjustHeightFemaleArray` puts them.
+            p.parts.retain(|o| !o.own[0].is_empty());
+            p.parts.sort_by_key(|o| !o.female());
+            let females = p.parts.iter().filter(|o| o.female()).count();
+            p.parts[..females].rotate_left(p.leads % females.max(1));
+            p
+        })
         .map(|p| Cast {
             // Told by Koikatsu's modes, which these add to.
             mode: match p.mode {
@@ -345,7 +358,6 @@ pub fn casts(game: &Game, install: Option<&super::Install>) -> Vec<Cast> {
             parts: p
                 .parts
                 .into_iter()
-                .filter(|o| !o.own[0].is_empty())
                 .map(|o| CastPart {
                     female: o.female(),
                     controller: o.own[1].clone(),
@@ -1071,6 +1083,17 @@ mod tests {
             }
         }
         eprintln!("positions, state by state, by how many take part: {sizes:?}");
+        // Whose height the male plays at, the same in every turn the
+        // lists give a position in.
+        for (male, female) in [
+            ("3p_mf2_m_01", "3p_mf2_f1_01"),
+            ("3p_mf2_m_02", "3p_mf2_f2_02"),
+            ("5p_mf4_m_03", "5p_mf4_f1_03"),
+            ("3p_m2f_m2_00", "3p_m2f_f_00"),
+        ] {
+            let pairing = halves.pairing(male).unwrap();
+            assert_eq!(pairing.heights().next().unwrap().controller, female);
+        }
         let alone = library.entries.iter().enumerate().filter(|(_, e)| e.h);
         let alone: Vec<_> = alone
             .filter(|(i, _)| library.partners_of(&halves, *i).is_empty())
@@ -1102,5 +1125,71 @@ mod tests {
         let mut alone = Library::default();
         add(&game, None, &mut alone);
         assert!(alone.entries.is_empty());
+    }
+
+    /// A female and a male of either game, in either game's animations,
+    /// are where the game itself has its own two, to the few centimetres
+    /// their bodies differ in size by, also where a clip moves the root.
+    #[test]
+    fn couples_of_both_games_line_up() {
+        let (Ok(install), Ok(game)) = (crate::aicomi::shared(), Game::open_user(&[])) else {
+            eprintln!("skipped: needs both games");
+            return;
+        };
+        let characters = rk_core::Config::load().unwrap().game_dir.join("UserData/chara");
+        let koikatsu = |file: &str| {
+            let options = crate::BuildOptions {
+                settle_frames: 0,
+                ..Default::default()
+            };
+            crate::build(&game, &rk_card::Card::load(characters.join(file)).ok()?, &options).ok()
+        };
+        let (Some(woman), Some(man)) = (koikatsu("female/Simple.png"), koikatsu("male/ill_male_01.png")) else {
+            eprintln!("skipped: no cards");
+            return;
+        };
+        let aicomi = |name: &str| crate::aicomi::build(&install, &install.card(name).unwrap(), &Default::default());
+        let mut women = [woman, aicomi("ill_Default_Female").unwrap()];
+        let mut men = [man, aicomi("ill_Default_Male").unwrap()];
+        let library = Library::read(&game);
+        let halves = crate::dan_look::Halves::read_all(&game);
+        let height = 0.8;
+        let on = [crate::clothes_state::ON; crate::clothes_state::KINDS];
+        let hips = |c: &mut crate::Character, e: &Entry| {
+            let body = crate::motion::Parameters { height, ..c.parameters };
+            let motion = crate::motion::load(&game, &e.bundle, &e.controller, &e.state, e.over(), &body).unwrap();
+            let bound = motion.bind(&crate::motion::Skeleton::of_any(&c.scene, c.animator));
+            c.animate(&bound, 0.25, &on);
+            let at = |side: &str| {
+                let thigh = c.scene.find(c.animator, &format!("cf_j_thigh00_{side}")).unwrap();
+                c.scene.world_of(thigh).w_axis.truncate()
+            };
+            (at("L") + at("R")) * 0.5
+        };
+        for (theirs, own) in [
+            (0, "khs_f_00"),
+            (0, "khh_f_00"),
+            (1, "sou_f_00"),
+            (1, "sou_f_71"),
+            (1, "hou_f_11"),
+            (1, "aib_f_37"),
+        ] {
+            let of = |e: &Entry| e.override_controller.eq_ignore_ascii_case(own) && e.state == "Idle";
+            let Some(f) = library.entries.iter().position(of) else {
+                continue;
+            };
+            let m = library.partners_of(&halves, f)[0];
+            let [f, m] = [f, m].map(|i| &library.entries[i]);
+            let truth = hips(&mut men[theirs], m) - hips(&mut women[theirs], f);
+            for (a, b) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                let off = (hips(&mut men[b], m) - hips(&mut women[a], f) - truth) * 1000.0;
+                let (up, aside) = (off.y.abs(), off.x.hypot(off.z));
+                eprintln!("{own}, female {a}, male {b}: {aside:.0} mm aside, {up:.0} mm up");
+                assert!(aside < 35.0, "{own}, female {a}, male {b}: {aside} mm");
+                // Koikatsu's male is a twentieth smaller: 43 mm at the hips
+                // when he stands.
+                assert!(up < 45.0, "{own}, female {a}, male {b}: {up} mm");
+            }
+        }
     }
 }

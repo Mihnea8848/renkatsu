@@ -723,6 +723,7 @@ impl Library {
         height: 0.5,
         breast: 0.5,
         options: None,
+        other: None,
     };
 
     /// The categories that have animations, in the game's order.

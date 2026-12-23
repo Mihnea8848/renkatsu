@@ -227,6 +227,13 @@ pub struct Pairing {
 }
 
 impl Pairing {
+    /// The females whose height counts for this part, the one it goes by
+    /// first and the next in case nobody plays her: for a male the ones he
+    /// is with, whose height he plays at, and for a female the others.
+    pub fn heights(&self) -> impl Iterator<Item = &Part> {
+        self.others.iter().filter(|p| p.female)
+    }
+
     /// Whether two parts are of one position.
     pub fn pairs_with(&self, other: &Pairing) -> bool {
         let names = |a: &Pairing, b: &Pairing| {
@@ -242,7 +249,8 @@ impl Pairing {
 pub struct Cast {
     /// Its H mode ([`mode_label`]).
     pub mode: i32,
-    /// The females' parts first, each as the game orders them.
+    /// The females' parts first, the one whose height the males go by at
+    /// the head.
     pub parts: Vec<Part>,
 }
 
@@ -428,6 +436,13 @@ impl Halves {
             put(position, position.1, &row.male, &row.female, row, true);
             let mut parts = pair(&row.male, &row.female);
             parts.extend(row.third.clone());
+            // The odd numbers of these modes are the even ones with the
+            // females changed over. The male is with the same part in both:
+            // `HSceneProc.ChangeAnimator` turns the order back for what the
+            // hands hold and `H3PSonyu` for the item's height.
+            if matches!(position.0, 6 | 7) && position.1 % 2 == 1 && parts.len() == 3 {
+                parts.swap(0, 2);
+            }
             out.add_cast(position.0, parts, true);
         }
         for (i, (mode, male, female, donor)) in added.into_iter().enumerate() {
@@ -789,6 +804,8 @@ mod tests {
         assert!(!of("f_00").pairs_with(&of("m_08_a")));
         assert!(!of("m_08_b").female && of("f_01").female && of("f_05_b").female);
         assert_eq!(of("m_00").others.len(), 2);
+        // His height goes by the same one in both.
+        assert_eq!(of("m_00").heights().next().unwrap().controller, "f_00");
         assert_eq!(halves.cast("f_08").map(|c| (c.mode, c.parts.len())), Some((8, 3)));
         assert!(halves.pairing("alone").is_none());
     }

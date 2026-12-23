@@ -256,6 +256,7 @@ impl Stored {
             height: 0.5,
             breast: 0.5,
             options: None,
+            other: None,
         };
         if let Ok(motion) = stored.motion(&middling) {
             stored.meta.seconds = motion.duration();
@@ -553,6 +554,7 @@ mod tests {
                 height,
                 breast: 0.5,
                 options: None,
+                other: None,
             };
             let (a, b) = (first.motion(&parameters).unwrap(), back.motion(&parameters).unwrap());
             assert_eq!(a.duration(), seconds);

@@ -409,6 +409,9 @@ pub struct Parameters {
     /// animation (`Studio.OICharInfo.animeOptionParam`), which take the
     /// place of `height` and `Breast`; none plays at the body's own.
     pub options: Option<[f32; 2]>,
+    /// The height of the other female, where two females play together:
+    /// both games give it to each as `height1`.
+    pub other: Option<f32>,
 }
 
 /// The parameters the H scenes' two animation options drive, in order,
@@ -424,7 +427,7 @@ impl Parameters {
         Parameters {
             height: shape_value_body.first().copied().unwrap_or(0.5),
             breast: shape_value_body.get(4).copied().unwrap_or(0.5),
-            options: None,
+            ..Default::default()
         }
     }
 
@@ -447,6 +450,7 @@ impl Parameters {
         }
         match name {
             "height" => Some(self.height),
+            "height1" => self.other,
             // AiComi's controllers write it small.
             "Breast" | "breast" => Some(self.breast),
             _ => None,
@@ -897,5 +901,15 @@ mod tests {
         })
         .unwrap();
         assert_eq!(motion.clips.iter().map(|c| c.1).collect::<Vec<f32>>(), [0.25, 0.75]);
+        // Without the option it is the other female's height.
+        let beside = Parameters {
+            other: Some(0.5),
+            ..parameters
+        };
+        let motion = resolve(&named, "stand", &beside, &mut |i| {
+            Ok(Arc::new(still(i as f32, 1.0, false)))
+        })
+        .unwrap();
+        assert_eq!(motion.clips.iter().map(|c| c.1).collect::<Vec<f32>>(), [0.5, 0.5]);
     }
 }

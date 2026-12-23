@@ -590,6 +590,7 @@ mod tests {
             height: 0.5,
             breast: 0.5,
             options: None,
+            other: None,
         };
         assert_eq!(stored.motion(&parameters).unwrap().duration(), 3.0);
         let _ = std::fs::remove_dir_all(&home);

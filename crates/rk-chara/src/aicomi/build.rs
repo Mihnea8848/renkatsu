@@ -324,6 +324,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
         height: slider(0),
         breast: slider(3),
         options: None,
+        other: None,
     };
     character.face = Some(face);
     character.gaze = gaze;
