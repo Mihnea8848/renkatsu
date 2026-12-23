@@ -125,6 +125,68 @@ pub fn head_rules() -> Rules {
     Rules::parse(HEAD_RULES).expect("AiComi head rules parse")
 }
 
+/// AiComi's body sliders (`BodyShapeIdx`) as Koikatsu counts its own, which
+/// has width and depth where AiComi has one size. The wrist and the hand
+/// come after Koikatsu's.
+const COMMON: [&[usize]; 40] = [
+    &[0],
+    &[1],
+    &[2, 3],
+    &[4],
+    &[5],
+    &[6],
+    &[7],
+    &[8],
+    &[9],
+    &[10],
+    &[],
+    &[11],
+    &[12],
+    &[13],
+    &[14],
+    &[15],
+    &[16],
+    &[17],
+    &[18],
+    &[19],
+    &[20],
+    &[21],
+    &[22],
+    &[23],
+    &[24],
+    &[25],
+    &[26],
+    &[27],
+    &[28, 29],
+    &[30, 31],
+    &[34],
+    &[32, 33],
+    &[35, 36],
+    &[37],
+    &[38],
+    &[39, 40],
+    &[41, 42],
+    &[43],
+    &[44],
+    &[45],
+];
+
+/// The slider of the common order that stands for one of AiComi's.
+pub fn common_slider(aicomi: usize) -> Option<usize> {
+    COMMON.get(aicomi)?.first().copied()
+}
+
+/// A body's sliders in the common order.
+pub fn common(body: &[f32]) -> Vec<f32> {
+    let mut out = vec![0.5; 46];
+    for (value, to) in body.iter().zip(COMMON) {
+        for &i in to {
+            out[i] = *value;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

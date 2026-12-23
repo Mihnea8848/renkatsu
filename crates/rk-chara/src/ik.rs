@@ -20,6 +20,26 @@ use rk_ik::fbbik::{
 };
 use rk_ik::hierarchy::{Hierarchy, Transform};
 
+/// Where a hand or a foot is brought, in the world, and how much of the way
+/// in place and in turn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pull {
+    pub at: Vec3,
+    pub turn: Quat,
+    pub place: f32,
+    pub turned: f32,
+}
+
+/// What an animation brings somewhere: the limbs in the order of
+/// [`crate::ties`], and what their elbows and knees point to.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Pulls {
+    pub limbs: [Option<Pull>; 4],
+    pub toward: [Option<(Vec3, f32)>; 4],
+    /// The hips stay where they are, however far a hand has to go.
+    pub planted: bool,
+}
+
 /// The solver of a character and what it works on.
 #[derive(Clone, Debug)]
 pub struct Rig {
@@ -31,6 +51,9 @@ pub struct Rig {
     /// The game's own stiffness and pull, for Optimize IK off.
     spine_stiffness: f32,
     pull_body_vertical: f32,
+    /// How much of the spine's and the limbs' mapping the game has on.
+    twist_weight: f32,
+    limb_weights: [f32; 4],
     /// The bones the solver writes, with how they were loaded, to put back
     /// before the next frame.
     written: Vec<(usize, Trs)>,
@@ -108,10 +131,6 @@ impl Rig {
                 })
                 .collect();
             chain.push(out);
-        }
-        // Studio's bend goals on the four limbs weigh 1.
-        for limb in chain.iter_mut().skip(1) {
-            limb.bend_constraint.weight = 1.0;
         }
         let mut effectors = Vec::new();
         for e in &s.effectors {
@@ -213,6 +232,8 @@ impl Rig {
             root,
             spine_stiffness: s.spine_stiffness,
             pull_body_vertical: s.pull_body_vertical,
+            twist_weight: m.twist_weight,
+            limb_weights: std::array::from_fn(|i| s.limb_mappings[i].weight),
             written,
             sources,
         })
@@ -286,12 +307,7 @@ impl Rig {
         if !layer.ik_on || layer.ik.len() != IK_TARGETS {
             return;
         }
-        // The scene as it stands; nodes added since the rig was made (an
-        // outfit, an accessory) come after the ones it knows.
-        self.h.transforms.clear();
-        self.h
-            .transforms
-            .extend(scene.nodes.iter().map(|n| transform(&n.local, n.parent)));
+        self.stand(scene);
         let (world, _) = scene.world();
         let own: Mat4 = world[top];
         let (_, own_turn, _) = own.to_scale_rotation_translation();
@@ -331,10 +347,25 @@ impl Rig {
         }
         for (c, target) in [(1, 2), (2, 5), (3, 8), (4, 11)] {
             s.chain[c].bend_constraint.bend_goal = Some(place(&layer.ik[target]).position);
+            // Studio's bend goals weigh 1.
+            s.chain[c].bend_constraint.weight = 1.0;
         }
-        let (_, root_turn, _) = world[self.root].to_scale_rotation_translation();
-        s.root_up = root_turn * Vec3::Y;
-        if s.update(&mut self.h).is_err() {
+        self.finish(scene, world[self.root]);
+    }
+
+    /// The scene as it stands; nodes added since the rig was made (an
+    /// outfit, an accessory) come after the ones it knows.
+    fn stand(&mut self, scene: &Scene) {
+        self.h.transforms.clear();
+        self.h
+            .transforms
+            .extend(scene.nodes.iter().map(|n| transform(&n.local, n.parent)));
+    }
+
+    fn finish(&mut self, scene: &mut Scene, root: Mat4) {
+        let (_, root_turn, _) = root.to_scale_rotation_translation();
+        self.solver.root_up = root_turn * Vec3::Y;
+        if self.solver.update(&mut self.h).is_err() {
             return;
         }
         for &(node, _) in &self.written {
@@ -343,6 +374,52 @@ impl Rig {
             local.pos = t.local_position;
             local.rot = t.local_rotation;
         }
+    }
+
+    /// Brings hands and feet where an animation has them, over the pose the
+    /// bones hold now, as the game sets the solver for its scenes for
+    /// several (`MotionIK.LinkIK`).
+    pub fn pull(&mut self, scene: &mut Scene, pulls: &Pulls) {
+        let limb = pulls.limbs.iter().flatten().any(|p| p.place > 0.0 || p.turned > 0.0);
+        if !limb && pulls.toward.iter().flatten().all(|(_, weight)| *weight <= 0.0) {
+            return;
+        }
+        self.stand(scene);
+        let s = &mut self.solver;
+        for e in &mut s.effectors {
+            (e.position_weight, e.rotation_weight, e.target) = (0.0, 0.0, None);
+        }
+        for (l, weight) in s.limb_mappings.iter_mut().zip(self.limb_weights) {
+            l.weight = weight;
+        }
+        s.spine_mapping.twist_weight = self.twist_weight;
+        (s.spine_stiffness, s.pull_body_vertical) = (self.spine_stiffness, self.pull_body_vertical);
+        if pulls.planted {
+            for (effector, bone) in [(3, self.sources[7]), (4, self.sources[10])] {
+                let e = &mut s.effectors[effector];
+                e.position_weight = 1.0;
+                e.target = Some(rk_ik::fbbik::Place {
+                    position: self.h.position(bone),
+                    rotation: self.h.rotation(bone),
+                });
+            }
+        }
+        for (i, pull) in pulls.limbs.iter().enumerate() {
+            let Some(pull) = pull else { continue };
+            let e = &mut s.effectors[5 + i];
+            (e.position_weight, e.rotation_weight) = (pull.place, pull.turned);
+            e.target = Some(rk_ik::fbbik::Place {
+                position: pull.at,
+                rotation: pull.turn,
+            });
+        }
+        for (i, toward) in pulls.toward.iter().enumerate() {
+            let bend = &mut s.chain[1 + i].bend_constraint;
+            bend.bend_goal = toward.map(|(at, _)| at);
+            bend.weight = toward.map_or(0.0, |(_, weight)| weight);
+        }
+        let root = scene.world_of(self.root);
+        self.finish(scene, root);
     }
 }
 

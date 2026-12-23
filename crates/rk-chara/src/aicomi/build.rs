@@ -90,6 +90,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
         Some(head_parent),
         Part::Head,
     )?;
+    let ik = crate::build::read_fbbik(&loader.game.assets, &anim);
     let gaze = crate::gaze::EyeLook::read_aicomi(&scene, &loader.game.assets, &head_bone);
     let bones = scene.name_map(body_root);
     let head_bones = scene.name_map(head_bone.root);
@@ -313,13 +314,20 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
         .collect();
     let mut bones = scene.name_map(top);
     bones.retain(|_, n| skeleton.contains(n));
+    let loaded: Vec<_> = scene.nodes.iter().map(|n| n.local).collect();
+    let ik_rig = ik
+        .as_ref()
+        .and_then(|s| crate::ik::Rig::new(s, &scene, &loaded, anim.root, top));
     let mut character = Character::from_parts(scene, top, anim.root, bones, warnings);
+    character.ik = ik;
+    character.ik_rig = ik_rig;
     character.home = crate::build::Home::Aicomi;
     character.clothes = rig;
     character.accessories = accessories;
     // `BodyShapeIdx`: Height and BustSize.
     let shape = card.body_shape();
     let slider = |i: usize| shape.get(i).copied().unwrap_or(0.5);
+    character.sliders = shape::common(&shape);
     character.parameters = crate::motion::Parameters {
         height: slider(0),
         breast: slider(3),

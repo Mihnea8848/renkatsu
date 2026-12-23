@@ -299,7 +299,7 @@ pub struct Imported {
 }
 
 /// Reads what a pick names, ready to be written as a file.
-fn stored(game: Option<&rk_vfs::Game>, pick: &Pick) -> Result<Stored> {
+fn stored(game: Option<&rk_vfs::Game>, pick: &Pick, ties: &mut rk_chara::ties::Lookup) -> Result<Stored> {
     let mut stored = match &pick.from {
         From::Installed {
             bundle,
@@ -331,6 +331,18 @@ fn stored(game: Option<&rk_vfs::Game>, pick: &Pick) -> Result<Stored> {
         stored.meta.female = half.female;
         stored.meta.others = half.others.clone();
     }
+    // What its hands and feet hold on to goes along, for the game may not
+    // be there later.
+    if let (From::Installed { over, .. }, Some(game)) = (&pick.from, game) {
+        let meta = &stored.meta;
+        if meta.h || !over[1].is_empty() {
+            let part = [&meta.position, &over[1], &meta.controller];
+            let part = part.into_iter().find(|p| !p.is_empty());
+            stored.ties = part
+                .and_then(|part| ties.of(game, &meta.bundle, part, &meta.state, &meta.others))
+                .map(std::sync::Arc::new);
+        }
+    }
     Ok(stored)
 }
 
@@ -361,11 +373,12 @@ pub fn import_watched(
     watch: &mut dyn FnMut(usize, &str) -> bool,
 ) -> Imported {
     let mut done = Imported::default();
+    let mut ties = rk_chara::ties::Lookup::default();
     for (n, pick) in picks.iter().enumerate() {
         if !watch(n, &pick.name) {
             break;
         }
-        let written = stored(game, pick).and_then(|stored| {
+        let written = stored(game, pick, &mut ties).and_then(|stored| {
             let mut dir = folder.to_owned();
             if by_category {
                 for part in [&stored.meta.group, &stored.meta.category] {
@@ -436,7 +449,11 @@ pub fn copy_in(project: &mut Project, game: &rk_vfs::Game, item: &Item) -> Resul
             over: [link.override_bundle.clone(), link.override_controller.clone()],
         },
     };
-    let (rel, _) = write_in(project, item.folder(), &stored(Some(game), &pick)?)?;
+    let (rel, _) = write_in(
+        project,
+        item.folder(),
+        &stored(Some(game), &pick, &mut Default::default())?,
+    )?;
     content::trash(project, &item.rel)?;
     Ok((item.rel.clone(), rel))
 }

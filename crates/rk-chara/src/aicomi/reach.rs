@@ -332,6 +332,17 @@ impl Reach {
     /// end, where it does with an arm of `length` at `shoulder`, and how
     /// firmly: 0 for a point in the air.
     fn rest(&self, bodies: &Bodies, side: usize, point: Point) -> ([Vec3; 2], f32) {
+        self.lies(bodies, self.body.iter().chain(&self.arms[side]), true, point)
+    }
+
+    /// The same for the parts and the floor asked for.
+    fn lies<'a>(
+        &self,
+        bodies: &Bodies,
+        parts: impl Iterator<Item = &'a Line>,
+        floor: bool,
+        point: Point,
+    ) -> ([Vec3; 2], f32) {
         let (mut sum, mut total, mut most) = ([Vec3::ZERO; 2], 0.0, 0.0_f32);
         // What it touches decides over what is only near.
         let mut rest = |weight: f32, clear: f32, at: [Vec3; 2]| {
@@ -343,7 +354,7 @@ impl Reach {
         };
         let size = bodies.size;
         let [from_game, to_game] = self.games;
-        for l in self.body.iter().chain(&self.arms[side]) {
+        for l in parts {
             let [a, b] = l.theirs.map(|n| bodies.theirs(n));
             let bent = bodies.bent(l);
             let line = (b - a) * l.part.end(from_game, bent);
@@ -374,7 +385,7 @@ impl Reach {
         // The floor takes the height only.
         let clear = point.theirs.y / size[0];
         let weight = hold(clear - point.deep);
-        if weight > 0.0 {
+        if floor && weight > 0.0 {
             rest(
                 weight,
                 clear,
@@ -385,6 +396,29 @@ impl Reach {
             (sum.map(|sum| sum / total), most)
         } else {
             ([point.ours; 2], 0.0)
+        }
+    }
+
+    /// Both bodies with the clip's pose, for points beside them.
+    pub fn over<'a>(&'a self, stand_in: &'a Scene, scene: &'a Scene) -> Skin<'a> {
+        let base = [
+            stand_in.world_of(self.floor[0]).inverse(),
+            scene.world_of(self.floor[1]).inverse(),
+        ];
+        let at = |base: Mat4, scene: &Scene, n: usize| (base * scene.world_of(n)).w_axis.truncate();
+        let upper = [
+            at(base[0], stand_in, self.theirs[0][0]).distance(at(base[0], stand_in, self.theirs[0][1])),
+            at(base[1], scene, self.ours[0][0]).distance(at(base[1], scene, self.ours[0][1])),
+        ];
+        Skin {
+            reach: self,
+            bodies: Bodies {
+                game: self.games[1],
+                base,
+                stand_in,
+                scene,
+                size: [upper[0] / UPPER_ARM[self.games[0]], upper[1] / UPPER_ARM[self.games[1]]],
+            },
         }
     }
 
@@ -456,6 +490,31 @@ impl Reach {
                 }
             }
         }
+    }
+}
+
+/// Both bodies, for what is beside them.
+pub struct Skin<'a> {
+    reach: &'a Reach,
+    bodies: Bodies<'a>,
+}
+
+impl Skin<'_> {
+    /// Where a point near the stand-in's skin is beside the character's, as
+    /// far from it; `ours` where it would be by the bones alone. Both are in
+    /// the world.
+    pub fn beside(&self, theirs: Vec3, ours: Vec3) -> Vec3 {
+        let point = Point {
+            theirs: self.bodies.base[0].transform_point3(theirs),
+            ours: self.bodies.base[1].transform_point3(ours),
+            deep: 0.0,
+            shoulder: Vec3::ZERO,
+            length: f32::MAX.sqrt(),
+        };
+        let ours = point.ours;
+        let parts = self.reach.body.iter().chain(self.reach.arms.iter().flatten());
+        let (at, most) = self.reach.lies(&self.bodies, parts, false, point);
+        self.bodies.base[1].inverse().transform_point3(ours.lerp(at[0], most))
     }
 }
 

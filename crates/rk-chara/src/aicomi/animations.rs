@@ -274,7 +274,7 @@ fn positions(bytes: &[u8]) -> Result<Vec<Position>> {
 
 /// The text assets of the bundles under a folder, by name, in the order of
 /// the bundles' names, in which the game takes them.
-fn texts(game: &Game, folder: &str) -> Vec<(String, Vec<u8>)> {
+pub(crate) fn texts(game: &Game, folder: &str) -> Vec<(String, Vec<u8>)> {
     let mut paths: Vec<&String> = game
         .assets
         .index
@@ -342,10 +342,19 @@ pub fn casts(game: &Game, install: Option<&super::Install>) -> Vec<Cast> {
             p.parts.retain(|o| !o.own[0].is_empty());
             p.parts.sort_by_key(|o| !o.female());
             let females = p.parts.iter().filter(|o| o.female()).count();
+            // The males and then the females, each by number: `HScene`
+            // sorts them so.
+            let mut counted: Vec<_> = p
+                .parts
+                .iter()
+                .map(|o| (o.female(), o.which(), o.own[1].clone()))
+                .collect();
+            counted.sort_by_key(|&(female, which, _)| (female, which));
             p.parts[..females].rotate_left(p.leads % females.max(1));
-            p
+            (p, counted.into_iter().map(|(.., c)| c).collect())
         })
-        .map(|p| Cast {
+        .map(|(p, counted)| Cast {
+            counted,
             // Told by Koikatsu's modes, which these add to.
             mode: match p.mode {
                 3 => 10,

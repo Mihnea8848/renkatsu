@@ -16,7 +16,6 @@
 //! `GlobalMethod.LoadAllListText` joins every bundle's copy of a table.
 
 use crate::better_penetration::Mode;
-use rk_unityfs::{class, UObject};
 use rk_vfs::Game;
 use std::collections::{HashMap, HashSet};
 
@@ -38,17 +37,10 @@ pub fn list_text(game: &Game, folder: &str, file: &str) -> String {
         let Some(bundle) = game.assets.bundles(path).into_iter().next() else {
             continue;
         };
-        for f in &bundle.files {
-            for info in f.sf.objects_of(class::TEXT_ASSET) {
-                if f.sf.name(info).is_some_and(|n| n.eq_ignore_ascii_case(file)) {
-                    let text: Option<UObject> = f.sf.read(info).ok();
-                    if let Some(t) = text.as_ref().and_then(|o| o.str("m_Script")) {
-                        out.push_str(t);
-                        if !out.ends_with('\n') {
-                            out.push('\n');
-                        }
-                    }
-                }
+        for text in bundle.texts(file) {
+            out.push_str(&text);
+            if !out.ends_with('\n') {
+                out.push('\n');
             }
         }
     }
@@ -252,6 +244,9 @@ pub struct Cast {
     /// The females' parts first, the one whose height the males go by at
     /// the head.
     pub parts: Vec<Part>,
+    /// The controllers in the order the game's tables of what holds what
+    /// count them ([`crate::ties`]).
+    pub counted: Vec<String>,
 }
 
 /// What `Halves` keeps of one `AnimationInfo` row.
@@ -302,7 +297,7 @@ impl Halves {
     pub fn read_all(game: &Game) -> Halves {
         let mut halves = Self::read(game);
         for cast in crate::aicomi::animations::casts(game, crate::aicomi::shared().ok().as_deref()) {
-            halves.add_cast(cast.mode, cast.parts, false);
+            halves.add_cast(cast, false);
         }
         halves
     }
@@ -310,10 +305,18 @@ impl Halves {
     /// Notes who takes part in a position; one with a single part has
     /// nobody to find. A part that is in several positions keeps the
     /// first, or the last with `replace`.
-    fn add_cast(&mut self, mode: i32, mut parts: Vec<Part>, replace: bool) {
+    fn add_cast(&mut self, cast: Cast, replace: bool) {
+        let Cast {
+            mode,
+            mut parts,
+            mut counted,
+        } = cast;
         parts.retain(|p| !p.controller.is_empty());
         for part in &mut parts {
             part.controller.make_ascii_lowercase();
+        }
+        for controller in &mut counted {
+            controller.make_ascii_lowercase();
         }
         parts.sort_by_key(|p| !p.female);
         if parts.len() < 2 {
@@ -325,7 +328,7 @@ impl Halves {
                 self.cast_of.insert(part.controller.clone(), at);
             }
         }
-        self.casts.push(Cast { mode, parts });
+        self.casts.push(Cast { mode, parts, counted });
     }
 
     /// Who takes part in the position a controller is a part of.
@@ -404,6 +407,12 @@ impl Halves {
             }
         }
         let mut out = Halves::default();
+        // `HSceneProc` lists the first female, the male and then the third.
+        let cast = |mode: i32, parts: Vec<Part>| Cast {
+            mode,
+            counted: parts.iter().map(|p| p.controller.clone()).collect(),
+            parts,
+        };
         let pair = |male: &str, female: &str| {
             let part = |c: &str, female| Part {
                 controller: c.to_owned(),
@@ -443,14 +452,14 @@ impl Halves {
             if matches!(position.0, 6 | 7) && position.1 % 2 == 1 && parts.len() == 3 {
                 parts.swap(0, 2);
             }
-            out.add_cast(position.0, parts, true);
+            out.add_cast(cast(position.0, parts), true);
         }
         for (i, (mode, male, female, donor)) in added.into_iter().enumerate() {
             if let Some(row) = by_id.get(&(mode, donor)) {
                 // The game's own rows win over an added position's.
                 put((mode, -1 - i as i32), donor, male, female, row, false);
-                out.add_cast(mode, pair(male, female), false);
-                out.add_cast(mode, pair(controller_of(male), controller_of(female)), false);
+                out.add_cast(cast(mode, pair(male, female)), false);
+                out.add_cast(cast(mode, pair(controller_of(male), controller_of(female))), false);
                 put(
                     (mode, -1 - i as i32),
                     donor,
@@ -485,6 +494,25 @@ impl Halves {
             others: parts.iter().filter(|p| p.controller != position).cloned().collect(),
             position,
         })
+    }
+
+    /// Whom a table of a part means by its numbers: for each, from 0 the
+    /// part itself, where the other is in [`Pairing::others`], counted
+    /// from 1.
+    pub fn counted(&self, controller: &str) -> Option<Vec<usize>> {
+        let own = controller.to_ascii_lowercase();
+        let cast = self.cast(&own)?;
+        let others: Vec<&Part> = cast.parts.iter().filter(|p| p.controller != own).collect();
+        let mut out = vec![0];
+        for name in cast.counted.iter().filter(|c| **c != own) {
+            out.push(1 + others.iter().position(|p| p.controller == *name)?);
+        }
+        Some(out)
+    }
+
+    /// Every part's controller (lowercase), of those with nobody else too.
+    pub fn parts(&self) -> impl Iterator<Item = &str> {
+        self.cast_of.keys().chain(self.halves.keys()).map(String::as_str)
     }
 
     pub fn len(&self) -> usize {

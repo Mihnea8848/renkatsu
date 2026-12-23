@@ -12,7 +12,7 @@ use rk_unityfs::objects::{ShaderPass, ShaderProp};
 use rk_unityfs::{class, Bundle, ObjectInfo, PPtr, SerializedFile, UObject, UValue};
 use std::collections::HashMap;
 use std::io::Read;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 pub struct AssetFile {
     pub cab: String,
@@ -29,6 +29,36 @@ pub struct LoadedBundle {
     pub files: Vec<Arc<AssetFile>>,
     /// Lowercase asset name (file stem of the container path) to objects.
     names: HashMap<String, Vec<(usize, i64)>>,
+    /// The text assets by their own lowercase name, worked out when one is
+    /// first asked for.
+    texts: OnceLock<HashMap<String, Vec<(usize, i64)>>>,
+}
+
+impl LoadedBundle {
+    /// The text assets of a name, in the order the bundle has them.
+    pub fn texts(&self, name: &str) -> Vec<String> {
+        let texts = self.texts.get_or_init(|| {
+            let mut out: HashMap<String, Vec<(usize, i64)>> = HashMap::new();
+            for (at, f) in self.files.iter().enumerate() {
+                for info in f.sf.objects_of(class::TEXT_ASSET) {
+                    if let Some(name) = f.sf.name(info) {
+                        out.entry(name.to_ascii_lowercase())
+                            .or_default()
+                            .push((at, info.path_id));
+                    }
+                }
+            }
+            out
+        });
+        let found = texts.get(&name.to_ascii_lowercase()).into_iter().flatten();
+        found
+            .filter_map(|&(at, id)| {
+                let sf = &self.files[at].sf;
+                let text: UObject = sf.read(sf.object(id)?).ok()?;
+                text.str("m_Script").map(str::to_owned)
+            })
+            .collect()
+    }
 }
 
 /// A decoded-on-demand object inside a loaded file.
@@ -239,6 +269,7 @@ impl Assets {
             mod_idx: loc.mod_idx,
             files,
             names,
+            texts: OnceLock::new(),
         });
         let mut cabs = self.by_cab.lock();
         for f in &lb.files {

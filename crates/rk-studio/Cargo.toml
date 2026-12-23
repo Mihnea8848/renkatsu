@@ -33,4 +33,5 @@ rk-map.workspace = true
 rk-audio = { workspace = true, features = ["device"] }
 
 [dev-dependencies]
+pollster = "1.0"
 rk-asset.workspace = true

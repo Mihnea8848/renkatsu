@@ -2671,10 +2671,8 @@ impl Document {
     /// clips are played at, so a pair holding different ones drifts
     /// apart. The character takes the one it is snapped onto.
     ///
-    /// What the game runs on top of this is partner IK (`MotionIK`, a
-    /// full-body biped solver whose hand and foot targets are worked out
-    /// against the partner for every animation state). Renkatsu has
-    /// none, so two bodies of different sizes line up but do not touch.
+    /// On top of this hands and feet are brought to where they hold the
+    /// other's body, whatever size it is (`rk_chara::ties`).
     pub fn snap(&mut self, id: ObjectId, to: ObjectId) -> bool {
         let character = |scene: &Scene, id: ObjectId| scene.get(id).is_some_and(|o| o.kind() == Kind::Character);
         let place = Place::Into(Some(to));

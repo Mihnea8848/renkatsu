@@ -154,6 +154,7 @@ impl Game {
                 }
             }
         }
+        super::spots::add(self, &mut scene, top);
         scene
     }
 }
@@ -176,6 +177,8 @@ struct Joint {
     /// The bone everything hangs on, which some clips move to where the
     /// character is beside a partner or on a seat.
     places: bool,
+    /// Keeps its own size.
+    shaft: bool,
 }
 
 /// The other game's joints as a stand-in, and the bones of a character they
@@ -194,6 +197,14 @@ pub struct Retarget {
     waist: [[usize; 3]; 2],
     /// Keeps hands where they rest; none for a skeleton without arms.
     reach: Option<super::reach::Reach>,
+    /// What others hold on to.
+    spots: super::spots::Spots,
+}
+
+/// Soft parts, which are in the stand-in only for the spots that hang on
+/// them. Each body keeps its own.
+fn is_soft(name: &str) -> bool {
+    ["kokan", "siri", "bust"].iter().any(|b| name.contains(b))
 }
 
 impl Retarget {
@@ -205,20 +216,24 @@ impl Retarget {
         let finger = |name: &str| FINGERS.iter().any(|(f, ..)| name.starts_with(&format!("cf_j_{f}0")));
         let mut joints = Vec::new();
         for (from, node) in stand_in.nodes.iter().enumerate() {
-            let Some(to) = node
-                .name
-                .starts_with("cf_j_")
-                .then(|| scene.find(root, &node.name))
-                .flatten()
-            else {
-                continue;
-            };
             let above = node.parent.map_or("", |p| &stand_in.nodes[p].name);
+            // The man's own, which the games name apart.
+            let shaft = node.name.contains("_J_dan") || node.name.contains("_j_dan");
+            let name = match (shaft, game) {
+                (false, _) => node.name.clone(),
+                (true, Game::Koikatsu) => node.name.replace("cf_j_dan", "cm_J_dan"),
+                (true, Game::Aicomi) => node.name.replace("cm_J_dan", "cf_j_dan"),
+            };
+            if is_soft(&node.name) || !(shaft || node.name.starts_with("cf_j_")) {
+                continue;
+            }
+            let Some(to) = scene.find(root, &name) else { continue };
             joints.push(Joint {
                 from,
                 to,
                 turned: [finger(above), finger(&node.name)],
                 places: node.name == "cf_j_root",
+                shaft,
             });
         }
         let waist = ["cf_j_hips", "cf_j_waist01", "cf_j_waist02"];
@@ -233,6 +248,7 @@ impl Retarget {
         let own = own_paths(&stand_in, top, &Skeleton::of(scene, root));
         Some(Retarget {
             reach: super::reach::Reach::find(game, &stand_in, top, scene, root),
+            spots: super::spots::Spots::find(game, &stand_in, top, scene, root),
             game,
             skeleton: Skeleton::of(&stand_in, top),
             stand_in: stand_in.nodes,
@@ -266,6 +282,7 @@ impl Retarget {
             .iter()
             .filter(|j| written.contains(&j.from))
             .map(|j| j.to)
+            .chain(self.spots.moved(written))
             .collect()
     }
 
@@ -283,7 +300,9 @@ impl Retarget {
             if j.turned[1] {
                 to.rot *= HALF;
             }
-            to.scale = from.scale;
+            if !j.shaft {
+                to.scale = from.scale;
+            }
             if j.places {
                 to.pos = from.pos;
             }
@@ -294,6 +313,7 @@ impl Retarget {
         if let Some(reach) = self.reach.as_ref().filter(|r| r.moved(written)) {
             reach.apply(stand_in, scene);
         }
+        self.spots.carry(self.reach.as_ref(), stand_in, written, scene);
     }
 
     /// Places the hips so that the feet stand as in the clip's game.
@@ -388,7 +408,7 @@ const ELBOW: [(f32, [f32; 8]); 6] = [
 ];
 /// By the knee's bend: turn and place along Y and Z (mm) of `cf_d_kneeB`,
 /// then of `cf_d_kneeF`.
-const KNEE: [(f32, [f32; 6]); 3] = [
+pub(super) const KNEE: [(f32, [f32; 6]); 3] = [
     (0.0, [-1.25, -2.5, -27.5, -3.0, 1.5, 32.7]),
     (95.0, [22.5, 45.0, -75.0, 54.0, -27.0, 23.2]),
     (180.0, [43.75, 130.0, -32.5, 105.0, -44.0, 23.2]),
@@ -825,7 +845,7 @@ mod tests {
         let mut written = Vec::new();
         for (i, node) in koikatsu.nodes.iter_mut().enumerate() {
             // The hands hang free, or the arms would be bent anew.
-            if node.name.starts_with("cf_j_") {
+            if node.name.starts_with("cf_j_") && !is_soft(&node.name) {
                 let k = i as f32;
                 let turn = if node.name.contains("arm00") { 0.1 } else { 0.3 };
                 node.local.rot = Quat::from_euler(EulerRot::XYZ, turn * k.sin(), turn * k.cos(), 0.2 * (2.0 * k).sin());

@@ -19,6 +19,8 @@
 //! state               the state and its blend tree
 //! parameters          count, then name, id and default of each
 //! clips               count, then each clip's times, bindings and curves
+//! ties                what hands and feet hold on to, for a part of a
+//!                     position whose game says; left out otherwise
 //! ```
 //!
 //! The header is text by key, so that a list reads what it shows (the
@@ -28,6 +30,7 @@
 use crate::animations::{Timing, STATIC_SECONDS};
 use crate::dan_look::Part;
 use crate::motion::{self, Motion, Parameters};
+use crate::ties::Ties;
 use anyhow::{bail, Context, Result};
 use rk_unityfs::animation::{AnimationClip, AnimatorController, Parameter, Reader, State, Writer};
 use rk_unityfs::class;
@@ -186,6 +189,9 @@ pub struct Stored {
     state: State,
     parameters: Vec<Parameter>,
     clips: Vec<Arc<AnimationClip>>,
+    /// What hands and feet hold on to, on the own body and on the others',
+    /// who are counted as in [`Meta::others`].
+    pub ties: Option<Arc<Ties>>,
 }
 
 impl Stored {
@@ -251,6 +257,7 @@ impl Stored {
             state,
             parameters,
             clips,
+            ties: None,
         };
         let middling = Parameters {
             height: 0.5,
@@ -302,6 +309,9 @@ impl Stored {
         for clip in &self.clips {
             clip.write(&mut w);
         }
+        if let Some(ties) = &self.ties {
+            ties.write(&mut w);
+        }
         w.0
     }
 
@@ -338,11 +348,17 @@ impl Stored {
         for _ in 0..r.count(4)? {
             clips.push(Arc::new(AnimationClip::read_stored(&mut r)?));
         }
+        // Files of Renkatsu 0.4 end here.
+        let ties = match r.is_done() {
+            true => None,
+            false => Some(Arc::new(Ties::read_stored(&mut r)?)),
+        };
         Ok(Stored {
             meta,
             state,
             parameters,
             clips,
+            ties,
         })
     }
 
@@ -564,6 +580,35 @@ mod tests {
                 assert_eq!((x.as_ref(), wx), (y.as_ref(), wy));
             }
         }
+    }
+
+    #[test]
+    fn what_hands_hold_on_to_goes_along() {
+        use crate::ties::{Change, Hold, Moves};
+        let mut half = stored();
+        assert_eq!(Stored::from_bytes(&half.to_bytes()).unwrap().ties, None);
+        let mut ties = Ties::default();
+        ties.holds[1] = Hold {
+            who: 2,
+            spot: "k_f_spine03_00".into(),
+            place: 1.0,
+            turn: 0.5,
+            toward: "k_f_elbo_L_00".into(),
+            bend: 0.25,
+        };
+        let at = [1.0, 2.0, 3.0].map(|v| [glam::Vec3::splat(v), glam::Vec3::new(v, 0.0, -v)]);
+        for moves in [Moves::Spot(1), Moves::Toward(3), Moves::Bone("cf_j_hand_L".into())] {
+            ties.changes.push(Change {
+                moves,
+                who: 2,
+                slider: 4,
+                at,
+            });
+        }
+        half.ties = Some(Arc::new(ties));
+        let bytes = half.to_bytes();
+        assert_eq!(Stored::from_bytes(&bytes).unwrap().ties, half.ties);
+        assert!(Stored::from_bytes(&bytes[..bytes.len() - 9]).is_err());
     }
 
     #[test]

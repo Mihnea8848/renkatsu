@@ -156,6 +156,18 @@ pub struct Character {
     pub animator: usize,
     /// What animations are told about the body.
     pub parameters: crate::motion::Parameters,
+    /// The body's sliders, 0 to 1, in Koikatsu's order; wrist and hand,
+    /// which only AiComi has, come after them.
+    pub sliders: Vec<f32>,
+    /// What the animation has the character hold on to, on itself and on
+    /// others, set before a frame is posed.
+    pub held: Option<crate::ties::Held>,
+    /// The bones the last frame shifted for it, as they were.
+    shifted: Vec<(usize, crate::scene::Trs)>,
+    /// The last frame's hands were brought somewhere.
+    pulled: bool,
+    /// The spots others hold on to, while they are looked for.
+    asked: Vec<usize>,
     /// The pieces of clothing and what their states switch.
     pub clothes: crate::clothes_state::Rig,
     /// The heels Stiletto put on, when the worn shoes have some.
@@ -670,9 +682,7 @@ impl<'g> Builder<'g> {
 
     /// Class name of a script, from its MonoScript.
     fn script_class(&self, script: &rk_vfs::ObjRef) -> Option<String> {
-        let p = script.read().ok()?.get("m_Script")?.as_pptr()?;
-        let ms = self.game.assets.deref(&script.file, p)?.read().ok()?;
-        ms.get("m_ClassName")?.as_str().map(str::to_string)
+        script_class(&self.game.assets, script)
     }
 
     /// The head's eye look script (`EyeLookCalc`), set up at the pose the
@@ -1237,16 +1247,7 @@ impl<'g> Builder<'g> {
 
     /// The FullBodyBipedIK component of a prefab, its bones as scene nodes.
     fn read_fbbik(&self, inst: &crate::scene::Instance) -> Option<crate::fbbik::Settings> {
-        let (_, script) = inst
-            .scripts
-            .iter()
-            .find(|(_, s)| self.script_class(s).as_deref() == Some("FullBodyBipedIK"))?;
-        let obj = script.read().ok()?;
-        let node = |p: rk_unityfs::PPtr| {
-            let target = self.game.assets.deref(&script.file, p)?;
-            inst.transform_nodes.get(&target.key()).copied()
-        };
-        Some(crate::fbbik::read(&obj, &node))
+        read_fbbik(&self.game.assets, inst)
     }
 
     /// First value of a script field on the prefab, e.g. a `useColor01` flag.
@@ -3151,6 +3152,11 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
         top,
         animator: anim.root,
         parameters: crate::motion::Parameters::of(&card.body.shape_value_body),
+        sliders: card.body.shape_value_body.clone(),
+        held: None,
+        shifted: Vec::new(),
+        pulled: false,
+        asked: Vec::new(),
         clothes: rig,
         heels,
         ik,
@@ -3178,6 +3184,11 @@ impl Character {
             top,
             animator,
             parameters: Default::default(),
+            sliders: Vec::new(),
+            held: None,
+            shifted: Vec::new(),
+            pulled: false,
+            asked: Vec::new(),
             clothes: Default::default(),
             heels: None,
             ik: None,
@@ -3362,6 +3373,49 @@ impl Character {
         self.pose_frame_from(motion, None, edits, layer, states);
     }
 
+    /// Where bones are in a pose, by name, without posing the character:
+    /// for what others hold on to. `rest` is every bone as it was loaded and
+    /// `placed` where the character stands.
+    #[allow(clippy::too_many_arguments)]
+    pub fn spots(
+        &mut self,
+        names: &[&str],
+        rest: &[crate::scene::Trs],
+        placed: crate::scene::Trs,
+        motion: (&crate::motion::Bound, f32),
+        edits: &[(usize, crate::pose::BoneEdit)],
+        layer: Option<&crate::pose::Layer>,
+        states: &crate::clothes_state::States,
+    ) -> Vec<Option<crate::ties::Spot>> {
+        let was: Vec<_> = self.scene.nodes.iter().map(|n| n.local).collect();
+        let held = self.held.clone();
+        let (shifted, pulled, set) = (std::mem::take(&mut self.shifted), self.pulled, self.helpers_set);
+        for (node, rest) in self.scene.nodes.iter_mut().zip(rest) {
+            node.local = *rest;
+        }
+        self.scene.nodes[self.top].local = placed;
+        if let Some(held) = self.held.as_mut() {
+            held.still = true;
+        }
+        let find = |name: &&str| {
+            self.bones
+                .get(*name)
+                .copied()
+                .or_else(|| self.scene.find(self.top, name))
+        };
+        let nodes: Vec<Option<usize>> = names.iter().map(find).collect();
+        self.asked = nodes.iter().flatten().copied().collect();
+        self.pose_frame(Some(motion), edits, layer, states);
+        self.asked.clear();
+        let at = |node: Option<usize>| Some(crate::ties::placed(self.scene.world_of(node?)));
+        let out = nodes.into_iter().map(at).collect();
+        for (node, was) in self.scene.nodes.iter_mut().zip(was) {
+            node.local = was;
+        }
+        (self.held, self.shifted, self.pulled, self.helpers_set) = (held, shifted, pulled, set);
+        out
+    }
+
     /// As `pose_frame`, the motion blended from `from` before the hands,
     /// the edits, IK and the heels go on.
     pub fn pose_frame_from(
@@ -3373,7 +3427,10 @@ impl Character {
         states: &crate::clothes_state::States,
     ) {
         let ik = layer.filter(|l| l.ik_on);
-        if let (Some(rig), Some(_)) = (&self.ik_rig, ik) {
+        for (node, was) in self.shifted.drain(..) {
+            self.scene.nodes[node].local = was;
+        }
+        if let Some(rig) = self.ik_rig.as_ref().filter(|_| ik.is_some() || self.pulled) {
             rig.fix(&mut self.scene);
         }
         if let Some(heels) = &self.heels {
@@ -3382,6 +3439,9 @@ impl Character {
         if let Some(helpers) = self.helpers.as_ref().filter(|_| self.helpers_set) {
             helpers.release(&mut self.scene);
         }
+        let own = self.held.iter().flat_map(|h| h.own_spots());
+        let own = own.filter_map(|name| self.scene.find(self.top, name));
+        self.scene.wanted = own.chain(self.asked.iter().copied()).collect();
         crate::motion::apply_blended(&mut self.scene, motion, from);
         // The hand patterns over the animation's fingers, held at their
         // first frame: the clips are still to within 0.004, and the game's
@@ -3393,20 +3453,55 @@ impl Character {
                 }
             }
         }
+        let foreign = |m: Option<(&crate::motion::Bound, f32)>| m.is_some_and(|(m, _)| m.needs_helpers());
+        // Hands on somebody go where that body is, before what is posed by
+        // hand goes over them.
+        self.pulled = false;
+        if let Some(held) = self.held.as_ref().filter(|_| motion.is_some()) {
+            self.shifted = held.shift_bones(&mut self.scene, self.top, &self.sliders);
+            if let Some(rig) = self.ik_rig.as_mut() {
+                let pulls = held.pulls(&self.scene, self.top, self.animator, &self.sliders, foreign(motion));
+                rig.pull(&mut self.scene, &pulls);
+                self.pulled = true;
+            }
+        }
         crate::pose::apply(&mut self.scene, edits);
         // IK over the animation and FK, before the heels go on.
         if let (Some(rig), Some(layer)) = (self.ik_rig.as_mut(), ik) {
             rig.solve(&mut self.scene, self.top, layer);
         }
-        let foreign = |m: Option<(&crate::motion::Bound, f32)>| m.is_some_and(|(m, _)| m.needs_helpers());
         let follow = self.helpers.as_ref().is_some_and(|h| h.follow_edits());
         let by_hand = follow && (!edits.is_empty() || ik.is_some());
-        self.helpers_set = by_hand || foreign(motion) || from.is_some_and(|f| foreign(f.motion));
+        // Hands on another game's body are off the clip, and so are the
+        // bones between the joints.
+        let off = self.pulled && self.held.as_ref().is_some_and(|h| h.mixed);
+        self.helpers_set = by_hand || off || foreign(motion) || from.is_some_and(|f| foreign(f.motion));
         if let Some(helpers) = self.helpers.as_ref().filter(|_| self.helpers_set) {
             helpers.drive(&mut self.scene);
         }
         self.wear_heels(states);
     }
+}
+
+/// The name of a script's class.
+fn script_class(assets: &rk_vfs::Assets, script: &rk_vfs::ObjRef) -> Option<String> {
+    let p = script.read().ok()?.get("m_Script")?.as_pptr()?;
+    let ms = assets.deref(&script.file, p)?.read().ok()?;
+    ms.get("m_ClassName")?.as_str().map(str::to_string)
+}
+
+/// The FullBodyBipedIK component of a prefab, its bones as scene nodes.
+pub(crate) fn read_fbbik(assets: &rk_vfs::Assets, inst: &crate::scene::Instance) -> Option<crate::fbbik::Settings> {
+    let (_, script) = inst
+        .scripts
+        .iter()
+        .find(|(_, s)| script_class(assets, s).as_deref() == Some("FullBodyBipedIK"))?;
+    let obj = script.read().ok()?;
+    let node = |p: rk_unityfs::PPtr| {
+        let target = assets.deref(&script.file, p)?;
+        inst.transform_nodes.get(&target.key()).copied()
+    };
+    Some(crate::fbbik::read(&obj, &node))
 }
 
 /// A clothing item's `StateType`, as `ChaControl` reads it: a list without

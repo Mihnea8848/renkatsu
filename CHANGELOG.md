@@ -30,6 +30,10 @@ An animation made for several characters is now known by everyone in it, however
 
 Characters of different heights line up, whichever card they came from and however many there are: each animation says whose height counts, and two females together follow each other's. AiComi animations that place a character beside another or on a seat now do so on Koikatsu characters as well.
 
+Hands and feet that hold on to someone now stay on them, whatever body each has. In pairs and groups of three, hands that hung several centimetres away or sank in now rest where the animation means them to. Animations imported from now on carry this with them, so it works without the game installed; older ones find it while the game is there, or once they are imported again.
+
+Posing with IK works on AiComi characters too.
+
 ### Names in Properties
 
 Double-click the name at the top of Properties to rename the selected object, of any type, as in the Outliner.

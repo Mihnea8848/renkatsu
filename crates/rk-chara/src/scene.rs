@@ -437,6 +437,10 @@ pub struct Scene {
     /// The same nets when the GPU solver runs them: the renderer moves
     /// them and puts the vertices on them. Set by the physics.
     pub drape: Option<std::sync::Arc<crate::physics::drape::Live>>,
+    /// The spots somebody holds on to in the coming frame. A clip of another
+    /// game has only these put where they belong, for each has to be found
+    /// on the skin.
+    pub wanted: Vec<usize>,
 }
 
 /// Most capsules a skinned mesh is pushed out of; the shader holds a

@@ -23,6 +23,8 @@ pub mod profile;
 mod reach;
 pub mod rig;
 pub mod shape;
+mod spots;
+pub mod ties;
 mod wear;
 
 use anyhow::{anyhow, Context, Result};

@@ -52,6 +52,12 @@ const SHOULDER: [[f32; 25]; 6] = [
     [0.69, 0.12, -0.06, -0.39, 0.40, -0.02, -1.10, 0.34, 0.83, -0.09, -0.63, 0.10, -0.03, 0.96, -0.29, 15.19, 0.10, -0.03, 0.09, 1.03, -0.75, 0.06, 0.45, 0.62, -0.62],
 ];
 
+/// How `cf_d_kneeF` turns, in degrees, and where it goes with the bend.
+pub(super) fn knee_front(bend: f32) -> (f32, Vec3) {
+    let [y, z] = keyed(&KNEE_FRONT, bend);
+    (0.5 - 0.5 * bend, Vec3::new(0.0, y, z) * 1e-3)
+}
+
 /// Place of `cf_d_kneeF` along Y and Z by the bend.
 #[rustfmt::skip]
 const KNEE_FRONT: [(f32, [f32; 2]); 17] = [
@@ -289,10 +295,9 @@ fn drive_side(joints: &[Quat; READ.len()], rests: &[Trs; SET.len()]) -> [Trs; SE
     out[9].rot = y(ankle);
 
     let bend = degrees(knee, 0);
-    let half = 0.5 - 0.5 * bend;
-    let [py, pz] = keyed(&KNEE_FRONT, bend);
+    let (half, front) = knee_front(bend);
     out[10].rot = x(half);
-    out[10].pos = place([0.0, py, pz]);
+    out[10].pos = front;
     let [py, pz] = swung(keyed(&KNEE_BACK, bend), KNEE_BACK_ARM, half);
     out[11].rot = x(half);
     out[11].pos = place([0.0, py, pz]);
