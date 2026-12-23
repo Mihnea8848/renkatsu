@@ -33,6 +33,7 @@ use anyhow::{Context, Result};
 use eframe::egui_wgpu::{self, wgpu};
 use glam::{Mat4, Quat, Vec3};
 use rk_chara::bone_info::Part;
+use rk_chara::build::Finish;
 use rk_chara::clothes_state::{self as cs, States};
 use rk_chara::motion::{self, Bound, Motion};
 use rk_chara::pose::BoneEdit;
@@ -4268,11 +4269,11 @@ impl Live {
         }
     }
 
-    /// Reads the colour table of AiComi's maps the first time an ARP scene
-    /// shows a map.
+    /// Reads the colour table of AiComi's maps the first time a map is
+    /// shown with a tone curve on it or on somebody there.
     fn follow_ac_table(&mut self, scene: &Scene, jobs: &mut Jobs) {
-        let aicomi = |a: &Actor| a.chara.home == rk_chara::build::Home::Aicomi;
-        let wanted = scene.look == crate::scene::Look::Arp || self.actors.iter().any(aicomi);
+        let curve = |a: &Actor| a.chara.finish == Finish::ToneCurve;
+        let wanted = scene.look.pipeline().finish() == Finish::ToneCurve || self.actors.iter().any(curve);
         if self.ac_table.is_some() || !wanted || !self.map.shown {
             return;
         }
@@ -5219,7 +5220,7 @@ impl Live {
             ..self.map_look(scene)
         };
         let colors = own_colors(scene, self.filters.as_ref(), look, self.ac_table.clone().flatten());
-        let mut homes: Vec<(rk_chara::build::Home, Vec<usize>)> = Vec::new();
+        let mut finishes: Vec<(Finish, Vec<usize>)> = Vec::new();
         // The character lights besides the main one, as handed over.
         let mut others: Vec<ObjectId> = Vec::new();
         // The lamps: the lights that are not character lights and light
@@ -5233,9 +5234,9 @@ impl Live {
             if self.outline.as_ref().is_some_and(|o| o.objects.contains(&actor.id)) {
                 outlined.extend(from..draws.len());
             }
-            match homes.iter_mut().find(|(home, _)| *home == actor.chara.home) {
+            match finishes.iter_mut().find(|(finish, _)| *finish == actor.chara.finish) {
                 Some((_, theirs)) => theirs.extend(from..draws.len()),
-                None => homes.push((actor.chara.home, (from..draws.len()).collect())),
+                None => finishes.push((actor.chara.finish, (from..draws.len()).collect())),
             }
             // The character light of the character's light group; none
             // leaves it to the ambient light.
@@ -5265,9 +5266,9 @@ impl Live {
             env.draw_lamps.resize(from, u32::MAX);
             env.draw_lamps.resize(draws.len(), mask);
         }
-        env.own_colors = homes
+        env.own_colors = finishes
             .into_iter()
-            .filter_map(|(home, draws)| colors(home).map(|colors| rk_render::effects::OwnColors { draws, colors }))
+            .filter_map(|(finish, draws)| colors(finish).map(|colors| rk_render::effects::OwnColors { draws, colors }))
             .collect();
         // Selected map pieces and doors are outlined too: the map's objects
         // and the copies drawn for duplicates.
@@ -5572,24 +5573,24 @@ fn own_filter(
     }
 }
 
-/// The colours each game's characters keep in the scene's picture.
+/// The colours characters painted for a finish keep in the scene's picture.
 fn own_colors(
     scene: &Scene,
     filters: Option<&Filters>,
     map: MapLook,
     ac_table: Option<Arc<Image>>,
-) -> impl Fn(rk_chara::build::Home) -> Option<rk_render::effects::Colors> + use<> {
+) -> impl Fn(Finish) -> Option<rk_render::effects::Colors> + use<> {
     use rk_render::beautify::Beautify;
     let filter = own_filter(scene, filters, map.filter);
-    let finish = if map.shown {
+    let curve = if map.shown {
         Beautify::classroom(ac_table)
     } else {
         Beautify::maker()
     };
     let pipeline = scene.look.pipeline();
-    move |home| {
+    move |finish| {
         let filter = filter.as_ref().ok()?;
-        rk_render::effects::Colors::of(home, pipeline, filter.as_ref(), &finish)
+        rk_render::effects::Colors::kept(finish, pipeline, filter.as_ref(), &curve)
     }
 }
 
@@ -6296,19 +6297,18 @@ mod tests {
     }
 
     #[test]
-    fn characters_keep_their_own_games_colours() {
+    fn characters_keep_the_finish_they_are_painted_for() {
         use crate::scene::{Effect, Look};
-        use rk_chara::build::Home;
         use rk_render::effects::Colors;
         let filters: Filters = [(0, table("Lut_Amount")), (1, table("Lut_TimeSunset1"))].into();
         let mut scene = Scene::new();
-        let of = |scene: &Scene, home| own_colors(scene, Some(&filters), MapLook::default(), None)(home);
+        let of = |scene: &Scene, finish| own_colors(scene, Some(&filters), MapLook::default(), None)(finish);
         // Each pipeline's own characters take the picture's colours.
-        assert!(of(&scene, Home::Koikatsu).is_none());
-        assert!(matches!(of(&scene, Home::Aicomi), Some(Colors::Finish(_))));
+        assert!(of(&scene, Finish::Filter).is_none());
+        assert!(matches!(of(&scene, Finish::ToneCurve), Some(Colors::ToneCurve(_))));
         scene.look = Look::Arp;
-        assert!(of(&scene, Home::Aicomi).is_none());
-        match of(&scene, Home::Koikatsu) {
+        assert!(of(&scene, Finish::ToneCurve).is_none());
+        match of(&scene, Finish::Filter) {
             Some(Colors::Filter(c)) => assert_eq!(c.lut.name, "Lut_Amount"),
             other => panic!("{other:?}"),
         }
@@ -6328,14 +6328,14 @@ mod tests {
             };
         };
         pick(&mut scene, Some(1));
-        assert!(of(&scene, Home::Koikatsu).is_none());
+        assert!(of(&scene, Finish::Filter).is_none());
         scene.look = Look::Krp;
-        assert!(of(&scene, Home::Aicomi).is_none());
-        // Without a filter Koikatsu's characters have the picture's colours.
+        assert!(of(&scene, Finish::ToneCurve).is_none());
+        // Without a filter they have the picture's colours.
         pick(&mut scene, None);
         scene.look = Look::Arp;
         scene.get_mut(id).expect("there").visible = false;
-        assert!(of(&scene, Home::Koikatsu).is_none());
+        assert!(of(&scene, Finish::Filter).is_none());
     }
 
     #[test]

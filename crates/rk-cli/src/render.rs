@@ -290,22 +290,27 @@ pub(crate) fn arp_look(background: [f64; 4], in_map: bool) -> StudioEffects {
     }
 }
 
-/// The colours a lone character of `home` keeps in that look, on all its
-/// `draws`.
+/// The colours a lone character painted for `finish` keeps in that look, on
+/// all its `draws`.
 pub(crate) fn own_colors(
-    home: rk_chara::build::Home,
+    finish: rk_chara::build::Finish,
     pipeline: Pipeline,
     filter: Option<rk_render::effects::ColorFilter>,
     draws: usize,
 ) -> Vec<rk_render::effects::OwnColors> {
     use rk_render::effects::{Colors, OwnColors};
-    Colors::of(home, pipeline, filter.as_ref(), &rk_render::beautify::Beautify::maker())
-        .map(|colors| OwnColors {
-            draws: (0..draws).collect(),
-            colors,
-        })
-        .into_iter()
-        .collect()
+    Colors::kept(
+        finish,
+        pipeline,
+        filter.as_ref(),
+        &rk_render::beautify::Beautify::maker(),
+    )
+    .map(|colors| OwnColors {
+        draws: (0..draws).collect(),
+        colors,
+    })
+    .into_iter()
+    .collect()
 }
 
 /// A point written as `x,y,z`.
@@ -470,7 +475,7 @@ pub fn render(a: Args) -> Result<()> {
             Pipeline::Krp => studio_look(&game, background),
         }),
         own_colors: own_colors(
-            chara.home,
+            chara.finish,
             lit.pipeline,
             studio_look(&game, background).color,
             draws.len(),

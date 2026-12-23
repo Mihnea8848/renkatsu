@@ -459,7 +459,7 @@ pub fn render(a: &crate::render::Args) -> Result<()> {
             rk_render::Pipeline::Arp => crate::render::arp_look(background, false),
             rk_render::Pipeline::Krp => crate::render::studio_look(&rk_vfs::Game::open_user(&[])?, background),
         });
-        env.own_colors = crate::render::own_colors(chara.home, env.pipeline, None, draws.len());
+        env.own_colors = crate::render::own_colors(chara.finish, env.pipeline, None, draws.len());
     }
     let mut renderer = Renderer::new()?;
     let pixels = renderer.render(&draws, &camera, &env, a.width, a.height, background)?;

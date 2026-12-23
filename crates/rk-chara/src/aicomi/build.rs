@@ -325,7 +325,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     let mut character = Character::from_parts(scene, top, anim.root, bones, warnings);
     character.ik = ik;
     character.ik_rig = ik_rig;
-    character.home = crate::build::Home::Aicomi;
+    character.finish = crate::build::Finish::ToneCurve;
     character.clothes = rig;
     character.accessories = accessories;
     // `BodyShapeIdx`: Height and BustSize.

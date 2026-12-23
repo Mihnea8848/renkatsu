@@ -256,7 +256,7 @@ fn own_uniform(b: &Beautify, f: &Frame, own: &crate::effects::Own) -> Uniform {
             own: [1.0, c.exposure, c.blend.clamp(0.0, 1.0), 0.0],
             ..base
         },
-        Colors::Finish(c) => {
+        Colors::ToneCurve(c) => {
             let theirs = uniform(c, f.near, f.far, own.lut.is_some());
             Uniform {
                 params: [theirs.params[0], theirs.params[1], base.params[2], base.params[3]],

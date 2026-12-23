@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
+use rk_chara::build::Finish;
 use rk_chara::Image;
 use wgpu::util::DeviceExt;
 
@@ -753,38 +754,36 @@ struct FxUniform {
 
 const WGSL: &str = concat!(include_str!("look.wgsl"), include_str!("effects.wgsl"));
 
-/// How a game finishes its colours.
+/// A finish of the picture's colours with its settings.
 #[derive(Debug, Clone)]
 pub enum Colors {
-    /// CharaStudio's colour filter.
     Filter(ColorFilter),
-    /// The tone curve, colour table and saturation of AiComi's finish.
-    Finish(crate::beautify::Beautify),
+    ToneCurve(crate::beautify::Beautify),
 }
 
 impl Colors {
-    /// The colours a character of `home` keeps in a picture of `pipeline`:
-    /// `filter` as its scene has it, or AiComi's `finish`. `None` where the
-    /// picture's own are the character's.
-    pub fn of(
-        home: rk_chara::build::Home,
+    /// What a character painted for `finish` keeps in a picture of
+    /// `pipeline`: the scene's `filter`, or `curve`. `None` where the
+    /// picture has that finish itself.
+    pub fn kept(
+        finish: Finish,
         pipeline: crate::Pipeline,
         filter: Option<&ColorFilter>,
-        finish: &crate::beautify::Beautify,
+        curve: &crate::beautify::Beautify,
     ) -> Option<Self> {
-        use crate::Pipeline;
-        use rk_chara::build::Home;
-        match (home, pipeline) {
-            (Home::Koikatsu, Pipeline::Krp) | (Home::Aicomi, Pipeline::Arp) => None,
-            (Home::Koikatsu, _) => filter.cloned().map(Colors::Filter),
-            (Home::Aicomi, _) => Some(Colors::Finish(finish.clone())),
+        if finish == pipeline.finish() {
+            return None;
+        }
+        match finish {
+            Finish::Filter => filter.cloned().map(Colors::Filter),
+            Finish::ToneCurve => Some(Colors::ToneCurve(curve.clone())),
         }
     }
 
     pub(crate) fn lut(&self) -> Option<&Arc<Image>> {
         match self {
             Colors::Filter(c) => Some(&c.lut),
-            Colors::Finish(b) => b.lut.as_ref(),
+            Colors::ToneCurve(b) => b.lut.as_ref(),
         }
     }
 }
@@ -1412,7 +1411,7 @@ impl Gpu {
                 own: [1.0, c.exposure, c.blend.clamp(0.0, 1.0), 0.0],
                 ..base
             },
-            Colors::Finish(b) => {
+            Colors::ToneCurve(b) => {
                 let b = crate::beautify::uniform(b, f.near, f.far, own.lut.is_some());
                 FxUniform {
                     own_tone: b.tone,

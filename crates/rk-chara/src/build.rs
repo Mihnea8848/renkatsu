@@ -138,16 +138,20 @@ impl Default for BuildOptions {
     }
 }
 
-/// The game a character's card was made in, whose colours it keeps in every
-/// pipeline.
+/// How a picture's colours are finished once everything is drawn. A
+/// character's own are painted for one finish, which it keeps in the
+/// pipelines that have another.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Home {
-    Koikatsu,
-    Aicomi,
+pub enum Finish {
+    /// The colour filter of the scene.
+    Filter,
+    /// A tone curve, a colour table and a change of saturation.
+    ToneCurve,
 }
 
 pub struct Character {
-    pub home: Home,
+    /// The finish its colours are painted for.
+    pub finish: Finish,
     pub scene: Scene,
     /// Root node everything hangs from.
     pub top: usize,
@@ -3133,7 +3137,7 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
     };
     let look_patterns = [pattern("eyesLookPtn"), pattern("neckLookPtn")];
     Ok(Character {
-        home: Home::Koikatsu,
+        finish: Finish::Filter,
         strands: None,
         helpers: crate::aicomi::rig::Driven::find(&b.scene, anim.root),
         helpers_set: false,
@@ -3194,7 +3198,7 @@ impl Character {
             ik: None,
             ik_rig: None,
             gaze: None,
-            home: Home::Koikatsu,
+            finish: Finish::Filter,
             strands: None,
             helpers: None,
             helpers_set: false,

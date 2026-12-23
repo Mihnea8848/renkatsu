@@ -28,6 +28,7 @@ use bytemuck::{Pod, Zeroable};
 pub use effects::StudioEffects;
 use glam::{Mat4, Vec3};
 use material::{MaterialDesc, MaterialUniform};
+use rk_chara::build::Finish;
 use rk_chara::{Blend, DrawMesh, Image, ShadowCasting, Skinning, Stencil};
 use shadow::{ShadowSettings, CASCADES};
 use std::collections::HashMap;
@@ -374,6 +375,16 @@ pub enum Pipeline {
     Krp,
     /// ARP: AiComi's lighting, on Koikatsu's characters too.
     Arp,
+}
+
+impl Pipeline {
+    /// How its pictures are finished.
+    pub fn finish(self) -> Finish {
+        match self {
+            Pipeline::Krp => Finish::Filter,
+            Pipeline::Arp => Finish::ToneCurve,
+        }
+    }
 }
 
 /// Scene-wide shading settings. The defaults are the game's own.
