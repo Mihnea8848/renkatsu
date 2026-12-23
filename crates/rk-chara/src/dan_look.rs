@@ -148,6 +148,11 @@ const FILE_SE: usize = 35;
 /// The voice kinds of the position's first and second female, as
 /// `main,sub` (`numMainVoiceID`, `numSubVoiceID`); empty for none.
 const VOICE_IDS: usize = 50;
+/// The controller of the third who takes part, another female or another
+/// male, and the bundle it is in, which says which.
+const THIRD_CONTROLLER: usize = 64;
+const THIRD_BUNDLE: usize = 63;
+const THIRD_BASE: usize = 59;
 
 /// What an H mode (`HFlag.EMode`, the number of its `AnimationInfo`
 /// list) is called, as the voice lists' situations name them.
@@ -163,6 +168,8 @@ pub fn mode_label(mode: i32) -> &'static str {
         7 => "Two-girl intercourse",
         8 => "Two-partner service",
         9 => "Two-partner intercourse",
+        10 => "Special",
+        11 => "Group",
         _ => "Other",
     }
 }
@@ -199,26 +206,44 @@ impl Half {
     }
 }
 
-/// What one half of an H position knows of the pair, from the game's
-/// data alone: the controller that names its half (for CharaStudio's H
-/// entries the override's, which `AnimationInfo` lists), its partner's
-/// and whether it is the female's half. Two halves are a pair when each
-/// names the other.
+/// One part of an H position: the controller that names it (for
+/// CharaStudio's H entries the override's, which `AnimationInfo` lists)
+/// and whether it was made for a female's body.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Pairing {
-    pub position: String,
-    pub partner: String,
+pub struct Part {
+    pub controller: String,
     pub female: bool,
 }
 
+/// What one part of an H position knows of the others, from the game's
+/// data alone: its own controller, whether it is a female's, and every
+/// other part, however many. Parts are of one position when each names
+/// the other.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pairing {
+    pub position: String,
+    pub female: bool,
+    pub others: Vec<Part>,
+}
+
 impl Pairing {
-    /// Whether two halves are the two halves of one position.
+    /// Whether two parts are of one position.
     pub fn pairs_with(&self, other: &Pairing) -> bool {
-        self.female != other.female
-            && !self.position.is_empty()
-            && self.position.eq_ignore_ascii_case(&other.partner)
-            && other.position.eq_ignore_ascii_case(&self.partner)
+        let names = |a: &Pairing, b: &Pairing| {
+            let mut others = a.others.iter();
+            !b.position.is_empty() && others.any(|p| p.controller.eq_ignore_ascii_case(&b.position))
+        };
+        !self.position.eq_ignore_ascii_case(&other.position) && names(self, other) && names(other, self)
     }
+}
+
+/// Everyone who takes part in an H position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cast {
+    /// Its H mode ([`mode_label`]).
+    pub mode: i32,
+    /// The females' parts first, each as the game orders them.
+    pub parts: Vec<Part>,
 }
 
 /// What `Halves` keeps of one `AnimationInfo` row.
@@ -229,12 +254,19 @@ struct Row {
     voices: (i32, i32),
     oral: bool,
     lick_states: Vec<String>,
+    third: Option<Part>,
 }
 
 /// Each H position's halves by controller (lowercase), and the sound
-/// effect list it plays.
+/// effect list it plays; and who takes part in each position, also in
+/// those of AiComi.
 #[derive(Debug, Default, Clone)]
-pub struct Halves(HashMap<String, Half>);
+pub struct Halves {
+    halves: HashMap<String, Half>,
+    casts: Vec<Cast>,
+    /// The cast of each controller (lowercase).
+    cast_of: HashMap<String, usize>,
+}
 
 impl Halves {
     pub fn read(game: &Game) -> Halves {
@@ -255,6 +287,42 @@ impl Halves {
                 .iter()
                 .map(|(m, male, female, d)| (*m, male.as_str(), female.as_str(), *d)),
         )
+    }
+
+    /// As [`Halves::read`], with the parts of AiComi's positions, whose
+    /// lists take seconds to open the first time.
+    pub fn read_all(game: &Game) -> Halves {
+        let mut halves = Self::read(game);
+        for cast in crate::aicomi::animations::casts(game, crate::aicomi::shared().ok().as_deref()) {
+            halves.add_cast(cast.mode, cast.parts, false);
+        }
+        halves
+    }
+
+    /// Notes who takes part in a position; one with a single part has
+    /// nobody to find. A part that is in several positions keeps the
+    /// first, or the last with `replace`.
+    fn add_cast(&mut self, mode: i32, mut parts: Vec<Part>, replace: bool) {
+        parts.retain(|p| !p.controller.is_empty());
+        for part in &mut parts {
+            part.controller.make_ascii_lowercase();
+        }
+        parts.sort_by_key(|p| !p.female);
+        if parts.len() < 2 {
+            return;
+        }
+        let at = self.casts.len();
+        for part in &parts {
+            if replace || !self.cast_of.contains_key(&part.controller) {
+                self.cast_of.insert(part.controller.clone(), at);
+            }
+        }
+        self.casts.push(Cast { mode, parts });
+    }
+
+    /// Who takes part in the position a controller is a part of.
+    pub fn cast(&self, controller: &str) -> Option<&Cast> {
+        self.casts.get(*self.cast_of.get(&controller.to_ascii_lowercase())?)
     }
 
     /// From the tables as `text` gives them by name, and the positions
@@ -306,6 +374,12 @@ impl Halves {
                         _ => (-1, -1),
                     };
                     let (oral, lick_states) = oral(&cell(LOOK_AT));
+                    let third = cell(THIRD_CONTROLLER);
+                    let male = [THIRD_BUNDLE, THIRD_BASE].iter().any(|&i| cell(i).contains("/male/"));
+                    let third = (!third.is_empty()).then_some(Part {
+                        controller: third,
+                        female: !male,
+                    });
                     by_id.insert(
                         (mode, id),
                         Row {
@@ -315,11 +389,20 @@ impl Halves {
                             voices,
                             oral,
                             lick_states,
+                            third,
                         },
                     );
                 }
             }
         }
+        let mut out = Halves::default();
+        let pair = |male: &str, female: &str| {
+            let part = |c: &str, female| Part {
+                controller: c.to_owned(),
+                female,
+            };
+            vec![part(female, true), part(male, false)]
+        };
         let mut halves = HashMap::new();
         let mut put = |position: (i32, i32), listed: i32, male: &str, female: &str, row: &Row, replace: bool| {
             for (controller, is_female) in [(male, false), (female, true)] {
@@ -343,11 +426,16 @@ impl Halves {
         ids.sort_by_key(|(k, _)| **k);
         for (&position, row) in ids {
             put(position, position.1, &row.male, &row.female, row, true);
+            let mut parts = pair(&row.male, &row.female);
+            parts.extend(row.third.clone());
+            out.add_cast(position.0, parts, true);
         }
         for (i, (mode, male, female, donor)) in added.into_iter().enumerate() {
             if let Some(row) = by_id.get(&(mode, donor)) {
                 // The game's own rows win over an added position's.
                 put((mode, -1 - i as i32), donor, male, female, row, false);
+                out.add_cast(mode, pair(male, female), false);
+                out.add_cast(mode, pair(controller_of(male), controller_of(female)), false);
                 put(
                     (mode, -1 - i as i32),
                     donor,
@@ -358,55 +446,38 @@ impl Halves {
                 );
             }
         }
-        Halves(halves)
+        out.halves = halves;
+        out
     }
 
     /// Every half, by its controller (lowercase).
     pub fn iter(&self) -> impl Iterator<Item = (&String, &Half)> {
-        self.0.iter()
+        self.halves.iter()
     }
 
     /// The half of an H position a controller plays.
     pub fn of(&self, controller: &str) -> Option<&Half> {
-        self.0.get(&controller.to_ascii_lowercase())
+        self.halves.get(&controller.to_ascii_lowercase())
     }
 
-    /// Who plays the other half of the position a controller plays: the
-    /// partner's controller (lowercase), from the same `AnimationInfo`
-    /// row or the same AnimationLoader position.
-    pub fn partner(&self, controller: &str) -> Option<&str> {
-        let mine = self.of(controller)?;
-        // An added position's partner by the same kind of name.
-        let keyed = controller.contains('|');
-        let mut theirs: Vec<&String> = self
-            .0
-            .iter()
-            .filter(|(c, h)| h.position == mine.position && h.female != mine.female && c.contains('|') == keyed)
-            .map(|(c, _)| c)
-            .collect();
-        // One row names one partner; sorted so that a clash ends the same
-        // way every time.
-        theirs.sort();
-        theirs.first().map(|c| c.as_str())
-    }
-
-    /// What a half of an H position keeps to find its partner, for the
+    /// What a part of an H position keeps to find the others, for the
     /// position controller it plays.
     pub fn pairing(&self, controller: &str) -> Option<Pairing> {
-        let half = self.of(controller)?;
+        let position = controller.to_ascii_lowercase();
+        let parts = &self.cast(&position)?.parts;
         Some(Pairing {
-            position: controller.to_ascii_lowercase(),
-            partner: self.partner(controller)?.to_owned(),
-            female: half.female,
+            female: parts.iter().find(|p| p.controller == position)?.female,
+            others: parts.iter().filter(|p| p.controller != position).cloned().collect(),
+            position,
         })
     }
 
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.halves.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.halves.is_empty()
     }
 }
 
@@ -681,6 +752,45 @@ mod tests {
         assert!(halves.of("khh_f_05").unwrap().licks_in("m_out_loop"));
         assert!(!halves.of("khh_f_05").unwrap().licks_in("Idle"));
         assert!(!halves.of("khh_m_05").unwrap().licks_in("WLoop"), "his half");
+    }
+
+    #[test]
+    fn a_position_of_three_names_everyone_in_it() {
+        let row = |id: &str, male: &str, female: &str, third: [&str; 2]| {
+            let mut cells = vec![""; 90];
+            (cells[ID], cells[MALE_CONTROLLER], cells[FEMALE_CONTROLLER]) = (id, male, female);
+            [cells[THIRD_BUNDLE], cells[THIRD_CONTROLLER]] = third;
+            cells.join("\t")
+        };
+        let text = |file: &str| match file {
+            // The same three, the females the other way round.
+            "AnimationInfo_07" => [
+                row("0", "m_00", "F_00", ["h/anim/female/07.unity3d", "f_01"]),
+                row("1", "m_00", "f_01", ["h/anim/female/07.unity3d", "F_00"]),
+            ]
+            .join("\r\n"),
+            "AnimationInfo_08" => row("0", "m_08_a", "f_08", ["h/anim/male/08.unity3d", "m_08_b"]),
+            "AnimationInfo_05" => row("0", "", "f_05_a", ["h/anim/female/05.unity3d", "f_05_b"]),
+            "AnimationInfo_03" => row("0", "", "alone", ["", ""]),
+            _ => String::new(),
+        };
+        let halves = Halves::from_tables(text, []);
+        let of = |c: &str| halves.pairing(c).unwrap();
+        let everyone = |all: &[&str]| {
+            for a in all {
+                for b in all {
+                    assert_eq!(of(a).pairs_with(&of(b)), a != b, "{a} {b}");
+                }
+            }
+        };
+        everyone(&["m_00", "f_00", "f_01"]);
+        everyone(&["m_08_a", "m_08_b", "f_08"]);
+        everyone(&["f_05_a", "f_05_b"]);
+        assert!(!of("f_00").pairs_with(&of("m_08_a")));
+        assert!(!of("m_08_b").female && of("f_01").female && of("f_05_b").female);
+        assert_eq!(of("m_00").others.len(), 2);
+        assert_eq!(halves.cast("f_08").map(|c| (c.mode, c.parts.len())), Some((8, 3)));
+        assert!(halves.pairing("alone").is_none());
     }
 
     #[test]

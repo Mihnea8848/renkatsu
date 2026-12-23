@@ -87,11 +87,11 @@ pub struct Entry {
     pub timing: Option<Timing>,
     /// Its place in CharaStudio's list, for the ones that come from it.
     listed: Option<usize>,
-    /// For a half of an H position, how its partner is found.
+    /// For a part of an H position, how the others are found.
     pub half: Option<rk_chara::dan_look::Pairing>,
-    /// For a whole H position, listed once for the pair: her half and
-    /// his, as their own groups list them.
-    pub partner: Option<Box<[Entry; 2]>>,
+    /// For a whole H position, listed once for everyone in it: each part
+    /// as its own group lists it, the females' first.
+    pub cast: Vec<Entry>,
     /// For a whole H position, its H mode (`rk_chara::dan_look::mode_label`).
     pub mode: Option<i32>,
 }
@@ -109,12 +109,12 @@ impl Entry {
         }
     }
 
-    /// What importing it copies: the animation, or both halves of a
+    /// What importing it copies: the animation, or every part of a
     /// position, each under the group and category it is listed in.
     pub fn picks(&self) -> Vec<Pick> {
-        match &self.partner {
-            Some(halves) => halves.iter().map(Entry::pick).collect(),
-            None => vec![self.pick()],
+        match self.cast.is_empty() {
+            true => vec![self.pick()],
+            false => self.cast.iter().map(Entry::pick).collect(),
         }
     }
 
@@ -492,9 +492,9 @@ pub fn matching(entries: &[Entry], shown: &Shown, filter: usize, search: &str) -
 
 /// The entries of CharaStudio's list as read from what is installed, with
 /// the sources' names as they show. `only` keeps one source's. With the
-/// H positions' `halves`, each half knows its partner, and each position
-/// whose two halves are both listed is listed once more as a whole, in
-/// [`POSITIONS`] under her half's category.
+/// H positions' `halves`, each part knows the others, and each position
+/// with two or more of its parts listed is listed once more as a whole,
+/// in [`POSITIONS`] under its first part's category.
 pub fn listed(
     library: &Library,
     only: Option<&Source>,
@@ -528,25 +528,27 @@ pub fn listed(
             timing: e.timing,
             listed: Some(i),
             half: halves.filter(|_| e.h).and_then(|h| h.pairing(&e.position_controller())),
-            partner: None,
+            cast: Vec::new(),
             mode: None,
         }
     };
     let takes = |i: usize| only.is_none_or(|o| *o == library.entries[i].source);
     let mut out: Vec<Entry> = (0..library.entries.len()).filter(|&i| takes(i)).map(entry).collect();
     if let Some(halves) = halves {
-        for (her, his) in library.pairs(halves) {
-            if takes(her) && takes(his) {
-                let mode = halves
-                    .of(&library.entries[her].position_controller())
-                    .map(|h| h.position.0);
-                out.push(Entry {
-                    group: POSITIONS.to_owned(),
-                    partner: Some(Box::new([entry(her), entry(his)])),
-                    mode,
-                    ..entry(her)
-                });
+        for parts in library.positions(halves) {
+            if !parts.iter().all(|&i| takes(i)) {
+                continue;
             }
+            let first = parts[0];
+            let mode = halves
+                .cast(&library.entries[first].position_controller())
+                .map(|c| c.mode);
+            out.push(Entry {
+                group: POSITIONS.to_owned(),
+                cast: parts.into_iter().map(entry).collect(),
+                mode,
+                ..entry(first)
+            });
         }
     }
     out
@@ -577,7 +579,7 @@ pub fn package_files(dir: &Path, id: &str, name: &str) -> Vec<Entry> {
             half: file.meta.pairing(),
             from: From::File(file.path),
             listed: None,
-            partner: None,
+            cast: Vec::new(),
             mode: None,
         })
         .collect()
@@ -684,7 +686,7 @@ fn list_all(
         let info = rk_vfs::index::mod_info(file);
         Source::Mod(info.map_or_else(String::new, |m| if m.name.trim().is_empty() { m.guid } else { m.name }))
     });
-    let halves = rk_chara::dan_look::Halves::read(game);
+    let halves = rk_chara::dan_look::Halves::read_all(game);
     let mut entries = listed(&library, only.as_ref(), &name_of, Some(&halves));
     if only.is_none() {
         for (id, name, dir) in packages {
@@ -1470,7 +1472,7 @@ fn list_pane(ui: &mut Ui, k: &Look, w: &mut Importer, area: Rect, reading: bool,
                     glyph(p, k, mark.center(), icon::CHECK, 10.0, color);
                 }
                 let fixed = entry.timing.map(|timing| timing.is_static());
-                let g = if entry.partner.is_some() {
+                let g = if !entry.cast.is_empty() {
                     icon::USERS
                 } else if fixed == Some(true) {
                     crate::kinds::Kind::Pose.glyph()
@@ -1649,7 +1651,7 @@ mod tests {
             listed: None,
             h: false,
             half: None,
-            partner: None,
+            cast: Vec::new(),
             mode: None,
         }
     }
@@ -1985,7 +1987,10 @@ mod tests {
             controllers,
             [("khh_f_base", "khh_f_00>khh_f_60"), ("khh_m_base", "khh_m_00>khh_m_60")]
         );
-        assert!(picks[1].half.as_ref().is_some_and(|h| !h.female && h.partner == female));
+        assert!(picks[1]
+            .half
+            .as_ref()
+            .is_some_and(|h| !h.female && h.others.len() == 1 && h.others[0].controller == female));
         // Under the H scenes' row, beside the halves' own groups.
         let mut unfolded = HashSet::new();
         unfolded.insert("group h scenes".to_owned());

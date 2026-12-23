@@ -2289,6 +2289,28 @@ impl Scene {
                 .count()
     }
 
+    /// The character the ones snapped together with `id` hang from:
+    /// itself, when it is snapped onto nobody.
+    pub fn bond(&self, id: ObjectId) -> ObjectId {
+        let character = |id: ObjectId| self.get(id).filter(|o| o.kind() == Kind::Character);
+        let mut at = id;
+        // No longer than there are objects, should a file hold a circle.
+        for _ in 0..self.objects.len() {
+            let onto = character(at).filter(|o| o.bone.is_none()).and_then(|o| o.parent);
+            match onto.filter(|&p| character(p).is_some()) {
+                Some(parent) => at = parent,
+                None => break,
+            }
+        }
+        at
+    }
+
+    /// Whether two characters are snapped together, straight or through
+    /// others, however many are.
+    pub fn bound(&self, a: ObjectId, b: ObjectId) -> bool {
+        a != b && self.bond(a) == self.bond(b)
+    }
+
     /// Whether an object may be moved to a place: the target must exist,
     /// and nothing can go inside itself.
     pub fn can_place(&self, id: ObjectId, place: Place) -> bool {

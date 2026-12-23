@@ -2002,11 +2002,9 @@ impl Live {
             None if actor.playing.is_some() => bp::Mode::ALL.to_vec(),
             None => return None,
         };
-        let parent = |id: ObjectId| scene.get(id).and_then(|o| o.parent);
-        let snapped = |a: ObjectId, b: ObjectId| parent(a) == Some(b) || parent(b) == Some(a);
         let mut places = Vec::new();
         for (i, other) in self.actors.iter().enumerate() {
-            if i == at || (wanted.is_none() && !snapped(actor.id, other.id)) {
+            if i == at || (wanted.is_none() && !scene.bound(actor.id, other.id)) {
                 continue;
             }
             let names = bp::bones_by_name(&other.chara.scene, other.chara.top);
@@ -2536,6 +2534,7 @@ pub struct Live {
     /// config in the game folder, read with the H positions.
     body_options: rk_chara::body_collision::BodyOptions,
     h_library: Option<std::sync::Arc<rk_chara::animations::Library>>,
+    whole_library: Option<std::sync::Arc<rk_chara::animations::Library>>,
     /// The halves of the positions AnimationLoader takes her shoes off
     /// for, read once a card plays.
     foot_jobs: Option<std::sync::Arc<rk_chara::foot_job::FootJobs>>,
@@ -2643,6 +2642,7 @@ impl Live {
             dan_aims: None,
             body_options: Default::default(),
             h_library: None,
+            whole_library: None,
             foot_jobs: None,
             h_positions: Default::default(),
             h_halves: Default::default(),
@@ -3372,6 +3372,13 @@ impl Live {
     pub fn h_library(&mut self, game: &rk_vfs::Game) -> std::sync::Arc<rk_chara::animations::Library> {
         self.h_library
             .get_or_insert_with(|| std::sync::Arc::new(rk_chara::animations::Library::of_koikatsu(game)))
+            .clone()
+    }
+
+    /// Everything installed, AiComi's animations too, read once.
+    pub fn whole_library(&mut self, game: &rk_vfs::Game) -> std::sync::Arc<rk_chara::animations::Library> {
+        self.whole_library
+            .get_or_insert_with(|| std::sync::Arc::new(rk_chara::animations::Library::read(game)))
             .clone()
     }
 

@@ -109,14 +109,14 @@ impl Item {
     }
 }
 
-/// Whether two of the project's animations are the two halves of one H
-/// position, the one a female character plays and the one a male
-/// character plays, in the same state.
+/// Whether two of the project's animations are two parts of one H
+/// position, played by two characters together, in the same state.
 ///
 /// This goes by the game's data alone, which each file keeps (see
 /// [`Meta::pairing`]): the H scenes' `AnimationInfo` rows name the
 /// female's and the male's controller of each position, and
-/// AnimationLoader's manifests the two of each position they add. Names
+/// AnimationLoader's manifests the two of each position they add, and
+/// AiComi's lists everyone in each of its own. Names
 /// are never compared: the H scenes' lists name a dozen different
 /// positions' entries alike. Files of Renkatsu 0.4.0 and before carry no
 /// pairing; [`Shelf::resolve`] works it out for them from what is
@@ -184,20 +184,21 @@ impl Shelf {
                 .or_else(|| halves.of(&meta.controller).map(|_| meta.controller.clone()));
             if let Some(pairing) = controller.and_then(|c| halves.pairing(&c)) {
                 meta.position = pairing.position;
-                meta.partner = pairing.partner;
                 meta.female = pairing.female;
+                meta.others = pairing.others;
             }
         }
     }
 
-    /// The project's file that plays the other half of an H position: the
-    /// one in the same folder first.
-    pub fn partner(&self, item: &Item) -> Option<&Item> {
+    /// The project's file that plays another part of the H position
+    /// `item` is a part of: the one in the same folder first.
+    pub fn part(&self, item: &Item, part: &rk_chara::dan_look::Part) -> Option<&Item> {
         let mine = item.meta.as_ref()?;
-        let mut theirs = self
-            .items
-            .iter()
-            .filter(|i| i.meta.as_ref().is_some_and(|m| same_h_animation(mine, m)));
+        let mut theirs = self.items.iter().filter(|i| {
+            i.meta
+                .as_ref()
+                .is_some_and(|m| m.position.eq_ignore_ascii_case(&part.controller) && same_h_animation(mine, m))
+        });
         let first = theirs.clone().find(|i| i.folder() == item.folder());
         first.or_else(|| theirs.next())
     }
@@ -281,7 +282,7 @@ pub struct Pick {
     /// `None` keeps what the animation file says itself.
     pub h: Option<bool>,
     pub from: From,
-    /// For a half of an H position, how its partner is found; `None`
+    /// For a part of an H position, how the others are found; `None`
     /// keeps what the file says.
     pub half: Option<rk_chara::dan_look::Pairing>,
 }
@@ -327,8 +328,8 @@ fn stored(game: Option<&rk_vfs::Game>, pick: &Pick) -> Result<Stored> {
     }
     if let Some(half) = &pick.half {
         stored.meta.position = half.position.clone();
-        stored.meta.partner = half.partner.clone();
         stored.meta.female = half.female;
+        stored.meta.others = half.others.clone();
     }
     Ok(stored)
 }
@@ -460,7 +461,10 @@ mod tests {
             state: state.to_owned(),
             h: true,
             position: position.to_owned(),
-            partner: partner.to_owned(),
+            others: vec![rk_chara::dan_look::Part {
+                controller: partner.to_owned(),
+                female: !female,
+            }],
             female,
             ..Default::default()
         }
@@ -523,9 +527,13 @@ mod tests {
             items: vec![old("Hers", "al_f"), old("His", "AL_M"), old("Base", "khh_f_base")],
             filter: 0,
         };
-        assert!(shelf.partner(&shelf.items[0]).is_none(), "the files do not say");
+        let him = rk_chara::dan_look::Part {
+            controller: "al_m".to_owned(),
+            female: false,
+        };
+        assert!(shelf.part(&shelf.items[0], &him).is_none(), "the files do not say");
         shelf.resolve(&halves, None);
-        let his = shelf.partner(&shelf.items[0]).map(|i| i.name.as_str());
+        let his = shelf.part(&shelf.items[0], &him).map(|i| i.name.as_str());
         assert_eq!(his, Some("His"));
         assert!(shelf.items[0].meta.as_ref().unwrap().female);
         // A base controller a whole category shares names no half without

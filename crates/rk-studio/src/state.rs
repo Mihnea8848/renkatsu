@@ -1159,11 +1159,17 @@ impl State {
         }
     }
 
-    /// Snaps a character onto another, as an H animation wants the pair.
-    /// The cards of the two that play the halves of one H animation over
-    /// the same time become groups, one position each: one step of the
-    /// history with the snap.
+    /// Snaps a character onto another, as an H animation wants them.
+    /// The cards of those snapped together that play the parts of one H
+    /// animation over the same time become groups, one position each: one
+    /// step of the history with the snap.
     pub fn snap(&mut self, id: ObjectId, to: ObjectId) {
+        self.snap_along(id, to);
+        self.doc.end_gesture();
+    }
+
+    /// As [`State::snap`], within the step of the history that is open.
+    pub fn snap_along(&mut self, id: ObjectId, to: ObjectId) {
         let mut sequence = self.doc.scene().sequence.clone();
         if crate::timeline::cards::group_halves(self, &mut sequence, id, to) {
             self.doc.edit_sequence(sequence, true);
@@ -1171,7 +1177,6 @@ impl State {
         if self.doc.snap(id, to) {
             self.folded.remove(&to);
         }
-        self.doc.end_gesture();
     }
 
     /// Drops each selected object straight down onto the first surface
@@ -3427,7 +3432,7 @@ mod tests {
 
     #[test]
     fn a_dropped_half_of_a_position_gives_the_partner_the_other_half() {
-        use crate::pair_drop::{dropped, finish, Place};
+        use crate::pair_drop::{dropped, picked, Place};
         let home = scratch("pair");
         let mut st = editor(&home);
         let mut cards = Vec::new();
@@ -3447,7 +3452,12 @@ mod tests {
             let mut half = rk_chara::animation_file::sample(file, 2.0, true);
             half.meta.h = true;
             half.meta.state = "WLoop".into();
-            (half.meta.position, half.meta.partner, half.meta.female) = (position.into(), partner.into(), female);
+            half.meta.position = position.into();
+            half.meta.female = female;
+            half.meta.others = vec![rk_chara::dan_look::Part {
+                controller: partner.into(),
+                female: !female,
+            }];
             half.write(&home.join(format!("{file}.rkanim"))).unwrap();
             st.import_animation_file(&home.join(format!("{file}.rkanim")));
         }
@@ -3484,13 +3494,7 @@ mod tests {
         assert_eq!(pending.candidates, [ben, carl]);
         assert_eq!(played(&st, anna), None);
         let folder = st.doc.scene().get(anna).unwrap().parent;
-        finish(
-            &mut st,
-            pending.target,
-            pending.place,
-            pending.mine,
-            Some((carl, pending.theirs)),
-        );
+        picked(&mut st, pending, carl);
         let (hers, group) = played(&st, anna).unwrap();
         let (his, his_group) = played(&st, carl).unwrap();
         assert_eq!((hers.as_str(), his.as_str()), (female, "Animations/Insertion M.rkanim"));
@@ -3534,6 +3538,210 @@ mod tests {
             (female, None)
         );
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A project with a character of each name, those of `men` men, and a
+    /// file for each part of the positions, given as their controllers:
+    /// `f_` is a female's.
+    fn cast_of(home: &Path, names: &[&str], men: &[&str], positions: &[&[&str]]) -> (State, Vec<ObjectId>) {
+        let mut st = editor(home);
+        let mut cards = Vec::new();
+        for name in names {
+            std::fs::write(home.join(format!("{name}.png")), b"card").unwrap();
+            cards.push(st.project.import_card(&home.join(format!("{name}.png")), name).unwrap());
+        }
+        st.project.save().unwrap();
+        st.refresh_content();
+        for parts in positions {
+            let part = |c: &str| rk_chara::dan_look::Part {
+                controller: c.to_owned(),
+                female: c.starts_with("f_"),
+            };
+            for own in *parts {
+                let mut file = rk_chara::animation_file::sample(own, 2.0, true);
+                file.meta.h = true;
+                file.meta.state = "WLoop".into();
+                file.meta.position = (*own).to_owned();
+                file.meta.female = own.starts_with("f_");
+                file.meta.others = parts.iter().filter(|c| c != &own).map(|c| part(c)).collect();
+                file.write(&home.join(format!("{own}.rkanim"))).unwrap();
+                st.import_animation_file(&home.join(format!("{own}.rkanim")));
+            }
+        }
+        for card in &cards {
+            st.run(Command::AddCard(PathBuf::from(card)));
+        }
+        for c in &mut st.library.characters {
+            c.male = men.contains(&c.name.as_str());
+        }
+        let id = |name: &&str| st.doc.scene().objects().iter().find(|o| o.name == **name).unwrap().id;
+        let ids = names.iter().map(id).collect();
+        (st, ids)
+    }
+
+    /// What each plays, by its file's name, and whether it is one group.
+    fn plays(st: &State, who: &[ObjectId]) -> (Vec<String>, bool) {
+        let sequence = &st.doc.scene().sequence;
+        let cards: Vec<_> = who.iter().map(|&o| sequence.cards(o).first()).collect();
+        let name = |c: &Option<&crate::sequence::Card>| {
+            let file = c.and_then(|c| c.clip.file.clone()).unwrap_or_default();
+            file.trim_start_matches("Animations/")
+                .trim_end_matches(".rkanim")
+                .to_owned()
+        };
+        let groups: Vec<Option<u32>> = cards.iter().flatten().map(|c| c.group).collect();
+        let one = groups.iter().all(|g| g.is_some() && *g == groups[0]);
+        (cards.iter().map(name).collect(), one)
+    }
+
+    #[test]
+    fn a_dropped_part_casts_everyone_in_the_position() {
+        use crate::pair_drop::{dropped, picked, Place};
+        let home = scratch("cast");
+        let positions: &[&[&str]] = &[&["f_3a", "f_3b", "m_3"], &["f_2a", "f_2b"]];
+        let (mut st, ids) = cast_of(&home, &["anna", "beth", "cleo", "dan"], &["dan"], positions);
+        let [anna, beth, cleo, dan] = ids[..] else { panic!() };
+        let put = |st: &mut State, who: ObjectId, file: &str| {
+            let rel = format!("Animations/{file}.rkanim");
+            let (place, at) = (Place::Playhead(0.0), egui::Pos2::ZERO);
+            dropped(st, who, &rel, place, at, false, false)
+        };
+
+        // Her part of three on Anna: the only man takes his, and a list
+        // asks which of the other two women takes the second.
+        assert_eq!(put(&mut st, anna, "f_3b"), None);
+        let pending = st.pair_pick.take().expect("a list asks who");
+        assert_eq!(pending.candidates, [beth, cleo]);
+        assert_eq!(pending.casting.given.len(), 1);
+        picked(&mut st, pending, cleo).unwrap();
+        let (played, one) = plays(&st, &[anna, cleo, dan]);
+        assert_eq!(played, ["f_3b", "f_3a", "m_3"]);
+        assert!(one, "one group");
+        let scene = st.doc.scene();
+        assert!(scene.bound(anna, dan) && scene.bound(cleo, dan) && scene.bound(anna, cleo));
+        assert!(!scene.bound(beth, dan));
+        assert!(plays(&st, &[beth]).0[0].is_empty());
+
+        // The man's part on a woman gives her one of hers, and those who
+        // are together already are not asked for.
+        put(&mut st, cleo, "m_3").unwrap();
+        assert!(st.pair_pick.is_none());
+        assert_eq!(plays(&st, &[anna, cleo, dan]).0, ["f_3b", "f_3a", "m_3"]);
+
+        // Two women's position: the one who is bound to her takes the
+        // other part.
+        put(&mut st, anna, "f_2a").unwrap();
+        assert_eq!(plays(&st, &[anna, cleo]), (vec!["f_2a".into(), "f_2b".into()], true));
+
+        // One step of the history takes a cast of three back.
+        for _ in 0..3 {
+            st.doc.undo();
+        }
+        assert_eq!(plays(&st, &[anna, cleo, dan]).0, ["", "", ""]);
+        assert!(!st.doc.scene().bound(anna, dan) && !st.doc.scene().bound(cleo, dan));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_part_nobody_can_play_stays_empty_and_snapping_groups_everyone() {
+        use crate::pair_drop::{dropped, Place};
+        let home = scratch("cast-few");
+        let positions: &[&[&str]] = &[&["f_1", "f_2", "f_3", "f_4", "m_1"]];
+        let (mut st, ids) = cast_of(&home, &["anna", "beth", "dan"], &["dan"], positions);
+        let [anna, beth, dan] = ids[..] else { panic!() };
+        let put = |st: &mut State, who: ObjectId, file: &str, alone: bool| {
+            let rel = format!("Animations/{file}.rkanim");
+            let (place, at) = (Place::Playhead(0.0), egui::Pos2::ZERO);
+            dropped(st, who, &rel, place, at, alone, false).unwrap();
+        };
+        // Two women for four parts: each gets one, without asking.
+        put(&mut st, dan, "m_1", false);
+        assert!(st.pair_pick.is_none());
+        assert_eq!(
+            plays(&st, &[anna, beth, dan]),
+            (vec!["f_1".into(), "f_2".into(), "m_1".into()], true)
+        );
+        st.doc.undo();
+
+        // Each part put on by hand, then snapped one by one: one group.
+        put(&mut st, dan, "m_1", true);
+        put(&mut st, anna, "f_3", true);
+        put(&mut st, beth, "f_2", true);
+        assert!(!plays(&st, &[anna, beth, dan]).1);
+        st.snap(anna, dan);
+        st.snap(beth, dan);
+        assert_eq!(
+            plays(&st, &[anna, beth, dan]),
+            (vec!["f_3".into(), "f_2".into(), "m_1".into()], true)
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// With the games: one part of a position in the project is enough,
+    /// the others' are copied in from what is installed, of either game
+    /// and for two, three and five.
+    #[test]
+    fn a_dropped_part_brings_the_others_from_what_is_installed() {
+        use crate::pair_drop::{dropped, Place};
+        let home = scratch("cast-real");
+        let names = ["anna", "beth", "cleo", "dora", "dan", "eric"];
+        let (mut st, ids) = cast_of(&home, &names, &["dan", "eric"], &[]);
+        // The content opens at once, not in the background.
+        st.scripted = true;
+        let Some(game) = st.content() else {
+            eprintln!("skipped: no game");
+            return;
+        };
+        let library = rk_chara::animations::Library::read(&game);
+        let halves = rk_chara::dan_look::Halves::read_all(&game);
+        let entries = crate::anim_import::listed(&library, None, &|s| s.label().to_owned(), Some(&halves));
+        let of_aicomi = |e: &crate::anim_import::Entry| e.source == rk_chara::animations::Source::Aicomi;
+        let mut seen = std::collections::BTreeSet::new();
+        for whole in entries.iter().filter(|e| !e.cast.is_empty()) {
+            let women = whole.cast.iter().filter(|p| p.half.as_ref().is_some_and(|h| h.female));
+            let kind = (of_aicomi(whole), women.count(), whole.cast.len());
+            if !seen.insert(kind) {
+                continue;
+            }
+            // The first woman's part alone, on Anna.
+            st.import_animations(&[whole.cast[0].pick()], false);
+            // The import lists the cards again, which these are none of.
+            for c in &mut st.library.characters {
+                c.male = ["dan", "eric"].contains(&c.name.as_str());
+            }
+            let rel = st.asset.clone().unwrap().to_string_lossy().into_owned();
+            let (place, at) = (Place::Playhead(0.0), egui::Pos2::ZERO);
+            dropped(&mut st, ids[0], &rel, place, at, false, false);
+            // Whoever is asked for, the first will do.
+            while let Some(pending) = st.pair_pick.take() {
+                let who = pending.candidates[0];
+                crate::pair_drop::picked(&mut st, pending, who);
+            }
+            let sequence = &st.doc.scene().sequence;
+            let group = sequence.cards(ids[0])[0].group;
+            let log = &st.log.lines;
+            assert!(
+                group.is_some(),
+                "{kind:?} {}: a group; {:?}",
+                whole.category,
+                log.last()
+            );
+            let together = ids
+                .iter()
+                .filter(|&&o| sequence.cards(o).first().is_some_and(|c| c.group == group));
+            assert_eq!(together.count(), whole.cast.len(), "{kind:?} {}", whole.category);
+            eprintln!("{kind:?} {} {}", whole.category, whole.name);
+            st.doc.undo();
+        }
+        let _ = std::fs::remove_dir_all(&home);
+        for aicomi in [false, true] {
+            if seen.iter().any(|k| k.0 == aicomi) {
+                assert!(
+                    seen.contains(&(aicomi, 2, 3)) && seen.contains(&(aicomi, 1, 3)),
+                    "{seen:?}"
+                );
+            }
+        }
     }
 
     #[test]

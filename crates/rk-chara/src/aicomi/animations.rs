@@ -9,6 +9,7 @@
 
 use super::lists::Mp;
 use crate::animations::{Entry, Library, Source};
+use crate::dan_look::{Cast, Part as CastPart};
 use anyhow::{bail, Result};
 use rk_unityfs::animation::AnimatorController;
 use rk_unityfs::class;
@@ -321,6 +322,39 @@ pub fn add(game: &Game, install: Option<&super::Install>, library: &mut Library)
     library.entries.extend(entries);
 }
 
+/// Who takes part in each H position of AiComi's lists, by the controller
+/// of each part ([`Entry::position_controller`]).
+pub fn casts(game: &Game, install: Option<&super::Install>) -> Vec<Cast> {
+    let mut listed = Listed::default();
+    if let Some(install) = install {
+        listed.read(&install.game, "");
+    }
+    listed.read(game, PREFIX);
+    let positions = listed.positions.into_values();
+    positions
+        .map(|p| Cast {
+            // Told by Koikatsu's modes, which these add to.
+            mode: match p.mode {
+                3 => 10,
+                4 => 5,
+                5 => 7,
+                6 => 9,
+                7 => 11,
+                same => same,
+            },
+            parts: p
+                .parts
+                .into_iter()
+                .filter(|o| !o.own[0].is_empty())
+                .map(|o| CastPart {
+                    female: o.female(),
+                    controller: o.own[1].clone(),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
 /// The lists, as read from one content after the other: a later row of the
 /// same animation or position takes the place of an earlier one.
 #[derive(Default)]
@@ -487,14 +521,11 @@ impl Listed {
                 if part.own[0].is_empty() || !seen.insert(part.own.clone()) {
                     continue;
                 }
-                let female = !part.own[0].contains("/male/");
+                let female = part.female();
                 let (Some(group), Some(base)) = (Group::of_mode(p.mode, female), part.base_of(p.mode, female)) else {
                     continue;
                 };
-                let several = p
-                    .parts
-                    .iter()
-                    .filter(|o| !o.own[0].is_empty() && female != o.own[0].contains("/male/"));
+                let several = p.parts.iter().filter(|o| !o.own[0].is_empty() && female == o.female());
                 let label = match (several.count() > 1, part.which()) {
                     (true, Some(n)) => format!("{label} {n}"),
                     _ => label.clone(),
@@ -529,6 +560,10 @@ impl Listed {
 }
 
 impl Part {
+    fn female(&self) -> bool {
+        !self.own[0].contains("/male/")
+    }
+
     /// The controller with this part's states: the one the list names, else
     /// the one its mode's positions share.
     fn base_of(&self, mode: i32, female: bool) -> Option<[String; 2]> {
@@ -1020,6 +1055,35 @@ mod tests {
         let game = Game::of_bundles(&[]);
         let mut library = Library::default();
         add(&game, Some(&install), &mut library);
+        // Everyone in a position finds everyone else, up to five.
+        let halves = crate::dan_look::Halves::read_all(&game);
+        let mut sizes: BTreeMap<usize, usize> = BTreeMap::new();
+        for parts in library.positions(&halves) {
+            *sizes.entry(parts.len()).or_default() += 1;
+            for &i in &parts {
+                let mut others = library.partners_of(&halves, i);
+                others.push(i);
+                others.sort_unstable();
+                let mut all = parts.clone();
+                all.sort_unstable();
+                let of = |i: usize| (&library.entries[i].name, &library.entries[i].override_controller);
+                assert_eq!(others, all, "{:?}", of(i));
+            }
+        }
+        eprintln!("positions, state by state, by how many take part: {sizes:?}");
+        let alone = library.entries.iter().enumerate().filter(|(_, e)| e.h);
+        let alone: Vec<_> = alone
+            .filter(|(i, _)| library.partners_of(&halves, *i).is_empty())
+            .map(|(_, e)| {
+                (
+                    library.group_name(e.group),
+                    library.category_label(e.group, e.category),
+                    e.state.clone(),
+                )
+            })
+            .collect();
+        eprintln!("{} play alone: {:?}", alone.len(), &alone[..alone.len().min(40)]);
+        assert!(sizes.contains_key(&2) && sizes.contains_key(&3) && sizes.contains_key(&5));
         assert!(library.entries.len() > 5000, "{}", library.entries.len());
         let foreign: Vec<&str> = library
             .entries

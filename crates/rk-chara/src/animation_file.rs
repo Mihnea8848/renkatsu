@@ -26,6 +26,7 @@
 //! that a later version can add keys an older reader skips.
 
 use crate::animations::{Timing, STATIC_SECONDS};
+use crate::dan_look::Part;
 use crate::motion::{self, Motion, Parameters};
 use anyhow::{bail, Context, Result};
 use rk_unityfs::animation::{AnimationClip, AnimatorController, Parameter, Reader, State, Writer};
@@ -61,13 +62,13 @@ pub struct Meta {
     pub loops: bool,
     /// The H scenes list it, rather than CharaStudio's own menu.
     pub h: bool,
-    /// For a half of an H position, how its partner is found: the
-    /// controller naming its half, its partner's, and whether it is the
-    /// female's. Empty for the rest, and in files of Renkatsu 0.4.0 and
+    /// For a part of an H position, how the others are found: the
+    /// controller naming the part, whether it is a female's, and every
+    /// other part. Empty for the rest, and in files of Renkatsu 0.4.0 and
     /// before.
     pub position: String,
-    pub partner: String,
     pub female: bool,
+    pub others: Vec<Part>,
 }
 
 impl Meta {
@@ -98,19 +99,30 @@ impl Meta {
         ];
         if !self.position.is_empty() {
             out.push(("position", self.position.clone()));
-            out.push(("partner", self.partner.clone()));
+            // The one partner Renkatsu 0.4 knows, of the other sex.
+            let partner = self.others.iter().find(|p| p.female != self.female);
+            out.push(("partner", partner.map_or_else(String::new, |p| p.controller.clone())));
             out.push(("female", self.female.to_string()));
+            if self.others.len() > 1 || partner.is_none() {
+                let sex = |p: &Part| if p.female { "f" } else { "m" };
+                let others: Vec<String> = self
+                    .others
+                    .iter()
+                    .map(|p| format!("{}:{}", sex(p), p.controller))
+                    .collect();
+                out.push(("others", others.join(";")));
+            }
         }
         out
     }
 
-    /// How the partner half is found, for a half of an H position whose
+    /// How the other parts are found, for a part of an H position whose
     /// file says.
     pub fn pairing(&self) -> Option<crate::dan_look::Pairing> {
         (self.h && !self.position.is_empty()).then(|| crate::dan_look::Pairing {
             position: self.position.clone(),
-            partner: self.partner.clone(),
             female: self.female,
+            others: self.others.clone(),
         })
     }
 
@@ -138,8 +150,29 @@ impl Meta {
             "loops" => self.loops = value == "true",
             "h" => self.h = value == "true",
             "position" => self.position = value,
-            "partner" => self.partner = value,
-            "female" => self.female = value == "true",
+            // Of the other sex, which the next key says; a file with more
+            // than that names them all in `others`, after it.
+            "partner" if value.is_empty() => {}
+            "partner" => {
+                self.others = vec![Part {
+                    controller: value,
+                    female: false,
+                }]
+            }
+            "female" => {
+                self.female = value == "true";
+                self.others.iter_mut().for_each(|p| p.female = !self.female);
+            }
+            "others" => {
+                let part = |p: &str| {
+                    let (sex, controller) = p.split_once(':')?;
+                    Some(Part {
+                        controller: controller.to_owned(),
+                        female: sex == "f",
+                    })
+                };
+                self.others = value.split(';').filter_map(part).collect();
+            }
             // A key of a later version.
             _ => {}
         }
@@ -476,6 +509,13 @@ mod tests {
         assert!(!half("h/anim/female/01_00_00.unity3d", "khh_f_base", "khh_f_42").blended());
     }
 
+    fn part(controller: &str, female: bool) -> Part {
+        Part {
+            controller: controller.to_owned(),
+            female,
+        }
+    }
+
     #[test]
     fn an_animation_file_plays_as_what_it_was_made_from() {
         let first = stored();
@@ -490,11 +530,23 @@ mod tests {
         let mut half = stored();
         half.meta.h = true;
         half.meta.position = "khs_f_00".into();
-        half.meta.partner = "khs_m_00".into();
         half.meta.female = true;
+        half.meta.others = vec![part("khs_m_00", false)];
         let back = Stored::from_bytes(&half.to_bytes()).unwrap();
         assert_eq!(back.meta, half.meta);
-        assert!(back.meta.pairing().is_some_and(|p| p.female && p.partner == "khs_m_00"));
+        assert!(back
+            .meta
+            .pairing()
+            .is_some_and(|p| p.female && p.others == [part("khs_m_00", false)]));
+        // Two females alone, and more than two.
+        for others in [
+            vec![part("les_f1_00", true)],
+            vec![part("3p_mf2_f2_00", true), part("3p_mf2_m_00", false)],
+        ] {
+            half.meta.others = others;
+            let back = Stored::from_bytes(&half.to_bytes()).unwrap();
+            assert_eq!(back.meta, half.meta);
+        }
         // Every body gets its own blend out of the file.
         for (height, seconds) in [(0.0, 1.0), (0.5, 1.5), (1.0, 2.0)] {
             let parameters = Parameters {

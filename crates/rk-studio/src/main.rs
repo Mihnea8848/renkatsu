@@ -921,7 +921,7 @@ impl Studio {
         if !cli.import_animation.is_empty() {
             let game = state.games.get(&state.project.mods_dir())?;
             let library = rk_chara::animations::Library::read(game);
-            let halves = rk_chara::dan_look::Halves::read(game);
+            let halves = rk_chara::dan_look::Halves::read_all(game);
             let entries = anim_import::listed(&library, None, &|s| s.label().to_owned(), Some(&halves));
             let mut picks = Vec::new();
             for spec in &cli.import_animation {
