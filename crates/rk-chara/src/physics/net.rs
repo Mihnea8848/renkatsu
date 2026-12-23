@@ -1392,6 +1392,11 @@ impl Net {
         }
     }
 
+    /// Its cloth as it rests, as triangles in the world.
+    pub(super) fn resting_cloth(&self) -> impl Iterator<Item = [Vec3; 3]> + '_ {
+        self.cells.iter().map(|t| t.map(|k| self.rest[k as usize]))
+    }
+
     /// Its points, their speeds and how much each is pressed.
     pub(super) fn state(&self) -> (Vec<Vec3>, Vec<Vec3>, Vec<f32>) {
         (self.pos.clone(), self.vel.clone(), self.pressed.clone())
@@ -2339,21 +2344,7 @@ pub(super) fn bind(scene: &Scene, nets: &mut [Net], longest: Option<f32>) -> Vec
         .iter()
         .map(|n| frames(&n.rest, n.cols, n.rows, &n.open, n.span))
         .collect();
-    let round_frames: Vec<Vec<[Vec3; 3]>> = nets
-        .iter()
-        .map(|n| {
-            let points = eased(&n.rest, n.cols, n.rows, &n.open);
-            let flat = frames(&points, n.cols, n.rows, &n.open, n.span);
-            // Each with those around it, as `cs_frames` in `drape.wgsl`.
-            (0..flat.len())
-                .map(|i| {
-                    let ([a, b], [c, d], _) = beside(i, n.cols, n.rows, &n.open, n.span);
-                    let mean = |k: usize| (flat[i][k] * 2.0 + flat[a][k] + flat[b][k] + flat[c][k] + flat[d][k]) / 6.0;
-                    [flat[i][0], mean(1), mean(2)]
-                })
-                .collect()
-        })
-        .collect();
+    let round_frames: Vec<Vec<[Vec3; 3]>> = nets.iter().map(round_frames).collect();
     for ((binding, places), &own) in out.iter_mut().zip(&resting).zip(&owns) {
         for (i, (bound, &[p, normal, tangent])) in binding.vertices.iter_mut().zip(places).enumerate() {
             let k = bound.net as usize;
@@ -2402,6 +2393,33 @@ pub(super) fn bind(scene: &Scene, nets: &mut [Net], longest: Option<f32>) -> Vec
         }
     }
     out
+}
+
+/// The frames of a net's surface at rest as it is drawn, eased and each
+/// with those around it, as `cs_frames` in `drape.wgsl`.
+fn round_frames(n: &Net) -> Vec<[Vec3; 3]> {
+    let points = eased(&n.rest, n.cols, n.rows, &n.open);
+    let flat = frames(&points, n.cols, n.rows, &n.open, n.span);
+    (0..flat.len())
+        .map(|i| {
+            let ([a, b], [c, d], _) = beside(i, n.cols, n.rows, &n.open, n.span);
+            let mean = |k: usize| (flat[i][k] * 2.0 + flat[a][k] + flat[b][k] + flat[c][k] + flat[d][k]) / 6.0;
+            [flat[i][0], mean(1), mean(2)]
+        })
+        .collect()
+}
+
+/// Where the vertices of a binding of the GPU's nets rest.
+pub(super) fn resting(nets: &[Net], binding: &Binding) -> Vec<Vec3> {
+    let frames: Vec<_> = nets.iter().map(round_frames).collect();
+    binding
+        .vertices
+        .iter()
+        .map(|b| {
+            let points = &frames[b.net as usize];
+            rounded(points, b) + surface(points, b).1 * b.local[0]
+        })
+        .collect()
 }
 
 /// Splits a mesh whose bound vertices are `vertices`, resting at

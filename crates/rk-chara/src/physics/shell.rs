@@ -18,7 +18,7 @@
 //! as being outside the skirt.
 
 use super::{position, world};
-use crate::scene::{Part, Scene, Skinning};
+use crate::scene::{Part, RendererInst, Scene, Skinning};
 use glam::{Mat3, Mat4, Vec3, Vec3A};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -119,6 +119,11 @@ impl WorldShell {
         self.centre
     }
 
+    /// The way its line runs.
+    pub(super) fn way(&self) -> Vec3 {
+        self.axis.normalize_or_zero()
+    }
+
     /// Points of its surface, for drawing it.
     pub fn surface(&self) -> Vec<Vec3> {
         let mut out = Vec::new();
@@ -143,7 +148,7 @@ impl WorldShell {
 
     /// The skin's distance from the line `t` of the way along it, in the
     /// direction at `angle` round it.
-    fn radius(&self, t: f32, angle: f32) -> f32 {
+    pub(super) fn radius(&self, t: f32, angle: f32) -> f32 {
         let s = t.clamp(0.0, 1.0) * (self.stations - 1) as f32;
         let s0 = (s as usize).min(self.stations - 1);
         let s1 = (s0 + 1).min(self.stations - 1);
@@ -254,7 +259,7 @@ fn ray_triangle(o: Vec3, d: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
 
 /// Which hit of a ray is the skin.
 #[derive(Clone, Copy, PartialEq)]
-enum Take {
+pub(super) enum Take {
     /// The first: the line is inside the limb.
     First,
     /// The last within reach: the line may be outside the body.
@@ -265,7 +270,7 @@ enum Take {
 /// `over` (shoes) where that is further out. `across` is a direction not
 /// along the line, which angles are counted from.
 #[allow(clippy::too_many_arguments)]
-fn measure(
+pub(super) fn measure(
     a: Vec3,
     b: Vec3,
     across: Vec3,
@@ -408,25 +413,30 @@ pub struct Skin {
     radii: Arc<[f32]>,
 }
 
-/// One shell's skin.
+/// One shell's skin, or the part of a garment a lid is measured from
+/// (`lid.rs`).
 #[derive(Debug, Clone)]
-struct Patch {
+pub(super) struct Patch {
     /// The shell as it was fitted, and where its thicknesses start among
     /// those of all shells.
-    shell: Shell,
+    pub shell: Shell,
     first: usize,
     /// The bones that move it (among `Skin::bones`).
-    bones: Vec<usize>,
+    pub bones: Vec<usize>,
     /// Each vertex before posing, with its weights and which of `bones`
     /// they are for.
     vertices: Vec<(Vec3A, [f32; 4], [u16; 4])>,
-    triangles: Vec<[u32; 3]>,
+    pub triangles: Vec<[u32; 3]>,
     /// The middle of the vertices and how far they are from it.
     middle: Vec3,
     reach: f32,
     /// Where the bones were at the last measurement, seen from the shell.
-    last: Vec<Mat4>,
+    pub last: Vec<Mat4>,
 }
+
+/// Where a vertex is: its place, how far along the shell's line it is in
+/// steps of the table and in which step that is.
+pub(super) type Place = (Vec3, f32, i32);
 
 impl Skin {
     /// The thicknesses of all shells, one after another, with the body as
@@ -459,10 +469,88 @@ impl Skin {
     }
 }
 
+/// The nodes of a mesh's bones `slots`, and what takes a vertex into each
+/// one's space.
+pub(super) fn bones_of(renderer: &RendererInst, slots: &[usize]) -> Option<Vec<(usize, Mat4)>> {
+    slots
+        .iter()
+        .map(|&slot| {
+            let bind = Mat4::from_cols_array(renderer.mesh.bind_poses.get(slot)?).transpose();
+            Some((renderer.bones[slot]?, bind))
+        })
+        .collect()
+}
+
 impl Patch {
+    /// The triangles of a mesh, its vertices at `base` before posing,
+    /// whose corners are all `on` the patch. `slots` are the mesh's bones
+    /// in use so far; what is new is added.
+    pub fn of(
+        renderer: &RendererInst,
+        base: &[[f32; 3]],
+        shell: &Shell,
+        first: usize,
+        on: &[bool],
+        slots: &mut Vec<usize>,
+    ) -> Patch {
+        let mut patch = Patch {
+            shell: shell.clone(),
+            first,
+            bones: Vec::new(),
+            vertices: Vec::new(),
+            triangles: Vec::new(),
+            middle: Vec3::ZERO,
+            reach: 0.0,
+            last: Vec::new(),
+        };
+        let mut place: HashMap<u32, u32> = HashMap::new();
+        for t in renderer.mesh.indices.chunks_exact(3) {
+            if !t.iter().all(|&i| on.get(i as usize).copied().unwrap_or(false)) {
+                continue;
+            }
+            let corner = |i: u32| {
+                *place.entry(i).or_insert_with(|| {
+                    let sv = &renderer.mesh.skin[i as usize];
+                    let (mut weights, mut bones) = ([0.0f32; 4], [0u16; 4]);
+                    for k in 0..4 {
+                        let slot = sv.bones[k] as usize;
+                        if sv.weights[k] <= 0.0 || renderer.bones.get(slot).copied().flatten().is_none() {
+                            continue;
+                        }
+                        let bone = slots.iter().position(|&s| s == slot).unwrap_or_else(|| {
+                            slots.push(slot);
+                            slots.len() - 1
+                        });
+                        let mine = patch.bones.iter().position(|&b| b == bone).unwrap_or_else(|| {
+                            patch.bones.push(bone);
+                            patch.bones.len() - 1
+                        });
+                        weights[k] = sv.weights[k];
+                        bones[k] = mine as u16;
+                    }
+                    let total: f32 = weights.iter().sum();
+                    let weights = weights.map(|w| w / total.max(f32::EPSILON));
+                    patch.vertices.push((Vec3A::from(base[i as usize]), weights, bones));
+                    patch.vertices.len() as u32 - 1
+                })
+            };
+            let corners = [t[0], t[1], t[2]].map(corner);
+            patch.triangles.push(corners);
+        }
+        let count = patch.vertices.len().max(1) as f32;
+        let middle = patch.vertices.iter().map(|v| v.0).sum::<Vec3A>() / count;
+        patch.reach = patch
+            .vertices
+            .iter()
+            .map(|v| (v.0 - middle).length())
+            .fold(0.0, f32::max);
+        patch.middle = middle.into();
+        patch
+    }
+
     /// Whether any of its skin is further than `STILL` from where it was
     /// at the last measurement.
-    fn moved(&self, now: &[Mat4]) -> bool {
+    pub fn moved(&self, now: &[Mat4]) -> bool {
         self.last.len() != now.len()
             || self.last.iter().zip(now).any(|(a, b)| {
                 let by = *b - *a;
@@ -471,20 +559,13 @@ impl Patch {
             })
     }
 
-    /// Measures the skin with its bones at `matrices`, in the shell's own
-    /// space. A direction no skin lies in any more keeps the thickness it
-    /// was fitted with.
-    fn measure(&self, matrices: &[Mat4]) -> Vec<f32> {
+    /// Each vertex with its bones at `matrices`, in the shell's own space.
+    pub fn places(&self, matrices: &[Mat4]) -> Vec<Place> {
         let s = &self.shell;
         let axis = s.b - s.a;
         let len2 = axis.length_squared().max(1e-12);
-        // Each vertex: its place, how far along the line it is in steps
-        // of the table and in which step that is (counted from well
-        // before the line, so that cutting off rounds down).
-        let step = std::f32::consts::TAU / ANGLES as f32;
         let along = axis * ((s.stations - 1) as f32 / len2);
-        let places: Vec<(Vec3, f32, i32)> = self
-            .vertices
+        self.vertices
             .iter()
             .map(|(p, weights, bones)| {
                 let mut at = Vec3A::ZERO;
@@ -495,15 +576,29 @@ impl Patch {
                 }
                 let at = Vec3::from(at);
                 let t = (at - s.a).dot(along);
+                // Counted from well before the line, so that cutting off
+                // rounds down.
                 (at, t, (t + 1000.0) as i32)
             })
-            .collect();
-        let mut found = vec![0.0f32; s.radii.len()];
+            .collect()
+    }
+
+    /// The table's directions round the line, in the shell's own space.
+    pub fn ways(&self) -> [Vec3; ANGLES] {
+        std::array::from_fn(|k| {
+            let (sin, cos) = (k as f32 * std::f32::consts::TAU / ANGLES as f32).sin_cos();
+            self.shell.e1 * cos + self.shell.e2 * sin
+        })
+    }
+
+    /// Calls `met` with the place in the table and the distance of every
+    /// triangle that lies in one of the table's directions.
+    pub fn hits(&self, places: &[Place], mut met: impl FnMut(usize, f32)) {
+        let s = &self.shell;
+        let axis = s.b - s.a;
+        let step = std::f32::consts::TAU / ANGLES as f32;
         let around = ANGLES as f32;
-        let ways: [Vec3; ANGLES] = std::array::from_fn(|k| {
-            let (sin, cos) = (k as f32 * step).sin_cos();
-            s.e1 * cos + s.e2 * sin
-        });
+        let ways = self.ways();
         for t in &self.triangles {
             let [a, b, c] = t.map(|i| places[i as usize]);
             // Most lie between two of the table's lines.
@@ -536,11 +631,19 @@ impl Patch {
                     let Some(r) = ray_triangle(o, ways[k], [a.0, b.0, c.0]) else {
                         continue;
                     };
-                    let at = &mut found[station as usize * ANGLES + k];
-                    *at = at.max(r);
+                    met(station as usize * ANGLES + k, r);
                 }
             }
         }
+    }
+
+    /// Measures the skin with its bones at `matrices`, in the shell's own
+    /// space. A direction no skin lies in any more keeps the thickness it
+    /// was fitted with.
+    fn measure(&self, matrices: &[Mat4]) -> Vec<f32> {
+        let s = &self.shell;
+        let mut found = vec![0.0f32; s.radii.len()];
+        self.hits(&self.places(matrices), |at, r| found[at] = found[at].max(r));
         found
             .iter()
             .zip(s.radii.iter())
@@ -713,70 +816,16 @@ pub fn fit(scene: &Scene, names: &HashMap<String, usize>) -> (Vec<Shell>, Option
                 (-PAST..=1.0 + PAST).contains(&t) && (off.length() * scale - r).abs() < OWN_SKIN
             })
             .collect();
-        let mut patch = Patch {
-            shell: shell.clone(),
-            first: at,
-            bones: Vec::new(),
-            vertices: Vec::new(),
-            triangles: Vec::new(),
-            middle: Vec3::ZERO,
-            reach: 0.0,
-            last: Vec::new(),
-        };
-        let mut place: HashMap<u32, u32> = HashMap::new();
-        for t in body.renderer.mesh.indices.chunks_exact(3) {
-            if !t.iter().all(|&i| on.get(i as usize).copied().unwrap_or(false)) {
-                continue;
-            }
-            let corner = |i: u32| {
-                *place.entry(i).or_insert_with(|| {
-                    let sv = &body.renderer.mesh.skin[i as usize];
-                    let (mut weights, mut bones) = ([0.0f32; 4], [0u16; 4]);
-                    for k in 0..4 {
-                        let slot = sv.bones[k] as usize;
-                        if sv.weights[k] <= 0.0 || body.renderer.bones.get(slot).copied().flatten().is_none() {
-                            continue;
-                        }
-                        let bone = slots.iter().position(|&s| s == slot).unwrap_or_else(|| {
-                            slots.push(slot);
-                            slots.len() - 1
-                        });
-                        let mine = patch.bones.iter().position(|&b| b == bone).unwrap_or_else(|| {
-                            patch.bones.push(bone);
-                            patch.bones.len() - 1
-                        });
-                        weights[k] = sv.weights[k];
-                        bones[k] = mine as u16;
-                    }
-                    let total: f32 = weights.iter().sum();
-                    let weights = weights.map(|w| w / total.max(f32::EPSILON));
-                    patch
-                        .vertices
-                        .push((Vec3A::from(body.base_positions[i as usize]), weights, bones));
-                    patch.vertices.len() as u32 - 1
-                })
-            };
-            let corners = [t[0], t[1], t[2]].map(corner);
-            patch.triangles.push(corners);
-        }
-        let count = patch.vertices.len().max(1) as f32;
-        let middle = patch.vertices.iter().map(|v| v.0).sum::<Vec3A>() / count;
-        patch.reach = patch
-            .vertices
-            .iter()
-            .map(|v| (v.0 - middle).length())
-            .fold(0.0, f32::max);
-        patch.middle = middle.into();
-        patches.push(patch);
+        patches.push(Patch::of(
+            body.renderer,
+            &body.base_positions,
+            shell,
+            at,
+            &on,
+            &mut slots,
+        ));
     }
-    let mesh = &body.renderer.mesh;
-    let bones: Option<Vec<(usize, Mat4)>> = slots
-        .iter()
-        .map(|&slot| {
-            let bind = Mat4::from_cols_array(mesh.bind_poses.get(slot)?).transpose();
-            Some((body.renderer.bones[slot]?, bind))
-        })
-        .collect();
+    let bones = bones_of(body.renderer, &slots);
     let radii: Arc<[f32]> = out.iter().flat_map(|s| s.radii.iter().copied()).collect();
     let skin = bones
         .filter(|_| !patches.is_empty())

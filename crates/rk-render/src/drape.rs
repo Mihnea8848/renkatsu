@@ -52,6 +52,7 @@ const FLOOR: u32 = 2;
 const MAP: u32 = 4;
 const RESET: u32 = 8;
 const CARRY: u32 = 16;
+const LID: u32 = 32;
 
 /// A point, as `Point` in `drape.wgsl`.
 #[repr(C)]
@@ -66,7 +67,7 @@ struct Point {
     anchor: u32,
     bits: u32,
     turn: f32,
-    pad: u32,
+    over: f32,
     around: [u32; 4],
     grid: [u32; 4],
     near: [u32; 4],
@@ -179,6 +180,11 @@ impl Pipelines {
     }
 }
 
+/// How many shells the body buffer holds, the lid among them.
+fn rows(setup: &Setup) -> usize {
+    setup.shells.len() + usize::from(setup.lid.is_some())
+}
+
 /// One character's cloth on the GPU.
 pub struct Gpu {
     points: u32,
@@ -219,7 +225,7 @@ impl Gpu {
                 anchor: p.anchor,
                 bits: u32::from(p.fixed) | u32::from(p.cell) << 1 | (p.net << 8),
                 turn: p.turn,
-                pad: 0,
+                over: p.over,
                 around: p.around,
                 grid: [p.grid[0], p.grid[1], p.grid[2], 0],
                 near: p.near,
@@ -236,9 +242,12 @@ impl Gpu {
                 topo.push([h.axis[0], h.axis[1], h.side.to_bits(), 0]);
             }
         }
-        // The shells: 20 floats each, then their thicknesses.
-        let mut body = vec![0.0f32; setup.shells.len() * SHELL];
-        for (k, s) in setup.shells.iter().enumerate() {
+        // The shells and the lid as one more: 20 floats each, then their
+        // thicknesses.
+        let lid = setup.lid.as_ref();
+        let shells = setup.shells.iter().zip(0..).chain(lid.map(|(s, slot)| (s, *slot)));
+        let mut body = vec![0.0f32; rows(setup) * SHELL];
+        for (k, (s, slot)) in shells.enumerate() {
             let first = body.len();
             body.extend_from_slice(&s.radii);
             let ends = s.ends();
@@ -247,7 +256,7 @@ impl Gpu {
                 s.a.extend(s.stations as f32),
                 s.b.extend(first as f32),
                 s.e1.extend(flags as f32),
-                s.e2.extend(0.0),
+                s.e2.extend(slot as f32),
                 glam::Vec4::new(ends[0], ends[1], 0.0, 0.0),
             ];
             for (r, row) in rows.iter().enumerate() {
@@ -356,7 +365,7 @@ impl Gpu {
         queue.write_buffer(&self.buffers[&7], 0, bytemuck::cast_slice(&poses));
         // The body's thicknesses in this pose, behind the shells' rows.
         if let Some(radii) = frame.radii.as_ref().filter(|r| !r.is_empty()) {
-            let first = (setup.shells.len() * SHELL * 4) as u64;
+            let first = (rows(setup) * SHELL * 4) as u64;
             queue.write_buffer(&self.buffers[&6], first, bytemuck::cast_slice(radii));
         }
         let (mut floor, mut carry) = ([0.0; 4], Mat4::IDENTITY);
@@ -366,6 +375,9 @@ impl Gpu {
         }
         if frame.arms {
             flags |= ARMS;
+        }
+        if frame.lid && setup.lid.is_some() {
+            flags |= LID;
         }
         match frame.begin {
             Begin::Keep => {}
@@ -470,10 +482,13 @@ impl Gpu {
         vb: &wgpu::Buffer,
     ) -> (wgpu::BindGroup, u32) {
         let vertices = &setup.bindings[binding].vertices;
+        let over = setup.over.get(binding);
         let bound = self.bound.entry(binding).or_insert_with(|| {
             let mut all: Vec<Bound> = vertices
                 .iter()
-                .map(|b| {
+                .enumerate()
+                .map(|(i, b)| {
+                    let over = over.and_then(|o| o.get(i)).copied().unwrap_or(0.0);
                     let first = setup.nets[b.net as usize].first as u32;
                     Bound {
                         at: [
@@ -483,7 +498,7 @@ impl Gpu {
                             first + b.corners[2],
                         ],
                         bary: [b.bary[0], b.bary[1], b.bary[2], b.weight],
-                        place: b.local[0].extend(0.0).to_array(),
+                        place: b.local[0].extend(over).to_array(),
                         normal: b.local[1].extend(0.0).to_array(),
                         tangent: b.local[2].extend(0.0).to_array(),
                     }
@@ -663,17 +678,29 @@ mod tests {
             eprintln!("no graphics adapter: skipped");
             return;
         };
-        let (setup, frames) = scene();
-        let pipelines = Pipelines::new(&device);
-        let mut gpu = Gpu::new(&device, &pipelines, &setup);
+        let (mut setup, frames) = scene();
+        compare(&device, &queue, &setup, &frames);
+        // The same with something worn over it, which goes with the limb.
+        sample::cover(&mut setup, 0.09, 0.4);
+        for p in setup.points.iter_mut().step_by(3) {
+            p.over = 0.004;
+        }
+        compare(&device, &queue, &setup, &frames);
+    }
+
+    /// Runs the frames on the GPU and on its twin, each from where the
+    /// twin's last left off.
+    fn compare(device: &wgpu::Device, queue: &wgpu::Queue, setup: &Setup, frames: &[Frame]) {
+        let pipelines = Pipelines::new(device);
+        let mut gpu = Gpu::new(device, &pipelines, setup);
         let mut state = State::new(setup.points.len());
         let mut worst = 0.0f32;
         let mut pressed = 0;
         for (k, frame) in frames.iter().enumerate() {
             let began = state.clone();
-            run(&setup, &mut state, frame);
-            gpu.run(&device, &queue, &pipelines, &setup, frame);
-            let (places, speeds) = gpu.read(&device, &queue).expect("read back");
+            run(setup, &mut state, frame);
+            gpu.run(device, queue, &pipelines, setup, frame);
+            let (places, speeds) = gpu.read(device, queue).expect("read back");
             let mut far = 0.0f32;
             for (i, p) in state.pos.iter().enumerate() {
                 far = far.max((*p - Vec3::new(places[i][0], places[i][1], places[i][2])).length());
@@ -696,7 +723,7 @@ mod tests {
                         for (p, _) in other.pos.iter_mut().zip(&setup.points).filter(|(_, s)| !s.fixed) {
                             p.x += aside;
                         }
-                        run(&setup, &mut other, frame);
+                        run(setup, &mut other, frame);
                         let far = other.pos.iter().zip(&state.pos).map(|(a, b)| (*a - *b).length());
                         far.fold(0.0f32, f32::max)
                     })
@@ -714,7 +741,7 @@ mod tests {
                 .map(|(p, w)| p.extend(*w).to_array())
                 .collect();
             let speeds: Vec<[f32; 4]> = state.vel.iter().map(|v| v.extend(0.0).to_array()).collect();
-            gpu.write(&queue, &places, &speeds);
+            gpu.write(queue, &places, &speeds);
         }
         // The scene did press the cloth on things.
         assert!(pressed > 100, "{pressed}");

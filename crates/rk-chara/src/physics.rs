@@ -190,6 +190,7 @@ impl Curve {
 pub mod cloth;
 pub mod drape;
 pub mod kind;
+pub mod lid;
 pub mod net;
 pub mod shell;
 mod split;
