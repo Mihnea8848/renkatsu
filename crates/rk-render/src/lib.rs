@@ -16,6 +16,7 @@ pub mod modshader;
 mod pass;
 pub mod shadow;
 pub mod sky;
+mod timer;
 pub mod xukmi;
 mod xukmi_defaults;
 
@@ -28,6 +29,8 @@ use rk_chara::{Blend, DrawMesh, Image, ShadowCasting, Skinning, Stencil};
 use shadow::{ShadowSettings, CASCADES};
 use std::collections::HashMap;
 use std::sync::Arc;
+pub use timer::FrameTime;
+use timer::Mark;
 use wgpu::util::DeviceExt;
 
 /// The surface shader: the game shader ports with the KKShadersPlus ports
@@ -455,6 +458,8 @@ pub struct Renderer {
     /// each character's cloth by the address of what it is.
     drape_passes: Option<drape::Pipelines>,
     drapes: HashMap<usize, Draped>,
+    /// The clocks of a frame, while `time_frame` measures.
+    timer: Option<timer::Timer>,
 }
 
 /// A character's cloth on the GPU.
@@ -872,7 +877,7 @@ impl Renderer {
                 label: Some("renkatsu"),
                 // The game's block-compressed textures are drawn as they are
                 // stored, where the card can.
-                required_features: adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC,
+                required_features: adapter.features() & (wgpu::Features::TEXTURE_COMPRESSION_BC | timer::FEATURES),
                 required_limits: wgpu::Limits {
                     max_texture_dimension_2d: 8192,
                     ..Default::default()
@@ -1139,6 +1144,7 @@ impl Renderer {
             map_scene: None,
             drape_passes: None,
             drapes: HashMap::new(),
+            timer: None,
         })
     }
 
@@ -1875,6 +1881,7 @@ impl Renderer {
         }
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
+        self.mark(&mut encoder, Mark::Start);
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("skin"),
@@ -1895,6 +1902,7 @@ impl Renderer {
                 drape::Gpu::dress_pass(&mut pass, passes, group, *count);
             }
         }
+        self.mark(&mut encoder, Mark::Posed);
         // Cloth whose character is gone is let go.
         self.drapes.retain(|_, d| Arc::strong_count(&d.live) > 1);
         // The lamps that cast shadows, by slot.
@@ -2534,6 +2542,9 @@ impl Renderer {
                     a: background[3],
                 },
             };
+            if main {
+                self.mark(&mut encoder, Mark::Shadowed);
+            }
             {
                 let mut pass = crate::pass::Pass::new(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("main"),
@@ -2612,6 +2623,9 @@ impl Renderer {
                     gpu.draw_blended(pipes, map_target, &mut pass, frame);
                 }
             }
+            if main {
+                self.mark(&mut encoder, Mark::Drawn);
+            }
             if let (Some(gpu), Some(frame)) = (&fx_gpu, &fx_frame) {
                 gpu.finish(&self.device, &mut encoder, frame, COLOR_FORMAT, target_view);
             }
@@ -2657,7 +2671,14 @@ impl Renderer {
                 self.effects = fx_gpu;
             }
         }
+        self.mark(&mut encoder, Mark::Done);
         Ok(encoder)
+    }
+
+    fn mark(&self, encoder: &mut wgpu::CommandEncoder, at: Mark) {
+        if let Some(timer) = &self.timer {
+            timer.mark(encoder, at);
+        }
     }
 
     /// The colour, depth, camera depth and shadow mask targets of a frame.
@@ -2758,16 +2779,75 @@ impl Renderer {
         let Some(frame) = draped.gpu.still(&live.setup, substeps) else {
             return Ok((0.0, 0, 0));
         };
-        let start = std::time::Instant::now();
-        for _ in 0..times {
-            draped.gpu.run(&self.device, &self.queue, passes, &live.setup, &frame);
+        // In ten runs, the first to warm up and the middle of the rest: a
+        // card that was idle takes a while to reach its speed.
+        const RUNS: u32 = 10;
+        let each = times.div_ceil(RUNS).max(1);
+        let mut runs = Vec::new();
+        for _ in 0..RUNS {
+            let start = std::time::Instant::now();
+            for _ in 0..each {
+                draped.gpu.run(&self.device, &self.queue, passes, &live.setup, &frame);
+            }
+            self.device.poll(wgpu::PollType::wait_indefinitely())?;
+            runs.push(start.elapsed().as_secs_f64() * 1000.0 / f64::from(each));
         }
-        self.device.poll(wgpu::PollType::wait_indefinitely())?;
         Ok((
-            start.elapsed().as_secs_f64() * 1000.0 / f64::from(times.max(1)),
+            timer::median(runs.split_off(1)),
             frame.substeps,
             frame.map.as_ref().map_or(0, |m| m.len()),
         ))
+    }
+
+    /// What drawing a frame costs: draws it over and over and takes the
+    /// middle of `times` frames, after as many to warm up. The cloth on
+    /// the GPU stands meanwhile, see `time_drape`. None on a card without
+    /// clocks.
+    #[allow(clippy::too_many_arguments)]
+    pub fn time_frame(
+        &mut self,
+        draws: &[DrawMesh],
+        camera: &Camera,
+        env: &Environment,
+        width: u32,
+        height: u32,
+        background: [f64; 4],
+        times: u32,
+    ) -> Result<Option<FrameTime>> {
+        let target = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("timed frame"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: COLOR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let Some(timer) = timer::Timer::new(&self.device, times) else {
+            return Ok(None);
+        };
+        let times = timer.frames();
+        let mut cpu = Vec::with_capacity(times as usize);
+        for _ in 0..times {
+            self.render_to(&target, draws, camera, env, background)?;
+        }
+        self.device.poll(wgpu::PollType::wait_indefinitely())?;
+        self.timer = Some(timer);
+        for frame in 0..times {
+            if let Some(timer) = &mut self.timer {
+                timer.frame = frame;
+            }
+            let start = std::time::Instant::now();
+            self.render_to(&target, draws, camera, env, background)?;
+            cpu.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+        let timer = self.timer.take().expect("set above");
+        timer.read(&self.device, &self.queue, cpu).map(Some)
     }
 
     /// Renders posed meshes to an RGBA8 image, top row first.

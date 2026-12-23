@@ -175,6 +175,13 @@ enum Cmd {
         /// substeps (0 for as many as it takes itself).
         #[arg(long)]
         skirt_time: Option<u32>,
+        /// Measure what drawing a frame costs, over this many frames.
+        #[arg(long)]
+        frame_time: Option<u32>,
+        /// How many of the character stand side by side while `--frame-time`
+        /// measures.
+        #[arg(long, default_value_t = 1, requires = "frame_time")]
+        crowd: u32,
         /// Where the character stands in the map, as `x,y,z` in metres.
         #[arg(long, allow_hyphen_values = true)]
         at: Option<String>,
@@ -969,6 +976,8 @@ fn main() -> Result<()> {
             skirt_kind,
             skirt_dump,
             skirt_time,
+            frame_time,
+            crowd,
             at,
             turn,
             list,
@@ -1009,6 +1018,8 @@ fn main() -> Result<()> {
             skirt_kind: skirt_kind.map(SkirtKind::kind),
             skirt_dump: skirt_dump.as_deref(),
             skirt_time,
+            frame_time,
+            crowd,
             at: at.as_deref(),
             turn,
             list,

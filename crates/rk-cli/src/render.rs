@@ -38,6 +38,10 @@ pub struct Args<'a> {
     pub skirt_dump: Option<&'a Path>,
     /// Measure a frame of the GPU solver with this many substeps.
     pub skirt_time: Option<u32>,
+    /// Measure what drawing a frame costs, over this many frames.
+    pub frame_time: Option<u32>,
+    /// How many of the character stand side by side meanwhile.
+    pub crowd: u32,
     pub at: Option<&'a str>,
     pub turn: f32,
     pub list: bool,
@@ -401,6 +405,40 @@ pub fn render(a: Args) -> Result<()> {
             let (ms, substeps, triangles) = renderer.time_drape(live, substeps, 300)?;
             println!("  a frame of {substeps} substeps among {triangles} map triangles: {ms:.3} ms");
         }
+    }
+    if let Some(times) = a.frame_time {
+        // The others stand in their first pose, 70 cm apart, each with
+        // meshes and cloth of its own.
+        let mut others = Vec::new();
+        for k in 1..a.crowd {
+            let mut other = rk_chara::build(&game, &card, &opts)?;
+            other.physics.solve_skirts_on_gpu(a.gpu_skirts);
+            other.physics.set_skirt_kind(a.skirt_kind);
+            let top = other.top;
+            let was = other.scene.nodes[top].local.matrix();
+            let side = if k % 2 == 1 { 0.7 } else { -0.7 };
+            other.scene.nodes[top].local.pos.x += side * k.div_ceil(2) as f32;
+            let now = other.scene.nodes[top].local.matrix();
+            other.physics.carry(now * was.inverse());
+            for _ in 0..10 {
+                other.physics.begin_frame(&mut other.scene);
+                other.physics.end_frame(&mut other.scene, rk_chara::physics::FRAME_TIME);
+                if let Some(live) = &other.scene.drape {
+                    renderer.run_drape(live);
+                }
+            }
+            others.push(other);
+        }
+        let mut draws = chara.scene.pose();
+        for other in &others {
+            draws.extend(other.scene.pose());
+        }
+        let t = renderer.time_frame(&draws, &camera, &env, a.width, a.height, background, times)?;
+        let t = t.ok_or_else(|| anyhow::anyhow!("this graphics card has no clocks to measure with"))?;
+        println!(
+            "drawing a frame of {} x {} with {}: {:.3} ms on the GPU (posing {:.3}, shadows {:.3}, picture {:.3}, effects {:.3}), {:.3} ms on the CPU",
+            a.width, a.height, a.crowd, t.gpu, t.pose, t.shadows, t.picture, t.effects, t.cpu
+        );
     }
     let e = chara.material_edits;
     if e != Default::default() {
