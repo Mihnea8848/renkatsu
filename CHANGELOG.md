@@ -50,7 +50,7 @@ Improved skirts are now simulated with points 2 cm apart in place of 4, so they 
 
 ### Round folds and hems
 
-With Advanced Skirt Physics a skirt is now drawn much finer than the game's own mesh, which has a corner every 5 to 10 cm on a long dress. Hems, folds and lifted cloth are round where they were made of straight pieces; pressed pleats keep their creases. The lining of a jacket or shirt no longer comes through its hem where it lies on a skirt. With it off the skirt is the game's own, as before.
+With Advanced Skirt Physics a skirt is now drawn much finer than the game's own mesh, which has a corner every 5 to 10 cm on a long dress. Hems, folds and lifted cloth are round where they were made of straight pieces; pressed pleats keep their creases. The lining of a jacket or shirt no longer comes through its hem where it lies on a skirt. Cloth bunched up in tight folds no longer shows black patches. With it off the skirt is the game's own, as before.
 
 ### Skirts fall back into place when a character is moved
 
