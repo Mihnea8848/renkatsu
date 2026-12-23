@@ -18,7 +18,7 @@ use rk_script::ProjectNames;
 
 use crate::content;
 use crate::project::{Project, STORY};
-use crate::scene::{Content, ObjectId, Scene};
+use crate::scene::{Content, FlagKind, ObjectId, Scene};
 use crate::state::{Playback, State};
 
 /// A scene's name as `scene` takes it: the file's stem in lower case,
@@ -46,6 +46,28 @@ fn stem(relative: &str) -> String {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+/// The hotspots of a scene, as the story knows them.
+pub fn hotspots(scene: &Scene) -> BTreeMap<String, rk_script::Hotspot> {
+    let hotspot = |o: &crate::scene::Object| match &o.content {
+        Content::Flag {
+            flag,
+            caption,
+            mark,
+            color,
+            ..
+        } if *flag == FlagKind::Hotspot => Some((
+            o.name.clone(),
+            rk_script::Hotspot {
+                caption: caption.clone(),
+                mark: mark.label().to_lowercase(),
+                color: color.map(crate::widgets::color_hex),
+            },
+        )),
+        _ => None,
+    };
+    scene.objects().iter().filter_map(hotspot).collect()
 }
 
 /// The names a story's lint checks, from all of the project's scenes.
@@ -166,6 +188,11 @@ pub fn actor(scene: &Scene, tag: &str) -> Option<ObjectId> {
     find(scene, tag, is_character)
 }
 
+/// The object of the scene that `pick` means by a name.
+pub fn pickable(scene: &Scene, name: &str) -> Option<ObjectId> {
+    find(scene, name, |c| !matches!(c, Content::Folder | Content::Light { .. }))
+}
+
 fn is_character(c: &Content) -> bool {
     matches!(c, Content::Character { .. })
 }
@@ -209,6 +236,11 @@ impl StoryView {
     /// Whether the scene on show is the one open in the editor.
     pub fn shows_edited(&self) -> bool {
         self.game.as_ref().is_some_and(|g| g.shown == g.edited.0)
+    }
+
+    /// The scene open in the editor as it was when the game started.
+    pub fn edited(&self) -> Option<&Scene> {
+        self.game.as_ref().map(|g| &g.edited.1)
     }
 
     /// Whether no part of the scene's Timeline plays or is held: the

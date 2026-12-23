@@ -7,8 +7,8 @@ screen language.
 ## Choose a look
 
 Edit, Project Settings, User Interface has four looks, round or boxed and
-dark or light, and the accent colour they use. For many games that is all
-there is to do.
+dark or light, the accent colour they use, and four looks for the marks of
+things to click. For many games that is all there is to do.
 
 ## Change the built-in screens
 
@@ -28,7 +28,7 @@ define gui.text_size = 36
 A screen of your own with the same name takes the place of the built-in
 one. These are the names: `say`, `nvl`, `choice`, `input`, `notify`,
 `quick_menu`, `main_menu`, `game_menu`, `history`, `save`, `load`,
-`preferences` and `confirm`.
+`preferences`, `confirm` and `pick`.
 
 Sizes are in pixels of a screen of 1920 by 1080, and grow and shrink with
 the player's.

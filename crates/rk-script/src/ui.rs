@@ -88,11 +88,35 @@ pub struct Node {
     pub hover: Option<Box<Style>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub button: Option<Button>,
+    /// It lies over this, in place of where its style puts it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub over: Option<Over>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<Node>,
     /// It shows once the line is there whole, and a click goes on.
     #[serde(skip_serializing_if = "is_false")]
     pub after_text: bool,
+}
+
+/// What a `hotspot` lies over.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Over {
+    pub thing: Thing,
+    /// The colour of its outline under the pointer.
+    #[serde(default)]
+    pub highlight: Option<Color>,
+}
+
+/// Something the player can point at.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Thing {
+    /// An actor on stage, or a picture shown.
+    Tag(String),
+    /// An object of the 3D scene.
+    Name(String),
+    /// A part of the screen: left, top, width and height.
+    Area([Length; 4]),
 }
 
 /// What a click does. A button with no `action` takes no clicks.
@@ -141,6 +165,8 @@ pub enum Kind {
     Solid {
         color: Color,
     },
+    /// As large as the space there is.
+    Plate(Box<Plate>),
     /// One of the symbols that come with Renkatsu.
     Icon {
         name: String,
@@ -197,6 +223,46 @@ pub enum Kind {
         alpha: f32,
         zoom: [f32; 2],
     },
+}
+
+/// A box with a line around it, dots over it and a tail. Its lengths are
+/// pixels.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Plate {
+    pub color: Color,
+    pub line: f32,
+    pub line_color: Color,
+    pub radius: f32,
+    /// How far its top edge is to the right of its foot.
+    pub slant: f32,
+    pub tail: Option<Tail>,
+    pub dots: Option<Dots>,
+    pub shadow: Option<(f32, f32, Color)>,
+}
+
+/// The point at the foot of a speech bubble.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Tail {
+    /// Where along the box it is.
+    pub at: Length,
+    pub width: f32,
+    pub height: f32,
+    /// How far its tip is to the right.
+    pub lean: f32,
+}
+
+/// Dots that get larger and less clear along a way: none at `from`, all
+/// covered at `to`, both measured from where the way enters the box.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Dots {
+    pub color: Color,
+    /// From one to the next.
+    pub size: f32,
+    /// In degrees: 0 to the right, 90 down.
+    pub angle: f32,
+    pub from: Length,
+    pub to: Length,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -320,6 +386,18 @@ impl Ui {
     /// Reads what the story's Python wrote.
     pub(crate) fn from_json(json: &str) -> Result<Ui, String> {
         serde_json::from_str(json).map_err(|e| format!("The screens could not be read: {e}"))
+    }
+
+    /// What the hotspots lie over.
+    pub fn things(&self) -> Vec<&Thing> {
+        fn walk<'a>(node: &'a Node, out: &mut Vec<&'a Thing>) {
+            out.extend(node.over.as_ref().map(|o| &o.thing));
+            node.children.iter().for_each(|c| walk(c, out));
+        }
+        let mut out = Vec::new();
+        let nodes = self.screens.iter().flat_map(|s| &s.children);
+        nodes.for_each(|n| walk(n, &mut out));
+        out
     }
 
     /// Every text shown, for a host with no window.

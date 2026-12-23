@@ -41,6 +41,9 @@ pub struct Placed {
     pub from: Option<Spot>,
     #[serde(default = "whole")]
     pub part: f32,
+    /// The image tag it is shown under.
+    #[serde(default)]
+    pub tag: Option<String>,
     pub of: Look,
 }
 

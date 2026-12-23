@@ -23,9 +23,10 @@ use egui::{
     Align, Color32, CornerRadius, FontFamily, FontId, Galley, Key, Modifiers, Painter, Pos2, Rect, Stroke, StrokeKind,
     TextureHandle, Vec2,
 };
-use rk_script::ui::{Color, KeyAction, Kind, Length, Node, Scrollbar, Style};
+use rk_script::ui::{Color, KeyAction, Kind, Length, Node, Scrollbar, Style, Thing};
 use rk_script::Ui;
 
+use crate::pointing::Spots;
 use crate::Look;
 
 /// Seconds a button takes to change its look.
@@ -45,6 +46,7 @@ pub enum Answer {
 pub struct Screens {
     root: PathBuf,
     pictures: HashMap<String, (Option<u64>, Option<TextureHandle>)>,
+    plates: crate::plate::Plates,
     fonts: HashSet<String>,
     /// What was typed, by its input.
     typed: HashMap<Place, Typed>,
@@ -68,6 +70,10 @@ pub struct Screens {
     pub warnings: Vec<String>,
     /// The shapes of the last frame, for transitions.
     pub painted: Painted,
+    /// What a hotspot outlines, in which colour and how much of it shows.
+    pub outlined: Option<(Thing, Color, f32)>,
+    /// What the hotspots of the next `show` lie over.
+    pub spots: Spots,
 }
 
 /// A part of a screen: the number of the showing, and which part.
@@ -249,6 +255,23 @@ struct Hit {
     screen: String,
     /// It is in a screen under a modal one.
     under: bool,
+    over: Option<Pointed>,
+}
+
+/// How a hotspot is pointed at: by the shape of what it lies over, or by
+/// what it shows itself.
+struct Pointed {
+    on: bool,
+    parts: Vec<Rect>,
+}
+
+impl Hit {
+    fn has(&self, pos: Pos2) -> bool {
+        match &self.over {
+            Some(over) => over.on || over.parts.iter().any(|r| r.contains(pos)),
+            None => self.rect.contains(pos),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -297,6 +320,9 @@ struct Laid<'a> {
     style: &'a Style,
     size: Vec2,
     place: Place,
+    /// For a hotspot: where it is on the screen, and whether what it lies
+    /// over is under the pointer.
+    over: Option<(Vec2, bool)>,
     what: What<'a>,
 }
 
@@ -379,6 +405,9 @@ struct Layout<'a, 'k> {
     hover: bool,
     /// The line that appears letter by letter is in it.
     slow: bool,
+    spots: &'k Spots,
+    /// Where the screen is.
+    screen: Rect,
     marker: std::marker::PhantomData<&'a ()>,
 }
 
@@ -402,6 +431,14 @@ impl Painted {
             (from..to).for_each(|i| list.reset_shape(egui::layers::ShapeIdx(i)));
         });
     }
+}
+
+/// Points to a pixel of the game's own screen, where it shows in `rect`.
+pub fn unit(shown: &Ui, rect: Rect) -> f32 {
+    let side = |v: Vec2| (v.min_elem().max(1.0), v.max_elem().max(1.0));
+    let (short, long) = side(Vec2::from(shown.size));
+    let (across, along) = side(rect.size());
+    (across / short).min(along / long)
 }
 
 /// The numbers of viewports and inputs start here.
@@ -435,12 +472,11 @@ impl Screens {
         area: &egui::Response,
         hears: Hears,
     ) -> Option<Answer> {
+        let spots = std::mem::take(&mut self.spots);
         let ctx = ui.ctx().clone();
-        let side = |v: Vec2| (v.min_elem().max(1.0), v.max_elem().max(1.0));
-        let (short, long) = side(Vec2::from(shown.size));
-        let (across, along) = side(rect.size());
-        let unit = (across / short).min(along / long);
+        let unit = unit(shown, rect);
         let space = rect.size() / unit;
+        self.outlined = None;
 
         // The game menu hides the game, but its line stays as it is.
         let dt = ctx.input(|i| i.stable_dt).min(0.1) as f64;
@@ -465,6 +501,8 @@ impl Screens {
                 scale: Vec2::splat(unit),
                 hover: false,
                 slow: false,
+                spots: &spots,
+                screen: rect,
                 marker: std::marker::PhantomData,
             };
             let laid = layout.children(&screen.children, space);
@@ -476,6 +514,7 @@ impl Screens {
                 painter: ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())),
                 hits: &mut hits,
                 screen: &screen.name,
+                corner: rect.min,
                 blink: ctx.input(|i| i.time) % 1.0 < 0.6,
             };
             for (at, child) in &laid {
@@ -541,6 +580,8 @@ impl Screens {
             scale,
             hover: false,
             slow: false,
+            spots: &Spots::default(),
+            screen: Rect::NOTHING,
             marker: std::marker::PhantomData,
         };
         let laid = layout.node(node, space);
@@ -550,6 +591,7 @@ impl Screens {
             painter: Painter::new(ctx.clone(), layer, Rect::EVERYTHING),
             hits: &mut Vec::new(),
             screen: "",
+            corner: Pos2::ZERO,
             blink: false,
         };
         draw.laid(&laid, Pos2::ZERO, scale);
@@ -669,9 +711,7 @@ impl Screens {
         let over = area.contains_pointer().then_some(pos).flatten();
         let at = |wanted: &dyn Fn(&Does) -> bool| {
             let pos = over?;
-            hits.iter()
-                .rev()
-                .find(|h| !h.under && h.rect.contains(pos) && wanted(&h.does))
+            hits.iter().rev().find(|h| !h.under && h.has(pos) && wanted(&h.does))
         };
         let pressing = |d: &Does| matches!(d, Does::Press { .. } | Does::Slide { .. } | Does::Scrollbar { .. });
         let on = at(&pressing);
@@ -1179,6 +1219,12 @@ impl<'a> Layout<'a, '_> {
             .is_some_and(|f| f.0 == place.0 && (place.1..end).contains(&f.1));
         let id = egui::Id::new("game button").with(place);
         let t = self.ctx.animate_bool_with_time(id, on, FADE);
+        if let Some((over, color)) = node.over.as_ref().and_then(|o| Some((o, o.highlight?))) {
+            // The one that comes, while another one goes.
+            if t > 0.0 && (on || self.kept.outlined.is_none()) {
+                self.kept.outlined = Some((over.thing.clone(), color, t));
+            }
+        }
         let (next, lasting) = (self.next, self.lasting);
         if t >= 1.0 {
             self.hover = true;
@@ -1208,11 +1254,21 @@ impl<'a> Layout<'a, '_> {
         };
         let place = (self.serial, self.next);
         self.next += 1;
+        if let Some(over) = &node.over {
+            return self.hotspot(node, style, place, &over.thing);
+        }
         let space = at_most(style, space);
         let least = at_least(style, space);
         let (size, what) = match &node.kind {
             Kind::Null => (least, What::Nothing),
             Kind::Solid { color } => (space.max(least), What::Fill(*color)),
+            Kind::Plate(plate) => {
+                let size = space.max(least);
+                let unit = self.scale * self.ctx.pixels_per_point();
+                let pixels = [size.x * unit.x, size.y * unit.y].map(|n| n.round().clamp(1.0, 4096.0) as usize);
+                let texture = self.kept.plates.get(&self.ctx, plate, pixels, unit.y);
+                (size, What::Picture(texture.id()))
+            }
             Kind::Text { text, slow } => {
                 let (size, mut what) = self.text(text, style, space, least);
                 if let (Some(speed), What::Text(block)) = (slow, &mut what) {
@@ -1288,6 +1344,39 @@ impl<'a> Layout<'a, '_> {
             style,
             size,
             place,
+            over: None,
+            what,
+        }
+    }
+
+    /// A button as large as the thing it lies over. What is in it stays on
+    /// the screen, so that the player can always reach it.
+    fn hotspot(&mut self, node: &'a Node, style: &'a Style, place: Place, thing: &Thing) -> Laid<'a> {
+        let all = Rect::from_min_size(Pos2::ZERO, self.screen.size() / self.scale);
+        let found = self.spots.rect(thing).map(|r| {
+            Rect::from_min_size(
+                ((r.min - self.screen.min) / self.scale).to_pos2(),
+                r.size() / self.scale,
+            )
+        });
+        // Side by side at the foot of the screen, if they are nowhere.
+        let lost = |(i, of): (usize, usize)| {
+            let x = all.width() * (i as f32 + 0.5) / of as f32;
+            Rect::from_center_size(Pos2::new(x, all.height() * 0.9), Vec2::ZERO)
+        };
+        let rect = found.or(self.spots.lost(thing).map(lost)).unwrap_or(Rect::ZERO);
+        let (size, mut what) = self.window(node, style, rect.size(), rect.size());
+        if let What::Window(window) = &mut what {
+            for (at, child) in &mut window.children {
+                let most = (all.size() - child.size).max(Vec2::ZERO);
+                *at = (rect.min.to_vec2() + *at).clamp(Vec2::ZERO, most) - rect.min.to_vec2();
+            }
+        }
+        Laid {
+            style,
+            size,
+            place,
+            over: Some((rect.min.to_vec2(), self.spots.under(thing))),
             what,
         }
     }
@@ -1418,7 +1507,11 @@ impl<'a> Layout<'a, '_> {
         let padding = sides(style.padding, space);
         let both = |s: [f32; 4]| Vec2::new(s[0] + s[2], s[1] + s[3]);
         let around = both(margin) + both(padding);
-        let room = (space - around).max(Vec2::ZERO);
+        // What a hotspot shows may be larger than what it lies over.
+        let room = match node.over {
+            Some(_) => self.screen.size() / self.scale,
+            None => (space - around).max(Vec2::ZERO),
+        };
         let mut children = Vec::new();
         let mut content = Vec2::ZERO;
         if let Some((_, child)) = self.part(&style.child, room) {
@@ -1613,6 +1706,7 @@ impl<'a> Layout<'a, '_> {
                     style,
                     size: size_of,
                     place: number,
+                    over: None,
                     what,
                 },
             ));
@@ -1621,6 +1715,7 @@ impl<'a> Layout<'a, '_> {
             style,
             size: size + taken,
             place,
+            over: None,
             what: What::Viewport(Box::new(View {
                 rect: Rect::from_min_size(Pos2::ZERO, size),
                 scrolled,
@@ -1667,6 +1762,7 @@ impl<'a> Layout<'a, '_> {
             style,
             size,
             place,
+            over: None,
             what: What::Input {
                 caret: cursor.translate(block.offset),
                 block,
@@ -1970,6 +2066,8 @@ struct Draw<'d> {
     painter: Painter,
     hits: &'d mut Vec<Hit>,
     screen: &'d str,
+    /// Where the screen begins.
+    corner: Pos2,
     /// Whether a caret shows now.
     blink: bool,
 }
@@ -2002,10 +2100,12 @@ impl Draw<'_> {
             does,
             screen: self.screen.to_owned(),
             under: false,
+            over: None,
         });
     }
 
     fn laid(&mut self, laid: &Laid, at: Pos2, scale: Vec2) {
+        let at = laid.over.map_or(at, |(own, _)| self.corner + own * scale);
         let rect = Rect::from_min_size(at, laid.size * scale);
         let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
         let within = |r: Rect| Rect::from_min_size(at + r.min.to_vec2() * scale, r.size() * scale);
@@ -2029,6 +2129,12 @@ impl Draw<'_> {
                 let inner = within(window.inner);
                 if let Some(button) = window.button {
                     self.button(laid.place, inner, button);
+                }
+                let own = |h: &&mut Hit| h.place == laid.place;
+                if let (Some((_, on)), Some(hit)) = (laid.over, self.hits.last_mut().filter(own)) {
+                    let part = |(at, child): &(Vec2, Laid)| within(Rect::from_min_size(at.to_pos2(), child.size));
+                    let parts = window.children.iter().map(part).collect();
+                    hit.over = Some(Pointed { on, parts });
                 }
                 match &window.over {
                     Some((t, over)) => {
@@ -2258,6 +2364,7 @@ mod tests {
         shown: Ui,
         size: Vec2,
         hears: Hears,
+        spots: Spots,
     }
 
     impl Game {
@@ -2285,6 +2392,7 @@ mod tests {
                 },
                 size: Vec2::new(1920.0, 1080.0),
                 hears: Hears::Yes,
+                spots: Spots::default(),
             }
         }
 
@@ -2298,6 +2406,7 @@ mod tests {
             let mut output = self.ctx.clone().run_ui(input, |ui| {
                 let rect = Rect::from_min_size(Pos2::ZERO, self.size);
                 let area = ui.interact(rect, ui.id().with("area"), egui::Sense::CLICK | egui::Sense::DRAG);
+                self.screens.spots = self.spots.clone();
                 answer = self.screens.show(ui, &self.k, &self.shown, rect, &area, self.hears);
             });
             output.textures_delta.clear();
@@ -2352,6 +2461,8 @@ mod tests {
                 scale: Vec2::splat(1.0),
                 hover: false,
                 slow: false,
+                spots: &self.spots,
+                screen: Rect::from_min_size(Pos2::ZERO, self.size),
                 marker: std::marker::PhantomData,
             };
             let laid = layout.children(&self.shown.screens[0].children, self.size);
@@ -2422,6 +2533,46 @@ mod tests {
             game.frame(vec![]);
         }
         assert_eq!(game.ctx.animate_bool_with_time(id(0), true, FADE), 1.0);
+    }
+
+    #[test]
+    fn a_hotspot_lies_over_its_thing_and_is_pointed_at_by_its_shape() {
+        let thing = |name: &str| Thing::Name(name.to_owned());
+        let hotspot = |name: &str, action| {
+            let mut mark = block(60, 60, None);
+            mark.style.xpos = part(0.5);
+            mark.style.xanchor = part(0.5);
+            mark.style.yanchor = part(1.0);
+            Node {
+                over: Some(rk_script::ui::Over {
+                    thing: thing(name),
+                    highlight: Some([255, 0, 0, 255]),
+                }),
+                children: vec![mark],
+                ..block(0, 0, Some(action))
+            }
+        };
+        let mut game = Game::new(vec![hotspot("Door", 1), hotspot("Desk", 2), hotspot("Gone", 3)]);
+        let found = [
+            (thing("Door"), Some(rect(400.0, 300.0, 200.0, 400.0))),
+            (thing("Desk"), Some(rect(1000.0, 20.0, 100.0, 100.0))),
+            (thing("Gone"), None),
+        ];
+        game.spots = Spots::of(found.to_vec(), None);
+        // In its box, but not on it.
+        assert_eq!(game.click(450.0, 600.0), Some(Answer::GoOn));
+        assert_eq!(game.screens.outlined, None);
+        // On its mark, over its top. That of the desk stays on the screen.
+        assert_eq!(game.click(500.0, 260.0), Some(Answer::Act(1, None)));
+        assert_eq!(game.click(1050.0, 30.0), Some(Answer::Act(2, None)));
+        // One that is nowhere is at the foot of the screen.
+        assert_eq!(game.click(960.0, 950.0), Some(Answer::Act(3, None)));
+        game.spots = Spots::of(found.to_vec(), Some(thing("Door")));
+        assert_eq!(game.click(450.0, 600.0), Some(Answer::Act(1, None)));
+        for _ in 0..60 {
+            game.frame(vec![]);
+        }
+        assert_eq!(game.screens.outlined, Some((thing("Door"), [255, 0, 0, 255], 1.0)));
     }
 
     #[test]
@@ -2734,6 +2885,8 @@ mod tests {
                 scale: Vec2::splat(1.0),
                 hover: false,
                 slow: false,
+                spots: &Spots::default(),
+                screen: Rect::NOTHING,
                 marker: std::marker::PhantomData,
             };
             match layout.text("one\ntwo", &style, Vec2::splat(500.0), Vec2::ZERO).1 {

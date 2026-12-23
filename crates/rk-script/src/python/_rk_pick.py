@@ -3,7 +3,10 @@
 
 """`pick`: the player clicks on something in the scene or the picture."""
 
+import os
+
 import renpy
+import _rk_screen
 import _rk_subst
 
 MARKS = ("talk", "look", "exit", "use", "none")
@@ -14,8 +17,9 @@ class Target(object):
     `action`.
 
     `name` is a thing of the scene, or None for an actor or a picture,
-    which has a `tag`. `caption` and `mark` are None where the script gives
-    none: a hotspot has its own then."""
+    which has a `tag`. The screen gets a `caption` and a `mark` for each;
+    until then they are None where the script gives none. `color` is that of
+    the character's name or of the scene's hotspot, else the accent."""
 
     def __init__(self, name=None, caption=None, mark=None, area=None, tag=None):
         if tag is None and not isinstance(name, str):
@@ -33,6 +37,7 @@ class Target(object):
         self.caption = caption
         self.mark = mark
         self.area = area
+        self.color = None
         self.action = None
 
     def __repr__(self):
@@ -46,6 +51,55 @@ class Target(object):
             return True
         stage = renpy._context().store._stage
         return stage.character(self.tag, create=False) is not None or renpy.showing(self.tag)
+
+    def thing(self):
+        """Where it is, as the host reads it (crate::ui::Thing)."""
+
+        if self.area is not None:
+            return {"area": [_rk_screen._length(n) for n in self.area]}
+        return {"name": self.name} if self.tag is None else {"tag": self.tag}
+
+
+def _hotspots():
+    """Those of the scene that is open, by their names in lower case."""
+
+    context = renpy._context()
+    scene = context.store._stage.scene
+    if scene is None:
+        return {}
+    name = os.path.splitext(os.path.basename(scene))[0]
+    return context.hotspots.get(name.lower(), {})
+
+
+def _speaker(tag):
+    """The name and the colour of the character that speaks for an image
+    tag."""
+
+    store = renpy._context().store
+    own = getattr(store, tag, None)
+    for value in [own] + list(vars(store).values()):
+        if isinstance(value, renpy.Character) and isinstance(value.name, str):
+            if value is own or value.image_tag == tag:
+                color = value.properties.get("who_color", value.properties.get("color"))
+                return _rk_subst.substitute(value.name, store)[0], color
+    return tag.replace("_", " ").capitalize(), None
+
+
+def _dressed(item):
+    """`item` as the screen gets it, with what the script left out."""
+
+    store = renpy._context().store
+    caption, mark = item.caption, item.mark
+    if caption is not None:
+        caption = _rk_subst.substitute(renpy._filtered(caption), store)[0]
+    if item.tag is not None:
+        name, color = _speaker(item.tag)
+        own = "talk" if item.tag in renpy._context().actors else "look"
+    else:
+        name, own, color = _hotspots().get(item.name.lower(), ("", "look", None))
+    shown = Target(item.name, name or item.name if caption is None else caption, mark or own, item.area, item.tag)
+    shown.color = color or store.gui.accent_color
+    return shown
 
 
 def target(what, caption=None, mark=None, area=None):
@@ -62,20 +116,11 @@ def pick(targets):
     """Waits for the player to pick one, and returns its place in the list.
     None if none of them is there."""
 
-    store = renpy._context().store
-    items = []
-    for index, item in enumerate(targets):
-        if not item.there:
-            continue
-        shown = Target(item.name, item.caption, item.mark, item.area, item.tag)
-        if shown.caption is not None:
-            shown.caption = _rk_subst.substitute(renpy._filtered(shown.caption), store)[0]
-        items.append((index, shown))
+    items = [(index, _dressed(item)) for index, item in enumerate(targets) if item.there]
     if not items:
         return None
-    names = [t.caption or t.tag or t.name for _, t in items]
     renpy.mode("screen")
-    return items[renpy._ask("pick", [t for _, t in items], names)][0]
+    return items[renpy._ask("pick", [t for _, t in items], [t.caption for _, t in items])][0]
 
 
 def statement(items):

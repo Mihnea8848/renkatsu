@@ -13,11 +13,13 @@ use std::collections::{BTreeSet, HashSet};
 use egui::{Align2, Color32, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use rk_script::transition::{Change, Layer};
+use rk_script::ui::Thing;
 use rk_script::{Ending, Event, Interaction, Message, RemoteStory, Reply, Script, TimelineWait, TrustList};
 
 use crate::camera::ViewCamera;
 use crate::keymap::Action;
 use crate::pictures::{Board, Frame as Frame2d};
+use crate::pointing::{Sight, Spots};
 use crate::scene::{Document, ObjectId, Scene};
 use crate::screens::{Answer, Hears, Screens};
 use crate::state::{Command, Playback, State};
@@ -199,6 +201,23 @@ impl Game {
         sound.voices *= v.of("voice");
     }
 
+    /// The outline of what is pointed at, in the 3D view.
+    fn outline(&self, scene: &Scene, screen: Rect, ppp: f32) -> Option<crate::live::Outline> {
+        let (thing, [r, g, b, a], part) = self.screens.outlined.as_ref()?;
+        let id = match thing {
+            Thing::Tag(tag) => crate::story::actor(scene, tag),
+            Thing::Name(name) => crate::story::pickable(scene, name),
+            Thing::Area(_) => None,
+        }?;
+        let color = Color32::from_rgba_unmultiplied(*r, *g, *b, (f32::from(*a) * part) as u8);
+        let unit = crate::screens::unit(&self.waiting.as_ref()?.ui, screen);
+        Some(crate::live::Outline {
+            objects: vec![id],
+            color: egui::Rgba::from(color).to_rgba_unmultiplied(),
+            width: OUTLINE * unit * ppp,
+        })
+    }
+
     /// Answers the story, once for each time it waits.
     fn answer(&mut self, reply: Reply) {
         if let Some(waiting) = self.waiting.as_mut().filter(|w| !w.answered) {
@@ -374,7 +393,8 @@ impl Game {
     /// Starts the story again from a save. The one that plays goes on until
     /// that shows.
     fn load(&mut self, st: &mut State, file: &std::path::Path) {
-        let mut command = player(st, self.once);
+        let edited = self.view.edited().unwrap_or(st.doc.scene());
+        let mut command = player(st, edited, self.once);
         command.arg("--load").arg(file);
         match RemoteStory::start(command) {
             Ok(story) => self.replace(|game| &mut game.loading, Some(story)),
@@ -385,7 +405,8 @@ impl Game {
     /// Goes to the main menu, with a new story. What shows stays until that
     /// is there. Gives why it could not.
     fn main_menu(&mut self, st: &mut State) -> Result<(), String> {
-        let mut command = player(st, self.once);
+        let edited = self.view.edited().unwrap_or(st.doc.scene());
+        let mut command = player(st, edited, self.once);
         command.arg("--menu").arg("--again");
         let story = RemoteStory::start(command).map_err(|e| e.to_string())?;
         self.replace(|game| &mut game.loading, None);
@@ -671,7 +692,7 @@ fn line_now(script: &Script, file: &str, line: u32, text: &str) -> u32 {
 /// Starts the game in this window.
 pub fn launch_at(st: &mut State, entry: Entry, once: bool) {
     let Some(script) = read(st) else { return };
-    let mut command = player(st, once);
+    let mut command = player(st, st.doc.scene(), once);
     match &entry {
         Entry::Start => {
             command.arg("--menu");
@@ -700,14 +721,20 @@ pub fn launch_at(st: &mut State, entry: Entry, once: bool) {
     show_story(st, story, script.actor_tags(), from_start, once);
 }
 
-/// The command that runs the project's story.
-fn player(st: &State, once: bool) -> std::process::Command {
+/// The command that runs the project's story, with `edited` the scene open
+/// in the editor.
+fn player(st: &State, edited: &Scene, once: bool) -> std::process::Command {
     let mut command = crate::player::host(&st.project.root);
     if once {
         command.arg("--trust-once");
     }
     if let Some(folder) = saves(st) {
         command.arg("--saves").arg(folder);
+    }
+    let open = crate::story::scene_name(&st.project.file.scene);
+    let hotspots = rk_script::Hotspots::from([(open, crate::story::hotspots(edited))]);
+    if let Ok(hotspots) = serde_json::to_string(&hotspots) {
+        command.arg("--hotspots").arg(hotspots);
     }
     if st.own_window {
         command.arg("--window");
@@ -1345,10 +1372,11 @@ pub fn fill(ui: &mut Ui, k: &Look, st: &mut State) {
 /// it.
 fn picture(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, screen: Rect) {
     ui.painter().rect_filled(full, 0.0, Color32::BLACK);
+    let ppp = ui.ctx().pixels_per_point();
     let area = ui.interact(full, ui.id().with("game screen"), Sense::CLICK | Sense::DRAG);
     if let Some(live) = st.live.as_mut() {
         live.smooth_edges = st.settings.smooth_edges;
-        live.outline = None;
+        live.outline = st.game.as_ref().and_then(|g| g.outline(st.doc.scene(), screen, ppp));
     }
     crate::viewport::live_picture(ui, st, screen);
     if let Some(mut game) = st.game.take() {
@@ -1385,6 +1413,10 @@ fn picture(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, screen: Rect) {
         st.game = Some(game);
     }
 }
+
+/// How wide the outline of what is pointed at is, in pixels of the game's
+/// own screen.
+const OUTLINE: f32 = 4.0;
 
 /// Seconds the old picture waits for the new scene before the game says
 /// that it loads.
@@ -1437,6 +1469,7 @@ fn play(ui: &mut Ui, k: &Look, st: &mut State, game: &mut Game, area: &egui::Res
         true => Hears::Soon,
         false => Hears::Yes,
     };
+    let outlined = game.screens.outlined.clone();
     // The 2D pictures and the 3D view, as one. A transition shows them
     // itself.
     let mut board = None;
@@ -1449,6 +1482,17 @@ fn play(ui: &mut Ui, k: &Look, st: &mut State, game: &mut Game, area: &egui::Res
             scene: live.shown(),
             lay: &mut |node, space| screens.piece(ui, k, node, space, unit),
         };
+        game.board.outline = match &outlined {
+            Some((Thing::Tag(tag), [r, g, b, a], part)) => {
+                let opacity = f32::from(*a) / 255.0 * part;
+                Some(crate::pictures::Outline {
+                    tag: tag.clone(),
+                    color: [*r, *g, *b, 255].map(|c| f32::from(c) / 255.0 * opacity),
+                    width: OUTLINE,
+                })
+            }
+            _ => None,
+        };
         let view = game.board.draw(live.gpu(), &look.pictures, frame, size);
         if !game.transitions.active() {
             lay(ui, (game.board.show(live.gpu(), &view), rect));
@@ -1457,6 +1501,21 @@ fn play(ui: &mut Ui, k: &Look, st: &mut State, game: &mut Game, area: &egui::Res
     } else {
         game.board.forget();
     }
+    let things = waiting.ui.things();
+    game.screens.spots = if things.is_empty() {
+        Spots::default()
+    } else {
+        let sight = Sight {
+            live: st.live.as_ref(),
+            scene: st.doc.scene(),
+            board: game.look.is_some().then_some(&game.board),
+            screen: ui.max_rect(),
+            unit: crate::screens::unit(&waiting.ui, ui.max_rect()),
+            pixels_per_point: ui.ctx().pixels_per_point(),
+        };
+        let over = area.contains_pointer().then(|| ui.input(|i| i.pointer.latest_pos()));
+        sight.find(&things, over.flatten())
+    };
     let answer = game.screens.show(ui, k, &waiting.ui, ui.max_rect(), area, hears);
     let painted = &mut game.screens.painted;
     if let Some(live) = st.live.as_ref().filter(|_| game.transitions.active()) {
@@ -1596,7 +1655,9 @@ impl Run {
             let modifiers = Default::default();
             if let Some((pos, rests)) = self.clicks.pop() {
                 if rests {
-                    self.next = vec![egui::Event::PointerMoved(pos)];
+                    // The first place a pointer is at is no move to egui.
+                    let beside = pos + egui::Vec2::splat(1.0);
+                    self.next = [pos, beside].map(egui::Event::PointerMoved).to_vec();
                     return false;
                 }
                 let button = |pressed| egui::Event::PointerButton {

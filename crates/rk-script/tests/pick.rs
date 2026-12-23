@@ -142,7 +142,7 @@ label start:
     let lines = played(text, &[Reply::Choose(1), Reply::Continue, Reply::Choose(0)]);
     assert_eq!(
         lines[..4],
-        ["hana / Hall / Fridge", "Door", "hana / Hall / Fridge", "hana"]
+        ["Hana / Hall / Fridge", "Door", "Hana / Hall / Fridge", "hana"]
     );
     assert!(lines[4].contains("There is no mark 'leave'"), "{lines:?}");
 }
@@ -234,4 +234,115 @@ label start:
             "8: No scene of the project has anything named 'Hall dor'. Did you mean 'Hall door'?",
         ]
     );
+}
+
+#[test]
+fn what_the_script_leaves_out_comes_from_the_scene_and_the_characters() {
+    let text = r##"define e = Character("Hana [n]", image="hana")
+default n = "K."
+actor hana
+label start:
+    scene kitchen
+    show hana
+    pick:
+        hana:
+            pass
+        "fridge":
+            pass
+        "Door" mark exit:
+            pass
+        "Table":
+            pass
+    return
+screen pick(items):
+    for i in items:
+        hotspot i:
+            highlight "#f00"
+            action i.action
+            text "[i.caption]: [i.mark]"
+"##;
+    let hotspot = |caption: &str, mark: &str| rk_script::Hotspot {
+        caption: caption.into(),
+        mark: mark.into(),
+        color: None,
+    };
+    let kitchen = [
+        ("Fridge", hotspot("Something cold", "use")),
+        ("Door", hotspot("Hall", "look")),
+    ];
+    let options = StoryOptions {
+        scenes: ["kitchen".to_owned()].into(),
+        hotspots: [("kitchen".to_owned(), kitchen.map(|(n, h)| (n.to_owned(), h)).into())].into(),
+        ..StoryOptions::default()
+    };
+    let story = Story::start(script(text), &trusted(), options);
+    let (interaction, ui) = match story.next_event() {
+        Some(Event::Interact { interaction, ui, .. }) => (interaction, ui),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        interaction,
+        Interaction::Menu {
+            choices: ["Hana K.", "Something cold", "Hall", "Table"].map(str::to_owned).into()
+        }
+    );
+    assert_eq!(
+        ui.texts(),
+        ["Hana K.: talk", "Something cold: use", "Hall: exit", "Table: look"]
+    );
+    let name = |n: &str| rk_script::ui::Thing::Name(n.to_owned());
+    let things = [
+        rk_script::ui::Thing::Tag("hana".into()),
+        name("fridge"),
+        name("Door"),
+        name("Table"),
+    ];
+    assert_eq!(ui.things(), things.iter().collect::<Vec<_>>());
+    story.reply(Reply::Stop);
+}
+
+#[test]
+fn every_look_marks_things_in_their_own_colour() {
+    let text = r##"define e = Character("Hana", image="hana", color="#e0559a")
+actor hana
+label start:
+    scene kitchen
+    show hana
+    pick:
+        hana:
+            pass
+        "Fridge":
+            pass
+        "Door":
+            pass
+"##;
+    let fridge = rk_script::Hotspot {
+        caption: "Something cold".into(),
+        mark: "use".into(),
+        color: Some("#2f9e6b".into()),
+    };
+    for look in rk_script::gui::MARKS {
+        let options = StoryOptions {
+            scenes: ["kitchen".to_owned()].into(),
+            hotspots: [("kitchen".to_owned(), [("Fridge".to_owned(), fridge.clone())].into())].into(),
+            marks: Some((*look).into()),
+            accent: Some("#112233".into()),
+            ..StoryOptions::default()
+        };
+        let story = Story::start(script(text), &trusted(), options);
+        let ui = match story.next_event() {
+            Some(Event::Interact { ui, .. }) => ui,
+            other => panic!("{look}: {other:?}"),
+        };
+        assert_eq!(ui.texts(), ["Hana", "Something cold", "Door"], "{look}");
+        let nodes = ui.screens.iter().flat_map(|s| &s.children);
+        let colors: Vec<_> = nodes.filter_map(|n| n.over.as_ref()?.highlight).collect();
+        let expected = [
+            [0xe0, 0x55, 0x9a, 255],
+            [0x2f, 0x9e, 0x6b, 255],
+            [0x11, 0x22, 0x33, 255],
+        ];
+        assert_eq!(colors, expected, "{look}");
+        story.reply(Reply::Stop);
+    }
 }

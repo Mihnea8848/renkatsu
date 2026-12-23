@@ -81,7 +81,7 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
         }
         2 => {
             ruled(ui, k, "Theme", None, |ui, rect| {
-                theme_field(ui, k, rect, id.with("theme"), &mut game.theme);
+                named_field(ui, k, rect, id.with("theme"), &mut game.theme, rk_script::gui::THEMES);
             });
             ruled(ui, k, "Accent", None, |ui, rect| {
                 let mut color = widgets::hex_color(&game.accent).unwrap_or([1.0; 3]);
@@ -90,6 +90,9 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
                 if color != before {
                     game.accent = widgets::color_hex(color);
                 }
+            });
+            ruled(ui, k, "Marks", None, |ui, rect| {
+                named_field(ui, k, rect, id.with("marks"), &mut game.marks, rk_script::gui::MARKS);
             });
             ruled(ui, k, "Screens", None, |ui, rect| {
                 let own = rk_script::gui::customised(&root);
@@ -152,18 +155,18 @@ const ACCENTS: [(&str, [u8; 3]); 7] = [
     ("Purple", [0x8a, 0x5c, 0xd6]),
 ];
 
-/// The built-in screens' look, chosen by name.
-fn theme_field(ui: &mut Ui, k: &Look, rect: Rect, id: egui::Id, theme: &mut String) {
+/// One of `names`, shown with a capital.
+fn named_field(ui: &mut Ui, k: &Look, rect: Rect, id: egui::Id, chosen: &mut String, names: &[&str]) {
     let shown = |name: &str| {
         let mut letters = name.chars();
         let first = letters.next().map(|c| c.to_uppercase().to_string());
         first.unwrap_or_default() + letters.as_str()
     };
-    let resp = widgets::dropdown_field(ui, k, rect, id, &shown(theme));
+    let resp = widgets::dropdown_field(ui, k, rect, id, &shown(chosen));
     egui::Popup::menu(&resp).show(|ui| {
-        for name in rk_script::gui::THEMES {
-            if widgets::check_item(ui, k, theme == name, &shown(name), "").clicked() {
-                *theme = (*name).to_owned();
+        for name in names {
+            if widgets::check_item(ui, k, chosen == name, &shown(name), "").clicked() {
+                *chosen = (*name).to_owned();
             }
         }
     });

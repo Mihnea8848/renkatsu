@@ -163,6 +163,8 @@ pub struct GameSettings {
     /// their accent colour.
     pub theme: String,
     pub accent: String,
+    /// How things to pick are marked (`rk_script::gui::MARKS`).
+    pub marks: String,
 }
 
 impl Default for GameSettings {
@@ -177,6 +179,7 @@ impl Default for GameSettings {
             volumes: [80, 80, 100],
             theme: rk_script::gui::THEMES[0].to_owned(),
             accent: rk_script::gui::ACCENT.to_owned(),
+            marks: rk_script::gui::MARKS[0].to_owned(),
         }
     }
 }

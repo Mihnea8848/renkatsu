@@ -79,6 +79,7 @@ class _Context(object):
         self.actors = {}
         # The project's scene names, as `scene` takes them.
         self.scenes = set()
+        self.hotspots = {}
         # What the last stage statement waits for, from wait_after.
         self.stage_wait = None
         # The project's folder, where screens find their pictures; None
@@ -418,8 +419,10 @@ def _stage_ensure():
     _rk_screen.ensure(context)
 
 
-def _set_scenes(names):
-    _context().scenes = set(names)
+def _set_scenes(names, hotspots):
+    context = _context()
+    context.scenes = set(names)
+    context.hotspots = hotspots
 
 
 def _declare_actor(tag, card, attributes):
@@ -843,7 +846,7 @@ def _set_scripts(scripts):
     _context().scripts = scripts
 
 
-def _setup(root, theme, accent, tall, text_speed, volumes, name, version, fullscreen):
+def _setup(root, theme, accent, marks, tall, text_speed, volumes, name, version, fullscreen):
     """What the host tells the story before its scripts run."""
 
     context = _context()
@@ -851,6 +854,7 @@ def _setup(root, theme, accent, tall, text_speed, volumes, name, version, fullsc
     gui = context.store.gui
     gui.project_theme = theme or "round dark"
     gui.project_accent_color = accent or "#f08d00"
+    gui.project_mark_look = marks or "round sticker"
     context.store.config.name = context.store.config.window_title = name
     context.store.config.version = version
     preferences = context.store.preferences

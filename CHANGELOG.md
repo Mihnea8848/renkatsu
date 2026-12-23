@@ -40,6 +40,10 @@ The text box now stays in sight while people talk, and eases away for a new scen
 
 The editor offers a project's pictures and sounds wherever a script names one, the places a picture can stand, and the words that move it, each with its explanation. Pictures show in the help box with their size. It marks a picture, a picture file, a sound or a sound channel that the project does not have, in lists too, and gives the name that was likely meant as a fix.
 
+### Things to click in a story
+
+`pick` lets the player click on characters, on hotspots of the scene and on pictures or parts of them, and goes on with the lines of what was chosen. Each has a mark with an icon and a caption, and gets an outline under the pointer; the arrow keys and Enter work too. Project Settings, User Interface has four looks for the marks: round stickers, speech bubbles, slanted tags and comic captions. A character's mark has the colour of the name, a hotspot can have a colour of its own in Properties, and everything else follows the accent. `Plate` is a new background for screens, with dots, a slant, a tail, a line and a shadow. The play controls of the scene and of the game are centred in the top bar as one row.
+
 ### More kinds of sound file
 
 Besides WAV and Ogg Vorbis, a project's sounds can be Opus, MP3, MP2 and FLAC files, in stories and on a scene's Timeline.

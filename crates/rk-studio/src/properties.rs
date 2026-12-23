@@ -1049,27 +1049,6 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                             }
                         });
                     };
-                    // A colour that is the map's own or the effect's: the
-                    // choice, and the effect's own colour beside it.
-                    let own_colour = |ui: &mut Ui, name: &str, color: &mut Option<[f32; 3]>, start: [f32; 3]| {
-                        row(ui, k, name, None, |ui, rect| {
-                            let field = match color {
-                                Some(_) => rect.with_max_x(rect.left() + (rect.width() * 0.45).round()),
-                                None => rect,
-                            };
-                            let mut chosen = usize::from(color.is_some());
-                            widgets::combo(ui, k, field, id.with(name), &mut chosen, &["Map's own", "Own"]);
-                            if chosen == 0 {
-                                *color = None;
-                            } else if color.is_none() {
-                                *color = Some(start);
-                            }
-                            if let Some(own) = color.as_mut() {
-                                let swatch = rect.with_min_x(field.right() + 4.0);
-                                widgets::color_field(ui, k, swatch, id.with((name, "own")), own);
-                            }
-                        });
-                    };
                     match effect {
                         Effect::ColorFilter { filter, blend } => {
                             row(ui, k, "Filter", None, |ui, rect| {
@@ -1133,7 +1112,15 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                                     }
                                 }
                             });
-                            own_colour(ui, "Colour", color, [137.0 / 255.0, 193.0 / 255.0, 221.0 / 255.0]);
+                            own_colour(
+                                ui,
+                                k,
+                                id,
+                                "Map's own",
+                                "Colour",
+                                color,
+                                [137.0 / 255.0, 193.0 / 255.0, 221.0 / 255.0],
+                            );
                             if visibility.is_none() && mist.is_none() {
                                 // CharaStudio's fog.
                                 number(ui, "Height", height, 0.0, 50.0);
@@ -1167,7 +1154,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                             row(ui, k, "Sky brightness", None, |ui, rect| {
                                 widgets::color_field(ui, k, rect, id.with("threshold"), threshold);
                             });
-                            own_colour(ui, "Ray colour", color, [1.0; 3]);
+                            own_colour(ui, k, id, "Map's own", "Ray colour", color, [1.0; 3]);
                         }
                     }
                     section_end(ui, k);
@@ -1179,6 +1166,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                 size,
                 caption,
                 mark,
+                color,
                 actor,
                 to_scene,
                 to_flag,
@@ -1247,6 +1235,8 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                                 widgets::segmented(ui, k, rect, id.with("mark"), &mut chosen, &names);
                                 *mark = HotspotMark::ALL[chosen];
                             });
+                            let accent = widgets::hex_color(&st.project.file.game.accent).unwrap_or([1.0; 3]);
+                            own_colour(ui, k, id, "Accent", "Colour", color, accent);
                         }
                         FlagKind::Gateway => {
                             row(ui, k, "To scene", None, |ui, rect| {
@@ -4534,6 +4524,36 @@ fn value_span(width: f32) -> (f32, f32) {
 /// it out of use, and is what the pointer is told about why.
 pub(crate) fn row(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, add: impl FnOnce(&mut Ui, Rect)) {
     sized_row(ui, k, name, off, 0.0, add);
+}
+
+/// A colour that is `other`'s unless it has its own: the choice, and its
+/// own beside it.
+fn own_colour(
+    ui: &mut Ui,
+    k: &Look,
+    id: egui::Id,
+    other: &str,
+    name: &str,
+    color: &mut Option<[f32; 3]>,
+    start: [f32; 3],
+) {
+    row(ui, k, name, None, |ui, rect| {
+        let field = match color {
+            Some(_) => rect.with_max_x(rect.left() + (rect.width() * 0.45).round()),
+            None => rect,
+        };
+        let mut chosen = usize::from(color.is_some());
+        widgets::combo(ui, k, field, id.with(name), &mut chosen, &[other, "Own"]);
+        if chosen == 0 {
+            *color = None;
+        } else if color.is_none() {
+            *color = Some(start);
+        }
+        if let Some(own) = color.as_mut() {
+            let swatch = rect.with_min_x(field.right() + 4.0);
+            widgets::color_field(ui, k, swatch, id.with((name, "own")), own);
+        }
+    });
 }
 
 /// A row as `row`, `extra` taller, its name on the first line and its

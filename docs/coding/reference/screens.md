@@ -319,7 +319,8 @@ A picture with parts to click.
 
 - `ground`: The picture.
 - `hover`: The picture whose part shows under the pointer.
-- `hotspot`: A part to click: its place, its size and an action.
+- `hotspot`: A part to click: its place, its size and an action. In a pick screen, `hotspot i` lies over the thing i stands for, and what is in it is placed from there.
+- `highlight`: The colour of the line around that thing while the pointer is on it.
 
 ### `use`
 

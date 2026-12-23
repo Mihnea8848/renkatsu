@@ -663,6 +663,9 @@ pub enum Content {
         /// A hotspot's mark over its place.
         #[serde(default, skip_serializing_if = "is_default")]
         mark: HotspotMark,
+        /// A hotspot's colour; none for the project's accent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<[f32; 3]>,
         /// Who a player start puts there, by the character's name; empty
         /// for the project's player.
         #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -955,6 +958,7 @@ impl Content {
             size,
             caption: String::new(),
             mark: HotspotMark::default(),
+            color: None,
             actor: String::new(),
             to_scene: String::new(),
             to_flag: String::new(),

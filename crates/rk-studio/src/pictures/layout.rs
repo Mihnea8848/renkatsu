@@ -5,7 +5,7 @@
 //! every transform around it. The order of the steps is Ren'Py's
 //! (renpy/display/accelerator.pyx, MIT).
 
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Affine2, Mat2, Mat4, Vec2, Vec3};
 use rk_script::pictures::{Fit, Length, Look, Placed, Spot, Turned};
 use rk_script::ui::Node;
 
@@ -29,6 +29,20 @@ pub struct Piece {
     /// Changes red, green, blue and alpha, times their opacity.
     pub color: Mat4,
     pub nearest: bool,
+    /// The image tag it is shown under.
+    pub tag: Option<String>,
+}
+
+impl Piece {
+    /// From a place on the picture to its place in the box.
+    pub fn affine(&self) -> Option<Affine2> {
+        let [a, b, c] = [0, 1, 2].map(|i| self.corners.get(i));
+        let (a, b, c) = (a?, b?, c?);
+        let to = Mat2::from_cols(b.0 - a.0, c.0 - a.0);
+        let from = Mat2::from_cols(b.1 - a.1, c.1 - a.1);
+        let turn = to * (from.determinant().abs() > 1e-9).then(|| from.inverse())?;
+        Some(Affine2::from_mat2_translation(turn, a.0 - turn * a.1))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,6 +92,7 @@ impl Sheet {
                 of,
                 color: Mat4::IDENTITY,
                 nearest: false,
+                tag: None,
             }],
             turns: None,
         }
@@ -192,6 +207,9 @@ fn put(placed: &Placed, space: Vec2, m: &mut dyn Measure) -> Sheet {
         to = sheet.place(from, space).lerp(to, placed.part);
     }
     sheet.shift(to);
+    if placed.tag.is_some() {
+        sheet.pieces.iter_mut().for_each(|p| p.tag = placed.tag.clone());
+    }
     sheet
 }
 
@@ -506,6 +524,22 @@ mod tests {
         assert_eq!(
             lay(&look(r#"{"is": "image", "file": "gone"}"#), SPACE, &mut Known),
             Sheet::default()
+        );
+    }
+
+    #[test]
+    fn a_tagged_picture_tells_where_a_point_of_it_is() {
+        let shown = r#"{"is": "fixed", "of": [{"at": [[100, 0], [50, 0], [0, 0], [0, 0]], "tag": "mia",
+            "of": {"is": "transform", "zoom": [-2, 1], "of": {"is": "image", "file": "mia.png"}}}]}"#;
+        let sheet = lay(&look(shown), Vec2::new(1920.0, 1080.0), &mut Known);
+        let piece = &sheet.pieces[0];
+        assert_eq!(piece.tag.as_deref(), Some("mia"));
+        let size = Known.file("mia.png").unwrap();
+        // Mirrored: its left edge is on the right.
+        let at = piece.affine().unwrap().transform_point2(Vec2::new(0.0, 0.5));
+        assert!(
+            at.distance(Vec2::new(100.0 + 2.0 * size.x, 50.0 + size.y / 2.0)) < 0.01,
+            "{at}"
         );
     }
 }

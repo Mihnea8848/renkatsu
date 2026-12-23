@@ -14,7 +14,7 @@ use std::sync::mpsc::{channel, Receiver};
 use eframe::egui_wgpu::{self, wgpu};
 use egui::epaint::ClippedShape;
 use egui::Rect;
-use glam::Vec2;
+use glam::{Affine2, Mat4, Vec2, Vec4};
 use layout::{Measure, Piece, Sheet, Source};
 use rk_script::pictures::Pictures;
 use rk_script::ui::Node;
@@ -45,7 +45,37 @@ pub struct Board {
     /// What was drawn last, and what egui knows it by.
     last: Option<wgpu::TextureView>,
     id: Option<egui::TextureId>,
+    laid: Option<Laid>,
+    /// An outline around the pictures shown under a tag.
+    pub outline: Option<Outline>,
     pub warnings: Vec<String>,
+}
+
+/// The pictures drawn last, where they are.
+struct Laid {
+    sheet: Sheet,
+    /// The game's own screen: its corner and its size in pixels, and
+    /// pixels to one of its own.
+    from: Vec2,
+    extent: Vec2,
+    unit: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outline {
+    pub tag: String,
+    /// As the screen shows it, times its opacity.
+    pub color: [f32; 4],
+    /// In pixels of the game's own screen.
+    pub width: f32,
+}
+
+/// Where a tag's pictures are, in pixels.
+pub struct Found {
+    pub min: Vec2,
+    pub max: Vec2,
+    /// How many pictures lie over the one under the pointer.
+    pub under: Option<usize>,
 }
 
 /// Where the game's own screen is in what shows: all of it, or, once
@@ -70,8 +100,66 @@ impl Board {
             gpu: None,
             last: None,
             id: None,
+            laid: None,
+            outline: None,
             warnings: Vec::new(),
         }
+    }
+
+    /// The game's own screen in the picture: its corner in pixels, its size
+    /// in its own pixels, and how many pixels one of those is.
+    pub fn own_screen(&self) -> Option<(Vec2, Vec2, f32)> {
+        self.laid.as_ref().map(|l| (l.from, l.extent / l.unit, l.unit))
+    }
+
+    /// From a place in the 3D view, 0 to 1, to its pixel. None where the
+    /// view is part of an effect.
+    pub fn scene_at(&self) -> Option<Affine2> {
+        let laid = self.laid.as_ref()?;
+        let view = laid.sheet.pieces.iter().find(|p| p.of == Source::Scene)?;
+        let out = Affine2::from_scale_angle_translation(Vec2::splat(laid.unit), 0.0, laid.from);
+        Some(out * view.affine()?)
+    }
+
+    /// Where the pictures of a tag are, if any shows. What is clear in a
+    /// picture is not under the pointer.
+    pub fn find(&self, tag: &str, pointer: Option<Vec2>) -> Option<Found> {
+        let laid = self.laid.as_ref()?;
+        let pointer = pointer.map(|p| (p - laid.from) / laid.unit);
+        let mut found: Option<Found> = None;
+        for (over, piece) in laid.sheet.pieces.iter().rev().enumerate() {
+            if piece.tag.as_deref() != Some(tag) {
+                continue;
+            }
+            let all = found.get_or_insert(Found {
+                min: Vec2::INFINITY,
+                max: Vec2::NEG_INFINITY,
+                under: None,
+            });
+            for (at, _) in &piece.corners {
+                let at = laid.from + *at * laid.unit;
+                (all.min, all.max) = (all.min.min(at), all.max.max(at));
+            }
+            if all.under.is_none() && pointer.is_some_and(|p| self.covers(piece, p)) {
+                all.under = Some(over);
+            }
+        }
+        found
+    }
+
+    fn covers(&self, piece: &Piece, at: Vec2) -> bool {
+        let Some(to) = piece.affine().filter(|m| m.matrix2.determinant().abs() > 1e-9) else {
+            return false;
+        };
+        let on = to.inverse().transform_point2(at);
+        let sides = piece.corners.iter().zip(piece.corners.iter().cycle().skip(1));
+        let mut turns = sides.map(|(a, b)| (b.0 - a.0).perp_dot(at - a.0));
+        let first = turns.next().unwrap_or_default();
+        turns.all(|t| t * first >= 0.0)
+            && match &piece.of {
+                Source::File(file) => self.files.solid(file, on),
+                _ => true,
+            }
     }
 
     /// What was drawn last.
@@ -96,6 +184,7 @@ impl Board {
     /// come again.
     pub fn forget(&mut self) {
         self.last = None;
+        self.laid = None;
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.used.clear();
             gpu.free.clear();
@@ -160,14 +249,50 @@ impl Board {
             flat: pictures.flat,
             frame,
         };
-        let sheet = layout::lay(&pictures.look, extent / unit, &mut making);
+        let mut sheet = layout::lay(&pictures.look, extent / unit, &mut making);
+        if let Some(outline) = &self.outline {
+            outline.put(&mut sheet);
+        }
         let target = making.gpu.target(size);
         let clip = [from, extent].map(|v| v.round().max(Vec2::ZERO).as_uvec2());
         making.sheet(&sheet, &target, from, unit, wgpu::Color::BLACK, Some(clip));
         let Making { encoder, files, .. } = making;
         state.queue.submit([encoder.finish()]);
         files.tidy();
+        self.laid = Some(Laid {
+            sheet,
+            from,
+            extent,
+            unit,
+        });
         target
+    }
+}
+
+impl Outline {
+    /// Adds copies of the tag's pictures in one colour, moved a little each
+    /// way, under them.
+    fn put(&self, sheet: &mut Sheet) {
+        // Another kind would be made anew for each copy.
+        let own = |p: &Piece| p.tag.as_deref() == Some(&self.tag) && matches!(p.of, Source::File(_));
+        let Some(under) = sheet.pieces.iter().position(own) else {
+            return;
+        };
+        const WAYS: usize = 16;
+        let color = Mat4::from_cols(Vec4::ZERO, Vec4::ZERO, Vec4::ZERO, Vec4::from(self.color));
+        let mut copies = Vec::new();
+        for piece in sheet.pieces.iter().filter(|p| own(p)) {
+            for way in 0..WAYS {
+                let by = Vec2::from_angle(way as f32 / WAYS as f32 * std::f32::consts::TAU) * self.width;
+                copies.push(Piece {
+                    corners: piece.corners.iter().map(|(at, uv)| (*at + by, *uv)).collect(),
+                    color,
+                    tag: None,
+                    ..piece.clone()
+                });
+            }
+        }
+        sheet.pieces.splice(under..under, copies);
     }
 }
 
@@ -420,12 +545,49 @@ struct File {
 
 enum State {
     /// It is being read.
-    Coming(Receiver<Result<image::RgbaImage, String>>),
-    There(wgpu::Texture),
+    Coming(Receiver<Result<Read, String>>),
+    There(wgpu::Texture, Solid),
     Gone,
 }
 
-fn open(root: &Path, file: &str) -> Result<image::RgbaImage, String> {
+/// A file as it was read.
+struct Read {
+    image: image::RgbaImage,
+    solid: Solid,
+}
+
+/// Where a picture can be pointed at, as a small grid of its opacity.
+struct Solid {
+    size: [u32; 2],
+    alpha: Vec<u8>,
+}
+
+impl Solid {
+    /// The most cells across and down.
+    const CELLS: u32 = 192;
+    /// What is fainter than this is not there.
+    const FAINT: u8 = 40;
+
+    fn of(image: &image::RgbaImage) -> Solid {
+        let size = [image.width(), image.height()].map(|n| n.clamp(1, Self::CELLS));
+        let mut alpha = vec![0; (size[0] * size[1]) as usize];
+        for (x, y, pixel) in image.enumerate_pixels() {
+            let cell = |at: u32, of: u32, cells: u32| (at as u64 * cells as u64 / of as u64) as u32;
+            let (x, y) = (cell(x, image.width(), size[0]), cell(y, image.height(), size[1]));
+            let most = &mut alpha[(y * size[0] + x) as usize];
+            *most = pixel.0[3].max(*most);
+        }
+        Solid { size, alpha }
+    }
+
+    fn at(&self, on: Vec2) -> bool {
+        let [w, h] = self.size;
+        let cell = |v: f32, n: u32| ((v * n as f32).max(0.0) as u32).min(n - 1);
+        self.alpha[(cell(on.y, h) * w + cell(on.x, w)) as usize] >= Self::FAINT
+    }
+}
+
+fn open(root: &Path, file: &str) -> Result<Read, String> {
     let bytes = std::fs::read(root.join(file)).map_err(|e| e.to_string())?;
     let mut image = image::load_from_memory(&bytes).map_err(|e| e.to_string())?.into_rgba8();
     for pixel in image.pixels_mut() {
@@ -433,7 +595,8 @@ fn open(root: &Path, file: &str) -> Result<image::RgbaImage, String> {
         let times = |c: u8| ((c as u32 * a as u32 + 127) / 255) as u8;
         pixel.0 = [times(r), times(g), times(b), a];
     }
-    Ok(image)
+    let solid = Solid::of(&image);
+    Ok(Read { image, solid })
 }
 
 impl Files {
@@ -475,7 +638,7 @@ impl Files {
             Some(known) => {
                 known.used = self.frame;
                 match &known.state {
-                    State::There(texture) => return Some(texture.clone()),
+                    State::There(texture, _) => return Some(texture.clone()),
                     State::Gone => return None,
                     State::Coming(coming) => coming.recv().unwrap_or_else(|_| open(root, file)),
                 }
@@ -483,14 +646,14 @@ impl Files {
             None => open(root, file),
         };
         let state = match read {
-            Ok(image) => State::There(gpu.upload(encoder, image)),
+            Ok(read) => State::There(gpu.upload(encoder, read.image), read.solid),
             Err(e) => {
                 warnings.push(format!("The picture {file} could not be read: {e}"));
                 State::Gone
             }
         };
         let texture = match &state {
-            State::There(texture) => Some(texture.clone()),
+            State::There(texture, _) => Some(texture.clone()),
             _ => None,
         };
         let used = self.frame;
@@ -498,10 +661,18 @@ impl Files {
         texture
     }
 
+    /// Whether a file's picture has something at a place on it, 0 to 1.
+    fn solid(&self, file: &str, on: Vec2) -> bool {
+        match self.known.get(file).map(|f| &f.state) {
+            Some(State::There(_, solid)) => solid.at(on),
+            _ => false,
+        }
+    }
+
     /// Drops those used longest ago while they take more than their room.
     fn tidy(&mut self) {
         let bytes = |f: &File| match &f.state {
-            State::There(t) => t.width() as u64 * t.height() as u64 * 16 / 3,
+            State::There(t, _) => t.width() as u64 * t.height() as u64 * 16 / 3,
             _ => 0,
         };
         let mut all: u64 = self.known.values().map(bytes).sum();

@@ -5148,39 +5148,125 @@ impl Live {
 
     /// `pick` among the characters that are not in `except`.
     fn cast(&self, scene: &Scene, origin: Vec3, dir: Vec3, except: &[ObjectId]) -> Option<(ObjectId, f32)> {
-        let mut best: Option<(ObjectId, f32)> = None;
-        let wanted = |a: &&Actor| scene.shown(a.id) && !except.contains(&a.id);
-        for actor in self.actors.iter().filter(wanted) {
-            for draw in actor.chara.scene.pose() {
-                if draw.renderer.cast_shadows == ShadowCasting::ShadowsOnly {
-                    continue;
-                }
-                let reach = best.map_or(f32::MAX, |(_, t)| t);
-                if draw.bounds.is_some_and(|b| !ray_meets_box(origin, dir, b, reach)) {
-                    continue;
-                }
-                let positions = draw.positions();
-                let mesh = draw.mesh;
-                for sub in mesh.submeshes.iter().filter(|s| s.topology == 0) {
-                    let first = sub.first_index as usize;
-                    let Some(indices) = mesh.indices.get(first..first + sub.index_count as usize) else {
+        self.actors
+            .iter()
+            .filter(|a| scene.shown(a.id) && !except.contains(&a.id))
+            .filter_map(|a| Some((a.id, self.meets(scene, a.id, origin, dir)?)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// Points around a character, or a piece or a door of the map, that tell
+    /// how large it is on the screen. A character's are its joints and the
+    /// top of its head.
+    pub fn around(&self, scene: &Scene, id: ObjectId) -> Vec<Vec3> {
+        if let Some(actor) = self.actors.iter().find(|a| a.id == id) {
+            /// The top of the hair over the joint of the head, in metres.
+            const TOP: f32 = 0.25;
+            /// How thick a limb is around its joints.
+            const LIMB: f32 = 0.05;
+            const JOINTS: [&str; 5] = ["cf_j_head", "cf_j_neck", "cf_j_spine03", "cf_j_hips", "cf_j_waist01"];
+            const PAIRS: [&str; 6] = [
+                "cf_j_arm00",
+                "cf_j_forearm01",
+                "cf_j_hand",
+                "cf_j_leg01",
+                "cf_j_leg03",
+                "cf_j_toes",
+            ];
+            let chara = &actor.chara;
+            let joint = |name: &str| Some(chara.scene.world_of(chara.scene.find(chara.top, name)?));
+            let sides = PAIRS.iter().flat_map(|n| [format!("{n}_L"), format!("{n}_R")]);
+            let mut out = Vec::new();
+            for m in JOINTS
+                .iter()
+                .filter_map(|n| joint(n))
+                .chain(sides.filter_map(|n| joint(&n)))
+            {
+                let at = m.w_axis.truncate();
+                out.extend([Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].map(|side| at + side * LIMB));
+            }
+            out.extend(joint("cf_j_head").map(|m| m.transform_point3(Vec3::Y * TOP)));
+            return out;
+        }
+        let corners = self.map_parts(scene, id).into_iter().flat_map(|(piece, m)| {
+            let (lo, hi) = (Vec3::from(piece.bounds.0), Vec3::from(piece.bounds.1));
+            (0..8).map(move |i| {
+                let side = |bit: usize, a: f32, b: f32| if i & bit == 0 { a } else { b };
+                m.transform_point3(Vec3::new(side(1, lo.x, hi.x), side(2, lo.y, hi.y), side(4, lo.z, hi.z)))
+            })
+        });
+        let out: Vec<Vec3> = corners.collect();
+        match out.is_empty() {
+            true => vec![scene.world(id).w_axis.truncate()],
+            false => out,
+        }
+    }
+
+    /// The map's meshes a scene object is, and where they are in the world.
+    fn map_parts(&self, scene: &Scene, id: ObjectId) -> Vec<(&MapPiece, glam::Mat4)> {
+        let Some((ground, placed)) = self.map_ground(&[]) else {
+            return Vec::new();
+        };
+        let moved = self.map_moved();
+        let copy = self.map.copies.iter().find(|(_, _, owner)| *owner == id);
+        let parts: Vec<(usize, glam::Mat4)> = match copy {
+            Some((object, m, _)) => vec![(*object, *m)],
+            None => {
+                let place = |o: usize| moved.iter().find(|m| m.0 == o).map_or(glam::Mat4::IDENTITY, |m| m.1);
+                let objects = self.map_objects_of(scene, &[id]).into_iter();
+                objects.map(|o| (o, place(o))).collect()
+            }
+        };
+        let root = placed.rigid();
+        let shown = parts.into_iter().map(|(o, m)| (o, root * m));
+        shown
+            // One with no size is hidden.
+            .filter(|(_, m)| m.determinant().abs() > 1e-9)
+            .flat_map(|(o, m)| ground.pieces.iter().filter(move |p| p.object == o).map(move |p| (p, m)))
+            .collect()
+    }
+
+    /// How far along a ray a character, or a piece or a door of the map, is
+    /// met: by its triangles, on the CPU, which one or two of them can
+    /// afford in a frame.
+    pub fn meets(&self, scene: &Scene, id: ObjectId, origin: Vec3, dir: Vec3) -> Option<f32> {
+        let Some(actor) = self.actors.iter().find(|a| a.id == id) else {
+            let far = |(piece, m): (&MapPiece, glam::Mat4)| {
+                let back = m.inverse();
+                let ground = self.map.ground.as_ref()?;
+                ground.hit_object(piece.object, back.transform_point3(origin), back.transform_vector3(dir))
+            };
+            return self
+                .map_parts(scene, id)
+                .into_iter()
+                .filter_map(far)
+                .min_by(f32::total_cmp);
+        };
+        let mut nearest: Option<f32> = None;
+        for draw in actor.chara.scene.pose() {
+            if draw.renderer.cast_shadows == ShadowCasting::ShadowsOnly {
+                continue;
+            }
+            let reach = nearest.unwrap_or(f32::MAX);
+            if draw.bounds.is_some_and(|b| !ray_meets_box(origin, dir, b, reach)) {
+                continue;
+            }
+            let positions = draw.positions();
+            let mesh = draw.mesh;
+            for sub in mesh.submeshes.iter().filter(|s| s.topology == 0) {
+                let first = sub.first_index as usize;
+                let indices = mesh.indices.get(first..first + sub.index_count as usize);
+                for triangle in indices.unwrap_or_default().chunks_exact(3) {
+                    let corner = |i: usize| positions.get(triangle[i] as usize).copied().map(Vec3::from);
+                    let (Some(a), Some(b), Some(c)) = (corner(0), corner(1), corner(2)) else {
                         continue;
                     };
-                    for triangle in indices.chunks_exact(3) {
-                        let corner = |i: usize| positions.get(triangle[i] as usize).copied().map(Vec3::from);
-                        let (Some(a), Some(b), Some(c)) = (corner(0), corner(1), corner(2)) else {
-                            continue;
-                        };
-                        if let Some(t) = ray_meets_triangle(origin, dir, a, b, c) {
-                            if best.is_none_or(|(_, nearest)| t < nearest) {
-                                best = Some((actor.id, t));
-                            }
-                        }
-                    }
+                    let t = ray_meets_triangle(origin, dir, a, b, c);
+                    nearest = t.into_iter().chain(nearest).min_by(f32::total_cmp);
                 }
             }
         }
-        best
+        nearest
     }
 
     /// The shown characters and where their bones are in the world, for

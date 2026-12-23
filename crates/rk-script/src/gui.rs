@@ -18,6 +18,9 @@ pub const FILES: &[(&str, &str)] = &[
 /// The looks to pick from, the first being the usual one.
 pub const THEMES: &[&str] = &["round dark", "round light", "boxed dark", "boxed light"];
 
+/// How `pick` marks what can be clicked, the first being the usual one.
+pub const MARKS: &[&str] = &["round sticker", "speech bubble", "slanted tag", "comic caption"];
+
 /// The accent colour of a new project.
 pub const ACCENT: &str = "#f08d00";
 

@@ -83,6 +83,10 @@ struct Cli {
     scene: Option<String>,
     #[arg(long, hide = true, requires = "scene")]
     scene_copy: Option<PathBuf>,
+    /// The hotspots of the scene open in the studio, changes not saved among
+    /// them, as JSON (`rk_script::Hotspots`).
+    #[arg(long, hide = true, requires = "host")]
+    hotspots: Option<String>,
     /// Play with no one there: save a picture of each thing the story
     /// waits for in this folder, clicking at these points in turn.
     #[arg(long, hide = true, value_name = "DIR")]
@@ -209,6 +213,14 @@ fn read_statements() -> Result<()> {
     Ok(())
 }
 
+fn hotspots(project: &Project) -> rk_script::Hotspots {
+    let read = |(name, rel): (String, String)| Some((name, crate::story::hotspots(&project.read_scene_at(&rel).ok()?)));
+    crate::story::scene_names(project)
+        .into_iter()
+        .filter_map(read)
+        .collect()
+}
+
 /// What every story of a project starts with.
 fn options(project: &Project) -> StoryOptions {
     StoryOptions {
@@ -216,6 +228,7 @@ fn options(project: &Project) -> StoryOptions {
         root: Some(project.root.clone()),
         theme: Some(project.file.game.theme.clone()),
         accent: Some(project.file.game.accent.clone()),
+        marks: Some(project.file.game.marks.clone()),
         text_speed: project.file.game.text_speed,
         volumes: Some(project.file.game.volumes),
         name: project.file.name.clone(),
@@ -280,7 +293,12 @@ fn start(cli: &Cli) -> Result<Story> {
     } else {
         trusted(&project.root)?
     };
+    let mut hotspots = hotspots(&project);
+    if let Some(open) = &cli.hotspots {
+        hotspots.extend(serde_json::from_str::<rk_script::Hotspots>(open).context("reading --hotspots")?);
+    }
     let options = StoryOptions {
+        hotspots,
         persistent: cli.saves.as_ref().map(|dir| dir.join("persistent")),
         saves: cli.saves.clone(),
         from: cli.from.clone(),

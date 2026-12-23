@@ -142,7 +142,7 @@ const HOT: [f32; 3] = [1.0, 0.92, 0.0];
 const PLAIN: [f32; 3] = [0.94, 0.94, 0.94];
 
 /// The viewport's camera, for going between the world and the screen.
-struct View {
+pub struct View {
     rect: Rect,
     eye: Vec3,
     forward: Vec3,
@@ -152,7 +152,7 @@ struct View {
 }
 
 impl View {
-    fn of(camera: &rk_render::Camera, rect: Rect) -> View {
+    pub fn of(camera: &rk_render::Camera, rect: Rect) -> View {
         let distance = (camera.eye - camera.target).length();
         let fov = camera.fov_y_deg.to_radians();
         // The renderer's own view: left handed, Y up.
@@ -174,7 +174,7 @@ impl View {
 
     /// Where a point of the world is on the screen, unless it is behind
     /// the camera.
-    fn screen(&self, world: Vec3) -> Option<Pos2> {
+    pub fn screen(&self, world: Vec3) -> Option<Pos2> {
         let clip = self.view_proj * world.extend(1.0);
         (clip.w > 1e-4).then(|| {
             Pos2::new(
@@ -204,7 +204,7 @@ impl View {
 
     /// The ray into the world under a point of the screen: where it
     /// starts and which way it goes.
-    fn ray(&self, pos: Pos2) -> (Vec3, Vec3) {
+    pub fn ray(&self, pos: Pos2) -> (Vec3, Vec3) {
         let x = (pos.x - self.rect.left()) / self.rect.width() * 2.0 - 1.0;
         let y = 1.0 - (pos.y - self.rect.top()) / self.rect.height() * 2.0;
         let far = self.inverse.project_point3(Vec3::new(x, y, 1.0));

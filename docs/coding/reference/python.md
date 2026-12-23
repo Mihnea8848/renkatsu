@@ -802,6 +802,30 @@ A plain colour.
 
 - `color`: As "#rrggbb", with two more digits for how solid it is.
 
+### `Plate`
+
+```text
+Plate(color, line=0, line_color="#000", radius=0, slant=0, tail=None, dots=None, ...)
+```
+
+A box for a background, with a line around it, a tail or dots that grow across it.
+
+- `color`: As "#rrggbb", with two more digits for how solid it is.
+- `line, line_color`: The line at its edge: how wide, in pixels, and its colour.
+- `radius`: How round its corners are, in pixels.
+- `slant`: How far its top leans to the right, in pixels.
+- `tail`: The point of a speech bubble at its foot: where along the box, its width and its height, and how far the tip leans.
+- `dots`: The colour of the dots.
+- `dot_size`: From one dot to the next, in pixels. 9 without it.
+- `dot_angle`: Which way they grow, in degrees: 0 to the right, 90 down.
+- `dot_range`: Where they begin and where they cover the box, along their way: pixels, or parts of it from 0.0 to 1.0. (50, 0) with a dot_angle of 180 keeps them to the last 50 pixels on the right, clear of a text that ends before.
+- `shadow`: Its shadow: (x, y, colour).
+
+```renpy
+style hint_frame:
+    background Plate("#fff", line=4, line_color="#e0559a", radius=24, tail=(0.5, 30, 18), dots="#e0559a40", dot_angle=90)
+```
+
 ### `Fixed`
 
 ```text

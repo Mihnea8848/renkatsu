@@ -932,7 +932,7 @@ def _entries(context, layer, clock, waits, files):
         waits.extend(run.waits)
         if files is not None:
             files.extend(run.live.files())
-        out.append((p.back, _placed(run.live)))
+        out.append((p.back, dict(_placed(run.live), tag=p.tag)))
     return out
 
 

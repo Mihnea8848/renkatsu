@@ -83,6 +83,41 @@ is said: `r shy "Do I look all right?"`.
 | `prop "Vase" move spot("Table") over 1.0` | Moves it to a place of the scene |
 | `map time evening` | Changes the time of day of the map |
 
+## Things to click
+
+`pick` waits until the player clicks on something: a character, a hotspot of
+the scene, or a part of a 2D picture. The lines under it run.
+
+```renpy
+label yard:
+    scene courtyard
+    show hana
+    pick:
+        hana:
+            h "Hello."
+        "Bench" caption "Sit down" mark use:
+            "It is warm from the sun."
+        "Main building":
+            jump hallway
+    jump yard
+```
+
+Add, Hotspot puts a hotspot in the scene. Its caption, its mark and its
+colour are in Properties, so the script only needs its name. Things to click
+can be reached with the arrow keys and Enter too. The marks of
+things that are out of sight wait at the foot of the screen.
+
+Marks, in Edit, Project Settings, User Interface, has four looks for them:
+round stickers, speech bubbles, slanted tags and comic captions. Their colour
+is
+
+- for a character, that of the name: `Character("Hana", color="#e0559a")`,
+- for a hotspot, its own, where Properties gives it one,
+- for anything else, the project's accent.
+
+Text and icons turn white or black by what shows better on that colour. A
+screen named `pick` takes the place of the built-in one.
+
 ## Transitions
 
 `with` shows what changed with a transition, and waits until it is over:

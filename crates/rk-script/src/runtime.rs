@@ -25,7 +25,7 @@ mod own;
 pub use own::{read_statements, OwnProblem, OwnRead};
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -279,6 +279,20 @@ pub enum LoadFallback {
     FailedLabel,
 }
 
+/// What the scenes' own hotspots say, by scene and by name.
+pub type Hotspots = BTreeMap<String, BTreeMap<String, Hotspot>>;
+
+/// A hotspot of a scene, as `pick` shows it where the script says no more.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Hotspot {
+    pub caption: String,
+    /// One of [`crate::pick::MARKS`].
+    pub mark: String,
+    /// None for the project's accent.
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
 /// How a story runs, apart from its script.
 #[derive(Clone, Debug, Default)]
 pub struct StoryOptions {
@@ -291,6 +305,8 @@ pub struct StoryOptions {
     /// file's stem in lower case (`Scenes/Great hall.rkscene` is
     /// `great hall`). Other names are 2D images.
     pub scenes: BTreeSet<String>,
+    /// The hotspots of each scene, by their names in it.
+    pub hotspots: Hotspots,
     /// The label a new game starts at in place of `start`, as the studio
     /// does to play from one scene. The splash screen is left out then.
     pub from: Option<String>,
@@ -308,6 +324,8 @@ pub struct StoryOptions {
     /// own `define gui.accent_color` wins over it.
     pub theme: Option<String>,
     pub accent: Option<String>,
+    /// How things to pick are marked, one of [`crate::gui::MARKS`].
+    pub marks: Option<String>,
     /// The game shows on a phone or another small touch screen
     /// (`renpy.variant("touch")`).
     pub small_touch: bool,
@@ -1230,6 +1248,16 @@ impl Runner {
         let persistent = options.persistent.as_ref().map(|p| p.to_string_lossy().into_owned());
         let saves = options.saves.as_ref().map(|p| p.to_string_lossy().into_owned());
         let scenes: Vec<String> = options.scenes.iter().cloned().collect();
+        let of_scene = |spots: &BTreeMap<String, Hotspot>| -> BTreeMap<String, (String, String, Option<String>)> {
+            let spot = |(name, h): (&String, &Hotspot)| {
+                (
+                    name.to_lowercase(),
+                    (h.caption.clone(), h.mark.clone(), h.color.clone()),
+                )
+            };
+            spots.iter().map(spot).collect()
+        };
+        let hotspots: BTreeMap<String, _> = options.hotspots.iter().map(|(s, h)| (s.clone(), of_scene(h))).collect();
         let builtin = builtin_script();
         let scripts: Vec<String> = [&self.script.files, &builtin.files]
             .into_iter()
@@ -1237,7 +1265,8 @@ impl Runner {
             .map(|f| f.source.to_string())
             .collect();
         let root = options.root.as_ref().map(|p| p.to_string_lossy().into_owned());
-        let (theme, accent, touch) = (options.theme.clone(), options.accent.clone(), options.small_touch);
+        let (theme, accent, marks) = (options.theme.clone(), options.accent.clone(), options.marks.clone());
+        let touch = options.small_touch;
         let (speed, volumes) = (options.text_speed, options.volumes);
         let (name, version) = (options.name.clone(), options.version.clone());
         let fullscreen = options.window.then_some(options.fullscreen);
@@ -1249,11 +1278,14 @@ impl Runner {
             .and_then(|()| self.renpy_call("_set_project", vec![root.clone()]))
             .and_then(|()| self.renpy_call("_load_persistent", vec![persistent]))
             .and_then(|()| self.renpy_call("_set_saves", vec![saves]))
-            .and_then(|()| self.renpy_call_with("_set_scenes", |py| PyTuple::new(py, [scenes])))
+            .and_then(|()| self.renpy_call_with("_set_scenes", |py| (scenes, hotspots).into_pyobject(py)))
             .and_then(|()| self.renpy_call_with("_set_scripts", |py| PyTuple::new(py, [scripts])))
             .and_then(|()| {
                 self.renpy_call_with("_setup", |py| {
-                    (root, theme, accent, touch, speed, volumes, name, version, fullscreen).into_pyobject(py)
+                    (
+                        root, theme, accent, marks, touch, speed, volumes, name, version, fullscreen,
+                    )
+                        .into_pyobject(py)
                 })
             })
             .and_then(|()| self.builtin())

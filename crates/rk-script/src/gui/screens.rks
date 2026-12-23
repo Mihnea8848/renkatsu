@@ -886,11 +886,108 @@ screen choice(items):
             textbutton i.caption action i.action
 
 screen pick(items):
-    style_prefix "choice"
+    for i in items:
+        hotspot i:
+            highlight i.color
+            action i.action
+            use expression "mark_" + gui.mark_look.split()[-1] pass (i=i, c=Color(i.color))
 
+## A mark stands over a character or a picture, and in the middle of anything
+## else. `c` is the colour of what it marks: that of the character's name, of
+## the hotspot in the scene, or the accent.
+
+define mark_icons = {"talk": "chat-circle", "look": "eye", "exit": "door", "use": "hand"}
+
+init python:
+    def legible(color, on):
+        """`color`, or white or black where it would hardly show on `on`."""
+
+        def light(c):
+            parts = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in Color(c).rgb]
+            return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+
+        def contrast(c):
+            low, high = sorted((light(c), light(on)))
+            return (high + 0.05) / (low + 0.05)
+
+        return color if contrast(color) >= 2.3 else max(("#ffffff", "#1b1722"), key=contrast)
+
+style mark_text is default:
+    size 28
+    bold True
+    yalign 0.5
+
+style mark_place is default:
+    xalign 0.5
+    ypos 0.5
+    yanchor 0.5
+
+style mark_over is default:
+    xalign 0.5
+    ypos 0
+    yanchor 1.0
+    yoffset -10
+
+screen mark_icon(i, color, hover, size=28):
+    if i.mark in mark_icons:
+        icon mark_icons[i.mark] size size color color hover_color hover align (0.5, 0.5)
+
+screen mark_sticker(i, c):
     vbox:
-        for i in items:
-            textbutton (i.caption or i.tag or i.name) action i.action
+        style ("mark_over" if i.tag else "mark_place")
+        spacing -8
+        if i.mark in mark_icons:
+            frame:
+                xysize (84, 94)
+                xalign 0.5
+                padding (0, 0, 0, 11)
+                background Plate(c, line=6, line_color="#ffffff", radius=42, tail=(0.5, 24, 13), dots=c.shade(0.55), dot_size=8, dot_angle=225, dot_range=(58, 14))
+                hover_background Plate("#ffffff", line=6, line_color=c, radius=42, tail=(0.5, 24, 13), dots=c, dot_size=8, dot_angle=225, dot_range=(58, 14))
+                use mark_icon(i, legible("#ffffff", c), legible(c, "#ffffff"), size=38)
+        text i.caption:
+            style "mark_text"
+            xalign 0.5
+            color legible("#ffffff", c)
+            outlines [(5, c, 0, 0)]
+            hover_color legible(c, "#ffffff")
+            hover_outlines [(5, "#ffffff", 0, 0)]
+
+screen mark_bubble(i, c):
+    frame:
+        style ("mark_over" if i.tag else "mark_place")
+        yanchor 1.0
+        yoffset (4 if i.tag else 0)
+        padding (22, 10, 62, 30)
+        background Plate("#fffdf9", line=4, line_color=c, radius=26, tail=(0.5, 28, 20, -8), dots=c.opacity(0.75), dot_size=8, dot_angle=180, dot_range=(54, -14))
+        hover_background Plate(c, line=4, line_color="#ffffff", radius=26, tail=(0.5, 28, 20, -8), dots="#ffffffb0", dot_size=8, dot_angle=180, dot_range=(54, -14))
+        hbox:
+            spacing 9
+            use mark_icon(i, legible(c, "#fffdf9"), legible("#ffffff", c))
+            text i.caption style "mark_text" color "#2a1f1c" hover_color legible("#ffffff", c)
+
+screen mark_tag(i, c):
+    frame:
+        style ("mark_over" if i.tag else "mark_place")
+        padding (28, 9, 38, 14)
+        background Plate("#1b1722f0", slant=20, dots=c, dot_size=9, dot_range=(106, 64), shadow=(5, 5, c))
+        hover_background Plate(c, slant=20, dots="#ffffff", dot_size=9, dot_range=(106, 64), shadow=(5, 5, "#1b1722"))
+        hbox:
+            spacing 50
+            fixed:
+                xysize (32, 38)
+                use mark_icon(i, legible("#ffffff", c), "#1b1722", size=32)
+            text i.caption style "mark_text" italic True color "#ffffff" hover_color legible("#ffffff", c)
+
+screen mark_caption(i, c):
+    frame:
+        style ("mark_over" if i.tag else "mark_place")
+        padding (22, 9, 74, 17)
+        background Plate("#fffdf4", line=4, line_color="#17131c", slant=10, dots=c, dot_size=10, dot_angle=180, dot_range=(62, 12), shadow=(7, 7, "#17131c"))
+        hover_background Plate(c, line=4, line_color="#17131c", slant=10, dots="#fffdf4", dot_size=10, dot_angle=180, dot_range=(62, 12), shadow=(7, 7, "#17131c"))
+        hbox:
+            spacing 10
+            use mark_icon(i, "#17131c", legible("#ffffff", c))
+            text i.caption style "mark_text" color "#17131c" hover_color legible("#ffffff", c)
 
 style choice_vbox:
     xalign 1.0

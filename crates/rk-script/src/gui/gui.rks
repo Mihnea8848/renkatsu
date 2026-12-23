@@ -17,6 +17,10 @@ init python:
 define gui.theme = gui.project_theme
 define gui.accent_color = gui.project_accent_color
 
+## How things to click are marked: "round sticker", "speech bubble",
+## "slanted tag" or "comic caption".
+define gui.mark_look = gui.project_mark_look
+
 define gui.boxed = gui.theme.startswith("boxed")
 define gui.light = gui.theme.endswith("light")
 define gui.small = renpy.variant("small")
