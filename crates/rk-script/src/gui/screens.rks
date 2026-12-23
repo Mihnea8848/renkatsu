@@ -77,8 +77,17 @@ style vscrollbar:
 
 ## `who` says `what`. The ids let a Character change how each looks.
 
+init python:
+    def name_text_color(plate):
+        "The name's colour on a plate: white, or dark on a bright one."
+        r, g, b = Color(plate).rgb
+        return "#151515" if r * 0.3 + g * 0.59 + b * 0.11 > 0.65 else "#ffffff"
+
 screen say(who, what):
     style_prefix "say"
+
+    ## A round look has the name on a plate in the character's own colour.
+    $ plate = None if gui.boxed else renpy.get_widget_properties("who").get("color")
 
     window:
         id "window"
@@ -87,7 +96,13 @@ screen say(who, what):
             window:
                 id "namebox"
                 style "namebox"
-                text who id "who"
+                if plate:
+                    background plate
+                text who:
+                    id "who"
+                    if plate:
+                        prefer_screen_to_id True
+                        color name_text_color(plate)
 
         text what id "what"
 

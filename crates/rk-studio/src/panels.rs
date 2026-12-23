@@ -7,6 +7,7 @@
 //! the Content panel the cards on disk and the Console the editor's log.
 
 use crate::design::{Tabs, Tree};
+use crate::editor::Place as StoryPlace;
 use crate::kinds::Kind;
 use crate::properties;
 use crate::scene::{ObjectId, Place};
@@ -26,16 +27,18 @@ pub enum Panel {
     Content,
     Console,
     Timeline,
+    Story,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 6] = [
+    pub const ALL: [Panel; 7] = [
         Panel::Viewport,
         Panel::Outliner,
         Panel::Properties,
         Panel::Content,
         Panel::Console,
         Panel::Timeline,
+        Panel::Story,
     ];
 
     pub fn title(self) -> &'static str {
@@ -46,6 +49,7 @@ impl Panel {
             Panel::Content => "Content",
             Panel::Console => "Console",
             Panel::Timeline => "Timeline",
+            Panel::Story => "Story",
         }
     }
 
@@ -57,6 +61,7 @@ impl Panel {
             Panel::Content => icon::FOLDER_SIMPLE,
             Panel::Console => icon::TERMINAL_WINDOW,
             Panel::Timeline => icon::FILM_STRIP,
+            Panel::Story => icon::BOOK_OPEN_TEXT,
         }
     }
 }
@@ -138,6 +143,96 @@ pub fn default_layout(bottom: Panel, share: f32) -> DockState<Panel> {
 pub fn open(state: &mut DockState<Panel>, panel: Panel) {
     if state.find_tab(&panel).is_none() {
         state.push_to_focused_leaf(panel);
+    }
+}
+
+/// Where the Story panel is, when it is somewhere it may be: a tab with
+/// the viewport, or as tall as the viewport and right beside it.
+fn story_place(dock: &DockState<Panel>, share: f32) -> Option<StoryPlace> {
+    let story = dock.find_tab(&Panel::Story)?;
+    let viewport = dock.find_tab(&Panel::Viewport)?;
+    if story.surface != viewport.surface {
+        return None;
+    }
+    if story.node == viewport.node {
+        return Some(StoryPlace {
+            over: true,
+            right: false,
+            share,
+        });
+    }
+    let split = story.node.parent()?;
+    let above = std::iter::successors(viewport.node.parent(), |n| n.parent());
+    let egui_dock::Node::Horizontal(sizes) = &dock[story.surface][split] else {
+        return None;
+    };
+    let right = story.node.is_right();
+    above.into_iter().any(|n| n == split).then_some(StoryPlace {
+        over: false,
+        right,
+        share: if right { 1.0 - sizes.fraction } else { sizes.fraction },
+    })
+}
+
+/// Puts the Story panel over the viewport or beside it, in front.
+fn put_story(dock: &mut DockState<Panel>, place: StoryPlace) {
+    if let Some(tab) = dock.find_tab(&Panel::Story) {
+        dock.remove_tab(tab);
+    }
+    let Some(viewport) = dock.find_tab(&Panel::Viewport) else {
+        return;
+    };
+    let rest = 1.0 - place.share.clamp(0.2, 0.8);
+    let tree = &mut dock[viewport.surface];
+    match (place.over, place.right) {
+        (true, _) => {
+            if let Ok(leaf) = tree.leaf_mut(viewport.node) {
+                leaf.append_tab(Panel::Story);
+            }
+        }
+        (_, true) => {
+            tree.split_right(viewport.node, rest, vec![Panel::Story]);
+        }
+        (_, false) => {
+            tree.split_left(viewport.node, rest, vec![Panel::Story]);
+        }
+    }
+    if let Some(tab) = dock.find_tab(&Panel::Story) {
+        let _ = dock.set_active_tab(tab);
+        dock.set_focused_node_and_surface(tab.node_path());
+    }
+}
+
+/// Keeps the Story panel with the viewport: a script is written while
+/// looking at the scene, or takes the scene's place, and never sits in a
+/// low or narrow panel. Returns whether it was moved back from elsewhere.
+pub fn settle_story(dock: &mut DockState<Panel>, story: &mut crate::editor::Story) -> bool {
+    let asked = std::mem::take(&mut story.asked);
+    if !asked && dock.find_tab(&Panel::Story).is_none() {
+        story.placed = false;
+        return false;
+    }
+    let found = story_place(dock, story.place.share);
+    match found {
+        // Asked for where it already is: it only comes forward.
+        Some(place) if !asked || place.over == story.place.over => {
+            // Over the viewport it keeps the side it comes back to.
+            story.place = StoryPlace {
+                right: if place.over { story.place.right } else { place.right },
+                ..place
+            };
+            story.placed = true;
+            if asked {
+                if let Some(tab) = dock.find_tab(&Panel::Story) {
+                    let _ = dock.set_active_tab(tab);
+                }
+            }
+            false
+        }
+        _ => {
+            put_story(dock, story.place);
+            !asked && std::mem::replace(&mut story.placed, true)
+        }
     }
 }
 
@@ -228,8 +323,9 @@ impl TabViewer for Viewer<'_> {
         }
         let header = self.viewport_header(ui);
         let (k, st) = (self.k, &mut *self.st);
-        // A game plays on a copy: nothing done to it would last.
-        if st.game.is_some() && !matches!(tab, Panel::Viewport | Panel::Console) {
+        // A game plays on a copy: nothing done to it would last. The
+        // scripts are no part of that.
+        if st.game.is_some() && !matches!(tab, Panel::Viewport | Panel::Console | Panel::Story) {
             ui.disable();
         }
         match tab {
@@ -239,6 +335,7 @@ impl TabViewer for Viewer<'_> {
             Panel::Content => crate::content_panel::show(ui, k, st),
             Panel::Console => console(ui, k, st),
             Panel::Timeline => crate::timeline::tracks::show(ui, k, st),
+            Panel::Story => crate::editor::show(ui, k, st),
         }
     }
 
@@ -1233,7 +1330,8 @@ fn console(ui: &mut Ui, k: &Look, st: &mut State) {
         }
         bar_divider(ui, k);
         for (i, (g, name, _)) in levels.iter().enumerate() {
-            let count = st.log.lines.iter().filter(|l| l.0 == i).count();
+            let problems = st.story.problems().filter(|(_, d)| i == 2 - usize::from(d.warning));
+            let count = st.log.lines.iter().filter(|l| l.0 == i).count() + problems.count();
             if flat_button(ui, k, Some(g), &format!("{name}  {count}"), false, st.levels[i]).clicked() {
                 st.levels[i] = !st.levels[i];
             }
@@ -1247,42 +1345,45 @@ fn console(ui: &mut Ui, k: &Look, st: &mut State) {
     let mut area = ui.new_child(UiBuilder::new().max_rect(body));
     area.set_clip_rect(body.intersect(ui.clip_rect()));
     let search = st.console_search.trim().to_lowercase();
+    let mut go = None;
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .stick_to_bottom(true)
         .show(&mut area, |ui| {
             ui.add_space(4.0);
-            for (level, time, text) in &st.log.lines {
-                if !st.levels[*level] || !(search.is_empty() || text.to_lowercase().contains(&search)) {
-                    continue;
+            let row = |ui: &mut Ui, level: usize, start: &str, text: &str, sense: Sense| {
+                let shown = search.is_empty() || format!("{start} {text}").to_lowercase().contains(&search);
+                if !st.levels[level] || !shown {
+                    return false;
                 }
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), k.d.row - 2.0), Sense::hover());
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), k.d.row - 2.0), sense);
                 let p = ui.painter();
                 if ui.rect_contains_pointer(rect) {
                     p.rect_filled(rect, 0.0, t.well);
                 }
                 let y = rect.center().y;
-                glyph(
-                    p,
-                    k,
-                    Pos2::new(rect.left() + 18.0, y),
-                    levels[*level].0,
-                    14.0,
-                    levels[*level].2,
-                );
-                let x = p
-                    .text(
-                        Pos2::new(rect.left() + 32.0, y),
-                        Align2::LEFT_CENTER,
-                        time,
-                        k.mono(),
-                        t.text_dim,
-                    )
-                    .right();
-                let color = if *level == 0 { t.text } else { levels[*level].2 };
+                let (mark, _, tint) = levels[level];
+                glyph(p, k, Pos2::new(rect.left() + 18.0, y), mark, 14.0, tint);
+                let at = Pos2::new(rect.left() + 32.0, y);
+                let x = p.text(at, Align2::LEFT_CENTER, start, k.mono(), t.text_dim).right();
+                let color = if level == 0 { t.text } else { tint };
                 p.text(Pos2::new(x + 12.0, y), Align2::LEFT_CENTER, text, k.mono(), color);
+                resp.clicked()
+            };
+            for (level, time, text) in &st.log.lines {
+                row(ui, *level, time, text, Sense::hover());
+            }
+            // What is wrong with the scripts now: a click goes there.
+            for (rel, d) in st.story.problems() {
+                let place = format!("{}:{}", rel.strip_prefix("Story/").unwrap_or(rel), d.line);
+                if row(ui, 2 - usize::from(d.warning), &place, &d.message, Sense::click()) {
+                    go = Some(Command::ShowProblem(rel.to_owned(), d.line));
+                }
             }
         });
+    if let Some(command) = go {
+        st.run(command);
+    }
     ui.allocate_rect(body, Sense::hover());
 }
 
@@ -1322,5 +1423,58 @@ mod tests {
             .unwrap();
         assert_eq!(leaf.tabs, [Panel::Content, Panel::Timeline]);
         assert_eq!(leaf.active.0, 0);
+    }
+
+    #[test]
+    fn the_story_stays_with_the_viewport() {
+        let mut dock = default_layout(Panel::Content, 0.75);
+        let mut story = crate::editor::Story::default();
+        assert!(!settle_story(&mut dock, &mut story));
+        assert!(dock.find_tab(&Panel::Story).is_none());
+        // Opened from the Window menu while another panel has the focus.
+        let content = dock.find_tab(&Panel::Content).unwrap();
+        dock.set_focused_node_and_surface(content.node_path());
+        open(&mut dock, Panel::Story);
+        assert!(!settle_story(&mut dock, &mut story));
+        let beside = |dock: &DockState<Panel>| story_place(dock, 0.5).unwrap();
+        assert_eq!(beside(&dock), StoryPlace::default());
+        // Dropped among the bottom panels, on Properties or in a window.
+        for target in [Panel::Content, Panel::Properties] {
+            let to = dock.find_tab(&target).unwrap();
+            let from = dock.find_tab(&Panel::Story).unwrap();
+            dock.move_tab(from, (to.node_path(), egui_dock::TabInsert::Append));
+            assert!(settle_story(&mut dock, &mut story), "{target:?}");
+            assert_eq!(beside(&dock), StoryPlace::default());
+        }
+        let from = dock.find_tab(&Panel::Story).unwrap();
+        dock.detach_tab(from, Rect::from_min_size(Pos2::ZERO, Vec2::splat(300.0)));
+        assert!(settle_story(&mut dock, &mut story));
+        assert_eq!(beside(&dock), StoryPlace::default());
+        // The other side and the viewport's own tabs are fine.
+        let to = dock.find_tab(&Panel::Viewport).unwrap();
+        let from = dock.find_tab(&Panel::Story).unwrap();
+        let right = egui_dock::TabInsert::Split(egui_dock::Split::Right);
+        dock.move_tab(from, (to.node_path(), right));
+        assert!(!settle_story(&mut dock, &mut story));
+        assert!(story.place.right && !story.place.over);
+        story.place.over = true;
+        story.asked = true;
+        assert!(!settle_story(&mut dock, &mut story));
+        assert!(beside(&dock).over);
+        // And back to the side it was on.
+        story.place.over = false;
+        story.asked = true;
+        settle_story(&mut dock, &mut story);
+        assert!(beside(&dock).right);
+        // The other panels are all still there.
+        for panel in [
+            Panel::Viewport,
+            Panel::Outliner,
+            Panel::Properties,
+            Panel::Content,
+            Panel::Timeline,
+        ] {
+            assert!(dock.find_tab(&panel).is_some(), "{panel:?}");
+        }
     }
 }

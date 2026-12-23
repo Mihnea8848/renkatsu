@@ -15,6 +15,7 @@ use std::sync::{Arc, OnceLock};
 use crate::ast::{Arguments, PyCode};
 use crate::lexer::{Lexer, PyExpr};
 use crate::parser::{parse_arguments, require, require_str, PResult};
+use crate::source::Diagnostic;
 
 /// What a screen shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -105,7 +106,7 @@ struct Spec {
     keywords: HashSet<String>,
 }
 
-const STYLE_PREFIXES: &[&str] = &[
+pub(crate) const STYLE_PREFIXES: &[&str] = &[
     "",
     "insensitive_",
     "hover_",
@@ -324,6 +325,12 @@ fn elements() -> &'static HashMap<&'static str, Spec> {
     })
 }
 
+/// The names of all elements.
+#[cfg(test)]
+pub(crate) fn element_names() -> impl Iterator<Item = &'static str> {
+    elements().keys().copied()
+}
+
 fn screen_spec() -> &'static Spec {
     static SPEC: OnceLock<Spec> = OnceLock::new();
     SPEC.get_or_init(|| {
@@ -448,15 +455,15 @@ fn lines(
         }
         if l.keyword("has") {
             if place.spec.children != Children::One {
-                return Err(l.error("The has statement is not allowed here."));
+                return Err(l.error_before("'has' cannot be used here."));
             }
             let shown = |i: &Item| !matches!(i.kind, ItemKind::Python(_) | ItemKind::Default { .. });
             if block.children.iter().any(shown) {
-                return Err(l.error("The has statement may not be given after a child has been supplied."));
+                return Err(l.error_before("'has' must come before the other elements."));
             }
             match statement(l, place, true)? {
                 Some(Some(item)) => block.children.push(item),
-                _ => return Err(l.error("Has expects a child statement.")),
+                _ => return Err(l.missing("A layout, such as vbox,")),
             }
             continue;
         }
@@ -492,7 +499,7 @@ fn property(
         return Err(l.error(expected));
     };
     let once = |l: &Lexer<'_>, slot: &Option<String>| match slot {
-        Some(_) => Err(l.error(format!("{name} may only appear once in a {} statement.", spec.name))),
+        Some(_) => Err(l.error_before(format!("'{name}' is given twice."))),
         None => Ok(()),
     };
     if name == "tag" && spec.name == "screen" {
@@ -509,13 +516,13 @@ fn property(
     }
     if !spec.keywords.contains(name) {
         let known = elements().contains_key(name) || STATEMENTS.contains(&name);
-        return Err(l.error(if name == "break" || name == "continue" {
-            format!("The {name} statement may only appear inside a for statement, or an if statement inside a for statement.")
+        return Err(if name == "break" || name == "continue" {
+            l.error_before(format!("'{name}' may only be used inside a 'for'."))
         } else if known {
-            format!("The {name} statement is not a valid child of the {} statement.", spec.name)
+            l.error_before(format!("'{name}' cannot be inside '{}'.", spec.name))
         } else {
-            unknown(spec, name)
-        }));
+            unknown(l, spec, name)
+        });
     }
     if name == "at" {
         let state = l.checkpoint();
@@ -528,13 +535,10 @@ fn property(
         l.revert(state);
     }
     if !seen.insert(name.to_string()) {
-        return Err(l.error(format!(
-            "keyword argument '{name}' appears more than once in a {} statement.",
-            spec.name
-        )));
+        return Err(l.error_before(format!("'{name}' is given twice.")));
     }
     let Some(value) = l.comma_expression()? else {
-        return Err(l.error(format!("the {name} keyword argument was not given a value.")));
+        return Err(l.missing(&format!("The value for '{name}'")));
     };
     block.keywords.push((name.to_string(), value));
     Ok(false)
@@ -553,37 +557,15 @@ const STATEMENTS: &[&str] = &[
     "has",
 ];
 
-fn unknown(spec: &Spec, name: &str) -> String {
-    let mut text = format!(
-        "'{name}' is not a keyword argument or valid child of the {} statement.",
-        spec.name
-    );
+/// A word that is no property of a statement and may not be inside it.
+fn unknown(l: &Lexer<'_>, spec: &Spec, name: &str) -> Diagnostic {
     let mut words: Vec<&str> = spec.keywords.iter().map(String::as_str).collect();
     if spec.children != Children::None {
         words.extend(elements().keys());
         words.extend(STATEMENTS);
     }
-    words.sort_unstable();
-    let nearest = words.into_iter().map(|w| (distance(name, w), w)).min();
-    if let Some((_, near)) = nearest.filter(|(d, _)| *d <= 2 && *d < name.len()) {
-        text += &format!(" Did you mean: '{near}'?");
-    }
-    text
-}
-
-/// How many letters to add, drop or change to turn `a` into `b`.
-fn distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, x) in a.chars().enumerate() {
-        let mut before = std::mem::replace(&mut row[0], i + 1);
-        for (j, y) in b.iter().enumerate() {
-            let change = before + usize::from(x != *y);
-            before = row[j + 1];
-            row[j + 1] = change.min(before + 1).min(row[j] + 1);
-        }
-    }
-    row[b.len()]
+    let d = l.error_before(format!("'{}' has no property or element '{name}'.", spec.name));
+    crate::help::suggest(d, name, words)
 }
 
 /// A child statement. The outer option is none when the line is not one;
@@ -634,7 +616,7 @@ fn statement(l: &mut Lexer<'_>, place: Place<'_>, layout: bool) -> PResult<Optio
     }
     if layout {
         return Err(l.error(format!(
-            "The {word} statement cannot be used as a container for the has statement."
+            "'{word}' cannot be used with 'has', as it holds no other elements."
         )));
     }
     let end = |l: &mut Lexer<'_>| {
@@ -723,7 +705,7 @@ fn statement(l: &mut Lexer<'_>, place: Place<'_>, layout: bool) -> PResult<Optio
                 None
             };
             if !l.keyword("in") {
-                return Err(l.error("expected 'in' not found."));
+                return Err(l.missing("'in'"));
             }
             let items = l.python_expression()?;
             require_str(l, ":")?;
@@ -801,7 +783,7 @@ fn pattern(l: &mut Lexer<'_>) -> PResult<()> {
     }
     match any {
         true => Ok(()),
-        false => Err(l.error("expected variable or tuple pattern.")),
+        false => Err(l.missing("The name of a variable")),
     }
 }
 
@@ -821,7 +803,7 @@ fn element(l: &mut Lexer<'_>, spec: &'static Spec, layout: bool) -> PResult<Item
     if positional.len() != spec.positional && !block.keywords.iter().any(|(k, _)| k == "arguments") {
         l.revert(at);
         return Err(l.error(format!(
-            "{} statement expects {} positional arguments, got {}.",
+            "'{}' needs {} values after it, and has {}.",
             spec.name,
             spec.positional,
             positional.len()
@@ -934,11 +916,11 @@ mod tests {
     #[test]
     fn mistakes_name_what_was_meant() {
         let wrong = |line: &str| read(&format!("screen a():\n    {line}\n")).unwrap_err();
-        assert!(wrong("textbuton \"a\"").contains("Did you mean: 'textbutton'?"));
-        assert!(wrong("text \"a\" colour \"#fff\"").contains("Did you mean: 'color'?"));
-        assert!(wrong("text \"a\" size 3 size 4").contains("appears more than once"));
-        assert!(wrong("grid 2:\n        text \"a\"").contains("grid statement expects 2 positional arguments, got 1."));
-        assert!(wrong("break").contains("only appear inside a for statement"));
-        assert!(wrong("text \"a\":\n        frame").contains("not a valid child of the text statement"));
+        assert!(wrong("textbuton \"a\"").contains("Did you mean 'textbutton'?"));
+        assert!(wrong("text \"a\" colour \"#fff\"").contains("Did you mean 'color'?"));
+        assert!(wrong("text \"a\" size 3 size 4").contains("is given twice"));
+        assert!(wrong("grid 2:\n        text \"a\"").contains("'grid' needs 2 values after it, and has 1."));
+        assert!(wrong("break").contains("may only be used inside a 'for'"));
+        assert!(wrong("text \"a\":\n        frame").contains("'frame' cannot be inside 'text'"));
     }
 }

@@ -139,7 +139,7 @@ def end_interaction(read):
     """`read`: the player went on from it, not back."""
 
     context = _context()
-    if read:
+    if read and not context.passing:
         context.read = context.last_state[0]
     context.menu = None
     context.loaded = False

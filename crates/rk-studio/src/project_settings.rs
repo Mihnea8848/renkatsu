@@ -135,7 +135,7 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
         }
     }
     if show_files {
-        if let Err(e) = crate::content::reveal(&root.join("Story")) {
+        if let Err(e) = crate::content::reveal(&root.join(crate::project::STORY)) {
             st.log.error(format!("The Story folder could not be shown: {e:#}"));
         }
     }

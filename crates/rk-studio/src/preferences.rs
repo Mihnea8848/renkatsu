@@ -4,19 +4,21 @@
 //! The Preferences window under Edit: the user's own settings, saved as
 //! soon as they change.
 
+use crate::editor::{ScriptColors, SIZES};
 use crate::project_settings::{paged, ruled};
 use crate::settings::FrameRate;
 use crate::state::{Look, State};
-use crate::widgets;
+use crate::widgets::{self, Marker};
 use egui::{Rect, Ui};
 use egui_phosphor::regular as icon;
 
 /// The window's pages: name and icon.
-const PAGES: [(&str, &str); 4] = [
+const PAGES: [(&str, &str); 5] = [
     ("General", icon::GEAR_SIX),
     ("Koikatsu", icon::FOLDER_OPEN),
     ("Viewport", icon::MONITOR),
     ("Sound", icon::SPEAKER_HIGH),
+    ("Script editor", icon::CODE),
 ];
 
 pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
@@ -108,7 +110,7 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize) {
                 ui.label(egui::RichText::new(note).color(k.t.accent));
             }
         }
-        _ => {
+        3 => {
             let devices = st.audio_devices.get_or_insert_with(rk_audio::output_devices).clone();
             let chosen = &mut st.settings.audio_device;
             ruled(ui, k, "Output", None, |ui, rect| {
@@ -120,6 +122,26 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize) {
                     .map_or(0, |i| i + 1);
                 widgets::combo(ui, k, rect, id.with("output"), &mut at, &names);
                 *chosen = at.checked_sub(1).map(|i| devices[i].id.clone());
+            });
+        }
+        _ => {
+            let s = &mut st.settings;
+            ruled(ui, k, "Colours", None, |ui, rect| {
+                let mut chosen = ScriptColors::ALL
+                    .iter()
+                    .position(|c| *c == s.script_colors)
+                    .unwrap_or(0);
+                let names = ScriptColors::ALL.map(ScriptColors::label);
+                widgets::combo(ui, k, rect, id.with("colours"), &mut chosen, &names);
+                s.script_colors = ScriptColors::ALL[chosen];
+            });
+            ruled(ui, k, "Text size", None, |ui, rect| {
+                let mut size = s.script_size.round();
+                let field = rect.with_max_x(rect.left() + 90.0);
+                widgets::number_to(ui, k, field, id.with("size"), &mut size, Marker::None, true, 0.1, 0);
+                if size.round() != s.script_size.round() {
+                    s.script_size = size.round().clamp(*SIZES.start(), *SIZES.end());
+                }
             });
         }
     }

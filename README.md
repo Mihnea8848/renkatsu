@@ -303,6 +303,9 @@ without the studio.
 Packages bring content to every project;
 [docs/packages.md](docs/packages.md) explains how to make your own.
 
+A project can also hold a story with choices, played in its scenes;
+[docs/stories.md](docs/stories.md) explains how to write one.
+
 ### Command line tools
 
 The `rk` command works on cards and the game folder without a window.

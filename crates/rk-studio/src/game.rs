@@ -18,7 +18,7 @@ use crate::camera::ViewCamera;
 use crate::keymap::Action;
 use crate::scene::{Document, ObjectId, Scene};
 use crate::screens::{Answer, Hears, Screens};
-use crate::state::{Playback, State};
+use crate::state::{Command, Playback, State};
 use crate::story::StoryView;
 use crate::timeline::time::{play_shape, Press};
 use crate::widgets::{self, bar_divider, flat_button, glyph, hair_v, icon_button};
@@ -65,8 +65,8 @@ pub struct Game {
     pictures: Vec<(std::path::PathBuf, [u32; 2], bool)>,
     view: StoryView,
     actors: BTreeSet<String>,
-    /// It was started from the open scene, not from the story's start.
-    here: bool,
+    /// Where it was started.
+    begin: Begin,
     /// The game goes to its main menu when the story is over; one started
     /// from a scene does once the player went there.
     has_menu: bool,
@@ -92,6 +92,17 @@ pub struct Game {
     told: BTreeSet<String>,
 }
 
+/// Where the user starts a game.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Begin {
+    #[default]
+    Start,
+    /// Where the story shows the open scene.
+    Scene,
+    /// At a line of a script, counted from 1, and what is written there.
+    Line { file: String, line: u32, text: String },
+}
+
 /// Where a game begins.
 #[derive(Clone, Debug)]
 pub enum Entry {
@@ -99,6 +110,9 @@ pub enum Entry {
     Start,
     /// At a label of the story, with no main menu.
     Label(String),
+    /// At a line of a script, as if it was played to there, with no main
+    /// menu.
+    Line(String, u32),
     /// The main menu, as the player comes back to it.
     MainMenu,
     /// From a save.
@@ -211,6 +225,7 @@ impl Game {
     /// Gives back what was being edited. The story's process gets a moment
     /// to end, which the window waits for only with `wait`.
     fn finish(self, st: &mut State, wait: bool) {
+        st.story.plays_at(None);
         let same = self.view.shows_edited();
         let kept = self.kept;
         st.doc = kept.doc;
@@ -336,7 +351,7 @@ impl Game {
 
 fn not_loaded(st: &mut State, why: &str) {
     st.log.error(format!("The save could not be loaded: {why}"));
-    st.say("The save could not be loaded");
+    st.say_wrong("The save could not be loaded");
 }
 
 /// The clock's time at a marker of the scene on show.
@@ -363,6 +378,10 @@ pub fn has_story(st: &mut State, now: f64) -> bool {
 
 /// Reads the project's story, or tells what is wrong with it.
 fn read(st: &mut State) -> Option<Script> {
+    // It plays as it is written now.
+    if !st.save_scripts(true) {
+        return None;
+    }
     let sources = match rk_script::remote::project_sources(&st.project.root) {
         Ok(sources) => sources,
         Err(e) => {
@@ -371,17 +390,28 @@ fn read(st: &mut State) -> Option<Script> {
         }
     };
     if sources.is_empty() {
-        st.say("The project has no story");
+        st.say_wrong("The project has no story");
         return None;
     }
     let script = Script::load(sources, &rk_script::Registry::renkatsu());
-    if script.diagnostics.is_empty() {
+    // The studio has looked at it before it opened this window.
+    let readable = script.diagnostics.is_empty() && (st.own_window || st.story.unreadable(&script).is_empty());
+    if readable {
+        st.story.stale = true;
+        st.story.begins(&script);
         return Some(script);
     }
-    for d in &script.diagnostics {
-        st.log.error(d.to_string());
+    // The first one shows; the Console lists them all.
+    st.story.check(&st.project);
+    let first = st.story.problems().find(|(_, d)| !d.warning);
+    let first = first.map(|(rel, d)| (rel.to_owned(), d.line));
+    match first {
+        Some((rel, line)) if !st.own_window => {
+            st.say_wrong("The story has errors");
+            st.run(Command::ShowProblem(rel, line));
+        }
+        _ => fail(st, "The story has errors"),
     }
-    fail(st, "The story has errors");
     None
 }
 
@@ -395,14 +425,29 @@ fn label_here(st: &State, script: &Script) -> Option<String> {
 /// more.
 pub fn fail(st: &mut State, why: &str) {
     st.log.error(why);
-    st.say(why.lines().next().unwrap_or_default());
+    st.say_wrong(why.lines().next().unwrap_or_default());
     st.console_asked |= !st.console_open;
 }
 
-/// Plays the project's story in the viewport: from its start, or from
-/// where it shows the open scene (`here`). Asks first whether to trust a
+/// An error in the scripts stopped the game: shows and explains it at its
+/// line.
+pub fn broke(st: &mut State, error: rk_script::PyFailure) {
+    for line in error.traceback.lines().filter(|l| !l.trim().is_empty()) {
+        st.log.info(line);
+    }
+    if !st.own_window {
+        if let Some((rel, line)) = st.story.breaks(&error) {
+            st.say_wrong("An error stopped the game");
+            return st.run(Command::ShowProblem(rel, line));
+        }
+    }
+    fail(st, &error.to_string());
+    st.story.playing.failure = Some(error);
+}
+
+/// Plays the project's story, from its start or from another place. Asks first whether to trust a
 /// project not played before, as its story runs Python.
-pub fn start(st: &mut State, here: bool) {
+pub fn start(st: &mut State, begin: Begin) {
     if st.project.is_none() || playing(st) || st.modal.is_some() {
         return;
     }
@@ -412,14 +457,14 @@ pub fn start(st: &mut State, here: bool) {
         .and_then(|file| TrustList::load(&file).map_err(|e| format!("{}: {e}", file.display())))
         .map(|list| list.check(&root).is_some());
     match trusted {
-        Ok(true) => launch(st, here, false),
-        Ok(false) => st.modal = Some(crate::dialogs::Modal::Trust(here)),
+        Ok(true) => launch(st, begin, false),
+        Ok(false) => st.modal = Some(crate::dialogs::Modal::Trust(begin)),
         Err(e) => fail(st, &format!("The list of trusted projects could not be read: {e}")),
     }
 }
 
 /// The user trusts the project: remembers it, and plays.
-pub fn trust(st: &mut State, here: bool) {
+pub fn trust(st: &mut State, begin: Begin) {
     let root = st.project.root.clone();
     let file = crate::player::trust_file();
     let kept = file
@@ -427,7 +472,7 @@ pub fn trust(st: &mut State, here: bool) {
         .and_then(|file| TrustList::load(file).map_err(|e| e.to_string()))
         .and_then(|mut list| list.trust(&root).map(|_| ()).map_err(|e| e.to_string()));
     match kept {
-        Ok(()) => launch(st, here, false),
+        Ok(()) => launch(st, begin, false),
         Err(e) => fail(
             st,
             &format!("The project could not be added to the trusted projects: {e}"),
@@ -438,26 +483,62 @@ pub fn trust(st: &mut State, here: bool) {
 /// Starts the game where the user plays it, in the viewport or in a window
 /// of its own, for a project that is trusted, or with `once` for this run
 /// alone.
-pub fn launch(st: &mut State, here: bool, once: bool) {
-    let Some(entry) = entry(st, here) else { return };
+pub fn launch(st: &mut State, begin: Begin, once: bool) {
+    let Some(entry) = entry(st, &begin) else { return };
     if st.settings.game_window {
-        return crate::popup::open(st, entry, once, None);
+        crate::popup::open(st, entry, once, None);
+    } else {
+        launch_at(st, entry, once);
     }
-    launch_at(st, entry, once);
+    begun(st, begin);
 }
 
-/// Where the game begins, from its start or at the open scene. None, and
-/// told why, for a story that can not play.
-fn entry(st: &mut State, here: bool) -> Option<Entry> {
+/// Keeps where the game was started, to start it over.
+fn begun(st: &mut State, begin: Begin) {
+    if let Some(popup) = st.popup.as_mut() {
+        popup.begin = begin;
+    } else if let Some(game) = st.game.as_mut() {
+        game.begin = begin;
+    }
+}
+
+/// Where the game begins. None, and told why, for a story that can not
+/// play or not from there.
+fn entry(st: &mut State, begin: &Begin) -> Option<Entry> {
     let script = read(st)?;
-    if !here {
-        return Some(Entry::Start);
+    match begin {
+        Begin::Start => Some(Entry::Start),
+        Begin::Scene => {
+            let label = label_here(st, &script);
+            if label.is_none() {
+                st.say_wrong("The story does not use this scene");
+            }
+            label.map(Entry::Label)
+        }
+        Begin::Line { file, line, text } => {
+            let line = line_now(&script, file, *line, text);
+            if script.statement_at(file, line).is_none() {
+                st.say_wrong("There is no story at this line");
+                return None;
+            }
+            Some(Entry::Line(file.clone(), line))
+        }
     }
-    let label = label_here(st, &script);
-    if label.is_none() {
-        st.say("The story does not use this scene");
-    }
-    label.map(Entry::Label)
+}
+
+/// Where a line is after its script changed: the nearest with the same
+/// text, or else the one with its number.
+fn line_now(script: &Script, file: &str, line: u32, text: &str) -> u32 {
+    let Some(file) = script.files.iter().find(|f| *f.name == *file) else {
+        return line;
+    };
+    let same = file
+        .source
+        .lines()
+        .zip(1..)
+        .filter(|(l, _)| !text.trim().is_empty() && l.trim() == text.trim());
+    let near = same.map(|(_, n)| n).min_by_key(|n: &u32| n.abs_diff(line));
+    near.unwrap_or(line)
 }
 
 /// Starts the game in this window.
@@ -474,11 +555,14 @@ pub fn launch_at(st: &mut State, entry: Entry, once: bool) {
         Entry::Label(label) => {
             command.arg("--from").arg(label);
         }
+        Entry::Line(file, line) => {
+            command.arg("--from-line").arg(format!("{file}:{line}"));
+        }
         Entry::Save(file) => {
             command.arg("--load").arg(file);
         }
     }
-    let here = matches!(entry, Entry::Label(_));
+    let from_start = !matches!(entry, Entry::Label(_) | Entry::Line(..));
     let story = match RemoteStory::start(command) {
         Ok(story) => story,
         Err(e) => {
@@ -486,7 +570,7 @@ pub fn launch_at(st: &mut State, entry: Entry, once: bool) {
             return fail(st, &format!("{} could not be started: {e}", program.display()));
         }
     };
-    begin(st, story, script.actor_tags(), here, once);
+    show_story(st, story, script.actor_tags(), from_start, once);
 }
 
 /// The command that runs the project's story.
@@ -554,7 +638,7 @@ pub fn fullscreen(st: &State) -> Option<bool> {
 }
 
 /// Puts what is edited aside and shows the game `story` runs.
-fn begin(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, here: bool, once: bool) {
+fn show_story(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, from_start: bool, once: bool) {
     let scene = st.doc.scene().clone();
     let kept = Kept {
         doc: std::mem::replace(&mut st.doc, Document::new(scene.clone())),
@@ -568,12 +652,13 @@ fn begin(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, here: boo
         open_card: st.anim.open.take(),
         camera: st.live.as_ref().map(|live| live.cam.clone()),
     };
+    st.show_viewport = true;
     st.renaming = None;
     st.content_renaming = None;
     st.pair_pick = None;
     st.audio.stop_all();
     let first = Some(st.project.file.game.start_scene.clone())
-        .filter(|rel| !here && !rel.is_empty() && st.project.root.join(rel).is_file());
+        .filter(|rel| from_start && !rel.is_empty() && st.project.root.join(rel).is_file());
     let view = StoryView::playing(st, st.project.file.scene.clone(), scene).starts_in(first);
     st.game = Some(Game {
         kept,
@@ -585,8 +670,8 @@ fn begin(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, here: boo
         pictures: Vec::new(),
         view,
         actors,
-        here,
-        has_menu: !here,
+        begin: Begin::Start,
+        has_menu: from_start,
         once,
         waiting: None,
         screens: Screens::new(st.project.root.clone()),
@@ -618,13 +703,11 @@ fn pop_out(st: &mut State) {
 /// Goes on in a window, at the size the game has in the viewport.
 fn leave(st: &mut State, entry: Entry) {
     let Some(game) = st.game.take() else { return };
-    let (here, once) = (game.here, game.once);
+    let (begin, once) = (game.begin.clone(), game.once);
     game.finish(st, false);
     let size = Some(st.settings.game_size).filter(|s| *s != FILL);
     crate::popup::open(st, entry, once, size);
-    if let Some(popup) = st.popup.as_mut() {
-        popup.here = here;
-    }
+    begun(st, begin);
 }
 
 /// Stops the game and goes back to what was being edited.
@@ -639,18 +722,20 @@ pub fn stop(st: &mut State, wait: bool) {
 /// files are now.
 fn restart(st: &mut State) {
     if let Some(popup) = &st.popup {
-        let (here, once, size) = (popup.here, popup.once, popup.size);
+        let (begin, once, size) = (popup.begin.clone(), popup.once, popup.size);
         crate::popup::close(st, true);
-        if let Some(entry) = entry(st, here) {
+        if let Some(entry) = entry(st, &begin) {
             crate::popup::open(st, entry, once, size);
+            begun(st, begin);
         }
         return;
     }
     let Some(game) = st.game.take() else { return };
-    let (here, once) = (game.here, game.once);
+    let (begin, once) = (game.begin.clone(), game.once);
     game.finish(st, false);
-    if let Some(entry) = entry(st, here) {
+    if let Some(entry) = entry(st, &begin) {
         launch_at(st, entry, once);
+        begun(st, begin);
     }
 }
 
@@ -707,8 +792,10 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 ui,
                 again,
                 advance,
+                place,
                 ..
             }) => {
+                st.story.plays_at(place.map(|p| *p).filter(|_| !ui.main_menu));
                 if let Some(playback) = game.held.take() {
                     st.playback = playback;
                 }
@@ -766,7 +853,7 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 Err(e) => {
                     game.leaves = false;
                     st.log.error(format!("The game could not move to a window: {e}"));
-                    st.say("The game could not move to a window");
+                    st.say_wrong("The game could not move to a window");
                 }
             },
             Message::Event(Event::Picture { file, size }) => game.pictures.push((file, size, false)),
@@ -788,10 +875,7 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
             }
             Message::Event(Event::Failed { error, .. }) => {
                 game.finish(st, false);
-                for line in error.traceback.lines().filter(|l| !l.trim().is_empty()) {
-                    st.log.info(line);
-                }
-                fail(st, &error.to_string());
+                broke(st, error);
                 return;
             }
             Message::Error(why) => {
@@ -806,11 +890,25 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
 }
 
 /// The keys while the game plays: all are the game's but the one that
-/// stops it.
+/// stops it, and those of a script that is written meanwhile.
 pub fn keys(ctx: &egui::Context, st: &mut State) {
-    let chords = st.keys.chords(Action::StopGame).to_vec();
-    if ctx.input_mut(|i| chords.iter().any(|c| i.consume_key(c.modifiers(), c.key))) {
-        stop(st, false);
+    let pressed = |action| {
+        let chords = st.keys.chords(action).to_vec();
+        ctx.input_mut(|i| chords.iter().any(|c| i.consume_key(c.modifiers(), c.key)))
+    };
+    if pressed(Action::StopGame) {
+        return stop(st, false);
+    }
+    if st.focus != crate::panels::Panel::Story || !ctx.text_edit_focused() {
+        return;
+    }
+    if pressed(Action::Save) {
+        st.run(Command::SaveScript);
+    } else if pressed(Action::PlayGameLine) {
+        if let Some(begin) = st.story.begin_here() {
+            stop(st, false);
+            start(st, begin);
+        }
     }
 }
 
@@ -853,7 +951,7 @@ pub fn bar(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
     if resp.clicked() {
         match playing {
             true => pause(st),
-            false => start(st, false),
+            false => start(st, Begin::Start),
         }
     }
     let mut x = first.x;
@@ -886,7 +984,7 @@ pub fn bar(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
         // While the game plays these keys are its own.
         let key = |action| if playing { String::new() } else { st.keys.text(action) };
         if widgets::menu_item(ui, k, icon::PLAY, "From start", &key(Action::PlayGame), true) {
-            from = Some(false);
+            from = Some(Begin::Start);
         }
         if widgets::menu_item(
             ui,
@@ -896,7 +994,18 @@ pub fn bar(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
             &key(Action::PlayGameHere),
             true,
         ) {
-            from = Some(true);
+            from = Some(Begin::Scene);
+        }
+        let line = st.story.begin_here();
+        if widgets::menu_item(
+            ui,
+            k,
+            icon::CURSOR_TEXT,
+            "From this line",
+            &key(Action::PlayGameLine),
+            line.is_some(),
+        ) {
+            from = line;
         }
         ui.separator();
         for (window, text) in [(false, "In the viewport"), (true, "In a window")] {
@@ -906,9 +1015,9 @@ pub fn bar(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
             }
         }
     });
-    if let Some(here) = from {
+    if let Some(begin) = from {
         stop(st, false);
-        start(st, here);
+        start(st, begin);
     }
 }
 
@@ -1082,6 +1191,8 @@ fn play(ui: &mut Ui, k: &Look, st: &mut State, game: &mut Game, area: &egui::Res
     let Some(waiting) = &game.waiting else { return };
     let hears = match waiting.answered {
         _ if game.paused.is_some() || game.menu || st.modal.is_some() => Hears::No,
+        // What is typed into a script or a search is not for the game.
+        _ if ui.ctx().text_edit_focused() => Hears::Away,
         true => Hears::Soon,
         false => Hears::Yes,
     };
@@ -1108,7 +1219,7 @@ fn play(ui: &mut Ui, k: &Look, st: &mut State, game: &mut Game, area: &egui::Res
 /// story waits for, and of the editor once the game is over.
 pub struct Run {
     dir: std::path::PathBuf,
-    here: bool,
+    begin: Begin,
     started: bool,
     /// Frames since the last picture or answer.
     frames: u32,
@@ -1126,12 +1237,12 @@ pub struct Run {
 const SETTLE: u32 = 30;
 
 impl Run {
-    pub fn new(dir: std::path::PathBuf, here: bool, mut clicks: Vec<(Pos2, bool)>) -> std::io::Result<Run> {
+    pub fn new(dir: std::path::PathBuf, begin: Begin, mut clicks: Vec<(Pos2, bool)>) -> std::io::Result<Run> {
         clicks.reverse();
         std::fs::create_dir_all(&dir)?;
         Ok(Run {
             dir,
-            here,
+            begin,
             started: false,
             frames: 0,
             next: Vec::new(),
@@ -1144,7 +1255,7 @@ impl Run {
 
     /// For a game that was started.
     pub fn playing(dir: std::path::PathBuf, clicks: Vec<(Pos2, bool)>) -> std::io::Result<Run> {
-        let mut run = Run::new(dir, false, clicks)?;
+        let mut run = Run::new(dir, Begin::Start, clicks)?;
         run.started = true;
         Ok(run)
     }
@@ -1162,7 +1273,10 @@ impl Run {
         if !std::mem::replace(&mut self.started, true) {
             // Not among the player's own.
             st.saves_in = Some(self.dir.join("saves"));
-            launch(st, self.here, true);
+            if let Begin::Line { file, .. } = &self.begin {
+                st.run(Command::OpenScript(file.clone()));
+            }
+            launch(st, self.begin.clone(), true);
             return false;
         }
         let shot = ctx.input(|i| {
@@ -1242,7 +1356,7 @@ mod tests {
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command.args(["--list", "--exact", "no such test"]);
         let story = RemoteStory::start(command).unwrap();
-        begin(st, story, BTreeSet::new(), false, true);
+        show_story(st, story, BTreeSet::new(), true, true);
     }
 
     fn state() -> State {
@@ -1359,6 +1473,18 @@ mod tests {
         assert!(st.game.is_none());
         assert!(st.console_asked);
         assert_eq!(*st.doc.scene(), was);
+    }
+
+    #[test]
+    fn a_line_is_found_again_after_its_script_changed() {
+        let script = Script::load(
+            [("a.rks", "label start:\n    \"New\"\n    \"Hi\"\n    \"Hi\"\n")],
+            &rk_script::Registry::renkatsu(),
+        );
+        assert_eq!(line_now(&script, "a.rks", 2, "    \"Hi\""), 3);
+        assert_eq!(line_now(&script, "a.rks", 9, "\"Hi\""), 4);
+        assert_eq!(line_now(&script, "a.rks", 2, "\"Gone\""), 2);
+        assert_eq!(line_now(&script, "a.rks", 2, " "), 2);
     }
 
     #[test]

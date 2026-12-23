@@ -16,13 +16,21 @@
 
 pub mod ast;
 pub mod blocks;
+pub mod complete;
 pub mod gui;
+pub mod help;
+pub mod highlight;
 pub mod ids;
+pub mod index;
 pub mod lexer;
 pub mod lines;
 pub mod lint;
+pub mod mistakes;
+pub mod names;
 pub mod parser;
+pub mod path;
 pub mod py;
+pub mod reference;
 pub mod remote;
 pub mod renkatsu;
 pub mod runtime;
@@ -32,6 +40,7 @@ pub mod script;
 pub mod source;
 pub mod stage;
 pub mod statements;
+pub mod topic;
 pub mod trust;
 pub mod ui;
 
@@ -39,9 +48,14 @@ use std::sync::Arc;
 
 pub use ast::{Ast, Node, NodeId, NodeKind};
 pub use blocks::Line;
+pub use complete::{complete, inside, signature, Inside, Item, Offered, Offers, Signature, World};
+pub use highlight::{highlight, speaker_colors, Token};
 pub use ids::StmtId;
+pub use index::{index, Given, Gives};
 pub use lexer::{Lexer, PyExpr};
 pub use lint::ProjectNames;
+pub use mistakes::{Code, Piece, Slip};
+pub use names::{Key, Name, Names, Role, Space};
 pub use parser::{parse_file, ParsedFile};
 pub use py::{PyError, PyFailure, PyRuntime};
 pub use remote::{Message, RemoteStory};
@@ -51,9 +65,10 @@ pub use runtime::{
 };
 pub use save::{SaveFile, SaveMeta};
 pub use script::Script;
-pub use source::{Diagnostic, Span};
+pub use source::{Diagnostic, Fix, Span};
 pub use stage::Stage;
 pub use statements::Registry;
+pub use topic::{topic, About, Topic};
 pub use trust::{TrustList, Trusted};
 pub use ui::Ui;
 

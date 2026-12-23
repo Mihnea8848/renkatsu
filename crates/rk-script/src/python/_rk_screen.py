@@ -234,6 +234,13 @@ def set_screen_variable(name, value, screen=None, layer=None):
     shown.scope[name] = value
 
 
+def get_widget_properties(id, screen=None, layer=None):
+    """What an element of a screen was given from outside, by its id."""
+
+    shown = get_screen(screen) if screen else current_screen()
+    return dict(shown.widgets.get(id, {})) if shown else {}
+
+
 def variant(name):
     """Whether the game runs on a kind of machine, as "pc" or "touch"."""
 

@@ -21,7 +21,7 @@
 //!   Python end in the same place; `[name]` in the text is interpolated.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -132,6 +132,8 @@ pub enum Event {
     /// player does something first.
     Interact {
         at: StmtId,
+        /// The file and the line of that statement.
+        place: Option<Box<(String, u32)>>,
         commands: Vec<Command>,
         interaction: Interaction,
         roll_forward: Option<Reply>,
@@ -249,6 +251,10 @@ pub struct StoryOptions {
     /// The label a new game starts at in place of `start`, as the studio
     /// does to play from one scene. The splash screen is left out then.
     pub from: Option<String>,
+    /// The file and the line a new game starts at, as the studio does to
+    /// play from the line being written. What leads there is passed: it
+    /// changes the scene and the variables, and nothing of it shows.
+    pub from_line: Option<(String, u32)>,
     /// What the script prints goes to standard error, for a process whose
     /// standard output is the link to the studio.
     pub print_to_stderr: bool,
@@ -349,6 +355,9 @@ struct Host {
     at: StmtId,
     /// A say line's `with`, for its interaction.
     transition: Option<String>,
+    /// The story is on its way to the line it starts at: nothing shows, and
+    /// what would wait for the player goes on.
+    passing: bool,
 }
 
 thread_local! {
@@ -423,6 +432,13 @@ fn roll_forward(value: &Bound<'_, PyAny>) -> Option<Reply> {
 /// [`Reply::Act`] comes back when an action ended the interaction: what it
 /// gave is the context's `result` in Python.
 fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>) -> PyResult<Reply> {
+    if with_host(|h| h.passing)? {
+        with_host(|h| h.transition = None)?;
+        return Ok(match interaction {
+            Interaction::Menu { .. } => Reply::Choose(0),
+            _ => Reply::Continue,
+        });
+    }
     let roll_forward = match &interaction {
         // Any value, which stays in Python.
         Interaction::Screen { .. } => (!forward.is_none()).then_some(Reply::RollForward),
@@ -456,6 +472,10 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
         let replies = with_host(|h| {
             let event = Event::Interact {
                 at: h.at.clone(),
+                place: h.script.node(&h.at).map(|n| {
+                    let loc = &h.script.ast.get(n).loc;
+                    Box::new((loc.file.to_string(), loc.line))
+                }),
                 commands: std::mem::take(&mut h.commands),
                 interaction: interaction.clone(),
                 roll_forward: roll_forward.clone(),
@@ -757,6 +777,7 @@ fn story_thread(
         commands: Vec::new(),
         at: StmtId::default(),
         transition: None,
+        passing: false,
     }));
     let rt = match PyRuntime::new() {
         Ok(rt) => rt,
@@ -782,7 +803,9 @@ fn story_thread(
         styles: Vec::new(),
         init_phase: false,
         from: options.from,
+        from_line: options.from_line.clone(),
         opening: options.opening,
+        failed: 0,
     };
     let persistent = options.persistent.as_ref().map(|p| p.to_string_lossy().into_owned());
     let saves = options.saves.as_ref().map(|p| p.to_string_lossy().into_owned());
@@ -864,7 +887,10 @@ struct Runner {
     init_phase: bool,
     /// The label a new game starts at in place of `start`.
     from: Option<String>,
+    from_line: Option<(String, u32)>,
     opening: Opening,
+    /// How many statements failed on the way to that line.
+    failed: usize,
 }
 
 fn failure_at(script: &Script, id: NodeId, message: String) -> PyError {
@@ -1092,6 +1118,9 @@ impl Runner {
         let script = self.script.clone();
         self.renpy_call("_stage_ensure", vec![])?;
         self.defaults(true)?;
+        if let Some((file, line)) = self.from_line.clone() {
+            return self.start_at(&file, line);
+        }
         let from = self.from.clone();
         let label = from.as_deref().unwrap_or("start");
         let Some(start) = script.label(label) else {
@@ -1146,6 +1175,128 @@ impl Runner {
         };
         self.renpy_call("_leave_main_menu", vec![])?;
         self.run(start)
+    }
+
+    /// Starts the story at a line.
+    fn start_at(&mut self, file: &str, line: u32) -> Result<(), PyError> {
+        let script = self.script.clone();
+        let Some(to) = script.statement_at(file, line) else {
+            return Err(PyError::Failure(PyFailure {
+                file: file.to_owned(),
+                line,
+                message: "The story can not start here: this line is not in a label.".into(),
+                traceback: String::new(),
+            }));
+        };
+        self.renpy_call("_keep_preferences", vec![])?;
+        self.passing(true)?;
+        let passed = self.pass_to(to);
+        self.passing(false)?;
+        passed?;
+        // The first thing shown has the scene as it became.
+        take_commands();
+        let first = match script.label("after_warp") {
+            Some(after) => {
+                self.stack.push(Frame { return_to: Some(to) });
+                self.renpy_call0("_push_dynamic", after)?;
+                after
+            }
+            None => to,
+        };
+        self.run(first)
+    }
+
+    fn passing(&self, on: bool) -> Result<(), PyError> {
+        with_host(|h| h.passing = on).ok();
+        self.rt.with("", 0, |py| {
+            self.rt.renpy(py)?.getattr("_pass")?.call1((on,))?;
+            Ok(())
+        })
+    }
+
+    /// Runs what leads to a statement, up to it. Conditions are taken as
+    /// they are where that leads there, and menus by the shortest way. What
+    /// fails is passed over, as it may need an answer of the player.
+    fn pass_to(&mut self, to: NodeId) -> Result<(), PyError> {
+        let script = self.script.clone();
+        let way = script.way_to(to);
+        let mut at = script.way_from(&way);
+        let mut passed = HashSet::new();
+        while at != to {
+            passed.insert(at);
+            let Some(planned) = way.next(at) else { return Ok(()) };
+            let enters = match &script.ast.get(at).kind {
+                NodeKind::Menu { .. } => {
+                    at = planned;
+                    continue;
+                }
+                NodeKind::Call { .. } => Some(planned) != script.ast.get(at).next,
+                _ => true,
+            };
+            let depth = self.stack.len();
+            let told = self.pass(at)?;
+            // A call that failed is as one with no arguments.
+            if matches!(script.ast.get(at).kind, NodeKind::Call { .. }) {
+                if told.is_none() {
+                    self.stack.truncate(depth);
+                    let next = script.ast.get(at).next;
+                    self.call(planned, next, None, at)?;
+                }
+                if !enters {
+                    if let Some(first) = told {
+                        self.pass_call(first, depth)?;
+                    } else {
+                        self.stack.truncate(depth);
+                        self.renpy_call0("_pop_dynamic", at)?;
+                    }
+                }
+                at = planned;
+                continue;
+            }
+            at = told.filter(|n| way.is_open(*n, &passed)).unwrap_or(planned);
+        }
+        Ok(())
+    }
+
+    /// Runs a label that was called to its return, as the story passes the
+    /// call. One that does not come to an end is left.
+    fn pass_call(&mut self, first: NodeId, depth: usize) -> Result<(), PyError> {
+        const STEPS: usize = 10_000;
+        let script = self.script.clone();
+        let mut next = Some(first);
+        for _ in 0..STEPS {
+            let Some(at) = next else { break };
+            next = self.pass(at)?.or(script.ast.get(at).next);
+            if self.stack.len() <= depth {
+                return Ok(());
+            }
+        }
+        while self.stack.len() > depth {
+            self.stack.pop();
+            self.renpy_call0("_pop_dynamic", first)?;
+        }
+        Ok(())
+    }
+
+    /// Runs one statement as the story passes it, and gives the next one.
+    /// None after one that failed, which is told, or that ends something.
+    fn pass(&mut self, at: NodeId) -> Result<Option<NodeId>, PyError> {
+        with_host(|h| h.at = self.script.ast.get(at).id.clone()).ok();
+        self.begin(at)?;
+        match self.execute(at) {
+            Ok(next) => Ok(next),
+            Err(PyError::Jump(label)) => Ok(self.script.label(&label)),
+            Err(PyError::Failure(e)) => {
+                // Enough to see what is missing.
+                self.failed += 1;
+                if self.failed <= 5 {
+                    let told = format!("Passed over {}, line {}: {}", e.file, e.line, e.message);
+                    self.renpy_call("_tell", vec![Some(told)])?;
+                }
+                Ok(None)
+            }
+            Err(PyError::Stop | PyError::Call { .. } | PyError::Rollback { .. }) => Ok(None),
+        }
     }
 
     /// Runs a label to its return, before the story starts.

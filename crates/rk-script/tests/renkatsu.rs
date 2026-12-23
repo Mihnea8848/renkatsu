@@ -115,31 +115,31 @@ fn actor_blocks_declare_attributes() {
 #[test]
 fn mistakes_are_reported() {
     let cases = [
-        ("clothes sumire hat off", "expected one of: all, top, bottom, bra, underwear, gloves, pantyhose, socks, shoes, outdoor_shoes."),
-        ("clothes sumire top gone", "expected one of: on, half, off."),
-        ("pose sumire \"Sit\" fast", "expected one of: blend."),
-        ("pose sumire \"Sit\" blend 0.3 blend 0.4", "blend is given twice."),
-        ("animate sumire \"Wave\" loop once", "a clip plays with loop or once, not both."),
-        ("face sumire", "expected one of: eyebrows, eyes, mouth, open, mouth_open, blink, tears, blush, hide_highlight, eye_y, eye_small, shaking, tongue."),
-        ("face sumire smile 1", "expected one of: eyebrows, eyes, mouth, open, mouth_open, blink, tears, blush, hide_highlight, eye_y, eye_small, shaking, tongue."),
-        ("look sumire camera", "expected 'at' not found."),
-        ("light \"Lamp\" on off", "a light is on or off, not both."),
-        ("light \"Lamp\" over 1.0", "expected one of: on, off, intensity, color."),
-        ("door \"Hall door\" ajar", "expected one of: open, close."),
-        ("timeline stop now", "expected one of: hold, rest."),
-        ("map time dawn", "expected one of: day, evening, night."),
-        ("shot", "expected 'camera' not found."),
+        ("clothes sumire hat off", "'hat' is not one of the choices here: all, top, bottom, bra, underwear, gloves, pantyhose, socks, shoes, outdoor_shoes."),
+        ("clothes sumire top gone", "'gone' is not one of the choices here: on, half, off."),
+        ("pose sumire \"Sit\" fast", "Only 'blend' may come here, not 'fast'."),
+        ("pose sumire \"Sit\" blend 0.3 blend 0.4", "'blend' is given twice."),
+        ("animate sumire \"Wave\" loop once", "An animation plays with 'loop' or 'once', not both."),
+        ("face sumire", "One of these is missing here: eyebrows, eyes, mouth, open, mouth_open, blink, tears, blush, hide_highlight, eye_y, eye_small, shaking, tongue."),
+        ("face sumire smile 1", "'smile' is not one of the choices here: eyebrows, eyes, mouth, open, mouth_open, blink, tears, blush, hide_highlight, eye_y, eye_small, shaking, tongue."),
+        ("look sumire camera", "'at' is expected here, not 'camera'."),
+        ("light \"Lamp\" on off", "A light is 'on' or 'off', not both."),
+        ("light \"Lamp\" over 1.0", "One of these is missing here: on, off, intensity, color."),
+        ("door \"Hall door\" ajar", "'ajar' is not one of the choices here: open, close."),
+        ("timeline stop now", "'now' is not one of the choices here: hold, rest."),
+        ("map time dawn", "'dawn' is not one of the choices here: day, evening, night."),
+        ("shot", "The camera is missing here."),
     ];
     for (line, want) in cases {
         assert_eq!(error(&format!("label a:\n    {line}\n")), want, "{line}");
     }
     assert_eq!(
         error("actor sumire:\n    hat red = 1\n"),
-        "expected one of: expression, outfit, pose."
+        "'hat' is not one of the choices here: expression, outfit, pose."
     );
     assert_eq!(
         error("actor sumire:\n    pose sit = 1\n    pose sit = 2\n"),
-        "the attribute sit is declared twice."
+        "The attribute 'sit' is already declared above."
     );
 }
 
@@ -203,7 +203,7 @@ fn lint_finds_names_the_project_lacks() {
             "1: The project has no pose named 'Lie'.",
             "6: 'aoi' is not declared with an actor statement.",
             "7: 'aoi' is not declared with an actor statement.",
-            "9: The project has no camera named 'Cam Z'.",
+            "9: The project has no camera named 'Cam Z'. Did you mean 'Cam A'?",
             "12: The project has no light group named 'Room'.",
             "15: The project has no animation named 'Dance'.",
             "16: The project has no Timeline marker named 'end'.",
