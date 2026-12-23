@@ -1,5 +1,6 @@
 target/
 reference/
+!/docs/coding/reference/
 renkatsu.toml
 *.png
 !docs/**/*.png
