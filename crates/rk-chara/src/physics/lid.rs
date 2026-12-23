@@ -106,20 +106,10 @@ impl Met {
         let mut met = Met::nothing();
         patch.hits(places, |at, r| met.cells[at] = met.cells[at].min(r));
         let ways = patch.ways();
-        let (e1, e2) = (patch.shell.e1, patch.shell.e2);
-        // Which of the table's directions each vertex is past.
-        let step = std::f32::consts::TAU / ANGLES as f32;
-        let round: Vec<f32> = places
-            .iter()
-            .map(|(p, ..)| {
-                let off = *p - patch.shell.a;
-                off.dot(e2).atan2(off.dot(e1)).rem_euclid(std::f32::consts::TAU) / step
-            })
-            .collect();
         for t in &patch.triangles {
             for (i, j) in [(0, 1), (1, 2), (2, 0)] {
-                let (i, j) = (t[i] as usize, t[j] as usize);
-                let (mut lo, mut hi) = (round[i].min(round[j]), round[i].max(round[j]));
+                let (p, q) = (&places[t[i] as usize], &places[t[j] as usize]);
+                let (mut lo, mut hi) = (p.turn.min(q.turn), p.turn.max(q.turn));
                 if hi - lo > ANGLES as f32 * 0.5 {
                     (lo, hi) = (hi, lo + ANGLES as f32);
                 }
@@ -128,14 +118,14 @@ impl Met {
                     // The edge crosses the plane through the line and
                     // this direction.
                     let across = ways[(k + ANGLES / 4) % ANGLES];
-                    let (a, b) = (places[i].0 - patch.shell.a, places[j].0 - patch.shell.a);
+                    let (a, b) = (p.at - patch.shell.a, q.at - patch.shell.a);
                     let (da, db) = (a.dot(across), b.dot(across));
                     let f = if (da - db).abs() > 1e-9 {
                         (da / (da - db)).clamp(0.0, 1.0)
                     } else {
                         0.0
                     };
-                    let height = places[i].1 + (places[j].1 - places[i].1) * f;
+                    let height = p.up + (q.up - p.up) * f;
                     if height < met.hem[k].0 {
                         met.hem[k] = (height, a.lerp(b, f).dot(ways[k]));
                     }

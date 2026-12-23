@@ -454,6 +454,8 @@ pub struct Point {
     pub tether: f32,
     /// How far out of the net its innermost layer rests.
     pub inner: f32,
+    /// How far out of the net its outermost layer rests.
+    pub outer: f32,
     /// The points that give the directions round the skirt and down it
     /// here (`round = (p[1] - p[0]) * turn`, `down = p[3] - p[2]`).
     pub around: [u32; 4],
@@ -1734,6 +1736,7 @@ impl Drape {
                     },
                     tether,
                     inner: (material.thickness - part.gap[i]) * part.outward,
+                    outer: (part.gap_out[i] - material.thickness) * part.outward,
                     around: [round[0], round[1], down[0], down[1]].map(|j| (first + j) as u32),
                     turn,
                     grid: [first as u32, cols as u32, rows as u32],
@@ -2244,6 +2247,7 @@ pub mod sample {
                 anchor: if r == 0 { NONE } else { c as u32 },
                 tether: r as f32 * spacing,
                 inner: 0.0,
+                outer: 0.0,
                 around: [
                     at(c + cols - 1, r),
                     at(c + 1, r),
@@ -2422,6 +2426,7 @@ mod tests {
                 anchor: if i < 2 { NONE } else { 1 },
                 tether: (i as f32 - 1.0) * spacing,
                 inner: 0.0,
+                outer: 0.0,
                 around: [0; 4],
                 turn: 1.0,
                 grid: [0, 1, count as u32],

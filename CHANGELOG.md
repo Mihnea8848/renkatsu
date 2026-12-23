@@ -86,6 +86,10 @@ An improved skirt on a character with changed body proportions no longer tremble
 
 An improved skirt no longer swings out over a jacket or loose shirt that is worn over it and only follows the body. The garment holds the cloth in as it is posed in each frame, cloth that swings up from below goes under the hem, and an open front stays open. A garment taken off lets go.
 
+### Linings and hips stay covered
+
+The lining of an improved skirt no longer shows through its outer cloth as grey slits where a long skirt folds tightly, and a hip no longer comes through a thin wrap when a character sits or through a short skirt on a running character.
+
 ### Skirts of cards that flatten part of them
 
 Some cards take a strip of a skirt away by scaling its bones to nothing. Those skirts threw long spikes out of the hem or stretched down to the floor, with the game's skirt physics as well as with Advanced Skirt Physics; they now hang as they should. A thigh swung forward no longer leaves a dent in the skirt at the hip.

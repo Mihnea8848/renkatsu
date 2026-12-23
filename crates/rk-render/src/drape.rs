@@ -229,7 +229,7 @@ impl Gpu {
                 around: p.around,
                 grid: [p.grid[0], p.grid[1], p.grid[2], 0],
                 near: p.near,
-                prop: [p.prop.x, p.prop.y, p.prop.z, 0.0],
+                prop: [p.prop.x, p.prop.y, p.prop.z, p.outer],
             })
             .collect();
         let mut topo: Vec<[u32; 4]> = Vec::with_capacity(n * (LINKS + HINGES * 2));
