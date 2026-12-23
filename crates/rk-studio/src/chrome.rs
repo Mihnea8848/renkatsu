@@ -257,7 +257,15 @@ pub fn menu_row(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Pane
         let m = mark(ui, k, Pos2::new(rect.left() + mark_x, rect.center().y));
         start = m.right() + mark_x - 9.0 - 4.0;
     }
-    let limit = rect.center().x - 90.0;
+    // The scene's play controls and the game's are centred as one row. What
+    // a game adds while it plays goes to the right of it, so that no button
+    // moves away under the pointer.
+    let story = crate::game::playing(st) || crate::game::has_story(st, ui.input(|i| i.time));
+    let game_width = if story { crate::game::BAR } else { 0.0 };
+    let from = -(play_width(st) + game_width) / 2.0;
+    let from = ui.ctx().animate_value_with_time(ui.id().with("play row"), from, 0.18);
+    let from = Pos2::new((rect.center().x + from).round(), rect.center().y);
+    let limit = from.x - 24.0;
     let mut left = ui.new_child(
         UiBuilder::new()
             .max_rect(Rect::from_min_max(
@@ -281,16 +289,16 @@ pub fn menu_row(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Pane
     if game {
         scene.disable();
     }
-    play_group(&mut scene, k, st, rect.center());
-    let story = crate::game::playing(st) || crate::game::has_story(st, ui.input(|i| i.time));
+    play_group(&mut scene, k, st, from);
+    let mut end = from + Vec2::new(play_width(st), 0.0);
     if story {
-        crate::game::bar(ui, k, st, rect.center());
+        end.x = crate::game::bar(ui, k, st, end);
     }
 
     let mut right = ui.new_child(
         UiBuilder::new()
             .max_rect(Rect::from_min_max(
-                Pos2::new(rect.center().x + if story { 215.0 } else { 80.0 }, rect.top()),
+                Pos2::new(end.x + 14.0, rect.top()),
                 Pos2::new(rect.right() - 8.0, rect.bottom() - 1.0),
             ))
             .layout(Layout::right_to_left(Align::Center)),
@@ -851,23 +859,34 @@ fn check_updates(st: &mut State) {
     }
 }
 
-/// Unreal 5's play controls, centred in the menu row: flat icon buttons
+/// A button of the play controls, across.
+const PLAY_CELL: f32 = 30.0;
+
+/// How much of the menu row the play controls take, from one divider to
+/// the other.
+fn play_width(st: &State) -> f32 {
+    let muted = if st.doc.scene().sound.play { 0.0 } else { 16.0 };
+    PLAY_CELL * 3.0 + 2.0 * 3.0 + 20.0 + muted + 16.0
+}
+
+/// Unreal 5's play controls, in the middle of the menu row: flat icon buttons
 /// with no box around them, a soft background only on hover or while
 /// held, thin dividers either side of the group, and which physics moves
 /// and the scene's sound behind a vertical three-dot button. Play is
 /// green; pause and stop stay grey while nothing runs, and stop turns red
 /// once it does.
 /// A character playing alone counts as playing, as in the transports.
-fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
+/// `from` is the middle of the divider before them.
+fn play_group(ui: &mut Ui, k: &Look, st: &mut State, from: Pos2) {
     let t = &k.t;
-    let cell = Vec2::new(30.0, k.d.row + 2.0);
+    let cell = Vec2::new(PLAY_CELL, k.d.row + 2.0);
     let dots_w = 20.0;
     let gap = 2.0;
     // A small crossed speaker beside the dots while the scene is muted.
     let muted = !st.doc.scene().sound.play;
     let mute_w = if muted { 16.0 } else { 0.0 };
-    let size = Vec2::new(cell.x * 3.0 + gap * 3.0 + dots_w + mute_w, cell.y);
-    let group = Rect::from_min_size((center - size / 2.0).round(), size);
+    let size = Vec2::new(play_width(st) - 16.0, cell.y);
+    let group = Rect::from_min_size((from + Vec2::new(8.0, -size.y / 2.0)).round(), size);
     // While a game plays the scene's own controls rest.
     let game = st.game.is_some();
     let running = !game && (playing(st) || st.playback != Playback::Stopped);

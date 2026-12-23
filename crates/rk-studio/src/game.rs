@@ -1096,13 +1096,17 @@ pub fn keys(ctx: &egui::Context, st: &mut State) {
     }
 }
 
+/// How wide the game's controls are while none plays.
+pub const BAR: f32 = 69.0;
+
 /// The game's own controls, right of the scene's in the top bar: Play
 /// with a small controller, which pauses while the game plays, then stop
-/// and start over, and an arrow for where to start.
-pub fn bar(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
+/// and start over, and an arrow for where to start. `from` is the middle
+/// of the divider before them; gives where the one after them is.
+pub fn bar(ui: &mut Ui, k: &Look, st: &mut State, from: Pos2) -> f32 {
     let t = &k.t;
-    let y = center.y.round();
-    let first = Pos2::new((center.x + 92.0).round(), y);
+    let y = from.y.round();
+    let first = Pos2::new((from.x + 26.0).round(), y);
     let cell = Vec2::new(30.0, k.d.row + 2.0);
     let button = |ui: &Ui, x: f32, width: f32, id: &str, tip: String| {
         let rect = Rect::from_center_size(Pos2::new(x, y), Vec2::new(width, cell.y));
@@ -1143,12 +1147,14 @@ pub fn bar(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
         let resp = button(ui, x + 38.0, cell.x, "stop", st.keys.tip("Stop game", Action::StopGame));
         play_shape(&p, Pos2::new(x + 38.0, y), Press::Stop, 1.0, t.stop);
         if resp.clicked() {
-            return stop(st, false);
+            stop(st, false);
+            return x + 66.0 + BAR - 26.0;
         }
         let resp = button(ui, x + 70.0, cell.x, "restart", "Restart game".to_owned());
         glyph(&p, k, Pos2::new(x + 70.0, y), icon::ARROW_CLOCKWISE, 17.0, t.text);
         if resp.clicked() {
-            return restart(st);
+            restart(st);
+            return x + 66.0 + BAR - 26.0;
         }
         x += 66.0;
     }
@@ -1161,7 +1167,8 @@ pub fn bar(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
         10.0,
         t.text_dim,
     );
-    hair_v(&p, arrow.rect.right() + 6.0, y - 9.0, y + 9.0, t.border);
+    let end = arrow.rect.right() + 6.0;
+    hair_v(&p, end, y - 9.0, y + 9.0, t.border);
     let mut from = None;
     egui::Popup::menu(&arrow).show(|ui| {
         ui.set_min_width(210.0);
@@ -1203,6 +1210,7 @@ pub fn bar(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
         stop(st, false);
         start(st, begin);
     }
+    end
 }
 
 /// The largest rectangle of a size's shape in the middle of `full`.
