@@ -110,6 +110,18 @@ With Advanced Skirt Physics a skirt is now drawn much finer than the game's own 
 
 An improved skirt on a character with changed body proportions no longer trembles, and one no longer jumps up around the waist and stays there when a pose starts. Skirts now follow the skin as it bends, so the hip stays covered when a character sits or kneels.
 
+### Skirts stay under a jacket
+
+An improved skirt no longer swings out over a jacket or loose shirt that is worn over it and only follows the body. The garment holds the cloth in as it is posed in each frame, cloth that swings up from below goes under the hem, and an open front stays open. A garment taken off lets go.
+
+### Linings and hips stay covered
+
+The lining of an improved skirt no longer shows through its outer cloth as grey slits where a long skirt folds tightly, and a hip no longer comes through a thin wrap when a character sits or through a short skirt on a running character.
+
+### Skirts of cards that flatten part of them
+
+Some cards take a strip of a skirt away by scaling its bones to nothing. Those skirts threw long spikes out of the hem or stretched down to the floor, with the game's skirt physics as well as with Advanced Skirt Physics; they now hang as they should. A thigh swung forward no longer leaves a dent in the skirt at the hip.
+
 ### Skirts fall back into place when a character is moved
 
 A character dragged, turned or moved in grid steps while physics runs no longer leaves an improved skirt bunched up at the waist or caught on a hand. The cloth feels a move as far as a person could make it and goes along with the rest, and cloth that lies on the floor or on furniture goes with its wearer. The same goes for an animation that starts from another pose: the body takes the skirt into it in place of jumping through it. Walking, running and slow moves look as before.
