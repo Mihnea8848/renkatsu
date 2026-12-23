@@ -449,7 +449,7 @@ pub fn fit(scene: &Scene, names: &HashMap<String, usize>) -> Vec<Shell> {
             continue;
         }
         let ps: Vec<Vec3> = m.positions().into_iter().map(Vec3::from).collect();
-        for t in m.renderer.mesh.indices.chunks_exact(3) {
+        for t in m.mesh.indices.chunks_exact(3) {
             if let (Some(&a), Some(&b), Some(&c)) =
                 (ps.get(t[0] as usize), ps.get(t[1] as usize), ps.get(t[2] as usize))
             {

@@ -45,6 +45,7 @@ use super::shell::{Shell, WorldShell};
 use super::{world, Bone, Particle};
 use crate::scene::{DrawMesh, Scene, Skinning};
 use glam::{Mat3, Mat4, Quat, Vec3};
+use rk_unityfs::objects::Mesh;
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -2026,6 +2027,43 @@ pub(super) fn beside(i: usize, cols: usize, rows: usize, open: &[u8], span: usiz
     (round, down, turn)
 }
 
+/// The points next to point `i` round the skirt and down it, the point
+/// itself where there is no cloth on one side.
+pub(super) fn next_to(i: usize, cols: usize, rows: usize, open: &[u8]) -> [usize; 4] {
+    let ([a, b], [c, d], _) = beside(i, cols, rows, open, 1);
+    [a, b, c, d]
+}
+
+/// The points of a grid as the drawn cloth runs: without the ripples of
+/// one cell to the next, all wider folds as they are. `drawn` in
+/// `drape.wgsl` does the same.
+fn eased(points: &[Vec3], cols: usize, rows: usize, open: &[u8]) -> Vec<Vec3> {
+    let near: Vec<[usize; 4]> = (0..cols * rows).map(|i| next_to(i, cols, rows, open)).collect();
+    // Round the skirt, then down it.
+    (0..2).fold(points.to_vec(), |points, way| {
+        let sides = |i: usize| (near[i][2 * way], near[i][2 * way + 1]);
+        let edge = |i: usize| sides(i).0 == i || sides(i).1 == i;
+        let bend = |i: usize| {
+            let (a, b) = sides(i);
+            if edge(i) {
+                Vec3::ZERO
+            } else {
+                points[a] + points[b] - points[i] * 2.0
+            }
+        };
+        (0..points.len())
+            .map(|i| {
+                let (a, b) = sides(i);
+                if edge(i) {
+                    points[i]
+                } else {
+                    points[i] - (bend(a) + bend(b) - bend(i) * 2.0) / 16.0
+                }
+            })
+            .collect()
+    })
+}
+
 /// Each point of a grid with the directions round the waist and down
 /// the skirt there, taken `span` cells to each side.
 fn frames(points: &[Vec3], cols: usize, rows: usize, open: &[u8], span: usize) -> Vec<[Vec3; 3]> {
@@ -2061,6 +2099,9 @@ pub struct Binding {
     pub renderer: usize,
     /// The mesh it was bound for, by address.
     pub mesh: usize,
+    /// A finer copy of the mesh, which `vertices` are of and which is
+    /// drawn in its place (`split`).
+    pub fine: Option<Arc<Mesh>>,
     pub vertices: Vec<Bound>,
 }
 
@@ -2117,8 +2158,9 @@ fn nearest(p: Vec3, points: &[Vec3], triangles: &[[u32; 3]]) -> Option<(f32, [u3
 }
 
 /// Binds every vertex weighted to a net's chains, in every renderer of
-/// the scene whether shown or not, to the rest net.
-pub(super) fn bind(scene: &Scene, nets: &mut [Net]) -> Vec<Binding> {
+/// the scene whether shown or not, to the rest net. With `longest` the
+/// meshes are split until no edge on cloth is longer.
+pub(super) fn bind(scene: &Scene, nets: &mut [Net], longest: Option<f32>) -> Vec<Binding> {
     if nets.is_empty() {
         return Vec::new();
     }
@@ -2140,6 +2182,8 @@ pub(super) fn bind(scene: &Scene, nets: &mut [Net]) -> Vec<Binding> {
     // which are put in the net's frame once the nets know where they
     // have cloth.
     let mut resting: Vec<Vec<[Vec3; 3]>> = Vec::new();
+    // Per binding: how many of its vertices are the mesh's own.
+    let mut owns: Vec<usize> = Vec::new();
     // Per net: the cells some bound triangle lies in.
     let mut cells: Vec<Vec<bool>> = nets.iter().map(|n| vec![false; n.cols * (n.rows - 1)]).collect();
     for (ri, r) in scene.renderers.iter().enumerate() {
@@ -2153,7 +2197,7 @@ pub(super) fn bind(scene: &Scene, nets: &mut [Net]) -> Vec<Binding> {
         let draw = scene.draw_mesh(r, &world);
         let positions = draw.positions();
         let posed = draw.posed();
-        let mut vertices = Vec::new();
+        let mut vertices: Vec<Bound> = Vec::new();
         let mut places = Vec::new();
         for (vi, (sv, p)) in r.mesh.skin.iter().zip(&positions).enumerate() {
             // The net the vertex is most weighted to, and by how much.
@@ -2217,9 +2261,25 @@ pub(super) fn bind(scene: &Scene, nets: &mut [Net]) -> Vec<Binding> {
             covered(&mut cells[k], net.cols, &r.mesh.indices, &on_net);
         }
         if !vertices.is_empty() {
+            let own = vertices.len();
+            let fine = longest.and_then(|longest| {
+                let rest: Vec<[Vec3; 3]> = (0..positions.len())
+                    .map(|vi| {
+                        let t = posed.tangents[vi];
+                        [
+                            Vec3::from(positions[vi]),
+                            Vec3::from(posed.normals[vi]),
+                            Vec3::new(t[0], t[1], t[2]),
+                        ]
+                    })
+                    .collect();
+                bind_between(&r.mesh, rest, longest, nets, &triangles, &mut vertices, &mut places)
+            });
+            owns.push(own);
             out.push(Binding {
                 renderer: ri,
                 mesh: Arc::as_ptr(&r.mesh) as *const u8 as usize,
+                fine,
                 vertices,
             });
             resting.push(places);
@@ -2251,14 +2311,37 @@ pub(super) fn bind(scene: &Scene, nets: &mut [Net]) -> Vec<Binding> {
         .iter()
         .map(|n| frames(&n.rest, n.cols, n.rows, &n.open, n.span))
         .collect();
-    for (binding, places) in out.iter_mut().zip(&resting) {
-        for (bound, &[p, normal, tangent]) in binding.vertices.iter_mut().zip(places) {
+    let round_frames: Vec<Vec<[Vec3; 3]>> = nets
+        .iter()
+        .map(|n| {
+            let points = eased(&n.rest, n.cols, n.rows, &n.open);
+            let flat = frames(&points, n.cols, n.rows, &n.open, n.span);
+            // Each with those around it, as `cs_frames` in `drape.wgsl`.
+            (0..flat.len())
+                .map(|i| {
+                    let ([a, b], [c, d], _) = beside(i, n.cols, n.rows, &n.open, n.span);
+                    let mean = |k: usize| (flat[i][k] * 2.0 + flat[a][k] + flat[b][k] + flat[c][k] + flat[d][k]) / 6.0;
+                    [flat[i][0], mean(1), mean(2)]
+                })
+                .collect()
+        })
+        .collect();
+    for ((binding, places), &own) in out.iter_mut().zip(&resting).zip(&owns) {
+        for (i, (bound, &[p, normal, tangent])) in binding.vertices.iter_mut().zip(places).enumerate() {
             let k = bound.net as usize;
             let (at, turn) = surface(&rest_frames[k], bound);
             let back = turn.transpose();
-            bound.local = [back * (p - at), back * normal, back * tangent];
-            if bound.weight > 0.5 {
-                let out_of = bound.local[0].z * nets[k].outward;
+            let flat = back * (p - at);
+            bound.local = if longest.is_some() {
+                let back = surface(&round_frames[k], bound).1.transpose();
+                let at = rounded(&round_frames[k], bound);
+                [back * (p - at), back * normal, back * tangent]
+            } else {
+                [flat, back * normal, back * tangent]
+            };
+            // The cloth is kept off by the mesh's own corners.
+            if i < own && bound.weight > 0.5 {
+                let out_of = flat.z * nets[k].outward;
                 for (&c, &w) in bound.corners.iter().zip(&bound.bary) {
                     if w > 0.2 {
                         inner[k][c as usize] = inner[k][c as usize].min(out_of);
@@ -2291,6 +2374,102 @@ pub(super) fn bind(scene: &Scene, nets: &mut [Net]) -> Vec<Binding> {
         }
     }
     out
+}
+
+/// Splits a mesh whose bound vertices are `vertices`, resting at
+/// `places`, and binds the new ones too; `rest` is how every vertex of
+/// the mesh rests. Returns the finer mesh.
+fn bind_between(
+    mesh: &Mesh,
+    rest: Vec<[Vec3; 3]>,
+    longest: f32,
+    nets: &[Net],
+    triangles: &[Vec<[u32; 3]>],
+    vertices: &mut Vec<Bound>,
+    places: &mut Vec<[Vec3; 3]>,
+) -> Option<Arc<Mesh>> {
+    let mut of: Vec<Option<(u32, f32)>> = vec![None; rest.len()];
+    for b in vertices.iter() {
+        of[b.vertex as usize] = Some((b.net, b.weight));
+    }
+    let cloth: Vec<bool> = of.iter().map(Option::is_some).collect();
+    let (fine, made) = super::split::split(mesh, &rest, &cloth, longest)?;
+    let looks: Vec<Near> = nets.iter().zip(triangles).map(|(n, t)| Near::new(&n.rest, t)).collect();
+    for ([a, b], place) in made {
+        let (a, b) = (a as usize, b as usize);
+        let vertex = of.len() as u32;
+        // On the net of the end that follows one more, by how much the
+        // two do halfway.
+        let weight = |of: Option<(u32, f32)>| of.map_or(0.0, |o| o.1);
+        let (from, to) = (of[a], of[b]);
+        let half = (weight(from) + weight(to)) / 2.0;
+        let bound = if weight(from) >= weight(to) { from } else { to }.and_then(|(net, _)| {
+            let k = net as usize;
+            let (_, corners, bary) = looks[k].nearest(place[0], &nets[k].rest, &triangles[k])?;
+            vertices.push(Bound {
+                vertex,
+                net,
+                corners,
+                bary,
+                weight: half,
+                local: [Vec3::ZERO; 3],
+            });
+            places.push(place);
+            Some((net, half))
+        });
+        of.push(bound);
+    }
+    Some(Arc::new(fine))
+}
+
+/// A net's triangles by where they are, to find the nearest without
+/// going through all of them.
+struct Near {
+    boxes: std::collections::HashMap<[i32; 3], Vec<u32>>,
+}
+
+impl Near {
+    const SIDE: f32 = 0.04;
+
+    fn cell(p: Vec3) -> [i32; 3] {
+        (p / Self::SIDE).floor().as_ivec3().to_array()
+    }
+
+    fn new(points: &[Vec3], triangles: &[[u32; 3]]) -> Self {
+        let mut boxes: std::collections::HashMap<[i32; 3], Vec<u32>> = Default::default();
+        for (i, tri) in triangles.iter().enumerate() {
+            let [a, b, c] = tri.map(|k| points[k as usize]);
+            let (low, high) = (Self::cell(a.min(b).min(c)), Self::cell(a.max(b).max(c)));
+            for x in low[0]..=high[0] {
+                for y in low[1]..=high[1] {
+                    for z in low[2]..=high[2] {
+                        boxes.entry([x, y, z]).or_default().push(i as u32);
+                    }
+                }
+            }
+        }
+        Near { boxes }
+    }
+
+    /// As `nearest`: what lies in the boxes round `p`'s own is enough
+    /// when it is no further than the side of one; else all are asked.
+    fn nearest(&self, p: Vec3, points: &[Vec3], triangles: &[[u32; 3]]) -> Option<(f32, [u32; 3], [f32; 3])> {
+        let [x, y, z] = Self::cell(p);
+        let mut close: Vec<u32> = Vec::new();
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    close.extend(self.boxes.get(&[x + dx, y + dy, z + dz]).into_iter().flatten());
+                }
+            }
+        }
+        close.sort_unstable();
+        close.dedup();
+        let close: Vec<[u32; 3]> = close.into_iter().map(|i| triangles[i as usize]).collect();
+        nearest(p, points, &close)
+            .filter(|(d, ..)| *d <= Self::SIDE)
+            .or_else(|| nearest(p, points, triangles))
+    }
 }
 
 /// One net as drawn: each point with the directions round and down.
@@ -2330,6 +2509,28 @@ fn surface(points: &[[Vec3; 3]], b: &Bound) -> (Vec3, Mat3) {
     let e3 = round.cross(down).normalize_or_zero();
     let e2 = e3.cross(e1);
     (p, Mat3::from_cols(e1, e2, e3))
+}
+
+/// How round the net is between its points: the share of the way from its
+/// flat triangles onto the planes through their corners (Boubekeur and
+/// Alexa 2008, "Phong tessellation", whose value it is).
+const ROUND: f32 = 0.75;
+/// The most the round net stands off its flat triangles, over a side of
+/// one.
+const BULGE: f32 = 0.15;
+
+/// Where a vertex is bound on the round surface through a net's points: what `cs_dress` in
+/// `drape.wgsl` does for the cloth it draws.
+fn rounded(points: &[[Vec3; 3]], b: &Bound) -> Vec3 {
+    let (at, _) = surface(points, b);
+    let mut bulge = Vec3::ZERO;
+    for (&c, &w) in b.corners.iter().zip(&b.bary) {
+        let [q, round, down] = points[c as usize];
+        let face = round.cross(down).normalize_or_zero();
+        bulge -= face * ((at - q).dot(face) * w);
+    }
+    let side = (points[b.corners[0] as usize][0] - points[b.corners[2] as usize][0]).length();
+    at + (bulge * ROUND).clamp_length_max(BULGE * side)
 }
 
 /// Puts a bound vertex on its net. `skinned` is its place, normal and
@@ -2392,7 +2593,7 @@ impl ClothDraw {
         let Some(binding) = self.bindings.iter().find(|b| b.renderer == ri) else {
             return;
         };
-        if binding.mesh != Arc::as_ptr(&d.renderer.mesh) as *const u8 as usize
+        if binding.mesh != Arc::as_ptr(d.mesh) as *const u8 as usize
             || !matches!(d.skinning, Skinning::Bones { .. })
             || !binding
                 .vertices
@@ -2432,7 +2633,7 @@ impl ClothDraw {
                 skirt_slots: Vec::new(),
             };
             let vertex_gap = VERTEX_GAP;
-            for (p, sv) in posed.positions.iter_mut().zip(&d.renderer.mesh.skin) {
+            for (p, sv) in posed.positions.iter_mut().zip(&d.mesh.skin) {
                 let share = push.share(sv.bones, sv.weights);
                 if share <= 0.0 {
                     continue;
@@ -3032,6 +3233,29 @@ mod tests {
         let rest = at + turn.z_axis * 0.02;
         bound.local = [back * (rest - at), back * turn.z_axis, back * turn.x_axis];
         (shape, bound)
+    }
+
+    #[test]
+    fn drawn_cloth_loses_its_ripples_and_keeps_its_folds() {
+        // A tube 15 cm across its middle with folds 12 cells wide, and
+        // ripples from one point to the next on top.
+        let (cols, rows) = (48, 12);
+        let tube = |ripple: f32| -> Vec<Vec3> {
+            (0..cols * rows)
+                .map(|i| {
+                    let (c, r) = (i % cols, i / cols);
+                    let turn = c as f32 / cols as f32 * std::f32::consts::TAU;
+                    let sign = if (c + r) % 2 == 0 { 1.0 } else { -1.0 };
+                    let out = 0.15 + 0.01 * (4.0 * turn).cos() + ripple * sign;
+                    Vec3::new(out * turn.cos(), r as f32 * -0.02, out * turn.sin())
+                })
+                .collect()
+        };
+        let smooth = tube(0.0);
+        let drawn = eased(&tube(0.002), cols, rows, &[]);
+        for (i, (a, b)) in drawn.iter().zip(&smooth).enumerate() {
+            assert!((*a - *b).length() < 0.0002, "point {i} is {} off", (*a - *b).length());
+        }
     }
 
     #[test]

@@ -5085,7 +5085,7 @@ impl Live {
                     continue;
                 }
                 let positions = draw.positions();
-                let mesh = &draw.renderer.mesh;
+                let mesh = draw.mesh;
                 for sub in mesh.submeshes.iter().filter(|s| s.topology == 0) {
                     let first = sub.first_index as usize;
                     let Some(indices) = mesh.indices.get(first..first + sub.index_count as usize) else {

@@ -520,7 +520,7 @@ struct SkinVertex {
 
 /// The skinning pass's pose buffer for a posed mesh.
 fn skin_pose(d: &DrawMesh) -> Vec<u8> {
-    let mesh = &d.renderer.mesh;
+    let mesh = d.mesh;
     let (mode, node, normal, bones) = match &d.skinning {
         Skinning::Rigid { matrix, normal } => (1, *matrix, *normal, Vec::new()),
         Skinning::Bones { matrices, node } => (
@@ -581,7 +581,7 @@ fn skin_pose(d: &DrawMesh) -> Vec<u8> {
 
 /// Positions, normals and tangents before skinning, three per vertex.
 fn skin_base(d: &DrawMesh) -> Vec<[f32; 4]> {
-    let mesh = &d.renderer.mesh;
+    let mesh = d.mesh;
     (0..d.base_positions.len())
         .flat_map(|i| {
             let p = d.base_positions[i];
@@ -1615,7 +1615,7 @@ impl Renderer {
         let mut fresh = false;
         let outlined = |i: usize| env.highlight.as_ref().is_some_and(|h| h.draws.contains(&i));
         for (draw_index, d) in draws.iter().enumerate() {
-            let mesh = &d.renderer.mesh;
+            let mesh = d.mesh;
             let uv = |set: usize, i: usize| mesh.uv[set].get(i).copied().unwrap_or([0.0, 0.0]);
             let count = d.base_positions.len();
             if count == 0 || mesh.indices.is_empty() {
