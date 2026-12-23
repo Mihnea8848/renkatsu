@@ -40,6 +40,7 @@ fn drive(story: Story, replies: &[Reply]) -> (Vec<String>, Vec<Vec<u8>>) {
                     Interaction::Pause { .. } => "pause".into(),
                     Interaction::Timeline { until } => format!("timeline wait {until:?}"),
                     Interaction::Screen { name } => format!("screen {name}"),
+                    Interaction::With { seconds } => format!("with {seconds}"),
                 });
                 story.reply(replies.next().unwrap_or(answer));
             }

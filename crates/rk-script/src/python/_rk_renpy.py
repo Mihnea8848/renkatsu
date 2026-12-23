@@ -25,6 +25,7 @@ import _rk_revertable
 import _rk_rollback
 import _rk_screen
 import _rk_sound
+import _rk_transition
 import _rk_voice
 import _rk_stage
 import _rk_statements
@@ -305,6 +306,7 @@ def _scene_ran(layer):
 
 def _rollback(checkpoints, force, greedy):
     log = _context().log
+    _context().returned = True
     # Record what the current statement changed, as renpy.rollback does.
     log.complete()
     return log.rollback(checkpoints, force=force, greedy=greedy)
@@ -336,7 +338,7 @@ def _load(data, saved_id):
     import _rk_save
 
     context = _context()
-    context.loaded = True
+    context.loaded = context.returned = True
     store = context.store
 
     roots, log, last_state = _rk_save.load(data, store)
@@ -598,6 +600,29 @@ def restart_interaction():
     """Shows the screens again. They are, after each action."""
 
 
+# Transitions.
+
+transition = _rk_transition.transition
+get_transition = _rk_transition.get_transition
+get_ongoing_transition = _rk_transition.get_ongoing_transition
+with_statement = _rk_transition.with_statement
+_transitions = _rk_transition.taken
+
+
+def _with_statement(trans, paired):
+    _rk_transition.with_statement(trans, paired=paired)
+
+
+def _last_transition():
+    """What the main menu after this game shows with, as JSON, or None."""
+
+    context = _context()
+    trans = context.last_transition
+    if trans is False:
+        trans = context.store.config.end_game_transition
+    return _rk_transition.described(trans) if trans and context.store.preferences.transitions else None
+
+
 def _build_ui():
     return _rk_screen.build(_context())
 
@@ -615,7 +640,10 @@ def _begin_interaction(kind):
 # own, so going to the main menu ends this one: the host starts the next.
 
 def _keep_preferences():
-    _rk_play.keep_preferences(_context())
+    context = _context()
+    _rk_play.keep_preferences(context)
+    if context.loaded and context.store.config.after_load_transition:
+        transition(context.store.config.after_load_transition, priority=1)
 
 
 def _enter_main_menu():
@@ -625,6 +653,10 @@ def _enter_main_menu():
     for channel in context.store.config.main_menu_stop_channels:
         if music.channel_defined(channel):
             music.stop(channel, fadeout=0)
+
+
+def _splash_over():
+    transition(_context().store.config.end_splash_transition)
 
 
 def _in_main_menu():
@@ -672,8 +704,9 @@ def _end(how):
     raise _StopStory()
 
 
-def full_restart(transition=None, label="_invoke_main_menu", target="_main_menu", save=False):
+def full_restart(transition=False, label="_invoke_main_menu", target="_main_menu", save=False):
     """Ends the game, and goes to the main menu."""
+    _context().last_transition = transition
     _end("main menu")
 
 
@@ -714,6 +747,7 @@ def _finish_interaction():
     if isinstance(error, _RollbackRequest):
         _rk_play.stop_skipping()
     _context().transient = []
+    _rk_transition.ends(_context())
 
 
 def _pass(on):
@@ -807,12 +841,26 @@ def call_screen(_screen_name, *args, _with_none=None, _mode="screen", _layer=Non
     return result
 
 
-def _call_screen_statement(name, args, kwargs, zorder, tag):
+def _call_screen_statement(name, args, kwargs, zorder, tag, trans=None):
+    if trans is not None:
+        transition(trans)
     _context().store._return = call_screen(name, *args, _zorder=zorder, _tag=tag, **kwargs)
 
 
-def _show_screen_statement(name, args, kwargs, zorder, tag):
+def _show_screen_statement(name, args, kwargs, zorder, tag, trans=None):
+    if trans is not None:
+        with_statement(None)
     show_screen(name, *args, _zorder=zorder, _tag=tag, **kwargs)
+    if trans is not None:
+        with_statement(trans)
+
+
+def _hide_screen_statement(name, trans):
+    if trans is not None:
+        with_statement(None)
+    hide_screen(name)
+    if trans is not None:
+        with_statement(trans)
 
 
 def input(prompt, default="", allow=None, exclude="{}", length=None, with_none=None, pixel_width=None,
@@ -1357,30 +1405,6 @@ class _Ignored(object):
         return lambda *args, **kwargs: None
 
 
-class _Transition(object):
-    """A transition by its name and arguments. The host does them, from a
-    later version on."""
-
-    def __init__(self, name, args=(), kwargs={}):
-        self.name = name
-        self.args = args
-        self.kwargs = kwargs
-
-    def __call__(self, *args, **kwargs):
-        return _Transition(self.name, args, kwargs)
-
-    def __repr__(self):
-        return self.name
-
-
-_TRANSITIONS = """
-    dissolve fade pixellate move moveinright moveinleft moveintop moveinbottom moveoutright moveoutleft moveouttop
-    moveoutbottom ease easeinright easeinleft easeintop easeinbottom easeoutright easeoutleft easeouttop easeoutbottom
-    zoomin zoomout zoominout vpunch hpunch blinds squares wipeleft wiperight wipeup wipedown slideleft slideright
-    slideup slidedown Dissolve Fade Pixellate ImageDissolve MoveTransition CropMove PushMove ComposeTransition
-    """.split()
-
-
 def _fill_store(d):
     """The names every store starts with, as in Ren'Py's minstore: the
     types that roll back, under the names Python code uses."""
@@ -1458,12 +1482,12 @@ def _start(store):
     d["_args"] = None
     d["_kwargs"] = None
     d["_p"] = _paragraphs
-    for name in _TRANSITIONS:
-        d[name] = _Transition(name)
+    d.update(_rk_transition.STORE_NAMES)
     context = _Context(store)
     _state.context = context
     _rk_revertable.current.log = context.log
     _rk_sound.begin(context)
+    _rk_transition.begin(context)
     d["style"] = _rk_style.Styles()
     d["build"] = _Ignored()
     d["preferences"] = _rk_play.Preferences()

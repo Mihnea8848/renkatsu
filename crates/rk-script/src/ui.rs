@@ -51,6 +51,8 @@ pub struct Screen {
     pub serial: u64,
     /// Clicks and keys do not reach what is under it.
     pub modal: bool,
+    /// It goes with the interaction, so no transition starts from it.
+    pub passing: bool,
     pub children: Vec<Node>,
     pub keys: Vec<KeyAction>,
     pub timers: Vec<Timer>,

@@ -365,5 +365,6 @@ pub fn tell(interaction: &Interaction) -> (String, Reply) {
         Interaction::Pause { seconds } => (format!("pause {seconds:?}"), Reply::Continue),
         Interaction::Timeline { until } => (format!("timeline wait {until:?}"), Reply::Continue),
         Interaction::Screen { name } => (format!("screen {name}"), Reply::Continue),
+        Interaction::With { seconds } => (format!("with {seconds}"), Reply::Advance),
     }
 }

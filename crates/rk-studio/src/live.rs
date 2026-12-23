@@ -4963,6 +4963,19 @@ impl Live {
         env
     }
 
+    pub fn gpu(&self) -> &egui_wgpu::RenderState {
+        &self.render_state
+    }
+
+    /// The picture `paint` drew last, as egui reads it.
+    pub fn shown(&self) -> Option<wgpu::TextureView> {
+        let target = self.target.as_ref()?;
+        Some(target.texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(wgpu::TextureFormat::Rgba8Unorm),
+            ..Default::default()
+        }))
+    }
+
     /// Draws the scene's characters that show into a texture of `size`
     /// pixels and returns the id egui shows it under. The texture is made
     /// again only when the size changes.

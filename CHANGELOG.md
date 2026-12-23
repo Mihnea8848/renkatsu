@@ -24,6 +24,10 @@ A project's scripts are in a `Story` folder in Content now, where New script mak
 
 `voice` says the line after it with a sound file, and `voice sustain` lets it go on through the next. The mouth of the character on the scene moves with it. With `config.auto_voice` the files are found by the name of each line, the one given with `id` or the one Ren'Py makes, so the voice files of a Ren'Py game keep their names. When the game goes on by itself it waits for the voice, and going back says the line again. A character's `voice_tag` gives it a volume of its own and a switch, for a project's screens, and the History screen has a button beside each line with a voice that plays it again. Buttons play the sounds of their style, `hover_sound` and `activate_sound`. A game now shows its loading screen until the characters can be drawn.
 
+### Transitions in a story
+
+`with` changes the picture with a transition: `scene school yard with dissolve`. All of Ren'Py's work, the dissolves, fades, pixellate, blinds and squares, the wipes, slides, pushes and irises and the two that shake the picture, except those that move single 2D pictures, such as `move`. `Dissolve(2.0)`, `Fade`, `ImageDissolve`, `CropMove`, `PushMove`, `MultipleTransition` and `ComposeTransition` make others, any function can be one, and `renpy.transition` shows one without waiting for it, on the whole screen or on the scene alone while the text above it stays. The characters go on moving in it. With one, the old picture stays while a new scene loads, so no black screen comes between the two. A click ends a transition, and so do skipping and going back. The game's own menus and questions come and go with a short dissolve; `config.enter_transition` and the others of Ren'Py change that.
+
 ### More kinds of sound file
 
 Besides WAV and Ogg Vorbis, a project's sounds can be Opus, MP3, MP2 and FLAC files, in stories and on a scene's Timeline.

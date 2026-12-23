@@ -12,6 +12,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use egui::{Align2, Color32, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use egui_phosphor::regular as icon;
+use rk_script::transition::{Change, Layer};
 use rk_script::{Ending, Event, Interaction, Message, RemoteStory, Reply, Script, TimelineWait, TrustList};
 
 use crate::camera::ViewCamera;
@@ -22,6 +23,7 @@ use crate::state::{Command, Playback, State};
 use crate::story::StoryView;
 use crate::story_sound::StorySound;
 use crate::timeline::time::{play_shape, Press};
+use crate::transitions::{Drawn, Frame, Transitions};
 use crate::widgets::{self, bar_divider, flat_button, glyph, hair_v, icon_button};
 use crate::Look;
 
@@ -78,6 +80,11 @@ pub struct Game {
     once: bool,
     waiting: Option<Waiting>,
     screens: Screens,
+    transitions: Transitions,
+    /// What the player saw last.
+    drawn: Option<Drawn>,
+    /// What the main menu shows with, as it comes next.
+    last: Option<Box<Change>>,
     /// Whether the scene played when the game was paused.
     paused: Option<Playback>,
     /// Whether the scene played when the game menu opened, which holds it.
@@ -273,6 +280,7 @@ impl Game {
                     marker(st, name).is_none_or(|at| st.clock >= at) || st.playback != Playback::Playing
                 }
             },
+            Interaction::With { .. } => waiting.seconds > 0.0 && !self.transitions.runs(Layer::All),
             _ => false,
         }
     }
@@ -365,6 +373,7 @@ impl Game {
                     self.replace(|game| &mut game.story, story);
                     self.sound.settle(&mut st.audio);
                     self.waiting = None;
+                    self.transitions.clear();
                     self.pictures.clear();
                     self.held = None;
                     st.playback = Playback::Playing;
@@ -738,6 +747,9 @@ fn show_story(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, from
         once,
         waiting: None,
         screens: Screens::new(st.project.root.clone()),
+        transitions: Transitions::new(st.project.root.clone()),
+        drawn: None,
+        last: None,
         paused: None,
         held: None,
         building: true,
@@ -867,6 +879,7 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 again,
                 advance,
                 place,
+                mut changes,
                 follows,
                 ..
             }) => {
@@ -877,6 +890,24 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 if std::mem::take(&mut game.menu_next) {
                     game.waiting = None;
                     st.playback = Playback::Playing;
+                }
+                // It starts from what the window shows, before that changes.
+                let opens = ui.menu && game.waiting.as_ref().is_some_and(|w| !w.ui.menu);
+                if opens {
+                    game.transitions.clear();
+                } else if !again {
+                    game.transitions.next();
+                }
+                if let Some(last) = game.last.take().filter(|_| changes.is_empty()) {
+                    changes.insert(Layer::All, *last);
+                }
+                if let Some(live) = st.live.as_ref() {
+                    let frame = Frame {
+                        ctx,
+                        gpu: live.gpu(),
+                        picture: live.shown(),
+                    };
+                    game.transitions.start(changes, &frame, game.drawn.as_ref(), again);
                 }
                 game.volumes = ui.volumes.clone();
                 game.sound.apply(&mut st.audio, &commands, &stage.sound);
@@ -939,12 +970,15 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
             },
             Message::Event(Event::Picture { file, size }) => game.pictures.push((file, size, false)),
             Message::Event(Event::Load { file }) => game.load(st, &file),
-            Message::Event(Event::Ended { how, .. }) => {
+            Message::Event(Event::Ended { how, change, .. }) => {
                 // A story that shows nothing would start over for ever.
                 let menu = how == Ending::MainMenu || how == Ending::Over && game.has_menu && !game.menu_next;
                 if menu {
                     match game.main_menu(st) {
-                        Ok(()) => continue,
+                        Ok(()) => {
+                            game.last = change;
+                            continue;
+                        }
                         Err(e) => st.log.error(format!("The main menu could not be opened: {e}")),
                     }
                 }
@@ -1247,7 +1281,15 @@ fn picture(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, screen: Rect) {
             let content = st.scripted || st.games.ready(&mods).is_some() || st.content_failed();
             game.building = !content || st.live.as_ref().is_some_and(|live| live.arriving());
         }
-        if game.building {
+        let dt = if game.paused() {
+            0.0
+        } else {
+            ui.input(|i| i.stable_dt).min(0.1)
+        };
+        game.transitions.tick(dt as f64, game.building);
+        if game.building && game.transitions.holds() {
+            hold(ui, k, st, &mut game, screen);
+        } else if game.building {
             let p = ui.painter();
             p.rect_filled(screen, 0.0, Color32::BLACK);
             p.text(
@@ -1267,6 +1309,46 @@ fn picture(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, screen: Rect) {
     }
 }
 
+/// Seconds the old picture waits for the new scene before the game says
+/// that it loads.
+const PATIENT: f64 = 1.0;
+
+/// Shows a picture a transition made.
+fn lay(ui: &Ui, (id, rect): (egui::TextureId, Rect)) {
+    let all = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    ui.painter().image(id, rect, all, Color32::WHITE);
+}
+
+/// A transition as far as it goes without the scene that is being built.
+fn hold(ui: &Ui, k: &Look, st: &State, game: &mut Game, screen: Rect) {
+    let Some(live) = &st.live else { return };
+    let frame = Frame {
+        ctx: ui.ctx(),
+        gpu: live.gpu(),
+        picture: None,
+    };
+    let unit = game.screens.painted.unit;
+    let pictures = game.transitions.draw(&frame, screen, unit, None);
+    pictures.into_iter().for_each(|p| lay(ui, p));
+    if let Some(drawn) = game.drawn.as_ref().filter(|_| !game.transitions.runs(Layer::All)) {
+        for shape in drawn.screens.iter().flat_map(|(_, shapes)| shapes) {
+            ui.painter().with_clip_rect(shape.clip_rect).add(shape.shape.clone());
+        }
+    }
+    let shows = ((game.transitions.waited() - PATIENT) / 0.25).clamp(0.0, 1.0) as f32;
+    if shows > 0.0 {
+        let p = ui.painter();
+        let text = p.layout_no_wrap("Loading".to_owned(), k.font(), Color32::WHITE.gamma_multiply(shows));
+        let around = Rect::from_center_size(screen.center(), text.size() + Vec2::new(28.0, 14.0));
+        p.rect_filled(
+            around,
+            around.height() / 2.0,
+            Color32::from_black_alpha((170.0 * shows) as u8),
+        );
+        p.galley(around.center() - text.size() / 2.0, text, Color32::WHITE);
+    }
+}
+
 /// The game's screens over the picture, and the player's answers. Clicks
 /// and keys count unless the game is paused.
 fn play(ui: &mut Ui, k: &Look, st: &mut State, game: &mut Game, area: &egui::Response) {
@@ -1279,7 +1361,38 @@ fn play(ui: &mut Ui, k: &Look, st: &mut State, game: &mut Game, area: &egui::Res
         false => Hears::Yes,
     };
     let answer = game.screens.show(ui, k, &waiting.ui, ui.max_rect(), area, hears);
-    for warning in game.screens.warnings.drain(..) {
+    let painted = &mut game.screens.painted;
+    if let Some(live) = st.live.as_ref().filter(|_| game.transitions.active()) {
+        let frame = Frame {
+            ctx: ui.ctx(),
+            gpu: live.gpu(),
+            picture: live.shown(),
+        };
+        let shapes = painted.screens.iter().flat_map(|(_, shapes)| shapes.iter().cloned());
+        let whole = [Layer::All, Layer::Screens].iter().any(|l| game.transitions.runs(*l));
+        let pictures = game
+            .transitions
+            .draw(&frame, ui.max_rect(), painted.unit, Some(shapes.collect()));
+        painted.take_back(ui.ctx());
+        pictures.into_iter().for_each(|p| lay(ui, p));
+        if !whole {
+            // They lie over the scene's picture as they are.
+            for shape in painted.screens.iter().flat_map(|(_, shapes)| shapes) {
+                ui.painter().with_clip_rect(shape.clip_rect).add(shape.shape.clone());
+            }
+        }
+    }
+    game.drawn = Some(Drawn {
+        rect: ui.max_rect(),
+        screens: std::mem::take(&mut painted.screens),
+        menu: waiting.ui.menu,
+    });
+    for warning in game
+        .screens
+        .warnings
+        .drain(..)
+        .chain(game.transitions.warnings.drain(..))
+    {
         st.log.warn(warning);
     }
     match (answer, &waiting.interaction) {

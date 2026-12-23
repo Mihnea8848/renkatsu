@@ -575,12 +575,26 @@ impl<'a> Collect<'a> {
     }
 
     fn transitions(&mut self) {
-        if let Some(entry) = find(Kind::Value, "dissolve") {
+        for first in [
+            "dissolve",
+            "fade",
+            "pixellate",
+            "blinds",
+            "wipeleft",
+            "slideleft",
+            "pushleft",
+            "irisout",
+            "vpunch",
+            "move",
+        ] {
+            let Some(entry) = find(Kind::Value, first) else {
+                continue;
+            };
             for name in &entry.names {
                 self.put(name, (*name).to_owned(), Offered::Word(Some(entry), None), "", 1);
             }
         }
-        for name in ["Dissolve", "Fade", "Pixellate"] {
+        for name in ["Dissolve", "Fade", "Pixellate", "ImageDissolve", "CropMove", "PushMove"] {
             if let Some(entry) = find(Kind::Type, name) {
                 self.call(name, Offered::Word(Some(entry), None), "", 2, false);
             }
@@ -1595,7 +1609,7 @@ label gate(open=True):
         );
         check(
             &own("show rin with di|"),
-            "dissolve, Dissolve",
+            "dissolve, Dissolve, ImageDissolve",
             "show rin with dissolve|",
         );
         check(

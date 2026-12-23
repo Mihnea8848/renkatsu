@@ -210,6 +210,12 @@ fn helpers(py: Python<'_>) -> PyResult<&Helpers> {
         load_module(py, include_str!("python/_rk_stage.py"), c"_rk_stage.py", c"_rk_stage")?;
         load_module(py, include_str!("python/_rk_style.py"), c"_rk_style.py", c"_rk_style")?;
         load_module(py, include_str!("python/_rk_ui.py"), c"_rk_ui.py", c"_rk_ui")?;
+        load_module(
+            py,
+            include_str!("python/_rk_transition.py"),
+            c"_rk_transition.py",
+            c"_rk_transition",
+        )?;
         load_module(py, include_str!("python/_rk_voice.py"), c"_rk_voice.py", c"_rk_voice")?;
         load_module(
             py,

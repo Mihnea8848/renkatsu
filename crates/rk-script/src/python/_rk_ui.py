@@ -343,16 +343,24 @@ class Call(Action):
         _renpy().call(self.label, *self.args, **self.kwargs)
 
 
+def _changes(transition):
+    """An action's own transition, if it has one."""
+    if transition is not None:
+        _renpy().transition(transition)
+
+
 class Show(Action):
     _transient = False
 
     def __init__(self, screen, transition=None, *args, **kwargs):
         self.screen = screen
+        self.transition = transition
         self.args = args
         self.kwargs = kwargs
 
     def __call__(self):
         _renpy().show_screen(self.screen, *self.args, _transient=self._transient, **self.kwargs)
+        _changes(self.transition)
 
     def get_selected(self):
         return _renpy().get_screen(self.screen) is not None
@@ -366,6 +374,7 @@ class ShowTransient(Show):
 class Hide(Action):
     def __init__(self, screen=None, transition=None, _layer=None):
         self.screen = screen
+        self.transition = transition
 
     def __call__(self):
         screen = self.screen
@@ -374,12 +383,14 @@ class Hide(Action):
             screen = current.tag if current is not None else None
         if screen is not None:
             _renpy().hide_screen(screen)
+            _changes(self.transition)
 
 
 class ToggleScreen(Show):
     def __call__(self):
         if self.get_selected():
             _renpy().hide_screen(self.screen)
+            _changes(self.transition)
         else:
             super(ToggleScreen, self).__call__()
 
@@ -495,6 +506,7 @@ class ShowMenu(Action):
 
     def __init__(self, screen=None, *args, **kwargs):
         self.screen = screen
+        self.transition = kwargs.pop("_transition", False)
         self.args = args
         self.kwargs = kwargs
 
@@ -504,9 +516,17 @@ class ShowMenu(Action):
 
     def __call__(self):
         context = _context()
+        config = context.store.config
+        if context.menu is not None:
+            usual = config.intra_transition
+        elif context.store.__dict__.get("main_menu"):
+            usual = config.main_game_transition or config.intra_transition
+        else:
+            usual = config.enter_transition
         context.skipping = None
         context.menu = []
         _rk_screen().show_screen(self._name(), *self.args, **self.kwargs)
+        _changes(usual if self.transition is False else self.transition)
 
     def get_selected(self):
         return any(s.name == self._name() for s in _context().menu or [])
@@ -529,13 +549,13 @@ class Notify(Action):
 
 
 class With(Action):
-    """A transition. The change shows at once for now."""
+    """Shows a transition."""
 
     def __init__(self, transition):
         self.transition = transition
 
     def __call__(self):
-        return None
+        _changes(self.transition)
 
 
 # What data actions and values read and set.

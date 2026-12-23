@@ -38,6 +38,7 @@ import _rk_screen
 import _rk_stage
 import _rk_statements
 import _rk_style
+import _rk_transition
 import _rk_ui
 import _rk_voice
 
@@ -80,9 +81,12 @@ SAFE.update(_names(_rk_statements, [ "PyExpr" ]))
 SAFE.update(_names(_rk_stage, [ "Stage", "OnStage", "Spot" ]))
 SAFE.update(_names(_rk_rollback, [ "Rollback", "RollbackLog", "StoreDeleted", "NoRollback", "SlottedNoRollback" ]))
 
+SAFE.update(_names(_rk_transition, [ k.__name__ for k in _rk_transition.KINDS ]))
+
 # Things a save may name but not call.
 VALUES = { }
 VALUES.update(_names(_rk_rollback, [ "deleted" ]))
+VALUES.update(_names(_rk_transition, [ w.__name__ for w in _rk_transition.WARPERS ]))
 
 
 def _add_renpy_names():

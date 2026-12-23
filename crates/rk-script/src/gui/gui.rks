@@ -140,3 +140,13 @@ define gui.choice_spacing = 10 if gui.boxed else 20
 ## Their distance from the right of the screen, and where the last one ends.
 define gui.choice_right = 240 if gui.boxed else 280
 define gui.choice_bottom = 760 if gui.boxed else 564
+
+## How the menus come and go ##################################################
+
+## The game menu opens, closes and changes its page with these; a question
+## comes and goes with the last two. None for none.
+define config.enter_transition = Dissolve(0.2)
+define config.exit_transition = Dissolve(0.2)
+define config.intra_transition = Dissolve(0.2)
+define config.enter_yesno_transition = Dissolve(0.15)
+define config.exit_yesno_transition = Dissolve(0.15)

@@ -510,6 +510,37 @@ renpy.dynamic(names ...)
 
 Variables that go back to their old values when the label returns.
 
+### `renpy.transition`
+
+```text
+renpy.transition(transition, layer=None)
+```
+
+Shows what comes next with a transition, without waiting for it.
+
+- `transition`: The transition, or None to take back the last one.
+- `layer`: "master" for the scene alone, "screens" for the screens alone. Without it, everything.
+
+```renpy
+$ renpy.transition(dissolve, "master")
+```
+
+### `renpy.with_statement`
+
+```text
+renpy.with_statement(transition)
+```
+
+Does what the statement with does, and gives True if the player ended it early.
+
+### `renpy.get_transition`, `renpy.get_ongoing_transition`
+
+```text
+renpy.get_transition(layer=None)
+```
+
+The transition the next change shows with, or the one that runs now, or None.
+
 ### `renkatsu.scene`
 
 ```text
@@ -662,15 +693,122 @@ Image(filename)
 
 Things that screens and styles are made of.
 
-### `Dissolve`, `Fade`, `Pixellate`
-
-Also `ImageDissolve`, `MoveTransition`, `CropMove`, `PushMove`, `ComposeTransition`.
+### `Dissolve`
 
 ```text
-Dissolve(seconds)
+Dissolve(seconds, time_warp=function)
 ```
 
-Makes a transition of its own length.
+A dissolve of its own length.
+
+- `seconds`: How long it takes.
+- `time_warp`: How the time passes: _warper.ease starts and ends slowly.
+
+```renpy
+scene school yard with Dissolve(2.0)
+```
+
+### `Fade`
+
+```text
+Fade(out_time, hold_time, in_time, color="#000")
+```
+
+A fade of its own lengths, through a colour.
+
+- `out_time`: Seconds until only the colour shows.
+- `hold_time`: Seconds it stays so.
+- `in_time`: Seconds until the new picture shows.
+- `color`: The colour between the two.
+
+```renpy
+scene school yard with Fade(0.3, 0.2, 0.8, color="#fff")
+```
+
+### `Pixellate`
+
+```text
+Pixellate(seconds, steps)
+```
+
+A pixellate of its own length.
+
+- `seconds`: How long it takes.
+- `steps`: How often the squares double their size.
+
+### `ImageDissolve`
+
+```text
+ImageDissolve(picture, seconds, ramplen=8, reverse=False)
+```
+
+A dissolve in the shape of a picture: the new one comes first where that is white, and last where it is black.
+
+- `picture`: A picture file in shades of grey.
+- `seconds`: How long it takes.
+- `ramplen`: How soft the edge is, from 1 to 256.
+- `reverse`: True to begin where it is black.
+
+```renpy
+define spiral = ImageDissolve("spiral.png", 1.0, 32)
+```
+
+### `CropMove`
+
+```text
+CropMove(seconds, mode)
+```
+
+A wipe, slide or iris of its own length.
+
+- `seconds`: How long it takes.
+- `mode`: Its name in quotes, such as "wipeleft", "slideup", "slideawaydown" or "irisout".
+
+```renpy
+scene school yard with CropMove(2.0, "irisout")
+```
+
+### `PushMove`
+
+```text
+PushMove(seconds, mode)
+```
+
+A push of its own length.
+
+- `seconds`: How long it takes.
+- `mode`: "pushleft", "pushright", "pushup" or "pushdown".
+
+### `MultipleTransition`
+
+```text
+MultipleTransition([False, transition, picture, transition, True])
+```
+
+Shows pictures one after the other, with a transition between each.
+
+- `transition`: The one between the two beside it.
+- `picture`: A picture file or a colour. False is the old picture and True the new one.
+
+```renpy
+define flash = MultipleTransition([False, Dissolve(0.1), "#fff", Dissolve(0.6), True])
+```
+
+### `ComposeTransition`
+
+```text
+ComposeTransition(transition, before=None, after=None)
+```
+
+Puts transitions together: before changes the old picture and after the new one, while transition goes from one to the other.
+
+### `MoveTransition`
+
+```text
+MoveTransition(seconds)
+```
+
+Moves the pictures that changed to their new places.
 
 > The change shows at once for now.
 
@@ -1132,21 +1270,149 @@ extend "words"
 
 Goes on with the line before, in the same box.
 
-### `dissolve`, `fade`, `pixellate`
-
-Also `move`, `ease`, `zoomin`, `zoomout`, `zoominout`, `vpunch`, `hpunch`, `blinds`, `squares`, `moveinright`, `moveinleft`, `moveintop`, `moveinbottom`, `moveoutright`, `moveoutleft`, `moveouttop`, `moveoutbottom`, `easeinright`, `easeinleft`, `easeintop`, `easeinbottom`, `easeoutright`, `easeoutleft`, `easeouttop`, `easeoutbottom`, `wipeleft`, `wiperight`, `wipeup`, `wipedown`, `slideleft`, `slideright`, `slideup`, `slidedown`.
+### `dissolve`
 
 ```text
 with dissolve
 ```
 
-A transition: how one picture changes into the next.
-
-> The change shows at once for now.
+The new picture comes through the old one, in half a second. Dissolve(seconds) is one of another length.
 
 ```renpy
 scene school yard with dissolve
 ```
+
+### `fade`
+
+```text
+with fade
+```
+
+The picture goes to black and comes back as the new one, in a second. Fade(0.3, 0.2, 0.8) is one of other lengths.
+
+```renpy
+scene school yard with fade
+```
+
+### `pixellate`
+
+```text
+with pixellate
+```
+
+The old picture breaks into squares, which become the new one.
+
+### `blinds`, `squares`
+
+```text
+with blinds
+```
+
+The new picture comes in strips, as through blinds, or in small squares.
+
+### `wipeleft`, `wiperight`, `wipeup`
+
+Also `wipedown`.
+
+```text
+with wipeleft
+```
+
+An edge goes over the screen that way, with the new picture behind it.
+
+### `slideleft`, `slideright`, `slideup`
+
+Also `slidedown`, `slideawayleft`, `slideawayright`, `slideawayup`, `slideawaydown`.
+
+```text
+with slideleft
+```
+
+The new picture slides in that way over the old one. With away, the old one slides off the new one.
+
+### `pushleft`, `pushright`, `pushup`
+
+Also `pushdown`.
+
+```text
+with pushleft
+```
+
+The new picture pushes the old one out that way.
+
+### `irisout`, `irisin`
+
+```text
+with irisout
+```
+
+The new picture opens from the middle of the screen, or the old one closes to it.
+
+### `vpunch`, `hpunch`
+
+```text
+with vpunch
+```
+
+Shakes the picture for a moment, up and down or from side to side.
+
+```renpy
+"It hits the wall." with vpunch
+```
+
+### `move`, `ease`, `zoomin`
+
+Also `zoomout`, `zoominout`, `moveinright`, `moveinleft`, `moveintop`, `moveinbottom`, `moveoutright`, `moveoutleft`, `moveouttop`, `moveoutbottom`, `easeinright`, `easeinleft`, `easeintop`, `easeinbottom`, `easeoutright`, `easeoutleft`, `easeouttop`, `easeoutbottom`.
+
+```text
+with move
+```
+
+Moves the pictures that changed to their new places.
+
+> The change shows at once for now.
+
+### `config.enter_transition`, `config.exit_transition`, `config.intra_transition`
+
+```text
+define config.enter_transition = transition
+```
+
+What the game menu opens with, closes with, and changes its page with. None shows it at once.
+
+```renpy
+define config.enter_transition = Dissolve(0.4)
+```
+
+### `config.main_game_transition`, `config.game_main_transition`, `config.end_splash_transition`
+
+Also `config.end_game_transition`, `config.after_load_transition`.
+
+```text
+define config.end_game_transition = transition
+```
+
+What a menu opens with from the main menu, what the main menu shows with after a game is left, after the splash screen and after the story ends, and what a loaded game shows with.
+
+```renpy
+define config.end_game_transition = Fade(1.0, 0.5, 1.0)
+```
+
+### `config.enter_yesno_transition`, `config.exit_yesno_transition`
+
+```text
+define config.enter_yesno_transition = transition
+```
+
+What a question, such as whether to quit, comes and goes with.
+
+### `config.with_callback`
+
+```text
+define config.with_callback = function
+```
+
+A function that can change the transition of each with statement. It gets it and the one of the statement it belongs to, and gives a transition back.
 
 ### `renkatsu`
 

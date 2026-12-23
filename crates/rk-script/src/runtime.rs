@@ -44,6 +44,7 @@ use crate::script::Script;
 use crate::sound::{Heard, SoundCommand};
 use crate::stage::Stage;
 use crate::statements::Registry;
+use crate::transition::{Change, Changes};
 use crate::trust::Trusted;
 use crate::ui::Ui;
 
@@ -97,6 +98,12 @@ pub enum Interaction {
     /// Clicks elsewhere do nothing. A host with no screens may reply with
     /// [`Reply::Continue`], which gives the script None.
     Screen { name: String },
+    /// `with`: the transition of [`Layer::All`](crate::transition::Layer)
+    /// this comes with, which takes as long. The host replies with
+    /// [`Reply::Advance`] once it is over, or with [`Reply::Continue`] on a
+    /// click. With no seconds, the picture only has to show once: the next
+    /// transition starts from it.
+    With { seconds: f64 },
 }
 
 /// What a `timeline wait` waits for.
@@ -132,8 +139,8 @@ pub enum Event {
     /// After a rollback, `roll_forward` is the answer the player gave here
     /// before, if this is the same place. When `fixed`, the script fixed
     /// rollback (`renpy.fix_rollback()`): that answer is the only one, and
-    /// any other is taken as it. `transition` is the expression of a say
-    /// line's `with`, to show this interaction with. `stage` is what the
+    /// any other is taken as it. `changes` are the transitions to show this
+    /// interaction with. `stage` is what the
     /// story has set on the scene: the commands lead to it, and after a
     /// rollback or a load the host shows it at once. `ui` is what the
     /// game's screens show: the say or choice screen, and those the script
@@ -149,7 +156,7 @@ pub enum Event {
         interaction: Interaction,
         roll_forward: Option<Reply>,
         fixed: bool,
-        transition: Option<String>,
+        changes: Changes,
         stage: Box<Stage>,
         ui: Box<Ui>,
         again: bool,
@@ -176,7 +183,12 @@ pub enum Event {
     /// The host shows the next interaction's `stage` at once.
     Loaded { fallback: LoadFallback },
     /// The game ended, and how.
-    Ended { commands: Vec<Command>, how: Ending },
+    /// `change` is what the main menu after it shows with.
+    Ended {
+        commands: Vec<Command>,
+        how: Ending,
+        change: Option<Box<Change>>,
+    },
     /// An error in the script stopped the story.
     Failed { commands: Vec<Command>, error: PyFailure },
 }
@@ -375,7 +387,9 @@ struct Host {
     commands: Vec<Command>,
     at: StmtId,
     /// A say line's `with`, for its interaction.
-    transition: Option<String>,
+    /// What `with None` kept: the stage and the screens, and how many of the
+    /// commands lead to them.
+    mark: Option<(Box<Stage>, Box<Ui>, usize)>,
     /// The story is on its way to the line it starts at: nothing shows, and
     /// what would wait for the player goes on.
     passing: bool,
@@ -447,6 +461,50 @@ fn roll_forward(value: &Bound<'_, PyAny>) -> Option<Reply> {
     value.extract::<usize>().ok().map(Reply::Choose)
 }
 
+/// Shows what `with None` kept, for the transition after it to start from.
+/// Nothing the player does counts yet.
+fn show_marked(
+    py: Python<'_>,
+    interaction: Interaction,
+    stage: Box<Stage>,
+    ui: Box<Ui>,
+    commands: usize,
+) -> PyResult<Reply> {
+    let replies = with_host(|h| {
+        let later = h.commands.split_off(commands.min(h.commands.len()));
+        let event = Event::Interact {
+            at: h.at.clone(),
+            place: None,
+            commands: std::mem::replace(&mut h.commands, later),
+            interaction,
+            roll_forward: None,
+            fixed: false,
+            changes: Changes::new(),
+            stage,
+            ui,
+            again: false,
+            advance: None,
+            follows: false,
+        };
+        h.events.send(event).ok().map(|_| h.replies.clone())
+    })?;
+    let Some(replies) = replies else {
+        return Err(stop_error(py));
+    };
+    loop {
+        let replies = replies.clone();
+        match py.detach(move || replies.lock().unwrap().recv()) {
+            Ok(Reply::Stop) | Err(_) => return Err(stop_error(py)),
+            Ok(Reply::Save) => save_now(py)?,
+            Ok(Reply::Heard(heard)) => {
+                let heard = serde_json::to_string(&heard).unwrap_or_default();
+                py.import("renpy")?.getattr("_heard")?.call1((heard,))?;
+            }
+            Ok(reply) => return Ok(reply),
+        }
+    }
+}
+
 /// Sends an interaction and waits for the reply, without the interpreter
 /// lock, so other threads can run Python meanwhile.
 ///
@@ -454,7 +512,6 @@ fn roll_forward(value: &Bound<'_, PyAny>) -> Option<Reply> {
 /// gave is the context's `result` in Python.
 fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>) -> PyResult<Reply> {
     if with_host(|h| h.passing)? {
-        with_host(|h| h.transition = None)?;
         return Ok(match interaction {
             Interaction::Menu { .. } => Reply::Choose(0),
             _ => Reply::Continue,
@@ -467,7 +524,6 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
     };
     let renpy = py.import("renpy")?;
     let fixed = roll_forward.is_some() && renpy.getattr("in_fixed_rollback")?.call0()?.is_truthy()?;
-    let mut transition = with_host(|h| h.transition.take())?;
     let mut again = false;
     let (kind, text) = match &interaction {
         Interaction::Say { what, .. } => ("say", what.as_str()),
@@ -476,7 +532,15 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
         Interaction::Pause { .. } => ("timed", ""),
         Interaction::Timeline { .. } => ("timeline", ""),
         Interaction::Screen { .. } => ("screen", ""),
+        Interaction::With { .. } => ("with", ""),
     };
+    let marked = match interaction {
+        Interaction::With { seconds } if seconds <= 0.0 => with_host(|h| h.mark.take())?,
+        _ => None,
+    };
+    if let Some((stage, ui, commands)) = marked {
+        return show_marked(py, interaction, stage, ui, commands);
+    }
     renpy.getattr("_begin_interaction")?.call1((kind,))?;
     loop {
         renpy.getattr("_tell_interact")?.call1((again,))?;
@@ -495,7 +559,14 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
         let advance = advance.map(Box::new);
         let ui: String = renpy.getattr("_build_ui")?.call0()?.extract()?;
         let ui = Box::new(Ui::from_json(&ui).map_err(pyo3::exceptions::PyValueError::new_err)?);
+        let changes: Option<String> = renpy.getattr("_transitions")?.call0()?.extract()?;
+        let changes: Changes = changes
+            .map(|json| serde_json::from_str(&json))
+            .transpose()
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?
+            .unwrap_or_default();
         let replies = with_host(|h| {
+            h.mark = None;
             let event = Event::Interact {
                 at: h.at.clone(),
                 place: h.script.node(&h.at).map(|n| {
@@ -506,7 +577,7 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
                 interaction: interaction.clone(),
                 roll_forward: roll_forward.clone(),
                 fixed,
-                transition: transition.take(),
+                changes,
                 stage,
                 ui,
                 again,
@@ -523,12 +594,7 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
             let replies = replies.clone();
             match py.detach(move || replies.lock().unwrap().recv()) {
                 Ok(Reply::Stop) | Err(_) => return Err(stop_error(py)),
-                Ok(Reply::Save) => {
-                    let save = make_save(py, None).map_err(|e| format!("The game could not be saved: {e}"));
-                    with_host(|h| {
-                        let _ = h.events.send(Event::Saved(save));
-                    })?;
-                }
+                Ok(Reply::Save) => save_now(py)?,
                 Ok(Reply::Rollback) => {
                     if renpy.getattr("can_rollback")?.call0()?.is_truthy()? {
                         return Err(rollback_error(py));
@@ -576,11 +642,19 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
                 // In fixed rollback the answer is the one given before, as
                 // Ren'Py's ui.interact returns it.
                 Ok(_) if fixed => return Ok(roll_forward.clone().unwrap()),
-                Ok(Reply::Advance) => return Ok(Reply::Continue),
+                Ok(Reply::Advance) if kind != "with" => return Ok(Reply::Continue),
                 Ok(reply) => return Ok(reply),
             }
         }
     }
+}
+
+/// Gives the host a save of the story as it waits.
+fn save_now(py: Python<'_>) -> PyResult<()> {
+    let save = make_save(py, None).map_err(|e| format!("The game could not be saved: {e}"));
+    with_host(|h| {
+        let _ = h.events.send(Event::Saved(save));
+    })
 }
 
 /// A save of the story waiting on this thread.
@@ -685,6 +759,35 @@ pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
                 let seconds: Option<f64> = args.get_item(0)?.extract()?;
                 interact(args.py(), Interaction::Pause { seconds }, &args.get_item(1)?)?;
                 Ok(())
+            },
+        )?,
+    )?;
+    module.add(
+        "with_",
+        PyCFunction::new_closure(
+            py,
+            Some(c"with_"),
+            None,
+            |args: &Bound<'_, PyTuple>, _| -> PyResult<bool> {
+                let seconds: f64 = args.get_item(0)?.extract()?;
+                let none = args.py().None().into_bound(args.py());
+                let reply = interact(args.py(), Interaction::With { seconds }, &none)?;
+                Ok(!matches!(reply, Reply::Advance))
+            },
+        )?,
+    )?;
+    module.add(
+        "mark",
+        PyCFunction::new_closure(
+            py,
+            Some(c"mark"),
+            None,
+            |args: &Bound<'_, PyTuple>, _| -> PyResult<()> {
+                let (stage, ui): (String, String) = args.extract()?;
+                let wrong = pyo3::exceptions::PyValueError::new_err;
+                let stage = Box::new(Stage::from_json(&stage).map_err(wrong)?);
+                let ui = Box::new(Ui::from_json(&ui).map_err(wrong)?);
+                with_host(|h| h.mark = Some((stage, ui, h.commands.len())))
             },
         )?,
     )?;
@@ -841,7 +944,7 @@ fn story_thread(
         replies: Arc::new(Mutex::new(replies)),
         commands: Vec::new(),
         at: StmtId::default(),
-        transition: None,
+        mark: None,
         passing: false,
     }));
     let rt = match PyRuntime::new() {
@@ -882,9 +985,14 @@ fn story_thread(
         Ok(()) => Some(Event::Ended {
             commands,
             how: Ending::Over,
+            change: runner.last_transition(),
         }),
         Err(PyError::Failure(error)) => Some(Event::Failed { commands, error }),
-        Err(PyError::Stop) => runner.ending().map(|how| Event::Ended { commands, how }),
+        Err(PyError::Stop) => runner.ending().map(|how| Event::Ended {
+            commands,
+            how,
+            change: runner.last_transition(),
+        }),
         // `run` handles these.
         Err(e @ (PyError::Jump(_) | PyError::Call { .. } | PyError::Rollback { .. })) => {
             let error = PyFailure {
@@ -1317,6 +1425,9 @@ impl Runner {
             self.part(splash)?;
         }
         self.renpy_call("_enter_main_menu", vec![])?;
+        if opening != Opening::MainMenu {
+            self.renpy_call("_splash_over", vec![])?;
+        }
         if let Some(before) = script.label("before_main_menu") {
             self.part(before)?;
         }
@@ -1540,6 +1651,14 @@ impl Runner {
             "main menu" => Some(Ending::MainMenu),
             _ => Some(Ending::Quit),
         }
+    }
+
+    /// What the main menu after this game shows with.
+    fn last_transition(&self) -> Option<Box<Change>> {
+        let json: Result<Option<String>, PyError> = self.rt.with("", 0, |py| {
+            self.rt.renpy(py)?.getattr("_last_transition")?.call0()?.extract()
+        });
+        serde_json::from_str(&json.ok()??).ok()
     }
 
     /// Calls a function of the `renpy` module, outside any statement.
@@ -1777,6 +1896,16 @@ impl Runner {
         });
     }
 
+    /// The `with` of a line or a menu: the transition it shows with.
+    fn shows_with(&self, with: Option<&PyExpr>) -> Result<(), PyError> {
+        let Some(with) = with else { return Ok(()) };
+        self.rt.with(&with.file, with.line, |py| {
+            let transition = self.rt.eval_in(py, with)?;
+            self.rt.renpy(py)?.getattr("transition")?.call1((transition,))?;
+            Ok(())
+        })
+    }
+
     /// `show screen`, `call screen` and `hide screen`.
     fn screen_statement(&self, name: &str, fields: &Value, loc: &Loc) -> Result<(), PyError> {
         self.rt.with(&loc.file, loc.line, |py| {
@@ -1786,7 +1915,9 @@ impl Runner {
             };
             let renpy = self.rt.renpy(py)?;
             if name == "hide screen" {
-                renpy.getattr("hide_screen")?.call1((field("name")?,))?;
+                renpy
+                    .getattr("_hide_screen_statement")?
+                    .call1((field("name")?, field("transition_expr")?))?;
                 return Ok(());
             }
             let packed = match fields.get("arguments") {
@@ -1803,6 +1934,7 @@ impl Runner {
                 packed.get_item(1)?,
                 field("zorder")?,
                 field("tag")?,
+                field("transition_expr")?,
             ))?;
             Ok(())
         })
@@ -1903,16 +2035,7 @@ impl Runner {
                     Some(a) => Some(self.arguments(a, &loc.file, loc.line)?),
                     None => None,
                 };
-                // `with`: the transition the line is shown with, if it is
-                // not None or False.
-                if let Some(with) = with {
-                    let shown = self
-                        .rt
-                        .with(&with.file, with.line, |py| self.rt.eval_in(py, with)?.is_truthy())?;
-                    if shown {
-                        with_host(|h| h.transition = Some(with.text.trim().to_string())).ok();
-                    }
-                }
+                self.shows_with(with.as_ref())?;
                 let source = who.as_ref().map(|w| w.text.trim().to_owned());
                 self.rt.with(&loc.file, loc.line, |py| {
                     let who = match who {
@@ -2042,8 +2165,15 @@ impl Runner {
                 }
             }
             NodeKind::Menu {
-                items, set, arguments, ..
-            } => self.menu(id, items, set.as_ref(), arguments.as_ref(), next),
+                items,
+                set,
+                arguments,
+                with,
+                ..
+            } => {
+                self.shows_with(with.as_ref())?;
+                self.menu(id, items, set.as_ref(), arguments.as_ref(), next)
+            }
             NodeKind::Define {
                 store,
                 name,
@@ -2175,8 +2305,16 @@ impl Runner {
                 self.command(id, "camera");
                 Ok(next)
             }
-            NodeKind::With { expr: Some(_), .. } => {
-                self.command(id, "with");
+            NodeKind::With { expr, paired } => {
+                self.rt.with(&loc.file, loc.line, |py| {
+                    let value = |e: &Option<PyExpr>| match e {
+                        Some(e) => self.rt.eval_in(py, e),
+                        None => Ok(py.None().into_bound(py)),
+                    };
+                    let (expr, paired) = (value(expr)?, value(paired)?);
+                    self.rt.renpy(py)?.getattr("_with_statement")?.call1((expr, paired))?;
+                    Ok(())
+                })?;
                 Ok(next)
             }
             NodeKind::Style { .. } => {

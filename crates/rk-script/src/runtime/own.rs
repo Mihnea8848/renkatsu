@@ -714,7 +714,7 @@ pub fn read_statements(script: Script, _trust: &Trusted, options: &StoryOptions,
         replies: Arc::new(Mutex::new(replies)),
         commands: Vec::new(),
         at: StmtId::default(),
-        transition: None,
+        mark: None,
         passing: false,
     }));
     let read = PyRuntime::new().map(|rt| {

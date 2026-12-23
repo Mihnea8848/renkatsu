@@ -18,7 +18,7 @@ LISTS = (
 )
 ONES = (
     "label_callback", "character_callback", "say_arguments_callback", "menu_arguments_callback",
-    "say_menu_text_filter", "voice_tag_callback",
+    "say_menu_text_filter", "voice_tag_callback", "with_callback",
 )
 
 # What a story may fill as in Ren'Py, though nothing calls it yet.
@@ -26,7 +26,7 @@ LATER_LISTS = (
     "periodic_callbacks", "say_sustain_callbacks", "fast_skipping_callbacks",
 )
 LATER = (
-    "periodic_callback", "with_callback", "context_callback", "autosave_callback",
+    "periodic_callback", "context_callback", "autosave_callback",
     "missing_label_callback",
 )
 
@@ -87,7 +87,9 @@ def interact(again):
     if sys.modules["_rk_screen"].held():
         return
     if not again:
-        sys.modules["_rk_voice"].interacts(_context())
+        # A voice waits for its line past a transition.
+        if _context().waits != "with":
+            sys.modules["_rk_voice"].interacts(_context())
         each("start_interact_callbacks")
     each("interact_callbacks")
 

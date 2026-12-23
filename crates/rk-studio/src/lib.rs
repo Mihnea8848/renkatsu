@@ -70,6 +70,7 @@ mod surface;
 mod templates;
 mod theme;
 mod timeline;
+mod transitions;
 mod translations;
 mod viewport;
 mod voices;

@@ -486,8 +486,6 @@ With(transition)
 
 Changes the picture with a transition.
 
-> The change shows at once for now.
-
 ## `RestartStatement`
 
 ```text

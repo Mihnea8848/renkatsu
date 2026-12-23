@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use egui::epaint::RectShape;
+use egui::epaint::{ClippedShape, RectShape};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
     Align, Color32, CornerRadius, FontFamily, FontId, Galley, Key, Modifiers, Painter, Pos2, Rect, Stroke, StrokeKind,
@@ -66,6 +66,8 @@ pub struct Screens {
     skips: bool,
     /// What could not be shown, to tell once.
     pub warnings: Vec<String>,
+    /// The shapes of the last frame, for transitions.
+    pub painted: Painted,
 }
 
 /// A part of a screen: the number of the showing, and which part.
@@ -380,6 +382,28 @@ struct Layout<'a, 'k> {
     marker: std::marker::PhantomData<&'a ()>,
 }
 
+/// What `show` drew.
+#[derive(Default)]
+pub struct Painted {
+    /// The shapes of each screen, and whether it goes with the interaction.
+    pub screens: Vec<(bool, Vec<ClippedShape>)>,
+    /// Where they are among those of the layer.
+    place: Option<(egui::LayerId, usize, usize)>,
+    /// Pixels to a pixel of the game's own screen.
+    pub unit: f32,
+}
+
+impl Painted {
+    /// Takes them off the window, as a transition draws them.
+    pub fn take_back(&self, ctx: &egui::Context) {
+        let Some((layer, from, to)) = self.place else { return };
+        ctx.graphics_mut(|g| {
+            let list = g.entry(layer);
+            (from..to).for_each(|i| list.reset_shape(egui::layers::ShapeIdx(i)));
+        });
+    }
+}
+
 /// The numbers of viewports and inputs start here.
 const LASTING: usize = 1 << 32;
 
@@ -425,7 +449,12 @@ impl Screens {
         }
         let mut hits = Vec::new();
         let mut slow = false;
+        let layer = ui.layer_id();
+        let drawn = || ctx.graphics_mut(|g| g.entry(layer).next_idx().0);
+        let first = drawn();
+        let mut painted = Vec::new();
         for screen in &shown.screens {
+            let from = drawn();
             let mut layout = Layout {
                 ctx: ctx.clone(),
                 k,
@@ -452,7 +481,14 @@ impl Screens {
             for (at, child) in &laid {
                 draw.laid(child, rect.min + *at * unit, Vec2::splat(unit));
             }
+            let shapes = ctx.graphics_mut(|g| g.entry(layer).all_entries().skip(from).cloned().collect());
+            painted.push((screen.passing, shapes));
         }
+        self.painted = Painted {
+            screens: painted,
+            place: Some((layer, first, drawn())),
+            unit: unit * ctx.pixels_per_point(),
+        };
 
         self.drawn = true;
         // What is no longer shown is forgotten, but not what the game menu

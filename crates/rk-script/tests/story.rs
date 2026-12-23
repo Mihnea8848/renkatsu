@@ -51,7 +51,7 @@ fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) 
                 at,
                 roll_forward,
                 fixed,
-                transition,
+                changes,
                 ..
             } => {
                 assert!(!at.is_empty());
@@ -72,9 +72,11 @@ fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) 
                     Interaction::Pause { seconds } => format!("pause {seconds:?}"),
                     Interaction::Timeline { until } => format!("timeline wait {until:?}"),
                     Interaction::Screen { name } => format!("screen {name}"),
+                    Interaction::With { seconds } => format!("with {seconds}"),
                 };
-                if let Some(t) = transition {
-                    line += &format!(" with {t}");
+                if !changes.is_empty() {
+                    let of = changes.iter().map(|(layer, c)| format!("{layer:?} in {}", c.seconds()));
+                    line += &format!(" ({})", of.collect::<Vec<_>>().join(", "));
                 }
                 if let Some(was) = roll_forward {
                     line += &format!(" (was {was:?})");
@@ -498,7 +500,6 @@ fn the_host_can_roll_forward() {
 #[test]
 fn say_lines_take_arguments_and_a_transition() {
     let script = r##"define e = Character("Eileen", who_color="#f00")
-define dissolve = "the dissolve object"
 label start:
     e "Hi." with dissolve
     e "Green." (what_color="#0f0")
@@ -508,7 +509,7 @@ label start:
 "##;
     let out = play(&[("game/script.rks", script)], &[]);
     let expected = [
-        "say Eileen: Hi. who_color='#f00' with dissolve",
+        "say Eileen: Hi. who_color='#f00' (All in 0.5)",
         "say Eileen: Green. what_color='#0f0' who_color='#f00'",
         "show -: Quiet.",
         "say -: Shown.",

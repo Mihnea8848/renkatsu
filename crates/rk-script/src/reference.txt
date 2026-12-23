@@ -156,8 +156,7 @@ Moves Ren'Py's 2D camera. For the 3D camera, use shot.
 == statement with
     with transition
 Changes the picture with a transition, such as dissolve or fade.
-- transition: One of the transitions, or a call such as Dissolve(0.5).
-! The change shows at once for now.
+- transition: One of the transitions, or a call such as Dissolve(0.5). None ends what changed so far, so that the next transition starts from it.
 > scene school yard
 > with fade
 
@@ -1227,7 +1226,6 @@ Plays the voice of the line that shows again.
 == action With
     With(transition)
 Changes the picture with a transition.
-! The change shows at once for now.
 
 == action RestartStatement
     RestartStatement()
@@ -1714,16 +1712,142 @@ The player's settings, such as preferences.text_cps.
     extend "words"
 Goes on with the line before, in the same box.
 
-== value dissolve, fade, pixellate, move, ease, zoomin, zoomout, zoominout, vpunch, hpunch, blinds, squares, moveinright, moveinleft, moveintop, moveinbottom, moveoutright, moveoutleft, moveouttop, moveoutbottom, easeinright, easeinleft, easeintop, easeinbottom, easeoutright, easeoutleft, easeouttop, easeoutbottom, wipeleft, wiperight, wipeup, wipedown, slideleft, slideright, slideup, slidedown
+== value dissolve
     with dissolve
-A transition: how one picture changes into the next.
-! The change shows at once for now.
+The new picture comes through the old one, in half a second. Dissolve(seconds) is one of another length.
 > scene school yard with dissolve
 
-== type Dissolve, Fade, Pixellate, ImageDissolve, MoveTransition, CropMove, PushMove, ComposeTransition
-    Dissolve(seconds)
-Makes a transition of its own length.
+== value fade
+    with fade
+The picture goes to black and comes back as the new one, in a second. Fade(0.3, 0.2, 0.8) is one of other lengths.
+> scene school yard with fade
+
+== value pixellate
+    with pixellate
+The old picture breaks into squares, which become the new one.
+
+== value blinds, squares
+    with blinds
+The new picture comes in strips, as through blinds, or in small squares.
+
+== value wipeleft, wiperight, wipeup, wipedown
+    with wipeleft
+An edge goes over the screen that way, with the new picture behind it.
+
+== value slideleft, slideright, slideup, slidedown, slideawayleft, slideawayright, slideawayup, slideawaydown
+    with slideleft
+The new picture slides in that way over the old one. With away, the old one slides off the new one.
+
+== value pushleft, pushright, pushup, pushdown
+    with pushleft
+The new picture pushes the old one out that way.
+
+== value irisout, irisin
+    with irisout
+The new picture opens from the middle of the screen, or the old one closes to it.
+
+== value vpunch, hpunch
+    with vpunch
+Shakes the picture for a moment, up and down or from side to side.
+> "It hits the wall." with vpunch
+
+== value move, ease, zoomin, zoomout, zoominout, moveinright, moveinleft, moveintop, moveinbottom, moveoutright, moveoutleft, moveouttop, moveoutbottom, easeinright, easeinleft, easeintop, easeinbottom, easeoutright, easeoutleft, easeouttop, easeoutbottom
+    with move
+Moves the pictures that changed to their new places.
 ! The change shows at once for now.
+
+== type Dissolve
+    Dissolve(seconds, time_warp=function)
+A dissolve of its own length.
+- seconds: How long it takes.
+- time_warp: How the time passes: _warper.ease starts and ends slowly.
+> scene school yard with Dissolve(2.0)
+
+== type Fade
+    Fade(out_time, hold_time, in_time, color="#000")
+A fade of its own lengths, through a colour.
+- out_time: Seconds until only the colour shows.
+- hold_time: Seconds it stays so.
+- in_time: Seconds until the new picture shows.
+- color: The colour between the two.
+> scene school yard with Fade(0.3, 0.2, 0.8, color="#fff")
+
+== type Pixellate
+    Pixellate(seconds, steps)
+A pixellate of its own length.
+- seconds: How long it takes.
+- steps: How often the squares double their size.
+
+== type ImageDissolve
+    ImageDissolve(picture, seconds, ramplen=8, reverse=False)
+A dissolve in the shape of a picture: the new one comes first where that is white, and last where it is black.
+- picture: A picture file in shades of grey.
+- seconds: How long it takes.
+- ramplen: How soft the edge is, from 1 to 256.
+- reverse: True to begin where it is black.
+> define spiral = ImageDissolve("spiral.png", 1.0, 32)
+
+== type CropMove
+    CropMove(seconds, mode)
+A wipe, slide or iris of its own length.
+- seconds: How long it takes.
+- mode: Its name in quotes, such as "wipeleft", "slideup", "slideawaydown" or "irisout".
+> scene school yard with CropMove(2.0, "irisout")
+
+== type PushMove
+    PushMove(seconds, mode)
+A push of its own length.
+- seconds: How long it takes.
+- mode: "pushleft", "pushright", "pushup" or "pushdown".
+
+== type MultipleTransition
+    MultipleTransition([False, transition, picture, transition, True])
+Shows pictures one after the other, with a transition between each.
+- transition: The one between the two beside it.
+- picture: A picture file or a colour. False is the old picture and True the new one.
+> define flash = MultipleTransition([False, Dissolve(0.1), "#fff", Dissolve(0.6), True])
+
+== type ComposeTransition
+    ComposeTransition(transition, before=None, after=None)
+Puts transitions together: before changes the old picture and after the new one, while transition goes from one to the other.
+
+== type MoveTransition
+    MoveTransition(seconds)
+Moves the pictures that changed to their new places.
+! The change shows at once for now.
+
+== function renpy.transition
+    renpy.transition(transition, layer=None)
+Shows what comes next with a transition, without waiting for it.
+- transition: The transition, or None to take back the last one.
+- layer: "master" for the scene alone, "screens" for the screens alone. Without it, everything.
+> $ renpy.transition(dissolve, "master")
+
+== function renpy.with_statement
+    renpy.with_statement(transition)
+Does what the statement with does, and gives True if the player ended it early.
+
+== function renpy.get_transition, renpy.get_ongoing_transition
+    renpy.get_transition(layer=None)
+The transition the next change shows with, or the one that runs now, or None.
+
+== value config.enter_transition, config.exit_transition, config.intra_transition
+    define config.enter_transition = transition
+What the game menu opens with, closes with, and changes its page with. None shows it at once.
+> define config.enter_transition = Dissolve(0.4)
+
+== value config.main_game_transition, config.game_main_transition, config.end_splash_transition, config.end_game_transition, config.after_load_transition
+    define config.end_game_transition = transition
+What a menu opens with from the main menu, what the main menu shows with after a game is left, after the splash screen and after the story ends, and what a loaded game shows with.
+> define config.end_game_transition = Fade(1.0, 0.5, 1.0)
+
+== value config.enter_yesno_transition, config.exit_yesno_transition
+    define config.enter_yesno_transition = transition
+What a question, such as whether to quit, comes and goes with.
+
+== value config.with_callback
+    define config.with_callback = function
+A function that can change the transition of each with statement. It gets it and the one of the statement it belongs to, and gives a transition back.
 
 == value renkatsu
     renkatsu.name(...)

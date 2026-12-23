@@ -272,9 +272,7 @@ with transition
 
 Changes the picture with a transition, such as dissolve or fade.
 
-- `transition`: One of the transitions, or a call such as Dissolve(0.5).
-
-> The change shows at once for now.
+- `transition`: One of the transitions, or a call such as Dissolve(0.5). None ends what changed so far, so that the next transition starts from it.
 
 ```renpy
 scene school yard

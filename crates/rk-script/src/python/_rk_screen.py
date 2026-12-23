@@ -515,6 +515,7 @@ class Builder(object):
             for action in self.later:
                 _rk_ui.run(action)
         return {"name": shown.name, "serial": shown.serial, "modal": bool(words.get("modal")),
+                "passing": any(shown is s for s in self.context.transient),
                 "children": children, "keys": self.keys, "timers": self.timers}
 
     def enter(self, shown):
@@ -1175,6 +1176,9 @@ def act(number, value):
     if context.menu is not None:
         # The game menu closes, and the game is where it was.
         context.menu = None
+        config = context.store.config
+        sys.modules["_rk_transition"].transition(
+            config.game_main_transition if context.store.__dict__.get("main_menu") else config.exit_transition)
         return 0
     if context.forward:
         return 2
@@ -1189,6 +1193,8 @@ CONFIG = {
     "history_length": 250, "thumbnail_width": 512, "thumbnail_height": 288,
     "window": None, "enter_transition": None, "exit_transition": None,
     "intra_transition": None, "after_load_transition": None, "end_game_transition": None,
+    "main_game_transition": None, "game_main_transition": None, "end_splash_transition": None,
+    "enter_yesno_transition": None, "exit_yesno_transition": None,
     "sample_sound": None, "sample_voice": None, "has_autosave": True,
     "has_quicksave": True, "check_conflicting_properties": False, "say_layer": "screens",
     "choice_layer": "screens", "renpy_base": "", "allow_skipping": True, "save": True, "autosave_on_choice": True, "autosave_on_quit": True,
