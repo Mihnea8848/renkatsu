@@ -40,6 +40,8 @@ mod tex_key {
     pub const ID: i32 = 26;
     pub const OVER_TOP_MASK: i32 = 48;
     pub const OVER_TOP_MASK_AB: i32 = 49;
+    pub const OVER_BOTTOM_MASK: i32 = 50;
+    pub const OVER_BOTTOM_MASK_AB: i32 = 51;
     pub const DENT_AB: i32 = 113;
     pub const DENT: i32 = 114;
     /// Whether the row's socks press into the leg.
@@ -480,6 +482,7 @@ const EYE_TILT_SLIDER: usize = 33;
 
 // Clothing slots of a card.
 const BRA: u8 = 2;
+const SHORTS: u8 = 3;
 const PANTYHOSE: u8 = 5;
 const SOCKS: u8 = 6;
 /// The bodysuit over the legs that `UpdateDentTexture` names by its number.
@@ -706,12 +709,16 @@ pub fn apply(
     let eyelid = cx.list_texture(category::MT_EYELID, int(face, "eyelidId"), tex_key::EYELID);
     let eye_white = cx.list_texture(category::MT_EYE_WHITE, int(face, "whiteId"), tex_key::EYE_WHITE);
     let gloss = cx.main_texture(cat::HAIRGLOSS, int(hair, "glossId"));
-    // The mask the top lays over the body and the underwear.
-    let top_mask = items
-        .clothes
-        .iter()
-        .find(|g| g.slot == 0)
-        .and_then(|g| cx.row_texture(Some(&g.row), tex_key::OVER_TOP_MASK, tex_key::OVER_TOP_MASK_AB));
+    // The masks the top and the bottom lay over the body and what is worn
+    // under them (`SetAlphaMaskTextures`).
+    let [top_mask, bottom_mask] = [
+        (0, tex_key::OVER_TOP_MASK, tex_key::OVER_TOP_MASK_AB),
+        (1, tex_key::OVER_BOTTOM_MASK, tex_key::OVER_BOTTOM_MASK_AB),
+    ]
+    .map(|(slot, tex, ab)| {
+        let garment = items.clothes.iter().find(|g| g.slot == slot);
+        garment.and_then(|g| cx.row_texture(Some(&g.row), tex, ab))
+    });
 
     // Where the socks press into the leg (`UpdateDentTexture`), and how much
     // (`UpdateDentPower`): the body, the tights and the socks give way, and
@@ -793,6 +800,7 @@ pub fn apply(
                     set_texture(m, "_Nip", nip.clone());
                     set_texture(m, "_Under_hair_texture", underhair.clone());
                     set_texture(m, "_Cloth_alpha", top_mask.clone());
+                    set_texture(m, "_Cloth_alpha_bot", bottom_mask.clone());
                     set_texture(m, "_Create_main_texture", body_skin.clone());
                     set_texture(m, "_Create_dent_texture", dent.clone());
                     set_float(m, "_Dent_power", Some(dent_power));
@@ -928,9 +936,18 @@ pub fn apply(
                 }
                 "AC/cloth" | "AC/cloth_alpha" | "LIF/lif_main_cloth" | "LIF/lif_main_cloth_socks" => {
                     let Part::Clothes(slot) = r.part else { continue };
-                    // Bra and shorts are cut by the top's mask, as the body is.
-                    if slot == 2 || slot == 3 {
+                    // `Mask_BraDef`, `Mask_BraNuge`, `Mask_InnerTB`,
+                    // `Mask_InnerB` and `Mask_Panst`, by the names they are
+                    // found by.
+                    let masked = match slot {
+                        BRA => matches!(r.name.as_str(), "o_bra_a" | "o_bra_b" | "o_shorts_a"),
+                        SHORTS => r.name == "o_shorts_a",
+                        PANTYHOSE => r.name == "o_panst_a",
+                        _ => false,
+                    };
+                    if masked && place == 0 {
                         set_texture(m, "_Cloth_alpha", top_mask.clone());
+                        set_texture(m, "_Cloth_alpha_bot", bottom_mask.clone());
                     }
                     // `Renderer.material`: only the first one.
                     if let (0, Some(image)) = (place, cloth.get(&index)) {

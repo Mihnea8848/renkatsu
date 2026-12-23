@@ -12,6 +12,7 @@
 use super::lists::{category, key, Row};
 use super::{materials, shape, wear, Install};
 use crate::build::Character;
+use crate::clothes_state::GLOVES;
 use crate::loader::{assign_weights, Loader};
 use crate::scene::{Instance, Part, Scene};
 use anyhow::{Context, Result};
@@ -28,6 +29,8 @@ const HEAD_BONE: (&str, &str) = ("chara/head/bone/000.unity3d", "p_cf_sv_head_bo
 pub struct Options {
     /// The outfit to wear; `None` takes the card's.
     pub outfit: Option<usize>,
+    /// The one pair of shoes counts as the outdoor pair.
+    pub outdoor_shoes: bool,
     pub clothes: bool,
     pub sliders: bool,
 }
@@ -36,6 +39,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             outfit: None,
+            outdoor_shoes: false,
             clothes: true,
             sliders: true,
         }
@@ -168,6 +172,9 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
         queues,
         ..Default::default()
     };
+    // What the clothes states switch.
+    let mut rig = crate::clothes_state::Rig::new(opts.outdoor_shoes);
+    let mut accessories = crate::accessories::Accessories::default();
     if let Some(coord) = card.coordinates.get(outfit) {
         let mut all: HashMap<String, usize> = bones.clone();
         all.extend(head_bones.iter().map(|(k, v)| (k.clone(), *v)));
@@ -206,6 +213,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
         }
         if opts.clothes {
             let covered = wear::covered(install, &coord.clothes);
+            rig.worn = wear::worn(&covered);
             for (slot, part) in parts_of(&coord.clothes).iter().enumerate().take(8) {
                 let Some(id) = id_of(part).filter(|_| !covered.contains(&slot)) else {
                     continue;
@@ -223,7 +231,10 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                     hips,
                 );
                 if let (Some(garment), Some(row)) = (garment, install.lists.get(cat, id)) {
-                    wear::dress(&mut scene, install, &coord.clothes, slot, &garment);
+                    wear::note(&mut rig, &scene, slot, row, &garment);
+                    if let Some(hem) = wear::dress(&mut scene, install, &coord.clothes, slot, &garment) {
+                        rig.add_hem(hem);
+                    }
                     let slot = slot as u8;
                     let read = materials::Garment::read(slot, row.clone(), &game.assets, &garment);
                     items.clothes.push(read);
@@ -251,15 +262,29 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                 hips,
             )
             .map(|nails| nails.root);
+            let gloves = items.clothes.iter().find(|g| usize::from(g.slot) == GLOVES);
+            if let (Some(nails), true) = (
+                items.hand_nails,
+                gloves.is_some_and(|g| g.row.int(key::NAIL_HIDE) == Some(1)),
+            ) {
+                rig.add_under(GLOVES, nails);
+            }
         }
         for item in &worn {
             super::bone_cloth::settle_lengths(&mut scene, &game.assets, item);
         }
-        for (slot, acc) in parts_of(&coord.accessory).iter().enumerate() {
-            if let Some(parts) = accessory(&mut loader, &mut scene, install, slot, acc, &all, hips, &mut strands) {
-                items.accessories.push(parts);
+        let slots = parts_of(&coord.accessory);
+        let mut list = Vec::new();
+        for (slot, acc) in slots.iter().enumerate() {
+            if let Some((parts, item)) =
+                accessory(&mut loader, &mut scene, install, slot, acc, &all, hips, &mut strands)
+            {
+                items.accessories.extend(parts);
+                list.push(item);
             }
         }
+        let tied = wear::tied(slots, &rig);
+        accessories = crate::accessories::Accessories::new(list, tied, opts.outdoor_shoes as u8, slots.len());
     }
     face.skins = materials::apply(
         &mut loader,
@@ -270,6 +295,13 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
         &items,
     );
     hide_unshown(&mut scene);
+    // Every piece starts fully on, as Koikatsu's do.
+    let dressed = [crate::clothes_state::ON; crate::clothes_state::KINDS];
+    rig.add_masked(&scene);
+    rig.apply(&mut scene, &dressed);
+    for (item, shown) in accessories.list.iter().zip(accessories.defaults(&dressed)) {
+        scene.nodes[item.root].active = shown;
+    }
     face.show(&mut scene, None);
     fill_uvs(&mut scene);
 
@@ -283,6 +315,8 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     bones.retain(|_, n| skeleton.contains(n));
     let mut character = Character::from_parts(scene, top, anim.root, bones, warnings);
     character.home = crate::build::Home::Aicomi;
+    character.clothes = rig;
+    character.accessories = accessories;
     // `BodyShapeIdx`: Height and BustSize.
     let shape = card.body_shape();
     let slider = |i: usize| shape.get(i).copied().unwrap_or(0.5);
@@ -409,7 +443,7 @@ fn accessory(
     bones: &HashMap<String, usize>,
     hips: Option<usize>,
     strands: &mut super::bone_cloth::Strands,
-) -> Option<materials::AccessoryParts> {
+) -> Option<(Option<materials::AccessoryParts>, crate::accessories::Accessory)> {
     let int = |k: &str| map_get(acc, k).and_then(Value::as_i64).unwrap_or(0) as i32;
     let (cat, id) = (int("type"), int("id"));
     if cat == category::AO_NONE || cat == 0 {
@@ -470,7 +504,12 @@ fn accessory(
     let game = loader.game;
     strands.read(scene, &game.assets, &inst, None);
     super::bone_cloth::settle_lengths(scene, &game.assets, &inst);
-    parts
+    let item = crate::accessories::Accessory {
+        slot,
+        name: row.get(key::NAME).unwrap_or_default().trim().to_string(),
+        root: inst.root,
+    };
+    Some((parts, item))
 }
 
 /// Loads a list item's prefab and rebinds its skinned meshes.

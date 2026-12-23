@@ -40,12 +40,21 @@ pub struct Wear {
     pub parts: Parts,
 }
 
+/// The name to show for an outfit: the one the card came with, else
+/// `Outfit <n>` counting from one.
+pub fn outfit_name(index: usize, names: &BTreeMap<usize, String>) -> String {
+    names
+        .get(&index)
+        .cloned()
+        .unwrap_or_else(|| format!("Outfit {}", index + 1))
+}
+
 /// What a game's cards have to answer.
 trait Importer: Send + Sync {
     fn name(&self) -> String;
     fn male(&self) -> bool;
     fn outfits(&self) -> usize;
-    /// Names given to outfits, by number.
+    /// What the outfits are called, by number.
     fn outfit_names(&self) -> BTreeMap<usize, String> {
         BTreeMap::new()
     }
@@ -106,7 +115,7 @@ impl Card {
         self.0.outfits()
     }
 
-    /// Names given to outfits, by number.
+    /// What the outfits are called, by number.
     pub fn outfit_names(&self) -> BTreeMap<usize, String> {
         self.0.outfit_names()
     }
@@ -153,7 +162,12 @@ impl Importer for rk_card::Card {
     }
 
     fn outfit_names(&self) -> BTreeMap<usize, String> {
-        more_outfits::names(&self.ext, self.coordinates.len())
+        let outfits = self.coordinates.len();
+        let added = more_outfits::names(&self.ext, outfits);
+        (0..outfits)
+            .filter(|i| *i < more_outfits::GAME_OUTFITS || added.contains_key(i))
+            .map(|i| (i, more_outfits::outfit_name(i, &added)))
+            .collect()
     }
 
     fn face_png(&self) -> &[u8] {
@@ -223,6 +237,12 @@ impl Importer for AicomiCard {
         self.coordinates.len()
     }
 
+    /// `ChaFileDefine.CoordinateType`.
+    fn outfit_names(&self) -> BTreeMap<usize, String> {
+        let names = ["Formal", "Casual", "Swimsuit", "Festival"].map(str::to_owned);
+        names.into_iter().enumerate().take(self.coordinates.len()).collect()
+    }
+
     fn face_png(&self) -> &[u8] {
         &self.face_png
     }
@@ -232,6 +252,7 @@ impl Importer for AicomiCard {
         let last = self.coordinates.len().saturating_sub(1);
         let options = aicomi::Options {
             outfit: options.outfit.map(|n| n.min(last)),
+            outdoor_shoes: options.outdoor_shoes,
             ..Default::default()
         };
         aicomi::build(&install, self, &options)

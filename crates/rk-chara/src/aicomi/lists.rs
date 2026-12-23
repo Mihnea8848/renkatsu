@@ -37,6 +37,14 @@ pub mod key {
     pub const NOT_BRA: i32 = 47;
     /// 1 for a bottom that hides the shorts.
     pub const HIDE_SHORTS: i32 = 105;
+    /// Which states a garment has: 0 and 2 on, half off and off, 1 on and
+    /// off, above that none.
+    pub const STATE_TYPE: i32 = 62;
+    /// What a garment's lower half does while the upper one is half off: 1
+    /// stays, 2 goes along.
+    pub const HALF_UNDRESS: i32 = 108;
+    /// 1 for gloves the nails are hidden under.
+    pub const NAIL_HIDE: i32 = 127;
     /// 1 for a bottom a shirt's hem hangs wide over.
     pub const SKIRT_TYPE: i32 = 136;
     pub const COLOR_MASK_AB: i32 = 5;

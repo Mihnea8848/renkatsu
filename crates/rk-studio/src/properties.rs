@@ -705,7 +705,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                     let no_names = std::collections::BTreeMap::new();
                     let names = built.as_ref().map_or(&no_names, |b| &b.outfit_names);
                     let outfits: Vec<String> = (0..built.as_ref().map_or(1, |b| b.outfits.max(1)))
-                        .map(|i| rk_chara::more_outfits::outfit_name(i, names))
+                        .map(|i| rk_chara::import::outfit_name(i, names))
                         .collect();
                     let outfits: Vec<&str> = outfits.iter().map(String::as_str).collect();
                     let waiting = built.is_none().then_some("The character is not built");
@@ -748,7 +748,10 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                             }
                         });
                     });
-                    row(ui, k, "Shoes", waiting, |ui, rect| {
+                    // One pair for both leaves nothing to choose.
+                    let one_pair = built.as_ref().is_some_and(|b| b.worn.one_pair_of_shoes);
+                    let no_choice = waiting.or(one_pair.then_some("This outfit has one pair of shoes"));
+                    row(ui, k, "Shoes", no_choice, |ui, rect| {
                         let mut chosen = usize::from(*outdoor_shoes);
                         widgets::segmented(ui, k, rect, id.with("shoes"), &mut chosen, &["Indoor", "Outdoor"]);
                         *outdoor_shoes = chosen == 1;
@@ -826,7 +829,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                         }
                     });
                     // The pair of shoes that is worn stands for both.
-                    let shoes = if *outdoor_shoes {
+                    let shoes = if worn.as_ref().is_some_and(|w| w.one_pair_of_shoes) {
+                        (cs::SHOES_INDOOR, "Shoes")
+                    } else if *outdoor_shoes {
                         (cs::SHOES_OUTDOOR, "Outdoor shoes")
                     } else {
                         (cs::SHOES_INDOOR, "Indoor shoes")

@@ -16,6 +16,8 @@ Koikatsu's poses and animations play on AiComi characters, arms and fingers incl
 
 AiComi's own poses and animations are in the import window too, with English names: the maker's poses, everyday life, talking and the scenes. They play on AiComi characters as in the game, and on Koikatsu characters as well, so both kinds can share any pose.
 
+Their clothes and accessories work like every other character's: each piece can be on, half off or off in Properties, accessories can be shown and hidden one by one, and one that belongs to a piece of clothing, such as a tie, goes with it. The outfits carry their own names: Formal, Casual, Swimsuit and Festival.
+
 The window that imports characters lists AiComi's cards beside Koikatsu's, your own and the game's default ones, under the characters' names.
 
 ### Names in Properties

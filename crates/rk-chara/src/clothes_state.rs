@@ -55,6 +55,36 @@ pub const OFF: u8 = 3;
 /// The state of every kind, as `ChaFileStatus.clothesState`.
 pub type States = [u8; KINDS];
 
+/// How the lower half of a piece that covers two (a dress, a one piece
+/// swimsuit) shows while its upper half is half off.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LowerHalf {
+    /// Pushed aside whenever the lower kind is not fully on.
+    #[default]
+    UnlessOn,
+    /// Pushed aside only while the lower kind is half off as well.
+    WhenHalf,
+    /// Never pushed aside on its own.
+    Never,
+    /// Always pushed aside with the upper half.
+    WithUpper,
+}
+
+impl LowerHalf {
+    /// Whether the lower half shows as worn, and pushed aside.
+    fn shown(self, upper: u8, lower: u8) -> [bool; 2] {
+        let on = lower == ON;
+        match self {
+            _ if upper == OFF => [false; 2],
+            _ if upper == ON => [on, !on],
+            LowerHalf::UnlessOn => [on, !on],
+            LowerHalf::WhenHalf => [on, lower == HALF],
+            LowerHalf::Never => [on, false],
+            LowerHalf::WithUpper => [false, true],
+        }
+    }
+}
+
 /// What the worn pieces say about their states, as it stands once every
 /// piece of an outfit is loaded.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -80,6 +110,13 @@ pub struct Worn {
     /// `ChaControl.hideShortsBot`: the bottom hides the shorts while it is
     /// fully on.
     pub hide_shorts_bot: bool,
+    /// The lower half of the top, and of the bra, while the piece is half
+    /// off.
+    pub lower_half: [LowerHalf; 2],
+    /// The top part the bottom's prefab carries is never shown.
+    pub bottom_top_hidden: bool,
+    /// The outfit has one pair of shoes, worn indoors and outdoors.
+    pub one_pair_of_shoes: bool,
 }
 
 /// `byte.Parse` of the column, with 3 (no states) for a missing piece.
@@ -300,29 +337,22 @@ pub fn shown(s: &States, worn: &Worn, outdoor_shoes: bool, bottom_object: bool) 
     objects[SOCKS] = s[SOCKS] == ON;
     objects[SHOES_INDOOR] = !outdoor_shoes && s[SHOES_INDOOR] == ON;
     objects[SHOES_OUTDOOR] = outdoor_shoes && s[SHOES_OUTDOOR] == ON;
+    let top_lower = worn.lower_half[0].shown(s[TOP], s[BOTTOM]);
+    let bra_lower = worn.lower_half[1].shown(s[BRA], s[SHORTS]);
+    let bottom_top = !worn.bottom_top_hidden && s[BOTTOM] != HALF_2;
     const ALPHA: [[f32; 2]; 4] = [[1.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 0.0]];
     Shown {
         son: false,
         objects,
         parts: s[TOP] != OFF,
-        top: [
-            s[TOP] == ON,
-            s[TOP] == HALF,
-            s[BOTTOM] == ON && s[TOP] != OFF,
-            s[BOTTOM] != ON && s[TOP] != OFF,
-        ],
+        top: [s[TOP] == ON, s[TOP] == HALF, top_lower[0], top_lower[1]],
         bottom: [
             s[BOTTOM] == ON,
             s[BOTTOM] == HALF,
-            s[TOP] == ON && s[BOTTOM] != HALF_2,
-            s[TOP] != ON && s[BOTTOM] != HALF_2,
+            s[TOP] == ON && bottom_top,
+            s[TOP] != ON && bottom_top,
         ],
-        bra: [
-            s[BRA] == ON,
-            s[BRA] == HALF,
-            s[SHORTS] == ON && s[BRA] != OFF,
-            s[SHORTS] != ON && s[BRA] != OFF,
-        ],
+        bra: [s[BRA] == ON, s[BRA] == HALF, bra_lower[0], bra_lower[1]],
         shorts: [s[SHORTS] == ON, s[SHORTS] == HALF, s[SHORTS] == HALF_2],
         pantyhose: [s[PANTYHOSE] == ON, s[PANTYHOSE] == HALF],
         alpha: ALPHA[s[TOP].min(OFF) as usize],
@@ -417,6 +447,20 @@ pub struct Rig {
     skirt_top: Vec<usize>,
     /// The bottom's `db_skirt` (`DB_SKIRT_BOT`), which is only looked at.
     skirt_bottom: Option<usize>,
+    /// The hem of the top, which shows only while the top is fully on.
+    hem: Option<usize>,
+    /// Objects that a fully worn piece of a kind covers: nails under
+    /// gloves.
+    under: Vec<(usize, usize)>,
+    /// Where the socks press into what is under and over them: renderer,
+    /// material and how deep. Nothing presses once the socks are off.
+    dents: Vec<(usize, usize, f32)>,
+}
+
+/// Whether a material's shader takes the clothes' states themselves for
+/// its masks, 0 on, 1 half and 2 off, instead of a share of each mask.
+fn masks_by_state(shader: &str) -> bool {
+    shader.starts_with("AC/") || shader.starts_with("LIF/")
 }
 
 /// `DrawOption`'s two flags for a kind, from the outfit worn: the piece's
@@ -492,6 +536,37 @@ impl Rig {
     pub fn add_sleeves(&mut self, objects: [Vec<usize>; 3], sleeves_type: i32) {
         self.sleeves = objects;
         self.sleeves_type = sleeves_type;
+    }
+
+    /// Notes the hem a top shows while it is fully on.
+    pub fn add_hem(&mut self, node: usize) {
+        self.hem = Some(node);
+    }
+
+    /// Notes an object that a piece covers while it is fully on.
+    pub fn add_under(&mut self, kind: usize, node: usize) {
+        self.under.push((kind, node));
+    }
+
+    /// Notes the renderers the clothes' masks cut and the materials the
+    /// socks press into, from what their materials hold.
+    pub fn add_masked(&mut self, scene: &Scene) {
+        for (index, r) in scene.renderers.iter().enumerate() {
+            let masked = |m: &crate::scene::MaterialInst| {
+                masks_by_state(&m.shader)
+                    && ["_Cloth_alpha", "_Cloth_alpha_bot"]
+                        .iter()
+                        .any(|t| m.textures.contains_key(*t))
+            };
+            if r.materials.first().is_some_and(masked) && !self.alpha.contains(&index) {
+                self.alpha.push(index);
+            }
+            for (place, m) in r.materials.iter().enumerate() {
+                if let Some(&depth) = m.floats.get("_Dent_power").filter(|d| **d != 0.0) {
+                    self.dents.push((index, place, depth));
+                }
+            }
+        }
     }
 
     /// Every renderer that takes the liquid levels.
@@ -593,6 +668,10 @@ impl Rig {
             out.push((format!("DB_SKIRT_TOP#{i}"), node));
         }
         out.extend(self.skirt_bottom.map(|n| ("DB_SKIRT_BOT".to_owned(), n)));
+        out.extend(self.hem.map(|n| ("hem".to_owned(), n)));
+        for &(kind, node) in &self.under {
+            out.push((format!("under[{}]", KIND[kind]), node));
+        }
         out.into_iter()
             .map(|(name, node)| (name, scene.nodes[node].active))
             .collect()
@@ -641,6 +720,10 @@ impl Rig {
             set(*node, on);
         }
         set(self.son_node, shown.son);
+        set(self.hem, states[TOP] == ON);
+        for &(kind, node) in &self.under {
+            set(Some(node), !(self.objects[kind].is_some() && states[kind] == ON));
+        }
         // `DrawOption` and `DrawSode` follow the outfit, whatever the
         // states; an option under a hidden object stays hidden.
         for (lists, flags) in self.options.iter().zip(self.options_shown) {
@@ -663,11 +746,23 @@ impl Rig {
         }
     }
 
-    /// `ChangeAlphaMask` for the top's state.
+    /// `ChangeAlphaMask` for the top's state, and how deep the socks press.
     pub fn apply_alpha(&self, scene: &mut Scene, states: &States) {
-        let [a, b] = self.shown(states).alpha;
+        let shares = self.shown(states).alpha;
+        let by_state = [TOP, BOTTOM].map(|kind| match states[kind] {
+            ON => 0.0,
+            OFF => 2.0,
+            _ => 1.0,
+        });
+        for &(r, place, depth) in &self.dents {
+            let depth = if states[SOCKS] == ON { depth } else { 0.0 };
+            if let Some(m) = scene.renderers[r].materials.get_mut(place) {
+                m.floats.insert("_Dent_power".into(), depth);
+            }
+        }
         for &r in &self.alpha {
             if let Some(m) = scene.renderers[r].materials.first_mut() {
+                let [a, b] = if masks_by_state(&m.shader) { by_state } else { shares };
                 m.floats.insert("_alpha_a".into(), a);
                 m.floats.insert("_alpha_b".into(), b);
             }
@@ -1076,6 +1171,74 @@ mod tests {
         rig.apply(&mut scene, &states);
         assert_eq!(active(&scene, &top), [true, true, false, true, false]);
         assert_eq!(alpha(&scene, &body, "o_body_a"), Some([1.0, 1.0]));
+    }
+
+    #[test]
+    fn a_lower_half_goes_along_as_its_piece_says() {
+        let lower = |rule, top, bottom| {
+            let mut w = worn([0; KINDS]);
+            w.lower_half[0] = rule;
+            let mut s = [ON; KINDS];
+            (s[TOP], s[BOTTOM]) = (top, bottom);
+            let top = shown(&s, &w, false, true).top;
+            [top[2], top[3]]
+        };
+        use LowerHalf::*;
+        for rule in [UnlessOn, WhenHalf, Never, WithUpper] {
+            // Fully on, only the bottom's state counts, and fully off
+            // nothing is left.
+            assert_eq!(lower(rule, ON, ON), [true, false]);
+            assert_eq!(lower(rule, ON, OFF), [false, true]);
+            assert_eq!(lower(rule, OFF, HALF), [false, false]);
+        }
+        let half = |rule| [ON, HALF, OFF].map(|bottom| lower(rule, HALF, bottom));
+        assert_eq!(half(UnlessOn), [[true, false], [false, true], [false, true]]);
+        assert_eq!(half(WhenHalf), [[true, false], [false, true], [false, false]]);
+        assert_eq!(half(Never), [[true, false], [false, false], [false, false]]);
+        assert_eq!(half(WithUpper), [[false, true]; 3]);
+    }
+
+    #[test]
+    fn a_shader_that_masks_by_state_gets_the_states() {
+        let mut scene = Scene::default();
+        let root = scene.add_node("BodyTop", None, Trs::default());
+        let body = prefab(&mut scene, root, "body", &["o_body", "nails"]);
+        let gloves = prefab(&mut scene, root, "gloves", &[]);
+        let skin = body.renderers[0];
+        let m = &mut scene.renderers[skin].materials[0];
+        m.shader = "AC/skin_body".into();
+        let mask = crate::scene::TexSlot {
+            image: std::sync::Arc::new(crate::scene::Image {
+                name: String::new(),
+                width: 1,
+                height: 1,
+                rgba: vec![0; 4],
+                srgb: false,
+                repeat: false,
+                one_level: false,
+            }),
+            scale: [1.0; 2],
+            offset: [0.0; 2],
+        };
+        m.textures.insert("_Cloth_alpha".into(), mask);
+        m.floats.insert("_Dent_power".into(), 0.5);
+        let mut rig = Rig::new(false);
+        rig.worn = worn([0; KINDS]);
+        rig.add_piece(&scene, GLOVES, &gloves);
+        let nails = scene.find(body.root, "nails").unwrap();
+        rig.add_under(GLOVES, nails);
+        rig.add_masked(&scene);
+        let mut values = |s: &States| {
+            rig.apply(&mut scene, s);
+            let f = &scene.renderers[skin].materials[0].floats;
+            let nails = scene.nodes[nails].active;
+            (["_alpha_a", "_alpha_b", "_Dent_power"].map(|k| f[k]), nails)
+        };
+        let mut s = [ON; KINDS];
+        assert_eq!(values(&s), ([0.0, 0.0, 0.5], false));
+        (s[TOP], s[BOTTOM], s[SOCKS], s[GLOVES]) = (HALF, OFF, OFF, OFF);
+        assert_eq!(values(&s), ([1.0, 2.0, 0.0], true));
+        assert_eq!(values(&[ON; KINDS]), ([0.0, 0.0, 0.5], false));
     }
 
     #[test]

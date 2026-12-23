@@ -843,7 +843,7 @@ fn outfit_menu(ui: &mut Ui, k: &Look, st: &mut State) {
         return;
     };
     for i in 0..count {
-        let name = rk_chara::more_outfits::outfit_name(i, &names);
+        let name = rk_chara::import::outfit_name(i, &names);
         if widgets::check_item(ui, k, *outfit == i, &name, "").clicked() {
             *outfit = i;
             ui.close();
