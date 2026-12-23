@@ -6,17 +6,18 @@
 
 use crate::editor::{ScriptColors, SIZES};
 use crate::project_settings::{paged, ruled};
-use crate::settings::FrameRate;
+use crate::settings::{FrameRate, Runs, Simulation};
 use crate::state::{Look, State};
 use crate::widgets::{self, Marker};
 use egui::{Rect, Ui};
 use egui_phosphor::regular as icon;
 
 /// The window's pages: name and icon.
-const PAGES: [(&str, &str); 5] = [
+const PAGES: [(&str, &str); 6] = [
     ("General", icon::GEAR_SIX),
     ("Koikatsu", icon::FOLDER_OPEN),
     ("Viewport", icon::MONITOR),
+    ("In-Editor Simulation", icon::PERSON_SIMPLE_RUN),
     ("Sound", icon::SPEAKER_HIGH),
     ("Script Editor", icon::CODE),
 ];
@@ -111,6 +112,26 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize) {
             }
         }
         3 => {
+            let s = &mut st.settings.simulation;
+            let names = Runs::ALL.map(Runs::label);
+            let at = |runs: Runs| Runs::ALL.iter().position(|r| *r == runs).unwrap_or(0);
+            ruled(ui, k, Simulation::ALL, None, |ui, rect| {
+                let mixed = names.len();
+                let mut chosen = s.all().map_or(mixed, at);
+                widgets::combo_or(ui, k, rect, id.with("all"), &mut chosen, &names, Simulation::MIXED);
+                if chosen != mixed {
+                    *s = Simulation::of(Runs::ALL[chosen]);
+                }
+            });
+            for (name, runs) in s.rows() {
+                ruled(ui, k, name, None, |ui, rect| {
+                    let mut chosen = at(*runs);
+                    widgets::combo(ui, k, rect, id.with(name), &mut chosen, &names);
+                    *runs = Runs::ALL[chosen];
+                });
+            }
+        }
+        4 => {
             let devices = st.audio_devices.get_or_insert_with(rk_audio::output_devices).clone();
             let chosen = &mut st.settings.audio_device;
             ruled(ui, k, "Output", None, |ui, rect| {

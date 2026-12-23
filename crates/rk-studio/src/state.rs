@@ -693,7 +693,9 @@ impl State {
         all.into_iter().filter(|rel| crate::content::changeable(rel)).collect()
     }
 
-    /// The kinds of physics the Play menu's switches hold still.
+    /// The kinds of physics In-Editor Simulation has off. The ones that
+    /// move only while the scene plays stay as they hang when it stops
+    /// (`live::Clock`).
     pub fn physics_still(&self) -> Vec<rk_chara::physics::Belongs> {
         // A game shows all that moves.
         if self.game.is_some() {
@@ -701,8 +703,8 @@ impl State {
         }
         rk_chara::physics::Belongs::ALL
             .into_iter()
-            .zip(self.settings.physics)
-            .filter(|(_, on)| !on)
+            .zip(self.settings.simulation.physics())
+            .filter(|(_, runs)| *runs == crate::settings::Runs::Off)
             .map(|(belongs, _)| belongs)
             .collect()
     }

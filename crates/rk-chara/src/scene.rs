@@ -375,6 +375,13 @@ pub struct RendererInst {
     pub root_bone: Option<usize>,
 }
 
+impl RendererInst {
+    /// Whether the renderer's vertices follow bones.
+    fn has_bones(&self) -> bool {
+        self.skinned && !self.mesh.skin.is_empty() && !self.mesh.bind_poses.is_empty()
+    }
+}
+
 /// A renderer with an empty mesh, for tests.
 #[cfg(test)]
 pub(crate) fn test_renderer(name: &str, node: usize) -> RendererInst {
@@ -613,6 +620,9 @@ impl Scene {
 /// applies the matrices on the GPU; `posed` does the same on the CPU.
 pub struct DrawMesh<'a> {
     pub renderer: &'a RendererInst,
+    /// The mesh that is drawn: the renderer's own, or a finer copy of it
+    /// for a skirt on the GPU solver's cloth.
+    pub mesh: &'a Arc<Mesh>,
     /// Vertex positions after blend shapes, before skinning. Borrowed from
     /// the mesh when no blend shape is on.
     pub base_positions: Cow<'a, [[f32; 3]]>,
@@ -652,11 +662,11 @@ pub struct Posed {
 
 impl DrawMesh<'_> {
     fn has_normals(&self) -> bool {
-        self.renderer.mesh.normals.len() == self.renderer.mesh.positions.len()
+        self.mesh.normals.len() == self.mesh.positions.len()
     }
 
     fn has_tangents(&self) -> bool {
-        self.renderer.mesh.tangents.len() == self.renderer.mesh.positions.len()
+        self.mesh.tangents.len() == self.mesh.positions.len()
     }
 
     /// The matrix that carries vertex `vi` into the world.
@@ -664,7 +674,7 @@ impl DrawMesh<'_> {
         match &self.skinning {
             Skinning::Rigid { matrix, .. } => *matrix,
             Skinning::Bones { matrices, node } => {
-                let bw = &self.renderer.mesh.skin[vi];
+                let bw = &self.mesh.skin[vi];
                 let mut acc = Mat4::ZERO;
                 let mut total = 0.0;
                 for k in 0..4 {
@@ -716,14 +726,14 @@ impl DrawMesh<'_> {
         for vi in 0..n {
             let mat = self.vertex_matrix(vi);
             let mut p = mat.transform_point3(Vec3::from(self.base_positions[vi]));
-            if let (Some(push), Some(sv)) = (&self.push, self.renderer.mesh.skin.get(vi)) {
+            if let (Some(push), Some(sv)) = (&self.push, self.mesh.skin.get(vi)) {
                 p = push.apply(p, push.share(sv.bones, sv.weights));
             }
             out.positions.push(p.to_array());
             out.tangents.push(if has_tangents {
                 let t = match &self.base_tangents {
                     Some(tangents) => tangents[vi],
-                    None => self.renderer.mesh.tangents[vi],
+                    None => self.mesh.tangents[vi],
                 };
                 let dir = mat.transform_vector3(Vec3::new(t[0], t[1], t[2])).normalize_or_zero();
                 [dir.x, dir.y, dir.z, t[3]]
@@ -756,23 +766,21 @@ impl Scene {
             if !r.enabled || !active[r.node] || r.mesh.positions.is_empty() {
                 continue;
             }
-            let mut d = self.draw_mesh(r, &world);
+            let address = Arc::as_ptr(&r.mesh) as *const u8 as usize;
+            let dress = self.drape.as_ref().filter(|_| r.has_bones()).and_then(|live| {
+                let all = &live.setup.bindings;
+                let binding = all.iter().position(|b| b.renderer == ri && b.mesh == address)?;
+                Some((live, binding, all[binding].fine.as_ref()))
+            });
+            let mesh = dress.and_then(|(.., fine)| fine).unwrap_or(&r.mesh);
+            let mut d = self.draw_mesh_as(r, mesh, &world);
             if let Some(cloth) = &self.cloth {
                 cloth.dress(ri, &mut d);
             }
-            if let Some(live) = &self.drape {
-                let mesh = std::sync::Arc::as_ptr(&d.renderer.mesh) as *const u8 as usize;
-                d.drape = live
-                    .setup
-                    .bindings
-                    .iter()
-                    .position(|b| b.renderer == ri && b.mesh == mesh)
-                    .filter(|_| matches!(d.skinning, Skinning::Bones { .. }))
-                    .map(|binding| crate::physics::drape::Dress {
-                        live: live.clone(),
-                        binding,
-                    });
-            }
+            d.drape = dress.map(|(live, binding, _)| crate::physics::drape::Dress {
+                live: live.clone(),
+                binding,
+            });
             out.push(d);
         }
         out
@@ -781,8 +789,12 @@ impl Scene {
     /// Poses one renderer, shown or not, with `world` the world matrix of
     /// every node (`Scene::world`).
     pub fn draw_mesh<'a>(&'a self, r: &'a RendererInst, world: &[Mat4]) -> DrawMesh<'a> {
+        self.draw_mesh_as(r, &r.mesh, world)
+    }
+
+    /// As `draw_mesh`, with `m` in place of the renderer's own mesh.
+    fn draw_mesh_as<'a>(&'a self, r: &'a RendererInst, m: &'a Arc<Mesh>, world: &[Mat4]) -> DrawMesh<'a> {
         {
-            let m = &r.mesh;
             // Blend shapes move vertices before skinning.
             let mut base_positions = Cow::Borrowed(&m.positions[..]);
             let mut base_normals = Cow::Borrowed(&m.normals[..]);
@@ -802,7 +814,7 @@ impl Scene {
                     }
                 }
             }
-            let skinning = if r.skinned && !m.skin.is_empty() && !m.bind_poses.is_empty() {
+            let skinning = if r.has_bones() {
                 Skinning::Bones {
                     matrices: (0..m.bind_poses.len())
                         .map(|i| {
@@ -855,6 +867,7 @@ impl Scene {
             });
             DrawMesh {
                 renderer: r,
+                mesh: m,
                 base_positions,
                 base_normals,
                 skinning,

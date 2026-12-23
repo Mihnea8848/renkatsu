@@ -70,11 +70,13 @@ struct Actor {
     pictures: std::collections::HashMap<Pictures, Vec<(i32, Arc<egui::ColorImage>)>>,
     pictures_wanted: Vec<Pictures>,
     /// When the eyes' highlights began to shake, which they do on the real
-    /// clock whether the scene plays or not, as in Studio.
+    /// clock, and how long they had when they last did.
     shake_since: std::time::Instant,
+    shaken: f32,
     /// The eyes' blinking, on the real clock from when the character was
-    /// built, whether the scene plays or not, as in Studio; and the open
-    /// rate the face was last shown with.
+    /// built, and the open rate the face was last shown with. In Studio
+    /// they blink whether the scene plays or not; here as the user has
+    /// it (`Clock::eyes`).
     blink: rk_chara::face::Blink,
     blink_rate: f32,
     awake: std::time::Instant,
@@ -230,6 +232,9 @@ struct Actor {
     /// Frames the cloth nets still have to settle for while the scene
     /// stands, which they do a few at a time as it is drawn.
     cloth_owed: u32,
+    /// Frames all of the physics still runs for on a new pose while only
+    /// some of it goes on in a scene that stands.
+    pose_owed: u32,
     /// What the character is among changed since it last settled.
     among_changed: bool,
     /// The edits made by hand the bones were last posed with, and their
@@ -638,6 +643,12 @@ pub struct Clock {
     /// A character whose keys play on a time of their own, as the
     /// Animator's solo play does, while the scene stands.
     pub solo: Option<(ObjectId, f32)>,
+    /// The kinds of physics that go on while the scene stands, by
+    /// `Belongs::ALL`, and whether the map's objects do.
+    pub physics: [bool; 4],
+    pub map: bool,
+    /// Whether the eyes blink and their highlights shake in this frame.
+    pub eyes: bool,
 }
 
 impl Clock {
@@ -649,6 +660,9 @@ impl Clock {
             dt: 0.0,
             time: 0.0,
             solo: None,
+            physics: [false; 4],
+            map: false,
+            eyes: false,
         }
     }
 }
@@ -679,7 +693,11 @@ impl Actor {
         let top = self.chara.top;
         let (scale, rot, pos) = (world * self.rest[top].matrix()).to_scale_rotation_translation();
         self.chara.scene.nodes[top].local = Trs { pos, rot, scale };
-        if !running {
+        if running {
+            if let Some(was) = self.physics_at {
+                self.chara.physics.carry_frozen(world * was.inverse());
+            }
+        } else {
             // Hair and skirts move with the character and keep the shape
             // they settled in; CharaStudio does not put them back on their
             // rest shape, which in a sitting or lying pose is inside the
@@ -1418,15 +1436,19 @@ impl Actor {
             again |= clock.now != Playback::Playing;
         }
         // The eyes blink and shaking highlights take a new size on the real
-        // clock, whether the scene plays or not.
+        // clock. While they stand still the eyes are open.
+        let blinks = clock.eyes;
+        if blinks {
+            self.shaken = self.shake_since.elapsed().as_secs_f32();
+        }
         let shown = self.face_shown();
         if let Some(start_blinks) = self.chara.face.as_ref().map(|r| r.start.blink) {
-            let rate = if shown.map_or(start_blinks, |f| f.blink) {
+            let rate = if blinks && shown.map_or(start_blinks, |f| f.blink) {
                 self.blink.rate(self.awake.elapsed().as_secs_f32())
             } else {
                 1.0
             };
-            let shaking = shown.is_some_and(|f| f.shaking);
+            let shaking = blinks && shown.is_some_and(|f| f.shaking);
             let gaze = self.gaze_next;
             let voice = self.voice_next;
             if shaking || rate != self.blink_rate || gaze != self.gaze_shown || voice != self.voice_shown {
@@ -1434,14 +1456,7 @@ impl Actor {
                 self.gaze_shown = gaze;
                 self.voice_shown = voice;
                 if let Some(rig) = &self.chara.face {
-                    rig.show_speaking(
-                        &mut self.chara.scene,
-                        shown.as_ref(),
-                        self.shake_since.elapsed().as_secs_f32(),
-                        rate,
-                        gaze,
-                        voice,
-                    );
+                    rig.show_speaking(&mut self.chara.scene, shown.as_ref(), self.shaken, rate, gaze, voice);
                 }
             }
         }
@@ -1494,7 +1509,30 @@ impl Actor {
             });
         let blend_moved = self.blending != self.blended;
         self.blended = self.blending.clone();
-        let running = clock.now == Playback::Playing;
+        // While the scene stands and some of its physics goes on, a
+        // character moves as in a playing one, once she has settled where
+        // she was put.
+        let idle = clock.now != Playback::Playing
+            && clock.physics.contains(&true)
+            && *simulate
+            && self.physics_at.is_some()
+            && self.cloth_owed == 0;
+        if idle && (again || phase != self.phase || blend_moved) {
+            self.back_to_rest();
+            self.chara.refresh_heels(&states);
+            self.pose_owed = rk_chara::physics::SETTLE_FRAMES;
+        }
+        // The kinds that stand still settle on a new pose with the others
+        // first, and then stay as they hang.
+        let frozen: Vec<_> = rk_chara::physics::Belongs::ALL
+            .into_iter()
+            .zip(clock.physics)
+            .filter(|(_, on)| idle && self.pose_owed == 0 && !on)
+            .map(|(belongs, _)| belongs)
+            .collect();
+        self.chara.physics.freeze(&self.chara.scene, &frozen);
+        self.pose_owed = if idle { self.pose_owed.saturating_sub(1) } else { 0 };
+        let running = clock.now == Playback::Playing || idle;
         if running {
             // A frame as the game runs it: the physics puts its bones
             // back, the animation writes, the physics simulates.
@@ -2564,6 +2602,10 @@ pub struct Live {
     pub keep_depth: bool,
     /// The map's moving objects play (the Play menu's Map objects).
     pub map_motion: bool,
+    /// How long the map's objects moved since the scene last played.
+    map_idle: f32,
+    /// Whether the eyes blinked in the last frame (`Clock::eyes`).
+    blinks: bool,
     /// The camera was framed on a character once.
     framed: bool,
     /// The first framing was looked at against the map's walls and
@@ -2654,6 +2696,8 @@ impl Live {
             ghost_layer: None,
             keep_depth: false,
             map_motion: true,
+            map_idle: 0.0,
+            blinks: false,
             framed: false,
             view_checked: true,
             filters: None,
@@ -3399,6 +3443,7 @@ impl Live {
         clock: Clock,
         log: &mut Log,
     ) {
+        self.blinks = clock.eyes;
         let wanted: Vec<(ObjectId, Recipe)> = scene
             .objects()
             .iter()
@@ -3984,7 +4029,15 @@ impl Live {
         self.follow_map_filters(project, games, jobs);
         self.send_doors(scene, &clock);
         // Map objects that do not move stand at their first frame.
-        self.pose_map(if self.map_motion { clock.time } else { 0.0 });
+        // While the scene stands they go on from there on a time of their
+        // own, if they are to.
+        self.map_idle = match clock.now {
+            Playback::Playing => 0.0,
+            _ if clock.map => self.map_idle + clock.dt,
+            _ => self.map_idle,
+        };
+        let time = if self.map_motion { clock.time } else { 0.0 };
+        self.pose_map(time + self.map_idle);
         self.place_pieces(scene);
     }
 
@@ -4664,10 +4717,8 @@ impl Live {
     /// or her eyes' highlights shake, so that frames keep being drawn.
     pub fn settling(&self) -> bool {
         self.actors.iter().any(|a| {
-            a.cloth_owed > 0
-                || a.blink.busy()
-                || a.gazing
-                || a.layer.as_ref().and_then(|l| l.face).is_some_and(|f| f.shaking)
+            let shaking = || a.layer.as_ref().and_then(|l| l.face).is_some_and(|f| f.shaking);
+            a.cloth_owed > 0 || a.gazing || self.blinks && (a.blink.busy() || shaking())
         })
     }
 
@@ -4689,6 +4740,9 @@ impl Live {
     /// Seconds until the next blink starts, for the view to wake then
     /// when nothing else draws it.
     pub fn next_blink(&self) -> Option<f32> {
+        if !self.blinks {
+            return None;
+        }
         self.actors
             .iter()
             .filter(|a| a.chara.face.is_some())
@@ -4791,6 +4845,7 @@ impl Live {
             applied: None,
             physics_at: None,
             cloth_owed: 0,
+            pose_owed: 0,
             among_changed: false,
             outfits: card.coordinates.len(),
             outfit_names: rk_chara::more_outfits::names(&card.ext, card.coordinates.len()),
@@ -4809,6 +4864,7 @@ impl Live {
             pictures: Default::default(),
             pictures_wanted: Vec::new(),
             shake_since: std::time::Instant::now(),
+            shaken: 0.0,
             blink: rk_chara::face::Blink::new(id.0 as u32),
             blink_rate: 1.0,
             awake: std::time::Instant::now(),
@@ -5085,7 +5141,7 @@ impl Live {
                     continue;
                 }
                 let positions = draw.positions();
-                let mesh = &draw.renderer.mesh;
+                let mesh = draw.mesh;
                 for sub in mesh.submeshes.iter().filter(|s| s.topology == 0) {
                     let first = sub.first_index as usize;
                     let Some(indices) = mesh.indices.get(first..first + sub.index_count as usize) else {

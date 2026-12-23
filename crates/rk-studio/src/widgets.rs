@@ -6,6 +6,7 @@
 //! hover and selected states everywhere.
 
 use crate::state::Look;
+use egui::containers::menu::{MenuState, SubMenuButton};
 use egui::{
     Align2, Color32, CursorIcon, FontId, Id, Painter, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
@@ -942,7 +943,12 @@ pub fn caret_of(resp: &Response) -> &'static str {
 
 /// A dropdown: the chosen option and a caret, opening a list.
 pub fn combo(ui: &mut Ui, k: &Look, rect: Rect, id: Id, chosen: &mut usize, options: &[&str]) {
-    let resp = dropdown_field(ui, k, rect, id, options.get(*chosen).copied().unwrap_or(""));
+    combo_or(ui, k, rect, id, chosen, options, "");
+}
+
+/// A dropdown that says `none` while what is chosen is not an option.
+pub fn combo_or(ui: &mut Ui, k: &Look, rect: Rect, id: Id, chosen: &mut usize, options: &[&str], none: &str) {
+    let resp = dropdown_field(ui, k, rect, id, options.get(*chosen).copied().unwrap_or(none));
     egui::Popup::menu(&resp).show(|ui| {
         ui.set_min_width(rect.width() - 10.0);
         // A long list, as of personalities, scrolls.
@@ -1176,6 +1182,128 @@ pub fn menu_sub(ui: &mut Ui, k: &Look, icon_glyph: &str, text: &str, add: impl F
     ui.menu_button(menu_job(k, icon_glyph, text), add);
 }
 
+/// A menu inside a menu, drawn like `menu_sub`, with what it is set to
+/// before the arrow. Escape closes only the inner one.
+pub fn menu_sub_set(ui: &mut Ui, k: &Look, icon_glyph: &str, text: &str, value: &str, add: impl FnOnce(&mut Ui)) {
+    let right = (egui::RichText::new(value).weak(), SubMenuButton::RIGHT_ARROW);
+    let button = egui::Button::new(menu_job(k, icon_glyph, text)).right_text(right);
+    // The pointer may rest on the row when Escape closes what it opened:
+    // it opens again only once the pointer moves.
+    let shut = ui.id().with((text, "shut"));
+    if ui.input(|i| i.pointer.delta() != Vec2::ZERO || i.pointer.any_pressed()) {
+        ui.data_mut(|d| d.remove::<bool>(shut));
+    }
+    if ui.data(|d| d.get_temp::<bool>(shut)).is_some() {
+        ui.add(button);
+        return;
+    }
+    let mut escaped = false;
+    SubMenuButton::from_button(button).ui(ui, |ui| {
+        add(ui);
+        escaped = take_escape(ui);
+    });
+    if escaped {
+        MenuState::from_ui(ui, |state, _| state.open_item = None);
+        ui.data_mut(|d| d.insert_temp(shut, true));
+    }
+}
+
+/// Whether Escape was pressed, taken from the menus around this one.
+fn take_escape(ui: &Ui) -> bool {
+    ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+}
+
+/// A row of a menu that stays open: a name and, at its right, the chosen
+/// option, or `none` while it is not one of them. A click opens the
+/// options below it. Returns the one the user took. The first option is
+/// the one that switches off, and dim.
+pub fn menu_choice(
+    ui: &mut Ui,
+    k: &Look,
+    text: &str,
+    chosen: Option<usize>,
+    options: &[&str],
+    none: &str,
+) -> Option<usize> {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(236.0, k.d.row), Sense::click());
+    // To the menu around it the list is a menu inside, so that a click in
+    // it is not one outside and only one is open.
+    let id = resp.id.with("options");
+    let mut open = MenuState::from_ui(ui, |state, _| state.open_item == Some(id));
+    // Taking an option closes the list a frame later, once the menu
+    // around it has seen the click as one in the list.
+    if ui.data_mut(|d| d.remove_temp::<bool>(id)).is_some() {
+        open = false;
+    }
+    if resp.clicked() {
+        open = !open;
+    }
+    let visuals = if open {
+        ui.visuals().widgets.open
+    } else {
+        *ui.style().interact(&resp)
+    };
+    let p = ui.painter();
+    if open || resp.hovered() {
+        p.rect_filled(rect, visuals.corner_radius, visuals.weak_bg_fill);
+    }
+    label(
+        p,
+        k,
+        Pos2::new(rect.left() + 8.0, rect.center().y),
+        text,
+        visuals.text_color(),
+    );
+    let color = match chosen {
+        None | Some(0) => k.t.text_dim,
+        _ => visuals.text_color(),
+    };
+    let caret = if open { icon::CARET_UP } else { icon::CARET_DOWN };
+    glyph(
+        p,
+        k,
+        Pos2::new(rect.right() - 13.0, rect.center().y),
+        caret,
+        10.0,
+        color,
+    );
+    p.text(
+        Pos2::new(rect.right() - 24.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        chosen.and_then(|i| options.get(i)).copied().unwrap_or(none),
+        k.font(),
+        color,
+    );
+    let mut taken = None;
+    let mut escaped = false;
+    egui::Popup::menu(&resp)
+        .id(id)
+        .anchor(rect.with_min_x(rect.right() - 134.0))
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .open_bool(&mut open)
+        .show(|ui| {
+            ui.set_min_width(124.0);
+            for (i, option) in options.iter().enumerate() {
+                if check_item(ui, k, chosen == Some(i), option, "").clicked() {
+                    taken = Some(i);
+                }
+            }
+            escaped = take_escape(ui);
+        });
+    if taken.is_some() {
+        ui.data_mut(|d| d.insert_temp(id, true));
+        ui.request_repaint();
+    }
+    MenuState::from_ui(ui, |state, _| {
+        if open && !escaped {
+            state.open_item = Some(id);
+        } else if state.open_item == Some(id) {
+            state.open_item = None;
+        }
+    });
+    taken
+}
+
 /// A text field over `rect` for renaming something in a list. Returns
 /// the name when Enter or a click elsewhere took it, an empty name when
 /// Escape gave it up, and `None` while the user types.
@@ -1219,7 +1347,138 @@ pub fn rename_field(ui: &mut Ui, k: &Look, rect: Rect, id: Id, text: &mut String
 
 #[cfg(test)]
 mod tests {
-    use super::parse_number;
+    use super::*;
+    use crate::settings::{Runs, Simulation};
+
+    /// A menu with In-Editor Simulation in it, driven without a window.
+    struct Bench {
+        ctx: egui::Context,
+        k: Look,
+        set: Simulation,
+        root: bool,
+        inner: Option<Rect>,
+    }
+
+    impl Bench {
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            let (k, set, root, inner) = (&self.k, &mut self.set, &mut self.root, &mut self.inner);
+            *inner = None;
+            let mut output = self.ctx.clone().run_ui(input, |ui| {
+                let rect = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::splat(20.0));
+                let resp = ui.interact(rect, ui.id().with("dots"), Sense::click());
+                let menu = egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+                *root = menu.is_open();
+                menu.show(|ui| {
+                    menu_sub_set(ui, k, "", "Simulation", "", |ui| {
+                        crate::chrome::simulation_rows(ui, k, set);
+                        *inner = Some(ui.min_rect());
+                    });
+                });
+            });
+            output.textures_delta.clear();
+        }
+
+        fn rest(&mut self, pos: Pos2) {
+            self.frame(vec![egui::Event::PointerMoved(pos)]);
+            (0..4).for_each(|_| self.frame(vec![]));
+        }
+
+        fn click(&mut self, pos: Pos2) {
+            self.rest(pos);
+            for pressed in [true, false] {
+                self.frame(vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+            (0..4).for_each(|_| self.frame(vec![]));
+        }
+
+        fn escape(&mut self) {
+            let event = |pressed| egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.frame(vec![event(true), event(false)]);
+            (0..4).for_each(|_| self.frame(vec![]));
+        }
+
+        /// The menu open with the pointer on the row that opened the rest.
+        fn open() -> Bench {
+            let mut b = Bench {
+                ctx: egui::Context::default(),
+                k: Look {
+                    t: crate::theme::THEME,
+                    d: crate::design::Design::D.spec(),
+                },
+                set: Simulation::default(),
+                root: false,
+                inner: None,
+            };
+            b.ctx.set_fonts(crate::fonts());
+            b.frame(vec![]);
+            b.click(Pos2::new(30.0, 30.0));
+            assert!(b.root);
+            b.rest(Pos2::new(60.0, 55.0));
+            assert!(b.inner.is_some());
+            b
+        }
+
+        /// Takes option `i` in the row `top` below the inner menu's top.
+        fn take(&mut self, top: f32, i: usize) {
+            let inner = self.inner.expect("the inner menu");
+            let row = Pos2::new(inner.right() - 40.0, inner.top() + top);
+            self.click(row);
+            // The list starts under the row.
+            let tall = self.k.d.row;
+            self.click(row + Vec2::new(0.0, tall / 2.0 + 14.0 + 24.0 * i as f32));
+        }
+    }
+
+    #[test]
+    fn the_menu_stays_open_while_choices_are_taken() {
+        let mut b = Bench::open();
+        b.take(b.k.d.row / 2.0, 2);
+        assert_eq!(b.set.all(), Some(Runs::Always));
+        assert!(b.root && b.inner.is_some());
+        // The last row's list reaches past the menu it is in.
+        let bottom = b.inner.unwrap().height() - b.k.d.row / 2.0;
+        b.take(bottom, 0);
+        assert_eq!(b.set.map_objects, Runs::Off);
+        assert_eq!(b.set.all(), None);
+        assert!(b.root && b.inner.is_some());
+    }
+
+    #[test]
+    fn escape_closes_one_level_at_a_time() {
+        let mut b = Bench::open();
+        let inner = b.inner.unwrap();
+        b.click(Pos2::new(inner.right() - 40.0, inner.top() + b.k.d.row / 2.0));
+        b.escape();
+        assert!(b.root && b.inner.is_some(), "only the list closes");
+        b.escape();
+        assert!(b.root && b.inner.is_none(), "then the inner menu");
+        b.escape();
+        b.frame(vec![]);
+        assert!(!b.root, "then the menu");
+
+        // Also with the pointer left on the row that opens it.
+        let mut b = Bench::open();
+        b.escape();
+        assert!(b.root && b.inner.is_none());
+        b.rest(Pos2::new(62.0, 55.0));
+        assert!(b.inner.is_some());
+    }
 
     #[test]
     fn typed_numbers_take_a_point_or_a_comma_and_refuse_the_rest() {

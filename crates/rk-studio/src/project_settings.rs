@@ -17,7 +17,7 @@ const PAGES: [(&str, &str); 5] = [
     ("Game", icon::GAME_CONTROLLER),
     ("Window", icon::MONITOR),
     ("User Interface", icon::APP_WINDOW),
-    ("Text and sound", icon::SPEAKER_HIGH),
+    ("Text and Sound", icon::SPEAKER_HIGH),
     ("Import", icon::DOWNLOAD_SIMPLE),
 ];
 

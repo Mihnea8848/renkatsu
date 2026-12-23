@@ -520,7 +520,7 @@ struct SkinVertex {
 
 /// The skinning pass's pose buffer for a posed mesh.
 fn skin_pose(d: &DrawMesh) -> Vec<u8> {
-    let mesh = &d.renderer.mesh;
+    let mesh = d.mesh;
     let (mode, node, normal, bones) = match &d.skinning {
         Skinning::Rigid { matrix, normal } => (1, *matrix, *normal, Vec::new()),
         Skinning::Bones { matrices, node } => (
@@ -581,7 +581,7 @@ fn skin_pose(d: &DrawMesh) -> Vec<u8> {
 
 /// Positions, normals and tangents before skinning, three per vertex.
 fn skin_base(d: &DrawMesh) -> Vec<[f32; 4]> {
-    let mesh = &d.renderer.mesh;
+    let mesh = d.mesh;
     (0..d.base_positions.len())
         .flat_map(|i| {
             let p = d.base_positions[i];
@@ -700,6 +700,8 @@ struct PipelineKey {
     nearer: bool,
     /// Alpha tests keep the samples their edge covers (alpha to coverage).
     covered: bool,
+    /// The outline of cloth that the solver in `drape` moves.
+    solved: bool,
 }
 
 impl PipelineKey {
@@ -707,6 +709,7 @@ impl PipelineKey {
         Self {
             hdr,
             covered,
+            solved: false,
             outline: false,
             blend: desc.blend,
             zwrite: desc.zwrite,
@@ -724,6 +727,7 @@ impl PipelineKey {
         Self {
             hdr,
             covered,
+            solved: false,
             outline: false,
             blend: Blend::Off,
             zwrite: true,
@@ -735,10 +739,11 @@ impl PipelineKey {
 
     /// Outlines are solid and write depth. They respect marked pixels the
     /// way their surface does, and never mark any themselves.
-    fn outline(desc: &MaterialDesc, hdr: bool, covered: bool) -> Self {
+    fn outline(desc: &MaterialDesc, hdr: bool, covered: bool, solved: bool) -> Self {
         Self {
             hdr,
             covered,
+            solved,
             outline: true,
             blend: Blend::Off,
             zwrite: true,
@@ -757,9 +762,15 @@ impl PipelineKey {
     /// and the values of the shader's overridable constants.
     fn entry_points(&self) -> (&'static str, &'static str, &'static [(&'static str, f64)]) {
         const COVERED: &[(&str, f64)] = &[("ALPHA_TO_COVERAGE", 1.0)];
+        const SOLVED: &[(&str, f64)] = &[("SOLVED_CLOTH", 1.0)];
+        const BOTH: &[(&str, f64)] = &[("ALPHA_TO_COVERAGE", 1.0), ("SOLVED_CLOTH", 1.0)];
         match (self.outline, self.covered) {
-            (true, false) => ("vs_outline", "fs_outline", &[]),
-            (true, true) => ("vs_outline", "fs_outline_covered", COVERED),
+            (true, false) => ("vs_outline", "fs_outline", if self.solved { SOLVED } else { &[] }),
+            (true, true) => (
+                "vs_outline",
+                "fs_outline_covered",
+                if self.solved { BOTH } else { COVERED },
+            ),
             (false, false) => ("vs_main", "fs_main", &[]),
             (false, true) => ("vs_main", "fs_main_covered", COVERED),
         }
@@ -1615,7 +1626,7 @@ impl Renderer {
         let mut fresh = false;
         let outlined = |i: usize| env.highlight.as_ref().is_some_and(|h| h.draws.contains(&i));
         for (draw_index, d) in draws.iter().enumerate() {
-            let mesh = &d.renderer.mesh;
+            let mesh = d.mesh;
             let uv = |set: usize, i: usize| mesh.uv[set].get(i).copied().unwrap_or([0.0, 0.0]);
             let count = d.base_positions.len();
             if count == 0 || mesh.indices.is_empty() {
@@ -1814,7 +1825,7 @@ impl Renderer {
                     outline: desc.outline,
                     prepass: desc.prepass,
                     surface_key: PipelineKey::surface(&desc, hdr, covered),
-                    outline_key: PipelineKey::outline(&desc, hdr, covered),
+                    outline_key: PipelineKey::outline(&desc, hdr, covered, d.drape.is_some()),
                     stencil_ref: desc.stencil_ref as u32,
                     bind,
                     light: env.draw_lights.get(draw_index).copied().unwrap_or_default(),
@@ -3043,6 +3054,7 @@ mod tests {
             depth_only: false,
             nearer: false,
             covered,
+            solved: false,
         };
         for covered in [false, true] {
             for key in [
@@ -3062,6 +3074,17 @@ mod tests {
                 );
             }
         }
+        // Only the outline of solved cloth looks at which way its faces turn.
+        for covered in [false, true] {
+            for (outline, solved) in [(false, false), (true, false), (true, true)] {
+                let key = PipelineKey {
+                    solved,
+                    ..drawn(outline, covered)
+                };
+                let looks = key.entry_points().2.iter().any(|(name, _)| *name == "SOLVED_CLOTH");
+                assert_eq!(looks, solved, "{key:?}");
+            }
+        }
         // The option off keeps the programs the picture was always drawn with.
         assert_eq!(drawn(false, false).entry_points().1, "fs_main");
         assert_eq!(drawn(true, false).entry_points().1, "fs_outline");
@@ -3076,8 +3099,17 @@ mod tests {
         )
         .validate(&module)
         .expect("toon.wgsl validates");
-        for fs in ["fs_main_covered", "fs_outline_covered"] {
-            let constants = PipelineKey::prepass(false, true).entry_points().2;
+        for (fs, solved) in [
+            ("fs_main_covered", false),
+            ("fs_outline_covered", false),
+            ("fs_outline_covered", true),
+        ] {
+            let key = PipelineKey {
+                outline: solved,
+                solved,
+                ..PipelineKey::prepass(false, true)
+            };
+            let constants = key.entry_points().2;
             let constants = constants.iter().map(|(k, v)| (k.to_string(), *v)).collect();
             wgpu::naga::back::pipeline_constants::process_overrides(
                 &module,

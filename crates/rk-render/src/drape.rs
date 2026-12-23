@@ -69,6 +69,7 @@ struct Point {
     pad: u32,
     around: [u32; 4],
     grid: [u32; 4],
+    near: [u32; 4],
     prop: [f32; 4],
 }
 
@@ -97,6 +98,7 @@ pub struct Pipelines {
     find: (wgpu::ComputePipeline, wgpu::BindGroupLayout),
     predict: (wgpu::ComputePipeline, wgpu::BindGroupLayout),
     solve: (wgpu::ComputePipeline, wgpu::BindGroupLayout),
+    ease: (wgpu::ComputePipeline, wgpu::BindGroupLayout),
     frames: (wgpu::ComputePipeline, wgpu::BindGroupLayout),
     dress: (wgpu::ComputePipeline, wgpu::BindGroupLayout),
 }
@@ -170,6 +172,7 @@ impl Pipelines {
             find: make("cs_find", FIND),
             predict: make("cs_predict", PREDICT),
             solve: make("cs_solve", SOLVE),
+            ease: make("cs_ease", FRAMES),
             frames: make("cs_frames", FRAMES),
             dress: make("cs_dress", DRESS),
         }
@@ -188,6 +191,7 @@ pub struct Gpu {
     find: wgpu::BindGroup,
     predict: wgpu::BindGroup,
     solve: wgpu::BindGroup,
+    ease: wgpu::BindGroup,
     frames: wgpu::BindGroup,
     /// The map triangles uploaded, by the address of their list.
     map: usize,
@@ -218,6 +222,7 @@ impl Gpu {
                 pad: 0,
                 around: p.around,
                 grid: [p.grid[0], p.grid[1], p.grid[2], 0],
+                near: p.near,
                 prop: [p.prop.x, p.prop.y, p.prop.z, 0.0],
             })
             .collect();
@@ -300,6 +305,7 @@ impl Gpu {
             find: group(&pipelines.find, FIND),
             predict: group(&pipelines.predict, PREDICT),
             solve: group(&pipelines.solve, SOLVE),
+            ease: group(&pipelines.ease, FRAMES),
             frames: group(&pipelines.frames, FRAMES),
             subs,
             buffers,
@@ -421,6 +427,7 @@ impl Gpu {
                     go(&pipelines.solve, &self.solve, s);
                 }
             }
+            go(&pipelines.ease, &self.ease, 0);
             go(&pipelines.frames, &self.frames, 0);
         }
         queue.submit([encoder.finish()]);
