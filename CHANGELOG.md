@@ -20,6 +20,10 @@ Their clothes and accessories work like every other character's: each piece can 
 
 The window that imports characters lists AiComi's cards beside Koikatsu's, your own and the game's default ones, under the characters' names.
 
+### One profile for every character
+
+Every character's Profile page is the same, whatever card it came from and for men as for women. Personalities, clubs, traits and likes are one list each, with 14 personalities, 4 clubs, 7 traits and 11 likes new from AiComi's cards. The page shows what the character has, and Add finds more or takes your own. Anything can be Not set. A character speaks with the voice of its personality until you choose another; the new personalities have no voice of their own yet. Scenes you saved before open as they were.
+
 ### Names in Properties
 
 Double-click the name at the top of Properties to rename the selected object, of any type, as in the Outliner.

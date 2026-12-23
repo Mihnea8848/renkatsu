@@ -44,11 +44,8 @@ const CHARACTERS: [(i32, &str); 4] = [
 
 /// A personality's name: the Profile page's, or the game character's.
 pub fn personality_name(number: i32) -> String {
-    if let Some(name) = usize::try_from(number)
-        .ok()
-        .and_then(|n| crate::profile::PERSONALITIES.get(n))
-    {
-        return (*name).to_owned();
+    if let Some(name) = rk_chara::profile::recorded(i64::from(number)) {
+        return name.to_owned();
     }
     CHARACTERS.iter().find(|(n, _)| *n == number).map_or_else(
         || format!("Character {}", number.unsigned_abs()),

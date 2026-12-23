@@ -221,6 +221,12 @@ impl AicomiCard {
     }
 
     /// `Parameter.sex`: 0 male, 1 female.
+    /// A block not read here, by its name.
+    pub fn block(&self, name: &str) -> Option<Value> {
+        let (_, bytes) = self.other.iter().find(|(n, _)| n == name)?;
+        rmpv::decode::read_value(&mut &bytes[..]).ok()
+    }
+
     pub fn sex(&self) -> u8 {
         map_get(&self.parameter, "sex")
             .and_then(Value::as_u64)

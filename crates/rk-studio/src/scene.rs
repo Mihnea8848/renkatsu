@@ -582,7 +582,7 @@ pub enum Content {
         /// Who the character is, as changed in this scene; none keeps the
         /// card's. The card itself is never written.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        profile: Option<Box<crate::profile::Profile>>,
+        profile: Option<Box<rk_chara::profile::Profile>>,
         /// The light group the character is in; none is the group every
         /// scene has.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4163,25 +4163,52 @@ mod tests {
 
     #[test]
     fn a_changed_profile_is_saved_with_the_character() {
-        use crate::profile::{self, Profile};
+        use rk_chara::profile::Profile;
         let (mut doc, [_, anna, ..]) = cast();
         let mut edited = doc.scene().get(anna).unwrap().clone();
         let Content::Character { profile: own, .. } = &mut edited.content else {
             panic!("Anna is a character");
         };
-        let mut p = Profile {
+        let p = Profile {
             nickname: "Annie".into(),
+            personality: "tsundere".into(),
+            likes: vec!["sweets".into(), "Jazz".into()],
             ..Profile::default()
         };
-        profile::add_custom(&mut p.custom_likes, &profile::LIKES, "Jazz", true);
-        profile::add_custom(&mut p.custom_traits, &profile::TRAITS, "Early riser", false);
         *own = Some(Box::new(p));
         assert!(doc.edit(edited.clone(), false));
         let text = toml::to_string(doc.scene()).unwrap();
         assert!(text.contains("nickname = \"Annie\""), "{text}");
-        assert!(text.contains("name = \"Jazz\""), "{text}");
+        assert!(text.contains("likes = [\"sweets\", \"Jazz\"]"), "{text}");
         let back: Scene = toml::from_str(&text).unwrap();
         assert_eq!(back.get(anna).unwrap().content, edited.content);
+    }
+
+    #[test]
+    fn a_scene_saved_with_a_profile_of_numbers_opens() {
+        use rk_chara::profile::Profile;
+        let (mut doc, [_, anna, ..]) = cast();
+        let mut edited = doc.scene().get(anna).unwrap().clone();
+        let Content::Character { profile, .. } = &mut edited.content else {
+            panic!("Anna is a character");
+        };
+        *profile = Some(Box::new(Profile {
+            personality: "pure".into(),
+            likes: vec!["sweets".into()],
+            ..Profile::default()
+        }));
+        assert!(doc.edit(edited, false));
+        let text = toml::to_string(doc.scene()).unwrap();
+        let old = text
+            .replace("personality = \"pure\"", "personality = 8\nclub = 5\nweak_point = -1")
+            .replace("likes = [\"sweets\"]", "likes = [\"sweet\"]");
+        assert_ne!(old, text);
+        let back: Scene = toml::from_str(&old).unwrap();
+        let Content::Character { profile: Some(p), .. } = &back.get(anna).unwrap().content else {
+            panic!("Anna has a profile");
+        };
+        assert_eq!((p.personality.as_str(), p.club.as_str()), ("pure", "track"));
+        assert_eq!((p.weak_point.as_str(), &p.likes[..]), ("", &["sweets".to_owned()][..]));
     }
 
     #[test]

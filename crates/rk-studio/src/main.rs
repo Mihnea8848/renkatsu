@@ -48,7 +48,6 @@ mod pair_drop;
 mod panels;
 mod poses;
 mod preferences;
-mod profile;
 mod project;
 mod properties;
 mod scene;
@@ -69,6 +68,7 @@ mod viewport;
 mod voices;
 mod wear;
 mod widgets;
+mod words;
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};

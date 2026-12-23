@@ -162,7 +162,7 @@ pub fn open(st: &mut State, ctx: &egui::Context, row: Option<SoundRow>, target: 
 /// The personality whose voice loops a 3D sound category holds: the
 /// first thirty from 41, the later ones where the game's expansions put
 /// them.
-fn personality_of(category: i32) -> Option<usize> {
+fn personality_of(category: i32) -> Option<i64> {
     let p = match category {
         41..=70 => category - 41,
         88..=91 => category - 58,
@@ -170,7 +170,7 @@ fn personality_of(category: i32) -> Option<usize> {
         103 => 38,
         _ => return None,
     };
-    Some(p as usize)
+    Some(i64::from(p))
 }
 
 /// The sounds of a list, in order.
@@ -186,9 +186,7 @@ fn items(st: &mut State, tab: Tab) -> Vec<Item> {
                     let personality = personality_of(s.category);
                     let category = match personality {
                         // The voice loops of each personality, by its name.
-                        Some(p) => crate::profile::PERSONALITIES
-                            .get(p)
-                            .map_or_else(String::new, |n| (*n).to_owned()),
+                        Some(p) => rk_chara::profile::recorded(p).unwrap_or_default().to_owned(),
                         None => library.categories.get(&s.category).cloned().unwrap_or_default(),
                     };
                     Item {
@@ -1247,8 +1245,8 @@ mod tests {
         assert_eq!(personality_of(40), None);
         assert_eq!(personality_of(-1), None);
         assert_eq!(personality_of(80), None);
-        let last = crate::profile::PERSONALITIES.len() - 1;
-        assert_eq!(crate::profile::PERSONALITIES[last], "Meticulous");
+        assert_eq!(rk_chara::profile::recorded(38), Some("Meticulous"));
+        assert_eq!(rk_chara::profile::recorded(39), None);
     }
 
     fn item(looping: bool) -> Item {

@@ -57,6 +57,7 @@ pub mod overlays;
 pub mod physics;
 pub mod pose;
 pub mod pregnancy;
+pub mod profile;
 pub mod pushup;
 pub mod scene;
 pub mod shape;

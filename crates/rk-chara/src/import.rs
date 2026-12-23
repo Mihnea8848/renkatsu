@@ -11,10 +11,11 @@
 //! and a row in [`GAMES`].
 
 use crate::coordinate_file::{self, Parts};
+use crate::profile::Profile;
 use crate::{aicomi, body_only, more_outfits, BuildOptions, Character};
 use anyhow::{Context, Result};
 use rk_card::aicomi::AicomiCard;
-use rk_card::{CoordinateFile, Value};
+use rk_card::CoordinateFile;
 use rk_vfs::Game;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -60,10 +61,8 @@ trait Importer: Send + Sync {
     }
     /// The picture of the face, for a card saved without its own.
     fn face_png(&self) -> &[u8];
-    /// The block the character's profile is read from, when it is known.
-    fn profile(&self) -> Option<&Value> {
-        None
-    }
+    /// Who the character is, in the lists every character shares.
+    fn profile(&self) -> Profile;
     /// The card to work out needed zipmods from.
     fn zipmods(&self) -> Option<&rk_card::Card> {
         None
@@ -125,8 +124,8 @@ impl Card {
         self.0.face_png()
     }
 
-    /// The block the character's profile is read from, when it is known.
-    pub fn profile(&self) -> Option<&Value> {
+    /// Who the character is, in the lists every character shares.
+    pub fn profile(&self) -> Profile {
         self.0.profile()
     }
 
@@ -174,8 +173,8 @@ impl Importer for rk_card::Card {
         &self.face_png
     }
 
-    fn profile(&self) -> Option<&Value> {
-        Some(&self.parameter)
+    fn profile(&self) -> Profile {
+        crate::profile::koikatsu::read(&self.parameter)
     }
 
     fn zipmods(&self) -> Option<&rk_card::Card> {
@@ -247,6 +246,10 @@ impl Importer for AicomiCard {
         &self.face_png
     }
 
+    fn profile(&self) -> Profile {
+        aicomi::profile::read(self)
+    }
+
     fn build(&self, _game: &Game, options: &Options) -> Result<Character> {
         let install: Arc<aicomi::Install> = aicomi::shared()?;
         let last = self.coordinates.len().saturating_sub(1);
@@ -286,6 +289,8 @@ mod tests {
             let card = Card::parse(&file).unwrap();
             assert!(!card.name().is_empty() && !card.male());
             assert!(card.outfits() >= 4);
+            let p = card.profile();
+            assert!(!p.last_name.is_empty() && !p.personality.is_empty() && !p.club.is_empty());
             // The maker's presets hold no picture of the face.
             let face = card.face_png();
             assert!(face.is_empty() || face.starts_with(b"\x89PNG"));

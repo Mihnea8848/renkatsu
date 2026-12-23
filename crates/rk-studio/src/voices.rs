@@ -157,10 +157,7 @@ pub fn library(st: &mut State) -> Option<Arc<VoiceLibrary>> {
 
 /// A group of the library by its personality's name, or its own.
 pub fn group_name(group: i32, own: &str) -> String {
-    usize::try_from(group)
-        .ok()
-        .and_then(|g| crate::profile::PERSONALITIES.get(g))
-        .map_or_else(|| own.to_owned(), |n| (*n).to_owned())
+    rk_chara::profile::recorded(i64::from(group)).unwrap_or(own).to_owned()
 }
 
 /// The group whose lines a character picks from: her voice's
@@ -173,22 +170,30 @@ pub fn group(st: &mut State, id: ObjectId, library: &VoiceLibrary) -> Option<i32
         .or_else(|| library.groups.keys().copied().find(|g| has(*g)))
 }
 
-/// The personality a character's voice has: the one chosen in the scene,
-/// else her own (as the scene's profile or her card has it). A male has
-/// none until one is chosen.
+/// The personality whose recordings are a character's voice, by their
+/// number: the one chosen in the scene, else her own.
 pub fn personality(st: &mut State, id: ObjectId) -> Option<i64> {
-    if let Some(chosen) = settings(st, id).personality {
-        return Some(chosen);
-    }
+    settings(st, id).personality.or_else(|| own_voice(st, id))
+}
+
+/// The recordings of a character's own personality. There are none for
+/// some personalities, and none of a man.
+pub fn own_voice(st: &mut State, id: ObjectId) -> Option<i64> {
+    let who = who(st, id).filter(|p| !p.male)?;
+    rk_chara::profile::recordings(&who.personality)
+}
+
+/// Who a character is: its card's profile, or as the scene changed it.
+fn who(st: &mut State, id: ObjectId) -> Option<rk_chara::profile::Profile> {
     let (card, own) = match st.doc.scene().get(id).map(|o| &o.content) {
         Some(Content::Character { card, profile, .. }) => (card.clone(), profile.clone()),
         _ => return None,
     };
     let card = st.profile(&card);
-    if card.as_ref().is_some_and(|c| c.male) {
-        return None;
+    match (own, card) {
+        (Some(own), Some(card)) => Some(own.of(&card)),
+        (own, card) => own.map(|p| *p).or(card),
     }
-    own.map(|p| p.personality).or_else(|| card.map(|c| c.personality))
 }
 
 /// Changes a character's voice settings as one step of the history.
@@ -236,15 +241,11 @@ pub fn settings(st: &State, id: ObjectId) -> VoiceSettings {
     }
 }
 
-/// The card's personality and voice pitch, or as the scene changed them.
-pub fn personality_and_pitch(st: &mut State, id: ObjectId) -> (i64, f32) {
-    let (card, own) = match st.doc.scene().get(id).map(|o| &o.content) {
-        Some(Content::Character { card, profile, .. }) => (card.clone(), profile.clone()),
-        _ => return (0, 1.0),
-    };
-    let profile = own.map(|p| *p).or_else(|| st.profile(&card)).unwrap_or_default();
+/// How high a character speaks.
+pub fn pitch(st: &mut State, id: ObjectId) -> f32 {
     // The profile keeps the card's slider in whole percent.
-    (profile.personality, rk_chara::voices::pitch(profile.pitch / 100.0))
+    let percent = who(st, id).unwrap_or_default().pitch;
+    rk_chara::voices::pitch(percent / 100.0)
 }
 
 /// Whether a keyed line is a sound file of the project, an imported game
@@ -330,7 +331,7 @@ fn say_from(st: &mut State, id: ObjectId, clip: &ClipRef, into: f32, free: bool)
         st.cues.clips.get(&game, clip)
     };
     let Some(position) = head(st, id) else { return false };
-    let (_, pitch) = personality_and_pitch(st, id);
+    let pitch = pitch(st, id);
     let slot = st.voices.slots.entry(id).or_default();
     match got {
         Ok(Some(decoded)) => {
@@ -382,7 +383,7 @@ pub fn line_seconds(st: &mut State, id: ObjectId, clip: &ClipRef) -> Option<f32>
         let game = st.content()?;
         st.cues.clips.seconds(&game, clip)?
     };
-    let (_, pitch) = personality_and_pitch(st, id);
+    let pitch = pitch(st, id);
     Some(seconds / pitch.max(0.01))
 }
 
@@ -417,7 +418,7 @@ fn know_lengths(st: &mut State) {
     }
     let game = st.content();
     for (id, clips) in rows {
-        let (_, pitch) = personality_and_pitch(st, id);
+        let pitch = pitch(st, id);
         st.voices.pitches.insert(id, pitch);
         for clip in &clips {
             if is_file(clip) {
@@ -801,7 +802,7 @@ fn breathe(st: &mut State, id: ObjectId, breathes: bool, playing: bool, dt: f32)
 fn start_breath(st: &mut State, id: ObjectId, clip: &ClipRef) -> bool {
     let Some(game) = st.content() else { return false };
     let Some(position) = head(st, id) else { return false };
-    let (_, pitch) = personality_and_pitch(st, id);
+    let pitch = pitch(st, id);
     let decoded = match st.cues.clips.get(&game, clip) {
         Ok(Some(d)) => d,
         Ok(None) => return false,

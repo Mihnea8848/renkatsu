@@ -566,7 +566,7 @@ pub struct State {
     /// card's profile or its likes.
     pub property_tab: usize,
     /// What each card says about its character, by the card on disk.
-    profiles: std::collections::HashMap<PathBuf, Option<crate::profile::Profile>>,
+    profiles: std::collections::HashMap<PathBuf, Option<rk_chara::profile::Profile>>,
     /// The project's animations, for the Content panel and Properties.
     pub animations: crate::animations::Shelf,
 
@@ -669,13 +669,13 @@ impl State {
     }
 
     /// What a project's card says about its character, read once.
-    pub fn profile(&mut self, card: &Path) -> Option<crate::profile::Profile> {
+    pub fn profile(&mut self, card: &Path) -> Option<rk_chara::profile::Profile> {
         let path = self.project.resolve(card);
         self.profiles
             .entry(path)
             .or_insert_with_key(|path| {
                 let card = rk_chara::import::Card::load(path).ok()?;
-                card.profile().map(crate::profile::Profile::read)
+                Some(card.profile())
             })
             .clone()
     }

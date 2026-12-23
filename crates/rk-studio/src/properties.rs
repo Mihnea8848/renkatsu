@@ -9,14 +9,16 @@
 //! feature, is shown greyed and says what it waits for.
 
 use crate::kinds::Kind;
-use crate::profile::{self, Profile};
+
 use crate::scene::MapTime;
 use crate::scene::{Content, Effect, LightKind, ObjectId, Place};
 use crate::scene_keys::Prop;
 use crate::state::{Look, State};
 use crate::widgets::{self, glyph, hair_h, icon_button, label, Marker};
+use crate::words::{self, Words};
 use egui::{Align, Align2, Color32, Id, Layout, Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
 use egui_phosphor::regular as icon;
+use rk_chara::profile::{self, Entry, Profile};
 use std::path::Path;
 
 /// The character page that holds what an H scene leaves on a character:
@@ -78,13 +80,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         Content::Character { card, .. } => st.profile(card),
         _ => None,
     };
-    let mut shown = card_profile.as_ref().map(|card| {
-        let mut p = match &object.content {
-            Content::Character { profile: Some(own), .. } => (**own).clone(),
-            _ => card.clone(),
-        };
-        p.male = card.male;
-        p
+    let mut shown = card_profile.as_ref().map(|card| match &object.content {
+        Content::Character { profile: Some(own), .. } => (**own).clone().of(card),
+        _ => card.clone(),
     });
     let shown_before = shown.clone();
     // A character's pages: the scene's own values, then what it plays,
@@ -308,10 +306,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         // bed, as sections of one page, and a way back to the card's.
         if let (Some(p), true) = (shown.as_mut(), has(Part::Profile)) {
             if let Some(card) = &card_profile {
-                let parts = if p.male { 1 } else { 3 };
-                for n in 1..=parts {
-                    profile_page(ui, k, st, p, n);
-                }
+                profile_page(ui, k, st, p);
                 card_data(ui, k, st, p, card);
             }
         }
@@ -1937,8 +1932,8 @@ fn voice_section(
             settings.experience = Experience::ALL[chosen.min(3)];
         });
     }
-    // The voice's personality: her own until one is chosen; a male has
-    // none of his own.
+    // The voice's personality: her own until one is chosen. There may be
+    // no recordings of hers, and there are none of a man.
     if let Some(library) = crate::voices::library(st).filter(|l| !l.is_empty()) {
         let groups: Vec<(i32, String)> = library
             .groups
@@ -1946,20 +1941,23 @@ fn voice_section(
             .filter(|(g, _)| library.categories(**g).next().is_some())
             .map(|(g, n)| (*g, crate::voices::group_name(*g, n)))
             .collect();
-        let current = settings.personality.or_else(|| crate::voices::personality(st, id));
+        let own = match crate::voices::own_voice(st, id) {
+            Some(_) => "Same as personality",
+            None => words::NOT_SET,
+        };
         row(ui, k, "Personality", None, |ui, rect| {
-            let names: Vec<&str> = groups.iter().map(|(_, n)| n.as_str()).collect();
-            let at = groups
-                .iter()
-                .position(|(g, _)| Some(i64::from(*g)) == current)
-                .unwrap_or(usize::MAX);
+            let names: Vec<&str> = std::iter::once(own)
+                .chain(groups.iter().map(|(_, n)| n.as_str()))
+                .collect();
+            let at = settings.personality.map_or(0, |p| {
+                let group = groups.iter().position(|(g, _)| i64::from(*g) == p);
+                group.map_or(usize::MAX, |g| g + 1)
+            });
             let mut chosen = at;
             widgets::combo(ui, k, rect, ui_id.with("group"), &mut chosen, &names);
             if chosen != at {
-                if let Some((g, _)) = groups.get(chosen) {
-                    settings.personality = Some(i64::from(*g));
-                    st.voices.browse.remove(&id);
-                }
+                settings.personality = chosen.checked_sub(1).map(|g| i64::from(groups[g].0));
+                st.voices.browse.remove(&id);
             }
         });
     }
@@ -3382,147 +3380,105 @@ fn key_section(ui: &mut Ui, k: &Look, st: &mut State, id: crate::scene::ObjectId
 /// like in bed (part 3), as sections of the Profile page. The values start
 /// as the card's; changing one keeps the change in the scene, for this
 /// character only.
-fn profile_page(ui: &mut Ui, k: &Look, st: &mut State, p: &mut Profile, page: usize) {
+fn profile_page(ui: &mut Ui, k: &Look, st: &mut State, p: &mut Profile) {
     let id = ui.id().with("profile");
-    if page == 1 {
-        if section(ui, k, st, 7, "Name") {
-            let names = [
-                ("Last name", &mut p.last_name),
-                ("First name", &mut p.first_name),
-                ("Nickname", &mut p.nickname),
-            ];
-            for (name, value) in names {
-                row(ui, k, name, None, |ui, rect| {
-                    if let Some(typed) = widgets::text_field(ui, k, rect, id.with(name), value, "") {
-                        *value = typed.trim().to_owned();
-                    }
-                });
-            }
-            section_end(ui, k);
-        }
-        if section(ui, k, st, 8, "About") {
-            if !p.male {
-                dropdown(ui, k, id, "Personality", &profile::PERSONALITIES, &mut p.personality);
-                row(ui, k, "Voice pitch", None, |ui, rect| {
-                    // Dragged in fractions, kept whole.
-                    let pitch_id = id.with("pitch");
-                    let mut exact = ui.data(|d| d.get_temp::<f32>(pitch_id)).unwrap_or(p.pitch);
-                    if exact.round() != p.pitch {
-                        exact = p.pitch;
-                    }
-                    widgets::slider(ui, k, rect, pitch_id, &mut exact, (0.0, 100.0), 0.25, 0);
-                    ui.data_mut(|d| d.insert_temp(pitch_id, exact));
-                    p.pitch = exact.round();
-                });
-            }
-            row(ui, k, "Birthday", None, |ui, rect| birthday(ui, k, rect, id, p));
-            dropdown(ui, k, id, "Blood type", &profile::BLOOD_TYPES, &mut p.blood_type);
-            if p.male {
-                row(
-                    ui,
-                    k,
-                    "Club",
-                    Some("Male characters are always in the Koikatsu club"),
-                    |ui, rect| {
-                        widgets::value_box(ui, k, rect, "Koikatsu club");
-                    },
-                );
-                const STEPS: [&str; 11] = ["-5", "-4", "-3", "-2", "-1", "0", "+1", "+2", "+3", "+4", "+5"];
-                let stats = ["Aggressiveness", "Diligence", "Kindness"];
-                for (name, n) in stats.into_iter().zip(p.stats.iter_mut()) {
-                    row(ui, k, name, None, |ui, rect| {
-                        let mut at = (*n + 5).clamp(0, 10) as usize;
-                        at = widgets::steps(ui, k, rect, id.with(name), at, &STEPS).unwrap_or(at);
-                        if at as i64 - 5 != (*n).clamp(-5, 5) {
-                            *n = at as i64 - 5;
-                        }
-                    });
+    if section(ui, k, st, 7, "Name") {
+        let names = [
+            ("Last name", &mut p.last_name),
+            ("First name", &mut p.first_name),
+            ("Nickname", &mut p.nickname),
+        ];
+        for (name, value) in names {
+            row(ui, k, name, None, |ui, rect| {
+                if let Some(typed) = widgets::text_field(ui, k, rect, id.with(name), value, "") {
+                    *value = typed.trim().to_owned();
                 }
-            } else {
-                dropdown(ui, k, id, "Club", &profile::CLUBS, &mut p.club);
-            }
-            section_end(ui, k);
-        }
-        if !p.male && section(ui, k, st, 9, "Traits") {
-            let grid = Grid {
-                items: &profile::TRAITS,
-                hint: Some("Add custom field"),
-            };
-            check_grid(ui, k, id.with("traits"), grid, &mut p.traits, &mut p.custom_traits);
-            section_end(ui, k);
-        }
-    } else if page == 2 {
-        if section(ui, k, st, 10, "Likes") {
-            let grid = Grid {
-                items: &profile::LIKES,
-                hint: Some("Add custom field"),
-            };
-            check_grid(ui, k, id.with("likes"), grid, &mut p.likes, &mut p.custom_likes);
-            section_end(ui, k);
-        }
-    } else {
-        if section(ui, k, st, 12, "H traits") {
-            let grid = Grid {
-                items: &profile::H_TRAITS,
-                hint: Some("Add custom field"),
-            };
-            check_grid(
-                ui,
-                k,
-                id.with("h traits"),
-                grid,
-                &mut p.h_traits,
-                &mut p.custom_h_traits,
-            );
-            section_end(ui, k);
-        }
-        if section(ui, k, st, 13, "Refuses") {
-            let grid = Grid {
-                items: &profile::DENIAL,
-                hint: None,
-            };
-            check_grid(ui, k, id.with("denial"), grid, &mut p.denial, &mut Vec::new());
-            section_end(ui, k);
-        }
-        if section(ui, k, st, 14, "Weak point") {
-            row(ui, k, "Weakest at", None, |ui, rect| {
-                let names: Vec<&str> = std::iter::once("Not set").chain(profile::WEAK_POINTS).collect();
-                let mut at = usize::try_from(p.weak_point + 1).unwrap_or(0).min(names.len() - 1);
-                widgets::combo(ui, k, rect, id.with("weak point"), &mut at, &names);
-                p.weak_point = at as i64 - 1;
             });
-            section_end(ui, k);
         }
+        section_end(ui, k);
+    }
+    if section(ui, k, st, 8, "About") {
+        word_row(
+            ui,
+            k,
+            id,
+            "Personality",
+            &profile::PERSONALITIES,
+            false,
+            &mut p.personality,
+        );
+        row(ui, k, "Voice pitch", None, |ui, rect| {
+            // Dragged in fractions, kept whole.
+            let pitch_id = id.with("pitch");
+            let mut exact = ui.data(|d| d.get_temp::<f32>(pitch_id)).unwrap_or(p.pitch);
+            if exact.round() != p.pitch {
+                exact = p.pitch;
+            }
+            widgets::slider(ui, k, rect, pitch_id, &mut exact, (0.0, 100.0), 0.25, 0);
+            ui.data_mut(|d| d.insert_temp(pitch_id, exact));
+            p.pitch = exact.round();
+        });
+        row(ui, k, "Birthday", None, |ui, rect| birthday(ui, k, rect, id, p));
+        few(ui, k, id, "Blood type", &profile::BLOOD_TYPES, &mut p.blood_type);
+        word_row(ui, k, id, "Club", &profile::CLUBS, true, &mut p.club);
+        section_end(ui, k);
+    }
+    let mut chips = |n: usize, title: &str, words: Words, has: &mut Vec<String>| {
+        if !section(ui, k, st, n, title) {
+            return;
+        }
+        // A search that finds the section's title shows all of it.
+        let query = searched(ui);
+        let query = if matches(ui, title, &query) { "" } else { &query };
+        if words::chips(ui, k, id.with(title), words, has, query) {
+            row_shown(ui);
+        }
+        section_end(ui, k);
+    };
+    let words = |list, own| Words { list, own };
+    chips(9, "Traits", words(&profile::TRAITS, true), &mut p.traits);
+    chips(10, "Likes", words(&profile::LIKES, true), &mut p.likes);
+    chips(12, "H traits", words(&profile::H_TRAITS, true), &mut p.h_traits);
+    chips(13, "Refuses", words(&profile::REFUSES, false), &mut p.refuses);
+    if section(ui, k, st, 14, "Weak point") {
+        few(ui, k, id, "Weakest at", &profile::WEAK_POINTS, &mut p.weak_point);
+        section_end(ui, k);
     }
 }
 
 /// The way back to the card's own profile, likes and traits.
 fn card_data(ui: &mut Ui, k: &Look, st: &mut State, p: &mut Profile, card: &Profile) {
     if section(ui, k, st, 11, "Card data") {
-        let from_card = Profile {
-            male: p.male,
-            ..card.clone()
-        };
-        let changed = from_card != *p;
+        let changed = card != p;
         let why = (!changed).then_some("No changes");
         row(ui, k, "Values", why, |ui, rect| {
             if crate::selector::button(ui, k, rect, "Reset to card values", false, changed) {
-                *p = from_card.clone();
+                *p = card.clone();
             }
         });
         section_end(ui, k);
     }
 }
 
-/// A property chosen from one of the game's lists, kept as its number.
-fn dropdown(ui: &mut Ui, k: &Look, id: Id, name: &str, list: &[&str], n: &mut i64) {
+/// A property that is a word of a long list, found by a search; `own`
+/// takes words the list does not have.
+fn word_row(ui: &mut Ui, k: &Look, id: Id, name: &str, list: &[Entry], own: bool, word: &mut String) {
     row(ui, k, name, None, |ui, rect| {
-        let (names, mut at) = profile::options(list, *n);
-        let before = at;
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        widgets::combo(ui, k, rect, id.with(name), &mut at, &names);
-        if at != before && at < list.len() {
-            *n = at as i64;
+        words::pick(ui, k, rect, id.with(name), Words { list, own }, word);
+    });
+}
+
+/// A property that is a word of a short list.
+fn few(ui: &mut Ui, k: &Look, id: Id, name: &str, list: &[Entry], word: &mut String) {
+    row(ui, k, name, None, |ui, rect| {
+        let names: Vec<&str> = std::iter::once(words::NOT_SET)
+            .chain(list.iter().map(|e| e.1))
+            .collect();
+        let at = list.iter().position(|e| e.0 == word.as_str()).map_or(0, |i| i + 1);
+        let mut chosen = at;
+        widgets::combo(ui, k, rect, id.with(name), &mut chosen, &names);
+        if chosen != at {
+            *word = chosen.checked_sub(1).map_or("", |i| list[i].0).to_owned();
         }
     });
 }
@@ -3532,7 +3488,7 @@ fn birthday(ui: &mut Ui, k: &Look, rect: Rect, id: Id, p: &mut Profile) {
     let split = (rect.left() + rect.width() * 0.6).round();
     let month_box = rect.with_max_x(split - 2.0);
     let day_box = rect.with_min_x(split + 2.0);
-    let months: Vec<&str> = std::iter::once("Not set").chain(profile::MONTHS).collect();
+    let months: Vec<&str> = std::iter::once(words::NOT_SET).chain(profile::MONTHS).collect();
     let mut month = usize::try_from(p.birth_month).ok().filter(|&m| m <= 12).unwrap_or(0);
     widgets::combo(ui, k, month_box, id.with("month"), &mut month, &months);
     if month as i64 != p.birth_month {
@@ -3549,100 +3505,6 @@ fn birthday(ui: &mut Ui, k: &Look, rect: Rect, id: Id, p: &mut Profile) {
     let mut day = (p.birth_day - 1) as usize;
     widgets::combo(ui, k, day_box, id.with("day"), &mut day, &days);
     p.birth_day = day as i64 + 1;
-}
-
-/// A list of check boxes: the game's, by key and name, and what the field
-/// at its end says while empty.
-struct Grid<'a> {
-    items: &'a [(&'a str, &'a str)],
-    /// What the field that adds one says while empty, or `None` for a
-    /// list that takes no additions.
-    hint: Option<&'a str>,
-}
-
-/// Check boxes in two columns: the game's items, ticked for the keys in
-/// `keys`, then the ones added for this character, marked with a star and
-/// with a button that takes them away, then a field that adds another.
-fn check_grid(ui: &mut Ui, k: &Look, id: Id, grid: Grid, keys: &mut Vec<String>, custom: &mut Vec<profile::Custom>) {
-    let t = &k.t;
-    let (pad, h) = (14.0, k.d.row + 4.0);
-    let width = ui.available_width();
-    // A search keeps the boxes whose names match, as it does with rows,
-    // and leaves out the field that adds one.
-    let query = searched(ui);
-    let found = |name: &str| query.is_empty() || name.to_lowercase().contains(&query);
-    let hint = grid.hint.filter(|_| query.is_empty());
-    let cells = grid.items.iter().filter(|(_, name)| found(name)).count()
-        + custom.iter().filter(|item| found(&item.name)).count()
-        + usize::from(hint.is_some());
-    if cells == 0 {
-        return;
-    }
-    row_shown(ui);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, cells.div_ceil(2) as f32 * h + 16.0), Sense::hover());
-    let column = ((width - 2.0 * pad) / 2.0).floor();
-    let cell = |i: usize| {
-        let top = rect.top() + 4.0 + (i / 2) as f32 * h + (h - k.field()) / 2.0;
-        let left = rect.left() + pad + (i % 2) as f32 * column;
-        Rect::from_min_size(Pos2::new(left, top), Vec2::new(column - 8.0, k.field()))
-    };
-    // The place of the next box that shows.
-    let mut at = 0;
-    for (key, name) in grid.items.iter().filter(|(_, name)| found(name)) {
-        let mut on = keys.iter().any(|k| k == key);
-        let was = on;
-        widgets::checkbox(ui, k, cell(at), id.with(key), &mut on, name);
-        at += 1;
-        if on != was {
-            Profile::set(keys, key, on);
-        }
-    }
-    // A check box's mark and the gap before its name.
-    let mark = 14.0 + 7.0;
-    let mut gone = None;
-    for (n, item) in custom.iter_mut().enumerate() {
-        if !found(&item.name) {
-            continue;
-        }
-        let place = cell(at);
-        at += 1;
-        let text = format!("{} *", item.name);
-        let room = place.width() - mark - 24.0;
-        let text_w = widgets::text_width(ui, &text, k.font()).ceil().min(room);
-        let boxed = place.with_max_x(place.left() + mark + text_w);
-        let clip = ui.painter().clip_rect();
-        ui.set_clip_rect(boxed.intersect(clip));
-        widgets::checkbox(ui, k, boxed, id.with(("custom", n)), &mut item.on, &text);
-        ui.set_clip_rect(clip);
-        let x = Rect::from_center_size(Pos2::new(boxed.right() + 12.0, place.center().y), Vec2::splat(18.0));
-        let resp = ui
-            .interact(x, id.with(("remove", n)), Sense::click())
-            .on_hover_text("Remove");
-        let color = if resp.hovered() {
-            ui.painter().rect_filled(x, k.radius(), t.hover);
-            t.text_bright
-        } else {
-            t.text_dim
-        };
-        widgets::glyph(ui.painter(), k, x.center(), icon::X, 11.0, color);
-        if resp.clicked() {
-            gone = Some(n);
-        }
-    }
-    if let Some(n) = gone {
-        custom.remove(n);
-    }
-    // The field that adds one; what it adds starts ticked.
-    let Some(hint) = hint else { return };
-    let field = cell(at);
-    let field_id = id.with("new");
-    if let Some(name) = widgets::text_field(ui, k, field, field_id, "", hint) {
-        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if profile::add_custom(custom, grid.items, &name, true) && enter {
-            // The field moves on to the next place, ready for another.
-            ui.memory_mut(|m| m.request_focus(field_id));
-        }
-    }
 }
 
 /// Buttons side by side in one box, each with whether it is one of the
