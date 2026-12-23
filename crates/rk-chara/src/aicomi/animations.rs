@@ -11,7 +11,7 @@ use super::lists::Mp;
 use crate::animations::{Entry, Library, Source};
 use crate::dan_look::{Cast, Part as CastPart};
 use anyhow::{bail, Result};
-use rk_unityfs::animation::AnimatorController;
+use rk_unityfs::animation::{crc32, AnimatorController};
 use rk_unityfs::class;
 use rk_vfs::Game;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -199,6 +199,8 @@ struct Position {
     name: String,
     mode: i32,
     parts: Vec<Part>,
+    /// Its table of sounds, empty for none.
+    sounds: String,
     /// Which of the females the male's height goes by
     /// (`AnimationListInfo.GetAdjustHeightFemale`).
     leads: usize,
@@ -257,8 +259,9 @@ fn positions(bytes: &[u8]) -> Result<Vec<Position>> {
         }
         r.take(1)?;
         r.i32()?;
+        // The camera's.
         r.string()?;
-        r.string()?;
+        p.sounds = r.string()?;
         r.i32()?;
         r.i32()?;
         // The turn the females are taken in, which the parts are already in.
@@ -270,6 +273,12 @@ fn positions(bytes: &[u8]) -> Result<Vec<Position>> {
         bail!("{} bytes are left after the positions", bytes.len() - r.i);
     }
     Ok(out)
+}
+
+/// The names of the H scenes' states by the hash their tables have of them.
+pub(super) fn states_by_hash() -> HashMap<u32, String> {
+    let named = STATES.iter().flat_map(|(s, _)| [(*s).to_owned(), format!("D_{s}")]);
+    named.map(|s| (crc32(s.as_bytes()), s)).collect()
 }
 
 /// The text assets of the bundles under a folder, by name, in the order of
@@ -326,9 +335,17 @@ pub fn add(game: &Game, install: Option<&super::Install>, library: &mut Library)
     library.entries.extend(entries);
 }
 
+/// What the list says of an H position besides who is in it.
+pub struct Listing {
+    /// Its number among those of its mode.
+    pub id: i32,
+    /// Its table of sounds, empty for none.
+    pub sounds: String,
+}
+
 /// Who takes part in each H position of AiComi's lists, by the controller
 /// of each part ([`Entry::position_controller`]).
-pub fn casts(game: &Game, install: Option<&super::Install>) -> Vec<Cast> {
+pub fn casts(game: &Game, install: Option<&super::Install>) -> Vec<(Cast, Listing)> {
     let mut listed = Listed::default();
     if let Some(install) = install {
         listed.read(&install.game, "");
@@ -353,25 +370,32 @@ pub fn casts(game: &Game, install: Option<&super::Install>) -> Vec<Cast> {
             p.parts[..females].rotate_left(p.leads % females.max(1));
             (p, counted.into_iter().map(|(.., c)| c).collect())
         })
-        .map(|(p, counted)| Cast {
-            counted,
-            // Told by Koikatsu's modes, which these add to.
-            mode: match p.mode {
-                3 => 10,
-                4 => 5,
-                5 => 7,
-                6 => 9,
-                7 => 11,
-                same => same,
-            },
-            parts: p
-                .parts
-                .into_iter()
-                .map(|o| CastPart {
-                    female: o.female(),
-                    controller: o.own[1].clone(),
-                })
-                .collect(),
+        .map(|(p, counted)| {
+            let listing = Listing {
+                id: p.id,
+                sounds: p.sounds.clone(),
+            };
+            let cast = Cast {
+                counted,
+                // Told by Koikatsu's modes, which these add to.
+                mode: match p.mode {
+                    3 => 10,
+                    4 => 5,
+                    5 => 7,
+                    6 => 9,
+                    7 => 11,
+                    same => same,
+                },
+                parts: p
+                    .parts
+                    .into_iter()
+                    .map(|o| CastPart {
+                        female: o.female(),
+                        controller: o.own[1].clone(),
+                    })
+                    .collect(),
+            };
+            (cast, listing)
         })
         .collect()
 }

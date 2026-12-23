@@ -32,6 +32,8 @@ Characters of different heights line up, whichever card they came from and howev
 
 Hands and feet that hold on to someone now stay on them, whatever body each has. In pairs and groups of three, hands that hung several centimetres away or sank in now rest where the animation means them to. Animations imported from now on carry this with them, so it works without the game installed; older ones find it while the game is there, or once they are imported again.
 
+AiComi's animations for several characters have their sound effects, each heard once for the whole group and from where it happens, and partners meet where the animation means them to, in any mix of characters and in groups of up to five.
+
 Posing with IK works on AiComi characters too.
 
 ### Names in Properties

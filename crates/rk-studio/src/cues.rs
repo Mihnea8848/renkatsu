@@ -38,6 +38,8 @@ pub struct Cues {
     /// The H positions' halves and lists, and the content they were read
     /// from.
     halves: Option<(PathBuf, Arc<Halves>)>,
+    /// `halves` has AiComi's as well.
+    aicomi: bool,
     lists: HashMap<String, Arc<CueList>>,
     /// The clips heard, decoded: the effects' and the voices'.
     pub(crate) clips: Clips,
@@ -112,6 +114,12 @@ pub(crate) struct Played {
 }
 
 impl Cues {
+    fn set_halves(&mut self, mods: PathBuf, game: &rk_vfs::Game) {
+        self.halves = Some((mods, Arc::new(Halves::read(game))));
+        self.aicomi = false;
+        self.lists.clear();
+    }
+
     /// The points, in passes, of the sounds a card's clip plays, and
     /// their names: none for a card whose clip has no sounds.
     pub fn card_points(&self, card: u32) -> Option<(&[f32], &[String])> {
@@ -133,6 +141,7 @@ struct Sounding {
     id: ObjectId,
     female: bool,
     position: (i32, i32),
+    controller: String,
     list: String,
     state: String,
     /// The points of a pass the stretch runs between, once the clip is
@@ -165,8 +174,7 @@ pub fn halves(st: &mut State) -> Option<Arc<Halves>> {
     let mods = st.project.mods_dir();
     if st.cues.halves.as_ref().is_none_or(|(at, _)| *at != mods) {
         let game = st.content()?;
-        st.cues.halves = Some((mods, Arc::new(Halves::read(&game))));
-        st.cues.lists.clear();
+        st.cues.set_halves(mods, &game);
     }
     st.cues.halves.as_ref().map(|(_, h)| h.clone())
 }
@@ -212,8 +220,22 @@ pub fn tick(st: &mut State) {
     };
     let mods = st.project.mods_dir();
     if st.cues.halves.as_ref().is_none_or(|(at, _)| *at != mods) {
-        st.cues.halves = Some((mods, Arc::new(Halves::read(&game))));
-        st.cues.lists.clear();
+        st.cues.set_halves(mods, &game);
+    }
+    if let (false, Some(live)) = (st.cues.aicomi, st.live.as_mut()) {
+        let cards = st.doc.scene().sequence.tracks.iter().flat_map(|t| &t.cards);
+        let mut known = st.cues.halves.as_ref().map(|(_, h)| h.clone()).unwrap_or_default();
+        let new = cards
+            .filter(|c| played(&c.clip))
+            .filter_map(|c| live.h_half(&st.project, &c.clip))
+            .any(|(controller, _)| known.of(&controller).is_none() && known.cast(&controller).is_none());
+        // A position Koikatsu does not have: AiComi's lists, which take a
+        // while to open the first time.
+        if new {
+            Arc::make_mut(&mut known).add_aicomi(&game);
+            st.cues.halves = st.cues.halves.take().map(|(at, _)| (at, known));
+            st.cues.aicomi = true;
+        }
     }
     let halves = st.cues.halves.as_ref().map(|(_, h)| h.clone()).unwrap_or_default();
     let now = st.clock;
@@ -315,6 +337,7 @@ pub fn tick(st: &mut State) {
                 id,
                 female: half.female,
                 position: half.position,
+                controller,
                 list: half.sounds.clone(),
                 state,
                 points,
@@ -326,9 +349,29 @@ pub fn tick(st: &mut State) {
             .map(|s| s.id)
             .filter(|id| crate::voices::settings(st, *id).sounds_off)
             .collect();
-        let drives = |s: &Sounding| s.female || !sounding.iter().any(|o| o.female && o.position == s.position);
-        let drivers: Vec<&Sounding> = sounding.iter().filter(|s| drives(s)).collect();
         let Some(live) = st.live.as_ref() else { return };
+        let root = |id: ObjectId| live.bone_position(id, None).unwrap_or_default();
+        // Of several females in one place the position's first sounds for
+        // them all.
+        let number = |s: &Sounding| {
+            let is = |n: &usize| {
+                halves
+                    .counted_of(&s.controller, true, *n)
+                    .is_some_and(|c| c.eq_ignore_ascii_case(&s.controller))
+            };
+            (0..4).find(is)
+        };
+        let leads = |o: &Sounding, s: &Sounding| {
+            number(o).zip(number(s)).is_some_and(|(o, s)| o < s) && root(o.id).distance(root(s.id)) < 0.5
+        };
+        let drives = |s: &Sounding| {
+            let mut females = sounding.iter().filter(|o| o.female && o.position == s.position);
+            match s.female {
+                true => !females.any(|o| leads(o, s)),
+                false => females.next().is_none(),
+            }
+        };
+        let drivers: Vec<&Sounding> = sounding.iter().filter(|s| drives(s)).collect();
         let cues = &mut st.cues;
         kept.clear();
         for d in &drivers {
@@ -338,31 +381,32 @@ pub fn tick(st: &mut State) {
             if muted.contains(&d.id) {
                 continue;
             }
-            // Her partner: the nearest male playing the same position.
-            let root = |id: ObjectId| live.bone_position(id, None).unwrap_or_default();
-            let partner = sounding
-                .iter()
-                .filter(|o| !o.female && o.position == d.position && o.id != d.id)
-                .min_by(|a, b| {
-                    let here = root(d.id);
-                    root(a.id).distance(here).total_cmp(&root(b.id).distance(here))
-                })
-                .map(|o| o.id);
-            let (male, female) = if d.female {
-                (partner, Some(d.id))
-            } else {
-                (Some(d.id), None)
+            // Who is meant: the nearest who plays that part of the position,
+            // the driver for its own.
+            let whose = |female: bool, n: usize| -> Option<ObjectId> {
+                let part = halves.counted_of(&d.controller, female, n);
+                let plays = |o: &&Sounding| match part {
+                    Some(part) => o.controller.eq_ignore_ascii_case(part),
+                    None => o.female == female && n == 0,
+                };
+                let here = root(d.id);
+                let away = |o: &Sounding| if o.id == d.id { -1.0 } else { root(o.id).distance(here) };
+                let same = sounding.iter().filter(|o| o.position == d.position);
+                same.filter(plays)
+                    .min_by(|a, b| away(a).total_cmp(&away(b)))
+                    .map(|o| o.id)
             };
             let driver = d.id;
             let place = |anchor: &Anchor| -> [f32; 3] {
                 let whose = match anchor.who {
-                    Who::Male => male,
-                    Who::Female => female,
+                    Who::Male(n) => whose(false, n),
+                    Who::Female(n) => whose(true, n),
                     Who::Map => return [0.0; 3],
                 };
+                let bone = |id| live.sound_position(id, &anchor.bone);
                 whose
-                    .and_then(|id| live.bone_position(id, Some(&anchor.bone)))
-                    .or_else(|| live.bone_position(driver, Some(&anchor.bone)))
+                    .and_then(bone)
+                    .or_else(|| bone(driver))
                     .or_else(|| live.bone_position(driver, None))
                     .unwrap_or_default()
                     .into()
@@ -373,6 +417,9 @@ pub fn tick(st: &mut State) {
                 clips: &mut cues.clips,
                 place,
                 tempo: d.tempo,
+                // The same each time the same stretch plays.
+                draw: old.to_bits().wrapping_mul(31).wrapping_add(point.to_bits()) >> 7,
+                shorts: whose(true, 0).is_some_and(|id| live.wears_shorts(id)),
                 problems: Vec::new(),
             };
             cues.player.cross(d.id, &d.list, &list, &d.state, old, point, &mut sink);

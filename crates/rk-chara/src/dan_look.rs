@@ -117,7 +117,8 @@ pub struct Aims {
 /// `IN_Loop` and keeps aiming.
 pub fn licks<'a>(states: impl IntoIterator<Item = (&'a str, &'a str)>) -> bool {
     let mut head = false;
-    for (state, bone) in states {
+    // AiComi has a position for a limp partner alone, who licks nothing.
+    for (state, bone) in states.into_iter().filter(|(s, _)| !s.starts_with("D_")) {
         if mode_of(bone) == Some(Mode::Oral) {
             if state.contains("IN") {
                 return false;
@@ -127,6 +128,22 @@ pub fn licks<'a>(states: impl IntoIterator<Item = (&'a str, &'a str)>) -> bool {
     }
     head
 }
+
+/// Whether a look-at file, given as states and bones, aims at her mouth in
+/// some state, and the states (lowercase) in which a licking position does.
+fn at_mouth(states: &[(String, String)]) -> (bool, Vec<String>) {
+    let head: Vec<String> = states
+        .iter()
+        .filter(|(_, bone)| mode_of(bone) == Some(Mode::Oral))
+        .map(|(state, _)| state.to_ascii_lowercase())
+        .collect();
+    let lick = licks(states.iter().map(|(s, b)| (s.as_str(), b.as_str())));
+    (!head.is_empty(), if lick { head } else { Vec::new() })
+}
+
+/// What AiComi's positions are numbered from in [`Half::position`], out of
+/// the way of Koikatsu's.
+const AICOMI_IDS: i32 = 1_000_000;
 
 /// The `AnimationInfo` columns read here: the position's id, the male's
 /// own controller and its look-at file (`HSceneProc.CreateAllAnimationList`).
@@ -296,10 +313,60 @@ impl Halves {
     /// lists take seconds to open the first time.
     pub fn read_all(game: &Game) -> Halves {
         let mut halves = Self::read(game);
-        for cast in crate::aicomi::animations::casts(game, crate::aicomi::shared().ok().as_deref()) {
-            halves.add_cast(cast, false);
-        }
+        halves.add_aicomi(game);
         halves
+    }
+
+    /// Adds AiComi's positions, as [`Halves::read_all`] has them.
+    pub fn add_aicomi(&mut self, game: &Game) {
+        let install = crate::aicomi::shared().ok();
+        let looks: HashMap<_, _> = crate::aicomi::aims::tables(game, install.as_deref())
+            .into_iter()
+            .map(|(male, looks)| {
+                let states: Vec<_> = looks.into_iter().map(|(state, bone, _)| (state, bone)).collect();
+                (male, at_mouth(&states))
+            })
+            .collect();
+        for (cast, listing) in crate::aicomi::animations::casts(game, install.as_deref()) {
+            let males = cast.parts.iter().filter(|p| !p.female);
+            let looks = males.filter_map(|p| looks.get(&p.controller.to_ascii_lowercase()));
+            let (oral, lick_states) = looks.max_by_key(|(oral, _)| *oral).cloned().unwrap_or_default();
+            let sounds = match listing.sounds.as_str() {
+                "" => String::new(),
+                name => format!("{}{name}", crate::aicomi::animations::PREFIX),
+            };
+            // The voice lists are Koikatsu's, which know it by their first
+            // position of the same kind.
+            let alike = |h: &&Half| {
+                let kind = (h.position.0, h.oral, h.lick_states.is_empty());
+                h.position.1 >= 0 && kind == (cast.mode, oral, lick_states.is_empty())
+            };
+            let like = self.halves.values().filter(alike).min_by_key(|h| h.position.1);
+            let (listed, voices) = like.map_or((-1, (-1, -1)), |h| (h.listed, h.voices));
+            for part in &cast.parts {
+                let half = || Half {
+                    female: part.female,
+                    position: (cast.mode, AICOMI_IDS + listing.id),
+                    sounds: sounds.clone(),
+                    listed,
+                    voices,
+                    oral,
+                    lick_states: lick_states.clone(),
+                };
+                self.halves
+                    .entry(part.controller.to_ascii_lowercase())
+                    .or_insert_with(half);
+            }
+            self.add_cast(cast, false);
+        }
+    }
+
+    /// The controller of the `n`th female or male of the position
+    /// `controller` is a part of, as the games' tables of sounds count them.
+    pub fn counted_of(&self, controller: &str, female: bool, n: usize) -> Option<&str> {
+        let cast = self.cast(controller)?;
+        let of_sex = |c: &&String| cast.parts.iter().any(|p| p.controller == **c && p.female == female);
+        cast.counted.iter().filter(of_sex).nth(n).map(String::as_str)
     }
 
     /// Notes who takes part in a position; one with a single part has
@@ -364,13 +431,7 @@ impl Halves {
                     let states: Vec<(String, String)> = rows(&table)
                         .filter_map(|row| Some((row.first()?.trim().to_owned(), row.get(2)?.trim().to_owned())))
                         .collect();
-                    let head: Vec<String> = states
-                        .iter()
-                        .filter(|(_, bone)| mode_of(bone) == Some(Mode::Oral))
-                        .map(|(state, _)| state.to_ascii_lowercase())
-                        .collect();
-                    let lick = licks(states.iter().map(|(s, b)| (s.as_str(), b.as_str())));
-                    (!head.is_empty(), if lick { head } else { Vec::new() })
+                    at_mouth(&states)
                 })
                 .clone()
         };
@@ -587,18 +648,43 @@ impl Aims {
             // Motion, female, look-at bone, top stick, ... (`Lookat_dan.LoadList`,
             // which takes the stick for a "1" only).
             let table = text(&file);
-            let states: HashMap<String, (String, bool)> = rows(&table)
+            let states = rows(&table)
                 .filter_map(|row| {
                     let stick = row.get(3).is_some_and(|c| c.trim() == "1");
                     Some((row.first()?.trim().to_owned(), (row.get(2)?.trim().to_owned(), stick)))
                 })
                 .collect();
-            if licks(states.iter().map(|(s, (b, _))| (s.as_str(), b.as_str()))) {
-                aims.licking.insert(file.clone());
-            }
-            aims.states.insert(file, states);
+            aims.add_file(file, states);
         }
         aims
+    }
+
+    fn add_file(&mut self, file: String, states: HashMap<String, (String, bool)>) {
+        if licks(states.iter().map(|(s, (b, _))| (s.as_str(), b.as_str()))) {
+            self.licking.insert(file.clone());
+        }
+        self.states.insert(file, states);
+    }
+
+    /// Adds AiComi's positions, whose lists take a while to open.
+    pub fn add_aicomi(&mut self, game: &Game) {
+        let install = crate::aicomi::shared().ok();
+        for (cast, _) in crate::aicomi::animations::casts(game, install.as_deref()) {
+            for part in cast.parts.into_iter().filter(|p| !p.female) {
+                self.files.entry(part.controller.to_ascii_lowercase()).or_default();
+            }
+        }
+        for (controller, table) in crate::aicomi::aims::tables(game, install.as_deref()) {
+            let file = format!("lookatpenis/{controller}");
+            let states = table.into_iter().map(|(state, bone, held)| (state, (bone, held)));
+            self.add_file(file.clone(), states.collect());
+            self.files.insert(controller, file);
+        }
+    }
+
+    /// Whether it knows the position a male's controller is of.
+    pub fn knows(&self, controller: &str) -> bool {
+        self.files.contains_key(&controller.to_ascii_lowercase())
     }
 
     /// Where the position whose male plays `controller` aims at `state`:
@@ -889,5 +975,38 @@ mod tests {
             Some(Some(Mode::Anal)),
             "{doggy:?}"
         );
+    }
+
+    #[test]
+    fn positions_of_aicomi_aim_and_sound() {
+        let (Ok(game), Ok(_)) = (Game::open_user(&[]), crate::aicomi::shared()) else {
+            eprintln!("skipped: no content");
+            return;
+        };
+        let halves = Halves::read_all(&game);
+        let mut aims = Aims::default();
+        aims.add_aicomi(&game);
+        assert_eq!(aims.aim("sou_m_00", "WLoop"), Some(Some(Mode::Vaginal)));
+        assert_eq!(aims.aim("hou_m_00", "WLoop"), Some(Some(Mode::Oral)));
+        // One without a table, and one that licks.
+        assert_eq!(aims.aim("aib_m_08", "WLoop"), Some(None));
+        assert_eq!(aims.aim("hou_m_12", "WLoop"), Some(None));
+        assert!(halves.of("hou_f_12").unwrap().licks_in("WLoop"));
+        // The limp partner's own position.
+        assert_eq!(aims.aim("hou_m_10", "D_WLoop"), Some(Some(Mode::Oral)));
+        let list = |controller: &str| {
+            let half = halves.of(controller).unwrap();
+            crate::sound_cues::CueList::read(&game, &half.sounds)
+        };
+        assert_eq!(list("sou_f_00").of_state("WLoop").count(), 1);
+        assert_eq!(
+            halves.of("sou_f_00").unwrap().position,
+            halves.of("sou_m_00").unwrap().position
+        );
+        // Its breathing is that of a Koikatsu position of the same kind.
+        let (hers, like) = (halves.of("hou_f_00").unwrap(), halves.of("khh_f_07").unwrap());
+        assert!(hers.listed >= 0 && hers.oral && like.oral, "{hers:?}");
+        assert_eq!(halves.counted_of("3p_m2f_f_00", false, 1), Some("3p_m2f_m2_00"));
+        assert_eq!(halves.counted_of("3p_m2f_m2_00", true, 0), Some("3p_m2f_f_00"));
     }
 }

@@ -6,6 +6,7 @@
 //! shipped. The card's values stay in AiComi's terms; the builder turns
 //! them into the same scene of nodes and renderers a Koikatsu card gives.
 
+pub(crate) mod aims;
 pub mod animations;
 mod bone_cloth;
 pub mod build;
@@ -23,6 +24,7 @@ pub mod profile;
 mod reach;
 pub mod rig;
 pub mod shape;
+pub(crate) mod sounds;
 mod spots;
 pub mod ties;
 mod wear;

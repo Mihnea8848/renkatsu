@@ -844,12 +844,9 @@ impl Actor {
         }
         // Where her mouth is as posed, before any lean, to measure the
         // stroke by.
-        let mouth = rk_chara::better_penetration::Mode::Oral.entry_bone();
-        self.bare_mouth = self
-            .chara
-            .scene
-            .find(self.chara.top, mouth)
-            .map(|n| self.chara.scene.world_of(n).w_axis.truncate());
+        let of = |mode: rk_chara::better_penetration::Mode| mode.entry(|n| self.chara.scene.find(self.chara.top, n));
+        self.bare_mouth =
+            of(rk_chara::better_penetration::Mode::Oral).map(|n| self.chara.scene.world_of(n).w_axis.truncate());
         for (slot, mode) in [
             rk_chara::better_penetration::Mode::Vaginal,
             rk_chara::better_penetration::Mode::Anal,
@@ -857,11 +854,7 @@ impl Actor {
         .into_iter()
         .enumerate()
         {
-            self.bare_holes[slot] = self
-                .chara
-                .scene
-                .find(self.chara.top, mode.entry_bone())
-                .map(|n| self.chara.scene.world_of(n).w_axis.truncate());
+            self.bare_holes[slot] = of(mode).map(|n| self.chara.scene.world_of(n).w_axis.truncate());
         }
         if let Some(by) = self.reach_at {
             self.reach_mouth(by, motion_on);
@@ -1904,7 +1897,7 @@ impl BodyAim {
             options,
             front: points.front.try_into().ok()?,
             back: points.back.try_into().ok()?,
-            up: world[*names.get(mode.entry_bone())?]
+            up: world[mode.entry(|n| names.get(n).copied())?]
                 .y_axis
                 .truncate()
                 .normalize_or_zero(),
@@ -2024,7 +2017,7 @@ impl Live {
                     .filter(|(i, _)| *i != at)
                     .filter_map(|(_, a)| {
                         let names = bp::bones_by_name(&a.chara.scene, a.chara.top);
-                        let bone = *names.get(mode.entry_bone())?;
+                        let bone = mode.entry(|n| names.get(n).copied())?;
                         Some((a.id, a.chara.scene.world_of(bone).w_axis.truncate()))
                     });
                 bp::nearest(tip, shaft.base_length, candidates)?
@@ -2112,7 +2105,7 @@ impl Live {
             }
             let names = bp::bones_by_name(&other.chara.scene, other.chara.top);
             for &mode in &modes {
-                if let Some(&bone) = names.get(mode.entry_bone()) {
+                if let Some(bone) = mode.entry(|n| names.get(n).copied()) {
                     places.push((other.id, mode, other.chara.scene.world_of(bone).w_axis.truncate()));
                 }
             }
@@ -2732,6 +2725,8 @@ pub struct Live {
     /// CharaStudio's list, which tells the position an animation file was
     /// taken from; the position of each file, once found.
     dan_aims: Option<std::sync::Arc<rk_chara::dan_look::Aims>>,
+    /// `dan_aims` has AiComi's as well.
+    aicomi_aims: bool,
     /// The main game BetterPenetration's settings for her body, from its
     /// config in the game folder, read with the H positions.
     body_options: rk_chara::body_collision::BodyOptions,
@@ -2849,6 +2844,7 @@ impl Live {
         Ok(Live {
             aims: Vec::new(),
             dan_aims: None,
+            aicomi_aims: false,
             body_options: Default::default(),
             h_library: None,
             whole_library: None,
@@ -3579,6 +3575,21 @@ impl Live {
         Some(scene.world_of(node).w_axis.truncate())
     }
 
+    /// Where a bone the games' tables of sounds name is, which call the
+    /// male's by Koikatsu's names.
+    pub fn sound_position(&self, id: ObjectId, bone: &str) -> Option<Vec3> {
+        self.bone_position(id, Some(bone)).or_else(|| {
+            let other = bone.replacen("cm_J_", "cf_j_", 1);
+            self.bone_position(id, Some(&other))
+        })
+    }
+
+    /// Whether a character has a pair of shorts on, not pulled down.
+    pub fn wears_shorts(&self, id: ObjectId) -> bool {
+        let actor = self.actors.iter().find(|a| a.id == id);
+        actor.is_some_and(|a| a.chara.clothes.kinds().is_kind(cs::SHORTS) && a.clothes[cs::SHORTS] == cs::ON)
+    }
+
     /// CharaStudio's list, which the H halves of older files are found in,
     /// read once.
     pub fn h_library(&mut self, game: &rk_vfs::Game) -> std::sync::Arc<rk_chara::animations::Library> {
@@ -3821,6 +3832,15 @@ impl Live {
                 Some(shown) => self.h_position_of(project, &shown.card.clip),
                 None => None,
             };
+            // A position of AiComi's, whose tables open with the first one.
+            if let (Some((controller, _)), Some(aims)) = (&position, &mut self.dan_aims) {
+                if !self.aicomi_aims && !aims.knows(controller) {
+                    if let Ok(game) = games.get(&mods) {
+                        std::sync::Arc::make_mut(aims).add_aicomi(game);
+                    }
+                    self.aicomi_aims = true;
+                }
+            }
             self.actors[i].h_position = position;
         }
         let held = std::mem::take(&mut self.aims);
@@ -5720,10 +5740,12 @@ fn finish_as_aicomi(fx: &mut StudioEffects, in_map: bool) {
 mod tests {
     use super::*;
 
-    /// Everyone of a position in one scene, and how far each hand and foot
-    /// that holds on to someone else is from its spot on them, in metres,
-    /// with their hands left alone and then as they play.
-    fn reached(home: &Path, cards: &[(String, Vec<u8>)], picks: &[crate::animations::Pick]) -> Option<Vec<[f32; 2]>> {
+    /// Everyone of a position in one scene, a few frames into it.
+    fn playing(
+        home: &Path,
+        cards: &[(String, Vec<u8>)],
+        picks: &[crate::animations::Pick],
+    ) -> Option<(crate::state::State, Live)> {
         let config = egui_wgpu::WgpuConfiguration::default();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let render_state = egui_wgpu::RenderState::create(&config, &instance, None, Default::default());
@@ -5787,6 +5809,12 @@ mod tests {
             frame(&mut live, Playback::Playing);
         }
         assert_eq!(live.actors.len(), ids.len(), "{:?}", live.failed);
+        Some((st, live))
+    }
+
+    /// How far each hand and foot is from what it holds, without the hold
+    /// and with it.
+    fn reached(st: &crate::state::State, live: &mut Live) -> Vec<[f32; 2]> {
         let far = |live: &Live| {
             let mut out = Vec::new();
             for who in 0..live.actors.len() {
@@ -5805,7 +5833,7 @@ mod tests {
             }
             out
         };
-        let after = far(&live);
+        let after = far(live);
         for actor in &mut live.actors {
             let mut held = actor.chara.held.take();
             if let Some(held) = &mut held {
@@ -5820,10 +5848,47 @@ mod tests {
             let phase = p.phase(shown.card, shown.seconds);
             actor.chara.pose_frame(Some((&p.bound, phase)), &[], None, &states);
         }
-        let before = far(&live);
-        live.release();
-        let _ = std::fs::remove_dir_all(home);
-        Some(before.into_iter().zip(after).map(|(b, a)| [b, a]).collect())
+        let before = far(live);
+        before.into_iter().zip(after).map(|(b, a)| [b, a]).collect()
+    }
+
+    /// By how much each male's line passes the place on his partner it is
+    /// for, as his animation has it and as it is aimed.
+    fn missed(live: &Live) -> Vec<[f32; 2]> {
+        let aimed = live.actors.iter().filter_map(|a| {
+            let (job, shaft) = (a.aim_job?, a.chara.shaft.as_ref()?);
+            let at = |n: usize| a.chara.scene.world_of(n).w_axis.truncate();
+            let root = at(shaft.points[0]);
+            let to = job.entry - root;
+            let past = |line: Vec3| (to - line * to.dot(line)).length();
+            let now = shaft.points[1..]
+                .iter()
+                .map(|&p| past((at(p) - root).normalize_or_zero()))
+                .fold(f32::INFINITY, f32::min);
+            Some([past(a.shaft_line?), now])
+        });
+        aimed.collect()
+    }
+
+    fn pick(
+        name: &str,
+        e: &rk_chara::animations::Entry,
+        halves: &rk_chara::dan_look::Halves,
+    ) -> crate::animations::Pick {
+        crate::animations::Pick {
+            name: name.to_owned(),
+            group: String::new(),
+            category: String::new(),
+            source: String::new(),
+            h: Some(true),
+            from: crate::animations::From::Installed {
+                bundle: e.bundle.clone(),
+                controller: e.controller.clone(),
+                state: e.state.clone(),
+                over: [e.override_bundle.clone(), e.override_controller.clone()],
+            },
+            half: halves.pairing(&e.position_controller()),
+        }
     }
 
     /// Hands reach a partner whose body the animation was not made for;
@@ -5861,20 +5926,7 @@ mod tests {
         let picks: Vec<_> = ["his", "hers"]
             .iter()
             .zip(&found)
-            .map(|(name, e)| crate::animations::Pick {
-                name: (*name).to_owned(),
-                group: String::new(),
-                category: String::new(),
-                source: String::new(),
-                h: Some(true),
-                from: crate::animations::From::Installed {
-                    bundle: e.bundle.clone(),
-                    controller: e.controller.clone(),
-                    state: e.state.clone(),
-                    over: [e.override_bundle.clone(), e.override_controller.clone()],
-                },
-                half: halves.pairing(&e.position_controller()),
-            })
+            .map(|(name, e)| pick(name, e, &halves))
             .collect();
         let card = |bundle: &str, name: &str| (name.to_owned(), install.text(bundle, name).unwrap().to_vec());
         let cards = [
@@ -5882,13 +5934,71 @@ mod tests {
             card("custom/presets_f_00.unity3d", "ill_Default_Female"),
         ];
         let home = std::env::temp_dir().join(format!("rk-hold-{}", std::process::id()));
-        let Some(far) = reached(&home, &cards, &picks) else {
+        let Some((st, mut live)) = playing(&home, &cards, &picks) else {
             return;
         };
-        eprintln!("{far:.3?}");
+        let missed = missed(&live);
+        let far = reached(&st, &mut live);
+        live.release();
+        let _ = std::fs::remove_dir_all(&home);
+        eprintln!("{far:.3?} {missed:.3?}");
+        assert!(missed.iter().all(|[_, aimed]| *aimed < 0.003), "{missed:.3?}");
         assert!(far.len() >= 2);
         assert!(far.iter().all(|[_, after]| *after < 0.01), "{far:.3?}");
         assert!(far.iter().any(|[before, _]| *before > 0.02), "{far:.3?}");
+    }
+
+    /// Three in one of AiComi's positions: he meets the first of them, and
+    /// its sounds play once for all; skipped without the games' content.
+    #[test]
+    fn a_group_meets_and_sounds_as_one() {
+        let (Ok(install), Ok(game)) = (rk_chara::aicomi::shared(), rk_vfs::Game::open_user(&[])) else {
+            eprintln!("no content here; skipped");
+            return;
+        };
+        let library = rk_chara::animations::Library::read(&game);
+        let halves = rk_chara::dan_look::Halves::read_all(&game);
+        let of = |part: &str| {
+            let mut all = library.entries.iter();
+            all.find(|e| e.h && e.state == "WLoop" && e.position_controller().eq_ignore_ascii_case(part))
+        };
+        let parts = ["3p_mf2_m_00", "3p_mf2_f1_00", "3p_mf2_f2_00"];
+        let picks: Vec<_> = parts
+            .iter()
+            .map(|part| pick(part, of(part).expect("listed"), &halves))
+            .collect();
+        let cards: Vec<_> = parts
+            .iter()
+            .map(|part| {
+                let (bundle, name) = match part.contains("_m_") {
+                    true => ("custom/presets_m_00.unity3d", "ill_Default_Male"),
+                    false => ("custom/presets_f_00.unity3d", "ill_Default_Female"),
+                };
+                ((*part).to_owned(), install.text(bundle, name).unwrap().to_vec())
+            })
+            .collect();
+        let home = std::env::temp_dir().join(format!("rk-group-{}", std::process::id()));
+        let Some((mut st, live)) = playing(&home, &cards, &picks) else {
+            return;
+        };
+        let missed = missed(&live);
+        assert!(missed.len() == 1 && missed[0][1] < 0.003, "{missed:.3?}");
+        st.audio = rk_audio::Engine::null();
+        st.live = Some(live);
+        st.playback = Playback::Playing;
+        let mut starts = Vec::new();
+        for frame in 0..90 {
+            st.clock = frame as f32 / 60.0;
+            let before = st.audio.active();
+            crate::cues::tick(&mut st);
+            starts.push(st.audio.active() - before);
+        }
+        assert!(starts.contains(&1), "{starts:?}");
+        assert!(starts.iter().all(|&n| n < 2), "{starts:?}");
+        if let Some(mut live) = st.live.take() {
+            live.release();
+        }
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// Males go by the height of the female their part names first, or of

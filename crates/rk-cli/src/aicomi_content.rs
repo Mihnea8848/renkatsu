@@ -216,14 +216,23 @@ impl Starter {
     /// Whether the package asks for the bundle at `path` (lower case).
     ///
     /// The clips lie in the folder of an animation's controllers, so the
-    /// lists and those folders are all an animation needs. The animations
-    /// of props (`h/animator/item`) are not listed and stay out.
+    /// lists and those folders are all an animation needs, with what an H
+    /// position holds on to, aims at and sounds like. The animations of
+    /// props (`h/animator/item`) are not listed and stay out.
     fn wants(self, path: &str) -> bool {
         let below = |folders: &[&str]| folders.iter().any(|f| path.starts_with(f));
         match self {
             Starter::Characters => false,
             Starter::Poses => below(&["custom/animation/", "custom/list/pose/", "ao/scr/", "ao/000_00/"]),
-            Starter::Scenes => below(&["h/animator/female/", "h/animator/male/", "h/list/animationinfo/info/"]),
+            Starter::Scenes => below(&[
+                "h/animator/female/",
+                "h/animator/male/",
+                "h/list/animationinfo/info/",
+                "h/list/ikinfo/",
+                "h/list/lookatpenis/",
+                "h/list/sound/se/",
+                "sound/data/000_01.unity3d",
+            ]),
         }
     }
 }

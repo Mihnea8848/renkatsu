@@ -2622,7 +2622,7 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
     // What the clothes states switch.
     let mut rig = crate::clothes_state::Rig::new(opts.outdoor_shoes);
     rig.add_body(&b.scene, &body);
-    rig.son = crate::clothes_state::Son::of_card(card);
+    rig.son = crate::clothes_state::Son::of_card(&card.status, card.param_int("exType").unwrap_or(0));
     if let Some(on) = opts.visible_son {
         rig.son.switched_on = on;
     }

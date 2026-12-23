@@ -375,18 +375,12 @@ pub struct Son {
 impl Son {
     /// Reads what the card says, for a character the scene has not
     /// switched itself.
-    pub fn of_card(card: &rk_card::Card) -> Son {
-        let flag = |key: &str| {
-            rk_card::map_get(&card.status, key)
-                .and_then(rk_card::Value::as_bool)
-                .unwrap_or(true)
-        };
+    pub fn of_card(status: &rk_card::Value, ex_type: i64) -> Son {
+        let flag = |key: &str| rk_card::map_get(status, key).and_then(rk_card::Value::as_bool);
         Son {
-            ex_type: card.param_int("exType").unwrap_or(0),
-            whatever_is_worn: rk_card::map_get(&card.status, "visibleSon")
-                .and_then(rk_card::Value::as_bool)
-                .unwrap_or(false),
-            switched_on: flag("visibleSonAlways"),
+            ex_type,
+            whatever_is_worn: flag("visibleSon").unwrap_or(false),
+            switched_on: flag("visibleSonAlways").unwrap_or(true),
         }
     }
 
@@ -592,7 +586,13 @@ impl Rig {
     /// Notes the body, whose material the top's mask cuts.
     pub fn add_body(&mut self, scene: &Scene, body: &Instance) {
         self.add_alpha(scene, body, &["o_body_a"]);
+        self.add_son(scene, body, Son::default());
+    }
+
+    /// Notes the part `son` decides about.
+    pub fn add_son(&mut self, scene: &Scene, body: &Instance, son: Son) {
         self.son_node = scene.find(body.root, "n_dankon");
+        self.son = son;
     }
 
     /// The renderers on the objects of these names, each the first of its

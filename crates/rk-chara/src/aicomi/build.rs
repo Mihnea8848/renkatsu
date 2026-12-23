@@ -166,7 +166,8 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     }
 
     // Hair and clothes of the outfit, rebound to every bone by name.
-    let mut strands = super::bone_cloth::Strands::new(&scene, &anim, card.sex() == 0);
+    let male = card.sex() == 0;
+    let mut strands = super::bone_cloth::Strands::new(&scene, &anim, male);
     let outfit = opts.outfit.unwrap_or_else(|| card.worn_outfit());
     let mut items = materials::Items {
         eyes,
@@ -175,6 +176,9 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     };
     // What the clothes states switch.
     let mut rig = crate::clothes_state::Rig::new(opts.outdoor_shoes);
+    if male {
+        rig.add_son(&scene, &body, crate::clothes_state::Son::of_card(&card.status, 0));
+    }
     let mut accessories = crate::accessories::Accessories::default();
     if let Some(coord) = card.coordinates.get(outfit) {
         let mut all: HashMap<String, usize> = bones.clone();
@@ -295,7 +299,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
         card.coordinates.get(outfit),
         &items,
     );
-    hide_unshown(&mut scene);
+    hide_unshown(&mut scene, male);
     // Every piece starts fully on, as Koikatsu's do.
     let dressed = [crate::clothes_state::ON; crate::clothes_state::KINDS];
     rig.add_masked(&scene);
@@ -328,6 +332,11 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     let shape = card.body_shape();
     let slider = |i: usize| shape.get(i).copied().unwrap_or(0.5);
     character.sliders = shape::common(&shape);
+    character.shaft = {
+        let (world, _) = character.scene.world();
+        let named = crate::better_penetration::bones_by_name(&character.scene, top);
+        crate::better_penetration::Shaft::find(&character.scene, &world, |n| named.get(n).copied())
+    };
     character.parameters = crate::motion::Parameters {
         height: slider(0),
         breast: slider(3),
@@ -368,11 +377,13 @@ fn fill_uvs(scene: &mut Scene) {
 /// condom, the mosaic, the silhouettes (layer 7, which the maker's camera
 /// does not draw) and the second set of teeth (`doubleTooth` off). The body's
 /// own tongue, the tears and the gag eyes are the face's to show.
-fn hide_unshown(scene: &mut Scene) {
-    const OFF: [&str; 6] = ["o_dan_f", "o_dankon", "o_gomu", "mnpa", "mnpb", "cf_O_canine"];
+fn hide_unshown(scene: &mut Scene, male: bool) {
+    const OFF: [&str; 6] = ["o_gomu", "mnpa", "mnpb", "cf_O_canine", "o_dan_f", "o_dankon"];
+    // A male's own are for the clothes states to show.
+    let off = &OFF[..if male { 4 } else { 6 }];
     for r in &mut scene.renderers {
         let own = matches!(r.part, Part::Body | Part::Head);
-        if own && (OFF.contains(&r.name.as_str()) || r.name.starts_with("n_")) {
+        if own && (off.contains(&r.name.as_str()) || r.name.starts_with("n_")) {
             r.enabled = false;
         }
     }

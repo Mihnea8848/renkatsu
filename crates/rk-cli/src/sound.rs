@@ -89,8 +89,8 @@ pub fn cues(animation: &str, seconds: f32, out: Option<&Path>) -> Result<()> {
     };
     // Without the characters, his bones a little to the left of hers.
     let place = |a: &rk_chara::sound_cues::Anchor| match a.who {
-        Who::Male => [-0.1, 0.8, 0.0],
-        Who::Female => [0.1, 0.8, 0.0],
+        Who::Male(_) => [-0.1, 0.8, 0.0],
+        Who::Female(_) => [0.1, 0.8, 0.0],
         Who::Map => [0.0; 3],
     };
     let rate = 48_000;
@@ -323,8 +323,8 @@ pub fn breath(
     };
     let head = [0.1, 1.0, 0.0];
     let place = |a: &rk_chara::sound_cues::Anchor| match a.who {
-        Who::Male => [-0.1, 0.8, 0.0],
-        Who::Female => [0.1, 0.8, 0.0],
+        Who::Male(_) => [-0.1, 0.8, 0.0],
+        Who::Female(_) => [0.1, 0.8, 0.0],
         Who::Map => [0.0; 3],
     };
     let mut engine = Engine::null();
@@ -350,6 +350,8 @@ pub fn breath(
             clips: &mut clips,
             place,
             tempo: 1.0,
+            draw: 0,
+            shorts: false,
             problems: Vec::new(),
         };
         // The stretches of time this frame plays, each on the card under
