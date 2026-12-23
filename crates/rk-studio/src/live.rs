@@ -2167,7 +2167,7 @@ impl Live {
             let feet = read.unwrap_or_default();
             if !feet.is_empty() && self.h_library.is_none() {
                 if let Ok(game) = games.get(mods) {
-                    self.h_library = Some(std::sync::Arc::new(rk_chara::animations::Library::read(game)));
+                    self.h_library = Some(std::sync::Arc::new(rk_chara::animations::Library::of_koikatsu(game)));
                 }
             }
             self.foot_jobs = Some(std::sync::Arc::new(feet));
@@ -2228,7 +2228,7 @@ impl Live {
         }
         if self.h_library.is_none() {
             let game = games.get(mods).ok()?;
-            self.h_library = Some(std::sync::Arc::new(rk_chara::animations::Library::read(game)));
+            self.h_library = Some(std::sync::Arc::new(rk_chara::animations::Library::of_koikatsu(game)));
         }
         let library = self.h_library.clone()?;
         let half = |group: &str, category: &str| {
@@ -3371,7 +3371,7 @@ impl Live {
     /// read once.
     pub fn h_library(&mut self, game: &rk_vfs::Game) -> std::sync::Arc<rk_chara::animations::Library> {
         self.h_library
-            .get_or_insert_with(|| std::sync::Arc::new(rk_chara::animations::Library::read(game)))
+            .get_or_insert_with(|| std::sync::Arc::new(rk_chara::animations::Library::of_koikatsu(game)))
             .clone()
     }
 
@@ -3587,7 +3587,7 @@ impl Live {
                 if let Ok(config) = rk_core::Config::load() {
                     self.body_options = rk_chara::body_collision::BodyOptions::of_game(&config.game_dir);
                 }
-                self.h_library = Some(std::sync::Arc::new(rk_chara::animations::Library::read(game)));
+                self.h_library = Some(std::sync::Arc::new(rk_chara::animations::Library::of_koikatsu(game)));
             }
         }
         self.pair_heights(scene, clock.time, project, games, &mods);

@@ -208,7 +208,7 @@ impl Assets {
         let bundle = Arc::new(bundle);
         let mut files = Vec::new();
         for n in bundle.nodes.iter().filter(|n| n.is_serialized()) {
-            let sf = SerializedFile::parse(bundle.read_node(n)?)?;
+            let sf = SerializedFile::open(&bundle, n)?;
             files.push(Arc::new(AssetFile {
                 cab: n.path.to_lowercase(),
                 vpath: vpath.to_string(),

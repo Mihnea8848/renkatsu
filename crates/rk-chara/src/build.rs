@@ -171,9 +171,8 @@ pub struct Character {
     pub neck: Option<crate::neck::NeckLook>,
     /// The bone chains of an AiComi character, settled after each pose.
     pub strands: Option<crate::aicomi::Strands>,
-    /// The bones an AiComi character's joints drive, for poses that do not
-    /// carry them.
-    pub helpers: Option<crate::aicomi::rig::Helpers>,
+    /// The bones the joints drive, for poses that do not carry them.
+    pub helpers: Option<crate::aicomi::rig::Driven>,
     helpers_set: bool,
     /// The mouth's sliders put on their defaults for some mouths.
     pub mouth_mask: Option<shape::MouthMask>,
@@ -3135,7 +3134,7 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
     Ok(Character {
         home: Home::Koikatsu,
         strands: None,
-        helpers: None,
+        helpers: crate::aicomi::rig::Driven::find(&b.scene, anim.root),
         helpers_set: false,
         gaze,
         neck,
@@ -3400,7 +3399,8 @@ impl Character {
             rig.solve(&mut self.scene, self.top, layer);
         }
         let foreign = |m: Option<(&crate::motion::Bound, f32)>| m.is_some_and(|(m, _)| m.needs_helpers());
-        let by_hand = !edits.is_empty() || ik.is_some();
+        let follow = self.helpers.as_ref().is_some_and(|h| h.follow_edits());
+        let by_hand = follow && (!edits.is_empty() || ik.is_some());
         self.helpers_set = by_hand || foreign(motion) || from.is_some_and(|f| foreign(f.motion));
         if let Some(helpers) = self.helpers.as_ref().filter(|_| self.helpers_set) {
             helpers.drive(&mut self.scene);

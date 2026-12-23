@@ -203,6 +203,13 @@ impl Bundle {
         Ok(out)
     }
 
+    /// Whether a part of the data can be read without unpacking much more.
+    pub(crate) fn in_small_blocks(&self) -> bool {
+        self.blocks
+            .iter()
+            .all(|b| b.compression == 0 || b.uncomp_size <= 1 << 20)
+    }
+
     /// The size of the bundle's data, uncompressed: every node lies in it.
     pub fn data_size(&self) -> u64 {
         self.blocks.last().map_or(0, |b| b.uncomp_off + b.uncomp_size as u64)

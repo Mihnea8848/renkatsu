@@ -1,20 +1,20 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! Koikatsu's animations on AiComi's skeleton.
+//! Koikatsu's animations on AiComi's skeleton, and AiComi's on Koikatsu's.
 //!
 //! The two skeletons share their joints but not the bones between them, so
 //! from the shoulders on a clip's paths lead nowhere, and AiComi's finger
 //! bones are half a turn round their Z axis against Koikatsu's. A clip of
-//! Koikatsu therefore plays on a stand-in with Koikatsu's joints
-//! ([`Retarget`]), whose turns are then carried over. Limbs keep AiComi's
-//! lengths; the hips are placed so that the hip joints stand as high over
-//! the ankles as in Koikatsu, by the length of the legs.
+//! the other game therefore plays on a stand-in with that game's joints
+//! ([`Retarget`]), whose turns are then carried over. Limbs keep the
+//! character's lengths; the hips are placed so that the hip joints stand as
+//! high over the ankles as in the clip's game, by the length of the legs.
 //!
 //! Elbows, knees, the twist along the limbs, shoulders, buttocks, the crease
 //! of the hips and what the skirt hangs from are helper bones that AiComi's
 //! own clips carry ready-made. Their rules ([`Helpers`]) were read from what those clips
-//! hold for each turn of the joints.
+//! hold for each turn of the joints. Koikatsu's are in `koikatsu_rig`.
 
 use crate::motion::Skeleton;
 use crate::scene::{Node, Scene, Trs};
@@ -56,6 +56,108 @@ const FINGERS: [(&str, [f32; 3], [f32; 2]); 5] = [
     ("little", [-0.046_74, -0.005_46, -0.022_43], [0.0285, 0.0155]),
 ];
 
+/// The same for AiComi, whose fingers run the other way along X.
+const AICOMI_JOINTS: [(&str, &str, [f32; 3]); 10] = [
+    ("cf_n_height", "cf_j_root", [0.0; 3]),
+    ("cf_j_hips", "cf_n_height", [0.0, 1.0785, 0.0]),
+    ("cf_j_spine01", "cf_j_hips", [0.0, -0.016_88, 0.0]),
+    ("cf_j_spine02", "cf_j_spine01", [0.0, 0.082_19, -0.001_86]),
+    ("cf_j_spine03", "cf_j_spine02", [0.0, 0.108_23, -0.014_69]),
+    ("cf_j_neck", "cf_j_spine03", [0.0, 0.139_46, -0.029_31]),
+    ("cf_j_head", "cf_j_neck", [0.0, 0.074_45, 0.0]),
+    ("cf_j_waist01", "cf_j_hips", [0.0, 0.004_85, 0.0]),
+    ("cf_j_waist02", "cf_j_waist01", [0.0, -0.067, -0.04]),
+    ("cf_j_shoulder", "cf_j_spine03", [-0.010_23, 0.100_76, -0.021_45]),
+];
+const AICOMI_LIMBS: [(&str, &str, [f32; 3]); 8] = [
+    ("cf_j_arm00", "cf_j_shoulder", [-0.100_05, 0.0, 0.0]),
+    ("cf_j_forearm01", "cf_j_arm00", [-0.2175, 0.0, 0.0]),
+    ("cf_j_hand", "cf_j_forearm01", [-0.2025, 0.0, 0.0]),
+    ("cf_s_hand_sub", "cf_j_hand", [0.0; 3]),
+    ("cf_j_thigh00", "cf_j_waist02", [-0.084_19, -0.039_58, 0.012_36]),
+    ("cf_j_leg01", "cf_j_thigh00", [0.0, -0.4513, 0.0]),
+    ("cf_j_leg03", "cf_j_leg01", [0.0, -0.4403, 0.0]),
+    ("cf_j_foot", "cf_j_leg03", [0.0, -0.045, 0.0]),
+];
+const AICOMI_FINGERS: [(&str, [f32; 3], [f32; 2]); 5] = [
+    ("thumb", [0.0093, -0.010_48, 0.009_98], [-0.0423, -0.0237]),
+    ("index", [-0.048_62, -0.003_61, 0.020_03], [-0.0284, -0.0215]),
+    ("middle", [-0.051_97, 0.001_23, 0.002_46], [-0.0323, -0.0223]),
+    ("ring", [-0.048_74, -0.001_67, -0.013_06], [-0.0291, -0.0221]),
+    ("little", [-0.041_22, -0.007_74, -0.024_49], [-0.0249, -0.0187]),
+];
+
+/// The games in the order the pairs of numbers here have them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Game {
+    Koikatsu = 0,
+    Aicomi = 1,
+}
+
+impl Game {
+    /// The game a skeleton is of, by what its shoulder hangs on.
+    pub fn of(scene: &Scene, root: usize) -> Option<Game> {
+        let shoulder = scene.find(root, "cf_j_shoulder_L")?;
+        match scene.nodes[scene.nodes[shoulder].parent?].name.as_str() {
+            "cf_j_spine03" => Some(Game::Aicomi),
+            "cf_d_shoulder_L" => Some(Game::Koikatsu),
+            _ => None,
+        }
+    }
+
+    pub fn other(self) -> Game {
+        match self {
+            Game::Koikatsu => Game::Aicomi,
+            Game::Aicomi => Game::Koikatsu,
+        }
+    }
+
+    /// Its joints and nothing else, below the node 0.
+    fn stand_in(self) -> Scene {
+        let (joints, limbs, fingers, hand) = match self {
+            Game::Koikatsu => (&JOINTS[..], &LIMBS, &FINGERS, "cf_s_hand"),
+            Game::Aicomi => (&AICOMI_JOINTS[..], &AICOMI_LIMBS, &AICOMI_FINGERS, "cf_s_hand_sub"),
+        };
+        let mut scene = Scene::default();
+        let top = scene.add_node("", None, Trs::default());
+        scene.add_node("cf_j_root", Some(top), Trs::default());
+        let mut add = |name: &str, parent: &str, pos: [f32; 3]| {
+            if scene.find(top, name).is_none() {
+                let parent = scene.find(top, parent);
+                let local = Trs {
+                    pos: pos.into(),
+                    ..Trs::default()
+                };
+                scene.add_node(name, parent, local);
+            }
+        };
+        let sided = |name: &str, side: &str| {
+            let paired = name.contains("shoulder") || limbs.iter().any(|(n, _, _)| *n == name);
+            if paired {
+                format!("{name}_{side}")
+            } else {
+                name.to_owned()
+            }
+        };
+        for (side, out) in [("L", 1.0), ("R", -1.0)] {
+            for &(name, parent, [x, y, z]) in joints.iter().chain(limbs) {
+                add(&sided(name, side), &sided(parent, side), [x * out, y, z]);
+            }
+            add(&format!("cf_j_toes_{side}"), &format!("cf_j_foot_{side}"), [0.0; 3]);
+            for &(finger, [x, y, z], bones) in fingers {
+                let mut parent = format!("{hand}_{side}");
+                for n in 1..=3 {
+                    let name = format!("cf_j_{finger}0{n}_{side}");
+                    let pos = if n == 1 { [x, y, z] } else { [-bones[n - 2], 0.0, 0.0] };
+                    add(&name, &parent, [pos[0] * out, pos[1], pos[2]]);
+                    parent = name;
+                }
+            }
+        }
+        scene
+    }
+}
+
 /// Where the middle between the hip joints is below `cf_j_waist02`.
 const HIP_JOINTS: [Vec3; 2] = [Vec3::new(0.0, -0.025, 0.0), Vec3::new(0.0, -0.039_58, 0.012_36)];
 /// Thigh, shin and ankle, and how high the ankle stands: Koikatsu's, then
@@ -73,14 +175,16 @@ struct Joint {
     turned: [bool; 2],
 }
 
-/// Koikatsu's joints as a stand-in, and the bones of an AiComi character
-/// they move.
+/// The other game's joints as a stand-in, and the bones of a character they
+/// move.
 #[derive(Debug, Clone)]
 pub struct Retarget {
+    /// The character's game.
+    game: Game,
     stand_in: Vec<Node>,
     skeleton: Skeleton,
     joints: Vec<Joint>,
-    /// The paths only Koikatsu's skeleton has, which tell its clips.
+    /// The paths only the stand-in has, which tell its game's clips.
     own: Vec<u32>,
     /// In the stand-in, then in the character: hips, `cf_j_waist01` and
     /// `cf_j_waist02`.
@@ -89,53 +193,12 @@ pub struct Retarget {
     reach: Option<super::reach::Reach>,
 }
 
-fn sided(name: &str, side: &str) -> String {
-    let paired = name.contains("shoulder") || LIMBS.iter().any(|(n, _, _)| *n == name);
-    if paired {
-        format!("{name}_{side}")
-    } else {
-        name.to_owned()
-    }
-}
-
 impl Retarget {
     /// For the character whose Animator is at `root`; none unless the
-    /// skeleton is AiComi's.
+    /// skeleton is one of the two games'.
     pub fn of(scene: &Scene, root: usize) -> Option<Retarget> {
-        // AiComi's shoulder hangs on the spine without a bone between.
-        let shoulder = scene.find(root, "cf_j_shoulder_L")?;
-        let above = scene.nodes[shoulder].parent?;
-        if scene.nodes[above].name != "cf_j_spine03" {
-            return None;
-        }
-        let mut stand_in = Scene::default();
-        let top = stand_in.add_node("", None, Trs::default());
-        stand_in.add_node("cf_j_root", Some(top), Trs::default());
-        let mut add = |name: &str, parent: &str, pos: [f32; 3]| {
-            if stand_in.find(top, name).is_none() {
-                let parent = stand_in.find(top, parent);
-                let local = Trs {
-                    pos: pos.into(),
-                    ..Trs::default()
-                };
-                stand_in.add_node(name, parent, local);
-            }
-        };
-        for (side, out) in [("L", 1.0), ("R", -1.0)] {
-            for (name, parent, [x, y, z]) in JOINTS.into_iter().chain(LIMBS) {
-                add(&sided(name, side), &sided(parent, side), [x * out, y, z]);
-            }
-            add(&format!("cf_j_toes_{side}"), &format!("cf_j_foot_{side}"), [0.0; 3]);
-            for (finger, [x, y, z], bones) in FINGERS {
-                let mut parent = format!("cf_s_hand_{side}");
-                for n in 1..=3 {
-                    let name = format!("cf_j_{finger}0{n}_{side}");
-                    let pos = if n == 1 { [x, y, z] } else { [-bones[n - 2], 0.0, 0.0] };
-                    add(&name, &parent, [pos[0] * out, pos[1], pos[2]]);
-                    parent = name;
-                }
-            }
-        }
+        let game = Game::of(scene, root)?;
+        let (stand_in, top) = (game.other().stand_in(), 0);
         let finger = |name: &str| FINGERS.iter().any(|(f, ..)| name.starts_with(&format!("cf_j_{f}0")));
         let mut joints = Vec::new();
         for (from, node) in stand_in.nodes.iter().enumerate() {
@@ -165,7 +228,8 @@ impl Retarget {
         let waist = [find(&stand_in, top)?, find(scene, root)?];
         let own = own_paths(&stand_in, top, &Skeleton::of(scene, root));
         Some(Retarget {
-            reach: super::reach::Reach::find(&stand_in, top, scene, root),
+            reach: super::reach::Reach::find(game, &stand_in, top, scene, root),
+            game,
             skeleton: Skeleton::of(&stand_in, top),
             stand_in: stand_in.nodes,
             joints,
@@ -174,7 +238,7 @@ impl Retarget {
         })
     }
 
-    /// Whether a clip that names these paths is Koikatsu's.
+    /// Whether a clip that names these paths is the other game's.
     pub fn tells(&self, mut paths: impl Iterator<Item = u32>) -> bool {
         paths.any(|p| self.own.contains(&p))
     }
@@ -225,9 +289,10 @@ impl Retarget {
         }
     }
 
-    /// Places the hips so that the feet stand as Koikatsu's do.
+    /// Places the hips so that the feet stand as in the clip's game.
     fn stand(&self, stand_in: &Scene, scene: &mut Scene) {
         let [theirs, ours] = self.waist;
+        let (from, to) = (self.game.other() as usize, self.game as usize);
         // The middle of the hip joints, from the hips.
         let below = |scene: &Scene, [hips, w1, w2]: [usize; 3], middle: Vec3| {
             let at = |n: usize, p: Vec3| {
@@ -237,11 +302,11 @@ impl Retarget {
             let hips = scene.nodes[hips].local;
             hips.rot * (hips.scale * at(w1, at(w2, middle)))
         };
-        let long = LEG[1] / LEG[0];
-        let theirs_at = stand_in.nodes[theirs[0]].local.pos + below(stand_in, theirs, HIP_JOINTS[0]);
+        let long = LEG[to] / LEG[from];
+        let theirs_at = stand_in.nodes[theirs[0]].local.pos + below(stand_in, theirs, HIP_JOINTS[from]);
         let mut at = theirs_at * long;
-        at.y = (theirs_at.y - ANKLE[0]) * long + ANKLE[1];
-        scene.nodes[ours[0]].local.pos = at - below(scene, ours, HIP_JOINTS[1]);
+        at.y = (theirs_at.y - ANKLE[from]) * long + ANKLE[to];
+        scene.nodes[ours[0]].local.pos = at - below(scene, ours, HIP_JOINTS[to]);
     }
 }
 
@@ -277,20 +342,20 @@ fn twist(q: Quat, axis: usize) -> Quat {
 }
 
 /// How far a turn goes round an axis, in degrees.
-fn degrees(q: Quat, axis: usize) -> f32 {
+pub(super) fn degrees(q: Quat, axis: usize) -> f32 {
     let t = twist(q, axis);
     (2.0 * t.to_array()[axis].atan2(t.w)).to_degrees()
 }
 
 /// A share of a turn round one axis, in degrees: the direction between the
 /// two ends', as the rig's constraints mix them.
-fn share(turn: f32, weight: f32) -> f32 {
+pub(super) fn share(turn: f32, weight: f32) -> f32 {
     let (sin, cos) = turn.to_radians().sin_cos();
     (weight * sin).atan2(1.0 - weight + weight * cos).to_degrees()
 }
 
 /// The value at `x` between keys sorted by `x`, held beyond the ends.
-fn keyed<const N: usize>(keys: &[(f32, [f32; N])], x: f32) -> [f32; N] {
+pub(super) fn keyed<const N: usize>(keys: &[(f32, [f32; N])], x: f32) -> [f32; N] {
     let after = keys.partition_point(|k| k.0 <= x);
     if after == 0 {
         return keys[0].1;
@@ -383,7 +448,7 @@ pub struct Helpers {
 }
 
 /// A place or turn as the other side has it.
-fn mirrored(right: bool, mut t: Trs) -> Trs {
+pub(super) fn mirrored(right: bool, mut t: Trs) -> Trs {
     if right {
         t.pos.x = -t.pos.x;
         t.rot.y = -t.rot.y;
@@ -455,6 +520,50 @@ impl Helpers {
             local.rot = rot;
             local.pos.y += lift / 1000.0;
             scene.nodes[*node].local = local;
+        }
+    }
+}
+
+/// The bones a character's joints drive, for animations that do not carry
+/// them.
+#[derive(Debug, Clone)]
+pub enum Driven {
+    Aicomi(Box<Helpers>),
+    Koikatsu(Box<super::koikatsu_rig::Helpers>),
+}
+
+impl Driven {
+    /// Finds them while they stand as the character's files have them.
+    pub fn find(scene: &Scene, root: usize) -> Option<Driven> {
+        match Game::of(scene, root)? {
+            Game::Aicomi => Helpers::find(scene, root).map(|h| Driven::Aicomi(Box::new(h))),
+            Game::Koikatsu => super::koikatsu_rig::Helpers::find(scene, root).map(|h| Driven::Koikatsu(Box::new(h))),
+        }
+    }
+
+    /// Whether edits by hand and IK move them too. Koikatsu leaves them as
+    /// the animation has them.
+    pub fn follow_edits(&self) -> bool {
+        matches!(self, Driven::Aicomi(_))
+    }
+
+    /// Puts the bones back as the files have them.
+    pub fn release(&self, scene: &mut Scene) {
+        match self {
+            Driven::Aicomi(helpers) => helpers.release(scene),
+            Driven::Koikatsu(helpers) => {
+                for (node, rest) in helpers.rests() {
+                    scene.nodes[*node].local = *rest;
+                }
+            }
+        }
+    }
+
+    /// Sets the bones for the pose the joints hold.
+    pub fn drive(&self, scene: &mut Scene) {
+        match self {
+            Driven::Aicomi(helpers) => helpers.drive(scene),
+            Driven::Koikatsu(helpers) => helpers.drive(scene),
         }
     }
 }
@@ -697,9 +806,38 @@ mod tests {
         let ours = hash(format!("{spine}/cf_j_shoulder_L"));
         assert!(retarget.tells([hash(spine.to_owned()), theirs].into_iter()));
         assert!(!retarget.tells([hash(spine.to_owned()), ours].into_iter()));
-        // Koikatsu's own skeleton needs no stand-in.
-        let theirs = retarget.stand_in();
-        assert!(Retarget::of(&theirs, 0).is_none());
+        // And the other way round on Koikatsu's own.
+        let retarget = Retarget::of(&retarget.stand_in(), 0).unwrap();
+        assert!(retarget.tells([hash(spine.to_owned()), ours].into_iter()));
+        assert!(!retarget.tells([hash(spine.to_owned()), theirs].into_iter()));
+    }
+
+    #[test]
+    fn a_pose_carried_there_and_back_is_the_same() {
+        let (mut koikatsu, mut aicomi) = (Game::Koikatsu.stand_in(), Game::Aicomi.stand_in());
+        let mut written = Vec::new();
+        for (i, node) in koikatsu.nodes.iter_mut().enumerate() {
+            // The hands hang free, or the arms would be bent anew.
+            if node.name.starts_with("cf_j_") {
+                let k = i as f32;
+                let turn = if node.name.contains("arm00") { 0.1 } else { 0.3 };
+                node.local.rot = Quat::from_euler(EulerRot::XYZ, turn * k.sin(), turn * k.cos(), 0.2 * (2.0 * k).sin());
+                written.push(i);
+            }
+        }
+        let hips = koikatsu.find(0, "cf_j_hips").unwrap();
+        koikatsu.nodes[hips].local.pos = Vec3::new(0.1, 0.9, -0.2);
+        let there = Retarget::of(&aicomi, 0).unwrap();
+        there.carry(&koikatsu, &written, &mut aicomi);
+        let moved = there.moved(&written);
+        let mut again = Game::Koikatsu.stand_in();
+        Retarget::of(&again, 0).unwrap().carry(&aicomi, &moved, &mut again);
+        for (a, b) in koikatsu.nodes.iter().zip(&again.nodes) {
+            let off = a.local.rot.angle_between(b.local.rot).to_degrees();
+            assert!(off < 0.1, "{}: {off} degrees", a.name);
+        }
+        let (a, b) = (koikatsu.nodes[hips].local.pos, again.nodes[hips].local.pos);
+        assert!(a.distance(b) < 1e-4, "{a} {b}");
     }
 
     #[test]

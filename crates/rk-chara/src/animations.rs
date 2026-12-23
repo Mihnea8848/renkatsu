@@ -46,6 +46,8 @@ pub enum Source {
     Package(String),
     /// A zipmod, by its name.
     Mod(String),
+    /// The user's AiComi install, or a package of its animations.
+    Aicomi,
 }
 
 impl Source {
@@ -55,6 +57,7 @@ impl Source {
             Source::Game => "Koikatsu",
             Source::Package(id) => id,
             Source::Mod(name) => name,
+            Source::Aicomi => "AiComi",
         }
     }
 }
@@ -549,13 +552,32 @@ impl Library {
     /// puts animations into the ones that exist, by the numbers its sheets
     /// give.
     pub fn read(game: &Game) -> Library {
-        Library::read_with(game, false)
+        let mut library = Library::koikatsu(game, false);
+        library.add_aicomi(game, crate::aicomi::shared().ok().as_deref());
+        library
+    }
+
+    /// As [`Library::read`], without AiComi's animations, which take
+    /// seconds to list the first time: for looking up Koikatsu's own.
+    pub fn of_koikatsu(game: &Game) -> Library {
+        Library::koikatsu(game, false)
     }
 
     /// As [`Library::read`]; with `missing`, animations whose bundle is
     /// not among the content are listed too, for looking at what a
     /// package lists by itself, without the game it adds to.
     pub fn read_with(game: &Game, missing: bool) -> Library {
+        let mut library = Library::koikatsu(game, missing);
+        library.add_aicomi(game, None);
+        library
+    }
+
+    fn add_aicomi(&mut self, game: &Game, install: Option<&crate::aicomi::Install>) {
+        crate::aicomi::animations::add(game, install, self);
+        self.entries.sort_by_key(|p| (p.group, p.category, p.number));
+    }
+
+    fn koikatsu(game: &Game, missing: bool) -> Library {
         let installed = |bundle: &str| missing || game.assets.index.bundles.contains_key(&rk_vfs::index::norm(bundle));
         let mut paths: Vec<&String> = game
             .assets
@@ -629,6 +651,14 @@ impl Library {
         }
         library.entries.sort_by_key(|p| (p.group, p.category, p.number));
         library
+    }
+
+    pub(crate) fn name_group(&mut self, group: i32, name: &str) {
+        self.groups.insert(group, name.to_owned());
+    }
+
+    pub(crate) fn name_category(&mut self, group: i32, category: i32, name: &str) {
+        self.categories.insert((group, category), name.to_owned());
     }
 
     /// The state the H scenes play `state` of `controller` under, which
@@ -939,7 +969,7 @@ fn al_h_states<'a>(
 
 /// A controller's states in its order, each with the names of the clips
 /// its blend trees play.
-fn base_states(game: &Game, bundle: &str, controller: &str) -> Option<States> {
+pub(crate) fn base_states(game: &Game, bundle: &str, controller: &str) -> Option<States> {
     let object = game
         .assets
         .find(bundle, controller, Some(class::ANIMATOR_CONTROLLER), None)?;
@@ -1543,6 +1573,11 @@ const WORDS: &[(&str, &str)] = &[
 /// names join parts with) is kept, with full width forms made plain. A
 /// name with a word that is not known stays as the game has it.
 pub fn english(name: &str) -> String {
+    english_with(&[], name)
+}
+
+/// As [`english`], with words that are looked for first.
+pub(crate) fn english_with(words: &[(&str, &str)], name: &str) -> String {
     let plain: String = name
         .chars()
         .map(|c| match c {
@@ -1556,7 +1591,7 @@ pub fn english(name: &str) -> String {
     // The last thing written was a translated word.
     let mut after_word = false;
     while !rest.is_empty() {
-        if let Some((word, english)) = WORDS.iter().find(|(w, _)| rest.starts_with(w)) {
+        if let Some((word, english)) = words.iter().chain(WORDS).find(|(w, _)| rest.starts_with(w)) {
             after_word = true;
             if !out.is_empty() && !out.ends_with(' ') {
                 out.push(' ');

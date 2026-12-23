@@ -34,6 +34,12 @@ pub struct Sweep {
     /// Only the head.
     #[arg(long)]
     head: bool,
+    /// The card's own outfit in these animations instead, by their states.
+    #[arg(long, value_delimiter = ',')]
+    states: Vec<String>,
+    /// How far into the animations, 0 to 1.
+    #[arg(long, default_value_t = 0.0)]
+    phase: f32,
 }
 
 /// The game a card comes from, opened when the first such card is met.
@@ -41,6 +47,31 @@ pub struct Sweep {
 struct Games {
     koikatsu: Option<rk_vfs::Game>,
     aicomi: Option<rk_chara::aicomi::Install>,
+    library: Option<rk_chara::animations::Library>,
+}
+
+/// Puts a dressed character in the first animation of the library with the
+/// state `state`.
+fn play(
+    games: (&rk_vfs::Game, &rk_chara::animations::Library),
+    mut chara: Character,
+    state: &str,
+    phase: f32,
+) -> Result<Character> {
+    let (game, library) = games;
+    let entry = library.entries.iter().find(|e| e.state == state);
+    let e = entry.with_context(|| format!("no animation has the state {state}"))?;
+    let motion = rk_chara::motion::load(game, &e.bundle, &e.controller, &e.state, e.over(), &chara.parameters)?;
+    let bound = motion.bind(&rk_chara::motion::Skeleton::of_any(&chara.scene, chara.animator));
+    let clothes = [rk_chara::clothes_state::ON; rk_chara::clothes_state::KINDS];
+    let options = rk_chara::BuildOptions::default();
+    chara.release_strands();
+    chara.settle_pose(options.settle_frames, options.frame_time, |c| {
+        c.animate(&bound, phase, &clothes)
+    });
+    chara.animate(&bound, phase, &clothes);
+    chara.settle_strands();
+    Ok(chara)
 }
 
 /// Puts a card's outfits together, a few at a time, and hands each on.
@@ -155,28 +186,49 @@ fn card(a: &Sweep, looks: &[Environment], games: &mut Games, renderer: &mut Rend
         renderer.clear_textures();
         Ok(())
     };
+    let koikatsu = !crate::aicomi::is_card(name.as_ref());
+    if (koikatsu || !a.states.is_empty()) && games.koikatsu.is_none() {
+        games.koikatsu = Some(rk_vfs::Game::open_user(&[])?);
+    }
+    if !a.states.is_empty() && games.library.is_none() {
+        games.library = games.koikatsu.as_ref().map(rk_chara::animations::Library::read);
+    }
+    let played = games.koikatsu.as_ref().zip(games.library.as_ref());
     if crate::aicomi::is_card(name.as_ref()) {
         if games.aicomi.is_none() {
             games.aicomi = Some(crate::aicomi::open()?);
         }
         let install = games.aicomi.as_ref().context("just opened")?;
         let card = install.card(name)?;
-        let count = card.coordinates.len();
+        let count = if a.states.is_empty() {
+            card.coordinates.len()
+        } else {
+            a.states.len()
+        };
         each_outfit(
             count,
-            |n| crate::aicomi::dressed(install, &card, Some(n)),
+            |n| match (a.states.get(n), played) {
+                (Some(state), Some(played)) => {
+                    play(played, crate::aicomi::dressed(install, &card, None)?, state, a.phase)
+                }
+                _ => crate::aicomi::dressed(install, &card, Some(n)),
+            },
             |n, chara| take(count, n, chara, &|c| crate::aicomi::unported(&c.scene)),
         )?;
     } else {
-        if games.koikatsu.is_none() {
-            games.koikatsu = Some(rk_vfs::Game::open_user(&[])?);
-        }
         let game = games.koikatsu.as_ref().context("just opened")?;
         let card = rk_card::Card::load(name)?;
-        let count = card.coordinates.len();
+        let count = if a.states.is_empty() {
+            card.coordinates.len()
+        } else {
+            a.states.len()
+        };
         each_outfit(
             count,
-            |outfit| standing(game, &card, outfit),
+            |n| match (a.states.get(n), played) {
+                (Some(state), Some(played)) => play(played, standing(game, &card, 0)?, state, a.phase),
+                _ => standing(game, &card, n),
+            },
             |n, chara| take(count, n, chara, &unported),
         )?;
     }

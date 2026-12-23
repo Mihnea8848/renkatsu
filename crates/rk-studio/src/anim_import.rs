@@ -257,7 +257,8 @@ pub fn source_rows(entries: &[Entry]) -> Vec<Node> {
     let rank = |source: &Source| match source {
         Source::Package(_) => 0,
         Source::Game => 1,
-        Source::Mod(_) => 2,
+        Source::Aicomi => 2,
+        Source::Mod(_) => 3,
     };
     sources.sort_by_key(|(source, name, _)| (rank(source), name.to_lowercase()));
     let mut rows = Vec::new();

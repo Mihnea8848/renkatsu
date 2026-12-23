@@ -14,6 +14,8 @@ AiComi character cards can be imported like Koikatsu ones. They are built from A
 
 Koikatsu's poses and animations play on AiComi characters, arms and fingers included, and their skirts follow the legs. AiComi's arms are shorter and its knees are shaped differently, so a hand that rests on a knee, the lap, the head or the other arm is brought to the same spot and lies on the skin.
 
+AiComi's own poses and animations are in the import window too, with English names: the maker's poses, everyday life, talking and the scenes. They play on AiComi characters as in the game, and on Koikatsu characters as well, so both kinds can share any pose.
+
 ### Smaller downloads
 
 Packages are packed as small as they can be: every file with xz at its highest setting, side by side, so a package unpacks on all cores. Unity bundles travel with their data stored plain, which packs several times smaller than the LZ4 the games ship them in, and are installed in LZ4HC blocks, which stay small on disk and load fast; each bundle is checked to hold the same objects in both forms. A package in parts is read in place, without joining the parts first. Older packages still install. Renkatsu's downloads now also carry AiComi's base-game character content, ready for AiComi cards; together with Koikatsu's it is 1.3 GB packed and 2.3 GB unpacked, and the installers unpack it.

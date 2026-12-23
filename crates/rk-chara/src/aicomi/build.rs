@@ -283,10 +283,18 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     bones.retain(|_, n| skeleton.contains(n));
     let mut character = Character::from_parts(scene, top, anim.root, bones, warnings);
     character.home = crate::build::Home::Aicomi;
+    // `BodyShapeIdx`: Height and BustSize.
+    let shape = card.body_shape();
+    let slider = |i: usize| shape.get(i).copied().unwrap_or(0.5);
+    character.parameters = crate::motion::Parameters {
+        height: slider(0),
+        breast: slider(3),
+        options: None,
+    };
     character.face = Some(face);
     character.gaze = gaze;
     character.strands = Some(strands);
-    character.helpers = super::rig::Helpers::find(&character.scene, anim.root);
+    character.helpers = super::rig::Driven::find(&character.scene, anim.root);
     // The neck's script turns the neck and head after the animation.
     character.neck = anim
         .scripts

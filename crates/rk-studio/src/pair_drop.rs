@@ -140,7 +140,7 @@ fn copy_partner(st: &mut State, rel: &str) -> Option<String> {
     let game = st.content()?;
     let library = match st.live.as_mut() {
         Some(live) => live.h_library(&game),
-        None => std::sync::Arc::new(rk_chara::animations::Library::read(&game)),
+        None => std::sync::Arc::new(rk_chara::animations::Library::of_koikatsu(&game)),
     };
     let entry = library.entries.iter().find(|e| {
         e.h && e.state == meta.state

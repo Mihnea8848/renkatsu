@@ -168,6 +168,10 @@ impl Stored {
         state: &str,
         over: crate::motion::Override,
     ) -> Result<Stored> {
+        let instead = crate::motion::replacements(game, over)?;
+        let listed = bundle;
+        let place = crate::aicomi::animations::place(game, bundle)?;
+        let (game, bundle) = (place.game(), place.bundle());
         let object = game
             .assets
             .find(bundle, controller, Some(class::ANIMATOR_CONTROLLER), None)
@@ -178,7 +182,6 @@ impl Stored {
             .with_context(|| format!("controller {controller} has no state {state}"))?
             .clone();
         let indices = found.clip_indices();
-        let instead = crate::motion::replacements(game, over)?;
         let mut clips = Vec::with_capacity(indices.len());
         for &index in &indices {
             let pointer = *read
@@ -196,7 +199,7 @@ impl Stored {
         Ok(Stored::new(
             Meta {
                 name: state.to_owned(),
-                bundle: bundle.to_owned(),
+                bundle: listed.to_owned(),
                 controller: controller.to_owned(),
                 state: state.to_owned(),
                 ..Default::default()

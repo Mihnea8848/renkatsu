@@ -32,7 +32,7 @@ use std::sync::Arc;
 #[derive(Debug, Clone, Default)]
 pub struct Skeleton {
     by_hash: HashMap<u32, usize>,
-    /// On AiComi's skeleton, the way Koikatsu's clips take.
+    /// The way the other game's clips take.
     retarget: Option<Arc<Retarget>>,
 }
 
@@ -45,8 +45,8 @@ impl Skeleton {
         }
     }
 
-    /// As [`Skeleton::of`], and a clip of Koikatsu plays on AiComi's
-    /// skeleton too.
+    /// As [`Skeleton::of`], and clips of Koikatsu play on AiComi's skeleton
+    /// and the other way round.
     pub fn of_any(scene: &Scene, root: usize) -> Skeleton {
         Skeleton {
             retarget: Retarget::of(scene, root).map(Arc::new),
@@ -263,8 +263,8 @@ pub struct Bound {
     clips: Vec<BoundClip>,
     /// Curves whose bone the skeleton does not have.
     pub unbound: usize,
-    /// The clips are Koikatsu's and the skeleton AiComi's: they write to
-    /// the stand-in.
+    /// The clips are not of the skeleton's game: they write to the
+    /// stand-in.
     retarget: Option<Arc<Retarget>>,
 }
 
@@ -274,8 +274,7 @@ impl Bound {
         self.clips.iter().map(|c| c.tracks.len()).max().unwrap_or(0)
     }
 
-    /// Whether the motion moves AiComi's joints but not the bones they
-    /// drive.
+    /// Whether the motion moves the joints but not the bones they drive.
     pub fn needs_helpers(&self) -> bool {
         self.retarget.is_some()
     }
@@ -448,7 +447,8 @@ impl Parameters {
         }
         match name {
             "height" => Some(self.height),
-            "Breast" => Some(self.breast),
+            // AiComi's controllers write it small.
+            "Breast" | "breast" => Some(self.breast),
             _ => None,
         }
     }
@@ -548,6 +548,8 @@ pub(crate) fn stack<T>(layers: impl IntoIterator<Item = Vec<(String, T)>>) -> BT
 pub(crate) fn replacements(game: &Game, over: Override) -> Result<BTreeMap<String, ObjRef>> {
     let mut read = Vec::new();
     for (bundle, controller) in layers(over) {
+        let place = crate::aicomi::animations::place(game, bundle)?;
+        let (game, bundle) = (place.game(), place.bundle());
         let object = game
             .assets
             .find(bundle, controller, Some(class::ANIMATOR_CONTROLLER), None)
@@ -578,12 +580,14 @@ pub fn load(
     over: Override,
     parameters: &Parameters,
 ) -> Result<Motion> {
+    let instead = replacements(game, over)?;
+    let place = crate::aicomi::animations::place(game, bundle)?;
+    let (game, bundle) = (place.game(), place.bundle());
     let object = game
         .assets
         .find(bundle, controller, Some(class::ANIMATOR_CONTROLLER), None)
         .with_context(|| format!("no animator controller {controller} in {bundle}"))?;
     let read = AnimatorController::read(&object.read()?)?;
-    let instead = replacements(game, over)?;
     resolve(&read, state, parameters, &mut |index| {
         let pointer = *read
             .clips

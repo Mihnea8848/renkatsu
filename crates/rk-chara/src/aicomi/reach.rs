@@ -1,15 +1,16 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! Hands that rest where Koikatsu's do.
+//! Hands that rest where they do in the game a clip was made for.
 //!
 //! AiComi's arms are a sixth shorter than Koikatsu's, so with the same turns
-//! a hand on the knee stops short of it. Where Koikatsu's hand lies on the
-//! body, the floor or the other arm, the arm is bent anew to bring AiComi's
-//! hand to the same spot; a hand in the air keeps the turns of the clip. A
+//! a hand on the knee stops short of it, or goes through it the other way
+//! round. Where the clip's hand lies on the body, the floor or the other
+//! arm, the arm is bent anew to bring the character's hand to the same spot; a hand in the air keeps the turns of the clip. A
 //! spot too far away is taken as far along the limb as the arm reaches.
 
 use super::flesh::*;
+use super::rig::Game;
 use crate::scene::Scene;
 use glam::{Mat3, Mat4, Quat, Vec3};
 use std::f32::consts::TAU;
@@ -196,6 +197,9 @@ impl Part {
 /// The arms and what their hands may rest on.
 #[derive(Debug, Clone)]
 pub struct Reach {
+    /// The clip's game, then the character's, as the pairs of numbers have
+    /// them.
+    games: [usize; 2],
     /// The bone the floor is level with, in the stand-in and the character.
     floor: [usize; 2],
     theirs: [[usize; 5]; 2],
@@ -278,7 +282,7 @@ fn bend(elbow: Vec3, wrist: Vec3, want: Vec3, hinge: Vec3) -> Option<[Quat; 2]> 
 }
 
 impl Reach {
-    pub fn find(stand_in: &Scene, top: usize, scene: &Scene, root: usize) -> Option<Reach> {
+    pub fn find(game: Game, stand_in: &Scene, top: usize, scene: &Scene, root: usize) -> Option<Reach> {
         let line = |p: &Part| {
             let ends = |scene: &Scene, root: usize| Some([scene.find(root, p.ends[0])?, scene.find(root, p.ends[1])?]);
             Some(Line {
@@ -309,6 +313,7 @@ impl Reach {
         };
         let lines = |parts: &[Part]| parts.iter().map(line).collect::<Option<Vec<_>>>();
         Some(Reach {
+            games: [game.other() as usize, game as usize],
             floor: [stand_in.find(top, "cf_n_height")?, scene.find(root, "cf_n_height")?],
             theirs: arm(stand_in, top)?,
             ours: arm(scene, root)?,
@@ -337,17 +342,18 @@ impl Reach {
             most = most.max(weight);
         };
         let size = bodies.size;
+        let [from_game, to_game] = self.games;
         for l in self.body.iter().chain(&self.arms[side]) {
             let [a, b] = l.theirs.map(|n| bodies.theirs(n));
             let bent = bodies.bent(l);
-            let line = (b - a) * l.part.end(0, bent);
+            let line = (b - a) * l.part.end(from_game, bent);
             // The same share of the way is the same place on both bodies.
             let s = ((point.theirs - a).dot(line) / line.length_squared()).clamp(0.0, 1.0);
             let off = point.theirs - a - line * s;
             let bone = bodies.base[0] * bodies.stand_in.world_of(l.theirs[0]);
             let sides = sides(&bone, line, off, l.outer);
             // From skin to skin, which is what carries over.
-            let clear = off.length() / size[0] - l.part.skin(0, s, &sides, bent);
+            let clear = off.length() / size[0] - l.part.skin(from_game, s, &sides, bent);
             // In a folded knee, thigh and calf cover each other.
             let behind: f32 = sides[3..6].iter().sum();
             let to_knee = (s - l.part.knee as f32).abs();
@@ -355,10 +361,10 @@ impl Reach {
             let weight = hold(clear - point.deep) * (1.0 - covered);
             if weight > 0.0 {
                 let [a, b] = l.ours.map(|n| bodies.ours(n));
-                let line = (b - a) * l.part.end(1, bent);
+                let line = (b - a) * l.part.end(to_game, bent);
                 let clear = if l.part.solid { clear.max(point.deep) } else { clear };
                 let away = off.normalize_or(Vec3::Y);
-                let from = |s: f32| a + away * (l.part.skin(1, s, &sides, bent) + clear) * size[1];
+                let from = |s: f32| a + away * (l.part.skin(to_game, s, &sides, bent) + clear) * size[1];
                 // The flesh is another where the arm ends.
                 let near = within(from(s), line, s, point.shoulder, point.length);
                 let near = within(from(near), line, s, point.shoulder, point.length);
@@ -397,13 +403,14 @@ impl Reach {
                 let theirs = self.theirs[side].map(|n| (base[0] * stand_in.world_of(n)).w_axis.truncate());
                 let [shoulder, elbow, wrist, palm, finger] = start[side].map(|m| m.w_axis.truncate());
                 let bodies = Bodies {
+                    game: self.games[1],
                     base,
                     stand_in,
                     scene,
                     // Thickness goes with the body's size.
                     size: [
-                        theirs[1].distance(theirs[0]) / UPPER_ARM[0],
-                        elbow.distance(shoulder) / UPPER_ARM[1],
+                        theirs[1].distance(theirs[0]) / UPPER_ARM[self.games[0]],
+                        elbow.distance(shoulder) / UPPER_ARM[self.games[1]],
                     ],
                 };
                 let size = bodies.size[1];
@@ -455,6 +462,8 @@ impl Reach {
 /// Both characters, for the places of their bones in the space of the bone
 /// the floor is level with.
 struct Bodies<'a> {
+    /// The character's.
+    game: usize,
     base: [Mat4; 2],
     stand_in: &'a Scene,
     scene: &'a Scene,
@@ -482,9 +491,10 @@ impl Bodies<'_> {
             let bent = self.bent(l);
             Solid {
                 l,
+                game: self.game,
                 bone: self.base[1] * self.scene.world_of(l.ours[0]),
                 from,
-                line: (self.ours(l.ours[1]) - from) * l.part.end(1, bent),
+                line: (self.ours(l.ours[1]) - from) * l.part.end(self.game, bent),
                 bent,
                 size: self.size[1],
             }
@@ -496,6 +506,7 @@ impl Bodies<'_> {
 /// A part of the character's body that a hand stays out of.
 struct Solid<'l> {
     l: &'l Line,
+    game: usize,
     bone: Mat4,
     from: Vec3,
     line: Vec3,
@@ -509,7 +520,7 @@ fn outside(solids: &[Solid], mut point: Vec3, deep: f32) -> Vec3 {
         let t = ((point - s.from).dot(s.line) / s.line.length_squared()).clamp(0.0, 1.0);
         let off = point - s.from - s.line * t;
         let sides = sides(&s.bone, s.line, off, s.l.outer);
-        let least = (s.l.part.skin(1, t, &sides, s.bent) + deep) * s.size;
+        let least = (s.l.part.skin(s.game, t, &sides, s.bent) + deep) * s.size;
         let short = least - off.length();
         if short > 0.0 {
             // Near the bone, no side is the nearest one.
@@ -623,6 +634,7 @@ mod tests {
         };
         Solid {
             l: &LINE,
+            game: 1,
             bone: Mat4::IDENTITY,
             from: Vec3::ZERO,
             line: Vec3::new(0.0, -0.4, 0.0),

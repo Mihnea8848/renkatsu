@@ -65,13 +65,25 @@ pub struct ListData {
     pub rows: Vec<Vec<String>>,
 }
 
-struct Mp<'a> {
-    b: &'a [u8],
-    i: usize,
+pub(super) struct Mp<'a> {
+    pub(super) b: &'a [u8],
+    pub(super) i: usize,
 }
 
 impl Mp<'_> {
-    fn take(&mut self, n: usize) -> Result<&[u8]> {
+    /// The start of an object of `n` members.
+    pub(super) fn members(&mut self, n: u8) -> Result<()> {
+        let found = self.take(1)?[0];
+        if found != n {
+            bail!("an object of {found} members, not {n}");
+        }
+        Ok(())
+    }
+    pub(super) fn ints(&mut self) -> Result<Vec<i32>> {
+        let n = self.i32()?;
+        (0..n.max(0)).map(|_| self.i32()).collect()
+    }
+    pub(super) fn take(&mut self, n: usize) -> Result<&[u8]> {
         let s = self
             .b
             .get(self.i..self.i + n)
@@ -79,12 +91,12 @@ impl Mp<'_> {
         self.i += n;
         Ok(s)
     }
-    fn i32(&mut self) -> Result<i32> {
+    pub(super) fn i32(&mut self) -> Result<i32> {
         Ok(i32::from_le_bytes(self.take(4)?.try_into()?))
     }
     /// MemoryPack string: -1 null, 0 empty, `~n` then the UTF-16 length
     /// and `n` UTF-8 bytes, or a positive UTF-16 length and its units.
-    fn string(&mut self) -> Result<String> {
+    pub(super) fn string(&mut self) -> Result<String> {
         let h = self.i32()?;
         if h == -1 || h == 0 {
             return Ok(String::new());
