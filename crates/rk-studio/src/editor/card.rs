@@ -134,6 +134,7 @@ pub fn offered_kind(offered: &Offered, given: &[Given]) -> (&'static str, &'stat
         Offered::Parameter => (icon::SLIDERS_HORIZONTAL, "Parameter", Token::Parameter),
         Offered::Attribute => (icon::SMILEY, "Look", Token::Image),
         Offered::Scene => (Held::Scene.glyph(), "Scene", Token::Image),
+        Offered::Picture => (icon::IMAGE, "Picture", Token::Image),
         Offered::Sound => (icon::MUSIC_NOTE, "Sound", Token::Sound),
         Offered::Pose => (Held::Pose.glyph(), "Pose", Token::String),
         Offered::Animation => (Held::Animation.glyph(), "Animation", Token::String),
@@ -158,6 +159,7 @@ pub fn offered(st: &mut State, item: &Item) -> Option<Card> {
             scene(st, &rel)
         }
         Offered::Sound => sound(st, &item.name)?,
+        Offered::Picture => picture(st, &item.name)?,
         Offered::Card => Card {
             code: item.name.clone(),
             inside: Inside::Python,
@@ -238,6 +240,16 @@ fn from_given(given: &Given) -> Card {
 /// A name the scripts give, and the character it is.
 fn with_picture(st: &State, found: &Given) -> Card {
     let mut card = from_given(found);
+    if found.gives == Gives::Image {
+        let mut files = found
+            .code
+            .split(['"', '\''])
+            .filter(|f| rk_script::lint::is_picture_file(f));
+        if let Some(shown) = files.next().and_then(|f| picture(st, f)) {
+            (card.about, card.picture, card.person) = (shown.about, shown.picture, shown.person);
+        }
+        return card;
+    }
     let tag = quoted(&found.code, "image").unwrap_or(&found.name);
     let given = &st.story.checked.given;
     let Some(actor) = given.iter().find(|g| g.gives == Gives::Actor && g.name == tag) else {
@@ -335,9 +347,13 @@ pub fn card(st: &mut State, text: &str, at: usize) -> Option<(Range<usize>, Card
         About::Statement => with_picture(st, given(&topic.name, &[Gives::Statement])?),
         About::Label => from_given(given(&topic.name, &[Gives::Label])?),
         About::Sound => sound(st, &topic.name)?,
+        About::Picture => picture(st, &topic.name)?,
         About::Scene => match crate::story::scene_names(&st.project).remove(&topic.name) {
             Some(rel) => scene(st, &rel),
-            None => from_given(given(&topic.name, &[Gives::Image])?),
+            None => match given(&topic.name, &[Gives::Image]) {
+                Some(found) => with_picture(st, found),
+                None => picture(st, &topic.name)?,
+            },
         },
         About::Name => {
             if let Some(card) = local(st, &rel, text, at) {
@@ -369,7 +385,7 @@ pub fn card(st: &mut State, text: &str, at: usize) -> Option<(Range<usize>, Card
                 (_, Some(entry)) if topic.name.starts_with("config.") => from_entry(entry, topic.part),
                 (Some(found), _) => with_picture(st, found),
                 (None, Some(entry)) => from_entry(entry, topic.part),
-                (None, None) => return None,
+                (None, None) => picture(st, &shown(text, &span))?,
             }
         }
     };
@@ -460,6 +476,52 @@ fn sound(st: &State, name: &str) -> Option<Card> {
         kind: "Sound",
         token: Some(Token::Sound),
         about: format!("{:.1} MB", size as f64 / 1e6),
+        code: rel,
+        inside: Inside::Python,
+        ..Card::default()
+    })
+}
+
+/// The words after `show` or `hide` up to the one at `span`: the picture
+/// they mean.
+fn shown(text: &str, span: &Range<usize>) -> String {
+    let start = text[..span.start].rfind('\n').map_or(0, |n| n + 1);
+    let line = text[start..].split('\n').next().unwrap_or_default().trim();
+    let words = line.strip_prefix("show ").or_else(|| line.strip_prefix("hide "));
+    let mut words = words.unwrap_or_default().split([' ', ':']).filter(|w| !w.is_empty());
+    let mut name: Vec<&str> = words.next().into_iter().collect();
+    name.extend(words.take_while(|w| !rk_script::highlight::CLAUSES.contains(w)));
+    match name.contains(&&text[span.clone()]) {
+        true => name.join(" "),
+        false => String::new(),
+    }
+}
+
+/// A picture of the story, by its file or by the name its file gives it.
+fn picture(st: &State, name: &str) -> Option<Card> {
+    let root = &st.project.root;
+    let files = st.story.checked.holds.pictures.as_ref()?;
+    let file = if rk_script::lint::is_picture_file(name) {
+        let inside = name.strip_prefix("Story/").unwrap_or(name);
+        let places = [inside.to_owned(), format!("images/{inside}")];
+        places.into_iter().find(|f| files.contains(f))?
+    } else {
+        let mut own = files.iter().filter(|f| f.starts_with("images/"));
+        let words = |f: &str| crate::story::scene_name(f);
+        // A word alone means the first picture that starts with it.
+        let whole = own.clone().find(|f| words(f) == name);
+        let first = || own.find(|f| words(f).split(' ').next() == Some(name));
+        whole.or_else(first)?.clone()
+    };
+    let rel = format!("Story/{file}");
+    let size = image::image_dimensions(root.join(&rel)).ok();
+    Some(Card {
+        glyph: icon::IMAGE,
+        kind: "Picture",
+        token: Some(Token::Image),
+        about: size.map_or_else(String::new, |(w, h)| format!("{w} x {h}")),
+        picture: Some(root.join(&rel)),
+        person: Some(Person::default()),
         code: rel,
         inside: Inside::Python,
         ..Card::default()

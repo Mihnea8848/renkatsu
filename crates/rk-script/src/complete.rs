@@ -49,6 +49,7 @@ pub enum Offered {
     Parameter,
     Attribute,
     Scene,
+    Picture,
     Sound,
     Pose,
     Animation,
@@ -157,6 +158,33 @@ const COMMON: &[&str] = &[
     "return",
     "scene",
     "show",
+];
+/// The channels to `play` on, beside those that are statements.
+const CHANNELS: &[&str] = &["audio"];
+/// The words that begin a line of a movement: how the values change, and
+/// what the line does. The other ways are only offered once typed.
+const MOVES: &[&str] = &["linear", "ease", "easein", "easeout", "pause"];
+const BLOCKS: &[&str] = &["parallel", "block", "choice", "contains"];
+/// What a movement can answer.
+const EVENTS: &[&str] = &["show", "hide", "replace", "replaced"];
+/// Properties that only a transform takes.
+const MOVING: &[&str] = &[
+    "additive",
+    "angle",
+    "around",
+    "blur",
+    "crop",
+    "fit",
+    "matrixcolor",
+    "radius",
+    "subpixel",
+    "xcenter",
+    "xpan",
+    "xtile",
+    "xycenter",
+    "ycenter",
+    "ypan",
+    "ytile",
 ];
 /// Clauses that a number or a name made here comes after.
 const NUMBERS: &[&str] = &[
@@ -528,7 +556,7 @@ impl<'a> Collect<'a> {
         }
         if pictures {
             for name in &self.world.project.images {
-                self.put(name, name.clone(), Offered::Word(None, None), "", 1);
+                self.put(name, name.clone(), Offered::Picture, "", 1);
             }
         }
     }
@@ -603,6 +631,12 @@ impl<'a> Collect<'a> {
     }
 
     fn places(&mut self) {
+        if let Some(entry) = find(Kind::Value, "left") {
+            for name in entry.names.iter().filter(|n| !matches!(**n, "reset" | "default")) {
+                let order = if name.starts_with("off") { 3 } else { 2 };
+                self.put(name, (*name).to_owned(), Offered::Word(Some(entry), None), "", order);
+            }
+        }
         if let Some(entry) = find(Kind::Function, "spot") {
             for name in &self.world.project.spots {
                 self.put(name, format!("spot(\"{name}\")"), Offered::Place, "spot", 1);
@@ -643,6 +677,79 @@ impl<'a> Collect<'a> {
         for name in BUILTINS {
             self.call(name, Offered::Word(None, None), "Python", 4, false);
         }
+    }
+
+    /// The names of the picture files, open quotes ended.
+    fn picture_files(&mut self, close: &str) {
+        let none = BTreeSet::new();
+        let files = self.world.project.pictures.as_ref().unwrap_or(&none);
+        self.quoted(files, Offered::Picture, Some(close));
+    }
+
+    fn sound_files(&mut self, close: &str) {
+        let none = BTreeSet::new();
+        let files = self.world.project.sounds.as_ref().unwrap_or(&none);
+        self.quoted(files, Offered::Sound, Some(close));
+    }
+
+    /// What a line of a movement takes after `words`. Returns whether it
+    /// is one of a few names.
+    fn movement(&mut self, cut: &Cut<'_>, typed: &str) -> bool {
+        use crate::atl::WARPERS;
+        let words = &cut.words[..];
+        // `align (0.5, 0.5)` has its value.
+        let valued = cut.sign.is_some_and(|s| matches!(s, ')' | ']'));
+        let entry = find(Kind::Statement, "transform");
+        let part = |name: &str| entry.and_then(|e| e.part_name(name));
+        let first = words.first().copied().unwrap_or_default();
+        let before = words.last().copied().unwrap_or_default();
+        if words.is_empty() {
+            for name in MOVES {
+                self.put(name, format!("{name} "), Offered::Word(entry, part(name)), "", 0);
+            }
+            for name in WARPERS.iter().filter(|w| !MOVES.contains(w) && !typed.is_empty()) {
+                self.put(name, format!("{name} "), Offered::Word(entry, None), "", 4);
+            }
+            for name in BLOCKS {
+                self.put(name, format!("{name}:"), Offered::Word(entry, part(name)), "", 2);
+            }
+            self.put(
+                "repeat",
+                "repeat".to_owned(),
+                Offered::Word(entry, part("repeat")),
+                "",
+                0,
+            );
+            for name in ["on", "function"] {
+                self.put(name, format!("{name} "), Offered::Word(entry, part(name)), "", 2);
+            }
+            self.given(&[Gives::Transform], 3);
+        } else if before == "with" {
+            self.transitions();
+            return true;
+        } else if first == "on" {
+            for name in EVENTS.iter().filter(|e| !words.contains(e)) {
+                self.put(name, format!("{name}:"), Offered::Word(entry, part("on")), "", 0);
+            }
+            return true;
+        } else if before.starts_with(['"', '\'']) {
+            self.words(&["with"], find(Kind::Statement, "with"));
+            return false;
+        } else if matches!(first, "repeat" | "pause" | "time" | "function" | "event" | "choice")
+            || !valued && (WARPERS.contains(&before) || crate::screen::is_transform_property(before))
+        {
+            // A number, or code.
+            return false;
+        }
+        for entry in entries().iter().filter(|e| e.kind == Kind::Property) {
+            for name in &entry.names {
+                let moves = crate::screen::is_transform_property(name) && *name != "size";
+                if moves && !words.contains(name) {
+                    self.put(name, format!("{name} "), Offered::Word(Some(entry), None), "", 1);
+                }
+            }
+        }
+        false
     }
 
     /// What comes after `chain` and its dot.
@@ -708,6 +815,17 @@ impl<'a> Collect<'a> {
         let first = frame.commas == 0 && frame.parameter.is_empty() || matches!(frame.parameter, "name" | "tag");
         match (frame.callee, frame.parameter) {
             ("Character", "image") => self.tags(true),
+            ("Transform" | "Image" | "SnowBlossom", _) if first => {
+                self.picture_files(close);
+                self.given(&[Gives::Image], 1);
+            }
+            ("renpy.show" | "renpy.hide", _) if first => self.tags(true),
+            ("renpy.play" | "renpy.music.play" | "renpy.music.queue" | "renpy.sound.play" | "renpy.sound.queue", _)
+                if first =>
+            {
+                self.sound_files(close);
+            }
+            ("Play" | "Queue", _) if frame.commas == 1 => self.sound_files(close),
             (_, "style") => self.given(&[Gives::Style], 0),
             ("spot", _) if first => self.quoted(&project.spots, Offered::Place, open),
             ("renkatsu.scene", _) if first => self.quoted(&project.scenes, Offered::Scene, open),
@@ -962,6 +1080,7 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
             let entry = above.first().filter(|_| inside("actor"));
             match cut.frames.last() {
                 Some(frame) => c.argument(frame, &close),
+                None if above.iter().any(|l| is_movement(l)) => c.picture_files(&close),
                 None if entry.is_some() => match cut.words.first() {
                     Some(&"card") => c.quoted(&world.project.cards, Offered::Card, Some(&close)),
                     Some(&"pose") => c.quoted(&world.project.poses, Offered::Pose, Some(&close)),
@@ -969,7 +1088,12 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
                 },
                 None => {
                     let before = cut.words.last().copied().unwrap_or_default();
-                    if before == "style" || before.ends_with("_style") {
+                    let first = cut.words.first().copied().unwrap_or_default();
+                    if first == "image" && cut.equals {
+                        c.picture_files(&close);
+                    } else if first == "define" && cut.equals && text.contains(" audio.") {
+                        c.sound_files(&close);
+                    } else if before == "style" || before.ends_with("_style") {
                         c.given(&[Gives::Style], 0);
                         for item in &mut c.items {
                             item.insert += &close;
@@ -992,6 +1116,7 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
     // `renpy.not` and the like. A label's own begins with its dot.
     let word = |c: char| is_word_char(c) || c == '.';
     let chain = head.strip_suffix('.').map(|h| &h[h.trim_end_matches(word).len()..]);
+    let moves = above.iter().any(|l| is_movement(l));
     let first = cut.words.first().copied().unwrap_or_default();
     let target = matches!(first, "jump" | "call") && cut.words.len() <= 2 && cut.frames.is_empty();
     if let Some(chain) = chain.filter(|_| !target) {
@@ -1027,6 +1152,8 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
         screen(&mut c, source, at, &cut, &above, begun, &mut eager);
     } else if begun && inside("actor") && above.first().is_some_and(|l| first_word(l) == "actor") {
         c.parts(find(Kind::Statement, "actor"), &[]);
+    } else if moves && !cut.equals {
+        eager = c.movement(&cut, &text[from..]);
     } else if begun {
         c.given(&[Gives::Character], 0);
         begin(&mut c, "");
@@ -1059,7 +1186,7 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
                     offered.put(scene, scene.clone(), Offered::Scene, "", 0);
                 }
                 offered.given(&[Gives::Image], 1);
-                offered.quoted(&world.project.images, Offered::Word(None, None), Some(""));
+                offered.quoted(&world.project.images, Offered::Picture, Some(""));
                 let found = offers(
                     offered.items,
                     start + name,
@@ -1089,6 +1216,16 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
         found.needed &= !whole;
     }
     found
+}
+
+/// Whether the lines under this one move a picture.
+pub(crate) fn is_movement(line: &str) -> bool {
+    let whole = line.trim_end().ends_with(':');
+    match first_word(line) {
+        "transform" => true,
+        "image" | "show" | "scene" | "camera" => whole && !line.trim_start().starts_with("show screen"),
+        _ => false,
+    }
 }
 
 /// Whether a statement can end after these words.
@@ -1237,7 +1374,13 @@ fn clause(c: &mut Collect<'_>, source: &str, at: usize, statement: &str, words: 
         }
         ("shot", "move") => return false,
         // Their second word is still to come.
-        ("play" | "queue" | "stop", "") => return true,
+        ("play" | "queue" | "stop", "") => {
+            let entry = find(Kind::Statement, "play sound");
+            for name in CHANNELS {
+                c.put(name, format!("{name} "), Offered::Word(entry, None), "", 3);
+            }
+            return true;
+        }
         ("timeline play", "to") => {
             in_quotes(c, statement, words, None);
             return true;
@@ -1371,7 +1514,7 @@ fn properties(c: &mut Collect<'_>, holder: Option<&'static Entry>, written: &[&s
     }
     for entry in entries().iter().filter(|e| e.kind == Kind::Property) {
         for name in &entry.names {
-            if !written.contains(name) && seen.insert(*name) {
+            if !written.contains(name) && !MOVING.contains(name) && seen.insert(*name) {
                 c.put(name, format!("{name} "), Offered::Word(Some(entry), None), "", 3);
             }
         }
@@ -1545,6 +1688,7 @@ label gate(open=True):
             poses: set(&["Wave", "Sit"]),
             animations: set(&["Walk cycle"]),
             sounds: Some(set(&["Sounds/bell.wav", "Sounds/rain.ogg"])),
+            pictures: Some(set(&["images/bg street.webp", "images/moon.png"])),
             spots: set(&["Door", "Desk"]),
             cards: set(&["Characters/Rin.png"]),
             ..ProjectNames::default()
@@ -1621,7 +1765,7 @@ label gate(open=True):
         check(&own("scene classroom w|"), "with", "scene classroom with|");
         check(&own("r |"), "happy, sad, wave", "r happy|");
         check(&own("r \"Hi.\" w|"), "with", "r \"Hi.\" with|");
-        check(&own("play |"), "music, sound", "play music |");
+        check(&own("play |"), "music, sound, audio", "play music |");
         check(
             &own("play music |"),
             "Sounds/bell.wav, Sounds/rain.ogg, fadein, fadeout",
@@ -1679,6 +1823,70 @@ label gate(open=True):
             check(&own(quiet), "", "");
         }
         check("label start:\n    jump .|", "inside", "jump .inside|");
+    }
+
+    #[test]
+    fn pictures_and_movement_are_offered() {
+        let own = |s: &str| format!("label end:\n    {s}");
+        check(
+            &own("show flower at |"),
+            "left_side, spot, Desk, Door",
+            "show flower at left_side|",
+        );
+        check(
+            &own("show flower at rig|"),
+            "right, topright, offscreenright",
+            "show flower at right|",
+        );
+        check(&own("play au|"), "audio", "play audio |");
+        check(&own("stop a|"), "audio", "stop audio |");
+        check("image i = \"m|", "images/moon.png", "image i = \"images/moon.png\"|");
+        check(
+            "image i = Transform(\"moon|\")",
+            "images/moon.png",
+            "image i = Transform(\"images/moon.png\"|)",
+        );
+        check("image i:\n    \"moon|", "images/moon.png", "\"images/moon.png\"|");
+        check(
+            "image i:\n    \"images/moon.png\" w|",
+            "with",
+            "\"images/moon.png\" with|",
+        );
+        check(
+            "define audio.x = \"be|",
+            "Sounds/bell.wav",
+            "define audio.x = \"Sounds/bell.wav\"|",
+        );
+        for block in [
+            "transform t:\n    ",
+            "label end:\n    show flower at t:\n        ",
+            "label end:\n    camera:\n        ",
+        ] {
+            let in_it = |s: &str| format!("{block}{s}");
+            check(&in_it("li|"), "linear", "linear |");
+            check(
+                &in_it("ease_b|"),
+                "ease_back, ease_bounce, easein_back, easein_bounce",
+                "ease_back |",
+            );
+            check(&in_it("rep|"), "repeat", "repeat|");
+            check(&in_it("par|"), "parallel", "parallel:|");
+            check(&in_it("ease 1.0 al|"), "align, alpha", "ease 1.0 align |");
+            check(
+                &in_it("linear 1.0 xalign 0.5 zo|"),
+                "zoom",
+                "linear 1.0 xalign 0.5 zoom |",
+            );
+            check(&in_it("align (0.5, 0.5) bl|"), "blur", "align (0.5, 0.5) blur |");
+            check(&in_it("on |"), "hide, replace, replaced, show", "on hide:|");
+            // Numbers.
+            for quiet in ["linear |", "linear 1.0 alpha |", "repeat |", "|"] {
+                check(&in_it(quiet), "", "");
+            }
+        }
+        // A screen has no movement, and does not offer it.
+        check("screen s():\n    text \"a\" blu|", "", "");
+        check("screen s():\n    text \"a\" zo|", "zoom, zorder", "text \"a\" zoom |");
     }
 
     #[test]

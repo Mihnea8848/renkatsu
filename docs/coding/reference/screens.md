@@ -701,6 +701,86 @@ rotate degrees
 
 Turns it.
 
+### `xcenter`, `ycenter`, `xycenter`
+
+```text
+xcenter number
+```
+
+Where its middle goes. For a transform.
+
+### `blur`
+
+```text
+blur number
+```
+
+How soft it is, in pixels. For a transform.
+
+### `matrixcolor`
+
+```text
+matrixcolor TintMatrix("#6070c0")
+```
+
+Changes its colours: TintMatrix, SaturationMatrix, BrightnessMatrix and others. For a transform.
+
+### `additive`
+
+```text
+additive number
+```
+
+1.0 adds its light to what is behind, as for fire or a glow. For a transform.
+
+### `crop`
+
+```text
+crop (x, y, width, height)
+```
+
+The part of the picture that shows. For a transform.
+
+### `fit`
+
+```text
+fit "cover"
+```
+
+How it fills xysize: "contain" shows all of it, "cover" leaves no room, "fill" stretches it. For a transform.
+
+### `xtile`, `ytile`
+
+```text
+xtile number
+```
+
+How often it repeats beside itself. For a transform.
+
+### `xpan`, `ypan`
+
+```text
+xpan degrees
+```
+
+Turns a picture that goes all around, from -180 to 180. For a transform.
+
+### `around`, `angle`, `radius`
+
+```text
+around (0.5, 0.5) angle 90 radius 200
+```
+
+A place on a circle: its middle, the angle and how far from the middle. For a transform.
+
+### `subpixel`
+
+```text
+subpixel True
+```
+
+Slow movement goes smoothly between pixels. For a transform.
+
 ### `modal`
 
 ```text

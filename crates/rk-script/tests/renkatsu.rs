@@ -225,7 +225,8 @@ fn lint_checks_scenes_and_show_attributes() {
         lint(src, Some(&names)),
         [
             "9: The project has no scene or image named 'roof'.",
-            "11: The actor sumire has no attribute 'stand'."
+            "11: The actor sumire has no attribute 'stand'.",
+            "12: The project has no character or picture named 'eileen'."
         ]
     );
 }
@@ -244,6 +245,97 @@ fn lint_checks_markers_waited_for() {
 }
 
 #[test]
+fn lint_checks_pictures_and_their_files() {
+    let set = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
+    let names = ProjectNames {
+        images: set(&["rin smile", "rin angry", "bg street"]),
+        pictures: Some(set(&["images/rin smile.png", "images/moon.png", "gui/logo.webp"])),
+        ..Default::default()
+    };
+    let src = r##"image sun = "sun.png"
+image moon = "moon.png"
+image white = "#fff"
+image logo:
+    "gui/logo.webp"
+    pause 1.0
+    "gui/lago.webp"
+transform t:
+    xalign 0.5
+label start:
+    show rin smile at t
+    show rin smil
+    show rin -smile angry
+    show ron
+    show bg street:
+        contains "Story/images/moon.png"
+        contains "images/mon.png"
+    show text "Hello"
+    show expression "moon.png" as thing
+    scene bg streat
+    scene black
+    hide rin
+    hide thing
+    hide rinn
+"##;
+    let found = [
+        "1: The project has no picture file 'sun.png'.",
+        "4: The project has no picture file 'gui/lago.webp'. Did you mean 'gui/logo.webp'?",
+        "12: No picture of 'rin' is named 'smil'. Did you mean 'smile'?",
+        "14: The project has no character or picture named 'ron'. Did you mean 'rin'?",
+        "15: The project has no picture file 'images/mon.png'. Did you mean 'images/moon.png'?",
+        "20: The project has no scene or image named 'bg streat'. Did you mean 'bg street'?",
+        "24: Nothing in the story is shown as 'rinn'. Did you mean 'rin'?",
+    ];
+    assert_eq!(lint(src, Some(&names)), found);
+    // Python that shows or names pictures may do so with any name.
+    let python = ProjectNames {
+        python: vec!["renpy.show(who)\nrenpy.image(name, file)\n".to_owned()],
+        ..names.clone()
+    };
+    let files = [found[0], found[1], found[4]];
+    let left: Vec<String> = lint(src, Some(&python));
+    let left: Vec<&String> = left.iter().filter(|l| !l.starts_with("20:")).collect();
+    assert_eq!(left, files);
+    // Nothing is known of the project.
+    assert_eq!(lint(src, None), [""; 0]);
+}
+
+#[test]
+fn lint_checks_channels_names_and_lists_of_sounds() {
+    let names = ProjectNames {
+        sounds: Some(["Sounds/theme.ogg", "Sounds/bell.wav"].map(str::to_owned).into()),
+        ..Default::default()
+    };
+    let src = r#"define audio.hall = "bell.wav"
+default song = "theme.ogg"
+init python:
+    renpy.music.register_channel("rain", "sfx")
+label start(tune=None):
+    play music theme
+    play music hall
+    play music song
+    play music tune
+    play sound bel
+    play music ["theme.ogg", "thema.ogg"]
+    play music ["<loop 2>theme.ogg", "<silence .5>"]
+    play music ["theme.ogg", names("a.ogg")]
+    play rain "whatever.ogg"
+    play musik theme
+    stop muzic fadeout 1.0
+    stop rain
+"#;
+    assert_eq!(
+        lint(src, Some(&names)),
+        [
+            "10: The project has no sound named 'bel'. Did you mean 'bell'?",
+            "11: The project has no sound file 'thema.ogg'. Did you mean 'Sounds/theme.ogg'?",
+            "15: There is no sound channel named 'musik'. Did you mean 'music'?",
+            "16: There is no sound channel named 'muzic'. Did you mean 'music'?",
+        ]
+    );
+}
+
+#[test]
 fn lint_finds_sounds_as_the_game_does() {
     let src = "label start:\n    play music \"Theme.ogg\"\n    play sound \"sounds/bell.WAV\"\n    play audio [\"theme.ogg\"]\n    play music theme\n    play music \"<loop 2>theme.ogg\"\n    play ambience \"owl\"\n    play audio \"nothing.ogg\"\n    play music \"bel.wav\"\n    queue music \"theme.m4a\"\n    voice \"line.ogg\"\n";
     let names = ProjectNames {
@@ -253,8 +345,9 @@ fn lint_finds_sounds_as_the_game_does() {
     assert_eq!(
         lint(src, Some(&names)),
         [
+            "7: There is no sound channel named 'ambience'.",
             "8: The project has no sound file 'nothing.ogg'.",
-            "9: The project has no sound file 'bel.wav'.",
+            "9: The project has no sound file 'bel.wav'. Did you mean 'Sounds/bell.wav'?",
             "10: The game does not play .m4a files. Save it as Opus, Ogg Vorbis, MP3, FLAC or WAV.",
             "11: The project has no sound file 'line.ogg'.",
         ]

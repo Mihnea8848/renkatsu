@@ -240,6 +240,7 @@ fn the_example_plays_to_its_end() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/errands");
     let run = player(&root, &["--headless", "--trust-once"]).output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    assert!(!String::from_utf8_lossy(&run.stderr).contains("There is no"), "{run:?}");
     let told = String::from_utf8_lossy(&run.stdout);
     assert!(
         told.contains("Here are your 5 coins.") && told.ends_with("ended\n"),

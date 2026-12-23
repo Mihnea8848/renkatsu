@@ -872,6 +872,36 @@ How solid it is: 0.0 cannot be seen, 1.0 hides what is behind.
 == property rotate
     rotate degrees
 Turns it.
+== property xcenter, ycenter, xycenter
+    xcenter number
+Where its middle goes. For a transform.
+== property blur
+    blur number
+How soft it is, in pixels. For a transform.
+== property matrixcolor
+    matrixcolor TintMatrix("#6070c0")
+Changes its colours: TintMatrix, SaturationMatrix, BrightnessMatrix and others. For a transform.
+== property additive
+    additive number
+1.0 adds its light to what is behind, as for fire or a glow. For a transform.
+== property crop
+    crop (x, y, width, height)
+The part of the picture that shows. For a transform.
+== property fit
+    fit "cover"
+How it fills xysize: "contain" shows all of it, "cover" leaves no room, "fill" stretches it. For a transform.
+== property xtile, ytile
+    xtile number
+How often it repeats beside itself. For a transform.
+== property xpan, ypan
+    xpan degrees
+Turns a picture that goes all around, from -180 to 180. For a transform.
+== property around, angle, radius
+    around (0.5, 0.5) angle 90 radius 200
+A place on a circle: its middle, the angle and how far from the middle. For a transform.
+== property subpixel
+    subpixel True
+Slow movement goes smoothly between pixels. For a transform.
 == property modal
     modal True
 What is behind it takes no clicks.
@@ -1906,6 +1936,11 @@ Moves the pictures that changed to their new places.
     at left
 Where a picture stands. left, right and center are at the bottom of the screen, truecenter is in the middle. reset puts everything back, and default is where a picture is that has no place.
 > show rin smile at right
+
+== value nvl, adv
+    kind=nvl
+How a character's lines show: adv in the text box, nvl on a page that fills with lines.
+> define n = Character(kind=nvl)
 
 == type SnowBlossom
     SnowBlossom(picture, count=10, border=50, xspeed=(20, 50), yspeed=(100, 200), start=0, fast=False, horizontal=False)

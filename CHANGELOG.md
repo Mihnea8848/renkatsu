@@ -36,6 +36,10 @@ A project's scripts are in a `Story` folder in Content now, where New script mak
 
 The text box now stays in sight while people talk, and eases away for a new scene and for a menu without a line. `window show`, `window hide` and `window auto` change that in a story, and `define config.window = "hide"` for a whole project. A story can also be told over the whole screen, one line below the other: characters made with `kind=nvl` write on a page until `nvl clear`, and menus can be on it too. The page has a look in each of the four themes, and a project can make its own with a screen named `nvl`. All of it follows Ren'Py's rules and names.
 
+### Pictures and sounds in the script editor
+
+The editor offers a project's pictures and sounds wherever a script names one, the places a picture can stand, and the words that move it, each with its explanation. Pictures show in the help box with their size. It marks a picture, a picture file, a sound or a sound channel that the project does not have, in lists too, and gives the name that was likely meant as a fix.
+
 ### More kinds of sound file
 
 Besides WAV and Ogg Vorbis, a project's sounds can be Opus, MP3, MP2 and FLAC files, in stories and on a scene's Timeline.
@@ -46,7 +50,7 @@ A story can import Python files of the project: `Scripts/bag.py` with `import ba
 
 ### A guide to making games
 
-`docs/README.md` lists the guides. New are a coding guide in eight chapters, from the story language and the scene to Python files, statements of a project's own, screens, testing and coming from Ren'Py, and a reference of every statement, text tag, screen part, action and function, which holds the texts the script editor shows. `examples/errands` is a small project that uses most of it.
+`docs/README.md` lists the guides. New are a coding guide in ten chapters, from the story language, the scene, pictures and sound to Python files, statements of a project's own, screens, testing and coming from Ren'Py, and a reference of every statement, text tag, screen part, action and function, which holds the texts the script editor shows. `examples/errands` is a small project that uses most of it.
 
 ### Lines that go on
 
@@ -54,7 +58,7 @@ A story can import Python files of the project: `Scripts/bag.py` with `import ba
 
 ### A story hears what happens in the game
 
-A project's functions can be told when a game starts or is loaded, a save is made, a scene opens, a label is reached, a line is said, the game waits for the player, or the player quits. They go into Ren'Py's own lists, such as `config.start_callbacks`, `config.label_callbacks` and `config.scene_callbacks`, get what Ren'Py gives them, and what they change rolls back and is saved with the story. A character's `callback`, or `config.all_character_callbacks` for everyone, hears how each line appears, up to when its last letter is there. `config.say_arguments_callback`, `config.menu_arguments_callback` and `config.say_menu_text_filter` can change what is said and chosen. `renkatsu.current_scene()` gives the open scene's name. The script editor offers and explains all of them. Those for sound and transitions are taken, and the Console says that they do nothing yet.
+A project's functions can be told when a game starts or is loaded, a save is made, a scene opens, a label is reached, a line is said, the game waits for the player, or the player quits. They go into Ren'Py's own lists, such as `config.start_callbacks`, `config.label_callbacks` and `config.scene_callbacks`, get what Ren'Py gives them, and what they change rolls back and is saved with the story. A character's `callback`, or `config.all_character_callbacks` for everyone, hears how each line appears, up to when its last letter is there. `config.say_arguments_callback`, `config.menu_arguments_callback` and `config.say_menu_text_filter` can change what is said and chosen. `renkatsu.current_scene()` gives the open scene's name. The script editor offers and explains all of them. Those for timers are taken, and the Console says that they do nothing yet.
 
 ### Python files in the script editor
 

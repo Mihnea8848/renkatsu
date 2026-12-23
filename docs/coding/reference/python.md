@@ -1602,6 +1602,18 @@ Where a picture stands. left, right and center are at the bottom of the screen, 
 show rin smile at right
 ```
 
+### `nvl`, `adv`
+
+```text
+kind=nvl
+```
+
+How a character's lines show: adv in the text box, nvl on a page that fills with lines.
+
+```renpy
+define n = Character(kind=nvl)
+```
+
 ### `config.enter_transition`, `config.exit_transition`, `config.intra_transition`
 
 ```text

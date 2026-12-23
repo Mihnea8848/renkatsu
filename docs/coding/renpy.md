@@ -6,9 +6,10 @@ Python 3.12. If you know Ren'Py 8, you know most of this already.
 ## What is the same
 
 Dialogue, menus, labels, `define` and `default`, `init python`,
-`python early`, `persistent`, pictures and their movement, text tags, the screen language with its
-actions and styles, saves, rollback, skipping, `config` callbacks and
-statements of your own.
+`python early`, `persistent`, pictures and their movement, transitions,
+music, sounds and voices, text tags, the screen language with its actions
+and styles, saves, rollback, skipping, `config` callbacks and statements of
+your own.
 
 ## What differs
 
@@ -18,6 +19,7 @@ statements of your own.
 | `scene bg room` shows a picture | The same, and `scene room` opens a 3D scene of the project |
 | `show eileen happy` shows a picture | The same, and `show rin happy` shows a 3D character when an `actor` block names it |
 | Pictures in `game/images` | Pictures in `Story/images` |
+| Sounds in `game/audio` | Sounds in `Sounds`, or in `audio` beside it |
 | Python modules beside the scripts | Also in `Scripts/`, and what they make rolls back too |
 | Packages in `game/python-packages` | Packages in `Scripts/python-packages` |
 | `gui.rpy` and `screens.rpy` in each project | Built in. Customise copies them |

@@ -97,6 +97,8 @@ fn the_scripts_in_the_docs_play() {
     for page in all_pages() {
         let text = read(&page);
         let project = Project::new("docs", &[]);
+        // `play music theme` needs the file that gives the name.
+        project.write("Sounds/theme.ogg", "");
         for (_, code) in blocks(&text, "python") {
             project.write(file_of(code).expect("a python block names its file"), code);
         }

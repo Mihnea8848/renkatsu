@@ -86,6 +86,7 @@ pub fn project_names(project: &Project) -> ProjectNames {
     names.animations = crate::animations::scan(project).into_iter().map(|a| a.name).collect();
     // Pictures and sounds, by the names the story finds them under.
     let mut sounds = BTreeSet::new();
+    let mut pictures = BTreeSet::new();
     for top in [STORY, crate::scene_sound::SOUNDS, "audio"] {
         let mut folders = vec![top.to_owned()];
         folders.extend(content::folders(project, top));
@@ -94,12 +95,20 @@ pub fn project_names(project: &Project) -> ProjectNames {
             if crate::scene_sound::is_sound_file(&rel) {
                 sounds.extend(inside.map(str::to_owned));
                 sounds.insert(rel);
-            } else if inside.is_some_and(|i| i.starts_with("images/")) {
-                names.images.insert(scene_name(&rel));
+            } else if let Some(inside) = inside.filter(|i| rk_script::lint::is_picture_file(i)) {
+                if inside.starts_with("images/") {
+                    names.images.insert(scene_name(&rel));
+                }
+                pictures.insert(inside.to_owned());
             }
         }
     }
     names.sounds = Some(sounds);
+    names.pictures = Some(pictures);
+    let python = crate::editor::python_files(project).into_iter();
+    names.python = python
+        .filter_map(|rel| std::fs::read_to_string(project.root.join(rel)).ok())
+        .collect();
     names
 }
 

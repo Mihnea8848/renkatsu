@@ -350,19 +350,32 @@ impl Script {
         let images = lint::images(&self.ast);
         let known = lint::speakers(&self.ast);
         let characters = lint::characters(&self.ast);
+        let media = lint::Media::read(&self.ast, &actors, names, known.as_ref());
         let unread = self.unread("label ");
+        let unread_pictures = [self.unread("image "), self.unread("show ")].concat();
         let unread_characters = self.unread("define ");
         let mut strangers = std::collections::HashSet::new();
         let mut out = Vec::new();
         for node in &self.ast.nodes {
             let mut create = None;
             let missing = match &node.kind {
-                NodeKind::User(u) => lint::check(u, &actors, names),
-                NodeKind::Show { imspec, .. } => lint::check_show(imspec, &actors),
+                NodeKind::User(u) => lint::check(u, &actors, &media),
+                NodeKind::Show { imspec, atl } => {
+                    let mut found = media.check_show(imspec, &actors);
+                    found.extend(atl.iter().flat_map(|a| media.check_atl(a)));
+                    found
+                }
+                NodeKind::Hide { imspec } => media.check_hide(imspec).into_iter().collect(),
+                NodeKind::Image { expr, atl, .. } => {
+                    let mut found: Vec<Missing> = expr.iter().filter_map(|e| media.check_file(e)).collect();
+                    found.extend(atl.iter().flat_map(|a| media.check_atl(a)));
+                    found
+                }
+                NodeKind::Transform { atl, .. } => media.check_atl(atl),
                 NodeKind::Scene {
                     imspec: Some(imspec), ..
                 } => names
-                    .and_then(|n| lint::check_scene(imspec, &images, n))
+                    .and_then(|n| lint::check_scene(imspec, &images, &media, n))
                     .into_iter()
                     .collect(),
                 NodeKind::Say { who: Some(who), .. } => {
@@ -398,7 +411,14 @@ impl Script {
                 _ => continue,
             };
             let jumps = matches!(node.kind, NodeKind::Jump { .. } | NodeKind::Call { .. });
+            let pictures = matches!(
+                node.kind,
+                NodeKind::Show { .. } | NodeKind::Hide { .. } | NodeKind::Scene { .. }
+            );
             for m in missing {
+                if pictures && unread_pictures.contains(&m.name.as_str()) {
+                    continue;
+                }
                 let span = m.span.unwrap_or_else(|| self.place(&node.loc, &m.name));
                 let mut d = Diagnostic::new(node.loc.file.clone(), node.loc.line, span, m.message);
                 d.warning = true;

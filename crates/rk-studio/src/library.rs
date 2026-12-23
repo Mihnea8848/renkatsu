@@ -191,6 +191,16 @@ pub fn picture(card: &Path) -> Option<egui::ColorImage> {
         let size = [p.width as usize, p.height as usize];
         return Some(egui::ColorImage::from_rgba_unmultiplied(size, &p.rgba));
     }
+    let ends = |end: &str| card.extension().is_some_and(|e| e.eq_ignore_ascii_case(end));
+    if ["jpg", "jpeg", "webp"].into_iter().any(ends) {
+        let mut image = image::open(card).ok()?;
+        if image.width().max(image.height()) > 1024 {
+            image = image.thumbnail(1024, 1024);
+        }
+        let image = image.into_rgba8();
+        let size = [image.width() as usize, image.height() as usize];
+        return Some(egui::ColorImage::from_rgba_unmultiplied(size, &image));
+    }
     decode(std::io::BufReader::new(std::fs::File::open(card).ok()?)).or_else(|| {
         // A card saved without its picture still holds the face the game
         // shows in its lists.

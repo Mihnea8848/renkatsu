@@ -8,6 +8,7 @@
 | [The story language](coding/language.md) | Lines, choices, variables, conditions and labels |
 | [Characters and scenes](coding/scenes.md) | Actors, cameras, lights, doors and the Timeline |
 | [Pictures and movement](coding/pictures.md) | 2D pictures, moving them, shaking the screen |
+| [Music, sounds and voices](coding/sound.md) | Playing sound files, channels, a voice for each line |
 | [Python in a project](coding/python.md) | Python files, what saves keep, and going back |
 | [What happens in the game](coding/callbacks.md) | Functions the game calls when something happens |
 | [Statements of your own](coding/statements.md) | Adding words to the story language |
