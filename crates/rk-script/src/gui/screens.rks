@@ -459,14 +459,34 @@ screen history():
             for h in _history_list:
                 vbox:
                     style "history_line"
+                    $ voiced = h.voice and h.voice.filename
+
                     if h.who:
-                        text h.who:
-                            style "history_name"
-                            substitute False
-                            ## The character's own colour.
-                            if "color" in h.who_args:
-                                color h.who_args["color"]
-                    text renpy.filter_text_tags(h.what, allow=gui.history_allow_tags) substitute False
+                        hbox:
+                            style "history_speaker"
+                            text h.who:
+                                style "history_name"
+                                substitute False
+                                ## The character's own colour.
+                                if "color" in h.who_args:
+                                    color h.who_args["color"]
+                            if voiced:
+                                use history_voice(h.voice)
+                        text renpy.filter_text_tags(h.what, allow=gui.history_allow_tags) substitute False
+                    else:
+                        hbox:
+                            style "history_speaker"
+                            if voiced:
+                                use history_voice(h.voice)
+                            text renpy.filter_text_tags(h.what, allow=gui.history_allow_tags) substitute False
+
+## Plays the voice of a line again.
+
+screen history_voice(voice):
+    button:
+        style "history_voice"
+        action PlayCharacterVoice(voice.tag, voice.filename)
+        icon "speaker-high" style "history_voice_icon"
 
 style history_vbox:
     xfill True
@@ -474,6 +494,18 @@ style history_vbox:
 
 style history_line is vbox:
     spacing 4
+
+style history_speaker is hbox:
+    spacing 6
+
+style history_voice is default:
+    xysize (40, 40)
+
+style history_voice_icon is icon:
+    align (0.5, 0.5)
+    size 26
+    color gui.muted_color
+    hover_color gui.text_color
 
 style history_name is default:
     size gui.interface_text_size

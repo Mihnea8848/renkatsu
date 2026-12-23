@@ -8,7 +8,7 @@ mod common;
 use common::{alone, options, trusted, Project};
 use rk_script::runtime::Command;
 use rk_script::sound::{Heard, SoundChange};
-use rk_script::ui::Node;
+use rk_script::ui::{Kind, Node};
 use rk_script::{Advance, Event, Interaction, Reply, Story, Ui};
 
 const FILES: &[(&str, &str)] = &[
@@ -394,4 +394,46 @@ label start:
     let player = Player { story: loaded };
     assert_eq!(player.next().unwrap().voice, "B. +two.ogg (mary)");
     assert_eq!(player.after(Reply::Continue), "['one.ogg', 'two.ogg'] 7 stop");
+}
+
+#[test]
+fn the_history_screen_plays_a_voice_again() {
+    let _alone = alone();
+    let project = Project::new("again", FILES);
+    let story = "\
+define config.history_length = 10
+label start:
+    $ SetCharacterVolume(\"mary\", 0.5)()
+    voice \"one.ogg\"
+    e \"A.\"
+    e \"B.\"
+    voice \"two.ogg\"
+    \"C.\"
+    $ ShowMenu(\"history\")()
+    \"D.\"
+";
+    let player = Player::new(&project, story);
+    let mut line = player.next().unwrap();
+    while !line.ui.menu {
+        player.story.reply(Reply::Continue);
+        line = player.next().unwrap();
+    }
+    fn voices(node: &Node, found: &mut Vec<usize>) {
+        let speaks = |c: &Node| matches!(&c.kind, Kind::Icon { name } if name == "speaker-high");
+        if node.children.iter().any(speaks) {
+            found.extend(node.button.as_ref().and_then(|b| b.action));
+        }
+        node.children.iter().for_each(|c| voices(c, found));
+    }
+    let mut found = Vec::new();
+    for node in line.ui.screens.iter().flat_map(|s| &s.children) {
+        voices(node, &mut found);
+    }
+    // The line without a voice has no button, the one nobody says has one.
+    assert_eq!(found.len(), 2);
+    let act = |action| Reply::Act { action, value: None };
+    let heard = player.after(act(found[0]));
+    assert!(heard.contains("+one.ogg at 0.5"), "{heard}");
+    let heard = player.after(act(found[1]));
+    assert!(heard.contains("+two.ogg"), "{heard}");
 }

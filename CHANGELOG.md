@@ -22,7 +22,7 @@ A project's scripts are in a `Story` folder in Content now, where New script mak
 
 ### Voices in a story
 
-`voice` says the line after it with a sound file, and `voice sustain` lets it go on through the next. The mouth of the character on the scene moves with it. With `config.auto_voice` the files are found by the name of each line, the one given with `id` or the one Ren'Py makes, so the voice files of a Ren'Py game keep their names. When the game goes on by itself it waits for the voice, and going back says the line again. A character's `voice_tag` gives it a volume of its own and a switch, for a project's screens, and the history knows the file of each line. Buttons play the sounds of their style, `hover_sound` and `activate_sound`. A game now shows its loading screen until the characters can be drawn.
+`voice` says the line after it with a sound file, and `voice sustain` lets it go on through the next. The mouth of the character on the scene moves with it. With `config.auto_voice` the files are found by the name of each line, the one given with `id` or the one Ren'Py makes, so the voice files of a Ren'Py game keep their names. When the game goes on by itself it waits for the voice, and going back says the line again. A character's `voice_tag` gives it a volume of its own and a switch, for a project's screens, and the History screen has a button beside each line with a voice that plays it again. Buttons play the sounds of their style, `hover_sound` and `activate_sound`. A game now shows its loading screen until the characters can be drawn.
 
 ### More kinds of sound file
 
