@@ -27,13 +27,16 @@
 //! a head scaled to 0.89 every strand settles at 0.89 of the length the
 //! prefab gives it, and the hair ends higher.
 //!
-//! `super::bone_spring` has the springs. Triangles, twist, volume,
-//! penetration, the second and third distance rule and the older rotation
-//! rules are not ported. A chain that uses one only gets its length
+//! `super::bone_spring` has the springs, `super::woven` the triangles and
+//! `super::limits` the penetration and position limits. Twist, volume, the
+//! second and third distance rule and the older rotation rules are not
+//! ported. A chain that uses one only gets its length
 //! (`settle_lengths`).
 
 use super::bone_spring::{Chest, Part, Spring};
 use super::follow::{Follow, Frame, Motion};
+use super::limits::{Outside, Within};
+use super::woven::Woven;
 use crate::clothes_state::{States, ON};
 use crate::physics::Belongs;
 use crate::scene::{Instance, Scene, Trs};
@@ -214,12 +217,11 @@ impl Strands {
                     let key = assets.deref(&script.file, v.as_pptr()?)?.key();
                     inst.transform_nodes.get(&key).copied()
                 };
-                let bones = obj
-                    .get("useTransformList")?
-                    .as_array()?
+                let all = obj.get("useTransformList")?.as_array()?;
+                let bones = list(&data, "useVertexList")
                     .iter()
                     .map(|v| {
-                        let own = own(v)?;
+                        let own = own(all.get(usize::try_from(v.as_i64()?).ok()?)?)?;
                         let shared = skeleton.and_then(|s| s.get(&scene.nodes[own].name));
                         Some(*shared.unwrap_or(&own))
                     })
@@ -508,6 +510,9 @@ struct Rules {
     line: Vec<Joint>,
     average: bool,
     turn_fixed: bool,
+    within: Option<Within>,
+    outside: Option<Outside>,
+    woven: Option<Woven>,
 }
 
 impl Rules {
@@ -517,7 +522,7 @@ impl Rules {
         let on = |name: &str| p.get(name).and_then(UValue::as_i64) == Some(1);
         let f = |name: &str| p.get(name).and_then(UValue::as_f32);
         let curve = |name: &str| Curve::read(p, name);
-        const OTHER_RULES: [&str; 13] = [
+        const OTHER_RULES: [&str; 10] = [
             "bendDistanceDataList",
             "nearDistanceDataList",
             "clampDistance2DataList",
@@ -525,30 +530,23 @@ impl Rules {
             "clampRotationDataList",
             "twistDataList",
             "adjustRotationDataList",
-            "triangleBendDataList",
             "volumeDataList",
-            "triangleRotationDataList",
             "edgeCollisionDataList",
-            "penetrationDataList",
             "baseSkinningDataList",
         ];
         if on("useSpring")
-            || on("useClampPositionLength")
             || p.get("algorithm")?.as_i64() != Some(1)
             || obj.f32("userBlendWeight") != Some(1.0)
             || OTHER_RULES.iter().any(|name| !list(data, name).is_empty())
         {
             return None;
         }
-        let order = list(data, "useVertexList");
         let selection = list(data, "selectionData");
         let depth: Vec<f32> = list(data, "vertexDepthList")
             .iter()
             .filter_map(UValue::as_f32)
             .collect();
-        if [order.len(), selection.len(), depth.len()] != [bones; 3]
-            || order.iter().enumerate().any(|(i, v)| v.as_i64() != Some(i as i64))
-        {
+        if [selection.len(), depth.len()] != [bones; 2] {
             return None;
         }
         let index = |v: &UValue, name: &str| {
@@ -624,6 +622,21 @@ impl Rules {
         } else {
             None
         };
+        let within = if on("useClampPositionLength") {
+            Some(Within::read(p)?)
+        } else {
+            None
+        };
+        let outside = if list(data, "penetrationDataList").is_empty() {
+            None
+        } else {
+            Some(Outside::read(p, data, index)?)
+        };
+        let woven = if list(data, "triangleRotationDataList").is_empty() {
+            None
+        } else {
+            Some(Woven::read(p, data, index)?)
+        };
         Some(Rules {
             moves: selection.iter().map(|v| v.as_i64() == Some(MOVE)).collect(),
             depth,
@@ -661,6 +674,9 @@ impl Rules {
             line,
             average: on("useLineAvarageRotation"),
             turn_fixed: !on("useFixedNonRotation"),
+            within,
+            outside,
+            woven,
         })
     }
 
@@ -708,7 +724,12 @@ impl Rules {
             let pull = self.gravity_dir * self.gravity.at(d) * ratio;
             next[i] += (m.speed[i] * m.ease * (1.0 - self.drag.at(d)) + pull * DT) * DT;
             m.friction[i] *= 0.6;
-            let radius = self.radius.at(d) * ratio;
+        }
+        if let Some(outside) = &self.outside {
+            outside.hold(&self.moves, &self.depth, base, ratio, &mut next);
+        }
+        for i in (0..n).filter(|&i| self.moves[i]) {
+            let radius = self.radius.at(self.depth[i]) * ratio;
             let mut nearest = 100.0;
             for shape in shapes {
                 let (away, distance) = shape.push(&mut next[i], radius);
@@ -724,6 +745,16 @@ impl Rules {
         self.keep_root_distance(base, ratio, &m.friction, &mut next, &mut from);
         self.keep_lengths(base, ratio, &mass, &m.friction, &mut next, &mut from);
         self.keep_directions(base, &m.friction, &mut next, &mut from);
+        if let Some(woven) = &self.woven {
+            woven.bend(&self.moves, &mut next, &mut from);
+        }
+        if let Some(within) = &self.within {
+            for i in (0..n).filter(|&i| self.moves[i]) {
+                let step = (within.hold(next[i], &base[i], self.depth[i], ratio) - next[i]) * loose(m.friction[i]);
+                next[i] += step;
+                from[i] += step * (1.0 - within.felt);
+            }
+        }
         let mut moved = 0.0f32;
         for i in (0..n).filter(|&i| self.moves[i]) {
             let touch = Touch {
@@ -907,6 +938,9 @@ impl Rules {
                 let turn = Quat::IDENTITY.slerp(from_to(was, is, 1.0), share);
                 out[p].rot = (turn * rot).normalize();
             }
+        }
+        if let Some(woven) = &self.woven {
+            woven.turn(&mut out, |i| self.moves[i] || self.turn_fixed);
         }
         out
     }
@@ -1185,6 +1219,9 @@ mod tests {
             line: joints(),
             average: true,
             turn_fixed: true,
+            within: None,
+            outside: None,
+            woven: None,
         }
     }
 

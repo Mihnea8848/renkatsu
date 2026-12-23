@@ -10,6 +10,7 @@
 
 use super::bone_cloth::{clamp_length, Curve, Place, DT};
 use super::follow::{Follow, Motion};
+use super::limits::Within;
 use crate::scene::{Scene, Trs};
 use glam::{Quat, Vec3};
 use rk_unityfs::{UObject, UValue};
@@ -42,10 +43,7 @@ pub(super) struct Spring {
     drag: f32,
     top_speed: f32,
     power: f32,
-    /// The ball's radius, and the box as shares of it, below and above.
-    reach: f32,
-    least: Vec3,
-    most: Vec3,
+    within: Within,
     /// `AdjustRotationWorker` mode 1: the bone turns as it is pushed aside.
     turns: bool,
     /// `blendWeight`: how much of the movement shows.
@@ -77,8 +75,7 @@ impl Spring {
             && on("useGravity")
             && on("useDrag")
             && on("useMaxVelocity")
-            && !on("useCollision")
-            && f("clampPositionVelocityInfluence") == Some(1.0);
+            && !on("useCollision");
         let turns = match p.get("adjustMode")?.as_i64()? {
             0 => false,
             1 if f("adjustRotationPower") == Some(1.0) => true,
@@ -88,13 +85,7 @@ impl Spring {
             return None;
         };
         let bone = target(bone).filter(|_| ported)?;
-        let axes = |of: &str| {
-            Some(Vec3::new(
-                f(&format!("{of}X"))?,
-                f(&format!("{of}Y"))?,
-                f(&format!("{of}Z"))?,
-            ))
-        };
+        let within = Within::read(p).filter(|w| w.felt == 1.0)?;
         Some(Spring {
             part,
             bone,
@@ -106,9 +97,7 @@ impl Spring {
             drag: start("drag")?,
             top_speed: start("maxVelocity")?,
             power: f("springPower")?,
-            reach: start("clampPositionLength")?,
-            least: axes("clampPositionMinRatio")?,
-            most: axes("clampPositionRatio")?,
+            within,
             turns,
             shows: 1.0,
         })
@@ -134,9 +123,7 @@ impl Spring {
         let old = m.now[0];
         let mut next = old + (m.speed[0] * m.ease * (1.0 - self.drag) + self.gravity * ratio * DT) * DT;
         next = next.lerp(base.pos, self.power);
-        let reach = self.reach * ratio;
-        let off = (base.rot.inverse() * (next - base.pos)).clamp(self.least * -reach, self.most * reach);
-        next = base.pos + base.rot * clamp_length(off, 0.0, reach);
+        next = self.within.hold(next, base, 0.0, ratio);
         m.speed[0] = clamp_length((next - old) / DT, 0.0, self.top_speed * ratio);
         m.real[0] = m.speed[0];
         m.now[0] = next;
@@ -176,9 +163,12 @@ mod tests {
             drag: 0.08,
             top_speed: 10.0,
             power: 0.05,
-            reach: 0.1,
-            least: Vec3::ONE,
-            most: Vec3::new(1.0, 0.2, 0.2),
+            within: Within {
+                reach: Curve::flat(0.1),
+                least: Vec3::ONE,
+                most: Vec3::new(1.0, 0.2, 0.2),
+                felt: 1.0,
+            },
             turns: true,
             shows: 1.0,
         }

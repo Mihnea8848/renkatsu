@@ -18,6 +18,7 @@ mod follow;
 mod hair;
 mod koikatsu_rig;
 pub mod lights;
+mod limits;
 pub mod lists;
 mod look;
 pub mod materials;
@@ -30,6 +31,7 @@ pub(crate) mod sounds;
 mod spots;
 pub mod ties;
 mod wear;
+mod woven;
 
 use anyhow::{anyhow, Context, Result};
 use rk_unityfs::class;
