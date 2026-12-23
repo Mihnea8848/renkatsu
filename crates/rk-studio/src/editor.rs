@@ -14,6 +14,7 @@ mod look;
 mod naming;
 mod playing;
 mod problems;
+pub mod statements;
 mod suggest;
 mod typing;
 
@@ -45,6 +46,7 @@ pub use look::{ScriptColors, SIZE, SIZES};
 use naming::{Link, What};
 use playing::{Playing, Python};
 use problems::{Checked, Found, Mark};
+use statements::Statements;
 use suggest::{Anchors, Tips};
 
 /// A story file's extension.
@@ -101,6 +103,11 @@ pub struct Story {
     checking: Option<Receiver<Found>>,
     /// What is known of the scripts' Python.
     python: Python,
+    /// What the project's own code says of its statements, and the state
+    /// of its files when it was asked.
+    statements: Statements,
+    stamp: u64,
+    stamped: f64,
     /// The game that plays them.
     pub playing: Playing,
     /// Find and replace.
@@ -147,6 +154,9 @@ impl Default for Story {
             checks: 0,
             checking: None,
             python: Python::default(),
+            statements: Statements::default(),
+            stamp: 0,
+            stamped: 0.0,
             playing: Playing::default(),
             find: Find::default(),
             trail: naming::Trail::default(),
@@ -352,7 +362,12 @@ impl Story {
 
     fn take(&mut self, found: Found) {
         match found {
-            Found::All(checked) => self.checked = *checked,
+            Found::All(checked) => {
+                self.checked = *checked;
+                self.registry = self.checked.registry.clone();
+                self.statements.ask(self.checked.ask.take());
+                self.statements.put(&mut self.checked);
+            }
             Found::Python(found) => self.checked.add(found),
         }
         self.mended();
@@ -377,8 +392,11 @@ impl Story {
         self.stale = false;
         self.checking = None;
         let mut all = Vec::new();
-        Checked::read(project, self.texts(), &self.registry, &self.python, |f| all.push(f));
+        let base = Registry::renkatsu();
+        Checked::read(project, self.texts(), &base, &self.python, |f| all.push(f));
         all.into_iter().for_each(|found| self.take(found));
+        self.statements.wait();
+        self.statements.put(&mut self.checked);
     }
 
     /// Checks the scripts in the background after a change, once they were
@@ -394,11 +412,16 @@ impl Story {
             Some(Err(TryRecvError::Disconnected)) => self.checking = None,
             None => {}
         }
-        let wanted = self.open.is_some() || !self.checked.problems.is_empty();
+        if self.statements.poll(ctx) {
+            self.statements.put(&mut self.checked);
+            self.checks += 1;
+            ctx.request_repaint();
+        }
+        let wanted = self.open.is_some() || self.checked.any();
         if self.stale && wanted && self.checking.is_none() && !project.is_none() {
             self.stale = false;
             let (send, receive) = channel();
-            let (project, texts, registry) = (project.clone(), self.texts(), self.registry.clone());
+            let (project, texts, registry) = (project.clone(), self.texts(), Registry::renkatsu());
             let python = self.python.clone();
             std::thread::spawn(move || {
                 // Nobody waits for it any more when the project is closed.
@@ -413,6 +436,7 @@ impl Story {
     pub fn problems(&self) -> impl Iterator<Item = (&str, &rk_script::Diagnostic)> {
         let all = self.checked.problems.iter();
         let all = all.flat_map(|(rel, list)| list.iter().map(move |d| (rel.as_str(), d)));
+        let all = all.chain(self.checked.own.iter().map(|d| (&*d.file, d)));
         all.chain(self.playing.broke.iter().map(|d| (&*d.file, d)))
     }
 
@@ -482,6 +506,8 @@ impl Story {
         for (rel, file) in &mut self.files {
             if file.unsaved() && (all || self.open.as_ref() == Some(rel)) {
                 file.save(&project.root.join(rel))?;
+                // The project's own code runs as it is saved.
+                self.stale = true;
             }
         }
         Ok(())
@@ -516,6 +542,8 @@ impl Story {
     pub fn close(&mut self) {
         self.files.clear();
         self.checked = Checked::default();
+        self.registry = Registry::renkatsu();
+        self.statements = Statements::default();
         self.playing = Playing::default();
         self.checking = None;
         self.open = None;
@@ -562,6 +590,11 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
             file.marked = None;
             st.story.stale = true;
         }
+    }
+    if now - st.story.stamped > LOOK {
+        st.story.stamped = now;
+        let stamp = statements::stamp(&st.project);
+        st.story.stale |= std::mem::replace(&mut st.story.stamp, stamp) != stamp;
     }
     if file.marked != Some(st.story.checks) {
         file.marked = Some(st.story.checks);
@@ -1320,7 +1353,7 @@ fn write(
         }
         if let Some(word) = under_pointer.filter(|_| held || pressed) {
             if file.link.is_none_or(|l| (l.from, l.to) != word) || pressed {
-                file.link = Some(naming::link(&known.checked.names, registry, &file.text, word));
+                file.link = Some(naming::link(known.checked, registry, &file.text, word));
                 ui.ctx().request_repaint();
             }
         } else if pressed {

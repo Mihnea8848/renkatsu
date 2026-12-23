@@ -234,7 +234,7 @@ label start:
         assert_eq!((error.file.as_str(), error.line), ("Story/script.rks", 12), "{error:?}");
         error.message
     };
-    assert_eq!(at(""), "'simple_expression' is expected here.");
+    assert_eq!(at(""), "A value is missing here.");
     assert!(at("a b").contains('b'));
     assert_eq!(at("nothing"), "NameError: name 'nothing' is not defined");
     assert!(at("strict (1 +)").starts_with("Python can not read this"));
@@ -342,4 +342,181 @@ fn a_mistake_in_adding_a_statement_is_told() {
     assert!(tell("if False: renpy.register_statement('quest')").contains("did not run"));
     let indirect = "renpy.register_statement('quest'); getattr(renpy, 'register_' + 'statement')('other')";
     assert!(tell(indirect).contains("write its name in quotes"));
+}
+
+const QUESTS: &str = r#"
+import renpy
+
+def read_quest(l):
+    name = l.require(l.string)
+    if l.match("later"):
+        l.missing_function()
+    l.expect_eol()
+    return name
+
+def start_quest(name):
+    """Starts a quest.
+
+    quest "Find the cat"
+    """
+    renpy.store.quests.append(name)
+
+def check_quest(name):
+    if name not in renpy.store.known:
+        renpy.error("No quest is named '%s'." % name)
+
+renpy.register_statement("quest", parse=read_quest, execute=start_quest, lint=check_quest)
+
+def read_steps(l):
+    l.require(":")
+    inside = l.subblock_lexer()
+    steps = []
+    while inside.advance():
+        steps.append(inside.renpy_statement() if inside.keyword("then") else inside.rest())
+    return steps
+
+# The steps of a quest.
+renpy.register_statement("quest steps", parse=read_steps, block=True)
+renpy.register_statement("chapter", parse=lambda l: l.name(), label=lambda name: "chapter_" + name)
+"#;
+
+const STORY: &str = r#"define known = ["Find the cat"]
+default quests = []
+label start:
+    quest "Find the cat"
+    quest steps:
+        title "One" points
+        then jump gate
+        reward 5
+    chapter two
+    jump chapter_two
+    jump nowhere
+label gate:
+    return
+"#;
+
+fn read(name: &str, story: &str, lint: bool) -> rk_script::OwnRead {
+    let project = Project::new(name, &[("Scripts/quests.py", QUESTS)]);
+    let script = std::sync::Arc::unwrap_or_clone(project.script(story));
+    rk_script::read_statements(script, &trusted(), &options(&project.0), lint)
+}
+
+/// What the project's own code says of the lines, without playing.
+#[test]
+fn the_lines_are_read_without_playing() {
+    let _alone = alone();
+    let good = read("read-good", STORY, true);
+    assert!(good.whole && good.problems.is_empty(), "{good:?}");
+    assert_eq!(
+        good.labels,
+        [("chapter_two".to_owned(), "Story/script.rks".to_owned(), 9)]
+    );
+
+    // Every line that is wrong, not only the first; an exception too.
+    let story = "label start:\n    quest\n    quest \"a\" later\n    quest \"b\" c\n    quest \"d\"\n";
+    let bad = read("read-bad", story, true);
+    let told: Vec<_> = bad
+        .problems
+        .iter()
+        .map(|p| (p.line, p.warning, &story[p.start..p.end]))
+        .collect();
+    assert!(!bad.whole);
+    assert_eq!(bad.problems.len(), 3, "{:?}", bad.problems);
+    assert_eq!((told[0].0, told[2].0), (2, 4));
+    assert_eq!(told[1], (3, false, "quest \"a\" later"));
+    let message = &bad.problems[1].message;
+    assert!(
+        message.starts_with("The code that reads 'quest' failed: AttributeError"),
+        "{message}"
+    );
+    assert!(message.ends_with("(Scripts/quests.py, line 7)"), "{message}");
+
+    // The `lint` function knows what the scripts define.
+    let story = "define known = [\"a\"]\nlabel start:\n    quest \"a\"\n    quest \"b\"\n";
+    let checked = read("read-lint", story, true);
+    let told: Vec<_> = checked
+        .problems
+        .iter()
+        .map(|p| (p.line, p.warning, p.message.as_str()))
+        .collect();
+    assert_eq!(told, [(4, true, "No quest is named 'b'.")]);
+    assert!(read("read-no-lint", story, false).problems.is_empty());
+
+    // The code that adds them fails.
+    let early = "python early:\n    gone()\n    renpy.register_statement('x')\nlabel start:\n    x\n";
+    let failed = read("read-early", early, false);
+    assert_eq!((failed.problems.len(), failed.problems[0].line), (1, 2), "{failed:?}");
+}
+
+/// The editor knows the statements without running anything.
+#[test]
+fn an_editor_knows_the_statements() {
+    use rk_script::{complete, highlight, index, topic, About, Gives, Names, Registry, Space, Token, World};
+    let files = [("Story/script.rks", STORY), ("Scripts/quests.py", QUESTS)];
+    let script = rk_script::Script::load(files, &Registry::renkatsu());
+    let registry = Registry::renkatsu().with_own(&script.own);
+
+    // A label that one of them may make is not told as missing.
+    assert!(script.lint().is_empty(), "{:?}", script.lint());
+    let unsure: Vec<String> = script.unsure_labels().into_iter().map(|l| l.0).collect();
+    assert_eq!(unsure, ["chapter_two", "nowhere"]);
+
+    let colours: Vec<_> = highlight(STORY, &registry);
+    let colour = |line: &str, word: &str| {
+        let at = STORY.find(line).unwrap();
+        let at = (at + line.find(word).unwrap()) as u32;
+        colours.iter().find(|(s, _)| s.start <= at && at < s.end).map(|c| c.1)
+    };
+    assert_eq!(colour("quest \"Find", "quest"), Some(Token::Keyword));
+    assert_eq!(colour("quest \"Find", "\"Find"), Some(Token::String));
+    assert_eq!(colour("quest steps", "steps"), Some(Token::Keyword));
+    assert_eq!(colour("title \"One\"", "title"), Some(Token::Parameter));
+    assert_eq!(colour("title \"One\"", "\"One"), Some(Token::String));
+    assert_eq!(colour("    chapter two", "chapter"), Some(Token::Keyword));
+    assert_eq!(colour("return", "return"), Some(Token::Control));
+
+    let names = Names::read([("Story/script.rks", STORY)], &registry);
+    let given = index([("Story/script.rks", STORY)], &names, &registry);
+    let quest = given.iter().find(|g| g.name == "quest").unwrap();
+    assert_eq!(quest.gives, Gives::Statement);
+    assert_eq!((quest.uses, quest.code.as_str()), (1, "quest \"Find the cat\""));
+    assert_eq!(quest.about, "Starts a quest.");
+    let steps = given.iter().find(|g| g.name == "quest steps").unwrap();
+    assert_eq!(
+        (steps.code.as_str(), steps.about.as_str()),
+        ("quest steps:", "The steps of a quest.")
+    );
+
+    let at = |line: &str, word: &str| STORY.find(line).unwrap() + line.find(word).unwrap();
+    let told = topic(STORY, at("quest steps", "steps"), &registry).unwrap();
+    assert_eq!((told.about, told.name.as_str()), (About::Statement, "quest steps"));
+    let name = names
+        .in_file("Story/script.rks", at("title \"One\" points", "points"))
+        .unwrap();
+    assert_eq!((name.key.space, name.key.name.as_str()), (Space::Code, "points"));
+    assert!(names
+        .in_file("Story/script.rks", at("title \"One\"", "title"))
+        .is_none());
+    let name = names.in_file("Story/script.rks", at("quest steps", "quest")).unwrap();
+    assert!(names.refuses(&name.key, "task", &registry).is_some());
+
+    let project = rk_script::ProjectNames::default();
+    let world = World {
+        given: &given,
+        names: &names,
+        project: &project,
+        registry: &registry,
+    };
+    let offered = |typed: &str| {
+        let text = STORY.replace("        reward 5\n", &format!("{typed}\n"));
+        let at = text.find(&format!("{typed}\n")).unwrap() + typed.len();
+        let offers = complete(&text, at, &world, false);
+        let items = offers.map(|o| o.items).unwrap_or_default();
+        items.into_iter().map(|i| (i.name, i.insert)).collect::<Vec<_>>()
+    };
+    let first = offered("    que");
+    assert_eq!(first[0], ("quest".to_owned(), "quest ".to_owned()), "{first:?}");
+    assert!(first.iter().any(|(name, _)| name == "quest steps"), "{first:?}");
+    // What goes into the block of one, only the project's code knows.
+    assert!(offered("        rew").is_empty());
 }

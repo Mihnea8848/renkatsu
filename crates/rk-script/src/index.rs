@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use crate::highlight::{highlight, Token};
 use crate::names::{Key, Names};
 use crate::source::{is_word_char, Span};
-use crate::statements::Registry;
+use crate::statements::{BlockKind, Registry};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Gives {
@@ -27,6 +27,8 @@ pub enum Gives {
     Style,
     Image,
     Actor,
+    /// A statement of the project's own.
+    Statement,
 }
 
 /// Where a name is given.
@@ -56,7 +58,7 @@ fn indent(line: &str) -> usize {
 }
 
 /// The comment right above a line.
-fn comment(before: &str) -> String {
+pub(crate) fn comment(before: &str) -> String {
     let above = before.strip_suffix('\n').unwrap_or(before).rsplit('\n');
     let lines = above.map_while(|l| l.trim().strip_prefix('#'));
     let mut lines: Vec<&str> = lines.map(|l| l.trim_start_matches('#').trim()).collect();
@@ -211,12 +213,28 @@ pub fn index<'a>(
             given.push(g);
         }
     }
+    given.extend(registry.own().iter().map(|o| Given {
+        gives: Gives::Statement,
+        name: o.name.clone(),
+        file: o.file.to_string(),
+        line: o.line,
+        span: o.span,
+        key: Key::statement(&o.name),
+        code: match (o.usage.is_empty(), o.def().block) {
+            (false, _) => o.usage.join("\n"),
+            (true, BlockKind::Yes | BlockKind::Script | BlockKind::Atl) => format!("{}:", o.name),
+            _ => o.name.clone(),
+        },
+        about: o.about.clone(),
+        uses: 0,
+    }));
     let mut counts: HashMap<&Key, usize> = HashMap::new();
     for name in names.files.values().flatten() {
         *counts.entry(&name.key).or_default() += 1;
     }
     for g in &mut given {
-        g.uses = counts.get(&g.key).map_or(0, |n| n - 1);
+        let here = usize::from(names.in_file(&g.file, g.span.end as usize - 1).is_some());
+        g.uses = counts.get(&g.key).map_or(0, |n| n - here);
     }
     given
 }

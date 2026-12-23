@@ -213,6 +213,7 @@ pub fn kind(gives: Gives) -> (&'static str, &'static str, Token) {
         Gives::Transform => (icon::ARROWS_OUT_CARDINAL, "Transform", Token::Name),
         Gives::Style => (icon::PALETTE, "Style", Token::Name),
         Gives::Image => (icon::IMAGE, "Picture", Token::Image),
+        Gives::Statement => (icon::TERMINAL, "Statement", Token::Keyword),
         Gives::Actor => (icon::PERSON, "Actor", Token::Speaker),
     }
 }
@@ -329,6 +330,7 @@ pub fn card(st: &mut State, text: &str, at: usize) -> Option<(Range<usize>, Card
     };
     let card = match topic.about {
         About::Language => from_entry(topic.entry?, topic.part),
+        About::Statement => with_picture(st, given(&topic.name, &[Gives::Statement])?),
         About::Label => from_given(given(&topic.name, &[Gives::Label])?),
         About::Sound => sound(st, &topic.name)?,
         About::Scene => match crate::story::scene_names(&st.project).remove(&topic.name) {

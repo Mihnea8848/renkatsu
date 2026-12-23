@@ -28,6 +28,8 @@ pub enum Space {
     Attribute,
     /// What `scene` opens, with single spaces.
     Scene,
+    /// The project's own statements, with single spaces.
+    Statement,
 }
 
 /// What a name refers to. Two words with the same key are the same thing.
@@ -38,6 +40,24 @@ pub struct Key {
     pub name: String,
     /// The function or screen whose own name it is, or an attribute's tag.
     pub scope: Option<String>,
+}
+
+impl Key {
+    pub(crate) fn statement(name: &str) -> Key {
+        Key::of(Space::Statement, name)
+    }
+
+    pub fn label(name: &str) -> Key {
+        Key::of(Space::Label, name)
+    }
+
+    fn of(space: Space, name: &str) -> Key {
+        Key {
+            space,
+            name: name.to_owned(),
+            scope: None,
+        }
+    }
 }
 
 /// What a place does with a name.
@@ -501,7 +521,7 @@ fn read<'a>(source: &'a str, registry: &Registry) -> Reader<'a> {
         if block == Some(Block::Other) {
             continue;
         }
-        let opens = line(&mut r, *row, end, &spans[from..token], block, &mut within);
+        let opens = line(&mut r, registry, *row, end, &spans[from..token], block, &mut within);
         blocks.extend(opens.map(|b| (row.indent, b)));
     }
     r
@@ -511,6 +531,7 @@ fn read<'a>(source: &'a str, registry: &Registry) -> Reader<'a> {
 /// statements.
 fn line(
     r: &mut Reader<'_>,
+    registry: &Registry,
     row: Row,
     end: usize,
     spans: &[(Span, Token)],
@@ -538,7 +559,7 @@ fn line(
     };
     // Where every word that is not Python's is a name.
     let mut code = match row.reads {
-        Reads::Python => true,
+        Reads::Python | Reads::Raw => true,
         Reads::Screen => {
             source[row.start..].starts_with('$')
                 || matches!(
@@ -557,6 +578,23 @@ fn line(
 
     let mut at = row.start;
     let mut next = 0;
+    let named = statement.trim_end_matches(':');
+    let own = count > 0 && registry.own_named(named).is_some();
+    if own || row.reads == Reads::Raw {
+        // The words that start it are no names of the code.
+        next = match spans.first() {
+            _ if own => count,
+            Some((_, Token::Parameter)) => 1,
+            _ => 0,
+        };
+        if let Some((last, _)) = next.checked_sub(1).and_then(|n| spans.get(n)) {
+            if own {
+                let span = Span::new(row.start, last.end as usize);
+                r.put(Space::Statement, span, named, None);
+            }
+            at = last.end as usize;
+        }
+    }
     let mut frames: Vec<Frame> = Vec::new();
     let mut words = 0;
     // The word before, if only spaces are between.
@@ -958,7 +996,19 @@ impl Names {
     pub fn read<'a>(texts: impl IntoIterator<Item = (&'a str, &'a str)>, registry: &Registry) -> Names {
         let mut names = Names::default();
         for (file, text) in texts {
-            let found = read(text, registry);
+            let mut found = read(text, registry);
+            // Where the project's own statements are added.
+            for own in registry.own().iter().filter(|o| *o.file == *file) {
+                // Without its quotes. The text may have changed since.
+                let span = Span::new(own.span.start as usize + 1, own.span.end as usize - 1);
+                let written = text.get(span.start as usize..span.end as usize);
+                if written.is_some_and(|w| w.split_whitespace().eq(own.name.split(' '))) {
+                    let at = found.out.partition_point(|n| n.span.start < span.start);
+                    let key = Key::statement(&own.name);
+                    let role = Role::Gives;
+                    found.out.insert(at, Name { span, key, role });
+                }
+            }
             names.files.insert(file.to_owned(), found.out);
             names.images.extend(found.images);
             names.prefixes.extend(found.prefixes);
@@ -1019,6 +1069,11 @@ impl Names {
         let own = key.name.rsplit('.').next().unwrap_or_default();
         if key.space == Space::Scene {
             return Some("A scene has the name of its file".to_owned());
+        }
+        if key.space == Space::Statement {
+            return Some(format!(
+                "'{own}' is a statement, and its name is changed where the project adds it"
+            ));
         }
         let class = key.scope.as_deref().is_some_and(|s| s.starts_with("class "));
         if class {

@@ -21,6 +21,8 @@ pub enum About {
     Scene,
     /// A sound file.
     Sound,
+    /// A statement of the project's own.
+    Statement,
 }
 
 /// The word at a place.
@@ -233,6 +235,17 @@ pub fn topic(source: &str, at: usize, registry: &Registry) -> Option<Topic> {
 
     let (words, words_end) = statement(line, registry);
     let joined = words.join(" ");
+    let own = registry.own_named(&joined).is_some();
+    if own && at < start + words_end {
+        let first = start + line.len() - line.trim_start().len();
+        return Some(Topic {
+            span: Span::new(first, start + words_end),
+            about: About::Statement,
+            name: joined,
+            entry: None,
+            part: None,
+        });
+    }
     if !words.is_empty() && at < start + words_end {
         let first = start + line.len() - line.trim_start().len();
         return language(
@@ -253,6 +266,8 @@ pub fn topic(source: &str, at: usize, registry: &Registry) -> Option<Topic> {
             let whole = Span::new(all.first()?.start as usize, all.last()?.end as usize);
             named(whole, About::Scene, &names.join(" "))
         }
+        // What a word means there, only the project knows.
+        Some(Token::Keyword) if own => None,
         Some(Token::Keyword | Token::Control) => {
             // A word inside a statement, such as `at`, is a part of it; in
             // a line someone says there is only `with`.

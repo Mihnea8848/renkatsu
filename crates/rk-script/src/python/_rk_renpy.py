@@ -47,6 +47,13 @@ def _context():
     return context
 
 
+def __getattr__(name):
+    # `renpy.store` is the story's own.
+    if name == "store":
+        return _context().store
+    raise AttributeError("module 'renpy' has no attribute %r" % name)
+
+
 class _Context(object):
     """A story's state that is not in the store."""
 

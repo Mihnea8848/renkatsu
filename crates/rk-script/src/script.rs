@@ -189,6 +189,10 @@ impl Script {
         self.labels.get(name).copied()
     }
 
+    pub(crate) fn labels(&self) -> impl Iterator<Item = (&str, NodeId)> {
+        self.labels.iter().map(|(name, id)| (name.as_str(), *id))
+    }
+
     pub fn has_label(&self, name: &str) -> bool {
         self.labels.contains_key(name)
     }
@@ -207,7 +211,7 @@ impl Script {
     /// labels that do not exist, Renkatsu statements naming characters no
     /// `actor` declares, and `show` of an actor with attributes it lacks.
     pub fn lint(&self) -> Vec<Diagnostic> {
-        self.lint_with(None)
+        self.lint_with(None).0
     }
 
     /// The label to start at to play from `scene` (its name in lower
@@ -257,7 +261,39 @@ impl Script {
     /// [`Script::lint`], and names of scenes, cameras, lights, doors,
     /// props, markers, poses and animations the project does not have.
     pub fn lint_project(&self, names: &ProjectNames) -> Vec<Diagnostic> {
-        self.lint_with(Some(names))
+        self.lint_with(Some(names)).0
+    }
+
+    /// The labels that are not in the script, but that the project's own
+    /// statements may make: each with what is wrong if they do not.
+    pub fn unsure_labels(&self) -> Vec<(String, Diagnostic)> {
+        self.lint_with(None).1
+    }
+
+    /// Whether one of the project's own statements may make labels.
+    fn makes_labels(&self) -> bool {
+        // A line that could not be read may be one of them.
+        if !self.diagnostics.is_empty() && self.own.iter().any(OwnStatement::makes_labels) {
+            return true;
+        }
+        self.ast.nodes.iter().any(|node| {
+            let NodeKind::User(user) = &node.kind else { return false };
+            let own = self.own.iter().rev().find(|o| user.name.iter().eq(o.name.split(' ')));
+            own.is_some_and(|o| o.makes_labels() || o.raw() && self.holds_label(&node.loc))
+        })
+    }
+
+    /// Whether a line with `label` is under a statement.
+    fn holds_label(&self, loc: &Loc) -> bool {
+        let source = self.source(&loc.file);
+        let before = source.get(..loc.span.start as usize).unwrap_or_default();
+        let text = &source[before.rfind('\n').map_or(0, |n| n + 1)..];
+        let indent = |line: &str| line.len() - line.trim_start().len();
+        let mut lines = text.lines();
+        let base = lines.next().map_or(0, indent);
+        lines
+            .take_while(|l| l.trim().is_empty() || indent(l) > base)
+            .any(|l| l.trim_start().starts_with("label "))
     }
 
     /// The source of a file.
@@ -297,7 +333,9 @@ impl Script {
             .collect()
     }
 
-    fn lint_with(&self, names: Option<&ProjectNames>) -> Vec<Diagnostic> {
+    fn lint_with(&self, names: Option<&ProjectNames>) -> (Vec<Diagnostic>, Vec<(String, Diagnostic)>) {
+        let made = !self.own.is_empty() && self.makes_labels();
+        let mut unsure = Vec::new();
         let actors = lint::actors(&self.ast);
         let images = lint::images(&self.ast);
         let known = lint::speakers(&self.ast);
@@ -349,6 +387,7 @@ impl Script {
                 }
                 _ => continue,
             };
+            let jumps = matches!(node.kind, NodeKind::Jump { .. } | NodeKind::Call { .. });
             for m in missing {
                 let span = m.span.unwrap_or_else(|| self.place(&node.loc, &m.name));
                 let mut d = Diagnostic::new(node.loc.file.clone(), node.loc.line, span, m.message);
@@ -358,10 +397,14 @@ impl Script {
                     d.fixes.push(Fix::new(format!("Change to '{near}'"), span, near));
                 }
                 d.fixes.extend(create.take());
-                out.push(d);
+                if made && jumps {
+                    unsure.push((m.name, d));
+                } else {
+                    out.push(d);
+                }
             }
         }
-        out
+        (out, unsure)
     }
 
     /// Adds a label at the end of a file.

@@ -855,6 +855,11 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
         return offers(c.items, start + from, &text[from..], after, false, asked);
     }
     let begun = cut.words.is_empty() && cut.sign.is_none();
+    let raw = |l: &&str| world.registry.own_at(l).is_some_and(crate::OwnStatement::raw);
+    if begun && !asked && above.iter().any(raw) {
+        // The project's code says what goes there.
+        return None;
+    }
     if python {
         // A name being made is nobody's yet.
         let makes = ["def", "class", "import", "for", "as"];
@@ -937,6 +942,9 @@ fn statement_is_whole(statement: &str, words: &[&str], world: &World<'_>) -> boo
     ) {
         return false;
     }
+    if world.registry.own_named(statement).is_some() {
+        return true;
+    }
     let least = match statement {
         // Someone who speaks may have an expression.
         "" if words.first().is_some_and(|w| world.names.tag_of(w).is_some()) => 1,
@@ -960,6 +968,25 @@ fn begin(c: &mut Collect<'_>, typed: &str) {
         let Some(rest) = name.strip_prefix(&lead).filter(|r| !r.is_empty()) else {
             continue;
         };
+        if let Some(own) = c.world.registry.own_named(&name) {
+            let given = c.world.given.iter();
+            let mut at = given
+                .enumerate()
+                .filter(|(_, g)| g.gives == Gives::Statement && g.name == name);
+            let offered = at
+                .next_back()
+                .map_or(Offered::Word(None, None), |(i, _)| Offered::Given(i));
+            // What comes after it is known only where that is written.
+            let alone = |u: &String| u.strip_prefix(name.as_str()).unwrap_or_default().to_owned();
+            let more = match own.usage.iter().map(alone).next() {
+                Some(rest) if rest.starts_with(':') => ":",
+                Some(rest) if rest.is_empty() => "",
+                None if !own.functions.iter().any(|f| f.0 == "parse") => "",
+                _ => " ",
+            };
+            c.put(rest, format!("{rest}{more}"), offered, "", 1);
+            continue;
+        }
         let Some(entry) = find(Kind::Statement, &name) else {
             continue;
         };

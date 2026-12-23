@@ -104,6 +104,8 @@ pub(crate) enum Reads {
     Screen,
     /// A statement of so many words, or none when someone speaks.
     Story(usize),
+    /// What the code of the project's own statement reads.
+    Raw,
 }
 
 /// A line that begins a statement, with those its brackets go on over.
@@ -132,6 +134,8 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
     // The indentation of the statement whose block is Python, or a screen.
     let mut python: Option<usize> = None;
     let mut screen: Option<usize> = None;
+    // The same for a block that a project's own statement reads.
+    let mut raw: Option<usize> = None;
     while s.pos < source.len() {
         let indent = s.spaces();
         match s.peek() {
@@ -148,6 +152,7 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
         }
         python = python.filter(|i| indent > *i);
         screen = screen.filter(|i| indent > *i);
+        raw = raw.filter(|i| indent > *i);
         let mut row = Row {
             start: s.pos,
             indent,
@@ -187,6 +192,16 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
             _ => registry.statement_words(&texts),
         };
         row.reads = Reads::Story(count);
+        if count == 0 && raw.is_some() {
+            row.reads = Reads::Raw;
+            rows.push(row);
+            let start = s.pos;
+            if s.word().is_some() {
+                s.put(start, Token::Parameter);
+            }
+            s.rest(false);
+            continue;
+        }
         rows.push(row);
         if count == 0 {
             // Someone speaks, or a menu's choice.
@@ -208,6 +223,13 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
                 .push((*word, if control { Token::Control } else { Token::Keyword }));
         }
         s.pos = words[count - 1].end as usize;
+        if let Some(own) = registry.own_named(&texts[..count].join(" ")) {
+            if own.raw() {
+                raw = Some(indent);
+            }
+            s.rest(false);
+            continue;
+        }
         let last = texts[count - 1];
         let is_python = match texts[0] {
             "init" | "python" => {

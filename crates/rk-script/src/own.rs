@@ -32,9 +32,48 @@ pub struct OwnStatement {
     pub span: Span,
     /// The functions it is given, such as `("execute", "execute_quest")`.
     pub functions: Vec<(String, String)>,
+    /// What the project writes about it: the docstring of the function that
+    /// runs or reads it, or the comment above its registration.
+    pub about: String,
+    /// How it is written: the lines of that docstring that start with it.
+    pub usage: Vec<String>,
 }
 
 impl OwnStatement {
+    /// Its block is read by the project's own code, and may be anything.
+    pub(crate) fn raw(&self) -> bool {
+        matches!(self.block, BlockKind::Yes | BlockKind::Possible)
+    }
+
+    /// It may be a label by a name that only the project's code knows.
+    pub(crate) fn makes_labels(&self) -> bool {
+        self.functions.iter().any(|(f, _)| f == "label" || f == "post_label")
+    }
+
+    fn explain(&mut self, source: &str) {
+        let given = |field: &str| self.functions.iter().find(|f| f.0 == field).map(|f| f.1.as_str());
+        let texts: Vec<String> = ["execute", "parse"]
+            .iter()
+            .filter_map(|field| docstring_of(source, given(field)?))
+            .collect();
+        let starts = |line: &str| {
+            let rest = line.strip_prefix(self.name.as_str());
+            rest.is_some_and(|r| !r.starts_with(crate::source::is_word_char) && !r.starts_with(['.', ',']))
+        };
+        let lines = texts.iter().flat_map(|t| t.lines()).map(str::trim);
+        self.usage = lines.filter(|l| starts(l)).map(str::to_owned).collect();
+        let about = texts.iter().find_map(|t| {
+            let mut parts = t.split("\n\n").map(|part| {
+                let lines = part.lines().map(str::trim).filter(|l| !starts(l));
+                lines.collect::<Vec<_>>().join(" ").trim().to_owned()
+            });
+            parts.find(|part| !part.is_empty())
+        });
+        self.about = about.unwrap_or_else(|| {
+            let start = source[..self.span.start as usize].rfind(REGISTER).unwrap_or_default();
+            crate::index::comment(&source[..source[..start].rfind('\n').map_or(0, |n| n + 1)])
+        });
+    }
     pub(crate) fn def(&self) -> StatementDef {
         let mut def = StatementDef::new(&self.name, parse_own);
         def.block = self.block;
@@ -56,6 +95,63 @@ fn parse_own(l: &mut Lexer<'_>) -> PResult<Value> {
 /// The function that adds a statement, in `renpy` and in `renkatsu`.
 pub(crate) const REGISTER: &str = "register_statement";
 
+/// The text in quotes that a function of a file begins with, its lines as
+/// they are.
+fn docstring_of(source: &str, function: &str) -> Option<String> {
+    let lines = source.match_indices("def ").find(|(at, _)| {
+        let named = source[at + 4..].trim_start().strip_prefix(function);
+        named.is_some_and(|rest| rest.trim_start().starts_with('('))
+    });
+    let from = lines?.0;
+    let tokens = tokens(source, from..source.len());
+    let text = |t: &Token| &source[t.1..t.2];
+    let mut depth = 0;
+    let ends = tokens.iter().position(|t| {
+        match text(t) {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth -= 1,
+            _ => {}
+        }
+        t.0 == Kind::Sign && text(t) == ":" && depth == 0
+    })?;
+    let first = tokens.get(ends + 1).filter(|t| t.0 == Kind::Text)?;
+    let text = text(first).trim_start_matches(|c| "rRbBuU".contains(c));
+    let quotes = if text.len() >= 6 && (text.starts_with("\"\"\"") || text.starts_with("'''")) {
+        3
+    } else {
+        1
+    };
+    text.get(quotes..text.len().checked_sub(quotes)?).map(str::to_owned)
+}
+
+/// The lines of a file that are run before the scripts are read: its
+/// `python early` blocks.
+pub fn early_code(name: &str, source: &str) -> String {
+    fn walk(source: &str, block: &[Line], end: usize, starts: &[usize], out: &mut String) {
+        let place = |line: u32| starts.get(line as usize - 1).copied().unwrap_or(source.len());
+        for (i, line) in block.iter().enumerate() {
+            let end = block.get(i + 1).map_or(end, |next| place(next.number));
+            if line.text().starts_with("python early") {
+                out.push_str(source[place(line.number)..end].trim_end());
+                out.push('\n');
+            } else {
+                walk(source, &line.block, end, starts, out);
+            }
+        }
+    }
+    let mut out = String::new();
+    if source.contains("early") {
+        let file = ScriptFile::read(name, source);
+        walk(source, &file.lines, source.len(), &line_starts(source), &mut out);
+    }
+    out
+}
+
+fn line_starts(source: &str) -> Vec<usize> {
+    let next = source.match_indices('\n').map(|(i, _)| i + 1);
+    std::iter::once(0).chain(next).collect()
+}
+
 /// Its first arguments, for those given without their names.
 const ARGUMENTS: [&str; 8] = ["name", "parse", "lint", "execute", "predict", "next", "scry", "block"];
 
@@ -64,9 +160,7 @@ pub(crate) fn in_script(file: &ScriptFile, own: &mut Vec<OwnStatement>, wrong: &
     if !file.source.contains(REGISTER) {
         return;
     }
-    let mut starts = vec![0];
-    starts.extend(file.source.match_indices('\n').map(|(i, _)| i + 1));
-    walk(file, &file.lines, u32::MAX, &starts, own, wrong);
+    walk(file, &file.lines, u32::MAX, &line_starts(&file.source), own, wrong);
 }
 
 fn walk(
@@ -230,7 +324,7 @@ pub(crate) fn in_python(
                 BlockKind::Possible
             }
         };
-        own.push(OwnStatement {
+        let mut statement = OwnStatement {
             name: name.split_whitespace().collect::<Vec<_>>().join(" "),
             block,
             file: file.clone(),
@@ -249,7 +343,11 @@ pub(crate) fn in_python(
                 })
                 .filter(|(_, value)| value != "None")
                 .collect(),
-        });
+            about: String::new(),
+            usage: Vec::new(),
+        };
+        statement.explain(source);
+        own.push(statement);
     }
 }
 
@@ -358,6 +456,54 @@ python early:
         let fixed = script.diagnostics[0].fixes[0].apply(text);
         assert!(fixed.starts_with("python early:\n"));
         assert!(load(&fixed).diagnostics.is_empty());
+    }
+
+    #[test]
+    fn a_statement_is_explained_by_what_is_written_about_it() {
+        let text = r#"
+def read(l):
+    '''Reads it.'''
+def start(quest, *, loud: dict = {}) -> None:
+    """
+    Starts a quest, and
+    tells the player.
+
+    quest "Find the cat"
+    quest "Find the cat" from rin
+
+    More about it.
+    """
+renpy.register_statement("quest", parse=read, execute=start)
+# Ends the quest.
+renpy.register_statement("quest end", execute=lambda o: None)
+renpy.register_statement("quest log", parse=read)
+renpy.register_statement("other", parse=elsewhere.read)
+"#;
+        let script = Script::load([("Scripts/a.py", text)], &Registry::renkatsu());
+        let own: Vec<_> = script
+            .own
+            .iter()
+            .map(|o| (o.about.as_str(), o.usage.join("|")))
+            .collect();
+        assert_eq!(
+            own,
+            [
+                (
+                    "Starts a quest, and tells the player.",
+                    r#"quest "Find the cat"|quest "Find the cat" from rin"#.to_owned()
+                ),
+                ("Ends the quest.", String::new()),
+                ("Reads it.", String::new()),
+                ("", String::new()),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_code_run_early_is_found() {
+        let text = "label start:\n    'Hi.'\npython early:\n    a = 1\n\n    b = 2\n\ninit python:\n    c = 3\n";
+        assert_eq!(early_code("a.rks", text), "python early:\n    a = 1\n\n    b = 2\n");
+        assert_eq!(early_code("a.rks", "label early:\n    pass\n"), "");
     }
 
     #[test]

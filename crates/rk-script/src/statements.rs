@@ -23,6 +23,7 @@ use std::sync::Arc;
 
 use crate::ast::{Loc, Value};
 use crate::lexer::Lexer;
+use crate::own::OwnStatement;
 use crate::parser::{self, PResult, Parsed, Parser};
 
 /// What a creator-defined statement does with the lines under it, as
@@ -131,6 +132,7 @@ impl Trie {
 #[derive(Clone, Default)]
 pub struct Registry {
     trie: Trie,
+    own: Arc<[OwnStatement]>,
 }
 
 impl Registry {
@@ -165,10 +167,32 @@ impl Registry {
     }
 
     /// These statements and a project's own.
-    pub(crate) fn with_own(&self, own: &[crate::OwnStatement]) -> Registry {
+    pub fn with_own(&self, own: &[OwnStatement]) -> Registry {
         let mut registry = self.clone();
         own.iter().for_each(|o| registry.register(o.def()));
+        registry.own = own.into();
         registry
+    }
+
+    /// The statements of the project's own.
+    pub fn own(&self) -> &[OwnStatement] {
+        &self.own
+    }
+
+    /// The project's own statement of these words. Of several, the last one
+    /// holds.
+    pub fn own_named(&self, name: &str) -> Option<&OwnStatement> {
+        self.own.iter().rev().find(|o| o.name == name)
+    }
+
+    /// The project's own statement that a line starts with.
+    pub(crate) fn own_at(&self, line: &str) -> Option<&OwnStatement> {
+        if self.own.is_empty() {
+            return None;
+        }
+        let words = line.trim_start().split(|c: char| c.is_whitespace() || c == ':');
+        let words: Vec<&str> = words.filter(|w| !w.is_empty()).take(4).collect();
+        self.own_named(&words[..self.statement_words(&words)].join(" "))
     }
 
     /// The names of all statements, one with several words with spaces.

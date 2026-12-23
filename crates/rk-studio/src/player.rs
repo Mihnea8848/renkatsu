@@ -151,6 +151,9 @@ pub fn main() -> Result<()> {
     if std::env::args_os().nth(1).is_some_and(|a| a == READ_PYTHON) {
         return read_python();
     }
+    if std::env::args_os().nth(1).is_some_and(|a| a == READ_STATEMENTS) {
+        return read_statements();
+    }
     let cli = Cli::parse();
     if !cli.host && !cli.headless {
         return window(cli);
@@ -181,6 +184,45 @@ fn read_python() -> Result<()> {
     let slips = rk_script::mistakes::read(&codes).map_err(anyhow::Error::msg)?;
     serde_json::to_writer(std::io::stdout().lock(), &slips)?;
     Ok(())
+}
+
+/// Asks what the project's own code says of the statements it adds, for
+/// the scripts on standard input. That code runs, if the user trusts the
+/// project.
+pub const READ_STATEMENTS: &str = "--read-statements";
+
+fn read_statements() -> Result<()> {
+    let ask: crate::editor::statements::Ask = serde_json::from_reader(std::io::stdin().lock())?;
+    let (project, _, _) = Project::open(&ask.project)?;
+    let trusted = trusted(&project.root)?;
+    let script = Script::load(ask.files, &Registry::renkatsu());
+    let options = StoryOptions {
+        print_to_stderr: true,
+        ..options(&project)
+    };
+    // As much room as a story has.
+    let read = std::thread::spawn(move || rk_script::read_statements(script, &trusted, &options, ask.lint));
+    let read = read
+        .join()
+        .map_err(|_| anyhow::anyhow!("the statements were not read"))?;
+    serde_json::to_writer(std::io::stdout().lock(), &read)?;
+    Ok(())
+}
+
+/// What every story of a project starts with.
+fn options(project: &Project) -> StoryOptions {
+    StoryOptions {
+        scenes: crate::story::scene_names(project).into_keys().collect(),
+        root: Some(project.root.clone()),
+        theme: Some(project.file.game.theme.clone()),
+        accent: Some(project.file.game.accent.clone()),
+        text_speed: project.file.game.text_speed,
+        volumes: Some(project.file.game.volumes),
+        name: project.file.name.clone(),
+        version: project.file.game.version.clone(),
+        fullscreen: project.file.game.fullscreen,
+        ..Default::default()
+    }
 }
 
 /// Plays the project in a window of its own.
@@ -241,25 +283,17 @@ fn start(cli: &Cli) -> Result<Story> {
     let options = StoryOptions {
         persistent: cli.saves.as_ref().map(|dir| dir.join("persistent")),
         saves: cli.saves.clone(),
-        scenes: crate::story::scene_names(&project).into_keys().collect(),
         from: cli.from.clone(),
         from_line: cli.from_line.clone(),
         print_to_stderr: cli.host,
-        root: Some(project.root.clone()),
-        theme: Some(project.file.game.theme.clone()),
-        accent: Some(project.file.game.accent.clone()),
         small_touch: cli.small,
-        text_speed: project.file.game.text_speed,
-        volumes: Some(project.file.game.volumes),
-        name: project.file.name.clone(),
-        version: project.file.game.version.clone(),
         window: cli.window,
-        fullscreen: project.file.game.fullscreen,
         opening: match (cli.menu, cli.again) {
             (false, _) => Opening::Story,
             (true, false) => Opening::Game,
             (true, true) => Opening::MainMenu,
         },
+        ..options(&project)
     };
     let script = std::sync::Arc::new(script);
     match &cli.load {

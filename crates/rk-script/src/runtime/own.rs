@@ -16,7 +16,7 @@ use crate::ast::{Ast, OwnPlace};
 use crate::lexer::Lexer;
 use crate::parser::Parser;
 use crate::statements::BlockKind;
-use crate::{Diagnostic, Line};
+use crate::{Diagnostic, Line, Span};
 
 /// What the Lexers in Python read from while the lines are read.
 struct Reading {
@@ -248,6 +248,17 @@ pub(super) fn add_functions(module: &Bound<'_, PyModule>) -> PyResult<()> {
             Ok(keep(r, d).1.into_pyobject(py)?.into_any().unbind())
         })
     });
+    // The same for something that is not there.
+    function!(c"own_missing", |py, args| {
+        let (handle, pos, what): (usize, usize, String) = args.extract()?;
+        reading(|r| {
+            let mut l = r.lines[handle].lexer();
+            l.advance();
+            l.set_pos(to_bytes(l.text(), pos));
+            let d = l.missing(&what);
+            Ok(keep(r, d).into_pyobject(py)?.into_any().unbind())
+        })
+    });
     function!(c"own_tell", |py, args| {
         let index: usize = args.get_item(0)?.extract()?;
         reading(|r| {
@@ -361,9 +372,8 @@ impl Runner {
         self.statements("begin", |py| PyTuple::new(py, [known]))
     }
 
-    /// Reads the lines of the project's own statements. The first error in
-    /// one stops the story.
-    pub(super) fn read_own(&mut self) -> Result<(), PyError> {
+    /// Runs the Python files that add statements.
+    pub(super) fn import_own(&self) -> Result<(), PyError> {
         let script = self.script.clone();
         let mut files: Vec<&str> = script
             .own
@@ -380,9 +390,16 @@ impl Runner {
                 Ok(())
             })?;
         }
-        self.statements("close", |py| Ok(PyTuple::empty(py)))?;
+        self.statements("close", |py| Ok(PyTuple::empty(py)))
+    }
+
+    /// Reads the lines of the project's own statements. Gives what is wrong
+    /// with them. An exception in the project's code ends it, unless it is
+    /// to go on to the next line, telling that too.
+    pub(super) fn read_own(&mut self, go_on: bool) -> Result<Vec<Diagnostic>, PyError> {
+        let script = self.script.clone();
         if script.own.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let mut script = (*script).clone();
         let is_own = |ast: &Ast, id: &NodeId| matches!(&ast.get(*id).kind, NodeKind::User(u) if matches!(u.parsed, Value::Own(_)));
@@ -398,31 +415,63 @@ impl Runner {
         }));
         let mut failed = Ok(());
         while let Some(id) = left.pop_front() {
-            if let Err(e) = self.read_one(&script, id, &mut left, &is_own) {
-                failed = Err(e);
-                break;
+            match self.read_one(&script, id, &mut left, &is_own) {
+                Err(PyError::Failure(e)) if go_on => {
+                    reading(|r| {
+                        let d = broken(&script, r.ast.get(id), &e, "read");
+                        r.told.push(d);
+                        Ok(())
+                    })
+                    .ok();
+                }
+                Err(e) => {
+                    failed = Err(e);
+                    break;
+                }
+                Ok(()) => {}
             }
         }
-        let Some(read) = READING.take() else { return failed };
+        let read = READING.take();
         failed?;
+        let Some(read) = read else { return Ok(Vec::new()) };
         script.ast = read.ast;
         let mut told = read.told;
         if told.is_empty() {
             told = script.read_again();
         }
         told.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
-        if let Some(d) = told.first() {
-            return Err(PyError::Failure(PyFailure {
-                file: d.file.to_string(),
-                line: d.line,
-                message: d.message.clone(),
-                traceback: String::new(),
-            }));
+        if !told.is_empty() {
+            return Ok(told);
         }
         self.own.inner = read.inner.iter().map(|b| b.first().copied()).collect();
         self.script = Arc::new(script);
         with_host(|h| h.script = self.script.clone()).ok();
-        Ok(())
+        Ok(told)
+    }
+
+    /// What the `lint` functions of the project's own statements tell.
+    fn lint_own(&self) -> Vec<Diagnostic> {
+        let mut out = Vec::new();
+        for id in self.script.reading_order() {
+            let node = self.script.ast.get(id);
+            if !matches!(&node.kind, NodeKind::User(u) if matches!(u.parsed, Value::Own(_))) {
+                continue;
+            }
+            let loc = &node.loc;
+            let told: Result<Vec<String>, PyError> = self.rt.with(&loc.file, loc.line, |py| {
+                py.import("_rk_statements")?.getattr("lint")?.call1((id.0,))?.extract()
+            });
+            match told {
+                Ok(told) => out.extend(told.into_iter().map(|message| {
+                    let mut d = Diagnostic::new(loc.file.clone(), loc.line, trimmed(&self.script, loc), message);
+                    d.warning = true;
+                    d
+                })),
+                Err(PyError::Failure(e)) => out.push(broken(&self.script, node, &e, "check")),
+                Err(_) => {}
+            }
+        }
+        out
     }
 
     fn read_one(
@@ -573,6 +622,137 @@ impl Runner {
         }
         Ok(self.own.goes_on)
     }
+}
+
+/// A mistake as what stops a story.
+pub(super) fn told(d: &Diagnostic) -> PyError {
+    PyError::Failure(PyFailure {
+        file: d.file.to_string(),
+        line: d.line,
+        message: d.message.clone(),
+        traceback: String::new(),
+    })
+}
+
+/// A statement's line, without the spaces around it.
+fn trimmed(script: &Script, loc: &Loc) -> Span {
+    let file = script.files.iter().find(|f| f.name == loc.file);
+    let (start, end) = (loc.span.start as usize, loc.span.end as usize);
+    let text = file.and_then(|f| f.source.get(start..end)).unwrap_or_default();
+    let from = start + text.len() - text.trim_start().len();
+    Span::new(from, from + text.trim().len())
+}
+
+/// The project's code failed at a statement.
+fn broken(script: &Script, node: &crate::Node, e: &PyFailure, does: &str) -> Diagnostic {
+    let name = match &node.kind {
+        NodeKind::User(u) => u.name.join(" "),
+        _ => String::new(),
+    };
+    let place = match (e.line, e.file == *node.loc.file && e.line == node.loc.line) {
+        (0, _) | (_, true) => String::new(),
+        (line, _) => format!(" ({}, line {line})", e.file),
+    };
+    let message = format!("The code that {does}s '{name}' failed: {}{place}", e.message);
+    Diagnostic::new(
+        node.loc.file.clone(),
+        node.loc.line,
+        trimmed(script, &node.loc),
+        message,
+    )
+}
+
+/// What the project's code finds in the lines of its own statements.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct OwnRead {
+    pub problems: Vec<OwnProblem>,
+    /// The labels they make, each with its script and line.
+    pub labels: Vec<(String, String, u32)>,
+    /// All the lines were read, so there are no other labels.
+    pub whole: bool,
+}
+
+/// A mistake in such a line, at some bytes of its script.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct OwnProblem {
+    pub file: String,
+    pub line: u32,
+    pub start: usize,
+    pub end: usize,
+    pub message: String,
+    pub warning: bool,
+}
+
+impl OwnProblem {
+    pub fn diagnostic(&self) -> Diagnostic {
+        let span = Span::new(self.start, self.end);
+        let mut d = Diagnostic::new(self.file.as_str().into(), self.line, span, self.message.as_str());
+        d.warning = self.warning;
+        d
+    }
+}
+
+/// Reads the lines of a project's own statements without playing. This
+/// runs the project's code that adds them, so it needs the user's trust.
+/// With `lint` it also runs what the scripts have for init time and the
+/// statements' `lint` functions, as Ren'Py's lint does.
+pub fn read_statements(script: Script, _trust: &Trusted, options: &StoryOptions, lint: bool) -> OwnRead {
+    let (events, _heard) = channel();
+    let (_, replies) = channel();
+    let script = Arc::new(script);
+    HOST.set(Some(Host {
+        script: script.clone(),
+        events,
+        replies: Arc::new(Mutex::new(replies)),
+        commands: Vec::new(),
+        at: StmtId::default(),
+        transition: None,
+        passing: false,
+    }));
+    let read = PyRuntime::new().map(|rt| {
+        let mut runner = Runner::new(script.clone(), rt, options);
+        let mut out = OwnRead::default();
+        let ready = runner.set_up(options).and_then(|()| runner.early());
+        let mut found = match ready.and_then(|()| runner.read_own(true)) {
+            Ok(found) => {
+                out.whole = found.is_empty();
+                found
+            }
+            Err(PyError::Failure(e)) => {
+                let file = script.files.iter().find(|f| *f.name == e.file);
+                vec![crate::mistakes::failure(&e, file.map_or("", |f| &f.source), [])]
+            }
+            Err(_) => Vec::new(),
+        };
+        if out.whole {
+            for (name, id) in runner.script.labels() {
+                let loc = &runner.script.ast.get(id).loc;
+                if !script.has_label(name) {
+                    out.labels.push((name.to_owned(), loc.file.to_string(), loc.line));
+                }
+            }
+            out.labels.sort();
+        }
+        let checks = |o: &crate::OwnStatement| o.functions.iter().any(|f| f.0 == "lint");
+        // Where the scripts fail at init time, playing tells it.
+        if lint && out.whole && script.own.iter().any(checks) && runner.inits().is_ok() {
+            found = runner.lint_own();
+        }
+        out.problems = found
+            .into_iter()
+            .map(|d| OwnProblem {
+                file: d.file.to_string(),
+                line: d.line,
+                start: d.span.start as usize,
+                end: d.span.end as usize,
+                message: d.message,
+                warning: d.warning,
+            })
+            .collect();
+        out
+    });
+    HOST.set(None);
+    read.unwrap_or_default()
 }
 
 /// The own statements in a block, in reading order.

@@ -22,6 +22,8 @@
 
 mod own;
 
+pub use own::{read_statements, OwnProblem, OwnRead};
+
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
@@ -798,49 +800,9 @@ fn story_thread(
             return;
         }
     };
-    let mut runner = Runner {
-        script,
-        rt,
-        stack: Vec::new(),
-        defaults: Vec::new(),
-        styles: Vec::new(),
-        init_phase: false,
-        from: options.from,
-        from_line: options.from_line.clone(),
-        opening: options.opening,
-        own: own::Own::default(),
-        failed: 0,
-    };
-    let persistent = options.persistent.as_ref().map(|p| p.to_string_lossy().into_owned());
-    let saves = options.saves.as_ref().map(|p| p.to_string_lossy().into_owned());
-    let scenes: Vec<String> = options.scenes.iter().cloned().collect();
-    let builtin = builtin_script();
-    let scripts: Vec<String> = [&runner.script.files, &builtin.files]
-        .into_iter()
-        .flatten()
-        .map(|f| f.source.to_string())
-        .collect();
-    let root = options.root.as_ref().map(|p| p.to_string_lossy().into_owned());
-    let (theme, accent, touch) = (options.theme.clone(), options.accent.clone(), options.small_touch);
-    let (speed, volumes) = (options.text_speed, options.volumes);
-    let (name, version) = (options.name.clone(), options.version.clone());
-    let fullscreen = options.window.then_some(options.fullscreen);
-    let printing = match options.print_to_stderr {
-        true => runner.renpy_call("_print_to_stderr", vec![]),
-        false => Ok(()),
-    };
-    let result = printing
-        .and_then(|()| runner.renpy_call("_set_project", vec![root.clone()]))
-        .and_then(|()| runner.renpy_call("_load_persistent", vec![persistent]))
-        .and_then(|()| runner.renpy_call("_set_saves", vec![saves]))
-        .and_then(|()| runner.renpy_call_with("_set_scenes", |py| PyTuple::new(py, [scenes])))
-        .and_then(|()| runner.renpy_call_with("_set_scripts", |py| PyTuple::new(py, [scripts])))
-        .and_then(|()| {
-            runner.renpy_call_with("_setup", |py| {
-                (root, theme, accent, touch, speed, volumes, name, version, fullscreen).into_pyobject(py)
-            })
-        })
-        .and_then(|()| runner.builtin())
+    let mut runner = Runner::new(script, rt, &options);
+    let result = runner
+        .set_up(&options)
         .and_then(|()| runner.init())
         .and_then(|()| runner.styles())
         .and_then(|()| match start {
@@ -911,6 +873,57 @@ fn failure_at(script: &Script, id: NodeId, message: String) -> PyError {
 }
 
 impl Runner {
+    fn new(script: Arc<Script>, rt: PyRuntime, options: &StoryOptions) -> Runner {
+        Runner {
+            script,
+            rt,
+            stack: Vec::new(),
+            defaults: Vec::new(),
+            styles: Vec::new(),
+            init_phase: false,
+            from: options.from.clone(),
+            from_line: options.from_line.clone(),
+            opening: options.opening,
+            own: own::Own::default(),
+            failed: 0,
+        }
+    }
+
+    /// What comes before the story's own code: the project's folders and
+    /// settings, and the built-in screens.
+    fn set_up(&mut self, options: &StoryOptions) -> Result<(), PyError> {
+        let persistent = options.persistent.as_ref().map(|p| p.to_string_lossy().into_owned());
+        let saves = options.saves.as_ref().map(|p| p.to_string_lossy().into_owned());
+        let scenes: Vec<String> = options.scenes.iter().cloned().collect();
+        let builtin = builtin_script();
+        let scripts: Vec<String> = [&self.script.files, &builtin.files]
+            .into_iter()
+            .flatten()
+            .map(|f| f.source.to_string())
+            .collect();
+        let root = options.root.as_ref().map(|p| p.to_string_lossy().into_owned());
+        let (theme, accent, touch) = (options.theme.clone(), options.accent.clone(), options.small_touch);
+        let (speed, volumes) = (options.text_speed, options.volumes);
+        let (name, version) = (options.name.clone(), options.version.clone());
+        let fullscreen = options.window.then_some(options.fullscreen);
+        let printing = match options.print_to_stderr {
+            true => self.renpy_call("_print_to_stderr", vec![]),
+            false => Ok(()),
+        };
+        printing
+            .and_then(|()| self.renpy_call("_set_project", vec![root.clone()]))
+            .and_then(|()| self.renpy_call("_load_persistent", vec![persistent]))
+            .and_then(|()| self.renpy_call("_set_saves", vec![saves]))
+            .and_then(|()| self.renpy_call_with("_set_scenes", |py| PyTuple::new(py, [scenes])))
+            .and_then(|()| self.renpy_call_with("_set_scripts", |py| PyTuple::new(py, [scripts])))
+            .and_then(|()| {
+                self.renpy_call_with("_setup", |py| {
+                    (root, theme, accent, touch, speed, volumes, name, version, fullscreen).into_pyobject(py)
+                })
+            })
+            .and_then(|()| self.builtin())
+    }
+
     /// Runs Renkatsu's own `gui.rks` and `screens.rks`, before any script
     /// of the project's. The project's `define gui.x` statements run first,
     /// and again in their own turn, so that a colour made from
@@ -1014,22 +1027,34 @@ impl Runner {
         Ok(())
     }
 
+    /// Runs the code that adds statements.
+    fn early(&mut self) -> Result<(), PyError> {
+        let script = self.script.clone();
+        self.init_phase = true;
+        self.expect_own()?;
+        for id in script.reading_order() {
+            if let NodeKind::EarlyPython { code, hide, store } = &script.ast.get(id).kind {
+                self.rt.exec(code, *hide, store)?;
+            }
+        }
+        self.import_own()
+    }
+
     fn init(&mut self) -> Result<(), PyError> {
+        self.early()?;
+        if let Some(d) = self.read_own(false)?.first() {
+            return Err(own::told(d));
+        }
+        self.inits()
+    }
+
+    /// Runs what the scripts have for init time.
+    fn inits(&mut self) -> Result<(), PyError> {
         /// What runs at init time.
         enum Task {
             Block(NodeId),
             Own(NodeId),
         }
-        let script = self.script.clone();
-        let order = script.reading_order();
-        self.init_phase = true;
-        self.expect_own()?;
-        for &id in &order {
-            if let NodeKind::EarlyPython { code, hide, store } = &script.ast.get(id).kind {
-                self.rt.exec(code, *hide, store)?;
-            }
-        }
-        self.read_own()?;
         let script = self.script.clone();
         let mut inits: Vec<(i32, Task)> = Vec::new();
         for id in script.reading_order() {

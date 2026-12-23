@@ -107,6 +107,25 @@ class SubParse(object):
         self.index = index
 
 
+# What the methods of a Lexer read, in words.
+_WHAT = {
+    "string": "Text in quotes",
+    "integer": "A whole number",
+    "float": "A number",
+    "word": "A word",
+    "name": "A name",
+    "dotted_name": "A name",
+    "label_name": "The name of a label",
+    "label_name_declare": "The name of a label",
+    "image_name_component": "The name of a picture",
+    "simple_expression": "A value",
+    "comma_expression": "A value",
+    "say_expression": "A value",
+    "python_expression": "A value",
+    "arguments": "A list of values in brackets",
+}
+
+
 class Lexer(object):
     """Reads a line, and the block under it. As Ren'Py's (renpy/lexer.py)
     in what its methods are called, take and give."""
@@ -358,12 +377,14 @@ class Lexer(object):
 
         if isinstance(thing, str):
             rv = self.match(thing)
+            what = None
             name = name or thing
         else:
             rv = thing(**kwargs)
+            what = _WHAT.get(thing.__func__.__name__, None) if name is None else None
             name = name or thing.__func__.__name__
         if rv is None:
-            self.error("'%s' is expected here." % name)
+            raise ParseError(*_rk_host.own_missing(self._handle, self.pos, what or "'%s'" % name))
         return rv
 
     # Script inside the statement.
@@ -440,6 +461,9 @@ def register_statement(
 def error(msg):
     """Ren'Py's `renpy.error`: tells a mistake in what is checked."""
 
+    if getattr(_state, "told", None) is not None:
+        _state.told.append(str(msg))
+        return
     if getattr(_state, "lexer", None) is not None:
         _state.lexer.error(msg)
     raise Exception(msg)
@@ -523,6 +547,17 @@ def call(key, method, *args, **kwargs):
     fields, parsed = _state.parsed[key]
     function = fields[method]
     return None if function is None else function(parsed, *args, **kwargs)
+
+
+def lint(key):
+    """What the statement's `lint` function tells with `renpy.error`."""
+
+    told = _state.told = [ ]
+    try:
+        call(key, "lint")
+    finally:
+        _state.told = None
+    return told
 
 
 def passes(key):

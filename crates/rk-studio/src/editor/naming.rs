@@ -11,6 +11,7 @@ use egui::{Align2, Key, Modifiers, Pos2, Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use rk_script::{Given, Gives, Names, Registry, Space, Token};
 
+use super::problems::Checked;
 use super::{find, text_id, File, Help};
 use crate::state::{Look, State};
 use crate::widgets::{flat_button, glyph, menu_item, search};
@@ -80,13 +81,14 @@ pub fn byte(text: &str, at: usize) -> usize {
 }
 
 /// What can be done with the word at some characters.
-pub fn link(names: &Names, registry: &Registry, text: &str, (from, to): (usize, usize)) -> Link {
+pub fn link(checked: &Checked, registry: &Registry, text: &str, (from, to): (usize, usize)) -> Link {
+    let names = &checked.names;
     let name = names.at(text, byte(text, from), registry);
     let key = name.as_ref().map(|n| &n.key);
     Link {
         from,
         to,
-        goes: key.is_some_and(|k| k.space == Space::Scene || names.given(k).is_some()),
+        goes: key.is_some_and(|k| k.space == Space::Scene || names.given(k).is_some() || checked.made(k).is_some()),
         named: key.is_some(),
         renames: key.is_some_and(|k| {
             let own = k.name.rsplit('.').next().unwrap_or_default();
@@ -175,8 +177,15 @@ pub fn act(
                 st.story.trail.leave(rel, at);
                 return Some((other.to_owned(), before(span.start), before(span.end)));
             }
-            // A word of the language: what it does is in its box.
             None => {
+                let made = st.story.checked.made(key).filter(|g| texts.contains_key(&g.file));
+                if let Some((other, line)) = made.map(|g| (g.file.clone(), g.line)) {
+                    let text = &texts[&other];
+                    let at_line = super::start_of(text, line as usize - 1);
+                    st.story.trail.leave(rel, at);
+                    return Some((other, at_line, at_line));
+                }
+                // A word of the language: what it does is in its box.
                 file.help = Some(Help::new(at, at + 1, true));
                 return None;
             }
