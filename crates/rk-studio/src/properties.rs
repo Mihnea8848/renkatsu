@@ -11,7 +11,7 @@
 use crate::kinds::Kind;
 use crate::profile::{self, Profile};
 use crate::scene::MapTime;
-use crate::scene::{Content, Effect, LightKind, Place};
+use crate::scene::{Content, Effect, LightKind, ObjectId, Place};
 use crate::scene_keys::Prop;
 use crate::state::{Look, State};
 use crate::widgets::{self, glyph, hair_h, icon_button, label, Marker};
@@ -34,6 +34,7 @@ const ANGLE: f32 = 0.5;
 
 pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     let t = &k.t;
+    keep_typed_name(ui, st);
     let Some(before) = st.doc.selection().cloned() else {
         if sound_card_page(ui, k, st) {
             return;
@@ -90,7 +91,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     // then who it is.
     let pages = pages_of(&object, shown.is_some());
     st.property_tab = st.property_tab.min(pages.len() - 1);
-    header(
+    let named = header(
         ui,
         k,
         st,
@@ -98,8 +99,12 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         object.content.label(),
         color,
         &object.name,
+        Some(object.id),
         &pages,
     );
+    if let Some(name) = named {
+        object.name = name;
+    }
     // What shows: the open page's parts, or every page's while a search
     // looks for a row.
     let parts: Vec<Part> = if !searched(ui).is_empty() {
@@ -1732,6 +1737,7 @@ fn sound_card_page(ui: &mut Ui, k: &Look, st: &mut State) -> bool {
         "Sound card",
         sound::tint(),
         &card.clip.name,
+        None,
         &page,
     );
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -3850,8 +3856,9 @@ fn header(
     kind_label: &str,
     color: Color32,
     name: &str,
+    renames: Option<ObjectId>,
     pages: &[Page],
-) {
+) -> Option<String> {
     // The type says nothing new under a name that is the type.
     let kind_label = if kind_label == name { "" } else { kind_label };
     let t = &k.t;
@@ -3890,22 +3897,48 @@ fn header(
     let p = ui.painter();
     glyph(p, k, Pos2::new(rect.left() + 17.0, y), glyph_, 17.0, color);
     let left = rect.left() + 32.0;
-    let font = k.bold(k.d.text + 1.0);
-    let shown = elided(ui, name, font.clone(), right - 6.0 - left);
-    let x = p
-        .text(Pos2::new(left, y), Align2::LEFT_CENTER, &shown, font, t.text_bright)
-        .right();
-    if shown != name {
-        ui.interact(
-            Rect::from_min_max(Pos2::new(left, rect.top()), Pos2::new(x, rect.bottom())),
-            id.with("name"),
-            Sense::hover(),
-        )
-        .on_hover_text(name);
-    }
-    let kind_w = widgets::text_width(ui, kind_label, k.font());
-    if shown == name && x + 8.0 + kind_w <= right - 6.0 {
-        label(p, k, Pos2::new(x + 8.0, y), kind_label, t.text_dim);
+    let mut named = None;
+    let typed_id = Id::new(NAMING);
+    let typed = ui
+        .data(|d| d.get_temp::<(ObjectId, String)>(typed_id))
+        .filter(|(object, _)| Some(*object) == renames);
+    if let Some((object, mut text)) = typed {
+        let field = Rect::from_min_max(Pos2::new(left - 5.0, at.top()), Pos2::new(right - 6.0, at.bottom()));
+        match widgets::rename_field(ui, k, field, id.with(("naming", object)), &mut text) {
+            Some(new) => {
+                ui.data_mut(|d| d.remove::<(ObjectId, String)>(typed_id));
+                let new = new.trim();
+                named = (!new.is_empty() && new != name).then(|| new.to_owned());
+            }
+            None => {
+                ui.data_mut(|d| d.insert_temp(typed_id, (object, text)));
+            }
+        }
+    } else {
+        let font = k.bold(k.d.text + 1.0);
+        let shown = elided(ui, name, font.clone(), right - 6.0 - left);
+        let x = ui
+            .painter()
+            .text(Pos2::new(left, y), Align2::LEFT_CENTER, &shown, font, t.text_bright)
+            .right();
+        let over = Rect::from_min_max(Pos2::new(left, rect.top()), Pos2::new(x, rect.bottom()));
+        let sense = if renames.is_some() {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let mut resp = ui.interact(over, id.with("name"), sense);
+        if shown != name {
+            resp = resp.on_hover_text(name);
+        }
+        if let Some(object) = renames.filter(|_| resp.double_clicked()) {
+            ui.data_mut(|d| d.insert_temp(typed_id, (object, name.to_owned())));
+            ui.ctx().request_repaint();
+        }
+        let kind_w = widgets::text_width(ui, kind_label, k.font());
+        if shown == name && x + 8.0 + kind_w <= right - 6.0 {
+            label(ui.painter(), k, Pos2::new(x + 8.0, y), kind_label, t.text_dim);
+        }
     }
     if tab_row {
         page_tabs(ui, k, st, pages);
@@ -3928,7 +3961,22 @@ fn header(
     }
     let query = st.property_search.trim().to_lowercase();
     ui.data_mut(|d| d.insert_temp(Id::new(SEARCH), query));
+    named
 }
+
+/// Gives an object the name typed for it when another object was selected
+/// before Enter: a click elsewhere takes a name, as in the Outliner.
+fn keep_typed_name(ui: &Ui, st: &mut State) {
+    let id = Id::new(NAMING);
+    let typed = ui.data(|d| d.get_temp::<(ObjectId, String)>(id));
+    if let Some((object, name)) = typed.filter(|(object, _)| st.doc.selected != Some(*object)) {
+        ui.data_mut(|d| d.remove::<(ObjectId, String)>(id));
+        st.doc.rename(object, &name);
+    }
+}
+
+/// The object whose name is being typed in the header, with the text so far.
+const NAMING: &str = "property naming";
 
 /// The name of the open page, at the top of the page, after the page's
 /// icon in plain white. A search shows rows of every page, so it has
@@ -4504,6 +4552,103 @@ mod tests {
     use crate::project::Project;
     use crate::scene::Scene;
     use crate::sequence::Card;
+
+    /// Draws Properties one frame at a time, with what the user does in it.
+    struct Drawn {
+        ctx: egui::Context,
+        time: f64,
+    }
+
+    impl Drawn {
+        fn new() -> Self {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::fonts());
+            Drawn { ctx, time: 0.0 }
+        }
+
+        fn frame(&mut self, st: &mut State, events: Vec<egui::Event>) {
+            let k = Look {
+                t: crate::theme::THEME,
+                d: crate::design::Design::D.spec(),
+            };
+            self.time += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 800.0))),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            self.ctx.run_ui(input, |ui| show(ui, &k, st)).textures_delta.clear();
+        }
+
+        /// Double-clicks the name at the top and types another.
+        fn type_name(&mut self, st: &mut State, name: &str) {
+            let pos = Pos2::new(40.0, 18.0);
+            let press = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.time += 1.0;
+            self.frame(st, vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false, true, false] {
+                self.frame(st, vec![press(pressed)]);
+            }
+            for _ in 0..6 {
+                self.frame(st, Vec::new());
+            }
+            let all = key(egui::Key::A, egui::Modifiers::COMMAND);
+            self.frame(st, vec![all, egui::Event::Text(name.to_owned())]);
+        }
+    }
+
+    fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn every_kind_of_object_is_renamed_at_the_top_of_properties() {
+        let mut st = State::new(Project::none(), Scene::new());
+        st.doc.add_character("Her", "Characters/her.png".into());
+        for kind in [Kind::Item, Kind::Light, Kind::Camera, Kind::Map, Kind::Folder] {
+            if let Some(content) = Content::of_kind(kind) {
+                st.doc.add("Made", content);
+            }
+        }
+        let objects: Vec<_> = st.doc.scene().objects().iter().map(|o| (o.id, o.kind())).collect();
+        for kind in [Kind::Character, Kind::Light, Kind::Camera, Kind::Effect, Kind::Folder] {
+            assert!(objects.iter().any(|o| o.1 == kind), "no {kind:?} to rename");
+        }
+        let mut drawn = Drawn::new();
+        let enter = || vec![key(egui::Key::Enter, egui::Modifiers::NONE)];
+        for (id, kind) in objects {
+            let name = |st: &State| st.doc.scene().get(id).unwrap().name.clone();
+            st.doc.selected = Some(id);
+            drawn.type_name(&mut st, "Another name");
+            drawn.frame(&mut st, enter());
+            assert_eq!(name(&st), "Another name", "{kind:?}");
+            // Escape and an empty name both leave it.
+            drawn.type_name(&mut st, "Not this");
+            drawn.frame(&mut st, vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+            drawn.type_name(&mut st, " ");
+            drawn.frame(&mut st, enter());
+            assert_eq!(name(&st), "Another name", "{kind:?}");
+            // Selecting something else keeps what was typed.
+            drawn.type_name(&mut st, "Third name");
+            st.doc.selected = None;
+            drawn.frame(&mut st, Vec::new());
+            assert_eq!(name(&st), "Third name", "{kind:?}");
+            assert!(st.doc.undo());
+            assert_eq!(name(&st), "Another name", "{kind:?}");
+        }
+    }
 
     #[test]
     fn a_cards_group_row_names_her_partners_and_ungroups() {
