@@ -212,8 +212,8 @@ def find(name):
 def _look(root, name):
     if root is None:
         return None
-    if os.path.isfile(os.path.join(root, name)):
-        return name
+    # Windows opens a file whatever its capitals are, so asking whether it
+    # is there would not give the name it has.
     at, parts = root, []
     for part in name.split("/"):
         try:
