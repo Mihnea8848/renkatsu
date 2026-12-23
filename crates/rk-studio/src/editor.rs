@@ -2332,8 +2332,8 @@ mod tests {
     #[test]
     fn the_example_has_no_problems() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/errands");
-        let project = Project::open(&root).unwrap();
-        let mut st = State::new(project.clone(), crate::scene::Scene::new());
+        let (project, scene, _) = Project::open(&root).unwrap();
+        let mut st = State::new(project.clone(), scene);
         st.story.open(&project, "Story/script.rks").unwrap();
         st.story.check(&project);
         let problems: Vec<String> = st.story.problems().map(|(_, d)| d.to_string()).collect();
