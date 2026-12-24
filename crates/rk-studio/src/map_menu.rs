@@ -5,6 +5,8 @@
 //! selecting the map: its time of day, its light, the effects that follow
 //! it (fog, sun shafts, colour filter) and its walls.
 
+use crate::hint::{self, Hint};
+use crate::kinds::Kind;
 use crate::scene::{Content, Effect, MapTime, ObjectId, FOG_PRESETS};
 use crate::state::{Look, State};
 use crate::widgets::{self, flat_button};
@@ -164,6 +166,63 @@ pub fn height(k: &Look) -> f32 {
 }
 
 /// A row's control rectangle at `y`, its name painted.
+/// What the values of a map do.
+pub(crate) fn about(name: &str) -> Option<Hint> {
+    let hint = |sign, text| Hint::new(sign, name, text);
+    Some(match name {
+        "Map" => hint(
+            Kind::Map.glyph(),
+            "The place the scene stands in. The menu lists the maps of the project.",
+        ),
+        "Map light" => hint(
+            icon::SUN,
+            "The light the map was made with, by day, in the evening or at night. Some maps have only one or two of them.",
+        ),
+        "Sun heading" => hint(
+            icon::COMPASS,
+            "Where the sun stands around the map, seen from above. Once it is changed, a button before the field gives the map its own sun back.",
+        )
+        .fact("Default", "The map's own")
+        .fact("Range", "0° to 359°"),
+        "Sun elevation" => hint(
+            icon::SUN_HORIZON,
+            "How high the sun stands over the horizon. At 90° it is straight above, below 0° it has set.",
+        )
+        .fact("Default", "The map's own")
+        .fact("Range", "-90° to 90°"),
+        "Light intensity" => hint(
+            icon::SUN_DIM,
+            "How much of the map's own light is left. Lower values make the place darker. Lights of the scene keep their strength.",
+        )
+        .fact("Default", "1.00")
+        .fact("Range", "0.00 to 1.00"),
+        "Filter decay" => hint(
+            icon::DROP_HALF_BOTTOM,
+            "How far the colour filter fades when Light intensity goes down. At 50%, half of the filter is left once the map has no light.",
+        )
+        .fact("Default", "50%")
+        .fact("Range", "0% to 100%"),
+        "Hide walls" => hint(
+            icon::WALL,
+            "Hides the walls between the camera and the scene while the camera is outside of them.",
+        )
+        .fact("Default", "On"),
+        "Fog" => hint(
+            icon::CLOUD_FOG,
+            "The fog of the scene: none, or one of the list to start from. The fog in the Outliner has all of its values.",
+        ),
+        "Sun shafts" => hint(
+            icon::SUN_HORIZON,
+            "The rays of a sun that shines past the edges of things. They show when the camera looks towards it.",
+        ),
+        "Colour filter" => hint(
+            icon::SWATCHES,
+            "Shows the scene through a colour filter. Without a choice of its own, the scene has the filter of the map.",
+        ),
+        _ => return None,
+    })
+}
+
 fn row(ui: &Ui, k: &Look, area: Rect, y: &mut f32, name: &str) -> Rect {
     let h = k.field() + 8.0;
     let line = Rect::from_min_size(Pos2::new(area.left(), *y), Vec2::new(area.width(), h));
@@ -175,6 +234,13 @@ fn row(ui: &Ui, k: &Look, area: Rect, y: &mut f32, name: &str) -> Rect {
         name,
         k.t.text,
     );
+    let at = Rect::from_min_max(
+        line.left_top() + Vec2::new(12.0, 0.0),
+        Pos2::new(line.left() + NAME - 6.0, line.bottom()),
+    );
+    let explained = hint::rows(ui, Some(about));
+    hint::row(ui, k, at, name, false);
+    hint::rows(ui, explained);
     Rect::from_min_max(
         Pos2::new(line.left() + NAME, line.top() + 4.0),
         Pos2::new(line.right() - 10.0, line.bottom() - 4.0),

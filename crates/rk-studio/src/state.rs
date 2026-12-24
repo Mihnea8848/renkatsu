@@ -1403,13 +1403,7 @@ impl State {
                         _ => None,
                     });
                 if let Some(file) = file {
-                    let rel = file.to_string_lossy().replace('\\', "/");
-                    if let Some((folder, _)) = rel.rsplit_once('/') {
-                        self.open_folder(folder);
-                    }
-                    self.assets = vec![rel];
-                    self.asset = Some(file);
-                    self.show_content = true;
+                    self.show_file(file);
                 }
             }
             Command::HideOthers => {
@@ -2418,6 +2412,18 @@ impl State {
             self.doc.clear_history();
             self.save();
         }
+    }
+
+    /// Selects one of the project's files in the Content panel, in the
+    /// folder it is in.
+    pub fn show_file(&mut self, file: PathBuf) {
+        let rel = file.to_string_lossy().replace('\\', "/");
+        if let Some((folder, _)) = rel.rsplit_once('/') {
+            self.open_folder(folder);
+        }
+        self.assets = vec![rel];
+        self.asset = Some(file);
+        self.show_content = true;
     }
 
     /// Brings the Content panel to the front on one of the project's

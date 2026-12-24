@@ -297,6 +297,8 @@ pub struct Clock {
     pub times: Vec<ClockTime>,
     /// The minutes of a day; None for a clock without hours.
     pub length: Option<u32>,
+    /// The script it is in, and its line there.
+    pub place: Option<(Arc<str>, u32)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -310,9 +312,13 @@ pub struct ClockTime {
 impl Clock {
     pub fn read(ast: &Ast) -> Clock {
         let (times, length) = times(ast);
+        let of_clock =
+            |kind: &NodeKind| matches!(kind, NodeKind::User(u) if u.name.first().is_some_and(|n| &**n == "clock"));
+        let node = ast.nodes.iter().find(|n| of_clock(&n.kind));
         Clock {
             times: times.into_iter().flatten().collect(),
             length,
+            place: node.map(|n| (n.loc.file.clone(), n.loc.line)),
         }
     }
 }

@@ -525,7 +525,8 @@ fn the_studio_sees_the_times_in_the_order_of_the_day() {
         times("clock slots \"One\" \"Two\"\n"),
         [time("One", None, Day), time("Two", None, Day)]
     );
-    assert_eq!(clock("clock slots \"One\"\n").length, None);
+    let one = clock("clock slots \"One\"\n");
+    assert_eq!((one.length, one.place), (None, Some(("a.rks".into(), 1))));
     let hours = clock("clock hours 48\n");
     assert_eq!((hours.length, hours.times[1].start), (Some(48 * 60), Some(34 * 60)));
     assert_eq!(clock("label start:\n    \"Hello.\"\n"), Default::default());

@@ -10,6 +10,7 @@ use egui_phosphor::regular as icon;
 use crate::daytime_edit::COLOURS;
 use crate::daytime_menu::{self, clock_text, Open};
 use crate::daytimes::{self, Changes, Time, MAP, SHOWN};
+use crate::hint::{self, Hint};
 use crate::map_menu::{own_sun, sun_elevation, sun_heading};
 use crate::project::SOUNDS;
 use crate::project_settings::ruled;
@@ -46,6 +47,38 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     if let Some(time) = times.iter().find(|t| Some(&t.name) == shown.as_ref()) {
         chosen(ui, k, st, time);
     }
+}
+
+pub(crate) fn about(name: &str) -> Option<Hint> {
+    let (sign, text) = match name {
+        "Name" => (
+            icon::TEXT_T,
+            "The name of the time in scripts and scenes. A new name is written to all of them.",
+        ),
+        "Colour" => (
+            icon::PALETTE,
+            "The colour of the time in the editor. It is not seen in the game.",
+        ),
+        "Starts at" => (
+            icon::CLOCK,
+            "The hour the time begins, written as 18:30. It lasts until the next time begins. A time without an hour is shown only when the story asks for it.",
+        ),
+        "Values" => (
+            icon::SLIDERS_HORIZONTAL,
+            "Closes this window and shows the open scene at this time. Values of the map and the effects changed there count for all scenes.",
+        ),
+        "Add" => (
+            icon::PLUS,
+            "Adds a value of the map, an effect or the sound for this time to change. Everything else stays as the scene has it.",
+        ),
+        BACKGROUND => (
+            icon::SPEAKER_HIGH,
+            "The sound that plays over and over at this time, such as birds or rain.",
+        ),
+        VOLUME => (icon::SPEAKER_LOW, "How loud the background sound is."),
+        _ => return None,
+    };
+    Some(Hint::new(sign, name, text))
 }
 
 fn list(ui: &mut Ui, k: &Look, st: &mut State, times: &[Time]) {
@@ -151,6 +184,8 @@ fn values(ui: &mut Ui, k: &Look, st: &State, id: egui::Id, (group, name): (&str,
     };
     let mut after = before.clone();
     heading(ui, k, name);
+    let map = (group == MAP).then_some(crate::map_menu::about as hint::Rows);
+    let explained = hint::rows(ui, map);
     let taken = listed(ui, rows, |ui| {
         if group != MAP {
             row(ui, k, SHOWN, None, |ui, rect| {
@@ -162,6 +197,7 @@ fn values(ui: &mut Ui, k: &Look, st: &State, id: egui::Id, (group, name): (&str,
             _ => map_rows(ui, k, st, id, &mut after),
         }
     });
+    hint::rows(ui, explained);
     changes.edited(group, &before, &after);
     if let Some(row) = taken {
         changes.remove(group, &row);

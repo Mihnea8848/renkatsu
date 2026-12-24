@@ -1218,6 +1218,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                 let file = st.map_pictures.sidecar(&sidecar);
                 let times = file.as_ref().map_or_else(Vec::new, |f| f.times.clone());
                 if has(Part::Own) && section(ui, k, st, 1, "Map") {
+                    let explained = crate::hint::rows(ui, Some(crate::map_menu::about));
                     row(ui, k, "Map", None, |ui, rect| {
                         let side = rect.height();
                         let field = Rect::from_min_max(rect.min, Pos2::new(rect.right() - side - 4.0, rect.bottom()));
@@ -1291,6 +1292,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                             widgets::checkbox(ui, k, rect, id.with("hide walls"), hide_walls, "");
                         });
                     }
+                    crate::hint::rows(ui, explained);
                     section_end(ui, k);
                 }
             }
@@ -4661,13 +4663,17 @@ fn daytime_mark(ui: &mut Ui, k: &Look, name: &str, at: Pos2) -> bool {
         return false;
     };
     let (sign, color, place) = match set {
-        daytimes::Set::Everywhere => (daytime_menu::SIGN, daytime_menu::COLOUR, "all scenes"),
-        daytimes::Set::Here => (daytime_menu::OWN, k.t.select_bright, marks.scene.as_str()),
+        daytimes::Set::Everywhere => (daytime_menu::SIGN, daytime_menu::COLOUR, "All".to_owned()),
+        daytimes::Set::Here => (daytime_menu::OWN, k.t.select_bright, format!("Only {}", marks.scene)),
     };
     let button = Rect::from_center_size(at, Vec2::splat(18.0));
-    let resp = ui
-        .interact(button, ui.id().with(("daytime mark", name)), Sense::click())
-        .on_hover_text(format!("Set by {} in {place}", marks.time));
+    let resp = ui.interact(button, ui.id().with(("daytime mark", name)), Sense::click());
+    crate::hint::on(&resp, k, || {
+        let text = "The time of day changes this value. A click on the mark shows it over the whole day.";
+        crate::hint::Hint::new(sign, format!("Set by {}", marks.time), text)
+            .tint(color)
+            .fact("Scenes", place)
+    });
     if resp.hovered() {
         ui.painter().rect_filled(button, k.radius(), k.t.control);
     }
@@ -4743,8 +4749,6 @@ fn sized_row_shown(
     let (from, mut to) = (rect.left() + from, rect.left() + to);
     // The name stands on the first line, as in a row of one line.
     let y = rect.top() + h / 2.0;
-    // A name too long for its column is cut short, and the pointer is
-    // told the whole of it.
     let marked = daytime_mark(ui, k, name, Pos2::new(from - MARK, y + drop));
     let room = from - if marked { 24.0 } else { 6.0 } - (rect.left() + NAME_LEFT);
     let shown = elided(ui, name, k.font(), room);
@@ -4755,14 +4759,11 @@ fn sized_row_shown(
         &shown,
         name_color,
     );
-    if shown != name {
-        let at = Rect::from_min_max(
-            Pos2::new(rect.left() + NAME_LEFT, rect.top() + drop),
-            Pos2::new(end, rect.top() + drop + h),
-        );
-        ui.interact(at, ui.id().with(("name", name)), Sense::hover())
-            .on_hover_text(name);
-    }
+    let at = Rect::from_min_max(
+        Pos2::new(rect.left() + NAME_LEFT, rect.top() + drop),
+        Pos2::new(end, rect.top() + drop + h),
+    );
+    crate::hint::row(ui, k, at, name, shown != name);
     if ui.data(|d| d.get_temp::<bool>(Id::new(KEYS))).unwrap_or(false) {
         to -= KEY_COLUMN;
     }

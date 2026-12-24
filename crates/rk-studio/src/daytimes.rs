@@ -1209,7 +1209,7 @@ mod tests {
                 light: rk_script::stage::MapTime::Evening,
                 start: None,
             }],
-            length: None,
+            ..Default::default()
         };
         let mut times = Daytimes::default();
         times.set_clock(clock, &mut doc.times);

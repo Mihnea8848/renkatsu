@@ -32,6 +32,7 @@ mod game_voices;
 mod gizmo;
 mod gizmo_pass;
 mod grid_pass;
+mod hint;
 mod jobs;
 mod keycaps;
 mod keying;
@@ -784,6 +785,11 @@ impl Studio {
         cc.egui_ctx.set_fonts(fonts());
         cc.egui_ctx.all_styles_mut(|s| {
             look.t.apply(s, look.d.text);
+            if cli.hover.is_some() {
+                // Its pointer moves in every frame, and never seems to rest.
+                s.interaction.tooltip_delay = 0.0;
+                s.interaction.show_tooltips_only_when_still = false;
+            }
             // A picture must not catch a menu halfway through fading in.
             if cli.screenshot.is_some() {
                 s.animation_time = 0.0;
@@ -1447,6 +1453,7 @@ impl eframe::App for Studio {
             game::frame(ctx, &mut self.state);
             popup::frame(&mut self.state);
         }
+        hint::show(ctx, self.state.settings.hover_help);
         let t = k.t;
 
         // The title bar is a strip of its own, a shade darker than the menu
@@ -1475,6 +1482,7 @@ impl eframe::App for Studio {
         daytime_graph::show(ctx, &k, &mut self.state);
         preferences::show(ctx, &k, &mut self.state);
         project_settings::show(ctx, &k, &mut self.state);
+        hint::follow(ctx, &mut self.state);
         templates::show_window(ctx, &k, &mut self.state);
         shortcuts::show(ctx, &k, &mut self.state);
         about::show(ctx, &k, &mut self.state);

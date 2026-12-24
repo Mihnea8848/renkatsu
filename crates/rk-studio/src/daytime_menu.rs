@@ -11,6 +11,7 @@ use egui_phosphor::regular as icon;
 
 use crate::daytime_edit::COLOURS;
 use crate::daytimes::{self, Time};
+use crate::hint::{self, Hint, Link};
 use crate::scene::MapTime;
 use crate::state::{Look, State};
 use crate::widgets::{self, glyph, hair_h, hair_v, label};
@@ -44,6 +45,7 @@ pub fn button(ui: &mut Ui, k: &Look, st: &mut State, narrow: bool) {
         dot: false,
     };
     let resp = step.show(ui, k);
+    hint::on(&resp, k, || about(st, &times));
     // A click beside what is open for one of the times shuts only that.
     let closing = match st.daytime_menu.open {
         Open::Nothing => egui::PopupCloseBehavior::CloseOnClickOutside,
@@ -59,6 +61,33 @@ pub fn button(ui: &mut Ui, k: &Look, st: &mut State, narrow: bool) {
             st.doc.times.chosen = Some(name);
         }
     }
+}
+
+fn about(st: &State, times: &[Time]) -> Hint {
+    let mut hint = Hint::new(
+        SIGN,
+        "Time of day",
+        "The time the scene is shown at. Changes to the map, the lights and the effects are kept for this time. Everything else in the scene is the same at all times.",
+    )
+    .tint(COLOUR);
+    let chosen = st.doc.times.chosen.as_deref().unwrap_or(DEFAULT);
+    let hours = hours(times, chosen).map(|(from, to)| format!(", {} to {}", clock_text(from), clock_text(to)));
+    hint = hint.fact("Now", format!("{chosen}{}", hours.unwrap_or_default()));
+    match &st.daytimes.clock.place {
+        Some((file, line)) => {
+            let name = file.rsplit('/').next().unwrap_or(file);
+            hint.link("Clock", name, Link::Script(file.to_string(), *line))
+        }
+        None => hint,
+    }
+}
+
+/// From when to when a time of the clock is; the last goes on until the
+/// first of the next day.
+fn hours(times: &[Time], name: &str) -> Option<(u32, u32)> {
+    let starts: Vec<(&str, u32)> = times.iter().filter_map(|t| Some((t.name.as_str(), t.start?))).collect();
+    let at = starts.iter().position(|(n, _)| *n == name)?;
+    Some((starts[at].1, starts[(at + 1) % starts.len()].1))
 }
 
 /// What the scene is without a time.

@@ -211,6 +211,9 @@ pub struct Settings {
     pub check_updates: bool,
     /// Show the project's news on the home page.
     pub show_news: bool,
+    /// Buttons and values are explained while the pointer rests on them.
+    #[serde(default = "yes")]
+    pub hover_help: bool,
     /// The keys and mouse buttons pressed show in the viewport's corner.
     pub show_inputs: bool,
     /// Every flag's box or sphere shows faintly in the viewport, not only
@@ -271,6 +274,7 @@ impl Default for Settings {
             recent_projects: Vec::new(),
             check_updates: true,
             show_news: true,
+            hover_help: true,
             show_inputs: false,
             flag_spaces: false,
             simulation: Simulation::default(),
@@ -407,6 +411,7 @@ mod tests {
             recent_projects: Vec::new(),
             check_updates: false,
             show_news: false,
+            hover_help: false,
             show_inputs: true,
             flag_spaces: true,
             simulation: Simulation {

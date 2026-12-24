@@ -10,6 +10,7 @@ use egui::{Color32, Pos2, Rect, Response, Sense, Ui, UiBuilder, Vec2};
 use egui_phosphor::regular as icon;
 
 use crate::daytime_menu;
+use crate::hint::{self, Hint, Link};
 use crate::kinds::Kind;
 use crate::scene::{Content, LightKind, MapTime, Object};
 use crate::state::{Command, Look, State};
@@ -45,6 +46,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, bar: Rect) {
             dot: st.dirty(),
         };
         let resp = step.show(&mut row, k);
+        hint::on(&resp, k, || about_scene(st));
         egui::Popup::menu(&resp).show(|ui| crate::chrome::scene_menu(ui, k, st));
         daytime_menu::button(&mut row, k, st, narrow);
     }
@@ -72,6 +74,18 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, bar: Rect) {
     let mut acts = ui.new_child(UiBuilder::new().max_rect(inner.with_min_x(from.min(inner.right()))));
     acts.set_clip_rect(acts.clip_rect().intersect(acts.max_rect()));
     actions(&mut acts, k, st, &object);
+}
+
+fn about_scene(st: &State) -> Hint {
+    let hint = Hint::new(
+        Kind::Scene.glyph(),
+        "Scene",
+        "The open scene. The menu opens another scene of the project or makes a new one. A dot after the name means there are changes to save.",
+    );
+    match st.project.file.scene.as_str() {
+        "" => hint,
+        file => hint.link("File", file, Link::File(file.into())),
+    }
 }
 
 fn text(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32) {
@@ -203,6 +217,32 @@ impl Act {
             Act::Add => icon::PLUS,
             Act::HideAll => icon::EYE_SLASH,
         }
+    }
+
+    fn about(self) -> Hint {
+        let row = match self {
+            Act::Map => Some("Map"),
+            Act::MapLight => Some("Map light"),
+            Act::Walls => Some("Hide walls"),
+            _ => None,
+        };
+        if let Some(hint) = row.and_then(crate::map_menu::about) {
+            return hint;
+        }
+        let text = match self {
+            Act::LightType => {
+                "What the light shines on and from where. A directional light comes from one side, as the sun does. \
+                 A point light shines all around it, a spot light in a cone."
+            }
+            Act::LightColour => "The colour the light gives to what it shines on.",
+            Act::Shadows => "Whether what stands in this light casts a shadow.",
+            Act::AttachedTo => {
+                "The character or object this one moves with. A character can hold it at one of the bones."
+            }
+            Act::Add => "Adds something to this folder.",
+            _ => "Hides everything in this folder. While all of it is hidden, a click shows it again.",
+        };
+        Hint::new(self.sign(), self.name(), text)
     }
 
     /// Whether it opens a menu; else a click does it.
@@ -341,6 +381,13 @@ fn actions(ui: &mut Ui, k: &Look, st: &mut State, object: &Object) {
         let resp = ui.interact(rect, ui.id().with("more actions"), Sense::click());
         hovered(ui, k, rect, &resp);
         glyph(ui.painter(), k, rect.center(), icon::DOTS_THREE, 16.0, k.t.text);
+        hint::on(&resp, k, || {
+            Hint::new(
+                icon::DOTS_THREE,
+                "More actions",
+                "The actions of the selected object that do not fit in the bar.",
+            )
+        });
         egui::Popup::menu(&resp).show(|ui| {
             for Button { act, set, .. } in rest {
                 if !act.opens() {
@@ -359,6 +406,7 @@ fn actions(ui: &mut Ui, k: &Look, st: &mut State, object: &Object) {
     }
     for button in shown.iter().rev() {
         let resp = button.show(ui, k, place(button.width));
+        hint::on(&resp, k, || button.act.about());
         if !button.act.opens() {
             if resp.clicked() {
                 press(button.act, st);

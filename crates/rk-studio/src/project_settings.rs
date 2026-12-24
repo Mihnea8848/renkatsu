@@ -5,6 +5,7 @@
 //! a game, kept in its project file and saved as soon as it changes. The
 //! user's own settings are in Editor Preferences.
 
+use crate::hint::{self, on_off, Hint, Link};
 use crate::project::{GameSettings, Project};
 use crate::properties::{found, row, searching};
 use crate::state::{Look, State};
@@ -42,7 +43,10 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
     let scenes = st.project.scenes();
     let mut chosen = st.project_settings_page;
     let open = settings_window(ctx, k, "Project Settings", &PAGES, &mut chosen, |ui, i| {
+        let own = rk_script::gui::customised(&st.project.root);
+        hint::rows(ui, Some(if own { about_own } else { about }));
         page(ui, k, st, i, &scenes);
+        hint::rows(ui, None);
     });
     st.project_settings_page = chosen;
     st.project_settings_open = open;
@@ -51,6 +55,105 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
             st.log.error(format!("Could not save the project settings: {e:#}"));
         }
     }
+}
+
+/// As `about`, for a project with screens of its own.
+fn about_own(name: &str) -> Option<Hint> {
+    if name != "Screens" {
+        return about(name);
+    }
+    let hint = Hint::new(
+        icon::BROWSERS,
+        name,
+        "The game uses the project's own copies of the built-in screens.",
+    );
+    let files = rk_script::gui::COPIES.iter().zip(["Files", ""]);
+    Some(files.fold(hint, |hint, (file, name)| {
+        hint.link(
+            name,
+            file.trim_start_matches("Story/"),
+            Link::Script((*file).to_owned(), 1),
+        )
+    }))
+}
+
+fn about(name: &str) -> Option<Hint> {
+    let hint = |sign, text| Hint::new(sign, name, text);
+    let d = GameSettings::default();
+    let volume = |i: usize| format!("{}%", d.volumes[i]);
+    Some(match name {
+        "Version" => hint(icon::TAG, "The version of the game, as its players see it.").fact("Default", d.version),
+        "Save folder" => hint(
+            icon::FLOPPY_DISK,
+            "The name of the folder that holds the saves on a player's computer. Once the game is out, another name leaves the saves made so far behind.",
+        )
+        .fact("Default", "The project's name"),
+        "Start scene" => hint(
+            icon::FLAG,
+            "The scene that is open when a new game starts.",
+        ),
+        "Size" => hint(icon::FRAME_CORNERS, "The width and height of the game's window, in pixels.")
+            .fact("Default", format!("{} × {}", d.window[0], d.window[1]))
+            .fact(
+                "Range",
+                format!("{} × {} to {LARGEST} × {LARGEST}", SMALLEST[0], SMALLEST[1]),
+            ),
+        "Full screen" => hint(
+            icon::ARROWS_OUT,
+            "Starts the game in full screen. Players can switch to a window in the game's settings.",
+        )
+        .fact("Default", on_off(d.fullscreen)),
+        "Theme" => hint(
+            icon::PALETTE,
+            "The look of the built-in screens, such as the text box, the choices, the menus and the settings.",
+        )
+        .fact("Default", capital(&d.theme)),
+        "Accent" => hint(
+            icon::PAINT_BUCKET,
+            "The colour that stands out in the built-in screens: buttons under the pointer, sliders and marks.",
+        )
+        .fact("Default", ACCENTS[0].0),
+        "Marks" => hint(
+            icon::HAND_POINTING,
+            "The look of what marks a place or a character the player can pick.",
+        )
+        .fact("Default", capital(&d.marks)),
+        "Screens" => hint(
+            icon::BROWSERS,
+            "Copies the built-in screens into the Story folder, where they can be changed. The game uses the copies from then on.",
+        )
+        .fact("Files", "gui.rks, screens.rks"),
+        "Text speed" => hint(
+            icon::TEXT_AA,
+            "How many characters of a line appear in a second. At 0 the line is there at once. Players can change it in the game's settings.",
+        )
+        .fact("Default", d.text_speed.to_string())
+        .fact("Range", "0 to 400"),
+        "Music" => hint(
+            icon::MUSIC_NOTES,
+            "The volume of music until the player changes it in the game's settings.",
+        )
+        .fact("Default", volume(0))
+        .fact("Range", "0% to 100%"),
+        "Sounds" => hint(
+            icon::SPEAKER_HIGH,
+            "The volume of sounds until the player changes it in the game's settings.",
+        )
+        .fact("Default", volume(1))
+        .fact("Range", "0% to 100%"),
+        "Voices" => hint(
+            icon::MICROPHONE,
+            "The volume of voices until the player changes it in the game's settings.",
+        )
+        .fact("Default", volume(2))
+        .fact("Range", "0% to 100%"),
+        "Zipmods" => hint(
+            icon::PACKAGE,
+            "Before an import copies mods into the project, lists them with their size and waits for an answer.",
+        )
+        .fact("Default", "On"),
+        _ => return crate::daytime_page::about(name),
+    })
 }
 
 /// One page's rows.
@@ -75,12 +178,12 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
         1 => {
             ruled(ui, k, "Size", None, |ui, rect| {
                 let half = (rect.width() - 4.0) / 2.0;
-                for (i, (value, low)) in game.window.iter_mut().zip([320, 240]).enumerate() {
+                for (i, (value, low)) in game.window.iter_mut().zip(SMALLEST).enumerate() {
                     let cell = Rect::from_min_size(
                         rect.min + Vec2::new(i as f32 * (half + 4.0), 0.0),
                         Vec2::new(half, rect.height()),
                     );
-                    whole(ui, k, cell, id.with(("size", i)), value, low, 7680);
+                    whole(ui, k, cell, id.with(("size", i)), value, low, LARGEST);
                 }
             });
             ruled(ui, k, "Full screen", None, |ui, rect| {
@@ -152,6 +255,10 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
     }
 }
 
+/// The window's sizes, in pixels.
+const SMALLEST: [u32; 2] = [320, 240];
+const LARGEST: u32 = 7680;
+
 /// Accent colours to start from, the usual one first.
 const ACCENTS: [(&str, [u8; 3]); 7] = [
     ("Orange", [0xf0, 0x8d, 0x00]),
@@ -163,17 +270,18 @@ const ACCENTS: [(&str, [u8; 3]); 7] = [
     ("Purple", [0x8a, 0x5c, 0xd6]),
 ];
 
+fn capital(name: &str) -> String {
+    let mut letters = name.chars();
+    let first = letters.next().map(|c| c.to_uppercase().to_string());
+    first.unwrap_or_default() + letters.as_str()
+}
+
 /// One of `names`, shown with a capital.
 fn named_field(ui: &mut Ui, k: &Look, rect: Rect, id: egui::Id, chosen: &mut String, names: &[&str]) {
-    let shown = |name: &str| {
-        let mut letters = name.chars();
-        let first = letters.next().map(|c| c.to_uppercase().to_string());
-        first.unwrap_or_default() + letters.as_str()
-    };
-    let resp = widgets::dropdown_field(ui, k, rect, id, &shown(chosen));
+    let resp = widgets::dropdown_field(ui, k, rect, id, &capital(chosen));
     egui::Popup::menu(&resp).show(|ui| {
         for name in names {
-            if widgets::check_item(ui, k, chosen == name, &shown(name), "").clicked() {
+            if widgets::check_item(ui, k, chosen == name, &capital(name), "").clicked() {
                 *chosen = (*name).to_owned();
             }
         }
@@ -413,5 +521,20 @@ mod tests {
         assert_eq!(rows("FULL "), ["Full screen"]);
         assert_eq!(rows("window"), ["Size", "Full screen"], "a page's title finds its rows");
         assert!(rows("nothing").is_empty());
+    }
+
+    #[test]
+    fn every_project_setting_is_explained() {
+        let mut st = State::new(Project::none(), crate::scene::Scene::new());
+        for (i, (title, _)) in PAGES.iter().enumerate().filter(|(i, _)| *i != TIMES_OF_DAY) {
+            let rows = hint::tests::asked(|ui, k| page(ui, k, &mut st, i, &[]));
+            assert!(!rows.is_empty(), "{title}");
+            for row in rows {
+                assert!(about(&row).is_some(), "{title}: {row}");
+            }
+        }
+        for row in ["Name", "Colour", "Starts at", "Values", "Add"] {
+            assert!(about(row).is_some(), "{row}");
+        }
     }
 }
