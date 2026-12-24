@@ -983,6 +983,8 @@ fn preview_content(st: &State) -> Option<Content> {
             clothes,
             liquid,
             liquid_clothes,
+            sweat,
+            wetness,
             ..
         } => Some(Content::Character {
             card: st.project.resolve(card),
@@ -1001,6 +1003,8 @@ fn preview_content(st: &State) -> Option<Content> {
             clothes: *clothes,
             liquid: *liquid,
             liquid_clothes: *liquid_clothes,
+            sweat: *sweat,
+            wetness: *wetness,
             game_skirts: Vec::new(),
             skirt_kinds: Vec::new(),
             file_animation: None,

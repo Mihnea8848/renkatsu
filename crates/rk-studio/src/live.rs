@@ -97,6 +97,9 @@ struct Actor {
     /// whether this frame's pose turned it already.
     look_at: Vec3,
     neck_done: bool,
+    /// Frames the hair still swings after the head turned over a pose that
+    /// stands.
+    hair_owed: u32,
     /// Which way the shaft points as the animation holds it, from root
     /// to tip.
     shaft_line: Option<Vec3>,
@@ -211,6 +214,8 @@ struct Actor {
     /// The liquid levels the skin was last laid with, and whether the
     /// clothes were laid with them too.
     liquid: (rk_chara::siru::Levels, bool),
+    /// Sweat and wetness as last laid.
+    wet: (f32, f32),
     /// The clip the actor last looked for: the one of the card that shows.
     pose: Option<ClipKey>,
     /// The clips of her other cards, read and bound, so that a card that
@@ -1175,6 +1180,28 @@ impl Actor {
             .any(|(&b, was)| scene.nodes[b].local.rot.angle_between(*was) > 1e-4)
     }
 
+    /// Moves the hair and the accessories on by `dt` seconds under the head
+    /// as it is now, over the edits by hand. The rest stays as it hangs.
+    fn swing_hair(&mut self, dt: f32) {
+        use rk_chara::physics::Belongs;
+        let scene = &self.chara.scene;
+        let hair = scene
+            .find(self.chara.top, "cf_J_FaceUp_ty")
+            .map(|h| scene.subtree(h))
+            .unwrap_or_default();
+        let edits: Vec<_> = self.edits.iter().filter(|(n, _)| hair.contains(n)).copied().collect();
+        self.chara.physics.freeze(scene, &[Belongs::Clothes, Belongs::Body]);
+        self.chara.physics.hold_cloth(true);
+        for &(n, _) in &edits {
+            self.chara.scene.nodes[n].local = self.rest[n];
+        }
+        self.chara.begin_physics();
+        rk_chara::pose::apply(&mut self.chara.scene, &edits);
+        self.chara.end_physics(&self.clothes, dt);
+        self.chara.physics.hold_cloth(false);
+        self.chara.physics.freeze(&self.chara.scene, &[]);
+    }
+
     /// Brings the character in line with its object for one frame: the
     /// clothes states, the pose or animation, the place, and the physics.
     /// `game` reads an animation or a hand pattern that is not loaded
@@ -1202,6 +1229,8 @@ impl Actor {
             accessories,
             liquid,
             liquid_clothes,
+            sweat,
+            wetness,
             game_skirts,
             skirt_kinds,
             pose_layer,
@@ -1374,6 +1403,10 @@ impl Actor {
         if (*liquid, *liquid_clothes) != self.liquid {
             self.chara.set_siru(liquid, *liquid_clothes);
             self.liquid = (*liquid, *liquid_clothes);
+        }
+        if (*sweat, *wetness) != self.wet {
+            self.chara.set_wet(*sweat, *wetness);
+            self.wet = (*sweat, *wetness);
         }
 
         // The card that shows says what plays. The H animation options
@@ -2245,7 +2278,21 @@ impl Live {
             actor.look_at = camera;
             // A frame that did not pose the character turns the head here,
             // from the pose it holds; the eyes then look from the head.
-            let necking = !std::mem::take(&mut actor.neck_done) && actor.turn_neck(dt, false);
+            let posed = std::mem::take(&mut actor.neck_done);
+            let necking = !posed && actor.turn_neck(dt, false);
+            let simulates = scene
+                .get(actor.id)
+                .is_some_and(|o| matches!(o.content, Content::Character { simulate: true, .. }));
+            if necking && simulates {
+                actor.hair_owed = rk_chara::physics::SETTLE_FRAMES;
+            } else if posed || !simulates {
+                actor.hair_owed = 0;
+            }
+            let swings = actor.hair_owed > 0;
+            if swings {
+                actor.hair_owed -= 1;
+                actor.swing_hair(dt);
+            }
             let pattern = actor
                 .layer
                 .as_ref()
@@ -2276,7 +2323,7 @@ impl Live {
             let moved = actor.gaze_next.is_none_or(|(h, v)| {
                 (h[0] - rates.0[0]).abs() + (h[1] - rates.0[1]).abs() + (v - rates.1).abs() > 1e-4
             });
-            actor.gazing = moved || necking;
+            actor.gazing = moved || necking || swings;
             if moved {
                 actor.gaze_next = Some(rates);
             }
@@ -2741,6 +2788,8 @@ pub struct Built {
     /// The body carries the mask liquid levels are read against. The
     /// game's male body does not, so nothing of them shows on it.
     pub liquid_mask: bool,
+    /// The skin effects' pictures can be laid on the skin.
+    pub skin_effects: bool,
     /// BetterPenetration's settings from the card, when the body has a
     /// shaft.
     pub better_penetration: Option<rk_chara::better_penetration::Settings>,
@@ -3603,6 +3652,7 @@ impl Live {
             animation_problem: a.animation_problem.clone(),
             parameters: a.chara.parameters,
             liquid_mask: a.chara.liquid_mask(),
+            skin_effects: a.chara.takes_skin_effects(),
             better_penetration: a.chara.shaft.as_ref().map(|_| a.chara.better_penetration),
             belly: rk_chara::better_penetration::has_belly(&a.chara.physics, &a.chara.scene),
             pull_bones: rk_chara::better_penetration::has_pull_bones(&a.chara.scene, a.chara.top),
@@ -5148,6 +5198,7 @@ impl Live {
             clothes: [cs::ON; cs::KINDS],
             accessories: Vec::new(),
             liquid: ([0; rk_chara::siru::PARTS], true),
+            wet: (0.0, 0.0),
             pose: None,
             stash: Vec::new(),
             heights: Heights::default(),
@@ -5172,6 +5223,7 @@ impl Live {
             gaze_clock: std::time::Instant::now(),
             look_at: Vec3::ZERO,
             neck_done: false,
+            hair_owed: 0,
             shaft_line: None,
             shaft_length: 1.0,
             last_end: None,
@@ -6224,6 +6276,25 @@ mod tests {
         assert!(hair < 2e-3 && chest > 0.001, "{hair} {chest}");
         let [_, chest] = swing(&mut live, &[Belongs::Body], &settled);
         assert!(chest < 1e-3, "{chest}");
+
+        // The scene stands and the head turns: the hair swings on and rests.
+        live.hold_physics_still(&[]);
+        let around_head = |live: &Live| around(live, "cf_j_head", "cf_J_hair");
+        let apart = |a: &[glam::Vec3], b: &[glam::Vec3]| {
+            let far = a.iter().zip(b).map(|(a, b)| a.distance(*b));
+            far.fold(0.0f32, f32::max)
+        };
+        live.actors[0].chara.look_patterns[1] = 1;
+        let mut shapes = vec![around_head(&live)];
+        for _ in 0..240 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            live.actors[0].neck_done = false;
+            live.look(st.doc.scene());
+            shapes.push(around_head(&live));
+        }
+        assert_eq!(live.actors[0].hair_owed, 0);
+        assert!(apart(&shapes[0], &shapes[240]) > 1e-3);
+        assert!(apart(&shapes[239], &shapes[240]) < 1e-5);
         live.release();
         let _ = std::fs::remove_dir_all(&home);
     }

@@ -59,6 +59,7 @@ pub fn of_game(game_dir: &Path) -> Vec<Preset> {
     vec![Preset {
         name: "Ahegao".into(),
         face: face_of(&cfg.unwrap_or_default()),
+        patterns: None,
     }]
 }
 

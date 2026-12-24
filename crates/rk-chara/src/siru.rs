@@ -95,6 +95,40 @@ pub fn dress(scene: &mut Scene, levels: &Levels, renderers: &[usize]) {
     }
 }
 
+/// The body's gloss, which Koikatsu shows sweat with.
+const GLOSS: &str = "_SpecularPower";
+
+/// The gloss the body was built with.
+pub fn gloss(scene: &Scene) -> f32 {
+    let mut skins = scene.renderers.iter().filter(|r| r.name == BODY[0]);
+    let gloss = skins.find_map(|r| r.materials.first()?.floats.get(GLOSS).copied());
+    gloss.unwrap_or(0.0)
+}
+
+/// Sweat on the skin and water on everything, 0 to 1. AiComi's materials
+/// know both (`HumanBody.UpdateSweat`, and `UpdateWet` of the body, the
+/// face, the hair and the clothes). Koikatsu only makes the body glossier
+/// than its card's `gloss` (`ChangeSettingSkinGlossPower`), which here
+/// water does too.
+pub fn soak(scene: &mut Scene, sweat: f32, wet: f32, gloss: f32) {
+    for r in &mut scene.renderers {
+        let skin = r.name == FACE || BODY.contains(&r.name.as_str());
+        if let (true, Some(m)) = (r.name == BODY[0], r.materials.first_mut()) {
+            m.set_float(GLOSS, gloss + (1.0 - gloss) * sweat.max(wet));
+        }
+        for m in &mut r.materials {
+            for (property, level) in [
+                ("_AseIntensity", if skin { sweat } else { 0.0 }),
+                ("_NureIntensity", wet),
+            ] {
+                if let Some(value) = m.floats.get_mut(property) {
+                    *value = level;
+                }
+            }
+        }
+    }
+}
+
 /// Whether the body carries the mask the levels are read against, which
 /// is what decides whether any of this shows.
 pub fn masked(scene: &Scene) -> bool {
@@ -196,5 +230,31 @@ mod tests {
         for &r in &worn {
             assert_eq!(level(&chara.scene.renderers[r], BODY_LEVELS[2]), Some(2.0));
         }
+    }
+
+    #[test]
+    fn sweat_shows_on_skin_and_water_on_everything() {
+        let mut scene = Scene::default();
+        scene.renderers.push(renderer(BODY[0]));
+        scene.renderers[0].materials[0].set_float(GLOSS, 0.5);
+        for name in [BODY[1], "o_top_a"] {
+            let mut r = renderer(name);
+            for property in ["_AseIntensity", "_NureIntensity"] {
+                r.materials[0].floats.insert(property.into(), 0.0);
+            }
+            scene.renderers.push(r);
+        }
+        soak(&mut scene, 1.0, 0.25, 0.5);
+        let level = |r: usize, name: &str| scene.renderers[r].materials[0].floats.get(name).copied();
+        assert_eq!(level(0, GLOSS), Some(1.0));
+        assert_eq!(level(0, "_NureIntensity"), None);
+        assert_eq!(
+            (level(1, "_AseIntensity"), level(1, "_NureIntensity")),
+            (Some(1.0), Some(0.25))
+        );
+        assert_eq!(
+            (level(2, "_AseIntensity"), level(2, "_NureIntensity")),
+            (Some(0.0), Some(0.25))
+        );
     }
 }

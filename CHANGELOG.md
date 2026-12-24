@@ -44,6 +44,20 @@ AiComi's voice lines, about everyday life as well as those of the scenes, are in
 
 The Liquid levels in Properties now show on AiComi characters and their clothes.
 
+### Sweat, wetness and skin effects on every character
+
+Properties has two new sliders, Sweat and Wetness. Sweat makes the skin of the face and body glisten. Wetness soaks an AiComi character's skin, hair and clothes; on a Koikatsu character it shows on the skin only, as the game has no wet look for hair and clothes.
+
+Skin effects such as blush, tears and drool now show on AiComi characters too, each in the same place on the face or body.
+
+### Expressions fit every face
+
+An expression preset gives the same look on every character, whichever game its card came from. A pattern a head does not have becomes the closest one it has. Presets saved from now on remember their patterns by name.
+
+### Posing hair by hand
+
+The strands of any hairstyle can be posed with FK, AiComi's and those of mods included. When a character's head turns while the scene stands still, the hair now swings after it and comes to rest.
+
 ### Animations for two, three and more
 
 An animation made for several characters is now known by everyone in it, however many: pairs, threes and AiComi's groups of five. The import window lists each once and copies every part. Dropped on a character, it gives everyone in the scene a part: those snapped together first, then those who are left, and a small list asks only when there is a choice. Their cards become one group, everyone is snapped together, and one undo takes it all back. Characters from Koikatsu and AiComi cards can be together in any mix.

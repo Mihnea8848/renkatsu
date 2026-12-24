@@ -51,6 +51,9 @@ pub struct Args<'a> {
     pub clothes: Option<&'a str>,
     /// The liquid levels, as five digits from 0 to 2.
     pub liquid: Option<&'a str>,
+    /// Sweat on the skin and water on everything, 0 to 1.
+    pub sweat: f32,
+    pub wetness: f32,
     /// Keep the clothes dry, which the game never does.
     pub dry_clothes: bool,
     /// An animation as `group/category/number`.
@@ -95,6 +98,9 @@ pub struct Args<'a> {
 impl Args<'_> {
     /// Lays the liquid asked for on the character.
     pub(crate) fn wet(&self, chara: &mut rk_chara::Character) -> Result<()> {
+        if self.sweat + self.wetness > 0.0 {
+            chara.set_wet(self.sweat, self.wetness);
+        }
         let Some(spec) = self.liquid else { return Ok(()) };
         let levels = parse_liquid(spec)?;
         chara.set_siru(&levels, !self.dry_clothes);
@@ -102,6 +108,17 @@ impl Args<'_> {
         if !chara.liquid_mask() {
             println!("this body carries no liquid mask, so none of it shows");
         }
+        Ok(())
+    }
+
+    /// Lays the skin effects asked for on the character.
+    pub(crate) fn paint(&self, chara: &mut rk_chara::Character) -> Result<()> {
+        let Some(spec) = self.skin_effects else { return Ok(()) };
+        let mut levels = rk_chara::skin_effects::Levels::default();
+        for (level, digit) in levels.iter_mut().zip(spec.chars()) {
+            *level = digit.to_digit(10).context("skin effect levels are digits")? as u8;
+        }
+        chara.show_skin_effects(&levels);
         Ok(())
     }
 
@@ -363,13 +380,7 @@ pub fn render(a: Args) -> Result<()> {
         let face: rk_chara::face::Face = spec.parse()?;
         rig.show(&mut chara.scene, Some(&face));
     }
-    if let Some(spec) = a.skin_effects {
-        let mut levels = rk_chara::skin_effects::Levels::default();
-        for (level, digit) in levels.iter_mut().zip(spec.chars()) {
-            *level = digit.to_digit(10).context("skin effect levels are digits")? as u8;
-        }
-        chara.show_skin_effects(&levels);
-    }
+    a.paint(&mut chara)?;
     if a.gpu_skirts {
         chara.physics.solve_skirts_on_gpu(true);
     }

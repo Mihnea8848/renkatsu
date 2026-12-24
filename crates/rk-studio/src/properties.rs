@@ -178,51 +178,48 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         if let Content::Character {
             liquid,
             liquid_clothes,
+            sweat,
+            wetness,
             pose_layer,
             ..
         } = &mut object.content
         {
-            // A body without a liquid mask, the game's male one, has no
-            // use for the levels, so they are left out.
-            let no_mask = built.as_ref().is_some_and(|b| !b.liquid_mask);
-            if has(Part::Liquid) && !no_mask && section(ui, k, st, 10, "Liquid") {
+            if has(Part::Liquid) && section(ui, k, st, 10, "Liquid") {
                 use rk_chara::siru;
-                let waiting = match built.as_ref() {
-                    None => Some("The character is not built"),
-                    // The game's male body carries no liquid mask.
-                    Some(b) if !b.liquid_mask => Some("This body carries no liquid mask"),
-                    Some(_) => None,
-                };
-                for (part, name) in siru::NAMES.iter().enumerate() {
+                let waiting = built.is_none().then_some("The character is not built");
+                for (name, value) in [("Sweat", &mut *sweat), ("Wetness", &mut *wetness)] {
                     row(ui, k, name, waiting, |ui, rect| {
-                        let chosen = usize::from(liquid[part].min(siru::MAX));
-                        let clicked = widgets::steps(
-                            ui,
-                            k,
-                            rect,
-                            id.with(("liquid", part)),
-                            chosen,
-                            &["None", "Light", "Heavy"],
-                        );
-                        if let Some(i) = clicked {
-                            liquid[part] = i as u8;
-                        }
+                        widgets::slider(ui, k, rect, id.with(name), value, (0.0, 1.0), FINE, 2);
                     });
                 }
-                // The game always lays the body's levels on the clothes
-                // as well; here that can be turned off.
-                row(ui, k, "Clothes", waiting, |ui, rect| {
-                    widgets::checkbox(ui, k, rect, id.with("liquid clothes"), liquid_clothes, "Wet");
-                    hover_why(
-                        ui,
-                        rect,
-                        id.with("liquid clothes"),
-                        "Lay the body's levels on the clothes",
-                    );
-                });
+                // A body without a liquid mask, the game's male one, has no
+                // use for the levels, so they are left out.
+                if built.as_ref().is_none_or(|b| b.liquid_mask) {
+                    for (part, name) in siru::NAMES.iter().enumerate() {
+                        row(ui, k, name, waiting, |ui, rect| {
+                            let chosen = usize::from(liquid[part].min(siru::MAX));
+                            let steps = ["None", "Light", "Heavy"];
+                            let clicked = widgets::steps(ui, k, rect, id.with(("liquid", part)), chosen, &steps);
+                            if let Some(i) = clicked {
+                                liquid[part] = i as u8;
+                            }
+                        });
+                    }
+                    // The game always lays the body's levels on the clothes
+                    // as well; here that can be turned off.
+                    row(ui, k, "Clothes", waiting, |ui, rect| {
+                        widgets::checkbox(ui, k, rect, id.with("liquid clothes"), liquid_clothes, "Wet");
+                        hover_why(
+                            ui,
+                            rect,
+                            id.with("liquid clothes"),
+                            "Lay the body's levels on the clothes",
+                        );
+                    });
+                }
                 section_end(ui, k);
             }
-            if has(Part::Skin) {
+            if has(Part::Skin) && built.as_ref().is_none_or(|b| b.skin_effects) {
                 let waiting = built.is_none().then_some("The character is not built");
                 skin_effects_section(ui, k, st, object.id, waiting, pose_layer);
             }
@@ -2184,7 +2181,7 @@ fn face_sections(
     if face_shown && section(ui, k, st, FACE_SECTION, "Expression") {
         key_column(ui, true);
         let mut face = next.face.unwrap_or(start);
-        preset_row(ui, k, st, waiting, ui_id.with("preset"), &mut face);
+        preset_row(ui, k, st, waiting, ui_id.with("preset"), rig.as_ref(), &mut face);
         let named = |n: i32, name: fn(&rk_chara::face::Rig, i32) -> Option<&'static str>| {
             let name = rig.as_ref().and_then(|r| name(r, n));
             name.map_or_else(|| n.to_string(), str::to_owned)
@@ -2966,6 +2963,7 @@ fn preset_row(
     st: &mut State,
     off: Option<&str>,
     ui_id: egui::Id,
+    rig: Option<&rk_chara::face::Rig>,
     face: &mut rk_chara::face::Face,
 ) {
     use rk_chara::expression_control as ec;
@@ -2989,16 +2987,15 @@ fn preset_row(
     }
     let (own, plugin) = st.expressions.clone().unwrap_or_default();
     // Presets do not shake the eyes: a pick keeps the shaking as it is.
-    let same = |a: &rk_chara::face::Face, b: &rk_chara::face::Face| {
-        rk_chara::face::Face {
-            shaking: b.shaking,
-            ..*a
-        } == *b
+    let shaking = face.shaking;
+    let on = |preset: &ec::Preset| rk_chara::face::Face {
+        shaking,
+        ..rig.map_or(preset.face, |rig| preset.on(rig))
     };
     let shown = own
         .iter()
         .chain(plugin.iter().flat_map(|(_, presets)| presets))
-        .find(|p| same(&p.face, face))
+        .find(|p| on(p) == *face)
         .map_or("Custom", |p| p.name.as_str())
         .to_owned();
     let mut save = false;
@@ -3014,11 +3011,8 @@ fn preset_row(
             egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                 for (i, preset) in own.iter().enumerate() {
                     ui.horizontal(|ui| {
-                        if widgets::check_item(ui, k, same(&preset.face, face), &preset.name, "").clicked() {
-                            *face = rk_chara::face::Face {
-                                shaking: face.shaking,
-                                ..preset.face
-                            };
+                        if widgets::check_item(ui, k, on(preset) == *face, &preset.name, "").clicked() {
+                            *face = on(preset);
                             ui.close();
                         }
                         if icon_button(ui, k, icon::TRASH, false).on_hover_text("Delete").clicked() {
@@ -3029,11 +3023,8 @@ fn preset_row(
                 for (heading, presets) in &plugin {
                     ui.label(egui::RichText::new(*heading).color(k.t.text_dim).size(k.d.text - 1.0));
                     for preset in presets {
-                        if widgets::check_item(ui, k, same(&preset.face, face), &preset.name, "").clicked() {
-                            *face = rk_chara::face::Face {
-                                shaking: face.shaking,
-                                ..preset.face
-                            };
+                        if widgets::check_item(ui, k, on(preset) == *face, &preset.name, "").clicked() {
+                            *face = on(preset);
                             ui.close();
                         }
                     }
@@ -3059,6 +3050,7 @@ fn preset_row(
             own.push(ec::Preset {
                 name: name.trim().to_owned(),
                 face: *face,
+                patterns: rig.map(|rig| rk_chara::face_words::Words::of(rig, face)),
             });
             st.expression_name.clear();
         }

@@ -206,6 +206,12 @@ enum Cmd {
         /// bottom, back top and back bottom.
         #[arg(long)]
         liquid: Option<String>,
+        /// Sweat on the skin, 0 to 1.
+        #[arg(long, default_value_t = 0.0)]
+        sweat: f32,
+        /// Water on the whole character, 0 to 1.
+        #[arg(long, default_value_t = 0.0)]
+        wetness: f32,
         /// Leave the clothes dry. The game always wets them with the
         /// body.
         #[arg(long)]
@@ -1067,6 +1073,8 @@ fn main() -> Result<()> {
             no_shadows,
             clothes,
             liquid,
+            sweat,
+            wetness,
             dry_clothes,
             pose,
             time,
@@ -1115,6 +1123,8 @@ fn main() -> Result<()> {
             shadows: !no_shadows,
             clothes: clothes.as_deref(),
             liquid: liquid.as_deref(),
+            sweat,
+            wetness,
             dry_clothes,
             pose: pose.as_deref(),
             time,

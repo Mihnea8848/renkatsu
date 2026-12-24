@@ -10,7 +10,8 @@
 //! all of it at once (`SetExpression`). Renkatsu keeps presets of its own
 //! in the same shape, in `expressions.toml` beside the studio's settings.
 
-use crate::face::Face;
+use crate::face::{Face, Rig};
+use crate::face_words::Words;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -20,6 +21,19 @@ use std::path::Path;
 pub struct Preset {
     pub name: String,
     pub face: Face,
+    /// What the face's patterns show, for a head that numbers them another
+    /// way. Without it they are Koikatsu's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patterns: Option<Words>,
+}
+
+impl Preset {
+    /// The preset on a character's head.
+    pub fn on(&self, rig: &Rig) -> Face {
+        let patterns = self.patterns.clone();
+        let patterns = patterns.unwrap_or_else(|| Words::of_koikatsu(&self.face));
+        patterns.on(rig, self.face)
+    }
 }
 
 /// The plugin's own preset names in English: the leading word, then
@@ -102,6 +116,7 @@ pub fn read_xml(text: &str) -> Result<Vec<Preset>> {
                 shaking: false,
                 tongue: 0.0,
             },
+            patterns: None,
         });
     }
     Ok(out)
@@ -213,6 +228,7 @@ mod tests {
                 blush: 0.7,
                 ..Face::default()
             },
+            patterns: None,
         }];
         save(&path, &presets).unwrap();
         assert_eq!(read_saved(&path).unwrap(), presets);

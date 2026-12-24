@@ -302,7 +302,9 @@ impl Importer for AicomiCard {
             skirts_on_gpu: options.skirts_on_gpu,
             ..Default::default()
         };
-        aicomi::build(&install, self, &options)
+        let mut character = aicomi::build(&install, self, &options)?;
+        character.fit_skin_effects(game, self.sex() == 0);
+        Ok(character)
     }
 }
 

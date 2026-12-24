@@ -558,6 +558,11 @@ pub enum Content {
         /// game.
         #[serde(default = "yes")]
         liquid_clothes: bool,
+        /// How sweaty the skin is and how wet the whole character, 0 to 1.
+        #[serde(default, skip_serializing_if = "is_default")]
+        sweat: f32,
+        #[serde(default, skip_serializing_if = "is_default")]
+        wetness: f32,
         /// Accessories shown or hidden by hand; the others show as the
         /// card and Accessory States say.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -812,6 +817,8 @@ impl Content {
             clothes: [0; 9],
             liquid: [0; rk_chara::siru::PARTS],
             liquid_clothes: true,
+            sweat: 0.0,
+            wetness: 0.0,
             game_skirts: Vec::new(),
             skirt_kinds: Vec::new(),
             file_animation: None,

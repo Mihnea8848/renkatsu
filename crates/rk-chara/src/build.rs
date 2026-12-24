@@ -10,6 +10,7 @@ use crate::loader::{assign_weights, Loader};
 use crate::overlays::{self, kind, ClothOverlay};
 use crate::scene::{euler_deg, Image, Instance, Part, Scene, TexSlot};
 use crate::shape::{self, Rules, ShapeSet};
+use crate::skin_layout::SkinBase;
 use anyhow::{Context, Result};
 use glam::{Mat4, Vec3};
 use rk_card::Card;
@@ -202,10 +203,12 @@ pub struct Character {
     pub better_penetration: crate::better_penetration::Settings,
     /// The shaft BetterPenetration moves, when the body has one.
     pub shaft: Option<crate::better_penetration::Shaft>,
-    /// The body's and the face's skin textures before the skin effects,
-    /// with the renderers wearing them, and the levels shown.
-    skin_base: [Option<(Vec<usize>, Arc<Image>)>; 2],
-    skin_shown: crate::skin_effects::Levels,
+    /// The body's and the face's skin textures before the skin effects, and
+    /// the levels shown.
+    pub(crate) skin_base: [Option<SkinBase>; 2],
+    pub(crate) skin_shown: crate::skin_effects::Levels,
+    /// The body's gloss as built, once sweat has been laid over it.
+    skin_gloss: Option<f32>,
     /// Skeleton bones by name.
     pub bones: HashMap<String, usize>,
     /// The scene's shading ramp: light amount to brightness.
@@ -242,7 +245,7 @@ struct Builder<'g> {
     face: Option<crate::face::Rig>,
     /// The body's and the face's finished skin textures and the renderers
     /// that wear them, for the skin effects to be laid over.
-    skin_base: [Option<(Vec<usize>, Arc<Image>)>; 2],
+    skin_base: [Option<SkinBase>; 2],
     /// Renderers that a `ChaCopyBodyMaterial` component gives the body's
     /// material, with the queue it asks for (-1 keeps the body's).
     body_copies: Vec<(Vec<usize>, i32)>,
@@ -604,7 +607,7 @@ impl<'g> Builder<'g> {
         renderers: &[&str],
         draw: Option<crate::scene::MaterialInst>,
         image: Image,
-    ) -> (Vec<usize>, Arc<Image>) {
+    ) -> SkinBase {
         let image = Arc::new(image);
         let worn: Vec<usize> = inst
             .renderers
@@ -630,7 +633,13 @@ impl<'g> Builder<'g> {
             }
             r.materials[0].textures.insert("_MainTex".into(), slot.clone());
         }
-        (worn, image)
+        SkinBase {
+            worn,
+            property: "_MainTex",
+            image,
+            bare: None,
+            layout: None,
+        }
     }
 
     /// Sets the values the game writes onto a skin material from the card:
@@ -3153,6 +3162,7 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
         shaft,
         skin_base: std::mem::take(&mut b.skin_base),
         skin_shown: Default::default(),
+        skin_gloss: None,
         scene: b.scene,
         top,
         animator: anim.root,
@@ -3212,6 +3222,7 @@ impl Character {
             shaft: None,
             skin_base: [None, None],
             skin_shown: Default::default(),
+            skin_gloss: None,
             bones,
             ramp: None,
             material_edits: Default::default(),
@@ -3255,6 +3266,12 @@ impl Character {
         let worn = if clothes { *levels } else { [0; crate::siru::PARTS] };
         let renderers = self.clothes.liquid_renderers();
         crate::siru::dress(&mut self.scene, &worn, &renderers);
+    }
+
+    /// How sweaty the skin is and how wet the whole character, 0 to 1.
+    pub fn set_wet(&mut self, sweat: f32, wet: f32) {
+        let gloss = *self.skin_gloss.get_or_insert_with(|| crate::siru::gloss(&self.scene));
+        crate::siru::soak(&mut self.scene, sweat, wet, gloss);
     }
 
     /// Whether the body carries the mask that liquid levels are read
@@ -3377,33 +3394,6 @@ impl Character {
     /// bones it names, the edits made by hand go on top of that
     /// (`crate::pose`), IK moves the body to the layer's targets while it
     /// is on (`crate::ik`), and the heels go on again.
-    /// Lays the skin effects at `levels` over the body and the face, as
-    /// KK_SkinEffects does; a part whose effects did not change keeps its
-    /// texture.
-    pub fn show_skin_effects(&mut self, levels: &crate::skin_effects::Levels) {
-        use crate::skin_effects::{paint, EFFECTS};
-        for (part, face) in [(0, false), (1, true)] {
-            let changed = EFFECTS
-                .iter()
-                .zip(levels.iter().zip(&self.skin_shown))
-                .any(|(e, (a, b))| e.face == face && a != b);
-            let Some((worn, base)) = self.skin_base[part].as_ref().filter(|_| changed) else {
-                continue;
-            };
-            let image = paint(base, levels, face).map_or_else(|| base.clone(), Arc::new);
-            for &r in worn {
-                if let Some(slot) = self.scene.renderers[r]
-                    .materials
-                    .first_mut()
-                    .and_then(|m| m.textures.get_mut("_MainTex"))
-                {
-                    slot.image = image.clone();
-                }
-            }
-        }
-        self.skin_shown = *levels;
-    }
-
     pub fn pose_frame(
         &mut self,
         motion: Option<(&crate::motion::Bound, f32)>,

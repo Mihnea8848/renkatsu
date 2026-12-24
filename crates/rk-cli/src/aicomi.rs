@@ -459,6 +459,11 @@ pub fn render(a: &crate::render::Args) -> Result<()> {
         rig.show(&mut chara.scene, Some(&spec.parse()?));
     }
     a.wet(&mut chara)?;
+    if a.skin_effects.is_some() {
+        let male = rk_card::aicomi::AicomiCard::load(a.card).is_ok_and(|c| c.sex() == 0);
+        chara.fit_skin_effects(&rk_vfs::Game::open_user(&[])?, male);
+        a.paint(&mut chara)?;
+    }
     let draws = chara.scene.pose();
     let (min, max) = bounds(&draws);
     let mut camera = Camera::frame(min, max, a.width as f32 / a.height as f32, a.yaw);
