@@ -18,6 +18,7 @@ pub mod material;
 pub mod mirror;
 pub mod modshader;
 mod pass;
+mod pipelines;
 pub mod shadow;
 pub mod sky;
 mod timer;
@@ -29,9 +30,12 @@ use bytemuck::{Pod, Zeroable};
 pub use effects::StudioEffects;
 use glam::{Mat4, Vec3};
 use material::{MaterialDesc, MaterialUniform};
+use pipelines::Pipelines;
+use rayon::prelude::*;
 use rk_chara::build::Finish;
 use rk_chara::{Blend, DrawMesh, Image, ShadowCasting, Skinning, Stencil};
 use shadow::{ShadowSettings, CASCADES};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 pub use timer::FrameTime;
@@ -463,6 +467,15 @@ pub struct Environment {
     pub clock: f32,
 }
 
+impl Environment {
+    /// The AiComi program that lights a material of another game.
+    fn lights(&self, material: Option<&rk_chara::MaterialInst>, desc: &MaterialDesc) -> Option<u32> {
+        (self.pipeline == Pipeline::Arp)
+            .then(|| aicomi::lights(material, &desc.uniform))
+            .flatten()
+    }
+}
+
 impl Default for Environment {
     fn default() -> Self {
         Self {
@@ -504,14 +517,7 @@ impl Default for Environment {
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    shader: wgpu::ShaderModule,
-    /// The modules of AiComi's shaders, by shader number.
-    ac_shaders: HashMap<(u32, u32), wgpu::ShaderModule>,
-    layout: wgpu::PipelineLayout,
-    /// One pipeline per combination of draw settings in use.
-    pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
-    /// Shadow caster pipelines, by target and culling.
-    caster_pipelines: HashMap<CasterKey, wgpu::RenderPipeline>,
+    pipelines: Pipelines,
     mask_pipeline: wgpu::RenderPipeline,
     mask_layout: wgpu::BindGroupLayout,
     sampler_shadow: wgpu::Sampler,
@@ -742,33 +748,34 @@ struct OwnTargets {
 }
 
 /// Box-filtered mip chain for an RGBA8 image.
-fn mip_chain(width: u32, height: u32, rgba: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
-    let mut out = vec![(width, height, rgba.to_vec())];
+fn mip_chain(width: u32, height: u32, rgba: &[u8]) -> Vec<(u32, u32, Cow<'_, [u8]>)> {
+    let mut out = vec![(width, height, Cow::Borrowed(rgba))];
     loop {
         let (w, h, src) = out.last().unwrap();
-        if *w <= 1 && *h <= 1 {
+        let (w, h) = (*w as usize, *h as usize);
+        if w <= 1 && h <= 1 {
             break;
         }
-        let (nw, nh) = ((*w / 2).max(1), (*h / 2).max(1));
-        let mut dst = vec![0u8; (nw * nh * 4) as usize];
-        for y in 0..nh {
-            for x in 0..nw {
-                let mut acc = [0u32; 4];
-                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    let sx = (x * 2 + dx).min(*w - 1);
-                    let sy = (y * 2 + dy).min(*h - 1);
-                    let i = ((sy * *w + sx) * 4) as usize;
-                    for c in 0..4 {
-                        acc[c] += src[i + c] as u32;
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let mut dst = vec![0u8; nw * nh * 4];
+        dst.par_chunks_mut(nw * 4)
+            .with_min_len(16)
+            .enumerate()
+            .for_each(|(y, row)| {
+                let line = |y: usize| &src[y.min(h - 1) * w * 4..][..w * 4];
+                let (above, below) = (line(y * 2), line(y * 2 + 1));
+                for (x, texel) in row.chunks_exact_mut(4).enumerate() {
+                    let (l, r) = (x * 2 * 4, (x * 2 + 1).min(w - 1) * 4);
+                    for (c, t) in texel.iter_mut().enumerate() {
+                        let sum: u32 = [above[l + c], above[r + c], below[l + c], below[r + c]]
+                            .map(u32::from)
+                            .iter()
+                            .sum();
+                        *t = ((sum + 2) / 4) as u8;
                     }
                 }
-                let o = ((y * nw + x) * 4) as usize;
-                for c in 0..4 {
-                    dst[o + c] = ((acc[c] + 2) / 4) as u8;
-                }
-            }
-        }
-        out.push((nw, nh, dst));
+            });
+        out.push((nw as u32, nh as u32, Cow::Owned(dst)));
     }
     out
 }
@@ -853,6 +860,16 @@ enum Shown {
 }
 
 impl PipelineKey {
+    /// The surface and the outline of a mesh in a material, lit by `arp`.
+    fn passes(d: &DrawMesh, desc: &MaterialDesc, arp: Option<u32>, env: &Environment) -> [Self; 2] {
+        let (hdr, covered) = (env.effects.is_some(), env.alpha_to_coverage);
+        [
+            Self::surface(desc, hdr, covered),
+            Self::outline(desc, hdr, covered, d.drape.is_some()),
+        ]
+        .map(|key| key.lit_by(arp).mirrored(d.mirrored()))
+    }
+
     /// The pass that marks where this one drew, for a mesh with the marked
     /// colours (`own`) or any other. `None` where it marks nothing.
     fn marking(self, own: bool) -> Option<Self> {
@@ -1016,6 +1033,32 @@ struct CasterKey {
     cut: u32,
     /// See `DrawMesh::mirrored`.
     mirrored: bool,
+}
+
+impl CasterKey {
+    /// Every pass that meshes cast in, by the program that cuts their
+    /// pixels out and whether they are mirrored; `aicomi` with the shadow
+    /// map of AiComi's materials.
+    fn all(meshes: impl Iterator<Item = (u32, bool)>, aicomi: bool) -> impl Iterator<Item = Self> {
+        let mut cuts: Vec<(u32, bool)> = meshes
+            .flat_map(|(cut, mirrored)| [(cut, mirrored), (0, mirrored)])
+            .collect();
+        cuts.sort_unstable();
+        cuts.dedup();
+        let targets = [(false, false), (true, false), (false, true)];
+        cuts.into_iter().flat_map(move |(cut, mirrored)| {
+            let targets = targets.into_iter().filter(move |(_, theirs)| aicomi || !theirs);
+            targets.flat_map(move |(depth_texture, aicomi)| {
+                [false, true].map(|cull_back| Self {
+                    depth_texture,
+                    cull_back,
+                    aicomi,
+                    cut,
+                    mirrored,
+                })
+            })
+        })
+    }
 }
 
 /// The winding of a mesh's front faces. Unity's is clockwise.
@@ -1350,13 +1393,9 @@ impl Renderer {
             .collect();
         let aicomi_lamp = Self::upload(&device, &queue, 1024, 1, &lamp, false);
         Ok(Self {
+            pipelines: Pipelines::new(&device, layout, shader),
             device,
             queue,
-            shader,
-            layout,
-            ac_shaders: HashMap::new(),
-            pipelines: HashMap::new(),
-            caster_pipelines: HashMap::new(),
             mask_pipeline,
             mask_layout,
             sampler_shadow,
@@ -1392,217 +1431,6 @@ impl Renderer {
             drape_passes: None,
             drapes: HashMap::new(),
             timer: None,
-        })
-    }
-
-    fn make_pipeline(&self, key: PipelineKey) -> wgpu::RenderPipeline {
-        let (vs, mut fs, constants) = key.entry_points();
-        if key.mark == Shown::Solid {
-            fs = "fs_mark";
-        }
-        let module = self.ac_shaders.get(&(key.ac, key.arp)).unwrap_or(&self.shader);
-        let face = match key.stencil {
-            // The stencil is gone by then, and only its marks with it.
-            _ if key.mark != Shown::No => wgpu::StencilFaceState::IGNORE,
-            Stencil::None => wgpu::StencilFaceState::IGNORE,
-            Stencil::Write => wgpu::StencilFaceState {
-                compare: wgpu::CompareFunction::Always,
-                fail_op: wgpu::StencilOperation::Keep,
-                depth_fail_op: wgpu::StencilOperation::Keep,
-                pass_op: wgpu::StencilOperation::Replace,
-            },
-            Stencil::SkipEqual => wgpu::StencilFaceState {
-                compare: wgpu::CompareFunction::NotEqual,
-                fail_op: wgpu::StencilOperation::Keep,
-                depth_fail_op: wgpu::StencilOperation::Keep,
-                pass_op: wgpu::StencilOperation::Keep,
-            },
-            Stencil::Below => wgpu::StencilFaceState {
-                compare: wgpu::CompareFunction::Greater,
-                fail_op: wgpu::StencilOperation::Keep,
-                depth_fail_op: wgpu::StencilOperation::Keep,
-                pass_op: wgpu::StencilOperation::Keep,
-            },
-        };
-        self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(fs),
-            layout: Some(&self.layout),
-            vertex: wgpu::VertexState {
-                module,
-                entry_point: Some(vs),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x2, 4 => Float32x2, 5 => Float32x2, 6 => Float32x4, 7 => Float32x4],
-                })],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module,
-                entry_point: Some(fs),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: if key.mark != Shown::No {
-                        OWN_FORMAT
-                    } else if key.hdr {
-                        effects::HDR_FORMAT
-                    } else {
-                        COLOR_FORMAT
-                    },
-                    blend: match key.mark {
-                        Shown::No => blend_state(key.blend),
-                        Shown::Solid => None,
-                        Shown::Through => Some(wgpu::BlendState::ALPHA_BLENDING),
-                        Shown::Cover => Some(wgpu::BlendState {
-                            color: wgpu::BlendComponent::REPLACE,
-                            alpha: wgpu::BlendComponent {
-                                src_factor: wgpu::BlendFactor::Zero,
-                                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                                operation: wgpu::BlendOperation::Add,
-                            },
-                        }),
-                    },
-                    write_mask: if key.depth_only && key.mark == Shown::No {
-                        wgpu::ColorWrites::empty()
-                    } else {
-                        wgpu::ColorWrites::ALL
-                    },
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants,
-                    ..Default::default()
-                },
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                front_face: front_face(key.mirrored),
-                // The outline is the mesh's back faces, pushed outward.
-                cull_mode: if key.outline {
-                    match aicomi::line_cull(key.ac) {
-                        aicomi::Cull::Back => Some(wgpu::Face::Back),
-                        _ => Some(wgpu::Face::Front),
-                    }
-                } else if key.depth_only {
-                    Some(wgpu::Face::Back)
-                } else {
-                    match aicomi::cull(key.ac) {
-                        aicomi::Cull::Off => None,
-                        aicomi::Cull::Back => Some(wgpu::Face::Back),
-                        aicomi::Cull::Front => Some(wgpu::Face::Front),
-                    }
-                },
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(key.zwrite && key.mark == Shown::No),
-                depth_compare: Some(if key.mark == Shown::Solid {
-                    wgpu::CompareFunction::Equal
-                } else {
-                    wgpu::CompareFunction::LessEqual
-                }),
-                stencil: wgpu::StencilState {
-                    front: face,
-                    back: face,
-                    read_mask: 0xff,
-                    write_mask: if key.mark == Shown::No { 0xff } else { 0 },
-                },
-                // Layers that do not write depth lie on the surface they
-                // decorate and must win against it.
-                bias: if key.nearer {
-                    wgpu::DepthBiasState {
-                        constant: -8,
-                        slope_scale: -1.0,
-                        clamp: 0.0,
-                    }
-                } else {
-                    let (constant, slope_scale) = aicomi::depth_offset(key.ac, key.outline);
-                    wgpu::DepthBiasState {
-                        constant,
-                        slope_scale,
-                        clamp: 0.0,
-                    }
-                },
-            }),
-            multisample: wgpu::MultisampleState {
-                count: SAMPLES,
-                mask: !0,
-                alpha_to_coverage_enabled: false,
-            },
-            multiview_mask: None,
-            cache: None,
-        })
-    }
-
-    /// An AiComi program has a module of its own, made when a material first
-    /// needs it.
-    fn own_module(&mut self, own: (u32, u32)) {
-        if self.ac_shaders.contains_key(&own) {
-            return;
-        }
-        if let Some(source) = module_source(own) {
-            let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("aicomi"),
-                source: wgpu::ShaderSource::Wgsl(source.into()),
-            });
-            self.ac_shaders.insert(own, module);
-        }
-    }
-
-    /// Pipeline of the shaders' shadow caster pass: depth only.
-    fn make_caster_pipeline(&self, key: CasterKey) -> wgpu::RenderPipeline {
-        let (module, vs, fs) = match self.ac_shaders.get(&(key.cut, 0)) {
-            Some(own) => (own, if key.aicomi { "vs_cut_ac" } else { "vs_cut" }, "fs_cut"),
-            None => (
-                &self.shader,
-                if key.aicomi { "vs_caster_ac" } else { "vs_caster" },
-                "fs_caster",
-            ),
-        };
-        self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("shadow caster"),
-            layout: Some(&self.layout),
-            vertex: wgpu::VertexState {
-                module,
-                entry_point: Some(vs),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x2, 4 => Float32x2, 5 => Float32x2, 6 => Float32x4, 7 => Float32x4],
-                })],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module,
-                entry_point: Some(fs),
-                targets: &[],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                front_face: front_face(key.mirrored),
-                cull_mode: key.cull_back.then_some(wgpu::Face::Back),
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: if key.depth_texture {
-                    DEPTH_TEXTURE_FORMAT
-                } else {
-                    SHADOW_MAP_FORMAT
-                },
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: Default::default(),
-                // The passes state `Offset 1, 1`. URP sets the bias for its
-                // whole shadow map instead (`ShadowUtils.RenderShadowSlice`).
-                bias: wgpu::DepthBiasState {
-                    constant: 1,
-                    slope_scale: if key.aicomi { 2.5 } else { 1.0 },
-                    clamp: 0.0,
-                },
-            }),
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
         })
     }
 
@@ -1695,6 +1523,36 @@ impl Renderer {
             }
         }
         left
+    }
+
+    /// Starts on the pipelines `draws` need in `env` that are not there yet,
+    /// on other threads, and returns how many are still to come. Drawing
+    /// waits for what is missing.
+    pub fn prepare(&mut self, draws: &[DrawMesh], env: &Environment) -> usize {
+        let mut keys = Vec::new();
+        let mut cuts = Vec::new();
+        let mut aicomi = false;
+        for d in draws {
+            for material in d.renderer.materials.iter().filter(|m| !m.absent) {
+                let desc = MaterialDesc::new(Some(material));
+                let arp = env.lights(Some(material), &desc);
+                let id = desc.uniform.info[2];
+                aicomi |= id >= aicomi::FIRST || arp.is_some();
+                cuts.push((if aicomi::cuts(id) { id } else { 0 }, d.mirrored()));
+                if d.renderer.cast_shadows == ShadowCasting::ShadowsOnly {
+                    continue;
+                }
+                let [surface, outline] = PipelineKey::passes(d, &desc, arp, env);
+                keys.push(surface);
+                keys.extend(desc.outline.then_some(outline));
+                if desc.prepass {
+                    keys.push(PipelineKey::prepass(surface.hdr, surface.covered).mirrored(surface.mirrored));
+                }
+            }
+        }
+        let casters = CasterKey::all(cuts.into_iter(), aicomi).map(pipelines::Key::Caster);
+        self.pipelines
+            .start(keys.into_iter().map(pipelines::Key::Draw).chain(casters))
     }
 
     fn texture(&mut self, image: &Arc<Image>) -> wgpu::TextureView {
@@ -2011,7 +1869,7 @@ impl Renderer {
             let n = seen.entry(ptr).or_default();
             let key = (ptr, *n);
             *n += 1;
-            let shaped = matches!(d.base_positions, std::borrow::Cow::Owned(_));
+            let shaped = matches!(d.base_positions, Cow::Owned(_));
             let pose = skin_pose(d);
             {
                 use std::hash::Hasher;
@@ -2160,9 +2018,7 @@ impl Renderer {
                     continue;
                 }
                 let mut desc = MaterialDesc::new(d.renderer.materials.get(mi));
-                let arp = (env.pipeline == Pipeline::Arp)
-                    .then(|| aicomi::lights(d.renderer.materials.get(mi), &desc.uniform))
-                    .flatten();
+                let arp = env.lights(d.renderer.materials.get(mi), &desc);
                 desc.uniform.info[3] = shadow::receives(d.renderer.receive_shadows, desc.queue) as u32;
                 // The censor reads where the object itself is
                 // (`unity_ObjectToWorld`), which is a draw's own, not the
@@ -2223,6 +2079,7 @@ impl Renderer {
                 if d.renderer.cast_shadows == ShadowCasting::ShadowsOnly {
                     continue;
                 }
+                let [surface_key, outline_key] = PipelineKey::passes(d, &desc, arp, env);
                 items.push(Item {
                     draw: draw_index,
                     batch: batches.len(),
@@ -2231,12 +2088,8 @@ impl Renderer {
                     queue: desc.queue,
                     outline: desc.outline,
                     prepass: desc.prepass,
-                    surface_key: PipelineKey::surface(&desc, hdr, covered)
-                        .lit_by(arp)
-                        .mirrored(d.mirrored()),
-                    outline_key: PipelineKey::outline(&desc, hdr, covered, d.drape.is_some())
-                        .lit_by(arp)
-                        .mirrored(d.mirrored()),
+                    surface_key,
+                    outline_key,
                     stencil_ref: desc.stencil_ref as u32,
                     bind,
                     light: env.draw_lights.get(draw_index).copied().unwrap_or_default(),
@@ -2265,6 +2118,7 @@ impl Renderer {
         items.sort_by_key(|i| i.queue);
         let order: Vec<(i32, bool, bool)> = items.iter().map(|i| (i.queue, i.outline, i.prepass)).collect();
         let steps = draw_order(&order);
+        let mut needed = Vec::new();
         for step in &steps {
             let item = &items[step.item];
             let key = match step.pass {
@@ -2272,20 +2126,9 @@ impl Renderer {
                 Pass::Surface => item.surface_key,
                 Pass::Depth => PipelineKey::prepass(hdr, covered).mirrored(item.surface_key.mirrored),
             };
-            if !self.pipelines.contains_key(&key) {
-                self.own_module((key.ac, key.arp));
-                let pipeline = self.make_pipeline(key);
-                self.pipelines.insert(key, pipeline);
-            }
-            for o in &own {
-                let Some(key) = key.marking(o.draws.contains(&item.draw)) else {
-                    continue;
-                };
-                if !self.pipelines.contains_key(&key) {
-                    let pipeline = self.make_pipeline(key);
-                    self.pipelines.insert(key, pipeline);
-                }
-            }
+            needed.push(pipelines::Key::Draw(key));
+            let marks = own.iter().filter_map(|o| key.marking(o.draws.contains(&item.draw)));
+            needed.extend(marks.map(pipelines::Key::Draw));
         }
 
         // What the last frame no longer drew is let go.
@@ -2345,32 +2188,10 @@ impl Renderer {
         let ac_lamps = ac_items && env.lamps.iter().any(|l| l.shadow.is_some());
         let ac_cast = (cast && ac_items) || ac_lamps;
         if cast || occlude || lamp_shadows {
-            let mut cuts: Vec<(u32, bool)> = casters
-                .iter()
-                .flat_map(|c| [(c.cut, c.mirrored), (0, c.mirrored)])
-                .collect();
-            cuts.sort_unstable();
-            cuts.dedup();
-            for (cut, mirrored) in cuts {
-                self.own_module((cut, 0));
-                for (depth_texture, aicomi) in [(false, false), (true, false), (false, true)] {
-                    for cull_back in [false, true] {
-                        let key = CasterKey {
-                            depth_texture,
-                            cull_back,
-                            aicomi,
-                            cut,
-                            mirrored,
-                        };
-                        if (aicomi && !ac_cast) || self.caster_pipelines.contains_key(&key) {
-                            continue;
-                        }
-                        let pipeline = self.make_caster_pipeline(key);
-                        self.caster_pipelines.insert(key, pipeline);
-                    }
-                }
-            }
+            let cuts = casters.iter().map(|c| (c.cut, c.mirrored));
+            needed.extend(CasterKey::all(cuts, ac_cast).map(pipelines::Key::Caster));
         }
+        self.pipelines.need(needed);
         let draw_into = |pass: &mut crate::pass::Pass, r: &Self, depth_texture: bool, aicomi: bool| {
             for c in &casters {
                 let role = if depth_texture { c.role.depth } else { c.role.shadow_map };
@@ -2382,7 +2203,7 @@ impl Renderer {
                     cut: c.cut,
                     mirrored: c.mirrored,
                 };
-                pass.set_pipeline(&r.caster_pipelines[&key]);
+                pass.set_pipeline(&r.pipelines[&pipelines::Key::Caster(key)]);
                 let b: &Batch = &batches[c.batch];
                 pass.set_vertex_buffer(0, b.vb.slice(..));
                 pass.set_index_buffer(b.ib.slice(..), wgpu::IndexFormat::Uint32);
@@ -2586,7 +2407,7 @@ impl Renderer {
                                     cut: c.cut,
                                     mirrored: c.mirrored,
                                 };
-                                pass.set_pipeline(&self.caster_pipelines[&key]);
+                                pass.set_pipeline(&self.pipelines[&pipelines::Key::Caster(key)]);
                                 let b: &Batch = &batches[c.batch];
                                 pass.set_vertex_buffer(0, b.vb.slice(..));
                                 pass.set_index_buffer(b.ib.slice(..), wgpu::IndexFormat::Uint32);
@@ -2657,7 +2478,7 @@ impl Renderer {
                                 cut: c.cut,
                                 mirrored: c.mirrored,
                             };
-                            pass.set_pipeline(&self.caster_pipelines[&key]);
+                            pass.set_pipeline(&self.pipelines[&pipelines::Key::Caster(key)]);
                             let b: &Batch = &batches[c.batch];
                             pass.set_vertex_buffer(0, b.vb.slice(..));
                             pass.set_index_buffer(b.ib.slice(..), wgpu::IndexFormat::Uint32);
@@ -3168,7 +2989,7 @@ impl Renderer {
                         Pass::Depth => PipelineKey::prepass(hdr, covered).mirrored(item.surface_key.mirrored),
                     };
                     if current != Some(key) {
-                        pass.set_pipeline(&self.pipelines[&key]);
+                        pass.set_pipeline(&self.pipelines[&pipelines::Key::Draw(key)]);
                         current = Some(key);
                     }
                     pass.set_stencil_reference(item.stencil_ref);
@@ -3224,7 +3045,7 @@ impl Renderer {
                     let Some(key) = key.marking(o.draws.contains(&item.draw)) else {
                         continue;
                     };
-                    pass.set_pipeline(&self.pipelines[&key]);
+                    pass.set_pipeline(&self.pipelines[&pipelines::Key::Draw(key)]);
                     let after = own_fog.is_some() && item.queue > shadow::LAST_SOLID_QUEUE;
                     let group = light_groups.get(&(item.light, item.lamps, after, item.aicomi));
                     pass.set_bind_group(0, group.unwrap_or(&globals_bg), &[]);
@@ -3262,7 +3083,7 @@ impl Renderer {
                             cut: 0,
                             mirrored: c.mirrored,
                         };
-                        pass.set_pipeline(&self.caster_pipelines[&key]);
+                        pass.set_pipeline(&self.pipelines[&pipelines::Key::Caster(key)]);
                         let b: &Batch = &batches[c.batch];
                         pass.set_vertex_buffer(0, b.vb.slice(..));
                         pass.set_index_buffer(b.ib.slice(..), wgpu::IndexFormat::Uint32);
@@ -4187,6 +4008,26 @@ mod tests {
         assert!(mips.iter().all(|(w, h, d)| d.len() == (w * h * 4) as usize));
         // Red and blue columns average to purple.
         assert_eq!(mips[1].2[..4], [128, 0, 128, 255]);
+    }
+
+    #[test]
+    fn mips_are_the_mean_of_four_texels_at_odd_sizes() {
+        let (w, h) = (37usize, 51usize);
+        let rgba: Vec<u8> = (0..w * h * 4).map(|i| (i * i / 7 + i) as u8).collect();
+        let mips = mip_chain(w as u32, h as u32, &rgba);
+        for pair in mips.windows(2) {
+            let ((w, h, from), (nw, nh, to)) = (&pair[0], &pair[1]);
+            for i in 0..to.len() {
+                let (x, y, c) = (i as u32 / 4 % nw, i as u32 / 4 / nw, i as u32 % 4);
+                let at =
+                    |dx: u32, dy: u32| from[(((y * 2 + dy).min(h - 1) * w + (x * 2 + dx).min(w - 1)) * 4 + c) as usize];
+                let sum = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)]
+                    .map(u32::from)
+                    .iter()
+                    .sum::<u32>();
+                assert_eq!(u32::from(to[i]), (sum + 2) / 4, "{x} {y} of {nw} x {nh}");
+            }
+        }
     }
 
     #[test]

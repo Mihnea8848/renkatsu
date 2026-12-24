@@ -7,7 +7,8 @@
 //! pixel programs are ported here from the game's compiled shaders
 //! (`LIF/lif_create_main_skin_body`, `LIF/lif_create_main_skin_head` and
 //! `LIF/lif_create_main_cloth`, pass Forward), and run on the processor.
-//! Colours are linear inside, as in the game.
+//! Colours are linear inside, as in the game: `decoded` makes them so once,
+//! ahead of the pixels.
 
 use crate::compose::{render, sample_linear, to_linear, to_srgb, Rgba};
 use crate::scene::Image;
@@ -122,8 +123,12 @@ impl<'a> Paint<'a> {
     /// The layer's colour and cover. A grey paint takes the layer's colour;
     /// a paint with colours of its own keeps them where it is saturated.
     fn layer(&self, uv: [f32; 2], head: bool) -> (Rgb, f32) {
+        // No texture reads as nothing, which covers nothing.
+        if self.tex.image.is_none() {
+            return ([0.0; 3], 0.0);
+        }
         let p = self.tex.at(self.uv(uv, head, 2.0));
-        let c = color(self.color);
+        let c = self.color;
         let t = ((saturation(rgb(p)) - 0.3) * 2.500_000_2).clamp(0.0, 1.0);
         let t = (t * t * (3.0 - 2.0 * t)).min(p[3]);
         let tint = [t.max(c[0]), t.max(c[1]), t.max(c[2])];
@@ -132,6 +137,13 @@ impl<'a> Paint<'a> {
 
     fn size(&self) -> u32 {
         self.tex.size()
+    }
+
+    fn decoded(self) -> Self {
+        Self {
+            color: color(self.color),
+            ..self
+        }
     }
 }
 
@@ -155,9 +167,18 @@ pub struct Body<'a> {
 }
 
 impl Body<'_> {
+    fn decoded(&self) -> Self {
+        Self {
+            main_color: color(self.main_color),
+            sunburn_color: color(self.sunburn_color),
+            paints: self.paints.map(Paint::decoded),
+            ..*self
+        }
+    }
+
     fn pixel(&self, uv: [f32; 2]) -> Rgba {
-        let burn = color(self.sunburn_color);
-        let mut c = mix(rgb(color(self.main_color)), rgb(burn), self.sunburn.at(uv)[0] * burn[3]);
+        let burn = self.sunburn_color;
+        let mut c = mix(rgb(self.main_color), rgb(burn), self.sunburn.at(uv)[0] * burn[3]);
         let mask = self.paint_mask.st(uv)[0];
         for p in &self.paints {
             let (paint, cover) = p.layer(uv, false);
@@ -172,7 +193,8 @@ impl Body<'_> {
     pub fn render(&self, size: u32) -> Image {
         let flat = self.sunburn.size().max(self.paint_mask.size()) == 0 && self.paints.iter().all(|p| p.size() == 0);
         let n = if flat { 1 } else { size };
-        render(n, n, "create_main_skin_body", |uv| self.pixel(uv))
+        let ready = self.decoded();
+        render(n, n, "create_main_skin_body", |uv| ready.pixel(uv))
     }
 }
 
@@ -191,13 +213,20 @@ pub struct Head<'a> {
 }
 
 impl Head<'_> {
+    fn decoded(&self) -> Self {
+        Self {
+            main_color: color(self.main_color),
+            mouth_color: color(self.mouth_color),
+            paints: self.paints.map(Paint::decoded),
+            mole: self.mole.decoded(),
+            eyeshadow_color: color(self.eyeshadow_color),
+            ..*self
+        }
+    }
+
     fn pixel(&self, uv: [f32; 2]) -> Rgba {
         let base = mul(
-            mix(
-                rgb(color(self.main_color)),
-                rgb(color(self.mouth_color)),
-                self.skin_mask.st(uv)[0],
-            ),
+            mix(rgb(self.main_color), rgb(self.mouth_color), self.skin_mask.st(uv)[0]),
             rgb(self.facetype.st(uv)),
         );
         let mut c = base;
@@ -205,21 +234,22 @@ impl Head<'_> {
             let (paint, cover) = p.layer(uv, true);
             c = mix(c, paint, cover);
         }
-        let mole = color(self.mole.color);
+        let mole = self.mole.color;
         c = mix(c, rgb(mole), self.mole.tex.at(self.mole.uv(uv, true, 2.4))[0] * mole[3]);
         // The paint mask keeps paints and moles off parts of the face.
         let m = self.paint_mask.st(uv);
         for k in 0..3 {
             c[k] = (c[k] - base[k]) * m[k] + base[k];
         }
-        let shadow = color(self.eyeshadow_color);
+        let shadow = self.eyeshadow_color;
         c = mix(c, rgb(shadow), self.eyeshadow.st(uv)[0] * shadow[3]);
         stored(c, 1.0)
     }
 
     /// The head's skin texture; 1024 in the game.
     pub fn render(&self, size: u32) -> Image {
-        render(size, size, "create_main_skin_head", |uv| self.pixel(uv))
+        let ready = self.decoded();
+        render(size, size, "create_main_skin_head", |uv| ready.pixel(uv))
     }
 }
 
@@ -248,20 +278,31 @@ impl<'a> Area<'a> {
         }
     }
 
+    fn decoded(self) -> Self {
+        Self {
+            color: color(self.color),
+            pattern_color: color(self.pattern_color),
+            ..self
+        }
+    }
+
     /// The area's colour: its own, under the pattern tinted by the
     /// pattern's colour; a pattern with colours of its own keeps them.
     /// `on` is whether the colour mask allows patterns at the pixel.
     fn shade(&self, uv: [f32; 2], on: f32) -> Rgb {
+        if self.pattern.image.is_none() {
+            return rgb(self.color);
+        }
         let q = [
             (uv[0] + self.offset[0] * 2.0 - 1.0) * (20.0 - 19.0 * self.scale[0]) - 0.5,
             (uv[1] + self.offset[1] * 2.0 - 1.0) * (20.0 - 19.0 * self.scale[1]) - 0.5,
         ];
         let r = rotate(q, (self.rotation - 0.5) * std::f32::consts::TAU);
         let p = self.pattern.at([r[0] + 0.5, r[1] + 0.5]);
-        let sub = color(self.pattern_color);
+        let sub = self.pattern_color;
         let own = (saturation(rgb(p)) * 10.0 - 0.05).clamp(0.0, 1.0) * sub[3];
         let cover = p[3] * on;
-        let tinted = mix(rgb(color(self.color)), mul(rgb(sub), rgb(p)), cover * sub[3]);
+        let tinted = mix(rgb(self.color), mul(rgb(sub), rgb(p)), cover * sub[3]);
         mix(tinted, rgb(p), cover * own)
     }
 }
@@ -276,6 +317,14 @@ pub struct Cloth<'a> {
 }
 
 impl Cloth<'_> {
+    fn decoded(&self) -> Self {
+        Self {
+            areas: self.areas.map(Area::decoded),
+            paints: self.paints.map(Paint::decoded),
+            ..*self
+        }
+    }
+
     fn pixel(&self, uv: [f32; 2]) -> Rgba {
         let m = self.color_mask.st(uv);
         // Patterns where the mask's alpha is at least a half, paints where
@@ -304,7 +353,8 @@ impl Cloth<'_> {
     /// The garment's main texture, at the size of its source texture.
     pub fn render(&self) -> Image {
         let n = self.main.size().max(self.color_mask.size()).max(1);
-        render(n, n, "create_main_cloth", |uv| self.pixel(uv))
+        let ready = self.decoded();
+        render(n, n, "create_main_cloth", |uv| ready.pixel(uv))
     }
 }
 
@@ -360,7 +410,7 @@ mod tests {
             paint_mask: Tex::new(None, WHITE),
             paints: [Paint::none(); 3],
         };
-        let c = body.pixel([0.5, 0.5]);
+        let c = body.decoded().pixel([0.5, 0.5]);
         assert!(near(c, [to_srgb(0.5), to_srgb(0.5), to_srgb(0.5), 1.0]));
     }
 
@@ -372,14 +422,14 @@ mod tests {
             color: [1.0, 0.0, 0.0, 0.5],
             position: [0.0, 0.0, 0.0, 0.5],
         };
-        let (c, cover) = p.layer([0.5, 0.5], false);
+        let (c, cover) = p.decoded().layer([0.5, 0.5], false);
         assert!(near([c[0], c[1], c[2], cover], [1.0, 0.0, 0.0, 0.5]));
         let blue = flat([0, 0, 255, 255], false);
         let p = Paint {
             tex: Tex::new(Some(&blue), BLACK),
             ..p
         };
-        let (c, _) = p.layer([0.5, 0.5], false);
+        let (c, _) = p.decoded().layer([0.5, 0.5], false);
         assert!(near([c[0], c[1], c[2], 1.0], [0.0, 0.0, 1.0, 1.0]));
     }
 
@@ -406,7 +456,7 @@ mod tests {
             eyeshadow_color: [0.0, 0.0, 0.0, 0.5],
         };
         // The paint is masked out, so the eyeshadow halves white.
-        let c = head.pixel([0.5, 0.5]);
+        let c = head.decoded().pixel([0.5, 0.5]);
         assert!(near(c, [to_srgb(0.5), to_srgb(0.5), to_srgb(0.5), 1.0]));
     }
 
@@ -426,7 +476,7 @@ mod tests {
             paint_mask: Tex::new(None, WHITE),
             paints: [Paint::none(); 3],
         };
-        assert!(near(cloth.pixel([0.5, 0.5]), [0.0, 1.0, 0.0, 1.0]));
+        assert!(near(cloth.decoded().pixel([0.5, 0.5]), [0.0, 1.0, 0.0, 1.0]));
     }
 
     #[test]

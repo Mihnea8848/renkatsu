@@ -9,6 +9,7 @@
 
 use crate::value::{PPtr, UObject, UValue};
 use crate::{Error, Result};
+use rayon::prelude::*;
 
 fn missing(what: &str) -> Error {
     Error::Format(format!("missing or malformed field {what}"))
@@ -903,14 +904,25 @@ impl Texture2D {
         let need = |n: usize| data.get(..n).ok_or(Error::Eof);
         let mut out = vec![0u8; px * 4];
         type Decoder = fn(&[u8], usize, usize, &mut [u32]) -> std::result::Result<(), &'static str>;
-        let bc = |f: Decoder, out: &mut [u8]| -> Result<()> {
-            let mut buf = vec![0u32; px];
-            f(data, w, h, &mut buf).map_err(|e| Error::Format(format!("texture decode: {e}")))?;
+        // Decodes a band of so many rows, from its own stored bytes.
+        let band = |f: Decoder, data: &[u8], out: &mut [u8]| -> Result<()> {
+            let mut buf = vec![0u32; out.len() / 4];
+            f(data, w, out.len() / 4 / w, &mut buf).map_err(|e| Error::Format(format!("texture decode: {e}")))?;
             for (o, p) in out.chunks_exact_mut(4).zip(&buf) {
                 // Decoder output is 0xAARRGGBB.
                 o.copy_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8]);
             }
             Ok(())
+        };
+        // Blocks of 4 by 4 pixels, `size` bytes each, stand on their own.
+        let bc = |f: Decoder, size: usize, out: &mut [u8]| -> Result<()> {
+            const ROWS: usize = 64;
+            if px == 0 {
+                return Ok(());
+            }
+            let stored = w.div_ceil(4) * size * (ROWS / 4);
+            let bands = out.par_chunks_mut(w * 4 * ROWS).enumerate();
+            bands.try_for_each(|(i, out)| band(f, data.get(i * stored..).ok_or(Error::Eof)?, out))
         };
         match self.format {
             1 => {
@@ -976,14 +988,15 @@ impl Texture2D {
                     }
                 }
             }
-            10 => bc(texture2ddecoder::decode_bc1, &mut out)?,
-            12 => bc(texture2ddecoder::decode_bc3, &mut out)?,
+            10 => bc(texture2ddecoder::decode_bc1, 8, &mut out)?,
+            12 => bc(texture2ddecoder::decode_bc3, 16, &mut out)?,
             // BC6H holds a high range; what is above white is cut off here.
-            24 => bc(texture2ddecoder::decode_bc6_unsigned, &mut out)?,
-            25 => bc(texture2ddecoder::decode_bc7, &mut out)?,
-            26 => bc(texture2ddecoder::decode_bc4, &mut out)?,
-            27 => bc(texture2ddecoder::decode_bc5, &mut out)?,
-            28 | 29 => bc(texture2ddecoder::decode_unity_crunch, &mut out)?,
+            24 => bc(texture2ddecoder::decode_bc6_unsigned, 16, &mut out)?,
+            25 => bc(texture2ddecoder::decode_bc7, 16, &mut out)?,
+            26 => bc(texture2ddecoder::decode_bc4, 8, &mut out)?,
+            27 => bc(texture2ddecoder::decode_bc5, 16, &mut out)?,
+            28 | 29 if px == 0 => {}
+            28 | 29 => band(texture2ddecoder::decode_unity_crunch, data, &mut out)?,
             f => {
                 return Err(Error::Format(format!(
                     "texture format {f} is not supported yet ({})",
@@ -1015,6 +1028,49 @@ mod tests {
         let new = obj(vec![("m_ValidKeywords", UValue::Array(names))]);
         assert_eq!(keywords(&new), "_ALPHATEST_ON _X");
         assert_eq!(keywords(&obj(vec![])), "");
+    }
+
+    #[test]
+    fn bands_decode_as_the_whole_picture() {
+        let (w, h) = (130, 150);
+        let mut seed = 7u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 24) as u8
+        };
+        let data: Vec<u8> = (0..33 * 38 * 16).map(|_| next()).collect();
+        type Decoder = fn(&[u8], usize, usize, &mut [u32]) -> std::result::Result<(), &'static str>;
+        let formats: [(i32, Decoder); 6] = [
+            (10, texture2ddecoder::decode_bc1),
+            (12, texture2ddecoder::decode_bc3),
+            (24, texture2ddecoder::decode_bc6_unsigned),
+            (25, texture2ddecoder::decode_bc7),
+            (26, texture2ddecoder::decode_bc4),
+            (27, texture2ddecoder::decode_bc5),
+        ];
+        for (format, whole) in formats {
+            let tex = Texture2D {
+                name: String::new(),
+                width: w as u32,
+                height: h as u32,
+                format,
+                mip_count: 1,
+                color_space: 0,
+                wrap_mode: 0,
+                filter_mode: 0,
+                lightmap_format: 0,
+                data: Vec::new(),
+                stream: None,
+            };
+            let mut want = vec![0u32; w * h];
+            whole(&data, w, h, &mut want).unwrap();
+            let want: Vec<u8> = want
+                .iter()
+                .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8])
+                .collect();
+            assert!(tex.decode_rgba8(&data).unwrap() == want, "format {format}");
+            assert!(tex.decode_rgba8(&data[..data.len() / 3]).is_err(), "format {format}");
+        }
     }
 
     #[test]
