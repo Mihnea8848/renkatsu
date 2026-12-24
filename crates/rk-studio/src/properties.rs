@@ -740,10 +740,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                             }
                         });
                     });
-                    // One pair for both leaves nothing to choose.
-                    let one_pair = built.as_ref().is_some_and(|b| b.worn.one_pair_of_shoes);
-                    let no_choice = waiting.or(one_pair.then_some("This outfit has one pair of shoes"));
-                    row(ui, k, "Shoes", no_choice, |ui, rect| {
+                    row(ui, k, "Shoes", waiting, |ui, rect| {
                         let mut chosen = usize::from(*outdoor_shoes);
                         widgets::segmented(ui, k, rect, id.with("shoes"), &mut chosen, &["Indoor", "Outdoor"]);
                         *outdoor_shoes = chosen == 1;
@@ -821,9 +818,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                         }
                     });
                     // The pair of shoes that is worn stands for both.
-                    let shoes = if worn.as_ref().is_some_and(|w| w.one_pair_of_shoes) {
-                        (cs::SHOES_INDOOR, "Shoes")
-                    } else if *outdoor_shoes {
+                    let shoes = if *outdoor_shoes {
                         (cs::SHOES_OUTDOOR, "Outdoor shoes")
                     } else {
                         (cs::SHOES_INDOOR, "Indoor shoes")

@@ -225,6 +225,7 @@ fn uniform(flags: u32, x: ModShader, ext: [[f32; 4]; EXT]) -> MaterialUniform {
         ext,
         info: [Kind::Item as u32, flags, x as u32, 0],
         object: [[0.0; 4]; 3],
+        wet: [0.0; 4],
     }
 }
 
@@ -351,6 +352,7 @@ fn ibl_alpha(mat: &MaterialInst) -> MaterialDesc {
         ext,
         info: [Kind::Item as u32, flags, x as u32, 0],
         object: [[0.0; 4]; 3],
+        wet: [0.0; 4],
     };
     MaterialDesc {
         kind: Kind::Item,

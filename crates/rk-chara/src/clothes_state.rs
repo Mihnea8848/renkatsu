@@ -115,8 +115,6 @@ pub struct Worn {
     pub lower_half: [LowerHalf; 2],
     /// The top part the bottom's prefab carries is never shown.
     pub bottom_top_hidden: bool,
-    /// The outfit has one pair of shoes, worn indoors and outdoors.
-    pub one_pair_of_shoes: bool,
 }
 
 /// `byte.Parse` of the column, with 3 (no states) for a missing piece.

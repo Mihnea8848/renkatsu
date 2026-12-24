@@ -53,7 +53,8 @@ const AICOMI_LAMP: &[u8; 2048] = include_bytes!("aicomi_lamp_05.gb");
 const TOON_WGSL: &str = concat!(
     include_str!("toon.wgsl"),
     include_str!("xukmi.wgsl"),
-    include_str!("modshader.wgsl")
+    include_str!("modshader.wgsl"),
+    include_str!("wet.wgsl")
 );
 
 /// The module of a pass that runs an AiComi program: on AiComi's own material
@@ -1940,6 +1941,7 @@ impl Renderer {
                 }
                 let mut desc = MaterialDesc::new(d.renderer.materials.get(mi));
                 let arp = env.lights(d.renderer.materials.get(mi), &desc);
+                desc.uniform.wet = aicomi::wet(d.renderer.materials.get(mi), &desc.uniform);
                 desc.uniform.info[3] = shadow::receives(d.renderer.receive_shadows, desc.queue) as u32;
                 // The censor reads where the object itself is
                 // (`unity_ObjectToWorld`), which is a draw's own, not the
@@ -1953,7 +1955,7 @@ impl Renderer {
                 }
                 // AiComi's programs read the pixel in the object's own space.
                 let aicomi = desc.uniform.info[2] >= aicomi::FIRST || arp.is_some();
-                if aicomi {
+                if aicomi || desc.uniform.wet[0] > 0.0 {
                     let rows = d.object.inverse().transpose();
                     desc.uniform.object = [rows.x_axis.to_array(), rows.y_axis.to_array(), rows.z_axis.to_array()];
                 }

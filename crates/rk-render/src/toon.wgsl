@@ -183,6 +183,8 @@ struct Material {
     info: vec4<u32>,
     // The rows of the world-to-object matrix, for skin.
     object: array<vec4<f32>, 3>,
+    // Sweat and water, and the kind of surface: see wet.wgsl.
+    wet: vec4<f32>,
 };
 @group(1) @binding(0) var<uniform> m: Material;
 @group(1) @binding(1) var main_tex: texture_2d<f32>;
@@ -316,6 +318,9 @@ fn painted_shadow(open: f32) -> f32 {
         arp.painted = clamp(1.0 - open, 0.0, 1.0);
         return 1.0;
     }
+    if (m.wet.z != 0.0) {
+        arp.painted = clamp(1.0 - open, 0.0, 1.0);
+    }
     return open;
 }
 
@@ -328,7 +333,7 @@ fn wants_rim(strength: f32) {
 
 // A mapped normal, turned to the viewer on inside faces when `turned`.
 fn mapped_normal(i: VsOut, n: vec3<f32>, turned: bool) -> vec3<f32> {
-    if (ARP) {
+    if (ARP || m.wet.z != 0.0) {
         let up = normalize(i.normal);
         arp.n = select(n, n - 2.0 * dot(n, up) * up, turned);
     }
@@ -2091,7 +2096,11 @@ fn forward(i: VsOut, front: bool) -> vec4<f32> {
     if (m.info.z >= AC_FIRST) {
         return ac_forward(i, front);
     }
-    return surface_color(i, front);
+    let c = surface_color(i, front);
+    if (m.wet.z != 0.0) {
+        return vec4<f32>(wet_surface(i, c.rgb), c.a);
+    }
+    return c;
 }
 
 // Koikatsu's own shaders.

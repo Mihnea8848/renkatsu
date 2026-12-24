@@ -44,9 +44,13 @@ AiComi's voice lines, about everyday life as well as those of the scenes, are in
 
 The Liquid levels in Properties now show on AiComi characters and their clothes.
 
+### Shoes and heels on AiComi characters
+
+An AiComi character wears the same shoes indoors and outdoors, so the switch works as on any other. Shoes with a high heel or a thick sole now stand on the ground instead of in it: the body rises and the foot tips as far as the sole asks for.
+
 ### Sweat, wetness and skin effects on every character
 
-Properties has two new sliders, Sweat and Wetness. Sweat makes the skin of the face and body glisten. Wetness soaks an AiComi character's skin, hair and clothes; on a Koikatsu character it shows on the skin only, as the game has no wet look for hair and clothes.
+Properties has two new sliders, Sweat and Wetness. Sweat puts drops and a shine on the skin of the face and body. Wetness soaks skin, hair and clothes: they get darker and shine where the light hits. Both are AiComi's look, on Koikatsu characters too and in either rendering pipeline.
 
 Skin effects such as blush, tears and drool now show on AiComi characters too, each in the same place on the face or body.
 

@@ -262,6 +262,21 @@ pub fn lights(mat: Option<&MaterialInst>, uniform: &MaterialUniform) -> Option<u
     }
 }
 
+/// The sweat and water on a Koikatsu material, for `MaterialUniform::wet`:
+/// how much of each, and the surface as wet.wgsl numbers them. Eyes, brows
+/// and lashes stay dry in AiComi.
+pub fn wet(mat: Option<&MaterialInst>, uniform: &MaterialUniform) -> [f32; 4] {
+    let level = |name: &str| mat.and_then(|m| m.floats.get(name)).copied().unwrap_or(0.0);
+    let (sweat, water) = (level("_AseIntensity"), level("_NureIntensity"));
+    if sweat + water <= 0.0 {
+        return [0.0; 4];
+    }
+    match lights(mat, uniform) {
+        Some(id @ 96..=99) => [sweat, water, (id - 95) as f32, 0.0],
+        _ => [0.0; 4],
+    }
+}
+
 /// Whether what a program draws casts no shadow. AiComi turns casting off on
 /// the renderers of its eyes, brows and lashes; Koikatsu's stand in front of
 /// the face with it on, and would shade the cheeks.
@@ -283,11 +298,15 @@ struct Glue {
 /// save none.
 const SHADOW_POWER: (&str, &str) = ("_Shadow_power", "0.538979053");
 const SHADOW_SETTING: (&str, &str) = ("_ShadowSetting", "vec4<f32>(1.0, 0.5, 0.6, 0.2)");
+const SWEAT: (&str, &str) = ("_AseIntensity", "m.wet.x");
+const WATER: (&str, &str) = ("_NureIntensity", "m.wet.y");
 
 fn glue(id: u32) -> Glue {
     match id {
         96 => Glue {
             values: &[
+                SWEAT,
+                WATER,
                 SHADOW_POWER,
                 ("_ShadowSetting", "vec4<f32>(1.0, 0.5, 0.5, 0.75)"),
                 ("_shadowextend", "0.5"),
@@ -307,6 +326,8 @@ fn glue(id: u32) -> Glue {
         // out normal (`_multiply`, `_multiply2`) is `arp_even`.
         97 => Glue {
             values: &[
+                SWEAT,
+                WATER,
                 SHADOW_POWER,
                 ("_ShadowSetting", "vec4<f32>(1.0, 0.5, 0.5, 0.75)"),
                 ("_shadowextend", "0.5"),
@@ -321,6 +342,8 @@ fn glue(id: u32) -> Glue {
         },
         98 => Glue {
             values: &[
+                SWEAT,
+                WATER,
                 // The rim's strength, which Koikatsu's materials set too.
                 ("_Shadow_power", "mix(0.538979053, arp.rim.x, arp.rim.y)"),
                 SHADOW_SETTING,
@@ -338,6 +361,8 @@ fn glue(id: u32) -> Glue {
         },
         99 => Glue {
             values: &[
+                SWEAT,
+                WATER,
                 SHADOW_POWER,
                 SHADOW_SETTING,
                 ("_shadowextend", "0.0"),
@@ -538,6 +563,7 @@ pub fn desc(mat: &MaterialInst, layout: &Layout) -> MaterialDesc {
         ext: [[0.0; 4]; EXT],
         info: [pass.kind as u32, 0, layout.id, 0],
         object: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+        wet: [0.0; 4],
     };
     for &(name, k, c, width, colour, default) in layout.props {
         let v = value(mat, name, colour, default);

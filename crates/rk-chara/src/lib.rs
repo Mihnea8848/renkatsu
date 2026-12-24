@@ -69,6 +69,7 @@ pub mod siru;
 pub mod skin_effects;
 pub mod skin_layout;
 pub mod slider_unlocker;
+pub mod sole;
 pub mod sound_cues;
 pub mod stand_in;
 pub mod stiletto;

@@ -722,9 +722,7 @@ fn clothing_menu(ui: &mut Ui, k: &Look, st: &mut State) {
         }
         ui.separator();
         // The pair of shoes that is worn stands for both.
-        let shoes = if worn.one_pair_of_shoes {
-            (cs::SHOES_INDOOR, "Shoes")
-        } else if *outdoor_shoes {
+        let shoes = if *outdoor_shoes {
             (cs::SHOES_OUTDOOR, "Outdoor shoes")
         } else {
             (cs::SHOES_INDOOR, "Indoor shoes")
@@ -901,11 +899,6 @@ fn outfit_file_menu(ui: &mut Ui, k: &Look, st: &mut State) {
     }
 }
 
-fn one_pair_of_shoes(st: &State, id: ObjectId) -> bool {
-    let built = st.live.as_ref().and_then(|live| live.built(id));
-    built.is_some_and(|built| built.worn.one_pair_of_shoes)
-}
-
 /// Which pair of shoes the selected character wears. The game keeps a
 /// state for each pair and shows the one the scene asks for.
 fn shoes_menu(ui: &mut Ui, k: &Look, st: &mut State) {
@@ -913,10 +906,6 @@ fn shoes_menu(ui: &mut Ui, k: &Look, st: &mut State) {
     let Some(mut object) = st.doc.selection().cloned() else {
         return;
     };
-    if one_pair_of_shoes(st, object.id) {
-        ui.label(egui::RichText::new("This outfit has one pair of shoes").color(k.t.text_dim));
-        return;
-    }
     let before = object.clone();
     let Content::Character { outdoor_shoes, .. } = &mut object.content else {
         return;
@@ -2838,9 +2827,7 @@ fn object_extras(ui: &mut Ui, k: &Look, st: &mut State, id: ObjectId) -> Option<
     if kind == Kind::Character {
         let look = |ui: &mut Ui, st: &mut State| {
             widgets::menu_sub(ui, k, icon::T_SHIRT, "Outfit", |ui| outfit_menu(ui, k, st));
-            if !one_pair_of_shoes(st, id) {
-                widgets::menu_sub(ui, k, icon::SNEAKER, "Shoes", |ui| shoes_menu(ui, k, st));
-            }
+            widgets::menu_sub(ui, k, icon::SNEAKER, "Shoes", |ui| shoes_menu(ui, k, st));
             widgets::menu_sub(ui, k, icon::COAT_HANGER, "Clothing", |ui| clothing_menu(ui, k, st));
         };
         let animation = |ui: &mut Ui, st: &mut State, command: &mut Option<Command>| {

@@ -207,8 +207,6 @@ pub struct Character {
     /// the levels shown.
     pub(crate) skin_base: [Option<SkinBase>; 2],
     pub(crate) skin_shown: crate::skin_effects::Levels,
-    /// The body's gloss as built, once sweat has been laid over it.
-    skin_gloss: Option<f32>,
     /// Skeleton bones by name.
     pub bones: HashMap<String, usize>,
     /// The scene's shading ramp: light amount to brightness.
@@ -2982,19 +2980,13 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
     // Stiletto turns the bones after the animation, each frame.
     let mut heels = None;
     if let Some((item, renderers)) = shoe.filter(|_| opts.stiletto) {
-        use crate::stiletto as st;
-        let config = st::Config::load(&game.assets.index.game_dir);
+        use crate::stiletto::{Config, Heels};
+        let config = Config::load(&game.assets.index.game_dir);
+        // `objBodyBone.transform.parent`: what holds `cf_j_root`.
+        let holder = b.scene.nodes[body_root].parent.unwrap_or(anim.root);
         let heel = config.heel(item.name());
-        // No animation is played, so the lookup has no controller or clip.
-        match st::flags_for(&config.flag_files, None, None) {
-            Ok(flags) => {
-                st::warp_shoe(&mut b.scene, &renderers, &heel, flags);
-                // `objBodyBone.transform.parent`: what holds `cf_j_root`.
-                let holder = b.scene.nodes[body_root].parent.unwrap_or(anim.root);
-                let worn = st::Heels::new(&b.scene, &bones, holder, heel, &config, flags);
-                worn.apply(&mut b.scene, &bones);
-                heels = Some(worn);
-            }
+        match Heels::wear(&mut b.scene, &bones, holder, heel, &config, &renderers) {
+            Ok(worn) => heels = Some(worn),
             Err(pattern) => b.loader.warn(format!(
                 "Stiletto: flags pattern `{pattern}` is not supported, heels are not applied"
             )),
@@ -3162,7 +3154,6 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
         shaft,
         skin_base: std::mem::take(&mut b.skin_base),
         skin_shown: Default::default(),
-        skin_gloss: None,
         scene: b.scene,
         top,
         animator: anim.root,
@@ -3222,7 +3213,6 @@ impl Character {
             shaft: None,
             skin_base: [None, None],
             skin_shown: Default::default(),
-            skin_gloss: None,
             bones,
             ramp: None,
             material_edits: Default::default(),
@@ -3270,8 +3260,7 @@ impl Character {
 
     /// How sweaty the skin is and how wet the whole character, 0 to 1.
     pub fn set_wet(&mut self, sweat: f32, wet: f32) {
-        let gloss = *self.skin_gloss.get_or_insert_with(|| crate::siru::gloss(&self.scene));
-        crate::siru::soak(&mut self.scene, sweat, wet, gloss);
+        crate::siru::soak(&mut self.scene, sweat, wet);
     }
 
     /// Whether the body carries the mask that liquid levels are read

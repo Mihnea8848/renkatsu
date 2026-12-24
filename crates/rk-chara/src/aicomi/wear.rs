@@ -67,13 +67,12 @@ pub fn worn(covered: &[usize]) -> Worn {
         // `S_CBOT_T_DEF` asks for a bottom that is off, and is then off
         // with it.
         bottom_top_hidden: true,
-        one_pair_of_shoes: true,
         ..Default::default()
     }
 }
 
-/// The shared kind of a slot. AiComi's one pair of shoes is the pair worn,
-/// indoors or outdoors.
+/// The shared kind of a slot. An AiComi card has the same shoes indoors and
+/// outdoors.
 fn kind_of(slot: usize, outdoor_shoes: bool) -> usize {
     if slot == states::SHOES_INDOOR && outdoor_shoes {
         states::SHOES_OUTDOOR

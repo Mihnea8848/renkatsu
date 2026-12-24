@@ -200,6 +200,8 @@ pub struct MaterialUniform {
     /// The rows of the draw's world-to-object matrix (the inverse of
     /// `unity_ObjectToWorld`), set per draw for skin.
     pub object: [[f32; 4]; 3],
+    /// Sweat, water and the kind of surface (wet.wgsl), set per draw.
+    pub wet: [f32; 4],
 }
 
 pub struct MaterialDesc {
@@ -808,6 +810,7 @@ impl MaterialDesc {
             },
             info: [kind as u32, flags, item as u32, 0],
             object: [[0.0; 4]; 3],
+            wet: [0.0; 4],
         };
         Self {
             kind,
@@ -1716,7 +1719,7 @@ mod tests {
 
     #[test]
     fn uniform_matches_the_shader_layout() {
-        // WGSL: fourteen vec4<f32>, an array of twenty-four and one vec4<u32>.
-        assert_eq!(std::mem::size_of::<MaterialUniform>(), 672);
+        // WGSL: eighteen vec4<f32>, an array of twenty-four and one vec4<u32>.
+        assert_eq!(std::mem::size_of::<MaterialUniform>(), 688);
     }
 }

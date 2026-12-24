@@ -16,6 +16,7 @@ use crate::clothes_state::GLOVES;
 use crate::loader::{assign_weights, Loader};
 use crate::physics::Belongs;
 use crate::scene::{Instance, Part, Scene};
+use crate::stiletto::{Config, Heels};
 use anyhow::{Context, Result};
 use rk_card::aicomi::{parts_of, AicomiCard};
 use rk_card::{map_get, Value};
@@ -30,7 +31,7 @@ const HEAD_BONE: (&str, &str) = ("chara/head/bone/000.unity3d", "p_cf_sv_head_bo
 pub struct Options {
     /// The outfit to wear; `None` takes the card's.
     pub outfit: Option<usize>,
-    /// The one pair of shoes counts as the outdoor pair.
+    /// Wear the outdoor shoes, which are the same pair.
     pub outdoor_shoes: bool,
     pub clothes: bool,
     pub sliders: bool,
@@ -194,6 +195,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     if male {
         rig.add_son(&scene, &body, crate::clothes_state::Son::of_card(&card.status, 0));
     }
+    let mut shoes = Vec::new();
     let mut accessories = crate::accessories::Accessories::default();
     if let Some(coord) = card.coordinates.get(outfit) {
         let mut all: HashMap<String, usize> = bones.clone();
@@ -252,6 +254,9 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                 );
                 if let (Some(garment), Some(row)) = (garment, install.lists.get(cat, id)) {
                     wear::note(&mut rig, &scene, slot, row, &garment);
+                    if slot == crate::clothes_state::SHOES_INDOOR {
+                        shoes.clone_from(&garment.renderers);
+                    }
                     if let Some(hem) = wear::dress(&mut scene, install, &coord.clothes, slot, &garment) {
                         rig.add_hem(hem);
                     }
@@ -375,6 +380,12 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
         .find_map(|(_, script)| crate::neck::NeckLook::read(&game.assets, script, &anim.transform_nodes));
     let pattern = |key: &str| map_get(&card.status, key).and_then(Value::as_i64).unwrap_or(0) as i32;
     character.look_patterns = [pattern("eyesLookPtn"), pattern("neckLookPtn")];
+    if let Some(heel) = crate::sole::heel(&character.scene, &shoes) {
+        let config = Config::load(&game.assets.index.game_dir);
+        let holder = character.scene.nodes[body_root].parent.unwrap_or(anim.root);
+        let worn = Heels::wear(&mut character.scene, &character.bones, holder, heel, &config, &shoes);
+        character.heels = worn.ok();
+    }
     Ok(character)
 }
 
