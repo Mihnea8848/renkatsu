@@ -2107,11 +2107,7 @@ fn run() -> Result<()> {
     if let [x, y] = cli.at[..] {
         options.viewport = options.viewport.with_position([x, y]).with_active(false);
     }
-    options.wgpu_options.surface.present_mode = if settings.frame_rate.vsync() {
-        wgpu::PresentMode::AutoVsync
-    } else {
-        wgpu::PresentMode::AutoNoVsync
-    };
+    graphics(&mut options, &settings);
     let mut error = None;
     eframe::run_native(
         "Renkatsu Studio",
@@ -2128,6 +2124,27 @@ fn run() -> Result<()> {
         Some(inner) => inner,
         None => anyhow::anyhow!("{e}"),
     })
+}
+
+/// Sets up how a window draws: with the screen's rate as the settings say,
+/// and on a device that takes the maps' textures as the game stores them,
+/// where the card can. Unpacked they take four times the memory.
+fn graphics(options: &mut eframe::NativeOptions, settings: &settings::Settings) {
+    use eframe::egui_wgpu::WgpuSetup;
+    let wgpu_options = &mut options.wgpu_options;
+    wgpu_options.surface.present_mode = if settings.frame_rate.vsync() {
+        wgpu::PresentMode::AutoVsync
+    } else {
+        wgpu::PresentMode::AutoNoVsync
+    };
+    if let WgpuSetup::CreateNew(setup) = &mut wgpu_options.wgpu_setup {
+        let usual = setup.device_descriptor.clone();
+        setup.device_descriptor = std::sync::Arc::new(move |adapter| {
+            let mut device = usual(adapter);
+            device.required_features |= adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC;
+            device
+        });
+    }
 }
 
 #[cfg(test)]

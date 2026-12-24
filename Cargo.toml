@@ -41,8 +41,8 @@ opt-level = 3
 
 # texture2ddecoder's BC6H decoder shifts past the width of its integers on
 # the game's reflection cubemaps, which only a debug build's overflow
-# checks stop at: maps then fail to load in a dev build of the editor,
-# whose GPU device is made without block compression.
+# checks stop at: maps then fail to load in a dev build of the editor on
+# a GPU without block compression.
 [profile.dev.package.texture2ddecoder]
 overflow-checks = false
 

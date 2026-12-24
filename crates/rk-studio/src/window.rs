@@ -9,7 +9,6 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 use anyhow::Result;
-use eframe::wgpu;
 use egui::{Key, Modifiers, ViewportCommand};
 
 use crate::game::{self, Entry, Run};
@@ -270,11 +269,7 @@ pub fn run(options: Options) -> Result<()> {
             .with_min_inner_size([240.0, 240.0]),
         ..Default::default()
     };
-    native.wgpu_options.surface.present_mode = if settings.frame_rate.vsync() {
-        wgpu::PresentMode::AutoVsync
-    } else {
-        wgpu::PresentMode::AutoNoVsync
-    };
+    crate::graphics(&mut native, &settings);
     let mut error = None;
     eframe::run_native(
         "renkatsu-player",
