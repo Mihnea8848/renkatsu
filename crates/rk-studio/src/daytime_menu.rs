@@ -9,7 +9,7 @@ use egui::text::{CCursor, CCursorRange};
 use egui::{Align2, Color32, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
 use egui_phosphor::regular as icon;
 
-use crate::day_bar::{self, clock_text, DayBar};
+use crate::day_bar::{clock_text, DayBar};
 use crate::daytime_edit::COLOURS;
 use crate::daytimes::{self, Time};
 use crate::hint::{self, Hint, Link};
@@ -173,7 +173,7 @@ fn open_page(st: &mut State, name: Option<String>) {
 pub fn day(ui: &mut Ui, k: &Look, st: &State, times: &[Time], chosen: Option<&str>) -> Option<String> {
     st.daytimes.clock.length?;
     let bar = DayBar::new(st, times, 1.0);
-    let size = Vec2::new(ui.available_width(), day_bar::HEIGHT);
+    let size = Vec2::new(ui.available_width(), bar.height());
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let now = times.iter().position(|t| Some(t.name.as_str()) == chosen);
     bar.show(ui, k, st, rect, &resp, now);

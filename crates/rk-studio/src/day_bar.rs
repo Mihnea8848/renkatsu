@@ -12,8 +12,9 @@ use crate::state::{Look, State};
 use crate::widgets::{hair_h, hair_v};
 
 const RULER: f32 = 24.0;
-const STRIP: f32 = 14.0;
-pub const HEIGHT: f32 = RULER + STRIP;
+const STRIP: f32 = 23.0;
+/// Beside a name on the strip.
+const PAD: f32 = 5.0;
 
 /// Minutes as the clock shows them.
 pub fn clock_text(minutes: u32) -> String {
@@ -67,29 +68,52 @@ impl<'a> DayBar<'a> {
         self.times.iter().find_map(|t| t.start).unwrap_or(0)
     }
 
-    /// Draws the hours and the strip in the first `HEIGHT` of `area`, with
-    /// the line of the time `now` down to its end.
+    /// How high the bar is: without hours it is the strip alone.
+    pub fn height(&self) -> f32 {
+        STRIP + if self.length.is_some() { RULER } else { 0.0 }
+    }
+
+    /// Draws the bar at the top of `area`, with the line of the time `now`
+    /// down through its hours.
     pub fn show(&self, ui: &Ui, k: &Look, st: &State, area: Rect, resp: &Response, now: Option<usize>) {
-        let Some(length) = self.length else { return };
+        let area = area.with_max_y(area.top() + self.height());
         let p = ui.painter().with_clip_rect(area);
-        let ruler = area.with_max_y(area.top() + RULER);
-        let strip = Rect::from_min_size(ruler.left_bottom(), Vec2::new(area.width(), STRIP));
+        let (ruler, strip) = area.split_top_bottom_at_y(area.bottom() - STRIP);
         p.rect_filled(ruler, 0.0, k.t.header);
         p.rect_filled(strip, 0.0, k.t.well);
-        hair_h(&p, area.left(), area.right(), ruler.bottom() - 1.0, k.t.divider);
-        let hours = ruler.with_max_x(ruler.left() + ruler.width() * self.day);
-        let start = now.and_then(|i| self.times.get(i)?.start);
-        self.hours(&p, k, hours, length, start, strip.bottom());
+        if let Some(length) = self.length {
+            hair_h(&p, area.left(), area.right(), ruler.bottom() - 1.0, k.t.divider);
+            let hours = ruler.with_max_x(ruler.left() + ruler.width() * self.day);
+            let start = now.and_then(|i| self.times.get(i)?.start);
+            self.hours(&p, k, hours, length, start, ruler.bottom());
+        }
 
         let under = resp.hover_pos().and_then(|pos| self.at(area, pos));
-        for (i, span) in self.spans.iter().enumerate() {
-            let lit = Some(span.time) == now || Some(span.time) == under;
-            let lit = ui
-                .ctx()
-                .animate_bool_with_time(resp.id.with(("time of the day bar", i)), lit, 0.12);
-            let color = crate::daytime_menu::tint(st, &self.times[span.time]);
-            let place = self.place(strip, span).shrink2(Vec2::new(1.0, 4.0));
-            p.rect_filled(place, 2.0, color.lerp_to_gamma(k.t.well, 0.5 * (1.0 - lit)));
+        // The chosen one is drawn last: its name goes over those beside it.
+        let mut spans: Vec<&Span> = self.spans.iter().collect();
+        spans.sort_by_key(|s| Some(s.time) == now);
+        for span in spans {
+            let on = Some(span.time) == now;
+            let time = &self.times[span.time];
+            let id = resp.id.with(("time of the day bar", span.time));
+            let lit = on || Some(span.time) == under;
+            let lit = ui.ctx().animate_bool_with_time(id, lit, 0.12);
+            let color = crate::daytime_menu::tint(st, time).lerp_to_gamma(k.t.well, 0.5 * (1.0 - lit));
+            let mut place = self.place(strip, span).shrink2(Vec2::new(1.0, 3.0));
+            let ink = ink(color);
+            let text = p.layout_no_wrap(time.name.clone(), k.small(), ink);
+            let wide = text.size().x + 2.0 * PAD;
+            if on && wide > place.width() {
+                let last = (strip.right() - wide - 1.0).max(strip.left() + 1.0);
+                let left = (place.center().x - wide / 2.0).clamp(strip.left() + 1.0, last);
+                place = place.with_min_x(left.round()).with_max_x(left.round() + wide);
+            }
+            p.rect_filled(place, 2.0, color);
+            let pad = ((place.width() - text.size().x) / 2.0).min(PAD);
+            if pad >= 2.0 {
+                let at = Pos2::new(place.left() + pad, place.center().y - text.size().y / 2.0);
+                p.galley(at, text, ink);
+            }
         }
         if let Some(time) = under.map(|i| &self.times[i]) {
             resp.clone().on_hover_text_at_pointer(match time.start {
@@ -141,6 +165,15 @@ impl<'a> DayBar<'a> {
             p.rect_filled(tag, 3.0, k.t.select);
             p.galley(tag.center() - text.size() / 2.0, text, Color32::WHITE);
         }
+    }
+}
+
+/// Black or white, whichever reads better on `color`.
+fn ink(color: Color32) -> Color32 {
+    let [r, g, b, _] = color.to_array().map(f32::from);
+    match 0.3 * r + 0.59 * g + 0.11 * b > 140.0 {
+        true => Color32::from_gray(0x15),
+        false => Color32::from_gray(0xf2),
     }
 }
 
@@ -226,5 +259,7 @@ mod tests {
         );
         assert_eq!(at(0, None, 0.0)[1], (1, 0.25, 0.5, false));
         assert_eq!(clock_text(1085), "18:05");
+        assert_eq!(ink(Color32::from_rgb(0xcc, 0x9e, 0xb3)), Color32::from_gray(0x15));
+        assert_eq!(ink(Color32::from_rgb(0x9e, 0x1a, 0x1f)), Color32::from_gray(0xf2));
     }
 }

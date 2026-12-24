@@ -9,7 +9,7 @@ use egui::{Color32, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, Ui, Ve
 use egui_phosphor::regular as icon;
 use toml::Value;
 
-use crate::day_bar::{self, DayBar};
+use crate::day_bar::DayBar;
 use crate::daytime_menu::OWN;
 use crate::daytimes::{short, At, Set, Time, NONE};
 use crate::map_menu::{light_pictures, own_sun};
@@ -22,10 +22,9 @@ use crate::widgets::{self, elided_text, glyph, hair_h, hair_v, Marker};
 const TITLE: f32 = 28.0;
 const FIELDS: f32 = 34.0;
 
-/// The window of a number: its names at the left, the line beside them.
+/// The window of a number: what its lines are at the left, and they beside it.
 const GRAPH: f32 = 520.0;
 const LEGEND: f32 = 92.0;
-const NAMES: f32 = 22.0;
 const PLOT: f32 = 84.0;
 /// How wide a time without hours is, after the day.
 const ASIDE: f32 = 62.0;
@@ -352,54 +351,25 @@ fn number_window(ui: &mut Ui, k: &Look, st: &State, day: &Day, alone: bool) -> O
     let wide = ui.available_width();
     let legend = if alone { 0.0 } else { LEGEND };
     let bar = DayBar::new(st, day.times, day.part(wide - legend));
-    let above = if bar.length.is_some() { day_bar::HEIGHT } else { 0.0 };
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(wide, above + NAMES + PLOT), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(wide, bar.height() + PLOT), Sense::hover());
     let area = rect.with_min_x(rect.left() + legend);
     let resp = ui.interact(area, ui.id().with("hours"), Sense::click());
-    let names = Rect::from_min_size(area.min + Vec2::new(0.0, above), Vec2::new(area.width(), NAMES));
-    let plot = area.with_min_y(names.bottom());
+    let plot = area.with_min_y(area.top() + bar.height());
 
     let p = ui.painter().with_clip_rect(rect);
-    p.rect_filled(names, 0.0, k.t.header);
     p.rect_filled(plot, 0.0, k.t.well);
     for (i, span) in bar.spans.iter().enumerate() {
         let on = ui
             .ctx()
             .animate_bool_with_time(resp.id.with(i), span.time == day.now, 0.12);
-        let place = bar.place(names, span);
-        let column = place.with_max_y(plot.bottom());
+        let column = bar.place(plot, span);
         p.rect_filled(column, 0.0, Theme::glass(k.t.select, (46.0 * on) as u8));
         if i > 0 {
             hair_v(&p, column.left(), column.top(), column.bottom(), k.t.divider);
         }
     }
-    // A name without room is left out, but not that of the chosen time: it
-    // goes over those beside it.
-    let (chosen, others): (Vec<_>, Vec<_>) = bar.spans.iter().partition(|s| s.time == day.now);
-    for span in others.into_iter().chain(chosen) {
-        let place = bar.place(names, span);
-        let on = span.time == day.now;
-        let color = if on { k.t.text_bright } else { k.t.text };
-        let text = p.layout_no_wrap(day.times[span.time].name.clone(), k.small(), color);
-        let wide = text.size().x + 10.0;
-        let mut left = place.left();
-        if wide > place.width() {
-            if !on {
-                continue;
-            }
-            let last = (names.right() - wide).max(names.left());
-            left = (place.center().x - wide / 2.0).clamp(names.left(), last).round();
-            let tag = Rect::from_min_size(Pos2::new(left, names.top()), Vec2::new(wide, NAMES - 1.0));
-            p.rect_filled(tag, 0.0, k.t.select_soft);
-        }
-        p.galley(
-            Pos2::new(left + 5.0, place.center().y - text.size().y / 2.0),
-            text,
-            color,
-        );
-    }
-    hair_h(&p, area.left(), area.right(), names.bottom() - 1.0, k.t.divider);
     bar.show(ui, k, st, area, &resp, Some(day.now));
+    hair_h(&p, area.left(), area.right(), plot.top(), k.t.divider);
     line(ui, k, plot, &bar, day);
     if !alone {
         let side = rect.with_max_x(area.left());
@@ -500,7 +470,7 @@ fn pictures_window(
     let wide = ui.available_width();
     let bar = DayBar::new(st, day.times, day.part(wide));
     if bar.length.is_some() {
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(wide, day_bar::HEIGHT), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(wide, bar.height()), Sense::click());
         bar.show(ui, k, st, rect, &resp, Some(day.now));
         let pos = resp.interact_pointer_pos().filter(|_| resp.clicked());
         clicked = pos.and_then(|pos| bar.at(rect, pos));

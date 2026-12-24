@@ -451,7 +451,7 @@ mod tests {
         }
         let set = |st: &State| st.doc.value_at("Dusk", map, row).unwrap().set;
         assert_eq!(set(&st), [true, true]);
-        let fields = 100.0 + 28.0 + crate::day_bar::HEIGHT + 22.0 + 84.0;
+        let fields = 100.0 + 28.0 + 47.0 + 84.0;
         let at = egui::pos2(100.0 + 520.0 - 12.0, fields + 17.0);
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
@@ -492,9 +492,9 @@ mod tests {
         st.project_settings_page = crate::project_settings::TIMES_OF_DAY;
         st.daytime_page = Some("Dusk".to_owned());
         st.read_daytimes();
-        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 558.0), "19:15");
+        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 567.0), "19:15");
         assert!(read(&st, SCRIPT).contains("\"Dusk\" from 19:15"));
-        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 492.0), "Sunset");
+        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 501.0), "Sunset");
         assert!(read(&st, SCRIPT).contains("\"Sunset\" from 19:15"));
         assert_eq!(st.daytime_page.as_deref(), Some("Sunset"));
         done(st);
