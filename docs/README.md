@@ -7,6 +7,7 @@
 | [Writing stories](stories.md) | Your first story, and the Story panel you write it in |
 | [The story language](coding/language.md) | Lines, choices, variables, conditions and labels |
 | [Characters and scenes](coding/scenes.md) | Actors, cameras, lights, doors and the Timeline |
+| [Times of day](times-of-day.md) | Light and sound that follow the clock |
 | [Pictures and movement](coding/pictures.md) | 2D pictures, moving them, shaking the screen |
 | [Music, sounds and voices](coding/sound.md) | Playing sound files, channels, a voice for each line |
 | [Python in a project](coding/python.md) | Python files, what saves keep, and going back |

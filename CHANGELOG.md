@@ -48,6 +48,22 @@ The editor offers a project's pictures and sounds wherever a script names one, t
 
 `clock slots` gives a game its times of day, and `clock advance`, `clock set` and `clock next day` move it through them and through the days of the week. There can be any number of times with any names, and with a start such as `from 8:30` the clock counts hours and minutes too, in days of any length. The map takes the light of the day, the evening or the night by itself, also for each scene that opens. A label `on_clock` and `config.clock_callbacks` are told of every change. `clock schedule` tells where a character is at which time, hours and day, `show` puts the character at that spot, and `renkatsu.where`, `renkatsu.who` and `renkatsu.locate` ask and change it from Python. Saves and going back keep the time, and older games keep their own variable names with `clock variables`. The script editor suggests, explains and checks all of it.
 
+### Times of day
+
+A scene can look and sound different at each time of the game's clock. A menu in the bar over the viewport shows the scene at one of them, and what is then changed in Properties, the light and sun of the map, the colour filter, bloom, fog, the other effects and the lights, is kept for that time, in the open scene or in all scenes. A mark before a field shows that the time changes it, and a click on the mark opens the value over the whole day. Project Settings, Times of Day has the names, colours and hours of the times, all they change, a background sound for each, and Fade, the seconds light and sound take from one time to the next in a game. A new name or hour is written to the scripts too. `daytime "Storm" over 3.0` shows a time whatever the clock says, also one that the clock does not have, until `daytime off`. `light` with `over` now takes its time as well. `docs/times-of-day.md` is the guide.
+
+### The bar over the viewport
+
+The bar over the viewport shows where the work is, as a path: the scene, its time of day and the selected object. The scene and the time open menus. The settings used most for what is selected are at its right end, such as the map, its light and its walls.
+
+### Boxes that explain
+
+Resting the pointer on the bar, the marks in Properties, the settings of the map and every setting in Project Settings and Editor Preferences explains it, with its default and range where it has them. Files and scripts named there are links that open them. Hover help in Editor Preferences switches the boxes off.
+
+### Maps load faster and take less memory
+
+The textures of a map stay compressed on the graphics card, as the game stores them, and use the game's own smaller sizes for what is far away. The Courtyard's take 76 MB in place of about 460, and it changes between day, evening and night without the stop of about a second. Trees and grass in the distance look slightly different.
+
 ### More kinds of sound file
 
 Besides WAV and Ogg Vorbis, a project's sounds can be Opus, MP3, MP2 and FLAC files, in stories and on a scene's Timeline.

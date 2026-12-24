@@ -81,7 +81,8 @@ is said: `r shy "Do I look all right?"`.
 | `door "Hall door" open` | Opens or closes a door of the map |
 | `prop "Vase" hide` | Shows, hides or moves an item or a piece of the map |
 | `prop "Vase" move spot("Table") over 1.0` | Moves it to a place of the scene |
-| `map time evening` | Changes the time of day of the map |
+| `map time evening` | Changes the light of the map |
+| `daytime "Storm" over 2.0` | Shows a [time of day](../times-of-day.md) until `daytime off` |
 
 ## Things to click
 
@@ -158,6 +159,10 @@ clock slots:
 
 `map time` still changes the light alone, until the clock moves or another
 scene opens.
+
+Each time can also have its own fog, colours, lights and sound, and the game
+fades from one to the next. [Times of day](../times-of-day.md) is the guide to
+setting them in the studio.
 
 The story has the time in three variables: `daytime` counts the times from 0,
 `day` counts the days from 1, and `weekday` is the day's name. So
@@ -310,6 +315,8 @@ work out what to do. They take the same values:
 | `door "Hall door" open` | `renkatsu.door("Hall door").open()` |
 | `prop "Vase" hide` | `renkatsu.prop("Vase").hide()` |
 | `map time evening` | `renkatsu.map_time("evening")` |
+| `daytime "Storm" over 2.0` | `renkatsu.daytime("Storm", over=2.0)` |
+| `daytime off` | `renkatsu.daytime(None)` |
 | `timeline play "enter" wait` | `renkatsu.timeline.play("enter", wait=True)` |
 | `clock advance 2` | `renkatsu.clock.advance(2)` |
 | `clock advance 45 minutes` | `renkatsu.clock.advance(minutes=45)` |

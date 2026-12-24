@@ -1,0 +1,108 @@
+# Times of day
+
+A scene can look and sound different in the morning, at dusk and at night.
+You set how each time looks in the studio, and the game changes to it when
+its clock moves. A time can also stand outside the day, such as a storm that
+only the story starts.
+
+<p align="center">
+  <img src="images/times-of-day.webp" alt="The Courtyard at dusk in the studio, with the list of the times open" width="900">
+</p>
+
+## Your first times
+
+1. In a script, give the game a clock with the times it needs, as below.
+2. Open a scene. The bar over the viewport now has a menu of the times,
+   after the scene's name. Choose Dusk.
+3. Select the map and change its light, or select an effect or a light. What
+   you change now is kept for Dusk, and every other time stays as it is.
+4. Choose Default in the menu to see the scene as it is without a time.
+
+```renpy
+clock slots:
+    "Morning" from 7:00
+    "Dusk" from 18:00
+    "Night" from 21:00
+```
+
+The map takes its evening or night light by itself for times with "evening"
+or "night" in their name. For others, write it behind the name in the script,
+as in `"Dusk" from 18:00 evening`, or choose Map light for the time.
+
+## What a time can change
+
+| Part | Values |
+|---|---|
+| The map | Map light, its strength, how far the colour filter fades with it, and where the sun stands |
+| Effects | Colour filter, bloom, ambient occlusion, vignette, fog and sun shafts |
+| Lights | On or off, colour and intensity |
+| Sound | A sound that plays over and over behind the scene, and its volume |
+
+Everything else, such as where things stand, is the same all day. What has
+keys on the scene's Timeline follows the Timeline at every time.
+
+## In one scene or in all of them
+
+While a time is shown, Properties has a row such as **Edit Dusk in**. It
+chooses whether a change counts for the open scene only or for all scenes.
+What a scene has of its own goes over what counts for all. Lights belong to
+their scene, so changes to them always stay in it.
+
+A mark before a field shows that the time changes this value: a sun for all
+scenes, a map pin for this scene only. Click it to see the value over the
+whole day. There you can type it for both, and the X beside a field takes it
+out of the time again.
+
+## Names, colours and hours
+
+The pencil at the end of a time in the menu, or a right click, opens its
+actions. Edit > Project Settings > Times of Day has all of it on one page:
+
+- **Name**: a new one is written to the scripts and scenes that use it.
+- **Colour**: how the studio shows the time. The game does not show it.
+- **Starts at**: the hour, which is kept in the script with `clock slots`.
+- **The values** it changes in all scenes, each with a button that takes it
+  out. Add puts in another, and it is also where the background sound is.
+- **Fade**: how many seconds light and sound take to change in the game.
+
+New time of day makes one that the clock does not have. It has no hour, and
+shows only when the story asks for it.
+
+## In the story
+
+The clock changes the time by itself, with `clock advance` and the other
+statements of [the clock](coding/scenes.md#the-clock). `daytime` shows a time
+whatever the clock says:
+
+```renpy
+label storm:
+    "The wind picks up."
+    daytime "Storm" over 3.0
+    "Rain hammers on the roof."
+    daytime off over 2.0
+    "Then it is over."
+```
+
+- A time that the clock lacks, such as this storm, goes over the one the
+  clock is at and changes only what it sets.
+- A time that the clock has takes the place of the one it is at.
+- It lasts until `daytime off`, also when another scene opens or the clock
+  moves. The clock itself goes on as before.
+- `over` gives one change its own length. Without it Fade counts.
+- `light`, `map time` and the other statements still go over all of it.
+
+Light and sound change at once, without a fade, when the player goes back,
+loads a save or skips, and when transitions are switched off in the game's
+settings.
+
+The Story panel suggests the times after `daytime` and marks one that the
+project does not have. F2 on a name gives it another everywhere.
+
+## Good to know
+
+- A map has at most three lights of its own: day, evening and night. Between
+  two of them the picture fades, and a character that moves meanwhile looks
+  slightly doubled. All other changes glide.
+- The times are text files in the project's `Times of Day` folder, one each.
+  To use a time in another project, copy its file there. What a scene changes
+  is in the scene's own file.
