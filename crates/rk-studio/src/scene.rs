@@ -22,7 +22,7 @@
 use crate::kinds::Kind;
 use glam::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// Names one object for as long as the scene lives. Ids are never reused,
@@ -1625,6 +1625,14 @@ pub struct Scene {
     /// Whether the scene's sounds play, and how loud.
     #[serde(default, skip_serializing_if = "SceneSound::is_default")]
     pub sound: SceneSound,
+    /// What is different here at a time of day, by its name. It goes over
+    /// what the project's time of day of that name changes
+    /// (`crate::daytimes`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub daytimes: BTreeMap<String, crate::daytimes::Changes>,
+    /// Off, the scene looks the same all day, as a cellar does.
+    #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
+    pub follows_daytimes: bool,
     #[serde(skip)]
     poses: Poses,
     /// What changes over time: kept in a file of its own beside the
@@ -1641,6 +1649,8 @@ impl Scene {
             objects: Vec::new(),
             light_groups: Vec::new(),
             sound: SceneSound::default(),
+            daytimes: BTreeMap::new(),
+            follows_daytimes: true,
             poses: Poses::default(),
             sequence: Default::default(),
         }
@@ -2369,6 +2379,12 @@ impl Scene {
             }
         }
         scene.sequence.tidy();
+        // A deleted light's changes stay until here, for undo.
+        for changes in scene.daytimes.values_mut() {
+            changes
+                .lights
+                .retain(|id, _| self.objects.iter().any(|o| o.id.0.to_string() == *id));
+        }
         scene
     }
 
@@ -2425,6 +2441,9 @@ impl Scene {
                 }
             }
         }
+        for changes in self.daytimes.values_mut() {
+            changed |= changes.retarget(to);
+        }
         for card in self.sequence.tracks.iter_mut().flat_map(|t| &mut t.cards) {
             if let Some(file) = card.clip.file.as_mut() {
                 if let Some(new) = to(file) {
@@ -2480,6 +2499,11 @@ impl Scene {
                     matches!(c.sound.as_ref().map(|s| &s.source),
                         Some(crate::sequence::SoundSource::File(file)) if hit(file))
                 })
+                .count()
+            + self
+                .daytimes
+                .values()
+                .filter(|c| c.sound.background.as_deref().is_some_and(hit))
                 .count()
     }
 

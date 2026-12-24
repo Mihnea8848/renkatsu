@@ -24,7 +24,7 @@ use crate::scene::{Document, ObjectId, Scene};
 use crate::screens::{Answer, Hears, Screens};
 use crate::state::{Command, Playback, State};
 use crate::story::StoryView;
-use crate::story_sound::StorySound;
+use crate::story_sound::{self, StorySound};
 use crate::timeline::time::{play_shape, Press};
 use crate::transitions::{Drawn, Frame, Transitions};
 use crate::widgets::{self, bar_divider, flat_button, glyph, hair_v, icon_button};
@@ -999,7 +999,6 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                     game.transitions.start(changes, &frame, game.drawn.as_ref(), again);
                 }
                 game.volumes = ui.volumes.clone();
-                game.sound.apply(&mut st.audio, &commands, &stage.sound);
                 game.speaker = stage.sound.speaker.clone();
                 // A sound that can not play is told to the story as well.
                 game.hears |= commands.iter().any(|c| matches!(c, rk_script::Command::Sound(_)));
@@ -1009,6 +1008,9 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 let none = BTreeSet::new();
                 let actors = if ui.main_menu { &none } else { &game.actors };
                 let shown = game.view.apply(st, &stage, actors, &commands);
+                let mut sound = stage.sound.clone();
+                sound.channels.extend(story_sound::background(&game.view.background));
+                game.sound.apply(&mut st.audio, &commands, &sound);
                 game.building |= shown.changed;
                 for warning in shown.warnings {
                     if game.told.insert(warning.clone()) {

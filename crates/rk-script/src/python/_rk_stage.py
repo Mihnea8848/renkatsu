@@ -555,11 +555,8 @@ def ensure(store, log):
     log.trackers[store.__name__].ever_been_changed.add("_stage")
 
 
-def snapshot(store, light, sound, pictures):
-    """The stage of `store` as JSON, for the host (crate::stage::Stage).
-    `light`: the time of day of the map where no `map time` gives one."""
+def snapshot(store, **parts):
+    """The stage of `store` as JSON, for the host (crate::stage::Stage)."""
 
     stage = store.__dict__["_stage"].snapshot()
-    if stage["map_time"] is None:
-        stage["map_time"] = light
-    return json.dumps(dict(stage, sound=sound, pictures=pictures), sort_keys=True, allow_nan=False)
+    return json.dumps(dict(stage, **parts), sort_keys=True, allow_nan=False)

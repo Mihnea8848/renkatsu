@@ -58,6 +58,8 @@ pub const SCENES: &str = "Scenes";
 pub const SOUNDS: &str = crate::scene_sound::SOUNDS;
 /// The story's scripts.
 pub const STORY: &str = "Story";
+/// One file for each time of day (`crate::daytimes`).
+pub const DAYTIMES: &str = "Times of Day";
 /// The project's own Python files, which the story can import.
 pub const SCRIPTS: &str = "Scripts";
 /// The extension of a scene file.
@@ -576,6 +578,19 @@ impl Project {
         if let Some(new) = self.file.icon.as_deref().and_then(to) {
             self.file.icon = Some(new);
             changed = true;
+        }
+        let mut daytimes = Vec::new();
+        files_below(&self.root.join(DAYTIMES), &mut daytimes);
+        for path in daytimes {
+            if !crate::daytimes::is_file(&path) {
+                continue;
+            }
+            let Ok(mut changes) = crate::daytimes::read(&path) else {
+                continue;
+            };
+            if changes.retarget(to) {
+                crate::daytimes::write(&path, &changes)?;
+            }
         }
         let mut scenes = Vec::new();
         files_below(&self.root.join(SCENES), &mut scenes);

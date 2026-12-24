@@ -2501,8 +2501,12 @@ pub fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
     // The objects' keys at the clock, after the clock moved and before
     // the characters follow the scene.
     st.doc.drive_at(st.clock, st.anim.auto_key);
+    // A game puts its own time of day on the scene (`crate::story`).
+    for wrong in st.daytimes.follow(&st.doc, game) {
+        st.log.warn(wrong);
+    }
     live.follow(
-        st.doc.scene(),
+        st.daytimes.over(st.doc.scene()),
         &st.project,
         &mut st.games,
         &mut st.jobs,
@@ -2519,6 +2523,7 @@ pub fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
         &mut st.log,
     );
     st.doc.set_poses(live.poses().clone());
+    st.daytimes.set_poses(live.poses());
     if st.playback == crate::state::Playback::Playing || map || physics.contains(&true) {
         ui.ctx().request_repaint();
     }
@@ -2548,6 +2553,9 @@ pub fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
     crate::cues::lick_faces(st);
     crate::voices::tick(st);
     crate::scene_sound::tick(st);
+    for wrong in st.daytimes.hear(&mut st.audio, st.playback) {
+        st.log.warn(wrong);
+    }
     let Some(live) = st.live.as_mut() else { return };
     // A view focused on anything but a character (which follows its own
     // moves) goes with it as it moves.
@@ -2584,7 +2592,7 @@ pub fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
         true => [0.0; 4],
         false => [0.22, 0.22, 0.23, 1.0],
     };
-    match live.paint(st.doc.scene(), size, background) {
+    match live.paint(st.daytimes.over(st.doc.scene()), size, background) {
         Ok(id) => {
             ui.painter().image(
                 id,

@@ -6,7 +6,7 @@
 mod common;
 
 use common::{options, trusted, Played, Project};
-use rk_script::stage::MapTime;
+use rk_script::stage::{MapTime, Stage};
 use rk_script::{Registry, Reply, Script, Story};
 
 const CLOCK: &str = r#"clock slots "Morning" "Noon" "Evening" "Night"
@@ -188,9 +188,18 @@ label start:
     );
     let played = play("clock-scene", &story, &[]);
     assert_eq!(played.failure, None);
-    let times: Vec<_> = played.stages.iter().map(|s| s.map_time).collect();
+    let clock = |s: &Stage| s.daytime.as_ref().map(|d| (d.name.clone(), d.light));
+    let times: Vec<_> = played.stages.iter().map(clock).collect();
     use MapTime::{Day, Evening, Night};
-    assert_eq!(times, [Day, Evening, Night, Evening, Day].map(Some));
+    let time = |name: &str, light| Some((name.to_string(), light));
+    let (morning, evening) = (time("Morning", Day), time("Evening", Evening));
+    assert_eq!(
+        times,
+        [morning.clone(), evening.clone(), evening.clone(), evening, morning]
+    );
+    // `map time` holds until the clock moves.
+    let said: Vec<_> = played.stages.iter().map(|s| s.map_time).collect();
+    assert_eq!(said, [None, None, Some(Night), None, None]);
     let at: Vec<_> = played.stages.iter().map(|s| s.characters[0].at.as_deref()).collect();
     assert_eq!(at, [Some("Bench"), Some("Bench"), Some("Bench"), None, None]);
 }
@@ -209,7 +218,7 @@ label start:
     let played = play("clock-none", story, &[]);
     assert_eq!(played.failure, None);
     assert_eq!(played.lines, ["['hana'] Friday"]);
-    assert_eq!(played.stages[0].map_time, None);
+    assert_eq!((&played.stages[0].map_time, &played.stages[0].daytime), (&None, &None));
 }
 
 #[test]
@@ -309,7 +318,11 @@ label start:
         played.lines,
         ["47:00 Night ['Day', 'Evening', 'Night']", "0 1 2", "12:00", "34:00"]
     );
-    let lights: Vec<_> = played.stages.iter().filter_map(|s| s.map_time).collect();
+    let lights: Vec<_> = played
+        .stages
+        .iter()
+        .filter_map(|s| Some(s.daytime.as_ref()?.light))
+        .collect();
     use MapTime::{Day, Evening, Night};
     assert_eq!(lights, [Night, Night, Day, Evening]);
 }

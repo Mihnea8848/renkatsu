@@ -240,11 +240,15 @@ def now():
     return max(0, min(_number(v["time"], 0), len(clock.times) - 1)), day
 
 
-def light():
-    """The light of the map at this time, or None if there is no clock."""
+def daytime():
+    """The time of day for the host (crate::stage::Daytime), or None if there
+    is no clock."""
 
     clock = _clock()
-    return clock.lights[clock.period(now())[0]] if clock.lights else None
+    if not clock.times:
+        return None
+    index = clock.period(now())[0]
+    return {"name": clock.times[index], "light": clock.lights[index]}
 
 
 def time():

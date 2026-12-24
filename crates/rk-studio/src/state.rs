@@ -606,6 +606,7 @@ pub struct State {
     profiles: std::collections::HashMap<PathBuf, Option<crate::profile::Profile>>,
     /// The project's animations, for the Content panel and Properties.
     pub animations: crate::animations::Shelf,
+    pub daytimes: crate::daytimes::Daytimes,
 
     pub scene_search: String,
     pub property_search: String,
@@ -1089,7 +1090,7 @@ impl State {
 
     /// The editor on a project and its scene.
     pub fn new(project: Project, scene: Scene) -> Self {
-        State {
+        let mut st = State {
             title_bar: TitleBar::A,
             map_scroll: None,
             map_pictures: crate::map_library::Pictures::default(),
@@ -1197,6 +1198,7 @@ impl State {
             property_tab: 0,
             profiles: Default::default(),
             animations: Default::default(),
+            daytimes: Default::default(),
             scene_search: String::new(),
             property_search: String::new(),
             bone_search: String::new(),
@@ -1229,7 +1231,9 @@ impl State {
             settings_changed: false,
             content_folded: HashSet::new(),
             frame_time: 0.0,
-        }
+        };
+        st.read_daytimes();
+        st
     }
 
     /// The kind and name of the selected object.
@@ -1954,6 +1958,8 @@ impl State {
         self.library.eager = eager;
         self.library.mugshots = mugshots;
         self.animations.refresh(&self.project);
+        self.daytimes.chosen = None;
+        self.read_daytimes();
         self.subfolder = project::FOLDERS[0].to_owned();
         self.folder_back.clear();
         self.folder_forward.clear();
@@ -2662,8 +2668,15 @@ impl State {
         crate::templates::refresh();
         self.library.refresh(&self.project);
         self.animations.refresh(&self.project);
+        self.read_daytimes();
         if !self.project.is_none() && !self.project.root.join(&self.subfolder).is_dir() {
             self.subfolder = project::FOLDERS[self.folder.min(project::FOLDERS.len() - 1)].to_owned();
+        }
+    }
+
+    fn read_daytimes(&mut self) {
+        for wrong in self.daytimes.refresh(&self.project) {
+            self.log.warn(wrong);
         }
     }
 

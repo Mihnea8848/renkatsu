@@ -18,6 +18,7 @@ mod chrome;
 mod content;
 mod content_panel;
 mod cues;
+mod daytimes;
 mod design;
 mod dialogs;
 mod editor;
@@ -419,6 +420,9 @@ struct Cli {
     /// The map's time of day: day, evening or night.
     #[arg(long, hide = true)]
     map_time: Option<String>,
+    /// Show the scene at this time of day.
+    #[arg(long, hide = true)]
+    daytime: Option<String>,
     /// Start with the Maps library open, to picture it.
     #[arg(long, hide = true)]
     map_library: bool,
@@ -1124,6 +1128,7 @@ impl Studio {
             }
         }
         state.animations.refresh(&state.project);
+        state.daytimes.chosen = cli.daytime.clone();
         state.open_folder(project::FOLDERS[cli.folder.unwrap_or(0).min(project::FOLDERS.len() - 1)]);
         if cli.animation_importer {
             state.importer = Some(anim_import::Importer::new(None));

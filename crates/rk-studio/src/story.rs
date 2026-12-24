@@ -17,8 +17,9 @@ use rk_script::stage::{Clothing, OnStage, Stage};
 use rk_script::ProjectNames;
 
 use crate::content;
+use crate::daytimes::Sound;
 use crate::project::{Project, STORY};
-use crate::scene::{Content, FlagKind, ObjectId, Scene};
+use crate::scene::{Content, FlagKind, MapTime, ObjectId, Scene};
 use crate::state::{Playback, State};
 
 /// A scene's name as `scene` takes it: the file's stem in lower case,
@@ -150,6 +151,10 @@ pub struct StoryView {
     /// The story plays as a game does; else its stage is held still, for
     /// a picture of it.
     game: Option<Playing>,
+    /// The effects its time of day added to the scene.
+    added: Vec<ObjectId>,
+    /// The background sound of its time of day.
+    pub background: Option<(String, f32)>,
 }
 
 /// What a view that plays keeps.
@@ -193,6 +198,23 @@ pub fn pickable(scene: &Scene, name: &str) -> Option<ObjectId> {
     find(scene, name, |c| !matches!(c, Content::Folder | Content::Light { .. }))
 }
 
+fn map_time(time: rk_script::stage::MapTime) -> MapTime {
+    use rk_script::stage::MapTime as Said;
+    match time {
+        Said::Day => MapTime::Day,
+        Said::Evening => MapTime::Evening,
+        Said::Night => MapTime::Night,
+    }
+}
+
+fn set_map_time(scene: &mut Scene, to: MapTime) {
+    for id in scene.objects().iter().map(|o| o.id).collect::<Vec<_>>() {
+        if let Some(Content::Map { time, .. }) = scene.get_mut(id).map(|o| &mut o.content) {
+            *time = to;
+        }
+    }
+}
+
 fn is_character(c: &Content) -> bool {
     matches!(c, Content::Character { .. })
 }
@@ -210,6 +232,8 @@ impl StoryView {
         StoryView {
             scene: None,
             first: None,
+            added: Vec::new(),
+            background: None,
             game: Some(Playing {
                 shown: edited.clone(),
                 edited: (edited, scene),
@@ -257,6 +281,7 @@ impl StoryView {
     /// Opens a scene the story names, and gives whether it is another one
     /// than was on show.
     fn open(&mut self, st: &mut State, rel: Option<&String>, warnings: &mut Vec<String>) -> bool {
+        self.added.clear();
         let edited = self.game.as_ref().map(|g| &g.edited).filter(|e| Some(&e.0) == rel);
         let scene = match (edited, rel) {
             (Some((_, scene)), _) => scene.clone(),
@@ -322,7 +347,11 @@ impl StoryView {
 
         // Everything a story changes, back as saved.
         let saved = st.saved.clone();
+        let added = std::mem::take(&mut self.added);
         st.doc.change_now(|scene| {
+            for id in added {
+                scene.delete(id);
+            }
             for o in saved.objects() {
                 let resets = matches!(
                     o.content,
@@ -332,6 +361,7 @@ impl StoryView {
                         | Content::MapPiece { .. }
                         | Content::MapDoor { .. }
                         | Content::Map { .. }
+                        | Content::Effect { .. }
                 );
                 if let (true, Some(now)) = (resets, scene.get_mut(o.id)) {
                     *now = o.clone();
@@ -343,6 +373,10 @@ impl StoryView {
             };
         });
 
+        self.background = None;
+        if let Some(time) = &stage.daytime {
+            self.daytime(st, time, &mut warnings);
+        }
         self.characters(st, stage, actors, &mut warnings);
         self.start_animations(st, stage, commands);
         self.world(st, stage, &mut warnings);
@@ -507,6 +541,25 @@ impl StoryView {
         Some((at.to_array(), o.transform.rotation))
     }
 
+    /// Puts the clock's time of day on the scene.
+    fn daytime(&mut self, st: &mut State, time: &rk_script::stage::Daytime, warnings: &mut Vec<String>) {
+        let scene = st.doc.scene();
+        if !scene.follows_daytimes {
+            return;
+        }
+        let layers = crate::daytimes::layers(&st.daytimes.all, scene, &time.name);
+        self.background = Sound::of(&layers);
+        let layers: Vec<_> = layers.into_iter().cloned().collect();
+        let (light, mut wrong) = (map_time(time.light), Vec::new());
+        st.doc.change_now(|scene| {
+            set_map_time(scene, light);
+            for layer in &layers {
+                self.added.extend(layer.apply(scene, &mut wrong));
+            }
+        });
+        warnings.extend(wrong.into_iter().map(|w| format!("{}: {w}", time.name)));
+    }
+
     fn world(&self, st: &mut State, stage: &Stage, warnings: &mut Vec<String>) {
         let scene = st.doc.scene().clone();
         let mut lights: Vec<(ObjectId, &rk_script::stage::Light)> = Vec::new();
@@ -545,11 +598,6 @@ impl StoryView {
                 None => warnings.push(format!("The scene has no prop named '{name}'.")),
             }
         }
-        let map_time = stage.map_time.map(|t| match t {
-            rk_script::stage::MapTime::Day => crate::scene::MapTime::Day,
-            rk_script::stage::MapTime::Evening => crate::scene::MapTime::Evening,
-            rk_script::stage::MapTime::Night => crate::scene::MapTime::Night,
-        });
         st.doc.change_now(|scene| {
             for (id, light) in lights {
                 let Some(o) = scene.get_mut(id) else { continue };
@@ -578,12 +626,8 @@ impl StoryView {
                     o.transform.rotation = rotation;
                 }
             }
-            if let Some(time) = map_time {
-                for o in scene.objects().iter().map(|o| o.id).collect::<Vec<_>>() {
-                    if let Some(Content::Map { time: now, .. }) = scene.get_mut(o).map(|o| &mut o.content) {
-                        *now = time;
-                    }
-                }
+            if let Some(time) = stage.map_time {
+                set_map_time(scene, map_time(time));
             }
         });
 
@@ -1023,6 +1067,54 @@ mod tests {
         };
         assert_eq!((clothes[0], *outfit, pose_layer.is_none()), (0, 0, true));
         assert!(scene.get(key).unwrap().visible);
+    }
+
+    #[test]
+    fn the_scene_looks_as_the_clock_says() {
+        use rk_script::stage::{Daytime, MapTime as Said};
+        let (mut st, ..) = studio();
+        let map = st.doc.add("Yard", Content::map("Maps/Yard.rkmap".into(), MapTime::Day));
+        st.doc.change_now(|scene| {
+            let own = "[fog]\nvisibility = 20\n[sound]\nbackground = \"Sounds/rain.ogg\"";
+            scene.daytimes.insert("Night".into(), toml::from_str(own).unwrap());
+        });
+        st.saved = st.doc.scene().clone();
+        st.daytimes.all = vec![crate::daytimes::Daytime {
+            name: "night".into(),
+            file: String::new(),
+            changes: toml::from_str("[map]\nlight_intensity = 0.25").unwrap(),
+        }];
+        let look = |st: &State| {
+            let scene = st.doc.scene();
+            let Content::Map {
+                time, light_intensity, ..
+            } = scene.get(map).unwrap().content
+            else {
+                panic!()
+            };
+            let fogs = scene.objects().iter().filter(|o| o.name == "Fog").count();
+            (time, light_intensity, fogs)
+        };
+        let at = |name: &str, light, map_time| Stage {
+            daytime: Some(Daytime {
+                name: name.into(),
+                light,
+            }),
+            map_time,
+            ..Default::default()
+        };
+        let (mut view, none) = (StoryView::default(), BTreeSet::new());
+        for _ in 0..2 {
+            view.apply(&mut st, &at("Night", Said::Night, None), &none, &[]);
+            assert_eq!(look(&st), (MapTime::Night, 0.25, 1));
+            assert_eq!(view.background, Some(("Sounds/rain.ogg".into(), 1.0)));
+        }
+        view.apply(&mut st, &at("Night", Said::Night, Some(Said::Evening)), &none, &[]);
+        assert_eq!(look(&st), (MapTime::Evening, 0.25, 1));
+        view.apply(&mut st, &at("Dawn", Said::Evening, None), &none, &[]);
+        assert_eq!((look(&st), &view.background), ((MapTime::Evening, 1.0, 0), &None));
+        view.apply(&mut st, &Stage::default(), &none, &[]);
+        assert_eq!(look(&st), (MapTime::Day, 1.0, 0));
     }
 
     #[test]

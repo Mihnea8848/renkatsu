@@ -18,6 +18,26 @@ use rk_script::ui::Volumes;
 /// Bytes of sounds kept for the next time they play.
 const KEPT: usize = 64 << 20;
 
+/// The channel of the background sound of a time of day (`crate::daytimes`).
+/// The story does not know it.
+const BACKGROUND: &str = "time of day";
+
+pub fn background(sound: &Option<(String, f32)>) -> Option<(String, Channel)> {
+    let (file, volume) = sound.as_ref()?;
+    let track = Track {
+        name: file.clone(),
+        file: Some(file.clone()),
+        volume: 1.0,
+        ..Default::default()
+    };
+    let channel = Channel {
+        looped: vec![track],
+        volume: f64::from(*volume),
+        ..Default::default()
+    };
+    Some((BACKGROUND.to_owned(), channel))
+}
+
 enum Load {
     Pending(Receiver<Result<Sound, String>>),
     Ready(Arc<Sound>),
@@ -56,6 +76,14 @@ impl StorySound {
         StorySound {
             root,
             ..Default::default()
+        }
+    }
+
+    /// Goes on in another project's folder.
+    pub fn set_root(&mut self, root: &Path) {
+        if self.root != root {
+            self.root = root.to_owned();
+            self.files.clear();
         }
     }
 
@@ -279,7 +307,7 @@ impl StorySound {
 
     fn hear(&self, audio: &mut Engine) -> Vec<Heard> {
         let mut heard = Vec::new();
-        for (name, line) in &self.lines {
+        for (name, line) in self.lines.iter().filter(|(name, _)| *name != BACKGROUND) {
             let status = audio.channels(|c| c.get(name).status());
             // What fades out is over, and what loads is next.
             let next = line.todo.front().and_then(|t| t.next.tracks.first());
@@ -491,6 +519,25 @@ mod tests {
         rig.play(0.1);
         assert_eq!(rig.play(0.5), 0.0);
         assert!(rig.heard().is_empty());
+    }
+
+    #[test]
+    fn a_time_of_day_has_a_sound_the_story_does_not_hear_of() {
+        let mut rig = Rig::new("background");
+        let mut at = |sound: Option<(&str, f32)>| {
+            let sounds = Sounds {
+                channels: background(&sound.map(|(f, v)| (f.to_owned(), v))).into_iter().collect(),
+                ..Default::default()
+            };
+            rig.sound.apply(&mut rig.audio, &[], &sounds);
+            rig.load();
+            let plays = rig.play(2.5);
+            assert!(rig.heard().is_empty());
+            plays
+        };
+        assert_eq!(at(Some(("low.wav", 0.5))), 0.125);
+        assert_eq!(at(Some(("high.wav", 1.0))), 0.5);
+        assert_eq!(at(None), 0.0);
     }
 
     #[test]
