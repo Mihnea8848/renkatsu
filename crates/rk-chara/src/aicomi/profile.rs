@@ -10,7 +10,7 @@ use crate::profile::{self, Profile, H_TRAITS, LIKES, TRAITS};
 use rk_card::aicomi::AicomiCard;
 use rk_card::{map_get, Value};
 
-const PERSONALITIES: [&str; 25] = [
+pub(crate) const PERSONALITIES: [&str; 25] = [
     "cheerful",
     "gentle",
     "easygoing",
@@ -101,6 +101,9 @@ pub fn read(card: &AicomiCard) -> Profile {
     let mut p = profile::koikatsu::about(&card.parameter);
     let personality = map_get(&card.parameter, "personality").and_then(Value::as_i64);
     p.personality = at(&PERSONALITIES, chosen(&p, personality));
+    if crate::recordings::recorded_first(&p.personality) {
+        p.voice = format!("{}_2", p.personality);
+    }
     if let Some(game) = card.block("GameParameter_AC") {
         read_game(&game, &mut p);
     }

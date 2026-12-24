@@ -31,6 +31,10 @@ SLOT_VARS = [
 # own behind the slots where a program's slots are all taken.
 VERTEX_TEX = "_Create_dent_texture"
 
+# How the liquid spreads, the one texture of the skin and the clothes that no
+# slot is left for: its place comes behind the vertex programs' one.
+LIQUID_TEX = "_Texture2"
+
 # Program, the function it becomes, its shader, and its textures by slot.
 PROGRAMS = [
     {
@@ -788,10 +792,11 @@ class Gen:
                 call = f"textureSampleLevel(lamp_tex, ramp_samp, {uv_e}, 0.0)"
             else:
                 call = f"textureSampleLevel(lamp_tex, ramp_samp, {uv_e}, 0.0)"
-        elif name in self.p["slots"]:
-            slot = self.p["slots"].index(name)
+        elif name in self.p["slots"] or name == LIQUID_TEX:
+            slot = self.p["slots"].index(name) if name in self.p["slots"] else len(SLOT_VARS) + 1
+            var = (SLOT_VARS + ["vertex_tex", "liquid_tex"])[slot]
             default = DEFAULT_TEX.get(self.props.get(name, (0, [0, 0, 0, 0], "white"))[2], "vec4<f32>(1.0)")
-            head = f"{SLOT_VARS[slot]}, {slot}u, {uv_e}, {default}"
+            head = f"{var}, {slot}u, {uv_e}, {default}"
             if kind == "plain":
                 call = f"ac_sample({head})"
             elif kind == "bias":

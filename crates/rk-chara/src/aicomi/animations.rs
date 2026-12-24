@@ -198,6 +198,8 @@ struct Position {
     id: i32,
     name: String,
     mode: i32,
+    kind: i32,
+    voice: i32,
     parts: Vec<Part>,
     /// Its table of sounds, empty for none.
     sounds: String,
@@ -241,8 +243,8 @@ fn positions(bytes: &[u8]) -> Result<Vec<Position>> {
             p.parts.push(part);
         }
         p.mode = r.i32()?;
-        // Kind, the touched parts, systems, what is hidden.
-        r.i32()?;
+        p.kind = r.i32()?;
+        // The touched parts, systems, what is hidden.
         r.ints()?;
         r.i32()?;
         r.take(2)?;
@@ -262,8 +264,9 @@ fn positions(bytes: &[u8]) -> Result<Vec<Position>> {
         // The camera's.
         r.string()?;
         p.sounds = r.string()?;
+        // Its short breaths.
         r.i32()?;
-        r.i32()?;
+        p.voice = r.i32()?;
         // The turn the females are taken in, which the parts are already in.
         r.take(1)?;
         p.leads = r.i32()?.max(0) as usize;
@@ -284,6 +287,11 @@ pub(super) fn states_by_hash() -> HashMap<u32, String> {
 /// The text assets of the bundles under a folder, by name, in the order of
 /// the bundles' names, in which the game takes them.
 pub(crate) fn texts(game: &Game, folder: &str) -> Vec<(String, Vec<u8>)> {
+    texts_named(game, folder, |_| true)
+}
+
+/// The text assets under a folder whose name `wanted` takes.
+pub(crate) fn texts_named(game: &Game, folder: &str, wanted: impl Fn(&str) -> bool) -> Vec<(String, Vec<u8>)> {
     let mut paths: Vec<&String> = game
         .assets
         .index
@@ -297,6 +305,9 @@ pub(crate) fn texts(game: &Game, folder: &str) -> Vec<(String, Vec<u8>)> {
         for bundle in game.assets.bundles(path) {
             for file in &bundle.files {
                 for info in file.sf.objects_of(class::TEXT_ASSET) {
+                    if !file.sf.name(info).is_some_and(|n| wanted(&n)) {
+                        continue;
+                    }
                     let Ok(asset) = file.sf.read(info) else { continue };
                     if let (Some(name), Some(bytes)) = (asset.str("m_Name"), asset.bytes("m_Script")) {
                         out.push((name.to_owned(), bytes.to_vec()));
@@ -337,8 +348,12 @@ pub fn add(game: &Game, install: Option<&super::Install>, library: &mut Library)
 
 /// What the list says of an H position besides who is in it.
 pub struct Listing {
-    /// Its number among those of its mode.
+    /// AiComi's mode, and its number among those of the mode.
+    pub mode: i32,
     pub id: i32,
+    /// What it is within its mode, and whose voices it takes.
+    pub kind: i32,
+    pub voice: i32,
     /// Its table of sounds, empty for none.
     pub sounds: String,
 }
@@ -372,7 +387,10 @@ pub fn casts(game: &Game, install: Option<&super::Install>) -> Vec<(Cast, Listin
         })
         .map(|(p, counted)| {
             let listing = Listing {
+                mode: p.mode,
                 id: p.id,
+                kind: p.kind,
+                voice: p.voice,
                 sounds: p.sounds.clone(),
             };
             let cast = Cast {
@@ -1014,7 +1032,7 @@ fn position_name(name: &str) -> String {
 }
 
 /// The states of the H scenes' controllers.
-const STATES: &[(&str, &str)] = &[
+pub(super) const STATES: &[(&str, &str)] = &[
     ("Idle", "Wait"),
     ("WIdle", "Weak wait"),
     ("SIdle", "Strong wait"),

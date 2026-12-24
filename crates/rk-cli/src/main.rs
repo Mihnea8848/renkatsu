@@ -516,9 +516,12 @@ enum SoundCmd {
         /// own pitch.
         #[arg(long)]
         no_follow: bool,
-        /// The personality's number.
-        #[arg(long, default_value_t = 0, allow_hyphen_values = true)]
-        personality: i64,
+        /// The voice, as a scene saves it: `tomboy`, `tomboy_2`; or a number.
+        #[arg(long, default_value = "sexy", allow_hyphen_values = true)]
+        personality: String,
+        /// Which of the position's females she is, from 0.
+        #[arg(long, default_value_t = 0)]
+        which: usize,
         /// first-time, inexperienced, experienced or very.
         #[arg(long, default_value = "experienced")]
         experience: String,
@@ -900,6 +903,7 @@ fn main() -> Result<()> {
                     animations,
                     no_follow,
                     personality,
+                    which,
                     experience,
                     voice_rate,
                     seconds,
@@ -909,7 +913,8 @@ fn main() -> Result<()> {
         } => sound::breath(
             &animations,
             !no_follow,
-            personality,
+            &personality,
+            which,
             &experience,
             voice_rate,
             seconds,

@@ -23,6 +23,7 @@ use crate::scene::{Content, ObjectId, VoiceEntry, VoiceSettings};
 use crate::sequence::VoiceKey;
 use crate::state::{Playback, State};
 use rk_chara::breath::Breather;
+use rk_chara::recordings::Set;
 use rk_chara::sound_cues::ClipRef;
 use rk_chara::voices::{Repeat, VoiceLibrary, VoiceLine, VoiceSlot, HEAD};
 use std::collections::{HashMap, HashSet};
@@ -91,6 +92,8 @@ pub struct Voices {
     slots: HashMap<ObjectId, Slot>,
     /// The scene's time last frame, and whether it played.
     last: Option<(f32, bool)>,
+    /// Whether each voice's clips are in the open content, once asked.
+    pub(crate) heard: HashMap<i64, bool>,
     /// How the scene played last frame.
     seen: Option<Playback>,
     /// The line last chosen for each character, which the line picker
@@ -152,6 +155,22 @@ impl Voices {
     }
 }
 
+/// The voice library with the breaths of a character's own voice, which
+/// CharaStudio's does not list for AiComi's voices.
+pub fn library_of(st: &mut State, id: ObjectId) -> Option<Arc<VoiceLibrary>> {
+    let library = library(st)?;
+    let Some(voice) = personality(st, id).filter(|v| Set::of(*v).0 == Set::Aicomi) else {
+        return Some(library);
+    };
+    if library.group_of(voice).is_some() {
+        return Some(library);
+    }
+    let game = st.content()?;
+    let (_, kept) = st.voices.library.as_mut()?;
+    Arc::make_mut(kept).add_voice(&game, voice);
+    Some(kept.clone())
+}
+
 /// CharaStudio's voice library of the open content, read once.
 pub fn library(st: &mut State) -> Option<Arc<VoiceLibrary>> {
     let mods = st.project.mods_dir();
@@ -162,13 +181,14 @@ pub fn library(st: &mut State) -> Option<Arc<VoiceLibrary>> {
     }
     let game = st.content()?;
     let library = Arc::new(VoiceLibrary::read(&game));
+    st.voices.heard.clear();
     st.voices.library = Some((mods, library.clone()));
     Some(library)
 }
 
 /// A group of the library by its personality's name, or its own.
 pub fn group_name(group: i32, own: &str) -> String {
-    rk_chara::profile::recorded(i64::from(group)).unwrap_or(own).to_owned()
+    rk_chara::recordings::name(group.into()).unwrap_or_else(|| own.to_owned())
 }
 
 /// The group whose lines a character picks from: her voice's
@@ -187,11 +207,41 @@ pub fn personality(st: &mut State, id: ObjectId) -> Option<i64> {
     settings(st, id).personality.or_else(|| own_voice(st, id))
 }
 
-/// The recordings of a character's own personality. There are none for
-/// some personalities, and none of a man.
+/// A character's own voice: of those of her personality the first that can
+/// be heard here, and there is none of a man.
 pub fn own_voice(st: &mut State, id: ObjectId) -> Option<i64> {
-    let who = who(st, id).filter(|p| !p.male)?;
-    rk_chara::profile::recordings(&who.personality)
+    let own = rk_chara::recordings::of(&who(st, id)?);
+    let heard = own.iter().copied().find(|v| is_heard(st, *v));
+    heard.or_else(|| own.first().copied())
+}
+
+/// Whether a voice's clips are in the open content.
+fn is_heard(st: &mut State, voice: i64) -> bool {
+    if let Some(heard) = st.voices.heard.get(&voice) {
+        return *heard;
+    }
+    let Some(game) = st.content() else { return false };
+    let heard = rk_chara::recordings::has_clips(&game, voice);
+    st.voices.heard.insert(voice, heard);
+    heard
+}
+
+/// The voices to choose from, with their names: CharaStudio's groups and
+/// the voices of AiComi that can be heard here.
+pub fn choices(st: &mut State, library: &VoiceLibrary) -> Vec<(i64, String)> {
+    let listed = library
+        .groups
+        .iter()
+        .filter(|(g, _)| library.categories(**g).next().is_some());
+    let mut out: Vec<(i64, String)> = listed.map(|(g, n)| (i64::from(*g), group_name(*g, n))).collect();
+    for voice in rk_chara::recordings::all() {
+        if !out.iter().any(|(v, _)| *v == voice) && Set::of(voice).0 == Set::Aicomi && is_heard(st, voice) {
+            out.push((voice, rk_chara::recordings::name(voice).unwrap_or_default()));
+        }
+    }
+    let order = rk_chara::recordings::all();
+    out.sort_by_key(|(v, _)| order.iter().position(|o| o == v).unwrap_or(order.len()));
+    out
 }
 
 /// Who a character is: its card's profile, or as the scene changed it.
@@ -1164,17 +1214,19 @@ mod tests {
     fn auto_lip_sync_is_off_while_her_card_is_an_oral_position() {
         use crate::scene::LipSync;
         use rk_chara::dan_look::Half;
+        use rk_chara::stand_in::Known;
         let (mut st, id) = editor();
         let played = |female: bool, oral: bool| crate::cues::Played {
             half: Half {
                 female,
                 position: (1, 7),
                 sounds: String::new(),
-                listed: 7,
-                voices: (-1, -1),
+                koikatsu: Known::like(1, 7),
+                aicomi: Known::like(1, 0),
                 oral,
                 lick_states: Vec::new(),
             },
+            which: 0,
             state: "WLoop".to_owned(),
             card: 1,
             pass: 0,
@@ -1196,20 +1248,22 @@ mod tests {
 
     #[test]
     fn breathing_follows_the_switch_and_the_female_half() {
-        use rk_chara::breath::{Conditions, Experience, Frame, Heroine, Patterns, PersonalityBreaths, Rng};
+        use rk_chara::breath::{Conditions, Experience, Frame, Heroine, Lists, Patterns, PersonalityBreaths, Rng};
         use rk_chara::dan_look::Half;
+        use rk_chara::stand_in::Known;
         let (mut st, id) = editor();
         let half = |female: bool| Half {
             female,
             position: (2, 0),
             sounds: String::new(),
-            listed: 0,
-            voices: (-1, -1),
+            koikatsu: Known::like(2, 0),
+            aicomi: Known::like(2, 0),
             oral: false,
             lick_states: Vec::new(),
         };
         let played = |female: bool| crate::cues::Played {
             half: half(female),
+            which: 0,
             state: "Idle".to_owned(),
             card: 1,
             pass: 0,
@@ -1225,11 +1279,14 @@ mod tests {
         let breaths = PersonalityBreaths::parse("0\t0\tb\th_ko_00_00_001\tt\t0\t0\t0\t0\t0\t0\n");
         let mut slot = Slot::default();
         let frame = Frame {
-            patterns: &patterns,
-            breaths: &breaths,
+            lists: &Lists {
+                patterns,
+                breaths,
+                known: Known::like(2, 0),
+            },
             state: "Idle",
-            position: 0,
-            conditions: Conditions::scene((-1, -1)),
+            pass: 0,
+            conditions: Conditions::scene((-1, -1), 0),
             heroine: Heroine::of(Experience::FirstTime),
             speaking: false,
             dt: 0.0,
@@ -1514,7 +1571,8 @@ mod tests {
         assert_eq!(personality(&mut st, id), Some(7));
         assert_eq!(settings(&st, id).personality, Some(7));
         let text = toml::to_string(st.doc.scene()).unwrap();
-        assert!(text.contains("personality = 7"), "{text}");
+        let word = rk_chara::recordings::word(7);
+        assert!(text.contains(&format!("personality = \"{word}\"")), "{text}");
         let back: Scene = toml::from_str(&text).unwrap();
         match back.get(id).map(|o| &o.content) {
             Some(Content::Character { voice: Some(v), .. }) => assert_eq!(v.personality, Some(7)),

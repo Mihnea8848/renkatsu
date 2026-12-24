@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! The game's own voice lines, read from a Koikatsu install to be copied
-//! into a project: every personality's lines of the H scenes and of the
+//! The games' own voice lines, read from their installs to be copied into a
+//! project. AiComi's are read by [`crate::aicomi`]'s `voice_lines`; what
+//! follows is Koikatsu's: every personality's lines of the H scenes and of the
 //! everyday scenes, with the Japanese text the game shows for them.
 //!
 //! The H scenes' lines are text lists under `h/list/`, read as
@@ -29,12 +30,14 @@
 //! disk beside the game's other caches, read again only when the files it
 //! came from change.
 
+use crate::aicomi::animations::place;
+use crate::aicomi::voice_lines;
 use crate::dan_look::rows;
 use rk_unityfs::class;
 use rk_vfs::Game;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Which of the game's scenes a line comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -76,13 +79,13 @@ pub enum Kind {
 pub struct Line {
     pub bundle: String,
     pub clip: String,
-    /// What is said, as the game writes it.
+    /// What is said, as the game writes it, or in English already.
     pub text: String,
     pub kind: Kind,
     /// The H list's mode; -1 for everyday lines.
     pub mode: i32,
     /// The heroine's experience levels the line is said at, one bit each;
-    /// 0 for everyday lines.
+    /// 0 where the lists do not tell.
     pub levels: u8,
     /// The ADV scenario it is said in; empty for H lines.
     pub scenario: String,
@@ -120,7 +123,7 @@ pub struct Situation {
 /// One personality's lines.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Personality {
-    /// The number a card stores; negative for the game's own characters.
+    /// Its voice ([`crate::recordings`]).
     pub number: i32,
     /// Its folder name, `c00` or `c-1`.
     pub folder: String,
@@ -245,10 +248,9 @@ pub fn parse_short_breath(text: &str) -> Vec<Line> {
 }
 
 /// The lines a scenario's commands say in a personality's own voice
-/// (`folder`): each `Voice` command's clips with the words of the `Text`
+/// (whose bundles are under `own`): each `Voice` command's clips with the words of the `Text`
 /// command after it. A text the player says is not hers.
-pub fn scenario_lines(commands: &[(i64, Vec<String>)], folder: &str, scenario: &str) -> Vec<Line> {
-    let own = format!("sound/data/pcm/{folder}/");
+pub fn scenario_lines(commands: &[(i64, Vec<String>)], own: &str, scenario: &str) -> Vec<Line> {
     let mut last_bundle: HashMap<String, String> = HashMap::new();
     let mut pending: Vec<(String, String)> = Vec::new();
     let mut out = Vec::new();
@@ -271,7 +273,7 @@ pub fn scenario_lines(commands: &[(i64, Vec<String>)], folder: &str, scenario: &
                     } else {
                         last_bundle.insert(voice, bundle.clone());
                     }
-                    if !clip.is_empty() && bundle.to_lowercase().starts_with(&own) {
+                    if !clip.is_empty() && bundle.to_lowercase().starts_with(own) {
                         pending.push((bundle, clip));
                     }
                     at += 5;
@@ -318,10 +320,13 @@ pub fn folder_number(folder: &str) -> Option<i32> {
     folder.strip_prefix('c')?.parse().ok()
 }
 
-/// The order personalities show in: the game's personalities by number,
-/// then its own characters.
-fn order(number: i32) -> (bool, i32) {
-    (number < 0, number.abs())
+/// The order personalities show in: as the shared list has them, one's
+/// second voice after its first, then the games' own characters.
+fn order(number: i32) -> (usize, i32) {
+    let voice = i64::from(number);
+    let list = &crate::profile::PERSONALITIES;
+    let at = list.iter().position(|(w, _)| crate::recordings::speaks(voice, w));
+    (at.unwrap_or(list.len()), number.abs())
 }
 
 /// The H list files of every personality, by lower-case name, each the
@@ -413,7 +418,7 @@ fn h_situations(lists: &HashMap<String, String>, folder: &str) -> Vec<Situation>
 }
 
 /// A scenario's commands, as `(command, args)`.
-type Commands = Vec<(i64, Vec<String>)>;
+pub(crate) type Commands = Vec<(i64, Vec<String>)>;
 
 /// A scenario's commands, read from its object.
 fn commands(o: &rk_unityfs::UObject) -> Option<Commands> {
@@ -437,6 +442,7 @@ fn commands(o: &rk_unityfs::UObject) -> Option<Commands> {
 /// A personality's everyday situations from its ADV scenarios.
 fn everyday_situations(game: &Game, folder: &str) -> Vec<Situation> {
     let prefix = format!("adv/scenario/{folder}/");
+    let own = format!("sound/data/pcm/{folder}/");
     let mut paths: Vec<&String> = game
         .assets
         .index
@@ -472,7 +478,7 @@ fn everyday_situations(game: &Game, folder: &str) -> Vec<Situation> {
     let mut seen: HashSet<(String, String)> = HashSet::new();
     for ((_, name), list) in scenarios {
         let (key, label) = everyday_situation(&name);
-        for line in scenario_lines(&list, folder, &name) {
+        for line in scenario_lines(&list, &own, &name) {
             if !seen.insert((line.bundle.to_lowercase(), line.clip.clone())) {
                 continue;
             }
@@ -493,12 +499,17 @@ fn everyday_situations(game: &Game, folder: &str) -> Vec<Situation> {
 
 /// What the index was read from: every list and scenario bundle, by
 /// where it is and its size and time.
-fn fingerprint(game: &Game) -> u64 {
+/// Files read besides are in `more`.
+fn fingerprint(game: &Game, more: &[PathBuf]) -> u64 {
     let index = &game.assets.index;
     let mut paths: Vec<&String> = index
         .bundles
         .keys()
-        .filter(|p| p.starts_with("h/list/") || p.starts_with("adv/scenario/"))
+        .filter(|p| {
+            ["h/list/", "adv/scenario/", "adv/scene/"]
+                .iter()
+                .any(|d| p.starts_with(d))
+        })
         .collect();
     paths.sort();
     let mut h = crate::names::fnv1a64(&format!("v{VERSION}"));
@@ -507,6 +518,14 @@ fn fingerprint(game: &Game) -> u64 {
             h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
         }
     };
+    let stamp = |file: &Path| {
+        let meta = file.metadata().ok()?;
+        let time = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok();
+        Some(format!("{}:{}", meta.len(), time.map_or(0, |d| d.as_secs())))
+    };
+    for file in more {
+        mix(&stamp(file).unwrap_or_default());
+    }
     for path in paths {
         mix(path);
         for loc in &index.bundles[path] {
@@ -514,17 +533,7 @@ fn fingerprint(game: &Game) -> u64 {
                 Some(m) => index.mods.get(m as usize).map(|m| index.game_dir.join(&m.path)),
                 None => index.roots.get(loc.root as usize).map(|r| r.join(&loc.path)),
             };
-            let stamp = file
-                .and_then(|f| f.metadata().ok())
-                .map(|m| {
-                    let time = m
-                        .modified()
-                        .ok()
-                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                        .map_or(0, |d| d.as_secs());
-                    format!("{}:{time}", m.len())
-                })
-                .unwrap_or_default();
+            let stamp = file.and_then(|f| stamp(&f)).unwrap_or_default();
             mix(&format!("{:?}/{}/{}/{stamp}", loc.mod_idx, loc.root, loc.path));
         }
     }
@@ -532,7 +541,7 @@ fn fingerprint(game: &Game) -> u64 {
 }
 
 /// The cache's layout; a change reads the index again.
-const VERSION: u32 = 1;
+const VERSION: u32 = 3;
 
 #[derive(Serialize, Deserialize)]
 struct Cache {
@@ -542,7 +551,7 @@ struct Cache {
 }
 
 impl GameVoiceIndex {
-    /// Reads every personality's lines from the game.
+    /// Reads every personality's lines from Koikatsu.
     pub fn read(game: &Game) -> GameVoiceIndex {
         use rayon::prelude::*;
         let lists = h_lists(game);
@@ -578,15 +587,30 @@ impl GameVoiceIndex {
         GameVoiceIndex { personalities }
     }
 
-    /// The index from its cache when the game's files are as they were,
-    /// else read anew and kept.
+    /// Every line of both games, each game's from its cache when its files
+    /// are as they were, else read anew and kept.
     pub fn load(game: &Game) -> GameVoiceIndex {
+        let mut index = GameVoiceIndex::cached(game, &[], || GameVoiceIndex::read(game));
+        let aicomi = crate::aicomi::voices::installed().then(crate::aicomi::shared);
+        if let Some(Ok(install)) = aicomi {
+            let words = voice_lines::word_files(&install.dir);
+            let read = || GameVoiceIndex {
+                personalities: voice_lines::read(&install),
+            };
+            let own = GameVoiceIndex::cached(&install.game, &words, read);
+            index.personalities.extend(own.personalities);
+            index.personalities.sort_by_key(|p| order(p.number));
+        }
+        index
+    }
+
+    fn cached(game: &Game, more: &[PathBuf], read: impl FnOnce() -> GameVoiceIndex) -> GameVoiceIndex {
         let file = rk_vfs::index::cache_file(&game.assets.index.game_dir, "game_voices");
-        let print = fingerprint(game);
+        let print = fingerprint(game, more);
         if let Some(index) = GameVoiceIndex::load_from(&file, print) {
             return index;
         }
-        let index = GameVoiceIndex::read(game);
+        let index = read();
         index.save_to(&file, print);
         index
     }
@@ -636,9 +660,9 @@ impl GameVoiceIndex {
 /// file's own tags, so that it travels with the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VoiceTags {
-    /// The game's words.
+    /// The game's words, or English already.
     pub text: String,
-    /// The personality's number and name.
+    /// Whose voice it is, and its name.
     pub personality: i32,
     pub personality_name: String,
     pub source: Source,
@@ -655,7 +679,7 @@ impl VoiceTags {
             ("TITLE", self.text.clone()),
             ("ARTIST", self.personality_name.clone()),
             ("ALBUM", format!("{} {}", self.source.label(), self.situation)),
-            ("RENKATSU_PERSONALITY", self.personality.to_string()),
+            ("RENKATSU_PERSONALITY", crate::recordings::word(self.personality.into())),
             ("RENKATSU_SOURCE", self.source.label().to_owned()),
             ("RENKATSU_SITUATION", self.situation.clone()),
             ("RENKATSU_ORIGIN", format!("{}|{}", self.bundle, self.clip)),
@@ -671,7 +695,7 @@ impl VoiceTags {
             .map(|(b, c)| (b.to_owned(), c.to_owned()))?;
         Some(VoiceTags {
             text: get("TITLE").unwrap_or_default(),
-            personality: get("RENKATSU_PERSONALITY")?.parse().ok()?,
+            personality: crate::recordings::voice(&get("RENKATSU_PERSONALITY")?)? as i32,
             personality_name: get("ARTIST").unwrap_or_default(),
             source: Source::parse(&get("RENKATSU_SOURCE")?)?,
             situation: get("RENKATSU_SITUATION").unwrap_or_default(),
@@ -702,11 +726,12 @@ impl VoiceTags {
 /// as an Ogg Vorbis file as it is, else decoded into a WAV file. Gives
 /// the bytes and the file's extension.
 pub fn clip_file(game: &Game, line: &Line, tags: &VoiceTags) -> anyhow::Result<(Vec<u8>, &'static str)> {
-    let obj = game
-        .assets
-        .find(&line.bundle, &line.clip, Some(class::AUDIO_CLIP), None)
+    let place = place(game, &line.bundle)?;
+    let assets = &place.game().assets;
+    let obj = assets
+        .find(place.bundle(), &line.clip, Some(class::AUDIO_CLIP), None)
         .ok_or_else(|| anyhow::anyhow!("no audio clip {} in {}", line.clip, line.bundle))?;
-    let (_, bytes) = game.assets.audio_bytes(&obj)?;
+    let (_, bytes) = assets.audio_bytes(&obj)?;
     let owned = tags.to_tags();
     let tags: Vec<(&str, &str)> = owned.iter().map(|(k, v)| (*k, v.as_str())).collect();
     if let Ok(ogg) = rk_audio::ogg::from_fsb(&bytes, &tags) {
@@ -719,9 +744,9 @@ pub fn clip_file(game: &Game, line: &Line, tags: &VoiceTags) -> anyhow::Result<(
 /// How many bytes a line's clip holds in the game, read from its clip's
 /// header; about what its file takes once imported.
 pub fn clip_bytes(game: &Game, line: &Line) -> Option<u64> {
-    let obj = game
-        .assets
-        .find(&line.bundle, &line.clip, Some(class::AUDIO_CLIP), None)?;
+    let place = place(game, &line.bundle).ok()?;
+    let assets = &place.game().assets;
+    let obj = assets.find(place.bundle(), &line.clip, Some(class::AUDIO_CLIP), None)?;
     let clip = rk_unityfs::objects::AudioClip::read(&obj.read().ok()?).ok()?;
     clip.resource.map(|r| r.size)
 }
@@ -852,7 +877,7 @@ mod tests {
             cmd(16, &["[P名]", "「うん」"]),
             cmd(16, &["[H名]", "「ふふ」"]),
         ];
-        let lines = scenario_lines(&commands, "c00", "69");
+        let lines = scenario_lines(&commands, "sound/data/pcm/c00/", "69");
         let got: Vec<(&str, &str, &str)> = lines
             .iter()
             .map(|l| (l.bundle.as_str(), l.clip.as_str(), l.text.as_str()))

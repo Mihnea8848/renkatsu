@@ -225,7 +225,7 @@ fn ac_cloth_alpha(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r7.x = t32.x;
     r7.y = t32.y;
     // 109: sample_indexable(texture2d) r8.xy, r7.xyxx, t1.xyzw, s3
-    let t33 = vec4<f32>(0.0).xy;
+    let t33 = ac_sample(liquid_tex, 13u, r7.xy, vec4<f32>(0.0)).xy;
     r8.x = t33.x;
     r8.y = t33.y;
     // 110: add r8.xz, r8.yyxy, l(-1.00000001e-01, 0.00000000e+00, -1.00000001e-01, 0.00000000e+00)
@@ -351,13 +351,13 @@ fn ac_cloth_alpha(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r7.z = t60.x;
     r7.w = t60.y;
     // 145: sample_indexable(texture2d) r4.w, r7.zyzz, t1.xzwy, s3
-    r4.w = vec4<f32>(0.0).y;
+    r4.w = ac_sample(liquid_tex, 13u, r7.zy, vec4<f32>(0.0)).y;
     // 146: add r4.w, -r8.y, r4.w
     r4.w = (-r8.y) + r4.w;
     // 147: mul r9.x, r3.w, r4.w
     r9.x = r3.w * r4.w;
     // 148: sample_indexable(texture2d) r4.w, r7.xwxx, t1.xzwy, s3
-    r4.w = vec4<f32>(0.0).y;
+    r4.w = ac_sample(liquid_tex, 13u, r7.xw, vec4<f32>(0.0)).y;
     // 149: add r4.w, -r8.y, r4.w
     r4.w = (-r8.y) + r4.w;
     // 150: mul r9.y, r3.w, r4.w
@@ -3719,7 +3719,7 @@ fn ac_cloth_alpha_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r2.x = t9.x;
     r2i.y = bitcast<i32>(t9.y);
     // 76: sample_indexable(texture2d) r3.xy, r2.xyxx, t1.xyzw, s4
-    let t10 = vec4<f32>(0.0).xy;
+    let t10 = ac_sample(liquid_tex, 13u, vec2<f32>(r2.x, bitcast<f32>(r2i.y)), vec4<f32>(0.0)).xy;
     r3i.x = bitcast<i32>(t10.x);
     r3i.y = bitcast<i32>(t10.y);
     // 77: add r3.xz, r3.yyxy, l(-1.00000001e-01, 0.00000000e+00, -1.00000001e-01, 0.00000000e+00)
@@ -4130,10 +4130,10 @@ fn ac_cloth_alpha_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r2.z = t120.x;
     r2.w = t120.y;
     // 187: sample_indexable(texture2d) r0.w, r2.zyzz, t1.xzwy, s4
-    let t121 = vec4<f32>(0.0).y;
+    let t121 = ac_sample(liquid_tex, 13u, vec2<f32>(r2.z, bitcast<f32>(r2i.y)), vec4<f32>(0.0)).y;
     r0i.w = bitcast<i32>(t121);
     // 188: sample_indexable(texture2d) r1.x, r2.xwxx, t1.yxzw, s4
-    let t122 = vec4<f32>(0.0).y;
+    let t122 = ac_sample(liquid_tex, 13u, r2.xw, vec4<f32>(0.0)).y;
     r1i.x = bitcast<i32>(t122);
     // 189: add r1.x, -r3.y, r1.x
     let t123 = (-bitcast<f32>(r3i.y)) + bitcast<f32>(r1i.x);

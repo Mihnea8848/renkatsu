@@ -2067,6 +2067,7 @@ fn set_up_graphics(options: &mut egui_wgpu::WgpuConfiguration, settings: &settin
             let mut device = usual(adapter);
             // Without it every picture takes four to eight times the memory.
             device.required_features |= adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC;
+            device.required_limits.max_sampled_textures_per_shader_stage = rk_render::SAMPLED_TEXTURES;
             device
         });
     }

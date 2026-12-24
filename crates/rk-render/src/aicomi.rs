@@ -503,8 +503,19 @@ fn gag_blend(mat: &MaterialInst) -> Blend {
     }
 }
 
-/// The texture the vertex programs read where the socks press into the leg.
-const VERTEX_TEXTURE: &str = "_Create_dent_texture";
+/// The textures behind the slots: what the vertex programs read where the
+/// socks press into the leg, and how the liquid spreads.
+const BEHIND: [&str; 2] = ["_Create_dent_texture", "_Texture2"];
+
+/// How much of it lies on each part. The second texture shows nothing, and
+/// is left out, while all of them are zero.
+const LIQUID: [&str; 5] = [
+    "_liquidface",
+    "_liquidftop",
+    "_liquidfbot",
+    "_liquidbtop",
+    "_liquidbbot",
+];
 
 /// Render settings and uniform of an AiComi material.
 pub fn desc(mat: &MaterialInst, layout: &Layout) -> MaterialDesc {
@@ -549,15 +560,20 @@ pub fn desc(mat: &MaterialInst, layout: &Layout) -> MaterialDesc {
             textures[i] = Some(t.image.clone());
         }
     }
-    // Its bit is the one behind the slots.
-    let vertex_texture = mat
-        .textures
-        .get(VERTEX_TEXTURE)
-        .filter(|_| !layout.textures.contains(&VERTEX_TEXTURE));
-    if let Some(t) = vertex_texture {
-        bound |= 1 << SLOTS.len();
-        if t.image.repeat {
-            tiled |= 1 << SLOTS.len();
+    // Their bits follow those of the slots.
+    let mut behind = [None, None];
+    let wet = LIQUID.iter().any(|l| mat.floats.get(*l).is_some_and(|v| *v > 0.0));
+    let shown = |(i, name): &(usize, &&str)| (*i == 0 || wet) && !layout.textures.contains(name);
+    for (i, name) in BEHIND.iter().enumerate().filter(shown) {
+        if let Some(t) = mat.textures.get(*name) {
+            bound |= 1 << (SLOTS.len() + i);
+            if t.image.repeat {
+                tiled |= 1 << (SLOTS.len() + i);
+            }
+            if t.image.one_level {
+                flat |= 1 << (SLOTS.len() + i);
+            }
+            behind[i] = Some(t.image.clone());
         }
     }
     uniform.p0 = [bound as f32, tiled as f32, flat as f32, 0.0];
@@ -578,7 +594,7 @@ pub fn desc(mat: &MaterialInst, layout: &Layout) -> MaterialDesc {
         shadow: pass.shadow,
         uniform,
         textures,
-        vertex_texture: vertex_texture.map(|t| t.image.clone()),
+        behind,
     }
 }
 
@@ -627,7 +643,7 @@ mod tests {
     fn the_socks_dent_reaches_the_cloth_and_the_body() {
         let mut mat = MaterialInst::default();
         mat.textures.insert(
-            VERTEX_TEXTURE.into(),
+            BEHIND[0].into(),
             rk_chara::TexSlot {
                 image: Arc::new(Image {
                     name: "dent".into(),
@@ -647,11 +663,40 @@ mod tests {
         let cloth = desc(&mat, shader("AC/cloth", "").unwrap());
         let behind = (1u32 << SLOTS.len()) as f32;
         assert_eq!(cloth.uniform.p0[..2], [behind, behind]);
-        assert!(cloth.vertex_texture.is_some() && cloth.textures.iter().all(Option::is_none));
+        assert!(cloth.behind[0].is_some() && cloth.textures.iter().all(Option::is_none));
         // The body has one, which its pixel program reads as well.
         let body = desc(&mat, shader("AC/skin_body", "").unwrap());
-        assert!(body.vertex_texture.is_none());
+        assert!(body.behind[0].is_none());
         assert_eq!(body.textures.iter().flatten().count(), 1);
+    }
+
+    #[test]
+    fn the_liquids_texture_is_bound_only_where_some_lies() {
+        let mut mat = MaterialInst::default();
+        let slot = rk_chara::TexSlot {
+            image: Arc::new(Image {
+                name: "t_liquid_md".into(),
+                width: 1,
+                height: 1,
+                rgba: vec![255; 4],
+                srgb: false,
+                repeat: true,
+                one_level: false,
+                blocks: None,
+            }),
+            scale: [1.0; 2],
+            offset: [0.0; 2],
+        };
+        mat.textures.insert("_Texture2".into(), slot);
+        for name in ["AC/skin_body", "AC/skin_head", "AC/cloth"] {
+            let layout = shader(name, "").unwrap();
+            mat.floats.insert("_liquidface".into(), 0.0);
+            assert!(desc(&mat, layout).behind[1].is_none(), "{name}");
+            mat.floats.insert("_liquidface".into(), 1.0);
+            let wet = desc(&mat, layout);
+            assert!(wet.behind[1].is_some(), "{name}");
+            assert_eq!(wet.uniform.p0[0], (1u32 << (SLOTS.len() + 1)) as f32);
+        }
     }
 
     #[test]

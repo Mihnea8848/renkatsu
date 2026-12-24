@@ -213,7 +213,7 @@ fn lif_cloth(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r6i.x = bitcast<i32>(t34.x);
     r6i.y = bitcast<i32>(t34.y);
     // 107: sample r7.xyzw, r6.xyxx, t2.xyzw, s4
-    r7 = vec4<f32>(0.0).xyzw;
+    r7 = ac_sample(liquid_tex, 13u, vec2<f32>(bitcast<f32>(r6i.x), bitcast<f32>(r6i.y)), vec4<f32>(0.0)).xyzw;
     // 108: add_sat r5.zw, cb4[20].yyyx, l(0.00000000e+00, 0.00000000e+00, -1.00000000e+00, -1.00000000e+00)
     let t35 = saturate(m.ext[20].yx + vec2<f32>(-1.0, -1.0));
     r5.z = t35.x;
@@ -316,7 +316,7 @@ fn lif_cloth(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r6.z = t59.x;
     r6.w = t59.y;
     // 133: sample r8.xyzw, r6.zyzz, t2.xyzw, s4
-    let t60 = vec4<f32>(0.0).xyzw;
+    let t60 = ac_sample(liquid_tex, 13u, vec2<f32>(r6.z, bitcast<f32>(r6i.y)), vec4<f32>(0.0)).xyzw;
     r8i.x = bitcast<i32>(t60.x);
     r8i.y = bitcast<i32>(t60.y);
     r8.z = t60.z;
@@ -327,7 +327,7 @@ fn lif_cloth(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     let t61 = bitcast<f32>(r2i.w) * r4.w;
     r8i.x = bitcast<i32>(t61);
     // 136: sample r6.xyzw, r6.xwxx, t2.xyzw, s4
-    let t62 = vec4<f32>(0.0).xyzw;
+    let t62 = ac_sample(liquid_tex, 13u, vec2<f32>(bitcast<f32>(r6i.x), r6.w), vec4<f32>(0.0)).xyzw;
     r6i.x = bitcast<i32>(t62.x);
     r6i.y = bitcast<i32>(t62.y);
     r6.z = t62.z;
@@ -2038,7 +2038,7 @@ fn lif_cloth_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r7.x = t74.x;
     r7.y = t74.y;
     // 157: sample r8.xyzw, r7.xyxx, t3.xyzw, s4
-    r8 = vec4<f32>(0.0).xyzw;
+    r8 = ac_sample(liquid_tex, 13u, r7.xy, vec4<f32>(0.0)).xyzw;
     // 158: mul r1.xy, r1.xyxx, r8.y
     let t75 = vec2<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y)) * r8.yy;
     r1i.x = bitcast<i32>(t75.x);
@@ -2103,13 +2103,13 @@ fn lif_cloth_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r7.z = t89.x;
     r7.w = t89.y;
     // 175: sample r1.xyzw, r7.zyzz, t3.xyzw, s4
-    let t90 = vec4<f32>(0.0).xyzw;
+    let t90 = ac_sample(liquid_tex, 13u, r7.zy, vec4<f32>(0.0)).xyzw;
     r1i.x = bitcast<i32>(t90.x);
     r1i.y = bitcast<i32>(t90.y);
     r1.z = t90.z;
     r1.w = t90.w;
     // 176: sample r4.xyzw, r7.xwxx, t3.xyzw, s4
-    r4 = vec4<f32>(0.0).xyzw;
+    r4 = ac_sample(liquid_tex, 13u, r7.xw, vec4<f32>(0.0)).xyzw;
     // 177: add r1.x, -r8.y, r4.y
     let t91 = (-r8.y) + r4.y;
     r1i.x = bitcast<i32>(t91);

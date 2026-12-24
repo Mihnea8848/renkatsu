@@ -36,6 +36,14 @@ The accessories, outfits and built-in characters of both games now have English 
 
 Every character's Profile page is the same, whatever card it came from and for men as for women. Personalities, clubs, traits and likes are one list each, with 14 personalities, 4 clubs, 7 traits and 11 likes new from AiComi's cards. Traits and likes are check boxes that show what the character has; Show all unfolds the whole list in place, with a field for a custom one. Anything can be left empty. A character speaks with the voice of its personality until you choose another; the new personalities have no voice of their own yet. Scenes you saved before open as they were.
 
+### AiComi's voices
+
+With AiComi's folder chosen, its characters speak and breathe with their own voices. Breathing plays by itself in animations and follows the state and the character's experience, by the game's own rules. Any voice breathes in any animation of either game, in groups of up to five.
+
+AiComi's voice lines, about everyday life as well as those of the scenes, are in the window that imports game voices, in English. A personality both games recorded, such as Tomboy, has two voices to choose from, and a character keeps the one of its card.
+
+The Liquid levels in Properties now show on AiComi characters and their clothes.
+
 ### Animations for two, three and more
 
 An animation made for several characters is now known by everyone in it, however many: pairs, threes and AiComi's groups of five. The import window lists each once and copies every part. Dropped on a character, it gives everyone in the scene a part: those snapped together first, then those who are left, and a small list asks only when there is a choice. Their cards become one group, everyone is snapped together, and one undo takes it all back. Characters from Koikatsu and AiComi cards can be together in any mix.

@@ -235,6 +235,32 @@ impl VoiceLibrary {
         library
     }
 
+    /// Adds one of AiComi's voices as a group: its breaths, by what they are
+    /// for and how experienced she is.
+    pub fn add_voice(&mut self, game: &Game, voice: i64) {
+        use crate::aicomi::{voice_lines::label, voices};
+        let group = voice as i32;
+        let name = crate::recordings::name(voice).unwrap_or_default();
+        self.groups.insert(group, name);
+        for shelf in voices::shelves(game, &crate::recordings::folder(voice)) {
+            let category = shelf.mode * 10 + shelf.phase as i32;
+            let name = format!("{} · {}", label(shelf.mode), voices::phase_label(shelf.phase));
+            self.categories.insert((group, category), name);
+            for (number, (text, clip)) in shelf.breaths.into_iter().enumerate() {
+                let number = number as i32;
+                let line = VoiceLine {
+                    group,
+                    category,
+                    number,
+                    text,
+                    bundle: clip.bundle,
+                    clip: clip.name,
+                };
+                self.lines.insert((group, category, number), line);
+            }
+        }
+    }
+
     pub fn line(&self, group: i32, category: i32, number: i32) -> Option<&VoiceLine> {
         self.lines.get(&(group, category, number))
     }

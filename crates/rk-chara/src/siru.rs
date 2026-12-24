@@ -41,8 +41,8 @@ pub const NAMES: [&str; PARTS] = ["Face", "Front top", "Front bottom", "Back top
 /// `ChaControl.customMatFace`: the renderer the face's skin is drawn with.
 pub const FACE: &str = "cf_O_face";
 
-/// `ChaControl.customMatBody`.
-pub const BODY: &str = "o_body_a";
+/// `ChaControl.customMatBody`, in Koikatsu and in AiComi.
+pub const BODY: [&str; 2] = ["o_body_a", "o_body"];
 
 /// The face's level.
 const FACE_LEVEL: &str = "_liquidface";
@@ -64,7 +64,7 @@ pub fn apply(scene: &mut Scene, levels: &Levels) {
         };
         if name == FACE {
             m.set_float(FACE_LEVEL, f32::from(levels[0]));
-        } else if name == BODY {
+        } else if BODY.contains(&name.as_str()) {
             for (property, &level) in BODY_LEVELS.iter().zip(&levels[1..]) {
                 m.set_float(property, f32::from(level));
             }
@@ -101,7 +101,7 @@ pub fn masked(scene: &Scene) -> bool {
     scene
         .renderers
         .iter()
-        .any(|r| r.name == BODY && r.materials.first().is_some_and(|m| m.textures.contains_key(MASK)))
+        .any(|r| BODY.contains(&r.name.as_str()) && r.materials.first().is_some_and(|m| m.textures.contains_key(MASK)))
 }
 
 #[cfg(test)]
@@ -119,7 +119,7 @@ mod tests {
     fn the_face_takes_its_level_and_the_body_the_other_four() {
         let mut scene = Scene::default();
         scene.renderers.push(renderer(FACE));
-        scene.renderers.push(renderer(BODY));
+        scene.renderers.push(renderer(BODY[0]));
         apply(&mut scene, &[2, 1, 0, 2, 1]);
         let face = &scene.renderers[0].materials[0].floats;
         assert_eq!(face.get(FACE_LEVEL), Some(&2.0));
@@ -152,7 +152,7 @@ mod tests {
     #[test]
     fn a_body_without_the_mask_shows_none_of_it() {
         let mut scene = Scene::default();
-        scene.renderers.push(renderer(BODY));
+        scene.renderers.push(renderer(BODY[0]));
         assert!(!masked(&scene));
         let slot = crate::scene::TexSlot {
             image: std::sync::Arc::new(crate::scene::Image {
@@ -170,5 +170,31 @@ mod tests {
         };
         scene.renderers[0].materials[0].textures.insert(MASK.into(), slot);
         assert!(masked(&scene));
+    }
+
+    #[test]
+    fn a_character_of_aicomi_takes_the_levels_on_skin_and_clothes() {
+        let Ok(install) = crate::aicomi::shared() else {
+            return;
+        };
+        let card = install.card("ill_Default_Female").unwrap();
+        let mut chara = crate::aicomi::build(&install, &card, &Default::default()).unwrap();
+        assert!(chara.liquid_mask());
+        chara.set_siru(&[2, 1, 0, 2, 1], true);
+        let level = |r: &RendererInst, name: &str| r.materials.first().and_then(|m| m.floats.get(name).copied());
+        let named = |name: &str| chara.scene.renderers.iter().find(|r| r.name == name).unwrap();
+        assert_eq!(level(named(FACE), FACE_LEVEL), Some(2.0));
+        for name in [FACE, BODY[1]] {
+            assert!(named(name).materials[0].textures.contains_key("_Texture2"), "{name}");
+        }
+        assert_eq!(
+            BODY_LEVELS.map(|l| level(named(BODY[1]), l)),
+            [1.0, 0.0, 2.0, 1.0].map(Some)
+        );
+        let worn = chara.clothes.liquid_renderers();
+        assert!(!worn.is_empty());
+        for &r in &worn {
+            assert_eq!(level(&chara.scene.renderers[r], BODY_LEVELS[2]), Some(2.0));
+        }
     }
 }

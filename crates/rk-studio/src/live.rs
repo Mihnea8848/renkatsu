@@ -5904,7 +5904,8 @@ mod tests {
         cards: &[(String, Vec<u8>)],
         picks: &[crate::animations::Pick],
     ) -> Option<(crate::state::State, Live)> {
-        let config = egui_wgpu::WgpuConfiguration::default();
+        let mut config = egui_wgpu::WgpuConfiguration::default();
+        crate::set_up_graphics(&mut config, &Default::default());
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let render_state = egui_wgpu::RenderState::create(&config, &instance, None, Default::default());
         let Ok(render_state) = pollster::block_on(render_state) else {

@@ -224,7 +224,7 @@ fn ac_cloth_glow_t(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r6.x = t33.x;
     r6.y = t33.y;
     // 109: sample_indexable(texture2d) r7.xy, r6.xyxx, t1.xyzw, s3
-    let t34 = vec4<f32>(0.0).xy;
+    let t34 = ac_sample(liquid_tex, 13u, r6.xy, vec4<f32>(0.0)).xy;
     r7.x = t34.x;
     r7.y = t34.y;
     // 110: add r7.xz, r7.yyxy, l(-1.00000001e-01, 0.00000000e+00, -1.00000001e-01, 0.00000000e+00)
@@ -348,13 +348,13 @@ fn ac_cloth_glow_t(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r6.z = t64.x;
     r6.w = t64.y;
     // 140: sample_indexable(texture2d) r4.w, r6.zyzz, t1.xzwy, s3
-    r4.w = vec4<f32>(0.0).y;
+    r4.w = ac_sample(liquid_tex, 13u, r6.zy, vec4<f32>(0.0)).y;
     // 141: add r4.w, -r7.y, r4.w
     r4.w = (-r7.y) + r4.w;
     // 142: mul r8.x, r3.w, r4.w
     r8.x = bitcast<f32>(r3i.w) * r4.w;
     // 143: sample_indexable(texture2d) r4.w, r6.xwxx, t1.xzwy, s3
-    r4.w = vec4<f32>(0.0).y;
+    r4.w = ac_sample(liquid_tex, 13u, r6.xw, vec4<f32>(0.0)).y;
     // 144: add r4.w, -r7.y, r4.w
     r4.w = (-r7.y) + r4.w;
     // 145: mul r8.y, r3.w, r4.w
@@ -4101,7 +4101,7 @@ fn ac_cloth_glow_t_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r3.x = t65.x;
     r3.y = t65.y;
     // 148: sample_indexable(texture2d) r2.zw, r3.xyxx, t1.zwxy, s4
-    let t66 = vec4<f32>(0.0).xy;
+    let t66 = ac_sample(liquid_tex, 13u, r3.xy, vec4<f32>(0.0)).xy;
     r2i.z = bitcast<i32>(t66.x);
     r2.w = t66.y;
     // 149: add r4.xy, r2.wzww, l(-1.00000001e-01, -1.00000001e-01, 0.00000000e+00, 0.00000000e+00)
@@ -4195,10 +4195,10 @@ fn ac_cloth_glow_t_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r3.z = t89.x;
     r3i.w = bitcast<i32>(t89.y);
     // 173: sample_indexable(texture2d) r0.w, r3.zyzz, t1.xzwy, s4
-    let t90 = vec4<f32>(0.0).y;
+    let t90 = ac_sample(liquid_tex, 13u, r3.zy, vec4<f32>(0.0)).y;
     r0i.w = bitcast<i32>(t90);
     // 174: sample_indexable(texture2d) r1.x, r3.xwxx, t1.yxzw, s4
-    r1.x = vec4<f32>(0.0).y;
+    r1.x = ac_sample(liquid_tex, 13u, vec2<f32>(r3.x, bitcast<f32>(r3i.w)), vec4<f32>(0.0)).y;
     // 175: add r1.x, -r2.w, r1.x
     r1.x = (-r2.w) + r1.x;
     // 176: add r0.w, -r2.w, r0.w

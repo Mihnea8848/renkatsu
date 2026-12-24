@@ -16,6 +16,8 @@
 //! `GlobalMethod.LoadAllListText` joins every bundle's copy of a table.
 
 use crate::better_penetration::Mode;
+use crate::recordings::Set;
+use crate::stand_in::{self, Known};
 use rk_vfs::Game;
 use std::collections::{HashMap, HashSet};
 
@@ -193,12 +195,9 @@ pub struct Half {
     pub position: (i32, i32),
     /// The position's sound effect list (`fileSe`), empty for none.
     pub sounds: String,
-    /// The id the game's voice and breath lists know the position by: its
-    /// own, or for a position AnimationLoader adds, its donor's.
-    pub listed: i32,
-    /// The voice kinds of its first and second female (`numMainVoiceID`,
-    /// `numSubVoiceID`), -1 for none.
-    pub voices: (i32, i32),
+    /// The position as each set of voices knows it.
+    pub koikatsu: Known,
+    pub aicomi: Known,
     /// Its look-at file aims the shaft at her mouth in some state.
     pub oral: bool,
     /// For a licking position (`licks`), the states (lowercase) whose
@@ -209,6 +208,13 @@ pub struct Half {
 }
 
 impl Half {
+    pub fn known_to(&self, set: Set) -> Known {
+        match set {
+            Set::Koikatsu => self.koikatsu,
+            Set::Aicomi => self.aicomi,
+        }
+    }
+
     /// Whether her half licks the shaft in `state`.
     pub fn licks_in(&self, state: &str) -> bool {
         self.female && self.lick_states.iter().any(|s| s.eq_ignore_ascii_case(state))
@@ -335,21 +341,22 @@ impl Halves {
                 "" => String::new(),
                 name => format!("{}{name}", crate::aicomi::animations::PREFIX),
             };
-            // The voice lists are Koikatsu's, which know it by their first
-            // position of the same kind.
-            let alike = |h: &&Half| {
-                let kind = (h.position.0, h.oral, h.lick_states.is_empty());
-                h.position.1 >= 0 && kind == (cast.mode, oral, lick_states.is_empty())
+            let mut koikatsu = stand_in::in_koikatsu(listing.mode, listing.kind, listing.voice);
+            let like = (koikatsu.mode, koikatsu.id);
+            if let Some(half) = self.halves.values().find(|h| h.position == like) {
+                koikatsu.voices = half.koikatsu.voices;
+            }
+            let aicomi = Known {
+                own: true,
+                ..Known::like(listing.mode, listing.id)
             };
-            let like = self.halves.values().filter(alike).min_by_key(|h| h.position.1);
-            let (listed, voices) = like.map_or((-1, (-1, -1)), |h| (h.listed, h.voices));
             for part in &cast.parts {
                 let half = || Half {
                     female: part.female,
                     position: (cast.mode, AICOMI_IDS + listing.id),
                     sounds: sounds.clone(),
-                    listed,
-                    voices,
+                    koikatsu,
+                    aicomi,
                     oral,
                     lick_states: lick_states.clone(),
                 };
@@ -367,6 +374,16 @@ impl Halves {
         let cast = self.cast(controller)?;
         let of_sex = |c: &&String| cast.parts.iter().any(|p| p.controller == **c && p.female == female);
         cast.counted.iter().filter(of_sex).nth(n).map(String::as_str)
+    }
+
+    /// Which of a position's females `controller` is, from 0, as the games'
+    /// lists count them; none for one that is alone.
+    pub fn female_number(&self, controller: &str) -> Option<usize> {
+        let is = |n: &usize| {
+            let nth = self.counted_of(controller, true, *n);
+            nth.is_some_and(|c| c.eq_ignore_ascii_case(controller))
+        };
+        (0..4).find(is)
     }
 
     /// Notes who takes part in a position; one with a single part has
@@ -492,8 +509,13 @@ impl Halves {
                     female: is_female,
                     position,
                     sounds: row.sounds.clone(),
-                    listed,
-                    voices: row.voices,
+                    koikatsu: Known {
+                        mode: position.0,
+                        id: listed,
+                        voices: row.voices,
+                        own: true,
+                    },
+                    aicomi: stand_in::in_aicomi((position.0, listed), row.oral),
                     oral: row.oral,
                     lick_states: row.lick_states.clone(),
                 };
@@ -840,8 +862,8 @@ mod tests {
         let added = halves.of("khs_f_n98").unwrap();
         assert_eq!(added.sounds, "se_khs_n01");
         // The lists know it by its donor's id; the game's by their own.
-        assert_eq!((added.listed, her.listed), (1, 0));
-        assert_eq!((her.voices, added.voices), ((1, 0), (-1, -1)));
+        assert_eq!((added.koikatsu.id, her.koikatsu.id), (1, 0));
+        assert_eq!((her.koikatsu.voices, added.koikatsu.voices), ((1, 0), (-1, -1)));
         assert_eq!(halves.of("khs_m_n98").unwrap().position, added.position);
         assert_eq!(halves.of("khs_m_00").unwrap().sounds, "se_khs_n00");
         assert!(halves.of("mixamo").is_none());
@@ -1005,7 +1027,10 @@ mod tests {
         );
         // Its breathing is that of a Koikatsu position of the same kind.
         let (hers, like) = (halves.of("hou_f_00").unwrap(), halves.of("khh_f_07").unwrap());
-        assert!(hers.listed >= 0 && hers.oral && like.oral, "{hers:?}");
+        assert!(
+            hers.aicomi.own && !hers.koikatsu.own && hers.oral && like.oral,
+            "{hers:?}"
+        );
         assert_eq!(halves.counted_of("3p_m2f_f_00", false, 1), Some("3p_m2f_m2_00"));
         assert_eq!(halves.counted_of("3p_m2f_m2_00", true, 0), Some("3p_m2f_f_00"));
     }

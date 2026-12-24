@@ -221,8 +221,9 @@ pub struct MaterialDesc {
     pub shadow: ShadowPass,
     pub uniform: MaterialUniform,
     pub textures: [Option<Arc<Image>>; SLOTS.len()],
-    /// The texture that only the vertex program reads.
-    pub vertex_texture: Option<Arc<Image>>,
+    /// Those with a place of their own behind the slots: what only the
+    /// vertex program reads, and how the liquid spreads.
+    pub behind: [Option<Arc<Image>>; 2],
 }
 
 /// Material kind from a Unity shader name such as `Shader Forge/main_skin`.
@@ -825,7 +826,7 @@ impl MaterialDesc {
             shadow: state.shadow,
             uniform,
             textures,
-            vertex_texture: None,
+            behind: [None, None],
         }
     }
 }

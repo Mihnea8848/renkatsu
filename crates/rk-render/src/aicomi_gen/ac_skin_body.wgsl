@@ -1443,7 +1443,7 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r19i.x = bitcast<i32>(t278.x);
     r19i.y = bitcast<i32>(t278.y);
     // 486: sample_indexable(texture2d) r17.yz, r19.xyxx, t8.zxyw, s9
-    let t279 = vec4<f32>(0.0).xy;
+    let t279 = ac_sample(liquid_tex, 13u, vec2<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.y)), vec4<f32>(0.0)).xy;
     r17i.y = bitcast<i32>(t279.x);
     r17i.z = bitcast<i32>(t279.y);
     // 487: add r17.yw, r17.zzzy, l(0.00000000e+00, -1.00000001e-01, 0.00000000e+00, -1.00000001e-01)
@@ -1587,7 +1587,7 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r19i.z = bitcast<i32>(t314.x);
     r19i.w = bitcast<i32>(t314.y);
     // 523: sample_indexable(texture2d) r7.w, r19.zyzz, t8.xzwy, s9
-    let t315 = vec4<f32>(0.0).y;
+    let t315 = ac_sample(liquid_tex, 13u, vec2<f32>(bitcast<f32>(r19i.z), bitcast<f32>(r19i.y)), vec4<f32>(0.0)).y;
     r7i.w = bitcast<i32>(t315);
     // 524: add r7.w, -r17.z, r7.w
     let t316 = (-bitcast<f32>(r17i.z)) + bitcast<f32>(r7i.w);
@@ -1595,7 +1595,7 @@ fn ac_skin_body(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     // 525: mul r20.z, r0.z, r7.w
     r20.z = bitcast<f32>(r0i.z) * bitcast<f32>(r7i.w);
     // 526: sample_indexable(texture2d) r7.w, r19.xwxx, t8.xzwy, s9
-    let t317 = vec4<f32>(0.0).y;
+    let t317 = ac_sample(liquid_tex, 13u, vec2<f32>(bitcast<f32>(r19i.x), bitcast<f32>(r19i.w)), vec4<f32>(0.0)).y;
     r7i.w = bitcast<i32>(t317);
     // 527: add r7.w, -r17.z, r7.w
     let t318 = (-bitcast<f32>(r17i.z)) + bitcast<f32>(r7i.w);
@@ -5737,7 +5737,7 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r18.x = t272.x;
     r18.y = t272.y;
     // 481: sample_indexable(texture2d) r17.zw, r18.xyxx, t8.zwxy, s9
-    let t273 = vec4<f32>(0.0).xy;
+    let t273 = ac_sample(liquid_tex, 13u, r18.xy, vec4<f32>(0.0)).xy;
     r17i.z = bitcast<i32>(t273.x);
     r17i.w = bitcast<i32>(t273.y);
     // 482: add r19.xy, r17.wzww, l(-1.00000001e-01, -1.00000001e-01, 0.00000000e+00, 0.00000000e+00)
@@ -5881,13 +5881,13 @@ fn ac_skin_body_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r18.z = t308.x;
     r18.w = t308.y;
     // 518: sample_indexable(texture2d) r7.w, r18.zyzz, t8.xzwy, s9
-    r7.w = vec4<f32>(0.0).y;
+    r7.w = ac_sample(liquid_tex, 13u, r18.zy, vec4<f32>(0.0)).y;
     // 519: add r7.w, -r17.w, r7.w
     r7.w = (-bitcast<f32>(r17i.w)) + r7.w;
     // 520: mul r19.z, r0.z, r7.w
     r19.z = bitcast<f32>(r0i.z) * r7.w;
     // 521: sample_indexable(texture2d) r7.w, r18.xwxx, t8.xzwy, s9
-    r7.w = vec4<f32>(0.0).y;
+    r7.w = ac_sample(liquid_tex, 13u, r18.xw, vec4<f32>(0.0)).y;
     // 522: add r7.w, -r17.w, r7.w
     r7.w = (-bitcast<f32>(r17i.w)) + r7.w;
     // 523: mul r19.w, r0.z, r7.w

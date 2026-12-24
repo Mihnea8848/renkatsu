@@ -106,6 +106,8 @@ impl Head {
 #[derive(Debug, Clone)]
 pub(crate) struct Played {
     pub half: Half,
+    /// Which of the position's females it is, from 0.
+    pub which: usize,
     /// The animator state of the card's clip.
     pub state: String,
     /// The card's number, and which pass of its clip shows.
@@ -303,6 +305,7 @@ pub fn tick(st: &mut State) {
             let point = live.card_point(id, shown.card, shown.seconds);
             let now = Played {
                 half: half.clone(),
+                which: halves.female_number(&controller).unwrap_or_default(),
                 state,
                 card: shown.card.id,
                 pass: point.map_or(0, |(_, normalized)| normalized.floor() as i32),
@@ -353,14 +356,7 @@ pub fn tick(st: &mut State) {
         let root = |id: ObjectId| live.bone_position(id, None).unwrap_or_default();
         // Of several females in one place the position's first sounds for
         // them all.
-        let number = |s: &Sounding| {
-            let is = |n: &usize| {
-                halves
-                    .counted_of(&s.controller, true, *n)
-                    .is_some_and(|c| c.eq_ignore_ascii_case(&s.controller))
-            };
-            (0..4).find(is)
-        };
+        let number = |s: &Sounding| halves.female_number(&s.controller);
         let leads = |o: &Sounding, s: &Sounding| {
             number(o).zip(number(s)).is_some_and(|(o, s)| o < s) && root(o.id).distance(root(s.id)) < 0.5
         };

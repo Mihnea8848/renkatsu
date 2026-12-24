@@ -458,6 +458,7 @@ pub fn render(a: &crate::render::Args) -> Result<()> {
     if let (Some(spec), Some(rig)) = (a.face, &chara.face) {
         rig.show(&mut chara.scene, Some(&spec.parse()?));
     }
+    a.wet(&mut chara)?;
     let draws = chara.scene.pose();
     let (min, max) = bounds(&draws);
     let mut camera = Camera::frame(min, max, a.width as f32 / a.height as f32, a.yaw);

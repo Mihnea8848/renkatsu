@@ -186,7 +186,7 @@ fn items(st: &mut State, tab: Tab) -> Vec<Item> {
                     let personality = personality_of(s.category);
                     let category = match personality {
                         // The voice loops of each personality, by its name.
-                        Some(p) => rk_chara::profile::recorded(p).unwrap_or_default().to_owned(),
+                        Some(p) => rk_chara::recordings::name(p).unwrap_or_default(),
                         None => library.categories.get(&s.category).cloned().unwrap_or_default(),
                     };
                     Item {
@@ -1245,8 +1245,8 @@ mod tests {
         assert_eq!(personality_of(40), None);
         assert_eq!(personality_of(-1), None);
         assert_eq!(personality_of(80), None);
-        assert_eq!(rk_chara::profile::recorded(38), Some("Meticulous"));
-        assert_eq!(rk_chara::profile::recorded(39), None);
+        assert_eq!(rk_chara::recordings::name(38).as_deref(), Some("Meticulous"));
+        assert_eq!(rk_chara::recordings::name(39), None);
     }
 
     fn item(looping: bool) -> Item {

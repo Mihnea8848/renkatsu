@@ -1923,6 +1923,7 @@ impl State {
                     self.log
                         .info(format!("AiComi cards are read from {} now", path.display()));
                     rk_chara::aicomi::forget_shared();
+                    self.voices.heard.clear();
                     if let Some(selector) = &mut self.selector {
                         selector.aicomi = Some(path);
                         selector.problem = None;

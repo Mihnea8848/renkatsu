@@ -2065,29 +2065,25 @@ fn voice_section(
     }
     // The voice's personality: her own until one is chosen. There may be
     // no recordings of hers, and there are none of a man.
-    if let Some(library) = crate::voices::library(st).filter(|l| !l.is_empty()) {
-        let groups: Vec<(i32, String)> = library
-            .groups
-            .iter()
-            .filter(|(g, _)| library.categories(**g).next().is_some())
-            .map(|(g, n)| (*g, crate::voices::group_name(*g, n)))
-            .collect();
+    let library = crate::voices::library(st).unwrap_or_default();
+    let voices = crate::voices::choices(st, &library);
+    if !voices.is_empty() {
         let own = match crate::voices::own_voice(st, id) {
             Some(_) => "Same as personality",
             None => words::NOT_SET,
         };
         row(ui, k, "Personality", None, |ui, rect| {
             let names: Vec<&str> = std::iter::once(own)
-                .chain(groups.iter().map(|(_, n)| n.as_str()))
+                .chain(voices.iter().map(|(_, n)| n.as_str()))
                 .collect();
             let at = settings.personality.map_or(0, |p| {
-                let group = groups.iter().position(|(g, _)| i64::from(*g) == p);
-                group.map_or(usize::MAX, |g| g + 1)
+                let at = voices.iter().position(|(v, _)| *v == p);
+                at.map_or(usize::MAX, |v| v + 1)
             });
             let mut chosen = at;
             widgets::combo(ui, k, rect, ui_id.with("group"), &mut chosen, &names);
             if chosen != at {
-                settings.personality = chosen.checked_sub(1).map(|g| i64::from(groups[g].0));
+                settings.personality = chosen.checked_sub(1).map(|v| voices[v].0);
                 st.voices.browse.remove(&id);
             }
         });

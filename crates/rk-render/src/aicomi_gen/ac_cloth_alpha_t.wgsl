@@ -231,7 +231,7 @@ fn ac_cloth_alpha_t(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r7.x = t33.x;
     r7.y = t33.y;
     // 111: sample_indexable(texture2d) r8.xy, r7.xyxx, t1.xyzw, s3
-    let t34 = vec4<f32>(0.0).xy;
+    let t34 = ac_sample(liquid_tex, 13u, r7.xy, vec4<f32>(0.0)).xy;
     r8.x = t34.x;
     r8.y = t34.y;
     // 112: add r8.xz, r8.yyxy, l(-1.00000001e-01, 0.00000000e+00, -1.00000001e-01, 0.00000000e+00)
@@ -357,14 +357,14 @@ fn ac_cloth_alpha_t(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r7.z = t61.x;
     r7.w = t61.y;
     // 147: sample_indexable(texture2d) r4.w, r7.zyzz, t1.xzwy, s3
-    r4.w = vec4<f32>(0.0).y;
+    r4.w = ac_sample(liquid_tex, 13u, r7.zy, vec4<f32>(0.0)).y;
     // 148: add r4.w, -r8.y, r4.w
     r4.w = (-r8.y) + r4.w;
     // 149: mul r9.x, r3.w, r4.w
     let t62 = r3.w * r4.w;
     r9i.x = bitcast<i32>(t62);
     // 150: sample_indexable(texture2d) r4.w, r7.xwxx, t1.xzwy, s3
-    r4.w = vec4<f32>(0.0).y;
+    r4.w = ac_sample(liquid_tex, 13u, r7.xw, vec4<f32>(0.0)).y;
     // 151: add r4.w, -r8.y, r4.w
     r4.w = (-r8.y) + r4.w;
     // 152: mul r9.y, r3.w, r4.w
@@ -3705,7 +3705,7 @@ fn ac_cloth_alpha_t_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r2.x = t9.x;
     r2.y = t9.y;
     // 76: sample_indexable(texture2d) r3.xy, r2.xyxx, t1.xyzw, s4
-    let t10 = vec4<f32>(0.0).xy;
+    let t10 = ac_sample(liquid_tex, 13u, r2.xy, vec4<f32>(0.0)).xy;
     r3i.x = bitcast<i32>(t10.x);
     r3i.y = bitcast<i32>(t10.y);
     // 77: add r3.xz, r3.yyxy, l(-1.00000001e-01, 0.00000000e+00, -1.00000001e-01, 0.00000000e+00)
@@ -4115,10 +4115,10 @@ fn ac_cloth_alpha_t_line(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r2i.z = bitcast<i32>(t119.x);
     r2.w = t119.y;
     // 187: sample_indexable(texture2d) r0.w, r2.zyzz, t1.xzwy, s4
-    let t120 = vec4<f32>(0.0).y;
+    let t120 = ac_sample(liquid_tex, 13u, vec2<f32>(bitcast<f32>(r2i.z), r2.y), vec4<f32>(0.0)).y;
     r0i.w = bitcast<i32>(t120);
     // 188: sample_indexable(texture2d) r1.x, r2.xwxx, t1.yxzw, s4
-    let t121 = vec4<f32>(0.0).y;
+    let t121 = ac_sample(liquid_tex, 13u, r2.xw, vec4<f32>(0.0)).y;
     r1i.x = bitcast<i32>(t121);
     // 189: add r1.x, -r3.y, r1.x
     let t122 = (-bitcast<f32>(r3i.y)) + bitcast<f32>(r1i.x);

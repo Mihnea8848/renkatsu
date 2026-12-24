@@ -93,6 +93,18 @@ pub struct Args<'a> {
 }
 
 impl Args<'_> {
+    /// Lays the liquid asked for on the character.
+    pub(crate) fn wet(&self, chara: &mut rk_chara::Character) -> Result<()> {
+        let Some(spec) = self.liquid else { return Ok(()) };
+        let levels = parse_liquid(spec)?;
+        chara.set_siru(&levels, !self.dry_clothes);
+        println!("liquid levels {levels:?}");
+        if !chara.liquid_mask() {
+            println!("this body carries no liquid mask, so none of it shows");
+        }
+        Ok(())
+    }
+
     /// The character's light and the lamps as asked for.
     pub(crate) fn lit(&self) -> Result<Environment> {
         let defaults = Environment::default();
@@ -391,14 +403,7 @@ pub fn render(a: Args) -> Result<()> {
         chara.set_clothes(&states);
         println!("clothes states {states:?}");
     }
-    if let Some(spec) = a.liquid {
-        let levels = parse_liquid(spec)?;
-        chara.set_siru(&levels, !a.dry_clothes);
-        println!("liquid levels {levels:?}");
-        if !chara.liquid_mask() {
-            println!("this body carries no liquid mask, so none of it shows");
-        }
-    }
+    a.wet(&mut chara)?;
     let read = |spec: &str, chara: &rk_chara::Character| listed(&game, spec, chara);
     // What plays on after the picture's first pose, and from where.
     let mut playing = None;

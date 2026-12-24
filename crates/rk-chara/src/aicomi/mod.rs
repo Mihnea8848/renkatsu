@@ -32,6 +32,8 @@ pub mod shape;
 pub(crate) mod sounds;
 mod spots;
 pub mod ties;
+pub(crate) mod voice_lines;
+pub mod voices;
 mod wear;
 mod woven;
 

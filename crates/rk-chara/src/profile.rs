@@ -212,21 +212,6 @@ fn sort(list: &[Entry], has: &mut [String]) {
     has.sort_by_key(|w| list.iter().position(|(l, _)| l == w).unwrap_or(list.len()));
 }
 
-/// The number of the recordings a personality speaks with; none for one
-/// nothing was recorded for.
-pub fn recordings(personality: &str) -> Option<i64> {
-    let place = PERSONALITIES[..koikatsu::PERSONALITIES]
-        .iter()
-        .position(|(w, _)| *w == personality);
-    place.map(|p| p as i64).or_else(|| personality.parse().ok())
-}
-
-/// The name of the personality recordings of a number are of.
-pub fn recorded(number: i64) -> Option<&'static str> {
-    let place = usize::try_from(number).ok()?;
-    PERSONALITIES[..koikatsu::PERSONALITIES].get(place).map(|(_, n)| *n)
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(from = "Stored")]
 pub struct Profile {
@@ -239,6 +224,10 @@ pub struct Profile {
     /// A word of [`PERSONALITIES`].
     #[serde(skip_serializing_if = "String::is_empty")]
     pub personality: String,
+    /// Which voice of the personality's, when it is not the first
+    /// ([`crate::recordings::word`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub voice: String,
     /// Voice pitch, 0 to 100.
     pub pitch: f32,
     /// 1 to 12, or 0 when not set.
@@ -287,6 +276,7 @@ impl Default for Profile {
             nickname: String::new(),
             male: false,
             personality: String::new(),
+            voice: String::new(),
             pitch: 50.0,
             birth_month: 0,
             birth_day: 0,
@@ -307,6 +297,9 @@ impl Profile {
     /// This profile, as saved in a scene, for the character of a card.
     pub fn of(mut self, card: &Profile) -> Profile {
         self.male = card.male;
+        if self.voice.is_empty() {
+            self.voice.clone_from(&card.voice);
+        }
         if std::mem::take(&mut self.numbered) && self.male {
             // Number 0 of each.
             if self.personality == PERSONALITIES[0].0 {
@@ -339,6 +332,7 @@ struct Stored {
     first_name: String,
     nickname: String,
     personality: Word,
+    voice: String,
     pitch: f32,
     birth_month: i64,
     birth_day: i64,
@@ -384,6 +378,7 @@ impl Default for Stored {
             first_name: String::new(),
             nickname: String::new(),
             personality: Word::default(),
+            voice: String::new(),
             pitch: 50.0,
             birth_month: 0,
             birth_day: 0,
@@ -424,6 +419,7 @@ impl From<Stored> for Profile {
             nickname: s.nickname,
             male: false,
             personality: word(s.personality, koikatsu::personality),
+            voice: s.voice,
             pitch: s.pitch,
             birth_month: s.birth_month,
             birth_day: s.birth_day,
@@ -485,19 +481,6 @@ mod tests {
         assert_eq!(has, before);
         set(&TRAITS, &mut has, "lazy", true);
         assert_eq!(has, before);
-    }
-
-    #[test]
-    fn only_recorded_personalities_have_recordings() {
-        assert_eq!(recordings("sexy"), Some(0));
-        assert_eq!(recordings("meticulous"), Some(38));
-        assert_eq!(recordings("45"), Some(45));
-        assert_eq!(recordings("tsundere"), None);
-        assert_eq!(recordings(""), None);
-        assert_eq!(
-            (recorded(38), recorded(39), recorded(-1)),
-            (Some("Meticulous"), None, None)
-        );
     }
 
     #[test]

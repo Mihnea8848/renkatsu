@@ -441,7 +441,11 @@ pub struct VoiceSettings {
     pub experience: rk_chara::breath::Experience,
     /// The personality whose lines the line picker lists and whose
     /// breaths she breathes; none for her own.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        with = "rk_chara::recordings::saved",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub personality: Option<i64>,
     /// Her animation's sounds are muted, from the Sound row's menu.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

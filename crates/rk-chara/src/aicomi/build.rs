@@ -257,6 +257,8 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                     }
                     let slot = slot as u8;
                     let read = materials::Garment::read(slot, row.clone(), &game.assets, &garment);
+                    // `HumanCloth.UpdateSiru`, on every kind.
+                    rig.add_liquid(usize::from(slot), read.made.iter().flatten().copied());
                     items.clothes.push(read);
                     strands.read(&scene, &game.assets, &garment, Belongs::Clothes, Some(&all));
                     strands.hold(usize::from(slot), row.int(key::NO_SHAKE).unwrap_or(0));
