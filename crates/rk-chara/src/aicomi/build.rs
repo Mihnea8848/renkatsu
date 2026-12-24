@@ -322,6 +322,8 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
         card.coordinates.get(outfit),
         &items,
     );
+    // Many garments are stored with liquid on them.
+    crate::siru::dress(&mut scene, &[0; crate::siru::PARTS], &rig.liquid_renderers());
     hide_unshown(&mut scene, male);
     // Every piece starts fully on, as Koikatsu's do.
     let dressed = [crate::clothes_state::ON; crate::clothes_state::KINDS];

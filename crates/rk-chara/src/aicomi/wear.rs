@@ -296,4 +296,27 @@ mod tests {
         c.set_clothes(&[states::ON; states::KINDS]);
         assert_eq!(seen(&c), dressed);
     }
+
+    /// Every garment is clean as it is put on, whatever its file says.
+    #[test]
+    fn garments_are_put_on_clean() {
+        let Ok(install) = super::super::shared() else { return };
+        let folder = super::super::default_dir().join("DefaultData/0/chara/female");
+        for card in ["AC_F_005", "AC_F_022"] {
+            let Ok(file) = std::fs::read(folder.join(card).with_extension("png")) else {
+                return;
+            };
+            let card = rk_card::aicomi::AicomiCard::parse(&file).unwrap();
+            let options = super::super::Options {
+                outfit: Some(1),
+                ..Default::default()
+            };
+            let c = super::super::build(&install, &card, &options).unwrap();
+            for r in &c.scene.renderers {
+                let mut levels = r.materials.iter().flat_map(|m| &m.floats);
+                let left = levels.find(|(name, level)| name.starts_with("_liquid") && **level != 0.0);
+                assert_eq!(left, None, "{}", r.name);
+            }
+        }
+    }
 }
