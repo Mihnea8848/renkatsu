@@ -16,7 +16,7 @@ Koikatsu's poses and animations play on AiComi characters, arms and fingers incl
 
 AiComi's own poses and animations are in the import window too, with English names: the maker's poses, everyday life, talking and the scenes. They play on AiComi characters as in the game, and on Koikatsu characters as well, so both kinds can share any pose.
 
-While a scene plays, their hair, hair ribbons and body move by AiComi's own physics, at the same speed at any frame rate. The body sliders for softness and weight count, clothes that hold the body still in the game do so here, and the switches in the Play menu work on them too. Their skirts keep the shape they settle in for now.
+While a scene plays, their hair, hair ribbons, skirts and body move by AiComi's own physics, at the same speed at any frame rate. The body sliders for softness and weight count, clothes that hold the body still in the game do so here, and the switches in the Play menu work on them too.
 
 Their clothes and accessories work like every other character's: each piece can be on, half off or off in Properties, accessories can be shown and hidden one by one, and one that belongs to a piece of clothing, such as a tie, goes with it. The outfits carry their own names: Formal, Casual, Swimsuit and Festival.
 

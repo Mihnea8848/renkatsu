@@ -34,6 +34,7 @@
 //! (`settle_lengths`).
 
 use super::bone_spring::{Chest, Part, Spring};
+use super::colliders::{Collider, Pass, Shape};
 use super::follow::{Follow, Frame, Motion};
 use super::limits::{Outside, Within};
 use super::woven::Woven;
@@ -153,24 +154,20 @@ pub struct Strands {
     /// `NoShake` of the garment in each slot: 1 holds the breasts still and
     /// 2 the hips, while it is fully on.
     holds: Vec<(usize, i32)>,
+    skirts_lent: bool,
 }
 
 struct Chain {
     rules: Rules,
     belongs: Belongs,
+    /// One of the skirt strips every garment shares.
+    skirt: bool,
     follow: Follow,
     bones: Vec<usize>,
     prefab: Vec<Trs>,
     /// Where they came to rest last.
     settled: Vec<Trs>,
     motion: Option<Motion>,
-}
-
-impl Chain {
-    /// Skirts keep the shape they settled in.
-    fn moves(&self, still: &[Belongs]) -> bool {
-        self.belongs != Belongs::Clothes && !still.contains(&self.belongs)
-    }
 }
 
 impl Strands {
@@ -194,6 +191,7 @@ impl Strands {
             springs: springs.collect(),
             colliders: Collider::read_all(scene, body, male),
             holds: Vec::new(),
+            skirts_lent: false,
         }
     }
 
@@ -229,6 +227,7 @@ impl Strands {
                 let params = obj.get("clothParams")?;
                 let target = params.get("influenceTarget").and_then(own).unwrap_or(*node);
                 Some(Chain {
+                    skirt: bones.iter().any(|&b| scene.nodes[b].name.starts_with("cf_j_sk_")),
                     rules: Rules::read(&obj, &data, bones.len())?,
                     belongs,
                     follow: Follow::read(params, &data, target)?,
@@ -239,6 +238,17 @@ impl Strands {
                 })
             };
             self.chains.extend(chain());
+        }
+    }
+
+    /// Leaves the skirts to another physics, which finds them in the pose
+    /// the animation gives them, or takes them back from where it left them.
+    pub fn lend_skirts(&mut self, lent: bool) {
+        if self.skirts_lent != lent {
+            self.skirts_lent = lent;
+            for c in self.chains.iter_mut().filter(|c| c.skirt) {
+                c.motion = None;
+            }
         }
     }
 
@@ -264,11 +274,12 @@ impl Strands {
         }
     }
 
-    /// `release` for a frame of a playing scene: the kinds in `still` and the
-    /// skirts go to the shape they settled in.
+    /// `release` for a frame of a playing scene: the kinds in `still` go to
+    /// the shape they settled in.
     pub fn begin(&self, scene: &mut Scene, still: &[Belongs]) {
         for c in &self.chains {
-            let locals = if c.moves(still) { &c.prefab } else { &c.settled };
+            let held = still.contains(&c.belongs) && !(c.skirt && self.skirts_lent);
+            let locals = if held { &c.settled } else { &c.prefab };
             place_all(scene, &c.bones, locals);
         }
         for s in &self.springs {
@@ -281,7 +292,8 @@ impl Strands {
     pub fn settle(&mut self, scene: &mut Scene, clothes: &States) {
         let shapes = self.shapes(scene);
         let mut places = Vec::new();
-        for c in &mut self.chains {
+        let lent = self.skirts_lent;
+        for c in self.chains.iter_mut().filter(|c| !(c.skirt && lent)) {
             let (base, ratio) = (base_of(scene, &c.bones), c.follow.ratio(scene));
             let rest = c.rules.rest(&base, ratio, &shapes);
             places.extend(c.bones.iter().copied().zip(c.rules.turned(&base, &rest)));
@@ -309,11 +321,9 @@ impl Strands {
     pub fn run(&mut self, scene: &mut Scene, clothes: &States, still: &[Belongs], dt: f32) {
         let shapes = self.shapes(scene);
         let mut places = Vec::new();
-        for c in &mut self.chains {
-            if c.belongs == Belongs::Clothes {
-                continue;
-            }
-            if !c.moves(still) {
+        let lent = self.skirts_lent;
+        for c in self.chains.iter_mut().filter(|c| !(c.skirt && lent)) {
+            if still.contains(&c.belongs) {
                 let held = base_of(scene, &c.bones).iter().map(|b| b.pos).collect();
                 c.motion = Some(Motion::at_rest(held, place_of(scene, c.follow.node)));
                 continue;
@@ -417,6 +427,8 @@ fn put(scene: &mut Scene, mut places: Vec<(usize, Place)>) {
     }
 }
 
+/// Of the way a touched collider takes a bone this much gives no speed.
+const EXTRUDED_STILL: f32 = 0.75;
 /// `SelectionData.Move`: a bone the physics moves.
 const MOVE: i64 = 1;
 /// A value that changes from the root to the tip (`BezierParam`, as
@@ -682,8 +694,17 @@ impl Rules {
 
     /// Where the bones stop.
     fn rest(&self, base: &[Place], ratio: f32, shapes: &[Shape]) -> Vec<Vec3> {
-        let shapes: Vec<Shape> = shapes.iter().map(|s| s.from(base[0].pos)).collect();
-        until_still(base, |base, m| self.step(base, ratio, &shapes, m))
+        let passes: Vec<Pass> = shapes
+            .iter()
+            .map(|s| {
+                let near = Place {
+                    pos: s.at.pos - base[0].pos,
+                    rot: s.at.rot,
+                };
+                s.pass(&near, &near)
+            })
+            .collect();
+        until_still(base, |base, m| self.step(base, ratio, &passes, m))
     }
 
     /// Moves the bones on by one frame and gives where they show.
@@ -700,18 +721,23 @@ impl Rules {
     ) -> Vec<Vec3> {
         let motion = motion.get_or_insert_with(|| Motion::at_rest(base.iter().map(|b| b.pos).collect(), target));
         let frame: Frame = motion.begin(follow, target, ratio, base, &self.depth, dt);
-        let start = motion.now.clone();
+        if motion.limbs.len() != shapes.len() {
+            motion.limbs = shapes.iter().map(|s| s.at).collect();
+        }
+        let (start, limbs) = (motion.now.clone(), motion.limbs.clone());
         for step in 0..frame.steps {
             motion.lead(&frame, step, &start, base, &self.moves);
-            self.step(base, ratio, shapes, motion);
+            let passes = motion.lead_limbs(&frame, step, &limbs, shapes);
+            self.step(base, ratio, &passes, motion);
         }
         motion.show(&frame, base, &self.moves)
     }
 
     /// One step of the game's; gives how far the furthest bone went. Those
     /// that follow the animation are where `Motion::lead` put them.
-    fn step(&self, base: &[Place], ratio: f32, shapes: &[Shape], m: &mut Motion) -> f32 {
-        let shapes = if self.collides { shapes } else { &[] };
+    /// `passes` says how each collider went since the last step.
+    fn step(&self, base: &[Place], ratio: f32, passes: &[Pass], m: &mut Motion) -> f32 {
+        let passes = if self.collides { passes } else { &[] };
         let n = base.len();
         let mass: Vec<f32> = self.depth.iter().map(|&d| self.mass.at(d)).collect();
         let mut next = m.now.clone();
@@ -724,6 +750,14 @@ impl Rules {
             let pull = self.gravity_dir * self.gravity.at(d) * ratio;
             next[i] += (m.speed[i] * m.ease * (1.0 - self.drag.at(d)) + pull * DT) * DT;
             m.friction[i] *= 0.6;
+            // `CollisionExtrusionJob`: what a bone touched takes it along.
+            if let Some((touched, way)) = m.touched[i].take() {
+                let along = passes[touched].takes(next[i]) - next[i];
+                let direct = along.normalize_or_zero().dot(way).max(0.0).sqrt();
+                let along = along * direct * m.friction[i].min(1.0);
+                next[i] += along;
+                from[i] += along * EXTRUDED_STILL;
+            }
         }
         if let Some(outside) = &self.outside {
             outside.hold(&self.moves, &self.depth, base, ratio, &mut next);
@@ -731,11 +765,12 @@ impl Rules {
         for i in (0..n).filter(|&i| self.moves[i]) {
             let radius = self.radius.at(self.depth[i]) * ratio;
             let mut nearest = 100.0;
-            for shape in shapes {
-                let (away, distance) = shape.push(&mut next[i], radius);
+            for (k, pass) in passes.iter().enumerate() {
+                let (away, distance) = pass.push(&mut next[i], radius);
                 if distance < nearest && distance <= FRICTION_RANGE {
                     nearest = distance;
                     normal[i] = away;
+                    m.touched[i] = Some((k, away));
                 }
             }
             if normal[i] != Vec3::ZERO {
@@ -962,7 +997,7 @@ pub(super) struct Place {
 }
 
 /// `Transform.rotation`: the turns of the bone and all above it.
-fn rotation_of(scene: &Scene, mut node: Option<usize>) -> Quat {
+pub(super) fn rotation_of(scene: &Scene, mut node: Option<usize>) -> Quat {
     let mut rot = Quat::IDENTITY;
     while let Some(i) = node {
         rot = scene.nodes[i].local.rot * rot;
@@ -1032,108 +1067,6 @@ fn pivot(aim: Vec3, up: Vec3, gravity: f32) -> f32 {
     0.25 + 0.2 * along.powf(4.0 - 3.0 * strength)
 }
 
-/// A `MagicaSphereCollider` or `MagicaCapsuleCollider`.
-struct Collider {
-    node: usize,
-    center: Vec3,
-    /// A capsule's axis; zero for a sphere.
-    axis: Vec3,
-    length: f32,
-    radii: [f32; 2],
-}
-
-/// A collider in the world: its two ends, the same point for a sphere.
-struct Shape {
-    ends: [Vec3; 2],
-    radii: [f32; 2],
-}
-
-impl Collider {
-    /// Those of the skeleton. `HumanBody.SetBodyBone` turns the ones on the
-    /// breasts off for a male.
-    fn read_all(scene: &Scene, body: &Instance, male: bool) -> Vec<Self> {
-        const MALE_OFF: [&str; 4] = [
-            "cf_hit_bust02_L",
-            "cf_hit_bust02_R",
-            "cf_hit_bust03_L",
-            "cf_hit_bust03_R",
-        ];
-        body.scripts
-            .iter()
-            .filter(|(node, _)| !(male && MALE_OFF.contains(&scene.nodes[*node].name.as_str())))
-            .filter_map(|(node, script)| Self::read(*node, &script.read().ok()?))
-            .collect()
-    }
-
-    fn read(node: usize, o: &UObject) -> Option<Self> {
-        o.get("isGlobal")?;
-        let center = Vec3::from(o.get("center")?.floats::<3>()?);
-        Some(match o.f32("radius") {
-            Some(radius) => Collider {
-                node,
-                center,
-                axis: Vec3::ZERO,
-                length: 0.0,
-                radii: [radius; 2],
-            },
-            None => Collider {
-                node,
-                center,
-                axis: match o.i64("axis")? {
-                    0 => Vec3::X,
-                    1 => Vec3::Y,
-                    _ => Vec3::Z,
-                },
-                length: o.f32("length")?,
-                radii: [o.f32("startRadius")?, o.f32("endRadius")?],
-            },
-        })
-    }
-
-    fn posed(&self, scene: &Scene) -> Shape {
-        let world = scene.world_of(self.node);
-        let scale = world.to_scale_rotation_translation().0.abs();
-        let center = world.transform_point3(self.center);
-        let sphere = self.axis == Vec3::ZERO;
-        let size = if sphere { scale.x } else { scale.dot(self.axis) };
-        let reach = rotation_of(scene, Some(self.node)) * self.axis * self.length * size;
-        Shape {
-            ends: [center - reach, center + reach],
-            radii: self.radii.map(|r| r * size),
-        }
-    }
-}
-
-impl Shape {
-    /// The shape counted from `origin`.
-    fn from(&self, origin: Vec3) -> Shape {
-        Shape {
-            ends: self.ends.map(|p| p - origin),
-            radii: self.radii,
-        }
-    }
-
-    /// Moves `pos` out of the shape. Gives the way out and the distance to
-    /// the surface, `CollisionJob.SphereColliderDetection` and
-    /// `CapsuleColliderDetection`.
-    fn push(&self, pos: &mut Vec3, radius: f32) -> (Vec3, f32) {
-        let [a, b] = self.ends;
-        let line = b - a;
-        let along = if line == Vec3::ZERO {
-            0.0
-        } else {
-            ((*pos - a).dot(line) / line.length_squared()).clamp(0.0, 1.0)
-        };
-        let center = a + line * along;
-        let reach = self.radii[0] + (self.radii[1] - self.radii[0]) * along + radius;
-        let away = (*pos - center).normalize_or_zero();
-        let distance = (*pos - center).dot(away) - reach;
-        if distance < 0.0 {
-            *pos -= away * distance;
-        }
-        (away, distance)
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1304,30 +1237,47 @@ mod tests {
     fn a_collider_pushes_a_strand_out() {
         let (mut scene, nodes) = strand(0.0, 2);
         let node = scene.add_node("cf_hit_head", None, Trs::default());
-        let mut ball = Collider {
-            node,
-            center: Vec3::new(0.0, -0.05, -0.02),
-            axis: Vec3::ZERO,
-            length: 0.0,
-            radii: [0.025; 2],
-        };
+        let ball = Collider::ball(node, Vec3::new(0.0, -0.05, -0.02), 0.025);
         let mut rules = hair(2);
         settle(&hair(2), &mut scene, &nodes, 1.0, std::slice::from_ref(&ball));
         assert!(at(&scene, nodes[1]).z > 1e-3);
-        // A capsule reaches as far along its axis.
-        ball.axis = Vec3::X;
-        ball.length = 0.1;
-        let shape = ball.posed(&scene);
-        let mut p = Vec3::new(0.08, -0.05, 0.0);
-        let (away, distance) = shape.push(&mut p, 0.001);
-        assert!((away - Vec3::Z).length() < 1e-5 && (distance + 0.006).abs() < 1e-6);
-        assert!((p.z - 0.006).abs() < 1e-6);
         // Only a chain with collisions on looks at them.
         rules.collides = false;
         let (mut scene, nodes) = strand(0.0, 2);
-        ball.node = scene.add_node("cf_hit_head", None, Trs::default());
+        scene.add_node("cf_hit_head", None, Trs::default());
         settle(&rules, &mut scene, &nodes, 1.0, &[ball]);
         assert!(at(&scene, nodes[1]).z.abs() < 1e-5);
+    }
+
+    #[test]
+    fn lent_skirts_are_left_alone_and_come_back() {
+        let (mut scene, nodes) = strand(5.0, 3);
+        let mut strands = Strands {
+            chains: vec![Chain {
+                rules: hair(3),
+                belongs: Belongs::Clothes,
+                skirt: true,
+                follow: Follow::still(),
+                prefab: nodes.iter().map(|&n| scene.nodes[n].local).collect(),
+                bones: nodes.clone(),
+                settled: Vec::new(),
+                motion: None,
+            }],
+            springs: Vec::new(),
+            colliders: Vec::new(),
+            holds: Vec::new(),
+            skirts_lent: false,
+        };
+        let on = [ON; crate::clothes_state::KINDS];
+        let posed = at(&scene, nodes[2]);
+        strands.lend_skirts(true);
+        strands.settle(&mut scene, &on);
+        strands.begin(&mut scene, &[Belongs::Clothes]);
+        strands.run(&mut scene, &on, &[], 0.1);
+        assert_eq!(at(&scene, nodes[2]), posed);
+        strands.lend_skirts(false);
+        strands.run(&mut scene, &on, &[], 0.1);
+        assert!(at(&scene, nodes[2]).distance(posed) > 1e-4);
     }
 
     #[test]

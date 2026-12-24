@@ -11,6 +11,7 @@ pub mod animations;
 mod bone_cloth;
 mod bone_spring;
 pub mod build;
+mod colliders;
 pub mod create;
 pub(crate) mod face;
 mod flesh;

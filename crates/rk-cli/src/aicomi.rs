@@ -418,8 +418,11 @@ pub fn is_card(card: &std::path::Path) -> bool {
 /// `rk render` for an AiComi card: the character in the maker's pose,
 /// framed as for a Koikatsu card. Materials are not ported yet.
 pub fn render(a: &crate::render::Args) -> Result<()> {
+    use rk_chara::physics::FRAME_TIME;
     use rk_render::{bounds, save_png, Camera, Renderer};
     let install = open()?;
+    let on = [rk_chara::clothes_state::ON; rk_chara::clothes_state::KINDS];
+    let mut playing = None;
     let mut chara = match a.pose {
         Some(pose) => {
             let options = aicomi::Options {
@@ -429,9 +432,9 @@ pub fn render(a: &crate::render::Args) -> Result<()> {
             let mut chara = aicomi::build(&install, &install.card(&a.card.to_string_lossy())?, &options)?;
             let (_, motion, bound) = crate::render::listed(&rk_vfs::Game::open_user(&[])?, pose, &chara)?;
             chara.release_strands();
-            let on = [rk_chara::clothes_state::ON; rk_chara::clothes_state::KINDS];
             chara.animate(&bound, motion.phase(a.time, false), &on);
             chara.settle_strands(&on);
+            playing = Some((motion, bound));
             chara
         }
         None => posed(&install, &a.card.to_string_lossy(), Some(a.outfit))?,
@@ -462,6 +465,22 @@ pub fn render(a: &crate::render::Args) -> Result<()> {
         env.own_colors = crate::render::own_colors(chara.finish, env.pipeline, None, draws.len());
     }
     let mut renderer = Renderer::new()?;
+    drop(draws);
+    for frame in 1..=a.play {
+        chara.begin_physics();
+        if let Some((motion, bound)) = &playing {
+            let time = a.time + frame as f32 * FRAME_TIME / motion.duration().max(1e-6);
+            chara.animate(bound, motion.phase(time, false), &on);
+        }
+        chara.end_physics(&on, FRAME_TIME);
+        if a.every > 0 && frame % a.every == 0 && frame != a.play {
+            let stem = a.out.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
+            let path = a.out.with_file_name(format!("{stem}-{frame:03}.png"));
+            let pixels = renderer.render(&chara.scene.pose(), &camera, &env, a.width, a.height, background)?;
+            save_png(&path, a.width, a.height, &pixels)?;
+        }
+    }
+    let draws = chara.scene.pose();
     let pixels = renderer.render(&draws, &camera, &env, a.width, a.height, background)?;
     save_png(a.out, a.width, a.height, &pixels)?;
     for (env, path) in a.other_lights(&env)? {

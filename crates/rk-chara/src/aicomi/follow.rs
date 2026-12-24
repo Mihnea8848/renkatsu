@@ -9,6 +9,7 @@
 //! fit, and `PostUpdatePhysicsJob` shows the bones between two steps.
 
 use super::bone_cloth::{Curve, Place, DT};
+use super::colliders::{Pass, Shape};
 use crate::scene::Scene;
 use glam::{Mat4, Quat, Vec3};
 use rk_unityfs::{UObject, UValue};
@@ -100,6 +101,10 @@ pub(super) struct Motion {
     pub real: Vec<Vec3>,
     pub friction: Vec<f32>,
     pub grip: Vec<f32>,
+    /// The collider each bone touched in the last step and the way out of it.
+    pub touched: Vec<Option<(usize, Vec3)>>,
+    /// Where the colliders were at the last step.
+    pub limbs: Vec<Place>,
     shown: Vec<Vec3>,
 }
 
@@ -120,6 +125,8 @@ impl Motion {
             real: vec![Vec3::ZERO; n],
             friction: vec![0.0; n],
             grip: vec![0.0; n],
+            touched: vec![None; n],
+            limbs: Vec::new(),
             shown: bones.clone(),
             now: bones,
         }
@@ -128,8 +135,10 @@ impl Motion {
     /// Moves everything with the character, which nothing here is to feel.
     pub fn carry(&mut self, moved: Mat4) {
         let turn = moved.to_scale_rotation_translation().1;
-        self.target.pos = moved.transform_point3(self.target.pos);
-        self.target.rot = turn * self.target.rot;
+        for place in self.limbs.iter_mut().chain([&mut self.target]) {
+            place.pos = moved.transform_point3(place.pos);
+            place.rot = turn * place.rot;
+        }
         for p in self.now.iter_mut().chain(&mut self.shown) {
             *p = moved.transform_point3(*p);
         }
@@ -175,10 +184,21 @@ impl Motion {
             };
             let fast = [over(by.length(), follow.top_speed), over(angle, follow.top_turn)];
             let unfelt = |felt: f32, over: f32| (1.0 - felt) * (1.0 - over) + over;
+            let was = self.target.pos;
+            let taken = |depth: f32, p: Vec3| {
+                let turn = Quat::IDENTITY.slerp(turn, unfelt(follow.turns.at(depth), fast[1]));
+                let to = was + turn * (p - was) + by * unfelt(follow.moves.at(depth), fast[0]);
+                (to, turn)
+            };
+            for limb in &mut self.limbs {
+                let (to, turn) = taken(0.0, limb.pos);
+                *limb = Place {
+                    pos: to,
+                    rot: turn * limb.rot,
+                };
+            }
             for (i, &d) in depth.iter().enumerate() {
-                let turn = Quat::IDENTITY.slerp(turn, unfelt(follow.turns.at(d), fast[1]));
-                let to =
-                    self.target.pos + turn * (self.now[i] - self.target.pos) + by * unfelt(follow.moves.at(d), fast[0]);
+                let (to, turn) = taken(d, self.now[i]);
                 self.shown[i] += to - self.now[i];
                 self.now[i] = to;
                 self.speed[i] = turn * self.speed[i];
@@ -197,10 +217,32 @@ impl Motion {
     /// Where the bones that follow the animation are at the frame's step
     /// `step`: on the way to where they end up.
     pub fn lead(&mut self, frame: &Frame, step: usize, start: &[Vec3], base: &[Place], moves: &[bool]) {
-        let share = (step + 1) as f32 * DT / (self.owed + frame.steps as f32 * DT);
+        let share = self.share(frame, step);
         for i in (0..base.len()).filter(|&i| !moves[i]) {
-            self.now[i] = start[i].lerp(base[i].pos, share.min(1.0));
+            self.now[i] = start[i].lerp(base[i].pos, share);
         }
+    }
+
+    /// `lead` for the colliders.
+    pub fn lead_limbs(&mut self, frame: &Frame, step: usize, start: &[Place], shapes: &[Shape]) -> Vec<Pass> {
+        let share = self.share(frame, step);
+        let ends = start.iter().zip(shapes);
+        self.limbs
+            .iter_mut()
+            .zip(ends)
+            .map(|(limb, (start, shape))| {
+                let to = Place {
+                    pos: start.pos.lerp(shape.at.pos, share),
+                    rot: start.rot.slerp(shape.at.rot, share),
+                };
+                shape.pass(&std::mem::replace(limb, to), &to)
+            })
+            .collect()
+    }
+
+    /// How much of the way to the pose step `step` of the frame is.
+    fn share(&self, frame: &Frame, step: usize) -> f32 {
+        ((step + 1) as f32 * DT / (self.owed + frame.steps as f32 * DT)).min(1.0)
     }
 
     /// Where the bones show once the frame's steps are done: toward where
