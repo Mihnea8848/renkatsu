@@ -21,9 +21,10 @@ const PAGES: [(&str, &str); 5] = [
     ("Import", icon::DOWNLOAD_SIMPLE),
 ];
 
-/// The body's width, the page list's part of it, and what a settings
-/// window leaves free above and below itself.
+/// The body's size, the page list's part of its width, and what a settings
+/// window leaves free above and below itself where that is too tall.
 const WIDTH: f32 = 860.0;
+const HEIGHT: f32 = 660.0;
 const LIST: f32 = 200.0;
 const FREE: f32 = 170.0;
 /// The window's margins, as `widgets::modal_window` sets them.
@@ -234,7 +235,7 @@ fn scene_field(
     });
 }
 
-/// A settings window over the editor, as tall as the editor allows: its
+/// A settings window over the editor, of one size for every page: its
 /// pages listed at the left on the darker well, and at the right a search
 /// over the chosen page, whose rows `body` draws. A search shows the rows
 /// it finds on every page. Returns whether the window stays open.
@@ -268,7 +269,7 @@ fn paged(
     mut body: impl FnMut(&mut Ui, usize),
 ) {
     let t = &k.t;
-    let height = (ui.ctx().content_rect().height() - FREE).max(240.0);
+    let height = HEIGHT.min(ui.ctx().content_rect().height() - FREE).max(240.0);
     let (area, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
     // The list reaches the window's edges, below its title.
     let list = Rect::from_min_max(

@@ -128,7 +128,7 @@ Opening one scene after another no longer takes more memory each time. A scene w
 
 ### Larger settings windows
 
-Project Settings and Editor Preferences, which was called Preferences, use the height of the editor and have a search, which finds a setting on any page.
+Project Settings and Editor Preferences, which was called Preferences, are larger and have a search, which finds a setting on any page.
 
 ### In-Editor Simulation
 
