@@ -7,7 +7,7 @@
 //! game's compiled shaders by `tools/gen_aicomi_shaders.py`, which also
 //! writes the property layouts of `aicomi_gen.rs`.
 
-use crate::aicomi_gen::{Layout, LAYOUTS, SOURCES};
+use crate::aicomi_gen::{Layout, AC_CLOTH_MUL, LAYOUTS, SOURCES};
 use crate::material::{linear, Kind, MaterialDesc, MaterialUniform, EXT, SLOTS};
 use rk_chara::{Blend, Image, MaterialInst, ShadowPass, Stencil};
 use std::sync::Arc;
@@ -262,19 +262,32 @@ pub fn lights(mat: Option<&MaterialInst>, uniform: &MaterialUniform) -> Option<u
     }
 }
 
-/// The sweat and water on a Koikatsu material, for `MaterialUniform::wet`:
-/// how much of each, and the surface as wet.wgsl numbers them. Eyes, brows
-/// and lashes stay dry in AiComi.
+/// The sweat and water on a material, for `MaterialUniform::wet`: how much
+/// of each, and the surface as wet.wgsl numbers them. Eyes, brows and lashes
+/// stay dry.
 pub fn wet(mat: &MaterialInst, uniform: &MaterialUniform) -> [f32; 4] {
     let level = |name: &str| mat.floats.get(name).copied().unwrap_or(0.0);
     let (sweat, water) = (level("_AseIntensity"), level("_NureIntensity"));
     if sweat + water <= 0.0 {
         return [0.0; 4];
     }
-    match lights(Some(mat), uniform) {
-        Some(id @ 96..=99) => [sweat, water, (id - 95) as f32, 0.0],
-        _ => [0.0; 4],
-    }
+    let own = LAYOUTS.iter().find(|l| l.id == uniform.info[2]);
+    let kind = match own.map(|l| l.shader) {
+        // Multiplies what is under it, which is wet already.
+        _ if uniform.info[2] == AC_CLOTH_MUL.id => return [0.0; 4],
+        Some("AC/skin_body") => 1.0,
+        Some("AC/skin_head") => 2.0,
+        Some("AC/acs") => 3.0,
+        Some(name) if name.starts_with("AC/cloth") || name.starts_with("LIF/") => 3.0,
+        Some("AC/hair_outline") => 5.0,
+        Some(name) if name.starts_with("AC/hair") => 4.0,
+        Some(_) => return [0.0; 4],
+        None => match lights(Some(mat), uniform) {
+            Some(id @ 96..=99) => (id - 95) as f32,
+            _ => return [0.0; 4],
+        },
+    };
+    [sweat, water, kind, 0.0]
 }
 
 /// Whether what a program draws casts no shadow. AiComi turns casting off on
@@ -298,15 +311,11 @@ struct Glue {
 /// save none.
 const SHADOW_POWER: (&str, &str) = ("_Shadow_power", "0.538979053");
 const SHADOW_SETTING: (&str, &str) = ("_ShadowSetting", "vec4<f32>(1.0, 0.5, 0.6, 0.2)");
-const SWEAT: (&str, &str) = ("_AseIntensity", "select(0.0, m.wet.x, WET)");
-const WATER: (&str, &str) = ("_NureIntensity", "select(0.0, m.wet.y, WET)");
 
 fn glue(id: u32) -> Glue {
     match id {
         96 => Glue {
             values: &[
-                SWEAT,
-                WATER,
                 SHADOW_POWER,
                 ("_ShadowSetting", "vec4<f32>(1.0, 0.5, 0.5, 0.75)"),
                 ("_shadowextend", "0.5"),
@@ -326,8 +335,6 @@ fn glue(id: u32) -> Glue {
         // out normal (`_multiply`, `_multiply2`) is `arp_even`.
         97 => Glue {
             values: &[
-                SWEAT,
-                WATER,
                 SHADOW_POWER,
                 ("_ShadowSetting", "vec4<f32>(1.0, 0.5, 0.5, 0.75)"),
                 ("_shadowextend", "0.5"),
@@ -342,8 +349,6 @@ fn glue(id: u32) -> Glue {
         },
         98 => Glue {
             values: &[
-                SWEAT,
-                WATER,
                 // The rim's strength, which Koikatsu's materials set too.
                 ("_Shadow_power", "mix(0.538979053, arp.rim.x, arp.rim.y)"),
                 SHADOW_SETTING,
@@ -361,8 +366,6 @@ fn glue(id: u32) -> Glue {
         },
         99 => Glue {
             values: &[
-                SWEAT,
-                WATER,
                 SHADOW_POWER,
                 SHADOW_SETTING,
                 ("_shadowextend", "0.0"),
@@ -565,7 +568,12 @@ pub fn desc(mat: &MaterialInst, layout: &Layout) -> MaterialDesc {
         object: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
         wet: [0.0; 4],
     };
+    // Sweat and water are wet.wgsl's.
+    let laid = |name: &str| ["_AseIntensity", "_NureIntensity"].contains(&name);
     for &(name, k, c, width, colour, default) in layout.props {
+        if laid(name) {
+            continue;
+        }
         let v = value(mat, name, colour, default);
         let at = vector(&mut uniform, k as usize);
         for (slot, x) in at.iter_mut().skip(c as usize).zip(v).take(width as usize) {
@@ -633,6 +641,29 @@ mod tests {
         let face = kk_source(97).unwrap();
         assert!(face.contains(&format!("= arp_even({FACE_NORMAL});")));
         assert!(!face.contains("* arp_m22.xyz") && !face.contains("* arp_m23.xyz"));
+    }
+
+    #[test]
+    fn wet_surfaces_hand_over_their_normal() {
+        let mut kinds = std::collections::BTreeSet::new();
+        for layout in LAYOUTS {
+            let mut mat = MaterialInst {
+                shader: layout.shader.into(),
+                keywords: layout.keyword.into(),
+                ..Default::default()
+            };
+            assert_eq!(MaterialDesc::new(Some(&mat)).uniform.wet, [0.0; 4], "{}", layout.shader);
+            mat.floats.insert("_NureIntensity".into(), 0.5);
+            let kind = MaterialDesc::new(Some(&mat)).uniform.wet[2];
+            kinds.insert(kind as u32);
+            let mapped = ["AC/skin", "AC/hair", "AC/cloth"]
+                .iter()
+                .any(|p| layout.shader.starts_with(p));
+            if (1.0..5.0).contains(&kind) && mapped {
+                assert!(source(layout.id).unwrap().contains("arp.n = "), "{}", layout.shader);
+            }
+        }
+        assert_eq!(kinds.into_iter().collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5]);
     }
 
     #[test]

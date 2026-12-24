@@ -856,7 +856,10 @@ fn reference(
     }
     let text = std::fs::read_to_string(capture)?;
     let mut cap = crate::reference::Capture::parse(&text)?;
-    let json = serde_json::from_str(&text)?;
+    let json: serde_json::Value = serde_json::from_str(&text)?;
+    if let Some([sweat, wet]) = floats(&json["conditions"]["wet"]) {
+        chara.set_wet(sweat, wet);
+    }
     let place = Place::read(&json);
     let lamps = place.lamps(install, &json)?;
     // The other lamps of the room have tiles in the same shadow map.
@@ -884,6 +887,7 @@ fn reference(
     };
     let env = Environment {
         effects,
+        clock: json["conditions"]["time"].as_f64().unwrap_or(0.0) as f32,
         light_dir: cap.light_dir,
         light_intensity: cap.light_intensity,
         light_color: place.light_color,

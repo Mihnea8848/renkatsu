@@ -50,7 +50,7 @@ An AiComi character wears the same shoes indoors and outdoors, so the switch wor
 
 ### Sweat, wetness and skin effects on every character
 
-Properties has two new sliders, Sweat and Wetness. Sweat puts drops and a shine on the skin of the face and body. Wetness soaks skin, hair and clothes: they get darker and shine where the light hits. Both are AiComi's look, on Koikatsu characters too and in either rendering pipeline.
+Properties has two new sliders, Sweat and Wetness. Sweat puts beads on the skin of the face and body that swell, slip down and go, over a wet shine; the higher it is, the more and the larger they get. Wetness soaks skin, hair and clothes: clothes darken and catch a soft light, hair clings together in locks with bright streaks, and skin gleams. It goes further than AiComi, where the idea comes from, and looks the same on every character and in either rendering pipeline.
 
 Skin effects such as blush, tears and drool now show on AiComi characters too, each in the same place on the face or body.
 

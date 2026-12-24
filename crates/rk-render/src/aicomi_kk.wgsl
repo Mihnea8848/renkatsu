@@ -24,6 +24,16 @@ fn arp_even(n: vec3<f32>) -> vec3<f32> {
     return a * e.x + b * e.y + c * e.z;
 }
 
+// The part of a Koikatsu face that AiComi evens out on its own: what is seen
+// from the front, up to the ears and just under the edge of the jaw. AiComi
+// has it painted (`_Detail_mask_02`, blue); this is that boundary carried
+// over by place and normal to the texture layout all Koikatsu faces share.
+fn arp_face(uv: vec2<f32>) -> f32 {
+    let at = abs(uv - vec2<f32>(0.5, 0.511)) / vec2<f32>(0.329, select(0.377, 0.281, uv.y > 0.511));
+    let far = pow(pow(at.x, 2.26) + pow(at.y, 2.26), 1.0 / 2.26);
+    return 1.0 - smoothstep(0.856, 1.125, far);
+}
+
 // The surface lit by AiComi's program. `surface` is the colour as if fully
 // lit, and its alpha, which stays.
 fn arp_lit(i: VsOut, front: bool, surface: vec4<f32>) -> vec4<f32> {

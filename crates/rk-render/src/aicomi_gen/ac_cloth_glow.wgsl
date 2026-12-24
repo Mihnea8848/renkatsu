@@ -468,6 +468,7 @@ fn ac_cloth_glow(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     // 181: dp3 r1.w, r4.xyzx, r7.xyzx
     let t86 = dot(vec3<f32>(r4.x, bitcast<f32>(r4i.y), r4.z), r7.xyz);
     r1i.w = bitcast<i32>(t86);
+    arp.n = r7.xyz;
     // 182: mad r4.xyz, r3.xyzx, l(1.00000001e-01, 1.00000001e-01, 1.00000001e-01, 0.00000000e+00), r1.xyzx
     let t87 = r3.xyz * vec3<f32>(0.1, 0.1, 0.1) + vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y), bitcast<f32>(r1i.z));
     r4.x = t87.x;

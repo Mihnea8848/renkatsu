@@ -320,9 +320,6 @@ fn painted_shadow(open: f32) -> f32 {
         arp.painted = clamp(1.0 - open, 0.0, 1.0);
         return 1.0;
     }
-    if (WET) {
-        arp.painted = clamp(1.0 - open, 0.0, 1.0);
-    }
     return open;
 }
 
@@ -2092,17 +2089,21 @@ fn fs_main_covered(i: VsOut, @builtin(front_facing) front: bool) -> Covered {
 }
 
 fn forward(i: VsOut, front: bool) -> vec4<f32> {
+    let c = lit_surface(i, front);
+    if (WET) {
+        return vec4<f32>(wet_surface(i, c.rgb), c.a);
+    }
+    return c;
+}
+
+fn lit_surface(i: VsOut, front: bool) -> vec4<f32> {
     if (ARP) {
         return arp_lit(i, front, surface_color(i, front));
     }
     if (m.info.z >= AC_FIRST) {
         return ac_forward(i, front);
     }
-    let c = surface_color(i, front);
-    if (WET) {
-        return vec4<f32>(wet_surface(i, c.rgb), c.a);
-    }
-    return c;
+    return surface_color(i, front);
 }
 
 // Koikatsu's own shaders.
@@ -2181,26 +2182,29 @@ fn fs_mark() -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_outline(i: VsOut) -> @location(0) vec4<f32> {
-    if (m.info.z >= AC_FIRST) {
-        return fogged(i, ac_outline(i));
-    }
-    let c = outline(i);
-    if (ARP) {
-        return fogged(i, arp_lit(i, false, c));
-    }
-    return fogged(i, vec4<f32>(c.rgb * g.lamp_info.y, c.a));
+    return fogged(i, lit_outline(i));
 }
 
 @fragment
 fn fs_outline_covered(i: VsOut) -> Covered {
+    let c = lit_outline(i);
+    return Covered(fogged(i, c), coverage);
+}
+
+fn lit_outline(i: VsOut) -> vec4<f32> {
+    var c: vec4<f32>;
     if (m.info.z >= AC_FIRST) {
-        return Covered(fogged(i, ac_outline(i)), coverage);
+        c = ac_outline(i);
+    } else if (ARP) {
+        c = arp_lit(i, false, outline(i));
+    } else {
+        c = outline(i);
+        c = vec4<f32>(c.rgb * g.lamp_info.y, c.a);
     }
-    let c = outline(i);
-    if (ARP) {
-        return Covered(fogged(i, arp_lit(i, false, c)), coverage);
+    if (WET) {
+        c = vec4<f32>(wet_line(c.rgb), c.a);
     }
-    return Covered(fogged(i, vec4<f32>(c.rgb * g.lamp_info.y, c.a)), coverage);
+    return c;
 }
 
 fn outline(i: VsOut) -> vec4<f32> {

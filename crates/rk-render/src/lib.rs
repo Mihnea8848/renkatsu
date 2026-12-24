@@ -1958,7 +1958,7 @@ impl Renderer {
                 }
                 // AiComi's programs read the pixel in the object's own space.
                 let aicomi = desc.uniform.info[2] >= aicomi::FIRST || arp.is_some();
-                if aicomi || desc.uniform.wet[0] > 0.0 {
+                if aicomi {
                     let rows = d.object.inverse().transpose();
                     desc.uniform.object = [rows.x_axis.to_array(), rows.y_axis.to_array(), rows.z_axis.to_array()];
                 }

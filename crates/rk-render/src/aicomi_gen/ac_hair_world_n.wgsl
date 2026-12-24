@@ -185,6 +185,7 @@ fn ac_hair_world_n(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     r5.z = t19.z;
     // 81: dp3 r2.w, r4.xyzx, r5.xyzx
     r2.w = dot(r4.xyz, r5.xyz);
+    arp.n = r5.xyz;
     // 82: mad r4.xyz, r3.xyzx, l(1.00000001e-01, 1.00000001e-01, 1.00000001e-01, 0.00000000e+00), r1.xyzx
     let t20 = r3.xyz * vec3<f32>(0.1, 0.1, 0.1) + vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y), bitcast<f32>(r1i.z));
     r4.x = t20.x;

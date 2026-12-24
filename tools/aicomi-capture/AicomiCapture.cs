@@ -54,6 +54,8 @@
 //   look=0,0              eye and neck look patterns; eyes and neck then
 //                         aim at a fixed point 10 units in front (+z), eye
 //                         micro-movements off
+//   wet=1,0.5             sweat and water, 0 to 1 (Human.ChangeSweat and
+//                         ChangeWet); dry without it
 //   settle=90             frames to wait before the pictures (60 without it)
 //   wait=4                and at least this many seconds (0 without it)
 //   freeze[=K[:time]]     once settled, stop the physics and wait K frames
@@ -202,6 +204,7 @@ namespace Renkatsu
         public float LightPower = -1f, Time, Wait, WaitedSeconds, Fov;
         public int Pose = -1, Width = 900, Height = 1400, Settle = 60, WaitedFrames, Msaa = 8, FreezeFrames = 30;
         public int[] Face, Look;
+        public float[] Wet = { 0f, 0f };
         public List<View> Views = new List<View>();
 
         public static Case Parse(string line)
@@ -243,6 +246,7 @@ namespace Renkatsu
                     case "at": c.HasAt = true; c.At = Vec(seg[0]); c.AtYaw = seg.Length > 1 ? Num(seg[1]) : 0f; break;
                     case "res": c.Width = int.Parse(v.Split('x')[0]); c.Height = int.Parse(v.Split('x')[1]); break;
                     case "face": c.Face = Array.ConvertAll(v.Split(','), int.Parse); break;
+                    case "wet": c.Wet = Array.ConvertAll(v.Split(','), Num); break;
                     case "look": c.Look = Array.ConvertAll(v.Split(','), int.Parse); break;
                     case "pose": c.Pose = int.Parse(seg[0]); c.Time = seg.Length > 1 ? Num(seg[1]) : 0f; break;
                     case "light": c.HasLight = true; c.LightDir = Vec(seg[0]); c.LightPower = seg.Length > 1 ? Num(seg[1]) : -1f; break;
@@ -587,6 +591,8 @@ namespace Renkatsu
                 human.face.ChangeMouthPtn(c.Face[2], false);
                 human.face.ChangeEyesOpenMax(1f);
             }
+            human.ChangeSweat(c.Wet[0]);
+            human.ChangeWet(c.Wet[1]);
             if (c.Look != null && c.Look.Length == 2)
             {
                 if (lookTarget == null)
@@ -2478,6 +2484,7 @@ namespace Renkatsu
             HumanCustom maker = SingletonInitializer<HumanCustom>._instance;
             s.Append(", \"pose_restarted\": ").Append(B(c.PoseReloaded)).Append(", \"capture_framerate\": ").Append(Time.captureFramerate);
             s.Append(", \"anime_paused\": ").Append(B(maker != null && maker.IsAnimePause));
+            s.Append(", \"wet\": [").Append(F(c.Wet[0])).Append(", ").Append(F(c.Wet[1])).Append("], \"time\": ").Append(F(Time.time));
             s.Append(", \"look\": ").Append(c.Look != null ? "[" + string.Join(", ", c.Look) + "]" : "null");
             s.Append(", \"face\": ").Append(c.Face != null ? "[" + string.Join(", ", c.Face) + "]" : "null");
             s.Append(", \"texture_streaming\": ").Append(B(QualitySettings.streamingMipmapsActive));

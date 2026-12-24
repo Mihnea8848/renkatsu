@@ -831,9 +831,25 @@ class Gen:
                 continue
             code.append((n, line))
         self.prescan(code)
+        normal_at = self.shine_normal(code)
         for n, line in code:
             self.instr(line, n)
+            if n == normal_at:
+                normal = Operand(split_args(line.split(None, 1)[1])[2])
+                self.emit(f"arp.n = {self.src(normal, [0, 1, 2])};")
         return self.finish()
+
+    def shine_normal(self, code):
+        """The instruction whose third operand is the surface's normal: the
+        dot product under the wet highlight, `(n.h - 0.95) * 3`. wet.wgsl
+        reads that normal."""
+        if self.fn.endswith(("_line", "_cut")) or not self.fn.startswith(("ac_cloth", "ac_hair", "ac_skin")):
+            return None
+        for at, (_, line) in enumerate(code):
+            m = re.match(r"add r\d+\.\w, (r\d+\.\w), l\(-9.49999988e-01\)", line)
+            if m:
+                return next(n for n, l in reversed(code[:at]) if l.startswith(f"dp3 {m[1]},"))
+        return None
 
     def instr(self, line, n):
         m = re.match(r"(\S+)\s*(.*)", line)

@@ -185,6 +185,7 @@ fn ac_hair(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     // 83: dp3 r2.w, r5.xyzx, r6.xyzx
     let t19 = dot(r5.xyz, r6.xyz);
     r2i.w = bitcast<i32>(t19);
+    arp.n = r6.xyz;
     // 84: mad r5.xyz, r4.xyzx, l(1.00000001e-01, 1.00000001e-01, 1.00000001e-01, 0.00000000e+00), r2.xyzx
     let t20 = r4.xyz * vec3<f32>(0.1, 0.1, 0.1) + vec3<f32>(bitcast<f32>(r2i.x), bitcast<f32>(r2i.y), bitcast<f32>(r2i.z));
     r5.x = t20.x;

@@ -859,6 +859,7 @@ fn ac_skin_head(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     // 317: dp3 r1.w, r3.xyzx, r4.xyzx
     let t136 = dot(vec3<f32>(bitcast<f32>(r3i.x), bitcast<f32>(r3i.y), bitcast<f32>(r3i.z)), r4.xyz);
     r1i.w = bitcast<i32>(t136);
+    arp.n = r4.xyz;
     // 318: mad r3.xyz, r2.xyzx, l(1.00000001e-01, 1.00000001e-01, 1.00000001e-01, 0.00000000e+00), r1.xyzx
     let t137 = r2.xyz * vec3<f32>(0.1, 0.1, 0.1) + vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y), bitcast<f32>(r1i.z));
     r3i.x = bitcast<i32>(t137.x);

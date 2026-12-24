@@ -467,6 +467,7 @@ fn ac_cloth_alpha(i: VsOut, front: bool, ac_shadow: f32) -> vec4<f32> {
     // 186: dp3 r1.w, r4.xyzx, r8.xyzx
     let t78 = dot(r4.xyz, r8.xyz);
     r1i.w = bitcast<i32>(t78);
+    arp.n = r8.xyz;
     // 187: mad r4.xyz, r3.xyzx, l(1.00000001e-01, 1.00000001e-01, 1.00000001e-01, 0.00000000e+00), r1.xyzx
     let t79 = r3.xyz * vec3<f32>(0.1, 0.1, 0.1) + vec3<f32>(bitcast<f32>(r1i.x), bitcast<f32>(r1i.y), bitcast<f32>(r1i.z));
     r4.x = t79.x;
