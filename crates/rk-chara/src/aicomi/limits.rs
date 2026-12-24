@@ -74,3 +74,30 @@ impl Outside {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Quat;
+
+    #[test]
+    fn a_bone_goes_out_but_not_in() {
+        let outside = Outside {
+            bones: vec![(0, Vec3::Z)],
+            distance: Curve::flat(0.0),
+            radius: Curve::flat(0.14),
+        };
+        let base = [Place {
+            pos: Vec3::Y,
+            rot: Quat::IDENTITY,
+        }];
+        let held = |by: Vec3| {
+            let mut next = [Vec3::Y + by];
+            outside.hold(&[true], &[0.0], &base, 1.0, &mut next);
+            next[0] - Vec3::Y
+        };
+        assert!(held(Vec3::Z * 0.05).length() < 1e-6);
+        assert!((held(Vec3::Z * -0.05) - Vec3::Z * -0.05).length() < 1e-6);
+        assert!((held(Vec3::Z * -0.5).z + 0.28).abs() < 1e-6);
+    }
+}

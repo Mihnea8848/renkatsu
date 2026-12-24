@@ -23,7 +23,7 @@ struct Hinge {
 
 /// What turns a bone.
 struct Turn {
-    /// The bone its forward goes by.
+    /// The bone its up goes by; its forward is out of the triangles.
     toward: usize,
     triangles: Vec<[usize; 3]>,
     rot: Quat,
@@ -96,7 +96,7 @@ impl Woven {
     /// `TriangleRotationJob`.
     pub fn turn(&self, out: &mut [Place], turns: impl Fn(usize) -> bool) {
         for (i, turn) in self.turns.iter().enumerate().filter(|(i, _)| turns(*i)) {
-            let up: Vec3 = turn
+            let out_of: Vec3 = turn
                 .triangles
                 .iter()
                 .map(|t| {
@@ -104,9 +104,9 @@ impl Woven {
                     (b - a).cross(c - a).normalize_or_zero()
                 })
                 .sum();
-            if up != Vec3::ZERO {
-                let ahead = (out[turn.toward].pos - out[i].pos).normalize_or_zero();
-                out[i].rot = (look_rotation(ahead, up.normalize()) * turn.rot).normalize();
+            if out_of != Vec3::ZERO {
+                let up = (out[turn.toward].pos - out[i].pos).normalize_or_zero();
+                out[i].rot = (look_rotation(out_of.normalize(), up) * turn.rot).normalize();
             }
         }
     }
@@ -140,5 +140,76 @@ impl Hinge {
         let share = (off.abs() / PI).clamp(0.0, 1.0).sqrt().max(0.1) * stiffness;
         let pull = off / ways.iter().map(|w| w.length_squared()).sum::<f32>() * share;
         ways.map(|w| w * pull)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hinge(rest: f32) -> Hinge {
+        Hinge {
+            bones: [0, 1, 2, 3],
+            rest,
+            depth: 0.0,
+        }
+    }
+
+    /// Two triangles over an edge of 10 cm, folded by `angle`.
+    fn folded(angle: f32) -> Vec<Vec3> {
+        let wing = Quat::from_rotation_z(angle) * Vec3::X * 0.1;
+        vec![Vec3::X * -0.1, wing, Vec3::Z * -0.05, Vec3::Z * 0.05]
+    }
+
+    /// The angle a hinge that rests at 0 would have to undo.
+    fn angle(at: &[Vec3]) -> f32 {
+        let (n, m) = (
+            (at[2] - at[0]).cross(at[3] - at[0]).normalize(),
+            (at[3] - at[1]).cross(at[2] - at[1]).normalize(),
+        );
+        n.dot(m).clamp(-1.0, 1.0).acos() * n.cross(m).dot(at[3] - at[2]).signum()
+    }
+
+    #[test]
+    fn a_hinge_goes_back_to_its_angle_from_either_side() {
+        for (start, rest) in [(0.8, 0.0), (-0.8, 0.0), (0.1, 0.9), (0.4, -0.4)] {
+            let mut at = folded(start);
+            let (hinge, first) = (hinge(rest), (angle(&at) - rest).abs());
+            for _ in 0..200 {
+                let steps = hinge.unfold(&at, 1.0);
+                at.iter_mut().zip(steps).for_each(|(p, step)| *p += step);
+            }
+            let last = (angle(&at) - rest).abs();
+            assert!(last < 0.01, "{start} to {rest}: {first} became {last}");
+        }
+    }
+
+    #[test]
+    fn folding_moves_nothing_as_a_whole() {
+        let steps = hinge(0.0).unfold(&folded(0.7), 1.0);
+        assert!(steps.iter().sum::<Vec3>().length() < 1e-6);
+        assert!(steps[0].length() > 1e-3);
+    }
+
+    #[test]
+    fn a_net_turns_with_its_triangles() {
+        let woven = Woven {
+            hinges: Vec::new(),
+            stiffness: Curve::flat(1.0),
+            turns: vec![Turn {
+                toward: 1,
+                triangles: vec![[0, 1, 2]],
+                rot: look_rotation(Vec3::Y, Vec3::Z).inverse(),
+            }],
+        };
+        let turn = Quat::from_euler(glam::EulerRot::YXZ, 0.4, -0.7, 0.2);
+        let mut out: Vec<Place> = [Vec3::ZERO, Vec3::Z, Vec3::X]
+            .map(|p| Place {
+                pos: turn * p,
+                rot: Quat::IDENTITY,
+            })
+            .to_vec();
+        woven.turn(&mut out, |_| true);
+        assert!(out[0].rot.angle_between(turn) < 1e-3, "{:?}", out[0].rot);
     }
 }
