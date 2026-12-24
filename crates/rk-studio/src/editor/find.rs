@@ -211,6 +211,8 @@ pub enum Ask {
     /// As above for a new name, with the characters of the script shown to
     /// select then.
     Rename(BTreeMap<String, String>, usize, Option<(usize, usize)>),
+    /// Another name for a time of day.
+    RenameTime(String, String),
 }
 
 fn key(of: impl Hash) -> u64 {
@@ -238,7 +240,7 @@ impl Find {
         texts: &BTreeMap<String, String>,
         registry: &Registry,
     ) {
-        let own = key.name.rsplit('.').next().unwrap_or_default();
+        let own = key.own();
         self.new = own.to_owned();
         self.renames = names.refuses(&key, own, registry).is_none();
         self.named = Some(key);
@@ -415,7 +417,7 @@ impl Find {
         step: Option<i32>,
     ) -> Option<Ask> {
         let named = self.named.clone()?;
-        let own = named.name.rsplit('.').next().unwrap_or_default();
+        let own = named.own();
         let checked = around.checked;
         let new = key((around.checks, rel));
         if self.all_key != new || self.fresh {
@@ -498,16 +500,16 @@ impl Find {
         if names.refuses(named, &self.new, around.registry).is_some() {
             return None;
         }
+        if named.space == rk_script::Space::Time {
+            return Some(Ask::RenameTime(own.to_owned(), self.new.clone()));
+        }
         let cursor = naming::cursor(ui, rel);
         let (old, new) = (own.chars().count(), self.new.chars().count());
         let mut count = 0;
         let mut at = None;
         let mut changed = BTreeMap::new();
         for (file, text) in &texts {
-            let uses = names.uses(named).filter(|u| u.0 == file);
-            let uses = uses.map(|(_, s)| s.start as usize..s.end as usize);
-            // One that Python imports under another name keeps that.
-            let spans: Vec<Range<usize>> = uses.filter(|s| text[s.clone()] == *own).collect();
+            let spans = names.places(named, file, text);
             if spans.is_empty() {
                 continue;
             }
@@ -519,14 +521,7 @@ impl Find {
                 let from = all[n].0 + n * new - n * old;
                 at = Some((from, from + new));
             }
-            let mut out = String::new();
-            let mut done = 0;
-            for span in spans {
-                out += &text[done..span.start];
-                out += &self.new;
-                done = span.end;
-            }
-            changed.insert(file.clone(), out + &text[done..]);
+            changed.insert(file.clone(), rk_script::replaced(text, &spans, &self.new));
         }
         Some(Ask::Rename(changed, count, at))
     }

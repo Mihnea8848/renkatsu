@@ -90,10 +90,7 @@ pub fn link(checked: &Checked, registry: &Registry, (rel, text): (&str, &str), (
         to,
         goes: key.is_some_and(|k| k.space == Space::Scene || names.given(k).is_some() || checked.made(k).is_some()),
         named: key.is_some(),
-        renames: key.is_some_and(|k| {
-            let own = k.name.rsplit('.').next().unwrap_or_default();
-            names.refuses(k, own, registry).is_none()
-        }),
+        renames: key.is_some_and(|k| names.refuses(k, k.own(), registry).is_none()),
     }
 }
 
@@ -155,8 +152,7 @@ pub fn act(
     };
     let key = &name.key;
     if what == What::Rename {
-        let own = key.name.rsplit('.').next().unwrap_or_default();
-        if let Some(why) = names.refuses(key, own, &st.story.registry) {
+        if let Some(why) = names.refuses(key, key.own(), &st.story.registry) {
             st.say(why);
             return None;
         }

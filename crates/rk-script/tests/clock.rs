@@ -7,7 +7,7 @@ mod common;
 
 use common::{options, trusted, Played, Project};
 use rk_script::stage::{MapTime, Stage};
-use rk_script::{Registry, Reply, Script, Story};
+use rk_script::{replaced, Key, Names, Registry, Reply, Script, Story};
 
 const CLOCK: &str = r#"clock slots "Morning" "Noon" "Evening" "Night"
 define n = Character(None)
@@ -529,4 +529,117 @@ fn the_studio_sees_the_times_in_the_order_of_the_day() {
     let hours = clock("clock hours 48\n");
     assert_eq!((hours.length, hours.times[1].start), (Some(48 * 60), Some(34 * 60)));
     assert_eq!(clock("label start:\n    \"Hello.\"\n"), Default::default());
+}
+
+fn loaded(text: &str) -> Script {
+    Script::load([("Story/start.rks", text)], &Registry::renkatsu())
+}
+
+#[test]
+fn a_time_is_renamed_wherever_scripts_name_it() {
+    let text = r#"clock slots:
+    "Dawn" from 5:00
+    'Dusk' from 18:00  # "Dusk"
+clock schedule rin:
+    "Dusk" "Dusk" on "Dusk"
+label start:
+    clock set "Dusk"
+    clock set 18:00
+    "Dusk" "It is Dusk."
+    if renkatsu.clock.time == "Dusk" or "Dusk" != renkatsu.clock.time:
+        $ renkatsu.clock.set("Dusk", day=2)
+    if renkatsu.clock.time not in ("Dawn", "Dusk") and place in ("Dusk",):
+        $ renkatsu.where("rin", "Dusk")
+        $ renkatsu.who("Dusk", time="Dusk")
+        $ other("Dusk")
+"#;
+    let registry = Registry::renkatsu();
+    let names = Names::read([("a.rks", text)], &registry);
+    let key = Key::time("Dusk");
+    let places = names.places(&key, "a.rks", text);
+    let new = replaced(text, &places, "Rin's hour");
+    let lines: Vec<&str> = new.lines().filter(|l| l.contains("Rin")).collect();
+    assert_eq!(
+        lines,
+        [
+            r#"    'Rin\'s hour' from 18:00  # "Dusk""#,
+            r#"    "Rin's hour" "Dusk" on "Dusk""#,
+            r#"    clock set "Rin's hour""#,
+            r#"    if renkatsu.clock.time == "Rin's hour" or "Rin's hour" != renkatsu.clock.time:"#,
+            r#"        $ renkatsu.clock.set("Rin's hour", day=2)"#,
+            r#"    if renkatsu.clock.time not in ("Dawn", "Rin's hour") and place in ("Dusk",):"#,
+            r#"        $ renkatsu.where("rin", "Rin's hour")"#,
+            r#"        $ renkatsu.who("Dusk", time="Rin's hour")"#,
+        ]
+    );
+    let why = |new: &str| names.refuses(&key, new, &registry);
+    assert_eq!(why("Rin's hour"), None);
+    assert_eq!(why("dusk"), None, "other capitals");
+    assert!(why("dawn").unwrap().contains("already has"));
+    assert!(why("18:00").unwrap().contains("hour"));
+    assert!(why("a \"b\"").unwrap().contains("quotes"));
+}
+
+#[test]
+fn a_time_gets_its_hour_in_the_script() {
+    let set = |text: &str, name: &str, minute: u32| {
+        let new = loaded(text).time_starts(name, minute).unwrap().apply(text);
+        let clock = loaded(&new).clock();
+        let time = clock.times.iter().find(|t| t.name == name).unwrap();
+        assert_eq!(time.start, Some(minute), "{new}");
+        assert!(clock.times.windows(2).all(|w| w[0].start < w[1].start), "{new}");
+        new
+    };
+    let line = "clock slots \"Dawn\" from 5:00 \"Dusk\" from 18:00 night\n";
+    assert_eq!(
+        set(line, "Dusk", 19 * 60 + 5),
+        line.replace("18:00", "19:05"),
+        "only the hour"
+    );
+    assert_eq!(
+        set(line, "Noon", 720),
+        "clock slots \"Dawn\" from 5:00 \"Noon\" from 12:00 \"Dusk\" from 18:00 night\n"
+    );
+    assert!(set(line, "Early", 60).starts_with("clock slots \"Early\" from 1:00 \"Dawn\""));
+    assert!(set(line, "Late", 1380).ends_with("18:00 night \"Late\" from 23:00\n"));
+
+    let block = "clock slots:\n    \"Dawn\" from 5:00  # early\n    \"Dusk\" from 18:00\nlabel start:\n    return\n";
+    assert_eq!(
+        set(block, "Noon", 720),
+        block.replace("# early\n", "# early\n    \"Noon\" from 12:00\n")
+    );
+    assert_eq!(
+        set(block, "Early", 60),
+        block.replace("slots:\n", "slots:\n    \"Early\" from 1:00\n")
+    );
+
+    // A clock with hours alone has three times by itself.
+    assert_eq!(
+        set("clock hours 24\nlabel start:\n    return\n", "Noon", 720),
+        "clock hours 24\nclock slots \"Day\" from 6:00 \"Noon\" from 12:00 \"Evening\" from 17:00 \"Night\" from \
+         20:00\nlabel start:\n    return\n"
+    );
+    assert_eq!(
+        set("# The story.\nlabel start:\n    return\n", "Noon", 720),
+        "# The story.\nclock slots \"Noon\" from 12:00\nlabel start:\n    return\n"
+    );
+}
+
+#[test]
+fn a_renamed_time_keeps_its_light() {
+    let text = "clock slots \"Lamps\" from 5:00 \"Dusk\" from 18:00 night\n";
+    let light = |name: &str, had: &str| loaded(text).time_light(name, had).map(|e| e.apply(text));
+    assert_eq!(
+        light("Lamps", "Late evening").unwrap(),
+        text.replace("\"Lamps\"", "\"Lamps\" evening")
+    );
+    assert_eq!(light("Lamps", "Noon"), None);
+    assert_eq!(light("Dusk", "Evening"), None, "it has one of its own");
+
+    let hours = "clock hours 24\n";
+    assert_eq!(
+        loaded(hours).name_part("Evening", "Dusk").unwrap().apply(hours),
+        "clock hours 24\nclock slots \"Day\" from 6:00 \"Dusk\" evening from 17:00 \"Night\" from 20:00\n"
+    );
+    assert_eq!(loaded("label start:\n    return\n").name_part("Evening", "Dusk"), None);
 }

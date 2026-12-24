@@ -1,0 +1,409 @@
+// Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+
+//! Making, naming and moving times of day. A time's name is in the story's
+//! scripts, in its own file and in the scenes with changes of their own for
+//! it, and its hour is the script's: what changes one of them here is
+//! written to the disk at once, as when a file is renamed in Content.
+
+use anyhow::{Context, Result};
+use rk_script::{replaced, Key, Names, Registry, Script};
+
+use crate::daytimes::{self, same, Changes};
+use crate::editor::Texts;
+use crate::state::State;
+use crate::widgets;
+
+/// Colours for times of day to start from.
+pub const COLOURS: widgets::Presets = [
+    ("Rose", [0xe0, 0x8f, 0xa8]),
+    ("Blue", [0x5f, 0xa8, 0xe0]),
+    ("Gold", [0xe3, 0xb9, 0x55]),
+    ("Orange", [0xe8, 0x8a, 0x5c]),
+    ("Purple", [0x9b, 0x74, 0xcc]),
+    ("Indigo", [0x5a, 0x66, 0xb4]),
+    ("Grey", [0x86, 0x93, 0xa1]),
+];
+
+/// What a new time is called until it has a name.
+const NEW: &str = "New time";
+
+fn script(texts: &Texts) -> Script {
+    let stories = texts.iter().filter(|(rel, _)| !rk_script::is_python(rel));
+    Script::load(stories.map(|(rel, t)| (rel.clone(), t)), &Registry::renkatsu())
+}
+
+/// The scripts that change when a time gets another name.
+fn renamed(texts: &Texts, registry: &Registry, old: &str, new: &str) -> Texts {
+    let names = Names::read(texts.iter().map(|(rel, t)| (rel.as_str(), t.as_str())), registry);
+    let key = Key::time(old);
+    let mut out = Texts::new();
+    for (rel, text) in texts {
+        let places = names.places(&key, rel, text);
+        if !places.is_empty() {
+            out.insert(rel.clone(), replaced(text, &places, new));
+        }
+    }
+    let mut all = texts.clone();
+    all.extend(out.clone());
+    let script = script(&all);
+    let written = names.given(&key).is_some();
+    let edit = match written {
+        true => script.time_light(new, old),
+        false => script.name_part(old, new),
+    };
+    if let Some(edit) = edit {
+        out.insert(edit.file.to_string(), edit.apply(&all[&*edit.file]));
+    }
+    out
+}
+
+fn counted(n: usize, one: &str) -> Option<String> {
+    match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {one}s")),
+    }
+}
+
+impl State {
+    /// Why a time of day can not have a name, if so. `own` is the one it
+    /// has.
+    pub fn wrong_daytime_name(&self, own: Option<&str>, name: &str) -> Option<String> {
+        let name = name.trim();
+        let times = self.daytimes.times(&self.doc);
+        let mut others = times.iter().filter(|t| !own.is_some_and(|own| same(own, &t.name)));
+        rk_script::wrong_time_name(name).or_else(|| {
+            others
+                .any(|t| same(&t.name, name))
+                .then(|| format!("There is already a time '{name}'"))
+        })
+    }
+
+    /// Gives a time of day another name everywhere.
+    pub fn rename_daytime(&mut self, ctx: &egui::Context, old: &str, new: &str) {
+        let new = new.trim();
+        if new == old {
+            return;
+        }
+        if let Some(why) = self.wrong_daytime_name(Some(old), new) {
+            return self.say_wrong(why);
+        }
+        match self.daytime_renamed(ctx, old, new) {
+            Ok(places) if places.is_empty() => {}
+            Ok(places) => self.say(format!("Renamed in {}", places.join(" and "))),
+            Err(e) => {
+                self.log.error(format!("{old} could not be renamed: {e:#}"));
+                self.say_wrong(format!("{old} could not be renamed"));
+            }
+        }
+        self.read_daytimes();
+    }
+
+    /// Gives the places that changed, for the user.
+    fn daytime_renamed(&mut self, ctx: &egui::Context, old: &str, new: &str) -> Result<Vec<String>> {
+        let file = self
+            .doc
+            .times
+            .file(old)
+            .map(|file| (file.to_owned(), daytimes::moved(file, new)));
+        let file = file.filter(|(from, to)| from != to);
+        if let Some((_, to)) = &file {
+            let taken = self.project.root.join(to).exists() && !same(old, new);
+            anyhow::ensure!(!taken, "there is already a file {to}");
+        }
+        let registry = self.story.registry.clone();
+        let scripts = std::cell::Cell::new(0);
+        self.story.rewrite(ctx, &self.project, &|texts| {
+            let changed = renamed(texts, &registry, old, new);
+            scripts.set(changed.len());
+            changed
+        })?;
+        if let Some((from, to)) = file {
+            let root = &self.project.root;
+            std::fs::rename(root.join(&from), root.join(&to)).with_context(|| format!("renaming {from}"))?;
+        }
+        let scenes = self
+            .project
+            .change_scenes(&mut |scene| daytimes::rename(&mut scene.daytimes, old, new))?;
+        self.doc.rename_daytime(old, new);
+        daytimes::rename(&mut self.saved.daytimes, old, new);
+        if self.daytime_page.as_deref().is_some_and(|page| same(page, old)) {
+            self.daytime_page = Some(new.to_owned());
+        }
+        Ok([counted(scripts.get(), "script"), counted(scenes, "scene")]
+            .into_iter()
+            .flatten()
+            .collect())
+    }
+
+    /// Makes a time of day that only the story switches to, until it gets
+    /// an hour.
+    pub fn new_daytime(&mut self, name: &str) {
+        let name = name.trim();
+        if let Some(why) = self.wrong_daytime_name(None, name) {
+            return self.say_wrong(why);
+        }
+        let times = self.daytimes.times(&self.doc);
+        let used = |rgb: [u8; 3]| {
+            times.iter().any(|t| {
+                let [r, g, b, _] = crate::daytime_menu::tint(self, t).to_array();
+                [r, g, b] == rgb
+            })
+        };
+        let color = COLOURS.iter().find(|c| !used(c.1)).unwrap_or(&COLOURS[0]).1;
+        self.doc.edit_daytime(name, false, |changes: &mut Changes| {
+            changes.color = Some(widgets::color_hex(color.map(|c| f32::from(c) / 255.0)));
+        });
+        self.doc.times.chosen = Some(name.to_owned());
+        self.daytime_page = Some(name.to_owned());
+    }
+
+    /// A name no time has yet.
+    pub fn free_daytime_name(&self) -> String {
+        let names = std::iter::once(NEW.to_owned()).chain((2..).map(|n| format!("{NEW} {n}")));
+        let mut free = names.filter(|n| self.wrong_daytime_name(None, n).is_none());
+        free.next().unwrap_or_default()
+    }
+
+    /// The minutes at which a time can start: after the one before it and
+    /// before the next. None for a clock without hours.
+    pub fn daytime_span(&self, name: &str) -> Option<(u32, u32)> {
+        let clock = &self.daytimes.clock;
+        if clock.length.is_none() && !clock.times.is_empty() {
+            return None;
+        }
+        let end = clock.length.unwrap_or(24 * 60) - 1;
+        let Some(at) = clock.times.iter().position(|t| t.name == name) else {
+            return Some((0, end));
+        };
+        let start = |i: usize| clock.times.get(i).and_then(|t| t.start);
+        let after = at.checked_sub(1).and_then(start).map_or(0, |m| m + 1);
+        Some((after, start(at + 1).map_or(end, |m| m - 1)))
+    }
+
+    /// Lets a time of day start at a minute of the day, in the script. A
+    /// time without hours becomes one of the clock's.
+    pub fn start_daytime(&mut self, ctx: &egui::Context, name: &str, minute: u32) {
+        let Some((from, to)) = self.daytime_span(name) else {
+            return;
+        };
+        let known = self.daytimes.clock.times.iter().any(|t| t.name == name);
+        let mut others = self.daytimes.clock.times.iter().filter(|t| t.name != name);
+        if minute < from || minute > to || !known && others.any(|t| t.start == Some(minute)) {
+            let hour = crate::daytime_menu::clock_text;
+            return self.say_wrong(match known {
+                true => format!("{name} can start from {} to {}", hour(from), hour(to)),
+                false => format!("Another time starts at {}", hour(minute)),
+            });
+        }
+        let wrote = std::cell::Cell::new(false);
+        let written = self.story.rewrite(ctx, &self.project, &|texts| {
+            let edit = script(texts).time_starts(name, minute);
+            wrote.set(edit.is_some());
+            edit.map(|e| (e.file.to_string(), e.apply(&texts[&*e.file])))
+                .into_iter()
+                .collect()
+        });
+        match written {
+            Ok(()) if wrote.get() => {}
+            Ok(()) => self.say_wrong("The project has no script to keep the hour in"),
+            Err(e) => {
+                self.log.error(format!("The hour could not be written: {e:#}"));
+                self.say_wrong("The hour could not be written");
+            }
+        }
+        self.read_daytimes();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::daytimes::find;
+    use crate::project::Project;
+    use crate::scene::Scene;
+
+    const STORY: &str = "clock slots \"Dawn\" from 5:00 \"Dusk\" from 18:00\nlabel start:\n    clock set \"Dusk\"\n";
+    const SCRIPT: &str = "Story/script.rks";
+
+    /// A project with a clock, whose open scene and one more have changes
+    /// of their own for Dusk, and a file for it.
+    fn state(name: &str) -> State {
+        let root = std::env::temp_dir().join(format!("rk-daytime-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut project = Project::create(&root, name).unwrap();
+        std::fs::write(root.join(SCRIPT), STORY.replace('\n', "\r\n")).unwrap();
+        let own: Changes = toml::from_str("[map]\nlight_intensity = 0.5").unwrap();
+        let mut scene = Scene::new();
+        scene.daytimes.insert("Dusk".to_owned(), own.clone());
+        project.save_scene(&scene).unwrap();
+        let first = root.join(&project.file.scene);
+        std::fs::copy(&first, first.with_file_name("Other.rkscene")).unwrap();
+        daytimes::write_all(&root, &[("Times of Day/Evenings/Dusk.rkdaytime".to_owned(), Some(own))]).unwrap();
+        let mut st = State::new(project, scene);
+        st.scripted = true;
+        st
+    }
+
+    fn read(st: &State, rel: &str) -> String {
+        std::fs::read_to_string(st.project.root.join(rel)).unwrap()
+    }
+
+    fn done(st: State) {
+        std::fs::remove_dir_all(&st.project.root).unwrap();
+    }
+
+    #[test]
+    fn a_time_is_renamed_in_scripts_scenes_and_its_file() {
+        let ctx = egui::Context::default();
+        let mut st = state("rename");
+        st.doc.times.chosen = Some("Dusk".to_owned());
+        st.doc.times.here = false;
+        // Something that is not saved in the script, and in the scene.
+        st.story.open(&st.project, SCRIPT).unwrap();
+        st.story.type_at_end(SCRIPT, "    clock set \"Dusk\"\n");
+        st.doc
+            .edit_daytime("Dusk", false, |c| c.color = Some("#102030".to_owned()));
+
+        st.rename_daytime(&ctx, "Dusk", " Sunset ");
+        assert_eq!(st.said.as_ref().unwrap().text, "Renamed in 1 script and 2 scenes");
+        let script = STORY.replace("Dusk", "Sunset");
+        assert_eq!(read(&st, SCRIPT), script.replace('\n', "\r\n"), "saved");
+        let edits = st.story.edits();
+        assert_eq!(
+            edits[0].1,
+            format!("{script}    clock set \"Sunset\"\n"),
+            "still not saved"
+        );
+        assert!(st.project.root.join("Times of Day/Evenings/Sunset.rkdaytime").is_file());
+        assert!(!st.project.root.join("Times of Day/Evenings/Dusk.rkdaytime").exists());
+        let other = st.project.scenes().into_iter().find(|s| s.contains("Other")).unwrap();
+        assert!(read(&st, &other).contains("[daytimes.Sunset.map]"));
+        assert_eq!(st.doc.times.chosen.as_deref(), Some("Sunset"));
+        assert!(st.doc.scene().daytimes.contains_key("Sunset"));
+        let listed: Vec<_> = st.daytimes.times(&st.doc).into_iter().map(|t| t.name).collect();
+        assert_eq!(listed, ["Dawn", "Sunset"]);
+
+        // The colour is still to be saved, and undoing it brings no old name.
+        assert_eq!(st.doc.times.unsaved().len(), 1);
+        st.doc.undo();
+        assert!(st.doc.times.unsaved().is_empty());
+        assert_eq!(st.doc.scene().daytimes.keys().collect::<Vec<_>>(), ["Sunset"]);
+
+        st.rename_daytime(&ctx, "Sunset", "dawn");
+        assert_eq!(st.said.as_ref().unwrap().text, "There is already a time 'dawn'");
+        assert_eq!(read(&st, SCRIPT), script.replace('\n', "\r\n"));
+        done(st);
+    }
+
+    #[test]
+    fn a_new_time_is_saved_and_deleted_again() {
+        let mut st = state("new");
+        let name = st.free_daytime_name();
+        assert_eq!(name, "New time");
+        st.new_daytime(&name);
+        assert_eq!(st.free_daytime_name(), "New time 2");
+        st.new_daytime("Storm");
+        let colour = |st: &State, name: &str| st.doc.times.colour(name).unwrap();
+        assert_ne!(colour(&st, "New time"), colour(&st, "Storm"));
+        assert!(st.dirty());
+        assert!(st.save());
+        let file = st.project.root.join("Times of Day/Storm.rkdaytime");
+        assert!(file.is_file());
+
+        st.doc.delete_daytime("Storm");
+        assert_eq!(st.doc.times.chosen, None);
+        // Reading the folder again does not bring it back.
+        st.read_daytimes();
+        assert!(find(&st.doc.times.project, "Storm").is_none());
+        st.doc.undo();
+        assert!(find(&st.doc.times.project, "Storm").is_some() && !st.dirty());
+        st.doc.redo();
+        assert!(st.save());
+        assert!(!file.exists());
+        assert!(!st.dirty());
+        done(st);
+    }
+
+    #[test]
+    fn a_time_gets_an_hour_between_its_neighbours() {
+        let ctx = egui::Context::default();
+        let mut st = state("hours");
+        let starts = |st: &State| -> Vec<_> { st.daytimes.clock.times.iter().filter_map(|t| t.start).collect() };
+        st.start_daytime(&ctx, "Dusk", 19 * 60);
+        assert_eq!(starts(&st), [300, 1140]);
+        st.start_daytime(&ctx, "Dusk", 60);
+        assert_eq!(st.said.as_ref().unwrap().text, "Dusk can start from 5:01 to 23:59");
+        st.new_daytime("Noon");
+        st.start_daytime(&ctx, "Noon", 300);
+        assert_eq!(st.said.as_ref().unwrap().text, "Another time starts at 5:00");
+        st.start_daytime(&ctx, "Noon", 720);
+        assert_eq!(starts(&st), [300, 720, 1140]);
+        let line = "clock slots \"Dawn\" from 5:00 \"Noon\" from 12:00 \"Dusk\" from 19:00\r\n";
+        assert!(read(&st, SCRIPT).starts_with(line));
+        done(st);
+    }
+
+    /// Clicks into a field of the settings page of times and types there.
+    fn typed_on_the_page(ctx: &egui::Context, st: &mut State, at: egui::Pos2, text: &str) {
+        let k = crate::state::Look {
+            t: crate::theme::THEME,
+            d: crate::design::Design::D.spec(),
+        };
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let key = |key, modifiers| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let frames = [
+            vec![],
+            vec![],
+            vec![egui::Event::PointerMoved(at)],
+            vec![button(true)],
+            vec![button(false)],
+            vec![],
+            vec![
+                key(egui::Key::A, egui::Modifiers::COMMAND),
+                egui::Event::Text(text.to_owned()),
+            ],
+            vec![],
+            vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
+            vec![],
+        ];
+        for events in frames {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| crate::project_settings::show(ui.ctx(), &k, st));
+            out.textures_delta.clear();
+        }
+    }
+
+    #[test]
+    fn an_hour_and_a_name_are_typed_on_the_page() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        let mut st = state("page");
+        st.project_settings_open = true;
+        st.project_settings_page = crate::project_settings::TIMES_OF_DAY;
+        st.daytime_page = Some("Dusk".to_owned());
+        st.read_daytimes();
+        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 537.0), "19:15");
+        assert!(read(&st, SCRIPT).contains("\"Dusk\" from 19:15"));
+        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 471.0), "Sunset");
+        assert!(read(&st, SCRIPT).contains("\"Sunset\" from 19:15"));
+        assert_eq!(st.daytime_page.as_deref(), Some("Sunset"));
+        done(st);
+    }
+}

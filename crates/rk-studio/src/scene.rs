@@ -2709,6 +2709,17 @@ impl Document {
         changed
     }
 
+    /// Gives a time of day another name, now and at every step of the
+    /// history. It is no step of the history itself, as with files.
+    pub fn rename_daytime(&mut self, old: &str, new: &str) {
+        for snapshot in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            crate::daytimes::rename(&mut snapshot.scene.daytimes, old, new);
+            crate::daytimes::rename(&mut snapshot.daytimes, old, new);
+        }
+        crate::daytimes::rename(&mut self.scene.daytimes, old, new);
+        self.times.rename(old, new);
+    }
+
     /// An object with everything below it, as copies to paste.
     pub fn copy(&self, id: ObjectId) -> Vec<Object> {
         let ids = if self.scene.get(id).is_some() {

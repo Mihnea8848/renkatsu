@@ -33,6 +33,8 @@ const FORMAT: u32 = 1;
 /// Whether an effect or a light is on: its object's eye, not one of its
 /// values.
 const ON: &str = "on";
+/// The row for it where values are listed.
+pub const SHOWN: &str = "Shown";
 
 /// In place of a value a scene may leave out: a fog without a colour of its
 /// own has the map's.
@@ -95,13 +97,16 @@ const GROUPS: [(&str, &[Field]); 7] = [
         ],
     ),
 ];
-const MAP: &str = "map";
+pub const MAP: &str = "map";
 const LIGHT: &[Field] = &[(ON, &[]), ("color", &["Colour"]), ("intensity", &["Intensity"])];
 
 /// What a time of day changes.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Changes {
+    /// The colour the time is shown in, as `#rrggbb`. It changes nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     #[serde(skip_serializing_if = "Sound::is_default")]
     pub sound: Sound,
     /// A scene's lights, by their object's number.
@@ -189,6 +194,77 @@ impl Changes {
         })
     }
 
+    /// The values of a group that it has, by the rows that show them.
+    pub fn rows(&self, group: &str) -> Vec<&'static str> {
+        let Some(values) = self.groups.get(group) else {
+            return Vec::new();
+        };
+        let set = fields(group).iter().filter(|(field, _)| values.contains_key(*field));
+        set.flat_map(rows_of).copied().collect()
+    }
+
+    /// Takes over what an edit of a group's sample changed of the values it
+    /// has.
+    pub fn edited(&mut self, group: &str, before: &Object, after: &Object) {
+        let tables = [before, after].map(|o| Table::try_from(&o.content));
+        let [Ok(old), Ok(new)] = tables else { return };
+        for (field, held) in self.groups.get_mut(group).into_iter().flatten() {
+            let value = value_of(after, &new, field);
+            if value != value_of(before, &old, field) {
+                *held = value;
+            }
+        }
+    }
+
+    /// Gives it the value a row shows, as the sample has it.
+    pub fn put(&mut self, group: &str, row: &str, sample: &Object) {
+        let Ok(table) = Table::try_from(&sample.content) else {
+            return;
+        };
+        if let Some((field, _)) = fields(group).iter().find(|f| rows_of(f).contains(&row)) {
+            self.set(group, field, value_of(sample, &table, field));
+        }
+    }
+
+    fn set(&mut self, group: &str, field: &str, value: Value) {
+        let values = self.groups.entry(group.to_owned()).or_default();
+        values.insert(field.to_owned(), value);
+    }
+
+    /// Takes the value a row shows back out.
+    pub fn remove(&mut self, group: &str, row: &str) {
+        let field = fields(group).iter().find(|f| rows_of(f).contains(&row));
+        if let (Some((field, _)), Some(values)) = (field, self.groups.get_mut(group)) {
+            values.remove(*field);
+        }
+    }
+
+    /// An object of a group with these values, over those the scene has:
+    /// what an effect is like that the scene lacks is as a new one.
+    pub fn sample(&self, scene: &Scene, group: &str) -> Option<Object> {
+        let known = scene.objects().iter().find(|o| group_of(&o.content) == Some(group));
+        let mut object = known.cloned().or_else(|| {
+            let content = match group {
+                MAP => Content::map(Default::default(), MapTime::Day),
+                _ => Content::Effect {
+                    effect: Effect::all().into_iter().find(|e| effect_type(e) == group)?,
+                },
+            };
+            let mut new = Scene::new();
+            let id = new.add("", content, None);
+            new.get(id).cloned()
+        })?;
+        if let Some(values) = self.groups.get(group) {
+            change(&mut object, group, values, fields(group), &mut Vec::new());
+        }
+        Some(object)
+    }
+
+    fn tidy(&mut self) {
+        self.groups.retain(|_, set| !set.is_empty());
+        self.lights.retain(|_, set| !set.is_empty());
+    }
+
     /// The colour it gives the fog, as bytes.
     pub fn fog_colour(&self) -> Option<[u8; 3]> {
         let color: [f32; 3] = self.groups.get("fog")?.get("color")?.clone().try_into().ok()?;
@@ -206,6 +282,31 @@ impl Changes {
         let moved = new.is_some();
         self.sound.background = new.or(self.sound.background.take());
         moved
+    }
+}
+
+/// The groups of values all scenes can have changed, with their names.
+pub fn groups() -> impl Iterator<Item = (&'static str, &'static str)> {
+    GROUPS.iter().map(|(group, _)| {
+        let effect = Effect::all().into_iter().find(|e| effect_type(e) == *group);
+        (*group, effect.map_or("Map", |e| e.label()))
+    })
+}
+
+/// The first row of every value of a group.
+pub fn values_of(group: &str) -> impl Iterator<Item = &'static str> {
+    fields(group).iter().map(|f| rows_of(f)[0])
+}
+
+fn fields(group: &str) -> &'static [Field] {
+    GROUPS.iter().find(|g| g.0 == group).map_or(&[], |g| g.1)
+}
+
+/// The rows that show a value. An effect's eye has none in Properties.
+fn rows_of((field, rows): &Field) -> &'static [&'static str] {
+    match *field {
+        ON => &[SHOWN],
+        _ => rows,
     }
 }
 
@@ -396,40 +497,58 @@ impl Times {
         }
     }
 
-    /// The files to write, with what goes in them.
-    pub fn unsaved(&self) -> Vec<(String, Changes)> {
-        let on_disk = |name: &String| self.saved.iter().find(|d| d.name == *name);
-        let mut names: Vec<&String> = self.project.keys().collect();
-        names.extend(
-            self.saved
-                .iter()
-                .map(|d| &d.name)
-                .filter(|n| !self.project.contains_key(*n)),
-        );
-        names
-            .into_iter()
-            .filter_map(|name| {
-                let changes = self.project.get(name).cloned().unwrap_or_default();
-                let file = on_disk(name);
-                let same = match file {
-                    Some(d) => d.changes == changes,
-                    None => changes == Changes::default(),
-                };
-                let new = || format!("{}/{}.{EXTENSION}", project::DAYTIMES, project::file_name(name));
-                (!same).then(|| (file.map_or_else(new, |d| d.file.clone()), changes))
-            })
-            .collect()
+    /// The files to write, with what goes in them; None for one to delete.
+    pub fn unsaved(&self) -> Vec<(String, Option<Changes>)> {
+        let mut files = Vec::new();
+        for (name, changes) in &self.project {
+            match self.saved.iter().find(|d| d.name == *name) {
+                Some(d) if d.changes == *changes => {}
+                Some(d) => files.push((d.file.clone(), Some(changes.clone()))),
+                None => files.push((file_of(name), Some(changes.clone()))),
+            }
+        }
+        let gone = self.saved.iter().filter(|d| !self.project.contains_key(&d.name));
+        files.extend(gone.map(|d| (d.file.clone(), None)));
+        files
+    }
+
+    pub fn colour(&self, name: &str) -> Option<[f32; 3]> {
+        crate::widgets::hex_color(find(&self.project, name)?.color.as_ref()?)
+    }
+
+    /// Its file on the disk, if it has one.
+    pub fn file(&self, name: &str) -> Option<&str> {
+        let saved = self.saved.iter().find(|d| same(&d.name, name));
+        saved.map(|d| d.file.as_str())
+    }
+
+    pub fn rename(&mut self, old: &str, new: &str) {
+        rename(&mut self.project, old, new);
+        for d in self.saved.iter_mut().filter(|d| same(&d.name, old)) {
+            d.file = moved(&d.file, new);
+            d.name = new.to_owned();
+        }
+        if self.chosen.as_deref().is_some_and(|c| same(c, old)) {
+            self.chosen = Some(new.to_owned());
+        }
     }
 
     /// Takes the files as they are on the disk now. What was changed and
     /// not saved stays.
     fn take(&mut self, files: Vec<Daytime>) {
+        let mut deleted = HashSet::new();
         for old in std::mem::replace(&mut self.saved, files) {
-            if self.project.get(&old.name) == Some(&old.changes) {
-                self.project.remove(&old.name);
+            match self.project.get(&old.name) {
+                Some(changes) if *changes == old.changes => {
+                    self.project.remove(&old.name);
+                }
+                Some(_) => {}
+                None => {
+                    deleted.insert(old.name);
+                }
             }
         }
-        for new in &self.saved {
+        for new in self.saved.iter().filter(|d| !deleted.contains(&d.name)) {
             self.project
                 .entry(new.name.clone())
                 .or_insert_with(|| new.changes.clone());
@@ -437,10 +556,38 @@ impl Times {
     }
 }
 
-/// Writes files of times of day in the project at `root`.
-pub fn write_all(root: &Path, files: &[(String, Changes)]) -> Result<()> {
+/// The file of a new time of day.
+fn file_of(name: &str) -> String {
+    format!("{}/{}.{EXTENSION}", project::DAYTIMES, project::file_name(name))
+}
+
+/// A time's file with another name, in the folder it is in.
+pub fn moved(file: &str, name: &str) -> String {
+    let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
+    format!("{folder}/{}.{EXTENSION}", project::file_name(name))
+}
+
+/// Gives a time's changes another name. Returns whether there were some.
+pub fn rename(times: &mut BTreeMap<String, Changes>, old: &str, new: &str) -> bool {
+    let Some(known) = times.keys().find(|n| same(n, old)).cloned() else {
+        return false;
+    };
+    let changes = times.remove(&known).unwrap_or_default();
+    times.insert(new.to_owned(), changes);
+    known != new
+}
+
+/// Writes files of times of day in the project at `root`, and moves those
+/// to delete to its trash.
+pub fn write_all(root: &Path, files: &[(String, Option<Changes>)]) -> Result<()> {
     for (file, changes) in files {
         let path = root.join(file);
+        let Some(changes) = changes else {
+            if path.exists() {
+                crate::content::to_trash(root, file)?;
+            }
+            continue;
+        };
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -568,6 +715,27 @@ impl Document {
         true
     }
 
+    /// Changes what a time does in all scenes, as a step of the history.
+    pub fn edit_daytime(&mut self, name: &str, held: bool, edit: impl FnOnce(&mut Changes)) {
+        let known = find(&self.times.project, name).cloned();
+        let mut changes = known.clone().unwrap_or_default();
+        edit(&mut changes);
+        changes.tidy();
+        if known.as_ref() != Some(&changes) {
+            self.one_step(held, |doc| *entry(&mut doc.times.project, name) = changes);
+        }
+    }
+
+    /// Deletes what the project and the open scene have for a time.
+    pub fn delete_daytime(&mut self, name: &str) {
+        self.end_gesture();
+        self.one_step(false, |doc| {
+            doc.times.project.retain(|n, _| !same(n, name));
+            doc.daytimes_mut().retain(|n, _| !same(n, name));
+        });
+        self.times.chosen.take_if(|c| same(c, name));
+    }
+
     fn change_daytime(&mut self, object: &Object, values: Table) {
         let Some(name) = self.daytime().map(str::to_owned) else {
             return;
@@ -586,14 +754,13 @@ impl Document {
             }
         }
         self.daytimes_mut().retain(|_, changes| {
-            changes.groups.retain(|_, set| !set.is_empty());
-            changes.lights.retain(|_, set| !set.is_empty());
+            changes.tidy();
             *changes != Changes::default()
         });
     }
 }
 
-fn find<'a>(times: &'a BTreeMap<String, Changes>, name: &str) -> Option<&'a Changes> {
+pub fn find<'a>(times: &'a BTreeMap<String, Changes>, name: &str) -> Option<&'a Changes> {
     times.iter().find(|(n, _)| same(n, name)).map(|(_, c)| c)
 }
 
@@ -896,7 +1063,7 @@ mod tests {
             unsaved,
             [(
                 "Times of Day/Dusk.rkdaytime".to_owned(),
-                changes("[map]\nlight_intensity = 0.5\nsun = [10.0, 20.0]")
+                Some(changes("[map]\nlight_intensity = 0.5\nsun = [10.0, 20.0]"))
             )]
         );
         doc.undo();
@@ -925,6 +1092,43 @@ mod tests {
         set_map(&mut doc, map, false, |light, _| *light = 0.4);
         assert!(doc.scene().daytimes.is_empty());
         assert_eq!(doc.shown(map).as_ref(), doc.scene().get(map));
+    }
+
+    #[test]
+    fn values_are_put_in_a_time_and_taken_out_again() {
+        let (scene, ..) = scene();
+        let mut dusk = Changes::default();
+        assert!(dusk.rows("map").is_empty());
+        // As the scene has it, or as a new effect.
+        for (group, row) in [("map", "Sun elevation"), ("map", "Light intensity"), ("bloom", SHOWN)] {
+            let sample = dusk.sample(&scene, group).unwrap();
+            dusk.put(group, row, &sample);
+        }
+        assert_eq!(
+            dusk,
+            changes("[map]\nsun = \"none\"\nlight_intensity = 1.0\n[bloom]\non = true")
+        );
+        assert_eq!(dusk.rows("map"), ["Light intensity", "Sun heading", "Sun elevation"]);
+        let before = dusk.sample(&scene, "map").unwrap();
+        let mut after = before.clone();
+        let Content::Map {
+            light_intensity,
+            filter_decay,
+            ..
+        } = &mut after.content
+        else {
+            panic!()
+        };
+        // Only what is in the time changes there.
+        (*light_intensity, *filter_decay) = (0.25, 0.75);
+        dusk.edited("map", &before, &after);
+        dusk.remove("map", "Sun heading");
+        dusk.remove("bloom", SHOWN);
+        dusk.tidy();
+        assert_eq!(dusk, changes("[map]\nlight_intensity = 0.25"));
+        for (group, _) in groups() {
+            assert!(values_of(group).all(|row| !row.is_empty()));
+        }
     }
 
     #[test]
@@ -1152,7 +1356,7 @@ mod tests {
         let (mut studio, mut times) = (Daytimes::default(), Times::default());
         let wrong = studio.refresh(&project, &mut times);
         assert_eq!(times.project.len(), 1);
-        let noon = [("Times of Day/Noon.rkdaytime".to_owned(), dusk.clone())];
+        let noon = [("Times of Day/Noon.rkdaytime".to_owned(), Some(dusk.clone()))];
         assert!(write_all(&root, &noon).is_err(), "what can not be read stays");
         assert!(wrong.iter().any(|w| w.contains("Noon.rkdaytime")), "{wrong:?}");
 

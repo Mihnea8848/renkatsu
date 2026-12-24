@@ -1049,126 +1049,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
             Content::Effect { effect } => {
                 let title = effect.label();
                 if has(Part::Own) && section(ui, k, st, 1, title) {
-                    // A value with a range: the design's slider, or the
-                    // plain number where the range is too long for one.
-                    let number = |ui: &mut Ui, name: &str, value: &mut f32, lo: f32, hi: f32| {
-                        row(ui, k, name, None, |ui, rect| {
-                            if hi - lo > 100.0 {
-                                widgets::number(ui, k, rect, id.with(name), value, Marker::None, true, FINE);
-                                *value = value.clamp(lo, hi);
-                            } else {
-                                widgets::slider(ui, k, rect, id.with(name), value, (lo, hi), FINE, 2);
-                            }
-                        });
-                    };
-                    match effect {
-                        Effect::ColorFilter { filter, blend } => {
-                            row(ui, k, "Filter", None, |ui, rect| {
-                                // First the map's own, then the game's list.
-                                let names: Vec<&str> =
-                                    std::iter::once("Map's own").chain(crate::scene::FILTERS).collect();
-                                let mut chosen = filter.map_or(0, |f| f + 1);
-                                widgets::combo(ui, k, rect, id.with("filter"), &mut chosen, &names);
-                                *filter = chosen.checked_sub(1);
-                            });
-                            number(ui, "Blend", blend, 0.0, 1.0);
-                        }
-                        Effect::Bloom {
-                            intensity,
-                            threshold,
-                            spread,
-                        } => {
-                            number(ui, "Intensity", intensity, 0.0, 4.0);
-                            number(ui, "Threshold", threshold, 0.0, 1.0);
-                            number(ui, "Spread", spread, 0.0, 4.0);
-                        }
-                        Effect::AmbientOcclusion { intensity, radius } => {
-                            number(ui, "Intensity", intensity, 0.0, 4.0);
-                            number(ui, "Radius", radius, 0.0, 2.0);
-                        }
-                        Effect::Vignette { intensity, blur } => {
-                            number(ui, "Intensity", intensity, 0.0, 1.0);
-                            number(ui, "Blur", blur, 0.0, 1.0);
-                        }
-                        Effect::Fog {
-                            color,
-                            height,
-                            start_distance,
-                            visibility,
-                            mist,
-                        } => {
-                            row(ui, k, "Preset", None, |ui, rect| {
-                                use crate::scene::FOG_PRESETS;
-                                let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
-                                let same = |x: Option<f32>, y: Option<f32>| match (x, y) {
-                                    (Some(x), Some(y)) => near(x, y),
-                                    (x, y) => x.is_none() && y.is_none(),
-                                };
-                                let current = FOG_PRESETS.iter().position(|p| {
-                                    same(*visibility, p.visibility)
-                                        && same(*mist, p.mist)
-                                        && (p.visibility.is_none() || (*color == p.color && near(*height, p.height)))
-                                });
-                                let mut names: Vec<&str> = FOG_PRESETS.iter().map(|p| p.name).collect();
-                                names.push("Custom");
-                                let mut chosen = current.unwrap_or(FOG_PRESETS.len());
-                                let was = chosen;
-                                widgets::combo(ui, k, rect, id.with("fog preset"), &mut chosen, &names);
-                                if chosen != was {
-                                    if let Some(p) = FOG_PRESETS.get(chosen) {
-                                        *color = p.color;
-                                        *height = p.height;
-                                        *visibility = p.visibility;
-                                        *mist = p.mist;
-                                        *start_distance = 0.0;
-                                    }
-                                }
-                            });
-                            own_colour(
-                                ui,
-                                k,
-                                id,
-                                "Map's own",
-                                "Colour",
-                                color,
-                                [137.0 / 255.0, 193.0 / 255.0, 221.0 / 255.0],
-                            );
-                            if visibility.is_none() && mist.is_none() {
-                                // CharaStudio's fog.
-                                number(ui, "Height", height, 0.0, 50.0);
-                                number(ui, "Start distance", start_distance, 0.0, 50.0);
-                            } else {
-                                let mut see = visibility.unwrap_or(1000.0);
-                                number(ui, "Visibility", &mut see, 0.5, 1000.0);
-                                *visibility = Some(see);
-                                row(ui, k, "Ground mist", None, |ui, rect| {
-                                    let mut on = mist.is_some();
-                                    widgets::checkbox(ui, k, rect, id.with("mist"), &mut on, "");
-                                    *mist = match (on, *mist) {
-                                        (true, None) => Some(6.0),
-                                        (false, _) => None,
-                                        (true, m) => m,
-                                    };
-                                });
-                                if let Some(m) = mist {
-                                    number(ui, "Mist height", height, 0.05, 10.0);
-                                    number(ui, "Mist visibility", m, 0.5, 1000.0);
-                                }
-                            }
-                        }
-                        Effect::DepthOfField { focal_size, aperture } => {
-                            // CharaStudio's focal size and aperture.
-                            number(ui, "Sharp range", focal_size, 0.0, 2.0);
-                            number(ui, "Blur", aperture, 0.0, 1.0);
-                        }
-                        Effect::SunShafts { threshold, color } => {
-                            // CharaStudio's threshold and colour.
-                            row(ui, k, "Sky brightness", None, |ui, rect| {
-                                widgets::color_field(ui, k, rect, id.with("threshold"), threshold);
-                            });
-                            own_colour(ui, k, id, "Map's own", "Ray colour", color, [1.0; 3]);
-                        }
-                    }
+                    effect_rows(ui, k, id, effect);
                     section_end(ui, k);
                 }
             }
@@ -1398,20 +1279,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                         widgets::slider(ui, k, rect, id.with("map light"), light_intensity, (0.0, 1.0), FINE, 2);
                     });
                     row(ui, k, "Filter decay", None, |ui, rect| {
-                        // How far the colour filter has faded when the map
-                        // has no light.
-                        const STEPS: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
-                        let names = ["None", "25%", "50%", "75%", "100%"];
-                        let mut chosen = STEPS
-                            .iter()
-                            .enumerate()
-                            .min_by(|a, b| (a.1 - *filter_decay).abs().total_cmp(&(b.1 - *filter_decay).abs()))
-                            .map_or(2, |(i, _)| i);
-                        let was = chosen;
-                        chosen = widgets::steps(ui, k, rect, id.with("filter decay"), chosen, &names).unwrap_or(chosen);
-                        if chosen != was {
-                            *filter_decay = STEPS[chosen];
-                        }
+                        filter_decay_steps(ui, k, rect, id.with("filter decay"), filter_decay);
                     });
                     let none = file
                         .as_ref()
@@ -4269,7 +4137,7 @@ fn options_button(ui: &mut Ui, k: &Look, st: &mut State, at: Rect, id: Id) {
 const SEARCH: &str = "property search";
 
 /// What the search box holds, lowercase; empty for nothing.
-fn searched(ui: &Ui) -> String {
+pub(crate) fn searched(ui: &Ui) -> String {
     ui.data(|d| d.get_temp::<String>(Id::new(SEARCH))).unwrap_or_default()
 }
 
@@ -4570,6 +4438,143 @@ pub(crate) fn row(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, add: imp
     sized_row(ui, k, name, off, 0.0, 0.0, add);
 }
 
+/// The values of an effect.
+pub(crate) fn effect_rows(ui: &mut Ui, k: &Look, id: Id, effect: &mut Effect) {
+    // A value with a range: the design's slider, or the
+    // plain number where the range is too long for one.
+    let number = |ui: &mut Ui, name: &str, value: &mut f32, lo: f32, hi: f32| {
+        row(ui, k, name, None, |ui, rect| {
+            if hi - lo > 100.0 {
+                widgets::number(ui, k, rect, id.with(name), value, Marker::None, true, FINE);
+                *value = value.clamp(lo, hi);
+            } else {
+                widgets::slider(ui, k, rect, id.with(name), value, (lo, hi), FINE, 2);
+            }
+        });
+    };
+    match effect {
+        Effect::ColorFilter { filter, blend } => {
+            row(ui, k, "Filter", None, |ui, rect| {
+                // First the map's own, then the game's list.
+                let names: Vec<&str> = std::iter::once("Map's own").chain(crate::scene::FILTERS).collect();
+                let mut chosen = filter.map_or(0, |f| f + 1);
+                widgets::combo(ui, k, rect, id.with("filter"), &mut chosen, &names);
+                *filter = chosen.checked_sub(1);
+            });
+            number(ui, "Blend", blend, 0.0, 1.0);
+        }
+        Effect::Bloom {
+            intensity,
+            threshold,
+            spread,
+        } => {
+            number(ui, "Intensity", intensity, 0.0, 4.0);
+            number(ui, "Threshold", threshold, 0.0, 1.0);
+            number(ui, "Spread", spread, 0.0, 4.0);
+        }
+        Effect::AmbientOcclusion { intensity, radius } => {
+            number(ui, "Intensity", intensity, 0.0, 4.0);
+            number(ui, "Radius", radius, 0.0, 2.0);
+        }
+        Effect::Vignette { intensity, blur } => {
+            number(ui, "Intensity", intensity, 0.0, 1.0);
+            number(ui, "Blur", blur, 0.0, 1.0);
+        }
+        Effect::Fog {
+            color,
+            height,
+            start_distance,
+            visibility,
+            mist,
+        } => {
+            row(ui, k, "Preset", None, |ui, rect| {
+                use crate::scene::FOG_PRESETS;
+                let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+                let same = |x: Option<f32>, y: Option<f32>| match (x, y) {
+                    (Some(x), Some(y)) => near(x, y),
+                    (x, y) => x.is_none() && y.is_none(),
+                };
+                let current = FOG_PRESETS.iter().position(|p| {
+                    same(*visibility, p.visibility)
+                        && same(*mist, p.mist)
+                        && (p.visibility.is_none() || (*color == p.color && near(*height, p.height)))
+                });
+                let mut names: Vec<&str> = FOG_PRESETS.iter().map(|p| p.name).collect();
+                names.push("Custom");
+                let mut chosen = current.unwrap_or(FOG_PRESETS.len());
+                let was = chosen;
+                widgets::combo(ui, k, rect, id.with("fog preset"), &mut chosen, &names);
+                if chosen != was {
+                    if let Some(p) = FOG_PRESETS.get(chosen) {
+                        *color = p.color;
+                        *height = p.height;
+                        *visibility = p.visibility;
+                        *mist = p.mist;
+                        *start_distance = 0.0;
+                    }
+                }
+            });
+            own_colour(
+                ui,
+                k,
+                id,
+                "Map's own",
+                "Colour",
+                color,
+                [137.0 / 255.0, 193.0 / 255.0, 221.0 / 255.0],
+            );
+            if visibility.is_none() && mist.is_none() {
+                // CharaStudio's fog.
+                number(ui, "Height", height, 0.0, 50.0);
+                number(ui, "Start distance", start_distance, 0.0, 50.0);
+            } else {
+                let mut see = visibility.unwrap_or(1000.0);
+                number(ui, "Visibility", &mut see, 0.5, 1000.0);
+                *visibility = Some(see);
+                row(ui, k, "Ground mist", None, |ui, rect| {
+                    let mut on = mist.is_some();
+                    widgets::checkbox(ui, k, rect, id.with("mist"), &mut on, "");
+                    *mist = match (on, *mist) {
+                        (true, None) => Some(6.0),
+                        (false, _) => None,
+                        (true, m) => m,
+                    };
+                });
+                if let Some(m) = mist {
+                    number(ui, "Mist height", height, 0.05, 10.0);
+                    number(ui, "Mist visibility", m, 0.5, 1000.0);
+                }
+            }
+        }
+        Effect::DepthOfField { focal_size, aperture } => {
+            // CharaStudio's focal size and aperture.
+            number(ui, "Sharp range", focal_size, 0.0, 2.0);
+            number(ui, "Blur", aperture, 0.0, 1.0);
+        }
+        Effect::SunShafts { threshold, color } => {
+            // CharaStudio's threshold and colour.
+            row(ui, k, "Sky brightness", None, |ui, rect| {
+                widgets::color_field(ui, k, rect, id.with("threshold"), threshold);
+            });
+            own_colour(ui, k, id, "Map's own", "Ray colour", color, [1.0; 3]);
+        }
+    }
+}
+
+/// How far the colour filter has faded when the map has no light.
+pub(crate) fn filter_decay_steps(ui: &mut Ui, k: &Look, rect: Rect, id: Id, decay: &mut f32) {
+    const STEPS: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
+    let names = ["None", "25%", "50%", "75%", "100%"];
+    let off = |step: f32| (step - *decay).abs();
+    let chosen = (0..STEPS.len())
+        .min_by(|a, b| off(STEPS[*a]).total_cmp(&off(STEPS[*b])))
+        .unwrap_or(2);
+    let next = widgets::steps(ui, k, rect, id, chosen, &names).unwrap_or(chosen);
+    if next != chosen {
+        *decay = STEPS[next];
+    }
+}
+
 /// A colour that is `other`'s unless it has its own: the choice, and its
 /// own beside it.
 fn own_colour(
@@ -4611,8 +4616,42 @@ fn sized_row(
     drop: f32,
     add: impl FnOnce(&mut Ui, Rect),
 ) {
+    let only = ui.data(|d| d.get_temp::<Arc<Vec<&'static str>>>(Id::new(ONLY)));
+    if only.is_some_and(|only| !only.contains(&name)) {
+        return;
+    }
     if matches(ui, name, &searched(ui)) {
         sized_row_shown(ui, k, name, off, extra, drop, add);
+    }
+}
+
+/// The only rows to show, where a list holds some of the values.
+const ONLY: &str = "property rows of a list";
+const TAKEN: &str = "property row taken out";
+
+/// Draws `add` with only the rows named `rows`, each with a button that
+/// takes it out of the list. Returns the one that was taken out.
+pub(crate) fn listed(ui: &mut Ui, rows: Vec<&'static str>, add: impl FnOnce(&mut Ui)) -> Option<String> {
+    ui.data_mut(|d| d.insert_temp(Id::new(ONLY), Arc::new(rows)));
+    add(ui);
+    ui.data_mut(|d| {
+        d.remove_temp::<Arc<Vec<&'static str>>>(Id::new(ONLY));
+        d.remove_temp::<String>(Id::new(TAKEN))
+    })
+}
+
+fn take_out(ui: &mut Ui, k: &Look, name: &str, at: Pos2) {
+    let button = Rect::from_center_size(at, Vec2::splat(18.0));
+    let resp = ui
+        .interact(button, ui.id().with(("take out", name)), Sense::click())
+        .on_hover_text("Remove");
+    if resp.hovered() {
+        ui.painter().rect_filled(button, k.radius(), k.t.control);
+    }
+    let color = if resp.hovered() { k.t.text_bright } else { k.t.text_dim };
+    glyph(ui.painter(), k, at, icon::X, 12.0, color);
+    if resp.clicked() {
+        ui.data_mut(|d| d.insert_temp(Id::new(TAKEN), name.to_owned()));
     }
 }
 
@@ -4737,6 +4776,13 @@ fn sized_row_shown(
     }
     if ui.data(|d| d.get_temp::<bool>(Id::new(KEYS))).unwrap_or(false) {
         to -= KEY_COLUMN;
+    }
+    if ui
+        .data(|d| d.get_temp::<Arc<Vec<&'static str>>>(Id::new(ONLY)))
+        .is_some()
+    {
+        take_out(ui, k, name, Pos2::new(to - 9.0, y));
+        to -= KEY_COLUMN + 4.0;
     }
     let half = k.field() / 2.0;
     let value = Rect::from_min_max(

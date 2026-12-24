@@ -307,7 +307,7 @@ impl Script {
     }
 
     /// The source of a file.
-    fn source(&self, file: &str) -> &str {
+    pub(crate) fn source(&self, file: &str) -> &str {
         let at = self.files.binary_search_by(|f| (*f.name).cmp(file));
         at.map_or("", |i| &self.files[i].source)
     }

@@ -607,6 +607,9 @@ pub struct State {
     /// The project's animations, for the Content panel and Properties.
     pub animations: crate::animations::Shelf,
     pub daytimes: crate::daytimes::Daytimes,
+    pub daytime_menu: crate::daytime_menu::Menu,
+    /// The time of day its page in Project Settings shows.
+    pub daytime_page: Option<String>,
 
     pub scene_search: String,
     pub property_search: String,
@@ -1199,6 +1202,8 @@ impl State {
             profiles: Default::default(),
             animations: Default::default(),
             daytimes: Default::default(),
+            daytime_menu: Default::default(),
+            daytime_page: None,
             scene_search: String::new(),
             property_search: String::new(),
             bone_search: String::new(),

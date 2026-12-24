@@ -18,7 +18,7 @@ pub mod statements;
 mod suggest;
 mod typing;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::time::Duration;
@@ -77,6 +77,9 @@ fn scripts(project: &Project) -> Vec<String> {
     let files = folders.iter().flat_map(|f| content::files(project, f));
     files.filter(|f| is_script(f)).collect()
 }
+
+/// Texts of scripts, by their files.
+pub type Texts = BTreeMap<String, String>;
 
 /// The clock of the project's scripts as they are on the disk.
 pub fn clock(project: &Project) -> rk_script::Clock {
@@ -138,7 +141,7 @@ pub struct Story {
     files: BTreeMap<String, File>,
     /// The file shown, such as `Story/script.rks`.
     open: Option<String>,
-    registry: Registry,
+    pub registry: Registry,
     /// What the last check of all the scripts found, how many there were,
     /// and the one that runs.
     checked: Checked,
@@ -528,6 +531,49 @@ impl Story {
         Ok(())
     }
 
+    /// Changes scripts on the disk and in the texts that are open, where
+    /// what was not saved stays so. `with` gives the new texts of those
+    /// that change.
+    pub fn rewrite(&mut self, ctx: &egui::Context, project: &Project, with: &dyn Fn(&Texts) -> Texts) -> Result<()> {
+        let mut disk = Texts::new();
+        let mut windows = HashSet::new();
+        for rel in scripts(project).into_iter().chain(python_files(project)) {
+            let path = project.root.join(&rel);
+            let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+            let (text, crlf) = plain(text);
+            if crlf {
+                windows.insert(rel.clone());
+            }
+            disk.insert(rel, text);
+        }
+        let mut open = disk.clone();
+        open.extend(self.texts());
+        for (rel, text) in with(&disk) {
+            let path = project.root.join(&rel);
+            let written = match windows.contains(&rel) {
+                true => text.replace('\n', "\r\n"),
+                false => text.clone(),
+            };
+            std::fs::write(&path, written).with_context(|| format!("writing {}", path.display()))?;
+            if let Some(file) = self.files.get_mut(&rel).filter(|f| f.saved == disk[&rel]) {
+                file.saved = text;
+            }
+        }
+        for (rel, text) in with(&open) {
+            if let Some(file) = self.files.get_mut(&rel) {
+                change(ctx, &rel, file, text, None);
+                file.changed = None;
+            }
+        }
+        self.stale = true;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn type_at_end(&mut self, rel: &str, text: &str) {
+        self.files.get_mut(rel).unwrap().text.push_str(text);
+    }
+
     /// The file shown.
     pub fn shown(&self) -> Option<&str> {
         self.open.as_deref()
@@ -681,6 +727,8 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         registry: &st.story.registry,
         checks: st.story.checks,
     };
+    // Files of the project have a time's name too.
+    let mut time = None;
     let asked = search.show(ui, k, &rel, &file, &around);
     st.story.find = search;
     match asked {
@@ -694,6 +742,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
             st.story.trail.leave(&rel, naming::cursor(ui, &rel));
             target = Some((other, from, to));
         }
+        Some(Ask::RenameTime(old, new)) => time = Some((old, new)),
         Some(ask @ (Ask::Change(..) | Ask::Rename(..))) => {
             let (texts, count, renamed, at) = match ask {
                 Ask::Rename(texts, count, at) => (texts, count, true, at),
@@ -771,6 +820,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         ui.memory_mut(|m| m.surrender_focus(text_id(&rel)));
     }
     st.story.files.insert(rel, file);
+    if let Some((old, new)) = time {
+        st.rename_daytime(ui.ctx(), &old, &new);
+    }
     if let Some(begin) = st.story.begin_here().filter(|_| play) {
         crate::game::stop(st, false);
         crate::game::start(st, begin);
@@ -2179,6 +2231,27 @@ mod tests {
         assert_eq!(st.story.open.as_deref(), Some("Story/b.rks"));
         assert_eq!(st.story.files["Story/b.rks"].line, 0);
         std::fs::remove_dir_all(&st.project.root).unwrap();
+    }
+
+    #[test]
+    fn a_time_renamed_in_a_script_takes_its_file_along() {
+        let text = "clock slots \"Dawn\" from 5:00 \"Dusk\" from 18:00\nlabel start:\n    clock set \"Dusk\"\n";
+        let (ctx, mut st) = writing("time", text, text.rfind("Dusk").unwrap() + 1);
+        let project = st.project.clone();
+        let files = [("Times of Day/Dusk.rkdaytime".to_owned(), Some(Default::default()))];
+        crate::daytimes::write_all(&project.root, &files).unwrap();
+        st.read_daytimes();
+        let none = Modifiers::NONE;
+        panel(&ctx, &look(), &mut st, vec![key(Key::F2, none), vec![], vec![]]);
+        let typed = vec![egui::Event::Text("Late dusk".to_owned())];
+        let entered = vec![typed, vec![], key(Key::Enter, none), vec![], vec![]];
+        panel(&ctx, &look(), &mut st, entered);
+        let new = text.replace("Dusk", "Late dusk");
+        let file = &st.story.files["Story/a.rks"];
+        assert_eq!((file.text.as_str(), file.unsaved()), (new.as_str(), false));
+        assert!(project.root.join("Times of Day/Late dusk.rkdaytime").is_file());
+        assert!(!project.root.join(&files[0].0).exists());
+        std::fs::remove_dir_all(&project.root).unwrap();
     }
 
     /// A studio with one script open, its cursor at a character.

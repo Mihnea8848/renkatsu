@@ -325,20 +325,27 @@ pub fn new_folder(project: &Project, inside: &str, name: &str) -> Result<String>
     Ok(join(inside, &name))
 }
 
-/// Moves a file or a folder to the project's trash.
-pub fn trash(project: &mut Project, rel: &str) -> Result<()> {
-    if !changeable(rel) {
-        bail!("{rel} cannot be deleted");
-    }
-    let from = project.root.join(rel);
-    let bin = project.root.join(TRASH);
+/// Moves something to the trash of the project at `root`, and gives where
+/// it is now.
+pub fn to_trash(root: &Path, rel: &str) -> Result<PathBuf> {
+    let from = root.join(rel);
+    let bin = root.join(TRASH);
     let slot = (1..)
         .map(|n| bin.join(n.to_string()))
         .find(|p| !p.exists())
         .expect("some number is free");
     std::fs::create_dir_all(&slot).with_context(|| format!("making {}", slot.display()))?;
-    let sequence = sequence_of(project, rel);
     std::fs::rename(&from, slot.join(leaf(rel))).with_context(|| format!("deleting {}", from.display()))?;
+    Ok(slot)
+}
+
+/// Moves a file or a folder to the project's trash.
+pub fn trash(project: &mut Project, rel: &str) -> Result<()> {
+    if !changeable(rel) {
+        bail!("{rel} cannot be deleted");
+    }
+    let sequence = sequence_of(project, rel);
+    let slot = to_trash(&project.root, rel)?;
     if let Some(sequence) = sequence {
         let from = project.root.join(&sequence);
         std::fs::rename(&from, slot.join(leaf(&sequence))).with_context(|| format!("deleting {}", from.display()))?;

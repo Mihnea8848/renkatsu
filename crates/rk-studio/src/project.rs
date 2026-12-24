@@ -592,6 +592,17 @@ impl Project {
                 crate::daytimes::write(&path, &changes)?;
             }
         }
+        self.change_scenes(&mut |scene| scene.retarget(to))?;
+        if changed {
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    /// Changes the scenes on the disk, and writes those for which `change`
+    /// says that it did. Gives how many.
+    pub fn change_scenes(&self, change: &mut dyn FnMut(&mut Scene) -> bool) -> Result<usize> {
+        let mut changed = 0;
         let mut scenes = Vec::new();
         files_below(&self.root.join(SCENES), &mut scenes);
         for path in scenes {
@@ -610,7 +621,8 @@ impl Project {
             if let Some(sequence) = &sequence {
                 file.scene.sequence = sequence.clone();
             }
-            if file.scene.retarget(to) {
+            if change(&mut file.scene) {
+                changed += 1;
                 std::fs::write(&path, toml::to_string(&file)?)
                     .with_context(|| format!("writing {}", path.display()))?;
                 if sequence.is_some_and(|s| s != file.scene.sequence) {
@@ -618,10 +630,7 @@ impl Project {
                 }
             }
         }
-        if changed {
-            self.save()?;
-        }
-        Ok(())
+        Ok(changed)
     }
 
     /// Forgets the names of cards that are gone from the project.

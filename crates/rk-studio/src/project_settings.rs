@@ -13,13 +13,16 @@ use egui::{Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
 use egui_phosphor::regular as icon;
 
 /// The window's pages: name and icon.
-const PAGES: [(&str, &str); 5] = [
+const PAGES: [(&str, &str); 6] = [
     ("Game", icon::GAME_CONTROLLER),
     ("Window", icon::MONITOR),
     ("User Interface", icon::APP_WINDOW),
     ("Text and Sound", icon::SPEAKER_HIGH),
+    ("Times of Day", crate::daytime_menu::SIGN),
     ("Import", icon::DOWNLOAD_SIMPLE),
 ];
+/// Where the times of day are among them.
+pub const TIMES_OF_DAY: usize = 4;
 
 /// The body's size, the page list's part of its width, and what a settings
 /// window leaves free above and below itself where that is too tall.
@@ -52,6 +55,9 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
 
 /// One page's rows.
 fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
+    if page == TIMES_OF_DAY {
+        return crate::daytime_page::show(ui, k, st);
+    }
     let id = ui.id().with(("project settings", page));
     let root = st.project.root.clone();
     let mut customise = false;
@@ -174,7 +180,7 @@ fn named_field(ui: &mut Ui, k: &Look, rect: Rect, id: egui::Id, chosen: &mut Str
     });
 }
 
-fn text_row(ui: &mut Ui, k: &Look, id: egui::Id, name: &str, value: &mut String) {
+pub(crate) fn text_row(ui: &mut Ui, k: &Look, id: egui::Id, name: &str, value: &mut String) {
     ruled(ui, k, name, None, |ui, rect| {
         if let Some(typed) = widgets::text_field(ui, k, rect, id.with(name), value, "") {
             let typed = typed.trim();

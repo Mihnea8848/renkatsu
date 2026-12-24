@@ -57,7 +57,7 @@ use std::sync::Arc;
 
 pub use ast::{Ast, Node, NodeId, NodeKind};
 pub use blocks::Line;
-pub use clock::{Clock, ClockTime};
+pub use clock::{wrong_name as wrong_time_name, Clock, ClockTime, Edit};
 pub use complete::{complete, inside, signature, Inside, Item, Offered, Offers, Signature, World};
 pub use highlight::{highlight, speaker_colors, Token};
 pub use ids::StmtId;
@@ -66,7 +66,7 @@ pub use lexer::{Lexer, PyExpr};
 pub use lint::ProjectNames;
 pub use mistakes::{Code, Piece, Slip};
 pub use modules::is_python;
-pub use names::{Key, Name, Names, Role, Space};
+pub use names::{replaced, Key, Name, Names, Role, Space};
 pub use own::OwnStatement;
 pub use parser::{parse_file, ParsedFile};
 pub use py::{PyError, PyFailure, PyRuntime};

@@ -682,7 +682,7 @@ pub fn color_picker(ui: &mut Ui, k: &Look, id: Id, color: &mut [f32; 3]) {
     color_picker_from(ui, k, id, color, &LIGHTS);
 }
 
-fn color_picker_from(ui: &mut Ui, k: &Look, id: Id, color: &mut [f32; 3], presets: &Presets) {
+pub fn color_picker_from(ui: &mut Ui, k: &Look, id: Id, color: &mut [f32; 3], presets: &Presets) {
     let (side, gap) = (20.0, 5.0);
     let width = presets.len() as f32 * (side + gap) - gap;
     // Each row under its name, as the Add menu's headings.
