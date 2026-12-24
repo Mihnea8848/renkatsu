@@ -145,6 +145,51 @@ fn wet_beads(uv: vec2<f32>, skin: Skin, down: vec3<f32>, scale: f32, turn: f32, 
     return Beads(d / size * cover, cover);
 }
 
+// Drops running down a surface, each with a thin trail behind it. They keep to
+// lanes along u or v, whichever leads down here; `amount` is the share of
+// places in a lane that hold a drop.
+fn wet_runs(i: VsOut, skin: Skin, down: vec3<f32>, amount: f32) -> Beads {
+    let lane_width = 0.021;
+    let at = i.uv0 * m.wet.w;
+    let ways = array<vec3<f32>, 2>(skin.u / max(length(skin.u), 1e-5), skin.v / max(length(skin.v), 1e-5));
+    var out = Beads(vec3<f32>(0.0), 0.0);
+    for (var k = 0; k < 2; k++) {
+        let flow = dot(down, ways[k]);
+        let steep = smoothstep(0.45, 0.8, abs(flow));
+        if (steep == 0.0) {
+            continue;
+        }
+        let along = at[k] * sign(flow);
+        let across = at[1 - k];
+        let lane = floor(across / lane_width);
+        let r = wet_hash(vec2<f32>(lane, f32(k) * 97.0));
+        let reach = mix(0.14, 0.3, r.x);
+        // Drops halt and run on.
+        let clock = g.screen.z * mix(0.6, 1.2, r.y);
+        let run = (along - 0.025 * (clock + 0.8 * sin(clock))) / reach + r.z;
+        let own = wet_hash(vec2<f32>(lane + 0.5 * f32(k), floor(run)) + vec2<f32>(0.0, 311.0));
+        if (own.x > amount) {
+            continue;
+        }
+        let size = mix(0.0022, 0.0048, own.y * own.y);
+        let middle = (lane + 0.5 + (own.z - 0.5) * 0.3) * lane_width + 0.0016 * sin(along * 70.0 + r.w * 6.28);
+        let aside = across - middle;
+        let below = (fract(run) - 0.85) * reach;
+        let head = vec2<f32>(aside, below * select(0.55, 1.0, below > 0.0)) / size;
+        let soft = skin.pixel * 0.7 / size;
+        let drop = 1.0 - smoothstep(1.0 - soft, 1.0 + soft, length(head));
+        let left = clamp(1.0 + below / (0.65 * reach), 0.0, 1.0) * step(below, 0.0);
+        let thin = aside / (size * 0.5 * left + 1e-6);
+        let trail = (1.0 - smoothstep(1.0 - 2.0 * soft, 1.0 + 2.0 * soft, abs(thin))) * left * 0.3;
+        let cover = max(drop, trail) * steep * clamp(1.6 - soft, 0.0, 1.0);
+        if (cover > out.cover) {
+            let lean = select(vec2<f32>(clamp(thin, -1.0, 1.0), 0.0), head, drop >= trail);
+            out = Beads((ways[1 - k] * lean.x + ways[k] * sign(flow) * lean.y) * cover, cover);
+        }
+    }
+    return out;
+}
+
 // The colour with beads of water on it. Light gathers on the far side of a
 // bead and leaves its rim darker.
 fn with_beads(colour: vec3<f32>, beads: Beads, n: vec3<f32>, view: vec3<f32>) -> vec3<f32> {
@@ -184,7 +229,9 @@ fn wet_cloth(i: VsOut, n: vec3<f32>, view: vec3<f32>, colour: vec3<f32>) -> vec3
     // Water gathers on the folds, and the weave dulls it a little.
     let held = mix(0.3, 1.0, smoothstep(0.3, 0.72, height)) * mix(0.8, 1.0, wet_noise(at * 420.0));
     let shine = wet_film(bent, view, i.world, 32.0, 0.3) * held * mix(0.13, 0.32, gentle);
-    return c + water * (shine + wet_edge(n, view) * 0.04);
+    let soaked = c + water * (shine + wet_edge(n, view) * 0.04);
+    let runs = wet_runs(i, skin, down_along(normalize(i.normal)), water * 0.75);
+    return with_beads(soaked + runs.cover * 0.03, runs, n, view);
 }
 
 fn wet_skin(i: VsOut, n: vec3<f32>, view: vec3<f32>, colour: vec3<f32>) -> vec3<f32> {
@@ -206,7 +253,8 @@ fn wet_skin(i: VsOut, n: vec3<f32>, view: vec3<f32>, colour: vec3<f32>) -> vec3<
     let small = wet_beads(i.uv0, skin, down, scale * 2.3, 1.9, widest * 0.45, amount * 0.8);
     let cover = max(large.cover, small.cover);
     let side = select(small.lean, large.lean, large.cover >= small.cover);
-    return with_beads(c, Beads(side, cover), n, view);
+    c = with_beads(c, Beads(side, cover), n, view);
+    return with_beads(c, wet_runs(i, skin, down, water * select(0.6, 0.35, face)), n, view);
 }
 
 fn wet_surface(i: VsOut, colour: vec3<f32>) -> vec3<f32> {

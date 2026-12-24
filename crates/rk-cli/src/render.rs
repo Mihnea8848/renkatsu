@@ -482,7 +482,7 @@ pub fn render(a: Args) -> Result<()> {
         renderer.set_map(Some(scene));
     }
     let lit = a.lit()?;
-    let env = Environment {
+    let mut env = Environment {
         ramp: chara.ramp.clone(),
         effects: a.studio_look.then(|| match lit.pipeline {
             Pipeline::Arp => arp_look(background, a.map.is_some()),
@@ -510,6 +510,7 @@ pub fn render(a: Args) -> Result<()> {
         let dt = rk_chara::physics::FRAME_TIME;
         let mut playing = playing;
         for frame in 1..=a.play {
+            env.clock = a.clock + frame as f32 / 60.0;
             if !a.no_physics {
                 chara.physics.begin_frame(&mut chara.scene);
             }
