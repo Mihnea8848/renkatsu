@@ -191,7 +191,7 @@ impl State {
         let known = self.daytimes.clock.times.iter().any(|t| t.name == name);
         let mut others = self.daytimes.clock.times.iter().filter(|t| t.name != name);
         if minute < from || minute > to || !known && others.any(|t| t.start == Some(minute)) {
-            let hour = crate::daytime_menu::clock_text;
+            let hour = crate::day_bar::clock_text;
             return self.say_wrong(match known {
                 true => format!("{name} can start from {} to {}", hour(from), hour(to)),
                 false => format!("Another time starts at {}", hour(minute)),
@@ -443,7 +443,7 @@ mod tests {
         st.doc.selected = Some(map);
         st.doc.times.chosen = Some("Dusk".to_owned());
         st.read_daytimes();
-        let panel = egui::Rect::from_min_size(egui::pos2(448.0, 0.0), egui::vec2(400.0, 900.0));
+        let panel = egui::Rect::from_min_size(egui::pos2(628.0, 0.0), egui::vec2(400.0, 900.0));
         let row = "Light intensity";
         toggle(&mut st, map, row, panel, 114.0);
         for _ in 0..3 {
@@ -451,7 +451,8 @@ mod tests {
         }
         let set = |st: &State| st.doc.value_at("Dusk", map, row).unwrap().set;
         assert_eq!(set(&st), [true, true]);
-        let at = egui::pos2(100.0 + 340.0 - 15.0, 100.0 + 28.0 + 24.0 + 112.0 + 18.0);
+        let fields = 100.0 + 28.0 + crate::day_bar::HEIGHT + 22.0 + 84.0;
+        let at = egui::pos2(100.0 + 520.0 - 12.0, fields + 17.0);
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,
@@ -491,9 +492,9 @@ mod tests {
         st.project_settings_page = crate::project_settings::TIMES_OF_DAY;
         st.daytime_page = Some("Dusk".to_owned());
         st.read_daytimes();
-        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 570.0), "19:15");
+        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 558.0), "19:15");
         assert!(read(&st, SCRIPT).contains("\"Dusk\" from 19:15"));
-        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 504.0), "Sunset");
+        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 492.0), "Sunset");
         assert!(read(&st, SCRIPT).contains("\"Sunset\" from 19:15"));
         assert_eq!(st.daytime_page.as_deref(), Some("Sunset"));
         done(st);

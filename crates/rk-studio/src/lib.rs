@@ -19,6 +19,7 @@ mod chrome;
 mod content;
 mod content_panel;
 mod cues;
+mod day_bar;
 mod daytime_edit;
 mod daytime_graph;
 mod daytime_menu;

@@ -7,8 +7,9 @@
 use egui::{Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
 
+use crate::day_bar::clock_text;
 use crate::daytime_edit::COLOURS;
-use crate::daytime_menu::{self, clock_text, Open};
+use crate::daytime_menu::{self, Open};
 use crate::daytimes::{self, Changes, Time, MAP, SHOWN};
 use crate::hint::{self, Hint};
 use crate::map_menu::{own_sun, sun_elevation, sun_heading};

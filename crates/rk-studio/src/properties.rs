@@ -1246,19 +1246,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                             show_maps = true;
                         }
                     });
-                    let game = st.games.ready(&st.project.mods_dir());
-                    let own = file
-                        .as_ref()
-                        .and_then(|f| Some((f.first_time(), sidecar.parent()?.join(f.thumbnail.as_ref()?))));
-                    let bundle = file.as_ref().map_or("", |f| f.scene_bundle()).to_owned();
-                    let pictures = MapTime::ALL.map(|t| {
-                        if !times.contains(&t) {
-                            return None;
-                        }
-                        let own = own.as_ref().filter(|(first, _)| *first == t).map(|(_, p)| p.as_path());
-                        st.map_pictures
-                            .get(ui.ctx(), game.as_deref(), &bundle, t, own, st.scripted)
-                    });
+                    let pictures = crate::map_menu::light_pictures(ui.ctx(), st, map);
                     time_pictures(ui, k, id.with("map time"), time, &times, &pictures);
                     let mut angles = sun.unwrap_or(own_sun);
                     let before = angles;

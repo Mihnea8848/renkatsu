@@ -6,15 +6,16 @@
 //! other.
 
 use egui::text::{CCursor, CCursorRange};
-use egui::{Align2, Color32, Painter, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
+use egui::{Align2, Color32, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
 use egui_phosphor::regular as icon;
 
+use crate::day_bar::{self, clock_text, DayBar};
 use crate::daytime_edit::COLOURS;
 use crate::daytimes::{self, Time};
 use crate::hint::{self, Hint, Link};
 use crate::scene::MapTime;
 use crate::state::{Look, State};
-use crate::widgets::{self, glyph, hair_h, hair_v, label};
+use crate::widgets::{self, elided_text, glyph, hair_h, label};
 
 /// The sign of what the time of day decides, in all scenes.
 pub const SIGN: &str = icon::SUN_HORIZON;
@@ -22,10 +23,11 @@ pub const COLOUR: Color32 = Color32::from_rgb(0xa8, 0x8c, 0xe0);
 /// The sign of what a scene has of its own for a time.
 pub const OWN: &str = icon::MAP_PIN_AREA;
 
-const WIDTH: f32 = 312.0;
-pub const RULER: f32 = 24.0;
-const BAND: f32 = 26.0;
+const WIDTH: f32 = 262.0;
 const ROW: f32 = 26.0;
+/// Where the signs of a row stand, and its words.
+const DOT: f32 = 13.0;
+const WORDS: f32 = 26.0;
 
 pub fn button(ui: &mut Ui, k: &Look, st: &mut State, narrow: bool) {
     let times = st.daytimes.times(&st.doc);
@@ -115,11 +117,6 @@ pub enum Open {
     Name(Option<String>, String),
 }
 
-/// Minutes as the clock shows them.
-pub fn clock_text(minutes: u32) -> String {
-    format!("{}:{:02}", minutes / 60, minutes % 60)
-}
-
 fn menu(ui: &mut Ui, k: &Look, st: &mut State, times: &[Time]) {
     ui.set_width(WIDTH);
     ui.spacing_mut().item_spacing.y = 0.0;
@@ -172,20 +169,16 @@ fn open_page(st: &mut State, name: Option<String>) {
     st.project_settings_open = true;
 }
 
-/// The hours of the clock over its periods, `chosen` marked. Returns the
-/// one that was clicked.
+/// The day of the clock over the list. Returns the time that was clicked.
 pub fn day(ui: &mut Ui, k: &Look, st: &State, times: &[Time], chosen: Option<&str>) -> Option<String> {
-    let length = st.daytimes.clock.length?;
-    let size = Vec2::new(ui.available_width(), RULER + BAND);
+    st.daytimes.clock.length?;
+    let bar = DayBar::new(st, times, 1.0);
+    let size = Vec2::new(ui.available_width(), day_bar::HEIGHT);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let (hours, band) = rect.split_top_bottom_at_y(rect.top() + RULER);
-    let at = |pos: Pos2| ((pos.x - rect.left()) / rect.width() * length as f32) as u32;
-    let under = resp.hover_pos().and_then(|pos| period(times, at(pos)));
-    let now = times.iter().find(|t| Some(t.name.as_str()) == chosen);
-    periods(ui, k, st, band, times, length, (now, under));
-    let start = now.and_then(|t| t.start);
-    ruler(ui.painter(), k, hours, length, start, hours.bottom());
-    under.filter(|_| resp.clicked()).map(|t| t.name.clone())
+    let now = times.iter().position(|t| Some(t.name.as_str()) == chosen);
+    bar.show(ui, k, st, rect, &resp, now);
+    let pos = resp.interact_pointer_pos().filter(|_| resp.clicked())?;
+    bar.at(rect, pos).map(|i| times[i].name.clone())
 }
 
 /// The times one under the other, with `default` the scene without any
@@ -240,12 +233,12 @@ pub fn action(ui: &mut Ui, k: &Look, sign: &str, text: &str) -> bool {
     glyph(
         ui.painter(),
         k,
-        Pos2::new(rect.left() + 34.0, y),
+        Pos2::new(rect.left() + DOT, y),
         sign,
         14.0,
         k.t.text_dim,
     );
-    label(ui.painter(), k, Pos2::new(rect.left() + 49.0, y), text, color);
+    label(ui.painter(), k, Pos2::new(rect.left() + WORDS, y), text, color);
     resp.clicked()
 }
 
@@ -263,15 +256,9 @@ fn name_row(ui: &mut Ui, k: &Look, st: &mut State, color: Color32) {
     let (own, mut text) = (own.clone(), text.clone());
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::hover());
     let rect = rect.shrink2(Vec2::new(5.0, 0.0));
-    glyph(
-        ui.painter(),
-        k,
-        Pos2::new(rect.left() + 34.0, rect.center().y),
-        SIGN,
-        15.0,
-        color,
-    );
-    let field = rect.with_min_x(rect.left() + 45.0).shrink2(Vec2::new(0.0, 2.0));
+    let dot = Pos2::new(rect.left() + DOT, rect.center().y);
+    ui.painter().circle_filled(dot, 4.0, color);
+    let field = rect.with_min_x(rect.left() + WORDS - 5.0).shrink2(Vec2::new(0.0, 2.0));
     let wrong = st.wrong_daytime_name(own.as_deref(), &text);
     let edge = if wrong.is_some() { k.t.stop } else { k.t.select };
     ui.painter().rect_filled(field, k.radius(), k.t.input);
@@ -407,102 +394,6 @@ pub fn set_colour(st: &mut State, name: &str, color: [f32; 3], held: bool) {
         .edit_daytime(name, held, |c| c.color = Some(widgets::color_hex(color)));
 }
 
-/// The period a minute of the day is in: the last one goes on past
-/// midnight.
-fn period(times: &[Time], minute: u32) -> Option<&Time> {
-    let with_start = || times.iter().filter(|t| t.start.is_some());
-    with_start()
-        .rfind(|t| t.start <= Some(minute))
-        .or_else(|| with_start().next_back())
-}
-
-/// The hours as the Timeline draws its frames, down to `bottom` with the
-/// line of the hour `now`.
-pub fn ruler(p: &Painter, k: &Look, rect: Rect, length: u32, now: Option<u32>, bottom: f32) {
-    p.rect_filled(rect, 0.0, k.t.header);
-    hair_h(p, rect.left(), rect.right(), rect.bottom() - 1.0, k.t.divider);
-    let x = |minute: u32| (rect.left() + rect.width() * minute as f32 / length.max(1) as f32).round();
-    let tag = now.map(|now| {
-        let text = p.layout_no_wrap(clock_text(now), k.small(), Color32::WHITE);
-        let size = Vec2::new(text.size().x + 10.0, 15.0);
-        let half = size.x / 2.0;
-        let middle = (x(now) + 0.5).clamp(rect.left() + half + 1.0, rect.right() - half - 1.0);
-        (Rect::from_center_size(Pos2::new(middle, rect.top() + 9.0), size), text)
-    });
-    let hours = length / 60;
-    let major = [1, 2, 3, 6, 12, 24]
-        .into_iter()
-        .find(|m| hours <= m * 4)
-        .unwrap_or(hours);
-    for hour in 0..hours {
-        let whole = hour % major == 0;
-        if !whole && hours > 48 {
-            continue;
-        }
-        let (at, color) = (x(hour * 60), if whole { k.t.text_dim } else { k.t.hover });
-        hair_v(
-            p,
-            at,
-            rect.bottom() - if whole { 9.0 } else { 4.0 },
-            rect.bottom() - 1.0,
-            color,
-        );
-        if whole {
-            let text = p.layout_no_wrap(clock_text(hour * 60), k.small(), k.t.text_dim);
-            let place = Rect::from_min_size(Pos2::new(at + 4.0, rect.top() + 9.0 - text.size().y / 2.0), text.size());
-            if !tag.as_ref().is_some_and(|(tag, _)| tag.expand(2.0).intersects(place)) {
-                p.galley(place.min, text, k.t.text_dim);
-            }
-        }
-    }
-    let (Some(now), Some((tag, text))) = (now, tag) else {
-        return;
-    };
-    hair_v(p, x(now), rect.top() + 4.0, bottom, k.t.select);
-    p.rect_filled(tag, 3.0, k.t.select);
-    p.galley(tag.center() - text.size() / 2.0, text, Color32::WHITE);
-}
-
-/// The periods as blocks along the hours.
-fn periods(
-    ui: &Ui,
-    k: &Look,
-    st: &State,
-    band: Rect,
-    times: &[Time],
-    length: u32,
-    (now, under): (Option<&Time>, Option<&Time>),
-) {
-    let p = ui.painter().with_clip_rect(band);
-    p.rect_filled(band, 0.0, k.t.well);
-    let x = |minute: u32| (band.left() + band.width() * minute as f32 / length.max(1) as f32).round();
-    let starts: Vec<(&Time, u32)> = times.iter().filter_map(|t| Some((t, t.start?))).collect();
-    for (i, &(time, start)) in starts.iter().enumerate() {
-        let end = starts.get(i + 1).map_or(length, |next| next.1);
-        let on = now == Some(time);
-        let lit = if on || under == Some(time) { 0.35 } else { 0.62 };
-        let fill = tint(st, time).lerp_to_gamma(k.t.well, lit);
-        let block = |from: u32, to: u32| Rect::from_x_y_ranges(x(from) + 1.0..=x(to) - 1.0, band.y_range().shrink(3.0));
-        let mut blocks = vec![block(start, end)];
-        if i + 1 == starts.len() && starts[0].1 > 0 {
-            blocks.push(block(0, starts[0].1));
-        }
-        let text = p.layout_no_wrap(time.name.clone(), k.small(), k.t.text_bright);
-        // The name stands once, where the period has the most room.
-        let widest = blocks.iter().copied().max_by(|a, b| a.width().total_cmp(&b.width()));
-        for block in blocks {
-            p.rect_filled(block, 2.0, fill);
-            if on {
-                p.rect_stroke(block, 2.0, Stroke::new(1.0, k.t.text_bright), StrokeKind::Inside);
-            }
-            if Some(block) == widest && text.size().x + 8.0 <= block.width() {
-                let at = Pos2::new(block.left() + 5.0, block.center().y - text.size().y / 2.0);
-                p.galley(at, text.clone(), k.t.text_bright);
-            }
-        }
-    }
-}
-
 /// The colour a time is known by: its own, else its fog's, else its
 /// light's.
 pub fn tint(st: &State, time: &Time) -> Color32 {
@@ -534,62 +425,44 @@ fn row(ui: &mut Ui, k: &Look, st: &State, time: Option<&Time>, on: bool) -> (Res
     let edit = time.map(|_| ui.interact(button, resp.id.with("edit"), Sense::click()));
     let over = resp.hovered() || edit.as_ref().is_some_and(Response::hovered);
     let lit = ui.ctx().animate_bool_with_time(resp.id, over, 0.12);
+    let chosen = ui.ctx().animate_bool_with_time(resp.id.with("chosen"), on, 0.12);
     let p = ui.painter();
     p.rect_filled(rect, k.radius(), k.t.row_hover.gamma_multiply(lit));
+    p.rect_filled(rect, k.radius(), k.t.select_soft.gamma_multiply(chosen));
     let y = rect.center().y;
-    if on {
-        glyph(
-            p,
-            k,
-            Pos2::new(rect.left() + 12.0, y),
-            icon::CHECK,
-            14.0,
-            k.t.text_bright,
-        );
-    }
-    let name = time.map_or(DEFAULT, |t| &t.name);
-    let color = time.map_or(k.t.text_dim, |t| tint(st, t).lerp_to_gamma(Color32::WHITE, 0.25));
-    glyph(p, k, Pos2::new(rect.left() + 34.0, y), SIGN, 15.0, color);
+    let dot = Pos2::new(rect.left() + DOT, y);
+    match time {
+        Some(time) => p.circle_filled(dot, 4.0, tint(st, time)),
+        None => p.circle_stroke(dot, 3.5, Stroke::new(1.0, k.t.text_dim)),
+    };
     let color = if on || over { k.t.text_bright } else { k.t.text };
-    let end = label(p, k, Pos2::new(rect.left() + 49.0, y), name, color);
+    let name = time.map_or(DEFAULT, |t| &t.name);
+    let room = button.left() - rect.left() - WORDS - 62.0;
+    let end = elided_text(p, Pos2::new(rect.left() + WORDS, y), name, k.font(), color, room).right();
     let (Some(time), Some(edit)) = (time, edit) else {
         return (resp, None);
     };
     if time.own {
-        glyph(p, k, Pos2::new(end + 14.0, y), OWN, 13.0, k.t.text_dim);
+        glyph(p, k, Pos2::new(end + 13.0, y), OWN, 13.0, k.t.text_dim);
     }
     if let Some(start) = time.start {
-        let at = Pos2::new(button.left() - 8.0, y);
+        // It makes room for the pencil.
+        let right = egui::lerp(rect.right() - 10.0..=button.left() - 6.0, lit);
+        let at = Pos2::new(right, y);
         p.text(at, Align2::RIGHT_CENTER, clock_text(start), k.font(), k.t.text_dim);
     }
     if edit.hovered() {
         p.rect_filled(button, k.radius(), k.t.hover);
     }
-    let color = if edit.hovered() { k.t.text_bright } else { k.t.text_dim };
-    glyph(p, k, button.center(), icon::PENCIL_SIMPLE, 13.0, color);
+    let color = if edit.hovered() { k.t.text_bright } else { k.t.text };
+    glyph(
+        p,
+        k,
+        button.center(),
+        icon::PENCIL_SIMPLE,
+        13.0,
+        color.gamma_multiply(lit),
+    );
     let at = edit.clicked().then(|| button.right_top() + Vec2::new(8.0, 0.0));
     (resp, at)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_last_period_goes_on_past_midnight() {
-        let time = |name: &str, start| Time {
-            name: name.to_owned(),
-            start,
-            light: MapTime::Day,
-            own: false,
-        };
-        let times = [time("Work", Some(480)), time("Night", Some(1320)), time("Storm", None)];
-        let at = |minute| period(&times, minute).map(|t| t.name.as_str());
-        assert_eq!(
-            [at(0), at(480), at(1319), at(1320)].map(Option::unwrap),
-            ["Night", "Work", "Work", "Night"]
-        );
-        assert_eq!(period(&times[2..], 0), None);
-        assert_eq!(clock_text(1085), "18:05");
-    }
 }

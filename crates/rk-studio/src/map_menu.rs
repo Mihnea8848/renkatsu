@@ -12,6 +12,7 @@ use crate::state::{Look, State};
 use crate::widgets::{self, flat_button};
 use egui::{Pos2, Rect, Ui, Vec2};
 use egui_phosphor::regular as icon;
+use std::path::Path;
 
 /// The scene's map, if it has one.
 fn map_of(st: &State) -> Option<ObjectId> {
@@ -66,6 +67,28 @@ pub(crate) fn own_sun(st: &State) -> [f32; 2] {
         .as_ref()
         .and_then(|l| l.map_sun())
         .map_or([0.0, 45.0], |dir| crate::scene::sun_angles(glam::Vec3::from(dir)))
+}
+
+/// How the map in `file` looks by day, in the evening and at night, where
+/// it has that light.
+pub(crate) fn light_pictures(ctx: &egui::Context, st: &mut State, file: &Path) -> [Option<egui::TextureHandle>; 3] {
+    let sidecar = st.project.resolve(file);
+    let Some(map) = st.map_pictures.sidecar(&sidecar) else {
+        return Default::default();
+    };
+    let game = st.games.ready(&st.project.mods_dir());
+    let own = map
+        .thumbnail
+        .as_ref()
+        .and_then(|picture| Some((map.first_time(), sidecar.parent()?.join(picture))));
+    MapTime::ALL.map(|t| {
+        if !map.times.contains(&t) {
+            return None;
+        }
+        let own = own.as_ref().filter(|(first, _)| *first == t).map(|(_, p)| p.as_path());
+        st.map_pictures
+            .get(ctx, game.as_deref(), map.scene_bundle(), t, own, st.scripted)
+    })
 }
 
 /// The sun's heading in degrees in `rect`, with a button at `reset`, while

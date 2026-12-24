@@ -1,30 +1,43 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! One value of the scene at every time of day, along the hours: the window
-//! a mark in Properties opens. Numbers are a line, all else blocks.
+//! One value of the scene at every time of day: the window a mark in
+//! Properties opens. Under the bar of the day a number is a line along the
+//! hours, and all else a picture for each time, side by side.
 
-use egui::{Align2, Color32, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
+use egui::{Color32, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use toml::Value;
 
-use crate::daytime_menu::{clock_text, light_colour, ruler, RULER};
+use crate::day_bar::{self, DayBar};
+use crate::daytime_menu::OWN;
 use crate::daytimes::{short, At, Set, Time, NONE};
-use crate::map_menu::own_sun;
+use crate::map_menu::{light_pictures, own_sun};
 use crate::properties::FINE;
 use crate::scene::{Content, MapTime, Object, ObjectId, FILTERS};
 use crate::state::{Look, State};
 use crate::theme::Theme;
 use crate::widgets::{self, elided_text, glyph, hair_h, hair_v, Marker};
 
-const WIDTH: f32 = 340.0;
 const TITLE: f32 = 28.0;
-const AREA: f32 = 112.0;
-const FIELD_ROW: f32 = 28.0;
+const FIELDS: f32 = 34.0;
+
+/// The window of a number: its names at the left, the line beside them.
+const GRAPH: f32 = 520.0;
+const LEGEND: f32 = 92.0;
+const NAMES: f32 = 22.0;
+const PLOT: f32 = 84.0;
 /// How wide a time without hours is, after the day.
-const ASIDE: f32 = 54.0;
-/// How many of those the window grows for. More of them share the room.
+const ASIDE: f32 = 62.0;
+/// How many of those the window has room for. More of them share it.
 const ASIDES: usize = 3;
+
+/// The window of all else: how many pictures stand in a line, how wide they
+/// are at least, and the least that the fields need.
+const LINE: usize = 6;
+const PICTURE: f32 = 80.0;
+const GAP: f32 = 6.0;
+const PICTURES: f32 = 444.0;
 
 /// The open window.
 pub struct Graph {
@@ -149,61 +162,6 @@ fn angles(value: &Value, sun: [f32; 2]) -> [f32; 2] {
     value.clone().try_into().unwrap_or(sun)
 }
 
-/// Where a time stands along the window, as a part of its width.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Span {
-    time: usize,
-    from: f32,
-    to: f32,
-    /// Whether the one before it goes over into it.
-    joined: bool,
-}
-
-/// The times along the hours, then those without any; `day` is the part of
-/// the width that the hours take.
-fn spans(times: &[Time], clock: usize, length: Option<u32>, day: f32) -> Vec<Span> {
-    let mut all = Vec::new();
-    let starts: Vec<(usize, f32)> = match length {
-        Some(length) => {
-            let at = |t: &Time| Some(t.start? as f32 / length.max(1) as f32);
-            times
-                .iter()
-                .enumerate()
-                .filter_map(|(i, t)| Some((i, at(t)?)))
-                .collect()
-        }
-        None => (0..clock).map(|i| (i, i as f32 / clock as f32)).collect(),
-    };
-    if let (Some(first), Some(last)) = (starts.first(), starts.last()) {
-        // The last one goes on past midnight.
-        if first.1 > 0.0 {
-            all.push((last.0, 0.0, first.1));
-        }
-    }
-    for (i, &(time, from)) in starts.iter().enumerate() {
-        all.push((time, from, starts.get(i + 1).map_or(1.0, |next| next.1)));
-    }
-    let mut spans: Vec<Span> = all
-        .into_iter()
-        .enumerate()
-        .map(|(i, (time, from, to))| Span {
-            time,
-            from: from * day,
-            to: to * day,
-            joined: i > 0,
-        })
-        .collect();
-    let aside: Vec<usize> = (0..times.len()).filter(|i| !starts.iter().any(|s| s.0 == *i)).collect();
-    let wide = (1.0 - day) / aside.len().max(1) as f32;
-    spans.extend(aside.into_iter().enumerate().map(|(i, time)| Span {
-        time,
-        from: day + wide * i as f32,
-        to: day + wide * (i + 1) as f32,
-        joined: false,
-    }));
-    spans
-}
-
 /// The least and the most the window shows of a value: from nothing to a
 /// round number over the largest.
 fn scale(values: impl Iterator<Item = f32>, (low, high): (f32, f32)) -> (f32, f32) {
@@ -225,9 +183,11 @@ fn scale(values: impl Iterator<Item = f32>, (low, high): (f32, f32)) -> (f32, f3
 /// Opens the window for the value of a row, beside the panel it is in, or
 /// shuts it if it is open for that one.
 pub fn toggle(st: &mut State, object: ObjectId, row: &'static str, panel: Rect, y: f32) {
-    let Some(time) = st.doc.daytime().map(str::to_owned) else {
+    let (Some(time), Some(of)) = (st.doc.daytime().map(str::to_owned), st.doc.scene().get(object)) else {
         return;
     };
+    let times = st.daytimes.times(&st.doc);
+    let wide = width(kind(of, row), &times, st.daytimes.clock.times.len());
     if st
         .daytime_graph
         .take()
@@ -235,7 +195,6 @@ pub fn toggle(st: &mut State, object: ObjectId, row: &'static str, panel: Rect, 
     {
         return;
     }
-    let wide = width(st, &st.daytimes.times(&st.doc));
     let left = panel.left() - wide - 8.0;
     let x = if left > 0.0 { left } else { panel.right() + 8.0 };
     st.daytime_graph = Some(Graph {
@@ -247,11 +206,15 @@ pub fn toggle(st: &mut State, object: ObjectId, row: &'static str, panel: Rect, 
     });
 }
 
-fn width(st: &State, times: &[Time]) -> f32 {
-    if st.daytimes.clock.times.is_empty() {
-        return WIDTH;
+/// `clock` of the times are the clock's.
+fn width(kind: Kind, times: &[Time], clock: usize) -> f32 {
+    match kind {
+        Kind::Number(..) => GRAPH + ASIDE * (times.len() - clock).min(ASIDES).saturating_sub(1) as f32,
+        _ => {
+            let line = times.len().min(LINE) as f32;
+            (line * (PICTURE + GAP) + 20.0 - GAP).max(PICTURES)
+        }
     }
-    WIDTH + ASIDE * (times.len() - st.daytimes.clock.times.len()).min(ASIDES) as f32
 }
 
 pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
@@ -304,46 +267,42 @@ fn window(ui: &mut Ui, k: &Look, st: &mut State, graph: &mut Graph, times: &[Tim
     let Some(now) = times.iter().position(|t| t.name == graph.time) else {
         return false;
     };
-    let wide = width(st, times);
-    ui.set_width(wide);
-    let open = title(ui, k, graph, &object.name, &times[now]);
     let kind = kind(&object, row);
+    let clock = st.daytimes.clock.times.len();
+    ui.set_width(width(kind, times, clock));
+    let open = title(ui, k, graph, &object.name);
     let sun = own_sun(st);
     let shown: Vec<[Shown; 2]> = values
         .iter()
         .map(|at| [&at.all, &at.here].map(|v| read(kind, row, v, sun)))
         .collect();
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(wide, RULER + AREA), Sense::click());
-    let clock = &st.daytimes.clock;
-    let day = match (clock.times.is_empty(), times.len() - clock.times.len()) {
-        (true, _) => 0.0,
-        (_, 0) => 1.0,
-        (_, n) => 1.0 - ASIDE * n.min(ASIDES) as f32 / wide,
-    };
-    let spans = spans(times, clock.times.len(), clock.length, day);
-    let hours = Hours {
-        length: clock.length,
-        day,
-        spans: &spans,
+    let day = Day {
+        times,
+        clock,
         now,
+        kind,
+        values: &values,
+        shown: &shown,
     };
-    if let Some(time) = hours.show(ui, k, rect, &resp, times) {
-        graph.time = times[time].name.clone();
-    }
-    let plot = rect.with_min_y(rect.top() + RULER);
-    match kind {
-        Kind::Number(low, high, places) => line(ui, k, plot, &hours, &shown, (low, high), places),
+    let clicked = match kind {
+        // A light is one scene's: there is nothing to compare it with.
+        Kind::Number(..) => number_window(ui, k, st, &day, is_light(&object)),
         _ => {
-            // A light is one scene's: there is nothing to compare it with.
-            let own = values.iter().any(|at| at.set[1]) && !is_light(&object);
-            blocks(ui, k, plot, &hours, &shown, (&values, own), kind);
+            let pictures = match &object.content {
+                Content::Map { map, .. } if row == "Map light" => light_pictures(ui.ctx(), st, map),
+                _ => Default::default(),
+            };
+            pictures_window(ui, k, st, &day, &pictures)
         }
+    };
+    if let Some(time) = clicked {
+        graph.time = times[time].name.clone();
     }
     fields(ui, k, st, graph, (kind, sun), &values[now], &shown[now]);
     open
 }
 
-fn title(ui: &mut Ui, k: &Look, graph: &mut Graph, object: &str, time: &Time) -> bool {
+fn title(ui: &mut Ui, k: &Look, graph: &mut Graph, object: &str) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), TITLE), Sense::drag());
     graph.at += resp.drag_delta();
     let p = ui.painter();
@@ -352,9 +311,7 @@ fn title(ui: &mut Ui, k: &Look, graph: &mut Graph, object: &str, time: &Time) ->
     let y = rect.center().y;
     let end = widgets::label(p, k, Pos2::new(rect.left() + 10.0, y), graph.row, k.t.text_bright);
     let button = Rect::from_center_size(Pos2::new(rect.right() - 15.0, y), Vec2::splat(20.0));
-    let at = Pos2::new(button.left() - 6.0, y);
-    let time = p.text(at, Align2::RIGHT_CENTER, &time.name, k.font(), k.t.text_dim);
-    let room = time.left() - end - 20.0;
+    let room = button.left() - end - 16.0;
     elided_text(p, Pos2::new(end + 8.0, y), object, k.font(), k.t.text_dim, room);
     let close = ui.interact(button, ui.id().with("close"), Sense::click());
     let p = ui.painter();
@@ -366,94 +323,138 @@ fn title(ui: &mut Ui, k: &Look, graph: &mut Graph, object: &str, time: &Time) ->
     !close.clicked()
 }
 
-/// The hours over the values, and where each time stands under them.
-struct Hours<'a> {
-    length: Option<u32>,
-    day: f32,
-    spans: &'a [Span],
+/// The value at all the times.
+struct Day<'a> {
+    times: &'a [Time],
+    /// How many of them are the clock's.
+    clock: usize,
     now: usize,
+    kind: Kind,
+    values: &'a [At],
+    /// In all scenes, and in this one.
+    shown: &'a [[Shown; 2]],
 }
 
-impl Hours<'_> {
-    fn rect(&self, area: Rect, span: &Span) -> Rect {
-        let x = |part: f32| (area.left() + area.width() * part).round();
-        area.with_min_x(x(span.from)).with_max_x(x(span.to))
+impl Day<'_> {
+    /// How much of `width` the hours take, before the times without any.
+    fn part(&self, width: f32) -> f32 {
+        match (self.clock, self.times.len() - self.clock) {
+            (0, _) => 0.0,
+            (_, 0) => 1.0,
+            (_, n) => 1.0 - ASIDE * n.min(ASIDES) as f32 / width,
+        }
     }
+}
 
-    /// Returns the time that was clicked.
-    fn show(&self, ui: &Ui, k: &Look, rect: Rect, resp: &Response, times: &[Time]) -> Option<usize> {
-        let (head, plot) = rect.split_top_bottom_at_y(rect.top() + RULER);
-        let p = ui.painter().with_clip_rect(rect);
-        p.rect_filled(head, 0.0, k.t.header);
-        p.rect_filled(plot, 0.0, k.t.well);
-        let mut clicked = None;
-        for (i, span) in self.spans.iter().enumerate() {
-            let place = self.rect(plot, span);
-            let on = ui
-                .ctx()
-                .animate_bool_with_time(resp.id.with(i), span.time == self.now, 0.12);
-            p.rect_filled(place, 0.0, Theme::glass(k.t.select, (28.0 * on) as u8));
-            let time = &times[span.time];
-            if self.length.is_none() || time.start.is_none() {
-                let color = if span.time == self.now {
-                    k.t.text_bright
-                } else {
-                    k.t.text_dim
-                };
-                let at = Pos2::new(place.left() + 5.0, head.top() + 9.0);
-                elided_text(&p, at, &time.name, k.small(), color, place.width() - 10.0);
-                if i > 0 {
-                    hair_v(&p, place.left(), head.top(), plot.bottom(), k.t.divider);
-                }
-            }
-            let under = |pos: Pos2| place.x_range().contains(pos.x);
-            if resp.clicked() && resp.interact_pointer_pos().is_some_and(under) {
-                clicked = Some(span.time);
-            }
-            if resp.hover_pos().is_some_and(under) {
-                resp.clone().on_hover_text_at_pointer(match time.start {
-                    Some(start) => format!("{}  {}", time.name, clock_text(start)),
-                    None => time.name.clone(),
-                });
-            }
+/// A number along the day; `alone`, it has none of all scenes beside it.
+/// Returns the time that was clicked.
+fn number_window(ui: &mut Ui, k: &Look, st: &State, day: &Day, alone: bool) -> Option<usize> {
+    let wide = ui.available_width();
+    let legend = if alone { 0.0 } else { LEGEND };
+    let bar = DayBar::new(st, day.times, day.part(wide - legend));
+    let above = if bar.length.is_some() { day_bar::HEIGHT } else { 0.0 };
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(wide, above + NAMES + PLOT), Sense::hover());
+    let area = rect.with_min_x(rect.left() + legend);
+    let resp = ui.interact(area, ui.id().with("hours"), Sense::click());
+    let names = Rect::from_min_size(area.min + Vec2::new(0.0, above), Vec2::new(area.width(), NAMES));
+    let plot = area.with_min_y(names.bottom());
+
+    let p = ui.painter().with_clip_rect(rect);
+    p.rect_filled(names, 0.0, k.t.header);
+    p.rect_filled(plot, 0.0, k.t.well);
+    for (i, span) in bar.spans.iter().enumerate() {
+        let on = ui
+            .ctx()
+            .animate_bool_with_time(resp.id.with(i), span.time == day.now, 0.12);
+        let place = bar.place(names, span);
+        let column = place.with_max_y(plot.bottom());
+        p.rect_filled(column, 0.0, Theme::glass(k.t.select, (46.0 * on) as u8));
+        if i > 0 {
+            hair_v(&p, column.left(), column.top(), column.bottom(), k.t.divider);
         }
-        if let Some(length) = self.length.filter(|_| self.day > 0.0) {
-            let hours = head.with_max_x(head.left() + head.width() * self.day);
-            ruler(&p, k, hours, length, times[self.now].start, plot.bottom());
-        }
-        hair_h(&p, rect.left(), rect.right(), head.bottom() - 1.0, k.t.divider);
-        hair_h(&p, rect.left(), rect.right(), rect.bottom() - 1.0, k.t.divider);
-        clicked
     }
+    // A name without room is left out, but not that of the chosen time: it
+    // goes over those beside it.
+    let (chosen, others): (Vec<_>, Vec<_>) = bar.spans.iter().partition(|s| s.time == day.now);
+    for span in others.into_iter().chain(chosen) {
+        let place = bar.place(names, span);
+        let on = span.time == day.now;
+        let color = if on { k.t.text_bright } else { k.t.text };
+        let text = p.layout_no_wrap(day.times[span.time].name.clone(), k.small(), color);
+        let wide = text.size().x + 10.0;
+        let mut left = place.left();
+        if wide > place.width() {
+            if !on {
+                continue;
+            }
+            let last = (names.right() - wide).max(names.left());
+            left = (place.center().x - wide / 2.0).clamp(names.left(), last).round();
+            let tag = Rect::from_min_size(Pos2::new(left, names.top()), Vec2::new(wide, NAMES - 1.0));
+            p.rect_filled(tag, 0.0, k.t.select_soft);
+        }
+        p.galley(
+            Pos2::new(left + 5.0, place.center().y - text.size().y / 2.0),
+            text,
+            color,
+        );
+    }
+    hair_h(&p, area.left(), area.right(), names.bottom() - 1.0, k.t.divider);
+    bar.show(ui, k, st, area, &resp, Some(day.now));
+    line(ui, k, plot, &bar, day);
+    if !alone {
+        let side = rect.with_max_x(area.left());
+        p.rect_filled(side, 0.0, k.t.panel);
+        hair_v(&p, area.left() - 1.0, rect.top(), rect.bottom(), k.t.divider);
+        let scene = st.project.open_scene_name(&st.doc.scene().name);
+        let y = plot.center().y;
+        for (y, name, all) in [(y - 11.0, scene, false), (y + 11.0, "All scenes", true)] {
+            let ends = [side.left() + 10.0, side.left() + 22.0].map(|x| Pos2::new(x, y));
+            match all {
+                true => p.extend(all_scenes_line(k, &ends)),
+                false => _ = p.line_segment(ends, own_line(k)),
+            }
+            let at = Pos2::new(side.left() + 28.0, y);
+            elided_text(&p, at, name, k.small(), k.t.text, side.right() - at.x - 6.0);
+        }
+    }
+    let pos = resp.interact_pointer_pos().filter(|_| resp.clicked())?;
+    bar.at(area, pos)
+}
+
+fn own_line(k: &Look) -> Stroke {
+    Stroke::new(1.5, k.t.accent)
+}
+
+fn all_scenes_line(k: &Look, ends: &[Pos2]) -> Vec<egui::Shape> {
+    egui::Shape::dashed_line(ends, Stroke::new(1.0, k.t.text_dim), 3.0, 3.0)
 }
 
 /// A number as a line over the day. Where the scene has its own, the value
 /// of all scenes is dashed.
-fn line(ui: &Ui, k: &Look, plot: Rect, hours: &Hours, shown: &[[Shown; 2]], range: (f32, f32), places: usize) {
+fn line(ui: &Ui, k: &Look, plot: Rect, bar: &DayBar, day: &Day) {
+    let Kind::Number(least, most, places) = day.kind else {
+        return;
+    };
+    let shown = day.shown;
     let p = ui.painter().with_clip_rect(plot);
     let value = |time: usize, layer: usize| match shown[time][layer] {
         Shown::Number(n) => n,
         _ => 0.0,
     };
     let all = (0..shown.len()).flat_map(|t| [value(t, 0), value(t, 1)]);
-    let (low, high) = scale(all, range);
+    let (low, high) = scale(all, (least, most));
     let inner = plot.shrink2(Vec2::new(0.0, 14.0));
     let y = |v: f32| (inner.bottom() - inner.height() * ((v - low) / (high - low)).clamp(0.0, 1.0)).round();
     for part in [0.0, 0.5, 1.0] {
         hair_h(&p, plot.left(), plot.right(), y(low + (high - low) * part), k.t.line);
     }
     let mut paths: Vec<Vec<Pos2>> = Vec::new();
-    for span in hours.spans {
-        let place = hours.rect(plot, span);
+    for span in &bar.spans {
+        let place = bar.place(plot, span);
         let ends = |v: f32| [Pos2::new(place.left(), y(v)), Pos2::new(place.right(), y(v))];
         let [all, here] = [0, 1].map(|layer| value(span.time, layer));
         if all != here {
-            p.extend(egui::Shape::dashed_line(
-                &ends(all),
-                Stroke::new(1.0, k.t.text_dim),
-                3.0,
-                3.0,
-            ));
+            p.extend(all_scenes_line(k, &ends(all)));
         }
         match paths.last_mut().filter(|_| span.joined) {
             Some(path) => path.extend(ends(here)),
@@ -461,19 +462,19 @@ fn line(ui: &Ui, k: &Look, plot: Rect, hours: &Hours, shown: &[[Shown; 2]], rang
         }
     }
     for path in paths {
-        p.add(egui::Shape::line(path, Stroke::new(1.5, k.t.accent)));
+        p.add(egui::Shape::line(path, own_line(k)));
     }
-    for span in hours.spans {
-        let place = hours.rect(plot, span);
+    for span in &bar.spans {
+        let place = bar.place(plot, span);
         let n = value(span.time, 1);
-        let color = if span.time == hours.now {
+        let color = if span.time == day.now {
             k.t.text_bright
         } else {
             k.t.text_dim
         };
         let places = if n.abs() < 100.0 { places } else { 0 };
         let text = p.layout_no_wrap(format!("{n:.places$}"), k.small(), color);
-        if text.size().x + 6.0 > place.width() {
+        if text.size().x + 6.0 > place.width() && span.time != day.now {
             continue;
         }
         // Away from the dashed line, if there is one.
@@ -486,62 +487,148 @@ fn line(ui: &Ui, k: &Look, plot: Rect, hours: &Hours, shown: &[[Shown; 2]], rang
     }
 }
 
-/// Colours, switches and names as blocks along the hours: over them those of
-/// all scenes, if this one has its `own`.
-fn blocks(
-    ui: &Ui,
+/// The value of each time as a picture, side by side. Returns the time that
+/// was clicked.
+fn pictures_window(
+    ui: &mut Ui,
     k: &Look,
-    plot: Rect,
-    hours: &Hours,
-    shown: &[[Shown; 2]],
-    (values, own): (&[At], bool),
-    kind: Kind,
-) {
-    let p = ui.painter().with_clip_rect(plot);
-    let inner = plot.shrink2(Vec2::new(0.0, 12.0));
-    let (all, here) = inner.split_top_bottom_at_y(inner.top() + if own { 24.0 } else { 0.0 });
-    let here = if own { here.with_min_y(here.top() + 6.0) } else { here };
-    for (layer, band) in [(0, all), (1, here)] {
-        if band.height() < 1.0 {
-            continue;
+    st: &State,
+    day: &Day,
+    pictures: &[Option<TextureHandle>; 3],
+) -> Option<usize> {
+    let mut clicked = None;
+    let wide = ui.available_width();
+    let bar = DayBar::new(st, day.times, day.part(wide));
+    if bar.length.is_some() {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(wide, day_bar::HEIGHT), Sense::click());
+        bar.show(ui, k, st, rect, &resp, Some(day.now));
+        let pos = resp.interact_pointer_pos().filter(|_| resp.clicked());
+        clicked = pos.and_then(|pos| bar.at(rect, pos));
+        hair_h(
+            ui.painter(),
+            rect.left(),
+            rect.right(),
+            rect.bottom() - 1.0,
+            k.t.divider,
+        );
+    }
+    let columns = day.times.len().clamp(1, LINE);
+    let step = (wide - 20.0 + GAP) / columns as f32;
+    let size = Vec2::new(step - GAP, ((step - GAP) * 9.0 / 16.0).min(54.0).round());
+    let line = size.y + 50.0;
+    let lines = day.times.len().div_ceil(columns);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(wide, line * lines as f32 + 2.0), Sense::hover());
+    let p = ui.painter().clone();
+    for (i, time) in day.times.iter().enumerate() {
+        let corner = Vec2::new(10.0 + step * (i % columns) as f32, line * (i / columns) as f32);
+        let cell = Rect::from_min_size(rect.min + corner, Vec2::new(size.x, line));
+        let picture = Rect::from_min_size(cell.min + Vec2::new(0.0, 25.0), size);
+        let resp = ui.interact(cell, ui.id().with(("time", i)), Sense::click());
+        if resp.clicked() {
+            clicked = Some(i);
         }
-        for span in hours.spans {
-            let place = hours.rect(band, span).shrink2(Vec2::new(1.0, 0.0));
-            let shown = shown[span.time][layer];
-            let mut fill = block_colour(k, shown, kind);
-            // Of no effect here.
-            if layer == 0 && values[span.time].set[1] {
-                fill = fill.gamma_multiply(0.35);
-            }
-            p.rect_filled(place, 2.0, fill);
-            let text = match (shown, kind) {
-                (Shown::Colour(None), _) => MAPS_OWN,
-                (Shown::Switch(on), _) => ["Off", "On"][usize::from(on)],
-                (Shown::Choice(i), Kind::Choice(names)) => names.get(i).copied().unwrap_or_default(),
-                _ => continue,
-            };
-            let bright = span.time == hours.now && layer == 1;
-            let color = if bright { k.t.text_bright } else { k.t.text };
-            let at = Pos2::new(place.left() + 5.0, place.center().y);
-            if place.width() > 24.0 {
-                elided_text(&p, at, text, k.small(), color, place.width() - 8.0);
-            }
+        let on = i == day.now;
+        let color = if on || resp.hovered() {
+            k.t.text_bright
+        } else {
+            k.t.text
+        };
+        let at = Pos2::new(cell.left(), cell.top() + 14.0);
+        elided_text(&p, at, &time.name, k.small(), color, size.x);
+        paint(
+            &p,
+            k,
+            picture,
+            day.shown[i][1],
+            day.kind,
+            pictures,
+            on || resp.hovered(),
+        );
+        let lit = ui.ctx().animate_bool_with_time(resp.id, on, 0.12);
+        if resp.hovered() && !on {
+            p.rect_stroke(picture, 0.0, Stroke::new(1.0, k.t.hover), StrokeKind::Outside);
         }
+        let edge = Stroke::new(2.0, k.t.select.gamma_multiply(lit));
+        p.rect_stroke(picture, 0.0, edge, StrokeKind::Outside);
+
+        let own = day.values[i].set[1];
+        let color = if on { k.t.text_bright } else { k.t.text_dim };
+        let room = size.x - if own { 32.0 } else { 0.0 };
+        let name = words(day.shown[i][1], day.kind);
+        let middle = Pos2::new(picture.center().x, picture.bottom() + 13.0);
+        let width = widgets::text_width(ui, &name, k.small()).min(room);
+        let text = elided_text(&p, middle - Vec2::new(width / 2.0, 0.0), &name, k.small(), color, room);
+        if own {
+            glyph(
+                &p,
+                k,
+                Pos2::new(text.right() + 9.0, middle.y),
+                OWN,
+                12.0,
+                k.t.select_bright,
+            );
+        }
+    }
+    clicked
+}
+
+fn words(shown: Shown, kind: Kind) -> String {
+    match (shown, kind) {
+        (Shown::Colour(None), _) => MAPS_OWN.to_owned(),
+        (Shown::Colour(Some(color)), _) => widgets::color_hex(color).trim_start_matches('#').to_uppercase(),
+        (Shown::Switch(on), _) => ["Off", "On"][usize::from(on)].to_owned(),
+        (Shown::Choice(i), Kind::Choice(names)) => names.get(i).copied().unwrap_or_default().to_owned(),
+        _ => String::new(),
     }
 }
 
-fn block_colour(k: &Look, shown: Shown, kind: Kind) -> Color32 {
-    match (shown, kind) {
+fn paint(
+    p: &egui::Painter,
+    k: &Look,
+    rect: Rect,
+    shown: Shown,
+    kind: Kind,
+    pictures: &[Option<TextureHandle>; 3],
+    lit: bool,
+) {
+    let sign = match (shown, kind) {
         (Shown::Colour(Some(color)), _) => {
             let [r, g, b] = widgets::to_bytes(color);
-            Color32::from_rgb(r, g, b)
+            p.rect_filled(rect, 0.0, Color32::from_rgb(r, g, b));
+            return;
         }
-        (Shown::Switch(true), _) => k.t.accent.lerp_to_gamma(k.t.well, 0.45),
         (Shown::Choice(i), Kind::Choice(names)) if names == LIGHTS => {
-            light_colour(MapTime::ALL[i]).lerp_to_gamma(k.t.well, 0.5)
+            if let Some(picture) = pictures.get(i).and_then(Option::as_ref) {
+                // As much of its middle as the frame shows.
+                let [w, h] = picture.size().map(|n| n as f32);
+                let part = (rect.height() / rect.width() * w / h.max(1.0)).min(1.0);
+                let uv = Rect::from_center_size(Pos2::new(0.5, 0.5), Vec2::new(1.0, part));
+                let tint = if lit { Color32::WHITE } else { Color32::from_gray(200) };
+                p.image(picture.id(), rect, uv, tint);
+                return;
+            }
+            [icon::SUN, icon::SUN_HORIZON, icon::MOON][i.min(2)]
         }
-        _ => k.t.control,
+        (Shown::Choice(i), Kind::Choice(names)) if names == DECAY => {
+            let part = i as f32 / (names.len() - 1) as f32;
+            p.rect_filled(rect, 0.0, k.t.input);
+            let from = rect.bottom() - rect.height() * part;
+            let fill = Theme::glass(k.t.accent, if lit { 150 } else { 80 });
+            p.rect_filled(rect.with_min_y(from.round()), 0.0, fill);
+            ""
+        }
+        (Shown::Choice(0) | Shown::Colour(None), _) => icon::MAP_TRIFOLD,
+        (Shown::Choice(_), _) => icon::CIRCLE_HALF,
+        (Shown::Switch(true), _) => icon::CHECK,
+        _ => "",
+    };
+    if sign.is_empty() {
+        p.rect_stroke(rect, 0.0, Stroke::new(1.0, k.t.border), StrokeKind::Inside);
+        return;
     }
+    widgets::boxed(p, rect, 0.0, k.t.input, k.t.border);
+    let color = if lit { k.t.text } else { k.t.text_dim };
+    glyph(p, k, rect.center(), sign, 18.0, color);
 }
 
 /// The value at the chosen time, in all scenes and in this one.
@@ -559,31 +646,19 @@ fn fields(
     if !st.doc.scene().get(graph.object).is_some_and(is_light) {
         places.insert(0, (Set::Everywhere, "All scenes"));
     }
-    let side = matches!(kind, Kind::Number(..) | Kind::Switch) && places.len() > 1;
-    let rows = if side { 1 } else { places.len() };
-    let size = Vec2::new(ui.available_width(), FIELD_ROW * rows as f32 + 8.0);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), FIELDS), Sense::hover());
+    hair_h(ui.painter(), rect.left(), rect.right(), rect.top(), k.t.divider);
+    let part = (rect.width() / places.len() as f32).round();
     for (i, (place, name)) in places.into_iter().enumerate() {
-        let i = i as f32;
-        let half = (rect.width() / 2.0).round();
-        let line = match side {
-            true => Rect::from_min_size(rect.min + Vec2::new(half * i, 4.0), Vec2::new(half, FIELD_ROW)),
-            false => {
-                let min = rect.min + Vec2::new(0.0, 4.0 + FIELD_ROW * i);
-                Rect::from_min_size(min, Vec2::new(rect.width(), FIELD_ROW))
-            }
-        };
+        let left = rect.left() + part * i as f32;
         let layer = usize::from(place == Set::Here);
         let (value, set) = ([&at.all, &at.here][layer], at.set[layer]);
         let id = ui.id().with((graph.row, &graph.time, layer));
-        let y = line.center().y;
-        let from = line.left() + if side { 84.0 } else { 110.0 };
-        let name_at = Pos2::new(line.left() + 10.0, y);
-        let room = from - line.left() - 14.0;
-        elided_text(ui.painter(), name_at, name, k.font(), k.t.text, room);
+        let y = rect.center().y;
+        elided_text(ui.painter(), Pos2::new(left + 10.0, y), name, k.font(), k.t.text, 66.0);
         let field = Rect::from_min_max(
-            Pos2::new(from, (y - k.field() / 2.0).round()),
-            Pos2::new(line.right() - 28.0, (y + k.field() / 2.0).round()),
+            Pos2::new(left + 82.0, (y - k.field() / 2.0).round()),
+            Pos2::new(left + part - 25.0, (y + k.field() / 2.0).round()),
         );
         let mut new = shown[layer];
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(field));
@@ -619,19 +694,24 @@ fn editor(ui: &mut Ui, k: &Look, rect: Rect, id: egui::Id, kind: Kind, shown: &m
             }
         }
         (Shown::Colour(color), Kind::Colour(own)) => {
-            let mut swatch = rect;
+            let mut field = rect;
             if let Some(start) = own {
-                let choice = match color {
-                    Some(_) => rect.with_max_x((rect.left() + rect.width() * 0.5).round()),
-                    None => rect,
-                };
-                let mut chosen = usize::from(color.is_some());
-                widgets::combo(ui, k, choice, id.with("own"), &mut chosen, &[MAPS_OWN, "Own"]);
-                *color = (chosen == 1).then(|| color.unwrap_or(start));
-                swatch = rect.with_min_x(choice.right() + 4.0);
+                let button = rect.with_min_x(rect.right() - rect.height());
+                field.max.x = button.left() - 3.0;
+                let resp = ui
+                    .interact(button, id.with("own"), Sense::click())
+                    .on_hover_text(MAPS_OWN);
+                widgets::icon_cell(ui, k, button, &resp, icon::MAP_TRIFOLD, color.is_none());
+                let named = color
+                    .is_none()
+                    .then(|| ui.interact(field, id.with("name"), Sense::click()));
+                if resp.clicked() || named.is_some_and(|r| r.clicked()) {
+                    *color = if color.is_none() { Some(start) } else { None };
+                }
             }
-            if let Some(color) = color.as_mut().filter(|_| swatch.width() > 40.0) {
-                widgets::color_field(ui, k, swatch, id, color);
+            match color {
+                Some(color) => widgets::color_field(ui, k, field, id, color),
+                None => widgets::value_box(ui, k, field, MAPS_OWN),
             }
         }
         (Shown::Switch(on), _) => widgets::checkbox(ui, k, rect, id, on, ""),
@@ -645,45 +725,6 @@ mod tests {
     use super::*;
     use crate::daytimes;
     use crate::scene::{Effect, Scene};
-
-    fn time(name: &str, start: Option<u32>) -> Time {
-        Time {
-            name: name.to_owned(),
-            start,
-            light: MapTime::Day,
-            own: false,
-        }
-    }
-
-    #[test]
-    fn times_stand_along_the_hours_and_the_rest_after_them() {
-        let times = [
-            time("Work", Some(360)),
-            time("Night", Some(1080)),
-            time("Storm", None),
-            time("Snow", None),
-        ];
-        let at = |clock, length, day| -> Vec<_> {
-            let spans = spans(&times, clock, length, day);
-            spans.iter().map(|s| (s.time, s.from, s.to, s.joined)).collect()
-        };
-        assert_eq!(
-            at(2, Some(1440), 0.5),
-            [
-                (1, 0.0, 0.125, false),
-                (0, 0.125, 0.375, true),
-                (1, 0.375, 0.5, true),
-                (2, 0.5, 0.75, false),
-                (3, 0.75, 1.0, false),
-            ]
-        );
-        // A clock without hours gives each of its times the same room.
-        assert_eq!(
-            at(2, None, 0.5)[..3],
-            [(0, 0.0, 0.25, false), (1, 0.25, 0.5, true), (2, 0.5, 0.75, false)]
-        );
-        assert_eq!(at(0, None, 0.0)[1], (1, 0.25, 0.5, false));
-    }
 
     #[test]
     fn the_scale_ends_on_a_round_number() {
