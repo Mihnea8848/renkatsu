@@ -19,6 +19,7 @@ import _rk_callbacks
 import _rk_host
 import _rk_revertable
 import _rk_stage
+import _rk_transition
 
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 LIGHTS = ("day", "evening", "night")
@@ -290,7 +291,7 @@ def move(at, day):
     context.store.__dict__.update(_values(at, day))
     # Until here `map time` counted.
     context.store._stage.map_time = None
-    _rk_host.stage_command("clock", None)
+    _rk_host.stage_command("clock", None if _rk_transition.allowed(context) else '{"over": 0}')
     _rk_callbacks.each("clock_callbacks")
     if renpy.has_label("on_clock") and not context.store.__dict__.get("_in_on_clock"):
         context.calls_clock = True

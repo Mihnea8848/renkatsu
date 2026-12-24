@@ -24,7 +24,7 @@ struct Fx {
     // Intensity and blur, as the material gets them. z: the colour
     // table's blend amount.
     vignette: vec4f,
-    // GlobalFog. The fog colour, linear.
+    // GlobalFog. The fog colour, linear, and how much of the fog shows.
     fog_color: vec4f,
     // _HeightParams: the fog's top, the camera's height over it, 1 when the
     // camera is inside the fog, half the height density.
@@ -235,7 +235,7 @@ fn fs_fog(in: FxOut) -> @location(0) vec4f {
     }
     let ndc = vec2f(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
     let ray = fx.fog_ray_z.xyz + fx.fog_ray_x.xyz * ndc.x + fx.fog_ray_y.xyz * ndc.y;
-    return vec4f(fx.fog_color.rgb, 1.0 - fog_factor(ray * depth, depth));
+    return vec4f(fx.fog_color.rgb, (1.0 - fog_factor(ray * depth, depth)) * fx.fog_color.w);
 }
 
 // ---- BloomAndFlares ----

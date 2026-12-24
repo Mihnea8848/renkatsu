@@ -18,24 +18,38 @@ use rk_script::ui::Volumes;
 /// Bytes of sounds kept for the next time they play.
 const KEPT: usize = 64 << 20;
 
-/// The channel of the background sound of a time of day (`crate::daytimes`).
-/// The story does not know it.
-const BACKGROUND: &str = "time of day";
+/// The channels of the background sound of a time of day
+/// (`crate::daytimes`): two, so that one sound fades in while the last one
+/// fades out. The story does not know them.
+const BACKGROUND: [&str; 2] = ["time of day", "last time of day"];
 
-pub fn background(sound: &Option<(String, f32)>) -> Option<(String, Channel)> {
-    let (file, volume) = sound.as_ref()?;
-    let track = Track {
-        name: file.clone(),
-        file: Some(file.clone()),
-        volume: 1.0,
-        ..Default::default()
-    };
-    let channel = Channel {
-        looped: vec![track],
-        volume: f64::from(*volume),
-        ..Default::default()
-    };
-    Some((BACKGROUND.to_owned(), channel))
+/// The sound behind a scene.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Background {
+    /// Its file, and how loud it is.
+    pub sound: Option<(String, f32)>,
+    pub paused: bool,
+}
+
+impl Background {
+    fn channel(&self) -> Channel {
+        let track = |(file, _): &(String, f32)| Track {
+            name: file.clone(),
+            file: Some(file.clone()),
+            volume: 1.0,
+            ..Default::default()
+        };
+        Channel {
+            looped: self.sound.iter().map(track).collect(),
+            volume: self.sound.as_ref().map_or(1.0, |s| f64::from(s.1)),
+            paused: self.paused,
+            ..Default::default()
+        }
+    }
+
+    fn file(&self) -> Option<&String> {
+        self.sound.as_ref().map(|s| &s.0)
+    }
 }
 
 enum Load {
@@ -64,6 +78,11 @@ pub struct StorySound {
     /// By file, from the project's folder.
     files: HashMap<String, Load>,
     lines: BTreeMap<String, Line>,
+    /// What plays behind the scene, on which of its channels, and the
+    /// seconds its last change takes.
+    background: Background,
+    turn: usize,
+    fade: f64,
     /// The names of the tracks, by the tag the engine knows them by.
     names: Vec<String>,
     batch: u64,
@@ -85,6 +104,16 @@ impl StorySound {
             self.root = root.to_owned();
             self.files.clear();
         }
+    }
+
+    /// What plays behind the scene from the next `apply` on, faded in over
+    /// `seconds`.
+    pub fn set_background(&mut self, background: Background, seconds: f64) {
+        if self.background.file() != background.file() {
+            self.turn = 1 - self.turn;
+        }
+        self.background = background;
+        self.fade = seconds;
     }
 
     /// Does what the story sent with an interaction. What loops is then as
@@ -130,32 +159,40 @@ impl StorySound {
                 }
             });
         }
-        for name in sounds.channels.keys() {
-            self.lines.entry(name.clone()).or_default();
+        let behind = self.background.channel();
+        for name in sounds.channels.keys().map(String::as_str).chain(BACKGROUND) {
+            self.lines.entry(name.to_owned()).or_default();
         }
         let nothing = Channel::default();
         for (name, line) in &mut self.lines {
-            let there = sounds.channels.get(name);
+            let ours = BACKGROUND.contains(&name.as_str());
+            let there = match ours {
+                true => (name == BACKGROUND[self.turn]).then_some(&behind),
+                false => sounds.channels.get(name),
+            };
             let want = there.unwrap_or(&nothing);
+            let over = if ours { self.fade } else { 0.0 };
             if there.is_some() {
                 line.kept.mixer = want.mixer.clone();
             }
             audio.channels(|c| {
                 let channel = c.get(name);
-                if line.kept.looped != want.looped {
-                    channel.stop(sounds.fade_out as f32, line.kept.tight);
+                let same = line.kept.looped == want.looped;
+                if !same {
+                    channel.stop(sounds.fade_out.max(over) as f32, line.kept.tight || ours);
                     line.todo.clear();
                     let next = Next {
                         tracks: want.looped.clone(),
                         again: want.looped.clone(),
-                        fade_in: sounds.fade_in,
+                        fade_in: sounds.fade_in.max(over),
                         tight: want.tight,
                         together: true,
                     };
                     line.put(&next, batch);
                 }
-                if line.kept.volume != want.volume {
-                    channel.set_volume(want.volume as f32, 0.0);
+                // One that fades out does so from its own volume.
+                if line.kept.volume != want.volume && !(ours && want.looped.is_empty()) {
+                    channel.set_volume(want.volume as f32, if same { over as f32 } else { 0.0 });
                     line.kept.volume = want.volume;
                 }
                 if line.kept.pan != want.pan {
@@ -307,7 +344,7 @@ impl StorySound {
 
     fn hear(&self, audio: &mut Engine) -> Vec<Heard> {
         let mut heard = Vec::new();
-        for (name, line) in self.lines.iter().filter(|(name, _)| *name != BACKGROUND) {
+        for (name, line) in self.lines.iter().filter(|(n, _)| !BACKGROUND.contains(&n.as_str())) {
             let status = audio.channels(|c| c.get(name).status());
             // What fades out is over, and what loads is next.
             let next = line.todo.front().and_then(|t| t.next.tracks.first());
@@ -524,20 +561,30 @@ mod tests {
     #[test]
     fn a_time_of_day_has_a_sound_the_story_does_not_hear_of() {
         let mut rig = Rig::new("background");
-        let mut at = |sound: Option<(&str, f32)>| {
-            let sounds = Sounds {
-                channels: background(&sound.map(|(f, v)| (f.to_owned(), v))).into_iter().collect(),
-                ..Default::default()
+        let mut at = |sound: Option<(&str, f32)>, over: f64, seconds: f32| {
+            let background = Background {
+                sound: sound.map(|(f, v)| (f.to_owned(), v)),
+                paused: false,
             };
-            rig.sound.apply(&mut rig.audio, &[], &sounds);
+            rig.sound.set_background(background, over);
+            rig.sound.apply(&mut rig.audio, &[], &Sounds::default());
             rig.load();
-            let plays = rig.play(2.5);
+            let plays = rig.play(seconds);
             assert!(rig.heard().is_empty());
             plays
         };
-        assert_eq!(at(Some(("low.wav", 0.5))), 0.125);
-        assert_eq!(at(Some(("high.wav", 1.0))), 0.5);
-        assert_eq!(at(None), 0.0);
+        assert_eq!(at(Some(("low.wav", 0.5)), 0.0, 2.5), 0.125);
+        assert_eq!(at(Some(("high.wav", 1.0)), 0.0, 2.5), 0.5);
+        assert_eq!(at(None, 0.0, 2.5), 0.0);
+        // Over two seconds one goes as the other comes, though their files
+        // are shorter.
+        assert_eq!(at(Some(("low.wav", 1.0)), 0.0, 0.5), 0.25);
+        assert_eq!(at(Some(("high.wav", 1.0)), 2.0, 1.0), 0.375);
+        assert_eq!(at(Some(("high.wav", 1.0)), 0.0, 1.4), 0.5);
+        assert_eq!(at(Some(("high.wav", 0.5)), 1.0, 0.5), 0.375);
+        assert_eq!(at(Some(("high.wav", 0.5)), 0.0, 1.0), 0.25);
+        assert_eq!(at(None, 2.0, 1.0), 0.125);
+        assert_eq!(at(None, 0.0, 1.5), 0.0);
     }
 
     #[test]

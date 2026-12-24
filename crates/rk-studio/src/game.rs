@@ -10,13 +10,16 @@
 
 use std::collections::{BTreeSet, HashSet};
 
+use eframe::wgpu;
 use egui::{Align2, Color32, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use egui_phosphor::regular as icon;
+use rk_script::stage::Daytime;
 use rk_script::transition::{Change, Layer};
 use rk_script::ui::Thing;
 use rk_script::{Ending, Event, Interaction, Message, RemoteStory, Reply, Script, TimelineWait, TrustList};
 
 use crate::camera::ViewCamera;
+use crate::glide::Lit;
 use crate::keymap::Action;
 use crate::pictures::{Board, Frame as Frame2d};
 use crate::pointing::{Sight, Spots};
@@ -24,7 +27,7 @@ use crate::scene::{Document, ObjectId, Scene};
 use crate::screens::{Answer, Hears, Screens};
 use crate::state::{Command, Playback, State};
 use crate::story::StoryView;
-use crate::story_sound::{self, StorySound};
+use crate::story_sound::{Background, StorySound};
 use crate::timeline::time::{play_shape, Press};
 use crate::transitions::{Drawn, Frame, Transitions};
 use crate::widgets::{self, bar_divider, flat_button, glyph, hair_v, icon_button};
@@ -84,6 +87,11 @@ pub struct Game {
     waiting: Option<Waiting>,
     screens: Screens,
     transitions: Transitions,
+    /// The time of day that shows, and one the story put over it.
+    daytime: (Option<Daytime>, Option<String>),
+    /// The picture passes into that of another light, not by a transition
+    /// of the story.
+    relights: bool,
     /// The 2D pictures; none while the 3D view shows as it is.
     look: Option<Look2d>,
     board: Board,
@@ -303,6 +311,43 @@ impl Game {
         Some(Reply::Shown { part, whole })
     }
 
+    /// Passes from the light the scene had to that it has now, over
+    /// `seconds`: bit by bit, or, where that can not be, by a fade from the
+    /// `picture` shown last.
+    fn relight(
+        &mut self,
+        st: &mut State,
+        ctx: &egui::Context,
+        from: Lit,
+        picture: Option<wgpu::TextureView>,
+        seconds: f64,
+    ) {
+        let Some(live) = st.live.as_mut() else { return };
+        if seconds <= 0.0 {
+            if std::mem::take(&mut self.relights) {
+                self.transitions.end(Layer::Picture);
+            }
+            return live.end_glide();
+        }
+        if live.glide(st.doc.scene(), from, seconds as f32) {
+            return;
+        }
+        let fade = Change::Dissolve {
+            seconds,
+            from: Box::new(Change::Old),
+            to: Box::new(Change::New),
+            pace: Default::default(),
+        };
+        let frame = Frame {
+            ctx,
+            gpu: live.gpu(),
+            picture,
+        };
+        let changes = [(Layer::Picture, fade)].into();
+        self.transitions.start(changes, &frame, self.drawn.as_ref(), true);
+        self.relights = true;
+    }
+
     /// Goes on from what waits for a click. A wait for the Timeline takes
     /// it to where the wait would have ended.
     fn go_on(&mut self, st: &mut State, reply: Reply) {
@@ -377,6 +422,7 @@ impl Game {
         st.audio.stop_all();
         st.audio.channels(|c| c.clear());
         if let Some(live) = st.live.as_mut() {
+            live.end_glide();
             if !same {
                 live.reset();
             }
@@ -839,6 +885,8 @@ fn show_story(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, from
         waiting: None,
         screens: Screens::new(st.project.root.clone()),
         transitions: Transitions::new(st.project.root.clone()),
+        daytime: Default::default(),
+        relights: false,
         look: None,
         board: Board::new(st.project.root.clone()),
         drawn: None,
@@ -995,14 +1043,20 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 if let Some(last) = game.last.take().filter(|_| changes.is_empty()) {
                     changes.insert(Layer::All, *last);
                 }
+                let picture = game.board.shown().or_else(|| st.live.as_ref()?.shown());
+                let pictured = changes.keys().any(|layer| *layer != Layer::Screens);
+                if pictured {
+                    game.relights = false;
+                }
                 if let Some(live) = st.live.as_ref() {
                     let frame = Frame {
                         ctx,
                         gpu: live.gpu(),
-                        picture: game.board.shown().or_else(|| live.shown()),
+                        picture: picture.clone(),
                     };
                     game.transitions.start(changes, &frame, game.drawn.as_ref(), again);
                 }
+                let lit = st.live.as_ref().map(|live| live.lit(st.doc.scene()));
                 game.volumes = ui.volumes.clone();
                 game.speaker = stage.sound.speaker.clone();
                 // A sound that can not play is told to the story as well.
@@ -1013,9 +1067,23 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 let none = BTreeSet::new();
                 let actors = if ui.main_menu { &none } else { &game.actors };
                 let shown = game.view.apply(st, &stage, actors, &commands);
-                let mut sound = stage.sound.clone();
-                sound.channels.extend(story_sound::background(&game.view.background));
-                game.sound.apply(&mut st.audio, &commands, &sound);
+                let daytime = (stage.daytime.clone(), stage.daytime_over.clone());
+                let usual = f64::from(st.project.file.game.daytime_fade);
+                let moved = std::mem::replace(&mut game.daytime, daytime.clone()) != daytime;
+                let over = match shown.changed || game.waiting.is_none() {
+                    // Nobody has seen another light yet.
+                    true => Some(0.0),
+                    false => crate::story::fade(&commands, moved, usual),
+                };
+                let background = Background {
+                    sound: game.view.background.clone(),
+                    paused: false,
+                };
+                game.sound.set_background(background, over.unwrap_or(0.0));
+                game.sound.apply(&mut st.audio, &commands, &stage.sound);
+                if let (Some(over), Some(lit)) = (over, lit) {
+                    game.relight(st, ctx, lit, picture, if pictured { 0.0 } else { over });
+                }
                 game.building |= shown.changed;
                 for warning in shown.warnings {
                     if game.told.insert(warning.clone()) {
@@ -1385,6 +1453,15 @@ fn picture(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, screen: Rect) {
         live.smooth_edges = st.settings.smooth_edges;
         live.outline = st.game.as_ref().and_then(|g| g.outline(st.doc.scene(), screen, ppp));
     }
+    let paused = st.game.as_ref().is_none_or(Game::paused);
+    let dt = if paused {
+        0.0
+    } else {
+        ui.input(|i| i.stable_dt).min(0.1)
+    };
+    if let Some(live) = st.live.as_mut() {
+        live.pass(dt);
+    }
     crate::viewport::live_picture(ui, st, screen);
     if let Some(mut game) = st.game.take() {
         if game.building && game.waiting.is_some() {
@@ -1393,12 +1470,9 @@ fn picture(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, screen: Rect) {
             let content = st.scripted || st.games.ready(&mods).is_some() || st.content_failed();
             game.building = !content || st.live.as_ref().is_some_and(|live| live.arriving());
         }
-        let dt = if game.paused() {
-            0.0
-        } else {
-            ui.input(|i| i.stable_dt).min(0.1)
-        };
-        game.transitions.tick(dt as f64, game.building);
+        // A map in its new light, too, is faded to once it is there.
+        let waits = game.building || st.live.as_ref().is_some_and(|live| live.map_arrives());
+        game.transitions.tick(dt as f64, waits);
         if game.building && game.transitions.holds() {
             hold(ui, k, st, &mut game, screen);
         } else if game.building {

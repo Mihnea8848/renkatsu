@@ -2310,10 +2310,12 @@ pub fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
         ui.ctx().request_repaint();
     }
     // The lens of the moment, eased to: wide while moving, the framing
-    // lens on what is focused.
+    // lens on what is focused. A game looks through that of its shot.
     live.cam.lenses = st.settings.lenses;
     let before = live.cam.orbit.fov_y_deg;
-    live.cam.ease_lens(dt);
+    if !game {
+        live.cam.ease_lens(dt);
+    }
     if live.cam.orbit.fov_y_deg != before {
         ui.ctx().request_repaint();
     }

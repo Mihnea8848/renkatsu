@@ -551,7 +551,8 @@ def _run_stage(name, fields):
     context = _context()
     stage = context.store._stage
     fields = { k : v for k, v in fields.items() if v is not None and v is not False }
-    _rk_host.stage_command(name, _rk_stage.statement(stage, name, fields))
+    at_once = not _rk_transition.allowed(context)
+    _rk_host.stage_command(name, _rk_stage.statement(stage, name, fields, at_once))
     context.stage_wait = _rk_stage.wait_after(stage, name, fields)
     _stage_wait()
 

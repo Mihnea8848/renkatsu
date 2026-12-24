@@ -31,6 +31,7 @@ mod game;
 mod game_voices;
 mod gizmo;
 mod gizmo_pass;
+mod glide;
 mod grid_pass;
 mod hint;
 mod jobs;

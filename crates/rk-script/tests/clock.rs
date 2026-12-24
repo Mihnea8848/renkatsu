@@ -7,7 +7,7 @@ mod common;
 
 use common::{options, trusted, Played, Project};
 use rk_script::stage::{MapTime, Stage};
-use rk_script::{replaced, Key, Names, Registry, Reply, Script, Story};
+use rk_script::{replaced, Command, Event, Key, Names, Registry, Reply, Script, Story};
 
 const CLOCK: &str = r#"clock slots "Morning" "Noon" "Evening" "Night"
 define n = Character(None)
@@ -202,6 +202,34 @@ label start:
     assert_eq!(said, [None, None, Some(Night), None, None]);
     let at: Vec<_> = played.stages.iter().map(|s| s.characters[0].at.as_deref()).collect();
     assert_eq!(at, [Some("Bench"), Some("Bench"), Some("Bench"), None, None]);
+}
+
+#[test]
+fn a_change_of_light_is_told_its_length_and_none_without_transitions() {
+    let lines = "
+    clock set \"Evening\"
+    daytime \"Storm\" over 3.0
+    daytime off
+    light \"Lamp\" off over 2.0
+    \"Now.\"
+";
+    let over = |name: &str, start: &str| -> Vec<Option<f64>> {
+        let project = Project::new(name, &[]);
+        let script = project.script(&format!("{CLOCK}label start:\n{start}{lines}"));
+        let story = Story::start(script, &trusted(), options(&project.0));
+        let Some(Event::Interact { commands, .. }) = story.next_event() else {
+            panic!("no line")
+        };
+        story.reply(Reply::Stop);
+        let told = commands.iter().filter_map(|c| match c {
+            Command::Statement { values, .. } => Some(values["over"].as_f64()),
+            _ => None,
+        });
+        told.collect()
+    };
+    assert_eq!(over("light-length", ""), [None, Some(3.0), None, Some(2.0)]);
+    let off = "    $ preferences.transitions = 0\n";
+    assert_eq!(over("light-at-once", off), [Some(0.0); 4]);
 }
 
 #[test]

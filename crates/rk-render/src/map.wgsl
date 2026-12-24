@@ -674,7 +674,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     }
     // GlobalFog runs before the blended queue; these take the fog here.
     if g.fog_own.w > 0.5 && m.params.y > 0.5 {
-        color = mix(g.fog_color.rgb, color, fog_kept(in.world, g.eye.xyz, g.fog_own));
+        color = mix(g.fog_color.rgb, color, mix(1.0, fog_kept(in.world, g.eye.xyz, g.fog_own), g.fog_color.w));
     }
     return vec4<f32>(color, select(1.0, alpha, m.params.y > 0.5));
 }

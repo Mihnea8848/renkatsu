@@ -784,6 +784,25 @@ fn started(commands: &[rk_script::Command]) -> impl Iterator<Item = (&str, Optio
     })
 }
 
+/// The seconds the light takes to change by what `commands` did; None when
+/// they leave a change that goes on alone. `moved`: another time of day
+/// shows, which takes the `usual` seconds if they do not say, and none if
+/// they did not do it, as after a rollback.
+pub fn fade(commands: &[rk_script::Command], moved: bool, usual: f64) -> Option<f64> {
+    let each = commands.iter().filter_map(|c| {
+        let rk_script::Command::Statement { name, values, .. } = c else {
+            return None;
+        };
+        let over = values["over"].as_f64();
+        match name.as_str() {
+            "clock" | "daytime" if moved => Some(over.unwrap_or(usual)),
+            "light" => over.filter(|seconds| *seconds > 0.0),
+            _ => None,
+        }
+    });
+    each.reduce(f64::max).or(moved.then_some(0.0))
+}
+
 /// What came of showing a stage.
 pub struct Shown {
     /// What could not be shown.
@@ -1028,6 +1047,27 @@ mod tests {
         doc.change_now(|scene| scene.get_mut(door).unwrap().transform.position = [1.0, 0.0, 2.0]);
         let st = State::new(Project::none(), doc.scene().clone());
         (st, chan, door)
+    }
+
+    #[test]
+    fn a_change_of_light_takes_the_time_it_says_or_the_usual() {
+        let did = |name: &str, values: serde_json::Value| rk_script::Command::Statement {
+            id: Default::default(),
+            name: name.into(),
+            line: String::new(),
+            values,
+        };
+        let null = || serde_json::Value::Null;
+        let over = |seconds: f64| serde_json::json!({ "over": seconds });
+        assert_eq!(fade(&[], false, 1.5), None);
+        assert_eq!(fade(&[], true, 1.5), Some(0.0), "a rollback");
+        assert_eq!(fade(&[did("show", over(2.0))], false, 1.5), None);
+        assert_eq!(fade(&[did("clock", null())], true, 1.5), Some(1.5));
+        assert_eq!(fade(&[did("clock", null())], false, 1.5), None, "ten minutes later");
+        assert_eq!(fade(&[did("daytime", over(3.0))], true, 1.5), Some(3.0));
+        assert_eq!(fade(&[did("clock", over(0.0))], true, 1.5), Some(0.0));
+        assert_eq!(fade(&[did("light", null())], false, 1.5), None);
+        assert_eq!(fade(&[did("light", over(1.0))], false, 1.5), Some(1.0));
     }
 
     #[test]

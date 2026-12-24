@@ -120,6 +120,25 @@ pub enum FogMode {
     ExponentialSquared { density: f32 },
 }
 
+impl FogMode {
+    fn toward(self, to: FogMode, part: f32) -> Option<FogMode> {
+        let mix = |a: f32, b: f32| a + (b - a) * part;
+        match (self, to) {
+            (FogMode::Linear { start: a, end: b }, FogMode::Linear { start: c, end: d }) => Some(FogMode::Linear {
+                start: mix(a, c),
+                end: mix(b, d),
+            }),
+            (FogMode::Exponential { density: a }, FogMode::Exponential { density: b }) => {
+                Some(FogMode::Exponential { density: mix(a, b) })
+            }
+            (FogMode::ExponentialSquared { density: a }, FogMode::ExponentialSquared { density: b }) => {
+                Some(FogMode::ExponentialSquared { density: mix(a, b) })
+            }
+            _ => None,
+        }
+    }
+}
+
 /// GlobalFog (`UnityStandardAssets.ImageEffects.GlobalFog`) as the Studio
 /// camera carries it (`CharaStudio_Data/level1`, MonoBehaviour 8974):
 /// height fog on, distance fog off, radial distance on, height density
@@ -150,6 +169,9 @@ pub struct Fog {
     /// Renkatsu's own fog, set in full: a map's fog neither changes it nor
     /// is drawn under it.
     pub own: bool,
+    /// How much of the fog shows, 0 to 1: less than all while it comes or
+    /// goes.
+    pub strength: f32,
 }
 
 impl Default for Fog {
@@ -167,6 +189,7 @@ impl Default for Fog {
             camera_far: 1000.0,
             color_from_map: false,
             own: false,
+            strength: 1.0,
         }
     }
 }
@@ -310,6 +333,108 @@ impl StudioEffects {
             dof: None,
             backdrop: None,
         }
+    }
+
+    /// The effects a part of the way, 0 to 1, from these to `to`. One that
+    /// only one side has fades in or out. `None` when they can not pass into
+    /// each other: another colour table, or a fog of another kind.
+    pub fn toward(&self, to: &Self, part: f32) -> Option<Self> {
+        let mix = |a: f32, b: f32| a + (b - a) * part;
+        let mix3 = |a: [f32; 3], b: [f32; 3]| std::array::from_fn(|i| mix(a[i], b[i]));
+        if let (Some(a), Some(b)) = (&self.color, &to.color) {
+            if !Arc::ptr_eq(&a.lut, &b.lut) {
+                return None;
+            }
+        }
+        let fog = match sides(&self.fog, &to.fog, |f| Fog {
+            strength: 0.0,
+            ..f.clone()
+        }) {
+            None => None,
+            Some((a, b)) if (a.own, a.distance_fog, a.radial) != (b.own, b.distance_fog, b.radial) => return None,
+            Some((a, b)) => Some(Fog {
+                color: mix3(a.color, b.color),
+                height: mix(a.height, b.height),
+                start_distance: mix(a.start_distance, b.start_distance),
+                height_density: mix(a.height_density, b.height_density),
+                height_fog: a.height_fog || b.height_fog,
+                mode: a.mode.toward(b.mode, part)?,
+                strength: mix(a.strength, b.strength),
+                ..b
+            }),
+        };
+        let color = sides(&self.color, &to.color, |c| ColorFilter {
+            blend: 1.0,
+            ..c.clone()
+        });
+        let bloom = sides(&self.bloom, &to.bloom, |b| Bloom {
+            intensity: 0.0,
+            ..b.clone()
+        });
+        let ao = sides(&self.ao, &to.ao, |a| AmbientOcclusion {
+            intensity: 0.0,
+            ..a.clone()
+        });
+        let vignette = sides(&self.vignette, &to.vignette, |v| Vignette {
+            intensity: 0.0,
+            blur: 0.0,
+            ..v.clone()
+        });
+        let shafts = sides(&self.shafts, &to.shafts, |s| SunShafts {
+            intensity: 0.0,
+            ..s.clone()
+        });
+        let dof = sides(&self.dof, &to.dof, |d| DepthOfField {
+            aperture: 0.0,
+            ..d.clone()
+        });
+        Some(Self {
+            fog,
+            color: color.map(|(a, b)| ColorFilter {
+                exposure: mix(a.exposure, b.exposure),
+                blend: mix(a.blend, b.blend),
+                ..b
+            }),
+            bloom: bloom.map(|(a, b)| Bloom {
+                intensity: mix(a.intensity, b.intensity),
+                threshold: mix(a.threshold, b.threshold),
+                blur_spread: mix(a.blur_spread, b.blur_spread),
+                ..b
+            }),
+            ao: ao.map(|(a, b)| AmbientOcclusion {
+                intensity: mix(a.intensity, b.intensity),
+                radius: mix(a.radius, b.radius),
+                ..b
+            }),
+            vignette: vignette.map(|(a, b)| Vignette {
+                intensity: mix(a.intensity, b.intensity),
+                blur: mix(a.blur, b.blur),
+                blur_spread: mix(a.blur_spread, b.blur_spread),
+            }),
+            shafts: shafts.map(|(a, b)| SunShafts {
+                threshold: mix3(a.threshold, b.threshold),
+                color: mix3(a.color, b.color),
+                intensity: mix(a.intensity, b.intensity),
+                ..b
+            }),
+            dof: dof.map(|(a, b)| DepthOfField {
+                focal_size: mix(a.focal_size, b.focal_size),
+                aperture: mix(a.aperture, b.aperture),
+                ..b
+            }),
+            backdrop: to.backdrop,
+        })
+    }
+}
+
+/// An effect as it is and as it will be. `off` makes it do nothing, for the
+/// side that lacks it.
+fn sides<T: Clone>(from: &Option<T>, to: &Option<T>, off: impl Fn(&T) -> T) -> Option<(T, T)> {
+    match (from, to) {
+        (None, None) => None,
+        (Some(a), Some(b)) => Some((a.clone(), b.clone())),
+        (Some(a), None) => Some((a.clone(), off(a))),
+        (None, Some(b)) => Some((off(b), b.clone())),
     }
 }
 
@@ -488,7 +613,7 @@ pub fn fog_scene_params(mode: FogMode) -> (f32, [f32; 4]) {
 }
 
 /// Renkatsu's own fog as the shaders take it for what is drawn after
-/// GlobalFog: its linear colour, and its density, the mist's top, half the
+/// GlobalFog: its linear colour and strength, and its density, the mist's top, half the
 /// mist's height density and its parts (1 distance, 2 height). None for
 /// CharaStudio's fog, which those surfaces do not take.
 pub fn own_fog_params(fog: &Fog) -> Option<([f32; 4], [f32; 4])> {
@@ -502,7 +627,7 @@ pub fn own_fog_params(fog: &Fog) -> Option<([f32; 4], [f32; 4])> {
     let [r, g, b, _] = crate::material::linear([fog.color[0], fog.color[1], fog.color[2], 1.0]);
     let flags = u8::from(fog.distance_fog) | u8::from(fog.height_fog) << 1;
     Some((
-        [r, g, b, 1.0],
+        [r, g, b, fog.strength],
         [density, fog.height, fog.height_density * 0.5, f32::from(flags)],
     ))
 }
@@ -778,7 +903,7 @@ impl Frame<'_> {
         let (fog_mode, fog_scene) = fog_scene_params(fog.mode);
         let fog_flags = u8::from(fog.distance_fog) | u8::from(fog.radial) << 1 | u8::from(fog.height_fog) << 2;
         // A colour, which Unity hands to shaders linearised.
-        let fog_color = crate::material::linear([fog.color[0], fog.color[1], fog.color[2], 1.0]);
+        let fog_color = crate::material::linear([fog.color[0], fog.color[1], fog.color[2], fog.strength]);
         let dof = self.fx.dof.clone().unwrap_or_default();
         let [_, focal_size, aperture, focus] = dof_curve_params(&dof, dof.focus.unwrap_or(self.focus));
         let shafts = self.fx.shafts.clone().unwrap_or_default();
@@ -1638,6 +1763,56 @@ fn backdrop_linear(c: [f64; 4]) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effects_pass_into_each_other() {
+        let table = |name: &str| {
+            Arc::new(Image {
+                name: name.into(),
+                width: 1,
+                height: 1,
+                rgba: vec![0; 4],
+                srgb: false,
+                repeat: false,
+            })
+        };
+        let day = StudioEffects::studio(Some(table("day")));
+        let storm = StudioEffects {
+            bloom: None,
+            fog: Some(Fog {
+                height: 3.0,
+                own: true,
+                ..Fog::default()
+            }),
+            ..day.clone()
+        };
+        let half = day.toward(&storm, 0.5).unwrap();
+        assert_eq!(half.bloom.unwrap().intensity, Bloom::default().intensity / 2.0);
+        assert_eq!(half.vignette, day.vignette);
+        // A fog that comes is where it will be, and shows by half.
+        let fog = half.fog.unwrap();
+        assert_eq!((fog.height, fog.mode, fog.strength), (3.0, Fog::default().mode, 0.5));
+        assert_eq!(day.toward(&storm, 1.0).unwrap().fog, storm.fog);
+        // Between two fogs all of it shows.
+        let mist = StudioEffects {
+            fog: storm.fog.clone().map(|f| Fog {
+                mode: FogMode::ExponentialSquared { density: 0.03 },
+                ..f
+            }),
+            ..storm.clone()
+        };
+        let fog = storm.toward(&mist, 0.5).unwrap().fog.unwrap();
+        assert_eq!(fog.strength, 1.0);
+        assert!(matches!(fog.mode, FogMode::ExponentialSquared { density } if (density - 0.02).abs() < 1e-6));
+        // A table fades to none, and not to another.
+        let plain = StudioEffects {
+            color: None,
+            ..day.clone()
+        };
+        assert_eq!(day.toward(&plain, 0.25).unwrap().color.unwrap().blend, 0.25);
+        let dusk = StudioEffects::studio(Some(table("dusk")));
+        assert!(day.toward(&dusk, 0.5).is_none());
+    }
 
     #[test]
     fn backdrop_shader_is_valid_wgsl_and_its_colour_is_linear() {

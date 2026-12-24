@@ -78,7 +78,7 @@ fn fogged(i: VsOut, c: vec4<f32>) -> vec4<f32> {
     if (g.fog_own.w < 0.5) {
         return c;
     }
-    return vec4<f32>(mix(g.fog_color.rgb, c.rgb, fog_kept(i.world, g.eye.xyz, g.fog_own)), c.a);
+    return vec4<f32>(mix(g.fog_color.rgb, c.rgb, mix(1.0, fog_kept(i.world, g.eye.xyz, g.fog_own), g.fog_color.w)), c.a);
 }
 @group(0) @binding(1) var ramp_tex: texture_2d<f32>;
 @group(0) @binding(2) var ramp_samp: sampler;

@@ -117,7 +117,7 @@ pub struct Character {
 }
 
 /// What the project file holds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectFile {
     pub format: u32,
     pub name: String,
@@ -143,7 +143,7 @@ pub struct ProjectFile {
 /// How a project plays as a game, set in the Project Settings window.
 /// What the game's own settings menu changes is the player's, kept in
 /// the save folder.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GameSettings {
     /// The game's version, as its players see it.
@@ -167,6 +167,9 @@ pub struct GameSettings {
     pub accent: String,
     /// How things to pick are marked (`rk_script::gui::MARKS`).
     pub marks: String,
+    /// Seconds from one time of day to the next, where the story does not
+    /// say.
+    pub daytime_fade: f32,
 }
 
 impl Default for GameSettings {
@@ -182,6 +185,7 @@ impl Default for GameSettings {
             theme: rk_script::gui::THEMES[0].to_owned(),
             accent: rk_script::gui::ACCENT.to_owned(),
             marks: rk_script::gui::MARKS[0].to_owned(),
+            daytime_fade: 1.5,
         }
     }
 }
@@ -209,7 +213,7 @@ struct SceneFile {
     scene: Scene,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Project {
     /// The project folder.
     pub root: PathBuf,

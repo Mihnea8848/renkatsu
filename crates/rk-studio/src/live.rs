@@ -23,6 +23,7 @@
 
 use crate::camera::{Focus, Orbit, ViewCamera};
 use crate::gizmo_pass::{GizmoPass, Mesh};
+use crate::glide::{Glide, Lit};
 use crate::grid_pass::{Grid, GridPass};
 use crate::jobs::{Handle, Jobs, Show};
 use crate::mods::Games;
@@ -2593,6 +2594,8 @@ pub struct Live {
     pub hold_camera: bool,
     /// The characters outlined as selected, set by the viewport each frame.
     pub outline: Option<Outline>,
+    /// The light goes to that of the scene bit by bit.
+    glide: Option<Glide>,
     /// The layer the transform gizmo is drawn into.
     gizmo: GizmoPass,
     /// The layer the grid on the ground is drawn into.
@@ -2664,6 +2667,57 @@ impl Live {
         self.building() || self.actors.iter().any(|a| !a.warm)
     }
 
+    /// Whether the map is still being built, or its light is.
+    pub fn map_arrives(&self) -> bool {
+        self.map.pending.is_some()
+    }
+
+    /// How `scene` is drawn now, part of the way through a glide too.
+    pub fn lit(&self, scene: &Scene) -> Lit {
+        let to = self.lit_at_last(scene);
+        let Some(glide) = &self.glide else { return to };
+        let (scene, effects) = glide.at(scene, &to);
+        Lit::of(&scene, effects, self.renderer.map_sun())
+    }
+
+    fn lit_at_last(&self, scene: &Scene) -> Lit {
+        let effects = scene_effects(scene, self.filters.as_ref(), self.map_look(scene));
+        Lit::of(scene, effects, self.renderer.map_sun())
+    }
+
+    /// Lights the scene as it was lit in `from`, and from there as it is,
+    /// over `seconds`. Gives false where the light can only be faded over,
+    /// and leaves it at once then.
+    pub fn glide(&mut self, scene: &Scene, from: Lit, seconds: f32) -> bool {
+        self.glide = None;
+        let rebuilt = self.map.set.as_ref().is_some_and(|(id, recipe)| {
+            let time = match scene.get(*id).map(|o| &o.content) {
+                Some(Content::Map { time, .. }) => *time,
+                _ => return false,
+            };
+            time != recipe.time && scene.shown(*id)
+        });
+        let glides = !rebuilt && from.glides_to(&self.lit_at_last(scene));
+        if glides {
+            self.glide = Some(Glide::new(from, seconds));
+        }
+        glides
+    }
+
+    /// The light is that of the scene from here on.
+    pub fn end_glide(&mut self) {
+        self.glide = None;
+    }
+
+    pub fn pass(&mut self, seconds: f32) {
+        if let Some(glide) = self.glide.as_mut() {
+            glide.pass(seconds);
+            if glide.over() {
+                self.glide = None;
+            }
+        }
+    }
+
     /// Another renderer on the same device with a scene of its own, for a
     /// preview beside the viewport. It waits for its builds.
     pub fn sibling(&self) -> Result<Live> {
@@ -2700,6 +2754,7 @@ impl Live {
             first_orbit: Orbit::from_camera(&empty),
             hold_camera: false,
             outline: None,
+            glide: None,
             gizmo: GizmoPass::new(&render_state.device),
             grid: GridPass::new(&render_state.device),
             ghost_layer: None,
@@ -2733,6 +2788,7 @@ impl Live {
         }
         self.framed = false;
         self.view_checked = false;
+        self.glide = None;
         self.filters = None;
         if let Some(reading) = self.reading_luts.take() {
             reading.progress.cancel();
@@ -5035,8 +5091,17 @@ impl Live {
             actor.warm = self.uploads_left == 0;
         }
         let target = self.target.as_ref().expect("made above");
-        let env = self.environment(scene, background);
-        let mut env = env;
+        let glided = self.glide.as_ref().map(|g| g.at(scene, &self.lit_at_last(scene)));
+        let scene = glided.as_ref().map_or(scene, |(scene, _)| scene);
+        let mut env = self.environment(scene, background);
+        if let Some((scene, effects)) = &glided {
+            let backdrop = env.effects.as_ref().and_then(|e| e.backdrop);
+            env.effects = Some(StudioEffects {
+                backdrop,
+                ..effects.clone()
+            });
+            self.renderer.set_map_sun(scene.map_sun());
+        }
         let mut draws = Vec::new();
         let mut outlined = Vec::new();
         // The character lights besides the main one, as handed over.

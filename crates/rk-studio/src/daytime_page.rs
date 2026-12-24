@@ -12,7 +12,7 @@ use crate::daytime_menu::{self, clock_text, Open};
 use crate::daytimes::{self, Changes, Time, MAP, SHOWN};
 use crate::hint::{self, Hint};
 use crate::map_menu::{own_sun, sun_elevation, sun_heading};
-use crate::project::SOUNDS;
+use crate::project::{GameSettings, SOUNDS};
 use crate::project_settings::ruled;
 use crate::properties::{effect_rows, filter_decay_steps, found, listed, row, searched};
 use crate::scene::{Content, MapTime, Object};
@@ -36,6 +36,10 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
             .filter(|c| known(&Some(c.clone())))
             .or(first);
     }
+    ruled(ui, k, "Fade", None, |ui, rect| {
+        let seconds = &mut st.project.file.game.daytime_fade;
+        widgets::slider(ui, k, rect, ui.id().with("fade"), seconds, (0.0, 10.0), 0.1, 1);
+    });
     if searched(ui).is_empty() {
         ui.add_space(10.0);
         list(ui, k, st, &times);
@@ -51,6 +55,18 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
 
 pub(crate) fn about(name: &str) -> Option<Hint> {
     let (sign, text) = match name {
+        "Fade" => {
+            let usual = GameSettings::default().daytime_fade;
+            let hint = Hint::new(
+                icon::CIRCLE_HALF,
+                name,
+                "How long light and sound take to change when the clock comes to another time. A script can give a change its own length: daytime \"Storm\" over 3.0.",
+            );
+            return Some(
+                hint.fact("Default", format!("{usual} seconds"))
+                    .fact("Range", "0 to 10 seconds"),
+            );
+        }
         "Name" => (
             icon::TEXT_T,
             "The name of the time in scripts and scenes. A new name is written to all of them.",

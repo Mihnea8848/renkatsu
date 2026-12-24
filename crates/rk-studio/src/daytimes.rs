@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use rk_script::sound::{Channel, Sounds};
+use rk_script::sound::Sounds;
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
@@ -24,7 +24,7 @@ use crate::scene::{Content, Document, Effect, MapTime, Object, ObjectId, Scene};
 use crate::scene_keys;
 use crate::sequence::Sequence;
 use crate::state::Playback;
-use crate::story_sound::{self, StorySound};
+use crate::story_sound::{Background, StorySound};
 
 pub const EXTENSION: &str = "rkdaytime";
 
@@ -1018,15 +1018,12 @@ impl Daytimes {
         if background.is_none() && !sounded {
             return Vec::new();
         }
-        let channels = story_sound::background(&background).into_iter().map(|(name, channel)| {
-            let paused = playback == Playback::Paused;
-            (name, Channel { paused, ..channel })
-        });
-        let sounds = Sounds {
-            channels: channels.collect(),
-            ..Default::default()
+        let background = Background {
+            sound: background,
+            paused: playback == Playback::Paused,
         };
-        self.sound.apply(audio, &[], &sounds);
+        self.sound.set_background(background, 0.0);
+        self.sound.apply(audio, &[], &Sounds::default());
         self.sound.tick(audio, &Default::default(), false, true)
     }
 

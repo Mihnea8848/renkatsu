@@ -491,9 +491,9 @@ mod tests {
         st.project_settings_page = crate::project_settings::TIMES_OF_DAY;
         st.daytime_page = Some("Dusk".to_owned());
         st.read_daytimes();
-        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 537.0), "19:15");
+        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 570.0), "19:15");
         assert!(read(&st, SCRIPT).contains("\"Dusk\" from 19:15"));
-        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 471.0), "Sunset");
+        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 504.0), "Sunset");
         assert!(read(&st, SCRIPT).contains("\"Sunset\" from 19:15"));
         assert_eq!(st.daytime_page.as_deref(), Some("Sunset"));
         done(st);

@@ -545,12 +545,16 @@ STATEMENTS = {
 }
 
 
-def statement(stage, name, fields):
+def statement(stage, name, fields, at_once=False):
     """Runs a Renkatsu statement on the stage. Gives its fields as JSON,
-    for the host to blend or move by."""
+    for the host to blend or move by. `at_once`: nothing blends, as when
+    the game skips."""
 
     STATEMENTS[name](stage, fields)
-    return json.dumps({ k : v.name if isinstance(v, Spot) else v for k, v in fields.items() }, sort_keys=True)
+    values = { k : v.name if isinstance(v, Spot) else v for k, v in fields.items() }
+    if at_once:
+        values["over"] = 0
+    return json.dumps(values, sort_keys=True)
 
 
 def ensure(store, log):
