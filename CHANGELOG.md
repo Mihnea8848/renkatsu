@@ -118,6 +118,10 @@ An improved skirt on a character with changed body proportions no longer tremble
 
 A character dragged, turned or moved in grid steps while physics runs no longer leaves an improved skirt bunched up at the waist or caught on a hand. The cloth feels a move as far as a person could make it and goes along with the rest, and cloth that lies on the floor or on furniture goes with its wearer. The same goes for an animation that starts from another pose: the body takes the skirt into it in place of jumping through it. Walking, running and slow moves look as before.
 
+### Less memory
+
+Opening one scene after another no longer takes more memory each time. A scene with a map and two dressed characters now needs about 3 GB in place of 5 to 6 GB, and stays there. Files of the game and of mods that were not needed for a while are closed and opened again when something asks for them, and freed memory goes back to the system on Linux.
+
 ### In-Editor Simulation
 
 A scene that is stopped or paused now stands completely still; until now the eyes kept blinking while everything else stood. Hair, clothes, body, accessories, blinking and map objects can each be off, move while the scene plays, or move always, also while you work on it. All options sets them at once. They are in the menu beside Play, and in Edit > Preferences > In-Editor Simulation. What was switched off before stays off.

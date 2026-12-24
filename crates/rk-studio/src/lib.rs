@@ -38,6 +38,7 @@ mod map_library;
 mod map_menu;
 mod map_pieces;
 mod maps;
+mod memory;
 mod modes;
 mod mods;
 mod mugshot;
@@ -2041,6 +2042,7 @@ pub(crate) fn save_png(path: &std::path::Path, image: &egui::ColorImage) -> Resu
 
 /// The editor's `main`.
 pub fn main() -> Result<()> {
+    memory::set_up();
     let result = run();
     // Without a console nobody reads the error, so it is shown in a box.
     if let Err(e) = &result {

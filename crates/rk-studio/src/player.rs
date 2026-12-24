@@ -160,6 +160,7 @@ pub fn main() -> Result<()> {
     }
     let cli = Cli::parse();
     if !cli.host && !cli.headless {
+        crate::memory::set_up();
         return window(cli);
     }
     let story = match start(&cli) {

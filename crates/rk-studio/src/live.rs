@@ -2580,6 +2580,8 @@ pub struct Live {
     /// Wait for every build where it is asked for, as scripted pictures
     /// and the previews do, and upload as the draw needs it.
     pub patient: bool,
+    /// Something was still to come at the last `follow`.
+    loading: bool,
     /// How the builds show while they run.
     pub show_builds: Show,
     /// Textures of new characters that still wait for the GPU.
@@ -2690,6 +2692,7 @@ impl Live {
             failed: Vec::new(),
             pending: Vec::new(),
             patient: false,
+            loading: false,
             show_builds: Show::Notice,
             uploads_left: 0,
             target: None,
@@ -3450,6 +3453,10 @@ impl Live {
         log: &mut Log,
     ) {
         self.blinks = clock.eyes;
+        let loading = self.arriving();
+        if std::mem::replace(&mut self.loading, loading) && !loading {
+            crate::memory::give_back();
+        }
         let wanted: Vec<(ObjectId, Recipe)> = scene
             .objects()
             .iter()
