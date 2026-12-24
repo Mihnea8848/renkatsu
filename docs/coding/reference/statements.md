@@ -950,21 +950,40 @@ Changes the time of day of the map.
 map time evening
 ```
 
+## `clock hours`
+
+```text
+clock hours number
+```
+
+Makes the clock count hours and minutes, with days of that many hours. The story keeps them in hour and minute. Times that clock slots names begin at their hour. Without names there are three: Day, Evening and Night.
+
+```renpy
+clock hours 24
+label start:
+    clock set 13:30
+    "It is [renkatsu.clock.text]."
+```
+
 ## `clock slots`
 
 ```text
-clock slots "time" [day, evening or night] ...
+clock slots "time" [day, evening or night] [from hour] ...
 clock slots:
 ```
 
-Names the times of a day for the clock of the game, in their order. The story keeps the time in daytime, counted from 0, the day in day, counted from 1, and the day's name in weekday.
+Names the times of a day for the clock of the game, in their order. There can be any number of them, with any names. The story keeps the time in daytime, counted from 0, the day in day, counted from 1, and the day's name in weekday.
 
 - `day`: The light of the map at this time. Times with "evening" or "night" in their name have it by themselves, all others that of the day.
 - `evening`: The light of the evening.
 - `night`: The light of the night.
+- `from`: The hour that the time starts at, such as from 6:30. The clock then counts hours and minutes too, and the last time goes on until the first one of the next day.
 
 ```renpy
-clock slots "Morning" "Noon" "Evening" "Night"
+clock slots:
+    "Dawn" from 5:00 evening
+    "Work" from 8:30
+    "Night" from 21:00
 ```
 
 ## `clock days`
@@ -982,7 +1001,7 @@ clock days "Fireday" "Waterday" "Restday"
 ## `clock variables`
 
 ```text
-clock variables [time "name"] [day "name"] [weekday "name"]
+clock variables [time "name"] [day "name"] [weekday "name"] [hour "name"] [minute "name"]
 ```
 
 Chooses the variables that the clock keeps the time in, for a game that uses other names.
@@ -990,6 +1009,8 @@ Chooses the variables that the clock keeps the time in, for a game that uses oth
 - `time`: In place of daytime.
 - `day`: In place of day.
 - `weekday`: In place of weekday.
+- `hour`: In place of hour.
+- `minute`: In place of minute.
 
 ```renpy
 clock variables time "timebar" day "day_number"
@@ -1004,6 +1025,7 @@ clock schedule name:
 Tells where a character is at which time. The first line that fits counts, and with none the character is nowhere. renkatsu.where and renkatsu.who answer from it, and show puts the character there.
 
 - `any`: In place of a time: at all of them.
+- `to`: Hours in place of a time, such as 8:30 to 17:00 or 22:00 to 6:00. Those that go past midnight belong to the day they began on.
 - `at`: Where the character stands in the scene of that place.
 - `on`: Only on these days of the week.
 - `if`: Only if this is true.
@@ -1021,11 +1043,15 @@ clock schedule hana:
 
 ```text
 clock advance [number]
+clock advance number hours or minutes
+clock advance 1:30
 ```
 
-Moves the clock to the next time, or that many times on. After the last one comes the next day. The map takes the light of that time, and the label on_clock is called if there is one.
+Moves the clock to the next time, that many times on, or by hours and minutes. After the last one comes the next day. The map takes the light of that time, and the label on_clock is called if there is one.
 
 - `number`: How many times to move on, 1 without it.
+- `hours`: Moves on by hours, for a clock that has them.
+- `minutes`: Moves on by minutes.
 
 ```renpy
 clock slots "Morning" "Evening"
@@ -1038,10 +1064,11 @@ label start:
 
 ```text
 clock set "time" [day number]
+clock set 13:30 [day number]
 clock set day number
 ```
 
-Sets the clock to a time, to a day, or both.
+Sets the clock to a time or an hour, to a day, or both.
 
 - `day`: The day, counted from 1.
 
@@ -1058,7 +1085,7 @@ label start:
 clock next day
 ```
 
-Moves the clock to the first time of the next day.
+Moves the clock to the first time of the next day. Past midnight, that is the morning that comes next.
 
 ```renpy
 clock slots "Morning" "Evening"

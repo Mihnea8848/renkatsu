@@ -46,7 +46,7 @@ The editor offers a project's pictures and sounds wherever a script names one, t
 
 ### A clock for the game
 
-`clock slots` gives a game its times of day, and `clock advance`, `clock set` and `clock next day` move it through them and through the days of the week. The map takes the light of the day, the evening or the night by itself, also for each scene that opens. A label `on_clock` and `config.clock_callbacks` are told of every change. `clock schedule` tells where a character is at which time and day, `show` puts the character at that spot, and `renkatsu.where`, `renkatsu.who` and `renkatsu.locate` ask and change it from Python. Saves and going back keep the time, and older games keep their own variable names with `clock variables`. The script editor suggests, explains and checks all of it.
+`clock slots` gives a game its times of day, and `clock advance`, `clock set` and `clock next day` move it through them and through the days of the week. There can be any number of times with any names, and with a start such as `from 8:30` the clock counts hours and minutes too, in days of any length. The map takes the light of the day, the evening or the night by itself, also for each scene that opens. A label `on_clock` and `config.clock_callbacks` are told of every change. `clock schedule` tells where a character is at which time, hours and day, `show` puts the character at that spot, and `renkatsu.where`, `renkatsu.who` and `renkatsu.locate` ask and change it from Python. Saves and going back keep the time, and older games keep their own variable names with `clock variables`. The script editor suggests, explains and checks all of it.
 
 ### More kinds of sound file
 

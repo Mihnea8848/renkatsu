@@ -121,7 +121,8 @@ screen named `pick` takes the place of the built-in one.
 ## The clock
 
 A game can have times of day and days that go by. `clock slots` names the
-times once, outside any label, and the other statements move the clock:
+times once, outside any label. There can be any number of them, with any
+names. The other statements move the clock:
 
 ```renpy
 clock slots "Morning" "Noon" "Evening" "Night"
@@ -164,6 +165,36 @@ The story has the time in three variables: `daytime` counts the times from 0,
 the days other than Monday to Sunday, and `clock variables` chooses other
 variables.
 
+### Hours and minutes
+
+Give each time the hour it starts at, and the clock counts hours and minutes
+too:
+
+```renpy
+clock slots:
+    "Dawn" from 5:00 evening
+    "Work" from 8:30
+    "Red moon" from 22:00 night
+
+label office:
+    "It is [renkatsu.clock.text], [renkatsu.clock.time]."
+    clock advance 45 minutes
+    clock advance 1:30
+    clock set 17:15
+    "Now it is [renkatsu.clock.text]."
+```
+
+The last time goes on past midnight, until the first one of the next day.
+`clock advance` without hours or minutes still goes to the start of the next
+time, and `clock next day` to the next morning.
+
+The story has the hour in `hour` and `minute`, so `if hour >= 18:` works.
+`clock hours 30` makes a day of 30 hours. A game that only needs hours, and
+no names, writes `clock hours 24` alone. Its times are then Day, Evening and
+Night.
+
+### When the clock moves
+
 If there is a label `on_clock`, it is called each time the clock moved, and
 goes back with `return`.
 
@@ -194,13 +225,29 @@ label courtyard:
 ```
 
 The first line that fits counts, so what is special goes above what is usual.
+With hours, a line can also be for some of them:
+
+```renpy
+clock hours 24
+
+actor rin:
+    card "Characters/Rin.png"
+
+clock schedule rin:
+    8:30 to 12:00 "Classroom" on "Monday" "Tuesday"
+    22:00 to 6:00 "Bar" on "Friday"
+```
+
+Hours that go past midnight belong to the day they began on: at 2:00 on
+Saturday, Rin is still at the bar.
+
 A place is the name of a scene, or any other name. In the scene of that
 place, `show hana` puts the character at the spot that the line names.
 
 From Python, `renkatsu.where("hana", "Night", day=3)` asks about another time,
 `renkatsu.who("Courtyard")` lists all who are at a place, and
-`renkatsu.locate("hana", "Kitchen")` puts someone at a place until the clock
-moves.
+`renkatsu.locate("hana", "Kitchen")` puts someone at a place until the next
+time of day. An hour is written `"13:30"` there.
 
 ## Transitions
 
@@ -265,6 +312,7 @@ work out what to do. They take the same values:
 | `map time evening` | `renkatsu.map_time("evening")` |
 | `timeline play "enter" wait` | `renkatsu.timeline.play("enter", wait=True)` |
 | `clock advance 2` | `renkatsu.clock.advance(2)` |
+| `clock advance 45 minutes` | `renkatsu.clock.advance(minutes=45)` |
 | `clock set "Night" day 3` | `renkatsu.clock.set("Night", day=3)` |
 | `clock next day` | `renkatsu.clock.next_day()` |
 

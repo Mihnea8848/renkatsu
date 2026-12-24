@@ -1839,12 +1839,21 @@ label gate(open=True):
         check(&own("clock schedule |"), "rin", "clock schedule rin|");
         check(
             &own("clock slots \"A\" |"),
-            "day, evening, night",
+            "day, evening, from, night",
             "clock slots \"A\" day|",
         );
+        check(
+            &own("clock slots \"A\" from 6:00 |"),
+            "day, evening, night",
+            "clock slots \"A\" from 6:00 day|",
+        );
+        check(&own("clock advance 2 |"), "hours, minutes", "clock advance 2 hours|");
         let row = |line: &str| own(&format!("clock schedule rin:\n        {line}"));
         check(&row("|"), "any, Night, Noon", "any|");
         check(&row("any \"cl|"), "classroom", "any \"classroom\"|");
+        check(&row("8:00 t|"), "to", "8:00 to|");
+        check(&row("8:00 to 9:30 \"cl|"), "classroom", "8:00 to 9:30 \"classroom\"|");
+        check(&row("8:00 to 9:30 \"A\" o|"), "on", "8:00 to 9:30 \"A\" on|");
         check(&row("any \"A\" o|"), "on", "any \"A\" on|");
         check(&row("any \"A\" on \"s|"), "Sunday", "any \"A\" on \"Sunday\"|");
         check(&own("timeline |"), "loop, play, seek, stop", "timeline loop |");

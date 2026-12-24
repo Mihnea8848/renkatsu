@@ -4,7 +4,8 @@
 //! What fits in the statements of the clock and the lines under them.
 
 use super::{find, Collect, Kind, Offered};
-use crate::clock::{LIGHTS, OPTIONS, VARIABLES};
+use crate::clock::{LIGHTS, OPTIONS, UNITS, VARIABLES};
+use crate::reference::Entry;
 
 /// The statement of the clock that a line under these ones belongs to.
 pub(super) fn block(above: &[&str]) -> Option<&'static str> {
@@ -20,6 +21,11 @@ impl Collect<'_> {
     /// The names in quotes that may come after `words`.
     pub(super) fn clock_names(&mut self, statement: &str, words: &[&str], open: Option<&str>) {
         let project = self.world.project;
+        let words = match by_hours(words) {
+            true if words.len() < HOURS => return,
+            true => &words[HOURS - 1..],
+            false => words,
+        };
         match statement {
             "clock set" if words.is_empty() => self.quoted(&project.times, Offered::Time, open),
             "clock schedule" if words.is_empty() => self.quoted(&project.times, Offered::Time, open),
@@ -34,12 +40,22 @@ impl Collect<'_> {
     pub(super) fn clock_line(&mut self, source: &str, at: usize, statement: &'static str, words: &[&str]) -> bool {
         let entry = find(Kind::Statement, statement);
         if statement == "clock slots" {
-            if words.len() == 1 {
-                self.words(LIGHTS, entry);
+            if !words.is_empty() {
+                self.slot(words, entry);
             }
             return !words.is_empty();
         }
         self.clock_names(statement, words, None);
+        let words = match by_hours(words) {
+            true if words.len() < HOURS => {
+                if words.len() == 2 {
+                    self.words(&["to"], entry);
+                }
+                return true;
+            }
+            true => &words[HOURS - 1..],
+            false => words,
+        };
         match (words.len(), last_option(words)) {
             (0, _) => self.words(&["any"], entry),
             (1, _) => {}
@@ -63,7 +79,11 @@ impl Collect<'_> {
         self.clock_names(statement, words, None);
         let quoted = words.last().is_some_and(|w| w.starts_with(['"', '\'']));
         match statement {
-            "clock slots" if quoted => self.words(LIGHTS, entry),
+            "clock slots" if !words.is_empty() => {
+                let name = words.iter().rposition(|w| w.starts_with(['"', '\'']));
+                self.slot(&words[name.unwrap_or(0)..], entry);
+            }
+            "clock advance" if words.len() == 1 => self.words(UNITS, entry),
             "clock variables" if words.len().is_multiple_of(2) => {
                 let left: Vec<_> = VARIABLES.iter().copied().filter(|v| !words.contains(v)).collect();
                 self.words(&left, entry);
@@ -77,6 +97,25 @@ impl Collect<'_> {
         }
         true
     }
+
+    /// What may follow the name of a time, the first of `words`.
+    fn slot(&mut self, words: &[&str], entry: Option<&'static Entry>) {
+        if !words.iter().any(|w| LIGHTS.contains(w)) {
+            self.words(LIGHTS, entry);
+        }
+        if !words.contains(&"from") {
+            self.words(&["from"], entry);
+        }
+    }
+}
+
+/// `8:00 to 12:30` is this many words, and one time.
+const HOURS: usize = 5;
+
+fn by_hours(words: &[&str]) -> bool {
+    words
+        .first()
+        .is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit()))
 }
 
 fn last_option<'a>(words: &[&'a str]) -> Option<&'a str> {

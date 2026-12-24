@@ -201,7 +201,7 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
         if clock.is_some() {
             row.reads = Reads::Clock;
             rows.push(row);
-            s.item = Some((&["any"], LIGHTS));
+            s.item = Some((&["any", "from", "to"], LIGHTS));
             s.rest(false);
             s.item = None;
             continue;
@@ -262,7 +262,7 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
         let statement = texts[..count].join(" ");
         if matches!(statement.as_str(), "clock slots" | "clock schedule") {
             clock = Some(indent);
-            s.item = Some((&[], LIGHTS));
+            s.item = Some((&["from"], LIGHTS));
         }
         if let Some(own) = registry.own_named(&statement) {
             if own.raw() {
@@ -773,7 +773,7 @@ mod tests {
             pieces("menu:\n    \"Stay\" if a == \"b\":\n        pass\n")[1..4],
             [("\"Stay\"", Dialogue), ("if", Control), ("\"b\"", String)]
         );
-        let clock = "clock slots:\n  \"A\" night\nclock schedule rin:\n  any \"B\" at spot(\"C\") on \"D\" if x == 1\nr \"Hi\"\n";
+        let clock = "clock slots:\n  \"A\" night from 6:30\nclock schedule rin:\n  any \"B\" at spot(\"C\") on \"D\" if x == 1\nr \"Hi\"\n";
         assert_eq!(
             pieces(clock),
             [
@@ -781,6 +781,9 @@ mod tests {
                 ("slots", Keyword),
                 ("\"A\"", String),
                 ("night", Constant),
+                ("from", Keyword),
+                ("6", Number),
+                ("30", Number),
                 ("clock", Keyword),
                 ("schedule", Keyword),
                 ("rin", Speaker),

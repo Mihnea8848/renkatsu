@@ -203,8 +203,8 @@ def map_time(time):
 class _Clock(object):
     """The clock of the game: `renkatsu.clock`."""
 
-    def advance(self, by=1):
-        _rk_clock.advance(by)
+    def advance(self, by=None, hours=0, minutes=0):
+        _rk_clock.advance(by, hours, minutes)
 
     def set(self, time=None, day=None):
         _rk_clock.set_to(time, day)
@@ -220,8 +220,21 @@ class _Clock(object):
     def time(self):
         """The name of the time of day, or None for a game with no clock."""
 
-        times = self.times
-        return times[_rk_clock.now()[0]] if times else None
+        return _rk_clock.time()
+
+    @property
+    def hour(self):
+        return _rk_clock.hour()[0]
+
+    @property
+    def minute(self):
+        return _rk_clock.hour()[1]
+
+    @property
+    def text(self):
+        """The hour as "13:30", or the name of the time without hours."""
+
+        return _rk_clock.text()
 
     @property
     def day(self):

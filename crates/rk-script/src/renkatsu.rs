@@ -31,6 +31,7 @@ pub const STATEMENTS: &[&str] = &[
     "door",
     "prop",
     "map time",
+    "clock hours",
     "clock slots",
     "clock days",
     "clock variables",

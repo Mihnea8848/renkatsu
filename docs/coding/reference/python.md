@@ -721,7 +721,7 @@ renkatsu.where(actor, time, day)
 The place that a character is at, or None.
 
 - `actor`: The character's tag, or an actor.
-- `time`: Another time than now, by its name.
+- `time`: Another time than now, by its name or as an hour such as "13:30".
 - `day`: Another day than today.
 
 ```renpy
@@ -742,7 +742,7 @@ renkatsu.who(place, time, day)
 The tags of the characters at a place, as a list.
 
 - `place`: The place. Without it, the scene that is open.
-- `time`: Another time than now, by its name.
+- `time`: Another time than now, by its name or as an hour such as "13:30".
 - `day`: Another day than today.
 
 ```renpy
@@ -759,7 +759,7 @@ label start:
 renkatsu.locate(actor, place, spot)
 ```
 
-Puts a character at a place. One with a schedule follows it again when the clock moves.
+Puts a character at a place. One with a schedule follows it again at the next time of day.
 
 - `actor`: The character's tag, or an actor.
 - `place`: The place, or None for nowhere.
@@ -1797,7 +1797,7 @@ $ renkatsu.actor("rin").pose("Sit", blend=0.3)
 renkatsu.clock
 ```
 
-The clock of the game: its time, day and weekday, all its times, and advance, set and next_day, which do what the statements do.
+The clock of the game: its time, day and weekday, hour and minute, the text of the hour such as 13:30, all its times, and advance, set and next_day, which do what the statements do.
 
 ```renpy
 label start:

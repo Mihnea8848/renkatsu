@@ -4,9 +4,15 @@
 """The clock of the game, and who is where at which time.
 
 The time is only in the story's own variables, so that rollback and saves
-have it, and a game that writes `$ daytime += 1` moves the clock."""
+have it, and a game that writes `$ daytime += 1` moves the clock.
 
+The place of a time in the day, `at` below, is its number for a clock with
+only names, and the minutes since the start of the day for one with hours.
+There `hour` and `minute` have the time, and `daytime` follows."""
+
+import bisect
 import os
+import re
 
 import renpy
 import _rk_callbacks
@@ -16,11 +22,15 @@ import _rk_stage
 
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 LIGHTS = ("day", "evening", "night")
+# The times of a clock with hours that names none, by the hours of 24.
+PARTS = (("Day", 6), ("Evening", 17), ("Night", 20))
+NO_HOURS = "The clock has no hours. Give each time of clock slots its start, such as from 8:00."
 _GONE = object()
 
 
 class Row(object):
-    """A line of a schedule. `time` is None for all of them."""
+    """A line of a schedule. `time` is the number of a time, the two ends of
+    some hours, or None for always."""
 
     def __init__(self, time, place, spot, days, condition):
         self.time = time
@@ -36,12 +46,16 @@ class Clock(object):
     def __init__(self):
         self.times = []
         self.lights = []
+        # The minute each time starts at, and the minutes of a day, for a
+        # clock with hours.
+        self.starts = []
+        self.length = None
         self.days = list(DAYS)
-        self.variables = { "time": "daytime", "day": "day", "weekday": "weekday" }
+        self.variables = { "time": "daytime", "day": "day", "weekday": "weekday", "hour": "hour", "minute": "minute" }
         self.schedules = {}
 
     def index(self, time):
-        """The place of a time in the day, given by its name or its place."""
+        """The number of a time, given by its name or its number."""
 
         if not self.times:
             raise Exception("The clock has no times yet. Name them with clock slots.")
@@ -53,8 +67,60 @@ class Clock(object):
             raise ValueError("A time is a name or a number from 0 to %d, not %r." % (len(self.times) - 1, time))
         return time
 
+    def at(self, time):
+        """The place in the day of a time, or of an hour such as "13:30"."""
+
+        if isinstance(time, str) and time not in self.times:
+            minutes = _minutes(time)
+            if minutes is not None:
+                return self.within(minutes)
+        index = self.index(time)
+        return self.starts[index] if self.starts else index
+
+    def within(self, minutes):
+        if not self.length:
+            raise Exception(NO_HOURS)
+        if minutes >= self.length:
+            raise ValueError("The day ends at %s." % _text(self.length))
+        return minutes
+
+    def period(self, moment):
+        """The time that a moment is in, and the day it began on: that of the
+        night is the day before, once it is past midnight."""
+
+        at, day = moment
+        if not self.starts:
+            return at, day
+        index = bisect.bisect_right(self.starts, at) - 1
+        return (index, day) if index >= 0 else (len(self.starts) - 1, day - 1)
+
+    def settle(self):
+        if self.length and not self.times:
+            self.times = [name for name, _ in PARTS]
+            self.lights = list(LIGHTS)
+            self.starts = [hour * self.length // 24 for _, hour in PARTS]
+        elif self.length or any(s is not None for s in self.starts):
+            self.length = self.length or 24 * 60
+            if None in self.starts:
+                raise Exception("With hours, each time needs its start, such as from 8:00.")
+            for start in self.starts:
+                self.within(start)
+            if sorted(set(self.starts)) != self.starts:
+                raise ValueError("The times are in the order of the day, each with a later start.")
+        else:
+            self.starts = []
+
     def weekday(self, day):
         return self.days[(day - 1) % len(self.days)]
+
+
+def _minutes(text):
+    found = re.fullmatch(r"([0-9]+):([0-5][0-9])", text)
+    return found and int(found[1]) * 60 + int(found[2])
+
+
+def _text(minutes):
+    return "%d:%02d" % divmod(minutes, 60)
 
 
 def _whole(value):
@@ -81,7 +147,14 @@ def _slots(clock, f):
     if clock.times:
         raise Exception("The times of the clock are given twice.")
     clock.times = _names([s["name"] for s in slots], "A time")
-    clock.lights = [s["light"] or _light_of(s["name"]) for s in slots]
+    clock.lights = [s.get("light") or _light_of(s["name"]) for s in slots]
+    clock.starts = [_minutes(s["from"]) if "from" in s else None for s in slots]
+
+
+def _hours(clock, f):
+    if clock.length:
+        raise Exception("The hours of the clock are given twice.")
+    clock.length = int(f["hours"]) * 60
 
 
 def _light_of(name):
@@ -104,7 +177,7 @@ def _schedule(clock, f):
     if tag in clock.schedules:
         raise Exception("%s has two schedules." % tag)
     clock.schedules[tag] = [
-        Row(r["time"], _rk_stage.name(r["place"], "place"), r.get("at"), tuple(r.get("on", {}).values()), r.get("if"))
+        Row((r["time"], r["to"]) if "to" in r else r["time"], _rk_stage.name(r["place"], "place"), r.get("at"), tuple(r.get("on", {}).values()), r.get("if"))
         for r in f["rows"].values()
     ]
 
@@ -113,11 +186,17 @@ def ready():
     """The game starts, or was loaded: all that is declared is known."""
 
     clock = _clock()
+    clock.settle()
     for tag, rows in clock.schedules.items():
         if tag not in renpy._context().actors:
             raise Exception("The schedule of %s needs an actor with that tag." % tag)
         for row in rows:
-            if row.time is not None:
+            if isinstance(row.time, tuple):
+                start, end = row.time
+                if isinstance(start, str):
+                    # The end may be that of the day.
+                    row.time = (clock.within(_minutes(start)), clock.within(_minutes(end) - 1) + 1)
+            elif row.time is not None:
                 row.time = clock.index(row.time)
             for day in row.days:
                 if day not in clock.days:
@@ -128,10 +207,13 @@ def ready():
             d.setdefault(name, value)
 
 
-def _values(time, day):
+def _values(at, day):
     clock = _clock()
     v = clock.variables
-    return { v["time"]: time, v["day"]: day, v["weekday"]: clock.weekday(day) }
+    values = { v["time"]: clock.period((at, day))[0], v["day"]: day, v["weekday"]: clock.weekday(day) }
+    if clock.length:
+        values[v["hour"]], values[v["minute"]] = divmod(at, 60)
+    return values
 
 
 def _number(name, default):
@@ -148,20 +230,43 @@ def now():
     if not clock.times:
         # Its variables are a game's own.
         return 0, 1
-    time = _number(clock.variables["time"], 0)
-    return max(0, min(time, len(clock.times) - 1)), _number(clock.variables["day"], 1)
+    v = clock.variables
+    day = _number(v["day"], 1)
+    if clock.length:
+        if v["hour"] not in renpy._context().store.__dict__:
+            return clock.starts[0], day
+        days, at = divmod(_number(v["hour"], 0) * 60 + _number(v["minute"], 0), clock.length)
+        return at, day + days
+    return max(0, min(_number(v["time"], 0), len(clock.times) - 1)), day
 
 
 def light():
     """The light of the map at this time, or None if there is no clock."""
 
-    lights = _clock().lights
-    return lights[now()[0]] if lights else None
+    clock = _clock()
+    return clock.lights[clock.period(now())[0]] if clock.lights else None
 
 
-def move(time, day):
+def time():
+    """The name of the time of day, or None if there is no clock."""
+
+    clock = _clock()
+    return clock.times[clock.period(now())[0]] if clock.times else None
+
+
+def hour():
+    """The hour and the minute, or None twice for a clock without hours."""
+
+    return divmod(now()[0], 60) if _clock().length else (None, None)
+
+
+def text():
+    return _text(now()[0]) if _clock().length else time()
+
+
+def move(at, day):
     context = renpy._context()
-    context.store.__dict__.update(_values(time, day))
+    context.store.__dict__.update(_values(at, day))
     # Until here `map time` counted.
     context.store._stage.map_time = None
     _rk_host.stage_command("clock", None)
@@ -181,38 +286,55 @@ def called():
         renpy.dynamic(_in_on_clock=True)
 
 
-def advance(by=1):
+def advance(by=None, hours=0, minutes=0):
     clock = _clock()
     clock.index(0)
+    if isinstance(minutes, str):
+        minutes = _minutes(minutes)
+    if hours or minutes:
+        if by is not None:
+            raise TypeError("The clock moves on by times or by hours, not by both.")
+        if not clock.length:
+            raise Exception(NO_HOURS)
+        on = hours * 60 + minutes
+        if on != int(on) or on < 0:
+            raise ValueError("The clock moves on by whole minutes, not %r. clock set goes to any time." % (on,))
+        at, day = now()
+        days, at = divmod(at + int(on), clock.length)
+        move(at, day + days)
+        return
+    if by is None:
+        by = 1
     if not _whole(by) or by < 0:
         raise ValueError("The clock moves on by a whole number of times, not %r. clock set goes to any time." % (by,))
     if by:
-        time, day = now()
+        time, day = clock.period(now())
         days, time = divmod(time + by, len(clock.times))
-        move(time, day + days)
+        move(clock.at(time), day + days)
 
 
 def set_to(time=None, day=None):
     clock = _clock()
     clock.index(0)
     was = now()
-    time = was[0] if time is None else clock.index(time)
+    at = was[0] if time is None else clock.at(time)
     if day is not None and not _whole(day):
         raise TypeError("A day is a whole number, not %r." % (day,))
-    move(time, was[1] if day is None else day)
+    move(at, was[1] if day is None else day)
 
 
 def next_day():
-    _clock().index(0)
-    move(0, now()[1] + 1)
+    clock = _clock()
+    move(clock.at(0), clock.period(now())[1] + 1)
 
 
 STATEMENTS = {
+    "clock hours": _hours,
     "clock slots": _slots,
     "clock days": _days,
     "clock variables": _variables,
     "clock schedule": _schedule,
-    "clock advance": lambda clock, f: advance(1 if f["by"] is None else f["by"]),
+    "clock advance": lambda clock, f: advance(**f),
     "clock set": lambda clock, f: set_to(**f),
     "clock next day": lambda clock, f: next_day(),
 }
@@ -230,18 +352,29 @@ def _key(place):
 
 def _moment(time, day):
     was = now()
-    return (was[0] if time is None else _clock().index(time), was[1] if day is None else day)
+    return (was[0] if time is None else _clock().at(time), was[1] if day is None else day)
 
 
 def _fits(row, moment):
-    time, day = moment
-    if row.time not in (None, time) or row.days and _clock().weekday(day) not in row.days:
+    clock = _clock()
+    at, day = moment
+    began = day
+    if isinstance(row.time, tuple):
+        start, end = row.time
+        if not (start <= at < end if start < end else at >= start or at < end):
+            return False
+        began -= at < start
+    elif row.time is not None:
+        time, began = clock.period(moment)
+        if row.time != time:
+            return False
+    if row.days and clock.weekday(began) not in row.days:
         return False
     if row.condition is None:
         return True
     # A condition on the time means the one asked for.
     d = renpy._context().store.__dict__
-    asked = _values(time, day)
+    asked = _values(at, day)
     kept = { k : d.get(k, _GONE) for k in asked }
     d.update(asked)
     try:
@@ -259,7 +392,8 @@ def find(tag, moment):
 
     rows = _clock().schedules.get(tag)
     located = renpy._context().store.__dict__.get("_located", {}).get(tag)
-    if located is not None and (rows is None or located[2] == moment):
+    period = _clock().period
+    if located is not None and (rows is None or period(located[2]) == period(moment)):
         return located[:2]
     for row in rows or ():
         if _fits(row, moment):
@@ -295,7 +429,7 @@ def who(place=None, time=None, day=None):
 
 def locate(actor, place, spot=None):
     """Puts an actor at a place, or nowhere with None. One with a schedule
-    follows it again when the clock moves."""
+    follows it again at the next time of day."""
 
     if place is not None:
         _rk_stage.name(place, "place")

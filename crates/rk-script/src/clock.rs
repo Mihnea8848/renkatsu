@@ -38,11 +38,16 @@ const DAYS: &[&str] = &[
     "Saturday",
     "Sunday",
 ];
-pub(crate) const VARIABLES: &[&str] = &["time", "day", "weekday"];
+/// The times of a clock that has hours and names none (_rk_clock.py).
+const PARTS: &[&str] = &["Day", "Evening", "Night"];
+pub(crate) const VARIABLES: &[&str] = &["time", "day", "weekday", "hour", "minute"];
 pub(crate) const OPTIONS: &[&str] = &["at", "on", "if"];
+pub(crate) const UNITS: &[&str] = &["hours", "minutes"];
+const NO_HOURS: &str = "The clock has no hours. Give each time of clock slots its start, such as from 8:00.";
 
 /// Those that run at init time, as `define` does.
-pub(crate) const DECLARATIONS: [(&str, ParseFn); 4] = [
+pub(crate) const DECLARATIONS: [(&str, ParseFn); 5] = [
+    ("clock hours", parse_hours),
     ("clock slots", parse_slots),
     ("clock days", parse_days),
     ("clock variables", parse_variables),
@@ -61,14 +66,71 @@ fn list(values: Vec<Value>) -> Value {
     Value::Dict(keyed.map(|(i, v)| (i.to_string(), v)).collect())
 }
 
-/// `"Dusk" evening`.
+/// `13:30` as the text "13:30", or None if something else follows.
+fn hour(l: &mut Lexer<'_>) -> PResult<Option<Value>> {
+    l.skip_whitespace();
+    let (start, at) = (l.checkpoint(), l.pos());
+    let Some(hour) = l.integer() else { return Ok(None) };
+    if !l.match_str(":") {
+        l.revert(start);
+        return Ok(None);
+    }
+    let written = format!("{hour}:{}", l.integer().unwrap_or_default());
+    match minutes(&written) {
+        Some(_) => Ok(Some(Value::Expr(PyExpr {
+            text: format!("\"{written}\""),
+            ..l.expr(at, l.pos())
+        }))),
+        None => Err(l.error_before("An hour is written with two digits of minutes, such as 8:05.")),
+    }
+}
+
+/// The minutes from the start of the day to `13:30`.
+fn minutes(hour: &str) -> Option<u32> {
+    let (h, m) = hour.split_once(':')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(h) || !digits(m) || m.len() != 2 {
+        return None;
+    }
+    let m = m.parse().ok().filter(|m| *m < 60)?;
+    h.parse::<u32>().ok()?.checked_mul(60)?.checked_add(m)
+}
+
+/// An hour, or the name of a time.
+fn time(l: &mut Lexer<'_>) -> PResult<Value> {
+    match hour(l)? {
+        Some(hour) => Ok(hour),
+        None => simple(l, "time"),
+    }
+}
+
+fn parse_hours(l: &mut Lexer<'_>) -> PResult<Value> {
+    let hours = l.integer().and_then(|n| n.parse::<u16>().ok()).filter(|n| *n > 0);
+    let hours = parser::require(l, hours, "number of hours in a day")?;
+    l.expect_eol()?;
+    Ok(dict(vec![("hours", text(&hours.to_string()))]))
+}
+
+/// `"Dusk" evening from 18:30`.
 fn slot(l: &mut Lexer<'_>) -> PResult<Value> {
-    let name = simple(l, "name of a time")?;
-    let light = LIGHTS.iter().find(|w| l.keyword(w));
-    Ok(dict(vec![
-        ("name", name),
-        ("light", light.map_or(Value::None, |w| text(w))),
-    ]))
+    let mut fields = vec![("name", simple(l, "name of a time")?)];
+    loop {
+        let (field, value) = if let Some(light) = LIGHTS.iter().find(|w| l.keyword(w)) {
+            ("light", text(light))
+        } else if l.keyword("from") {
+            let start = hour(l)?;
+            ("from", parser::require(l, start, "hour, such as 8:00,")?)
+        } else {
+            return Ok(dict(fields));
+        };
+        if fields.iter().any(|(k, _)| *k == field) {
+            return Err(l.error_before(format!(
+                "The {} is given twice.",
+                if field == "from" { "start" } else { field }
+            )));
+        }
+        fields.push((field, value));
+    }
 }
 
 /// The times of a day, on the line or one on each line under it.
@@ -122,13 +184,21 @@ fn parse_schedule(l: &mut Lexer<'_>) -> PResult<Value> {
     Ok(dict(vec![("tag", tag), ("rows", list(rows))]))
 }
 
-/// `"Morning" "Courtyard" at spot("Bench") on "Monday" "Friday" if met`.
+/// `"Morning" "Courtyard" at spot("Bench") on "Monday" "Friday" if met`, or
+/// with hours, `8:00 to 12:30 "Courtyard"`.
 fn row(l: &mut Lexer<'_>) -> PResult<Value> {
-    let time = match l.keyword("any") {
-        true => Value::None,
-        false => simple(l, "time")?,
-    };
-    let mut fields = vec![("time", time), ("place", simple(l, "place")?)];
+    let mut fields = Vec::new();
+    if l.keyword("any") {
+        fields.push(("time", Value::None));
+    } else if let Some(from) = hour(l)? {
+        parser::require_str(l, "to")?;
+        let to = hour(l)?;
+        fields.push(("time", from));
+        fields.push(("to", parser::require(l, to, "hour, such as 17:30,")?));
+    } else {
+        fields.push(("time", simple(l, "time")?));
+    }
+    fields.push(("place", simple(l, "place")?));
     while !l.eol() {
         let option = OPTIONS.iter().find(|w| l.keyword(w));
         let option = *option.ok_or_else(|| help::choice(l, OPTIONS))?;
@@ -163,20 +233,29 @@ fn condition(l: &mut Lexer<'_>) -> PResult<PyExpr> {
     }
 }
 
+/// `clock advance`, `clock advance 2`, `clock advance 45 minutes`,
+/// `clock advance 1:30`.
 fn parse_advance(l: &mut Lexer<'_>) -> PResult<Value> {
-    let by = match l.eol() {
-        true => Value::None,
-        false => simple(l, "number of times")?,
-    };
+    if l.eol() {
+        return Ok(dict(vec![]));
+    }
+    if let Some(span) = hour(l)? {
+        l.expect_eol()?;
+        return Ok(dict(vec![("minutes", span)]));
+    }
+    let by = simple(l, "number of times")?;
+    let unit = [("hour", "hours"), ("minute", "minutes")]
+        .into_iter()
+        .find(|(one, many)| l.keyword(many) || l.keyword(one));
     l.expect_eol()?;
-    Ok(dict(vec![("by", by)]))
+    Ok(dict(vec![(unit.map_or("by", |(_, many)| many), by)]))
 }
 
-/// `clock set "Night"`, `clock set day 3`, `clock set "Night" day 3`.
+/// `clock set "Night"`, `clock set 13:30`, `clock set day 3`, `clock set "Night" day 3`.
 fn parse_set(l: &mut Lexer<'_>) -> PResult<Value> {
     let mut fields = Vec::new();
     if l.here() != Some("day") {
-        fields.push(("time", simple(l, "time")?));
+        fields.push(("time", time(l)?));
     }
     let day = options(l, &["day"], &[])?;
     Ok(with_options(fields, day))
@@ -211,6 +290,8 @@ pub(crate) fn asked_later(value: &Value) -> Value {
 pub(crate) struct Names {
     pub times: Option<BTreeSet<String>>,
     pub days: Option<BTreeSet<String>>,
+    /// The minutes of a day, if the clock has hours.
+    length: Option<u32>,
 }
 
 impl Names {
@@ -218,6 +299,7 @@ impl Names {
         let mut names = Names {
             times: Some(BTreeSet::new()),
             days: None,
+            length: None,
         };
         let mut own_days = false;
         for node in &ast.nodes {
@@ -225,7 +307,14 @@ impl Names {
             match u.name.join(" ").as_str() {
                 "clock slots" => {
                     let slots = fields(u.parsed.get("slots"));
+                    if fields(u.parsed.get("slots")).any(|s| s.get("from").is_some()) {
+                        names.length.get_or_insert(24 * 60);
+                    }
                     names.times = slots.map(|s| Some(literal(expr(s.get("name"))?)?.to_owned())).collect();
+                }
+                "clock hours" => {
+                    let hours = u.parsed.get("hours").and_then(written);
+                    names.length = hours.and_then(|h| h.parse::<u32>().ok()).map(|h| h * 60);
                 }
                 "clock days" => {
                     own_days = true;
@@ -238,6 +327,9 @@ impl Names {
         if !own_days {
             names.days = Some(DAYS.iter().map(|d| (*d).to_owned()).collect());
         }
+        if names.length.is_some() && names.times.as_ref().is_some_and(BTreeSet::is_empty) {
+            names.times = Some(PARTS.iter().map(|p| (*p).to_owned()).collect());
+        }
         names
     }
 
@@ -247,12 +339,60 @@ impl Names {
             let message = "The clock has no times yet. Name them with clock slots.".to_owned();
             return vec![Missing::new(message, "", [])];
         }
-        let time = |p: &Value| {
-            let times = self.times.as_ref()?;
-            missing_of("clock", p, "time", "time", times)
+        let wrong = |message: String| Missing::new(message, "", []);
+        // `last` is 1 for the end of some hours, which can be that of the day.
+        let hour = |e: &PyExpr, last: u32| {
+            let at = minutes(literal(e)?)?;
+            let message = match self.length {
+                None => NO_HOURS.to_owned(),
+                Some(length) if at >= length + last => format!("The day ends at {}:00.", length / 60),
+                Some(_) => return None,
+            };
+            Some(at_place(message, e))
         };
-        if name == "clock set" {
-            return time(p).into_iter().collect();
+        let time = |p: &Value| {
+            let given = expr(p.get("time"))?;
+            let times = self.times.as_ref()?;
+            match literal(given) {
+                Some(name) if minutes(name).is_some() && !times.contains(name) => {
+                    hour(given, 0).or_else(|| hour(expr(p.get("to"))?, 1))
+                }
+                _ => missing_of("clock", p, "time", "time", times),
+            }
+        };
+        match name {
+            "clock set" => {
+                let number = expr(p.get("time"))
+                    .map(|e| e.text.trim())
+                    .filter(|t| t.parse::<u32>().is_ok());
+                if let (Some(n), Some(_)) = (number, self.length) {
+                    return vec![wrong(format!("An hour is written with its minutes: {n}:00."))];
+                }
+                return time(p).into_iter().collect();
+            }
+            "clock advance" => {
+                let by_hours = p.get("hours").or(p.get("minutes")).is_some();
+                return Vec::from_iter((by_hours && self.length.is_none()).then(|| wrong(NO_HOURS.to_owned())));
+            }
+            "clock slots" => {
+                let starts = fields(p.get("slots")).map(|s| s.get("from").and_then(start));
+                let starts: Vec<_> = starts.collect();
+                let message = match self.length {
+                    None => None,
+                    Some(_) if starts.contains(&None) => {
+                        Some("With hours, each time needs its start, such as from 8:00.".to_owned())
+                    }
+                    Some(_) if starts.windows(2).any(|w| w[0] >= w[1]) => {
+                        Some("The times are in the order of the day, each with a later start.".to_owned())
+                    }
+                    Some(length) if starts.iter().flatten().any(|m| *m >= length) => {
+                        Some(format!("The day ends at {}:00.", length / 60))
+                    }
+                    Some(_) => None,
+                };
+                return message.map(wrong).into_iter().collect();
+            }
+            _ => {}
         }
         let mut out = Vec::new();
         for row in fields(p.get("rows")) {
@@ -265,6 +405,25 @@ impl Names {
             }
         }
         out
+    }
+}
+
+/// Where a time of `clock slots` starts, in minutes.
+fn start(value: &Value) -> Option<u32> {
+    minutes(literal(expr(Some(value))?)?)
+}
+
+fn at_place(message: String, e: &PyExpr) -> Missing {
+    Missing {
+        span: Some(e.span),
+        ..Missing::new(message, "", [])
+    }
+}
+
+fn written(value: &Value) -> Option<&str> {
+    match value {
+        Value::Text(t) => Some(t),
+        _ => None,
     }
 }
 

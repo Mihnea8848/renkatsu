@@ -232,6 +232,180 @@ fn a_wrong_clock_is_explained() {
     .contains("given twice"));
 }
 
+const HOURS: &str = r#"clock slots:
+    "Dawn" from 5:00 evening
+    "Work" from 8:30
+    "Red moon" night from 22:00
+actor hana
+actor rin
+"#;
+
+#[test]
+fn a_clock_with_hours_moves_by_minutes_and_times() {
+    let now = r#""[renkatsu.clock.text] [renkatsu.clock.time] [daytime] [day] [weekday]""#;
+    let moves = [
+        "clock advance 45 minutes",
+        "clock advance",
+        "clock advance 1.5 hours",
+        "clock advance 1:15",
+        "clock set 23:50",
+        "clock advance 20 minutes",
+        "clock advance",
+        "clock set 1:00 day 5",
+        "clock next day",
+        "clock next day",
+        "clock set \"Red moon\"",
+        "clock advance 2",
+        "$ hour += 20",
+        "$ renkatsu.clock.advance(hours=1, minutes=5)",
+        "$ renkatsu.clock.set(\"6:05\", day=1)",
+    ];
+    let lines: String = moves.iter().map(|m| format!("    {m}\n    {now}\n")).collect();
+    let played = play("clock-hours", &format!("{HOURS}label start:\n    {now}\n{lines}"), &[]);
+    assert_eq!(played.failure, None);
+    assert_eq!(
+        played.lines,
+        [
+            "5:00 Dawn 0 1 Monday",
+            "5:45 Dawn 0 1 Monday",
+            "8:30 Work 1 1 Monday",
+            "10:00 Work 1 1 Monday",
+            "11:15 Work 1 1 Monday",
+            "23:50 Red moon 2 1 Monday",
+            "0:10 Red moon 2 2 Tuesday",
+            "5:00 Dawn 0 2 Tuesday",
+            "1:00 Red moon 2 5 Friday",
+            "5:00 Dawn 0 5 Friday",
+            "5:00 Dawn 0 6 Saturday",
+            "22:00 Red moon 2 6 Saturday",
+            "8:30 Work 1 7 Sunday",
+            // What the game itself writes counts from the next move on.
+            "4:30 Red moon 1 7 Sunday",
+            "5:35 Dawn 0 8 Monday",
+            "6:05 Dawn 0 1 Monday",
+        ]
+    );
+}
+
+#[test]
+fn a_day_has_as_many_hours_as_the_game_says() {
+    let story = r#"clock hours 48
+define config.clock_callbacks += [lambda: None]
+clock variables hour "h" minute "m"
+default h = 47
+label start:
+    scene yard
+    "[renkatsu.clock.text] [renkatsu.clock.time] [renkatsu.clock.times]"
+    clock advance 61 minutes
+    "[h] [m] [day]"
+    clock set "Day"
+    "[renkatsu.clock.text]"
+    clock set "Evening"
+    "[renkatsu.clock.text]"
+"#;
+    let played = play("clock-long", story, &[]);
+    assert_eq!(played.failure, None);
+    assert_eq!(
+        played.lines,
+        ["47:00 Night ['Day', 'Evening', 'Night']", "0 1 2", "12:00", "34:00"]
+    );
+    let lights: Vec<_> = played.stages.iter().filter_map(|s| s.map_time).collect();
+    use MapTime::{Day, Evening, Night};
+    assert_eq!(lights, [Night, Night, Day, Evening]);
+}
+
+#[test]
+fn a_schedule_can_have_hours() {
+    let story = format!(
+        r#"{HOURS}clock schedule hana:
+    8:30 to 12:00 "Office" on "Monday"
+    22:00 to 6:00 "Bar" on "Friday"
+    12:00 to 24:00 "Gym" on "Sunday"
+    "Red moon" "Home"
+clock schedule rin:
+    "Red moon" "Bar" on "Friday"
+label start:
+    $ w = renkatsu.where
+    "[w('hana', '8:30')] [w('hana', '11:59')] [w('hana', '12:00')] [w('hana', 'Work', day=2)]"
+    "[w('hana', '23:00', 5)] [w('hana', '5:59', 6)] [w('hana', '1:00', 5)] [w('hana', '6:00', 6)] [w('hana', '23:59', 7)]"
+    "[w('rin', '23:00', 5)] [w('rin', '4:00', 6)] [w('rin', '4:00', 5)]"
+    $ renkatsu.locate("rin", "Shop")
+    clock advance 30 minutes
+    "[w('rin')]"
+    clock advance
+    "[w('rin')]"
+"#
+    );
+    let played = play("clock-hours-where", &story, &[]);
+    assert_eq!(played.failure, None);
+    assert_eq!(
+        played.lines,
+        [
+            "Office Office None None",
+            "Bar Bar Home None Gym",
+            "Bar Bar None",
+            "Shop",
+            "None"
+        ]
+    );
+}
+
+#[test]
+fn saves_have_the_hour() {
+    let story = format!("{HOURS}label start:\n    clock set 13:37\n    \"One.\"\n    \"[hour] [minute] [daytime]\"\n");
+    let project = Project::new("clock-hours-saves", &[]);
+    let saved = project.play(&story, &[Reply::Save, Reply::Stop]);
+    let loaded = project.load(&story, saved.saves[0].as_ref().unwrap()).unwrap();
+    assert_eq!(loaded.failure, None);
+    assert_eq!(loaded.lines, ["One.", "13 37 1"]);
+}
+
+#[test]
+fn wrong_hours_are_found_in_the_script() {
+    let found = |text: &str| -> Vec<String> {
+        let script = Script::load([("a.rks", text)], &Registry::renkatsu());
+        let all = script.diagnostics.iter().cloned().chain(script.lint());
+        all.map(|d| format!("{}: {}", d.line, d.message)).collect()
+    };
+    let none = "The clock has no hours. Give each time of clock slots its start, such as from 8:00.";
+    assert_eq!(
+        found("clock slots \"A\" \"B\"\nlabel start:\n    clock set 8:00\n    clock advance 5 minutes\n"),
+        [format!("3: {none}"), format!("4: {none}")]
+    );
+    let slots = |line: &str| found(&format!("clock slots {line}\nlabel start:\n    clock set 25:00\n"));
+    let late = "3: The day ends at 24:00.".to_owned();
+    assert_eq!(slots("\"A\" from 1:00"), [late.as_str()]);
+    assert_eq!(
+        slots("\"A\" \"B\" from 1:00"),
+        [
+            "1: With hours, each time needs its start, such as from 8:00.".to_owned(),
+            late.clone()
+        ]
+    );
+    assert_eq!(
+        slots("\"A\" from 2:00 \"B\" from 1:00")[0],
+        "1: The times are in the order of the day, each with a later start."
+    );
+    assert!(
+        slots("\"A\" from 8")[0].contains("The hour, such as 8:00, is"),
+        "{:?}",
+        slots("\"A\" from 8")
+    );
+    assert!(slots("\"A\" from 8:5")[0].contains("two digits"));
+    assert_eq!(
+        found("clock hours 30\nlabel start:\n    clock set 29:59\n    clock set 8\n    clock set \"Night\"\n    clock set \"7:00\"\n"),
+        ["4: An hour is written with its minutes: 8:00."]
+    );
+    let row = |line: &str| {
+        found(&format!(
+            "actor hana\nclock hours 24\nclock schedule hana:\n    {line}\n"
+        ))
+    };
+    assert_eq!(row("8:00 to 24:00 \"Home\""), [""; 0]);
+    assert_eq!(row("8:00 to 24:01 \"Home\""), ["4: The day ends at 24:00."]);
+    assert_eq!(row("8:00 \"Home\""), ["4: 'to' is expected here, not '\"Home\"'."]);
+}
+
 const WAY: &str = r#"label start:
     "One."
     clock advance

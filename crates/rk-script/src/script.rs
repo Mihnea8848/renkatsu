@@ -332,8 +332,6 @@ impl Script {
         }
     }
 
-    /// The names that a file with errors makes, read or not, so that one
-    /// error does not make others.
     /// The times and the days of the clock, as far as they are written in
     /// quotes.
     pub fn clock_names(&self) -> (BTreeSet<String>, BTreeSet<String>) {
@@ -341,6 +339,8 @@ impl Script {
         (names.times.unwrap_or_default(), names.days.unwrap_or_default())
     }
 
+    /// The names that a file with errors makes, read or not, so that one
+    /// error does not make others.
     fn unread(&self, statement: &str) -> Vec<&str> {
         let broken = |f: &&ScriptFile| self.diagnostics.iter().any(|d| d.file == f.name);
         let lines = self.files.iter().filter(broken).flat_map(|f| f.source.lines());
