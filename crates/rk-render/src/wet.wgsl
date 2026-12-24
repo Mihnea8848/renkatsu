@@ -5,8 +5,8 @@
 // every character's materials in every pipeline. It started from AiComi's
 // (`_AseIntensity`, `_NureIntensity` of its pixel programs), whose sweat can
 // hardly be seen and whose shine is one hard patch; this look is Renkatsu's.
-// m.wet: sweat, water, and the kind of surface: 1 for the body, or one of
-// these.
+// m.wet: sweat, water, the kind of surface (1 for the body, or one of these)
+// and how many metres one turn of the texture covers.
 
 const WET_FACE: f32 = 2.0;
 const WET_CLOTH: f32 = 3.0;
@@ -77,16 +77,6 @@ fn wet_line(colour: vec3<f32>) -> vec3<f32> {
     return colour * select(1.0, 1.0 - 0.3 * soaked, m.wet.z >= WET_CLOTH);
 }
 
-fn wet_cloth(i: VsOut, n: vec3<f32>, view: vec3<f32>, colour: vec3<f32>) -> vec3<f32> {
-    let water = m.wet.y;
-    let dark = mix(0.62, 0.9, wet_edge(n, view));
-    let c = colour * mix(1.0, dark, max(m.wet.x * 0.3, water));
-    // Cloth holds water unevenly.
-    let held = mix(0.6, 1.0, smoothstep(0.25, 0.75, wet_noise(i.uv0 * 14.0) * 0.65 + wet_noise(i.uv0 * 45.0) * 0.35));
-    let shine = wet_film(n, view, i.world, 45.0, 0.3) * held * 0.25 + wet_edge(n, view) * 0.1;
-    return c + water * shine;
-}
-
 // Wet hair clings together in locks, each with a thin line of light across
 // the strands. Strands run along v.
 fn wet_hair(i: VsOut, n: vec3<f32>, view: vec3<f32>, colour: vec3<f32>) -> vec3<f32> {
@@ -155,6 +145,48 @@ fn wet_beads(uv: vec2<f32>, skin: Skin, down: vec3<f32>, scale: f32, turn: f32, 
     return Beads(d / size * cover, cover);
 }
 
+// The colour with beads of water on it. Light gathers on the far side of a
+// bead and leaves its rim darker.
+fn with_beads(colour: vec3<f32>, beads: Beads, n: vec3<f32>, view: vec3<f32>) -> vec3<f32> {
+    let toward = normalize(g.light_dir.xyz);
+    let through = clamp(-dot(beads.lean, toward), -1.0, 1.0);
+    let glint = smoothstep(0.93, 0.985, dot(normalize(n + beads.lean * 1.1), normalize(toward + view)));
+    let rim = smoothstep(0.45, 1.0, length(beads.lean));
+    let c = colour * (1.0 + beads.cover * (0.3 * through - 0.08 - 0.22 * rim));
+    return c + beads.cover * glint * (g.light_color.rgb * g.lamp_info.y * 0.9 + 0.1) * 0.8;
+}
+
+// How high the folds of clinging cloth stand, 0 to 1, at a place in metres.
+// They are round, and the weight of the water draws them out along v, the way
+// clothes hang.
+fn wet_folds(at: vec2<f32>) -> f32 {
+    let sway = (wet_noise(at * vec2<f32>(9.0, 6.0)) - 0.5) * 0.025;
+    let bent = vec2<f32>(at.x + sway, at.y);
+    return 0.75 * wet_noise(bent * vec2<f32>(26.0, 5.0)) + 0.25 * wet_noise(bent * vec2<f32>(58.0, 12.0) + 57.0);
+}
+
+fn wet_cloth(i: VsOut, n: vec3<f32>, view: vec3<f32>, colour: vec3<f32>) -> vec3<f32> {
+    let water = m.wet.y;
+    // The same relief and light stand out far more on dark cloth.
+    let light = sqrt(dot(colour, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    let gentle = mix(0.45, 1.0, smoothstep(0.2, 0.65, light));
+    let skin = skin_at(i);
+    let at = i.uv0 * m.wet.w;
+    let step = 0.002;
+    let height = wet_folds(at);
+    let rise = (vec2<f32>(wet_folds(at + vec2<f32>(step, 0.0)), wet_folds(at + vec2<f32>(0.0, step))) - height) / step;
+    let slope = skin.u / max(length(skin.u), 1e-5) * rise.x + skin.v / max(length(skin.v), 1e-5) * rise.y;
+    let bent = normalize(n - slope * 0.008 * gentle * water);
+
+    // Dark cloth goes nearly black, white cloth grey.
+    let dark = mix(0.42, 0.7, light * light) * mix(1.0 - 0.16 * gentle, 1.0, height);
+    let c = colour * mix(1.0, dark, max(m.wet.x * 0.3, water));
+    // Water gathers on the folds, and the weave dulls it a little.
+    let held = mix(0.3, 1.0, smoothstep(0.3, 0.72, height)) * mix(0.8, 1.0, wet_noise(at * 420.0));
+    let shine = wet_film(bent, view, i.world, 32.0, 0.3) * held * mix(0.13, 0.32, gentle);
+    return c + water * (shine + wet_edge(n, view) * 0.04);
+}
+
 fn wet_skin(i: VsOut, n: vec3<f32>, view: vec3<f32>, colour: vec3<f32>) -> vec3<f32> {
     let sweat = m.wet.x;
     let water = m.wet.y;
@@ -174,15 +206,7 @@ fn wet_skin(i: VsOut, n: vec3<f32>, view: vec3<f32>, colour: vec3<f32>) -> vec3<
     let small = wet_beads(i.uv0, skin, down, scale * 2.3, 1.9, widest * 0.45, amount * 0.8);
     let cover = max(large.cover, small.cover);
     let side = select(small.lean, large.lean, large.cover >= small.cover);
-    let bead = normalize(n + side * 1.1);
-    let toward = normalize(g.light_dir.xyz);
-    // Light gathers on the far side of a bead and leaves its rim darker.
-    let through = clamp(-dot(side, toward), -1.0, 1.0);
-    let glint = smoothstep(0.93, 0.985, dot(bead, normalize(toward + view)));
-    let rim = smoothstep(0.45, 1.0, length(side));
-    c *= 1.0 + cover * (0.3 * through - 0.08 - 0.22 * rim);
-    c += cover * glint * (g.light_color.rgb * g.lamp_info.y * 0.9 + 0.1) * 0.8;
-    return c;
+    return with_beads(c, Beads(side, cover), n, view);
 }
 
 fn wet_surface(i: VsOut, colour: vec3<f32>) -> vec3<f32> {

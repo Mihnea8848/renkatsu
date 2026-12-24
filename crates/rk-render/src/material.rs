@@ -200,7 +200,8 @@ pub struct MaterialUniform {
     /// The rows of the draw's world-to-object matrix (the inverse of
     /// `unity_ObjectToWorld`), set per draw for skin.
     pub object: [[f32; 4]; 3],
-    /// Sweat, water and the kind of surface (wet.wgsl).
+    /// Sweat, water, the kind of surface, and how many metres one turn of the
+    /// texture covers, set per draw (wet.wgsl).
     pub wet: [f32; 4],
 }
 

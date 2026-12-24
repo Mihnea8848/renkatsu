@@ -605,6 +605,8 @@ struct MeshBuffers {
     skin_group: wgpu::BindGroup,
     /// Whether `base` holds blend-shaped vertices rather than the mesh's own.
     shaped: bool,
+    /// How far one turn of the texture reaches on each submesh.
+    texture_reach: Vec<f32>,
     used: u64,
     /// The pass that puts its vertices on a character's cloth, and how
     /// many it puts: by the cloth's address and the binding.
@@ -964,6 +966,34 @@ impl PipelineKey {
         ];
         (vertex, fragment, constants.map(|(name, on)| (name, f64::from(on))))
     }
+}
+
+/// How far one turn of the texture reaches on a submesh, in the mesh's units:
+/// the side of the square the whole texture would cover on average.
+fn texture_reach(d: &DrawMesh, submesh: usize) -> f32 {
+    let (mesh, sm) = (d.mesh, &d.mesh.submeshes[submesh]);
+    let (mut surface, mut texture) = (0.0, 0.0);
+    let first = sm.first_index as usize;
+    for t in mesh.indices[first..first + sm.index_count as usize].chunks_exact(3) {
+        let at = |i: usize| glam::Vec3::from(mesh.positions[t[i] as usize]);
+        let uv = |i: usize| glam::Vec2::from(mesh.uv[0].get(t[i] as usize).copied().unwrap_or_default());
+        surface += (at(1) - at(0)).cross(at(2) - at(0)).length();
+        texture += (uv(1) - uv(0)).perp_dot(uv(2) - uv(0)).abs();
+    }
+    if texture > 0.0 {
+        (surface / texture).sqrt()
+    } else {
+        1.0
+    }
+}
+
+/// How much larger than its mesh a draw is.
+fn draw_scale(d: &DrawMesh) -> f32 {
+    let matrix = match &d.skinning {
+        Skinning::Bones { matrices, node } => matrices.iter().flatten().next().unwrap_or(node),
+        Skinning::Rigid { matrix, .. } => matrix,
+    };
+    matrix.determinant().abs().cbrt()
 }
 
 /// The colour blend of a pass. The picture's own alpha is kept as coverage:
@@ -1894,6 +1924,7 @@ impl Renderer {
                         skin: skin_buf,
                         skin_group,
                         shaped,
+                        texture_reach: (0..mesh.submeshes.len()).map(|i| texture_reach(d, i)).collect(),
                         used: frame,
                         dress: None,
                     },
@@ -1924,7 +1955,7 @@ impl Renderer {
                 }
             }
             let m = &self.meshes[&key];
-            let (vb, ib) = (m.vb.clone(), m.ib.clone());
+            let (vb, ib, reach) = (m.vb.clone(), m.ib.clone(), m.texture_reach.clone());
             skins.push((m.skin_group.clone(), count as u32));
             // Unity draws materials beyond the submesh count with the last
             // submesh again; MaterialEditor's copies rely on this.
@@ -1968,6 +1999,9 @@ impl Renderer {
                     let at = d.object.w_axis;
                     let side = if d.mirrored() { -1.0 } else { 1.0 };
                     desc.uniform.line = [at.x, at.y, at.z, side];
+                }
+                if desc.uniform.wet[2] > 0.0 {
+                    desc.uniform.wet[3] = reach[si] * draw_scale(d);
                 }
                 receives |= desc.uniform.info[3] != 0 && d.renderer.cast_shadows != ShadowCasting::ShadowsOnly;
                 // URP's see-through queues take shadows too (the renderers'
