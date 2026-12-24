@@ -582,8 +582,8 @@ fn object_row(st: &State, depth: usize, id: ObjectId) -> Option<Row> {
         label: object.content.label(),
         color: st.library.color_of(&object.content),
         name: object.name.clone(),
-        visible: object.visible,
-        shown: scene.shown(id),
+        visible: st.doc.visible(id),
+        shown: st.doc.visible(id) && object.parent.is_none_or(|p| scene.shown(p)),
         parent: scene.has_children(id),
         folded: st.folded.contains(&id),
         bone: object.bone.as_deref().map(|bone| crate::bones::label(bone).to_owned()),
@@ -907,8 +907,8 @@ fn outliner(ui: &mut Ui, k: &Look, st: &mut State) {
                 }
             }
             Act::Eye(id) => {
-                let visible = st.doc.scene().get(id).is_some_and(|o| o.visible);
-                st.doc.set_visible(id, !visible);
+                let visible = st.doc.visible(id);
+                st.doc.switch(&[id], !visible);
             }
             Act::Rename(id) => {
                 st.doc.selected = Some(id);

@@ -547,7 +547,7 @@ impl StoryView {
         if !scene.follows_daytimes {
             return;
         }
-        let layers = crate::daytimes::layers(&st.daytimes.all, scene, &time.name);
+        let layers = crate::daytimes::layers(&st.doc.times.project, scene, &time.name);
         self.background = Sound::of(&layers);
         let layers: Vec<_> = layers.into_iter().cloned().collect();
         let (light, mut wrong) = (map_time(time.light), Vec::new());
@@ -1079,11 +1079,8 @@ mod tests {
             scene.daytimes.insert("Night".into(), toml::from_str(own).unwrap());
         });
         st.saved = st.doc.scene().clone();
-        st.daytimes.all = vec![crate::daytimes::Daytime {
-            name: "night".into(),
-            file: String::new(),
-            changes: toml::from_str("[map]\nlight_intensity = 0.25").unwrap(),
-        }];
+        let shared = toml::from_str("[map]\nlight_intensity = 0.25").unwrap();
+        st.doc.times.project.insert("night".into(), shared);
         let look = |st: &State| {
             let scene = st.doc.scene();
             let Content::Map {

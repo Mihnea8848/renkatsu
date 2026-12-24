@@ -48,7 +48,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, bar: Rect) {
         egui::Popup::menu(&resp).show(|ui| crate::chrome::scene_menu(ui, k, st));
         daytime_menu::button(&mut row, k, st, narrow);
     }
-    let Some(object) = st.doc.selection().cloned() else {
+    let Some(object) = st.doc.selection_shown() else {
         return;
     };
     between(&mut row, k);
@@ -414,21 +414,22 @@ fn choose<T: Copy + PartialEq>(
     name: impl Fn(T) -> &'static str,
     value: impl Fn(&mut Content) -> Option<&mut T>,
 ) {
-    let Some(mut object) = st.doc.selection().cloned() else {
+    let Some(mut object) = st.doc.selection_shown() else {
         return;
     };
+    let before = object.clone();
     let Some(now) = value(&mut object.content) else {
         return;
     };
-    let before = *now;
+    let was = *now;
     for one in all {
-        if widgets::check_item(ui, k, one == before, name(one), "").clicked() {
+        if widgets::check_item(ui, k, one == was, name(one), "").clicked() {
             *now = one;
             ui.close();
         }
     }
-    if *now != before {
-        st.doc.edit(object, false);
+    if *now != was {
+        st.doc.edit_shown(&before, object, false);
     }
 }
 
@@ -481,7 +482,7 @@ fn map_light(ui: &mut Ui, k: &Look, st: &mut State) {
 }
 
 fn light_colour(ui: &mut Ui, k: &Look, st: &mut State) {
-    let Some(mut object) = st.doc.selection().cloned() else {
+    let Some(mut object) = st.doc.selection_shown() else {
         return;
     };
     let before = object.clone();
@@ -491,7 +492,7 @@ fn light_colour(ui: &mut Ui, k: &Look, st: &mut State) {
     widgets::color_picker(ui, k, LIGHT_COLOUR.into(), color);
     if object != before {
         let held = ui.input(|i| i.pointer.any_down());
-        st.doc.edit(object, held);
+        st.doc.edit_shown(&before, object, held);
     }
 }
 
@@ -500,10 +501,8 @@ fn light_colour(ui: &mut Ui, k: &Look, st: &mut State) {
 fn hide_folder(st: &mut State) {
     let Some(folder) = st.doc.selected else { return };
     let inside = st.doc.scene().children(Some(folder));
-    let showing = inside
-        .iter()
-        .any(|id| st.doc.scene().get(*id).is_some_and(|o| o.visible));
-    st.doc.set_visible_many(&inside, !showing);
+    let showing = inside.iter().any(|id| st.doc.visible(*id));
+    st.doc.switch(&inside, !showing);
 }
 
 #[cfg(test)]

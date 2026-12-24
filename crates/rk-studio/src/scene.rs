@@ -2567,6 +2567,8 @@ impl Scene {
 struct Snapshot {
     scene: Scene,
     selected: Option<ObjectId>,
+    /// The project's times of day.
+    daytimes: BTreeMap<String, crate::daytimes::Changes>,
 }
 
 /// How many steps back the history goes.
@@ -2595,6 +2597,7 @@ pub struct Document {
     auto_key: bool,
     /// The time the objects were last driven by their keys.
     driven_at: Option<f32>,
+    pub times: crate::daytimes::Times,
 }
 
 impl Document {
@@ -2610,6 +2613,7 @@ impl Document {
             key_time: 0.0,
             auto_key: false,
             driven_at: None,
+            times: Default::default(),
         }
     }
 
@@ -2695,6 +2699,12 @@ impl Document {
         let mut changed = self.scene.retarget(to);
         for snapshot in self.undo.iter_mut().chain(self.redo.iter_mut()) {
             changed |= snapshot.scene.retarget(to);
+            for changes in snapshot.daytimes.values_mut() {
+                changed |= changes.retarget(to);
+            }
+        }
+        for changes in self.times.project.values_mut() {
+            changed |= changes.retarget(to);
         }
         changed
     }
@@ -2922,6 +2932,7 @@ impl Document {
         self.undo.push(Snapshot {
             scene: self.scene.clone(),
             selected: self.selected,
+            daytimes: self.times.project.clone(),
         });
         if self.undo.len() > HISTORY {
             self.undo.remove(0);
@@ -2949,6 +2960,7 @@ impl Document {
         let now = Snapshot {
             scene: std::mem::replace(&mut self.scene, snapshot.scene),
             selected: self.selected,
+            daytimes: std::mem::replace(&mut self.times.project, snapshot.daytimes),
         };
         // The bones are where they are now, not where they were then.
         self.scene.poses = now.scene.poses.clone();
@@ -3228,22 +3240,33 @@ impl Document {
         name
     }
 
-    /// Shows or hides an object.
-    pub fn set_visible(&mut self, id: ObjectId, visible: bool) -> bool {
-        if self.scene.get(id).is_none_or(|o| o.visible == visible) {
-            return false;
-        }
-        self.checkpoint();
-        if let Some(object) = self.scene.get_mut(id) {
-            object.visible = visible;
-        }
-        true
-    }
-
     /// Replaces an object's values with edited ones. `held` says the
     /// pointer is down, as while a number is dragged: the changes of one
     /// drag make one step of the history.
     pub fn edit(&mut self, edited: Object, held: bool) -> bool {
+        let Some(before) = self.scene.get(edited.id).cloned() else {
+            return false;
+        };
+        self.edit_shown(&before, edited, held)
+    }
+
+    /// Several edits as one step of the history, or with `held` as part of
+    /// the drag's step.
+    pub fn one_step(&mut self, held: bool, edits: impl FnOnce(&mut Document)) {
+        if !self.gesture {
+            self.checkpoint();
+        }
+        self.gesture = true;
+        edits(self);
+        self.gesture = held;
+    }
+
+    pub(crate) fn daytimes_mut(&mut self) -> &mut BTreeMap<String, crate::daytimes::Changes> {
+        &mut self.scene.daytimes
+    }
+
+    /// `edit`, whatever time of day shows.
+    pub fn edit_scene(&mut self, edited: Object, held: bool) -> bool {
         let Some(at) = self.scene.index(edited.id) else {
             return false;
         };
@@ -4189,7 +4212,7 @@ mod tests {
 
         doc.delete(folder);
         doc.rename(light, "Sun");
-        doc.set_visible(light, false);
+        doc.set_visible_many(&[light], false);
         let chair = doc.add("Chair", Content::Item);
         doc.duplicate(chair);
         doc.place(chair, Place::Into(None));
@@ -4224,7 +4247,7 @@ mod tests {
         let before = steps(&doc);
         assert!(!doc.rename(anna, "Anna"));
         assert!(!doc.rename(anna, "   "));
-        assert!(!doc.set_visible(light, true));
+        assert!(!doc.set_visible_many(&[light], true));
         assert!(!doc.edit(doc.scene().get(anna).unwrap().clone(), false));
         assert!(!doc.delete(ObjectId(99)));
         assert_eq!(steps(&doc), before);
@@ -4290,7 +4313,7 @@ mod tests {
     fn hiding_a_folder_hides_what_it_holds() {
         let (mut doc, [folder, anna, _, light, _]) = cast();
         assert!(doc.scene().shown(anna));
-        doc.set_visible(folder, false);
+        doc.set_visible_many(&[folder], false);
         assert!(!doc.scene().shown(anna));
         assert!(doc.scene().get(anna).unwrap().visible, "its own switch is untouched");
         assert!(doc.scene().shown(light));
@@ -4302,9 +4325,9 @@ mod tests {
         doc.selected = None;
         let second = doc.add("Fill", Content::light());
         assert_eq!(doc.scene().key_light().map(|o| o.id), Some(light));
-        doc.set_visible(light, false);
+        doc.set_visible_many(&[light], false);
         assert_eq!(doc.scene().key_light().map(|o| o.id), Some(second));
-        doc.set_visible(second, false);
+        doc.set_visible_many(&[second], false);
         assert!(doc.scene().key_light().is_none());
     }
 

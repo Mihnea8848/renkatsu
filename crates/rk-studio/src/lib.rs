@@ -1130,7 +1130,7 @@ impl Studio {
             }
         }
         state.animations.refresh(&state.project);
-        state.daytimes.chosen = cli.daytime.clone();
+        state.doc.times.chosen = cli.daytime.clone();
         state.open_folder(project::FOLDERS[cli.folder.unwrap_or(0).min(project::FOLDERS.len() - 1)]);
         if cli.animation_importer {
             state.importer = Some(anim_import::Importer::new(None));

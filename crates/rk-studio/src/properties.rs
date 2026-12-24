@@ -8,6 +8,8 @@
 //! left out; one that waits, for the character to be built or for a later
 //! feature, is shown greyed and says what it waits for.
 
+use crate::daytime_menu;
+use crate::daytimes;
 use crate::kinds::Kind;
 use crate::profile::{self, Profile};
 use crate::scene::MapTime;
@@ -18,6 +20,7 @@ use crate::widgets::{self, glyph, hair_h, icon_button, label, Marker};
 use egui::{Align, Align2, Color32, Id, Layout, Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
 use egui_phosphor::regular as icon;
 use std::path::Path;
+use std::sync::Arc;
 
 /// The character page that holds what an H scene leaves on a character:
 /// the liquid on the skin and the clothes now, and the rest of the game's
@@ -34,7 +37,7 @@ const ANGLE: f32 = 0.5;
 
 pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     let t = &k.t;
-    let Some(before) = st.doc.selection().cloned() else {
+    let Some(before) = st.doc.selection_shown() else {
         if sound_card_page(ui, k, st) {
             return;
         }
@@ -169,6 +172,15 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         ui.data_mut(|d| d.insert_temp(Id::new(ROWS_SHOWN), 0usize));
         ui.data_mut(|d| d.remove_temp::<String>(Id::new(SECTION_TITLE)));
         page_title(ui, k, page_shown.name, page_shown.glyph);
+        daytime_row(ui, k, st, &before);
+        let set = st.doc.daytime_rows(&before);
+        let turned = set.iter().any(|(row, _)| *row == "Sun heading");
+        let daytime_marks = DaytimeMarks {
+            time: st.doc.daytime().unwrap_or_default().to_owned(),
+            scene: st.project.open_scene_name(&st.doc.scene().name).to_owned(),
+            set,
+        };
+        ui.data_mut(|d| d.insert_temp(Id::new(DAYTIME_MARKS), Arc::new(daytime_marks)));
         // What the body shows in an H scene. The levels are the game's
         // `siru`: a page of its own, since none of it is of the card.
         let id = ui.id();
@@ -1365,21 +1377,14 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                             .get(ui.ctx(), game.as_deref(), &bundle, t, own, st.scripted)
                     });
                     time_pictures(ui, k, id.with("map time"), time, &times, &pictures);
-                    let none = file
-                        .as_ref()
-                        .is_some_and(|f| f.walls.is_empty())
-                        .then_some("This map has no walls that hide");
-                    if none.is_none() {
-                        row(ui, k, "Hide walls", none, |ui, rect| {
-                            widgets::checkbox(ui, k, rect, id.with("hide walls"), hide_walls, "");
-                        });
-                    }
                     let mut angles = sun.unwrap_or(own_sun);
                     let before = angles;
                     let mut reset = false;
                     row(ui, k, "Sun heading", None, |ui, rect| {
-                        let turned = sun.is_some();
-                        reset = crate::map_menu::sun_heading(ui, k, rect, id.with("sun heading"), &mut angles, turned);
+                        // Beside the mark of the time of day, where one is.
+                        let left = if turned { 32.0 } else { MARK };
+                        let at = sun.map(|_| Pos2::new(rect.left() - left, rect.center().y));
+                        reset = crate::map_menu::sun_heading(ui, k, rect, id.with("sun heading"), &mut angles, at);
                     });
                     row(ui, k, "Sun elevation", None, |ui, rect| {
                         crate::map_menu::sun_elevation(ui, k, rect, id.with("sun elevation"), &mut angles);
@@ -1408,6 +1413,15 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                             *filter_decay = STEPS[chosen];
                         }
                     });
+                    let none = file
+                        .as_ref()
+                        .is_some_and(|f| f.walls.is_empty())
+                        .then_some("This map has no walls that hide");
+                    if none.is_none() {
+                        row(ui, k, "Hide walls", none, |ui, rect| {
+                            widgets::checkbox(ui, k, rect, id.with("hide walls"), hide_walls, "");
+                        });
+                    }
                     section_end(ui, k);
                 }
             }
@@ -1465,6 +1479,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
             object.transform.rotation = [0.0; 3];
             object.transform.scale = [1.0; 3];
         }
+        ui.data_mut(|d| d.remove_temp::<Arc<DaytimeMarks>>(Id::new(DAYTIME_MARKS)));
         no_matches(ui, k);
     });
     // A section asked for that this object does not have: nothing to open.
@@ -1483,7 +1498,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     }
     if object != before {
         let held = ui.input(|i| i.pointer.any_down());
-        st.doc.edit(object, held);
+        st.doc.edit_shown(&before, object, held);
     }
     for prop in toggled_props {
         crate::keying::toggle_prop(st, before.id, prop);
@@ -3128,7 +3143,7 @@ fn pattern_row(
     // and larger in the grid.
     let [w, h] = set.size();
     let (w, h) = (w as f32 * 0.25, h as f32 * 0.25);
-    sized_row(ui, k, name, off, (h + 4.0 - k.d.row).max(0.0), |ui, rect| {
+    sized_row(ui, k, name, off, (h + 4.0 - k.d.row).max(0.0), 0.0, |ui, rect| {
         let (rect, click) = key_mark(ui, k, rect, ui_id.with("key"), key);
         clicked = click;
         let field = Rect::from_min_size(rect.min, Vec2::new(rect.width(), h + 4.0));
@@ -4491,7 +4506,8 @@ fn time_pictures(
     let w = ((right - split - 2.0 * GAP) / 3.0).floor();
     let h = (w * 9.0 / 16.0).round();
     let extra = h + 28.0 - k.field();
-    sized_row(ui, k, "Map light", None, extra, |ui, rect| {
+    let middle = 4.0 + (h - k.field()) / 2.0;
+    sized_row(ui, k, "Map light", None, extra, middle, |ui, rect| {
         for (i, when) in MapTime::ALL.into_iter().enumerate() {
             let cell = Rect::from_min_size(
                 Pos2::new(rect.left() + i as f32 * (w + GAP), rect.top() + 4.0),
@@ -4551,7 +4567,7 @@ fn value_span(width: f32) -> (f32, f32) {
 /// into the rectangle of the right column. `off` greys the value and takes
 /// it out of use, and is what the pointer is told about why.
 pub(crate) fn row(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, add: impl FnOnce(&mut Ui, Rect)) {
-    sized_row(ui, k, name, off, 0.0, add);
+    sized_row(ui, k, name, off, 0.0, 0.0, add);
 }
 
 /// A colour that is `other`'s unless it has its own: the choice, and its
@@ -4584,12 +4600,85 @@ fn own_colour(
     });
 }
 
-/// A row as `row`, `extra` taller, its name on the first line and its
-/// value growing down from there.
-fn sized_row(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, extra: f32, add: impl FnOnce(&mut Ui, Rect)) {
+/// A row as `row`, `extra` taller, its name `drop` below the first line and
+/// its value growing down from there.
+fn sized_row(
+    ui: &mut Ui,
+    k: &Look,
+    name: &str,
+    off: Option<&str>,
+    extra: f32,
+    drop: f32,
+    add: impl FnOnce(&mut Ui, Rect),
+) {
     if matches(ui, name, &searched(ui)) {
-        sized_row_shown(ui, k, name, off, extra, add);
+        sized_row_shown(ui, k, name, off, extra, drop, add);
     }
+}
+
+/// The rows of the open page whose values the time of day changes.
+#[derive(Default)]
+struct DaytimeMarks {
+    time: String,
+    scene: String,
+    set: Vec<(&'static str, daytimes::Set)>,
+}
+
+const DAYTIME_MARKS: &str = "property daytime marks";
+/// How far before a row's value the middle of its mark stands.
+const MARK: f32 = 14.0;
+
+/// Marks a value that the time of day changes, in front of its field.
+/// Returns whether it does.
+fn daytime_mark(ui: &mut Ui, k: &Look, name: &str, at: Pos2) -> bool {
+    let marks = ui.data(|d| d.get_temp::<Arc<DaytimeMarks>>(Id::new(DAYTIME_MARKS)));
+    let Some(marks) = marks else { return false };
+    let Some((_, set)) = marks.set.iter().find(|(row, _)| *row == name) else {
+        return false;
+    };
+    let (sign, color, place) = match set {
+        daytimes::Set::Everywhere => (daytime_menu::SIGN, daytime_menu::COLOUR, "all scenes"),
+        daytimes::Set::Here => (daytime_menu::OWN, k.t.select_bright, marks.scene.as_str()),
+    };
+    glyph(ui.painter(), k, at, sign, 14.0, color);
+    ui.interact(
+        Rect::from_center_size(at, Vec2::splat(18.0)),
+        ui.id().with(("daytime mark", name)),
+        Sense::hover(),
+    )
+    .on_hover_text(format!("Set by {} in {place}", marks.time));
+    true
+}
+
+/// Where an edit goes while a time of day shows: to it in this scene, or in
+/// all of them.
+fn daytime_row(ui: &mut Ui, k: &Look, st: &mut State, object: &crate::scene::Object) {
+    let Some(time) = st.doc.daytime().filter(|_| daytimes::can_change(object)) else {
+        return;
+    };
+    if !searched(ui).is_empty() {
+        return;
+    }
+    let name = format!("Edit {time} in");
+    let scene = st.project.open_scene_name(&st.doc.scene().name).to_owned();
+    row(ui, k, &name, None, |ui, rect| {
+        // A light is one scene's.
+        if object.kind() == Kind::Light {
+            label(ui.painter(), k, rect.left_center(), &scene, k.t.text_dim);
+            return;
+        }
+        let scene = elided(ui, &scene, k.font(), rect.width() / 2.0 - 12.0);
+        let mut chosen = usize::from(!st.doc.times.here);
+        widgets::segmented(
+            ui,
+            k,
+            rect,
+            ui.id().with("edit in"),
+            &mut chosen,
+            &[&scene, "All scenes"],
+        );
+        st.doc.times.here = chosen == 0;
+    });
 }
 
 /// A line of a section across both columns, for its buttons. `name` is
@@ -4608,7 +4697,15 @@ fn wide_row(ui: &mut Ui, k: &Look, name: &str, add: impl FnOnce(&mut Ui, Rect)) 
     add(ui, line);
 }
 
-fn sized_row_shown(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, extra: f32, add: impl FnOnce(&mut Ui, Rect)) {
+fn sized_row_shown(
+    ui: &mut Ui,
+    k: &Look,
+    name: &str,
+    off: Option<&str>,
+    extra: f32,
+    drop: f32,
+    add: impl FnOnce(&mut Ui, Rect),
+) {
     row_shown(ui);
     let t = &k.t;
     let name_color = if off.is_some() { t.text_dim } else { t.text };
@@ -4620,19 +4717,20 @@ fn sized_row_shown(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, extra: 
     let y = rect.top() + h / 2.0;
     // A name too long for its column is cut short, and the pointer is
     // told the whole of it.
-    let room = from - 6.0 - (rect.left() + NAME_LEFT);
+    let marked = daytime_mark(ui, k, name, Pos2::new(from - MARK, y + drop));
+    let room = from - if marked { 24.0 } else { 6.0 } - (rect.left() + NAME_LEFT);
     let shown = elided(ui, name, k.font(), room);
     let end = label(
         ui.painter(),
         k,
-        Pos2::new(rect.left() + NAME_LEFT, y),
+        Pos2::new(rect.left() + NAME_LEFT, y + drop),
         &shown,
         name_color,
     );
     if shown != name {
         let at = Rect::from_min_max(
-            Pos2::new(rect.left() + NAME_LEFT, rect.top()),
-            Pos2::new(end, rect.top() + h),
+            Pos2::new(rect.left() + NAME_LEFT, rect.top() + drop),
+            Pos2::new(end, rect.top() + drop + h),
         );
         ui.interact(at, ui.id().with(("name", name)), Sense::hover())
             .on_hover_text(name);

@@ -371,19 +371,6 @@ pub fn files_below(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Writes RGBA bytes as a PNG, in a folder it makes when missing.
-pub fn write_picture(path: &Path, [width, height]: [u32; 2], rgba: &[u8]) -> Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let file = std::fs::File::create(path).with_context(|| format!("writing {}", path.display()))?;
-    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder.write_header()?.write_image_data(rgba)?;
-    Ok(())
-}
-
 /// A path as scenes and the project file write it: relative to the
 /// project folder, with forward slashes. `None` for a path outside it.
 pub fn relative_to(root: &Path, path: &Path) -> Option<String> {
@@ -953,7 +940,15 @@ impl Project {
         let path = self.root.join(THUMBNAIL);
         let named = match rgba {
             Some(rgba) => {
-                write_picture(&path, THUMBNAIL_SIZE, rgba)?;
+                if let Some(dir) = path.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                let file = std::fs::File::create(&path).with_context(|| format!("writing {}", path.display()))?;
+                let mut encoder =
+                    png::Encoder::new(std::io::BufWriter::new(file), THUMBNAIL_SIZE[0], THUMBNAIL_SIZE[1]);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                encoder.write_header()?.write_image_data(rgba)?;
                 Some(THUMBNAIL.to_owned())
             }
             None => {

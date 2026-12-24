@@ -267,6 +267,29 @@ pub fn any(scene: &Scene) -> bool {
         .any(|t| t.keys.keys().any(|name| is_scene_key(name)))
 }
 
+fn has(sequence: &Sequence, id: crate::scene::ObjectId, prop: Prop) -> bool {
+    sequence
+        .track(id)
+        .is_some_and(|t| t.keys.get(prop.key()).is_some_and(|l| !l.is_empty()))
+}
+
+/// Whether a light's value, by its name in the scene's file, has keys.
+pub fn has_field(sequence: &Sequence, object: &Object, field: &str) -> bool {
+    let prop = match field {
+        "intensity" => Prop::Intensity,
+        "color" => Prop::Color,
+        _ => return false,
+    };
+    prop.of(object) && has(sequence, object.id, prop)
+}
+
+/// Gives `object` the values with keys as `made` has them.
+pub fn keep_keyed(sequence: &Sequence, made: &Object, object: &mut Object) {
+    for (prop, _) in keyed(sequence, made) {
+        prop.set(object, prop.get(made));
+    }
+}
+
 /// Sets the keys at `time` of the values an edit changed: those with keys,
 /// and with `auto` every one. Returns whether it set any.
 pub fn key_edit(sequence: &mut Sequence, was: &Object, now: &Object, time: f32, auto: bool) -> bool {
@@ -276,10 +299,7 @@ pub fn key_edit(sequence: &mut Sequence, was: &Object, now: &Object, time: f32, 
         if !prop.changed(was, now) {
             continue;
         }
-        let has = sequence
-            .track(now.id)
-            .is_some_and(|t| t.keys.get(prop.key()).is_some_and(|l| !l.is_empty()));
-        if has || auto {
+        if has(sequence, now.id, prop) || auto {
             keys::set(
                 &mut sequence.track_mut(now.id, &now.name).keys,
                 prop.key(),

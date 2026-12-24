@@ -361,6 +361,8 @@ impl Game {
         let kept = self.kept;
         st.doc = kept.doc;
         st.saved = kept.saved;
+        // Their files may have changed meanwhile.
+        st.read_daytimes();
         st.clock = kept.clock;
         st.playback = match kept.playback {
             Playback::Playing => Playback::Paused,
@@ -794,8 +796,11 @@ pub fn fullscreen(st: &State) -> Option<bool> {
 /// Puts what is edited aside and shows the game `story` runs.
 fn show_story(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, from_start: bool, once: bool) {
     let scene = st.doc.scene().clone();
+    let mut doc = Document::new(scene.clone());
+    doc.times = st.doc.times.clone();
+    doc.times.chosen = None;
     let kept = Kept {
-        doc: std::mem::replace(&mut st.doc, Document::new(scene.clone())),
+        doc: std::mem::replace(&mut st.doc, doc),
         saved: st.saved.clone(),
         playback: st.playback,
         clock: st.clock,

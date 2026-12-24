@@ -1332,9 +1332,9 @@ impl State {
                 }
             }
             Command::ToggleHidden => {
-                if let Some(visible) = self.doc.selection().map(|o| o.visible) {
+                if let Some(id) = self.doc.selection().map(|o| o.id) {
                     let all = self.doc.selected_all();
-                    self.doc.set_visible_many(&all, !visible);
+                    self.doc.switch(&all, !self.doc.visible(id));
                 }
             }
             Command::Copy => {
@@ -1610,6 +1610,9 @@ impl State {
             Some(game) => game.edited(),
             None => (&self.doc, &self.saved),
         };
+        if !doc.times.unsaved().is_empty() {
+            return true;
+        }
         match doc.driven_at() {
             Some(time) if crate::scene_keys::any(saved) => {
                 let mut saved = saved.clone();
@@ -1686,8 +1689,13 @@ impl State {
         if !self.save_scripts(true) {
             return false;
         }
-        match self.project.save_scene(self.doc.scene()) {
+        let times = self.doc.times.unsaved();
+        let written = crate::daytimes::write_all(&self.project.root, &times);
+        match written.and_then(|()| self.project.save_scene(self.doc.scene())) {
             Ok(()) => {
+                if !times.is_empty() {
+                    self.read_daytimes();
+                }
                 self.story.stale = true;
                 self.scene_pictures.clear();
                 self.saved = self.doc.scene().clone();
@@ -1845,7 +1853,9 @@ impl State {
         self.focus_pending = None;
         self.settle.clear();
         self.saved = scene.clone();
+        let times = std::mem::take(&mut self.doc.times);
         self.doc = Document::new(scene);
+        self.doc.times = times;
         self.playback = Playback::Playing;
         self.clock = 0.0;
         if let Some(live) = self.live.as_mut().filter(|_| !same) {
@@ -1859,7 +1869,9 @@ impl State {
             .info(format!("Opened {}", self.project.open_scene_name(&scene.name)));
         self.focus_pending = None;
         self.saved = scene.clone();
+        let times = self.doc.times.as_saved();
         self.doc = Document::new(scene);
+        self.doc.times = times;
         self.playback = Playback::Stopped;
         self.clock = 0.0;
         self.folded.clear();
@@ -1958,7 +1970,6 @@ impl State {
         self.library.eager = eager;
         self.library.mugshots = mugshots;
         self.animations.refresh(&self.project);
-        self.daytimes.chosen = None;
         self.read_daytimes();
         self.subfolder = project::FOLDERS[0].to_owned();
         self.folder_back.clear();
@@ -2083,9 +2094,11 @@ impl State {
     pub fn save_as(&mut self, root: &Path, name: &str) -> Result<()> {
         let scene = self.doc.scene().clone();
         let edits = self.story.edits();
+        let times = self.doc.times.unsaved();
         if self.scripted {
             let mut copy = self.project.copy_to(root, name)?;
             write_scripts(&copy, &edits)?;
+            crate::daytimes::write_all(&copy.root, &times)?;
             copy.save_scene(&scene)?;
             self.saved_as(copy, scene);
             return Ok(());
@@ -2100,6 +2113,7 @@ impl State {
                 p.step(&root.display().to_string());
                 let mut copy = project.copy_to(&root, &name)?;
                 write_scripts(&copy, &edits)?;
+                crate::daytimes::write_all(&copy.root, &times)?;
                 copy.save_scene(&scene)?;
                 Ok((copy, scene))
             },
@@ -2674,8 +2688,8 @@ impl State {
         }
     }
 
-    fn read_daytimes(&mut self) {
-        for wrong in self.daytimes.refresh(&self.project) {
+    pub(crate) fn read_daytimes(&mut self) {
+        for wrong in self.daytimes.refresh(&self.project, &mut self.doc.times) {
             self.log.warn(wrong);
         }
     }
@@ -3190,7 +3204,7 @@ impl State {
                 // The old map's pieces go with it; the new map lists its own.
                 self.doc.remove_pieces_now(object.id);
                 let id = object.id;
-                self.doc.edit(object, false);
+                self.doc.edit_scene(object, false);
                 id
             }
             None => {
@@ -3365,7 +3379,7 @@ mod tests {
         let cup = st.doc.add_in("Cup", Content::Item, None);
         let visible = |st: &State, id| st.doc.scene().get(id).unwrap().visible;
         // The cup was hidden before, and stays hidden.
-        st.doc.set_visible(cup, false);
+        st.doc.set_visible_many(&[cup], false);
         st.doc.selected = Some(anna);
         st.run(Command::Isolate);
         assert!(!visible(&st, bea) && !visible(&st, chair));

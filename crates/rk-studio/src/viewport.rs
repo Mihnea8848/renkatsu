@@ -2240,7 +2240,7 @@ pub fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
     // the characters follow the scene.
     st.doc.drive_at(st.clock, st.anim.auto_key);
     // A game puts its own time of day on the scene (`crate::story`).
-    for wrong in st.daytimes.follow(&st.doc, game) {
+    for wrong in st.daytimes.follow(&st.doc) {
         st.log.warn(wrong);
     }
     live.follow(
@@ -2349,7 +2349,6 @@ pub fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
             );
         }
     }
-    crate::daytimes::take_picture(st);
 }
 
 /// What a drag in the viewport is doing, as in Unity.

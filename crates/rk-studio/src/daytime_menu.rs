@@ -11,7 +11,6 @@ use egui_phosphor::regular as icon;
 use crate::daytimes::{self, Time};
 use crate::scene::MapTime;
 use crate::state::{Look, State};
-use crate::theme::Theme;
 use crate::widgets::{glyph, hair_h, hair_v, label};
 
 /// The sign of what the time of day decides, in all scenes.
@@ -26,12 +25,12 @@ const BAND: f32 = 26.0;
 const ROW: f32 = 26.0;
 
 pub fn button(ui: &mut Ui, k: &Look, st: &mut State, narrow: bool) {
-    let times = st.daytimes.times(st.doc.scene());
+    let times = st.daytimes.times(&st.doc);
     if times.is_empty() {
         return;
     }
     crate::bar::between(ui, k);
-    let chosen = st.daytimes.chosen.clone();
+    let chosen = st.doc.times.chosen.clone();
     let start = times
         .iter()
         .find(|t| Some(&t.name) == chosen.as_ref())
@@ -43,9 +42,6 @@ pub fn button(ui: &mut Ui, k: &Look, st: &mut State, narrow: bool) {
         dot: false,
     };
     let resp = step.show(ui, k);
-    if resp.clicked() {
-        st.daytimes.due = true;
-    }
     egui::Popup::menu(&resp)
         .frame(egui::Frame::menu(ui.style()).inner_margin(egui::Margin::ZERO))
         .show(|ui| menu(ui, k, st, &times));
@@ -62,7 +58,7 @@ pub fn clock_text(minutes: u32) -> String {
 fn menu(ui: &mut Ui, k: &Look, st: &mut State, times: &[Time]) {
     ui.set_width(WIDTH);
     ui.spacing_mut().item_spacing.y = 0.0;
-    let chosen = st.daytimes.chosen.clone();
+    let chosen = st.doc.times.chosen.clone();
     let mut next = None;
     if let Some(length) = st.daytimes.clock.length {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDTH, RULER + BAND), Sense::click());
@@ -94,7 +90,7 @@ fn menu(ui: &mut Ui, k: &Look, st: &mut State, times: &[Time]) {
     }
     ui.add_space(5.0);
     if let Some(next) = next {
-        daytimes::choose(st, next);
+        st.doc.times.chosen = next;
         ui.close();
     }
 }
@@ -163,7 +159,7 @@ fn periods(ui: &Ui, k: &Look, st: &State, band: Rect, times: &[Time], length: u3
     let starts: Vec<(&Time, u32)> = times.iter().filter_map(|t| Some((t, t.start?))).collect();
     for (i, &(time, start)) in starts.iter().enumerate() {
         let end = starts.get(i + 1).map_or(length, |next| next.1);
-        let on = st.daytimes.chosen.as_ref() == Some(&time.name);
+        let on = st.doc.times.chosen.as_ref() == Some(&time.name);
         let lit = if on || under == Some(time) { 0.35 } else { 0.62 };
         let fill = tint(st, time).lerp_to_gamma(k.t.well, lit);
         let block = |from: u32, to: u32| Rect::from_x_y_ranges(x(from) + 1.0..=x(to) - 1.0, band.y_range().shrink(3.0));
@@ -189,7 +185,7 @@ fn periods(ui: &Ui, k: &Look, st: &State, band: Rect, times: &[Time], length: u3
 
 /// The colour a time is known by: its fog's, else its light's.
 fn tint(st: &State, time: &Time) -> Color32 {
-    let layers = daytimes::layers(&st.daytimes.all, st.doc.scene(), &time.name);
+    let layers = daytimes::layers(&st.doc.times.project, st.doc.scene(), &time.name);
     if let Some([r, g, b]) = layers.iter().rev().find_map(|c| c.fog_colour()) {
         return Color32::from_rgb(r, g, b);
     }
@@ -201,7 +197,7 @@ fn tint(st: &State, time: &Time) -> Color32 {
 }
 
 /// One time, or the scene without any. Returns whether it was chosen.
-fn row(ui: &mut Ui, k: &Look, st: &mut State, time: Option<&Time>, on: bool) -> bool {
+fn row(ui: &mut Ui, k: &Look, st: &State, time: Option<&Time>, on: bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDTH, ROW), Sense::click());
     let rect = rect.shrink2(Vec2::new(5.0, 0.0));
     let lit = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
@@ -218,28 +214,15 @@ fn row(ui: &mut Ui, k: &Look, st: &mut State, time: Option<&Time>, on: bool) -> 
             k.t.text_bright,
         );
     }
-    let picture = Rect::from_min_size(Pos2::new(rect.left() + 26.0, y - 10.0), Vec2::new(36.0, 20.0));
     let name = time.map_or(DEFAULT, |t| &t.name);
-    match st
-        .daytimes
-        .picture(ui.ctx(), &st.project, time.map(|t| t.name.as_str()))
-    {
-        Some(texture) => {
-            let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-            p.image(texture.id(), picture, uv, Color32::WHITE);
-        }
-        None => {
-            p.rect_filled(picture, 0.0, k.t.input);
-            let color = time.map_or(k.t.border, |t| Theme::glass(tint(st, t), 200));
-            glyph(p, k, picture.center(), SIGN, 13.0, color);
-        }
-    }
+    let color = time.map_or(k.t.text_dim, |t| tint(st, t).lerp_to_gamma(Color32::WHITE, 0.25));
+    glyph(p, k, Pos2::new(rect.left() + 34.0, y), SIGN, 15.0, color);
     let color = if on || resp.hovered() {
         k.t.text_bright
     } else {
         k.t.text
     };
-    let end = label(p, k, Pos2::new(picture.right() + 9.0, y), name, color);
+    let end = label(p, k, Pos2::new(rect.left() + 49.0, y), name, color);
     let Some(time) = time else { return resp.clicked() };
     if time.own {
         glyph(p, k, Pos2::new(end + 14.0, y), OWN, 13.0, k.t.text_dim);

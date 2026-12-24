@@ -11,18 +11,19 @@
 //! that both files read alike and a new value needs no code here but its
 //! name in `GROUPS`.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 
 use anyhow::{Context, Result};
-use egui::TextureHandle;
 use rk_script::sound::{Channel, Sounds};
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
 use crate::project::{self, Project};
 use crate::scene::{Content, Document, Effect, MapTime, Object, ObjectId, Scene};
-use crate::state::{Playback, State};
+use crate::scene_keys;
+use crate::sequence::Sequence;
+use crate::state::Playback;
 use crate::story_sound::{self, StorySound};
 
 pub const EXTENSION: &str = "rkdaytime";
@@ -37,19 +38,65 @@ const ON: &str = "on";
 /// own has the map's.
 const NONE: &str = "none";
 
+/// A value a time of day can change, and the rows of Properties that show
+/// it.
+type Field = (&'static str, &'static [&'static str]);
+
 /// The values a time of day can change, by the group they are in: the map,
 /// and each effect by its type.
-const GROUPS: [(&str, &[&str]); 7] = [
-    (MAP, &["time", "light_intensity", "filter_decay", "sun"]),
-    ("color_filter", &[ON, "filter", "blend"]),
-    ("bloom", &[ON, "intensity", "threshold", "spread"]),
-    ("ambient_occlusion", &[ON, "intensity", "radius"]),
-    ("vignette", &[ON, "intensity", "blur"]),
-    ("fog", &[ON, "color", "height", "start_distance", "visibility", "mist"]),
-    ("sun_shafts", &[ON, "threshold", "color"]),
+const GROUPS: [(&str, &[Field]); 7] = [
+    (
+        MAP,
+        &[
+            ("time", &["Map light"]),
+            ("light_intensity", &["Light intensity"]),
+            ("filter_decay", &["Filter decay"]),
+            ("sun", &["Sun heading", "Sun elevation"]),
+        ],
+    ),
+    (
+        "color_filter",
+        &[(ON, &[]), ("filter", &["Filter"]), ("blend", &["Blend"])],
+    ),
+    (
+        "bloom",
+        &[
+            (ON, &[]),
+            ("intensity", &["Intensity"]),
+            ("threshold", &["Threshold"]),
+            ("spread", &["Spread"]),
+        ],
+    ),
+    (
+        "ambient_occlusion",
+        &[(ON, &[]), ("intensity", &["Intensity"]), ("radius", &["Radius"])],
+    ),
+    (
+        "vignette",
+        &[(ON, &[]), ("intensity", &["Intensity"]), ("blur", &["Blur"])],
+    ),
+    (
+        "fog",
+        &[
+            (ON, &[]),
+            ("color", &["Colour"]),
+            ("height", &["Height", "Mist height"]),
+            ("start_distance", &["Start distance"]),
+            ("visibility", &["Visibility"]),
+            ("mist", &["Ground mist", "Mist visibility"]),
+        ],
+    ),
+    (
+        "sun_shafts",
+        &[
+            (ON, &[]),
+            ("threshold", &["Sky brightness"]),
+            ("color", &["Ray colour"]),
+        ],
+    ),
 ];
 const MAP: &str = "map";
-const LIGHT: &[&str] = &[ON, "color", "intensity"];
+const LIGHT: &[Field] = &[(ON, &[]), ("color", &["Colour"]), ("intensity", &["Intensity"])];
 
 /// What a time of day changes.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -127,6 +174,21 @@ impl Changes {
         added
     }
 
+    /// What it has for an object.
+    fn values(&self, object: &Object) -> Option<&Table> {
+        match object.content {
+            Content::Light { .. } => self.lights.get(&object.id.0.to_string()),
+            _ => self.groups.get(group_of(&object.content)?),
+        }
+    }
+
+    fn values_mut(&mut self, object: &Object) -> Option<&mut Table> {
+        Some(match object.content {
+            Content::Light { .. } => self.lights.entry(object.id.0.to_string()).or_default(),
+            _ => self.groups.entry(group_of(&object.content)?.to_owned()).or_default(),
+        })
+    }
+
     /// The colour it gives the fog, as bytes.
     pub fn fog_colour(&self) -> Option<[u8; 3]> {
         let color: [f32; 3] = self.groups.get("fog")?.get("color")?.clone().try_into().ok()?;
@@ -167,9 +229,23 @@ fn group_of(content: &Content) -> Option<&'static str> {
     }
 }
 
-fn change(object: &mut Object, group: &str, values: &Table, fields: &[&str], wrong: &mut Vec<String>) {
+/// What of an object a time of day can change; None for nothing.
+fn fields_of(object: &Object) -> Option<&'static [Field]> {
+    if matches!(object.content, Content::Light { .. }) {
+        return Some(LIGHT);
+    }
+    let group = group_of(&object.content)?;
+    GROUPS.iter().find(|g| g.0 == group).map(|g| g.1)
+}
+
+/// Whether a time of day can change something of an object.
+pub fn can_change(object: &Object) -> bool {
+    fields_of(object).is_some()
+}
+
+fn change(object: &mut Object, group: &str, values: &Table, fields: &[Field], wrong: &mut Vec<String>) {
     for (field, value) in values {
-        if !fields.contains(&field.as_str()) {
+        if !fields.iter().any(|(name, _)| name == field) {
             wrong.push(format!("{group} has no value '{field}' a time of day can change"));
         } else if let (ON, Some(on)) = (field.as_str(), value.as_bool()) {
             object.visible = on;
@@ -179,6 +255,51 @@ fn change(object: &mut Object, group: &str, values: &Table, fields: &[&str], wro
             wrong.push(format!("{group}: {field} can not be {value}"));
         }
     }
+}
+
+/// An object's value as the files have it.
+fn value_of(object: &Object, content: &Table, field: &str) -> Value {
+    if field == ON {
+        return Value::Boolean(object.visible);
+    }
+    let values = content.get("effect").and_then(Value::as_table).unwrap_or(content);
+    values.get(field).cloned().map_or(Value::from(NONE), short)
+}
+
+/// A number as short as the scene's file has it: 0.9, not
+/// 0.8999999761581421.
+fn short(value: Value) -> Value {
+    match value {
+        Value::Float(f) => Value::Float((f as f32).to_string().parse().unwrap_or(f)),
+        Value::Array(all) => Value::Array(all.into_iter().map(short).collect()),
+        other => other,
+    }
+}
+
+/// Takes what an edit from `before` to `edited` changed of a time's values
+/// out of `edited`, which gets them back as the scene has them, `made`.
+/// What the Timeline moves stays an edit of the scene, for its keys.
+fn split(sequence: &Sequence, made: &Object, before: &Object, edited: &mut Object) -> Table {
+    let mut taken = Table::new();
+    let tables = [made, before, &*edited].map(|o| Table::try_from(&o.content));
+    let (Some(fields), [Ok(made_values), Ok(before_values), Ok(edited_values)]) = (fields_of(made), tables) else {
+        return taken;
+    };
+    for (field, _) in fields {
+        if scene_keys::has_field(sequence, made, field) {
+            continue;
+        }
+        let value = value_of(edited, &edited_values, field);
+        if value != value_of(before, &before_values, field) {
+            taken.insert((*field).to_owned(), value);
+        }
+        if *field == ON {
+            edited.visible = made.visible;
+        } else if let Some(content) = with(&edited.content, field, &value_of(made, &made_values, field)) {
+            edited.content = content;
+        }
+    }
+    taken
 }
 
 /// The content with one of its values replaced, or None if it does not fit.
@@ -199,7 +320,7 @@ fn with(content: &Content, field: &str, value: &Value) -> Option<Content> {
     table.try_into().ok()
 }
 
-/// A time of day of the project.
+/// A time of day of the project, as its file has it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Daytime {
     pub name: String,
@@ -242,15 +363,256 @@ pub fn same(a: &str, b: &str) -> bool {
     plain(a) == plain(b)
 }
 
+/// What a document has of the project's times of day beside its scene.
+#[derive(Debug, Clone)]
+pub struct Times {
+    /// By their names, with changes that are not saved.
+    pub project: BTreeMap<String, Changes>,
+    /// Their files as they are on the disk.
+    saved: Vec<Daytime>,
+    /// The one that shows and is edited; None for the scene as it was made.
+    pub chosen: Option<String>,
+    /// Whether an edit is for the open scene only, or for all scenes.
+    pub here: bool,
+}
+
+impl Default for Times {
+    fn default() -> Times {
+        Times {
+            project: BTreeMap::new(),
+            saved: Vec::new(),
+            chosen: None,
+            here: true,
+        }
+    }
+}
+
+impl Times {
+    /// As they are on the disk.
+    pub fn as_saved(&self) -> Times {
+        Times {
+            project: self.saved.iter().map(|d| (d.name.clone(), d.changes.clone())).collect(),
+            ..self.clone()
+        }
+    }
+
+    /// The files to write, with what goes in them.
+    pub fn unsaved(&self) -> Vec<(String, Changes)> {
+        let on_disk = |name: &String| self.saved.iter().find(|d| d.name == *name);
+        let mut names: Vec<&String> = self.project.keys().collect();
+        names.extend(
+            self.saved
+                .iter()
+                .map(|d| &d.name)
+                .filter(|n| !self.project.contains_key(*n)),
+        );
+        names
+            .into_iter()
+            .filter_map(|name| {
+                let changes = self.project.get(name).cloned().unwrap_or_default();
+                let file = on_disk(name);
+                let same = match file {
+                    Some(d) => d.changes == changes,
+                    None => changes == Changes::default(),
+                };
+                let new = || format!("{}/{}.{EXTENSION}", project::DAYTIMES, project::file_name(name));
+                (!same).then(|| (file.map_or_else(new, |d| d.file.clone()), changes))
+            })
+            .collect()
+    }
+
+    /// Takes the files as they are on the disk now. What was changed and
+    /// not saved stays.
+    fn take(&mut self, files: Vec<Daytime>) {
+        for old in std::mem::replace(&mut self.saved, files) {
+            if self.project.get(&old.name) == Some(&old.changes) {
+                self.project.remove(&old.name);
+            }
+        }
+        for new in &self.saved {
+            self.project
+                .entry(new.name.clone())
+                .or_insert_with(|| new.changes.clone());
+        }
+    }
+}
+
+/// Writes files of times of day in the project at `root`.
+pub fn write_all(root: &Path, files: &[(String, Changes)]) -> Result<()> {
+    for (file, changes) in files {
+        let path = root.join(file);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        // One that a newer Renkatsu made is not written over.
+        if path.exists() {
+            read(&path)?;
+        }
+        write(&path, changes)?;
+    }
+    Ok(())
+}
+
+/// Where a value that a time of day changes is changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Set {
+    Everywhere,
+    Here,
+}
+
+/// An object at the time that shows. The scene itself stays as it was
+/// made, so what reads or edits a value for the user goes through here.
+impl Document {
+    /// The time that shows, unless the scene keeps its look all day.
+    pub fn daytime(&self) -> Option<&str> {
+        self.times.chosen.as_deref().filter(|_| self.scene().follows_daytimes)
+    }
+
+    pub fn daytime_layers(&self) -> Vec<&Changes> {
+        self.daytime()
+            .map_or_else(Vec::new, |name| layers(&self.times.project, self.scene(), name))
+    }
+
+    /// An object with the values it has at the time.
+    pub fn shown(&self, id: ObjectId) -> Option<Object> {
+        let made = self.scene().get(id)?;
+        let mut object = made.clone();
+        let Some(fields) = fields_of(made) else {
+            return Some(object);
+        };
+        for values in self.daytime_layers().iter().filter_map(|l| l.values(made)) {
+            change(&mut object, "", values, fields, &mut Vec::new());
+        }
+        scene_keys::keep_keyed(&self.scene().sequence, made, &mut object);
+        Some(object)
+    }
+
+    pub fn selection_shown(&self) -> Option<Object> {
+        self.shown(self.selected?)
+    }
+
+    /// Whether an object's own eye is open at the time.
+    pub fn visible(&self, id: ObjectId) -> bool {
+        let Some(made) = self.scene().get(id) else {
+            return false;
+        };
+        let layers = self.daytime_layers();
+        let mut said = layers.iter().rev().filter_map(|l| l.values(made)?.get(ON)?.as_bool());
+        said.next().unwrap_or(made.visible)
+    }
+
+    /// The rows of Properties whose values the time changes, and where.
+    pub fn daytime_rows(&self, object: &Object) -> Vec<(&'static str, Set)> {
+        let (Some(name), Some(fields)) = (self.daytime(), fields_of(object)) else {
+            return Vec::new();
+        };
+        let has = |changes: Option<&Changes>, field: &str| {
+            changes
+                .and_then(|c| c.values(object))
+                .is_some_and(|v| v.contains_key(field))
+        };
+        let (here, all) = (find(&self.scene().daytimes, name), find(&self.times.project, name));
+        let mut rows = Vec::new();
+        for (field, shown) in fields {
+            if scene_keys::has_field(&self.scene().sequence, object, field) {
+                continue;
+            }
+            let set = match (has(here, field), has(all, field)) {
+                (true, _) => Set::Here,
+                (_, true) => Set::Everywhere,
+                _ => continue,
+            };
+            rows.extend(shown.iter().map(|row| (*row, set)));
+        }
+        rows
+    }
+
+    /// `edit` for an object that was shown as `before`: what the time can
+    /// change goes to the time, all else to the scene.
+    pub fn edit_shown(&mut self, before: &Object, mut edited: Object, held: bool) -> bool {
+        let values = match self.scene().get(edited.id) {
+            Some(made) if self.daytime().is_some() => split(&self.scene().sequence, made, before, &mut edited),
+            _ => Table::new(),
+        };
+        if values.is_empty() {
+            return self.edit_scene(edited, held);
+        }
+        self.one_step(held, |doc| {
+            doc.edit_scene(edited, true);
+            doc.change_daytime(before, values);
+        });
+        true
+    }
+
+    /// Opens or shuts the eyes of several objects as one step of the
+    /// history, at the time for what it can change.
+    pub fn switch(&mut self, ids: &[ObjectId], on: bool) -> bool {
+        let change: Vec<Object> = ids
+            .iter()
+            .filter(|id| self.visible(**id) != on)
+            .filter_map(|id| self.shown(*id))
+            .collect();
+        if change.is_empty() {
+            return false;
+        }
+        self.end_gesture();
+        self.one_step(false, |doc| {
+            for before in change {
+                let edited = Object {
+                    visible: on,
+                    ..before.clone()
+                };
+                doc.edit_shown(&before, edited, true);
+            }
+        });
+        true
+    }
+
+    fn change_daytime(&mut self, object: &Object, values: Table) {
+        let Some(name) = self.daytime().map(str::to_owned) else {
+            return;
+        };
+        // A light is one scene's.
+        let here = self.times.here || matches!(object.content, Content::Light { .. });
+        if let Some(own) = entry(self.daytimes_mut(), &name).values_mut(object) {
+            if here {
+                own.extend(values);
+            } else {
+                // This scene is one of all the scenes.
+                own.retain(|field, _| !values.contains_key(field));
+                if let Some(all) = entry(&mut self.times.project, &name).values_mut(object) {
+                    all.extend(values);
+                }
+            }
+        }
+        self.daytimes_mut().retain(|_, changes| {
+            changes.groups.retain(|_, set| !set.is_empty());
+            changes.lights.retain(|_, set| !set.is_empty());
+            *changes != Changes::default()
+        });
+    }
+}
+
+fn find<'a>(times: &'a BTreeMap<String, Changes>, name: &str) -> Option<&'a Changes> {
+    times.iter().find(|(n, _)| same(n, name)).map(|(_, c)| c)
+}
+
+/// The changes of a time, by the name it has there already.
+fn entry<'a>(times: &'a mut BTreeMap<String, Changes>, name: &str) -> &'a mut Changes {
+    let known = times.keys().find(|n| same(n, name)).cloned();
+    times.entry(known.unwrap_or_else(|| name.to_owned())).or_default()
+}
+
 /// The layers of a time over a scene, the project's below the scene's own;
 /// none where the scene keeps its look all day.
-pub fn layers<'a>(project: &'a [Daytime], scene: &'a Scene, name: &str) -> Vec<&'a Changes> {
+pub fn layers<'a>(project: &'a BTreeMap<String, Changes>, scene: &'a Scene, name: &str) -> Vec<&'a Changes> {
     if !scene.follows_daytimes {
         return Vec::new();
     }
-    let shared = project.iter().find(|d| same(&d.name, name)).map(|d| &d.changes);
-    let own = scene.daytimes.iter().find(|(n, _)| same(n, name)).map(|(_, c)| c);
-    shared.into_iter().chain(own).collect()
+    find(project, name)
+        .into_iter()
+        .chain(find(&scene.daytimes, name))
+        .collect()
 }
 
 /// A time of day as the studio lists it.
@@ -265,61 +627,15 @@ pub struct Time {
     pub own: bool,
 }
 
-/// The project's times of day, and the one the studio shows the scene at.
+/// How the studio shows the scene at a time of day.
 #[derive(Default)]
 pub struct Daytimes {
-    pub all: Vec<Daytime>,
-    /// None shows the scene as it was made.
-    pub chosen: Option<String>,
     /// The story's clock, as its scripts have it.
     pub clock: rk_script::Clock,
-    /// A small picture of the scene at each time, by its file.
-    pictures: HashMap<PathBuf, Option<TextureHandle>>,
-    /// The chosen time has no picture of how it looks now.
-    pub due: bool,
     shown: Option<Shown>,
     sound: StorySound,
     sounds: bool,
     said: HashSet<String>,
-}
-
-const PICTURE: [u32; 2] = [144, 80];
-
-fn picture_file(project: &Project, name: Option<&str>) -> PathBuf {
-    let scene = project::file_name(&project.file.scene);
-    let time = name.map_or_else(|| "none".to_owned(), |n| format!("at {}", project::file_name(n)));
-    project.root.join(format!(".renkatsu/daytimes/{scene}/{time}.png"))
-}
-
-/// Shows the scene at another time, or with None as it was made.
-pub fn choose(st: &mut State, name: Option<String>) {
-    st.daytimes.chosen = name;
-    st.daytimes.due = true;
-}
-
-/// Takes the picture of the chosen time that is due, once all of the scene
-/// is there.
-pub fn take_picture(st: &mut State) {
-    let Some(live) = st
-        .live
-        .as_mut()
-        .filter(|live| st.daytimes.due && st.game.is_none() && !live.arriving())
-    else {
-        return;
-    };
-    st.daytimes.due = false;
-    if st.project.is_none() {
-        return;
-    }
-    let path = picture_file(&st.project, st.daytimes.chosen.as_deref());
-    let scene = st.daytimes.over(st.doc.scene());
-    let taken = live
-        .picture(scene, PICTURE, [0.22, 0.22, 0.23, 1.0])
-        .and_then(|pixels| project::write_picture(&path, PICTURE, &pixels));
-    match taken {
-        Ok(()) => drop(st.daytimes.pictures.remove(&path)),
-        Err(e) => st.log.warn(format!("The picture of the time of day: {e:#}")),
-    }
 }
 
 /// The scene at the chosen time, and what it was made from.
@@ -332,33 +648,35 @@ struct Shown {
 
 impl Daytimes {
     /// Reads the project's files again, and gives what is wrong with them.
-    pub fn refresh(&mut self, project: &Project) -> Vec<String> {
+    pub fn refresh(&mut self, project: &Project, times: &mut Times) -> Vec<String> {
         let mut files = Vec::new();
         project::files_below(&project.folder(project::DAYTIMES), &mut files);
         files.retain(|p| is_file(p));
         files.sort();
         self.clock = crate::editor::clock(project);
-        self.all.clear();
+        let mut all: Vec<Daytime> = Vec::new();
         self.sound.set_root(&project.root);
         let mut wrong = Vec::new();
         for path in files {
             let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let file = project::relative_to(&project.root, &path).unwrap_or_default();
-            if let Some(other) = self.all.iter().find(|d| same(&d.name, &name)) {
+            if let Some(other) = all.iter().find(|d| same(&d.name, &name)) {
                 wrong.push(format!("{file} is not used: {} is for the same time", other.file));
                 continue;
             }
             match read(&path) {
-                Ok(changes) => self.all.push(Daytime { name, file, changes }),
+                Ok(changes) => all.push(Daytime { name, file, changes }),
                 Err(e) => wrong.push(format!("{e:#}")),
             }
         }
+        times.take(all);
         wrong
     }
 
     /// Every time there is: the clock's in the order of the day, then those
     /// only the story switches to.
-    pub fn times(&self, scene: &Scene) -> Vec<Time> {
+    pub fn times(&self, doc: &Document) -> Vec<Time> {
+        let scene = doc.scene();
         let own = |name: &str| scene.daytimes.keys().any(|n| same(n, name));
         let mut times: Vec<Time> = self
             .clock
@@ -371,7 +689,7 @@ impl Daytimes {
                 light: crate::story::map_time(t.light),
             })
             .collect();
-        for name in self.all.iter().map(|d| &d.name).chain(scene.daytimes.keys()) {
+        for name in doc.times.project.keys().chain(scene.daytimes.keys()) {
             if !times.iter().any(|t| same(&t.name, name)) {
                 times.push(Time {
                     name: name.clone(),
@@ -384,28 +702,15 @@ impl Daytimes {
         times
     }
 
-    /// The picture of the open scene at a time, once it was taken.
-    pub fn picture(&mut self, ctx: &egui::Context, project: &Project, name: Option<&str>) -> Option<TextureHandle> {
-        let path = picture_file(project, name);
-        let read = |path: &PathBuf| {
-            let image = image::open(path).ok()?.into_rgba8();
-            let size = [image.width() as usize, image.height() as usize];
-            let image = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
-            Some(ctx.load_texture(path.to_string_lossy(), image, crate::library::SHRUNK))
-        };
-        self.pictures.entry(path).or_insert_with_key(read).clone()
-    }
-
     /// Brings the shown scene in line with the edited one and the chosen
-    /// time, unless a `game` plays. Gives what is wrong with the time's
-    /// values, once each.
-    pub fn follow(&mut self, doc: &Document, game: bool) -> Vec<String> {
-        let Some(name) = self.chosen.as_ref().filter(|_| !game) else {
+    /// time. Gives what is wrong with the time's values, once each.
+    pub fn follow(&mut self, doc: &Document) -> Vec<String> {
+        let Some(name) = doc.daytime() else {
             self.shown = None;
             return Vec::new();
         };
         let (from, time) = (doc.scene(), doc.driven_at());
-        let layers: Vec<Changes> = layers(&self.all, from, name).into_iter().cloned().collect();
+        let layers: Vec<Changes> = doc.daytime_layers().into_iter().cloned().collect();
         let mut wrong = Vec::new();
         let same = |s: &Shown| s.time == time && s.layers == layers && s.from == *from;
         if !self.shown.as_ref().is_some_and(same) {
@@ -415,7 +720,7 @@ impl Daytimes {
             }
             // What the Timeline moves, it moves at any time of day.
             if let Some(time) = time {
-                crate::scene_keys::drive(&mut scene, time);
+                scene_keys::drive(&mut scene, time);
             }
             self.shown = Some(Shown {
                 from: from.clone(),
@@ -508,11 +813,12 @@ mod tests {
         };
         let mut times = Daytimes::default();
         times.clock.times = vec![time("Morning", 480), time("Dusk", 1080)];
-        times.all = vec![file("Blackout"), file("dusk"), file("Storm")];
         let mut scene = Scene::new();
         scene.daytimes.insert("Dusk".to_owned(), Changes::default());
         scene.daytimes.insert("Fair".to_owned(), Changes::default());
-        let listed = times.times(&scene);
+        let mut doc = Document::new(scene);
+        doc.times.take(vec![file("Blackout"), file("dusk"), file("Storm")]);
+        let listed = times.times(&doc);
         let listed: Vec<_> = listed.iter().map(|t| (t.name.as_str(), t.start, t.own)).collect();
         assert_eq!(
             listed,
@@ -524,6 +830,167 @@ mod tests {
                 ("Fair", None, true),
             ]
         );
+    }
+
+    /// A scene at dusk, for which the project has a light intensity.
+    fn at_dusk() -> (Document, ObjectId, ObjectId) {
+        let (scene, map, light) = scene();
+        let mut doc = Document::new(scene);
+        doc.times.take(vec![Daytime {
+            name: "Dusk".into(),
+            file: "Times of Day/Dusk.rkdaytime".into(),
+            changes: changes("[map]\nlight_intensity = 0.8"),
+        }]);
+        doc.times.chosen = Some("dusk".into());
+        (doc, map, light)
+    }
+
+    fn set_map(doc: &mut Document, map: ObjectId, held: bool, change: impl FnOnce(&mut f32, &mut Option<[f32; 2]>)) {
+        let before = doc.shown(map).unwrap();
+        let mut edited = before.clone();
+        let Content::Map {
+            light_intensity, sun, ..
+        } = &mut edited.content
+        else {
+            panic!()
+        };
+        change(light_intensity, sun);
+        doc.edit_shown(&before, edited, held);
+    }
+
+    #[test]
+    fn an_edit_goes_to_the_time_that_shows() {
+        let (mut doc, map, light) = at_dusk();
+        let made = doc.scene().clone();
+        assert_eq!(
+            doc.daytime_rows(made.get(map).unwrap()),
+            [("Light intensity", Set::Everywhere)]
+        );
+
+        // A drag is one step, and what else the object has goes to the scene.
+        set_map(&mut doc, map, true, |light, _| *light = 0.7);
+        set_map(&mut doc, map, true, |light, _| *light = 0.6);
+        doc.end_gesture();
+        assert_eq!(doc.scene().get(map), made.get(map));
+        assert_eq!(doc.scene().daytimes["dusk"], changes("[map]\nlight_intensity = 0.6"));
+        assert!(doc.times.unsaved().is_empty());
+        let before = doc.shown(map).unwrap();
+        let mut moved = before.clone();
+        moved.transform.position = [1.0, 0.0, 0.0];
+        doc.edit_shown(&before, moved, false);
+        assert_eq!(doc.scene().get(map).unwrap().transform.position, [1.0, 0.0, 0.0]);
+        assert_eq!(doc.scene().get(map).unwrap().content, made.get(map).unwrap().content);
+        doc.undo();
+        doc.undo();
+        assert_eq!(*doc.scene(), made);
+
+        // For all scenes: this one no longer has its own.
+        set_map(&mut doc, map, false, |light, _| *light = 0.6);
+        doc.times.here = false;
+        set_map(&mut doc, map, false, |light, sun| {
+            (*light, *sun) = (0.5, Some([10.0, 20.0]))
+        });
+        assert!(doc.scene().daytimes.is_empty());
+        let unsaved = doc.times.unsaved();
+        assert_eq!(
+            unsaved,
+            [(
+                "Times of Day/Dusk.rkdaytime".to_owned(),
+                changes("[map]\nlight_intensity = 0.5\nsun = [10.0, 20.0]")
+            )]
+        );
+        doc.undo();
+        assert!(doc.times.unsaved().is_empty());
+        assert_eq!(doc.scene().daytimes.len(), 1);
+        doc.redo();
+        assert_eq!(doc.times.unsaved(), unsaved);
+
+        // A light is the scene's in any case, its eye as well.
+        doc.switch(&[light], false);
+        assert!(!doc.visible(light) && doc.scene().get(light).unwrap().visible);
+        assert!(doc.scene().daytimes["dusk"].lights.contains_key(&light.0.to_string()));
+        assert!(!doc.switch(&[light], false));
+        doc.times.chosen = None;
+        assert!(doc.visible(light));
+        set_map(&mut doc, map, false, |light, _| *light = 0.4);
+        assert_ne!(doc.scene().get(map), made.get(map));
+    }
+
+    #[test]
+    fn a_scene_that_keeps_its_look_is_edited_itself() {
+        let (mut scene, map, _) = scene();
+        scene.follows_daytimes = false;
+        let mut doc = Document::new(scene);
+        doc.times.chosen = Some("Dusk".into());
+        set_map(&mut doc, map, false, |light, _| *light = 0.4);
+        assert!(doc.scene().daytimes.is_empty());
+        assert_eq!(doc.shown(map).as_ref(), doc.scene().get(map));
+    }
+
+    #[test]
+    fn unsaved_times_stay_when_the_files_are_read_again() {
+        let file = |name: &str, light: &str| Daytime {
+            name: name.into(),
+            file: format!("Times of Day/{name}.rkdaytime"),
+            changes: changes(&format!("[map]\nlight_intensity = {light}")),
+        };
+        let (mut doc, map, _) = at_dusk();
+        doc.times.here = false;
+        set_map(&mut doc, map, false, |light, _| *light = 0.3);
+        doc.times.take(vec![file("Dusk", "0.9"), file("Dawn", "0.5")]);
+        let light = |doc: &Document, name: &str| doc.times.project[name].groups["map"]["light_intensity"].as_float();
+        assert_eq!([light(&doc, "Dusk"), light(&doc, "Dawn")], [Some(0.3), Some(0.5)]);
+        assert_eq!(doc.times.unsaved().len(), 1);
+        assert_eq!(doc.times.as_saved().project["Dusk"], file("Dusk", "0.9").changes);
+
+        let root = std::env::temp_dir().join(format!("renkatsu-daytimes-write-{}", std::process::id()));
+        write_all(&root, &doc.times.unsaved()).unwrap();
+        assert_eq!(
+            read(&root.join("Times of Day/Dusk.rkdaytime")).unwrap(),
+            doc.times.project["Dusk"]
+        );
+        std::fs::remove_dir_all(root).unwrap();
+        doc.times.take(vec![file("Dawn", "0.6")]);
+        assert_eq!(light(&doc, "Dawn"), Some(0.6));
+    }
+
+    #[test]
+    fn a_keyed_value_stays_the_timelines() {
+        let (mut doc, _, light) = at_dusk();
+        let id = light.0;
+        let own = changes(&format!("[lights.{id}]\nintensity = 0.5\ncolor = [1.0, 0.5, 0.25]"));
+        doc.daytimes_mut().insert("Dusk".into(), own.clone());
+        let mut sequence = doc.scene().sequence.clone();
+        let object = doc.scene().get(light).unwrap().clone();
+        let mut brighter = object.clone();
+        let Content::Light { intensity, .. } = &mut brighter.content else {
+            panic!()
+        };
+        *intensity += 1.0;
+        scene_keys::key_edit(&mut sequence, &object, &brighter, 0.0, true);
+        doc.edit_sequence(sequence, false);
+        let before = doc.shown(light).unwrap();
+        let (Content::Light { intensity: made, .. }, Content::Light { intensity, color, .. }) =
+            (&object.content, &before.content)
+        else {
+            panic!()
+        };
+        assert_eq!((intensity, *color), (made, [1.0, 0.5, 0.25]));
+        assert_eq!(doc.daytime_rows(&before), [("Colour", Set::Here)]);
+        let mut edited = before.clone();
+        let Content::Light { intensity, .. } = &mut edited.content else {
+            panic!()
+        };
+        *intensity = 3.0;
+        doc.edit_shown(&before, edited, false);
+        assert_eq!(doc.scene().daytimes["Dusk"], own);
+        assert_eq!(doc.shown(light).unwrap().content, {
+            let mut content = before.content.clone();
+            if let Content::Light { intensity, .. } = &mut content {
+                *intensity = 3.0;
+            }
+            content
+        });
     }
 
     #[test]
@@ -636,24 +1103,21 @@ mod tests {
                     &scene.objects().iter().find(of).unwrap().content
                 }
             };
-            for field in fields {
+            for (field, _) in fields {
                 assert!(has(content, field), "{group} {field}");
             }
         }
         let light = &scene.get(light).unwrap().content;
-        assert!(LIGHT.iter().all(|field| has(light, field)));
+        assert!(LIGHT.iter().all(|(field, _)| has(light, field)));
     }
 
     #[test]
     fn a_scene_goes_over_the_project_or_keeps_its_look() {
         let (mut scene, ..) = scene();
-        let project = [Daytime {
-            name: "Red_ moon".into(),
-            file: String::new(),
-            changes: changes(
-                "[sound]\nbackground = \"Sounds/crickets.ogg\"\nvolume = 0.5\n[bloom]\nintensity = 2\nthreshold = 0.25",
-            ),
-        }];
+        let shared = changes(
+            "[sound]\nbackground = \"Sounds/crickets.ogg\"\nvolume = 0.5\n[bloom]\nintensity = 2\nthreshold = 0.25",
+        );
+        let project = BTreeMap::from([("Red_ moon".to_owned(), shared)]);
         scene
             .daytimes
             .insert("Red: Moon".into(), changes("[bloom]\nintensity = 3"));
@@ -685,9 +1149,11 @@ mod tests {
         write(&folder.join("Dusk.rkdaytime"), &dusk).unwrap();
         std::fs::write(folder.join("Noon.rkdaytime"), "format = 1\nmap = 3").unwrap();
         std::fs::write(folder.join("dusk.RKDAYTIME"), "format = 1").ok();
-        let mut times = Daytimes::default();
-        let wrong = times.refresh(&project);
-        assert_eq!(times.all.len(), 1);
+        let (mut studio, mut times) = (Daytimes::default(), Times::default());
+        let wrong = studio.refresh(&project, &mut times);
+        assert_eq!(times.project.len(), 1);
+        let noon = [("Times of Day/Noon.rkdaytime".to_owned(), dusk.clone())];
+        assert!(write_all(&root, &noon).is_err(), "what can not be read stays");
         assert!(wrong.iter().any(|w| w.contains("Noon.rkdaytime")), "{wrong:?}");
 
         let (mut scene, _, light) = scene();
@@ -703,14 +1169,14 @@ mod tests {
         let back = project.read_scene_at(&project.file.scene).unwrap();
         let own = &back.daytimes["Dusk"];
         assert_eq!(own.lights.keys().collect::<Vec<_>>(), [&light.0.to_string()]);
-        times.refresh(&project);
-        for sound in [&own.sound, &times.all[0].changes.sound] {
+        studio.refresh(&project, &mut times);
+        for sound in [&own.sound, &times.project["Dusk"].sound] {
             assert_eq!(sound.background.as_deref(), Some("Sounds/Night/dusk.ogg"));
         }
-        assert_eq!(times.all[0].changes.groups, dusk.groups);
+        assert_eq!(times.project["Dusk"].groups, dusk.groups);
         // The game's own window has them from its start too.
         let st = crate::state::State::new(project, back);
-        assert_eq!(st.daytimes.all, times.all);
+        assert_eq!(st.doc.times.project, times.project);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -718,15 +1184,16 @@ mod tests {
     fn the_studio_shows_a_chosen_time_and_leaves_the_scene_alone() {
         let (mut scene, ..) = scene();
         scene.daytimes.insert("Dusk".into(), changes("[bloom]\nintensity = 3"));
-        let doc = Document::new(scene);
+        let mut doc = Document::new(scene);
         let mut times = Daytimes::default();
-        times.follow(&doc, false);
+        times.follow(&doc);
         assert_eq!(times.over(doc.scene()), doc.scene());
-        times.chosen = Some("Dusk".into());
-        times.follow(&doc, false);
+        doc.times.chosen = Some("Dusk".into());
+        times.follow(&doc);
         assert_eq!(bloom(times.over(doc.scene())).0, 3.0);
         assert_ne!(bloom(doc.scene()).0, 3.0);
-        times.follow(&doc, true);
+        doc.times.chosen = None;
+        times.follow(&doc);
         assert_eq!(times.over(doc.scene()), doc.scene());
     }
 }

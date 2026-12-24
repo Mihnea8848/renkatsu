@@ -46,14 +46,14 @@ fn is_filter(e: &Effect) -> bool {
 /// Edits an object's content in one step of the history; a drag that is
 /// still held stays one step.
 fn edit(ui: &Ui, st: &mut State, id: ObjectId, change: impl FnOnce(&mut Content)) {
-    let Some(mut object) = st.doc.scene().get(id).cloned() else {
+    let Some(mut object) = st.doc.shown(id) else {
         return;
     };
     let before = object.clone();
     change(&mut object.content);
     if object != before {
         let held = ui.input(|i| i.pointer.any_down());
-        st.doc.edit(object, held);
+        st.doc.edit_shown(&before, object, held);
     }
 }
 
@@ -66,46 +66,37 @@ pub(crate) fn own_sun(st: &State) -> [f32; 2] {
         .map_or([0.0, 45.0], |dir| crate::scene::sun_angles(glam::Vec3::from(dir)))
 }
 
-/// The sun's heading in degrees in `rect`, with a button at its end that
-/// gives the map its own sun back while it is `turned` by hand; whether
-/// that button was clicked.
+/// The sun's heading in degrees in `rect`, with a button at `reset`, while
+/// the sun is turned by hand, that gives the map its own back; whether that
+/// button was clicked.
 pub(crate) fn sun_heading(
     ui: &mut Ui,
     k: &Look,
     rect: Rect,
     id: egui::Id,
     angles: &mut [f32; 2],
-    turned: bool,
+    reset: Option<Pos2>,
 ) -> bool {
-    let side = rect.height();
-    let field = Rect::from_min_max(rect.min, Pos2::new(rect.right() - side - 4.0, rect.bottom()));
-    widgets::slider(ui, k, field, id, &mut angles[0], (0.0, 359.0), 0.5, 0);
+    widgets::slider(ui, k, rect, id, &mut angles[0], (0.0, 359.0), 0.5, 0);
     angles[0] = angles[0].rem_euclid(360.0);
-    if !turned {
+    let Some(center) = reset else {
         return false;
-    }
-    let button = Rect::from_min_size(Pos2::new(field.right() + 4.0, rect.top()), Vec2::splat(side));
+    };
+    let button = Rect::from_center_size(center, Vec2::splat(18.0));
     let resp = ui
         .interact(button, id.with("own"), egui::Sense::click())
         .on_hover_text("The map's own sun");
-    let fill = if resp.hovered() { k.t.hover } else { k.t.control };
-    ui.painter().rect_filled(button, k.radius(), fill);
-    widgets::glyph(
-        ui.painter(),
-        k,
-        button.center(),
-        icon::ARROW_COUNTER_CLOCKWISE,
-        14.0,
-        k.t.text,
-    );
+    if resp.hovered() {
+        ui.painter().rect_filled(button, k.radius(), k.t.control);
+    }
+    let color = if resp.hovered() { k.t.text_bright } else { k.t.text_dim };
+    widgets::glyph(ui.painter(), k, center, icon::ARROW_COUNTER_CLOCKWISE, 13.0, color);
     resp.clicked()
 }
 
 /// The sun's elevation over the horizon in degrees in `rect`.
 pub(crate) fn sun_elevation(ui: &mut Ui, k: &Look, rect: Rect, id: egui::Id, angles: &mut [f32; 2]) {
-    let side = rect.height();
-    let field = Rect::from_min_max(rect.min, Pos2::new(rect.right() - side - 4.0, rect.bottom()));
-    widgets::slider(ui, k, field, id, &mut angles[1], (-90.0, 90.0), 0.5, 0);
+    widgets::slider(ui, k, rect, id, &mut angles[1], (-90.0, 90.0), 0.5, 0);
 }
 
 /// Which of the fog's presets its settings are, if any.
@@ -119,7 +110,7 @@ fn fog_preset(st: &State, id: ObjectId) -> Option<usize> {
                 mist,
                 ..
             },
-    }) = st.doc.scene().get(id).map(|o| &o.content)
+    }) = st.doc.shown(id).map(|o| o.content)
     else {
         return None;
     };
@@ -129,9 +120,9 @@ fn fog_preset(st: &State, id: ObjectId) -> Option<usize> {
         (x, y) => x.is_none() && y.is_none(),
     };
     FOG_PRESETS.iter().position(|p| {
-        same(*visibility, p.visibility)
-            && same(*mist, p.mist)
-            && (p.visibility.is_none() || (*color == p.color && near(*height, p.height)))
+        same(visibility, p.visibility)
+            && same(mist, p.mist)
+            && (p.visibility.is_none() || (color == p.color && near(height, p.height)))
     })
 }
 
@@ -158,10 +149,6 @@ fn set_fog_preset(ui: &Ui, st: &mut State, id: ObjectId, preset: usize) {
             *start_distance = 0.0;
         }
     });
-}
-
-fn shown(st: &State, id: Option<ObjectId>) -> bool {
-    id.and_then(|id| st.doc.scene().get(id)).is_some_and(|o| o.visible)
 }
 
 /// The palette's width for the Map mode: a name and a control a row.
@@ -217,7 +204,7 @@ pub fn panel(ui: &mut Ui, k: &Look, st: &mut State, area: Rect) {
         filter_decay,
         sun,
         ..
-    }) = st.doc.scene().get(map).map(|o| o.content.clone())
+    }) = st.doc.shown(map).map(|o| o.content)
     else {
         return;
     };
@@ -277,7 +264,8 @@ pub fn panel(ui: &mut Ui, k: &Look, st: &mut State, area: Rect) {
     let mut angles = sun.unwrap_or_else(|| own_sun(st));
     let before = angles;
     let rect = row(ui, k, area, &mut y, "Sun heading");
-    let reset = sun_heading(ui, k, rect, ui.id().with("sun heading"), &mut angles, sun.is_some());
+    let reset = sun.map(|_| Pos2::new(rect.left() - 14.0, rect.center().y));
+    let reset = sun_heading(ui, k, rect, ui.id().with("sun heading"), &mut angles, reset);
     let rect = row(ui, k, area, &mut y, "Sun elevation");
     sun_elevation(ui, k, rect, ui.id().with("sun elevation"), &mut angles);
     if reset || angles != before {
@@ -331,7 +319,7 @@ pub fn panel(ui: &mut Ui, k: &Look, st: &mut State, area: Rect) {
         let mut names = vec!["Off"];
         names.extend(FOG_PRESETS.iter().map(|p| p.name));
         names.push("Custom");
-        let on = shown(st, Some(fog));
+        let on = st.doc.visible(fog);
         let mut chosen = if on {
             fog_preset(st, fog).map_or(names.len() - 1, |p| p + 1)
         } else {
@@ -341,10 +329,10 @@ pub fn panel(ui: &mut Ui, k: &Look, st: &mut State, area: Rect) {
         widgets::combo(ui, k, rect, ui.id().with("map fog"), &mut chosen, &names);
         if chosen != was {
             if chosen == 0 {
-                st.doc.set_visible(fog, false);
+                st.doc.switch(&[fog], false);
             } else if chosen <= FOG_PRESETS.len() {
                 set_fog_preset(ui, st, fog, chosen - 1);
-                st.doc.set_visible(fog, true);
+                st.doc.switch(&[fog], true);
             }
         }
     }
@@ -354,9 +342,9 @@ pub fn panel(ui: &mut Ui, k: &Look, st: &mut State, area: Rect) {
     ] {
         if let Some(id) = which {
             let rect = row(ui, k, area, &mut y, name);
-            let mut on = shown(st, Some(id));
+            let mut on = st.doc.visible(id);
             widgets::checkbox(ui, k, rect, ui.id().with(name), &mut on, "");
-            st.doc.set_visible(id, on);
+            st.doc.switch(&[id], on);
         }
     }
     let rect = row(ui, k, area, &mut y, "Hide walls");
