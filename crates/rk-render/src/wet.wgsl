@@ -53,8 +53,9 @@ fn down_along(n: vec3<f32>) -> vec3<f32> {
 }
 
 // A film of water: a small bright core in a wide soft glow, on the side that
-// faces the light. Water runs down, which draws the light out that way.
-fn wet_film(n: vec3<f32>, view: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+// faces the light. Water runs down, which draws the light out that way. The
+// higher `tight`, the smaller the core; `glow` is the share of the glow.
+fn wet_film(n: vec3<f32>, view: vec3<f32>, world: vec3<f32>, tight: f32, glow: f32) -> vec3<f32> {
     let down = down_along(n);
     var sum = vec3<f32>(0.0);
     for (var k = 0u; k <= u32(g.lamp_info.x); k++) {
@@ -62,7 +63,7 @@ fn wet_film(n: vec3<f32>, view: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
         let half_way = normalize(light.way + view);
         let near = max(dot(n, normalize(half_way - 0.75 * dot(half_way, down) * down)), 0.0);
         let faces = smoothstep(-0.1, 0.4, dot(n, light.way));
-        sum += light.colour * faces * (0.5 * pow(near, 120.0) + 0.5 * pow(near, 18.0));
+        sum += light.colour * faces * mix(pow(near, tight), pow(near, 18.0), glow);
     }
     return sum;
 }
@@ -81,8 +82,8 @@ fn wet_cloth(i: VsOut, n: vec3<f32>, view: vec3<f32>, colour: vec3<f32>) -> vec3
     let dark = mix(0.62, 0.9, wet_edge(n, view));
     let c = colour * mix(1.0, dark, max(m.wet.x * 0.3, water));
     // Cloth holds water unevenly.
-    let held = mix(0.35, 1.0, smoothstep(0.25, 0.75, wet_noise(i.uv0 * 14.0) * 0.65 + wet_noise(i.uv0 * 45.0) * 0.35));
-    let shine = wet_film(n, view, i.world) * held * 0.16 + wet_edge(n, view) * 0.1;
+    let held = mix(0.6, 1.0, smoothstep(0.25, 0.75, wet_noise(i.uv0 * 14.0) * 0.65 + wet_noise(i.uv0 * 45.0) * 0.35));
+    let shine = wet_film(n, view, i.world, 45.0, 0.3) * held * 0.25 + wet_edge(n, view) * 0.1;
     return c + water * shine;
 }
 
@@ -162,7 +163,7 @@ fn wet_skin(i: VsOut, n: vec3<f32>, view: vec3<f32>, colour: vec3<f32>) -> vec3<
     // Runs down in uneven streaks.
     let held = mix(0.5, 1.0, wet_noise(i.uv0 * select(24.0, 9.0, face)));
     var c = colour * mix(vec3<f32>(1.0), vec3<f32>(0.97, 0.9, 0.87), film);
-    c += film * (wet_film(n, view, i.world) * held * 0.4 + wet_edge(n, view) * 0.12);
+    c += film * (wet_film(n, view, i.world, 120.0, 0.5) * held * 0.4 + wet_edge(n, view) * 0.12);
 
     let scale = select(36.0, 12.0, face);
     let skin = skin_at(i);
