@@ -501,7 +501,7 @@ fn fingerprint(game: &Game) -> u64 {
         .filter(|p| p.starts_with("h/list/") || p.starts_with("adv/scenario/"))
         .collect();
     paths.sort();
-    let mut h = crate::voices::fnv1a64(&format!("v{VERSION}"));
+    let mut h = crate::names::fnv1a64(&format!("v{VERSION}"));
     let mut mix = |s: &str| {
         for b in s.bytes().chain([0]) {
             h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);

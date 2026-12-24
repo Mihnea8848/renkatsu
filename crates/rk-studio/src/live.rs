@@ -5088,7 +5088,7 @@ impl Live {
                 parts: f.parts(),
             })
             .collect();
-        card.wear(game, recipe.outfits_from.as_deref(), &files)?;
+        let unfit = card.wear(game, recipe.outfits_from.as_deref(), &files)?;
         let mut chara = card.build(
             game,
             &rk_chara::import::Options {
@@ -5099,6 +5099,7 @@ impl Live {
                 skirts_on_gpu: true,
             },
         )?;
+        chara.warnings.extend(unfit);
         let (male, outfits, outfit_names) = (card.male(), card.outfits(), card.outfit_names());
         let fk = rk_chara::bone_info::on_character(fk_table(game), &chara.scene, chara.animator, chara.top, !male);
         hand_lists(game);

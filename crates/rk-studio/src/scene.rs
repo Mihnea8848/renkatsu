@@ -341,6 +341,11 @@ pub struct OutfitFile {
     /// Hair accessories stayed in their slots.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_hair: bool,
+    /// The file's hairstyle and makeup were taken too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hair: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub makeup: bool,
 }
 
 fn all_clothes() -> [bool; 9] {
@@ -357,6 +362,8 @@ impl OutfitFile {
             accessories: rk_chara::coordinate_file::Slots::All,
             add: false,
             keep_hair: false,
+            hair: false,
+            makeup: false,
         }
     }
 
@@ -366,6 +373,8 @@ impl OutfitFile {
             accessories: self.accessories.clone(),
             add: self.add,
             keep_hair: self.keep_hair,
+            hair: self.hair,
+            makeup: self.makeup,
         }
     }
 

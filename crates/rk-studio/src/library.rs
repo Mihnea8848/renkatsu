@@ -120,7 +120,7 @@ impl Library {
                 let path = project.resolve(Path::new(&file));
                 let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
                 Outfit {
-                    name: rk_card::CoordinateFile::name_of(&path)
+                    name: rk_chara::import::Outfit::name_of(&path)
                         .ok()
                         .filter(|n| !n.trim().is_empty())
                         .unwrap_or(stem),

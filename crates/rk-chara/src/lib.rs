@@ -52,6 +52,7 @@ pub mod material_editor;
 pub mod more_accessories;
 pub mod more_outfits;
 pub mod motion;
+pub mod names;
 pub mod neck;
 pub mod needed_mods;
 pub mod overlays;

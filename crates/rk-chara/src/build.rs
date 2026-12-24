@@ -2920,7 +2920,7 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
                 accessory_nodes.insert(i, b.scene.name_map(inst.root));
                 worn.push(crate::accessories::Accessory {
                     slot: i,
-                    name: item.name().trim().to_string(),
+                    name: crate::names::english(item.name()).to_owned(),
                     root: inst.root,
                 });
                 b.physics_source(&inst, true, false, !acc.no_shake, crate::physics::Belongs::Accessory);

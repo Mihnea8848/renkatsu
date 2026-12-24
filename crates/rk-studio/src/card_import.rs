@@ -169,7 +169,11 @@ impl Listing {
     /// cards keep their files' names, as the game's extras all carry the
     /// default character's name.
     fn name_all(&mut self) {
-        let names: Vec<rk_card::Result<String>> = self.cards.iter().map(|c| rk_card::Card::name_of(&c.path)).collect();
+        let names: Vec<rk_card::Result<String>> = self
+            .cards
+            .iter()
+            .map(|c| rk_chara::import::Card::name_of(&c.path))
+            .collect();
         let read: Vec<(String, Option<String>)> = self
             .cards
             .iter()
@@ -381,7 +385,7 @@ fn read(place: Place, send: Sender<Message>) {
 /// Sends the name of each card, by its place in `paths`.
 fn name_each(paths: &[PathBuf], send: &Sender<Message>) {
     for (i, path) in paths.iter().enumerate() {
-        let read = rk_card::Card::name_of(path);
+        let read = rk_chara::import::Card::name_of(path);
         let message = match (&read, foreign(&read)) {
             (_, Some(game)) => Message::Foreign(i, game),
             (Ok(name), None) if !name.is_empty() => Message::Name(i, name.clone()),

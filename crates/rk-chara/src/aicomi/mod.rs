@@ -24,6 +24,7 @@ pub mod lists;
 mod look;
 pub mod materials;
 pub mod mods;
+pub mod outfit;
 pub mod profile;
 mod reach;
 pub mod rig;
@@ -101,6 +102,11 @@ pub fn shared_with(project: &[PathBuf]) -> Result<std::sync::Arc<Install>> {
     let install = std::sync::Arc::new(Install::find_with(&project)?);
     *slot = Some(install.clone());
     Ok(install)
+}
+
+/// The shared install when it is open already and nobody is opening it.
+pub fn opened() -> Option<std::sync::Arc<Install>> {
+    SHARED.try_lock().ok()?.clone()
 }
 
 /// The newest archive of each package, the installed one of two alike.

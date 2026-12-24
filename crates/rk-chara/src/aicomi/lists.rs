@@ -222,6 +222,7 @@ pub mod category {
     pub const MT_RAMP: i32 = 432;
     pub const BO_NAIL: i32 = 425;
     pub const AO_NONE: i32 = 120;
+    pub const AO_HAIR: i32 = 121;
 }
 
 #[cfg(test)]
