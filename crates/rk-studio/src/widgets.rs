@@ -148,6 +148,30 @@ pub fn elided_text(p: &Painter, pos: Pos2, text: &str, font: FontId, color: Colo
     rect
 }
 
+/// A path as it fits into `room`: whole, or without folders in its middle,
+/// or without the middle of its file name. Where it ends always shows.
+pub fn short_path(path: &str, room: f32, width: impl Fn(&str) -> f32) -> String {
+    if width(path) <= room {
+        return path.to_owned();
+    }
+    let cuts = path.char_indices().skip(1).filter(|(_, c)| matches!(c, '/' | '\\'));
+    let cuts: Vec<usize> = cuts.map(|(i, _)| i).collect();
+    let start = cuts.first().map_or("", |i| &path[..=*i]);
+    let fewer = cuts.iter().skip(1).map(|i| format!("{start}…{}", &path[*i..]));
+    let file = cuts.last().map(|i| format!("…{}", &path[*i..]));
+    let name: Vec<char> = path[cuts.last().map_or(0, |i| i + 1)..].chars().collect();
+    let cut = (1..name.len()).rev().map(|kept| {
+        let (head, tail) = (kept.div_ceil(2), kept / 2);
+        let [head, tail] = [&name[..head], &name[name.len() - tail..]].map(|part| part.iter().collect::<String>());
+        format!("{head}…{tail}")
+    });
+    fewer
+        .chain(file)
+        .chain(cut)
+        .find(|short| width(short) <= room)
+        .unwrap_or_default()
+}
+
 /// A small button around `at` that takes a value out of a list. Returns
 /// whether it was clicked.
 pub fn take_out(ui: &mut Ui, k: &Look, id: Id, at: Pos2) -> bool {
@@ -1456,6 +1480,21 @@ mod tests {
             let tall = self.k.d.row;
             self.click(row + Vec2::new(0.0, tall / 2.0 + 14.0 + 24.0 * i as f32));
         }
+    }
+
+    #[test]
+    fn a_long_path_keeps_its_start_and_its_end() {
+        let short = |path: &str, room: usize| short_path(path, room as f32, |s| s.chars().count() as f32);
+        assert_eq!(short("/home/her/.config/renkatsu", 40), "/home/her/.config/renkatsu");
+        assert_eq!(short("/home/her/.config/renkatsu", 25), "/home/…/.config/renkatsu");
+        assert_eq!(short("/home/her/.config/renkatsu", 20), "/home/…/renkatsu");
+        assert_eq!(short("C:\\Users\\Her\\Renkatsu", 17), "C:\\…\\Her\\Renkatsu");
+        assert_eq!(
+            short("Scenes/Courtyard at night.rkscene", 28),
+            "…/Courtyard at night.rkscene"
+        );
+        assert_eq!(short("Scenes/Courtyard at night.rkscene", 17), "Courtyar….rkscene");
+        assert_eq!(short("Courtyard", 0), "");
     }
 
     #[test]

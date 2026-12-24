@@ -3828,7 +3828,7 @@ fn hover_why(ui: &mut Ui, rect: Rect, id: Id, why: &str) {
 }
 
 /// `text` as it fits into `room`: whole, or cut short with an ellipsis.
-fn elided(ui: &Ui, text: &str, font: egui::FontId, room: f32) -> String {
+pub(crate) fn elided(ui: &Ui, text: &str, font: egui::FontId, room: f32) -> String {
     if widgets::text_width(ui, text, font.clone()) <= room {
         return text.to_owned();
     }

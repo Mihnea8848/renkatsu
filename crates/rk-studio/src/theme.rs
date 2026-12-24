@@ -148,6 +148,11 @@ impl Theme {
         ]
         .into();
 
+        // What the pointer rests on is explained after this many seconds,
+        // also right after something else was.
+        style.interaction.tooltip_delay = 0.7;
+        style.interaction.tooltip_grace_time = 0.0;
+
         let s = &mut style.spacing;
         s.item_spacing = Vec2::new(6.0, 4.0);
         s.button_padding = Vec2::new(8.0, 4.0);

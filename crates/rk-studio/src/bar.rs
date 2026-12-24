@@ -12,6 +12,7 @@ use egui_phosphor::regular as icon;
 use crate::daytime_menu;
 use crate::hint::{self, Hint, Link};
 use crate::kinds::Kind;
+use crate::properties::elided;
 use crate::scene::{Content, LightKind, MapTime, Object};
 use crate::state::{Command, Look, State};
 use crate::widgets::{self, glyph, label};
@@ -22,6 +23,8 @@ const SIDE: f32 = 8.0;
 /// Between two actions.
 const GAP: f32 = 2.0;
 const SIGN: f32 = 14.0;
+/// The most room a name of the path takes.
+const NAME: f32 = 220.0;
 const CARET: f32 = 10.0;
 
 /// The colour of a light in the bar, for its menu to know its picker.
@@ -64,7 +67,8 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, bar: Rect) {
         SIGN,
         color,
     );
-    text(&mut row, &object.name, k.bold(k.d.text), k.t.text_bright);
+    let name = elided(&row, &object.name, k.bold(k.d.text), NAME);
+    text(&mut row, &name, k.bold(k.d.text), k.t.text_bright);
     let kind = object.content.label();
     if !narrow && kind != object.name {
         row.add_space(6.0);
@@ -113,7 +117,8 @@ pub struct Step<'a> {
 impl Step<'_> {
     pub fn show(&self, ui: &mut Ui, k: &Look) -> Response {
         let p = ui.painter().clone();
-        let [name, side] = [self.name, self.side]
+        let name = elided(ui, self.name, k.font(), NAME);
+        let [name, side] = [&name, self.side]
             .map(|s| (!s.is_empty()).then(|| p.layout_no_wrap(s.to_owned(), k.font(), Color32::PLACEHOLDER)));
         let wide = |g: &Option<std::sync::Arc<egui::Galley>>| g.as_ref().map_or(0.0, |g| g.size().x.ceil() + 6.0);
         let dot = if self.dot { 12.0 } else { 0.0 };

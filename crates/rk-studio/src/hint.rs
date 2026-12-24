@@ -10,7 +10,7 @@ use egui::{Align2, Color32, CursorIcon, Id, Margin, Pos2, Rect, Response, Sense,
 use egui_phosphor::regular as icon;
 
 use crate::state::{Command, Look, State};
-use crate::widgets::{glyph, hair_h};
+use crate::widgets::{glyph, hair_h, short_path, text_width};
 
 const WIDTH: f32 = 296.0;
 const MARGIN: i8 = 12;
@@ -85,14 +85,15 @@ impl Hint {
             .facts
             .iter()
             .map(|fact| {
-                let (color, room) = match fact.link {
-                    Some(_) => (t.select_bright, OPENS),
-                    None => (t.text_bright, 0.0),
+                let room = width - VALUE;
+                let value = match fact.link {
+                    None => p.layout(fact.value.clone(), k.font(), t.text_bright, room),
+                    Some(_) => {
+                        let short = short_path(&fact.value, room - OPENS, |s| text_width(ui, s, k.font()));
+                        p.layout_no_wrap(short, k.font(), t.select_bright)
+                    }
                 };
-                (
-                    fact,
-                    p.layout(fact.value.clone(), k.font(), color, width - VALUE - room),
-                )
+                (fact, value)
             })
             .collect();
         let tall = |value: &egui::Galley| FACT.max(value.size().y + 3.0);
@@ -125,7 +126,8 @@ impl Hint {
             );
             let at = Pos2::new(rect.left() + VALUE, y);
             if let Some(link) = &fact.link {
-                follow_on_click(ui, k, at, &value, ui.id().with(("link", i)), link);
+                let words = Rect::from_min_size(at, value.size());
+                follow_on_click(ui, k, words, ui.id().with(("link", i)), link);
             }
             p.galley(at, value, t.text_bright);
             y = next;
@@ -133,17 +135,15 @@ impl Hint {
     }
 }
 
-/// The symbol after a link whose `words` are drawn at `at`, its underline
+/// The symbol after a link whose words stand in `words`, its underline
 /// while the pointer is on it, and its click.
-fn follow_on_click(ui: &Ui, k: &Look, at: Pos2, words: &egui::Galley, id: Id, link: &Link) {
+fn follow_on_click(ui: &Ui, k: &Look, words: Rect, id: Id, link: &Link) {
     let color = k.t.select_bright;
-    let end = words.rows.last().map_or(0.0, |row| row.rect().right());
-    let words = Rect::from_min_size(at, words.size());
     let all = words.with_max_x(words.right() + OPENS);
     let resp = ui
         .interact(all, id, Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
-    let sign = Pos2::new(at.x + end + 10.0, words.bottom() - k.d.text * 0.7);
+    let sign = Pos2::new(words.right() + 10.0, words.center().y);
     glyph(ui.painter(), k, sign, icon::ARROW_SQUARE_OUT, 13.0, color);
     let lit = ui.ctx().animate_bool_with_time(id.with("lit"), resp.hovered(), 0.12);
     if lit > 0.0 {

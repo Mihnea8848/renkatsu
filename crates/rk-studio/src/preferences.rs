@@ -161,7 +161,8 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize) {
                 let w = 90.0;
                 let field = rect.with_max_x(rect.right() - w - 4.0);
                 let shown = game.as_ref().map_or("None".to_owned(), |d| d.display().to_string());
-                widgets::value_box(ui, k, field, &shown);
+                let short = widgets::short_path(&shown, field.width() - 14.0, |s| widgets::text_width(ui, s, k.font()));
+                widgets::value_box(ui, k, field, &short);
                 let button = Rect::from_min_max(egui::pos2(field.right() + 4.0, rect.top()), rect.max);
                 browse = widgets::action_button(ui, k, button, id.with("browse"), None, "Browse", true).clicked();
             });
