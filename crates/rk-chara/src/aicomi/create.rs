@@ -371,6 +371,7 @@ mod tests {
             srgb,
             repeat: true,
             one_level: false,
+            blocks: None,
         }
     }
 

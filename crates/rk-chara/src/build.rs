@@ -485,6 +485,7 @@ pub(crate) fn filter_table(game: &Game, bundle: &str, name: &str) -> Option<Arc<
         srgb: false,
         repeat: false,
         one_level: false,
+        blocks: None,
     }))
 }
 
@@ -3590,6 +3591,7 @@ mod tests {
             srgb: false,
             repeat: true,
             one_level: false,
+            blocks: None,
         });
         let mut m = crate::scene::MaterialInst::default();
         m.tex_st.insert("_NormalMapDetail".into(), [2.0, 3.0, 0.5, 0.25]);

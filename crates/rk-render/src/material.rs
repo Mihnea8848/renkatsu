@@ -962,6 +962,7 @@ mod tests {
                 srgb: false,
                 repeat,
                 one_level: false,
+                blocks: None,
             }),
             scale: [scale, scale],
             offset: [0.5, 0.25],
@@ -1030,6 +1031,7 @@ mod tests {
                 srgb: false,
                 repeat,
                 one_level: false,
+                blocks: None,
             }),
             scale: [scale, scale],
             offset: [0.5, 0.25],
@@ -1149,6 +1151,7 @@ mod tests {
                 srgb,
                 repeat: false,
                 one_level: false,
+                blocks: None,
             })
         };
         let slot = |srgb| rk_chara::TexSlot {
@@ -1325,6 +1328,7 @@ mod tests {
                 srgb: false,
                 repeat: false,
                 one_level: false,
+                blocks: None,
             }),
             scale: [scale, scale],
             offset: [0.5, 0.25],
@@ -1427,6 +1431,7 @@ mod tests {
                 srgb: false,
                 repeat: true,
                 one_level: false,
+                blocks: None,
             }),
             scale: [scale, scale],
             offset: [0.5, 0.0],
@@ -1503,6 +1508,7 @@ mod tests {
                 srgb: false,
                 repeat: false,
                 one_level: false,
+                blocks: None,
             }),
             scale: [scale, scale],
             offset: [0.5, 0.25],

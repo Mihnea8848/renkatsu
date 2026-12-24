@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result};
 use rk_card::Card;
-use rk_chara::BuildOptions;
+use rk_chara::{BuildOptions, DrawMesh};
 use rk_render::shadow::ShadowSettings;
 use rk_render::{bounds, save_png, Camera, Environment, Pipeline, Renderer, StudioEffects};
 use rk_vfs::Game;
@@ -599,12 +599,7 @@ pub fn render(a: Args) -> Result<()> {
         for other in &others {
             draws.extend(other.scene.pose());
         }
-        let t = renderer.time_frame(&draws, &camera, &env, a.width, a.height, background, times)?;
-        let t = t.ok_or_else(|| anyhow::anyhow!("this graphics card has no clocks to measure with"))?;
-        println!(
-            "drawing a frame of {} x {} with {}: {:.3} ms on the GPU (posing {:.3}, shadows {:.3}, picture {:.3}, effects {:.3}), {:.3} ms on the CPU",
-            a.width, a.height, a.crowd, t.gpu, t.pose, t.shadows, t.picture, t.effects, t.cpu
-        );
+        time_frames(&a, &mut renderer, &draws, &camera, &env, background, times)?;
     }
     let e = chara.material_edits;
     if e != Default::default() {
@@ -616,6 +611,25 @@ pub fn render(a: Args) -> Result<()> {
     for w in &chara.warnings {
         println!("  warning: {w}");
     }
+    Ok(())
+}
+
+/// Prints what drawing a frame of `draws` costs, over `times` frames.
+pub fn time_frames(
+    a: &Args,
+    renderer: &mut Renderer,
+    draws: &[DrawMesh],
+    camera: &Camera,
+    env: &Environment,
+    background: [f64; 4],
+    times: u32,
+) -> Result<()> {
+    let t = renderer.time_frame(draws, camera, env, a.width, a.height, background, times)?;
+    let t = t.ok_or_else(|| anyhow::anyhow!("this graphics card has no clocks to measure with"))?;
+    println!(
+        "drawing a frame of {} x {} with {}: {:.3} ms on the GPU (posing {:.3}, shadows {:.3}, picture {:.3}, effects {:.3}), {:.3} ms on the CPU",
+        a.width, a.height, a.crowd, t.gpu, t.pose, t.shadows, t.picture, t.effects, t.cpu
+    );
     Ok(())
 }
 

@@ -858,6 +858,21 @@ pub struct StreamRef {
     pub size: u64,
 }
 
+/// Compressed 4 by 4 pixel blocks that graphics cards draw from as they are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockFormat {
+    Bc1,
+    Bc3,
+    Bc7,
+}
+
+/// A texture as stored, one entry a mip level.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Blocks {
+    pub format: BlockFormat,
+    pub levels: Vec<Vec<u8>>,
+}
+
 impl StreamRef {
     fn read(o: &UObject) -> Option<Self> {
         let s = o.get("m_StreamData").and_then(UValue::as_object)?;
@@ -894,6 +909,29 @@ impl Texture2D {
             data: o.bytes("image data").unwrap_or_default().to_vec(),
             stream,
         })
+    }
+
+    /// The blocks in the pixel data `raw`; `None` for a texture stored
+    /// another way or of a size cards do not take.
+    pub fn blocks(&self, raw: &[u8]) -> Option<Blocks> {
+        let (format, bytes) = match self.format {
+            10 => (BlockFormat::Bc1, 8),
+            12 => (BlockFormat::Bc3, 16),
+            25 => (BlockFormat::Bc7, 16),
+            _ => return None,
+        };
+        let mut levels = Vec::new();
+        let mut rest = raw;
+        for level in 0..self.mip_count.max(1) {
+            let side = |full: u32| (full >> level).max(1).div_ceil(4) as usize;
+            let Some((data, after)) = rest.split_at_checked(side(self.width) * side(self.height) * bytes) else {
+                break;
+            };
+            levels.push(data.to_vec());
+            rest = after;
+        }
+        let fits = self.width.is_multiple_of(4) && self.height.is_multiple_of(4);
+        (fits && !levels.is_empty()).then_some(Blocks { format, levels })
     }
 
     /// Decodes the top mip level to RGBA8, rows bottom-up as stored.
@@ -1030,6 +1068,38 @@ mod tests {
         assert_eq!(keywords(&obj(vec![])), "");
     }
 
+    fn texture(width: u32, height: u32, format: i32, mip_count: u32) -> Texture2D {
+        Texture2D {
+            name: String::new(),
+            width,
+            height,
+            format,
+            mip_count,
+            color_space: 0,
+            wrap_mode: 0,
+            filter_mode: 0,
+            lightmap_format: 0,
+            data: Vec::new(),
+            stream: None,
+        }
+    }
+
+    #[test]
+    fn blocks_are_kept_level_by_level() {
+        let raw: Vec<u8> = (0..=255).collect();
+        // 8 by 4, 4 by 2, 2 by 1 and 1 by 1 pixels: 2, 1, 1 and 1 blocks.
+        let blocks = texture(8, 4, 25, 4).blocks(&raw).unwrap();
+        assert_eq!(blocks.format, BlockFormat::Bc7);
+        let sizes: Vec<usize> = blocks.levels.iter().map(Vec::len).collect();
+        assert_eq!(sizes, [32, 16, 16, 16]);
+        assert_eq!(blocks.levels.concat(), raw[..80]);
+        // A file cut short keeps the levels it has.
+        assert_eq!(texture(8, 4, 10, 4).blocks(&raw[..24]).unwrap().levels.len(), 2);
+        assert_eq!(texture(8, 4, 10, 4).blocks(&raw[..8]), None);
+        assert_eq!(texture(6, 4, 10, 1).blocks(&raw), None);
+        assert_eq!(texture(8, 4, 4, 1).blocks(&raw), None);
+    }
+
     #[test]
     fn bands_decode_as_the_whole_picture() {
         let (w, h) = (130, 150);
@@ -1049,19 +1119,7 @@ mod tests {
             (27, texture2ddecoder::decode_bc5),
         ];
         for (format, whole) in formats {
-            let tex = Texture2D {
-                name: String::new(),
-                width: w as u32,
-                height: h as u32,
-                format,
-                mip_count: 1,
-                color_space: 0,
-                wrap_mode: 0,
-                filter_mode: 0,
-                lightmap_format: 0,
-                data: Vec::new(),
-                stream: None,
-            };
+            let tex = texture(w as u32, h as u32, format, 1);
             let mut want = vec![0u32; w * h];
             whole(&data, w, h, &mut want).unwrap();
             let want: Vec<u8> = want

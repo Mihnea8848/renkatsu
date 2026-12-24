@@ -82,12 +82,13 @@ mod words;
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 use design::{Design, Overlays, TitleBar};
-use eframe::egui_wgpu::wgpu;
+use eframe::egui_wgpu::{self, wgpu};
 use egui_dock::{DockArea, DockState};
 use panels::Panel;
 use project::Project;
 use state::{Command, Look, Playback, Rail, State};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Bottom {
@@ -2053,6 +2054,24 @@ pub fn main() -> Result<()> {
     result
 }
 
+/// What a window that shows a scene asks of the graphics card.
+fn set_up_graphics(options: &mut egui_wgpu::WgpuConfiguration, settings: &settings::Settings) {
+    options.surface.present_mode = if settings.frame_rate.vsync() {
+        wgpu::PresentMode::AutoVsync
+    } else {
+        wgpu::PresentMode::AutoNoVsync
+    };
+    if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup {
+        let usual = setup.device_descriptor.clone();
+        setup.device_descriptor = Arc::new(move |adapter| {
+            let mut device = usual(adapter);
+            // Without it every picture takes four to eight times the memory.
+            device.required_features |= adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC;
+            device
+        });
+    }
+}
+
 fn run() -> Result<()> {
     let cli = Cli::parse();
     let settings = settings::Settings::load();
@@ -2082,11 +2101,7 @@ fn run() -> Result<()> {
     if let [x, y] = cli.at[..] {
         options.viewport = options.viewport.with_position([x, y]).with_active(false);
     }
-    options.wgpu_options.surface.present_mode = if settings.frame_rate.vsync() {
-        wgpu::PresentMode::AutoVsync
-    } else {
-        wgpu::PresentMode::AutoNoVsync
-    };
+    set_up_graphics(&mut options.wgpu_options, &settings);
     let mut error = None;
     eframe::run_native(
         "Renkatsu Studio",

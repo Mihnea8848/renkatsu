@@ -321,6 +321,7 @@ mod tests {
                 srgb: true,
                 repeat: true,
                 one_level: false,
+                blocks: None,
             })
         };
         let mut saved = HashMap::new();

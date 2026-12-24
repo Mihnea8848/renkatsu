@@ -57,16 +57,22 @@ impl<'a> Loader<'a> {
         if let Some(i) = self.images.get(&obj.key()) {
             return i.clone();
         }
-        let img = match self.game.assets.texture(obj) {
-            Ok((tex, rgba)) => Some(Arc::new(Image {
+        let assets = &self.game.assets;
+        let read = || {
+            let (tex, raw) = assets.texture_raw(obj)?;
+            Ok(Image {
+                rgba: tex.decode_rgba8(&raw)?,
+                blocks: tex.blocks(&raw),
                 name: tex.name,
                 width: tex.width,
                 height: tex.height,
-                rgba,
                 srgb: tex.color_space == 1,
                 repeat: tex.wrap_mode == 0,
                 one_level: tex.mip_count <= 1,
-            })),
+            })
+        };
+        let img = match assets.shared(obj, read) {
+            Ok(image) => Some(image),
             Err(e) => {
                 self.warn(format!("texture {}: {e:#}", obj.name()));
                 None

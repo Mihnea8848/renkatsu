@@ -10,9 +10,10 @@ use parking_lot::Mutex;
 use rk_unityfs::objects::{AudioClip, Mesh, Texture2D};
 use rk_unityfs::objects::{ShaderPass, ShaderProp};
 use rk_unityfs::{class, Bundle, ObjectInfo, PPtr, SerializedFile, UObject, UValue};
+use std::any::Any;
 use std::collections::HashMap;
 use std::io::Read;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 
 pub struct AssetFile {
     pub cab: String,
@@ -84,6 +85,13 @@ impl ObjRef {
     }
 }
 
+/// The file is kept so that its address, part of the key, is not given to
+/// another.
+struct Shared {
+    _file: Weak<AssetFile>,
+    made: Weak<dyn Any + Send + Sync>,
+}
+
 /// Virtual path plus the mod it comes from (`None` for the game).
 type BundleKey = (String, Option<u32>);
 
@@ -91,6 +99,8 @@ pub struct Assets {
     pub index: Arc<Index>,
     loaded: Mutex<HashMap<BundleKey, Arc<LoadedBundle>>>,
     by_cab: Mutex<HashMap<String, Arc<AssetFile>>>,
+    /// What characters made of an object and still use, for the others.
+    shared: Mutex<HashMap<(usize, i64), Shared>>,
     /// MaterialEditor shaders looked up so far, by name.
     me_shaders: Mutex<HashMap<String, Option<MeShaderInfo>>>,
     /// Shaders in MaterialEditor's own embedded bundles, read once.
@@ -206,6 +216,7 @@ impl Assets {
             index,
             loaded: Default::default(),
             by_cab: Default::default(),
+            shared: Default::default(),
             me_shaders: Default::default(),
             me_builtin: Default::default(),
             uncensors: Default::default(),
@@ -380,6 +391,28 @@ impl Assets {
         Ok(Mesh::read_streamed(&mesh, Some(&vertices))?)
     }
 
+    /// What `make` makes of an object, made once for everyone who uses it at
+    /// the same time.
+    pub fn shared<T: Any + Send + Sync>(&self, obj: &ObjRef, make: impl FnOnce() -> Result<T>) -> Result<Arc<T>> {
+        let find = |shared: &HashMap<(usize, i64), Shared>| shared.get(&obj.key())?.made.upgrade()?.downcast().ok();
+        if let Some(found) = find(&self.shared.lock()) {
+            return Ok(found);
+        }
+        let made = Arc::new(make()?);
+        let mut shared = self.shared.lock();
+        if let Some(found) = find(&shared) {
+            return Ok(found);
+        }
+        shared.retain(|_, s| s.made.strong_count() > 0);
+        let any: Arc<dyn Any + Send + Sync> = made.clone();
+        let entry = Shared {
+            _file: Arc::downgrade(&obj.file),
+            made: Arc::downgrade(&any),
+        };
+        shared.insert(obj.key(), entry);
+        Ok(made)
+    }
+
     /// Reads a Texture2D and its pixel data as stored, every mip level
     /// after the other, without decoding it.
     pub fn texture_raw(&self, obj: &ObjRef) -> Result<(Texture2D, Vec<u8>)> {
@@ -478,19 +511,8 @@ impl Assets {
 
     /// Reads a Texture2D and decodes it to RGBA8 (rows bottom-up).
     pub fn texture(&self, obj: &ObjRef) -> Result<(Texture2D, Vec<u8>)> {
-        let tex = Texture2D::read(&obj.read()?)?;
-        let pixels = match &tex.stream {
-            None => tex.decode_rgba8(&tex.data)?,
-            Some(s) => {
-                let node = obj
-                    .file
-                    .container
-                    .node(s.file_name())
-                    .ok_or_else(|| anyhow!("texture {}: stream {} not in bundle", tex.name, s.path))?;
-                let raw = obj.file.container.read_range(node.offset + s.offset, s.size)?;
-                tex.decode_rgba8(&raw)?
-            }
-        };
+        let (tex, raw) = self.texture_raw(obj)?;
+        let pixels = tex.decode_rgba8(&raw)?;
         Ok((tex, pixels))
     }
 

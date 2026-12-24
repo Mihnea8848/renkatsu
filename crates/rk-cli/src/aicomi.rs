@@ -488,6 +488,9 @@ pub fn render(a: &crate::render::Args) -> Result<()> {
         save_png(&path, a.width, a.height, &pixels)?;
     }
     println!("{}: {} meshes -> {}", a.card.display(), draws.len(), a.out.display());
+    if let Some(times) = a.frame_time {
+        crate::render::time_frames(a, &mut renderer, &draws, &camera, &env, background, times)?;
+    }
     Ok(())
 }
 
