@@ -3,10 +3,10 @@
 
 //! The Project Settings window under Edit: how the open project plays as
 //! a game, kept in its project file and saved as soon as it changes. The
-//! user's own settings are in Preferences.
+//! user's own settings are in Editor Preferences.
 
 use crate::project::{GameSettings, Project};
-use crate::properties::row;
+use crate::properties::{found, row, searching};
 use crate::state::{Look, State};
 use crate::widgets::{self, glyph, hair_h, hair_v, Marker};
 use egui::{Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
@@ -21,9 +21,11 @@ const PAGES: [(&str, &str); 5] = [
     ("Import", icon::DOWNLOAD_SIMPLE),
 ];
 
-/// The page list's width, and the body's height, the same on every page.
-const LIST: f32 = 176.0;
-const HEIGHT: f32 = 440.0;
+/// The body's width, the page list's part of it, and what a settings
+/// window leaves free above and below itself.
+const WIDTH: f32 = 860.0;
+const LIST: f32 = 200.0;
+const FREE: f32 = 170.0;
 /// The window's margins, as `widgets::modal_window` sets them.
 const MARGIN: Vec2 = Vec2::new(18.0, 14.0);
 
@@ -32,12 +34,11 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
         st.project_settings_open = false;
         return;
     }
-    let mut open = true;
     let before = st.project.file.clone();
     let scenes = st.project.scenes();
     let mut chosen = st.project_settings_page;
-    widgets::modal_window(ctx, k, "Project Settings", 640.0, &mut open, |ui| {
-        paged(ui, k, &PAGES, &mut chosen, |ui, i| page(ui, k, st, i, &scenes));
+    let open = settings_window(ctx, k, "Project Settings", &PAGES, &mut chosen, |ui, i| {
+        page(ui, k, st, i, &scenes);
     });
     st.project_settings_page = chosen;
     st.project_settings_open = open;
@@ -186,6 +187,9 @@ fn text_row(ui: &mut Ui, k: &Look, id: egui::Id, name: &str, value: &mut String)
 /// A row of a settings page, with room above and below it and a line
 /// under it.
 pub(crate) fn ruled(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, add: impl FnOnce(&mut Ui, Rect)) {
+    if !found(ui, name) {
+        return;
+    }
     ui.add_space(4.0);
     row(ui, k, name, off, add);
     ui.add_space(4.0);
@@ -230,18 +234,42 @@ fn scene_field(
     });
 }
 
-/// A settings window's body: its pages listed at the left on the darker
-/// well, with their icons, and the chosen page's title and rows, drawn by
-/// `body`, at the right. The body keeps one height on every page.
-pub(crate) fn paged(
+/// A settings window over the editor, as tall as the editor allows: its
+/// pages listed at the left on the darker well, and at the right a search
+/// over the chosen page, whose rows `body` draws. A search shows the rows
+/// it finds on every page. Returns whether the window stays open.
+pub(crate) fn settings_window(
+    ctx: &egui::Context,
+    k: &Look,
+    title: &str,
+    pages: &[(&str, &str)],
+    chosen: &mut usize,
+    body: impl FnMut(&mut Ui, usize),
+) -> bool {
+    let id = egui::Id::new((title, "search"));
+    let mut search = ctx.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
+    let mut open = true;
+    widgets::modal_window(ctx, k, title, WIDTH, &mut open, |ui| {
+        paged(ui, k, pages, chosen, &mut search, body);
+    });
+    if !open {
+        search.clear();
+    }
+    ctx.data_mut(|d| d.insert_temp(id, search));
+    open
+}
+
+fn paged(
     ui: &mut Ui,
     k: &Look,
     pages: &[(&str, &str)],
     chosen: &mut usize,
-    body: impl FnOnce(&mut Ui, usize),
+    search: &mut String,
+    mut body: impl FnMut(&mut Ui, usize),
 ) {
     let t = &k.t;
-    let (area, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), HEIGHT), Sense::hover());
+    let height = (ui.ctx().content_rect().height() - FREE).max(240.0);
+    let (area, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
     // The list reaches the window's edges, below its title.
     let list = Rect::from_min_max(
         area.min - MARGIN,
@@ -257,7 +285,7 @@ pub(crate) fn paged(
             Vec2::new(list.width() - 16.0, tall),
         );
         let resp = ui.interact(item, ui.id().with(("page", i)), Sense::click());
-        let on = *chosen == i;
+        let on = *chosen == i && search.is_empty();
         let p = ui.painter();
         if on {
             p.rect_filled(item, k.radius(), t.select);
@@ -270,6 +298,7 @@ pub(crate) fn paged(
         widgets::label(p, k, Pos2::new(item.left() + 32.0, item.center().y), title, color);
         if resp.clicked() {
             *chosen = i;
+            search.clear();
         }
     }
     let shown = (*chosen).min(pages.len() - 1);
@@ -277,25 +306,105 @@ pub(crate) fn paged(
     let mut page_ui = ui.new_child(UiBuilder::new().max_rect(right));
     let ui = &mut page_ui;
     ui.spacing_mut().item_spacing.y = 0.0;
-    // The page's title, its icon before it, over the first line.
-    let (head, _) = ui.allocate_exact_size(Vec2::new(right.width(), k.d.row + 10.0), Sense::hover());
-    let (title, sign) = pages[shown];
+    widgets::search(ui, k, search, "Search", right.width());
+    ui.add_space(8.0);
+    let query = search.trim();
+    egui::ScrollArea::vertical()
+        .id_salt((shown, query.is_empty()))
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            if query.is_empty() {
+                page_head(ui, k, pages[shown]);
+                searching(ui, "", "", |ui| body(ui, shown));
+                return;
+            }
+            let mut any = false;
+            for (i, page) in pages.iter().enumerate() {
+                // Whether a page has rows is known once they are drawn, so
+                // its title goes by the frame before.
+                let id = ui.id().with(("page found", i));
+                let had = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+                if had {
+                    page_head(ui, k, *page);
+                }
+                let has = searching(ui, query, page.0, |ui| body(ui, i)) > 0;
+                if had {
+                    ui.add_space(12.0);
+                }
+                if has != had {
+                    ui.data_mut(|d| d.insert_temp(id, has));
+                    ui.ctx().request_repaint();
+                }
+                any |= has;
+            }
+            if !any {
+                let at = ui.cursor().min + Vec2::new(8.0, k.d.row / 2.0);
+                widgets::label(ui.painter(), k, at, "No matches", t.text_dim);
+            }
+        });
+}
+
+/// A page's title, its icon before it, over a line.
+fn page_head(ui: &mut Ui, k: &Look, (title, sign): (&str, &str)) {
+    let (head, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), k.d.row + 10.0), Sense::hover());
+    let p = ui.painter();
     glyph(
-        ui.painter(),
+        p,
         k,
         Pos2::new(head.left() + 8.0, head.center().y),
         sign,
         16.0,
-        t.text_bright,
+        k.t.text_bright,
     );
-    ui.painter().text(
+    p.text(
         Pos2::new(head.left() + 24.0, head.center().y),
         egui::Align2::LEFT_CENTER,
         title,
         k.bold(k.d.text + 2.0),
-        t.text_bright,
+        k.t.text_bright,
     );
     ui.add_space(6.0);
-    hair_h(ui.painter(), right.left(), right.right(), ui.cursor().top(), t.line);
-    body(ui, shown);
+    hair_h(ui.painter(), head.left(), head.right(), ui.cursor().top(), k.t.line);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn look() -> Look {
+        Look {
+            t: crate::theme::THEME,
+            d: crate::design::Design::D.spec(),
+        }
+    }
+
+    /// The names of the rows a settings window shows for `search`.
+    fn rows(search: &str) -> Vec<&'static str> {
+        const ROWS: [&[&str]; 2] = [&["Version", "Save folder"], &["Size", "Full screen"]];
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(("Test", "search")), search.to_owned()));
+        let mut shown = Vec::new();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let pages = [("Game", icon::X), ("Window", icon::X)];
+            let ctx = ui.ctx().clone();
+            shown.clear();
+            settings_window(&ctx, &look(), "Test", &pages, &mut 0, |ui, i| {
+                for name in ROWS[i] {
+                    ruled(ui, &look(), name, None, |_, _| shown.push(*name));
+                }
+            });
+        });
+        out.textures_delta.clear();
+        shown
+    }
+
+    #[test]
+    fn a_search_finds_settings_on_every_page() {
+        assert_eq!(rows(""), ["Version", "Save folder"]);
+        assert_eq!(rows("s"), ["Version", "Save folder", "Size", "Full screen"]);
+        assert_eq!(rows("FULL "), ["Full screen"]);
+        assert_eq!(rows("window"), ["Size", "Full screen"], "a page's title finds its rows");
+        assert!(rows("nothing").is_empty());
+    }
 }

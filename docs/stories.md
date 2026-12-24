@@ -56,7 +56,7 @@ run code on your computer.
 ## The Story panel
 
 The panel sits beside the viewport or takes its place; a button in its
-toolbar switches. Edit, Preferences, Script Editor changes the colours and
+toolbar switches. Edit, Editor Preferences, Script Editor changes the colours and
 the text size.
 
 - **Suggestions** show while you type, with an explanation. Ctrl+Space

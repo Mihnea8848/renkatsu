@@ -743,7 +743,7 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
             st.project_settings_open = true;
             ui.close();
         }
-        if item(ui, "Preferences", &st.keys.text(Action::Preferences)).clicked() {
+        if item(ui, "Editor Preferences", &st.keys.text(Action::Preferences)).clicked() {
             st.preferences_open = true;
             ui.close();
         }
@@ -846,7 +846,7 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
 /// Help, Check for updates: asks again, and says what is known now.
 fn check_updates(st: &mut State) {
     if !st.settings.check_updates {
-        st.log.info("Update checks are off in Preferences");
+        st.log.info("Update checks are off in Editor Preferences");
         return;
     }
     st.fetch_feed();

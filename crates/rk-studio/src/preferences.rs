@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! The Preferences window under Edit: the user's own settings, saved as
+//! The Editor Preferences window under Edit: the user's own settings, saved as
 //! soon as they change.
 
 use crate::editor::{ScriptColors, SIZES};
-use crate::project_settings::{paged, ruled};
+use crate::project_settings::{ruled, settings_window};
 use crate::settings::{FrameRate, Runs, Simulation};
 use crate::state::{Look, State};
 use crate::widgets::{self, Marker};
@@ -26,11 +26,10 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
     if !st.preferences_open {
         return;
     }
-    let mut open = true;
     let before = st.settings.clone();
     let mut chosen = st.preferences_page;
-    widgets::modal_window(ctx, k, "Preferences", 640.0, &mut open, |ui| {
-        paged(ui, k, &PAGES, &mut chosen, |ui, i| page(ui, k, st, i));
+    let open = settings_window(ctx, k, "Editor Preferences", &PAGES, &mut chosen, |ui, i| {
+        page(ui, k, st, i);
     });
     st.preferences_page = chosen;
     let asks = |s: &crate::settings::Settings| (s.check_updates, s.show_news);

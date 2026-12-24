@@ -282,7 +282,7 @@ bin folder (`~/.cargo/bin`).
 ## Configuration
 
 Renkatsu Studio asks for your Koikatsu folder in the project selector
-("Add Koikatsu folder"), and Edit, Preferences can change it. It is saved
+("Add Koikatsu folder"), and Edit, Editor Preferences can change it. It is saved
 in `renkatsu.toml` in your configuration folder (`~/.config/renkatsu` on
 Linux, `%APPDATA%\Renkatsu` on Windows), where the `rk` tools find it too:
 

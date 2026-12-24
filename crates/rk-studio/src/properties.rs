@@ -4258,6 +4258,34 @@ fn searched(ui: &Ui) -> String {
     ui.data(|d| d.get_temp::<String>(Id::new(SEARCH))).unwrap_or_default()
 }
 
+/// Draws `add` as if the search box held `query` and the rows were in the
+/// section `title`, and returns how many of them it showed. For the
+/// settings windows, whose search is not the one of Properties.
+pub(crate) fn searching(ui: &mut Ui, query: &str, title: &str, add: impl FnOnce(&mut Ui)) -> usize {
+    let ids = [Id::new(SEARCH), Id::new(SECTION_TITLE)];
+    let rows = Id::new(ROWS_SHOWN);
+    let own = [query, title].map(str::to_lowercase);
+    let (before, shown) = ui.data_mut(|d| {
+        let before = ids.map(|id| d.get_temp::<String>(id).unwrap_or_default());
+        for (id, text) in ids.into_iter().zip(own) {
+            d.insert_temp(id, text);
+        }
+        (before, d.get_temp::<usize>(rows).unwrap_or(0))
+    });
+    add(ui);
+    ui.data_mut(|d| {
+        for (id, text) in ids.into_iter().zip(before) {
+            d.insert_temp(id, text);
+        }
+        d.get_temp::<usize>(rows).unwrap_or(0) - shown
+    })
+}
+
+/// Whether the search leaves a row named `name`.
+pub(crate) fn found(ui: &Ui, name: &str) -> bool {
+    matches(ui, name, &searched(ui))
+}
+
 /// How many rows this frame's panel has shown, for a search that finds
 /// none to say so.
 const ROWS_SHOWN: &str = "property rows shown";
