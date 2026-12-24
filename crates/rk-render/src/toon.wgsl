@@ -248,6 +248,8 @@ fn has(flag: u32) -> bool {
 override ALPHA_TO_COVERAGE: bool = false;
 // The outline of cloth the solver in `drape.wgsl` moves.
 override SOLVED_CLOTH: bool = false;
+// The material has sweat or water on it. Dry ones keep a program without.
+override WET: bool = false;
 // The samples the alpha tests of this pixel keep.
 var<private> coverage: u32 = 0xffffffffu;
 
@@ -318,7 +320,7 @@ fn painted_shadow(open: f32) -> f32 {
         arp.painted = clamp(1.0 - open, 0.0, 1.0);
         return 1.0;
     }
-    if (m.wet.z != 0.0) {
+    if (WET) {
         arp.painted = clamp(1.0 - open, 0.0, 1.0);
     }
     return open;
@@ -333,7 +335,7 @@ fn wants_rim(strength: f32) {
 
 // A mapped normal, turned to the viewer on inside faces when `turned`.
 fn mapped_normal(i: VsOut, n: vec3<f32>, turned: bool) -> vec3<f32> {
-    if (ARP || m.wet.z != 0.0) {
+    if (ARP || WET) {
         let up = normalize(i.normal);
         arp.n = select(n, n - 2.0 * dot(n, up) * up, turned);
     }
@@ -2097,7 +2099,7 @@ fn forward(i: VsOut, front: bool) -> vec4<f32> {
         return ac_forward(i, front);
     }
     let c = surface_color(i, front);
-    if (m.wet.z != 0.0) {
+    if (WET) {
         return vec4<f32>(wet_surface(i, c.rgb), c.a);
     }
     return c;

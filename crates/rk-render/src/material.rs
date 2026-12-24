@@ -200,7 +200,7 @@ pub struct MaterialUniform {
     /// The rows of the draw's world-to-object matrix (the inverse of
     /// `unity_ObjectToWorld`), set per draw for skin.
     pub object: [[f32; 4]; 3],
-    /// Sweat, water and the kind of surface (wet.wgsl), set per draw.
+    /// Sweat, water and the kind of surface (wet.wgsl).
     pub wet: [f32; 4],
 }
 
@@ -386,6 +386,12 @@ impl MaterialDesc {
     pub fn new(mat: Option<&MaterialInst>) -> Self {
         let empty = MaterialInst::default();
         let mat = mat.unwrap_or(&empty);
+        let mut desc = Self::dry(mat);
+        desc.uniform.wet = crate::aicomi::wet(mat, &desc.uniform);
+        desc
+    }
+
+    fn dry(mat: &MaterialInst) -> Self {
         if let Some(x) = crate::xukmi::shader(&mat.shader) {
             return crate::xukmi::desc(mat, x);
         }

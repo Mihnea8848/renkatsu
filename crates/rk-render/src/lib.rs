@@ -814,6 +814,8 @@ struct PipelineKey {
     mark: Shown,
     /// The outline of cloth that the solver in `drape` moves.
     solved: bool,
+    /// A Koikatsu material with sweat or water on it.
+    wet: bool,
 }
 
 /// How a pass tells where a mesh shows in the finished picture.
@@ -890,6 +892,7 @@ impl PipelineKey {
             arp: 0,
             mirrored: false,
             mark: Shown::No,
+            wet: desc.uniform.wet != [0.0; 4],
         }
     }
 
@@ -909,6 +912,7 @@ impl PipelineKey {
             arp: 0,
             mirrored: false,
             mark: Shown::No,
+            wet: false,
         }
     }
 
@@ -938,6 +942,7 @@ impl PipelineKey {
             arp: 0,
             mirrored: false,
             mark: Shown::No,
+            wet: desc.uniform.wet != [0.0; 4],
         }
     }
 }
@@ -945,20 +950,19 @@ impl PipelineKey {
 impl PipelineKey {
     /// The vertex and fragment programs of `toon.wgsl` the pipeline runs,
     /// and the values of the shader's overridable constants.
-    fn entry_points(&self) -> (&'static str, &'static str, &'static [(&'static str, f64)]) {
-        const COVERED: &[(&str, f64)] = &[("ALPHA_TO_COVERAGE", 1.0)];
-        const SOLVED: &[(&str, f64)] = &[("SOLVED_CLOTH", 1.0)];
-        const BOTH: &[(&str, f64)] = &[("ALPHA_TO_COVERAGE", 1.0), ("SOLVED_CLOTH", 1.0)];
-        match (self.outline, self.covered) {
-            (true, false) => ("vs_outline", "fs_outline", if self.solved { SOLVED } else { &[] }),
-            (true, true) => (
-                "vs_outline",
-                "fs_outline_covered",
-                if self.solved { BOTH } else { COVERED },
-            ),
-            (false, false) => ("vs_main", "fs_main", &[]),
-            (false, true) => ("vs_main", "fs_main_covered", COVERED),
-        }
+    fn entry_points(&self) -> (&'static str, &'static str, [(&'static str, f64); 3]) {
+        let (vertex, fragment) = match (self.outline, self.covered) {
+            (true, false) => ("vs_outline", "fs_outline"),
+            (true, true) => ("vs_outline", "fs_outline_covered"),
+            (false, false) => ("vs_main", "fs_main"),
+            (false, true) => ("vs_main", "fs_main_covered"),
+        };
+        let constants = [
+            ("ALPHA_TO_COVERAGE", self.covered),
+            ("SOLVED_CLOTH", self.outline && self.solved),
+            ("WET", self.wet),
+        ];
+        (vertex, fragment, constants.map(|(name, on)| (name, f64::from(on))))
     }
 }
 
@@ -1941,7 +1945,6 @@ impl Renderer {
                 }
                 let mut desc = MaterialDesc::new(d.renderer.materials.get(mi));
                 let arp = env.lights(d.renderer.materials.get(mi), &desc);
-                desc.uniform.wet = aicomi::wet(d.renderer.materials.get(mi), &desc.uniform);
                 desc.uniform.info[3] = shadow::receives(d.renderer.receive_shadows, desc.queue) as u32;
                 // The censor reads where the object itself is
                 // (`unity_ObjectToWorld`), which is a draw's own, not the
@@ -3558,6 +3561,7 @@ mod tests {
             mirrored: false,
             mark: Shown::No,
             solved: false,
+            wet: false,
         };
         for covered in [false, true] {
             for key in [
@@ -3567,12 +3571,13 @@ mod tests {
             ] {
                 let (_, fs, constants) = key.entry_points();
                 assert_eq!(fs.ends_with("_covered"), covered, "{key:?}");
+                let on: Vec<_> = constants.iter().filter(|(_, on)| *on == 1.0).collect();
                 assert_eq!(
-                    constants,
+                    on,
                     if covered {
-                        &[("ALPHA_TO_COVERAGE", 1.0)][..]
+                        vec![&("ALPHA_TO_COVERAGE", 1.0)]
                     } else {
-                        &[][..]
+                        vec![]
                     }
                 );
             }
@@ -3584,7 +3589,11 @@ mod tests {
                     solved,
                     ..drawn(outline, covered)
                 };
-                let looks = key.entry_points().2.iter().any(|(name, _)| *name == "SOLVED_CLOTH");
+                let looks = key
+                    .entry_points()
+                    .2
+                    .iter()
+                    .any(|(name, on)| *name == "SOLVED_CLOTH" && *on == 1.0);
                 assert_eq!(looks, solved, "{key:?}");
             }
         }

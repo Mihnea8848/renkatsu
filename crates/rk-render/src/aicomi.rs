@@ -265,13 +265,13 @@ pub fn lights(mat: Option<&MaterialInst>, uniform: &MaterialUniform) -> Option<u
 /// The sweat and water on a Koikatsu material, for `MaterialUniform::wet`:
 /// how much of each, and the surface as wet.wgsl numbers them. Eyes, brows
 /// and lashes stay dry in AiComi.
-pub fn wet(mat: Option<&MaterialInst>, uniform: &MaterialUniform) -> [f32; 4] {
-    let level = |name: &str| mat.and_then(|m| m.floats.get(name)).copied().unwrap_or(0.0);
+pub fn wet(mat: &MaterialInst, uniform: &MaterialUniform) -> [f32; 4] {
+    let level = |name: &str| mat.floats.get(name).copied().unwrap_or(0.0);
     let (sweat, water) = (level("_AseIntensity"), level("_NureIntensity"));
     if sweat + water <= 0.0 {
         return [0.0; 4];
     }
-    match lights(mat, uniform) {
+    match lights(Some(mat), uniform) {
         Some(id @ 96..=99) => [sweat, water, (id - 95) as f32, 0.0],
         _ => [0.0; 4],
     }
@@ -298,8 +298,8 @@ struct Glue {
 /// save none.
 const SHADOW_POWER: (&str, &str) = ("_Shadow_power", "0.538979053");
 const SHADOW_SETTING: (&str, &str) = ("_ShadowSetting", "vec4<f32>(1.0, 0.5, 0.6, 0.2)");
-const SWEAT: (&str, &str) = ("_AseIntensity", "m.wet.x");
-const WATER: (&str, &str) = ("_NureIntensity", "m.wet.y");
+const SWEAT: (&str, &str) = ("_AseIntensity", "select(0.0, m.wet.x, WET)");
+const WATER: (&str, &str) = ("_NureIntensity", "select(0.0, m.wet.y, WET)");
 
 fn glue(id: u32) -> Glue {
     match id {

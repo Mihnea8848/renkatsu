@@ -215,7 +215,7 @@ impl Maker {
                     },
                 })],
                 compilation_options: wgpu::PipelineCompilationOptions {
-                    constants,
+                    constants: &constants,
                     ..Default::default()
                 },
             }),

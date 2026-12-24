@@ -165,7 +165,7 @@ fn xk_blend_normals(a: vec2<f32>, d: vec2<f32>, scale: f32, detail_scale: f32) -
 // unless _AdjustBackfaceNormals is on.
 fn xk_to_world(i: VsOut, t: vec3<f32>, front: bool) -> vec3<f32> {
     let n = normalize(t.x * i.tangent + t.y * i.bitangent + t.z * i.normal);
-    if (ARP || m.wet.z != 0.0) {
+    if (ARP || WET) {
         arp.n = n;
     }
     return select(n, -n, floor(m.ext[7].w) != 0.0 && !front);
