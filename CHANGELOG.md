@@ -22,7 +22,9 @@ Advanced Skirt Physics works on AiComi skirts too: they lie on the lap when a ch
 
 Their clothes and accessories work like every other character's: each piece can be on, half off or off in Properties, accessories can be shown and hidden one by one, and one that belongs to a piece of clothing, such as a tie, goes with it. The outfits carry their own names: Formal, Casual, Swimsuit and Festival.
 
-The window that imports characters lists AiComi's cards beside Koikatsu's, your own and the game's default ones, under the characters' names.
+The window that imports characters lists AiComi's cards and its default characters beside Koikatsu's, under the characters' names.
+
+The mods an AiComi card uses (`.stp` files) are copied into the project with the card, as zipmods are for Koikatsu ones. The import names them with their size and asks first, and the project then opens the same on a computer without AiComi.
 
 ### One profile for every character
 
@@ -43,6 +45,10 @@ Posing with IK works on AiComi characters too.
 ### Names in Properties
 
 Double-click the name at the top of Properties to rename the selected object, of any type, as in the Outliner.
+
+### Characters load faster
+
+Textures are unpacked and shaders prepared on several processor cores at once. The first time a character appears after an install, its shaders are prepared while the window stays usable, and changing the rendering pipeline keeps the picture as it was until the new shaders are ready. An AiComi character that kept the window frozen for about 40 seconds that first time now takes about 9 seconds in the background, and later loads take about a third of the time.
 
 ### Smaller downloads
 

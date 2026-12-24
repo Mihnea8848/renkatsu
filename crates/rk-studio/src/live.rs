@@ -2798,6 +2798,10 @@ pub struct Live {
     pub show_builds: Show,
     /// Textures of new characters that still wait for the GPU.
     uploads_left: usize,
+    /// The look the characters are drawn in.
+    look: crate::scene::Look,
+    /// The scene has another look, whose shaders are not there yet.
+    relighting: bool,
     target: Option<Target>,
     pub cam: ViewCamera,
     /// An object is being dragged in the viewport: the camera stays where
@@ -2918,6 +2922,8 @@ impl Live {
             patient: false,
             show_builds: Show::Notice,
             uploads_left: 0,
+            look: Default::default(),
+            relighting: false,
             target: None,
             cam: ViewCamera::new(Orbit::from_camera(&empty), None),
             first_orbit: Orbit::from_camera(&empty),
@@ -5009,12 +5015,14 @@ impl Live {
     }
 
     /// Whether a character's cloth still settles while the scene stands,
-    /// or her eyes' highlights shake, so that frames keep being drawn.
+    /// or her eyes' highlights shake, or one is still on its way to the
+    /// GPU, so that frames keep being drawn.
     pub fn settling(&self) -> bool {
-        self.actors.iter().any(|a| {
+        let moving = |a: &Actor| {
             let shaking = || a.layer.as_ref().and_then(|l| l.face).is_some_and(|f| f.shaking);
-            a.cloth_owed > 0 || a.gazing || self.blinks && (a.blink.busy() || shaking())
-        })
+            !a.warm || a.cloth_owed > 0 || a.gazing || self.blinks && (a.blink.busy() || shaking())
+        };
+        self.relighting || self.actors.iter().any(moving)
     }
 
     /// How far a character's voice opens her mouth this frame: none
@@ -5266,6 +5274,44 @@ impl Live {
         }))
     }
 
+    /// Sends new characters to the GPU, their textures a few a frame and
+    /// their shaders on other threads. One is drawn from the frame all of it
+    /// is there. Changing the look takes other shaders: until they are
+    /// there, this gives the scene in the look it had before.
+    fn prepare(&mut self, scene: &Scene, background: [f64; 4]) -> Option<Scene> {
+        self.uploads_left = 0;
+        self.relighting = false;
+        let relit = scene.look != self.look;
+        if self.patient || !(relit || self.actors.iter().any(|a| !a.warm)) {
+            self.look = scene.look;
+            return None;
+        }
+        let env = self.environment(scene, background);
+        let mut budget = UPLOAD_BUDGET;
+        let mut here = Vec::new();
+        for (i, actor) in self.actors.iter().enumerate().filter(|(_, a)| relit || !a.warm) {
+            let draws = actor.chara.scene.pose();
+            let shaders = self.renderer.prepare(&draws, &env);
+            if actor.warm {
+                self.relighting |= shaders > 0;
+                continue;
+            }
+            let textures = self.renderer.warm(&draws, std::mem::take(&mut budget));
+            self.uploads_left += textures;
+            here.extend((textures + shaders == 0).then_some(i));
+        }
+        if self.relighting {
+            let mut held = scene.clone();
+            held.look = self.look;
+            return Some(held);
+        }
+        self.look = scene.look;
+        for i in here {
+            self.actors[i].warm = true;
+        }
+        None
+    }
+
     /// Draws the scene's characters that show into a texture of `size`
     /// pixels and returns the id egui shows it under. The texture is made
     /// again only when the size changes.
@@ -5309,14 +5355,8 @@ impl Live {
             };
             self.target = Some(Target { texture, id, size });
         }
-        // A new character's textures go to the GPU a few a frame; it is
-        // drawn from the frame they are all there.
-        self.uploads_left = 0;
-        if let Some(actor) = self.actors.iter_mut().find(|a| !a.warm) {
-            let draws = actor.chara.scene.pose();
-            self.uploads_left = self.renderer.warm(&draws, UPLOAD_BUDGET);
-            actor.warm = self.uploads_left == 0;
-        }
+        let held = self.prepare(scene, background);
+        let scene = held.as_ref().unwrap_or(scene);
         let target = self.target.as_ref().expect("made above");
         let env = self.environment(scene, background);
         let mut env = env;
@@ -6277,6 +6317,42 @@ mod tests {
         let own = c.scene.world_of(c.top).inverse() * hand;
         let left = own.w_axis.truncate().distance(layer.ik[LEFT_HAND].pos);
         assert!(left < 0.005, "{left} m from its target");
+    }
+
+    #[test]
+    fn a_look_shows_once_its_shaders_are_there() {
+        use crate::scene::Look;
+        let Ok(install) = rk_chara::aicomi::shared() else {
+            eprintln!("no AiComi content here; skipped");
+            return;
+        };
+        let card = install.text("custom/presets_f_00.unity3d", "ill_Default_Female");
+        let home = std::env::temp_dir().join(format!("rk-look-{}", std::process::id()));
+        let made = playing(&home, &[("A".to_owned(), card.unwrap())], &[]);
+        std::fs::remove_dir_all(&home).ok();
+        let Some((st, mut live)) = made else { return };
+        live.patient = false;
+        live.actors[0].warm = false;
+        let mut scene = st.doc.scene().clone();
+        let until = |live: &mut Live, scene: &Scene, there: fn(&Live) -> bool| {
+            for _ in 0..6000 {
+                live.paint(scene, [64, 64], [0.2, 0.2, 0.2, 1.0]).unwrap();
+                if there(live) {
+                    return;
+                }
+                assert!(live.settling(), "nothing would draw the next frame");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("the shaders never came");
+        };
+        until(&mut live, &scene, |l| l.actors[0].warm);
+        assert_eq!(live.look, scene.look);
+        for look in [Look::Arp, Look::Krp] {
+            scene.look = look;
+            until(&mut live, &scene, |l| !l.relighting);
+            assert_eq!(live.look, look);
+            assert!(live.actors[0].warm, "the character stays in the picture");
+        }
     }
 
     #[test]

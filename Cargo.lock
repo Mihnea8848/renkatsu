@@ -3394,6 +3394,7 @@ dependencies = [
  "glam",
  "png 0.17.16",
  "pollster",
+ "rayon",
  "rk-chara",
  "wgpu",
 ]

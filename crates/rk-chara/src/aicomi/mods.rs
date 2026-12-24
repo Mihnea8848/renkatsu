@@ -17,12 +17,13 @@
 //! those.
 
 use super::lists::{Lists, Row};
+use crate::needed_mods::{self, Needed};
 use rayon::prelude::*;
 use rk_card::aicomi::AicomiCard;
 use rk_card::Value;
 use serde_json::Value as Json;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -48,18 +49,20 @@ fn version(text: &str) -> Option<Version> {
 }
 
 /// The package and the version an archive's name gives.
-fn package_of(file: &Path) -> Option<(String, Version)> {
+pub fn package_of(file: &Path) -> Option<(String, String)> {
     let (package, v) = file.file_stem()?.to_str()?.rsplit_once('-')?;
-    Some((package.to_owned(), version(v)?))
+    version(v)?;
+    Some((package.to_owned(), v.trim().to_owned()))
 }
 
 /// The archives the game would use: the newest of each package.
 pub fn newest(files: Vec<PathBuf>) -> Vec<PathBuf> {
-    let mut best: BTreeMap<String, (Version, PathBuf)> = BTreeMap::new();
+    let mut best: BTreeMap<String, (Option<Version>, PathBuf)> = BTreeMap::new();
     for file in files {
         let Some((package, v)) = package_of(&file) else {
             continue;
         };
+        let v = version(&v);
         if best.get(&package).is_none_or(|(have, _)| *have <= v) {
             best.insert(package, (v, file));
         }
@@ -156,6 +159,7 @@ impl Named {
 /// What one archive says.
 #[derive(Default)]
 struct Archive {
+    file: PathBuf,
     package: String,
     /// Category, name in the package, row.
     items: Vec<(i32, String, Row)>,
@@ -187,6 +191,7 @@ impl Archive {
 
     fn of(file: &Path, package: String, names: &[String], texts: &HashMap<String, Json>) -> Self {
         let mut out = Self {
+            file: file.to_owned(),
             package,
             ..Default::default()
         };
@@ -349,6 +354,7 @@ pub fn repeats(name: &str) -> bool {
 }
 
 struct Package {
+    file: PathBuf,
     ids: HashMap<String, i32>,
     renamed: BTreeMap<Version, HashMap<String, String>>,
 }
@@ -380,21 +386,21 @@ impl ModItems {
                 *id += 1;
             }
             out.numbers.extend(archive.numbers);
-            let renamed = archive.renamed;
-            out.packages.insert(archive.package, Package { ids, renamed });
+            let (file, renamed) = (archive.file, archive.renamed);
+            out.packages.insert(archive.package, Package { file, ids, renamed });
         }
         out
     }
 
-    /// The number of the row the card means with `id` and the name its
-    /// extension has for it (`ModPackage.ToId`).
-    fn id(&self, category: i32, id: i32, named: &Json) -> Result<i32, String> {
-        let found = self
-            .numbers
-            .get(&(category, id))
-            .cloned()
-            .or_else(|| Named::read(named));
-        let Some(named) = found else { return Ok(id) };
+    /// The item the card means with `id` and the name its extension has for
+    /// it; `None` for one of the game's own.
+    fn named(&self, category: i32, id: i32, named: &Json) -> Option<Named> {
+        let old = self.numbers.get(&(category, id)).cloned();
+        old.or_else(|| Named::read(named))
+    }
+
+    /// The number of the item's row (`ModPackage.ToId`).
+    fn id(&self, named: &Named) -> Result<i32, String> {
         let Some(package) = self.packages.get(&named.package) else {
             return Err(format!("the mod {} is not installed", named.package));
         };
@@ -411,17 +417,39 @@ impl ModItems {
     /// The card with the numbers of its rows in place of the ones it was
     /// saved with, and what is missing for it.
     pub fn resolve<'a>(&self, card: &'a AicomiCard) -> (Cow<'a, AicomiCard>, Vec<String>) {
-        let names = card.extension.as_deref().and_then(card_names).unwrap_or(Json::Null);
-        if names.is_null() && self.numbers.is_empty() {
-            return (Cow::Borrowed(card), Vec::new());
+        let (card, swap) = self.swap(card);
+        (card, swap.missing)
+    }
+
+    /// The archives the card's items come from.
+    pub fn needed(&self, card: &AicomiCard) -> Needed {
+        self.files_of(self.swap(card).1.packages)
+    }
+
+    fn files_of(&self, packages: BTreeSet<String>) -> Needed {
+        let mut out = Needed::default();
+        for package in packages {
+            match self.packages.get(&package).and_then(|p| needed_mods::read(&p.file)) {
+                Some(file) => out.mods.push(file),
+                None => out.missing.push(package),
+            }
         }
-        let mut card = card.clone();
+        out
+    }
+
+    fn swap<'a>(&self, card: &'a AicomiCard) -> (Cow<'a, AicomiCard>, Swap<'_>) {
         let mut swap = Swap {
             items: self,
             missing: Vec::new(),
+            packages: BTreeSet::new(),
         };
+        let names = card.extension.as_deref().and_then(card_names).unwrap_or(Json::Null);
+        if names.is_null() && self.numbers.is_empty() {
+            return (Cow::Borrowed(card), swap);
+        }
+        let mut card = card.clone();
         swap.card(&mut card, &names);
-        (Cow::Owned(card), swap.missing)
+        (Cow::Owned(card), swap)
     }
 }
 
@@ -459,6 +487,8 @@ fn members<'a>(v: &'a mut Value, key: &str) -> impl Iterator<Item = (usize, &'a 
 struct Swap<'a> {
     items: &'a ModItems,
     missing: Vec<String>,
+    /// The packages of every item named, installed or not.
+    packages: BTreeSet<String>,
 }
 
 impl Swap<'_> {
@@ -468,7 +498,11 @@ impl Swap<'_> {
         let Some(id) = slot.as_i64().and_then(|n| i32::try_from(n).ok()) else {
             return;
         };
-        match self.items.id(category, id, named) {
+        let Some(named) = self.items.named(category, id, named) else {
+            return;
+        };
+        self.packages.insert(named.package.clone());
+        match self.items.id(&named) {
             Ok(new) => *slot = new.into(),
             Err(why) if !self.missing.contains(&why) => self.missing.push(why),
             Err(_) => {}
@@ -659,7 +693,10 @@ mod tests {
     fn a_card_means_an_item_by_name_or_by_its_old_number() {
         let (items, _) = read(ribbon());
         let small = items.packages["my-ribbons"].ids["ao_hair/Small"];
-        let by = |id, text: &str| items.id(121, id, &serde_json::from_str(text).unwrap());
+        let by = |id, text: &str| {
+            let named = items.named(121, id, &serde_json::from_str(text).unwrap());
+            named.map_or(Ok(id), |named| items.id(&named))
+        };
         assert_eq!(by(900, "null"), Ok(small));
         assert_eq!(by(12, "null"), Ok(12));
         let named = r#"{"PkgId":"my-ribbons","ModId":"ao_hair/Small","PkgVersion":"1.2.0"}"#;
@@ -667,6 +704,34 @@ mod tests {
         let before = r#"{"PkgId":"my-ribbons","ModId":"ao_hair/Tiny","PkgVersion":"1.0.0"}"#;
         assert_eq!(by(1_000_000_007, before), Ok(small));
         assert!(by(1_000_000_007, r#"{"PkgId":"other","ModId":"ao_hair/x"}"#).is_err());
+    }
+
+    #[test]
+    fn a_card_needs_the_archives_of_the_items_it_names() {
+        let dir = std::env::temp_dir().join(format!("rk-needed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("my-ribbons-1.2.0.stp");
+        std::fs::write(&file, b"four").unwrap();
+        let (mut items, _) = read(ribbon());
+        items.packages.get_mut("my-ribbons").unwrap().file = file.clone();
+        let mut swap = Swap {
+            items: &items,
+            missing: Vec::new(),
+            packages: BTreeSet::new(),
+        };
+        let named = |package: &str| serde_json::json!({"PkgId": package, "ModId": "x", "PkgVersion": "1.0"});
+        let mut part = Value::Map(vec![("id".into(), 5.into())]);
+        for names in [named("my-ribbons"), named("gone"), Json::Null] {
+            swap.put(&mut part, "id", 122, &names);
+        }
+        let needed = items.files_of(swap.packages);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(needed.missing, ["gone"]);
+        let [found] = &needed.mods[..] else {
+            panic!("one archive is needed, not {}", needed.mods.len())
+        };
+        assert_eq!((&found.path, found.size), (&file, 4));
+        assert_eq!((found.guid.as_str(), found.version.as_str()), ("my-ribbons", "1.2.0"));
     }
 
     #[test]

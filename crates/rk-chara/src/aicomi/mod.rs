@@ -46,6 +46,10 @@ pub use look::Look;
 /// The AiComi install: its bundles and its item lists.
 pub struct Install {
     pub dir: PathBuf,
+    /// The mod archives in the install.
+    installed: Vec<PathBuf>,
+    /// The ones in use, a project's among them.
+    archives: Vec<PathBuf>,
     pub game: Game,
     pub lists: lists::Lists,
     /// The items of the mod archives, whose rows are in `lists`.
@@ -83,19 +87,43 @@ pub fn shared() -> Result<std::sync::Arc<Install>> {
     Ok(install)
 }
 
+/// The shared install with the mod archives of a project, opened again when
+/// it was open with others.
+pub fn shared_with(project: &[PathBuf]) -> Result<std::sync::Arc<Install>> {
+    // The animation import lists the project's mods through links.
+    let project: Vec<PathBuf> = project.iter().filter_map(|f| f.canonicalize().ok()).collect();
+    let mut slot = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(install) = slot.as_ref() {
+        if install.archives == in_use(&project, &install.installed) {
+            return Ok(install.clone());
+        }
+    }
+    let install = std::sync::Arc::new(Install::find_with(&project)?);
+    *slot = Some(install.clone());
+    Ok(install)
+}
+
+/// The newest archive of each package, the installed one of two alike.
+fn in_use(project: &[PathBuf], installed: &[PathBuf]) -> Vec<PathBuf> {
+    mods::newest([project, installed].concat())
+}
+
 impl Install {
     /// The AiComi install when there is one (`default_dir`), else the
     /// content built into Renkatsu, so that AiComi cards are read without
     /// the game.
     pub fn find() -> Result<Self> {
+        Self::find_with(&[])
+    }
+
+    fn find_with(project: &[PathBuf]) -> Result<Self> {
         let game = default_dir();
         if game.join("lib").is_dir() {
-            return Self::open(&game).with_context(|| format!("opening AiComi at {}", game.display()));
+            return Self::open(&game, project).with_context(|| format!("opening AiComi at {}", game.display()));
         }
         match rk_core::builtin_aicomi() {
-            Some(dir) => {
-                Self::open(&dir).with_context(|| format!("opening the built-in AiComi content at {}", dir.display()))
-            }
+            Some(dir) => Self::open(&dir, project)
+                .with_context(|| format!("opening the built-in AiComi content at {}", dir.display())),
             None => Err(anyhow!(
                 "AiComi is not installed at {} and Renkatsu's built-in AiComi content is missing",
                 game.display()
@@ -119,7 +147,9 @@ fn bundles_below(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
 }
 
 impl Install {
-    pub fn open(dir: &Path) -> Result<Self> {
+    /// Opens the install in `dir` with the mod archives of a project beside
+    /// its own.
+    fn open(dir: &Path, project: &[PathBuf]) -> Result<Self> {
         let lib = dir.join("lib");
         if !lib.is_dir() {
             return Err(anyhow!("{} has no lib folder; is it the AiComi folder?", dir.display()));
@@ -127,12 +157,10 @@ impl Install {
         let mut bundles = Vec::new();
         bundles_below(&lib, &lib, &mut bundles);
         bundles.sort();
-        // The game's mods: archives of bundles and item data, kept in a
-        // folder of their own.
-        let mut archives = Vec::new();
-        rk_core::walk_files(&dir.join("sardines"), "stp", &mut archives);
-        archives.sort();
-        let archives = mods::newest(archives);
+        let mut installed = Vec::new();
+        rk_core::walk_files(&dir.join("sardines"), "stp", &mut installed);
+        installed.sort();
+        let archives = in_use(project, &installed);
         let game = Game::of_bundles_and_mods(&bundles, &archives);
         let mut lists = lists::Lists::default();
         let mut list_bundles: Vec<&String> = bundles
@@ -159,6 +187,8 @@ impl Install {
         let mods = mods::ModItems::read(&archives, &mut lists);
         Ok(Self {
             dir: dir.to_owned(),
+            installed,
+            archives,
             game,
             lists,
             mods,
@@ -200,5 +230,37 @@ impl Install {
             .ok_or_else(|| anyhow!("no card file or preset character named {name}"))?
         };
         Ok(rk_card::aicomi::AicomiCard::parse(&bytes)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_projects_archives_stand_beside_the_installed_ones() {
+        let dir = std::env::temp_dir().join(format!("rk-aicomi-{}", std::process::id()));
+        let (own, project) = (dir.join("sardines/hats"), dir.join("Mods"));
+        for folder in [&dir.join("lib"), &own, &project] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let files = |folder: &Path, names: &[&str]| -> Vec<PathBuf> { names.iter().map(|n| folder.join(n)).collect() };
+        for file in files(&own, &["hat-1.0.stp", "hair-1.0.stp", "shoes-2.0.stp"]) {
+            std::fs::write(file, b"").unwrap();
+        }
+        let theirs = files(
+            &project,
+            &["hair-1.1.stp", "hat-1.0.stp", "ribbon-1.0.stp", "shoes-1.0.stp"],
+        );
+        let install = Install::open(&dir, &theirs).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let want = [
+            project.join("hair-1.1.stp"),
+            own.join("hat-1.0.stp"),
+            project.join("ribbon-1.0.stp"),
+            own.join("shoes-2.0.stp"),
+        ];
+        assert_eq!(install.archives, want);
+        assert_eq!(in_use(&[], &install.installed).len(), 3);
     }
 }

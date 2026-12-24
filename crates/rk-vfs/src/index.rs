@@ -295,6 +295,9 @@ pub struct Index {
     pub studio_sheets: Vec<StudioSheet>,
     pub migrations: Vec<Migration>,
     pub skipped: Vec<(String, String)>,
+    /// AiComi's mod archives (`.stp`) in the packages and the folders of
+    /// mods. They are only listed here: AiComi's content reads them.
+    pub archives: Vec<PathBuf>,
 }
 
 pub(crate) fn stamp(p: &Path) -> FileStamp {
@@ -714,6 +717,7 @@ impl Index {
         );
         let mut trees = Vec::new();
         let mut zips = HashMap::new();
+        let mut archives = Vec::new();
         let mut game_dir = PathBuf::new();
         if let Some(cfg) = &sources.game {
             let cache = Self::scan_game(cfg)?;
@@ -734,12 +738,18 @@ impl Index {
             let mods = package.join("mods");
             if mods.is_dir() {
                 zips.extend(scan_extra(&mods));
+                rk_core::walk_files(&mods, "stp", &mut archives);
             }
         }
         for dir in &sources.mods {
             zips.extend(scan_extra(dir));
+            rk_core::walk_files(dir, "stp", &mut archives);
         }
-        Ok(Self::build(game_dir, trees, zips))
+        archives.sort();
+        Ok(Self {
+            archives,
+            ..Self::build(game_dir, trees, zips)
+        })
     }
 
     /// An index of a few loose bundles alone, each answering to the
