@@ -151,7 +151,8 @@ const CROSSED: f32 = 0.02;
 /// are the same piece of cloth, which its lengths and bends keep apart.
 const OWN: usize = 2;
 /// Vertices closer to the rest net than `NEAR` follow it fully, ones
-/// further than `FAR` keep their skinned place (flaps, ribbons).
+/// further than `FAR` keep their skinned place (flaps, ribbons). What
+/// hangs down past the hem is as far as it is beside it (`Net::off`).
 const NEAR: f32 = 0.05;
 const FAR: f32 = 0.12;
 
@@ -1208,6 +1209,21 @@ impl Strips {
 }
 
 impl Net {
+    /// How far `p` is from its nearest place on the net at rest, but for
+    /// how far it hangs down past the hem.
+    fn off(&self, p: Vec3, corners: [u32; 3], bary: [f32; 3]) -> f32 {
+        let hem = self.cols * (self.rows - 1);
+        let on: Vec3 = corners.iter().zip(bary).map(|(&c, w)| self.rest[c as usize] * w).sum();
+        let by = p - on;
+        if corners.iter().zip(bary).any(|(&c, w)| (c as usize) < hem && w > 1e-4) {
+            return by.length();
+        }
+        let above = |c: usize| self.rest[c - self.cols];
+        let on_hem = corners.iter().zip(bary).filter(|(&c, _)| c as usize >= hem);
+        let past = (on - on_hem.map(|(&c, w)| above(c as usize) * w).sum::<Vec3>()).normalize_or_zero();
+        (by - past * by.dot(past).max(0.0)).length()
+    }
+
     /// The net of the skirt on `strips`, as they rest now, with its points
     /// `spacing` apart.
     pub(super) fn build(scene: &Scene, strips: &Strips, spacing: f32) -> Option<Net> {
@@ -2285,9 +2301,10 @@ pub(super) fn bind(scene: &Scene, nets: &mut [Net], longest: Option<f32>) -> Vec
             let k = nets_of[best] as usize;
             let net = &nets[k];
             let p = Vec3::from(*p);
-            let Some((dist, corners, bary)) = nearest(p, &net.rest, &triangles[k]) else {
+            let Some((_, corners, bary)) = nearest(p, &net.rest, &triangles[k]) else {
                 continue;
             };
+            let dist = net.off(p, corners, bary);
             let near = 1.0 - ((dist - NEAR) / (FAR - NEAR)).clamp(0.0, 1.0);
             let weight = share[best].min(1.0) * near;
             if weight <= 1e-3 {
@@ -2856,6 +2873,21 @@ mod tests {
             outside,
         }
         .in_world(&Mat4::IDENTITY)
+    }
+
+    /// A tail that hangs on below the hem belongs to the cloth however
+    /// long it is; what stands off to the side does not.
+    #[test]
+    fn a_tail_hangs_from_the_hem() {
+        let (_, net) = cone(8, 5, 0.1, 0.1, 0.4);
+        let cells = triangles(net.cols, net.rows, None);
+        let off = |p: Vec3| {
+            let (_, corners, bary) = nearest(p, &net.rest, &cells).unwrap();
+            net.off(p, corners, bary)
+        };
+        assert!(off(Vec3::new(0.1, 0.3, 0.0)) < 1e-4);
+        assert!((off(Vec3::new(0.25, 0.3, 0.0)) - 0.15).abs() < 1e-4);
+        assert!((off(Vec3::new(0.25, 0.8, 0.0)) - 0.15).abs() < 1e-4);
     }
 
     #[test]

@@ -423,7 +423,7 @@ pub fn render(a: &crate::render::Args) -> Result<()> {
     use rk_chara::physics::FRAME_TIME;
     use rk_render::{bounds, save_png, Camera, Renderer};
     let install = open()?;
-    let on = [rk_chara::clothes_state::ON; rk_chara::clothes_state::KINDS];
+    let mut states = [rk_chara::clothes_state::ON; rk_chara::clothes_state::KINDS];
     let mut playing = None;
     let mut chara = match a.pose {
         Some(pose) => {
@@ -434,17 +434,21 @@ pub fn render(a: &crate::render::Args) -> Result<()> {
                 ..Default::default()
             };
             let mut chara = aicomi::build(&install, &install.card(&a.card.to_string_lossy())?, &options)?;
+            if let Some(spec) = a.clothes {
+                states = crate::pose::parse_states(spec, &chara.clothes.worn)?;
+                chara.set_clothes(&states);
+            }
             let (_, motion, bound) = crate::render::listed(&rk_vfs::Game::open_user(&[])?, pose, &chara)?;
             chara.physics.set_skirt_kind(a.skirt_kind);
             chara.release_strands();
             let phase = motion.phase(a.time, false);
             if chara.physics.has_nets() {
                 let settle = rk_chara::physics::SETTLE_FRAMES;
-                chara.settle_pose(settle, FRAME_TIME, |c| c.animate(&bound, phase, &on));
+                chara.settle_pose(settle, FRAME_TIME, |c| c.animate(&bound, phase, &states));
             } else {
-                chara.animate(&bound, phase, &on);
+                chara.animate(&bound, phase, &states);
             }
-            chara.settle_strands(&on);
+            chara.settle_strands(&states);
             crate::render::print_skirts(&chara);
             playing = Some((motion, bound));
             chara
@@ -482,9 +486,9 @@ pub fn render(a: &crate::render::Args) -> Result<()> {
         chara.begin_physics();
         if let Some((motion, bound)) = &playing {
             let time = a.time + frame as f32 * FRAME_TIME / motion.duration().max(1e-6);
-            chara.animate(bound, motion.phase(time, false), &on);
+            chara.animate(bound, motion.phase(time, false), &states);
         }
-        chara.end_physics(&on, FRAME_TIME);
+        chara.end_physics(&states, FRAME_TIME);
         if let Some(live) = &chara.scene.drape {
             renderer.run_drape(live);
         }
