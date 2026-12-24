@@ -16,7 +16,7 @@ use crate::camera::{Focus, RightDrag, View};
 use crate::design::Overlays;
 use crate::keymap::Action;
 use crate::kinds::Kind;
-use crate::modes::{actions, pipeline_missing, Pipeline, LATER, MODES, PIPELINES, TOOLS};
+use crate::modes::{pipeline_missing, Pipeline, LATER, MODES, PIPELINES, TOOLS};
 use crate::panels::{dragged_over, dropped, DragCard};
 use crate::scene::ObjectId;
 use crate::state::{Command, Look, Rail, State};
@@ -146,7 +146,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, header: Option<Rect>) {
             // and stays as well.
             _ => {
                 if let Some(header) = header {
-                    in_header(ui, header, |ui| context_row(ui, k, st, header));
+                    in_header(ui, header, |ui| crate::bar::show(ui, k, st, header));
                 }
                 let handle = Rect::from_min_size(
                     Pos2::new(full.right() - 10.0 - k.field(), full.top() + 10.0),
@@ -263,11 +263,11 @@ fn floating(ui: &mut Ui, k: &Look, st: &mut State, full: Rect) {
 fn blocks(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, header: Option<Rect>) {
     let mut area = full;
     match header {
-        Some(header) => in_header(ui, header, |ui| context_row(ui, k, st, header)),
+        Some(header) => in_header(ui, header, |ui| crate::bar::show(ui, k, st, header)),
         None => {
             let bar = Rect::from_min_size(full.min, Vec2::new(full.width(), k.d.row + 8.0));
             ui.painter().rect_filled(bar, 0.0, glass(k));
-            context_row(ui, k, st, bar);
+            crate::bar::show(ui, k, st, bar);
             area.min.y = bar.bottom();
         }
     }
@@ -331,9 +331,7 @@ fn floating_blocks(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, selection:
 
     // The selection bar, centred when there is room for it.
     if selection && st.selection().is_some() {
-        let id = ui.id().with("context-width");
-        let known: f32 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(420.0);
-        let w = known + 16.0;
+        let w = 620.0;
         let lo = options.map_or(strip.right(), |o| o.right()) + m;
         let hi = view.left() - m - w;
         // Without room in the top row, it takes a row of its own below.
@@ -344,15 +342,7 @@ fn floating_blocks(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, selection:
             Rect::from_min_size(Pos2::new(strip.right() + m, top + h + m), Vec2::new(w, h))
         };
         block(ui, k, rect);
-        let mut row = ui.new_child(
-            UiBuilder::new()
-                .max_rect(rect.shrink2(Vec2::new(8.0, 0.0)))
-                .layout(Layout::left_to_right(Align::Center)),
-        );
-        row.spacing_mut().item_spacing.x = 2.0;
-        context_items(&mut row, k, st);
-        let used = row.min_rect().width();
-        ui.ctx().data_mut(|d| d.insert_temp(id, used));
+        crate::bar::show(ui, k, st, rect);
     }
 
     let shape = RailShape::Rows;
@@ -430,259 +420,7 @@ fn bar_contents(ui: &mut Ui, k: &Look, st: &mut State, bar: Rect) {
     view_items(&mut right, k, st);
     let limit = right.min_rect().left() - 8.0;
 
-    let mut left = ui.new_child(
-        UiBuilder::new()
-            .max_rect(Rect::from_min_max(inner.min, Pos2::new(limit, inner.bottom())))
-            .layout(Layout::left_to_right(Align::Center)),
-    );
-    left.set_clip_rect(left.clip_rect().intersect(left.max_rect()));
-    left.spacing_mut().item_spacing.x = 2.0;
-    left.add_space(4.0);
-    scene_button(&mut left, k, st);
-    context_items(&mut left, k, st);
-}
-
-/// The open scene, which lists the others, at the start of the header
-/// row. A dot after it marks unsaved changes.
-fn scene_button(ui: &mut Ui, k: &Look, st: &mut State) {
-    if st.project.is_none() {
-        return;
-    }
-    let name = st.project.open_scene_name(&st.doc.scene().name).to_owned();
-    let resp = flat_button(ui, k, Some(Kind::Scene.glyph()), &name, true, false);
-    egui::Popup::menu(&resp).show(|ui| crate::chrome::scene_menu(ui, k, st));
-    if st.dirty() {
-        // One of the few places for the orange.
-        let (dot, _) = ui.allocate_exact_size(Vec2::new(10.0, k.field()), Sense::hover());
-        ui.painter()
-            .circle_filled(Pos2::new(dot.left() + 4.0, dot.center().y + 0.5), 3.0, k.t.accent);
-    }
-    bar_divider(ui, k);
-}
-
-/// The selection and its actions alone, from the left of `bar`.
-fn context_row(ui: &mut Ui, k: &Look, st: &mut State, bar: Rect) {
-    let inner = bar.shrink2(Vec2::new(8.0, 0.0));
-    let mut row = ui.new_child(
-        UiBuilder::new()
-            .max_rect(inner)
-            .layout(Layout::left_to_right(Align::Center)),
-    );
-    row.set_clip_rect(row.clip_rect().intersect(inner));
-    row.spacing_mut().item_spacing.x = 2.0;
-    row.add_space(4.0);
-    scene_button(&mut row, k, st);
-    context_items(&mut row, k, st);
-}
-
-/// A piece of text in a bar, centred on the row.
-fn bar_text(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32) {
-    let w = widgets::text_width(ui, text, font.clone()).ceil();
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 20.0), Sense::hover());
-    ui.painter()
-        .text(rect.left_center(), Align2::LEFT_CENTER, text, font, color);
-}
-
-/// The selected object and what can be done with it.
-fn context_items(ui: &mut Ui, k: &Look, st: &mut State) {
-    let Some((kind, name)) = st.selection() else {
-        bar_text(ui, "Nothing selected", k.font(), k.t.text_dim);
-        return;
-    };
-    let color = st
-        .doc
-        .selection()
-        .map_or(kind.color(), |o| st.library.color_of(&o.content));
-    // A light or an effect says which it is, as in Properties.
-    let (icon_of, label) = st
-        .doc
-        .selection()
-        .map_or((kind.glyph(), kind.label()), |o| (o.content.glyph(), o.content.label()));
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(18.0, 20.0), Sense::hover());
-    glyph(ui.painter(), k, rect.center(), icon_of, 16.0, color);
-    ui.add_space(4.0);
-    bar_text(ui, &name, k.bold(k.d.text), k.t.text_bright);
-    if label != name {
-        ui.add_space(5.0);
-        bar_text(ui, label, k.font(), k.t.text_dim);
-    }
-    // A character's actions are in its Properties, in the Character
-    // section.
-    if kind == crate::kinds::Kind::Character {
-        return;
-    }
-    ui.add_space(4.0);
-    bar_divider(ui, k);
-    ui.add_space(2.0);
-    if kind == crate::kinds::Kind::Map {
-        map_items(ui, k, st);
-        return;
-    }
-    for (g, text, menu) in actions(kind) {
-        use crate::kinds::Kind;
-        // What nothing stands behind yet is shown greyed.
-        let works = matches!(
-            (kind, *text),
-            (_, "Load card" | "Add")
-                | (Kind::Item, "Attach to")
-                | (Kind::Folder, "Hide all")
-                | (Kind::Light, "Shadows" | "Type" | "Colour")
-        );
-        if !works {
-            ui.add_enabled_ui(false, |ui| flat_button(ui, k, Some(g), text, *menu, false))
-                .response
-                .on_disabled_hover_text("Not available yet");
-            continue;
-        }
-        let mut resp = flat_button(ui, k, Some(g), text, *menu, false);
-        if *text == "Load card" {
-            resp = resp.on_hover_text("Import card");
-        }
-        match (kind, *text) {
-            (_, "Load card") if resp.clicked() => st.ask(Command::ImportCard, ui.ctx()),
-            (Kind::Item, "Attach to") => {
-                egui::Popup::menu(&resp).show(|ui| {
-                    let chosen = st
-                        .doc
-                        .selected
-                        .and_then(|id| crate::panels::attach_items(ui, k, st, id));
-                    if let Some((to, bone)) = chosen {
-                        st.run(Command::Attach(to, bone));
-                    }
-                });
-            }
-            // The same kinds the Outliner's own Add button offers.
-            (_, "Add") => {
-                egui::Popup::menu(&resp).show(|ui| crate::panels::add_items(ui, k, st));
-            }
-            (Kind::Folder, "Hide all") if resp.clicked() => hide_folder(st),
-            (Kind::Light, "Shadows") => {
-                egui::Popup::menu(&resp).show(|ui| shadows_menu(ui, k, st));
-            }
-            (Kind::Light, "Type") => {
-                egui::Popup::menu(&resp).show(|ui| light_type_menu(ui, k, st));
-            }
-            (Kind::Light, "Colour") => {
-                egui::Popup::menu(&resp)
-                    .close_behavior(widgets::picker_closing(ui.ctx(), LIGHT_COLOUR.into()))
-                    .show(|ui| light_colour(ui, k, st));
-            }
-            _ if *menu => {
-                egui::Popup::menu(&resp).show(|ui| {
-                    ui.label(egui::RichText::new("Not available yet").color(k.t.text_dim));
-                });
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Hides everything in the selected folder, or shows it all again once
-/// none of it is left showing, as one step of the history.
-fn hide_folder(st: &mut State) {
-    let Some(folder) = st.doc.selected else { return };
-    let inside = st.doc.scene().children(Some(folder));
-    let showing = inside
-        .iter()
-        .any(|id| st.doc.scene().get(*id).is_some_and(|o| o.visible));
-    st.doc.set_visible_many(&inside, !showing);
-}
-
-/// Whether the selected light casts shadows.
-fn shadows_menu(ui: &mut Ui, k: &Look, st: &mut State) {
-    use crate::scene::Content;
-    let Some(mut object) = st.doc.selection().cloned() else {
-        return;
-    };
-    let before = object.clone();
-    let Content::Light { shadows, .. } = &mut object.content else {
-        return;
-    };
-    for (text, cast) in [("Cast", true), ("None", false)] {
-        if widgets::check_item(ui, k, *shadows == cast, text, "").clicked() {
-            *shadows = cast;
-            ui.close();
-        }
-    }
-    if object != before {
-        st.doc.edit(object, false);
-    }
-}
-
-/// The kinds of light, for the selected light.
-fn light_type_menu(ui: &mut Ui, k: &Look, st: &mut State) {
-    use crate::scene::{Content, LightKind};
-    let Some(mut object) = st.doc.selection().cloned() else {
-        return;
-    };
-    let Content::Light { light, .. } = &mut object.content else {
-        return;
-    };
-    let now = *light;
-    for kind in LightKind::ALL {
-        if widgets::check_item(ui, k, now == kind, kind.label(), "").clicked() {
-            *light = kind;
-            ui.close();
-        }
-    }
-    if *light != now {
-        st.doc.edit(object, false);
-    }
-}
-
-const LIGHT_COLOUR: &str = "light colour";
-
-/// The selected light's colour picker.
-fn light_colour(ui: &mut Ui, k: &Look, st: &mut State) {
-    use crate::scene::Content;
-    let Some(mut object) = st.doc.selection().cloned() else {
-        return;
-    };
-    let before = object.clone();
-    let Content::Light { color, .. } = &mut object.content else {
-        return;
-    };
-    widgets::color_picker(ui, k, LIGHT_COLOUR.into(), color);
-    if object != before {
-        let held = ui.input(|i| i.pointer.any_down());
-        st.doc.edit(object, held);
-    }
-}
-
-/// What the selection bar offers for the selected map: another map, and
-/// its time of day.
-fn map_items(ui: &mut Ui, k: &Look, st: &mut State) {
-    use crate::scene::{Content, MapTime};
-    let Some(mut object) = st.doc.selection().cloned() else {
-        return;
-    };
-    let before = object.clone();
-    let Content::Map { map, time, .. } = &mut object.content else {
-        return;
-    };
-    let file = st.map_pictures.sidecar(&st.project.resolve(map));
-    let times = file.as_ref().map_or_else(Vec::new, |f| f.times.clone());
-    let change = flat_button(ui, k, Some(icon::SWAP), "Change map", false, false).clicked();
-    let resp = flat_button(ui, k, Some(icon::SUN_HORIZON), "Time of day", true, false);
-    egui::Popup::menu(&resp).show(|ui| {
-        for when in MapTime::ALL {
-            let has = times.contains(&when);
-            let clicked = ui
-                .add_enabled_ui(has, |ui| widgets::check_item(ui, k, *time == when, when.label(), ""))
-                .inner
-                .clicked();
-            if clicked {
-                *time = when;
-                ui.close();
-            }
-        }
-    });
-    if object != before {
-        st.doc.edit(object, false);
-    }
-    if change {
-        st.open_map_library();
-    }
+    crate::bar::show(ui, k, st, bar.with_max_x(limit));
 }
 
 /// The Clothing menu of the selected character: what it has on, and in
@@ -2611,6 +2349,7 @@ pub fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
             );
         }
     }
+    crate::daytimes::take_picture(st);
 }
 
 /// What a drag in the viewport is doing, as in Unity.
@@ -2836,8 +2575,10 @@ fn object_extras(ui: &mut Ui, k: &Look, st: &mut State, id: ObjectId) -> Option<
         animation(ui, st, &mut command);
         look(ui, st);
     } else if kind == Kind::Light {
-        widgets::menu_sub(ui, k, Kind::Light.glyph(), "Type", |ui| light_type_menu(ui, k, st));
-        widgets::menu_sub(ui, k, icon::CLOUD, "Shadows", |ui| shadows_menu(ui, k, st));
+        widgets::menu_sub(ui, k, Kind::Light.glyph(), "Type", |ui| {
+            crate::bar::light_type(ui, k, st)
+        });
+        widgets::menu_sub(ui, k, icon::CLOUD, "Shadows", |ui| crate::bar::shadows(ui, k, st));
     }
     command
 }

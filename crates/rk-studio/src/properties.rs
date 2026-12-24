@@ -4491,7 +4491,7 @@ fn time_pictures(
     let w = ((right - split - 2.0 * GAP) / 3.0).floor();
     let h = (w * 9.0 / 16.0).round();
     let extra = h + 28.0 - k.field();
-    sized_row(ui, k, "Time of day", None, extra, |ui, rect| {
+    sized_row(ui, k, "Map light", None, extra, |ui, rect| {
         for (i, when) in MapTime::ALL.into_iter().enumerate() {
             let cell = Rect::from_min_size(
                 Pos2::new(rect.left() + i as f32 * (w + GAP), rect.top() + 4.0),

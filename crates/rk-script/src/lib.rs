@@ -57,6 +57,7 @@ use std::sync::Arc;
 
 pub use ast::{Ast, Node, NodeId, NodeKind};
 pub use blocks::Line;
+pub use clock::{Clock, ClockTime};
 pub use complete::{complete, inside, signature, Inside, Item, Offered, Offers, Signature, World};
 pub use highlight::{highlight, speaker_colors, Token};
 pub use ids::StmtId;

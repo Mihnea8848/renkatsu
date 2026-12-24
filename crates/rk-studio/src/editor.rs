@@ -78,6 +78,19 @@ fn scripts(project: &Project) -> Vec<String> {
     files.filter(|f| is_script(f)).collect()
 }
 
+/// The clock of the project's scripts as they are on the disk.
+pub fn clock(project: &Project) -> rk_script::Clock {
+    if project.is_none() {
+        return Default::default();
+    }
+    let read = |rel: String| Some((std::fs::read_to_string(project.root.join(&rel)).ok()?, rel));
+    let with_clock = scripts(project)
+        .into_iter()
+        .filter_map(read)
+        .filter(|(text, _)| text.contains("clock "));
+    Script::load(with_clock.map(|(text, rel)| (rel, text)), &Registry::renkatsu()).clock()
+}
+
 /// The project's own Python files, by name, without the packages from
 /// elsewhere.
 pub(crate) fn python_files(project: &Project) -> Vec<String> {
@@ -431,8 +444,9 @@ impl Story {
     }
 
     /// Checks the scripts in the background after a change, once they were
-    /// looked at.
-    pub fn poll(&mut self, project: &Project, ctx: &egui::Context) {
+    /// looked at. Gives the clock they have when a check is done.
+    pub fn poll(&mut self, project: &Project, ctx: &egui::Context) -> Option<rk_script::Clock> {
+        let before = self.checks;
         match self.checking.as_ref().map(Receiver::try_recv) {
             Some(Ok(found)) => {
                 // Its end is told next.
@@ -461,6 +475,7 @@ impl Story {
             self.checking = Some(receive);
             ctx.request_repaint_after(Duration::from_millis(30));
         }
+        (self.checks != before).then(|| self.checked.clock.clone())
     }
 
     /// What is wrong with the scripts, by script and line.

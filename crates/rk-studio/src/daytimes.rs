@@ -11,17 +11,18 @@
 //! that both files read alike and a new value needs no code here but its
 //! name in `GROUPS`.
 
-use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use egui::TextureHandle;
 use rk_script::sound::{Channel, Sounds};
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
 use crate::project::{self, Project};
-use crate::scene::{Content, Document, Effect, Object, ObjectId, Scene};
-use crate::state::Playback;
+use crate::scene::{Content, Document, Effect, MapTime, Object, ObjectId, Scene};
+use crate::state::{Playback, State};
 use crate::story_sound::{self, StorySound};
 
 pub const EXTENSION: &str = "rkdaytime";
@@ -124,6 +125,17 @@ impl Changes {
             }
         }
         added
+    }
+
+    /// The colour it gives the fog, as bytes.
+    pub fn fog_colour(&self) -> Option<[u8; 3]> {
+        let color: [f32; 3] = self.groups.get("fog")?.get("color")?.clone().try_into().ok()?;
+        Some(crate::widgets::to_bytes(color))
+    }
+
+    /// The light it gives the map.
+    pub fn map_time(&self) -> Option<MapTime> {
+        self.groups.get(MAP)?.get("time")?.clone().try_into().ok()
     }
 
     /// Follows a sound file that moved, as `Scene::retarget`.
@@ -241,16 +253,73 @@ pub fn layers<'a>(project: &'a [Daytime], scene: &'a Scene, name: &str) -> Vec<&
     shared.into_iter().chain(own).collect()
 }
 
+/// A time of day as the studio lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Time {
+    pub name: String,
+    /// The minute it starts at, by the story's clock.
+    pub start: Option<u32>,
+    /// The light the clock gives it.
+    pub light: MapTime,
+    /// Whether the open scene has changes of its own for it.
+    pub own: bool,
+}
+
 /// The project's times of day, and the one the studio shows the scene at.
 #[derive(Default)]
 pub struct Daytimes {
     pub all: Vec<Daytime>,
     /// None shows the scene as it was made.
     pub chosen: Option<String>,
+    /// The story's clock, as its scripts have it.
+    pub clock: rk_script::Clock,
+    /// A small picture of the scene at each time, by its file.
+    pictures: HashMap<PathBuf, Option<TextureHandle>>,
+    /// The chosen time has no picture of how it looks now.
+    pub due: bool,
     shown: Option<Shown>,
     sound: StorySound,
     sounds: bool,
     said: HashSet<String>,
+}
+
+const PICTURE: [u32; 2] = [144, 80];
+
+fn picture_file(project: &Project, name: Option<&str>) -> PathBuf {
+    let scene = project::file_name(&project.file.scene);
+    let time = name.map_or_else(|| "none".to_owned(), |n| format!("at {}", project::file_name(n)));
+    project.root.join(format!(".renkatsu/daytimes/{scene}/{time}.png"))
+}
+
+/// Shows the scene at another time, or with None as it was made.
+pub fn choose(st: &mut State, name: Option<String>) {
+    st.daytimes.chosen = name;
+    st.daytimes.due = true;
+}
+
+/// Takes the picture of the chosen time that is due, once all of the scene
+/// is there.
+pub fn take_picture(st: &mut State) {
+    let Some(live) = st
+        .live
+        .as_mut()
+        .filter(|live| st.daytimes.due && st.game.is_none() && !live.arriving())
+    else {
+        return;
+    };
+    st.daytimes.due = false;
+    if st.project.is_none() {
+        return;
+    }
+    let path = picture_file(&st.project, st.daytimes.chosen.as_deref());
+    let scene = st.daytimes.over(st.doc.scene());
+    let taken = live
+        .picture(scene, PICTURE, [0.22, 0.22, 0.23, 1.0])
+        .and_then(|pixels| project::write_picture(&path, PICTURE, &pixels));
+    match taken {
+        Ok(()) => drop(st.daytimes.pictures.remove(&path)),
+        Err(e) => st.log.warn(format!("The picture of the time of day: {e:#}")),
+    }
 }
 
 /// The scene at the chosen time, and what it was made from.
@@ -268,6 +337,7 @@ impl Daytimes {
         project::files_below(&project.folder(project::DAYTIMES), &mut files);
         files.retain(|p| is_file(p));
         files.sort();
+        self.clock = crate::editor::clock(project);
         self.all.clear();
         self.sound.set_root(&project.root);
         let mut wrong = Vec::new();
@@ -284,6 +354,46 @@ impl Daytimes {
             }
         }
         wrong
+    }
+
+    /// Every time there is: the clock's in the order of the day, then those
+    /// only the story switches to.
+    pub fn times(&self, scene: &Scene) -> Vec<Time> {
+        let own = |name: &str| scene.daytimes.keys().any(|n| same(n, name));
+        let mut times: Vec<Time> = self
+            .clock
+            .times
+            .iter()
+            .map(|t| Time {
+                own: own(&t.name),
+                name: t.name.clone(),
+                start: t.start,
+                light: crate::story::map_time(t.light),
+            })
+            .collect();
+        for name in self.all.iter().map(|d| &d.name).chain(scene.daytimes.keys()) {
+            if !times.iter().any(|t| same(&t.name, name)) {
+                times.push(Time {
+                    name: name.clone(),
+                    start: None,
+                    light: MapTime::Day,
+                    own: own(name),
+                });
+            }
+        }
+        times
+    }
+
+    /// The picture of the open scene at a time, once it was taken.
+    pub fn picture(&mut self, ctx: &egui::Context, project: &Project, name: Option<&str>) -> Option<TextureHandle> {
+        let path = picture_file(project, name);
+        let read = |path: &PathBuf| {
+            let image = image::open(path).ok()?.into_rgba8();
+            let size = [image.width() as usize, image.height() as usize];
+            let image = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+            Some(ctx.load_texture(path.to_string_lossy(), image, crate::library::SHRUNK))
+        };
+        self.pictures.entry(path).or_insert_with_key(read).clone()
     }
 
     /// Brings the shown scene in line with the edited one and the chosen
@@ -356,7 +466,6 @@ impl Daytimes {
 mod tests {
     use super::*;
     use crate::kinds::Kind;
-    use crate::scene::MapTime;
 
     fn changes(text: &str) -> Changes {
         toml::from_str(text).unwrap()
@@ -383,6 +492,38 @@ mod tests {
             _ => None,
         });
         found.unwrap()
+    }
+
+    #[test]
+    fn the_clocks_times_come_before_those_without_hours() {
+        let time = |name: &str, start| rk_script::ClockTime {
+            name: name.to_owned(),
+            start: Some(start),
+            light: rk_script::stage::MapTime::Day,
+        };
+        let file = |name: &str| Daytime {
+            name: name.to_owned(),
+            file: format!("{name}.{EXTENSION}"),
+            changes: Changes::default(),
+        };
+        let mut times = Daytimes::default();
+        times.clock.times = vec![time("Morning", 480), time("Dusk", 1080)];
+        times.all = vec![file("Blackout"), file("dusk"), file("Storm")];
+        let mut scene = Scene::new();
+        scene.daytimes.insert("Dusk".to_owned(), Changes::default());
+        scene.daytimes.insert("Fair".to_owned(), Changes::default());
+        let listed = times.times(&scene);
+        let listed: Vec<_> = listed.iter().map(|t| (t.name.as_str(), t.start, t.own)).collect();
+        assert_eq!(
+            listed,
+            [
+                ("Morning", Some(480), false),
+                ("Dusk", Some(1080), true),
+                ("Blackout", None, false),
+                ("Storm", None, false),
+                ("Fair", None, true),
+            ]
+        );
     }
 
     #[test]

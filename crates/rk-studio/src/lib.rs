@@ -9,6 +9,7 @@
 mod about;
 mod anim_import;
 mod animations;
+mod bar;
 mod bones;
 mod brand;
 mod breath;
@@ -18,6 +19,7 @@ mod chrome;
 mod content;
 mod content_panel;
 mod cues;
+mod daytime_menu;
 mod daytimes;
 mod design;
 mod dialogs;
@@ -1742,7 +1744,9 @@ impl Studio {
                     viewport::show(ui, &k, &mut self.state, None);
                     return;
                 }
-                self.state.story.poll(&self.state.project, ui.ctx());
+                if let Some(clock) = self.state.story.poll(&self.state.project, ui.ctx()) {
+                    self.state.daytimes.clock = clock;
+                }
                 if panels::settle_story(&mut self.dock, &mut self.state.story) {
                     self.state.say("Story stays with the viewport");
                 }

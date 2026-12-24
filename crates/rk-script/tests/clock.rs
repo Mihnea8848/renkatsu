@@ -503,3 +503,30 @@ label start:
     );
     assert!(row("any")[0].contains("The place"));
 }
+
+#[test]
+fn the_studio_sees_the_times_in_the_order_of_the_day() {
+    let clock = |text: &str| Script::load([("a.rks", text)], &Registry::renkatsu()).clock();
+    let times = |text: &str| -> Vec<_> {
+        let times = clock(text).times.into_iter();
+        times.map(|t| (t.name, t.start, t.light)).collect()
+    };
+    use MapTime::{Day, Evening, Night};
+    let time = |name: &str, start, light| (name.to_owned(), start, light);
+    assert_eq!(
+        times("clock slots \"Dawn\" evening from 5:30 \"Work\" from 8:00 \"Late night\" from 22:00\n"),
+        [
+            time("Dawn", Some(330), Evening),
+            time("Work", Some(480), Day),
+            time("Late night", Some(1320), Night)
+        ]
+    );
+    assert_eq!(
+        times("clock slots \"One\" \"Two\"\n"),
+        [time("One", None, Day), time("Two", None, Day)]
+    );
+    assert_eq!(clock("clock slots \"One\"\n").length, None);
+    let hours = clock("clock hours 48\n");
+    assert_eq!((hours.length, hours.times[1].start), (Some(48 * 60), Some(34 * 60)));
+    assert_eq!(clock("label start:\n    \"Hello.\"\n"), Default::default());
+}

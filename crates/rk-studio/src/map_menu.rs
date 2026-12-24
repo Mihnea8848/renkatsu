@@ -261,7 +261,7 @@ pub fn panel(ui: &mut Ui, k: &Look, st: &mut State, area: Rect) {
         st.open_map_library();
     }
 
-    let rect = row(ui, k, area, &mut y, "Time of day");
+    let rect = row(ui, k, area, &mut y, "Map light");
     let options: Vec<&str> = MapTime::ALL.iter().map(|t| t.label()).collect();
     let mut chosen = MapTime::ALL.iter().position(|t| *t == time).unwrap_or(0);
     widgets::segmented(ui, k, rect, ui.id().with("map time"), &mut chosen, &options);

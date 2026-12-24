@@ -25,6 +25,7 @@ use crate::lexer::{Lexer, PyExpr};
 use crate::lint::{expr, literal, missing_of, Missing};
 use crate::parser::{self, PResult};
 use crate::renkatsu::{dict, options, simple, tag, text, with_options};
+use crate::stage::MapTime;
 use crate::statements::ParseFn;
 
 pub(crate) const LIGHTS: &[&str] = &["day", "evening", "night"];
@@ -38,8 +39,9 @@ const DAYS: &[&str] = &[
     "Saturday",
     "Sunday",
 ];
-/// The times of a clock that has hours and names none (_rk_clock.py).
-const PARTS: &[&str] = &["Day", "Evening", "Night"];
+/// The times of a clock that has hours and names none, and the hours of a
+/// day of 24 they start at (_rk_clock.py).
+const PARTS: [(&str, u32); 3] = [("Day", 6), ("Evening", 17), ("Night", 20)];
 pub(crate) const VARIABLES: &[&str] = &["time", "day", "weekday", "hour", "minute"];
 pub(crate) const OPTIONS: &[&str] = &["at", "on", "if"];
 pub(crate) const UNITS: &[&str] = &["hours", "minutes"];
@@ -285,6 +287,82 @@ pub(crate) fn asked_later(value: &Value) -> Value {
     Value::Dict(fields.collect())
 }
 
+/// The clock of a game, as far as its scripts write it out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Clock {
+    /// In the order of the day.
+    pub times: Vec<ClockTime>,
+    /// The minutes of a day; None for a clock without hours.
+    pub length: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClockTime {
+    pub name: String,
+    /// The minute of the day it starts at, on a clock with hours.
+    pub start: Option<u32>,
+    pub light: MapTime,
+}
+
+impl Clock {
+    pub fn read(ast: &Ast) -> Clock {
+        let (times, length) = times(ast);
+        Clock {
+            times: times.into_iter().flatten().collect(),
+            length,
+        }
+    }
+}
+
+/// The times of the clock, None for each that code names, and the minutes
+/// of its day.
+fn times(ast: &Ast) -> (Vec<Option<ClockTime>>, Option<u32>) {
+    let (mut times, mut length) = (Vec::new(), None);
+    for node in &ast.nodes {
+        let NodeKind::User(u) = &node.kind else { continue };
+        match u.name.join(" ").as_str() {
+            "clock slots" => {
+                for slot in fields(u.parsed.get("slots")) {
+                    if slot.get("from").is_some() {
+                        length.get_or_insert(24 * 60);
+                    }
+                    let name = expr(slot.get("name")).and_then(literal);
+                    times.push(name.map(|name| ClockTime {
+                        name: name.to_owned(),
+                        start: slot.get("from").and_then(start),
+                        light: light(slot.get("light").and_then(written).unwrap_or(name)),
+                    }));
+                }
+            }
+            "clock hours" => {
+                let hours = u.parsed.get("hours").and_then(written);
+                length = hours.and_then(|h| h.parse::<u32>().ok()).map(|h| h * 60);
+            }
+            _ => {}
+        }
+    }
+    if let (Some(length), true) = (length, times.is_empty()) {
+        times.extend(PARTS.map(|(name, hour)| {
+            Some(ClockTime {
+                name: name.to_owned(),
+                start: Some(hour * length / 24),
+                light: light(name),
+            })
+        }));
+    }
+    (times, length)
+}
+
+/// The light a time has by its name, as _rk_clock.py finds it.
+fn light(name: &str) -> MapTime {
+    let name = name.to_lowercase();
+    match name.contains("evening") {
+        true => MapTime::Evening,
+        false if name.contains("night") => MapTime::Night,
+        false => MapTime::Day,
+    }
+}
+
 /// The names a script gives its times and days. None if code makes some of
 /// them.
 pub(crate) struct Names {
@@ -296,39 +374,18 @@ pub(crate) struct Names {
 
 impl Names {
     pub fn read(ast: &Ast) -> Names {
+        let (times, length) = times(ast);
         let mut names = Names {
-            times: Some(BTreeSet::new()),
-            days: None,
-            length: None,
+            times: times.into_iter().map(|t| Some(t?.name)).collect(),
+            days: Some(DAYS.iter().map(|d| (*d).to_owned()).collect()),
+            length,
         };
-        let mut own_days = false;
         for node in &ast.nodes {
             let NodeKind::User(u) = &node.kind else { continue };
-            match u.name.join(" ").as_str() {
-                "clock slots" => {
-                    let slots = fields(u.parsed.get("slots"));
-                    if fields(u.parsed.get("slots")).any(|s| s.get("from").is_some()) {
-                        names.length.get_or_insert(24 * 60);
-                    }
-                    names.times = slots.map(|s| Some(literal(expr(s.get("name"))?)?.to_owned())).collect();
-                }
-                "clock hours" => {
-                    let hours = u.parsed.get("hours").and_then(written);
-                    names.length = hours.and_then(|h| h.parse::<u32>().ok()).map(|h| h * 60);
-                }
-                "clock days" => {
-                    own_days = true;
-                    let days = fields(u.parsed.get("days"));
-                    names.days = days.map(|d| Some(literal(expr(Some(d))?)?.to_owned())).collect();
-                }
-                _ => {}
+            if u.name == ["clock", "days"] {
+                let days = fields(u.parsed.get("days"));
+                names.days = days.map(|d| Some(literal(expr(Some(d))?)?.to_owned())).collect();
             }
-        }
-        if !own_days {
-            names.days = Some(DAYS.iter().map(|d| (*d).to_owned()).collect());
-        }
-        if names.length.is_some() && names.times.as_ref().is_some_and(BTreeSet::is_empty) {
-            names.times = Some(PARTS.iter().map(|p| (*p).to_owned()).collect());
         }
         names
     }

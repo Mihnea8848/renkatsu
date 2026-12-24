@@ -26,6 +26,7 @@ pub struct Checked {
     pub given: Vec<Given>,
     /// Every place a name is at.
     pub names: Names,
+    pub clock: rk_script::Clock,
     /// What the project holds.
     pub holds: ProjectNames,
     /// The statements the scripts know, the project's own among them.
@@ -105,6 +106,7 @@ impl Checked {
             list.sort_by_key(|d| (d.line, d.span.start));
         }
         let mut checked = Checked {
+            clock: script.clock(),
             unsure: script.unsure_labels(),
             ask: Ask::new(project, &script, &texts, &saved).filter(|_| trusted(&project.root)),
             own: Vec::new(),

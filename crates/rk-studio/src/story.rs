@@ -198,7 +198,7 @@ pub fn pickable(scene: &Scene, name: &str) -> Option<ObjectId> {
     find(scene, name, |c| !matches!(c, Content::Folder | Content::Light { .. }))
 }
 
-fn map_time(time: rk_script::stage::MapTime) -> MapTime {
+pub fn map_time(time: rk_script::stage::MapTime) -> MapTime {
     use rk_script::stage::MapTime as Said;
     match time {
         Said::Day => MapTime::Day,

@@ -339,6 +339,10 @@ impl Script {
         (names.times.unwrap_or_default(), names.days.unwrap_or_default())
     }
 
+    pub fn clock(&self) -> crate::Clock {
+        crate::Clock::read(&self.ast)
+    }
+
     /// The names that a file with errors makes, read or not, so that one
     /// error does not make others.
     fn unread(&self, statement: &str) -> Vec<&str> {

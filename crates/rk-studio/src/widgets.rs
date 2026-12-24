@@ -740,7 +740,7 @@ pub fn color_hex(color: [f32; 3]) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-fn to_bytes(color: [f32; 3]) -> [u8; 3] {
+pub fn to_bytes(color: [f32; 3]) -> [u8; 3] {
     color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 

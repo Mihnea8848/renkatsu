@@ -5,7 +5,6 @@
 //! transform tools, and the actions that fit each kind of selection. All
 //! of it is placeholder data until the features exist.
 
-use crate::kinds::Kind;
 use egui_phosphor::regular as icon;
 
 /// An icon and a name.
@@ -221,63 +220,3 @@ pub const TOOLS: [(&str, &str, &str); 6] = [
     (icon::ARROWS_OUT, "Scale", ""),
     (icon::BONE, "Pose", ""),
 ];
-
-/// An action of the selection bar: icon, name, whether it opens a menu.
-pub type Action = (&'static str, &'static str, bool);
-
-/// What the selection bar offers for a kind of object.
-pub fn actions(kind: Kind) -> &'static [Action] {
-    match kind {
-        Kind::Scene => &[
-            (icon::PLUS, "Add", true),
-            (icon::MOUNTAINS, "Environment", true),
-            (icon::FLOPPY_DISK, "Save scene", false),
-        ],
-        Kind::Character => &[
-            // Outfit, clothing and expressions live in the Character
-            // mode's palette; the bar keeps what matters most.
-            (icon::IDENTIFICATION_CARD, "Load card", false),
-            (icon::PUZZLE_PIECE, "Modules", true),
-        ],
-        Kind::Outfit => &[
-            (icon::T_SHIRT, "Change outfit", true),
-            (icon::STACK, "Clothing states", true),
-            (icon::PALETTE, "Colours", false),
-        ],
-        Kind::Accessory => &[
-            (icon::PLUS, "Add accessory", false),
-            (icon::LINK, "Attach to", true),
-            (icon::PALETTE, "Colours", false),
-        ],
-        Kind::Item => &[
-            (icon::SWAP, "Replace", false),
-            (icon::LINK, "Attach to", true),
-            (icon::PALETTE, "Material", true),
-        ],
-        Kind::Light => &[
-            (icon::LIGHTBULB, "Type", true),
-            (icon::PALETTE, "Colour", true),
-            (icon::CIRCLE_HALF, "Shadows", true),
-        ],
-        Kind::Camera => &[
-            (icon::EYE, "Look through", false),
-            (icon::APERTURE, "Lens", true),
-            (icon::CAMERA_PLUS, "New shot", false),
-        ],
-        Kind::Effect => &[],
-        Kind::Flag => &[],
-        Kind::Map => &[
-            (icon::SWAP, "Change map", false),
-            (icon::SUN_HORIZON, "Time of day", true),
-        ],
-        Kind::Folder => &[(icon::PLUS, "Add", true), (icon::EYE_SLASH, "Hide all", false)],
-        Kind::Animation => &[(icon::PLAY, "Apply", false)],
-        Kind::Pose => &[
-            (icon::BOOKMARKS_SIMPLE, "Load pose", false),
-            (icon::BOOKMARK_SIMPLE, "Save pose", false),
-            (icon::FLIP_HORIZONTAL, "Mirror", false),
-        ],
-        Kind::Script => &[(icon::PENCIL_SIMPLE, "Open", false), (icon::PLAY, "Run", false)],
-        Kind::Sound => &[],
-    }
-}
