@@ -31,6 +31,7 @@ pub const STATEMENTS: &[&str] = &[
     "door",
     "prop",
     "map time",
+    "daytime",
     "clock hours",
     "clock slots",
     "clock days",
@@ -302,6 +303,16 @@ fn parse_map_time(l: &mut Lexer<'_>) -> PResult<Value> {
     Ok(dict(vec![("time", time)]))
 }
 
+/// `daytime "Storm" [over 3.0]`, `daytime off [over 1.0]`.
+fn parse_daytime(l: &mut Lexer<'_>) -> PResult<Value> {
+    let time = match l.keyword("off") {
+        true => ("off", Value::Bool(true)),
+        false => ("time", simple(l, "time of day")?),
+    };
+    let options = options(l, &["over"], &[])?;
+    Ok(with_options(vec![time], options))
+}
+
 /// `timeline play "enter" [to "kiss"] [loop] [wait]`.
 fn parse_timeline_play(l: &mut Lexer<'_>) -> PResult<Value> {
     let from = simple(l, "marker")?;
@@ -347,7 +358,7 @@ fn parse_timeline_seek(l: &mut Lexer<'_>) -> PResult<Value> {
 
 pub(crate) fn add_statements(r: &mut Registry) {
     r.add_builtin("pick", crate::pick::pick_statement);
-    let parsers: [(&str, crate::statements::ParseFn); 16] = [
+    let parsers: [(&str, crate::statements::ParseFn); 17] = [
         ("actor", parse_actor),
         ("clothes", parse_clothes),
         ("pose", parse_pose),
@@ -359,6 +370,7 @@ pub(crate) fn add_statements(r: &mut Registry) {
         ("door", parse_door),
         ("prop", parse_prop),
         ("map time", parse_map_time),
+        ("daytime", parse_daytime),
         ("timeline play", parse_timeline_play),
         ("timeline wait", parse_timeline_wait),
         ("timeline loop", parse_timeline_loop),

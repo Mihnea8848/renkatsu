@@ -528,6 +528,17 @@ Shows, hides or moves an item or a piece of the map.
 Changes the time of day of the map.
 > map time evening
 
+== statement daytime
+    daytime "Time" [over seconds]
+    daytime off [over seconds]
+Shows a time of day of the project, whatever the clock says, until daytime off. A time of the clock takes the place of the one it is at. One that the clock lacks, such as a storm, is put over it and changes only what it sets. The clock itself does not move, a new scene keeps the time, and scenes that keep their look all day do not change.
+- off: Gives the time back to the clock.
+- over: Seconds the change takes.
+> label start:
+>     daytime "Storm" over 3.0
+>     "Rain hammers on the roof."
+>     daytime off
+
 == statement clock hours
     clock hours number
 Makes the clock count hours and minutes, with days of that many hours. The story keeps them in hour and minute. Times that clock slots names begin at their hour. Without names there are three: Day, Evening and Night.
@@ -2214,6 +2225,12 @@ An item or a piece of the map, with show, hide and move.
     renkatsu.map_time(time)
 Changes the time of day of the map.
 - time: "day", "evening" or "night".
+
+== function renkatsu.daytime
+    renkatsu.daytime(time, over=None)
+Shows a time of day of the project until it is given back to the clock.
+- time: Its name, or None for the clock's.
+- over: Seconds the change takes.
 
 == value renkatsu.clock
     renkatsu.clock

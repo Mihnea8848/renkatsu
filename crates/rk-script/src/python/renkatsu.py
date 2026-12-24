@@ -22,7 +22,7 @@ from _rk_statements import register_statement
 
 __all__ = [
     "scene", "current_scene", "actor", "shot", "light", "light_group", "door", "prop",
-    "map_time", "clock", "where", "who", "locate", "pick", "target", "timeline", "face", "spot", "Spot", "register_statement",
+    "map_time", "daytime", "clock", "where", "who", "locate", "pick", "target", "timeline", "face", "spot", "Spot", "register_statement",
 ]
 
 
@@ -198,6 +198,12 @@ def map_time(time):
     """"day", "evening" or "night"."""
 
     _run("map time", time=time)
+
+
+def daytime(time, over=None):
+    """Shows a time of day by its name; None gives it back to the clock."""
+
+    _run("daytime", time=time, off=time is None, over=over)
 
 
 class _Clock(object):

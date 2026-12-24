@@ -950,6 +950,25 @@ Changes the time of day of the map.
 map time evening
 ```
 
+## `daytime`
+
+```text
+daytime "Time" [over seconds]
+daytime off [over seconds]
+```
+
+Shows a time of day of the project, whatever the clock says, until daytime off. A time of the clock takes the place of the one it is at. One that the clock lacks, such as a storm, is put over it and changes only what it sets. The clock itself does not move, a new scene keeps the time, and scenes that keep their look all day do not change.
+
+- `off`: Gives the time back to the clock.
+- `over`: Seconds the change takes.
+
+```renpy
+label start:
+    daytime "Storm" over 3.0
+    "Rain hammers on the roof."
+    daytime off
+```
+
 ## `clock hours`
 
 ```text

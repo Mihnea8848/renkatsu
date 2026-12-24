@@ -584,7 +584,8 @@ def _stage_snapshot():
     context = _context()
     pictures = _rk_pictures.look(context, context.elapsed, first=True)
     sound = _rk_sound.snapshot(context)
-    return _rk_stage.snapshot(context.store, daytime=_clock().daytime(), sound=sound, pictures=pictures)
+    daytimes = _clock().daytimes(context.store._stage.daytime)
+    return _rk_stage.snapshot(context.store, sound=sound, pictures=pictures, **daytimes)
 
 
 # Sound: `renpy.music`, `renpy.sound` and `renpy.play`.

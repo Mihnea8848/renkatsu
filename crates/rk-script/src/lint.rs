@@ -38,6 +38,9 @@ pub struct ProjectNames {
     /// The clock's times and days, which the script itself names
     /// (Script::clock_names).
     pub times: BTreeSet<String>,
+    /// Those that the project or a scene has changes for, the clock's or
+    /// not: `daytime` takes both.
+    pub daytimes: BTreeSet<String>,
     pub days: BTreeSet<String>,
     /// The characters' files, as `card` takes them.
     pub cards: BTreeSet<String>,
@@ -621,6 +624,11 @@ pub(crate) fn check(u: &UserStatement, actors: &Actors, media: &Media<'_>) -> Ve
         "shot" => want("camera", "camera", &names.cameras),
         "light" if p.get("group") == Some(&Value::Bool(true)) => want("light", "light group", &names.light_groups),
         "light" => want("light", "light", &names.lights),
+        "daytime" => {
+            if let Some(times) = &media.clock.times {
+                want("time", "time of day", &times.union(&names.daytimes).cloned().collect());
+            }
+        }
         "door" => want("door", "door", &names.doors),
         "prop" => want("prop", "prop", &names.props),
         "pose" => want("pose", "pose", &names.poses),

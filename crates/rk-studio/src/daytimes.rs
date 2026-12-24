@@ -12,7 +12,7 @@
 //! name in `GROUPS`.
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use rk_script::sound::{Channel, Sounds};
@@ -470,6 +470,15 @@ pub fn is_file(path: &Path) -> bool {
     path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))
 }
 
+/// The files of the project's times, in order.
+pub fn files(project: &Project) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    project::files_below(&project.folder(project::DAYTIMES), &mut files);
+    files.retain(|p| is_file(p));
+    files.sort();
+    files
+}
+
 /// Whether two names are of one time: a file's may have other capitals, and
 /// lacks the characters file systems refuse.
 pub fn same(a: &str, b: &str) -> bool {
@@ -905,15 +914,11 @@ impl Daytimes {
 
     /// Reads the project's files again, and gives what is wrong with them.
     pub fn refresh(&mut self, project: &Project, times: &mut Times) -> Vec<String> {
-        let mut files = Vec::new();
-        project::files_below(&project.folder(project::DAYTIMES), &mut files);
-        files.retain(|p| is_file(p));
-        files.sort();
         self.set_clock(crate::editor::clock(project), times);
         let mut all: Vec<Daytime> = Vec::new();
         self.sound.set_root(&project.root);
         let mut wrong = Vec::new();
-        for path in files {
+        for path in files(project) {
             let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let file = project::relative_to(&project.root, &path).unwrap_or_default();
             if let Some(other) = all.iter().find(|d| same(&d.name, &name)) {
@@ -925,8 +930,23 @@ impl Daytimes {
                 Err(e) => wrong.push(format!("{e:#}")),
             }
         }
+        wrong.extend(all.iter().filter_map(|d| {
+            let near = self.meant(&d.name, &all)?;
+            Some(format!(
+                "{} is for a time the clock does not have. Did you mean '{near}'?",
+                d.file
+            ))
+        }));
         times.take(all);
         wrong
+    }
+
+    /// The clock's time that a file's name was likely meant to be, if none
+    /// of the files is for that one.
+    fn meant(&self, name: &str, files: &[Daytime]) -> Option<&str> {
+        let clock = || self.clock.times.iter().map(|t| t.name.as_str());
+        let near = rk_script::help::closest(name, clock().filter(|_| !clock().any(|t| same(t, name))))?;
+        (!files.iter().any(|d| same(&d.name, near))).then_some(near)
     }
 
     /// Every time there is: the clock's in the order of the day, then those

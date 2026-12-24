@@ -462,6 +462,7 @@ const STAGE_STATEMENTS: &[&str] = &[
     "door",
     "prop",
     "map time",
+    "daytime",
     "timeline play",
     "timeline wait",
     "timeline loop",

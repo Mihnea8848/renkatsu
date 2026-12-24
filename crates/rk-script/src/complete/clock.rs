@@ -35,6 +35,15 @@ impl Collect<'_> {
         }
     }
 
+    /// The names `daytime` takes: the clock's times, then the others.
+    pub(super) fn daytimes(&mut self, open: Option<&str>) {
+        let project = self.world.project;
+        self.quoted(&project.times, Offered::Time, open);
+        let clock: Vec<_> = project.times.iter().map(|t| t.to_lowercase()).collect();
+        let others = project.daytimes.iter().filter(|t| !clock.contains(&t.to_lowercase()));
+        self.quoted(&others.cloned().collect(), Offered::Time, open);
+    }
+
     /// What comes after `words` in a line under one of the statements.
     /// Returns whether it is one of a few names.
     pub(super) fn clock_line(&mut self, source: &str, at: usize, statement: &'static str, words: &[&str]) -> bool {

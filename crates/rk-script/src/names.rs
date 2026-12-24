@@ -939,6 +939,7 @@ fn line(
                 (Some(Block::Times), _) | (_, "clock slots") if frames.is_empty() => Some(Role::Gives),
                 (Some(Block::Schedule), _) if start.is_empty() => Some(Role::Uses),
                 (_, "clock set") if start.split_whitespace().eq(["clock", "set"]) => Some(Role::Uses),
+                (_, "daytime") if start.trim() == "daytime" => Some(Role::Uses),
                 _ => (takes_time(frames.last()) || compared(start, &source[at..end])).then_some(Role::Uses),
             };
             if let Some(role) = time {
@@ -1084,11 +1085,11 @@ fn line(
     }
 }
 
-/// Whether the argument being read is a time of the clock.
+/// Whether the argument being read is a time of day.
 fn takes_time(frame: Option<&Frame>) -> bool {
     let Some(f) = frame else { return false };
     let place = match f.callee.as_str() {
-        "renkatsu.clock.set" => 0,
+        "renkatsu.clock.set" | "renkatsu.daytime" => 0,
         "renkatsu.where" | "renkatsu.who" => 1,
         _ => return false,
     };
@@ -1470,7 +1471,8 @@ impl Names {
         if class {
             return Some(format!("'{own}' belongs to a class, and its uses cannot all be found"));
         }
-        if self.given(key).is_none() {
+        // A time without hours is only used in scripts.
+        if key.space != Space::Time && self.given(key).is_none() {
             return Some(format!("No script defines '{own}'"));
         }
         let mut prefixes = self.prefixes.iter();

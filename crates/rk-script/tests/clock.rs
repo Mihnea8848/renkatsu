@@ -460,6 +460,105 @@ fn a_story_played_from_a_line_has_its_time() {
     assert_eq!(played.lines, ["Three 0 2 Home."]);
 }
 
+/// What each line of a story showed: the clock's time and its light, and
+/// the time over it.
+fn shown(played: &Played) -> Vec<String> {
+    let one = |s: &Stage| {
+        let clock = s.daytime.as_ref().map(|d| format!("{} {:?}", d.name, d.light));
+        let map = s.map_time.map(|t| format!(" map {t:?}")).unwrap_or_default();
+        format!(
+            "{} | {}{map}",
+            clock.unwrap_or_default(),
+            s.daytime_over.as_deref().unwrap_or("-")
+        )
+    };
+    played.stages.iter().map(one).collect()
+}
+
+#[test]
+fn a_story_chooses_the_time_of_day() {
+    let story = format!(
+        r#"{CLOCK}label start:
+    scene yard
+    daytime "Storm" over 3.0
+    "[renkatsu.clock.time] [daytime]"
+    clock set "Evening"
+    map time day
+    "It goes on."
+    scene yard
+    daytime "night"
+    "In place of the clock's."
+    $ daytime += 1
+    map time day
+    daytime "Storm"
+    "The map light stays."
+    daytime "Noon"
+    "Noon."
+    $ renkatsu.daytime(None)
+    "[renkatsu.clock.time]"
+"#
+    );
+    let played = play("daytime-shown", &story, &[]);
+    assert_eq!(played.failure, None);
+    assert_eq!(
+        (played.lines[0].as_str(), played.lines[5].as_str()),
+        ("Morning 0", "Night")
+    );
+    assert_eq!(
+        shown(&played),
+        [
+            "Morning Day | Storm",
+            "Evening Evening | Storm map Day",
+            "Night Night | -",
+            "Night Night | Storm map Day",
+            "Noon Day | -",
+            "Night Night | -",
+        ]
+    );
+    let no_clock = play(
+        "daytime-alone",
+        "label start:\n    daytime \"Storm\"\n    \"Rain.\"\n",
+        &[],
+    );
+    assert_eq!(
+        (no_clock.failure.as_ref(), shown(&no_clock)),
+        (None, vec![" | Storm".to_owned()])
+    );
+    let wrong = fails("daytime-wrong", "label start:\n    daytime 3\n    \"No.\"\n");
+    assert_eq!(wrong, "TypeError: a time of day is given by its name, not 3.");
+}
+
+#[test]
+fn saves_and_rollback_bring_the_time_of_day_back() {
+    let story = format!("{CLOCK}label start:\n    \"Calm.\"\n    daytime \"Storm\"\n    \"Rain.\"\n    \"More.\"\n");
+    let back = play("daytime-back", &story, &[Reply::Continue, Reply::Rollback]);
+    let (calm, storm) = ("Morning Day | -", "Morning Day | Storm");
+    assert_eq!(shown(&back)[..3], [calm, storm, calm]);
+    let project = Project::new("daytime-saved", &[]);
+    let saved = project.play(&story, &[Reply::Continue, Reply::Save, Reply::Stop]);
+    let loaded = project.load(&story, saved.saves[0].as_ref().unwrap()).unwrap();
+    assert_eq!(shown(&loaded), [storm, storm]);
+}
+
+#[test]
+fn a_time_of_day_that_no_one_made_is_found() {
+    let names = rk_script::ProjectNames {
+        daytimes: ["Storm".to_owned()].into(),
+        ..Default::default()
+    };
+    let found = |text: &str| -> Vec<String> {
+        let all = loaded(text).lint_project(&names);
+        all.iter().map(|d| format!("{}: {}", d.line, d.message)).collect()
+    };
+    let text = "clock slots \"Dawn\" \"Dusk\"\nlabel start:\n    daytime \"Dusk\"\n    daytime \"Strom\"\n    daytime off\n    daytime name\n";
+    assert_eq!(
+        found(text),
+        ["4: The project has no time of day named 'Strom'. Did you mean 'Storm'?"]
+    );
+    let computed = "init python:\n    names = [\"A\"]\nclock slots names[0]\nlabel start:\n    daytime \"A\"\n";
+    assert_eq!(found(computed), [""; 0]);
+}
+
 #[test]
 fn mistakes_are_found_in_the_script() {
     let found = |text: &str| -> Vec<String> {
@@ -545,6 +644,8 @@ clock schedule rin:
     "Dusk" "Dusk" on "Dusk"
 label start:
     clock set "Dusk"
+    daytime "Dusk" over 2.0
+    $ renkatsu.daytime("Dusk")
     clock set 18:00
     "Dusk" "It is Dusk."
     if renkatsu.clock.time == "Dusk" or "Dusk" != renkatsu.clock.time:
@@ -566,6 +667,8 @@ label start:
             r#"    'Rin\'s hour' from 18:00  # "Dusk""#,
             r#"    "Rin's hour" "Dusk" on "Dusk""#,
             r#"    clock set "Rin's hour""#,
+            r#"    daytime "Rin's hour" over 2.0"#,
+            r#"    $ renkatsu.daytime("Rin's hour")"#,
             r#"    if renkatsu.clock.time == "Rin's hour" or "Rin's hour" != renkatsu.clock.time:"#,
             r#"        $ renkatsu.clock.set("Rin's hour", day=2)"#,
             r#"    if renkatsu.clock.time not in ("Dawn", "Rin's hour") and place in ("Dusk",):"#,

@@ -712,6 +712,17 @@ Changes the time of day of the map.
 
 - `time`: "day", "evening" or "night".
 
+### `renkatsu.daytime`
+
+```text
+renkatsu.daytime(time, over=None)
+```
+
+Shows a time of day of the project until it is given back to the clock.
+
+- `time`: Its name, or None for the clock's.
+- `over`: Seconds the change takes.
+
 ### `renkatsu.where`
 
 ```text

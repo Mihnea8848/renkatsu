@@ -840,6 +840,7 @@ impl<'a> Collect<'a> {
             }
             ("renkatsu.light", _) if first => self.quoted(&project.lights, Offered::Light, open),
             ("renkatsu.light_group", _) if first => self.quoted(&project.light_groups, Offered::Light, open),
+            ("renkatsu.daytime", _) if first => self.daytimes(open),
             ("renkatsu.door", _) if first => self.quoted(&project.doors, Offered::Door, open),
             ("renkatsu.prop", _) if first => self.quoted(&project.props, Offered::Prop, open),
             ("renkatsu.timeline.play", _) if first || matches!(frame.parameter, "marker" | "to") => {
@@ -1341,6 +1342,7 @@ fn in_quotes(c: &mut Collect<'_>, statement: &str, words: &[&str], open: Option<
         ("shot", 0) => c.quoted(&project.cameras, Offered::Camera, open),
         ("light", 0) => c.quoted(&project.lights, Offered::Light, open),
         ("light", 1) if before == "group" => c.quoted(&project.light_groups, Offered::Light, open),
+        ("daytime", 0) => c.daytimes(open),
         ("door", 0) => c.quoted(&project.doors, Offered::Door, open),
         ("prop", 0) => c.quoted(&project.props, Offered::Prop, open),
         ("timeline play" | "timeline loop" | "timeline seek" | "timeline wait", 0) => {
@@ -1452,6 +1454,11 @@ fn clause(c: &mut Collect<'_>, source: &str, at: usize, statement: &str, words: 
         "door" if count == 1 => c.words(&["open", "close"], entry),
         "prop" if count == 1 => c.words(&["show", "hide", "move"], entry),
         s if s.starts_with("clock ") => return c.clock_clause(s, words),
+        "daytime" if count == 0 => {
+            c.daytimes(None);
+            c.words(&["off"], entry);
+        }
+        "daytime" => c.words(&["over"], entry),
         "map time" if count == 0 => c.words(&["day", "evening", "night"], entry),
         "style" | "init" | "python" | "stop music" | "stop sound" | "stop" => c.parts(entry, words),
         // What the game's settings are called; other names are new.
@@ -1709,6 +1716,7 @@ label gate(open=True):
             spots: set(&["Door", "Desk"]),
             cards: set(&["Characters/Rin.png"]),
             times: set(&["Noon", "Night"]),
+            daytimes: set(&["night", "Storm"]),
             days: set(&["Monday", "Sunday"]),
             ..ProjectNames::default()
         }
@@ -1833,6 +1841,16 @@ label gate(open=True):
             "door \"Front door\" close|",
         );
         check(&own("clock n|"), "next day", "clock next day|");
+        check(&own("daytime |"), "Night, Noon, off, Storm", "daytime \"Night\"|");
+        check(&own("daytime \"st|"), "Storm", "daytime \"Storm\"|");
+        check(&own("daytime \"Storm\" |"), "over", "daytime \"Storm\" over|");
+        check(&own("daytime off |"), "over", "daytime off over|");
+        check(&own("daytime off over |"), "", "");
+        check(
+            &own("$ renkatsu.daytime(\"st|"),
+            "Storm",
+            "$ renkatsu.daytime(\"Storm\"|",
+        );
         check(&own("clock set |"), "Night, Noon, day", "clock set \"Night\"|");
         check(&own("clock set \"noo|"), "Noon", "clock set \"Noon\"|");
         check(&own("clock set \"Noon\" |"), "day", "clock set \"Noon\" day|");

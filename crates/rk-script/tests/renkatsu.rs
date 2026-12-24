@@ -81,6 +81,9 @@ fn each_statement_parses_its_arguments() {
             "{prop=\"Vase\" move=spot(\"Table\") over=1.0}",
         ),
         ("map time evening", "{time=evening}"),
+        ("daytime \"Storm\" over 3.0", "{time=\"Storm\" over=3.0}"),
+        ("daytime off over 1.0", "{off=true over=1.0}"),
+        ("daytime weather[0]", "{time=weather[0]}"),
         (
             "timeline play \"enter\" to \"kiss\" wait",
             "{from=\"enter\" to=\"kiss\" wait=true}",
@@ -128,6 +131,9 @@ fn mistakes_are_reported() {
         ("door \"Hall door\" ajar", "'ajar' is not one of the choices here: open, close."),
         ("timeline stop now", "'now' is not one of the choices here: hold, rest."),
         ("map time dawn", "'dawn' is not one of the choices here: day, evening, night."),
+        ("daytime", "The time of day is missing here."),
+        ("daytime \"Storm\" slowly", "Only 'over' may come here, not 'slowly'."),
+        ("daytime = 2", "The time of day is expected here, not '='."),
         ("shot", "The camera is missing here."),
     ];
     for (line, want) in cases {

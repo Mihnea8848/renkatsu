@@ -240,15 +240,32 @@ def now():
     return max(0, min(_number(v["time"], 0), len(clock.times) - 1)), day
 
 
-def daytime():
-    """The time of day for the host (crate::stage::Daytime), or None if there
-    is no clock."""
+def _index(name):
+    """The number of a time the clock has, in any case, as the files of times
+    are found; or None."""
+
+    if name is None:
+        return None
+    times = [t.lower() for t in _clock().times]
+    return times.index(name.lower()) if name.lower() in times else None
+
+
+def has(name):
+    return _index(name) is not None
+
+
+def daytimes(chosen):
+    """The time of day for the host (crate::stage::Stage), with the one that
+    the story chose."""
 
     clock = _clock()
+    index = _index(chosen)
+    over = chosen if index is None else None
     if not clock.times:
-        return None
-    index = clock.period(now())[0]
-    return {"name": clock.times[index], "light": clock.lights[index]}
+        return {"daytime": None, "daytime_over": over}
+    if index is None:
+        index = clock.period(now())[0]
+    return {"daytime": {"name": clock.times[index], "light": clock.lights[index]}, "daytime_over": over}
 
 
 def time():

@@ -255,6 +255,40 @@ mod tests {
     }
 
     #[test]
+    fn a_time_without_hours_is_renamed_in_scripts() {
+        let ctx = egui::Context::default();
+        let mut st = state("rename-over");
+        let root = st.project.root.clone();
+        let story = |name: &str| format!("label start:\n    daytime \"{name}\" over 2.0\n    \"Storm\"\n");
+        std::fs::write(root.join("Story/b.rks"), story("Storm")).unwrap();
+        daytimes::write_all(
+            &root,
+            &[("Times of Day/Storm.rkdaytime".to_owned(), Some(Changes::default()))],
+        )
+        .unwrap();
+        st.read_daytimes();
+        st.rename_daytime(&ctx, "Storm", "Thunder");
+        assert_eq!(read(&st, "Story/b.rks"), story("Thunder"));
+        assert!(root.join("Times of Day/Thunder.rkdaytime").is_file());
+        done(st);
+    }
+
+    #[test]
+    fn a_file_with_a_near_miss_of_a_name_is_told() {
+        let mut st = state("near");
+        let root = st.project.root.clone();
+        let files =
+            ["Dwan", "Storm", "Duks"].map(|n| (format!("Times of Day/{n}.rkdaytime"), Some(Changes::default())));
+        daytimes::write_all(&root, &files).unwrap();
+        // Dusk has its own file already.
+        assert_eq!(
+            st.daytimes.refresh(&st.project, &mut st.doc.times),
+            ["Times of Day/Dwan.rkdaytime is for a time the clock does not have. Did you mean 'Dawn'?"]
+        );
+        done(st);
+    }
+
+    #[test]
     fn a_time_is_renamed_in_scripts_scenes_and_its_file() {
         let ctx = egui::Context::default();
         let mut st = state("rename");
