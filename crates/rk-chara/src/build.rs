@@ -3348,7 +3348,7 @@ impl Character {
     pub fn begin_physics(&mut self) {
         self.physics.begin_frame(&mut self.scene);
         if let Some(strands) = &self.strands {
-            strands.begin(&mut self.scene, self.physics.held());
+            strands.begin(&mut self.scene, self.physics.held(), self.physics.frozen());
         }
     }
 
@@ -3356,7 +3356,8 @@ impl Character {
     pub fn end_physics(&mut self, clothes: &crate::clothes_state::States, dt: f32) {
         self.physics.end_frame(&mut self.scene, dt);
         if let Some(strands) = &mut self.strands {
-            strands.run(&mut self.scene, clothes, self.physics.held(), dt);
+            let (still, frozen) = (self.physics.held(), self.physics.frozen());
+            strands.run(&mut self.scene, clothes, still, frozen, dt);
         }
     }
 

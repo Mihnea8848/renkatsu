@@ -11,7 +11,7 @@
 use crate::kinds::Kind;
 
 use crate::scene::MapTime;
-use crate::scene::{Content, Effect, LightKind, ObjectId, Place};
+use crate::scene::{Content, Effect, FlagKind, FlagShape, HotspotMark, LightKind, ObjectId, Place};
 use crate::scene_keys::Prop;
 use crate::state::{Look, State};
 use crate::widgets::{self, glyph, hair_h, icon_button, label, Marker};
@@ -1178,6 +1178,137 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                             });
                             own_colour(ui, "Ray colour", color, [1.0; 3]);
                         }
+                    }
+                    section_end(ui, k);
+                }
+            }
+            Content::Flag {
+                flag,
+                shape,
+                size,
+                caption,
+                mark,
+                actor,
+                to_scene,
+                to_flag,
+                once,
+                focal_length,
+            } => {
+                if has(Part::Own) && section(ui, k, st, 1, "Flag") {
+                    row(ui, k, "Kind", None, |ui, rect| {
+                        let mut chosen = FlagKind::ALL.iter().position(|f| f == flag).unwrap_or(0);
+                        let names = FlagKind::ALL.map(|f| f.label());
+                        widgets::combo(ui, k, rect, id.with("flag"), &mut chosen, &names);
+                        if FlagKind::ALL[chosen] != *flag {
+                            *flag = FlagKind::ALL[chosen];
+                            (*shape, *size) = flag.start();
+                        }
+                    });
+                    if flag.has_shape() {
+                        row(ui, k, "Shape", None, |ui, rect| {
+                            let mut chosen = FlagShape::ALL.iter().position(|s| s == shape).unwrap_or(0);
+                            let names = FlagShape::ALL.map(|s| s.label());
+                            widgets::segmented(ui, k, rect, id.with("shape"), &mut chosen, &names);
+                            *shape = FlagShape::ALL[chosen];
+                        });
+                        match shape {
+                            FlagShape::Box => row(ui, k, "Size", None, |ui, rect| {
+                                vec3(ui, k, rect, id.with("size"), size, 0.01);
+                                *size = size.map(|v| v.max(0.01));
+                            }),
+                            FlagShape::Sphere => row(ui, k, "Radius", None, |ui, rect| {
+                                widgets::number(ui, k, rect, id.with("radius"), &mut size[0], Marker::None, true, FINE);
+                                size[0] = size[0].max(0.01);
+                            }),
+                            FlagShape::Point => {}
+                        }
+                    }
+                    match flag {
+                        FlagKind::PlayerStart => row(ui, k, "Character", None, |ui, rect| {
+                            let shown = if actor.is_empty() { "Player" } else { actor.as_str() };
+                            let resp = drop_field(ui, k, rect, id.with("actor"), shown);
+                            egui::Popup::menu(&resp).show(|ui| {
+                                let names: Vec<String> = st
+                                    .doc
+                                    .scene()
+                                    .objects()
+                                    .iter()
+                                    .filter(|o| o.kind() == Kind::Character)
+                                    .map(|o| o.name.clone())
+                                    .collect();
+                                for name in std::iter::once("").chain(names.iter().map(String::as_str)) {
+                                    let text = if name.is_empty() { "Player" } else { name };
+                                    if widgets::check_item(ui, k, *actor == name, text, "").clicked() {
+                                        *actor = name.to_owned();
+                                    }
+                                }
+                            });
+                        }),
+                        FlagKind::Hotspot => {
+                            row(ui, k, "Caption", None, |ui, rect| {
+                                if let Some(typed) = widgets::text_field(ui, k, rect, id.with("caption"), caption, "") {
+                                    *caption = typed.trim().to_owned();
+                                }
+                            });
+                            row(ui, k, "Mark", None, |ui, rect| {
+                                let mut chosen = HotspotMark::ALL.iter().position(|m| m == mark).unwrap_or(0);
+                                let names = HotspotMark::ALL.map(|m| m.label());
+                                widgets::segmented(ui, k, rect, id.with("mark"), &mut chosen, &names);
+                                *mark = HotspotMark::ALL[chosen];
+                            });
+                        }
+                        FlagKind::Gateway => {
+                            row(ui, k, "To scene", None, |ui, rect| {
+                                let shown = if to_scene.is_empty() {
+                                    "None".to_owned()
+                                } else {
+                                    crate::project::Project::scene_name(to_scene).to_owned()
+                                };
+                                let resp = drop_field(ui, k, rect, id.with("to scene"), &shown);
+                                egui::Popup::menu(&resp).show(|ui| {
+                                    for scene in st.project.scenes() {
+                                        let name = crate::project::Project::scene_name(&scene).to_owned();
+                                        if widgets::check_item(ui, k, *to_scene == scene, &name, "").clicked() {
+                                            *to_scene = scene;
+                                            to_flag.clear();
+                                        }
+                                    }
+                                });
+                            });
+                            row(ui, k, "Arrive at", None, |ui, rect| {
+                                let shown = if to_flag.is_empty() {
+                                    "Its player start"
+                                } else {
+                                    to_flag.as_str()
+                                };
+                                let resp = drop_field(ui, k, rect, id.with("to flag"), shown);
+                                egui::Popup::menu(&resp).show(|ui| {
+                                    let names = if *to_scene == st.project.file.scene {
+                                        st.doc.scene().arrivals()
+                                    } else {
+                                        st.project.arrivals_at(to_scene)
+                                    };
+                                    for name in std::iter::once(String::new()).chain(names) {
+                                        let text = if name.is_empty() {
+                                            "Its player start"
+                                        } else {
+                                            name.as_str()
+                                        };
+                                        if widgets::check_item(ui, k, *to_flag == name, text, "").clicked() {
+                                            *to_flag = name.clone();
+                                        }
+                                    }
+                                });
+                            });
+                        }
+                        FlagKind::TriggerArea => row(ui, k, "Once", None, |ui, rect| {
+                            widgets::checkbox(ui, k, rect, id.with("once"), once, "First time only");
+                        }),
+                        FlagKind::CameraSpot => row(ui, k, "Focal length", None, |ui, rect| {
+                            widgets::number(ui, k, rect, id.with("lens"), focal_length, Marker::None, true, FINE);
+                            *focal_length = focal_length.clamp(5.0, 300.0);
+                        }),
+                        FlagKind::ActionSpot => {}
                     }
                     section_end(ui, k);
                 }
@@ -3714,6 +3845,8 @@ fn transform_rows(content: &Content) -> [Option<&'static str>; 3] {
             Some("A light has no size"),
         ],
         Content::Camera { .. } => [None, None, Some("A camera has no size")],
+        // A flag's space is sized by its own Size, never by scale.
+        Content::Flag { .. } => [None, None, Some("Sized by its shape")],
         Content::Item | Content::MapPiece { .. } => [None; 3],
         Content::MapDoor { .. } => [Some("A door stays in its frame"); 3],
         // CharaStudio moves and turns a map; it keeps its size.
@@ -4154,7 +4287,7 @@ const FRAME_GAP: f32 = 6.0;
 const NAME_LEFT: f32 = 16.0;
 
 /// The header of a section; returns whether the section is open.
-fn section(ui: &mut Ui, k: &Look, st: &mut State, index: usize, title: &str) -> bool {
+pub(crate) fn section(ui: &mut Ui, k: &Look, st: &mut State, index: usize, title: &str) -> bool {
     section_header(ui, k, st, index, title).0
 }
 
@@ -4239,7 +4372,7 @@ fn section_switch(ui: &mut Ui, k: &Look, st: &mut State, index: usize, title: &s
 
 /// The end of an open section: space under its rows, and the frame
 /// around all of it.
-fn section_end(ui: &mut Ui, k: &Look) {
+pub(crate) fn section_end(ui: &mut Ui, k: &Look) {
     ui.data_mut(|d| d.remove_temp::<String>(Id::new(SECTION_TITLE)));
     if !searched(ui).is_empty() {
         return;
@@ -4376,7 +4509,7 @@ fn value_span(width: f32) -> (f32, f32) {
 /// One property: its name in the left column, and `add` drawing the value
 /// into the rectangle of the right column. `off` greys the value and takes
 /// it out of use, and is what the pointer is told about why.
-fn row(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, add: impl FnOnce(&mut Ui, Rect)) {
+pub(crate) fn row(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, add: impl FnOnce(&mut Ui, Rect)) {
     sized_row(ui, k, name, off, 0.0, add);
 }
 

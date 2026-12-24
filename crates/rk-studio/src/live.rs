@@ -71,11 +71,13 @@ struct Actor {
     pictures: std::collections::HashMap<Pictures, Vec<(i32, Arc<egui::ColorImage>)>>,
     pictures_wanted: Vec<Pictures>,
     /// When the eyes' highlights began to shake, which they do on the real
-    /// clock whether the scene plays or not, as in Studio.
+    /// clock, and how long they had when they last did.
     shake_since: std::time::Instant,
+    shaken: f32,
     /// The eyes' blinking, on the real clock from when the character was
-    /// built, whether the scene plays or not, as in Studio; and the open
-    /// rate the face was last shown with.
+    /// built, and the open rate the face was last shown with. In Studio
+    /// they blink whether the scene plays or not; here as the user has
+    /// it (`Clock::eyes`).
     blink: rk_chara::face::Blink,
     blink_rate: f32,
     awake: std::time::Instant,
@@ -231,6 +233,9 @@ struct Actor {
     /// Frames the cloth nets still have to settle for while the scene
     /// stands, which they do a few at a time as it is drawn.
     cloth_owed: u32,
+    /// Frames all of the physics still runs for on a new pose while only
+    /// some of it goes on in a scene that stands.
+    pose_owed: u32,
     /// What the character is among changed since it last settled.
     among_changed: bool,
     /// The edits made by hand the bones were last posed with, and their
@@ -707,6 +712,12 @@ pub struct Clock {
     /// A character whose keys play on a time of their own, as the
     /// Animator's solo play does, while the scene stands.
     pub solo: Option<(ObjectId, f32)>,
+    /// The kinds of physics that go on while the scene stands, by
+    /// `Belongs::ALL`, and whether the map's objects do.
+    pub physics: [bool; 4],
+    pub map: bool,
+    /// Whether the eyes blink and their highlights shake in this frame.
+    pub eyes: bool,
 }
 
 impl Clock {
@@ -718,6 +729,9 @@ impl Clock {
             dt: 0.0,
             time: 0.0,
             solo: None,
+            physics: [false; 4],
+            map: false,
+            eyes: false,
         }
     }
 }
@@ -754,7 +768,10 @@ impl Actor {
         // settled at the middle of the scene, where a character is built,
         // so the first time they go with it even while the scene runs.
         let from = match self.physics_at {
-            Some(_) if running => None,
+            Some(was) if running => {
+                self.chara.physics.carry_frozen(world * was.inverse());
+                None
+            }
             was => Some(was.unwrap_or_default()),
         };
         if let Some(from) = from {
@@ -1520,15 +1537,19 @@ impl Actor {
             again |= clock.now != Playback::Playing;
         }
         // The eyes blink and shaking highlights take a new size on the real
-        // clock, whether the scene plays or not.
+        // clock. While they stand still the eyes are open.
+        let blinks = clock.eyes;
+        if blinks {
+            self.shaken = self.shake_since.elapsed().as_secs_f32();
+        }
         let shown = self.face_shown();
         if let Some(start_blinks) = self.chara.face.as_ref().map(|r| r.start.blink) {
-            let rate = if shown.map_or(start_blinks, |f| f.blink) {
+            let rate = if blinks && shown.map_or(start_blinks, |f| f.blink) {
                 self.blink.rate(self.awake.elapsed().as_secs_f32())
             } else {
                 1.0
             };
-            let shaking = shown.is_some_and(|f| f.shaking);
+            let shaking = blinks && shown.is_some_and(|f| f.shaking);
             let gaze = self.gaze_next;
             let voice = self.voice_next;
             if shaking || rate != self.blink_rate || gaze != self.gaze_shown || voice != self.voice_shown {
@@ -1536,14 +1557,7 @@ impl Actor {
                 self.gaze_shown = gaze;
                 self.voice_shown = voice;
                 if let Some(rig) = &self.chara.face {
-                    rig.show_speaking(
-                        &mut self.chara.scene,
-                        shown.as_ref(),
-                        self.shake_since.elapsed().as_secs_f32(),
-                        rate,
-                        gaze,
-                        voice,
-                    );
+                    rig.show_speaking(&mut self.chara.scene, shown.as_ref(), self.shaken, rate, gaze, voice);
                 }
             }
         }
@@ -1596,7 +1610,30 @@ impl Actor {
             });
         let blend_moved = self.blending != self.blended;
         self.blended = self.blending.clone();
-        let running = clock.now == Playback::Playing;
+        // While the scene stands and some of its physics goes on, a
+        // character moves as in a playing one, once she has settled where
+        // she was put.
+        let idle = clock.now != Playback::Playing
+            && clock.physics.contains(&true)
+            && *simulate
+            && self.physics_at.is_some()
+            && self.cloth_owed == 0;
+        if idle && (again || phase != self.phase || blend_moved) {
+            self.back_to_rest();
+            self.chara.refresh_heels(&states);
+            self.pose_owed = rk_chara::physics::SETTLE_FRAMES;
+        }
+        // The kinds that stand still settle on a new pose with the others
+        // first, and then stay as they hang.
+        let frozen: Vec<_> = rk_chara::physics::Belongs::ALL
+            .into_iter()
+            .zip(clock.physics)
+            .filter(|(_, on)| idle && self.pose_owed == 0 && !on)
+            .map(|(belongs, _)| belongs)
+            .collect();
+        self.chara.physics.freeze(&self.chara.scene, &frozen);
+        self.pose_owed = if idle { self.pose_owed.saturating_sub(1) } else { 0 };
+        let running = clock.now == Playback::Playing || idle;
         if running {
             // A frame as the game runs it: the physics puts its bones
             // back, the animation writes, the physics simulates.
@@ -2782,11 +2819,17 @@ pub struct Live {
     clock: f32,
     /// The map's moving objects play (the Play menu's Map objects).
     pub map_motion: bool,
+    /// How long the map's objects moved since the scene last played.
+    map_idle: f32,
+    /// Whether the eyes blinked in the last frame (`Clock::eyes`).
+    blinks: bool,
     /// The camera was framed on a character once.
     framed: bool,
     /// The first framing was looked at against the map's walls and
     /// furniture: it is turned to see past them once.
     pub view_checked: bool,
+    /// The way the camera faces before anything is framed.
+    first_orbit: Orbit,
     /// The colour tables of Studio's colour filters, once they were looked
     /// for in the game; empty when the game has none.
     filters: Option<Filters>,
@@ -2829,6 +2872,17 @@ impl Live {
         self.release_ghosts();
     }
 
+    /// Whether a character or the map is still being built.
+    pub fn building(&self) -> bool {
+        !self.pending.is_empty() || self.map.pending.is_some()
+    }
+
+    /// Whether something is still to come before the picture shows all of
+    /// the scene: it builds, or goes to the graphics card.
+    pub fn arriving(&self) -> bool {
+        self.building() || self.actors.iter().any(|a| !a.warm)
+    }
+
     /// Another renderer on the same device with a scene of its own, for a
     /// preview beside the viewport. It waits for its builds.
     pub fn sibling(&self) -> Result<Live> {
@@ -2866,6 +2920,7 @@ impl Live {
             uploads_left: 0,
             target: None,
             cam: ViewCamera::new(Orbit::from_camera(&empty), None),
+            first_orbit: Orbit::from_camera(&empty),
             hold_camera: false,
             outline: None,
             gizmo: GizmoPass::new(&render_state.device),
@@ -2874,6 +2929,8 @@ impl Live {
             keep_depth: false,
             clock: 0.0,
             map_motion: true,
+            map_idle: 0.0,
+            blinks: false,
             framed: false,
             view_checked: true,
             filters: None,
@@ -3644,6 +3701,7 @@ impl Live {
         log: &mut Log,
     ) {
         self.clock = clock.time;
+        self.blinks = clock.eyes;
         let wanted: Vec<(ObjectId, Recipe)> = scene
             .objects()
             .iter()
@@ -4239,7 +4297,15 @@ impl Live {
         self.follow_map_filters(project, games, jobs);
         self.send_doors(scene, &clock);
         // Map objects that do not move stand at their first frame.
-        self.pose_map(if self.map_motion { clock.time } else { 0.0 });
+        // While the scene stands they go on from there on a time of their
+        // own, if they are to.
+        self.map_idle = match clock.now {
+            Playback::Playing => 0.0,
+            _ if clock.map => self.map_idle + clock.dt,
+            _ => self.map_idle,
+        };
+        let time = if self.map_motion { clock.time } else { 0.0 };
+        self.pose_map(time + self.map_idle);
         self.place_pieces(scene);
     }
 
@@ -4683,6 +4749,31 @@ impl Live {
         self.view_checked = true;
     }
 
+    /// Frames the scene's first character as a scene that is just opened
+    /// does, at once, or as soon as one is built.
+    pub fn frame_first(&mut self, scene: &Scene) {
+        let actor = |id| self.actors.iter().find(|a| a.id == id);
+        let subject = scene.objects().iter().find_map(|o| actor(o.id)).map(|a| a.subject());
+        let mut home = self.first_orbit;
+        if let Some(subject) = subject {
+            home.target = subject.center;
+            home.distance = subject.distance;
+        }
+        let glide = std::mem::replace(&mut self.cam.glide_time, 0.0);
+        self.cam.rehome(home, subject);
+        self.cam.glide_time = glide;
+        self.framed = subject.is_some();
+        self.view_checked = false;
+    }
+
+    /// Gives the view back a camera it had, with its focus and its way
+    /// home.
+    pub fn restore_camera(&mut self, camera: crate::camera::ViewCamera) {
+        self.cam = camera;
+        self.framed = true;
+        self.view_checked = true;
+    }
+
     /// Puts the camera at CharaStudio's starting view, which a new map is
     /// first seen from, and makes it the view to go back to. A character
     /// built after leaves it there.
@@ -4921,10 +5012,8 @@ impl Live {
     /// or her eyes' highlights shake, so that frames keep being drawn.
     pub fn settling(&self) -> bool {
         self.actors.iter().any(|a| {
-            a.cloth_owed > 0
-                || a.blink.busy()
-                || a.gazing
-                || a.layer.as_ref().and_then(|l| l.face).is_some_and(|f| f.shaking)
+            let shaking = || a.layer.as_ref().and_then(|l| l.face).is_some_and(|f| f.shaking);
+            a.cloth_owed > 0 || a.gazing || self.blinks && (a.blink.busy() || shaking())
         })
     }
 
@@ -4946,6 +5035,9 @@ impl Live {
     /// Seconds until the next blink starts, for the view to wake then
     /// when nothing else draws it.
     pub fn next_blink(&self) -> Option<f32> {
+        if !self.blinks {
+            return None;
+        }
         self.actors
             .iter()
             .filter(|a| a.chara.face.is_some())
@@ -5040,6 +5132,7 @@ impl Live {
             physics_at: None,
             held_next: None,
             cloth_owed: 0,
+            pose_owed: 0,
             among_changed: false,
             outfits,
             outfit_names,
@@ -5058,6 +5151,7 @@ impl Live {
             pictures: Default::default(),
             pictures_wanted: Vec::new(),
             shake_since: std::time::Instant::now(),
+            shaken: 0.0,
             blink: rk_chara::face::Blink::new(id.0 as u32),
             blink_rate: 1.0,
             awake: std::time::Instant::now(),
@@ -5157,6 +5251,19 @@ impl Live {
             }
         }
         env
+    }
+
+    pub fn gpu(&self) -> &egui_wgpu::RenderState {
+        &self.render_state
+    }
+
+    /// The picture `paint` drew last, as egui reads it.
+    pub fn shown(&self) -> Option<wgpu::TextureView> {
+        let target = self.target.as_ref()?;
+        Some(target.texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(wgpu::TextureFormat::Rgba8Unorm),
+            ..Default::default()
+        }))
     }
 
     /// Draws the scene's characters that show into a texture of `size`
@@ -5357,7 +5464,7 @@ impl Live {
                     continue;
                 }
                 let positions = draw.positions();
-                let mesh = &draw.renderer.mesh;
+                let mesh = draw.mesh;
                 for sub in mesh.submeshes.iter().filter(|s| s.topology == 0) {
                     let first = sub.first_index as usize;
                     let Some(indices) = mesh.indices.get(first..first + sub.index_count as usize) else {
@@ -5404,20 +5511,29 @@ impl Live {
     /// selector. `None` when the scene shows no character: a picture of
     /// nothing says nothing.
     pub fn snapshot(&mut self, scene: &Scene, size: [u32; 2], background: [f64; 4]) -> Result<Option<Vec<u8>>> {
+        if !self.actors.iter().any(|a| scene.shown(a.id)) {
+            return Ok(None);
+        }
+        let camera = self.cam.destination().camera();
+        self.shot(scene, &camera, size, background).map(Some)
+    }
+
+    /// A picture of the scene as the viewport shows it now, as RGBA bytes
+    /// of `size` pixels.
+    pub fn picture(&mut self, scene: &Scene, size: [u32; 2], background: [f64; 4]) -> Result<Vec<u8>> {
+        let camera = self.cam.orbit.camera();
+        self.shot(scene, &camera, size, background)
+    }
+
+    fn shot(&mut self, scene: &Scene, camera: &Camera, size: [u32; 2], background: [f64; 4]) -> Result<Vec<u8>> {
         let draws: Vec<_> = self
             .actors
             .iter()
             .filter(|a| scene.shown(a.id))
             .flat_map(|a| a.chara.scene.pose())
             .collect();
-        if draws.is_empty() {
-            return Ok(None);
-        }
         let env = self.environment(scene, background);
-        let camera = self.cam.destination().camera();
-        self.renderer
-            .render(&draws, &camera, &env, size[0], size[1], background)
-            .map(Some)
+        self.renderer.render(&draws, camera, &env, size[0], size[1], background)
     }
 }
 
@@ -5758,8 +5874,7 @@ mod tests {
         std::fs::create_dir_all(home).unwrap();
         let mut st = crate::state::State::new(Project::none(), Scene::new());
         st.scripted = true;
-        st.new_project(&home.join("P"), "P", crate::project::Start::Empty)
-            .unwrap();
+        st.new_project(&home.join("P"), "P", 1).unwrap();
         let mut own = Vec::new();
         for (name, bytes) in cards {
             let file = home.join(format!("{name}.png"));
@@ -5794,7 +5909,7 @@ mod tests {
                 now: Playback::Playing,
                 dt: 1.0 / 60.0,
                 time: 0.3,
-                solo: None,
+                ..Clock::stopped()
             };
             live.follow(
                 st.doc.scene(),
@@ -6041,7 +6156,7 @@ mod tests {
                     now: Playback::Playing,
                     dt: 1.0 / 60.0,
                     time: 0.3,
-                    solo: None,
+                    ..Clock::stopped()
                 };
                 live.follow(
                     st.doc.scene(),

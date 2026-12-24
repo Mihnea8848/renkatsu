@@ -20,6 +20,7 @@ pub mod modshader;
 mod pass;
 pub mod shadow;
 pub mod sky;
+mod timer;
 pub mod xukmi;
 mod xukmi_defaults;
 
@@ -33,6 +34,8 @@ use rk_chara::{Blend, DrawMesh, Image, ShadowCasting, Skinning, Stencil};
 use shadow::{ShadowSettings, CASCADES};
 use std::collections::HashMap;
 use std::sync::Arc;
+pub use timer::FrameTime;
+use timer::Mark;
 use wgpu::util::DeviceExt;
 
 /// The surface shader: the game shader ports with the KKShadersPlus ports
@@ -567,6 +570,8 @@ pub struct Renderer {
     /// each character's cloth by the address of what it is.
     drape_passes: Option<drape::Pipelines>,
     drapes: HashMap<usize, Draped>,
+    /// The clocks of a frame, while `time_frame` measures.
+    timer: Option<timer::Timer>,
 }
 
 /// A character's cloth on the GPU.
@@ -633,7 +638,7 @@ struct SkinVertex {
 
 /// The skinning pass's pose buffer for a posed mesh.
 fn skin_pose(d: &DrawMesh) -> Vec<u8> {
-    let mesh = &d.renderer.mesh;
+    let mesh = d.mesh;
     let (mode, node, normal, bones) = match &d.skinning {
         Skinning::Rigid { matrix, normal } => (1, *matrix, *normal, Vec::new()),
         Skinning::Bones { matrices, node } => (
@@ -695,7 +700,7 @@ fn skin_pose(d: &DrawMesh) -> Vec<u8> {
 
 /// Positions, normals and tangents before skinning, three per vertex.
 fn skin_base(d: &DrawMesh) -> Vec<[f32; 4]> {
-    let mesh = &d.renderer.mesh;
+    let mesh = d.mesh;
     (0..d.base_positions.len())
         .flat_map(|i| {
             let p = d.base_positions[i];
@@ -828,12 +833,14 @@ struct PipelineKey {
     /// See `DrawMesh::mirrored`.
     mirrored: bool,
     /// The pass that marks where a mesh shows, instead of drawing it.
-    mark: Mark,
+    mark: Shown,
+    /// The outline of cloth that the solver in `drape` moves.
+    solved: bool,
 }
 
 /// How a pass tells where a mesh shows in the finished picture.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-enum Mark {
+enum Shown {
     /// It does not: the pass draws the mesh.
     #[default]
     No,
@@ -850,9 +857,9 @@ impl PipelineKey {
     /// colours (`own`) or any other. `None` where it marks nothing.
     fn marking(self, own: bool) -> Option<Self> {
         let mark = match (own, self.blend) {
-            _ if self.zwrite => own.then_some(Mark::Solid)?,
-            (true, Blend::Alpha | Blend::Premultiplied) => Mark::Through,
-            (false, Blend::Alpha | Blend::Premultiplied) => Mark::Cover,
+            _ if self.zwrite => own.then_some(Shown::Solid)?,
+            (true, Blend::Alpha | Blend::Premultiplied) => Shown::Through,
+            (false, Blend::Alpha | Blend::Premultiplied) => Shown::Cover,
             // Light added to or taken from what is there.
             _ => return None,
         };
@@ -876,6 +883,7 @@ impl PipelineKey {
         Self {
             hdr,
             covered,
+            solved: false,
             outline: false,
             blend: desc.blend,
             zwrite: desc.zwrite,
@@ -893,7 +901,7 @@ impl PipelineKey {
             },
             arp: 0,
             mirrored: false,
-            mark: Mark::No,
+            mark: Shown::No,
         }
     }
 
@@ -902,6 +910,7 @@ impl PipelineKey {
         Self {
             hdr,
             covered,
+            solved: false,
             outline: false,
             blend: Blend::Off,
             zwrite: true,
@@ -911,17 +920,18 @@ impl PipelineKey {
             ac: 0,
             arp: 0,
             mirrored: false,
-            mark: Mark::No,
+            mark: Shown::No,
         }
     }
 
     /// Outlines are solid and write depth, but for those of AiComi's
     /// see-through materials. They respect marked pixels the
     /// way their surface does, and never mark any themselves.
-    fn outline(desc: &MaterialDesc, hdr: bool, covered: bool) -> Self {
+    fn outline(desc: &MaterialDesc, hdr: bool, covered: bool, solved: bool) -> Self {
         Self {
             hdr,
             covered,
+            solved,
             outline: true,
             blend: aicomi::line_blend(desc.uniform.info[2]),
             zwrite: aicomi::line_blend(desc.uniform.info[2]) == Blend::Off,
@@ -939,7 +949,7 @@ impl PipelineKey {
             },
             arp: 0,
             mirrored: false,
-            mark: Mark::No,
+            mark: Shown::No,
         }
     }
 }
@@ -949,9 +959,15 @@ impl PipelineKey {
     /// and the values of the shader's overridable constants.
     fn entry_points(&self) -> (&'static str, &'static str, &'static [(&'static str, f64)]) {
         const COVERED: &[(&str, f64)] = &[("ALPHA_TO_COVERAGE", 1.0)];
+        const SOLVED: &[(&str, f64)] = &[("SOLVED_CLOTH", 1.0)];
+        const BOTH: &[(&str, f64)] = &[("ALPHA_TO_COVERAGE", 1.0), ("SOLVED_CLOTH", 1.0)];
         match (self.outline, self.covered) {
-            (true, false) => ("vs_outline", "fs_outline", &[]),
-            (true, true) => ("vs_outline", "fs_outline_covered", COVERED),
+            (true, false) => ("vs_outline", "fs_outline", if self.solved { SOLVED } else { &[] }),
+            (true, true) => (
+                "vs_outline",
+                "fs_outline_covered",
+                if self.solved { BOTH } else { COVERED },
+            ),
             (false, false) => ("vs_main", "fs_main", &[]),
             (false, true) => ("vs_main", "fs_main_covered", COVERED),
         }
@@ -1088,7 +1104,7 @@ impl Renderer {
                 label: Some("renkatsu"),
                 // The game's block-compressed textures are drawn as they are
                 // stored, where the card can.
-                required_features: adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC,
+                required_features: adapter.features() & (wgpu::Features::TEXTURE_COMPRESSION_BC | timer::FEATURES),
                 required_limits: wgpu::Limits {
                     max_texture_dimension_2d: 8192,
                     ..Default::default()
@@ -1375,18 +1391,19 @@ impl Renderer {
             map_scene: None,
             drape_passes: None,
             drapes: HashMap::new(),
+            timer: None,
         })
     }
 
     fn make_pipeline(&self, key: PipelineKey) -> wgpu::RenderPipeline {
         let (vs, mut fs, constants) = key.entry_points();
-        if key.mark == Mark::Solid {
+        if key.mark == Shown::Solid {
             fs = "fs_mark";
         }
         let module = self.ac_shaders.get(&(key.ac, key.arp)).unwrap_or(&self.shader);
         let face = match key.stencil {
             // The stencil is gone by then, and only its marks with it.
-            _ if key.mark != Mark::No => wgpu::StencilFaceState::IGNORE,
+            _ if key.mark != Shown::No => wgpu::StencilFaceState::IGNORE,
             Stencil::None => wgpu::StencilFaceState::IGNORE,
             Stencil::Write => wgpu::StencilFaceState {
                 compare: wgpu::CompareFunction::Always,
@@ -1424,7 +1441,7 @@ impl Renderer {
                 module,
                 entry_point: Some(fs),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: if key.mark != Mark::No {
+                    format: if key.mark != Shown::No {
                         OWN_FORMAT
                     } else if key.hdr {
                         effects::HDR_FORMAT
@@ -1432,10 +1449,10 @@ impl Renderer {
                         COLOR_FORMAT
                     },
                     blend: match key.mark {
-                        Mark::No => blend_state(key.blend),
-                        Mark::Solid => None,
-                        Mark::Through => Some(wgpu::BlendState::ALPHA_BLENDING),
-                        Mark::Cover => Some(wgpu::BlendState {
+                        Shown::No => blend_state(key.blend),
+                        Shown::Solid => None,
+                        Shown::Through => Some(wgpu::BlendState::ALPHA_BLENDING),
+                        Shown::Cover => Some(wgpu::BlendState {
                             color: wgpu::BlendComponent::REPLACE,
                             alpha: wgpu::BlendComponent {
                                 src_factor: wgpu::BlendFactor::Zero,
@@ -1444,7 +1461,7 @@ impl Renderer {
                             },
                         }),
                     },
-                    write_mask: if key.depth_only && key.mark == Mark::No {
+                    write_mask: if key.depth_only && key.mark == Shown::No {
                         wgpu::ColorWrites::empty()
                     } else {
                         wgpu::ColorWrites::ALL
@@ -1477,8 +1494,8 @@ impl Renderer {
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
-                depth_write_enabled: Some(key.zwrite && key.mark == Mark::No),
-                depth_compare: Some(if key.mark == Mark::Solid {
+                depth_write_enabled: Some(key.zwrite && key.mark == Shown::No),
+                depth_compare: Some(if key.mark == Shown::Solid {
                     wgpu::CompareFunction::Equal
                 } else {
                     wgpu::CompareFunction::LessEqual
@@ -1487,7 +1504,7 @@ impl Renderer {
                     front: face,
                     back: face,
                     read_mask: 0xff,
-                    write_mask: if key.mark == Mark::No { 0xff } else { 0 },
+                    write_mask: if key.mark == Shown::No { 0xff } else { 0 },
                 },
                 // Layers that do not write depth lie on the surface they
                 // decorate and must win against it.
@@ -1984,7 +2001,7 @@ impl Renderer {
         let mut fresh = false;
         let outlined = |i: usize| env.highlight.as_ref().is_some_and(|h| h.draws.contains(&i));
         for (draw_index, d) in draws.iter().enumerate() {
-            let mesh = &d.renderer.mesh;
+            let mesh = d.mesh;
             let uv = |set: usize, i: usize| mesh.uv[set].get(i).copied().unwrap_or([0.0, 0.0]);
             let count = d.base_positions.len();
             if count == 0 || mesh.indices.is_empty() {
@@ -2217,7 +2234,7 @@ impl Renderer {
                     surface_key: PipelineKey::surface(&desc, hdr, covered)
                         .lit_by(arp)
                         .mirrored(d.mirrored()),
-                    outline_key: PipelineKey::outline(&desc, hdr, covered)
+                    outline_key: PipelineKey::outline(&desc, hdr, covered, d.drape.is_some())
                         .lit_by(arp)
                         .mirrored(d.mirrored()),
                     stencil_ref: desc.stencil_ref as u32,
@@ -2280,6 +2297,7 @@ impl Renderer {
         }
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
+        self.mark(&mut encoder, Mark::Start);
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("skin"),
@@ -2300,6 +2318,7 @@ impl Renderer {
                 drape::Gpu::dress_pass(&mut pass, passes, group, *count);
             }
         }
+        self.mark(&mut encoder, Mark::Posed);
         // Cloth whose character is gone is let go.
         self.drapes.retain(|_, d| Arc::strong_count(&d.live) > 1);
         // The lamps that cast shadows, by slot.
@@ -3088,6 +3107,9 @@ impl Renderer {
                     a: background[3],
                 },
             };
+            if main {
+                self.mark(&mut encoder, Mark::Shadowed);
+            }
             {
                 let mut pass = crate::pass::Pass::new(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("main"),
@@ -3213,6 +3235,9 @@ impl Renderer {
                     pass.draw_indexed(item.first..item.first + item.count, 0, 0..1);
                 }
             }
+            if main {
+                self.mark(&mut encoder, Mark::Drawn);
+            }
             if let (Some(gpu), Some(frame)) = (&fx_gpu, &fx_frame) {
                 gpu.finish(&self.device, &mut encoder, frame, COLOR_FORMAT, target_view);
             }
@@ -3261,6 +3286,7 @@ impl Renderer {
                 self.effects = fx_gpu;
             }
         }
+        self.mark(&mut encoder, Mark::Done);
         Ok(encoder)
     }
 
@@ -3297,6 +3323,12 @@ impl Renderer {
                 .map(|_| make(1, attachment | wgpu::TextureUsages::TEXTURE_BINDING))
                 .collect(),
         });
+    }
+
+    fn mark(&self, encoder: &mut wgpu::CommandEncoder, at: Mark) {
+        if let Some(timer) = &self.timer {
+            timer.mark(encoder, at);
+        }
     }
 
     /// The colour, depth, camera depth and shadow mask targets of a frame.
@@ -3397,16 +3429,75 @@ impl Renderer {
         let Some(frame) = draped.gpu.still(&live.setup, substeps) else {
             return Ok((0.0, 0, 0));
         };
-        let start = std::time::Instant::now();
-        for _ in 0..times {
-            draped.gpu.run(&self.device, &self.queue, passes, &live.setup, &frame);
+        // In ten runs, the first to warm up and the middle of the rest: a
+        // card that was idle takes a while to reach its speed.
+        const RUNS: u32 = 10;
+        let each = times.div_ceil(RUNS).max(1);
+        let mut runs = Vec::new();
+        for _ in 0..RUNS {
+            let start = std::time::Instant::now();
+            for _ in 0..each {
+                draped.gpu.run(&self.device, &self.queue, passes, &live.setup, &frame);
+            }
+            self.device.poll(wgpu::PollType::wait_indefinitely())?;
+            runs.push(start.elapsed().as_secs_f64() * 1000.0 / f64::from(each));
         }
-        self.device.poll(wgpu::PollType::wait_indefinitely())?;
         Ok((
-            start.elapsed().as_secs_f64() * 1000.0 / f64::from(times.max(1)),
+            timer::median(runs.split_off(1)),
             frame.substeps,
             frame.map.as_ref().map_or(0, |m| m.len()),
         ))
+    }
+
+    /// What drawing a frame costs: draws it over and over and takes the
+    /// middle of `times` frames, after as many to warm up. The cloth on
+    /// the GPU stands meanwhile, see `time_drape`. None on a card without
+    /// clocks.
+    #[allow(clippy::too_many_arguments)]
+    pub fn time_frame(
+        &mut self,
+        draws: &[DrawMesh],
+        camera: &Camera,
+        env: &Environment,
+        width: u32,
+        height: u32,
+        background: [f64; 4],
+        times: u32,
+    ) -> Result<Option<FrameTime>> {
+        let target = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("timed frame"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: COLOR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let Some(timer) = timer::Timer::new(&self.device, times) else {
+            return Ok(None);
+        };
+        let times = timer.frames();
+        let mut cpu = Vec::with_capacity(times as usize);
+        for _ in 0..times {
+            self.render_to(&target, draws, camera, env, background)?;
+        }
+        self.device.poll(wgpu::PollType::wait_indefinitely())?;
+        self.timer = Some(timer);
+        for frame in 0..times {
+            if let Some(timer) = &mut self.timer {
+                timer.frame = frame;
+            }
+            let start = std::time::Instant::now();
+            self.render_to(&target, draws, camera, env, background)?;
+            cpu.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+        let timer = self.timer.take().expect("set above");
+        timer.read(&self.device, &self.queue, cpu).map(Some)
     }
 
     /// Renders posed meshes to an RGBA8 image, top row first.
@@ -3721,7 +3812,8 @@ mod tests {
             ac: 0,
             arp: 0,
             mirrored: false,
-            mark: Mark::No,
+            mark: Shown::No,
+            solved: false,
         };
         for covered in [false, true] {
             for key in [
@@ -3741,6 +3833,17 @@ mod tests {
                 );
             }
         }
+        // Only the outline of solved cloth looks at which way its faces turn.
+        for covered in [false, true] {
+            for (outline, solved) in [(false, false), (true, false), (true, true)] {
+                let key = PipelineKey {
+                    solved,
+                    ..drawn(outline, covered)
+                };
+                let looks = key.entry_points().2.iter().any(|(name, _)| *name == "SOLVED_CLOTH");
+                assert_eq!(looks, solved, "{key:?}");
+            }
+        }
         // The option off keeps the programs the picture was always drawn with.
         assert_eq!(drawn(false, false).entry_points().1, "fs_main");
         assert_eq!(drawn(true, false).entry_points().1, "fs_outline");
@@ -3755,8 +3858,17 @@ mod tests {
         )
         .validate(&module)
         .expect("toon.wgsl validates");
-        for fs in ["fs_main_covered", "fs_outline_covered"] {
-            let constants = PipelineKey::prepass(false, true).entry_points().2;
+        for (fs, solved) in [
+            ("fs_main_covered", false),
+            ("fs_outline_covered", false),
+            ("fs_outline_covered", true),
+        ] {
+            let key = PipelineKey {
+                outline: solved,
+                solved,
+                ..PipelineKey::prepass(false, true)
+            };
+            let constants = key.entry_points().2;
             let constants = constants.iter().map(|(k, v)| (k.to_string(), *v)).collect();
             wgpu::naga::back::pipeline_constants::process_overrides(
                 &module,
@@ -4126,7 +4238,7 @@ mod tests {
     #[test]
     fn a_mesh_is_marked_by_its_depth_or_its_alpha() {
         let solid = PipelineKey::prepass(true, false);
-        assert_eq!(solid.marking(true).map(|k| k.mark), Some(Mark::Solid));
+        assert_eq!(solid.marking(true).map(|k| k.mark), Some(Shown::Solid));
         assert!(solid.marking(false).is_none());
         let veil = PipelineKey {
             blend: Blend::Alpha,
@@ -4134,8 +4246,8 @@ mod tests {
             depth_only: false,
             ..solid
         };
-        assert_eq!(veil.marking(true).map(|k| k.mark), Some(Mark::Through));
-        assert_eq!(veil.marking(false).map(|k| k.mark), Some(Mark::Cover));
+        assert_eq!(veil.marking(true).map(|k| k.mark), Some(Shown::Through));
+        assert_eq!(veil.marking(false).map(|k| k.mark), Some(Shown::Cover));
         let glow = PipelineKey {
             blend: Blend::AddAlpha,
             ..veil

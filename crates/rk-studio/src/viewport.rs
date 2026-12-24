@@ -37,6 +37,9 @@ pub enum RailShape {
 /// part of the viewport's tab row, which some designs use for the selection
 /// bar; without it that bar is drawn over the picture's top edge.
 pub fn show(ui: &mut Ui, k: &Look, st: &mut State, header: Option<Rect>) {
+    if st.game.is_some() {
+        return crate::game::show(ui, k, st, header);
+    }
     let selected = st.doc.selected_all();
     let ppp = ui.ctx().pixels_per_point();
     if let Some(live) = st.live.as_mut() {
@@ -435,7 +438,26 @@ fn bar_contents(ui: &mut Ui, k: &Look, st: &mut State, bar: Rect) {
     left.set_clip_rect(left.clip_rect().intersect(left.max_rect()));
     left.spacing_mut().item_spacing.x = 2.0;
     left.add_space(4.0);
+    scene_button(&mut left, k, st);
     context_items(&mut left, k, st);
+}
+
+/// The open scene, which lists the others, at the start of the header
+/// row. A dot after it marks unsaved changes.
+fn scene_button(ui: &mut Ui, k: &Look, st: &mut State) {
+    if st.project.is_none() {
+        return;
+    }
+    let name = st.project.open_scene_name(&st.doc.scene().name).to_owned();
+    let resp = flat_button(ui, k, Some(Kind::Scene.glyph()), &name, true, false);
+    egui::Popup::menu(&resp).show(|ui| crate::chrome::scene_menu(ui, k, st));
+    if st.dirty() {
+        // One of the few places for the orange.
+        let (dot, _) = ui.allocate_exact_size(Vec2::new(10.0, k.field()), Sense::hover());
+        ui.painter()
+            .circle_filled(Pos2::new(dot.left() + 4.0, dot.center().y + 0.5), 3.0, k.t.accent);
+    }
+    bar_divider(ui, k);
 }
 
 /// The selection and its actions alone, from the left of `bar`.
@@ -449,6 +471,7 @@ fn context_row(ui: &mut Ui, k: &Look, st: &mut State, bar: Rect) {
     row.set_clip_rect(row.clip_rect().intersect(inner));
     row.spacing_mut().item_spacing.x = 2.0;
     row.add_space(4.0);
+    scene_button(&mut row, k, st);
     context_items(&mut row, k, st);
 }
 
@@ -2426,13 +2449,22 @@ fn tool_strip(ui: &mut Ui, k: &Look, st: &mut State, origin: Pos2, vertical: boo
 /// Draws the scene's characters into the viewport, after bringing them
 /// in line with the scene: stepping the physics while it plays and putting
 /// it back to rest when it is stopped.
-fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
+pub fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
     st.settle_on_map();
     st.clear_start_view();
     st.list_map_pieces();
     let still = st.physics_still();
     let pass = crate::timeline::depth::play_range(st);
+    // What moves by itself is the user's to choose, but a game shows all
+    // of it, and its characters blink whatever its clock does.
+    let game = st.game.is_some();
+    let set = &st.settings.simulation;
+    let physics = set.physics().map(|runs| runs.now(false) && !game);
+    let map = set.map_objects.now(false) && !game;
+    let eyes = game || set.blinking.now(crate::timeline::time::playing(st));
+    let map_motion = set.map_objects.now(true) || game;
     let Some(live) = st.live.as_mut() else { return };
+    live.map_motion = map_motion;
     live.hold_physics_still(&still);
     let dt = ui.input(|i| i.stable_dt).min(1.0 / 30.0);
     // The scene's time runs while it plays and starts over on a stop.
@@ -2463,10 +2495,17 @@ fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
             st.clock = from;
         }
     }
+    // The part of the Timeline a story plays ends where the story says;
+    // with none, the clock runs on for the animations that repeat.
+    let (end, rests) = st.game.as_ref().map_or((None, false), |g| g.section());
+    if let Some(end) = end.filter(|end| st.clock >= *end && st.playback == crate::state::Playback::Playing) {
+        st.clock = end;
+        st.playback = crate::state::Playback::Paused;
+    }
     // A sequence that times something plays to its end, then starts
     // over or holds; whole animations alone play on.
     let sequence = &st.doc.scene().sequence;
-    if st.playback == crate::state::Playback::Playing && sequence.timed() && st.clock > sequence.length {
+    if st.playback == crate::state::Playback::Playing && !rests && sequence.timed() && st.clock > sequence.length {
         if st.loop_sequence {
             st.clock = st.clock.rem_euclid(sequence.length.max(0.01));
         } else {
@@ -2488,11 +2527,14 @@ fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
             dt,
             time: st.clock,
             solo: st.solo.map(|id| (id, st.solo_time)),
+            physics,
+            map,
+            eyes,
         },
         &mut st.log,
     );
     st.doc.set_poses(live.poses().clone());
-    if st.playback == crate::state::Playback::Playing {
+    if st.playback == crate::state::Playback::Playing || map || physics.contains(&true) {
         ui.ctx().request_repaint();
     }
     // What was just added gets the camera, once there is something of it
@@ -2551,9 +2593,13 @@ fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
         (full.height() * ppp).round() as u32,
     ];
     // The grid and the onion skin's ghosts lie behind the scene's depth.
-    live.keep_depth = st.gizmo.grid || st.anim.onion;
-    live.map_motion = st.settings.map_motion;
-    match live.paint(st.doc.scene(), size, [0.22, 0.22, 0.23, 1.0]) {
+    live.keep_depth = (st.gizmo.grid || st.anim.onion) && !game;
+    // Pictures of a game may lie behind the characters.
+    let background = match st.game.as_ref().is_some_and(|g| g.flat()) {
+        true => [0.0; 4],
+        false => [0.22, 0.22, 0.23, 1.0],
+    };
+    match live.paint(st.doc.scene(), size, background) {
         Ok(id) => {
             ui.painter().image(
                 id,
@@ -2930,6 +2976,11 @@ fn empty_menu(ui: &mut Ui, k: &Look, st: &mut State, ctx: &egui::Context) -> Opt
         let icons = !st.icons_hidden;
         if widgets::check_item(ui, k, icons, "Object icons", &st.keys.text(Action::ObjectIcons)).clicked() {
             st.act(Action::ObjectIcons, ctx);
+            ui.close();
+        }
+        let spaces = st.settings.flag_spaces;
+        if widgets::check_item(ui, k, spaces, "Flag spaces", &st.keys.text(Action::FlagSpaces)).clicked() {
+            st.act(Action::FlagSpaces, ctx);
             ui.close();
         }
     };

@@ -1087,6 +1087,9 @@ impl Importer {
                 dt,
                 time: preview.seconds,
                 solo: None,
+                physics: [false; 4],
+                map: false,
+                eyes: true,
             },
             &mut preview.log,
         );

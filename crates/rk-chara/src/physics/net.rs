@@ -45,6 +45,7 @@ use super::shell::{Shell, WorldShell};
 use super::{world, Bone, Particle};
 use crate::scene::{DrawMesh, Scene, Skinning};
 use glam::{Mat3, Mat4, Quat, Vec3};
+use rk_unityfs::objects::Mesh;
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -53,7 +54,13 @@ use std::sync::Arc;
 /// it takes. Every constant of the solver is a length, a time or a
 /// property of the cloth, so that the spacing changes how fine the folds
 /// are and not how the cloth behaves.
-const SPACING: f32 = 0.043;
+pub(super) const SPACING: f32 = 0.043;
+/// The same for the solver on the GPU (`drape`), which carries four times
+/// the points: with `SPACING` a hem gathered in the lap of a kneeling
+/// character had too few of them to fold by, folded inside out and never
+/// came to rest (14 mm a frame at worst, 6 mm with this). The user's Unity
+/// demos have their skirts' points 2 cm apart.
+pub(super) const SPACING_GPU: f32 = 0.0215;
 /// The fewest and the most rows, and the most columns between each two
 /// chains.
 const ROWS: (usize, usize) = (6, 64);
@@ -162,12 +169,29 @@ const SETTLE_BEND: f32 = 0.02;
 /// garment.
 const FLUFF: f32 = 0.0;
 
+/// The turn of `m`, whatever else it does: a body's bones, scaled by
+/// different amounts one after another, are skewed as well, and then what
+/// glam takes for the turn is none.
+pub(super) fn turn(m: &Mat4) -> Quat {
+    let x = m.x_axis.truncate().normalize_or(Vec3::X);
+    let y = m.y_axis.truncate();
+    let y = (y - x * y.dot(x)).normalize_or(x.any_orthonormal_vector());
+    Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))).normalize()
+}
+
 /// The transform `f` of the way from one to another: the place and the
-/// size straight, the turn the short way round.
-fn between(from: &Mat4, to: &Mat4, f: f32) -> Mat4 {
-    let (s0, r0, t0) = from.to_scale_rotation_translation();
-    let (s1, r1, t1) = to.to_scale_rotation_translation();
-    Mat4::from_scale_rotation_translation(s0.lerp(s1, f), r0.slerp(r1, f), t0.lerp(t1, f))
+/// size straight, the turn the short way round. Both ends come out as
+/// they went in, skewed ones too: put together again from size and turn
+/// alone, a waist jumped by centimetres and back within each frame, which
+/// threw its skirt about.
+pub(super) fn between(from: &Mat4, to: &Mat4, f: f32) -> Mat4 {
+    let (r0, r1) = (turn(from), turn(to));
+    let rest = |m: &Mat4, r: Quat| Mat3::from_quat(r.inverse()) * Mat3::from_mat4(*m);
+    let (s0, s1) = (rest(from, r0), rest(to, r1));
+    let all = Mat3::from_quat(r0.slerp(r1, f)) * (s0 + (s1 - s0) * f);
+    let mut out = Mat4::from_mat3(all);
+    out.w_axis = from.w_axis.lerp(to.w_axis, f);
+    out
 }
 
 /// The kinds of link, which give its compliance and its length.
@@ -972,6 +996,11 @@ pub fn run(step: &Step, state: &mut State, scheme: Scheme) {
 pub struct Net {
     cols: usize,
     rows: usize,
+    /// How many cells to each side the directions of its surface are
+    /// taken over (`beside`): as far as `SPACING`, however fine the net.
+    /// A garment's own corners are no closer together, and one given the
+    /// directions of folds finer than itself had faces turned over.
+    span: usize,
     /// The node the skirt hangs from, whose motion the net is carried by,
     /// and its world matrix at the step before.
     waist: usize,
@@ -1051,6 +1080,7 @@ pub struct Net {
 pub(super) struct NetPart<'a> {
     pub cols: usize,
     pub rows: usize,
+    pub span: usize,
     pub fixed: usize,
     pub waist: usize,
     pub rest: &'a [Vec3],
@@ -1136,17 +1166,20 @@ impl Body<'_> {
 
 impl Net {
     /// The net of the skirt whose chains are `ring` (indices into
-    /// `bones`), as the bones rest now.
-    pub(super) fn build(scene: &Scene, bones: &[Bone], ring: &[usize]) -> Option<Net> {
+    /// `bones`), as the bones rest now, with its points `spacing` apart.
+    pub(super) fn build(scene: &Scene, bones: &[Bone], ring: &[usize], spacing: f32) -> Option<Net> {
         struct Chain {
             points: Vec<Vec3>,
         }
         let mut chains = Vec::new();
         let mut chain_nodes = Vec::new();
-        let Bone::Dynamic(first) = &bones[*ring.first()?] else {
-            return None;
-        };
-        let waist = scene.nodes[first.particles.first()?.node?].parent?;
+        // What the chains hang on; not one a card has flattened to
+        // nothing, which has no way back out of its space.
+        let waist = ring.iter().find_map(|&b| {
+            let Bone::Dynamic(d) = &bones[b] else { return None };
+            let on = scene.nodes[d.particles.first()?.node?].parent?;
+            (world(scene, on).determinant().abs() > 1e-6).then_some(on)
+        })?;
         for &b in ring {
             let Bone::Dynamic(d) = &bones[b] else { return None };
             let points = chain_rest(scene, &d.particles)?;
@@ -1181,7 +1214,7 @@ impl Net {
         };
         chains.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
 
-        // As many rows and columns as put the points `SPACING` apart
+        // As many rows and columns as put the points `spacing` apart
         // down the skirt and round its hem.
         let length = chains
             .iter()
@@ -1206,7 +1239,7 @@ impl Net {
             })
             .collect();
         let past = past_the_ends(scene, &chain_nodes, &ends);
-        let (between, rows) = grid(length + past, round / n, SPACING);
+        let (between, rows) = grid(length + past, round / n, spacing);
         let cols = chains.len() * (between + 1);
         let mut rest = vec![Vec3::ZERO; cols * rows];
         for r in 0..rows {
@@ -1263,6 +1296,7 @@ impl Net {
         Some(Net {
             cols,
             rows,
+            span: (SPACING / spacing).round().max(1.0) as usize,
             waist,
             waist_before: world(scene, waist),
             shape_on_waist: rest_on_waist.clone(),
@@ -1344,6 +1378,7 @@ impl Net {
         NetPart {
             cols: self.cols,
             rows: self.rows,
+            span: self.span,
             fixed: self.fixed,
             waist: self.waist,
             rest: &self.rest,
@@ -1355,6 +1390,11 @@ impl Net {
             gap_out: &self.gap_out,
             outward: self.outward,
         }
+    }
+
+    /// Its cloth as it rests, as triangles in the world.
+    pub(super) fn resting_cloth(&self) -> impl Iterator<Item = [Vec3; 3]> + '_ {
+        self.cells.iter().map(|t| t.map(|k| self.rest[k as usize]))
     }
 
     /// Its points, their speeds and how much each is pressed.
@@ -1763,8 +1803,8 @@ impl Net {
     fn shape(&self) -> NetShape {
         NetShape {
             active: self.active && self.ready,
-            pos: frames(&self.pos, self.cols, self.rows, &self.open),
-            target: frames(&self.target, self.cols, self.rows, &self.open),
+            pos: frames(&self.pos, self.cols, self.rows, &self.open, self.span),
+            target: frames(&self.target, self.cols, self.rows, &self.open, self.span),
             inner: self.gap.iter().map(|g| (THICKNESS - g) * self.outward).collect(),
             pressed: self.pressed.clone(),
         }
@@ -1982,32 +2022,84 @@ fn outward(points: &[Vec3], cols: usize, rows: usize) -> f32 {
     }
 }
 
+/// The points the directions of a net's surface at point `i` are taken
+/// between, `span` cells to each side: round the skirt, down it, and what
+/// the first is to be multiplied by.
+pub(super) fn beside(i: usize, cols: usize, rows: usize, open: &[u8], span: usize) -> ([usize; 2], [usize; 2], f32) {
+    let (c, r) = (i % cols, i / cols);
+    let at = |c: usize, r: usize| r * cols + c % cols;
+    // Whether there is cloth from the point in column `c` to the next.
+    let joined = |c: usize| open.get(at(c, r)).is_none_or(|o| o & OPEN_ROUND == 0);
+    // Round the skirt as far as there is cloth: at the edge of a slit
+    // only on its own side.
+    let next = (0..span).take_while(|&k| joined(c + k)).count();
+    let last = (0..span).take_while(|&k| joined(c + cols * span - k - 1)).count();
+    let (next, last) = if next + last == 0 { (span, span) } else { (next, last) };
+    let round = [at(c + cols * span - last, r), at(c + next, r)];
+    let turn = (2 * span) as f32 / (next + last) as f32;
+    // Down it as far as there is cloth too: a point without any stays
+    // with the waist, and a hem that took its direction from one stuck
+    // out in spikes. The hem's row takes twice as many rows up: a cell
+    // tucked under at the hem does not turn the surface over.
+    let cloth = |r: usize| open.get(at(c, r)).is_none_or(|o| o & OPEN_POINT == 0);
+    let above = |far: usize| r - (1..=far.min(r)).take_while(|&k| cloth(r - k)).count();
+    let below = (1..=span).take_while(|&k| r + k < rows && cloth(r + k)).count();
+    let down = if below == 0 && rows > 2 {
+        [at(c, above(2 * span)), i]
+    } else {
+        [at(c, above(span)), at(c, r + below)]
+    };
+    (round, down, turn)
+}
+
+/// The points next to point `i` round the skirt and down it, the point
+/// itself where there is no cloth on one side.
+pub(super) fn next_to(i: usize, cols: usize, rows: usize, open: &[u8]) -> [usize; 4] {
+    let ([a, b], [c, d], _) = beside(i, cols, rows, open, 1);
+    [a, b, c, d]
+}
+
+/// The points of a grid as the drawn cloth runs: without the ripples of
+/// one cell to the next, all wider folds as they are. `drawn` in
+/// `drape.wgsl` does the same.
+fn eased(points: &[Vec3], cols: usize, rows: usize, open: &[u8]) -> Vec<Vec3> {
+    let near: Vec<[usize; 4]> = (0..cols * rows).map(|i| next_to(i, cols, rows, open)).collect();
+    // Round the skirt, then down it.
+    (0..2).fold(points.to_vec(), |points, way| {
+        let sides = |i: usize| (near[i][2 * way], near[i][2 * way + 1]);
+        let edge = |i: usize| sides(i).0 == i || sides(i).1 == i;
+        let bend = |i: usize| {
+            let (a, b) = sides(i);
+            if edge(i) {
+                Vec3::ZERO
+            } else {
+                points[a] + points[b] - points[i] * 2.0
+            }
+        };
+        (0..points.len())
+            .map(|i| {
+                let (a, b) = sides(i);
+                if edge(i) {
+                    points[i]
+                } else {
+                    points[i] - (bend(a) + bend(b) - bend(i) * 2.0) / 16.0
+                }
+            })
+            .collect()
+    })
+}
+
 /// Each point of a grid with the directions round the waist and down
-/// the skirt there.
-fn frames(points: &[Vec3], cols: usize, rows: usize, open: &[u8]) -> Vec<[Vec3; 3]> {
-    // Whether there is cloth from a point to the next round the skirt,
-    // and to the next down it.
-    let joined = |i: usize, way: u8| open.get(i).is_none_or(|o| o & way == 0);
+/// the skirt there, taken `span` cells to each side.
+fn frames(points: &[Vec3], cols: usize, rows: usize, open: &[u8], span: usize) -> Vec<[Vec3; 3]> {
     (0..cols * rows)
         .map(|i| {
-            let (c, r) = (i % cols, i / cols);
-            let at = |c: usize, r: usize| points[r * cols + c];
-            let (next, last) = ((c + 1) % cols, (c + cols - 1) % cols);
-            // Round the skirt by the neighbours there is cloth to: at
-            // the edge of a slit only the one on its own side.
-            let round = match (joined(i, OPEN_ROUND), joined(r * cols + last, OPEN_ROUND)) {
-                (true, false) => (at(next, r) - at(c, r)) * 2.0,
-                (false, true) => (at(c, r) - at(last, r)) * 2.0,
-                _ => at(next, r) - at(last, r),
-            };
-            // The hem's row takes two rows up: one cell tucked under
-            // at the hem does not turn the surface over.
-            let down = if r + 1 == rows && rows > 2 {
-                at(c, r) - at(c, r - 2)
-            } else {
-                at(c, (r + 1).min(rows - 1)) - at(c, r.saturating_sub(1))
-            };
-            [points[i], round, down]
+            let (round, down, turn) = beside(i, cols, rows, open, span);
+            [
+                points[i],
+                (points[round[1]] - points[round[0]]) * turn,
+                points[down[1]] - points[down[0]],
+            ]
         })
         .collect()
 }
@@ -2032,6 +2124,9 @@ pub struct Binding {
     pub renderer: usize,
     /// The mesh it was bound for, by address.
     pub mesh: usize,
+    /// A finer copy of the mesh, which `vertices` are of and which is
+    /// drawn in its place (`split`).
+    pub fine: Option<Arc<Mesh>>,
     pub vertices: Vec<Bound>,
 }
 
@@ -2073,9 +2168,24 @@ fn closest_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> [f32; 3] {
     [1.0 - v - w, v, w]
 }
 
+/// The triangle nearest to `p`, how far it is and where on it.
+fn nearest(p: Vec3, points: &[Vec3], triangles: &[[u32; 3]]) -> Option<(f32, [u32; 3], [f32; 3])> {
+    let mut best: Option<(f32, [u32; 3], [f32; 3])> = None;
+    for tri in triangles {
+        let [a, b, c] = tri.map(|i| points[i as usize]);
+        let bary = closest_on_triangle(p, a, b, c);
+        let d = (p - (a * bary[0] + b * bary[1] + c * bary[2])).length_squared();
+        if best.is_none_or(|(least, ..)| d < least) {
+            best = Some((d, *tri, bary));
+        }
+    }
+    best.map(|(d, tri, bary)| (d.sqrt(), tri, bary))
+}
+
 /// Binds every vertex weighted to a net's chains, in every renderer of
-/// the scene whether shown or not, to the rest net.
-pub(super) fn bind(scene: &Scene, nets: &mut [Net]) -> Vec<Binding> {
+/// the scene whether shown or not, to the rest net. With `longest` the
+/// meshes are split until no edge on cloth is longer.
+pub(super) fn bind(scene: &Scene, nets: &mut [Net], longest: Option<f32>) -> Vec<Binding> {
     if nets.is_empty() {
         return Vec::new();
     }
@@ -2084,6 +2194,14 @@ pub(super) fn bind(scene: &Scene, nets: &mut [Net]) -> Vec<Binding> {
     for (k, net) in nets.iter().enumerate() {
         for &n in &net.chain_nodes {
             of_net[n] = k as u32;
+        }
+    }
+    // A chain may leave out the last bones of its strip, which a longer
+    // skirt has a use for: what hangs on them hangs on the skirt too.
+    for n in 0..scene.nodes.len() {
+        let above = std::iter::successors(Some(n), |&i| scene.nodes[i].parent);
+        if let Some(net) = above.map(|i| of_net[i]).find(|&k| k != u32::MAX) {
+            of_net[n] = net;
         }
     }
     // The rest nets' triangles, two per cell.
@@ -2097,6 +2215,8 @@ pub(super) fn bind(scene: &Scene, nets: &mut [Net]) -> Vec<Binding> {
     // which are put in the net's frame once the nets know where they
     // have cloth.
     let mut resting: Vec<Vec<[Vec3; 3]>> = Vec::new();
+    // Per binding: how many of its vertices are the mesh's own.
+    let mut owns: Vec<usize> = Vec::new();
     // Per net: the cells some bound triangle lies in.
     let mut cells: Vec<Vec<bool>> = nets.iter().map(|n| vec![false; n.cols * (n.rows - 1)]).collect();
     for (ri, r) in scene.renderers.iter().enumerate() {
@@ -2110,7 +2230,7 @@ pub(super) fn bind(scene: &Scene, nets: &mut [Net]) -> Vec<Binding> {
         let draw = scene.draw_mesh(r, &world);
         let positions = draw.positions();
         let posed = draw.posed();
-        let mut vertices = Vec::new();
+        let mut vertices: Vec<Bound> = Vec::new();
         let mut places = Vec::new();
         for (vi, (sv, p)) in r.mesh.skin.iter().zip(&positions).enumerate() {
             // The net the vertex is most weighted to, and by how much.
@@ -2134,17 +2254,9 @@ pub(super) fn bind(scene: &Scene, nets: &mut [Net]) -> Vec<Binding> {
             let k = nets_of[best] as usize;
             let net = &nets[k];
             let p = Vec3::from(*p);
-            let mut nearest = (f32::MAX, [0u32; 3], [0.0f32; 3]);
-            for tri in &triangles[k] {
-                let [a, b, c] = tri.map(|i| net.rest[i as usize]);
-                let bary = closest_on_triangle(p, a, b, c);
-                let q = a * bary[0] + b * bary[1] + c * bary[2];
-                let d = (p - q).length_squared();
-                if d < nearest.0 {
-                    nearest = (d, *tri, bary);
-                }
-            }
-            let dist = nearest.0.sqrt();
+            let Some((dist, corners, bary)) = nearest(p, &net.rest, &triangles[k]) else {
+                continue;
+            };
             let near = 1.0 - ((dist - NEAR) / (FAR - NEAR)).clamp(0.0, 1.0);
             let weight = share[best].min(1.0) * near;
             if weight <= 1e-3 {
@@ -2155,8 +2267,8 @@ pub(super) fn bind(scene: &Scene, nets: &mut [Net]) -> Vec<Binding> {
             vertices.push(Bound {
                 vertex: vi as u32,
                 net: k as u32,
-                corners: nearest.1,
-                bary: nearest.2,
+                corners,
+                bary,
                 weight,
                 local: [Vec3::ZERO; 3],
             });
@@ -2182,9 +2294,25 @@ pub(super) fn bind(scene: &Scene, nets: &mut [Net]) -> Vec<Binding> {
             covered(&mut cells[k], net.cols, &r.mesh.indices, &on_net);
         }
         if !vertices.is_empty() {
+            let own = vertices.len();
+            let fine = longest.and_then(|longest| {
+                let rest: Vec<[Vec3; 3]> = (0..positions.len())
+                    .map(|vi| {
+                        let t = posed.tangents[vi];
+                        [
+                            Vec3::from(positions[vi]),
+                            Vec3::from(posed.normals[vi]),
+                            Vec3::new(t[0], t[1], t[2]),
+                        ]
+                    })
+                    .collect();
+                bind_between(&r.mesh, rest, longest, nets, &triangles, &mut vertices, &mut places)
+            });
+            owns.push(own);
             out.push(Binding {
                 renderer: ri,
                 mesh: Arc::as_ptr(&r.mesh) as *const u8 as usize,
+                fine,
                 vertices,
             });
             resting.push(places);
@@ -2197,17 +2325,42 @@ pub(super) fn bind(scene: &Scene, nets: &mut [Net]) -> Vec<Binding> {
             net.cover(cells);
         }
     }
+    // A vertex just past the last cell with cloth, at the hem or a slit,
+    // is bound to that cell: the corners of the next stay with the waist.
+    for (binding, places) in out.iter_mut().zip(&resting) {
+        for (bound, &[p, ..]) in binding.vertices.iter_mut().zip(places) {
+            let net = &nets[bound.net as usize];
+            let none = |c: u32| net.open.get(c as usize).is_some_and(|o| o & OPEN_POINT != 0);
+            if bound.corners.iter().any(|&c| none(c)) {
+                if let Some((_, corners, bary)) = nearest(p, &net.rest, &net.cells) {
+                    (bound.corners, bound.bary) = (corners, bary);
+                }
+            }
+        }
+    }
     // Each vertex in the frame of the rest net's surface where it is
     // bound.
-    let rest_frames: Vec<Vec<[Vec3; 3]>> = nets.iter().map(|n| frames(&n.rest, n.cols, n.rows, &n.open)).collect();
-    for (binding, places) in out.iter_mut().zip(&resting) {
-        for (bound, &[p, normal, tangent]) in binding.vertices.iter_mut().zip(places) {
+    let rest_frames: Vec<Vec<[Vec3; 3]>> = nets
+        .iter()
+        .map(|n| frames(&n.rest, n.cols, n.rows, &n.open, n.span))
+        .collect();
+    let round_frames: Vec<Vec<[Vec3; 3]>> = nets.iter().map(round_frames).collect();
+    for ((binding, places), &own) in out.iter_mut().zip(&resting).zip(&owns) {
+        for (i, (bound, &[p, normal, tangent])) in binding.vertices.iter_mut().zip(places).enumerate() {
             let k = bound.net as usize;
             let (at, turn) = surface(&rest_frames[k], bound);
             let back = turn.transpose();
-            bound.local = [back * (p - at), back * normal, back * tangent];
-            if bound.weight > 0.5 {
-                let out_of = bound.local[0].z * nets[k].outward;
+            let flat = back * (p - at);
+            bound.local = if longest.is_some() {
+                let back = surface(&round_frames[k], bound).1.transpose();
+                let at = rounded(&round_frames[k], bound);
+                [back * (p - at), back * normal, back * tangent]
+            } else {
+                [flat, back * normal, back * tangent]
+            };
+            // The cloth is kept off by the mesh's own corners.
+            if i < own && bound.weight > 0.5 {
+                let out_of = flat.z * nets[k].outward;
                 for (&c, &w) in bound.corners.iter().zip(&bound.bary) {
                     if w > 0.2 {
                         inner[k][c as usize] = inner[k][c as usize].min(out_of);
@@ -2240,6 +2393,129 @@ pub(super) fn bind(scene: &Scene, nets: &mut [Net]) -> Vec<Binding> {
         }
     }
     out
+}
+
+/// The frames of a net's surface at rest as it is drawn, eased and each
+/// with those around it, as `cs_frames` in `drape.wgsl`.
+fn round_frames(n: &Net) -> Vec<[Vec3; 3]> {
+    let points = eased(&n.rest, n.cols, n.rows, &n.open);
+    let flat = frames(&points, n.cols, n.rows, &n.open, n.span);
+    (0..flat.len())
+        .map(|i| {
+            let ([a, b], [c, d], _) = beside(i, n.cols, n.rows, &n.open, n.span);
+            let mean = |k: usize| (flat[i][k] * 2.0 + flat[a][k] + flat[b][k] + flat[c][k] + flat[d][k]) / 6.0;
+            [flat[i][0], mean(1), mean(2)]
+        })
+        .collect()
+}
+
+/// Where the vertices of a binding of the GPU's nets rest.
+pub(super) fn resting(nets: &[Net], binding: &Binding) -> Vec<Vec3> {
+    let frames: Vec<_> = nets.iter().map(round_frames).collect();
+    binding
+        .vertices
+        .iter()
+        .map(|b| {
+            let points = &frames[b.net as usize];
+            rounded(points, b) + surface(points, b).1 * b.local[0]
+        })
+        .collect()
+}
+
+/// Splits a mesh whose bound vertices are `vertices`, resting at
+/// `places`, and binds the new ones too; `rest` is how every vertex of
+/// the mesh rests. Returns the finer mesh.
+fn bind_between(
+    mesh: &Mesh,
+    rest: Vec<[Vec3; 3]>,
+    longest: f32,
+    nets: &[Net],
+    triangles: &[Vec<[u32; 3]>],
+    vertices: &mut Vec<Bound>,
+    places: &mut Vec<[Vec3; 3]>,
+) -> Option<Arc<Mesh>> {
+    let mut of: Vec<Option<(u32, f32)>> = vec![None; rest.len()];
+    for b in vertices.iter() {
+        of[b.vertex as usize] = Some((b.net, b.weight));
+    }
+    let cloth: Vec<bool> = of.iter().map(Option::is_some).collect();
+    let (fine, made) = super::split::split(mesh, &rest, &cloth, longest)?;
+    let looks: Vec<Near> = nets.iter().zip(triangles).map(|(n, t)| Near::new(&n.rest, t)).collect();
+    for ([a, b], place) in made {
+        let (a, b) = (a as usize, b as usize);
+        let vertex = of.len() as u32;
+        // On the net of the end that follows one more, by how much the
+        // two do halfway.
+        let weight = |of: Option<(u32, f32)>| of.map_or(0.0, |o| o.1);
+        let (from, to) = (of[a], of[b]);
+        let half = (weight(from) + weight(to)) / 2.0;
+        let bound = if weight(from) >= weight(to) { from } else { to }.and_then(|(net, _)| {
+            let k = net as usize;
+            let (_, corners, bary) = looks[k].nearest(place[0], &nets[k].rest, &triangles[k])?;
+            vertices.push(Bound {
+                vertex,
+                net,
+                corners,
+                bary,
+                weight: half,
+                local: [Vec3::ZERO; 3],
+            });
+            places.push(place);
+            Some((net, half))
+        });
+        of.push(bound);
+    }
+    Some(Arc::new(fine))
+}
+
+/// A net's triangles by where they are, to find the nearest without
+/// going through all of them.
+struct Near {
+    boxes: std::collections::HashMap<[i32; 3], Vec<u32>>,
+}
+
+impl Near {
+    const SIDE: f32 = 0.04;
+
+    fn cell(p: Vec3) -> [i32; 3] {
+        (p / Self::SIDE).floor().as_ivec3().to_array()
+    }
+
+    fn new(points: &[Vec3], triangles: &[[u32; 3]]) -> Self {
+        let mut boxes: std::collections::HashMap<[i32; 3], Vec<u32>> = Default::default();
+        for (i, tri) in triangles.iter().enumerate() {
+            let [a, b, c] = tri.map(|k| points[k as usize]);
+            let (low, high) = (Self::cell(a.min(b).min(c)), Self::cell(a.max(b).max(c)));
+            for x in low[0]..=high[0] {
+                for y in low[1]..=high[1] {
+                    for z in low[2]..=high[2] {
+                        boxes.entry([x, y, z]).or_default().push(i as u32);
+                    }
+                }
+            }
+        }
+        Near { boxes }
+    }
+
+    /// As `nearest`: what lies in the boxes round `p`'s own is enough
+    /// when it is no further than the side of one; else all are asked.
+    fn nearest(&self, p: Vec3, points: &[Vec3], triangles: &[[u32; 3]]) -> Option<(f32, [u32; 3], [f32; 3])> {
+        let [x, y, z] = Self::cell(p);
+        let mut close: Vec<u32> = Vec::new();
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    close.extend(self.boxes.get(&[x + dx, y + dy, z + dz]).into_iter().flatten());
+                }
+            }
+        }
+        close.sort_unstable();
+        close.dedup();
+        let close: Vec<[u32; 3]> = close.into_iter().map(|i| triangles[i as usize]).collect();
+        nearest(p, points, &close)
+            .filter(|(d, ..)| *d <= Self::SIDE)
+            .or_else(|| nearest(p, points, triangles))
+    }
 }
 
 /// One net as drawn: each point with the directions round and down.
@@ -2279,6 +2555,28 @@ fn surface(points: &[[Vec3; 3]], b: &Bound) -> (Vec3, Mat3) {
     let e3 = round.cross(down).normalize_or_zero();
     let e2 = e3.cross(e1);
     (p, Mat3::from_cols(e1, e2, e3))
+}
+
+/// How round the net is between its points: the share of the way from its
+/// flat triangles onto the planes through their corners (Boubekeur and
+/// Alexa 2008, "Phong tessellation", whose value it is).
+const ROUND: f32 = 0.75;
+/// The most the round net stands off its flat triangles, over a side of
+/// one.
+const BULGE: f32 = 0.15;
+
+/// Where a vertex is bound on the round surface through a net's points: what `cs_dress` in
+/// `drape.wgsl` does for the cloth it draws.
+fn rounded(points: &[[Vec3; 3]], b: &Bound) -> Vec3 {
+    let (at, _) = surface(points, b);
+    let mut bulge = Vec3::ZERO;
+    for (&c, &w) in b.corners.iter().zip(&b.bary) {
+        let [q, round, down] = points[c as usize];
+        let face = round.cross(down).normalize_or_zero();
+        bulge -= face * ((at - q).dot(face) * w);
+    }
+    let side = (points[b.corners[0] as usize][0] - points[b.corners[2] as usize][0]).length();
+    at + (bulge * ROUND).clamp_length_max(BULGE * side)
 }
 
 /// Puts a bound vertex on its net. `skinned` is its place, normal and
@@ -2341,7 +2639,7 @@ impl ClothDraw {
         let Some(binding) = self.bindings.iter().find(|b| b.renderer == ri) else {
             return;
         };
-        if binding.mesh != Arc::as_ptr(&d.renderer.mesh) as *const u8 as usize
+        if binding.mesh != Arc::as_ptr(d.mesh) as *const u8 as usize
             || !matches!(d.skinning, Skinning::Bones { .. })
             || !binding
                 .vertices
@@ -2381,7 +2679,7 @@ impl ClothDraw {
                 skirt_slots: Vec::new(),
             };
             let vertex_gap = VERTEX_GAP;
-            for (p, sv) in posed.positions.iter_mut().zip(&d.renderer.mesh.skin) {
+            for (p, sv) in posed.positions.iter_mut().zip(&d.mesh.skin) {
                 let share = push.share(sv.bones, sv.weights);
                 if share <= 0.0 {
                     continue;
@@ -2469,6 +2767,7 @@ mod tests {
         let net = Net {
             cols,
             rows,
+            span: 1,
             waist: 0,
             waist_before: Mat4::IDENTITY,
             reach,
@@ -2632,7 +2931,7 @@ mod tests {
             assert!(!none(a as usize) && !none(b as usize) || (a as usize) < 2 * cols || (b as usize) < 2 * cols);
         }
         // The surface at an edge is told by its own side only.
-        let f = frames(&net.rest, cols, rows, &net.open);
+        let f = frames(&net.rest, cols, rows, &net.open, net.span);
         let i = 4 * cols + 4;
         assert!((f[i][1] - (net.rest[i] - net.rest[i - 1]) * 2.0).length() < 1e-6);
         // A limb where there is no cloth moves nothing.
@@ -2892,6 +3191,42 @@ mod tests {
     }
 
     #[test]
+    fn directions_are_not_taken_from_points_without_cloth() {
+        // The last row and column 5 have no cloth: they stay with the
+        // waist, and a hem that took its direction from them stuck out.
+        let (cols, rows) = (8, 6);
+        let mut open = vec![0u8; cols * rows];
+        for (i, o) in open.iter_mut().enumerate() {
+            let (c, r) = (i % cols, i / cols);
+            if r + 1 == rows || c == 5 {
+                *o = OPEN_ROUND | OPEN_POINT;
+            }
+            if c == 4 {
+                *o |= OPEN_ROUND;
+            }
+        }
+        for i in (0..cols * rows).filter(|&i| open[i] & OPEN_POINT == 0) {
+            let (round, down, _) = beside(i, cols, rows, &open, 2);
+            for j in round.into_iter().chain(down) {
+                assert!(open[j] & OPEN_POINT == 0, "{i} from {j}");
+            }
+            assert!(down[0] < down[1], "{i}: {down:?}");
+        }
+        // The last row with cloth is the hem, and takes twice as many
+        // rows up.
+        let hem = (rows - 2) * cols;
+        assert_eq!(beside(hem, cols, rows, &open, 2).1, [0, hem]);
+        // A vertex past the last cloth is on the nearest that is there.
+        let points: Vec<Vec3> = (0..cols * rows)
+            .map(|i| Vec3::new((i % cols) as f32, -((i / cols) as f32), 0.0))
+            .collect();
+        let (far, corners, bary) =
+            nearest(Vec3::new(2.0, -4.5, 0.0), &points, &triangles(cols, 5, None)).expect("cloth");
+        assert!((far - 0.5).abs() < 1e-6 && corners.iter().all(|&c| (c as usize) < 5 * cols));
+        assert!((bary.iter().sum::<f32>() - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
     fn the_way_between_two_places_turns_the_short_way() {
         let from = Mat4::from_translation(Vec3::X);
         let to = Mat4::from_rotation_translation(Quat::from_rotation_z(1.0), Vec3::new(3.0, 0.0, 0.0));
@@ -2899,6 +3234,27 @@ mod tests {
         let (_, turn, place) = half.to_scale_rotation_translation();
         assert!((place - Vec3::new(2.0, 0.0, 0.0)).length() < 1e-5);
         assert!(turn.angle_between(Quat::from_rotation_z(0.5)) < 1e-4);
+    }
+
+    /// Bones of a body made narrower than deep, bent, are skewed: they
+    /// go from place to place without a jump at either end.
+    #[test]
+    fn a_skewed_bone_goes_its_way_without_a_jump() {
+        let skew = |turned: f32| {
+            Mat4::from_scale(Vec3::new(0.8, 1.1, 1.3))
+                * Mat4::from_rotation_x(turned)
+                * Mat4::from_scale(Vec3::new(1.2, 0.9, 1.0))
+        };
+        let (from, to) = (skew(0.60), skew(0.61));
+        assert!(between(&from, &to, 0.0).abs_diff_eq(from, 1e-5));
+        assert!(between(&from, &to, 1.0).abs_diff_eq(to, 1e-5));
+        let far = |a: &Mat4, b: &Mat4| (a.transform_point3(Vec3::ONE) - b.transform_point3(Vec3::ONE)).length();
+        let whole = far(&from, &to);
+        for k in 0..8 {
+            let at = |k: i32| between(&from, &to, k as f32 / 8.0);
+            let step = far(&at(k), &at(k + 1));
+            assert!((step - whole / 8.0).abs() < whole * 0.01, "{step} of {whole}");
+        }
     }
 
     #[test]
@@ -2926,8 +3282,8 @@ mod tests {
         ];
         let shape = NetShape {
             active: true,
-            pos: frames(&points, 3, 2, &[]),
-            target: frames(&points, 3, 2, &[]),
+            pos: frames(&points, 3, 2, &[], 1),
+            target: frames(&points, 3, 2, &[], 1),
             inner: vec![0.0; 6],
             pressed: vec![0.0; 6],
         };
@@ -2944,6 +3300,29 @@ mod tests {
         let rest = at + turn.z_axis * 0.02;
         bound.local = [back * (rest - at), back * turn.z_axis, back * turn.x_axis];
         (shape, bound)
+    }
+
+    #[test]
+    fn drawn_cloth_loses_its_ripples_and_keeps_its_folds() {
+        // A tube 15 cm across its middle with folds 12 cells wide, and
+        // ripples from one point to the next on top.
+        let (cols, rows) = (48, 12);
+        let tube = |ripple: f32| -> Vec<Vec3> {
+            (0..cols * rows)
+                .map(|i| {
+                    let (c, r) = (i % cols, i / cols);
+                    let turn = c as f32 / cols as f32 * std::f32::consts::TAU;
+                    let sign = if (c + r) % 2 == 0 { 1.0 } else { -1.0 };
+                    let out = 0.15 + 0.01 * (4.0 * turn).cos() + ripple * sign;
+                    Vec3::new(out * turn.cos(), r as f32 * -0.02, out * turn.sin())
+                })
+                .collect()
+        };
+        let smooth = tube(0.0);
+        let drawn = eased(&tube(0.002), cols, rows, &[]);
+        for (i, (a, b)) in drawn.iter().zip(&smooth).enumerate() {
+            assert!((*a - *b).length() < 0.0002, "point {i} is {} off", (*a - *b).length());
+        }
     }
 
     #[test]
@@ -2968,7 +3347,7 @@ mod tests {
             .iter()
             .map(|f| turn * f[0] + Vec3::new(0.0, 0.0, 1.0))
             .collect();
-        shape.pos = frames(&moved, 3, 2, &[]);
+        shape.pos = frames(&moved, 3, 2, &[], 1);
         let (rest, rest_turn) = surface(&shape.target, &bound);
         let rest = rest + rest_turn.z_axis * 0.02;
         let skinned = [Vec3::new(0.8, -0.4, 0.3), Vec3::Z, Vec3::X];
@@ -2982,7 +3361,7 @@ mod tests {
     fn a_layer_on_a_net_pressed_on_something_lies_nearly_flat_on_it() {
         let (mut shape, bound) = patch();
         let moved: Vec<Vec3> = shape.target.iter().map(|f| f[0] + Vec3::new(0.0, 0.0, 1.0)).collect();
-        shape.pos = frames(&moved, 3, 2, &[]);
+        shape.pos = frames(&moved, 3, 2, &[], 1);
         shape.pressed = vec![1.0; 6];
         let (rest, rest_turn) = surface(&shape.target, &bound);
         // The vertex rests 2 cm off the net; pressed, a fifth of that.
@@ -3001,7 +3380,7 @@ mod tests {
                 points.push(Vec3::new(x, y, 0.0));
             }
         }
-        let f = frames(&points, 3, 3, &[]);
+        let f = frames(&points, 3, 3, &[], 1);
         assert!(f[7][2].y < 0.0, "the hem's way down is {}", f[7][2]);
     }
 

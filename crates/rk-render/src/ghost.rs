@@ -37,15 +37,15 @@ pub fn meshes(draws: &[DrawMesh]) -> Vec<GhostMesh> {
     let mut seen: HashMap<usize, u32> = HashMap::new();
     draws
         .iter()
-        .filter(|d| !d.base_positions.is_empty() && !d.renderer.mesh.indices.is_empty())
+        .filter(|d| !d.base_positions.is_empty() && !d.mesh.indices.is_empty())
         .map(|d| {
-            let ptr = Arc::as_ptr(&d.renderer.mesh) as usize;
+            let ptr = Arc::as_ptr(d.mesh) as usize;
             let n = seen.entry(ptr).or_default();
             *n += 1;
             GhostMesh {
                 key: (ptr, *n - 1),
                 pose: crate::skin_pose(d),
-                indices: d.renderer.mesh.indices.len() as u32,
+                indices: d.mesh.indices.len() as u32,
             }
         })
         .collect()

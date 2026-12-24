@@ -18,6 +18,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # the story scripts' Python, which tools/python/fetch.sh downloads
+  PYO3_CONFIG_FILE: ${{ github.workspace }}/.python/pyo3-config.txt
 
 jobs:
   # `build` is the required check, so it always reports. For changes that
@@ -49,6 +51,15 @@ jobs:
       - name: Check formatting
         if: steps.changes.outputs.code == 'true'
         run: cargo fmt --all -- --check
+      # the story scripts' Python, pinned in tools/python/python.toml
+      - uses: actions/cache@v4
+        if: steps.changes.outputs.code == 'true'
+        with:
+          path: ~/.cache/renkatsu/python
+          key: python-${{ runner.os }}-${{ hashFiles('tools/python/python.toml') }}
+      - name: Python
+        if: steps.changes.outputs.code == 'true'
+        run: tools/python/fetch.sh
       - name: Lint
         if: steps.changes.outputs.code == 'true'
         run: cargo clippy --profile ci --workspace --all-targets --locked -- -D warnings
@@ -82,6 +93,15 @@ jobs:
           fi
       - uses: Swatinem/rust-cache@v2
         if: steps.changes.outputs.code == 'true'
+      - uses: actions/cache@v4
+        if: steps.changes.outputs.code == 'true'
+        with:
+          path: ~/.cache/renkatsu/python
+          key: python-${{ runner.os }}-${{ hashFiles('tools/python/python.toml') }}
+      - name: Python
+        if: steps.changes.outputs.code == 'true'
+        shell: bash
+        run: tools/python/fetch.sh
       - name: Test
         if: steps.changes.outputs.code == 'true'
         run: cargo test --profile ci --workspace --locked
@@ -91,7 +111,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      # installs the released binary, so the check needs no Docker Hub pull
+      - uses: taiki-e/install-action@v2
         with:
-          rust-version: "1.95.0"
-          command: check advisories bans sources
+          tool: cargo-deny
+      - run: cargo deny check advisories bans sources

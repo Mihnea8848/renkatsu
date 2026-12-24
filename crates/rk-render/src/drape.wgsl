@@ -20,7 +20,7 @@ struct Sub {
     boundary: u32,
     slots: u32,
     shells: u32,
-    // 1 arms, 2 floor, 4 map, 8 reset, 16 carry.
+    // 1 arms, 2 floor, 4 map, 8 reset, 16 carry, 32 lid.
     flags: u32,
     points: u32,
     triangles: u32,
@@ -35,6 +35,11 @@ struct Sub {
     // How much of the way to its neighbours' speed a point's goes in a
     // substep.
     calm: f32,
+    // How far the character is moved through the scene in a substep: cloth
+    // that lies on the floor or the map goes along.
+    along_x: f32,
+    along_y: f32,
+    along_z: f32,
 }
 
 struct Point {
@@ -49,11 +54,15 @@ struct Point {
     // From bit 8: its net.
     bits: u32,
     turn: f32,
-    pad: u32,
+    // How far it rests outside the lid.
+    over: f32,
     around: vec4<u32>,
     // Its net's first point, columns and rows.
     grid: vec4<u32>,
-    // What the garment's make props it up by, in the waist's space.
+    // The points next to it, as `around`, one cell to each side.
+    near: vec4<u32>,
+    // What the garment's make props it up by, in the waist's space, and
+    // how far out of the net its outermost layer rests.
     prop: vec4<f32>,
 }
 
@@ -67,6 +76,7 @@ struct Bound {
     at: vec4<u32>,
     // How much of each point, and how much it follows the net.
     bary: vec4<f32>,
+    // Where it rests on the net, and how far outside the lid.
     place: vec4<f32>,
     normal: vec4<f32>,
     tangent: vec4<f32>,
@@ -82,7 +92,8 @@ struct Bound {
 // Per point 8 links (to, rest, soft, buckle) and 6 hinges of two each
 // (a, b, rest, soft; axis, axis, side), floats as bits.
 @group(0) @binding(5) var<storage, read> topo: array<vec4<u32>>;
-// Per shell 5 x 4 floats, then every shell's thicknesses.
+// Per shell 5 x 4 floats, the lid's behind the others', then every
+// shell's thicknesses.
 @group(0) @binding(6) var<storage, read> body: array<f32>;
 // Per boundary and slot.
 @group(0) @binding(7) var<storage, read> poses: array<Pose>;
@@ -91,8 +102,8 @@ struct Bound {
 @group(0) @binding(8) var<storage, read_write> planes: array<vec4<f32>>;
 // Three corners per triangle.
 @group(0) @binding(9) var<storage, read> triangles: array<vec4<f32>>;
-// Per point: place and pressed, round and inner, down, and how sharply
-// the net bends towards its outside and its inside there.
+// Per point: the place it is drawn at, round and inner, down and outer, and
+// how sharply the net bends towards its outside and its inside there.
 @group(0) @binding(10) var<storage, read_write> frames: array<vec4<f32>>;
 @group(0) @binding(11) var<storage, read> bound: array<Bound>;
 @group(0) @binding(12) var<storage, read_write> out: array<f32>;
@@ -105,7 +116,7 @@ const MAP_PLANES: u32 = 4u;
 const FOUND: u32 = 5u;
 const OWN: u32 = 4u;
 const OWN_NEAR: f32 = 0.01;
-const OWN_PIECE: u32 = 2u;
+const OWN_PIECE: u32 = 4u;
 const OWN_SPAN: f32 = 0.15;
 const BODY_PLANES: u32 = 16u;
 const PUSH_LEAST: f32 = 1e-9;
@@ -114,22 +125,37 @@ const SHELL: u32 = 20u;
 const TAU: f32 = 6.2831855;
 const GRAVITY: f32 = 9.81;
 const FASTEST: f32 = 4.0;
+const LEAVE: f32 = 0.3;
+const PART_OWN: f32 = 0.1;
+const STAND_OFF: f32 = 0.008;
+const BENT: vec2<f32> = vec2<f32>(0.005, 0.015);
+const EASE: f32 = 0.01;
+const LET_GO: vec2<f32> = vec2<f32>(1.15, 1.35);
+const PINCHED: f32 = -0.2;
+const REST: f32 = 0.2;
+const SIDES: f32 = 0.9;
 const NEAR: f32 = 0.02;
+const LID_REACH: f32 = 0.12;
 const HINGE_LEAST: f32 = 30.0;
 const HINGE_SKEW: vec2<f32> = vec2<f32>(0.2, 0.5);
-const FLATTEN: f32 = 0.8;
+// How round the net is between its points and the most it stands off its
+// flat triangles by, over a triangle's side: `ROUND` and `BULGE` in
+// `net.rs`.
+const ROUND: f32 = 0.75;
+const BULGE: f32 = 0.15;
 const VERTEX_GAP: f32 = 0.003;
+// How fast the push out of the skin comes in with how much a vertex
+// follows the net.
+const SKIN_FROM: f32 = 10.0;
+// The hips end at the crotch, below which only the thighs are: pushed out
+// by the whole of the hips just above and by nothing below, the cloth had
+// a step there over a thigh swung forward.
+const OPEN: f32 = 0.25;
 const ACROSS: f32 = 1.4142135;
 // As `ACROSS` and `LIKE` of the twin.
 const LIKE: f32 = 0.866;
 // Vectors per point in `frames`.
 const FRAME: u32 = 4u;
-// How much of a fold's radius a layer may stand off the net by. The
-// fold is measured at points a cell apart, which is coarse: with a
-// half, black triangles were still left in a running dress (161 dark
-// pixels over 47 pictures against 320 before; 85 with a quarter, which
-// is what the pictures have without any).
-const FOLD: f32 = 0.25;
 
 // A vertex: floats, and where the posed fields sit, as in skin.wgsl.
 const STRIDE: u32 = 22u;
@@ -277,6 +303,9 @@ struct OnShell {
     dir: vec3<f32>,
     dist: f32,
     r: f32,
+    // How much of it is there: it comes in from nothing over `OPEN` of
+    // its line from an end that is open.
+    whole: f32,
 }
 
 // Where `l`, in shell `k`'s own space, is on the shell.
@@ -291,6 +320,7 @@ fn on_shell(k: u32, l: vec3<f32>) -> OnShell {
     if (t < 0.0 && (caps & 1u) == 0u) || (t > 1.0 && (caps & 2u) == 0u) {
         return o;
     }
+    o.whole = select(smoothstep(0.0, OPEN, t), 1.0, (caps & 1u) != 0u);
     let beyond = t < 0.0 || t > 1.0;
     t = clamp(t, 0.0, 1.0);
     o.on = a + axis * t;
@@ -307,6 +337,11 @@ fn on_shell(k: u32, l: vec3<f32>) -> OnShell {
     }
     o.ok = true;
     return o;
+}
+
+// The pose slot of the lid, the shell behind the others.
+fn lid_slot() -> u32 {
+    return u32(shell_num(sub.shells, 3u));
 }
 
 struct Plane {
@@ -503,14 +538,16 @@ fn cs_find(@builtin(global_invocation_id) id: vec3<u32>) {
             if length(pos[j].xyz - p) > sub.own_reach + OWN_SPAN {
                 continue;
             }
-            for (var t = 0u; t < 2u; t++) {
-                let id = j * 2u + t;
-                let at = corners(id);
-                let dist = length(p - closest(p, pos[at.x].xyz, pos[at.y].xyz, pos[at.z].xyz));
-                if dist > sub.own_reach {
-                    continue;
-                }
-                if dist < a3 {
+            // The nearer half of each cell: with both, four kept were two
+            // cells, too little cloth to lie on.
+            {
+                let one = corners(j * 2u);
+                let two = corners(j * 2u + 1u);
+                let d1 = length(p - closest(p, pos[one.x].xyz, pos[one.y].xyz, pos[one.z].xyz));
+                let d2 = length(p - closest(p, pos[two.x].xyz, pos[two.y].xyz, pos[two.z].xyz));
+                let id = j * 2u + select(0u, 1u, d2 < d1);
+                let dist = min(d1, d2);
+                if dist < a3 && dist <= sub.own_reach {
                     a3 = dist;
                     m3 = f32(id);
                     if a3 < a2 {
@@ -592,6 +629,7 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
     // 1. Lengths.
     var sum = vec3<f32>(0.0);
     var count = 0.0;
+    var drawn = 1.0;
     for (var s = 0u; s < LINKS; s++) {
         let link = topo[i * PER_POINT + s];
         if link.x == NONE {
@@ -604,6 +642,7 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         let c = len - bitcast<f32>(link.y);
         let w = light(link.x);
+        drawn = max(drawn, len / bitcast<f32>(link.y));
         if c > 0.0 {
             sum -= d * (c / (len * (1.0 + w + bitcast<f32>(link.z) / (h * h))));
         } else {
@@ -677,9 +716,31 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
         let home = point_of(poses[waist_at(1u, i)].m, p.rest);
         x = home + (x - home) * sub.keep;
     }
-    // 4. Contact: the planes of the body near the point.
+    // 4. Contact: the lid, which gives way to all else.
+    var lid: Plane;
+    lid.n = vec3<f32>(0.0);
+    lid.d = 0.0;
+    lid.moved = vec3<f32>(0.0);
+    lid.pushed = 0.0;
+    if (sub.flags & 32u) != 0u {
+        let fin = poses[pose_at(1u, lid_slot())].m;
+        let scale = length(fin[0].xyz);
+        let l = point_of(poses[pose_at(0u, lid_slot())].inv, x0);
+        let o = on_shell(sub.shells, l);
+        let most = max(o.r * scale - p.gap_out + p.over, 0.0);
+        let began = o.dist * scale - most;
+        if o.ok && began >= -NEAR && began < LID_REACH {
+            lid.n = -normalize_or_zero(vector_of(fin, o.dir));
+            lid.d = dot(point_of(fin, o.on), lid.n) - most - max(began - LEAVE * h, 0.0);
+            lid.moved = point_of(fin, l) - x0;
+        }
+    }
+    // The planes of the body near the point.
     let up = above(i);
-    var held: array<Plane, 21>;
+    // Further off the more the wearer is bent there, and slowly so.
+    let hung = point_of(poses[waist_at(0u, i)].m, p.rest);
+    let bent = STAND_OFF * clamp((length(x0 - hung) - BENT.x) / (BENT.y - BENT.x), 0.0, 1.0);
+    var held: array<Plane, 22>;
     var bodies = 0u;
     for (var k = 0u; k < sub.shells; k++) {
         let outside = shell_outside(k);
@@ -695,7 +756,10 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
             continue;
         }
         let gap = select(p.gap - p.allow, p.gap_out, outside);
-        let skin = o.r * scale + gap;
+        var skin = o.r * scale + gap;
+        if !outside {
+            skin += clamp(o.dist * scale - skin + EASE * h, 0.0, bent);
+        }
         let began = skin - o.dist * scale;
         if began < -NEAR {
             continue;
@@ -707,14 +771,14 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
         plane.pushed = 0.0;
         plane.d = dot(point_of(fin, o.on), plane.n) + skin;
         if !outside {
-            // Out of a limb no faster than a point goes, and towards
-            // the point it hangs from where the limb came between.
-            plane.d -= max(began - FASTEST * h, 0.0);
+            // Out of a limb slowly, and towards the point it hangs from
+            // where the limb came between.
+            plane.d -= max(began - LEAVE * h, 0.0);
             if up != NONE {
                 let ou = on_shell(k, point_of(start.inv, was(up)));
                 if ou.ok && length((l - o.on) + ou.dir * ou.dist) < ACROSS * o.r {
                     plane.n = normalize_or_zero(vector_of(fin, ou.dir));
-                    plane.d = min(dot(point_of(fin, o.on), plane.n) + skin, dot(point_of(fin, l), plane.n) + FASTEST * h);
+                    plane.d = min(dot(point_of(fin, o.on), plane.n) + skin, dot(point_of(fin, l), plane.n) + LEAVE * h);
                 }
             }
         }
@@ -745,7 +809,8 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
             if clear < 3.4e38 {
                 let off = vector_of(start.m, l - o.on);
                 let along = dot(off, way);
-                let far = -along + sqrt(max(along * along + skin * skin - dot(off, off), 0.0));
+                // No further than there is room to the skin.
+                let far = min(-along + sqrt(max(along * along + skin * skin - dot(off, off), 0.0)), max(clear - p.gap, 0.0));
                 plane.n = way;
                 plane.d = dot(x0 + way * far + moved, way);
             }
@@ -773,71 +838,8 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
         if deep > 0.0 {
             var plane: Plane;
             plane.n = nrm;
-            plane.d = dot(x, nrm) + deep * 0.5;
+            plane.d = dot(x, nrm) + min(deep * 0.5, max(abs(height) - dot(x - a0, nrm), 0.0) + PART_OWN * h);
             plane.moved = vec3<f32>(0.0);
-            plane.pushed = 0.0;
-            held[bodies] = plane;
-            bodies += 1u;
-        }
-    }
-    // The middles of its links, each from where it was on the limb when
-    // the substep began.
-    for (var s = 0u; s < LINKS; s++) {
-        let link = topo[i * PER_POINT + s];
-        if link.x == NONE || light(link.x) == 0.0 {
-            continue;
-        }
-        let began_at = (x0 + was(link.x)) * 0.5;
-        let middle = (x + ahead(link.x)) * 0.5;
-        // What the middle hangs from: the middle of the link a row up.
-        let up_to = above(link.x);
-        let hung = up != NONE && up_to != NONE;
-        var hangs = vec3<f32>(0.0);
-        if hung {
-            hangs = (was(up) + was(up_to)) * 0.5;
-        }
-        for (var k = 0u; k < sub.shells; k++) {
-            let outside = shell_outside(k);
-            if bodies == BODY_PLANES || (outside && (sub.flags & 1u) == 0u) {
-                continue;
-            }
-            let start = poses[pose_at(0u, k)];
-            let fin = poses[pose_at(1u, k)].m;
-            let scale = length(fin[0].xyz);
-            let l = point_of(start.inv, began_at);
-            let o = on_shell(k, l);
-            if !o.ok {
-                continue;
-            }
-            let gap = select(p.gap - p.allow, p.gap_out, outside);
-            let skin = o.r * scale + gap;
-            let began = skin - o.dist * scale;
-            if began < -NEAR {
-                continue;
-            }
-            var nrm = normalize_or_zero(vector_of(fin, o.dir));
-            var deep = dot(point_of(fin, o.on), nrm) + skin - dot(middle, nrm);
-            if !outside {
-                var across = false;
-                if hung {
-                    let ou = on_shell(k, point_of(start.inv, hangs));
-                    if ou.ok && length((l - o.on) + ou.dir * ou.dist) < ACROSS * o.r {
-                        across = true;
-                        nrm = normalize_or_zero(vector_of(fin, ou.dir));
-                        deep = min(dot(point_of(fin, o.on), nrm) + skin - dot(middle, nrm), dot(point_of(fin, l) - middle, nrm) + FASTEST * h);
-                    }
-                }
-                if !across {
-                    deep -= max(began - FASTEST * h, 0.0);
-                }
-            }
-            if deep <= 0.0 {
-                continue;
-            }
-            var plane: Plane;
-            plane.n = nrm;
-            plane.d = dot(x, nrm) + deep;
-            plane.moved = point_of(fin, l) - began_at;
             plane.pushed = 0.0;
             held[bodies] = plane;
             bodies += 1u;
@@ -845,11 +847,12 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     // What cannot give way: the floor and the map.
     var total = bodies;
+    let along = vec3<f32>(sub.along_x, sub.along_y, sub.along_z);
     if (sub.flags & 2u) != 0u {
         var plane: Plane;
         plane.n = sub.floor.xyz;
         plane.d = sub.floor.w + p.gap;
-        plane.moved = vec3<f32>(0.0);
+        plane.moved = along - plane.n * dot(along, plane.n);
         plane.pushed = 0.0;
         held[total] = plane;
         total += 1u;
@@ -863,15 +866,39 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
             var plane: Plane;
             plane.n = m.xyz;
             plane.d = m.w + p.gap;
-            plane.moved = vec3<f32>(0.0);
+            plane.moved = along - plane.n * dot(along, plane.n);
             plane.pushed = 0.0;
             held[total] = plane;
             total += 1u;
         }
     }
+    // Pinched between two of the body's, the point is let go as its links
+    // are drawn out.
+    var hold = 1.0;
+    if drawn > LET_GO.x {
+        var most = sub.thickness;
+        var way = vec3<f32>(0.0);
+        for (var k = 0u; k < bodies; k++) {
+            let c = dot(x, held[k].n) - held[k].d;
+            if c < most {
+                most = c;
+                way = held[k].n;
+            }
+        }
+        for (var k = 0u; k < bodies; k++) {
+            if dot(x, held[k].n) - held[k].d < sub.thickness && dot(held[k].n, way) < PINCHED {
+                hold = clamp((LET_GO.y - drawn) / (LET_GO.y - LET_GO.x), 0.0, 1.0);
+            }
+        }
+    }
     // Two rounds: the body's planes averaged, then the ground's.
     let free = x;
     for (var turn = 0u; turn < 2u; turn++) {
+        let c = dot(x, lid.n) - lid.d;
+        if c < 0.0 {
+            x -= lid.n * c;
+            lid.pushed -= c;
+        }
         for (var half = 0u; half < 2u; half++) {
             let lo = select(0u, bodies, half == 1u);
             let hi = select(bodies, total, half == 1u);
@@ -891,19 +918,27 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
                         held[k].pushed += c * c / pushes;
                     }
                 }
-                x += push / pushes;
+                x += push / pushes * select(1.0, hold, half == 0u);
             }
         }
     }
     // 5. Friction, against each thing that pushed.
     let push = x - free;
+    held[total] = lid;
+    total += 1u;
     var rub = vec3<f32>(0.0);
     var rubs = 0.0;
+    var first = vec3<f32>(0.0);
+    var sides = false;
     var carried = vec3<f32>(0.0);
     for (var k = 0u; k < total; k++) {
         if held[k].pushed <= 0.0 {
             continue;
         }
+        if rubs == 0.0 {
+            first = held[k].n;
+        }
+        sides = sides || dot(first, held[k].n) < SIDES;
         rubs += held[k].pushed;
         carried += held[k].moved * held[k].pushed;
         let slid = x - x0 - held[k].moved;
@@ -935,6 +970,12 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
             v -= way * (away - clamp(before, 0.0, away));
         }
     }
+    // What is held from more than one side keeps to it.
+    if sides {
+        let base = carried / (rubs * h);
+        let slip = v - base;
+        v = base + slip * smoothstep(0.0, REST, length(slip));
+    }
     let speed = length(v);
     if speed > FASTEST {
         v *= FASTEST / speed;
@@ -947,6 +988,18 @@ fn all_zero(v: vec3<f32>) -> bool {
     return v.x == 0.0 && v.y == 0.0 && v.z == 0.0;
 }
 
+// Where the drawn cloth runs at each point, for `cs_frames`.
+@compute @workgroup_size(64)
+fn cs_ease(@builtin(global_invocation_id) id: vec3<u32>) {
+    if id.x < sub.points {
+        frames[id.x * FRAME] = vec4<f32>(drawn(id.x), 0.0);
+    }
+}
+
+fn eased(i: u32) -> vec3<f32> {
+    return frames[i * FRAME].xyz;
+}
+
 // Each point with the directions round the skirt and down it there, for
 // the vertices bound to it.
 @compute @workgroup_size(64)
@@ -956,11 +1009,15 @@ fn cs_frames(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let p = points[i];
-    let ring = (pos[p.around.y].xyz - pos[p.around.x].xyz) * p.turn;
-    let down = pos[p.around.w].xyz - pos[p.around.z].xyz;
-    frames[i * FRAME] = pos[i];
+    // The directions are taken together with those of the points around:
+    // layers stand off the net by more than its folds are wide, and where
+    // they turned at once from one point to the next they crossed, which
+    // showed as ragged lines and black patches along a fold.
+    let a = p.around;
+    let ring = (2.0 * round_at(i) + round_at(a.x) + round_at(a.y) + round_at(a.z) + round_at(a.w)) / 6.0;
+    let down = (2.0 * down_at(i) + down_at(a.x) + down_at(a.y) + down_at(a.z) + down_at(a.w)) / 6.0;
     frames[i * FRAME + 1u] = vec4<f32>(ring, p.inner);
-    frames[i * FRAME + 2u] = vec4<f32>(down, 0.0);
+    frames[i * FRAME + 2u] = vec4<f32>(down, p.prop.w);
     // How sharply the net bends here and at the points next to it, round
     // the skirt and down it, towards the side its normal points to and
     // towards the other. The hem's row, which has none below it, takes
@@ -971,10 +1028,63 @@ fn cs_frames(@builtin(global_invocation_id) id: vec3<u32>) {
     most = max(most, bends(p.around.y, face));
     most = max(most, bends(p.around.z, face));
     most = max(most, bends(p.around.w, face));
-    if p.around.w == i && i == p.around.z + 2u * p.grid.y {
+    if p.around.w == i && i >= p.grid.x + 2u * p.grid.y {
         most = max(most, bends(i - p.grid.y, face));
     }
     frames[i * FRAME + 3u] = vec4<f32>(most, 0.0, 0.0);
+}
+
+// The way round the skirt at point `i`, and down it.
+fn round_at(i: u32) -> vec3<f32> {
+    let p = points[i];
+    return (eased(p.around.y) - eased(p.around.x)) * p.turn;
+}
+
+fn down_at(i: u32) -> vec3<f32> {
+    let p = points[i];
+    return eased(p.around.w) - eased(p.around.z);
+}
+
+// Where the drawn cloth runs at point `i`, as `eased` in `net.rs`: without
+// the ripples of one cell to the next, which a mesh as fine as the net
+// shows. What is wider than a few cells stays as it is, where a plain
+// average would draw the cloth into the body.
+fn drawn(i: u32) -> vec3<f32> {
+    let n = points[i].near;
+    let m = drawn_round(i);
+    if n.z == i || n.w == i {
+        return m;
+    }
+    return m - (between_rows(n.z) + between_rows(n.w) - 2.0 * between_rows(i)) / 16.0;
+}
+
+// The same round the skirt only.
+fn drawn_round(i: u32) -> vec3<f32> {
+    let n = points[i].near;
+    if n.x == i || n.y == i {
+        return pos[i].xyz;
+    }
+    let a = points[n.x].near;
+    let b = points[n.y].near;
+    return pos[i].xyz - (between(n.x, a.x, a.y) + between(n.y, b.x, b.y) - 2.0 * between(i, n.x, n.y)) / 16.0;
+}
+
+// As `between`, for the rows above and below point `i`.
+fn between_rows(i: u32) -> vec3<f32> {
+    let n = points[i].near;
+    if n.z == i || n.w == i {
+        return vec3<f32>(0.0);
+    }
+    return drawn_round(n.z) + drawn_round(n.w) - 2.0 * drawn_round(i);
+}
+
+// From twice point `i` to its neighbours `a` and `b` together; nothing
+// where one is the point itself, at an edge of the net.
+fn between(i: u32, a: u32, b: u32) -> vec3<f32> {
+    if a == i || b == i {
+        return vec3<f32>(0.0);
+    }
+    return pos[a].xyz + pos[b].xyz - 2.0 * pos[i].xyz;
 }
 
 // How sharply the net bends at point `j` towards `face` and away from
@@ -994,13 +1104,21 @@ fn bend(i: u32, a: u32, b: u32) -> vec3<f32> {
     if a == i || b == i {
         return vec3<f32>(0.0);
     }
-    let u = pos[a].xyz - pos[i].xyz;
-    let v = pos[b].xyz - pos[i].xyz;
+    let at = eased(i);
+    let u = eased(a) - at;
+    let v = eased(b) - at;
     let sides = length(u) * length(v) * length(u - v);
     if sides < 1e-12 {
         return vec3<f32>(0.0);
     }
     return normalize_or_zero(u + v) * (2.0 * length(cross(u, v)) / sides);
+}
+
+// How far off the net what stands off it by `off` is drawn where the net
+// bends by `bend` towards it: no further than the fold's radius.
+fn in_fold(off: f32, bend: f32) -> f32 {
+    let tight = off * bend;
+    return off / sqrt(sqrt(1.0 + tight * tight * tight * tight));
 }
 
 // Puts a skinned mesh's bound vertices on the nets: each where it rests
@@ -1018,17 +1136,28 @@ fn cs_dress(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     var at = vec4<f32>(0.0);
     var ring = vec4<f32>(0.0);
-    var down = vec3<f32>(0.0);
+    var down = vec4<f32>(0.0);
     var folds = vec2<f32>(0.0);
     for (var k = 0u; k < 3u; k++) {
         let c = b.at[k + 1u] * FRAME;
         at += frames[c] * b.bary[k];
         ring += frames[c + 1u] * b.bary[k];
-        down += frames[c + 2u].xyz * b.bary[k];
+        down += frames[c + 2u] * b.bary[k];
         folds += frames[c + 3u].xy * b.bary[k];
     }
-    let e1 = normalize_or_zero(down);
-    let e3 = normalize_or_zero(cross(ring.xyz, down));
+    // Between its points the net is round, as `rounded` in `net.rs`: its
+    // flat triangles show as teeth along a sharp fold.
+    var bulge = vec3<f32>(0.0);
+    for (var k = 0u; k < 3u; k++) {
+        let c = b.at[k + 1u] * FRAME;
+        let face = normalize_or_zero(cross(frames[c + 1u].xyz, frames[c + 2u].xyz));
+        bulge -= face * (dot(at.xyz - frames[c].xyz, face) * b.bary[k]);
+    }
+    let side = length(frames[b.at.y * FRAME].xyz - frames[b.at.w * FRAME].xyz);
+    bulge *= ROUND * min(1.0, BULGE * side / max(length(bulge) * ROUND, 1e-9));
+    at = vec4<f32>(at.xyz + bulge, at.w);
+    let e1 = normalize_or_zero(down.xyz);
+    let e3 = normalize_or_zero(cross(ring.xyz, down.xyz));
     let e2 = cross(e3, e1);
     // Where the net is folded flat its surface has no direction: the
     // vertex stays as it was skinned.
@@ -1039,15 +1168,14 @@ fn cs_dress(@builtin(global_invocation_id) id: vec3<u32>) {
     let skinned = vec3<f32>(out[o], out[o + 1u], out[o + 2u]);
     let skinned_n = vec3<f32>(out[o + NORMAL], out[o + NORMAL + 1u], out[o + NORMAL + 2u]);
     let skinned_t = vec3<f32>(out[o + TANGENT], out[o + TANGENT + 1u], out[o + TANGENT + 2u]);
-    // Cloth pressed on something lies flat on it: what the layers stand
-    // off the net by, more than the innermost one, mostly goes.
-    let inner = ring.w;
-    var off = inner + (b.place.z - inner) * (1.0 - FLATTEN * at.w);
+    var off = b.place.z;
     // A layer that stands off the net further than the net's fold is
     // round turns inside out on the inside of the fold: its faces flip
     // while their normals do not, and the outline shows through as
-    // black triangles. It stands off no further than `FOLD` of the
-    // fold's radius there.
+    // black triangles. The furthest layer on each side stands off no
+    // further than the fold's radius there, and the others move with it:
+    // drawn in one by one, the lining comes through. In a wider fold a
+    // layer stays where it is; drawn in by a little it shows as ripples.
     // Only away from the body. On it the net's dips are the body's, the
     // net may be under the skin by what its layers stand off it, and a
     // layer drawn in let a thigh show through the lap of a sitting
@@ -1066,12 +1194,23 @@ fn cs_dress(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     let away = clamp((-under - sub.thickness) / sub.thickness, 0.0, 1.0);
-    let folded = max(clamp(off, -FOLD / max(folds.y, 1e-6), FOLD / max(folds.x, 1e-6)), min(off, max(inner, 0.0)));
-    off = mix(off, folded, away);
+    let far = max(max(ring.w, down.w), 0.0);
+    let near = min(min(ring.w, down.w), 0.0);
+    off -= away * (far - in_fold(far, folds.x) + near - in_fold(near, folds.y));
     let moved = at.xyz + e1 * b.place.x + e2 * b.place.y + e3 * off;
     var p = mix(skinned, moved, weight);
     let n = normalize_or_zero(mix(skinned_n, e1 * b.normal.x + e2 * b.normal.y + e3 * b.normal.z, weight));
     let t = normalize_or_zero(mix(skinned_t, e1 * b.tangent.x + e2 * b.tangent.y + e3 * b.tangent.z, weight));
+    // Under what is worn over it, as the points, and then out of the body.
+    if (sub.flags & 32u) != 0u {
+        let pose = poses[pose_at(0u, lid_slot())];
+        let scale = length(pose.m[0].xyz);
+        let s = on_shell(sub.shells, point_of(pose.inv, p));
+        let out_of = s.dist * scale - max(s.r * scale - VERTEX_GAP + b.place.w, 0.0);
+        if s.ok && out_of > 0.0 && out_of < LID_REACH {
+            p -= normalize_or_zero(vector_of(pose.m, s.dir)) * (out_of * weight);
+        }
+    }
     for (var k = 0u; k < sub.shells; k++) {
         if shell_outside(k) {
             continue;
@@ -1082,9 +1221,11 @@ fn cs_dress(@builtin(global_invocation_id) id: vec3<u32>) {
         if !s.ok {
             continue;
         }
-        let deep = s.r * scale + VERTEX_GAP - s.dist * scale;
+        // Near the waistband the gap goes, but not the push: a bent hip
+        // comes through there too.
+        let deep = s.r * scale + VERTEX_GAP * weight - s.dist * scale;
         if deep > 0.0 {
-            p += normalize_or_zero(vector_of(pose.m, s.dir)) * (deep * weight);
+            p += normalize_or_zero(vector_of(pose.m, s.dir)) * (deep * min(weight * SKIN_FROM, 1.0) * s.whole);
         }
     }
     if (sub.flags & 2u) != 0u {

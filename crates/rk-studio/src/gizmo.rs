@@ -655,7 +655,7 @@ fn icons(st: &State) -> Vec<(ObjectId, Kind, Vec3)> {
         .iter()
         // Only what has no body to click on: lights and cameras. Items,
         // map pieces and the map are seen as themselves, and picked there.
-        .filter(|o| matches!(o.kind(), Kind::Light | Kind::Camera) && scene.shown(o.id))
+        .filter(|o| matches!(o.kind(), Kind::Light | Kind::Camera | Kind::Flag) && scene.shown(o.id))
         .map(|o| (o.id, o.kind(), scene.world(o.id).w_axis.truncate()))
         .collect()
 }
@@ -1837,6 +1837,70 @@ fn draw_sun_dome(ui: &Ui, p: &egui::Painter, k: &Look, st: &State, view: &View) 
 /// a point lamp's range, a spot's cone out to its range, and an arrow
 /// along the way a directional lamp shines. Thin lines in the lamp's
 /// colour, lightened so a dark one still shows.
+/// The space each flag covers, its box or sphere turned with it: in the
+/// selection's colour while selected, faintly for the others while
+/// flag spaces are shown.
+fn draw_flag_spaces(p: &egui::Painter, k: &Look, st: &State, view: &View) {
+    use crate::scene::{Content, FlagShape};
+    let scene = st.doc.scene();
+    if st.icons_hidden {
+        return;
+    }
+    for o in scene.objects() {
+        let Content::Flag { flag, shape, size, .. } = &o.content else {
+            continue;
+        };
+        let selected = st.doc.is_selected(o.id);
+        if !flag.has_shape()
+            || *shape == FlagShape::Point
+            || !scene.shown(o.id)
+            || !(selected || st.settings.flag_spaces)
+        {
+            continue;
+        }
+        // The same blue and width as the outline of a selected character.
+        let stroke = if selected {
+            Stroke::new(2.0, k.t.select_bright)
+        } else {
+            Stroke::new(1.0, k.t.select_bright.gamma_multiply(0.35))
+        };
+        let segment = |a: Vec3, b: Vec3| {
+            if let (Some(a), Some(b)) = (view.screen(a), view.screen(b)) {
+                p.line_segment([a, b], stroke);
+            }
+        };
+        let (_, turn, at) = scene.world(o.id).to_scale_rotation_translation();
+        let (x, y, z) = (turn * Vec3::X, turn * Vec3::Y, turn * Vec3::Z);
+        match shape {
+            FlagShape::Box => {
+                let half = Vec3::from(*size) * 0.5;
+                let corner = |i: usize| {
+                    let s = |bit: usize| if i & bit == 0 { -1.0 } else { 1.0 };
+                    at + x * half.x * s(1) + y * half.y * s(2) + z * half.z * s(4)
+                };
+                for i in 0..8usize {
+                    for bit in [1, 2, 4] {
+                        if i & bit == 0 {
+                            segment(corner(i), corner(i | bit));
+                        }
+                    }
+                }
+            }
+            FlagShape::Sphere => {
+                const SIDES: usize = 64;
+                for (u, w) in [(x, y), (x, z), (y, z)] {
+                    for k in 0..SIDES {
+                        let (s0, c0) = (k as f32 / SIDES as f32 * TAU).sin_cos();
+                        let (s1, c1) = ((k + 1) as f32 / SIDES as f32 * TAU).sin_cos();
+                        segment(at + (u * c0 + w * s0) * size[0], at + (u * c1 + w * s1) * size[0]);
+                    }
+                }
+            }
+            FlagShape::Point => {}
+        }
+    }
+}
+
 fn draw_lamp_reach(p: &egui::Painter, st: &State, view: &View) {
     use crate::scene::{Content, LightKind};
     let scene = st.doc.scene();
@@ -1932,7 +1996,7 @@ fn icon_look(st: &State, view: &View, id: ObjectId, kind: Kind) -> IconLook {
     let scene = st.doc.scene();
     use crate::scene::LightKind;
     let mut look = IconLook {
-        glyph: kind.glyph(),
+        glyph: scene.get(id).map_or(kind.glyph(), |o| o.content.glyph()),
         tint: kind.color(),
         shines: None,
     };
@@ -2087,6 +2151,7 @@ pub fn draw(ui: &Ui, k: &Look, st: &mut State, full: Rect) {
     }
 
     draw_lamp_reach(&p, st, &view);
+    draw_flag_spaces(&p, k, st, &view);
     draw_ghosts(&p, k, st, &view, pixels);
     let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|pos| full.contains(*pos));
     draw_trails(&p, k, st, &view, pointer);

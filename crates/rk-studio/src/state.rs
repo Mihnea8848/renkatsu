@@ -12,13 +12,13 @@ use crate::jobs::{Item, Jobs, Show, Stage};
 use crate::kinds::Kind;
 use crate::library::Library;
 use crate::mods::{self, Games};
-use crate::project::{self, Project, Start};
+use crate::project::{self, Project};
 use crate::scene::{Content, Document, ObjectId, Scene};
 use crate::selector::Selector;
 use crate::theme::{Theme, ICONS, SEMIBOLD};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use egui::{Color32, FontFamily, FontId, TextureHandle};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 /// The theme and the chosen design, passed to everything that draws.
@@ -87,6 +87,8 @@ pub struct Said {
     /// How many lines the log had when it was said: until another one
     /// comes, the last is this news.
     pub lines: usize,
+    /// It tells of something that went wrong.
+    pub wrong: bool,
 }
 
 impl Said {
@@ -163,7 +165,7 @@ pub enum Command {
     MapLibrary,
     /// Pick a map file and copy it into the project.
     ImportMapFile,
-    /// Pick a WAV or Ogg file and copy it into the project's sounds.
+    /// Pick a sound file and copy it into the project's sounds.
     ImportSoundFile,
     /// Open the Voice lines library, to copy the game's lines into the
     /// project's sounds.
@@ -218,13 +220,29 @@ pub enum Command {
     /// Hide the others and turn the camera to the selection; again, show
     /// what it hid.
     Isolate,
-    /// Save the scene and the project.
+    /// Save the scene, the scripts and the project.
     Save,
     /// Save a copy of the project under another name and work on that.
     SaveAs,
     NewProject,
     /// Open a project: the one named, or one the user picks.
     OpenProject(Option<PathBuf>),
+    /// Open another of the project's scenes, named relative to it.
+    OpenScene(String),
+    /// Open one of the project's story files, named relative to it.
+    OpenScript(String),
+    /// Open a script at a problem on a line, counted from 1.
+    ShowProblem(String, u32),
+    /// Save the story file shown.
+    SaveScript,
+    /// Make a new scene in the project and open it.
+    NewScene,
+    /// Add a template's content to the project, by its place in
+    /// `templates::list`.
+    AddTemplate(usize),
+    /// Move these files and folders of the Content panel to the project's
+    /// trash; scenes only once the user says so.
+    DeleteFiles(Vec<String>),
     /// Pick a card and bring it into the project.
     ImportCard,
     /// Pick an outfit file and bring it into the project.
@@ -259,6 +277,11 @@ pub enum FileOp {
     Delete(String),
     /// Make a folder inside this one, and start naming it.
     NewFolder(String),
+    /// Make a new scene in this folder of scenes, and start naming it.
+    NewScene(String),
+    /// Make a new story file in this folder of the story, and start naming
+    /// it.
+    NewScript(String),
     /// Make a folder beside the first of these, move them all into it,
     /// and start naming it.
     IntoNewFolder(Vec<String>),
@@ -358,6 +381,9 @@ pub struct State {
     pub map_scroll: Option<f32>,
     /// The pictures of maps at their times of day, and their sidecars.
     pub map_pictures: crate::map_library::Pictures,
+    /// The picture each scene file shows in the Content panel: its map's,
+    /// when it has one. The open scene's is not kept, as it can change.
+    pub scene_pictures: HashMap<String, Option<PathBuf>>,
     /// When the fly speed last changed, in egui's seconds, for the meter
     /// that shows it and fades away.
     pub speed_shown: Option<f64>,
@@ -406,6 +432,17 @@ pub struct State {
     pub(crate) saved: Scene,
     /// The game's files, opened with the project's mods.
     pub games: Games,
+    /// The game, while it plays in the viewport.
+    pub game: Option<crate::game::Game>,
+    /// The game's own window, while it is open.
+    pub popup: Option<crate::popup::Popup>,
+    /// This is that window: the game is all there is.
+    pub own_window: bool,
+    /// Whether the project at a path has a story, and when that was seen.
+    pub story_seen: Option<(PathBuf, f64, bool)>,
+    /// The folder of the game's saves, in place of its own in the data
+    /// folder.
+    pub saves_in: Option<PathBuf>,
     /// The work that runs off the window's thread.
     pub jobs: Jobs,
     /// The project that is still opening, while its splash shows.
@@ -556,7 +593,7 @@ pub struct State {
     audio_at: Option<f64>,
 
     /// Properties sections that are open.
-    pub sections: [bool; 26],
+    pub sections: [bool; 30],
     /// Expression presets: Renkatsu's own, then the plugins' from the game
     /// folder under each plugin's name; read when first shown.
     pub expressions: Option<(Vec<Preset>, Vec<PresetGroup>)>,
@@ -576,6 +613,10 @@ pub struct State {
     pub bone_search: String,
     pub content_search: String,
     pub console_search: String,
+    /// The story files being written in the Story panel.
+    pub story: crate::editor::Story,
+    /// The viewport is asked to come forward.
+    pub show_viewport: bool,
     pub command_search: String,
     /// The project folder open in the Content panel, as an index into
     /// `project::FOLDERS`.
@@ -602,6 +643,12 @@ pub struct State {
     /// Whether the window waits for the display, as chosen when it opened.
     pub vsync_at_start: bool,
     pub preferences_open: bool,
+    /// The Project Settings window is open, at its page.
+    pub project_settings_open: bool,
+    pub project_settings_page: usize,
+    /// The Add template window is open.
+    pub add_template_open: bool,
+    pub preferences_page: usize,
     /// The keys of every action: the defaults with the user's changes.
     pub keys: crate::keymap::Keymap,
     pub shortcuts_open: bool,
@@ -622,6 +669,14 @@ pub struct State {
     pub frame_time: f32,
 }
 
+/// Writes scripts with unsaved changes into a copy of their project.
+fn write_scripts(project: &Project, edits: &[(String, String)]) -> Result<()> {
+    for (rel, text) in edits {
+        std::fs::write(project.root.join(rel), text)?;
+    }
+    Ok(())
+}
+
 impl State {
     /// The files and folders a Content action acts on: the whole selection
     /// when the chosen item is part of one, else the chosen item alone.
@@ -638,12 +693,18 @@ impl State {
         all.into_iter().filter(|rel| crate::content::changeable(rel)).collect()
     }
 
-    /// The kinds of physics the Play menu's switches hold still.
+    /// The kinds of physics In-Editor Simulation has off. The ones that
+    /// move only while the scene plays stay as they hang when it stops
+    /// (`live::Clock`).
     pub fn physics_still(&self) -> Vec<rk_chara::physics::Belongs> {
+        // A game shows all that moves.
+        if self.game.is_some() {
+            return Vec::new();
+        }
         rk_chara::physics::Belongs::ALL
             .into_iter()
-            .zip(self.settings.physics)
-            .filter(|(_, on)| !on)
+            .zip(self.settings.simulation.physics())
+            .filter(|(_, runs)| *runs == crate::settings::Runs::Off)
             .map(|(belongs, _)| belongs)
             .collect()
     }
@@ -690,11 +751,26 @@ impl State {
         self.games.ready(&mods)
     }
 
+    /// Whether the project's content is known not to open.
+    pub fn content_failed(&self) -> bool {
+        self.content_failed.as_deref() == Some(self.project.mods_dir().as_path())
+    }
+
     /// Moves the background work on, once a frame at the window's time
     /// `now`: takes in what finished, and starts what the project needs.
     pub fn tick(&mut self, now: f64) {
         for apply in self.jobs.poll(now) {
+            // What a job brings goes into the scene being edited, not into
+            // the copy a game plays on.
+            let mut game = self.game.take();
+            if let Some(game) = game.as_mut() {
+                game.swap(self);
+            }
             apply(self);
+            if let Some(game) = game.as_mut() {
+                game.swap(self);
+            }
+            self.game = game;
         }
         self.want_content();
         self.track_packages();
@@ -719,12 +795,17 @@ impl State {
         if let Some(note) = self.audio.poll() {
             self.log.warn(note);
         }
-        let run = if crate::timeline::time::playing(self) {
+        let game = self.game.as_ref().map(crate::game::Game::paused);
+        let run = if game == Some(false) || crate::timeline::time::playing(self) {
             Playback::Playing
         } else {
             self.playback
         };
-        let sound = self.doc.scene().sound;
+        let mut sound = self.doc.scene().sound;
+        sound.play &= game.is_none() || self.settings.game_sound;
+        if let Some(game) = &self.game {
+            game.loud(&mut sound);
+        }
         let (was_run, was_sound) = self.audio_seen;
         if Some(sound) != was_sound {
             self.audio.set_enabled(sound.play);
@@ -1011,6 +1092,7 @@ impl State {
             title_bar: TitleBar::A,
             map_scroll: None,
             map_pictures: crate::map_library::Pictures::default(),
+            scene_pictures: HashMap::new(),
             speed_shown: None,
             lens_shown: None,
             sun_turning: false,
@@ -1033,6 +1115,11 @@ impl State {
             saved: scene.clone(),
             doc: Document::new(scene),
             games: Games::default(),
+            game: None,
+            popup: None,
+            own_window: false,
+            story_seen: None,
+            saves_in: None,
             jobs: Jobs::default(),
             opening: None,
             content_pending: None,
@@ -1104,7 +1191,7 @@ impl State {
             expression_name: String::new(),
             sections: [
                 true, true, true, false, true, true, true, true, true, true, true, true, true, true, true, true, true,
-                true, true, true, true, false, true, true, true, true,
+                true, true, true, true, false, true, true, true, true, true, true, true, true,
             ],
             property_tab: 0,
             profiles: Default::default(),
@@ -1114,6 +1201,8 @@ impl State {
             bone_search: String::new(),
             content_search: String::new(),
             console_search: String::new(),
+            story: Default::default(),
+            show_viewport: false,
             command_search: String::new(),
             folder: 0,
             asset: None,
@@ -1126,6 +1215,10 @@ impl State {
             settings: Default::default(),
             vsync_at_start: true,
             preferences_open: false,
+            project_settings_open: false,
+            project_settings_page: 0,
+            add_template_open: false,
+            preferences_page: 0,
             keys: Default::default(),
             shortcuts_open: false,
             about_open: false,
@@ -1217,6 +1310,10 @@ impl State {
     }
 
     pub fn run(&mut self, command: Command) {
+        if self.game.is_some() {
+            self.say("Stop the game first");
+            return;
+        }
         let selected = self.doc.selected;
         match command {
             Command::Undo => {
@@ -1363,6 +1460,7 @@ impl State {
                         Kind::Folder => "Folder",
                         Kind::Light => "Light",
                         Kind::Camera => "Camera",
+                        Kind::Flag => "Flag",
                         _ => "Item",
                     };
                     let id = self.doc.add(name, content);
@@ -1393,10 +1491,43 @@ impl State {
             Command::Save => {
                 self.save();
             }
+            Command::SaveScript => {
+                if self.save_scripts(false) {
+                    self.say("Saved");
+                }
+            }
+            command @ (Command::OpenScript(_) | Command::ShowProblem(..)) => {
+                let opened = match &command {
+                    Command::ShowProblem(rel, line) => self.story.open_at(&self.project, rel, *line),
+                    Command::OpenScript(rel) => self.story.open(&self.project, rel),
+                    _ => Ok(()),
+                };
+                match opened {
+                    Ok(()) => {
+                        self.story.asked = true;
+                        self.maximised = false;
+                        self.focus = crate::panels::Panel::Story;
+                    }
+                    Err(e) => self.log.error(format!("The script could not be opened: {e:#}")),
+                }
+            }
+            Command::DeleteFiles(items) => {
+                let (scenes, rest): (Vec<String>, Vec<String>) =
+                    items.into_iter().partition(|i| content::top(i) == project::SCENES);
+                for rel in rest {
+                    self.file_op(FileOp::Delete(rel));
+                }
+                if !scenes.is_empty() {
+                    self.modal = Some(Modal::DeleteScenes(scenes));
+                }
+            }
             // The rest need the window, and go through `ask`.
             Command::SaveAs
             | Command::NewProject
             | Command::OpenProject(_)
+            | Command::OpenScene(_)
+            | Command::NewScene
+            | Command::AddTemplate(_)
             | Command::ImportCard
             | Command::ImportOutfit
             | Command::AddFromCard
@@ -1422,6 +1553,7 @@ impl State {
     /// Carries out a command that may open a dialog: the ones of the File
     /// menu. Every other command runs as it is.
     pub fn ask(&mut self, command: Command, ctx: &egui::Context) {
+        crate::game::stop(self, command == Command::Quit);
         match command {
             Command::SaveAs => {
                 let folder = self.project.root.parent().map(Path::to_owned).or_else(project::home);
@@ -1429,7 +1561,7 @@ impl State {
                     save_as: true,
                     name: format!("{} copy", self.project.file.name),
                     folder: folder.unwrap_or_default(),
-                    start: Start::default(),
+                    template: 0,
                     problem: None,
                 }));
             }
@@ -1440,6 +1572,10 @@ impl State {
             // recent projects and can pick any other.
             Command::OpenProject(None) => self.request(After::Selector, ctx),
             Command::OpenProject(path) => self.request(After::Open(path), ctx),
+            Command::OpenScene(rel) if rel == self.project.file.scene => {}
+            Command::OpenScene(rel) => self.request(After::OpenScene(rel), ctx),
+            Command::NewScene => self.request(After::NewScene, ctx),
+            Command::AddTemplate(i) => self.request(After::AddTemplate(i), ctx),
             Command::Quit => self.request(After::Quit, ctx),
             Command::ImportOutfit => {
                 let outfits = rk_core::Config::load().ok().map(|c| c.userdata().join("coordinate"));
@@ -1469,14 +1605,30 @@ impl State {
     /// Whether the scene has changes that are not saved. The values its
     /// keys drive count as the keys say, wherever the playhead is.
     pub fn dirty(&self) -> bool {
-        match self.doc.driven_at() {
-            Some(time) if crate::scene_keys::any(&self.saved) => {
-                let mut saved = self.saved.clone();
+        // While a game plays, the scene put aside for it.
+        let (doc, saved) = match &self.game {
+            Some(game) => game.edited(),
+            None => (&self.doc, &self.saved),
+        };
+        match doc.driven_at() {
+            Some(time) if crate::scene_keys::any(saved) => {
+                let mut saved = saved.clone();
                 crate::scene_keys::drive(&mut saved, time);
-                *self.doc.scene() != saved
+                *doc.scene() != saved
             }
-            _ => *self.doc.scene() != self.saved,
+            _ => doc.scene() != saved,
         }
+    }
+
+    /// Whether the scene or a script has changes that are not saved.
+    pub fn unsaved(&self) -> bool {
+        self.dirty() || self.story.unsaved().next().is_some()
+    }
+
+    /// Says in the status bar what could not be done.
+    pub fn say_wrong(&mut self, text: impl Into<String>) {
+        self.say(text);
+        self.said.iter_mut().for_each(|s| s.wrong = true);
     }
 
     /// Says in the status bar what was just done.
@@ -1485,6 +1637,7 @@ impl State {
             text: text.into(),
             since: std::time::Instant::now(),
             lines: self.log.lines.len(),
+            wrong: false,
         });
     }
 
@@ -1512,13 +1665,31 @@ impl State {
             .collect()
     }
 
-    /// Saves the scene and the project. Returns whether it worked.
+    /// Saves the scripts with changes: all of them, or the one shown.
+    /// Returns whether it worked.
+    pub fn save_scripts(&mut self, all: bool) -> bool {
+        match self.story.save(&self.project, all) {
+            Ok(()) => true,
+            Err(e) => {
+                self.log.error(format!("The story could not be saved: {e:#}"));
+                false
+            }
+        }
+    }
+
+    /// Saves the scene, the scripts and the project. Returns whether it
+    /// worked.
     pub fn save(&mut self) -> bool {
-        if self.project.is_none() {
+        if self.project.is_none() || self.game.is_some() {
+            return false;
+        }
+        if !self.save_scripts(true) {
             return false;
         }
         match self.project.save_scene(self.doc.scene()) {
             Ok(()) => {
+                self.story.stale = true;
+                self.scene_pictures.clear();
                 self.saved = self.doc.scene().clone();
                 self.log.info(format!("Saved {}", self.project.file.name));
                 self.say("Saved");
@@ -1561,7 +1732,10 @@ impl State {
     /// Goes on with something unless unsaved changes stand in the way,
     /// when the user is asked about them first.
     fn request(&mut self, after: After, ctx: &egui::Context) {
-        if self.dirty() && !self.scripted {
+        // The scripts stay as they are when only the scene changes.
+        let stays = matches!(after, After::OpenScene(_) | After::NewScene | After::AddTemplate(_));
+        let unsaved = if stays { self.dirty() } else { self.unsaved() };
+        if unsaved && !self.scripted {
             self.modal = Some(Modal::Unsaved(after));
         } else {
             self.proceed(after, ctx);
@@ -1582,7 +1756,121 @@ impl State {
                 self.leave();
                 self.quit = true;
             }
+            After::OpenScene(rel) => match self.project.open_scene(&rel) {
+                Ok(scene) => self.switch_scene(scene),
+                Err(e) => self.log.error(format!("The scene could not be opened: {e:#}")),
+            },
+            After::NewScene => match self.project.new_scene("Scene") {
+                Ok(scene) => self.switch_scene(scene),
+                Err(e) => self.log.error(format!("The scene could not be made: {e:#}")),
+            },
+            After::AddTemplate(i) => self.add_template(i),
         }
+    }
+
+    /// Adds a template's content to the project and opens the first scene
+    /// it made, with the default character when the template wants her.
+    fn add_template(&mut self, i: usize) {
+        let Some(template) = crate::templates::list().into_iter().nth(i) else {
+            return;
+        };
+        let added = match self.project.add_template(&template) {
+            Ok(added) => added,
+            Err(e) => {
+                self.log.error(format!("{} could not be added: {e:#}", template.name));
+                return;
+            }
+        };
+        self.refresh_content();
+        if !added.kept.is_empty() {
+            self.log.warn(format!(
+                "{} kept the project's own {}",
+                template.name,
+                added.kept.join(", ")
+            ));
+        }
+        self.log.info(format!("Added {}", template.name));
+        let Some(first) = added.scenes.first() else { return };
+        match self.project.open_scene(first) {
+            Ok(scene) => {
+                self.switch_scene(scene);
+                if added.character_scene.as_ref() == Some(first) {
+                    self.add_default_character();
+                }
+            }
+            Err(e) => self.log.error(format!("The scene could not be opened: {e:#}")),
+        }
+    }
+
+    /// The picture of a scene file of the project: its map's, when it has
+    /// one with a picture.
+    pub fn scene_picture(&mut self, rel: &str) -> Option<PathBuf> {
+        let open = rel == self.project.file.scene;
+        if !open {
+            if let Some(known) = self.scene_pictures.get(rel) {
+                return known.clone();
+            }
+        }
+        let map = if open {
+            self.doc.scene().map_file().map(Path::to_owned)
+        } else {
+            self.project.scene_map_at(rel)
+        };
+        let picture = map.and_then(|m| {
+            let sidecar = self.project.resolve(&m);
+            let file = self.map_pictures.sidecar(&sidecar)?;
+            Some(sidecar.parent()?.join(file.thumbnail?))
+        });
+        if !open {
+            self.scene_pictures.insert(rel.to_owned(), picture.clone());
+        }
+        picture
+    }
+
+    /// Goes on in another scene of the same project. What belongs to the
+    /// project, such as the Content panel's folder and the clipboard,
+    /// stays; what belongs to the scene starts over.
+    /// Opens `scene` for a story, without making it the project's open
+    /// scene.
+    pub fn open_story_scene(&mut self, scene: Scene) {
+        self.switch_scene(scene);
+    }
+
+    /// Shows `scene` for a game that plays in the viewport, and gives its
+    /// sequence at rest. With `same` it is the scene on show already, so
+    /// what is built stays.
+    pub fn show_story_scene(&mut self, mut scene: Scene, same: bool) -> crate::sequence::Sequence {
+        crate::scene_keys::drive(&mut scene, 0.0);
+        let rest = scene.sequence.resting();
+        self.focus_pending = None;
+        self.settle.clear();
+        self.saved = scene.clone();
+        self.doc = Document::new(scene);
+        self.playback = Playback::Playing;
+        self.clock = 0.0;
+        if let Some(live) = self.live.as_mut().filter(|_| !same) {
+            live.reset();
+        }
+        rest
+    }
+
+    fn switch_scene(&mut self, scene: Scene) {
+        self.log
+            .info(format!("Opened {}", self.project.open_scene_name(&scene.name)));
+        self.focus_pending = None;
+        self.saved = scene.clone();
+        self.doc = Document::new(scene);
+        self.playback = Playback::Stopped;
+        self.clock = 0.0;
+        self.folded.clear();
+        self.isolated.clear();
+        self.scene_folded = false;
+        self.renaming = None;
+        self.asset = None;
+        if let Some(live) = self.live.as_mut() {
+            live.reset();
+        }
+        self.begin_opening();
     }
 
     /// Opens a system file dialog, unless one is open.
@@ -1676,6 +1964,7 @@ impl State {
         self.leave();
         self.focus_pending = None;
         self.project = project;
+        self.story.close();
         self.saved = scene.clone();
         self.doc = Document::new(scene);
         let eager = self.library.eager;
@@ -1715,6 +2004,7 @@ impl State {
         self.adopt(Project::none(), Scene::new());
         self.modal = None;
         self.preferences_open = false;
+        self.project_settings_open = false;
         self.packages.browser = None;
         let mut selector = Selector::new(&self.settings);
         selector.eager = self.scripted;
@@ -1761,10 +2051,26 @@ impl State {
     /// Makes a new project in a folder and opens it: the key light and,
     /// when the start asks for her and the game has her, the default
     /// character in the scene.
-    pub fn new_project(&mut self, root: &Path, name: &str, start: Start) -> Result<()> {
-        let project = Project::create(root, name)?;
-        self.adopt(project, Scene::new());
-        self.start_fresh(start == Start::RenkatsuChan);
+    /// Makes a project from a template, by its place in
+    /// `templates::list`, and opens it at the template's first scene.
+    pub fn new_project(&mut self, root: &Path, name: &str, template: usize) -> Result<()> {
+        let template = crate::templates::list()
+            .into_iter()
+            .nth(template)
+            .context("no such template")?;
+        let mut project = Project::create(root, name)?;
+        project.file.game = template.game_settings(&project.file.game)?;
+        let added = project.add_template(&template)?;
+        let start = added.scenes.first().cloned();
+        let scene = match &start {
+            Some(rel) => {
+                project.file.game.start_scene = rel.clone();
+                project.open_scene(rel)?
+            }
+            None => Scene::new(),
+        };
+        self.adopt(project, scene);
+        self.start_fresh(start.is_some() && added.character_scene == start);
         self.begin_opening();
         Ok(())
     }
@@ -1789,8 +2095,10 @@ impl State {
     /// Saves a copy of the project in another folder and goes on there.
     pub fn save_as(&mut self, root: &Path, name: &str) -> Result<()> {
         let scene = self.doc.scene().clone();
+        let edits = self.story.edits();
         if self.scripted {
             let mut copy = self.project.copy_to(root, name)?;
+            write_scripts(&copy, &edits)?;
             copy.save_scene(&scene)?;
             self.saved_as(copy, scene);
             return Ok(());
@@ -1804,6 +2112,7 @@ impl State {
             move |p| {
                 p.step(&root.display().to_string());
                 let mut copy = project.copy_to(&root, &name)?;
+                write_scripts(&copy, &edits)?;
                 copy.save_scene(&scene)?;
                 Ok((copy, scene))
             },
@@ -1820,8 +2129,12 @@ impl State {
         self.log
             .info(format!("Saved {} in {}", copy.file.name, copy.root.display()));
         let selected = self.doc.selected;
+        let script = self.story.shown().map(str::to_owned);
         self.adopt(copy, scene);
         self.doc.selected = selected;
+        if let Some(Err(e)) = script.map(|rel| self.story.open(&self.project, &rel)) {
+            self.log.error(format!("{e:#}"));
+        }
     }
 
     /// A click on the update: installs it, again after it failed, and once
@@ -1901,7 +2214,7 @@ impl State {
 
     /// Starts the next import that waits, once no dialog is open.
     pub fn next_import(&mut self) {
-        if self.modal.is_some() || self.importing > 0 || self.imports.is_empty() {
+        if self.modal.is_some() || self.importing > 0 || self.imports.is_empty() || self.game.is_some() {
             return;
         }
         // The mods a card needs are worked out from the content, which a
@@ -2361,6 +2674,9 @@ impl State {
 
     /// Lists the project's files again, after they changed on disk.
     pub fn refresh_content(&mut self) {
+        self.story.stale = true;
+        self.scene_pictures.clear();
+        crate::templates::refresh();
         self.library.refresh(&self.project);
         self.animations.refresh(&self.project);
         if !self.project.is_none() && !self.project.root.join(&self.subfolder).is_dir() {
@@ -2503,6 +2819,7 @@ impl State {
         if self.project.is_none() {
             return;
         }
+        self.scene_pictures.clear();
         let done: Result<Option<content::Moved>> = match op {
             FileOp::Rename(rel, name) => content::rename(&mut self.project, &rel, &name).map(Some),
             FileOp::Move(rel, folder) => content::move_into(&mut self.project, &rel, &folder).map(Some),
@@ -2510,8 +2827,14 @@ impl State {
                 self.asset = Some(PathBuf::from(copy));
                 None
             }),
+            FileOp::Delete(rel)
+                if self.project.file.scene == rel || self.project.file.scene.starts_with(&format!("{rel}/")) =>
+            {
+                Err(anyhow::anyhow!("open another scene before deleting this one"))
+            }
             FileOp::Delete(rel) => {
                 let used = self.doc.scene().uses(&rel);
+                self.story.forget(&self.project, &rel);
                 content::trash(&mut self.project, &rel).map(|()| {
                     let name = content::leaf(&rel);
                     self.log
@@ -2528,6 +2851,18 @@ impl State {
                     None
                 })
             }
+            FileOp::NewScene(folder) => self.project.create_scene(&folder, "Scene").map(|rel| {
+                self.content_renaming = Some((rel.clone(), content::stem(&rel).to_owned()));
+                self.renaming_in_tree = false;
+                self.asset = Some(PathBuf::from(rel));
+                None
+            }),
+            FileOp::NewScript(folder) => crate::editor::create(&self.project, &folder).map(|rel| {
+                self.content_renaming = Some((rel.clone(), content::stem(&rel).to_owned()));
+                self.renaming_in_tree = false;
+                self.asset = Some(PathBuf::from(rel));
+                None
+            }),
             FileOp::NewFolder(inside) => content::new_folder(&self.project, &inside, "New folder").map(|folder| {
                 self.content_renaming = Some((folder.clone(), content::leaf(&folder).to_owned()));
                 // Named on its tile when it is made in the open folder, else
@@ -2605,6 +2940,7 @@ impl State {
         let to = |old: &str| moved.target(old);
         self.doc.retarget(&to);
         self.saved.retarget(&to);
+        self.story.follow(&to);
         let slashes = |p: &Path| p.to_string_lossy().replace('\\', "/");
         if let Some(new) = self.asset.as_deref().and_then(|a| to(&slashes(a))) {
             self.asset = Some(PathBuf::from(new));
@@ -2749,7 +3085,13 @@ impl State {
         let live = self.live.as_mut().expect("looked at above");
         live.view_checked = true;
         if let Some(orbit) = turned {
+            // A game does not show the camera on its way there.
+            let glide = live.cam.glide_time;
+            if self.game.is_some() {
+                live.cam.glide_time = 0.0;
+            }
             live.cam.rehome(orbit, focus);
+            live.cam.glide_time = glide;
         }
     }
 
@@ -3193,7 +3535,7 @@ mod tests {
     fn editor(home: &Path) -> State {
         let mut st = State::new(Project::none(), Scene::new());
         st.scripted = true;
-        st.new_project(&home.join("P"), "P", Start::Empty).unwrap();
+        st.new_project(&home.join("P"), "P", 1).unwrap();
         st
     }
 
@@ -3333,6 +3675,38 @@ mod tests {
         );
         frame(st, vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
         frame(st, Vec::new());
+    }
+
+    #[test]
+    fn scenes_are_made_opened_and_deleted_from_the_content_panel() {
+        let home = scratch("scenes-ui");
+        let mut st = editor(&home);
+        let root = st.project.root.clone();
+        assert!(st.save());
+        let first = st.project.file.scene.clone();
+        st.open_folder("Scenes");
+        st.refresh_content();
+        st.focus = crate::panels::Panel::Content;
+        // Made in Content: written, named on its tile, not opened.
+        st.run(Command::File(FileOp::NewScene("Scenes".into())));
+        type_a_name(&mut st, "Kitchen");
+        assert!(root.join("Scenes/Kitchen.rkscene").is_file());
+        assert_eq!(st.project.file.scene, first);
+        // Opened: the project opens with it from now on.
+        let ctx = egui::Context::default();
+        st.ask(Command::OpenScene("Scenes/Kitchen.rkscene".into()), &ctx);
+        assert_eq!(st.project.file.scene, "Scenes/Kitchen.rkscene");
+        assert!(!st.dirty());
+        // Deleting a scene asks first; the open one is refused.
+        st.run(Command::DeleteFiles(vec![first.clone()]));
+        assert!(root.join(&first).is_file(), "nothing goes before the answer");
+        assert_eq!(st.modal, Some(Modal::DeleteScenes(vec![first.clone()])));
+        st.modal = None;
+        st.file_op(FileOp::Delete(first.clone()));
+        assert!(!root.join(&first).is_file());
+        st.file_op(FileOp::Delete("Scenes/Kitchen.rkscene".into()));
+        assert!(root.join("Scenes/Kitchen.rkscene").is_file());
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

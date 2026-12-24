@@ -37,6 +37,8 @@ pub(super) struct Spring {
     pub prefab: Trs,
     /// Where it came to rest last.
     pub settled: Trs,
+    /// How it hangs.
+    pub shown: Trs,
     pub follow: Follow,
     pub motion: Option<Motion>,
     gravity: Vec3,
@@ -91,6 +93,7 @@ impl Spring {
             bone,
             prefab: scene.nodes[bone].local,
             settled: scene.nodes[bone].local,
+            shown: scene.nodes[bone].local,
             follow: Follow::read(p, data, target(p.get("influenceTarget")?)?)?,
             motion: None,
             gravity: Vec3::from(p.get("gravityDirection")?.floats::<3>()?).normalize_or_zero() * start("gravity")?,
@@ -157,6 +160,7 @@ mod tests {
             bone: 0,
             prefab: Trs::default(),
             settled: Trs::default(),
+            shown: Trs::default(),
             follow: Follow::still(),
             motion: None,
             gravity: Vec3::ZERO,

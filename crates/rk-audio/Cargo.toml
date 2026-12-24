@@ -13,7 +13,11 @@ device = ["dep:cpal"]
 
 [dependencies]
 thiserror.workspace = true
+# Decoders in Rust alone, under free licences. symphonia is MPL-2.0.
 lewton = { version = "0.10", default-features = false }
+claxon = "0.4"
+nanomp3 = "0.2"
+opus-pure = "0.2"
 # `realtime` stays off: it pulls an MPL-2.0 crate.
 cpal = { version = "0.18", optional = true }
 

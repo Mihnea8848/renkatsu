@@ -12,6 +12,7 @@ use crate::kinds::Kind;
 use crate::modes::{pipeline, MODES, TOOLS};
 use crate::panels::{self, Panel};
 use crate::scene::SoundPlacement;
+use crate::settings::{Runs, Simulation};
 use crate::state::{Command, Look, Playback, Rail, State};
 use crate::timeline::time::{play_shape, playing, press, Press};
 use crate::viewport::{self, RailShape};
@@ -31,8 +32,8 @@ pub fn window_title(st: &State) -> String {
     format!(
         "{} - {}{} - {APP}",
         st.project.file.name,
-        st.doc.scene().name,
-        if st.dirty() { " *" } else { "" }
+        st.project.open_scene_name(&st.doc.scene().name),
+        if st.unsaved() { " *" } else { "" }
     )
 }
 
@@ -53,7 +54,8 @@ fn mark(ui: &Ui, k: &Look, center: Pos2) -> Rect {
 /// The project and the scene as breadcrumbs from `x`, with the dot of
 /// unsaved changes after the scene. `project` leaves the project out when
 /// it is already named elsewhere.
-fn breadcrumbs(ui: &Ui, k: &Look, st: &State, mut x: f32, y: f32, project: bool) {
+/// Returns the span of the scene's name.
+fn breadcrumbs(ui: &Ui, k: &Look, st: &State, mut x: f32, y: f32, project: bool) -> (f32, f32) {
     let t = &k.t;
     let p = ui.painter();
     if project {
@@ -61,10 +63,33 @@ fn breadcrumbs(ui: &Ui, k: &Look, st: &State, mut x: f32, y: f32, project: bool)
         glyph(p, k, Pos2::new(x + 9.0, y + 0.5), icon::CARET_RIGHT, 9.0, t.text_dim);
         x += 18.0;
     }
-    let x = label(p, k, Pos2::new(x, y), &st.doc.scene().name, t.text);
+    let from = x;
+    let name = st.project.open_scene_name(&st.doc.scene().name);
+    let mut x = label(p, k, Pos2::new(x, y), name, t.text);
     // Unsaved changes: one of the few places for the orange.
     if st.dirty() {
         p.circle_filled(Pos2::new(x + 9.0, y + 0.5), 3.0, t.accent);
+        x += 12.0;
+    }
+    (from, x)
+}
+
+/// The project's scenes, the open one checked, and a new one.
+pub fn scene_menu(ui: &mut Ui, k: &Look, st: &mut State) {
+    let mut chosen = None;
+    for rel in st.project.scenes() {
+        let on = rel == st.project.file.scene;
+        if widgets::check_item(ui, k, on, crate::project::Project::scene_name(&rel), "").clicked() {
+            chosen = Some(Command::OpenScene(rel.clone()));
+        }
+    }
+    ui.separator();
+    if widgets::check_item(ui, k, false, "New scene", "").clicked() {
+        chosen = Some(Command::NewScene);
+    }
+    if let Some(command) = chosen {
+        ui.close();
+        st.ask(command, ui.ctx());
     }
 }
 
@@ -243,29 +268,29 @@ pub fn menu_row(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Pane
     );
     left.spacing_mut().item_spacing.x = 2.0;
     left.spacing_mut().button_padding = Vec2::new(8.0, 4.0);
-    let mut end = left.cursor().left();
+    // The menus work on the scene being edited, which a game puts aside.
+    let game = st.game.is_some();
+    if game {
+        left.disable();
+    }
     egui::MenuBar::new().ui(&mut left, |ui| {
         menus(ui, k, st, dock, reset);
-        end = ui.cursor().left();
     });
-    // What the title bar already names is not repeated here.
-    let project = st.title_bar == TitleBar::C;
-    let mut need = widgets::text_width(ui, &st.doc.scene().name, k.font()) + 42.0;
-    if project {
-        need += widgets::text_width(ui, &st.project.file.name, k.font()) + 18.0;
-    }
-    if st.title_bar != TitleBar::B && end + need < limit {
-        let y = rect.center().y;
-        hair_v(ui.painter(), end + 8.0, y - 8.0, y + 8.0, t.border);
-        breadcrumbs(ui, k, st, end + 22.0, y, project);
-    }
 
-    play_group(ui, k, st, rect.center());
+    let mut scene = ui.new_child(UiBuilder::new().max_rect(rect));
+    if game {
+        scene.disable();
+    }
+    play_group(&mut scene, k, st, rect.center());
+    let story = crate::game::playing(st) || crate::game::has_story(st, ui.input(|i| i.time));
+    if story {
+        crate::game::bar(ui, k, st, rect.center());
+    }
 
     let mut right = ui.new_child(
         UiBuilder::new()
             .max_rect(Rect::from_min_max(
-                Pos2::new(rect.center().x + 80.0, rect.top()),
+                Pos2::new(rect.center().x + if story { 215.0 } else { 80.0 }, rect.top()),
                 Pos2::new(rect.right() - 8.0, rect.bottom() - 1.0),
             ))
             .layout(Layout::right_to_left(Align::Center)),
@@ -278,6 +303,9 @@ pub fn menu_row(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Pane
             ui.close();
         }
     });
+    if game {
+        right.disable();
+    }
     let w = (right.available_width() - 8.0).clamp(120.0, 260.0);
     let resp = widgets::search(&mut right, k, &mut st.command_search, "Search", w);
     if right
@@ -636,6 +664,24 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
                     }
                 });
             }
+            if text == "Open project" {
+                ui.separator();
+                if ui.button("New scene").clicked() {
+                    chosen = Some(Command::NewScene);
+                }
+                ui.menu_button("Open scene", |ui| {
+                    for rel in st.project.scenes() {
+                        let on = rel == st.project.file.scene;
+                        if widgets::check_item(ui, k, on, crate::project::Project::scene_name(&rel), "").clicked() {
+                            chosen = Some(Command::OpenScene(rel.clone()));
+                        }
+                    }
+                });
+                if ui.button("Add template").clicked() {
+                    st.add_template_open = true;
+                    ui.close();
+                }
+            }
             if text == "Save as" {
                 ui.separator();
                 ui.menu_button("Import", |ui| {
@@ -684,6 +730,11 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
             }
         }
         ui.separator();
+        let project = !st.project.is_none();
+        if ui.add_enabled(project, egui::Button::new("Project Settings")).clicked() {
+            st.project_settings_open = true;
+            ui.close();
+        }
         if item(ui, "Preferences", &st.keys.text(Action::Preferences)).clicked() {
             st.preferences_open = true;
             ui.close();
@@ -692,12 +743,13 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
     ui.menu_button("Add", |ui| panels::add_items(ui, k, st));
     ui.menu_button("View", |ui| {
         let key = |action: Action| st.keys.text(action);
-        let (tools, maximise, palette, inputs, icons) = (
+        let (tools, maximise, palette, inputs, icons, spaces) = (
             key(Action::ViewportTools),
             key(Action::Maximise),
             key(Action::ModeTools),
             key(Action::ShowInputs),
             key(Action::ObjectIcons),
+            key(Action::FlagSpaces),
         );
         if widgets::check_item(ui, k, !st.overlays_hidden, "Viewport tools", &tools).clicked() {
             st.overlays_hidden = !st.overlays_hidden;
@@ -708,8 +760,11 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
         if widgets::check_item(ui, k, st.settings.show_inputs, "Show inputs", &inputs).clicked() {
             st.act(Action::ShowInputs, ui.ctx());
         }
-        if widgets::check_item(ui, k, !st.icons_hidden, "Light and camera icons", &icons).clicked() {
+        if widgets::check_item(ui, k, !st.icons_hidden, "Object icons", &icons).clicked() {
             st.icons_hidden = !st.icons_hidden;
+        }
+        if widgets::check_item(ui, k, st.settings.flag_spaces, "Flag spaces", &spaces).clicked() {
+            st.act(Action::FlagSpaces, ui.ctx());
         }
         ui.separator();
         if widgets::check_item(ui, k, st.palette_open, "Mode tools", &palette).clicked() {
@@ -813,7 +868,9 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
     let mute_w = if muted { 16.0 } else { 0.0 };
     let size = Vec2::new(cell.x * 3.0 + gap * 3.0 + dots_w + mute_w, cell.y);
     let group = Rect::from_min_size((center - size / 2.0).round(), size);
-    let running = playing(st) || st.playback != Playback::Stopped;
+    // While a game plays the scene's own controls rest.
+    let game = st.game.is_some();
+    let running = !game && (playing(st) || st.playback != Playback::Stopped);
     {
         let p = ui.painter();
         for x in [group.left() - 8.0, group.right() + 8.0] {
@@ -824,7 +881,7 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
         st.keys.tip("Play", Action::PlayPause),
         st.keys.tip("Pause", Action::PlayPause),
         st.keys.tip("Stop", Action::Stop),
-        "Physics and sound".to_owned(),
+        "Simulation and sound".to_owned(),
     ];
     let mut x = group.left();
     for (i, tip) in tips.into_iter().enumerate() {
@@ -843,7 +900,8 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
             }
         }
         let p = ui.painter();
-        let held = (i == 0 && playing(st)) || (i == 1 && st.playback == Playback::Paused && st.solo.is_none());
+        let held =
+            !game && ((i == 0 && playing(st)) || (i == 1 && st.playback == Playback::Paused && st.solo.is_none()));
         if held {
             p.rect_filled(rect, k.radius(), t.control);
         } else if resp.hovered() {
@@ -872,23 +930,38 @@ fn play_group(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
                     st.audio_devices = None;
                 }
                 menu.show(|ui| {
-                    ui.label(egui::RichText::new("Physics").font(k.small()).color(t.text_dim));
-                    let names = ["Hair", "Clothes", "Body", "Accessories"];
-                    for (i, name) in names.into_iter().enumerate() {
-                        if widgets::check_item(ui, k, st.settings.physics[i], name, "").clicked() {
-                            st.settings.physics[i] = !st.settings.physics[i];
-                            st.settings_changed = true;
-                        }
-                    }
-                    ui.separator();
-                    if widgets::check_item(ui, k, st.settings.map_motion, "Map objects", "").clicked() {
-                        st.settings.map_motion = !st.settings.map_motion;
-                        st.settings_changed = true;
-                    }
+                    simulation_menu(ui, k, st);
                     ui.separator();
                     sound_menu(ui, k, st);
                 });
             }
+        }
+    }
+}
+
+/// In-Editor Simulation in the play controls' menu: one row that opens
+/// the choice for all and for each thing that moves by itself.
+fn simulation_menu(ui: &mut Ui, k: &Look, st: &mut State) {
+    let before = st.settings.simulation;
+    let shown = before.all().map_or(Simulation::MIXED, Runs::label);
+    let set = &mut st.settings.simulation;
+    widgets::menu_sub_set(ui, k, icon::PERSON_SIMPLE_RUN, "In-Editor Simulation", shown, |ui| {
+        simulation_rows(ui, k, set)
+    });
+    st.settings_changed |= *set != before;
+}
+
+pub(crate) fn simulation_rows(ui: &mut Ui, k: &Look, set: &mut Simulation) {
+    let options = Runs::ALL.map(Runs::label);
+    let at = |runs: Runs| Runs::ALL.iter().position(|r| *r == runs);
+    let all = set.all().and_then(at);
+    if let Some(i) = widgets::menu_choice(ui, k, Simulation::ALL, all, &options, Simulation::MIXED) {
+        *set = Simulation::of(Runs::ALL[i]);
+    }
+    ui.separator();
+    for (name, runs) in set.rows() {
+        if let Some(i) = widgets::menu_choice(ui, k, name, at(*runs), &options, "") {
+            *runs = Runs::ALL[i];
         }
     }
 }
@@ -1056,11 +1129,13 @@ pub fn status_bar(ui: &mut Ui, k: &Look, st: &mut State) {
     let (tool_glyph, tool, _) = TOOLS[st.tool];
     glyph(p, k, Pos2::new(rect.left() + 17.0, y), tool_glyph, 13.0, t.text);
     let mut x = small(rect.left() + 29.0, Align2::LEFT_CENTER, tool, t.text).right();
-    if st.playback != Playback::Stopped {
-        let text = if st.playback == Playback::Playing {
-            "Scene playing"
-        } else {
-            "Scene paused"
+    let game = crate::game::playing(st).then(|| crate::game::paused(st));
+    if game.is_some() || st.playback != Playback::Stopped {
+        let text = match (game, st.playback) {
+            (Some(false), _) => "Game playing",
+            (Some(true), _) => "Game paused",
+            (None, Playback::Playing) => "Scene playing",
+            (None, _) => "Scene paused",
         };
         p.circle_filled(Pos2::new(x + 22.0, y), 3.0, t.accent);
         x = small(x + 31.0, Align2::LEFT_CENTER, text, t.text).right();
@@ -1071,7 +1146,10 @@ pub fn status_bar(ui: &mut Ui, k: &Look, st: &mut State) {
     x += 12.0;
     hair_v(p, x, rect.top() + 6.0, rect.bottom() - 5.0, t.border);
     let start = x + 6.0;
-    let count = |level: usize| st.log.lines.iter().filter(|l| l.0 == level).count();
+    let count = |level: usize| {
+        let problems = st.story.problems().filter(|(_, d)| level == 2 - usize::from(d.warning));
+        st.log.lines.iter().filter(|l| l.0 == level).count() + problems.count()
+    };
     let color = if st.console_open { t.text_bright } else { t.text_dim };
     glyph(p, k, Pos2::new(start + 12.0, y), Panel::Console.glyph(), 14.0, color);
     x = start + 22.0;
@@ -1115,7 +1193,11 @@ pub fn status_bar(ui: &mut Ui, k: &Look, st: &mut State) {
         let mut p = p.clone();
         p.set_opacity(opacity);
         let x = rect.center().x - 170.0;
-        glyph(&p, k, Pos2::new(x, y), icon::CHECK, 14.0, t.play);
+        let (mark, tint) = match said.wrong {
+            true => (icon::X_CIRCLE, t.stop),
+            false => (icon::CHECK, t.play),
+        };
+        glyph(&p, k, Pos2::new(x, y), mark, 14.0, tint);
         p.text(
             Pos2::new(x + 12.0, y),
             Align2::LEFT_CENTER,

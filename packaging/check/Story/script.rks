@@ -1,0 +1,13 @@
+# Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+#
+# Uses Python's library, so a package without it fails.
+
+init python:
+    import hashlib, json, zlib
+
+label start:
+    scene start
+    $ words = json.loads('["The", "packaged", "game", "plays."]')
+    "[' '.join(words)]"
+    return

@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! ~/.local/share/renkatsu/app/         the programs, icon and licences
-//! ~/.local/bin/renkatsu, rk             links to the programs
+//! ~/.local/bin/                        links to the programs
 //! ~/.local/share/applications/          the application menu entry
 //! ~/.local/share/icons/hicolor/...      the icon
 //! ~/Desktop/renkatsu.desktop            the desktop shortcut, if chosen
@@ -14,6 +14,9 @@
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
+
+/// The programs, which get a link in the user's `bin` folder.
+const PROGRAMS: [&str; 3] = ["renkatsu", "renkatsu-player", "rk"];
 
 /// The folders an installation uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,9 +105,10 @@ pub fn uninstall_script(layout: &Layout) -> String {
         "#!/bin/sh".to_owned(),
         "# Removes Renkatsu. Projects, settings and packages are kept.".to_owned(),
         format!(
-            "rm -f '{}/renkatsu' '{}/rk'",
-            layout.bin.display(),
-            layout.bin.display()
+            "rm -f {}",
+            PROGRAMS
+                .map(|name| format!("'{}'", layout.bin.join(name).display()))
+                .join(" ")
         ),
         format!("rm -f '{}'", layout.entry().display()),
         format!("rm -f '{}/renkatsu.png'", layout.icons.display()),
@@ -129,7 +133,7 @@ pub fn install(
     put(&layout.app)?;
     step("Linking the programs");
     std::fs::create_dir_all(&layout.bin).with_context(|| format!("creating {}", layout.bin.display()))?;
-    for name in ["renkatsu", "rk"] {
+    for name in PROGRAMS {
         let target = layout.app.join(name);
         if !target.is_file() {
             continue;
@@ -213,6 +217,7 @@ mod tests {
         };
         let files = [
             file("renkatsu", true),
+            file("renkatsu-player", true),
             file("rk", true),
             file("renkatsu.png", false),
             file("LICENSES/OFL-1.1.txt", false),
@@ -230,10 +235,12 @@ mod tests {
         };
         install(&mut put, &layout, options, &mut |s| steps.push(s.to_owned())).unwrap();
         assert!(layout.installed());
-        assert_eq!(
-            std::fs::read_link(layout.bin.join("rk")).unwrap(),
-            layout.app.join("rk")
-        );
+        for name in PROGRAMS {
+            assert_eq!(
+                std::fs::read_link(layout.bin.join(name)).unwrap(),
+                layout.app.join(name)
+            );
+        }
         let entry = std::fs::read_to_string(layout.applications.join("renkatsu.desktop")).unwrap();
         assert!(
             entry.contains(&format!("Exec=\"{}\"", layout.app.join("renkatsu").display())),
@@ -248,7 +255,11 @@ mod tests {
             .output()
             .unwrap();
         assert!(status.status.success());
-        assert!(!layout.app.exists() && !layout.bin.join("renkatsu").exists());
+        assert!(!layout.app.exists());
+        // `exists` would also be false for a link left behind.
+        assert!(PROGRAMS
+            .iter()
+            .all(|name| layout.bin.join(name).symlink_metadata().is_err()));
         assert!(!layout.applications.join("renkatsu.desktop").exists());
         assert!(!root.join("Desktop/renkatsu.desktop").exists());
         let _ = std::fs::remove_dir_all(&root);

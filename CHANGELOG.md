@@ -48,19 +48,168 @@ Packages are packed as small as they can be: every file with xz at its highest s
 
 ### Warmer skin edges, light through the skin
 
-Skin now takes three touches from AiComi, the newest ILLGAMES game: skin turned away from the camera warms toward a soft red, as light under real skin does; the very edge darkens a little; and when a character stands against the light, it shines through her silhouette's edges. They use the shadow colour and depth AiComi's own characters carry, and work the same for the game's skin and KKShadersPlus skin.
+Koikatsu's vanilla character content, the bodies, faces, hair, clothes and accessories, now comes with Renkatsu, so characters are built without the game and without a separate download. Starter Content: Characters & Clothing holds only the game's default characters as cards, 11 MB in place of 800 MB. A chosen Koikatsu folder is still read first, with its mods and maps. Updates download only the programs, and the content only when it changes. The Linux installer unpacks its files one at a time and no longer reads itself into memory. The portable Linux archive's `install.sh` now installs into `~/.local/share/renkatsu/app` like the installer, with links in `~/.local/bin`.
+
+### Write the story in the studio
+
+A project's scripts are in a `Story` folder in Content now, where New script makes one and a double-click or Open opens it in the new Story panel. The panel sits beside the viewport, on either side, or takes its place as a tab, and a button in its toolbar switches between the two; it never ends up in a low or narrow panel. The text is coloured by what it is: what is said stands out, speakers have the colour of their character, and statements, the words that decide what comes next, labels, functions, classes, scenes and pictures, sounds, numbers and the tags and values inside a line each have their own. Every label starts with a band, lines show the blocks, and a long line goes on below as far in as it starts. Edit, Preferences, Script Editor chooses between four sets of colours and the text size, which Ctrl with plus, minus or the wheel changes too and Ctrl+0 puts back. Enter keeps the block, Tab and Shift+Tab move lines in and out by four spaces, and Ctrl+/ turns lines into comments. Quotes and brackets close themselves and go around what is selected. Alt with Up or Down moves lines, with Shift too it copies them, Ctrl+Shift+K deletes them, Ctrl+Enter starts a new line below, and Ctrl+C or Ctrl+X without a selection takes the whole line. Ctrl+D selects the word and then the next place it is at, Ctrl+Shift+L all of them, and Alt with a click or Ctrl+Alt with Up or Down adds another cursor; typing, erasing, moving, copying and pasting work at every cursor, and Escape leaves one. A block folds with the arrow beside its first line or Ctrl+Shift+[ and opens with Ctrl+Shift+] or by going to a line in it. The menu of the right button has Cut, Copy and Paste, and folds or opens every block. The exact word that is wrong is underlined. Resting the pointer on it, or Ctrl+. on its line, explains it in plain words and offers changes that put it right with one click, each with the line as it would become, such as the word that was likely meant, a missing colon, quote or indentation, or a label or character that is not there yet. All the scripts are checked together, so a label, scene, character, pose or sound file that the project does not have is found before the game is played. The counts in the toolbar go to the next error or warning, and the Console lists those of every script, where a click goes to the line. The outline in the toolbar says which label the cursor is in, lists the labels, characters, variables, functions, screens and pictures of the script and those of the others, finds one by a part of its name and goes to it (Ctrl+Shift+O). Resting the pointer on any other word, or Ctrl+. at the cursor, explains that too: how a statement, function, property or tag is written, what each of its parts does, an example, and a note where the game does not do it yet. For a name of the project's own it shows the line that gives it, the comment above it or its docstring, how often it is used and a link to that line, with the picture and contents of a scene, and for a character the portrait, name, personality and club beside the expressions, outfits and poses the scripts can use and the name they speak under. While you type, a list offers what fits at the cursor: statements and who can speak at the start of a line, labels after `jump`, scenes after `scene`, then a character's expressions, outfits and poses, places, transitions, sounds, cameras, poses, animations and markers of the project where each belongs, the elements and properties of screens, text tags, and variables, functions and their values in Python. What is chosen is explained beside the list. Enter or Tab writes it, the arrows choose, Escape closes the list and Ctrl+Space opens it anywhere. Inside a function's brackets a line above shows the values it takes and marks the one being written. Ctrl+F, or the magnifier in the toolbar, finds words in the script, Ctrl+H replaces them, and Ctrl+Shift+F searches every script of the project and lists the lines, where a click goes to one. The search can match case, whole words or a regular expression, F3 and Shift+F3 go through what was found, and Ctrl+Z takes a replacement back. Ctrl+G goes to a line by its number. Ctrl with a click on a name, or F12, goes to where it is defined, in any script, and on a scene's name opens the scene; Alt+Left, or the arrow in the toolbar, goes back. Shift+F12 lists every use of a name and F2 gives it another in all scripts at once, with the places shown first; both are in the menu of the right button too. They tell apart a label, a variable and a function's own variable that are called the same, leave alone what is only said, and refuse a name that is taken. Every script opened keeps its unsaved changes until the project is closed. Ctrl+S saves the script being written, File, Save saves the scene and every script, and playing the game saves the scripts first. A script changed by another program is taken over, or asks first when it has unsaved changes here. The mistakes in a script's Python are found while you write too, without running any of it. Help, Keyboard shortcuts lists the panel's keys, and `docs/stories.md` is a guide to writing stories.
+
+### Music and sounds in a story
+
+`play`, `queue` and `stop` are heard in a game, with fades, loops, lists, volumes and parts of a file as in Ren'Py, on the music and sound channels, on `audio`, where sounds play over each other, and on channels a project adds with `renpy.music.register_channel`. A file is named by its path, by its name in the `Sounds` folder, or by that name alone, as in `play music theme`. Music comes back when the player goes back or loads a save, goes on behind the game menu, and holds when the game is paused in the studio. `config.main_menu_music` and `config.game_menu_music` give the menus their own. The functions of `renpy.music` and `renpy.sound` and the actions `Play`, `Queue`, `Stop` and `PauseAudio` work too, and the player's volumes reach every channel.
+
+### Voices in a story
+
+`voice` says the line after it with a sound file, and `voice sustain` lets it go on through the next. The mouth of the character on the scene moves with it. With `config.auto_voice` the files are found by the name of each line, the one given with `id` or the one Ren'Py makes, so the voice files of a Ren'Py game keep their names. When the game goes on by itself it waits for the voice, and going back says the line again. A character's `voice_tag` gives it a volume of its own and a switch, for a project's screens, and the History screen has a button beside each line with a voice that plays it again. Buttons play the sounds of their style, `hover_sound` and `activate_sound`. A game now shows its loading screen until the characters can be drawn.
+
+### Transitions in a story
+
+`with` changes the picture with a transition: `scene school yard with dissolve`. All of Ren'Py's work, the dissolves, fades, pixellate, blinds and squares, the wipes, slides, pushes and irises and the two that shake the picture, except those that move single 2D pictures, such as `move`. `Dissolve(2.0)`, `Fade`, `ImageDissolve`, `CropMove`, `PushMove`, `MultipleTransition` and `ComposeTransition` make others, any function can be one, and `renpy.transition` shows one without waiting for it, on the whole screen or on the scene alone while the text above it stays. The characters go on moving in it. With one, the old picture stays while a new scene loads, so no black screen comes between the two. A click ends a transition, and so do skipping and going back. The game's own menus and questions come and go with a short dissolve; `config.enter_transition` and the others of Ren'Py change that.
+
+### 2D pictures in a story
+
+`image`, `scene`, `show` and `hide` show 2D pictures as in Ren'Py: files in `Story/images` by their names, colours, words, and pictures put together from others. They stand beside the 3D characters, in front of the 3D scene, or behind the characters as a drawn background. `at`, `zorder` and `behind` place them, and transforms move, turn, size, colour, blur and crop them over time, with all of Ren'Py's movement language. `camera` and `show layer` do the same to the whole picture with its 3D scene, for a screen that shakes, tilts or turns grey. `move`, `ease`, `moveinleft`, `zoomin` and the others of their kind move the pictures that changed, and `SnowBlossom` lets snow or petals fall. Not there yet: `layeredimage`, films, depth, shaders, and movement on screens.
+
+### The text box and full-page text
+
+The text box now stays in sight while people talk, and eases away for a new scene and for a menu without a line. `window show`, `window hide` and `window auto` change that in a story, and `define config.window = "hide"` for a whole project. A story can also be told over the whole screen, one line below the other: characters made with `kind=nvl` write on a page until `nvl clear`, and menus can be on it too. The page has a look in each of the four themes, and a project can make its own with a screen named `nvl`. All of it follows Ren'Py's rules and names.
+
+### Pictures and sounds in the script editor
+
+The editor offers a project's pictures and sounds wherever a script names one, the places a picture can stand, and the words that move it, each with its explanation. Pictures show in the help box with their size. It marks a picture, a picture file, a sound or a sound channel that the project does not have, in lists too, and gives the name that was likely meant as a fix.
+
+### More kinds of sound file
+
+Besides WAV and Ogg Vorbis, a project's sounds can be Opus, MP3, MP2 and FLAC files, in stories and on a scene's Timeline.
+
+### Python files in a project
+
+A story can import Python files of the project: `Scripts/bag.py` with `import bag`, folders in `Scripts` as packages, and `.py` files beside the story's own as in Ren'Py. The lists, dicts, sets and classes they make go back when the player does and are kept in saves, as those of an `init python` block are. An error in one tells the file and the line. Packages made for any Python go into `Scripts/python-packages` and stay as they are. A game that holds something a save can not keep says so when it is saved, not when it is loaded.
+
+### A guide to making games
+
+`docs/README.md` lists the guides. New are a coding guide in ten chapters, from the story language, the scene, pictures and sound to Python files, statements of a project's own, screens, testing and coming from Ren'Py, and a reference of every statement, text tag, screen part, action and function, which holds the texts the script editor shows. `examples/errands` is a small project that uses most of it.
+
+### Lines that go on
+
+`extend` goes on with the line before in the same box: what was said shows at once and the rest appears after it. The history keeps the whole line once.
+
+### A story hears what happens in the game
+
+A project's functions can be told when a game starts or is loaded, a save is made, a scene opens, a label is reached, a line is said, the game waits for the player, or the player quits. They go into Ren'Py's own lists, such as `config.start_callbacks`, `config.label_callbacks` and `config.scene_callbacks`, get what Ren'Py gives them, and what they change rolls back and is saved with the story. A character's `callback`, or `config.all_character_callbacks` for everyone, hears how each line appears, up to when its last letter is there. `config.say_arguments_callback`, `config.menu_arguments_callback` and `config.say_menu_text_filter` can change what is said and chosen. `renkatsu.current_scene()` gives the open scene's name. The script editor offers and explains all of them. Those for timers are taken, and the Console says that they do nothing yet.
+
+### Python files in the script editor
+
+Content has a Scripts folder for a project's own Python files, and the Story panel opens them beside the story's scripts, in Python's colours. New ones are made in Content or from the panel's file menu. Mistakes in them are underlined while they are written, and the names a file gives are offered and explained wherever it is imported, with its docstrings and with what a function takes. Go to definition, All uses and Rename work across scripts and Python files, also for names imported under another name, and Find looks through all of them. A name that a Python file does not have, or a file with a name that no story can import, is told as a warning. An error in a Python file that stops a game opens it at the line and is explained there.
+
+### A project's own statements
+
+A project can add statements to the script language with `renpy.register_statement`, as in Ren'Py, or `renkatsu.register_statement`, which is the same: in a `python early` block of any script, or in a Python file in `Scripts`, which then loads by itself. The fields and the Lexer are those of Ren'Py: a statement can have a block of its own, hold script, choose what comes next, make a label, and run something at the start or after it. Predicting pictures, translations and animation blocks are taken, but do nothing yet. The names are found without running the project's code, so they have to be written in quotes where the statement is added. A line that a statement can not read is told before the game starts, with its place. An error in Python that the script gives to such a statement tells the script's line. An error in a method call could tell a wrong line in any script; that is fixed.
+
+The script editor knows these statements. It colours them, offers them while typing, counts their uses and explains them with the docstring of the function that runs or reads them, or with the comment above the place they are added. Lines of the docstring that start with the statement show how it is written. Once a project is trusted, its own `parse` reads the lines while they are written, so every line it can not read is underlined with its reason, and the labels that such statements make are known to `jump` and `call`. Their `lint` functions, which tell mistakes with `renpy.error`, run when the scripts are saved. The project's code runs only as it was saved, away from the studio, and for ten seconds at most. `renpy.store` works in Python files.
+
+### Play the game in the viewport
+
+A project with story files in its `Story` folder gets a second Play in the top bar, marked with a controller. It plays the story in the viewport on a copy of the scene, unsaved changes included, and Stop gives the scene back as it was, with its undo history. The arrow beside it plays from the start (F5) or from where the story shows the open scene (F6), or from the line the cursor is at in a script (Ctrl+F5, or Play from this line in the menu of the right button). For that the story runs from its start to the line without showing anything, so its variables, characters and scene are as they would be there; at a choice it takes the shortest way to the line. While the game plays it can be paused, stopped (Shift+F5) and started over, and every other key is the game's. The viewport's header row sets the game's size, with common screens, a phone and a size of your own, turns it on its side and mutes it. The first play of a project asks whether to trust it, as a story can run code. The Story panel follows the game and marks the line it is at, and scripts can be written meanwhile; the game plays them as they were when it started. An error that stops the game is shown and explained at its line, with changes that put it right where there are any. What a script prints goes to the Console.
+
+### Play the game in a window of its own
+
+The arrow beside the game's Play also chooses where it plays: in the viewport, or in a window of its own, as the finished game will look. The scene stays open for editing beside it, and Pause, Stop and Restart in the top bar still hold the game. A button in the viewport's header moves a game that plays there to a window, where it goes on from the same line at the same size. The window opens at the size, and in full screen if so set, that Project Settings give; F11 or Alt+Enter fills the screen, the game's settings have a Full screen switch, and closing the window asks as the game's own Quit does. `renkatsu-player --project FOLDER` opens the same window without the studio. In a game, a scene with no camera of its own opens with its first character in view.
+
+### A game's interface in Ren'Py's screen language
+
+The text box, choices, typing and messages of a game are screens, written in Ren'Py's own screen language. Edit > Project Settings > User Interface chooses between four looks, round or boxed and dark or light, and the accent colour they use. Customise copies the files of these screens into the project's `Story` folder, to change as you like, and a screen of your own with the same name takes the place of ours. Screens can hold boxes, grids, scrolling lists, buttons, bars, typing fields, pictures, icons, timers and keys, and share styles; `define gui.accent_color` and Ren'Py's other `gui` names work, and so do its stock `gui.rpy` and `screens.rpy` when saved as `.rks`. Renkatsu adds `rounded`, `border` and `shadow` to a box's style and an `icon` element. Buttons are chosen with the pointer, the arrow keys and Enter, or the digits in a choice. In the round looks a speaker's name stands on a plate in the character's own colour, or in the accent colour.
+
+### Quick menu, history, auto and skip
+
+A quick menu in the look of the game goes back, opens the history, lets the game go on by itself and skips. Back also works with Page Up and the wheel, and Page Down goes forward again with the choices made before. Skip passes what was read before, in this play or an earlier one, and stops at new lines and at choices; Tab switches it and Ctrl skips while held. The history lists what was said and holds the scene while it is open; Escape or a right click closes it. Lines appear letter by letter at the project's text speed, and a click shows the rest first. Ren'Py's `{w}`, `{p}`, `{nw}`, `{fast}` and `{cps}` work, and so do `ShowMenu`, `Skip`, `RollForward`, `Preference` for these settings and `_history_list` in screens of your own. What a story keeps in `persistent` now stays between plays.
+
+### Saving and loading in a game
+
+The quick menu now has Save and Load, and Escape or a right click opens them too. The history, saving and loading are pages of one menu in the look of the game. A save shows a picture of the scene, its name and when it was made; the name is what the story puts in `save_name`, or else the scene's. A save is deleted with its trash button or the Delete key, and the game asks before a save is replaced, deleted or loaded. F5 saves quickly and F9 loads that again, and the game saves itself at each choice; both keep their last ten, on pages of their own. If a save can not be loaded, the game goes on as it was. Ren'Py's actions and functions for saves work in screens of your own, and so do its stock `save`, `load` and `confirm` screens. Saves are in the folder that Project Settings names, inside Renkatsu's data folder. Names and other text kept in a save no longer run code: an expression in square brackets, or a dynamic character's name, runs if the project's scripts hold it. One that a story puts together while it plays is shown as written, and the Console says so; plain names such as `[player.name]` always work.
+
+### Main menu and settings in a game
+
+Played from the start, a game opens with its main menu, over the scene it starts in and with that scene's characters: Continue goes on from the newest save, and New game, Load, Settings and Quit do as they say. When the story is over the game goes back there, and the game menu has a Main menu button, which asks first and saves the game by itself. The game's name is the project's; `gui.main_menu_background` shows a picture in place of the scene, and a `before_main_menu` label can set the scene up. The settings hold the volumes of music, sounds and voices, the text speed, how long auto-play waits, full screen and what skipping passes. What the player sets is kept between plays, and the rest follows Project Settings. Ren'Py's `Start`, `Continue`, `MainMenu`, `Quit`, `Preference`, `SetMixer`, `SetMute` and `renpy.full_restart` work in screens and scripts of your own, and so do its stock `main_menu` and `preferences` screens, but for languages and sound samples. `label main_menu` and `label splashscreen` work as they do there.
+
+### Stories in their own process
+
+A second program, `renkatsu-player`, plays a project's story in a process of its own, so every run starts with a fresh Python and a script that crashes can not take the studio down. `renkatsu-player --headless --project FOLDER` tells each line with no window, and `--until LABEL` stops at a label. A project's Python runs only if it is trusted, or with `--trust-once`. Every download carries it, which adds about 26 MB, and the Linux installer links it in `~/.local/bin` beside `renkatsu` and `rk`.
+
+### Finer skirts
+
+Improved skirts are now simulated with points 2 cm apart in place of 4, so they fold in more places and fall better over the lap when a character sits, kneels or lies down. The hip no longer shows through most sitting and kneeling skirts, hems keep a clean edge, a hand on the lap pulls the cloth less, and most gathered cloth comes to rest sooner. It takes about as long to compute as before. The game's own skirts, with Advanced Skirt Physics off, are unchanged.
+
+### Round folds and hems
+
+With Advanced Skirt Physics a skirt is now drawn much finer than the game's own mesh, which has a corner every 5 to 10 cm on a long dress. Hems, folds and lifted cloth are round where they were made of straight pieces; pressed pleats keep their creases. The lining of a jacket or shirt no longer comes through its hem where it lies on a skirt. Cloth bunched up in tight folds no longer shows black patches. With it off the skirt is the game's own, as before.
+
+### Skirts keep still, and keep to the hip
+
+An improved skirt on a character with changed body proportions no longer trembles, and one no longer jumps up around the waist and stays there when a pose starts. Skirts now follow the skin as it bends, so the hip stays covered when a character sits or kneels.
+
+### Skirts stay under a jacket
+
+An improved skirt no longer swings out over a jacket or loose shirt that is worn over it and only follows the body. The garment holds the cloth in as it is posed in each frame, cloth that swings up from below goes under the hem, and an open front stays open. A garment taken off lets go.
+
+### Linings and hips stay covered
+
+The lining of an improved skirt no longer shows through its outer cloth as grey slits where a long skirt folds tightly, and a hip no longer comes through a thin wrap when a character sits or through a short skirt on a running character.
+
+### Skirts of cards that flatten part of them
+
+Some cards take a strip of a skirt away by scaling its bones to nothing. Those skirts threw long spikes out of the hem or stretched down to the floor, with the game's skirt physics as well as with Advanced Skirt Physics; they now hang as they should. A thigh swung forward no longer leaves a dent in the skirt at the hip.
+
+### Skirts fall back into place when a character is moved
+
+A character dragged, turned or moved in grid steps while physics runs no longer leaves an improved skirt bunched up at the waist or caught on a hand. The cloth feels a move as far as a person could make it and goes along with the rest, and cloth that lies on the floor or on furniture goes with its wearer. The same goes for an animation that starts from another pose: the body takes the skirt into it in place of jumping through it. Walking, running and slow moves look as before.
+
+### In-Editor Simulation
+
+A scene that is stopped or paused now stands completely still; until now the eyes kept blinking while everything else stood. Hair, clothes, body, accessories, blinking and map objects can each be off, move while the scene plays, or move always, also while you work on it. All options sets them at once. They are in the menu beside Play, and in Edit > Preferences > In-Editor Simulation. What was switched off before stays off.
+
+## 0.4.3 - 2026-12-17
+
+Renkatsu 0.4.3 lets a project hold many scenes, marks the places a game uses with Flags, adds Project Settings and templates, and lays the groundwork for story scripts.
+
+### Many scenes in a project
+
+A project now holds many scenes. The open scene's name at the start of the viewport's header row lists them, and so does File, Open scene. In Content, New scene makes one in the open folder, a double-click or Open opens it, and Delete asks first. Scene tiles show the picture of their map. The project opens with the scene that was open last. When a scene is renamed, moved, copied or deleted in Content, its Timeline goes with it, and the open scene cannot be deleted.
+
+### Flags
+
+Flags mark the places a game uses: Player start, Hotspot, Action spot, Gateway, Trigger area and Camera spot, all in Add, Flags. They show only in the editor, as an icon. A selected hotspot, gateway or trigger area also shows its box or sphere in the selection's blue; View, Flag spaces (Alt+H) or Preferences shows all of them faintly, and the choice is kept. Properties sets what each kind needs: a hotspot's caption and mark, the scene and flag a gateway leads to, whether a trigger area acts once, a camera spot's lens. Timeline markers now have a kind too: Cue, Section, Loop or Signal, set from the marker's right-click menu.
+
+### Project Settings
+
+Edit, Project Settings sets how the project plays as a game: its version, save folder and start scene, the window's size and full screen, text speed and volumes, and whether zipmods are copied without asking. They are kept in the project file, apart from Preferences, which stay the user's own. Both windows list their pages at the left and open over the editor, which they dim. The start scene follows its file when it is renamed or moved in Content, and so do gateways.
+
+### Templates
+
+A new project starts from a template: Studio scene (the default character and a key light) or Blank (one scene with the key light). File, Add template opens a window listing the templates; Add puts a template's scenes and files in the open project and opens its first scene; files the project has already are kept. Templates of your own go in a `templates` folder beside the settings file: a folder with a `template.toml` naming its scenes and game settings, the files it copies, and an optional `preview.png`.
+
+### Story scripts (groundwork)
+
+The engine for story scripts is in place, with nothing in the editor yet. It reads Ren'Py's script language exactly, plus Renkatsu's own statements, and runs its Python with a real Python 3.12 that ships with Renkatsu. Stories can roll back, roll forward and save, as in Ren'Py, including fixed rollback, and a save made before the script changed still loads. `persistent` data is kept between runs. A project's Python runs only once its folder is trusted, and a save can not run code. Installers and portable archives carry that Python (about 14 MB more), and the Linux portable archive's install script now puts Renkatsu in `~/.local/share/renkatsu/app`, as the installer does.
+
+Stories can now drive the 3D scene. `scene` opens a project scene by name. `show` and `hide` put characters on stage, and their attributes pick an expression, outfit or pose, also from say lines as in Ren'Py. New statements change clothes, pose, animation, face, gaze, camera shot, lights, doors, props, time of day and the Timeline, which a story can wait on. Each has a twin in the `renkatsu` Python module, and `spot("Door")` names a place to stand. Rollback and loads show the scene's state at once. Lint reports names the project does not have.
+
+### Downloads
+
+- Windows: `Renkatsu-0.4.3-windows-x64-setup.exe`, or `Renkatsu-0.4.3-windows-x64-portable.zip`.
+- Linux: `Renkatsu-0.4.3-linux-x86_64-installer` (make it executable with `chmod +x` and run it), or `Renkatsu-0.4.3-linux-x86_64-portable.tar.gz`.
 
 ## 0.4.2 - 2026-12-08
 
-Renkatsu 0.4.2 makes the positions that mods add fit characters of every height, as the game fits them, and takes her shoes off for footjobs.
+Renkatsu 0.4.2 makes the positions that mods add fit characters of every height, as the game fits them, and takes her shoes off for the positions that need it.
 
 ### Positions fit every height
 
-A position from an AnimationLoader pack comes as several clips made for short, middle and tall characters, and the game blends them by her height for both partners. Renkatsu now plays them the same way. Each such position is listed once more as the game plays it, beside the separate clips CharaStudio lists, and the Positions group and the paired drop use the blended one. Her feet now meet him in footjobs, and in deepthroats the two sit at the right height. Positions already copied into a project still play the single clip they were made from; drop the position in again from Positions to get the blended one.
+A position from an AnimationLoader pack comes as several clips made for short, middle and tall characters, and the game blends them by her height for both partners. Renkatsu now plays them the same way. Each such position is listed once more as the game plays it, beside the separate clips CharaStudio lists, and the Positions group and the paired drop use the blended one. The partners now meet where the position means them to, at the right height for both. Positions already copied into a project still play the single clip they were made from; drop the position in again from Positions to get the blended one.
 
-### Shoes off for footjobs
+### Shoes off where a position needs it
 
-While a footjob position plays on her Timeline card, her shoes come off, as AnimationLoader takes them off in the game. They come back when the card ends or the scene stops, and her saved clothing is left as it was.
+While a position that needs bare feet plays on her Timeline card, her shoes come off, as AnimationLoader takes them off in the game. They come back when the card ends or the scene stops, and her saved clothing is left as it was.
 
 ### Downloads
 
@@ -75,9 +224,9 @@ Renkatsu 0.4.1 brings the H positions that mods add into the library, applies a 
 
 H positions added by AnimationLoader packs are now in the animation library, grouped as CharaStudio groups them, including the positions that only free H lists hold. The library's Positions group lists each position once, sorted by type: caress, service, intercourse and the rest. Drop either half of a position on a character and her partner takes the other half; the two cards become a pair group on the Timeline. Hold Alt to drop only one half. Import from library now opens at once and reads its list in the background.
 
-Positions from AnimationLoader packs play as the game plays them: with their sounds and breathing, footjobs without bending the shaft aside, and deepthroats aimed into her mouth. Packs that happen to share a controller name no longer mix up.
+Positions from AnimationLoader packs play as the game plays them: with their sounds and breathing, and with both partners lined up as the game lines them up. Packs that happen to share a controller name no longer mix up.
 
-Licking positions open her mouth and show her tongue as the game does, and the shaft stays as animated instead of bending toward her mouth. Lip sync has a new Auto setting, the default, which keeps her mouth to the animation during oral positions.
+Positions that call for it open her mouth and show her tongue as the game does, and both partners stay as animated. Lip sync has a new Auto setting, the default, which keeps her mouth to the animation where a position sets it.
 
 ### The game's voice lines
 
@@ -143,7 +292,7 @@ Clothing options, sleeves and the skirt bones of tops now follow the game. A sce
 
 ## 0.3.0 - 2026-11-25
 
-Renkatsu 0.3.0 poses characters by hand and brings their faces to life. Turn any bone, or move a hand, a foot or the body and let the rest follow; give a character her hands, her expression and where she looks; key all of it on a timeline. The H scenes' effects now follow the BetterPenetration plugin, skirts move on a new cloth solver, and the Properties panel is redone from the ground up.
+Renkatsu 0.3.0 poses characters by hand and brings their faces to life. Turn any bone, or move a hand, a foot or the body and let the rest follow; give a character her hands, her expression and where she looks; key all of it on a timeline. Paired scenes now follow the game's plugin for them, skirts move on a new cloth solver, and the Properties panel is redone from the ground up.
 
 ### Posing by hand
 
@@ -171,13 +320,13 @@ The Timeline panel plays the scene's keys on one clock: go to the start, play an
 
 Each hand takes one of CharaStudio's hand patterns, stepped through with arrows or picked from a list, over whatever the animation does with the fingers. The face takes the game's eyebrow, eye and mouth patterns, each shown as a picture of the character herself, taken straight on in a plain light, with how open the eyes and mouth are, tears, blush, the eyes' highlights and KK_ExpressionControl's eye roll and smaller irises. Expression presets set all of it at once, from ExpressionControl's list, an Ahegao preset, or your own. KK_SkinEffects' levels show on the skin.
 
-The eyes blink as the game blinks them, each character on her own rhythm. Where she looks is set under Expression. Her eyes look ahead, at the camera, away from it, or at any object of the scene: pick another character and she looks him in the face. Her head turns toward the camera too, by the game's own rules and limits, and a new pattern blends in over a second as it does in the game. A neck posed by hand stays as posed. Mouths with the tongue out keep the game's mouth shape, as the main game does, and stay out when chosen during the H scenes.
+The eyes blink as the game blinks them, each character on her own rhythm. Where she looks is set under Expression. Her eyes look ahead, at the camera, away from it, or at any object of the scene: pick another character and she looks him in the face. Her head turns toward the camera too, by the game's own rules and limits, and a new pattern blends in over a second as it does in the game. A neck posed by hand stays as posed. Mouths with the tongue out keep the game's mouth shape, as the main game does, and stay out when chosen during paired scenes.
 
-### H scenes
+### Paired scenes
 
-The H scenes' effects follow the BetterPenetration plugin. A male character links to his partner on his own wherever the game's H position aims him, state by state, or to a partner snapped together with him, and the plugin's settings sit under H Effects on both of them: changing them on either changes the pair's. The shaft follows her body inside as the plugin does in the main game, using the plugin's config from your game folder when there is one, and the mouth and the other places it reaches move with each stroke at the main game's rates. The partners' bodies, fingers included, push the soft bones they meet.
+Paired scenes follow the plugin the game uses for them. A male character links to his partner on his own wherever the game's position aims him, state by state, or to a partner snapped together with him, and the plugin's settings sit under H Effects on both of them: changing them on either changes the pair's. The two bodies follow each other as the plugin makes them in the main game, using the plugin's config from your game folder when there is one, and move with the animation at the main game's rates. The partners' bodies, fingers included, push the soft bones they meet.
 
-Renkatsu adds its own settings on top. Depth sets how deep each stroke goes, from the animation's own to all the way, and works with any animation, from the game, a mod or your own, since it measures the motion as it plays; she leans in for it while her hands stay where the animation put them. Length sets the shaft's length, Stiffness how straight it stays, and it turns in a smooth curve where the plugin folds it at one joint. Clipping depth sets how far inside her the body keeps it. Pairs play at her height, as the game plays them.
+Renkatsu adds its own settings on top. Depth sets how far each motion goes, from the animation's own to the full range, and works with any animation, from the game, a mod or your own, since it measures the motion as it plays; she leans in for it while her hands stay where the animation put them. Length, Stiffness and Clipping depth fine-tune how the partners meet, with a smooth curve where the plugin bends at one joint. Pairs play at her height, as the game plays them.
 
 ### Skirts and cloth
 

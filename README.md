@@ -257,8 +257,9 @@ Download Renkatsu from the
   shortcut. `uninstall.sh` in `~/.local/share/renkatsu/app` removes it. The
   portable `.tar.gz` holds the same programs with an `install.sh`
 
-Both include the `rk` command line tools and the vanilla character
-content of Koikatsu and AiComi, packed: each download is about 1.3 GB,
+Both include `renkatsu-player`, which plays a project's game, the `rk`
+command line tools and the vanilla character content of Koikatsu and
+AiComi, packed: each download is about 1.3 GB,
 and the content takes about 2.3 GB once unpacked. The installers unpack
 it; a portable copy does at its first start. Updates download only the
 programs, and the content only when it changes. Both installers can
@@ -275,8 +276,8 @@ cargo install --path crates/rk-studio
 cargo install --path crates/rk-cli
 ```
 
-This puts `renkatsu` (the studio) and `rk` in Cargo's bin folder
-(`~/.cargo/bin`).
+This puts `renkatsu` (the studio), `renkatsu-player` and `rk` in Cargo's
+bin folder (`~/.cargo/bin`).
 
 ## Configuration
 
@@ -295,10 +296,17 @@ A `renkatsu.toml` in the folder you run the tools from, or the
 ## Usage
 
 Start Renkatsu Studio from the Start menu or application menu, or run
-`renkatsu`. `renkatsu --project path/to/project` opens a project directly.
+`renkatsu`. `renkatsu --project path/to/project` opens a project directly,
+and `renkatsu-player --project path/to/project` plays its game in a window
+without the studio.
 
 Packages bring content to every project;
 [docs/packages.md](docs/packages.md) explains how to make your own.
+
+A project can also hold a story with choices, played in its scenes;
+[docs/stories.md](docs/stories.md) explains how to write one. All guides,
+with the coding guide and its reference, are listed in
+[docs/README.md](docs/README.md).
 
 ### Command line tools
 
@@ -420,6 +428,7 @@ The code is split into crates, each with one job:
 | `rk-unityfs` | Unity asset bundle reader |
 | `rk-vfs` | Index of game files and zipmods, item lists, ID lookup |
 | `rk-chara` | Builds a character from a card |
+| `rk-script` | Story scripts: Ren'Py's language, with a real Python |
 | `rk-ik` | Inverse kinematics as CharaStudio solves it |
 | `rk-map` | CharaStudio's maps |
 | `rk-asset` | Renkatsu's own asset files |

@@ -93,6 +93,13 @@ enum Cmd {
         #[arg(long)]
         keep_hair: bool,
     },
+    /// Start the story scripts' Python and print its version and folder.
+    Python {
+        /// Fail unless it is the python folder beside this program, as a
+        /// release ships it.
+        #[arg(long)]
+        bundled: bool,
+    },
     /// Scan the game folder and all zipmods, and print a summary.
     Index,
     /// Show which game or mod item each part of a card refers to.
@@ -171,6 +178,13 @@ enum Cmd {
         /// substeps (0 for as many as it takes itself).
         #[arg(long)]
         skirt_time: Option<u32>,
+        /// Measure what drawing a frame costs, over this many frames.
+        #[arg(long)]
+        frame_time: Option<u32>,
+        /// How many of the character stand side by side while `--frame-time`
+        /// measures.
+        #[arg(long, default_value_t = 1, requires = "frame_time")]
+        crowd: u32,
         /// Where the character stands in the map, as `x,y,z` in metres.
         #[arg(long, allow_hyphen_values = true)]
         at: Option<String>,
@@ -994,6 +1008,7 @@ fn main() -> Result<()> {
             )
         }
         Cmd::Audit { count, threads } => audit::audit(count, threads),
+        Cmd::Python { bundled } => python(bundled),
         Cmd::Bench {
             list,
             captures,
@@ -1039,6 +1054,8 @@ fn main() -> Result<()> {
             skirt_kind,
             skirt_dump,
             skirt_time,
+            frame_time,
+            crowd,
             at,
             turn,
             list,
@@ -1085,6 +1102,8 @@ fn main() -> Result<()> {
             skirt_kind: skirt_kind.map(SkirtKind::kind),
             skirt_dump: skirt_dump.as_deref(),
             skirt_time,
+            frame_time,
+            crowd,
             at: at.as_deref(),
             turn,
             list,
@@ -1201,4 +1220,24 @@ fn main() -> Result<()> {
                 },
         } => bundle::dump(&path, id, name.as_deref(), tree, max_items),
     }
+}
+
+/// `rk python`: starts the embedded Python, as a story would.
+fn python(bundled: bool) -> anyhow::Result<()> {
+    let (home, version) = rk_script::py::info().map_err(anyhow::Error::msg)?;
+    println!(
+        "Python {} from {}",
+        version.lines().next().unwrap_or_default(),
+        home.display()
+    );
+    if bundled {
+        let exe = std::env::current_exe()?;
+        let beside = exe.parent().map(|d| d.join("python"));
+        anyhow::ensure!(
+            beside.as_deref() == Some(home.as_path()),
+            "this is not the python folder beside {}",
+            exe.display()
+        );
+    }
+    Ok(())
 }

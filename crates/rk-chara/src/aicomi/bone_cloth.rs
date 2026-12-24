@@ -167,6 +167,8 @@ struct Chain {
     prefab: Vec<Trs>,
     /// Where they came to rest last.
     settled: Vec<Trs>,
+    /// How they hang.
+    shown: Vec<Trs>,
     motion: Option<Motion>,
 }
 
@@ -233,6 +235,7 @@ impl Strands {
                     follow: Follow::read(params, &data, target)?,
                     prefab: bones.iter().map(|&b| scene.nodes[b].local).collect(),
                     settled: Vec::new(),
+                    shown: Vec::new(),
                     bones,
                     motion: None,
                 })
@@ -275,16 +278,28 @@ impl Strands {
     }
 
     /// `release` for a frame of a playing scene: the kinds in `still` go to
-    /// the shape they settled in.
-    pub fn begin(&self, scene: &mut Scene, still: &[Belongs]) {
+    /// the shape they settled in and those in `frozen` stay as they hang.
+    pub fn begin(&self, scene: &mut Scene, still: &[Belongs], frozen: &[Belongs]) {
         for c in &self.chains {
-            let held = still.contains(&c.belongs) && !(c.skirt && self.skirts_lent);
-            let locals = if held { &c.settled } else { &c.prefab };
+            let locals = if c.skirt && self.skirts_lent {
+                &c.prefab
+            } else if still.contains(&c.belongs) {
+                &c.settled
+            } else if frozen.contains(&c.belongs) {
+                &c.shown
+            } else {
+                &c.prefab
+            };
             place_all(scene, &c.bones, locals);
         }
         for s in &self.springs {
-            let held = still.contains(&Belongs::Body);
-            scene.nodes[s.bone].local = if held { s.settled } else { s.prefab };
+            scene.nodes[s.bone].local = if still.contains(&Belongs::Body) {
+                s.settled
+            } else if frozen.contains(&Belongs::Body) {
+                s.shown
+            } else {
+                s.prefab
+            };
         }
     }
 
@@ -310,20 +325,22 @@ impl Strands {
         put(scene, places);
         for c in &mut self.chains {
             c.settled = c.bones.iter().map(|&b| scene.nodes[b].local).collect();
+            c.shown.clone_from(&c.settled);
         }
         for s in &mut self.springs {
             s.settled = scene.nodes[s.bone].local;
+            s.shown = s.settled;
         }
     }
 
     /// Moves the bones on by `dt` seconds from where they were, now that the
     /// scene is in the frame's pose.
-    pub fn run(&mut self, scene: &mut Scene, clothes: &States, still: &[Belongs], dt: f32) {
+    pub fn run(&mut self, scene: &mut Scene, clothes: &States, still: &[Belongs], frozen: &[Belongs], dt: f32) {
         let shapes = self.shapes(scene);
         let mut places = Vec::new();
         let lent = self.skirts_lent;
         for c in self.chains.iter_mut().filter(|c| !(c.skirt && lent)) {
-            if still.contains(&c.belongs) {
+            if still.contains(&c.belongs) || frozen.contains(&c.belongs) {
                 let held = base_of(scene, &c.bones).iter().map(|b| b.pos).collect();
                 c.motion = Some(Motion::at_rest(held, place_of(scene, c.follow.node)));
                 continue;
@@ -346,7 +363,7 @@ impl Strands {
             let (base, ratio) = (place_of(scene, s.bone), s.follow.ratio(scene));
             let target = place_of(scene, s.follow.node);
             let rest = || Motion::at_rest(vec![base.pos], target);
-            if still.contains(&Belongs::Body) {
+            if still.contains(&Belongs::Body) || frozen.contains(&Belongs::Body) {
                 s.motion = Some(rest());
                 continue;
             }
@@ -360,6 +377,12 @@ impl Strands {
             s.motion = Some(motion);
         }
         put(scene, places);
+        for c in &mut self.chains {
+            c.shown = c.bones.iter().map(|&b| scene.nodes[b].local).collect();
+        }
+        for s in &mut self.springs {
+            s.shown = scene.nodes[s.bone].local;
+        }
     }
 
     /// Moves the state with the character while nothing plays.
@@ -1261,6 +1284,7 @@ mod tests {
                 prefab: nodes.iter().map(|&n| scene.nodes[n].local).collect(),
                 bones: nodes.clone(),
                 settled: Vec::new(),
+                shown: Vec::new(),
                 motion: None,
             }],
             springs: Vec::new(),
@@ -1272,12 +1296,17 @@ mod tests {
         let posed = at(&scene, nodes[2]);
         strands.lend_skirts(true);
         strands.settle(&mut scene, &on);
-        strands.begin(&mut scene, &[Belongs::Clothes]);
-        strands.run(&mut scene, &on, &[], 0.1);
+        strands.begin(&mut scene, &[Belongs::Clothes], &[]);
+        strands.run(&mut scene, &on, &[], &[], 0.1);
         assert_eq!(at(&scene, nodes[2]), posed);
         strands.lend_skirts(false);
-        strands.run(&mut scene, &on, &[], 0.1);
-        assert!(at(&scene, nodes[2]).distance(posed) > 1e-4);
+        strands.run(&mut scene, &on, &[], &[], 0.1);
+        let hung = at(&scene, nodes[2]);
+        assert!(hung.distance(posed) > 1e-4);
+        // Frozen, they stay there.
+        strands.begin(&mut scene, &[], &[Belongs::Clothes]);
+        strands.run(&mut scene, &on, &[], &[Belongs::Clothes], 0.1);
+        assert!(at(&scene, nodes[2]).distance(hung) < 1e-6);
     }
 
     #[test]

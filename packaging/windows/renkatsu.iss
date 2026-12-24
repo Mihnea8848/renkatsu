@@ -37,11 +37,16 @@ Name: "starter"; Description: "Download Starter Content: Characters && Clothing,
 
 [Files]
 Source: "..\..\target\release\renkatsu.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Plays a project's game; the studio starts it too.
+Source: "..\..\target\release\renkatsu-player.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\target\release\rk.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "renkatsu.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\..\LICENSES\*"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+; The story scripts' Python: its DLLs beside the programs, its library in
+; python (tools/python/bundle.sh).
+Source: "..\..\target\release\package\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; The vanilla character content of Koikatsu and AiComi, built into
 ; Renkatsu: archives the release workflow puts in content\ with
 ; `rk package fetch-builtin --download-only`, packed already, and
