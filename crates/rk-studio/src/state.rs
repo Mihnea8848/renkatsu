@@ -1578,7 +1578,10 @@ impl State {
             Command::AddTemplate(i) => self.request(After::AddTemplate(i), ctx),
             Command::Quit => self.request(After::Quit, ctx),
             Command::ImportOutfit => {
-                let outfits = rk_core::Config::load().ok().map(|c| c.userdata().join("coordinate"));
+                let koikatsu = rk_core::Config::load().ok().map(|c| c.userdata().join("coordinate"));
+                let outfits = koikatsu
+                    .filter(|dir| dir.is_dir())
+                    .or_else(|| Some(rk_chara::aicomi::default_dir().join("DefaultData/0/coordinate")));
                 self.pick(Pick::Outfit, outfits, ctx);
             }
             Command::ImportCard | Command::AddFromCard => {
@@ -2373,7 +2376,7 @@ impl State {
             self.log
                 .warn(format!("{title} names the mod {guid}, which is not installed"));
         }
-        if rk_card::CoordinateFile::name_of(&import.path).is_ok() {
+        if rk_chara::import::Outfit::name_of(&import.path).is_ok() {
             match self.project.import_outfit(&import.path) {
                 Ok(file) => {
                     self.library.refresh(&self.project);

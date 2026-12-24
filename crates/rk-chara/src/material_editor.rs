@@ -58,6 +58,7 @@ pub(crate) fn decode(bytes: &[u8], name: String) -> Option<Image> {
         srgb: true,
         repeat: true,
         one_level: false,
+        blocks: None,
     })
 }
 
@@ -524,6 +525,7 @@ mod tests {
                 srgb: false,
                 repeat: true,
                 one_level: false,
+                blocks: None,
             }),
             scale: [1.0, 1.0],
             offset: [0.0, 0.0],

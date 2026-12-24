@@ -22,6 +22,7 @@ mod pipelines;
 pub mod shadow;
 pub mod sky;
 mod timer;
+mod upload;
 pub mod xukmi;
 mod xukmi_defaults;
 
@@ -31,7 +32,6 @@ pub use effects::StudioEffects;
 use glam::{Mat4, Vec3};
 use material::{MaterialDesc, MaterialUniform};
 use pipelines::Pipelines;
-use rayon::prelude::*;
 use rk_chara::build::Finish;
 use rk_chara::{Blend, DrawMesh, Image, ShadowCasting, Skinning, Stencil};
 use shadow::{ShadowSettings, CASCADES};
@@ -40,6 +40,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 pub use timer::FrameTime;
 use timer::Mark;
+use upload::Uploader;
 use wgpu::util::DeviceExt;
 
 /// The surface shader: the game shader ports with the KKShadersPlus ports
@@ -536,7 +537,9 @@ pub struct Renderer {
     white: wgpu::TextureView,
     hard_ramp: wgpu::TextureView,
     aicomi_lamp: wgpu::TextureView,
-    textures: HashMap<usize, wgpu::TextureView>,
+    uploader: Uploader,
+    /// By the image's address, and whether it is as the game stores it.
+    textures: HashMap<(usize, bool), wgpu::TextureView>,
     /// The skinning compute pass of `skin.wgsl`.
     skin_pipeline: wgpu::ComputePipeline,
     skin_layout: wgpu::BindGroupLayout,
@@ -745,39 +748,6 @@ struct OwnTargets {
     size: [u32; 2],
     msaa: wgpu::TextureView,
     marks: Vec<wgpu::TextureView>,
-}
-
-/// Box-filtered mip chain for an RGBA8 image.
-fn mip_chain(width: u32, height: u32, rgba: &[u8]) -> Vec<(u32, u32, Cow<'_, [u8]>)> {
-    let mut out = vec![(width, height, Cow::Borrowed(rgba))];
-    loop {
-        let (w, h, src) = out.last().unwrap();
-        let (w, h) = (*w as usize, *h as usize);
-        if w <= 1 && h <= 1 {
-            break;
-        }
-        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
-        let mut dst = vec![0u8; nw * nh * 4];
-        dst.par_chunks_mut(nw * 4)
-            .with_min_len(16)
-            .enumerate()
-            .for_each(|(y, row)| {
-                let line = |y: usize| &src[y.min(h - 1) * w * 4..][..w * 4];
-                let (above, below) = (line(y * 2), line(y * 2 + 1));
-                for (x, texel) in row.chunks_exact_mut(4).enumerate() {
-                    let (l, r) = (x * 2 * 4, (x * 2 + 1).min(w - 1) * 4);
-                    for (c, t) in texel.iter_mut().enumerate() {
-                        let sum: u32 = [above[l + c], above[r + c], below[l + c], below[r + c]]
-                            .map(u32::from)
-                            .iter()
-                            .sum();
-                        *t = ((sum + 2) / 4) as u8;
-                    }
-                }
-            });
-        out.push((nw as u32, nh as u32, Cow::Owned(dst)));
-    }
-    out
 }
 
 fn texture_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
@@ -1379,19 +1349,20 @@ impl Renderer {
         };
         let sampler_repeat = sampler(wgpu::AddressMode::Repeat);
         let sampler_clamp = sampler(wgpu::AddressMode::ClampToEdge);
-        let white = Self::upload(&device, &queue, 1, 1, &[255, 255, 255, 255], false);
+        let uploader = Uploader::new(&device, &queue);
+        let white = uploader.image([1, 1], &[255; 4], false, true);
         // Fallback ramp: dark below half light, bright above.
         let hard: Vec<u8> = (0..16)
             .flat_map(|i| if i < 8 { [0u8, 0, 0, 255] } else { [255, 255, 255, 255] })
             .collect();
-        let hard_ramp = Self::upload(&device, &queue, 16, 1, &hard, false);
+        let hard_ramp = uploader.image([16, 1], &hard, false, false);
         // AiComi's skin ramp jm_lamp_05 (`_Lamp`): its green and blue
         // channels, one row; the texture's four rows are the same.
         let lamp: Vec<u8> = AICOMI_LAMP
             .chunks_exact(2)
             .flat_map(|gb| [0, gb[0], gb[1], 255])
             .collect();
-        let aicomi_lamp = Self::upload(&device, &queue, 1024, 1, &lamp, false);
+        let aicomi_lamp = uploader.image([1024, 1], &lamp, false, false);
         Ok(Self {
             pipelines: Pipelines::new(&device, layout, shader),
             device,
@@ -1410,6 +1381,7 @@ impl Renderer {
             white,
             hard_ramp,
             aicomi_lamp,
+            uploader,
             textures: HashMap::new(),
             skin_pipeline,
             skin_layout,
@@ -1434,59 +1406,6 @@ impl Renderer {
         })
     }
 
-    /// Uploads an image. sRGB images get an sRGB format, so sampling returns
-    /// linear values as Unity does in linear colour space.
-    fn upload(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        width: u32,
-        height: u32,
-        rgba: &[u8],
-        srgb: bool,
-    ) -> wgpu::TextureView {
-        let mips = mip_chain(width, height, rgba);
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: mips.len() as u32,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: if srgb {
-                wgpu::TextureFormat::Rgba8UnormSrgb
-            } else {
-                wgpu::TextureFormat::Rgba8Unorm
-            },
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        for (level, (w, h, data)) in mips.iter().enumerate() {
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: level as u32,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                data,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(w * 4),
-                    rows_per_image: Some(*h),
-                },
-                wgpu::Extent3d {
-                    width: *w,
-                    height: *h,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
-        texture.create_view(&Default::default())
-    }
-
     /// Drops uploaded textures, and the mesh buffers and material groups
     /// kept from the last frame. Call between characters: the texture cache
     /// is keyed by image address, which can be reused once a character is
@@ -1508,14 +1427,15 @@ impl Renderer {
         for d in draws {
             for material in d.renderer.materials.iter().filter(|m| !m.absent) {
                 let desc = MaterialDesc::new(Some(material));
+                let as_stored = desc.uniform.info[2] >= aicomi::FIRST;
                 for image in desc.textures.iter().chain([&desc.vertex_texture]).flatten() {
-                    let key = Arc::as_ptr(image) as usize;
+                    let key = (Arc::as_ptr(image) as usize, as_stored);
                     if self.textures.contains_key(&key) || !seen.insert(key) {
                         continue;
                     }
                     // At least one a call, so that it always gets on.
                     if left == 0 && (seen.len() == 1 || started.elapsed() < budget) {
-                        self.texture(image);
+                        self.texture(image, as_stored);
                     } else {
                         left += 1;
                     }
@@ -1555,23 +1475,24 @@ impl Renderer {
             .start(keys.into_iter().map(pipelines::Key::Draw).chain(casters))
     }
 
-    fn texture(&mut self, image: &Arc<Image>) -> wgpu::TextureView {
-        let key = Arc::as_ptr(image) as usize;
+    /// `as_stored` gives AiComi's materials an image as the game has it: in
+    /// its blocks and with only the levels it has. Koikatsu's get smaller
+    /// levels made here, which come nearer to the game's pictures.
+    fn texture(&mut self, image: &Arc<Image>, as_stored: bool) -> wgpu::TextureView {
+        let key = (Arc::as_ptr(image) as usize, as_stored);
         if let Some(v) = self.textures.get(&key) {
             return v.clone();
         }
         let max = self.device.limits().max_texture_dimension_2d;
-        let view = if image.width == 0 || image.height == 0 || image.width > max || image.height > max {
+        let size = [image.width, image.height];
+        let blocks = image.blocks.as_ref().filter(|_| as_stored && self.supports_bc());
+        let view = if size.iter().any(|s| *s == 0 || *s > max) {
             self.white.clone()
+        } else if let Some(blocks) = blocks {
+            self.uploader.blocks(size, blocks.format, &blocks.levels, image.srgb)
         } else {
-            Self::upload(
-                &self.device,
-                &self.queue,
-                image.width,
-                image.height,
-                &image.rgba,
-                image.srgb,
-            )
+            self.uploader
+                .image(size, &image.rgba, image.srgb, as_stored && image.one_level)
         };
         self.textures.insert(key, view.clone());
         view
@@ -1609,17 +1530,18 @@ impl Renderer {
     }
 
     fn make_material_bind_group(&mut self, desc: &MaterialDesc) -> wgpu::BindGroup {
+        let as_stored = desc.uniform.info[2] >= aicomi::FIRST;
         let views: Vec<wgpu::TextureView> = desc
             .textures
             .iter()
             .map(|t| {
                 t.as_ref()
-                    .map(|i| self.texture(i))
+                    .map(|i| self.texture(i, as_stored))
                     .unwrap_or_else(|| self.white.clone())
             })
             .collect();
         let vertex_view = match &desc.vertex_texture {
-            Some(image) => self.texture(image),
+            Some(image) => self.texture(image, as_stored),
             None => self.white.clone(),
         };
         // AiComi's programs pick the sampler per texture: this one clamps.
@@ -1730,28 +1652,31 @@ impl Renderer {
             view: unity_view(camera).to_cols_array(),
         };
         let ramp = match &env.ramp {
-            Some(image) => self.texture(image),
+            Some(image) => self.texture(image, false),
             None => self.hard_ramp.clone(),
         };
         let lut = env
             .effects
             .as_ref()
             .and_then(|fx| fx.color.as_ref())
-            .map(|c| self.texture(&c.lut));
+            .map(|c| self.texture(&c.lut, false));
         // Only the effects finish colours.
         let own: Vec<&effects::OwnColors> = env
             .own_colors
             .iter()
             .filter(|o| env.effects.is_some() && !o.draws.is_empty())
             .collect();
-        let own_luts: Vec<_> = own.iter().map(|o| o.colors.lut().map(|l| self.texture(l))).collect();
+        let own_luts: Vec<_> = own
+            .iter()
+            .map(|o| o.colors.lut().map(|l| self.texture(l, false)))
+            .collect();
         self.make_own_targets(width, height, own.len());
         let tone_lut = env
             .effects
             .as_ref()
             .and_then(|fx| fx.beautify.as_ref())
             .and_then(|b| b.lut.as_ref())
-            .map(|lut| self.texture(lut));
+            .map(|lut| self.texture(lut, false));
         // One set of globals per view the meshes are drawn from.
         // With the lamps' atlas, or for the pass that draws it, a stand-in.
         // `lamps`: the atlas and its matrices.
@@ -3990,44 +3915,6 @@ mod tests {
         // WGSL: five mat4x4 and five vec4 for the shadow mask.
         assert_eq!(std::mem::size_of::<ShadowUniform>(), 400);
         assert_eq!(std::mem::size_of::<Vertex>(), 88);
-    }
-
-    #[test]
-    fn mip_chain_halves_down_to_one_pixel() {
-        let mut rgba = Vec::new();
-        for i in 0..(8 * 4) {
-            rgba.extend_from_slice(if i % 2 == 0 {
-                &[255, 0, 0, 255]
-            } else {
-                &[0, 0, 255, 255]
-            });
-        }
-        let mips = mip_chain(8, 4, &rgba);
-        let sizes: Vec<(u32, u32)> = mips.iter().map(|m| (m.0, m.1)).collect();
-        assert_eq!(sizes, [(8, 4), (4, 2), (2, 1), (1, 1)]);
-        assert!(mips.iter().all(|(w, h, d)| d.len() == (w * h * 4) as usize));
-        // Red and blue columns average to purple.
-        assert_eq!(mips[1].2[..4], [128, 0, 128, 255]);
-    }
-
-    #[test]
-    fn mips_are_the_mean_of_four_texels_at_odd_sizes() {
-        let (w, h) = (37usize, 51usize);
-        let rgba: Vec<u8> = (0..w * h * 4).map(|i| (i * i / 7 + i) as u8).collect();
-        let mips = mip_chain(w as u32, h as u32, &rgba);
-        for pair in mips.windows(2) {
-            let ((w, h, from), (nw, nh, to)) = (&pair[0], &pair[1]);
-            for i in 0..to.len() {
-                let (x, y, c) = (i as u32 / 4 % nw, i as u32 / 4 / nw, i as u32 % 4);
-                let at =
-                    |dx: u32, dy: u32| from[(((y * 2 + dy).min(h - 1) * w + (x * 2 + dx).min(w - 1)) * 4 + c) as usize];
-                let sum = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)]
-                    .map(u32::from)
-                    .iter()
-                    .sum::<u32>();
-                assert_eq!(u32::from(to[i]), (sum + 2) / 4, "{x} {y} of {nw} x {nh}");
-            }
-        }
     }
 
     #[test]

@@ -172,8 +172,8 @@ impl Picker {
                 dialog = dialog.set_directory(dir);
             }
             let picked = match what {
-                Pick::Card | Pick::SceneCard => dialog.add_filter("Koikatsu cards", &["png"]).pick_file(),
-                Pick::Outfit => dialog.add_filter("Koikatsu outfits", &["png"]).pick_file(),
+                Pick::Card | Pick::SceneCard => dialog.add_filter("Character cards", &["png"]).pick_file(),
+                Pick::Outfit => dialog.add_filter("Outfits", &["png"]).pick_file(),
                 Pick::Sound => dialog.add_filter("Sounds", &crate::scene_sound::EXTENSIONS).pick_file(),
                 Pick::Project => dialog
                     .add_filter("Renkatsu projects", &[crate::project::EXTENSION])

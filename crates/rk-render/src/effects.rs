@@ -2112,6 +2112,7 @@ mod tests {
             srgb: false,
             repeat: false,
             one_level: false,
+            blocks: None,
         }
     }
 

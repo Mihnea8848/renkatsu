@@ -16,7 +16,7 @@ use rk_render::map::{
     Reflection, ReflectionProbe, SmoothnessFrom, Surface,
 };
 use rk_render::sky::{Sky, SkyTexture, HDR_PLAIN};
-use rk_unityfs::objects::{GameObject, Material, Mesh, MeshFilter, Renderer, Transform};
+use rk_unityfs::objects::{BlockFormat, Blocks, GameObject, Material, Mesh, MeshFilter, Renderer, Transform};
 use rk_unityfs::{class, PPtr};
 use rk_vfs::assets::{AssetFile, LoadedBundle, ObjRef};
 use rk_vfs::Game;
@@ -919,27 +919,15 @@ impl Builder<'_> {
     /// stored, with the file's own mip levels; the rest decoded.
     fn load_image(&self, r: &ObjRef) -> Result<MapImage> {
         let (tex, raw) = self.game.assets.texture_raw(r)?;
-        let block = match tex.format {
-            10 => Some(8),
-            12 => Some(16),
-            _ => None,
-        };
-        if let Some(block) = block.filter(|_| self.compressed && tex.width % 4 == 0 && tex.height % 4 == 0) {
-            let mut levels = Vec::new();
-            let mut at = 0usize;
-            for i in 0..tex.mip_count.max(1) {
-                let (w, h) = ((tex.width >> i).max(1), (tex.height >> i).max(1));
-                let len = (w.div_ceil(4) * h.div_ceil(4) * block) as usize;
-                let Some(level) = raw.get(at..at + len) else { break };
-                levels.push(level.to_vec());
-                at += len;
-            }
-            anyhow::ensure!(!levels.is_empty(), "texture {} holds no data", tex.name);
+        let blocks = tex
+            .blocks(&raw)
+            .filter(|b| self.compressed && b.format != BlockFormat::Bc7);
+        if let Some(Blocks { format, levels }) = blocks {
             return Ok(MapImage::Compressed {
                 name: tex.name,
                 width: tex.width,
                 height: tex.height,
-                bc3: block == 16,
+                bc3: format == BlockFormat::Bc3,
                 levels,
                 srgb: tex.color_space != 0,
                 repeat: tex.wrap_mode == 0,
@@ -954,6 +942,7 @@ impl Builder<'_> {
             srgb: tex.color_space != 0,
             repeat: tex.wrap_mode == 0,
             one_level: false,
+            blocks: None,
         })))
     }
 }
@@ -1048,6 +1037,7 @@ fn plain(name: &str, rgba: [u8; 4], srgb: bool) -> Arc<MapImage> {
         srgb,
         repeat: true,
         one_level: false,
+        blocks: None,
     })))
 }
 

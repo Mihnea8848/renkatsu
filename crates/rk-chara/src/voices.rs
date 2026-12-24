@@ -24,6 +24,7 @@
 //! game's text; a text it does not know keeps the game's words.
 
 use crate::animations::{sheet_rows, Rows};
+use crate::names::fnv1a64;
 use crate::sound_cues::{game_se_3d, ClipRef};
 use rk_audio::{Bus, Decoded, Engine, PlayParams, SourceId};
 use rk_unityfs::class;
@@ -75,29 +76,12 @@ impl VoiceLine {
 }
 
 /// Renkatsu's English names of the game's lines, by the hash of the
-/// game's text.
+/// game's text (`names::fnv1a64`).
 const ENGLISH: &str = include_str!("../data/voice_lines_en.tsv");
-
-/// The FNV-1a 64 hash of a text's UTF-8 bytes, which the English names
-/// are keyed by.
-pub fn fnv1a64(text: &str) -> u64 {
-    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    })
-}
 
 fn english_names() -> &'static HashMap<u64, &'static str> {
     static NAMES: OnceLock<HashMap<u64, &'static str>> = OnceLock::new();
-    NAMES.get_or_init(|| {
-        ENGLISH
-            .lines()
-            .filter(|l| !l.starts_with('#'))
-            .filter_map(|l| {
-                let (hash, name) = l.split_once('\t')?;
-                Some((u64::from_str_radix(hash.trim(), 16).ok()?, name.trim()))
-            })
-            .collect()
-    })
+    NAMES.get_or_init(|| crate::names::table(ENGLISH))
 }
 
 /// A line's game text in English; a text with no English stays as it is.

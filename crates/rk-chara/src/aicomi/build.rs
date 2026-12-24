@@ -549,7 +549,7 @@ fn accessory(
     super::bone_cloth::settle_lengths(scene, &game.assets, &inst);
     let item = crate::accessories::Accessory {
         slot,
-        name: row.get(key::NAME).unwrap_or_default().trim().to_string(),
+        name: crate::names::english(row.get(key::NAME).unwrap_or_default()).to_owned(),
         root: inst.root,
     };
     Some((parts, item))

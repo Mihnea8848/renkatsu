@@ -37,11 +37,8 @@ pub struct Looked {
 pub fn look_into(file: &Path, game: Result<Arc<Game>>, mods_dir: &Path) -> Result<Looked> {
     let (name, needed) = match rk_chara::import::Card::load(file) {
         Ok(card) => (card.name(), game.and_then(|game| card.mods(&game))),
-        Err(not_a_card) => match rk_card::CoordinateFile::load(file) {
-            Ok(outfit) => {
-                let card = rk_chara::coordinate_file::as_card(&outfit);
-                (outfit.name, game.map(|game| needed_mods::of_koikatsu(&game, &card)))
-            }
+        Err(not_a_card) => match rk_chara::import::Outfit::load(file) {
+            Ok(outfit) => (outfit.name().to_owned(), game.and_then(|game| outfit.mods(&game))),
             Err(rk_card::CardError::Marker(_)) => {
                 return Err(anyhow::Error::new(not_a_card).context("not a card that can be read"))
             }

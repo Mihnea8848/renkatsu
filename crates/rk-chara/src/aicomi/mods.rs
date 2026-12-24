@@ -19,16 +19,21 @@
 use super::lists::{Lists, Row};
 use crate::needed_mods::{self, Needed};
 use rayon::prelude::*;
-use rk_card::aicomi::AicomiCard;
+use rk_card::aicomi::{AicomiCard, AicomiCoordinate, AicomiOutfit};
 use rk_card::Value;
 use serde_json::Value as Json;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 /// `ModInfo.MIN_ID`: the first number given to an item of an archive.
 const FIRST_ID: i32 = 1_000_000_000;
+/// The garments as a card's names have them, in the order of `parts`.
+pub const CLOTHES: [&str; 8] = ["top", "bot", "bra", "shorts", "gloves", "panst", "socks", "shoes"];
+/// The plugin's file in a card's extension, and the one it wrote before
+/// version 4.
+const NAMES: [&str; 2] = ["SardineTail/mods.json", "Aicomi.SardineTail/modifications.json"];
 /// What a bundle field holds while the item's pictures are loose files.
 const NO_BUNDLE: &str = "sardinetail.unity3d";
 
@@ -421,6 +426,22 @@ impl ModItems {
         (card, swap.missing)
     }
 
+    /// The same for an outfit file, without what is missing.
+    pub fn resolve_outfit(&self, file: &AicomiOutfit) -> AicomiCoordinate {
+        self.swap_outfit(file).0
+    }
+
+    pub fn needed_by_outfit(&self, file: &AicomiOutfit) -> Needed {
+        self.files_of(self.swap_outfit(file).1.packages)
+    }
+
+    fn swap_outfit(&self, file: &AicomiOutfit) -> (AicomiCoordinate, Swap<'_>) {
+        let mut swap = Swap::new(self);
+        let mut coordinate = file.coordinate.clone();
+        swap.outfit(&mut coordinate, &outfit_names(file.extension.as_deref(), None));
+        (coordinate, swap)
+    }
+
     /// The archives the card's items come from.
     pub fn needed(&self, card: &AicomiCard) -> Needed {
         self.files_of(self.swap(card).1.packages)
@@ -438,11 +459,7 @@ impl ModItems {
     }
 
     fn swap<'a>(&self, card: &'a AicomiCard) -> (Cow<'a, AicomiCard>, Swap<'_>) {
-        let mut swap = Swap {
-            items: self,
-            missing: Vec::new(),
-            packages: BTreeSet::new(),
-        };
+        let mut swap = Swap::new(self);
         let names = card.extension.as_deref().and_then(card_names).unwrap_or(Json::Null);
         if names.is_null() && self.numbers.is_empty() {
             return (Cow::Borrowed(card), swap);
@@ -453,19 +470,56 @@ impl ModItems {
     }
 }
 
-/// The plugin's names in a card's extension: its own file, or the one it
-/// wrote before version 4.
+/// The names in a card's or an outfit file's extension.
 fn card_names(extension: &[u8]) -> Option<Json> {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(extension)).ok()?;
     let files: Vec<String> = zip.file_names().flatten().map(|n| n.into_owned()).collect();
-    ["SardineTail/mods.json", "Aicomi.SardineTail/modifications.json"]
-        .iter()
-        .find_map(|want| {
-            let name = files.iter().find(|f| f.replace('\\', "/") == *want)?;
-            let mut text = Vec::new();
-            zip.by_name(name).ok()?.read_to_end(&mut text).ok()?;
-            serde_json::from_slice(&text).ok()
-        })
+    NAMES.iter().find_map(|want| {
+        let name = files.iter().find(|f| f.replace('\\', "/") == *want)?;
+        let mut text = Vec::new();
+        zip.by_name(name).ok()?.read_to_end(&mut text).ok()?;
+        serde_json::from_slice(&text).ok()
+    })
+}
+
+/// One outfit's names among a card's. The older file has them by name.
+fn names_of_outfit(names: &Json, outfit: usize) -> &Json {
+    const OUTFITS: [&str; 4] = ["Formal", "Casual", "Swimsuit", "Fest"];
+    match &names["Coordinates"][outfit.to_string()] {
+        Json::Null => &names["Coordinates"][OUTFITS.get(outfit).copied().unwrap_or("")],
+        found => found,
+    }
+}
+
+/// The names of the outfit with that number in a card's extension, or the
+/// ones in an outfit file's.
+pub fn outfit_names(extension: Option<&[u8]>, outfit: Option<usize>) -> Json {
+    let names = extension.and_then(card_names).unwrap_or(Json::Null);
+    match outfit {
+        Some(n) => names_of_outfit(&names, n).clone(),
+        None => names,
+    }
+}
+
+/// Gives one of the card's outfits these names.
+pub fn set_outfit_names(card: &mut AicomiCard, outfit: usize, new: Json) {
+    let old = card.extension.as_deref().and_then(card_names).unwrap_or(Json::Null);
+    let mut names = old.clone();
+    names["Coordinates"] = (0..card.coordinates.len())
+        .map(|n| (n.to_string(), names_of_outfit(&old, n).clone()))
+        .collect();
+    names["Coordinates"][outfit.to_string()] = new;
+    card.extension = Some(packed_names(&names));
+}
+
+/// An extension with these names.
+pub fn packed_names(names: &Json) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let written = zip
+        .start_file(NAMES[0], zip::write::SimpleFileOptions::default())
+        .and_then(|()| Ok(zip.write_all(names.to_string().as_bytes())?))
+        .and_then(|()| zip.finish());
+    written.expect("a zip in memory is written").into_inner()
 }
 
 fn field<'a>(v: &'a mut Value, key: &str) -> Option<&'a mut Value> {
@@ -491,7 +545,15 @@ struct Swap<'a> {
     packages: BTreeSet<String>,
 }
 
-impl Swap<'_> {
+impl<'a> Swap<'a> {
+    fn new(items: &'a ModItems) -> Self {
+        Self {
+            items,
+            missing: Vec::new(),
+            packages: BTreeSet::new(),
+        }
+    }
+
     /// Replaces the number under `key`.
     fn put(&mut self, v: &mut Value, key: &str, category: i32, named: &Json) {
         let Some(slot) = field(v, key) else { return };
@@ -546,19 +608,12 @@ impl Swap<'_> {
                 self.put(light, "id", 410, &names["Highlights"][n.to_string()]);
             }
         }
-        const OUTFITS: [&str; 4] = ["Formal", "Casual", "Swimsuit", "Fest"];
         for (i, outfit) in card.coordinates.iter_mut().enumerate() {
-            // The older file has the outfits by name.
-            let names = match &names["Coordinates"][i.to_string()] {
-                Json::Null => &names["Coordinates"][OUTFITS.get(i).copied().unwrap_or("")],
-                found => found,
-            };
-            self.outfit(outfit, names);
+            self.outfit(outfit, names_of_outfit(names, i));
         }
     }
 
-    fn outfit(&mut self, outfit: &mut rk_card::aicomi::AicomiCoordinate, names: &Json) {
-        const CLOTHES: [&str; 8] = ["top", "bot", "bra", "shorts", "gloves", "panst", "socks", "shoes"];
+    fn outfit(&mut self, outfit: &mut AicomiCoordinate, names: &Json) {
         const HAIR: [&str; 4] = ["back", "front", "side", "option"];
         for (slot, part) in members(&mut outfit.clothes, "parts").take(CLOTHES.len()) {
             let names = &names["Clothes"][CLOTHES[slot]];
@@ -714,11 +769,7 @@ mod tests {
         std::fs::write(&file, b"four").unwrap();
         let (mut items, _) = read(ribbon());
         items.packages.get_mut("my-ribbons").unwrap().file = file.clone();
-        let mut swap = Swap {
-            items: &items,
-            missing: Vec::new(),
-            packages: BTreeSet::new(),
-        };
+        let mut swap = Swap::new(&items);
         let named = |package: &str| serde_json::json!({"PkgId": package, "ModId": "x", "PkgVersion": "1.0"});
         let mut part = Value::Map(vec![("id".into(), 5.into())]);
         for names in [named("my-ribbons"), named("gone"), Json::Null] {

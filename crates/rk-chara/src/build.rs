@@ -485,6 +485,7 @@ pub(crate) fn filter_table(game: &Game, bundle: &str, name: &str) -> Option<Arc<
         srgb: false,
         repeat: false,
         one_level: false,
+        blocks: None,
     }))
 }
 
@@ -2920,7 +2921,7 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
                 accessory_nodes.insert(i, b.scene.name_map(inst.root));
                 worn.push(crate::accessories::Accessory {
                     slot: i,
-                    name: item.name().trim().to_string(),
+                    name: crate::names::english(item.name()).to_owned(),
                     root: inst.root,
                 });
                 b.physics_source(&inst, true, false, !acc.no_shake, crate::physics::Belongs::Accessory);
@@ -3601,6 +3602,7 @@ mod tests {
             srgb: false,
             repeat: true,
             one_level: false,
+            blocks: None,
         });
         let mut m = crate::scene::MaterialInst::default();
         m.tex_st.insert("_NormalMapDetail".into(), [2.0, 3.0, 0.5, 0.25]);

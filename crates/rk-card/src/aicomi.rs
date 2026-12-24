@@ -19,6 +19,8 @@ use std::path::Path;
 
 /// The mark AiComi writes after the product number.
 pub const MARK: &str = "【ACChara】";
+/// The same in its outfit files.
+pub const OUTFIT_MARK: &str = "【ACClothes】";
 
 /// One outfit (`HumanDataCoordinate`).
 #[derive(Debug, Clone)]
@@ -63,10 +65,19 @@ pub struct AicomiCard {
 
 /// True when the bytes are an AiComi card (with or without its picture).
 pub fn is_aicomi(file: &[u8]) -> bool {
+    has_mark(file, MARK)
+}
+
+/// True when the bytes are an AiComi outfit file.
+pub fn is_aicomi_outfit(file: &[u8]) -> bool {
+    has_mark(file, OUTFIT_MARK)
+}
+
+fn has_mark(file: &[u8], mark: &str) -> bool {
     let start = png_len(file).unwrap_or(0);
     let after = &file[start.min(file.len())..];
     let head = &after[..after.len().min(64)];
-    head.windows(MARK.len()).any(|w| w == MARK.as_bytes())
+    head.windows(mark.len()).any(|w| w == mark.as_bytes())
 }
 
 /// The contents of the first chunk of that kind in a PNG.
@@ -100,6 +111,59 @@ fn parts(bytes: &[u8], block: &'static str) -> Result<Vec<Value>> {
         out.push(value(r.len_bytes(block)?, block)?);
     }
     Ok(out)
+}
+
+impl AicomiCoordinate {
+    fn parse(bytes: &[u8]) -> Result<Self> {
+        let mut p = parts(bytes, "Coordinate")?.into_iter();
+        let mut next = || p.next().unwrap_or(Value::Nil);
+        Ok(Self {
+            clothes: next(),
+            accessory: next(),
+            face_makeup: next(),
+            hair: next(),
+            body_makeup: next(),
+        })
+    }
+}
+
+/// An outfit file (`HumanDataCoordinate.SaveFile`): the product number, the
+/// mark, a version, the sex, a name and the outfit.
+#[derive(Debug, Clone)]
+pub struct AicomiOutfit {
+    pub name: String,
+    pub coordinate: AicomiCoordinate,
+    /// As `AicomiCard::extension`.
+    pub extension: Option<Vec<u8>>,
+}
+
+impl AicomiOutfit {
+    /// The outfit's name, read without the rest.
+    pub fn name_in(file: &[u8]) -> Result<String> {
+        Self::head(&mut Reader::new(&file[png_len(file).unwrap_or(0)..]))
+    }
+
+    /// Everything up to the name, which it returns.
+    fn head(r: &mut Reader) -> Result<String> {
+        r.i32("product number")?;
+        let mark = r.string("marker")?;
+        if mark != OUTFIT_MARK {
+            return Err(CardError::Marker(mark));
+        }
+        r.string("version")?;
+        r.u8("sex")?;
+        r.string("name")
+    }
+
+    pub fn parse(file: &[u8]) -> Result<Self> {
+        let image_len = png_len(file).unwrap_or(0);
+        let mut r = Reader::new(&file[image_len..]);
+        Ok(Self {
+            name: Self::head(&mut r)?,
+            coordinate: AicomiCoordinate::parse(r.len_bytes("coordinate")?)?,
+            extension: png_chunk(&file[..image_len], b"fsBN").map(<[u8]>::to_vec),
+        })
+    }
 }
 
 impl AicomiCard {
@@ -160,15 +224,7 @@ impl AicomiCard {
                 Value::Binary(b) => b.as_slice(),
                 _ => return Err(CardError::Eof("Coordinate")),
             };
-            let mut p = parts(bytes, "Coordinate")?.into_iter();
-            let mut next = || p.next().unwrap_or(Value::Nil);
-            coordinates.push(AicomiCoordinate {
-                clothes: next(),
-                accessory: next(),
-                face_makeup: next(),
-                hair: next(),
-                body_makeup: next(),
-            });
+            coordinates.push(AicomiCoordinate::parse(bytes)?);
         }
         const READ: [&str; 6] = ["Custom", "Coordinate", "Parameter", "Status", "Graphic", "About"];
         let other = blocks
@@ -376,6 +432,39 @@ mod tests {
         assert_eq!(c.ramp_id(), Some(2));
         assert_eq!(c.shadow_depth(), Some(0.5));
         assert_eq!(c.worn_outfit(), 0);
+    }
+
+    #[test]
+    fn an_outfit_file_is_read() {
+        let mut file = 200i32.to_le_bytes().to_vec();
+        let text = |t: &str, file: &mut Vec<u8>| {
+            file.push(t.len() as u8);
+            file.extend_from_slice(t.as_bytes());
+        };
+        text(OUTFIT_MARK, &mut file);
+        text("0.0.0", &mut file);
+        file.push(1);
+        text("Rain", &mut file);
+        let part = mp(&map(vec![("id", 7.into())]));
+        let parts: Vec<u8> = (0..5)
+            .flat_map(|_| {
+                (part.len() as i32)
+                    .to_le_bytes()
+                    .into_iter()
+                    .chain(part.iter().copied())
+            })
+            .collect();
+        file.extend_from_slice(&(parts.len() as i32).to_le_bytes());
+        file.extend_from_slice(&parts);
+        assert!(is_aicomi_outfit(&file) && !is_aicomi(&file));
+        let outfit = AicomiOutfit::parse(&file).unwrap();
+        assert_eq!(outfit.name, "Rain");
+        assert_eq!(AicomiOutfit::name_in(&file).unwrap(), "Rain");
+        assert_eq!(
+            map_get(&outfit.coordinate.body_makeup, "id").and_then(Value::as_i64),
+            Some(7)
+        );
+        assert!(matches!(AicomiOutfit::parse(&card_bytes()), Err(CardError::Marker(_))));
     }
 
     #[test]

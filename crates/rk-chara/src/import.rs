@@ -13,13 +13,16 @@
 use crate::coordinate_file::{self, Parts};
 use crate::needed_mods::{self, Needed};
 use crate::profile::Profile;
-use crate::{aicomi, body_only, more_outfits, BuildOptions, Character};
+use crate::{aicomi, body_only, more_outfits, names, BuildOptions, Character};
 use anyhow::{Context, Result};
 use rk_card::aicomi::AicomiCard;
-use rk_card::CoordinateFile;
 use rk_vfs::Game;
+use std::any::Any;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+mod outfit;
+pub use outfit::Outfit;
 
 /// How a character is built from a card.
 #[derive(Debug, Clone, Default)]
@@ -51,7 +54,7 @@ pub fn outfit_name(index: usize, names: &BTreeMap<usize, String>) -> String {
 }
 
 /// What a game's cards have to answer.
-trait Importer: Send + Sync {
+trait Importer: Any + Send + Sync {
     fn name(&self) -> String;
     fn male(&self) -> bool;
     fn outfits(&self) -> usize;
@@ -65,10 +68,11 @@ trait Importer: Send + Sync {
     fn profile(&self) -> Profile;
     /// The mods the card needs.
     fn mods(&self, game: &Game) -> Result<Needed>;
-    /// Dresses the card in another card's outfits and in outfit files.
-    fn wear(&mut self, _game: &Game, _outfits_from: Option<&Path>, _files: &[Wear]) -> Result<()> {
-        Ok(())
-    }
+    /// Dresses the card in another card's outfits; false when those are cut
+    /// for another body.
+    fn wear_outfits_of(&mut self, other: &dyn Any) -> bool;
+    /// The same with the parts of an outfit file that `wear` asks for.
+    fn put_on(&mut self, game: &Game, file: &dyn Any, wear: &Wear) -> bool;
     fn build(&self, game: &Game, options: &Options) -> Result<Character>;
 }
 
@@ -100,7 +104,12 @@ impl Card {
 
     /// The character's name, which may be empty.
     pub fn name(&self) -> String {
-        self.0.name()
+        names::english(&self.0.name()).to_owned()
+    }
+
+    /// The character's name in a card file, read without the rest.
+    pub fn name_of(path: &Path) -> rk_card::Result<String> {
+        rk_card::Card::name_of(path).map(|name| names::english(&name).to_owned())
     }
 
     pub fn male(&self) -> bool {
@@ -114,7 +123,11 @@ impl Card {
 
     /// What the outfits are called, by number.
     pub fn outfit_names(&self) -> BTreeMap<usize, String> {
-        self.0.outfit_names()
+        let mut called = self.0.outfit_names();
+        for name in called.values_mut() {
+            *name = names::english(name).to_owned();
+        }
+        called
     }
 
     /// The picture of the face, for a card saved without its own.
@@ -124,7 +137,13 @@ impl Card {
 
     /// Who the character is, in the lists every character shares.
     pub fn profile(&self) -> Profile {
-        self.0.profile()
+        let mut profile = self.0.profile();
+        if let Some((last, first)) = names::known(&self.0.name()).and_then(|n| n.split_once(' ')) {
+            profile.last_name = last.to_owned();
+            profile.first_name = first.to_owned();
+        }
+        profile.nickname = names::english(&profile.nickname).to_owned();
+        profile
     }
 
     /// The mods the card needs: the ones installed or in the project `game`
@@ -134,8 +153,23 @@ impl Card {
     }
 
     /// Dresses the card in another card's outfits and in outfit files.
-    pub fn wear(&mut self, game: &Game, outfits_from: Option<&Path>, files: &[Wear]) -> Result<()> {
-        self.0.wear(game, outfits_from, files)
+    /// Returns what to say about the ones that are cut for another body and
+    /// stay off.
+    pub fn wear(&mut self, game: &Game, outfits_from: Option<&Path>, files: &[Wear]) -> Result<Vec<String>> {
+        let mut unfit = Vec::new();
+        if let Some(path) = outfits_from {
+            let other = Card::load(path).with_context(|| format!("loading {}", path.display()))?;
+            if !self.0.wear_outfits_of(&*other.0) {
+                unfit.push(format!("the outfits of {} do not fit this body", other.name()));
+            }
+        }
+        for wear in files {
+            let file = Outfit::load(&wear.file).with_context(|| format!("loading {}", wear.file.display()))?;
+            if !self.0.put_on(game, &*file.0, wear) {
+                unfit.push(format!("the outfit {} does not fit this body", file.name()));
+            }
+        }
+        Ok(unfit)
     }
 
     /// Builds the character. `game` is the content of the project, whose
@@ -179,31 +213,25 @@ impl Importer for rk_card::Card {
         Ok(needed_mods::of_koikatsu(game, self))
     }
 
-    fn wear(&mut self, game: &Game, outfits_from: Option<&Path>, files: &[Wear]) -> Result<()> {
-        if let Some(path) = outfits_from {
-            let outfits = rk_card::Card::load(path).with_context(|| format!("loading {}", path.display()))?;
-            *self = body_only::body_only(self, &outfits);
-        }
-        if files.is_empty() {
-            return Ok(());
-        }
-        let read = files
-            .iter()
-            .map(|f| CoordinateFile::load(&f.file).with_context(|| format!("loading {}", f.file.display())))
-            .collect::<Result<Vec<_>>>()?;
-        let loads: Vec<coordinate_file::Load> = files
-            .iter()
-            .zip(&read)
-            .map(|(f, file)| coordinate_file::Load {
-                file,
-                outfit: f.outfit,
-                parts: f.parts.clone(),
-            })
-            .collect();
-        coordinate_file::apply(self, &loads, &mut |card, outfit, slot| {
+    fn wear_outfits_of(&mut self, other: &dyn Any) -> bool {
+        let Some(other) = other.downcast_ref() else {
+            return false;
+        };
+        *self = body_only::body_only(self, other);
+        true
+    }
+
+    fn put_on(&mut self, game: &Game, file: &dyn Any, wear: &Wear) -> bool {
+        let Some(file) = file.downcast_ref() else { return false };
+        let load = coordinate_file::Load {
+            file,
+            outfit: wear.outfit,
+            parts: wear.parts.clone(),
+        };
+        coordinate_file::apply(self, &[load], &mut |card, outfit, slot| {
             coordinate_file::is_hair_accessory(game, card, outfit, slot)
         });
-        Ok(())
+        true
     }
 
     fn build(&self, game: &Game, options: &Options) -> Result<Character> {
@@ -250,6 +278,19 @@ impl Importer for AicomiCard {
 
     fn mods(&self, game: &Game) -> Result<Needed> {
         Ok(aicomi::shared_with(&game.assets.index.archives)?.mods.needed(self))
+    }
+
+    fn wear_outfits_of(&mut self, other: &dyn Any) -> bool {
+        let other = other
+            .downcast_ref()
+            .map(|other| aicomi::outfit::wear_outfits_of(self, other));
+        other.is_some()
+    }
+
+    fn put_on(&mut self, _game: &Game, file: &dyn Any, wear: &Wear) -> bool {
+        let file = file.downcast_ref();
+        file.map(|file| aicomi::outfit::put_on(self, file, wear.outfit, &wear.parts))
+            .is_some()
     }
 
     fn build(&self, game: &Game, options: &Options) -> Result<Character> {
@@ -300,6 +341,33 @@ mod tests {
         }
     }
 
+    /// What is cut for another body stays off and is named; skipped where a
+    /// game is missing.
+    #[test]
+    fn an_outfit_for_another_body_stays_off() {
+        let (Ok(config), Ok(install)) = (rk_core::Config::load(), aicomi::shared()) else {
+            return;
+        };
+        let koikatsu = config.game_dir.join("UserData/chara/female/Simple.png");
+        let file = install.dir.join("DefaultData/0/coordinate/female/AC_CDF_001.png");
+        let aicomis = install.dir.join("DefaultData/0/chara/female/AC_F_000.png");
+        if ![&koikatsu, &file, &aicomis].iter().all(|f| f.is_file()) {
+            return;
+        }
+        let game = Game::of_bundles(&[]);
+        let wear = Wear {
+            file,
+            outfit: 1,
+            parts: Parts::whole(),
+        };
+        let mut card = Card::load(&koikatsu).unwrap();
+        let unfit = card.wear(&game, Some(&aicomis), std::slice::from_ref(&wear)).unwrap();
+        assert_eq!(unfit.len(), 2, "{unfit:?}");
+        let mut card = Card::load(&aicomis).unwrap();
+        let unfit = card.wear(&game, Some(&koikatsu), &[wear]).unwrap();
+        assert_eq!(unfit.len(), 1, "{unfit:?}");
+    }
+
     /// A card takes another card's outfits and keeps its own body; skipped
     /// without the game's cards.
     #[test]
@@ -314,8 +382,7 @@ mod tests {
         ) else {
             return;
         };
-        let game = Game::of_bundles(&[]);
-        Importer::wear(&mut worn, &game, Some(&outfits), &[]).unwrap();
+        assert!(worn.wear_outfits_of(&other));
         let text = |v: &dyn std::fmt::Debug| format!("{v:?}");
         assert_eq!(text(&worn.face), text(&own.face));
         assert_eq!(worn.coordinates.len(), other.coordinates.len());

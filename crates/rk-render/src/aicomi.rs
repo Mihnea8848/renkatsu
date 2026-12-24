@@ -637,6 +637,7 @@ mod tests {
                     srgb: false,
                     repeat: true,
                     one_level: false,
+                    blocks: None,
                 }),
                 scale: [1.0; 2],
                 offset: [0.0; 2],

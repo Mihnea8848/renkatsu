@@ -7,6 +7,7 @@
 //! Math follows the stored data: left-handed, Y up, metres.
 
 use glam::{Mat4, Quat, Vec3, Vec4};
+pub use rk_unityfs::objects::{BlockFormat, Blocks};
 use rk_unityfs::objects::{Mesh, ShaderPass, ShaderProp, ShaderPropKind};
 use rk_vfs::ObjRef;
 use std::borrow::Cow;
@@ -75,6 +76,9 @@ pub struct Image {
     /// True when the game's file stores no smaller levels, so the picture
     /// stays sharp from afar. Only AiComi's materials follow it so far.
     pub one_level: bool,
+    /// The same picture as the game's file stores it, where graphics cards
+    /// can draw from that.
+    pub blocks: Option<Blocks>,
 }
 
 impl Image {
@@ -90,6 +94,7 @@ impl Image {
             srgb: true,
             repeat: true,
             one_level: false,
+            blocks: None,
         }
     }
 }

@@ -26,6 +26,12 @@ The window that imports characters lists AiComi's cards and its default characte
 
 The mods an AiComi card uses (`.stp` files) are copied into the project with the card, as zipmods are for Koikatsu ones. The import names them with their size and asks first, and the project then opens the same on a computer without AiComi.
 
+AiComi's outfit files can be imported and put on, whole or piece by piece, and their mods come along. They hold a hairstyle and makeup too; the character keeps its own unless Hair or Makeup is ticked in the outfit's menu. An outfit made for another body stays off, and the character's warnings say which one it was.
+
+### Everything in English
+
+The accessories, outfits and built-in characters of both games now have English names, wherever they are listed. So do the last voice lines that were still in Japanese. Names given by a mod or by a card's author stay as they were written.
+
 ### One profile for every character
 
 Every character's Profile page is the same, whatever card it came from and for men as for women. Personalities, clubs, traits and likes are one list each, with 14 personalities, 4 clubs, 7 traits and 11 likes new from AiComi's cards. Traits and likes are check boxes that show what the character has; Show all unfolds the whole list in place, with a field for a custom one. Anything can be left empty. A character speaks with the voice of its personality until you choose another; the new personalities have no voice of their own yet. Scenes you saved before open as they were.
@@ -49,6 +55,10 @@ Double-click the name at the top of Properties to rename the selected object, of
 ### Characters load faster
 
 Textures are unpacked and shaders prepared on several processor cores at once. The first time a character appears after an install, its shaders are prepared while the window stays usable, and changing the rendering pipeline keeps the picture as it was until the new shaders are ready. An AiComi character that kept the window frozen for about 40 seconds that first time now takes about 9 seconds in the background, and later loads take about a third of the time.
+
+### Less graphics memory
+
+Pictures stay compressed on the graphics card as the games store them, characters in a scene share the ones they have in common, and loading no longer needs twice the room. Five AiComi characters now take about 1.9 GB, as much as a single one used to need while loading. Maps are kept compressed as well.
 
 ### Smaller downloads
 
