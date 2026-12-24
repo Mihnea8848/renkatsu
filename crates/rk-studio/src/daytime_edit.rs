@@ -347,10 +347,6 @@ mod tests {
 
     /// Clicks into a field of the settings page of times and types there.
     fn typed_on_the_page(ctx: &egui::Context, st: &mut State, at: egui::Pos2, text: &str) {
-        let k = crate::state::Look {
-            t: crate::theme::THEME,
-            d: crate::design::Design::D.spec(),
-        };
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,
@@ -380,14 +376,76 @@ mod tests {
             vec![],
         ];
         for events in frames {
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
-                events,
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(input, |ui| crate::project_settings::show(ui.ctx(), &k, st));
-            out.textures_delta.clear();
+            frame(ctx, st, events, crate::project_settings::show);
         }
+    }
+
+    type Window = fn(&egui::Context, &crate::state::Look, &mut State);
+
+    fn frame(ctx: &egui::Context, st: &mut State, events: Vec<egui::Event>, show: Window) {
+        let k = crate::state::Look {
+            t: crate::theme::THEME,
+            d: crate::design::Design::D.spec(),
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| show(ui.ctx(), &k, st));
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_value_is_taken_out_in_the_window_of_a_mark() {
+        use crate::daytime_graph::{show, toggle};
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        let mut st = state("graph");
+        let map = st.doc.add(
+            "Map",
+            crate::scene::Content::map(Default::default(), Default::default()),
+        );
+        st.doc.selected = Some(map);
+        st.doc.times.chosen = Some("Dusk".to_owned());
+        st.read_daytimes();
+        let panel = egui::Rect::from_min_size(egui::pos2(448.0, 0.0), egui::vec2(400.0, 900.0));
+        let row = "Light intensity";
+        toggle(&mut st, map, row, panel, 114.0);
+        for _ in 0..3 {
+            frame(&ctx, &mut st, vec![], show);
+        }
+        let set = |st: &State| st.doc.value_at("Dusk", map, row).unwrap().set;
+        assert_eq!(set(&st), [true, true]);
+        let at = egui::pos2(100.0 + 340.0 - 15.0, 100.0 + 28.0 + 24.0 + 112.0 + 18.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(at)],
+            vec![button(true)],
+            vec![button(false)],
+        ] {
+            frame(&ctx, &mut st, events, show);
+        }
+        assert_eq!(set(&st), [true, false]);
+        assert!(st.daytime_graph.is_some());
+        toggle(&mut st, map, row, panel, 114.0);
+        assert!(st.daytime_graph.is_none(), "the mark shuts it again");
+        toggle(&mut st, map, row, panel, 114.0);
+        let left = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&ctx, &mut st, vec![left], show);
+        assert!(st.daytime_graph.is_none());
+        done(st);
     }
 
     #[test]

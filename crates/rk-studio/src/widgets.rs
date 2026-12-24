@@ -148,6 +148,19 @@ pub fn elided_text(p: &Painter, pos: Pos2, text: &str, font: FontId, color: Colo
     rect
 }
 
+/// A small button around `at` that takes a value out of a list. Returns
+/// whether it was clicked.
+pub fn take_out(ui: &mut Ui, k: &Look, id: Id, at: Pos2) -> bool {
+    let button = Rect::from_center_size(at, Vec2::splat(18.0));
+    let resp = ui.interact(button, id, Sense::click()).on_hover_text("Remove");
+    if resp.hovered() {
+        ui.painter().rect_filled(button, k.radius(), k.t.control);
+    }
+    let color = if resp.hovered() { k.t.text_bright } else { k.t.text_dim };
+    glyph(ui.painter(), k, at, icon::X, 12.0, color);
+    resp.clicked()
+}
+
 /// A horizontal line one pixel thick.
 pub fn hair_h(p: &Painter, left: f32, right: f32, y: f32, color: Color32) {
     p.rect_filled(

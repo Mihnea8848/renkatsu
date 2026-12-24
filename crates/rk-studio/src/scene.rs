@@ -1389,7 +1389,25 @@ pub enum Effect {
     },
 }
 
+/// The colour a new fog has.
+pub const FOG_COLOUR: [f32; 3] = [137.0 / 255.0, 193.0 / 255.0, 221.0 / 255.0];
+
 impl Effect {
+    /// The least and the most that the number of a row in Properties can
+    /// be.
+    pub fn range(&self, row: &str) -> (f32, f32) {
+        match (self, row) {
+            (Effect::Bloom { .. }, "Intensity" | "Spread") => (0.0, 4.0),
+            (Effect::AmbientOcclusion { .. }, "Intensity") => (0.0, 4.0),
+            (Effect::AmbientOcclusion { .. }, _) => (0.0, 2.0),
+            (Effect::DepthOfField { .. }, "Sharp range") => (0.0, 2.0),
+            (Effect::Fog { .. }, "Height" | "Start distance") => (0.0, 50.0),
+            (Effect::Fog { .. }, "Mist height") => (0.05, 10.0),
+            (Effect::Fog { .. }, _) => (0.5, 1000.0),
+            _ => (0.0, 1.0),
+        }
+    }
+
     /// Every effect with the values a new one starts with: the
     /// renderer's for the four a scene has always had.
     pub fn all() -> [Effect; 7] {
@@ -1417,7 +1435,7 @@ impl Effect {
                 blur: vignette.blur,
             },
             Effect::Fog {
-                color: Some([137.0 / 255.0, 193.0 / 255.0, 221.0 / 255.0]),
+                color: Some(FOG_COLOUR),
                 height: fog_height(),
                 start_distance: 0.0,
                 visibility: None,

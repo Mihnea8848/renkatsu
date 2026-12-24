@@ -20,6 +20,7 @@ mod content;
 mod content_panel;
 mod cues;
 mod daytime_edit;
+mod daytime_graph;
 mod daytime_menu;
 mod daytime_page;
 mod daytimes;
@@ -1471,6 +1472,7 @@ impl eframe::App for Studio {
             self.editor(ui, &k);
         }
 
+        daytime_graph::show(ctx, &k, &mut self.state);
         preferences::show(ctx, &k, &mut self.state);
         project_settings::show(ctx, &k, &mut self.state);
         templates::show_window(ctx, &k, &mut self.state);
@@ -1747,7 +1749,7 @@ impl Studio {
                     return;
                 }
                 if let Some(clock) = self.state.story.poll(&self.state.project, ui.ctx()) {
-                    self.state.daytimes.clock = clock;
+                    self.state.daytimes.set_clock(clock, &mut self.state.doc.times);
                 }
                 if panels::settle_story(&mut self.dock, &mut self.state.story) {
                     self.state.say("Story stays with the viewport");

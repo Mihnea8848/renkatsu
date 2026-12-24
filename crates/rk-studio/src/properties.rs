@@ -8,6 +8,7 @@
 //! left out; one that waits, for the character to be built or for a later
 //! feature, is shown greyed and says what it waits for.
 
+use crate::daytime_graph;
 use crate::daytime_menu;
 use crate::daytimes;
 use crate::kinds::Kind;
@@ -32,7 +33,7 @@ const RENKATSU_PAGE: &str = "Renkatsu";
 
 /// How far a number moves per point of drag: positions and scales, then
 /// angles in degrees.
-const FINE: f32 = 0.005;
+pub(crate) const FINE: f32 = 0.005;
 const ANGLE: f32 = 0.5;
 
 pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
@@ -1350,6 +1351,10 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         ui.data_mut(|d| d.remove_temp::<Arc<DaytimeMarks>>(Id::new(DAYTIME_MARKS)));
         no_matches(ui, k);
     });
+    let clicked = ui.data_mut(|d| d.remove_temp::<(&'static str, f32)>(Id::new(MARK_CLICKED)));
+    if let Some((row, y)) = clicked {
+        daytime_graph::toggle(st, before.id, row, ui.max_rect(), y);
+    }
     // A section asked for that this object does not have: nothing to open.
     st.show_section = None;
     if let Content::Character { profile, .. } = &mut object.content {
@@ -4440,9 +4445,11 @@ pub(crate) fn row(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, add: imp
 
 /// The values of an effect.
 pub(crate) fn effect_rows(ui: &mut Ui, k: &Look, id: Id, effect: &mut Effect) {
-    // A value with a range: the design's slider, or the
-    // plain number where the range is too long for one.
-    let number = |ui: &mut Ui, name: &str, value: &mut f32, lo: f32, hi: f32| {
+    let ranges = effect.clone();
+    // The design's slider, or the plain number where the range is too long
+    // for one.
+    let number = |ui: &mut Ui, name: &str, value: &mut f32| {
+        let (lo, hi) = ranges.range(name);
         row(ui, k, name, None, |ui, rect| {
             if hi - lo > 100.0 {
                 widgets::number(ui, k, rect, id.with(name), value, Marker::None, true, FINE);
@@ -4461,24 +4468,24 @@ pub(crate) fn effect_rows(ui: &mut Ui, k: &Look, id: Id, effect: &mut Effect) {
                 widgets::combo(ui, k, rect, id.with("filter"), &mut chosen, &names);
                 *filter = chosen.checked_sub(1);
             });
-            number(ui, "Blend", blend, 0.0, 1.0);
+            number(ui, "Blend", blend);
         }
         Effect::Bloom {
             intensity,
             threshold,
             spread,
         } => {
-            number(ui, "Intensity", intensity, 0.0, 4.0);
-            number(ui, "Threshold", threshold, 0.0, 1.0);
-            number(ui, "Spread", spread, 0.0, 4.0);
+            number(ui, "Intensity", intensity);
+            number(ui, "Threshold", threshold);
+            number(ui, "Spread", spread);
         }
         Effect::AmbientOcclusion { intensity, radius } => {
-            number(ui, "Intensity", intensity, 0.0, 4.0);
-            number(ui, "Radius", radius, 0.0, 2.0);
+            number(ui, "Intensity", intensity);
+            number(ui, "Radius", radius);
         }
         Effect::Vignette { intensity, blur } => {
-            number(ui, "Intensity", intensity, 0.0, 1.0);
-            number(ui, "Blur", blur, 0.0, 1.0);
+            number(ui, "Intensity", intensity);
+            number(ui, "Blur", blur);
         }
         Effect::Fog {
             color,
@@ -4514,22 +4521,14 @@ pub(crate) fn effect_rows(ui: &mut Ui, k: &Look, id: Id, effect: &mut Effect) {
                     }
                 }
             });
-            own_colour(
-                ui,
-                k,
-                id,
-                "Map's own",
-                "Colour",
-                color,
-                [137.0 / 255.0, 193.0 / 255.0, 221.0 / 255.0],
-            );
+            own_colour(ui, k, id, "Map's own", "Colour", color, crate::scene::FOG_COLOUR);
             if visibility.is_none() && mist.is_none() {
                 // CharaStudio's fog.
-                number(ui, "Height", height, 0.0, 50.0);
-                number(ui, "Start distance", start_distance, 0.0, 50.0);
+                number(ui, "Height", height);
+                number(ui, "Start distance", start_distance);
             } else {
                 let mut see = visibility.unwrap_or(1000.0);
-                number(ui, "Visibility", &mut see, 0.5, 1000.0);
+                number(ui, "Visibility", &mut see);
                 *visibility = Some(see);
                 row(ui, k, "Ground mist", None, |ui, rect| {
                     let mut on = mist.is_some();
@@ -4541,15 +4540,15 @@ pub(crate) fn effect_rows(ui: &mut Ui, k: &Look, id: Id, effect: &mut Effect) {
                     };
                 });
                 if let Some(m) = mist {
-                    number(ui, "Mist height", height, 0.05, 10.0);
-                    number(ui, "Mist visibility", m, 0.5, 1000.0);
+                    number(ui, "Mist height", height);
+                    number(ui, "Mist visibility", m);
                 }
             }
         }
         Effect::DepthOfField { focal_size, aperture } => {
             // CharaStudio's focal size and aperture.
-            number(ui, "Sharp range", focal_size, 0.0, 2.0);
-            number(ui, "Blur", aperture, 0.0, 1.0);
+            number(ui, "Sharp range", focal_size);
+            number(ui, "Blur", aperture);
         }
         Effect::SunShafts { threshold, color } => {
             // CharaStudio's threshold and colour.
@@ -4640,21 +4639,6 @@ pub(crate) fn listed(ui: &mut Ui, rows: Vec<&'static str>, add: impl FnOnce(&mut
     })
 }
 
-fn take_out(ui: &mut Ui, k: &Look, name: &str, at: Pos2) {
-    let button = Rect::from_center_size(at, Vec2::splat(18.0));
-    let resp = ui
-        .interact(button, ui.id().with(("take out", name)), Sense::click())
-        .on_hover_text("Remove");
-    if resp.hovered() {
-        ui.painter().rect_filled(button, k.radius(), k.t.control);
-    }
-    let color = if resp.hovered() { k.t.text_bright } else { k.t.text_dim };
-    glyph(ui.painter(), k, at, icon::X, 12.0, color);
-    if resp.clicked() {
-        ui.data_mut(|d| d.insert_temp(Id::new(TAKEN), name.to_owned()));
-    }
-}
-
 /// The rows of the open page whose values the time of day changes.
 #[derive(Default)]
 struct DaytimeMarks {
@@ -4664,6 +4648,7 @@ struct DaytimeMarks {
 }
 
 const DAYTIME_MARKS: &str = "property daytime marks";
+const MARK_CLICKED: &str = "property daytime mark clicked";
 /// How far before a row's value the middle of its mark stands.
 const MARK: f32 = 14.0;
 
@@ -4672,20 +4657,24 @@ const MARK: f32 = 14.0;
 fn daytime_mark(ui: &mut Ui, k: &Look, name: &str, at: Pos2) -> bool {
     let marks = ui.data(|d| d.get_temp::<Arc<DaytimeMarks>>(Id::new(DAYTIME_MARKS)));
     let Some(marks) = marks else { return false };
-    let Some((_, set)) = marks.set.iter().find(|(row, _)| *row == name) else {
+    let Some((row, set)) = marks.set.iter().find(|(row, _)| *row == name) else {
         return false;
     };
     let (sign, color, place) = match set {
         daytimes::Set::Everywhere => (daytime_menu::SIGN, daytime_menu::COLOUR, "all scenes"),
         daytimes::Set::Here => (daytime_menu::OWN, k.t.select_bright, marks.scene.as_str()),
     };
+    let button = Rect::from_center_size(at, Vec2::splat(18.0));
+    let resp = ui
+        .interact(button, ui.id().with(("daytime mark", name)), Sense::click())
+        .on_hover_text(format!("Set by {} in {place}", marks.time));
+    if resp.hovered() {
+        ui.painter().rect_filled(button, k.radius(), k.t.control);
+    }
     glyph(ui.painter(), k, at, sign, 14.0, color);
-    ui.interact(
-        Rect::from_center_size(at, Vec2::splat(18.0)),
-        ui.id().with(("daytime mark", name)),
-        Sense::hover(),
-    )
-    .on_hover_text(format!("Set by {} in {place}", marks.time));
+    if resp.clicked() {
+        ui.data_mut(|d| d.insert_temp(Id::new(MARK_CLICKED), (*row, at.y)));
+    }
     true
 }
 
@@ -4781,7 +4770,9 @@ fn sized_row_shown(
         .data(|d| d.get_temp::<Arc<Vec<&'static str>>>(Id::new(ONLY)))
         .is_some()
     {
-        take_out(ui, k, name, Pos2::new(to - 9.0, y));
+        if widgets::take_out(ui, k, ui.id().with(("take out", name)), Pos2::new(to - 9.0, y)) {
+            ui.data_mut(|d| d.insert_temp(Id::new(TAKEN), name.to_owned()));
+        }
         to -= KEY_COLUMN + 4.0;
     }
     let half = k.field() / 2.0;

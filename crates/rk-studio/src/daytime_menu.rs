@@ -485,7 +485,11 @@ pub fn tint(st: &State, time: &Time) -> Color32 {
     if let Some([r, g, b]) = layers.iter().rev().find_map(|c| c.fog_colour()) {
         return Color32::from_rgb(r, g, b);
     }
-    match layers.iter().rev().find_map(|c| c.map_time()).unwrap_or(time.light) {
+    light_colour(layers.iter().rev().find_map(|c| c.map_time()).unwrap_or(time.light))
+}
+
+pub fn light_colour(light: MapTime) -> Color32 {
+    match light {
         MapTime::Day => Color32::from_rgb(0x5f, 0xa8, 0xe0),
         MapTime::Evening => Color32::from_rgb(0xe8, 0xa0, 0x7c),
         MapTime::Night => Color32::from_rgb(0x5a, 0x66, 0xb4),

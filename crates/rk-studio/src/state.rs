@@ -610,6 +610,7 @@ pub struct State {
     pub daytime_menu: crate::daytime_menu::Menu,
     /// The time of day its page in Project Settings shows.
     pub daytime_page: Option<String>,
+    pub daytime_graph: Option<crate::daytime_graph::Graph>,
 
     pub scene_search: String,
     pub property_search: String,
@@ -1204,6 +1205,7 @@ impl State {
             daytimes: Default::default(),
             daytime_menu: Default::default(),
             daytime_page: None,
+            daytime_graph: None,
             scene_search: String::new(),
             property_search: String::new(),
             bone_search: String::new(),

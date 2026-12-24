@@ -38,7 +38,7 @@ pub const SHOWN: &str = "Shown";
 
 /// In place of a value a scene may leave out: a fog without a colour of its
 /// own has the map's.
-const NONE: &str = "none";
+pub const NONE: &str = "none";
 
 /// A value a time of day can change, and the rows of Properties that show
 /// it.
@@ -339,6 +339,19 @@ fn fields_of(object: &Object) -> Option<&'static [Field]> {
     GROUPS.iter().find(|g| g.0 == group).map(|g| g.1)
 }
 
+/// The value of an object that a row of Properties shows.
+fn field_of(object: &Object, row: &str) -> Option<&'static str> {
+    let field = fields_of(object)?.iter().find(|(_, rows)| rows.contains(&row));
+    field.map(|(field, _)| *field)
+}
+
+/// The rows of an object whose values a time of day can change.
+#[cfg(test)]
+pub fn rows_for(object: &Object) -> Vec<&'static str> {
+    let fields = fields_of(object).unwrap_or_default();
+    fields.iter().flat_map(|(_, rows)| rows.iter().copied()).collect()
+}
+
 /// Whether a time of day can change something of an object.
 pub fn can_change(object: &Object) -> bool {
     fields_of(object).is_some()
@@ -369,7 +382,7 @@ fn value_of(object: &Object, content: &Table, field: &str) -> Value {
 
 /// A number as short as the scene's file has it: 0.9, not
 /// 0.8999999761581421.
-fn short(value: Value) -> Value {
+pub fn short(value: Value) -> Value {
     match value {
         Value::Float(f) => Value::Float((f as f32).to_string().parse().unwrap_or(f)),
         Value::Array(all) => Value::Array(all.into_iter().map(short).collect()),
@@ -475,6 +488,9 @@ pub struct Times {
     pub chosen: Option<String>,
     /// Whether an edit is for the open scene only, or for all scenes.
     pub here: bool,
+    /// The light the story's clock gives the map at each of its times,
+    /// below all other changes.
+    lights: BTreeMap<String, Changes>,
 }
 
 impl Default for Times {
@@ -484,6 +500,7 @@ impl Default for Times {
             saved: Vec::new(),
             chosen: None,
             here: true,
+            lights: BTreeMap::new(),
         }
     }
 }
@@ -607,6 +624,16 @@ pub enum Set {
     Here,
 }
 
+/// A value at a time of day.
+#[derive(Debug, Clone, PartialEq)]
+pub struct At {
+    /// As all scenes have it that do not change it themselves.
+    pub all: Value,
+    pub here: Value,
+    /// Whether the time changes it in all scenes, and in the open one.
+    pub set: [bool; 2],
+}
+
 /// An object at the time that shows. The scene itself stays as it was
 /// made, so what reads or edits a value for the user goes through here.
 impl Document {
@@ -616,8 +643,57 @@ impl Document {
     }
 
     pub fn daytime_layers(&self) -> Vec<&Changes> {
-        self.daytime()
-            .map_or_else(Vec::new, |name| layers(&self.times.project, self.scene(), name))
+        self.daytime().map_or_else(Vec::new, |name| self.layers_at(name))
+    }
+
+    /// All that a time changes in the scene, the weakest first, as in a
+    /// game.
+    fn layers_at(&self, name: &str) -> Vec<&Changes> {
+        let light = find(&self.times.lights, name).filter(|_| self.scene().follows_daytimes);
+        light
+            .into_iter()
+            .chain(layers(&self.times.project, self.scene(), name))
+            .collect()
+    }
+
+    /// The value a row of Properties shows of an object, at any time.
+    pub fn value_at(&self, time: &str, id: ObjectId, row: &str) -> Option<At> {
+        let object = self.scene().get(id)?;
+        let field = field_of(object, row)?;
+        let made = value_of(object, &Table::try_from(&object.content).ok()?, field);
+        let of = |changes: Option<&Changes>| changes?.values(object)?.get(field).cloned();
+        let all = of(find(&self.times.project, time));
+        let here = of(find(&self.scene().daytimes, time));
+        let set = [all.is_some(), here.is_some()];
+        let all = all.or_else(|| of(find(&self.times.lights, time))).unwrap_or(made);
+        Some(At {
+            here: here.unwrap_or_else(|| all.clone()),
+            all,
+            set,
+        })
+    }
+
+    /// Gives a time a value, or takes it out of the time with None.
+    pub fn set_at(&mut self, time: &str, id: ObjectId, row: &str, place: Set, value: Option<Value>, held: bool) {
+        let Some(object) = self.scene().get(id).cloned() else {
+            return;
+        };
+        let Some(field) = field_of(&object, row) else { return };
+        self.one_step(held, |doc| {
+            let times = match place {
+                Set::Everywhere => &mut doc.times.project,
+                Set::Here => doc.daytimes_mut(),
+            };
+            let changes = entry(times, time);
+            if let Some(values) = changes.values_mut(&object) {
+                match value {
+                    Some(value) => values.insert(field.to_owned(), value),
+                    None => values.remove(field),
+                };
+            }
+            changes.tidy();
+            doc.daytimes_mut().retain(|_, changes| *changes != Changes::default());
+        });
     }
 
     /// An object with the values it has at the time.
@@ -814,13 +890,26 @@ struct Shown {
 }
 
 impl Daytimes {
+    pub fn set_clock(&mut self, clock: rk_script::Clock, times: &mut Times) {
+        self.clock = clock;
+        let light = |time: rk_script::stage::MapTime| {
+            let mut changes = Changes::default();
+            if let Ok(value) = Value::try_from(crate::story::map_time(time)) {
+                changes.set(MAP, "time", value);
+            }
+            changes
+        };
+        let clock = &self.clock.times;
+        times.lights = clock.iter().map(|t| (t.name.clone(), light(t.light))).collect();
+    }
+
     /// Reads the project's files again, and gives what is wrong with them.
     pub fn refresh(&mut self, project: &Project, times: &mut Times) -> Vec<String> {
         let mut files = Vec::new();
         project::files_below(&project.folder(project::DAYTIMES), &mut files);
         files.retain(|p| is_file(p));
         files.sort();
-        self.clock = crate::editor::clock(project);
+        self.set_clock(crate::editor::clock(project), times);
         let mut all: Vec<Daytime> = Vec::new();
         self.sound.set_root(&project.root);
         let mut wrong = Vec::new();
@@ -1081,6 +1170,74 @@ mod tests {
         assert!(doc.visible(light));
         set_map(&mut doc, map, false, |light, _| *light = 0.4);
         assert_ne!(doc.scene().get(map), made.get(map));
+    }
+
+    #[test]
+    fn a_value_is_read_and_set_at_any_time() {
+        let (mut doc, map, light) = at_dusk();
+        let row = "Light intensity";
+        let at = |doc: &Document, time: &str| {
+            let at = doc.value_at(time, map, row).unwrap();
+            (at.all.as_float().unwrap(), at.here.as_float().unwrap(), at.set)
+        };
+        assert_eq!(at(&doc, "Dusk"), (0.8, 0.8, [true, false]));
+        assert_eq!(at(&doc, "Night"), (1.0, 1.0, [false, false]));
+        doc.set_at("Night", map, row, Set::Here, Some(Value::from(0.25)), false);
+        doc.set_at("Dusk", map, row, Set::Everywhere, Some(Value::from(0.5)), false);
+        assert_eq!(at(&doc, "Night"), (1.0, 0.25, [false, true]));
+        assert_eq!(at(&doc, "Dusk"), (0.5, 0.5, [true, false]));
+        // Taken out, the time is still one of the project's.
+        doc.set_at("Night", map, row, Set::Here, None, false);
+        doc.set_at("dusk", map, row, Set::Everywhere, None, false);
+        assert!(doc.scene().daytimes.is_empty());
+        assert_eq!(doc.times.project["Dusk"], Changes::default());
+        assert_eq!(at(&doc, "Dusk"), (1.0, 1.0, [false, false]));
+        doc.undo();
+        assert_eq!(at(&doc, "Dusk"), (0.5, 0.5, [true, false]));
+
+        doc.set_at("Dusk", light, "Intensity", Set::Here, Some(Value::from(2.0)), false);
+        assert!(doc.scene().daytimes["Dusk"].lights.contains_key(&light.0.to_string()));
+        assert_eq!(doc.value_at("Dusk", light, "Range"), None);
+    }
+
+    #[test]
+    fn the_map_has_the_light_of_the_clock_unless_a_time_says_so() {
+        let (mut doc, map, _) = at_dusk();
+        let clock = rk_script::Clock {
+            times: vec![rk_script::ClockTime {
+                name: "Dusk".into(),
+                light: rk_script::stage::MapTime::Evening,
+                start: None,
+            }],
+            length: None,
+        };
+        let mut times = Daytimes::default();
+        times.set_clock(clock, &mut doc.times);
+        let light = |doc: &Document| match doc.shown(map).unwrap().content {
+            Content::Map { time, .. } => time,
+            _ => panic!(),
+        };
+        assert_eq!(light(&doc), MapTime::Evening);
+        assert!(times.follow(&doc).is_empty());
+        let shown = &times.over(doc.scene()).get(map).unwrap().content;
+        assert!(matches!(
+            shown,
+            Content::Map {
+                time: MapTime::Evening,
+                ..
+            }
+        ));
+        let rows = doc.daytime_rows(doc.scene().get(map).unwrap());
+        assert_eq!(
+            rows,
+            [("Light intensity", Set::Everywhere)],
+            "the clock is not a change"
+        );
+        let night = Value::try_from(MapTime::Night).unwrap();
+        doc.set_at("Dusk", map, "Map light", Set::Everywhere, Some(night), false);
+        assert_eq!(light(&doc), MapTime::Night);
+        doc.change_now(|scene| scene.follows_daytimes = false);
+        assert_eq!(light(&doc), MapTime::Day);
     }
 
     #[test]
