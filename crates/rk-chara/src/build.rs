@@ -18,6 +18,7 @@ use rk_unityfs::UValue;
 use rk_vfs::uncensor::ColorMatch;
 use rk_vfs::{cat, resolve_infos, Game, Item, Lookup, ResolveInfo};
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hasher};
 use std::sync::Arc;
 
 const BASE: &str = "chara/oo_base.unity3d";
@@ -3260,7 +3261,13 @@ impl Character {
 
     /// How sweaty the skin is and how wet the whole character, 0 to 1.
     pub fn set_wet(&mut self, sweat: f32, wet: f32) {
-        crate::siru::soak(&mut self.scene, sweat, wet);
+        // Two characters in the same clothes get drops of their own.
+        let mut own = DefaultHasher::new();
+        for slider in &self.sliders {
+            own.write_u32(slider.to_bits());
+        }
+        let seed = (own.finish() % 4096) as f32 / 4096.0;
+        crate::siru::soak(&mut self.scene, sweat, wet, seed);
     }
 
     /// Whether the body carries the mask that liquid levels are read

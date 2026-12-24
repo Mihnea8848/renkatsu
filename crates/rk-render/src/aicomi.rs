@@ -263,8 +263,8 @@ pub fn lights(mat: Option<&MaterialInst>, uniform: &MaterialUniform) -> Option<u
 }
 
 /// The sweat and water on a material, for `MaterialUniform::wet`: how much
-/// of each, and the surface as wet.wgsl numbers them. Eyes, brows and lashes
-/// stay dry.
+/// of each, and the surface as wet.wgsl numbers them plus the seed of the drops.
+/// Eyes, brows and lashes stay dry.
 pub fn wet(mat: &MaterialInst, uniform: &MaterialUniform) -> [f32; 4] {
     let level = |name: &str| mat.floats.get(name).copied().unwrap_or(0.0);
     let (sweat, water) = (level("_AseIntensity"), level("_NureIntensity"));
@@ -287,7 +287,7 @@ pub fn wet(mat: &MaterialInst, uniform: &MaterialUniform) -> [f32; 4] {
             _ => return [0.0; 4],
         },
     };
-    [sweat, water, kind, 0.0]
+    [sweat, water, kind + level("_WetSeed"), 0.0]
 }
 
 /// Whether what a program draws casts no shadow. AiComi turns casting off on

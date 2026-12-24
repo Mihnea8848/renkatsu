@@ -97,14 +97,16 @@ pub fn dress(scene: &mut Scene, levels: &Levels, renderers: &[usize]) {
 
 /// Sweat on the skin and water on everything, 0 to 1, as AiComi's
 /// `HumanBody.UpdateSweat` and the `UpdateWet` of its parts set them. The
-/// renderer shows them on Koikatsu's materials alike.
-pub fn soak(scene: &mut Scene, sweat: f32, wet: f32) {
+/// renderer shows them on Koikatsu's materials alike, with the drops of the
+/// character lying by `seed`, 0 up to 1.
+pub fn soak(scene: &mut Scene, sweat: f32, wet: f32, seed: f32) {
     for r in &mut scene.renderers {
         let skin = r.name == FACE || BODY.contains(&r.name.as_str());
         let sweat = if skin { sweat } else { 0.0 };
         for m in &mut r.materials {
             m.floats.insert("_AseIntensity".into(), sweat);
             m.floats.insert("_NureIntensity".into(), wet);
+            m.floats.insert("_WetSeed".into(), seed);
         }
     }
 }
@@ -218,7 +220,7 @@ mod tests {
             renderers: [BODY[0], FACE, "o_top_a"].map(renderer).into(),
             ..Default::default()
         };
-        soak(&mut scene, 1.0, 0.25);
+        soak(&mut scene, 1.0, 0.25, 0.5);
         let level = |r: usize, name: &str| scene.renderers[r].materials[0].floats[name];
         let levels = [0, 1, 2].map(|r| (level(r, "_AseIntensity"), level(r, "_NureIntensity")));
         assert_eq!(levels, [(1.0, 0.25), (1.0, 0.25), (0.0, 0.25)]);

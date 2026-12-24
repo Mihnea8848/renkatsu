@@ -13,6 +13,15 @@ const WET_CLOTH: f32 = 3.0;
 const WET_HAIR: f32 = 4.0;
 const WET_LINE: f32 = 5.0;
 
+fn wet_kind() -> f32 {
+    return floor(m.wet.z);
+}
+
+// Where the drops of this character lie in the hash.
+fn wet_seed() -> f32 {
+    return floor(fract(m.wet.z) * 4096.0);
+}
+
 // Four random numbers for a cell, 0 to 1, by the PCG4D hash of Jarzynski and
 // Olano. In whole numbers: neighbours have to agree on a cell to the last bit.
 fn wet_hash(cell: vec2<f32>) -> vec4<f32> {
@@ -74,7 +83,7 @@ fn wet_edge(n: vec3<f32>, view: vec3<f32>) -> f32 {
 
 fn wet_line(colour: vec3<f32>) -> vec3<f32> {
     let soaked = max(m.wet.x * 0.3, m.wet.y);
-    return colour * select(1.0, 1.0 - 0.3 * soaked, m.wet.z >= WET_CLOTH);
+    return colour * select(1.0, 1.0 - 0.3 * soaked, wet_kind() >= WET_CLOTH);
 }
 
 // Wet hair clings together in locks, each with a thin line of light across
@@ -127,7 +136,7 @@ fn skin_at(i: VsOut) -> Skin {
 fn wet_beads(uv: vec2<f32>, skin: Skin, down: vec3<f32>, scale: f32, turn: f32, widest: f32, amount: f32) -> Beads {
     let spin = mat2x2<f32>(cos(turn), sin(turn), -sin(turn), cos(turn));
     let at = spin * uv * scale;
-    let r = wet_hash(floor(at) + floor(turn * 170.0));
+    let r = wet_hash(floor(at) + floor(turn * 170.0) + wet_seed());
     let room = min(length(skin.u), length(skin.v)) / scale;
     let life = fract(g.screen.z * mix(0.02, 0.05, r.y) + r.z);
     let size = min(widest * mix(0.35, 1.0, r.y * r.y), room * 0.24) * smoothstep(0.0, 0.3, life) * (1.0 - smoothstep(0.9, 1.0, life));
@@ -164,29 +173,32 @@ fn wet_runs(i: VsOut, skin: Skin, down: vec3<f32>, widest: f32, amount: f32) -> 
         let along = at[k] * sign(flow);
         let across = at[1 - k];
         let lane = floor(across / lane_width);
-        let r = wet_hash(vec2<f32>(lane, f32(k) * 97.0));
+        let r = wet_hash(vec2<f32>(lane, f32(k) * 97.0 + wet_seed()));
         let reach = mix(0.14, 0.3, r.x);
-        // Drops halt and run on.
-        let clock = g.screen.z * mix(0.6, 1.2, r.y);
-        let run = (along - 0.025 * (clock + 0.8 * sin(clock))) / reach + r.z;
-        let own = wet_hash(vec2<f32>(lane + 0.5 * f32(k), floor(run)) + vec2<f32>(0.0, 311.0));
+        // Drops halt and run on, never at a steady beat.
+        let clock = g.screen.z * mix(0.4, 1.4, r.y);
+        let gone = clock + 0.5 * sin(clock) + 0.26 * sin(1.7 * clock + r.w * 6.28);
+        let run = (along - 0.025 * gone) / reach + r.z;
+        let cell = vec2<f32>(lane, floor(run));
+        let own = wet_hash(cell + vec2<f32>(wet_seed(), 311.0));
         if (own.x > amount) {
             continue;
         }
-        let size = min(widest * mix(0.45, 1.0, own.y * own.y), 0.25 * lane_width * stretch[1 - k]);
-        let middle = (lane + 0.5 + (own.z - 0.5) * 0.3) * lane_width + 0.0016 * sin(along * 70.0 + r.w * 6.28);
+        let more = wet_hash(cell + vec2<f32>(wet_seed(), 977.0));
+        let size = min(widest * mix(0.35, 1.0, own.y * own.y), 0.25 * lane_width * stretch[1 - k]);
+        let middle = (lane + 0.5 + (own.z - 0.5) * 0.4) * lane_width + 0.0016 * sin(along * mix(35.0, 85.0, more.w) + own.w * 6.28);
         let aside = (across - middle) * stretch[1 - k];
-        let below = (fract(run) - 0.85) * reach;
-        let head = vec2<f32>(aside, below * stretch[k] * select(0.55, 1.0, below > 0.0)) / size;
+        let below = (fract(run) - mix(0.5, 0.9, more.x)) * reach;
+        let head = vec2<f32>(aside, below * stretch[k] * select(mix(0.5, 0.85, more.y), 1.0, below > 0.0)) / size;
         let soft = skin.pixel * 0.7 / size;
         let drop = 1.0 - smoothstep(1.0 - soft, 1.0 + soft, length(head));
-        let left = clamp(1.0 + below / (0.65 * reach), 0.0, 1.0) * step(below, 0.0);
+        let left = clamp(1.0 + below / (mix(0.1, 0.5, more.y) * reach), 0.0, 1.0) * step(below, 0.0);
         let thin = aside / (size * 0.5 * left + 1e-6);
-        let trail = (1.0 - smoothstep(1.0 - 2.0 * soft, 1.0 + 2.0 * soft, abs(thin))) * left * 0.3;
+        let trail = (1.0 - smoothstep(1.0 - 2.0 * soft, 1.0 + 2.0 * soft, abs(thin))) * left * 0.45;
         let cover = max(drop, trail) * steep * clamp(1.6 - soft, 0.0, 1.0);
         if (cover > out.cover) {
             let lean = select(vec2<f32>(clamp(thin, -1.0, 1.0), 0.0), head, drop >= trail);
-            out = Beads((ways[1 - k] * lean.x + ways[k] * sign(flow) * lean.y) * cover, cover);
+            out = Beads((ways[1 - k] * lean.x + ways[k] * sign(flow) * lean.y) * cover, cover * mix(0.35, 0.8, more.z));
         }
     }
     return out;
@@ -239,7 +251,7 @@ fn wet_cloth(i: VsOut, n: vec3<f32>, view: vec3<f32>, colour: vec3<f32>) -> vec3
 fn wet_skin(i: VsOut, n: vec3<f32>, view: vec3<f32>, colour: vec3<f32>) -> vec3<f32> {
     let sweat = m.wet.x;
     let water = m.wet.y;
-    let face = m.wet.z == WET_FACE;
+    let face = wet_kind() == WET_FACE;
     let film = max(sweat * 0.8, water);
     // Runs down in uneven streaks.
     let held = mix(0.5, 1.0, wet_noise(i.uv0 * select(24.0, 9.0, face)));
@@ -260,16 +272,16 @@ fn wet_skin(i: VsOut, n: vec3<f32>, view: vec3<f32>, colour: vec3<f32>) -> vec3<
 }
 
 fn wet_surface(i: VsOut, colour: vec3<f32>) -> vec3<f32> {
-    if (m.wet.z == WET_LINE) {
+    if (wet_kind() == WET_LINE) {
         return wet_line(colour);
     }
     let view = normalize(g.eye.xyz - i.world);
     // Shaders without a normal map leave none.
     let n = normalize(select(i.normal, arp.n, dot(arp.n, arp.n) > 0.25));
     var c: vec3<f32>;
-    if (m.wet.z == WET_CLOTH) {
+    if (wet_kind() == WET_CLOTH) {
         c = wet_cloth(i, n, view, colour);
-    } else if (m.wet.z == WET_HAIR) {
+    } else if (wet_kind() == WET_HAIR) {
         c = wet_hair(i, n, view, colour);
     } else {
         c = wet_skin(i, n, view, colour);
