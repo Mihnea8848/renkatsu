@@ -20,7 +20,9 @@ While a scene plays, their hair, hair ribbons, skirts and body move by AiComi's 
 
 Their clothes and accessories work like every other character's: each piece can be on, half off or off in Properties, accessories can be shown and hidden one by one, and one that belongs to a piece of clothing, such as a tie, goes with it. The outfits carry their own names: Formal, Casual, Swimsuit and Festival.
 
-The window that imports characters lists AiComi's cards beside Koikatsu's, your own and the game's default ones, under the characters' names.
+The window that imports characters lists AiComi's cards and its default characters beside Koikatsu's, under the characters' names.
+
+The mods an AiComi card uses (`.stp` files) are copied into the project with the card, as zipmods are for Koikatsu ones. The import names them with their size and asks first, and the project then opens the same on a computer without AiComi.
 
 ### One profile for every character
 

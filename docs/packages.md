@@ -18,7 +18,7 @@ folders for content:
 ```text
 my-animations/
   package.toml       what the package is
-  mods/              zipmods
+  mods/              zipmods, and AiComi's .stp mods
   abdata/            game style bundles and list files
   cards/female/      character cards
   cards/male/
@@ -54,6 +54,8 @@ newer.
   Koikatsu. Renkatsu reads them with the same rules as Sideloader: the
   newest version of a mod wins over older copies. Packages with mods need
   Renkatsu 0.1.4 or newer.
+  AiComi's mods (`.stp`) go here too, for AiComi cards; these need
+  Renkatsu 0.5.0 or newer.
 - `abdata/`: Unity asset bundles and list files at the paths the game uses,
   for example `abdata/studio/anime/...`, as they are inside a zipmod.
 - `cards/female/` and `cards/male/`: character cards (`.png`). Projects can

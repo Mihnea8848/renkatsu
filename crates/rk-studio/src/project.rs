@@ -11,7 +11,8 @@
 //!   Scenes/*.rkscene   scenes, as TOML the scene model writes; older
 //!                      projects' `.toml` scenes open and move to
 //!                      `.rkscene` when they are saved
-//!   Mods/*.zipmod      the zipmods those cards need, copied from the game
+//!   Mods/*.zipmod      the mods those cards need, copied from the game
+//!   Mods/*.stp         the same for AiComi cards
 //!   Animations/        the animations the project owns, copied in on
 //!                      import as Renkatsu animation files (`.rkanim`),
 //!                      in folders the user makes

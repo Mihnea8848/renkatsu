@@ -2232,54 +2232,57 @@ impl State {
     /// Brings a card into the project: works out the mods it needs and
     /// either asks about copying them or goes ahead.
     fn begin_import(&mut self, import: Import) {
-        // A card, or an outfit file, whose mods are worked out as those of
-        // a card wearing it.
-        let (card, own_name) = match rk_chara::import::Card::load(&import.path) {
-            Ok(card) => (card.zipmods().cloned(), card.name()),
-            Err(e) => match rk_card::CoordinateFile::load(&import.path) {
-                Ok(file) => (Some(rk_chara::coordinate_file::as_card(&file)), file.name),
-                Err(rk_card::CardError::Marker(_)) => {
-                    self.log.error(format!(
-                        "{} is not a card that can be read: {e:#}",
-                        import.path.display()
-                    ));
-                    return;
-                }
-                Err(e) => {
-                    self.log.error(format!(
-                        "{} is not an outfit that can be read: {e:#}",
-                        import.path.display()
-                    ));
-                    return;
+        let mods_dir = self.project.mods_dir();
+        let game = self.games.shared(&mods_dir);
+        if self.scripted {
+            let looked = mods::look_into(&import.path, game, &mods_dir);
+            self.looked_into(import, looked);
+            return;
+        }
+        // AiComi's content opens with the first card that asks for it, which
+        // takes seconds.
+        self.importing += 1;
+        let (file, dir) = (import.path.clone(), mods_dir.clone());
+        let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        self.jobs.spawn(
+            &format!("Reading {name}"),
+            Show::Notice,
+            move |_| mods::look_into(&file, game, &dir),
+            move |st: &mut State, looked| {
+                st.importing = st.importing.saturating_sub(1);
+                if !st.project.is_none() && st.project.mods_dir() == mods_dir {
+                    st.looked_into(import, looked);
                 }
             },
+        );
+    }
+
+    fn looked_into(&mut self, import: Import, looked: Result<mods::Looked>) {
+        let looked = match looked {
+            Ok(looked) => looked,
+            Err(e) => {
+                self.log
+                    .error(format!("{} could not be imported: {e:#}", import.path.display()));
+                return;
+            }
         };
         let stem = import.path.file_stem().map(|s| s.to_string_lossy().into_owned());
         let title = import
             .name
             .clone()
-            .or_else(|| Some(own_name).filter(|n| !n.trim().is_empty()))
+            .or_else(|| Some(looked.name).filter(|n| !n.trim().is_empty()))
             .or(stem)
             .unwrap_or_else(|| "Character".to_owned());
-        let mods_dir = self.project.mods_dir();
-        let (plan, missing) = match card.map(|card| (self.games.get(&mods_dir), card)) {
-            None => (mods::Plan::default(), Vec::new()),
-            Some((Ok(game), card)) => {
-                let needed = mods::needed(game, &card);
-                (mods::plan(&needed.mods, &mods::in_folder(&mods_dir)), needed.missing)
-            }
-            Some((Err(e), _)) => {
-                self.log
-                    .warn(format!("The mods {title} needs could not be worked out: {e:#}"));
-                (mods::Plan::default(), Vec::new())
-            }
-        };
+        if let Some(e) = looked.unknown {
+            self.log
+                .warn(format!("The mods {title} needs could not be worked out: {e:#}"));
+        }
         let ask = import.ask && self.project.file.ask_before_copying_mods;
         let pending = PendingImport {
             import,
             title,
-            plan,
-            missing,
+            plan: looked.plan,
+            missing: looked.missing,
             dont_ask: false,
         };
         if ask && !pending.plan.copy.is_empty() {
@@ -4048,6 +4051,42 @@ mod tests {
             plays(&st, &[anna, beth, dan]),
             (vec!["f_3".into(), "f_2".into(), "m_1".into()], true)
         );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// With AiComi's content: a card comes in by the threads that serve the
+    /// window, and one without mods asks nothing.
+    #[test]
+    fn a_card_is_read_in_the_background() {
+        let bytes =
+            rk_chara::aicomi::shared().and_then(|i| i.text("custom/presets_f_00.unity3d", "ill_Default_Female"));
+        let Ok(bytes) = bytes else {
+            eprintln!("skipped: no AiComi content");
+            return;
+        };
+        let home = scratch("import");
+        let card = home.join("card.png");
+        let project = Project::create(&home.join("P"), "P").unwrap();
+        std::fs::write(&card, bytes).unwrap();
+        let mut st = State::new(project, Scene::new());
+        st.begin_import(Import {
+            path: card,
+            place: true,
+            ask: true,
+            name: Some("Anna".to_owned()),
+            first: false,
+        });
+        assert_eq!(st.importing, 1);
+        for n in 0..1200 {
+            st.tick(f64::from(n) * 0.05);
+            if st.importing == 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(st.importing == 0 && st.modal.is_none());
+        assert_eq!(st.project.file.characters.len(), 1);
+        assert!(st.doc.scene().objects().iter().any(|o| o.name == "Anna"));
         let _ = std::fs::remove_dir_all(&home);
     }
 

@@ -11,6 +11,7 @@
 //! and a row in [`GAMES`].
 
 use crate::coordinate_file::{self, Parts};
+use crate::needed_mods::{self, Needed};
 use crate::profile::Profile;
 use crate::{aicomi, body_only, more_outfits, BuildOptions, Character};
 use anyhow::{Context, Result};
@@ -19,7 +20,6 @@ use rk_card::CoordinateFile;
 use rk_vfs::Game;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 /// How a character is built from a card.
 #[derive(Debug, Clone, Default)]
@@ -63,10 +63,8 @@ trait Importer: Send + Sync {
     fn face_png(&self) -> &[u8];
     /// Who the character is, in the lists every character shares.
     fn profile(&self) -> Profile;
-    /// The card to work out needed zipmods from.
-    fn zipmods(&self) -> Option<&rk_card::Card> {
-        None
-    }
+    /// The mods the card needs.
+    fn mods(&self, game: &Game) -> Result<Needed>;
     /// Dresses the card in another card's outfits and in outfit files.
     fn wear(&mut self, _game: &Game, _outfits_from: Option<&Path>, _files: &[Wear]) -> Result<()> {
         Ok(())
@@ -129,10 +127,10 @@ impl Card {
         self.0.profile()
     }
 
-    /// The card to work out needed zipmods from; `None` when it needs none
-    /// of them.
-    pub fn zipmods(&self) -> Option<&rk_card::Card> {
-        self.0.zipmods()
+    /// The mods the card needs: the ones installed or in the project `game`
+    /// was opened for, and the names of the ones that are neither.
+    pub fn mods(&self, game: &Game) -> Result<Needed> {
+        self.0.mods(game)
     }
 
     /// Dresses the card in another card's outfits and in outfit files.
@@ -140,8 +138,8 @@ impl Card {
         self.0.wear(game, outfits_from, files)
     }
 
-    /// Builds the character. `game` is the content Koikatsu's parts are
-    /// read from.
+    /// Builds the character. `game` is the content of the project, whose
+    /// mods count with the installed ones.
     pub fn build(&self, game: &Game, options: &Options) -> Result<Character> {
         self.0.build(game, options)
     }
@@ -177,8 +175,8 @@ impl Importer for rk_card::Card {
         crate::profile::koikatsu::read(&self.parameter)
     }
 
-    fn zipmods(&self) -> Option<&rk_card::Card> {
-        Some(self)
+    fn mods(&self, game: &Game) -> Result<Needed> {
+        Ok(needed_mods::of_koikatsu(game, self))
     }
 
     fn wear(&mut self, game: &Game, outfits_from: Option<&Path>, files: &[Wear]) -> Result<()> {
@@ -250,8 +248,12 @@ impl Importer for AicomiCard {
         aicomi::profile::read(self)
     }
 
-    fn build(&self, _game: &Game, options: &Options) -> Result<Character> {
-        let install: Arc<aicomi::Install> = aicomi::shared()?;
+    fn mods(&self, game: &Game) -> Result<Needed> {
+        Ok(aicomi::shared_with(&game.assets.index.archives)?.mods.needed(self))
+    }
+
+    fn build(&self, game: &Game, options: &Options) -> Result<Character> {
+        let install = aicomi::shared_with(&game.assets.index.archives)?;
         let last = self.coordinates.len().saturating_sub(1);
         let options = aicomi::Options {
             outfit: options.outfit.map(|n| n.min(last)),
@@ -304,21 +306,20 @@ mod tests {
         let Ok(config) = rk_core::Config::load() else { return };
         let folder = config.game_dir.join("UserData/chara/female");
         let (body, outfits) = (folder.join("Simple.png"), folder.join("Honest.png"));
-        let (Ok(mut card), Ok(own), Ok(other)) = (
-            Card::load(&body),
+        let (Ok(mut worn), Ok(own), Ok(other)) = (
+            rk_card::Card::load(&body),
             rk_card::Card::load(&body),
             rk_card::Card::load(&outfits),
         ) else {
             return;
         };
         let game = Game::of_bundles(&[]);
-        card.wear(&game, Some(&outfits), &[]).unwrap();
-        let worn = card.zipmods().unwrap();
+        Importer::wear(&mut worn, &game, Some(&outfits), &[]).unwrap();
         let text = |v: &dyn std::fmt::Debug| format!("{v:?}");
         assert_eq!(text(&worn.face), text(&own.face));
         assert_eq!(worn.coordinates.len(), other.coordinates.len());
         let first = |card: &rk_card::Card| text(&card.coordinates[0].clothes);
-        assert_eq!(first(worn), first(&other));
-        assert_ne!(first(worn), first(&own));
+        assert_eq!(first(&worn), first(&other));
+        assert_ne!(first(&worn), first(&own));
     }
 }

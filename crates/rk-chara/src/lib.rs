@@ -53,6 +53,7 @@ pub mod more_accessories;
 pub mod more_outfits;
 pub mod motion;
 pub mod neck;
+pub mod needed_mods;
 pub mod overlays;
 pub mod physics;
 pub mod pose;
