@@ -18,6 +18,8 @@ AiComi's own poses and animations are in the import window too, with English nam
 
 While a scene plays, their hair, hair ribbons, skirts and body move by AiComi's own physics, at the same speed at any frame rate. The body sliders for softness and weight count, clothes that hold the body still in the game do so here, and the switches in the Play menu work on them too.
 
+Advanced Skirt Physics works on AiComi skirts too: they lie on the lap when a character sits or kneels, hang and swing as cloth and stay under a jacket worn over them. With it off they move by AiComi's own rules, and it can be switched while a scene plays.
+
 Their clothes and accessories work like every other character's: each piece can be on, half off or off in Properties, accessories can be shown and hidden one by one, and one that belongs to a piece of clothing, such as a tie, goes with it. The outfits carry their own names: Formal, Casual, Swimsuit and Festival.
 
 The window that imports characters lists AiComi's cards and its default characters beside Koikatsu's, under the characters' names.
@@ -170,7 +172,7 @@ An improved skirt no longer swings out over a jacket or loose shirt that is worn
 
 ### Linings and hips stay covered
 
-The lining of an improved skirt no longer shows through its outer cloth as grey slits where a long skirt folds tightly, and a hip no longer comes through a thin wrap when a character sits or through a short skirt on a running character.
+The lining of an improved skirt no longer shows through its outer cloth as grey slits where a long skirt folds tightly, and a hip no longer comes through a thin wrap when a character sits or through a short skirt on a running character. Where a dress lies on the hip its lining stays under it, long tails hang from the hem in place of sticking out when a character lies down, and a long skirt on a wide body no longer has spikes at the hip.
 
 ### Skirts of cards that flatten part of them
 

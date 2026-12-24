@@ -40,7 +40,7 @@ use super::limits::{Outside, Within};
 use super::woven::Woven;
 use crate::clothes_state::{States, ON};
 use crate::physics::Belongs;
-use crate::scene::{Instance, Scene, Trs};
+use crate::scene::{Instance, Part as Piece, Scene, Trs};
 use glam::{Quat, Vec3};
 use rk_unityfs::{UObject, UValue};
 use rk_vfs::Assets;
@@ -242,6 +242,35 @@ impl Strands {
             };
             self.chains.extend(chain());
         }
+    }
+
+    /// The strips the worn skirts hang on, each from the waist down as far as
+    /// a garment reaches, and the node that carries them all. None without a
+    /// skirt that moves.
+    pub fn skirt(&self, scene: &Scene) -> Option<(usize, Vec<Vec<usize>>)> {
+        let moving = self.chains.iter().find(|c| c.skirt)?;
+        let mut above = std::iter::successors(Some(moving.bones[0]), |&n| scene.nodes[n].parent);
+        let top = above.find(|&n| scene.nodes[n].name == "cf_n_sk_top")?;
+        let strips: Vec<Vec<usize>> = (0..8)
+            .map(|strip| {
+                let joints = (0..).map(|down| scene.find(top, &format!("cf_j_sk_{strip:02}_{down:02}")));
+                joints.map_while(|joint| joint).collect()
+            })
+            .collect();
+        let mut worn = vec![false; scene.nodes.len()];
+        for r in scene.renderers.iter().filter(|r| matches!(r.part, Piece::Clothes(_))) {
+            for vertex in &r.mesh.skin {
+                for (&bone, _) in vertex.bones.iter().zip(vertex.weights).filter(|(_, w)| *w > 0.0) {
+                    if let Some(&Some(node)) = r.bones.get(bone as usize) {
+                        worn[node] = true;
+                    }
+                }
+            }
+        }
+        let reach = |s: &Vec<usize>| s.iter().rposition(|&n| worn[n]).map_or(0, |last| last + 1);
+        let longest = strips.iter().map(reach).max()?;
+        let cut = strips.into_iter().map(|s| s[..longest.min(s.len())].to_vec());
+        Some((top, cut.collect()))
     }
 
     /// Leaves the skirts to another physics, which finds them in the pose
@@ -1270,6 +1299,41 @@ mod tests {
         scene.add_node("cf_hit_head", None, Trs::default());
         settle(&rules, &mut scene, &nodes, 1.0, &[ball]);
         assert!(at(&scene, nodes[1]).z.abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_skirt_changes_hands_while_it_plays() {
+        let Ok(install) = crate::aicomi::shared() else {
+            eprintln!("skipped: no AiComi");
+            return;
+        };
+        let card = install.card("ill_Default_Female").unwrap();
+        let options = crate::aicomi::Options {
+            skirts_on_gpu: true,
+            ..Default::default()
+        };
+        let mut chara = crate::aicomi::build(&install, &card, &options).unwrap();
+        assert!(chara.physics.has_nets());
+        let on = [ON; crate::clothes_state::KINDS];
+        let hem = chara.scene.find(chara.animator, "cf_j_sk_04_03").unwrap();
+        chara.release_strands();
+        chara.settle_strands(&on);
+        let posed = at(&chara.scene, hem);
+        let frame = |chara: &mut crate::Character| {
+            chara.begin_physics();
+            chara.end_physics(&on, 1.0 / 60.0);
+            at(&chara.scene, hem)
+        };
+        for _ in 0..3 {
+            assert_eq!(frame(&mut chara), posed, "the cloth moves it, not the strands");
+            assert!(chara.scene.drape.is_some());
+            assert!(chara.set_advanced_skirts(false));
+            let hung = (0..60).map(|_| frame(&mut chara)).last().unwrap();
+            assert!(chara.scene.drape.is_none());
+            let sunk = hung.distance(posed);
+            assert!((1e-4..0.1).contains(&sunk), "{sunk}");
+            assert!(chara.set_advanced_skirts(true));
+        }
     }
 
     #[test]

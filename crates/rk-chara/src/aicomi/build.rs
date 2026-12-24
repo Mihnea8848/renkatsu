@@ -34,6 +34,10 @@ pub struct Options {
     pub outdoor_shoes: bool,
     pub clothes: bool,
     pub sliders: bool,
+    /// Advanced Skirt Physics moves the skirts, not the game's own rules.
+    pub advanced_skirts: bool,
+    /// Advanced Skirt Physics leaves them to the solver on the GPU.
+    pub skirts_on_gpu: bool,
 }
 
 impl Default for Options {
@@ -43,6 +47,8 @@ impl Default for Options {
             outdoor_shoes: false,
             clothes: true,
             sliders: true,
+            advanced_skirts: true,
+            skirts_on_gpu: false,
         }
     }
 }
@@ -352,7 +358,13 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     };
     character.face = Some(face);
     character.gaze = gaze;
+    if let Some((waist, rows)) = strands.skirt(&character.scene) {
+        let physics = &mut character.physics;
+        physics.fit_joints(&character.scene, &character.bones, waist, &rows);
+        physics.solve_skirts_on_gpu(opts.skirts_on_gpu);
+    }
     character.strands = Some(strands);
+    character.set_advanced_skirts(opts.advanced_skirts);
     character.helpers = super::rig::Driven::find(&character.scene, anim.root);
     // The neck's script turns the neck and head after the animation.
     character.neck = anim

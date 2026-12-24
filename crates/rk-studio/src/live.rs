@@ -1360,7 +1360,7 @@ impl Actor {
         // Advanced Skirt Physics goes by the outfit; a switch settles the
         // skirts again.
         let advanced = !game_skirts.contains(&self.recipe.outfit);
-        if self.chara.physics.set_advanced(advanced) {
+        if self.chara.set_advanced_skirts(advanced) {
             again = true;
         }
         // The kind of cloth too, guessed unless the scene chose one.
