@@ -44,6 +44,10 @@ The editor offers a project's pictures and sounds wherever a script names one, t
 
 `pick` lets the player click on characters, on hotspots of the scene and on pictures or parts of them, and goes on with the lines of what was chosen. Each has a mark with an icon and a caption, and gets an outline under the pointer; the arrow keys and Enter work too. Project Settings, User Interface has four looks for the marks: round stickers, speech bubbles, slanted tags and comic captions. A character's mark has the colour of the name, a hotspot can have a colour of its own in Properties, and everything else follows the accent. `Plate` is a new background for screens, with dots, a slant, a tail, a line and a shadow. The play controls of the scene and of the game are centred in the top bar as one row.
 
+### A clock for the game
+
+`clock slots` gives a game its times of day, and `clock advance`, `clock set` and `clock next day` move it through them and through the days of the week. The map takes the light of the day, the evening or the night by itself, also for each scene that opens. A label `on_clock` and `config.clock_callbacks` are told of every change. `clock schedule` tells where a character is at which time and day, `show` puts the character at that spot, and `renkatsu.where`, `renkatsu.who` and `renkatsu.locate` ask and change it from Python. Saves and going back keep the time, and older games keep their own variable names with `clock variables`. The script editor suggests, explains and checks all of it.
+
 ### More kinds of sound file
 
 Besides WAV and Ogg Vorbis, a project's sounds can be Opus, MP3, MP2 and FLAC files, in stories and on a scene's Timeline.

@@ -950,6 +950,123 @@ Changes the time of day of the map.
 map time evening
 ```
 
+## `clock slots`
+
+```text
+clock slots "time" [day, evening or night] ...
+clock slots:
+```
+
+Names the times of a day for the clock of the game, in their order. The story keeps the time in daytime, counted from 0, the day in day, counted from 1, and the day's name in weekday.
+
+- `day`: The light of the map at this time. Times with "evening" or "night" in their name have it by themselves, all others that of the day.
+- `evening`: The light of the evening.
+- `night`: The light of the night.
+
+```renpy
+clock slots "Morning" "Noon" "Evening" "Night"
+```
+
+## `clock days`
+
+```text
+clock days "name" ...
+```
+
+Names the days of the week, beginning with day 1. Without it they are Monday to Sunday.
+
+```renpy
+clock days "Fireday" "Waterday" "Restday"
+```
+
+## `clock variables`
+
+```text
+clock variables [time "name"] [day "name"] [weekday "name"]
+```
+
+Chooses the variables that the clock keeps the time in, for a game that uses other names.
+
+- `time`: In place of daytime.
+- `day`: In place of day.
+- `weekday`: In place of weekday.
+
+```renpy
+clock variables time "timebar" day "day_number"
+```
+
+## `clock schedule`
+
+```text
+clock schedule name:
+```
+
+Tells where a character is at which time. The first line that fits counts, and with none the character is nowhere. renkatsu.where and renkatsu.who answer from it, and show puts the character there.
+
+- `any`: In place of a time: at all of them.
+- `at`: Where the character stands in the scene of that place.
+- `on`: Only on these days of the week.
+- `if`: Only if this is true.
+
+```renpy
+actor hana
+clock slots "Morning" "Evening"
+clock schedule hana:
+    "Morning" "Beach" on "Saturday" "Sunday"
+    "Morning" "Courtyard" at spot("Bench")
+    any "Home"
+```
+
+## `clock advance`
+
+```text
+clock advance [number]
+```
+
+Moves the clock to the next time, or that many times on. After the last one comes the next day. The map takes the light of that time, and the label on_clock is called if there is one.
+
+- `number`: How many times to move on, 1 without it.
+
+```renpy
+clock slots "Morning" "Evening"
+label start:
+    clock advance
+    "It is [renkatsu.clock.time]."
+```
+
+## `clock set`
+
+```text
+clock set "time" [day number]
+clock set day number
+```
+
+Sets the clock to a time, to a day, or both.
+
+- `day`: The day, counted from 1.
+
+```renpy
+clock slots "Morning" "Evening"
+label start:
+    clock set "Evening" day 3
+    "Two days later."
+```
+
+## `clock next day`
+
+```text
+clock next day
+```
+
+Moves the clock to the first time of the next day.
+
+```renpy
+clock slots "Morning" "Evening"
+label start:
+    clock next day
+    "Good morning."
+```
+
 ## `timeline play`
 
 ```text

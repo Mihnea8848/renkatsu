@@ -1516,6 +1516,7 @@ impl Runner {
         })
         .ok();
         self.defaults(false)?;
+        self.renpy_call("_clock_ready", vec![])?;
         self.renpy_call("_keep_preferences", vec![])?;
         let told = self.tell("after_load_callbacks", current, Some(current))?;
         let current = told.unwrap_or(current);
@@ -1534,6 +1535,7 @@ impl Runner {
         let script = self.script.clone();
         self.renpy_call("_stage_ensure", vec![])?;
         self.defaults(true)?;
+        self.renpy_call("_clock_ready", vec![])?;
         if let Some((file, line)) = self.from_line.clone() {
             return self.start_at(&file, line);
         }
@@ -1730,6 +1732,12 @@ impl Runner {
                 at = planned;
                 continue;
             }
+            if let (true, Some(first)) = (self.stack.len() > depth, told) {
+                // Another statement called a label, as `clock advance` may.
+                self.pass_call(first, depth)?;
+                at = planned;
+                continue;
+            }
             at = told.filter(|n| way.is_open(*n, &passed)).unwrap_or(planned);
         }
         Ok(())
@@ -1776,7 +1784,16 @@ impl Runner {
                 }
                 Ok(None)
             }
-            Err(PyError::Stop | PyError::Call { .. } | PyError::Rollback { .. }) => Ok(None),
+            Err(PyError::Call {
+                label, args, kwargs, ..
+            }) => {
+                let Some(label) = self.script.label(&label) else {
+                    return Ok(None);
+                };
+                self.call(label, self.script.ast.get(at).next, Some((args, kwargs)), at)?;
+                Ok(Some(label))
+            }
+            Err(PyError::Stop | PyError::Rollback { .. }) => Ok(None),
         }
     }
 
@@ -2097,6 +2114,14 @@ impl Runner {
         self.rt.with(&loc.file, loc.line, |py| {
             let fields = self.value_to_py(py, fields)?;
             self.rt.renpy(py)?.getattr("_run_stage")?.call1((name, fields))?;
+            Ok(())
+        })
+    }
+
+    fn clock_statement(&self, name: &str, fields: &Value, loc: &Loc) -> Result<(), PyError> {
+        self.rt.with(&loc.file, loc.line, |py| {
+            let fields = self.value_to_py(py, &crate::clock::asked_later(fields))?;
+            self.rt.renpy(py)?.getattr("_clock_statement")?.call1((name, fields))?;
             Ok(())
         })
     }
@@ -2426,6 +2451,8 @@ impl Runner {
                     self.window_statement(&name, &user.parsed, loc)?;
                 } else if name == "actor" {
                     self.declare_actor(user, loc)?;
+                } else if user.name[0] == "clock" {
+                    self.clock_statement(&name, &user.parsed, loc)?;
                 } else if STAGE_STATEMENTS.contains(&name.as_str()) {
                     self.stage_statement(&name, &user.parsed, loc)?;
                 } else {

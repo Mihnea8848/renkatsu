@@ -11,6 +11,7 @@
 //! notes/research/renpy-checks/3-game-export-ide.md, section 2.3.
 
 use crate::ast::Value;
+use crate::clock;
 use crate::help;
 use crate::lexer::Lexer;
 use crate::parser::{self, PResult};
@@ -30,6 +31,13 @@ pub const STATEMENTS: &[&str] = &[
     "door",
     "prop",
     "map time",
+    "clock slots",
+    "clock days",
+    "clock variables",
+    "clock schedule",
+    "clock advance",
+    "clock set",
+    "clock next day",
     "pick",
     "timeline play",
     "timeline wait",
@@ -69,21 +77,21 @@ pub const FACE_VALUES: &[&str] = &[
     "tongue",
 ];
 
-fn text(s: &str) -> Value {
+pub(crate) fn text(s: &str) -> Value {
     Value::Text(s.to_string())
 }
 
-fn dict(fields: Vec<(&str, Value)>) -> Value {
+pub(crate) fn dict(fields: Vec<(&str, Value)>) -> Value {
     Value::Dict(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
 }
 
-fn simple(l: &mut Lexer<'_>, what: &str) -> PResult<Value> {
+pub(crate) fn simple(l: &mut Lexer<'_>, what: &str) -> PResult<Value> {
     let e = l.simple_expression(false, true, false)?;
     parser::require(l, e, what).map(Value::Expr)
 }
 
 /// A character's image tag.
-fn tag(l: &mut Lexer<'_>) -> PResult<Value> {
+pub(crate) fn tag(l: &mut Lexer<'_>) -> PResult<Value> {
     let n = l.image_name_component();
     parser::require(l, n, "image tag").map(text)
 }
@@ -100,7 +108,7 @@ fn one_of(l: &mut Lexer<'_>, words: &[&str]) -> PResult<Value> {
 
 /// Options after the statement's main part: `option value` pairs, or
 /// single words, until the end of the line.
-fn options(l: &mut Lexer<'_>, valued: &[&str], flags: &[&str]) -> PResult<Vec<(String, Value)>> {
+pub(crate) fn options(l: &mut Lexer<'_>, valued: &[&str], flags: &[&str]) -> PResult<Vec<(String, Value)>> {
     let mut out: Vec<(String, Value)> = Vec::new();
     while !l.eol() {
         let found = valued
@@ -126,7 +134,7 @@ fn options(l: &mut Lexer<'_>, valued: &[&str], flags: &[&str]) -> PResult<Vec<(S
     Ok(out)
 }
 
-fn with_options(mut fields: Vec<(&str, Value)>, options: Vec<(String, Value)>) -> Value {
+pub(crate) fn with_options(mut fields: Vec<(&str, Value)>, options: Vec<(String, Value)>) -> Value {
     let mut out: Vec<(String, Value)> = fields.drain(..).map(|(k, v)| (k.to_string(), v)).collect();
     out.extend(options);
     Value::Dict(out)
@@ -356,11 +364,12 @@ pub(crate) fn add_statements(r: &mut Registry) {
         ("timeline stop", parse_timeline_stop),
         ("timeline seek", parse_timeline_seek),
     ];
-    for (name, parse) in parsers {
+    let declarations = clock::DECLARATIONS.map(|(name, _)| name);
+    for (name, parse) in parsers.into_iter().chain(clock::DECLARATIONS).chain(clock::MOVES) {
         debug_assert!(STATEMENTS.contains(&name));
         let mut def = StatementDef::new(name, parse);
-        if name == "actor" {
-            // A declaration, as `define` and `image` are.
+        if name == "actor" || declarations.contains(&name) {
+            // As `define` and `image` are.
             def.block = BlockKind::Possible;
             def.init = true;
         }

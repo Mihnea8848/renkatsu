@@ -118,6 +118,90 @@ is
 Text and icons turn white or black by what shows better on that colour. A
 screen named `pick` takes the place of the built-in one.
 
+## The clock
+
+A game can have times of day and days that go by. `clock slots` names the
+times once, outside any label, and the other statements move the clock:
+
+```renpy
+clock slots "Morning" "Noon" "Evening" "Night"
+
+label home:
+    scene bedroom
+    "It is [renkatsu.clock.time], [weekday]."
+    menu:
+        "Read a book":
+            clock advance
+        "Go to bed":
+            clock next day
+    jump home
+```
+
+| Statement | What it does |
+|---|---|
+| `clock advance` | The next time. After the last one comes the next day |
+| `clock advance 2` | Two times on |
+| `clock set "Night"` | Goes to a time of the same day |
+| `clock set "Morning" day 3` | Goes to a time of another day |
+| `clock next day` | The first time of the next day |
+
+The map takes the light of the time: that of the evening or the night where
+the name has the word in it, else that of the day. Other names can say it:
+
+```renpy
+clock slots:
+    "Dawn" evening
+    "Work"
+    "Late" night
+```
+
+`map time` still changes the light alone, until the clock moves or another
+scene opens.
+
+The story has the time in three variables: `daytime` counts the times from 0,
+`day` counts the days from 1, and `weekday` is the day's name. So
+`if daytime == 0:` is true in the first time of each day. `clock days` names
+the days other than Monday to Sunday, and `clock variables` chooses other
+variables.
+
+If there is a label `on_clock`, it is called each time the clock moved, and
+goes back with `return`.
+
+## Who is where
+
+`clock schedule` tells where a character is at which time:
+
+```renpy
+clock slots "Morning" "Noon" "Evening" "Night"
+default moved_in = False
+
+actor hana:
+    card "Characters/Hana.png"
+
+clock schedule hana:
+    "Morning" "Beach" on "Saturday" "Sunday"
+    "Morning" "Courtyard" at spot("Bench")
+    "Night" "Bedroom" if moved_in
+    any "Library"
+
+label courtyard:
+    scene courtyard
+    if renkatsu.where("hana") == "Courtyard":
+        show hana
+        "Hana sits on the bench."
+    else:
+        "Nobody is here."
+```
+
+The first line that fits counts, so what is special goes above what is usual.
+A place is the name of a scene, or any other name. In the scene of that
+place, `show hana` puts the character at the spot that the line names.
+
+From Python, `renkatsu.where("hana", "Night", day=3)` asks about another time,
+`renkatsu.who("Courtyard")` lists all who are at a place, and
+`renkatsu.locate("hana", "Kitchen")` puts someone at a place until the clock
+moves.
+
 ## Transitions
 
 `with` shows what changed with a transition, and waits until it is over:
@@ -180,6 +264,9 @@ work out what to do. They take the same values:
 | `prop "Vase" hide` | `renkatsu.prop("Vase").hide()` |
 | `map time evening` | `renkatsu.map_time("evening")` |
 | `timeline play "enter" wait` | `renkatsu.timeline.play("enter", wait=True)` |
+| `clock advance 2` | `renkatsu.clock.advance(2)` |
+| `clock set "Night" day 3` | `renkatsu.clock.set("Night", day=3)` |
+| `clock next day` | `renkatsu.clock.next_day()` |
 
 `renkatsu.current_scene()` gives the name of the scene that is open, and
 `renkatsu.timeline.playing` whether the Timeline plays.

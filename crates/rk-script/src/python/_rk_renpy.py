@@ -61,6 +61,12 @@ def __getattr__(name):
     raise AttributeError("module 'renpy' has no attribute %r" % name)
 
 
+def _clock():
+    # It imports this module.
+    import _rk_clock
+    return _rk_clock
+
+
 class _Context(object):
     """A story's state that is not in the store."""
 
@@ -80,6 +86,10 @@ class _Context(object):
         # The project's scene names, as `scene` takes them.
         self.scenes = set()
         self.hotspots = {}
+        # The clock's declarations, made at init time (_rk_clock.Clock).
+        self.clock = _clock().Clock()
+        # `clock` calls the label on_clock.
+        self.calls_clock = False
         # What the last stage statement waits for, from wait_after.
         self.stage_wait = None
         # The project's folder, where screens find their pictures; None
@@ -432,6 +442,14 @@ def _declare_actor(tag, card, attributes):
     context.actors[tag] = _rk_stage.Actor(tag, card, attributes)
 
 
+def _clock_statement(name, fields):
+    _clock().statement(name, fields)
+
+
+def _clock_ready():
+    _clock().ready()
+
+
 def _is_actor(tag):
     return tag in _context().actors
 
@@ -448,7 +466,11 @@ def _stage_show(words, as_tag, at, atl=False):
         raise Exception("The actor %s can not be shown as %s." % (words[0], as_tag))
     if atl:
         raise Exception("ATL moves pictures. %s is a character of the 3D scene: `animate` and `timeline` move those." % words[0])
-    on = _rk_stage.show(context.store._stage, actor, tuple(words[1:]), at)
+    stage = context.store._stage
+    if not at and stage.character(actor.tag, create=False) is None:
+        spot = _clock().spot_here(actor.tag)
+        at = () if spot is None else (spot,)
+    on = _rk_stage.show(stage, actor, tuple(words[1:]), at)
     return _json.dumps({ "tag": on.tag, "attributes": list(on.attributes), "at": on.at }, sort_keys=True)
 
 
@@ -561,7 +583,7 @@ def _set_say_attributes(attributes, temporary):
 def _stage_snapshot():
     context = _context()
     pictures = _rk_pictures.look(context, context.elapsed, first=True)
-    return _rk_stage.snapshot(context.store, _rk_sound.snapshot(context), pictures)
+    return _rk_stage.snapshot(context.store, _clock().light(), _rk_sound.snapshot(context), pictures)
 
 
 # Sound: `renpy.music`, `renpy.sound` and `renpy.play`.
@@ -1025,6 +1047,7 @@ def dynamic(*names, **values):
 
 def _push_dynamic():
     _context().dynamic_stack.append({})
+    _clock().called()
 
 
 def _pop_dynamic():

@@ -10,17 +10,19 @@ so a store variable may keep them and saves keep them.
 """
 
 import renpy
+import _rk_clock
 import _rk_host
 import _rk_pick
 import _rk_stage
 
+from _rk_clock import locate, where, who
 from _rk_pick import target
 from _rk_stage import face, spot, Spot
 from _rk_statements import register_statement
 
 __all__ = [
     "scene", "current_scene", "actor", "shot", "light", "light_group", "door", "prop",
-    "map_time", "pick", "target", "timeline", "face", "spot", "Spot", "register_statement",
+    "map_time", "clock", "where", "who", "locate", "pick", "target", "timeline", "face", "spot", "Spot", "register_statement",
 ]
 
 
@@ -196,6 +198,47 @@ def map_time(time):
     """"day", "evening" or "night"."""
 
     _run("map time", time=time)
+
+
+class _Clock(object):
+    """The clock of the game: `renkatsu.clock`."""
+
+    def advance(self, by=1):
+        _rk_clock.advance(by)
+
+    def set(self, time=None, day=None):
+        _rk_clock.set_to(time, day)
+
+    def next_day(self):
+        _rk_clock.next_day()
+
+    @property
+    def times(self):
+        return list(renpy._context().clock.times)
+
+    @property
+    def time(self):
+        """The name of the time of day, or None for a game with no clock."""
+
+        times = self.times
+        return times[_rk_clock.now()[0]] if times else None
+
+    @property
+    def day(self):
+        return _rk_clock.now()[1]
+
+    @property
+    def weekday(self):
+        return renpy._context().clock.weekday(self.day)
+
+    def __repr__(self):
+        return "renkatsu.clock"
+
+    def __reduce__(self):
+        return "clock"
+
+
+clock = _Clock()
 
 
 def pick(*targets):

@@ -8,7 +8,7 @@
 //! label defined twice is an error, as in Ren'Py (renpy/script.py); so is
 //! a say line `id` used twice.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 
 use crate::ast::{Ast, Loc, NodeId, NodeKind};
@@ -334,6 +334,13 @@ impl Script {
 
     /// The names that a file with errors makes, read or not, so that one
     /// error does not make others.
+    /// The times and the days of the clock, as far as they are written in
+    /// quotes.
+    pub fn clock_names(&self) -> (BTreeSet<String>, BTreeSet<String>) {
+        let names = crate::clock::Names::read(&self.ast);
+        (names.times.unwrap_or_default(), names.days.unwrap_or_default())
+    }
+
     fn unread(&self, statement: &str) -> Vec<&str> {
         let broken = |f: &&ScriptFile| self.diagnostics.iter().any(|d| d.file == f.name);
         let lines = self.files.iter().filter(broken).flat_map(|f| f.source.lines());

@@ -17,7 +17,7 @@ use crate::ast::*;
 use crate::atl::Atl;
 use crate::help;
 use crate::lexer::{Lexer, PyExpr, TripleString};
-use crate::source::{Diagnostic, Fix, Span};
+use crate::source::Diagnostic;
 use crate::statements::{BlockKind, Entry, Registry, StatementDef};
 use crate::ScriptFile;
 
@@ -694,13 +694,7 @@ fn say_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResult<Par
 /// A condition. One that sets a value is told, and read all the same.
 pub(crate) fn read_condition(p: &mut Parser<'_>, l: &mut Lexer<'_>) -> PResult<PyExpr> {
     let e = l.python_expression()?;
-    if let Some(at) = help::sets(&e.text) {
-        let mut d = l.error("'=' sets a value. To compare two values, use '=='.");
-        let at = e.span.start as usize + at;
-        d.span = Span::new(at, at + 1);
-        d.fixes.push(Fix::new("Change to '=='", d.span, "=="));
-        p.diagnostics.push(d);
-    }
+    p.diagnostics.extend(help::equals(l, &e));
     Ok(e)
 }
 

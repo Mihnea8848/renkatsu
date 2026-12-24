@@ -17,6 +17,7 @@
 pub mod ast;
 pub mod atl;
 pub mod blocks;
+mod clock;
 pub mod complete;
 pub mod gui;
 pub mod help;

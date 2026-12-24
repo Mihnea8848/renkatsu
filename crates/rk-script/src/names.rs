@@ -716,7 +716,7 @@ fn line(
                     "if" | "elif" | "else" | "for" | "while" | "showif" | "default" | "python"
                 )
         }
-        Reads::Story(_) | Reads::Pick => {
+        Reads::Story(_) | Reads::Pick | Reads::Clock => {
             matches!(
                 statement.as_str(),
                 "$" | "define" | "default" | "if" | "elif" | "while" | "return"

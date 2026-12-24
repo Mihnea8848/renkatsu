@@ -6,6 +6,7 @@
 //! it fits. As the colours do, it reads the text by itself, up to the
 //! cursor.
 
+mod clock;
 mod pick;
 
 use std::collections::BTreeSet;
@@ -62,6 +63,8 @@ pub enum Offered {
     Marker,
     Place,
     Card,
+    /// A time or a day of the clock.
+    Time,
 }
 
 #[derive(Clone, Debug)]
@@ -1011,6 +1014,7 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
     let mut eager = false;
     let mut whole = false;
     let after = source[at..].chars().next();
+    let of_clock = clock::block(&above);
     let inside = |word: &str| above.iter().any(|l| first_word(l) == word);
     let python = world.registry.is_python()
         || reads == Some(Reads::Python)
@@ -1084,6 +1088,9 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
                 Some(frame) => c.argument(frame, &close),
                 None if above.iter().any(|l| is_movement(l)) => c.picture_files(&close),
                 None if cut.words.is_empty() && pick::is_item(&above) => c.pick_names(Some(&close)),
+                None if of_clock.is_some() => {
+                    c.clock_names(of_clock.unwrap_or_default(), &cut.words, Some(&close));
+                }
                 None if entry.is_some() => match cut.words.first() {
                     Some(&"card") => c.quoted(&world.project.cards, Offered::Card, Some(&close)),
                     Some(&"pose") => c.quoted(&world.project.poses, Offered::Pose, Some(&close)),
@@ -1159,6 +1166,8 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
         eager = c.movement(&cut, &text[from..]);
     } else if pick::is_item(&above) {
         eager = c.pick_item(source, at, &cut.words);
+    } else if let Some(statement) = of_clock {
+        eager = c.clock_line(source, at, statement, &cut.words);
     } else if begun {
         c.given(&[Gives::Character], 0);
         begin(&mut c, "");
@@ -1249,7 +1258,8 @@ fn statement_is_whole(statement: &str, words: &[&str], world: &World<'_>) -> boo
         // Someone who speaks may have an expression.
         "" if words.first().is_some_and(|w| world.names.tag_of(w).is_some()) => 1,
         "" => usize::MAX,
-        "stop music" | "stop sound" | "timeline wait" | "timeline stop" | "init" | "python" => 0,
+        "stop music" | "stop sound" | "timeline wait" | "timeline stop" | "clock advance" | "clock next day"
+        | "init" | "python" => 0,
         "play" | "queue" | "pose" | "animate" | "door" | "prop" | "light" => 2,
         "clothes" | "face" | "look" => 3,
         _ => 1,
@@ -1337,6 +1347,7 @@ fn in_quotes(c: &mut Collect<'_>, statement: &str, words: &[&str], open: Option<
             c.quoted(&project.markers, Offered::Marker, open);
         }
         ("timeline play", _) if before == "to" => c.quoted(&project.markers, Offered::Marker, open),
+        ("clock set", _) => c.clock_names(statement, words, open),
         _ => {}
     }
 }
@@ -1440,6 +1451,7 @@ fn clause(c: &mut Collect<'_>, source: &str, at: usize, statement: &str, words: 
         },
         "door" if count == 1 => c.words(&["open", "close"], entry),
         "prop" if count == 1 => c.words(&["show", "hide", "move"], entry),
+        s if s.starts_with("clock ") => return c.clock_clause(s, words),
         "map time" if count == 0 => c.words(&["day", "evening", "night"], entry),
         "style" | "init" | "python" | "stop music" | "stop sound" | "stop" => c.parts(entry, words),
         // What the game's settings are called; other names are new.
@@ -1696,6 +1708,8 @@ label gate(open=True):
             pictures: Some(set(&["images/bg street.webp", "images/moon.png"])),
             spots: set(&["Door", "Desk"]),
             cards: set(&["Characters/Rin.png"]),
+            times: set(&["Noon", "Night"]),
+            days: set(&["Monday", "Sunday"]),
             ..ProjectNames::default()
         }
     }
@@ -1818,6 +1832,21 @@ label gate(open=True):
             "close, open",
             "door \"Front door\" close|",
         );
+        check(&own("clock n|"), "next day", "clock next day|");
+        check(&own("clock set |"), "Night, Noon, day", "clock set \"Night\"|");
+        check(&own("clock set \"noo|"), "Noon", "clock set \"Noon\"|");
+        check(&own("clock set \"Noon\" |"), "day", "clock set \"Noon\" day|");
+        check(&own("clock schedule |"), "rin", "clock schedule rin|");
+        check(
+            &own("clock slots \"A\" |"),
+            "day, evening, night",
+            "clock slots \"A\" day|",
+        );
+        let row = |line: &str| own(&format!("clock schedule rin:\n        {line}"));
+        check(&row("|"), "any, Night, Noon", "any|");
+        check(&row("any \"cl|"), "classroom", "any \"classroom\"|");
+        check(&row("any \"A\" o|"), "on", "any \"A\" on|");
+        check(&row("any \"A\" on \"s|"), "Sunday", "any \"A\" on \"Sunday\"|");
         check(&own("timeline |"), "loop, play, seek, stop", "timeline loop |");
         check(
             &own("timeline play \"Kiss\" to |"),

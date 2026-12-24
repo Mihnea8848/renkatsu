@@ -35,6 +35,10 @@ pub struct ProjectNames {
     pub animations: BTreeSet<String>,
     /// Where someone can stand: what `spot` takes.
     pub spots: BTreeSet<String>,
+    /// The clock's times and days, which the script itself names
+    /// (Script::clock_names).
+    pub times: BTreeSet<String>,
+    pub days: BTreeSet<String>,
     /// The characters' files, as `card` takes them.
     pub cards: BTreeSet<String>,
     /// The sound files, by the names `play` takes; none are checked without.
@@ -93,7 +97,7 @@ fn text(v: Option<&Value>) -> Option<&str> {
     }
 }
 
-fn expr(v: Option<&Value>) -> Option<&PyExpr> {
+pub(crate) fn expr(v: Option<&Value>) -> Option<&PyExpr> {
     match v {
         Some(Value::Expr(e)) => Some(e),
         _ => None,
@@ -111,7 +115,7 @@ pub(crate) struct Missing {
 }
 
 impl Missing {
-    fn new<'a>(message: String, name: &str, among: impl IntoIterator<Item = &'a String>) -> Missing {
+    pub fn new<'a>(message: String, name: &str, among: impl IntoIterator<Item = &'a String>) -> Missing {
         Missing {
             message,
             name: name.to_owned(),
@@ -240,6 +244,7 @@ pub(crate) struct Media<'a> {
     /// known.
     audio: Option<BTreeSet<String>>,
     channels: BTreeSet<String>,
+    clock: crate::clock::Names,
 }
 
 impl<'a> Media<'a> {
@@ -307,6 +312,7 @@ impl<'a> Media<'a> {
                 .map(|_| shown),
             audio,
             channels,
+            clock: crate::clock::Names::read(ast),
         }
     }
 
@@ -494,11 +500,15 @@ pub(crate) fn check_scene(
 }
 
 fn missing(p: &Value, field: &str, kind: &str, set: &BTreeSet<String>) -> Option<Missing> {
+    missing_of("project", p, field, kind, set)
+}
+
+pub(crate) fn missing_of(whose: &str, p: &Value, field: &str, kind: &str, set: &BTreeSet<String>) -> Option<Missing> {
     let e = expr(p.get(field))?;
     let n = literal(e)?;
     (!set.contains(n)).then(|| Missing {
         span: inside(e),
-        ..Missing::new(format!("The project has no {kind} named '{n}'."), n, set)
+        ..Missing::new(format!("The {whose} has no {kind} named '{n}'."), n, set)
     })
 }
 
@@ -599,6 +609,9 @@ pub(crate) fn check(u: &UserStatement, actors: &Actors, media: &Media<'_>) -> Ve
                 out.push(undeclared(other, actors));
             }
         }
+    }
+    if u.name[0] == "clock" {
+        out.extend(media.clock.check(&name, p));
     }
     let Some(names) = media.names else {
         return out;

@@ -712,6 +712,63 @@ Changes the time of day of the map.
 
 - `time`: "day", "evening" or "night".
 
+### `renkatsu.where`
+
+```text
+renkatsu.where(actor, time, day)
+```
+
+The place that a character is at, or None.
+
+- `actor`: The character's tag, or an actor.
+- `time`: Another time than now, by its name.
+- `day`: Another day than today.
+
+```renpy
+actor hana
+label start:
+    if renkatsu.where("hana") == "Courtyard":
+        "Hana waits outside."
+    else:
+        "Nobody is outside."
+```
+
+### `renkatsu.who`
+
+```text
+renkatsu.who(place, time, day)
+```
+
+The tags of the characters at a place, as a list.
+
+- `place`: The place. Without it, the scene that is open.
+- `time`: Another time than now, by its name.
+- `day`: Another day than today.
+
+```renpy
+label start:
+    python:
+        for tag in renkatsu.who():
+            renkatsu.actor(tag).show()
+    "Everyone here is shown."
+```
+
+### `renkatsu.locate`
+
+```text
+renkatsu.locate(actor, place, spot)
+```
+
+Puts a character at a place. One with a schedule follows it again when the clock moves.
+
+- `actor`: The character's tag, or an actor.
+- `place`: The place, or None for nowhere.
+- `spot`: Where the character stands in the scene of that place.
+
+```renpy
+$ renkatsu.locate("hana", "Kitchen", spot("Table"))
+```
+
 ## Types
 
 ### `Character`
@@ -1384,6 +1441,21 @@ init python:
 define config.scene_callbacks += [opened]
 ```
 
+### `config.clock_callbacks`
+
+```text
+define config.clock_callbacks += [function]
+```
+
+Functions called each time a clock statement changed the time, before the label on_clock.
+
+```renpy
+init python:
+    def tired():
+        store.energy = 3
+define config.clock_callbacks += [tired]
+```
+
 ### `config.statement_callbacks`
 
 ```text
@@ -1717,6 +1789,19 @@ The 3D scene from Python: each function does what the statement of the same name
 
 ```renpy
 $ renkatsu.actor("rin").pose("Sit", blend=0.3)
+```
+
+### `renkatsu.clock`
+
+```text
+renkatsu.clock
+```
+
+The clock of the game: its time, day and weekday, all its times, and advance, set and next_day, which do what the statements do.
+
+```renpy
+label start:
+    "It is [renkatsu.clock.time] on [renkatsu.clock.weekday]."
 ```
 
 ### `renkatsu.timeline`
