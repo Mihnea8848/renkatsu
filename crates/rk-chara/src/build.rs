@@ -3335,6 +3335,16 @@ impl Character {
         }
     }
 
+    /// Switches Advanced Skirt Physics on or off; true when that changed
+    /// anything, so that the skirts are to settle again.
+    pub fn set_advanced_skirts(&mut self, on: bool) -> bool {
+        let changed = self.physics.set_advanced(on);
+        if let Some(strands) = &mut self.strands {
+            strands.lend_skirts(self.physics.has_nets());
+        }
+        changed
+    }
+
     /// Moves the physics with the character, with nothing to react to.
     pub fn carry_physics(&mut self, moved: Mat4) {
         self.physics.carry(moved);
@@ -3354,11 +3364,12 @@ impl Character {
 
     /// The second half: the physics moves on by `dt` seconds.
     pub fn end_physics(&mut self, clothes: &crate::clothes_state::States, dt: f32) {
-        self.physics.end_frame(&mut self.scene, dt);
+        // The springs move the hips, which the skirts' cloth lies on.
         if let Some(strands) = &mut self.strands {
             let (still, frozen) = (self.physics.held(), self.physics.frozen());
             strands.run(&mut self.scene, clothes, still, frozen, dt);
         }
+        self.physics.end_frame(&mut self.scene, dt);
     }
 
     /// Poses one frame: the heels come off, the motion (if any) writes the

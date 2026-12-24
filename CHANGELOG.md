@@ -18,6 +18,8 @@ AiComi's own poses and animations are in the import window too, with English nam
 
 While a scene plays, their hair, hair ribbons, skirts and body move by AiComi's own physics, at the same speed at any frame rate. The body sliders for softness and weight count, clothes that hold the body still in the game do so here, and the switches in the Play menu work on them too.
 
+Advanced Skirt Physics works on AiComi skirts too: they lie on the lap when a character sits or kneels, hang and swing as cloth and stay under a jacket worn over them. With it off they move by AiComi's own rules, and it can be switched while a scene plays.
+
 Their clothes and accessories work like every other character's: each piece can be on, half off or off in Properties, accessories can be shown and hidden one by one, and one that belongs to a piece of clothing, such as a tie, goes with it. The outfits carry their own names: Formal, Casual, Swimsuit and Festival.
 
 The window that imports characters lists AiComi's cards beside Koikatsu's, your own and the game's default ones, under the characters' names.

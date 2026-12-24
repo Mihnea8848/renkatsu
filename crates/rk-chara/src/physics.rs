@@ -39,6 +39,12 @@ fn world(scene: &Scene, node: usize) -> Mat4 {
     m
 }
 
+/// Whether a mesh and every object above it are on.
+fn drawn(scene: &Scene, mesh: &crate::scene::RendererInst) -> bool {
+    let mut up = std::iter::successors(Some(mesh.node), |&n| scene.nodes[n].parent);
+    mesh.enabled && up.all(|n| scene.nodes[n].active)
+}
+
 fn position(scene: &Scene, node: usize) -> Vec3 {
     world(scene, node).w_axis.truncate()
 }
@@ -2171,7 +2177,8 @@ impl Physics {
         if let Some(cloth) = self.cloth.as_mut().filter(|_| cloth_runs) {
             cloth.solve(scene, &mut self.bones, &live, self.obstacles.as_ref());
             if !self.cloth_held {
-                cloth.step_nets(scene, &live, self.obstacles.as_ref(), dt);
+                let clothes = !self.still.contains(&Belongs::Clothes);
+                cloth.step_nets(scene, &live, clothes, self.obstacles.as_ref(), dt);
             }
         }
         // Frozen skirts are still there.
@@ -2281,8 +2288,9 @@ impl Physics {
             scene.push_out = None;
             return;
         };
+        let clothes = !self.still.contains(&Belongs::Clothes);
         for _ in 0..frames {
-            cloth.step_nets(scene, &self.ran, self.obstacles.as_ref(), dt);
+            cloth.step_nets(scene, &self.ran, clothes, self.obstacles.as_ref(), dt);
         }
         scene.cloth = cloth.draw();
         scene.drape = cloth.drape();
@@ -2293,6 +2301,18 @@ impl Physics {
     pub fn fit_cloth(&mut self, scene: &Scene, names: &std::collections::HashMap<String, usize>, on: bool) {
         self.cloth = Some(cloth::Cloth::build(scene, names, &self.bones));
         self.advanced = on;
+    }
+
+    /// `fit_cloth` for a skirt that hangs on `rows` of joints below `waist`
+    /// and on none of Koikatsu's bones.
+    pub fn fit_joints(
+        &mut self,
+        scene: &Scene,
+        names: &std::collections::HashMap<String, usize>,
+        waist: usize,
+        rows: &[Vec<usize>],
+    ) {
+        self.cloth = Some(cloth::Cloth::of_joints(scene, names, waist, rows));
     }
 
     /// What the character is among (a map's floors and furniture), for
@@ -2665,6 +2685,21 @@ mod tests {
             "{:?} {placed:?}",
             position(&scene, b)
         );
+    }
+
+    #[test]
+    fn plain_joints_give_the_net_their_chains_would() {
+        let (scene, mut physics, waist) = skirt();
+        let net = physics.skirts(&scene);
+        assert_eq!(net.len(), 1);
+        let joint = |k: usize, i: usize| scene.find(waist, &format!("cf_j_sk_{k:02}_{i:02}")).unwrap();
+        let rows: Vec<Vec<usize>> = (0..4).map(|k| (0..4).map(|i| joint(k, i)).collect()).collect();
+        physics.bones.clear();
+        physics.fit_joints(&scene, &Default::default(), waist, &rows);
+        assert!(physics.has_nets());
+        assert_eq!(physics.skirts(&scene), net);
+        physics.fit_joints(&scene, &Default::default(), waist, &rows[..2]);
+        assert!(!physics.has_nets(), "two strips go round nothing");
     }
 
     /// A waist with four skirt chains round it, as the game names them,

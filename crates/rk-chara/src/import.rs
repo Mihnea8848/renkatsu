@@ -256,6 +256,7 @@ impl Importer for AicomiCard {
         let options = aicomi::Options {
             outfit: options.outfit.map(|n| n.min(last)),
             outdoor_shoes: options.outdoor_shoes,
+            skirts_on_gpu: options.skirts_on_gpu,
             ..Default::default()
         };
         aicomi::build(&install, self, &options)

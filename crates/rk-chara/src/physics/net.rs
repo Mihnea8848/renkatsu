@@ -1164,31 +1164,62 @@ impl Body<'_> {
     }
 }
 
-impl Net {
-    /// The net of the skirt whose chains are `ring` (indices into
-    /// `bones`), as the bones rest now, with its points `spacing` apart.
-    pub(super) fn build(scene: &Scene, bones: &[Bone], ring: &[usize], spacing: f32) -> Option<Net> {
-        struct Chain {
-            points: Vec<Vec3>,
-        }
-        let mut chains = Vec::new();
-        let mut chain_nodes = Vec::new();
-        // What the chains hang on; not one a card has flattened to
-        // nothing, which has no way back out of its space.
+/// The strips of bones a skirt hangs on, round the body.
+pub(super) struct Strips {
+    /// The node that carries them all.
+    pub waist: usize,
+    pub nodes: Vec<usize>,
+    /// Where each strip's joints rest, from the waist down.
+    pub lines: Vec<Vec<Vec3>>,
+}
+
+impl Strips {
+    /// The Koikatsu chains `ring` (indices into `bones`).
+    pub(super) fn of_chains(scene: &Scene, bones: &[Bone], ring: &[usize]) -> Option<Strips> {
+        // Not a bone that a card has flattened to nothing, which has no way
+        // back out of its space.
         let waist = ring.iter().find_map(|&b| {
             let Bone::Dynamic(d) = &bones[b] else { return None };
             let on = scene.nodes[d.particles.first()?.node?].parent?;
             (world(scene, on).determinant().abs() > 1e-6).then_some(on)
         })?;
+        let (mut nodes, mut lines) = (Vec::new(), Vec::new());
         for &b in ring {
             let Bone::Dynamic(d) = &bones[b] else { return None };
-            let points = chain_rest(scene, &d.particles)?;
-            chain_nodes.extend(d.particles.iter().filter_map(|p| p.node));
-            chains.push(Chain { points });
+            lines.push(chain_rest(scene, &d.particles)?);
+            nodes.extend(d.particles.iter().filter_map(|p| p.node));
         }
-        if chains.len() < 3 {
+        Some(Strips { waist, nodes, lines })
+    }
+
+    /// `rows` of joints that hang on `waist`.
+    pub(super) fn of_joints(scene: &Scene, waist: usize, rows: &[Vec<usize>]) -> Strips {
+        let line = |row: &Vec<usize>| row.iter().map(|&n| world(scene, n).w_axis.truncate()).collect();
+        Strips {
+            waist,
+            nodes: rows.concat(),
+            lines: rows.iter().map(line).collect(),
+        }
+    }
+
+    pub(super) fn longest(&self) -> usize {
+        self.lines.iter().map(Vec::len).max().unwrap_or(0)
+    }
+}
+
+impl Net {
+    /// The net of the skirt on `strips`, as they rest now, with its points
+    /// `spacing` apart.
+    pub(super) fn build(scene: &Scene, strips: &Strips, spacing: f32) -> Option<Net> {
+        struct Chain {
+            points: Vec<Vec3>,
+        }
+        if strips.lines.len() < 3 || strips.lines.iter().any(|l| l.len() < 2) {
             return None;
         }
+        let waist = strips.waist;
+        let mut chain_nodes = strips.nodes.clone();
+        let mut chains: Vec<Chain> = strips.lines.iter().map(|l| Chain { points: l.clone() }).collect();
         // The waist's axis: through the middle of the chains' tops, along
         // the way they hang.
         let n = chains.len() as f32;

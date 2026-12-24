@@ -425,13 +425,7 @@ pub fn render(a: Args) -> Result<()> {
         }
         playing = Some((motion, bound, 0.0));
     }
-    for line in chara.physics.skirts(&chara.scene) {
-        println!("skirt: {line}");
-    }
-    for g in chara.physics.garments(&chara.scene) {
-        let names: Vec<_> = g.meshes.iter().map(|(n, _)| n.as_str()).collect();
-        println!("skirt kind: {} [{}]", g.line(), names.join(" "));
-    }
+    print_skirts(&chara);
     let draws = chara.scene.pose();
     if a.list {
         for d in &draws {
@@ -559,19 +553,7 @@ pub fn render(a: Args) -> Result<()> {
         t.elapsed().as_secs_f32(),
         a.out.display()
     );
-    if let Some(live) = &chara.scene.drape {
-        let setup = &live.setup;
-        println!(
-            "cloth on the GPU: {} points in {} nets, fastest limb {:.1} cm a frame",
-            setup.points.len(),
-            setup.nets.len(),
-            chara.physics.fastest_limb() * 100.0
-        );
-        if let Some(substeps) = a.skirt_time {
-            let (ms, substeps, triangles) = renderer.time_drape(live, substeps, 300)?;
-            println!("  a frame of {substeps} substeps among {triangles} map triangles: {ms:.3} ms");
-        }
-    }
+    time_cloth(&mut renderer, &chara, a.skirt_time)?;
     if let Some(times) = a.frame_time {
         // The others stand in their first pose, 70 cm apart, each with
         // meshes and cloth of its own.
@@ -615,6 +597,36 @@ pub fn render(a: Args) -> Result<()> {
     }
     for w in &chara.warnings {
         println!("  warning: {w}");
+    }
+    Ok(())
+}
+
+/// The skirts that have cloth and what it is taken to be.
+pub fn print_skirts(chara: &rk_chara::Character) {
+    for line in chara.physics.skirts(&chara.scene) {
+        println!("skirt: {line}");
+    }
+    for g in chara.physics.garments(&chara.scene) {
+        let names: Vec<_> = g.meshes.iter().map(|(n, _)| n.as_str()).collect();
+        println!("skirt kind: {} [{}]", g.line(), names.join(" "));
+    }
+}
+
+/// The size of the cloth on the GPU and, with `substeps`, what a frame of
+/// it costs.
+pub fn time_cloth(renderer: &mut Renderer, chara: &rk_chara::Character, substeps: Option<u32>) -> Result<()> {
+    let Some(live) = &chara.scene.drape else {
+        return Ok(());
+    };
+    println!(
+        "cloth on the GPU: {} points in {} nets, fastest limb {:.1} cm a frame",
+        live.setup.points.len(),
+        live.setup.nets.len(),
+        chara.physics.fastest_limb() * 100.0
+    );
+    if let Some(substeps) = substeps {
+        let (ms, substeps, triangles) = renderer.time_drape(live, substeps, 300)?;
+        println!("  a frame of {substeps} substeps among {triangles} map triangles: {ms:.3} ms");
     }
     Ok(())
 }

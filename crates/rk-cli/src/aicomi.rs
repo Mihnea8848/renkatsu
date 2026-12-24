@@ -361,8 +361,10 @@ pub fn dressed(
     card: &rk_card::aicomi::AicomiCard,
     outfit: Option<usize>,
 ) -> Result<rk_chara::Character> {
+    // As the game has it: these are compared with its pictures.
     let options = aicomi::Options {
         outfit,
+        advanced_skirts: false,
         ..Default::default()
     };
     let mut chara = aicomi::build(install, card, &options)?;
@@ -427,13 +429,23 @@ pub fn render(a: &crate::render::Args) -> Result<()> {
         Some(pose) => {
             let options = aicomi::Options {
                 outfit: Some(a.outfit),
+                advanced_skirts: !a.game_skirts,
+                skirts_on_gpu: a.gpu_skirts,
                 ..Default::default()
             };
             let mut chara = aicomi::build(&install, &install.card(&a.card.to_string_lossy())?, &options)?;
             let (_, motion, bound) = crate::render::listed(&rk_vfs::Game::open_user(&[])?, pose, &chara)?;
+            chara.physics.set_skirt_kind(a.skirt_kind);
             chara.release_strands();
-            chara.animate(&bound, motion.phase(a.time, false), &on);
+            let phase = motion.phase(a.time, false);
+            if chara.physics.has_nets() {
+                let settle = rk_chara::physics::SETTLE_FRAMES;
+                chara.settle_pose(settle, FRAME_TIME, |c| c.animate(&bound, phase, &on));
+            } else {
+                chara.animate(&bound, phase, &on);
+            }
             chara.settle_strands(&on);
+            crate::render::print_skirts(&chara);
             playing = Some((motion, bound));
             chara
         }
@@ -473,6 +485,9 @@ pub fn render(a: &crate::render::Args) -> Result<()> {
             chara.animate(bound, motion.phase(time, false), &on);
         }
         chara.end_physics(&on, FRAME_TIME);
+        if let Some(live) = &chara.scene.drape {
+            renderer.run_drape(live);
+        }
         if a.every > 0 && frame % a.every == 0 && frame != a.play {
             let stem = a.out.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
             let path = a.out.with_file_name(format!("{stem}-{frame:03}.png"));
@@ -488,6 +503,8 @@ pub fn render(a: &crate::render::Args) -> Result<()> {
         save_png(&path, a.width, a.height, &pixels)?;
     }
     println!("{}: {} meshes -> {}", a.card.display(), draws.len(), a.out.display());
+    drop(draws);
+    crate::render::time_cloth(&mut renderer, &chara, a.skirt_time)?;
     Ok(())
 }
 
