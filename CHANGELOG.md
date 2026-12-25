@@ -4,6 +4,12 @@ Each section is also the text of the matching GitHub release.
 
 ## Unreleased
 
+### A new installer
+
+Linux and Windows have the same installer now, split into pages. The express way asks for the agreements and installs; the custom way also chooses the folder, the Starter Content, the shortcuts and how the script editor looks. While it works it shows real progress and Renkatsu News, which can be read in full under the mouse. Canceling at any point leaves nothing half installed, and a version that is installed already keeps working until the new one is in its place.
+
+On Windows it installs for the user who runs it, without asking for an administrator, and takes the place of an earlier installation. Settings, projects and downloaded content stay. `--silent` installs without a window.
+
 ### Characters built in
 
 Koikatsu's vanilla character content, the bodies, faces, hair, clothes and accessories, now comes with Renkatsu, so characters are built without the game and without a separate download. Starter Content: Characters & Clothing holds only the game's default characters as cards, 11 MB in place of 800 MB. A chosen Koikatsu folder is still read first, with its mods and maps. Updates download only the programs, and the content only when it changes. The Linux installer unpacks its files one at a time and no longer reads itself into memory. The portable Linux archive's `install.sh` now installs into `~/.local/share/renkatsu/app` like the installer, with links in `~/.local/bin`.

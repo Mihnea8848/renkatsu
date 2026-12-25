@@ -112,6 +112,10 @@ jobs:
             "$dir/rk" python --bundled
             "$dir/renkatsu-player" --project packaging/check --headless --trust-once
           done
+      - name: The installer installs, updates and removes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: packaging/linux/check-setup.sh "dist/Renkatsu-$VERSION-linux-x86_64-installer"
       - name: Files GitHub takes
         run: |
           big=$(find dist -type f -size +1999M)
@@ -138,7 +142,7 @@ jobs:
         shell: bash
         run: echo "version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "rk-studio") | .version')" >>"$GITHUB_OUTPUT"
       - name: Build
-        run: cargo build --release --locked -p rk-studio -p rk-cli
+        run: cargo build --release --locked -p rk-studio -p rk-cli -p rk-installer
       - name: Python for the packages
         shell: bash
         run: tools/python/bundle.sh target/release/package
@@ -163,10 +167,22 @@ jobs:
       - name: Installer
         shell: pwsh
         run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          & $iscc "/DVersion=${{ steps.version.outputs.version }}" packaging\windows\renkatsu.iss
+          New-Item -ItemType Directory -Force payload | Out-Null
+          Copy-Item target\release\renkatsu.exe, target\release\renkatsu-player.exe, target\release\rk.exe, README.md payload
+          Copy-Item LICENSE payload\LICENSE.txt
+          Copy-Item -Recurse LICENSES payload
+          Copy-Item -Recurse target\release\package\* payload
+          if (Test-Path content) { Copy-Item -Recurse content payload }
+          Push-Location payload
+          7z a -bso0 -tzip ..\payload.zip * "-xr!*.rkpkg"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The archives are packed already.
+          if (Test-Path content) { 7z a -bso0 -tzip -mx0 ..\payload.zip content\*.rkpkg }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          $setup = "dist\Renkatsu-${{ steps.version.outputs.version }}-windows-x64-setup.exe"
+          $attach = Start-Process target\release\renkatsu-installer.exe "--attach payload.zip $setup" -Wait -PassThru
+          if ($attach.ExitCode -ne 0) { exit 1 }
       - name: Portable archive
         shell: pwsh
         run: |
@@ -186,6 +202,15 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           Compress-Archive -Path $name -DestinationPath "dist\$name.zip"
+      - name: The installer installs, updates and removes
+        shell: pwsh
+        run: packaging\windows\check-setup.ps1 "$PWD\dist\Renkatsu-${{ steps.version.outputs.version }}-windows-x64-setup.exe" "$PWD\setup.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-setup-window
+          path: setup.png
+          if-no-files-found: ignore
       - name: Files GitHub takes
         shell: bash
         run: |
