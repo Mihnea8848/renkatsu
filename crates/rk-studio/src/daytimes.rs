@@ -666,20 +666,34 @@ impl Document {
     }
 
     /// The value a row of Properties shows of an object, at any time.
+    #[cfg(test)]
     pub fn value_at(&self, time: &str, id: ObjectId, row: &str) -> Option<At> {
+        self.values(std::iter::once(time), id, row)?.pop()
+    }
+
+    /// The value a row of Properties shows of an object, at each time.
+    pub fn values_over(&self, times: &[Time], id: ObjectId, row: &str) -> Option<Vec<At>> {
+        self.values(times.iter().map(|t| t.name.as_str()), id, row)
+    }
+
+    fn values<'a>(&self, times: impl Iterator<Item = &'a str>, id: ObjectId, row: &str) -> Option<Vec<At>> {
         let object = self.scene().get(id)?;
         let field = field_of(object, row)?;
         let made = value_of(object, &Table::try_from(&object.content).ok()?, field);
         let of = |changes: Option<&Changes>| changes?.values(object)?.get(field).cloned();
-        let all = of(find(&self.times.project, time));
-        let here = of(find(&self.scene().daytimes, time));
-        let set = [all.is_some(), here.is_some()];
-        let all = all.or_else(|| of(find(&self.times.lights, time))).unwrap_or(made);
-        Some(At {
-            here: here.unwrap_or_else(|| all.clone()),
-            all,
-            set,
-        })
+        let at = |time| {
+            let all = of(find(&self.times.project, time));
+            let here = of(find(&self.scene().daytimes, time));
+            let set = [all.is_some(), here.is_some()];
+            let light = || of(find(&self.times.lights, time));
+            let all = all.or_else(light).unwrap_or_else(|| made.clone());
+            At {
+                here: here.unwrap_or_else(|| all.clone()),
+                all,
+                set,
+            }
+        };
+        Some(times.map(at).collect())
     }
 
     /// Gives a time a value, or takes it out of the time with None.

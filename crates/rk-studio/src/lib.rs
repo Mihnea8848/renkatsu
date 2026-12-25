@@ -21,9 +21,10 @@ mod content_panel;
 mod cues;
 mod day_bar;
 mod daytime_edit;
-mod daytime_graph;
+mod daytime_list;
 mod daytime_menu;
 mod daytime_page;
+mod daytime_value;
 mod daytimes;
 mod design;
 mod dialogs;
@@ -1481,7 +1482,7 @@ impl eframe::App for Studio {
             self.editor(ui, &k);
         }
 
-        daytime_graph::show(ctx, &k, &mut self.state);
+        daytime_list::show(ctx, &k, &mut self.state);
         preferences::show(ctx, &k, &mut self.state);
         project_settings::show(ctx, &k, &mut self.state);
         hint::follow(ctx, &mut self.state);

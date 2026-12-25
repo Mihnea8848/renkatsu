@@ -8,7 +8,7 @@
 //! left out; one that waits, for the character to be built or for a later
 //! feature, is shown greyed and says what it waits for.
 
-use crate::daytime_graph;
+use crate::daytime_list;
 use crate::daytime_menu;
 use crate::daytimes;
 use crate::kinds::Kind;
@@ -1343,7 +1343,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     });
     let clicked = ui.data_mut(|d| d.remove_temp::<(&'static str, f32)>(Id::new(MARK_CLICKED)));
     if let Some((row, y)) = clicked {
-        daytime_graph::toggle(st, before.id, row, ui.max_rect(), y);
+        daytime_list::toggle(st, before.id, row, ui.max_rect(), y);
     }
     // A section asked for that this object does not have: nothing to open.
     st.show_section = None;
@@ -4689,17 +4689,7 @@ fn daytime_row(ui: &mut Ui, k: &Look, st: &mut State, object: &crate::scene::Obj
             label(ui.painter(), k, rect.left_center(), &scene, k.t.text_dim);
             return;
         }
-        let scene = elided(ui, &scene, k.font(), rect.width() / 2.0 - 12.0);
-        let mut chosen = usize::from(!st.doc.times.here);
-        widgets::segmented(
-            ui,
-            k,
-            rect,
-            ui.id().with("edit in"),
-            &mut chosen,
-            &[&scene, "All scenes"],
-        );
-        st.doc.times.here = chosen == 0;
+        crate::daytime_value::places(ui, k, st, rect);
     });
 }
 

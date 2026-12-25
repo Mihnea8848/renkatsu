@@ -26,8 +26,8 @@ pub const OWN: &str = icon::MAP_PIN_AREA;
 const WIDTH: f32 = 262.0;
 pub const ROW: f32 = 26.0;
 /// Where the signs of a row stand, and its words.
-const DOT: f32 = 13.0;
-const WORDS: f32 = 26.0;
+pub const DOT: f32 = 13.0;
+pub const WORDS: f32 = 26.0;
 
 pub fn button(ui: &mut Ui, k: &Look, st: &mut State, narrow: bool) {
     let times = st.daytimes.times(&st.doc);

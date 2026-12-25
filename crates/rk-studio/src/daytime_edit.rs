@@ -432,7 +432,7 @@ mod tests {
 
     #[test]
     fn a_value_is_taken_out_in_the_window_of_a_mark() {
-        use crate::daytime_graph::{show, toggle};
+        use crate::daytime_list::{show, toggle};
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts());
         let mut st = state("graph");
@@ -443,7 +443,7 @@ mod tests {
         st.doc.selected = Some(map);
         st.doc.times.chosen = Some("Dusk".to_owned());
         st.read_daytimes();
-        let panel = egui::Rect::from_min_size(egui::pos2(628.0, 0.0), egui::vec2(400.0, 900.0));
+        let panel = egui::Rect::from_min_size(egui::pos2(458.0, 0.0), egui::vec2(400.0, 900.0));
         let row = "Light intensity";
         toggle(&mut st, map, row, panel, 114.0);
         for _ in 0..3 {
@@ -451,8 +451,8 @@ mod tests {
         }
         let set = |st: &State| st.doc.value_at("Dusk", map, row).unwrap().set;
         assert_eq!(set(&st), [true, true]);
-        let fields = 100.0 + 28.0 + 47.0 + 84.0;
-        let at = egui::pos2(100.0 + 520.0 - 12.0, fields + 17.0);
+        // In the second of its rows, at the right.
+        let at = egui::pos2(100.0 + 350.0 - 16.0, 100.0 + 28.0 + 36.0 + 28.0 + 14.0);
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,
@@ -467,9 +467,9 @@ mod tests {
             frame(&ctx, &mut st, events, show);
         }
         assert_eq!(set(&st), [true, false]);
-        assert!(st.daytime_graph.is_some());
+        assert!(st.daytime_list.is_some());
         toggle(&mut st, map, row, panel, 114.0);
-        assert!(st.daytime_graph.is_none(), "the mark shuts it again");
+        assert!(st.daytime_list.is_none(), "the mark shuts it again");
         toggle(&mut st, map, row, panel, 114.0);
         let left = egui::Event::Key {
             key: egui::Key::Escape,
@@ -479,13 +479,13 @@ mod tests {
             modifiers: egui::Modifiers::NONE,
         };
         frame(&ctx, &mut st, vec![left], show);
-        assert!(st.daytime_graph.is_none());
+        assert!(st.daytime_list.is_none());
         done(st);
     }
 
     #[test]
     fn many_times_stay_on_the_screen() {
-        use crate::daytime_graph::{show, toggle};
+        use crate::daytime_list::{show, toggle};
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts());
         let mut st = state("many");
@@ -501,13 +501,13 @@ mod tests {
         st.doc.times.chosen = Some("Time 40".to_owned());
         st.read_daytimes();
         let panel = egui::Rect::from_min_size(egui::pos2(800.0, 0.0), egui::vec2(400.0, 700.0));
-        for (row, highest) in [("Map light", 460.0), ("Light intensity", 200.0)] {
+        for row in ["Map light", "Light intensity"] {
             toggle(&mut st, map, row, panel, 114.0);
             for _ in 0..4 {
                 frame(&ctx, &mut st, vec![], show);
             }
-            let window = ctx.memory(|m| m.area_rect(egui::Id::new("daytime graph"))).unwrap();
-            assert!(window.height() < highest, "{row}: {window}");
+            let window = ctx.memory(|m| m.area_rect(egui::Id::new("daytime list"))).unwrap();
+            assert!(window.height() < 460.0, "{row}: {window}");
         }
         done(st);
     }
