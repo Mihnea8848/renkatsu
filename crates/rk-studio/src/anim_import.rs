@@ -918,7 +918,14 @@ impl Importer {
             Some(project) => {
                 let folder = st.animation_folder();
                 let game = self.games.get(&project.mods_dir()).ok();
-                let done = animations::import(&st.project, game, &picks, &folder, self.by_category);
+                let done = animations::import(
+                    &st.project,
+                    game,
+                    &picks,
+                    &folder,
+                    self.by_category,
+                    &Default::default(),
+                );
                 st.imported_animations(done, &folder);
             }
             None => st.import_animations(&picks, self.by_category),

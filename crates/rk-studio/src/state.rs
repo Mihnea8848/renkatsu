@@ -2698,12 +2698,13 @@ impl State {
         }
         let folder = self.animation_folder();
         let mods = self.project.mods_dir();
+        let ties = self.animations.ties(&self.project);
         let needs_game = picks
             .iter()
             .any(|p| matches!(p.from, crate::animations::From::Installed { .. }));
         if self.scripted || picks.len() == 1 {
             let game = if needs_game { self.games.get(&mods).ok() } else { None };
-            let done = crate::animations::import(&self.project, game, picks, &folder, by_category);
+            let done = crate::animations::import(&self.project, game, picks, &folder, by_category, &ties);
             self.imported_animations(done, &folder);
             return;
         }
@@ -2726,6 +2727,7 @@ impl State {
                     &picks,
                     &theirs,
                     by_category,
+                    &ties,
                     &mut |n, name| {
                         p.set(n as u64, total);
                         p.step(name);
@@ -2930,9 +2932,10 @@ impl State {
     fn copy_in(&mut self, rel: &str) -> Result<content::Moved> {
         use anyhow::Context;
         let item = self.animations.find(rel).cloned().context("no such animation")?;
+        let ties = self.animations.ties(&self.project);
         let mods = self.project.mods_dir();
         let game = self.games.get(&mods)?;
-        let (old, new) = crate::animations::copy_in(&mut self.project, game, &item)?;
+        let (old, new) = crate::animations::copy_in(&mut self.project, game, &item, &ties)?;
         let moved = content::Moved(vec![(old, new)]);
         self.project.retarget(&|old| moved.target(old))?;
         Ok(moved)

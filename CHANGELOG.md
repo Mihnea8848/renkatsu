@@ -74,6 +74,8 @@ AiComi's animations for several characters have their sound effects, each heard 
 
 Posing with IK works on AiComi characters too.
 
+Dropping an animation made for several characters on one of them takes a few hundredths of a second after the first time; before, every drop took almost two seconds.
+
 ### Clothes that shape the chest
 
 A top or bra that lifts the chest with the Pushup plugin now does so only while it is fully on. Taken off, the chest goes back to its own shape at once.

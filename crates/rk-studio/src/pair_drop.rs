@@ -189,7 +189,8 @@ fn copy_part(st: &mut State, rel: &str, part: &Part) -> Option<String> {
         }),
     };
     let folder = crate::content::parent(rel).to_owned();
-    let done = crate::animations::import(&st.project, Some(&game), &[pick], &folder, false);
+    let ties = st.animations.ties(&st.project);
+    let done = crate::animations::import(&st.project, Some(&game), &[pick], &folder, false, &ties);
     for problem in &done.problems {
         st.log.error(format!("Not imported: {problem}"));
     }
