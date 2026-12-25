@@ -484,6 +484,51 @@ mod tests {
     }
 
     #[test]
+    fn the_panel_picks_times_and_goes_to_a_value() {
+        fn show(ctx: &egui::Context, k: &crate::state::Look, st: &mut State) {
+            let area = egui::Area::new(egui::Id::new("panel")).fixed_pos(egui::Pos2::ZERO);
+            area.show(ctx, |ui| {
+                let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 140.0));
+                let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                crate::daytime_tab::show(&mut ui, k, st);
+            });
+        }
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        let mut st = state("panel");
+        let map = crate::scene::Content::map(Default::default(), Default::default());
+        let map = st.doc.add("Map", map);
+        st.read_daytimes();
+        let click = |st: &mut State, x, y| {
+            let at = egui::pos2(x, y);
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for event in [egui::Event::PointerMoved(at), button(true), button(false)] {
+                frame(&ctx, st, vec![event], show);
+            }
+        };
+        frame(&ctx, &mut st, vec![], show);
+        let times = st.daytimes.times(&st.doc);
+        // The first time is at the left of the bar, and of each row.
+        click(&mut st, 300.0, 35.0);
+        assert_eq!(st.doc.times.chosen.as_ref(), Some(&times[0].name));
+        st.doc.times.chosen = None;
+        st.doc.selected = None;
+        click(&mut st, 300.0, 47.0 + 26.0 + 14.0);
+        assert_eq!(st.doc.times.chosen.as_ref(), Some(&times[0].name));
+        click(&mut st, 100.0, 47.0 + 13.0);
+        assert_eq!(st.doc.selected, Some(map));
+        crate::daytime_tab::open(&mut st, Some((map, "Light intensity")));
+        assert!(std::mem::take(&mut st.daytime_tab.asked));
+        frame(&ctx, &mut st, vec![], show);
+        done(st);
+    }
+
+    #[test]
     fn many_times_stay_on_the_screen() {
         use crate::daytime_list::{show, toggle};
         let ctx = egui::Context::default();

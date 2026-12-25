@@ -7,7 +7,7 @@ use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use toml::Value;
 
-use crate::daytimes::{short, At, Set, NONE};
+use crate::daytimes::{short, At, Set, NONE, SHOWN};
 use crate::map_menu::own_sun;
 use crate::properties::FINE;
 use crate::scene::{Content, MapTime, Object, ObjectId, FILTERS};
@@ -52,6 +52,14 @@ impl Row {
             Set::Here => (&at.here, at.set[1]),
         };
         (read(self.kind, self.name, value, self.sun), set)
+    }
+
+    /// Whether it is a number that is switched off, as without mist. The
+    /// sun is never: it stands where the map has it.
+    pub fn off(&self, at: &At, place: Set) -> bool {
+        let value = if place == Set::Here { &at.here } else { &at.all };
+        let number = matches!(self.kind, Kind::Number(..)) && !self.name.starts_with("Sun ");
+        number && value.as_str() == Some(NONE)
     }
 
     /// Its field for one time, with the button that takes the value out at
@@ -103,6 +111,12 @@ pub enum Kind {
     Choice(&'static [&'static str]),
 }
 
+impl Kind {
+    pub fn is_map_light(self) -> bool {
+        matches!(self, Kind::Choice(names) if names == LIGHTS)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Shown {
     Number(f32),
@@ -131,7 +145,7 @@ pub fn kind(object: &Object, row: &str) -> Kind {
         (_, "Map light") => Kind::Choice(&LIGHTS),
         (_, "Filter decay") => Kind::Choice(&DECAY),
         (_, "Filter") => Kind::Choice(&FILTER),
-        (_, "Ground mist") => Kind::Switch,
+        (_, "Ground mist" | SHOWN) => Kind::Switch,
         (_, "Sun heading") => Kind::Number(0.0, 359.0, 0),
         (_, "Sun elevation") => Kind::Number(-90.0, 90.0, 0),
         (Content::Light { .. }, "Colour") | (_, "Sky brightness") => Kind::Colour(None),
@@ -157,7 +171,7 @@ fn read(kind: Kind, row: &str, value: &Value, sun: [f32; 2]) -> Shown {
             _ => number(value).unwrap_or(high),
         }),
         Kind::Colour(_) => Shown::Colour(value.clone().try_into().ok()),
-        Kind::Switch => Shown::Switch(!none),
+        Kind::Switch => Shown::Switch(value.as_bool().unwrap_or(!none)),
         Kind::Choice(names) => Shown::Choice(match row {
             "Map light" => {
                 let light = value.clone().try_into::<MapTime>().unwrap_or_default();
@@ -179,6 +193,7 @@ fn write(kind: Kind, row: &str, old: &Value, shown: Shown, sun: [f32; 2]) -> Val
             _ => float(n),
         },
         (Shown::Colour(Some(color)), _) => Value::from(color.map(float).to_vec()),
+        (Shown::Switch(on), _) if row == SHOWN => Value::from(on),
         (Shown::Switch(true), _) => float(MIST),
         (Shown::Colour(None) | Shown::Switch(false), _) => Value::from(NONE),
         (Shown::Choice(chosen), Kind::Choice(names)) => match row {
@@ -199,6 +214,21 @@ fn number(value: &Value) -> Option<f32> {
 
 fn angles(value: &Value, sun: [f32; 2]) -> [f32; 2] {
     value.clone().try_into().unwrap_or(sun)
+}
+
+/// A value in words, for where it has no field.
+pub fn words(kind: Kind, shown: Shown) -> String {
+    match (shown, kind) {
+        (Shown::Number(n), Kind::Number(_, _, places)) => format!("{n:.places$}"),
+        (Shown::Colour(Some(color)), _) => {
+            let [r, g, b] = widgets::to_bytes(color);
+            format!("{r:02X}{g:02X}{b:02X}")
+        }
+        (Shown::Colour(None), _) => MAPS_OWN.to_owned(),
+        (Shown::Switch(on), _) => if on { "On" } else { "Off" }.to_owned(),
+        (Shown::Choice(i), Kind::Choice(names)) => names[i].to_owned(),
+        _ => String::new(),
+    }
 }
 
 /// The sign of a light of the map, by its place in `LIGHTS`.
@@ -267,7 +297,7 @@ fn editor(ui: &mut Ui, k: &Look, rect: Rect, id: egui::Id, kind: Kind, shown: &m
             }
         }
         (Shown::Switch(on), _) => widgets::checkbox(ui, k, rect, id, on, ""),
-        (Shown::Choice(chosen), Kind::Choice(names)) if names == LIGHTS => lights(ui, k, rect, id, chosen),
+        (Shown::Choice(chosen), _) if kind.is_map_light() => lights(ui, k, rect, id, chosen),
         (Shown::Choice(chosen), Kind::Choice(names)) => widgets::combo(ui, k, rect, id, chosen, names),
         _ => {}
     }

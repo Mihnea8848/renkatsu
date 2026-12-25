@@ -12,10 +12,10 @@ use crate::daytime_edit::COLOURS;
 use crate::daytime_menu::{self, Open};
 use crate::daytimes::{self, Changes, Time, MAP, SHOWN};
 use crate::hint::{self, Hint};
-use crate::map_menu::{own_sun, sun_elevation, sun_heading};
+use crate::map_menu::{light_pictures, own_sun, sun_elevation, sun_heading};
 use crate::project::{GameSettings, SOUNDS};
 use crate::project_settings::ruled;
-use crate::properties::{effect_rows, filter_decay_steps, found, listed, row, searched};
+use crate::properties::{effect_rows, filter_decay_steps, found, listed, row, searched, time_pictures};
 use crate::scene::{Content, MapTime, Object};
 use crate::scene_sound::is_sound_file;
 use crate::state::{Look, State};
@@ -195,7 +195,7 @@ fn heading(ui: &mut Ui, k: &Look, name: &str) {
 }
 
 /// What the time changes of the map or of an effect.
-fn values(ui: &mut Ui, k: &Look, st: &State, id: egui::Id, (group, name): (&str, &str), changes: &mut Changes) {
+fn values(ui: &mut Ui, k: &Look, st: &mut State, id: egui::Id, (group, name): (&str, &str), changes: &mut Changes) {
     let rows = changes.rows(group);
     let Some(before) = changes.sample(st.doc.scene(), group).filter(|_| !rows.is_empty()) else {
         return;
@@ -222,7 +222,7 @@ fn values(ui: &mut Ui, k: &Look, st: &State, id: egui::Id, (group, name): (&str,
     }
 }
 
-fn map_rows(ui: &mut Ui, k: &Look, st: &State, id: egui::Id, object: &mut Object) {
+fn map_rows(ui: &mut Ui, k: &Look, st: &mut State, id: egui::Id, object: &mut Object) {
     let Content::Map {
         time,
         light_intensity,
@@ -233,12 +233,22 @@ fn map_rows(ui: &mut Ui, k: &Look, st: &State, id: egui::Id, object: &mut Object
     else {
         return;
     };
-    row(ui, k, "Map light", None, |ui, rect| {
-        let mut chosen = MapTime::ALL.iter().position(|t| t == time).unwrap_or(0);
-        let names = MapTime::ALL.map(|t| t.label());
-        widgets::segmented(ui, k, rect, id.with("light"), &mut chosen, &names);
-        *time = MapTime::ALL[chosen];
+    // The open scene's map stands for all of them.
+    let map = st.doc.scene().objects().iter().find_map(|o| match &o.content {
+        Content::Map { map, .. } => Some(map.clone()),
+        _ => None,
     });
+    let pictures = map.map(|map| light_pictures(ui.ctx(), st, &map)).unwrap_or_default();
+    if pictures.iter().any(Option::is_some) {
+        time_pictures(ui, k, id.with("light"), time, &MapTime::ALL, &pictures);
+    } else {
+        row(ui, k, "Map light", None, |ui, rect| {
+            let mut chosen = MapTime::ALL.iter().position(|t| t == time).unwrap_or(0);
+            let names = MapTime::ALL.map(|t| t.label());
+            widgets::segmented(ui, k, rect, id.with("light"), &mut chosen, &names);
+            *time = MapTime::ALL[chosen];
+        });
+    }
     let was = sun.unwrap_or_else(|| own_sun(st));
     let mut angles = was;
     row(ui, k, "Sun heading", None, |ui, rect| {

@@ -24,6 +24,7 @@ mod daytime_edit;
 mod daytime_list;
 mod daytime_menu;
 mod daytime_page;
+mod daytime_tab;
 mod daytime_value;
 mod daytimes;
 mod design;
@@ -107,6 +108,7 @@ enum Bottom {
     Content,
     Console,
     Timeline,
+    TimesOfDay,
 }
 
 /// The ways of showing work that scripted pictures can ask for, on
@@ -1242,6 +1244,7 @@ impl Studio {
             Bottom::Content => Panel::Content,
             Bottom::Console => Panel::Console,
             Bottom::Timeline => Panel::Timeline,
+            Bottom::TimesOfDay => Panel::TimesOfDay,
         };
         let bake_pending = cli.anim_bake;
         let share = cli.viewport_share.unwrap_or(0.75).clamp(0.2, 0.9);
@@ -1534,18 +1537,7 @@ impl eframe::App for Studio {
                 Some(tab) => {
                     self.dock.remove_tab(tab);
                 }
-                None => {
-                    let beside = [Panel::Content, Panel::Timeline]
-                        .iter()
-                        .find_map(|p| self.dock.find_tab(p));
-                    if let Some(tab) = beside {
-                        self.dock.set_focused_node_and_surface(tab.node_path());
-                    }
-                    panels::open(&mut self.dock, Panel::Console);
-                    if let Some(tab) = self.dock.find_tab(&Panel::Console) {
-                        let _ = self.dock.set_active_tab(tab);
-                    }
-                }
+                None => panels::open_below(&mut self.dock, Panel::Console),
             }
         }
         self.state.console_open = self.dock.find_tab(&Panel::Console).is_some();
@@ -1648,10 +1640,10 @@ impl eframe::App for Studio {
         // Posing by hand was switched on: the Timeline, which lists her
         // bones, comes forward.
         if std::mem::take(&mut self.state.show_timeline) {
-            panels::open(&mut self.dock, Panel::Timeline);
-            if let Some(tab) = self.dock.find_tab(&Panel::Timeline) {
-                let _ = self.dock.set_active_tab(tab);
-            }
+            panels::open_below(&mut self.dock, Panel::Timeline);
+        }
+        if std::mem::take(&mut self.state.daytime_tab.asked) {
+            panels::open_below(&mut self.dock, Panel::TimesOfDay);
         }
 
         // Frames come as often as the display shows them unless the user

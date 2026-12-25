@@ -4353,7 +4353,7 @@ fn key_column(ui: &mut Ui, on: bool) {
 
 /// A map's times of day as their pictures side by side, under each its
 /// name; a time the map lacks shows an empty frame and cannot be chosen.
-fn time_pictures(
+pub(crate) fn time_pictures(
     ui: &mut Ui,
     k: &Look,
     id: Id,

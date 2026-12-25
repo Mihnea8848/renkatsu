@@ -49,9 +49,21 @@ What a scene has of its own goes over what counts for all. Lights belong to
 their scene, so changes to them always stay in it.
 
 A mark before a field shows that the time changes this value: a sun for all
-scenes, a map pin for this scene only. Click it to see the value over the
-whole day. There you can type it for both, and the X beside a field takes it
-out of the time again.
+scenes, a map pin for this scene only. Click it for a list of all the times
+with the value at each. The switch at its top chooses between the open scene
+and all scenes. A dim field is not set by the time itself. The X beside a
+field takes the value out of the time again.
+
+## All values over the day
+
+The Times of Day panel, beside the Timeline, has every value that is not the
+same all day, by the object it belongs to, under the hours. A click on a time
+or on one of its values shows the scene at that time, and the fields at the
+left change it. A click on a name selects the object. Times without an hour
+stand at the right end, after the day.
+
+The sun in the title of a mark's list opens the panel at that value. Values
+over the day in the time menu and the Window menu open it too.
 
 ## Names, colours and hours
 

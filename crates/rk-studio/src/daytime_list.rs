@@ -8,7 +8,7 @@ use egui::{Align2, Pos2, Rect, Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
 
 use crate::day_bar::clock_text;
-use crate::daytime_menu::{tint, DOT, OWN, WORDS};
+use crate::daytime_menu::{tint, DOT, OWN, SIGN, WORDS};
 use crate::daytime_value::{places, Row, TAKE_OUT};
 use crate::daytimes::{At, Time};
 use crate::scene::ObjectId;
@@ -86,7 +86,7 @@ fn window(ui: &mut Ui, k: &Look, st: &mut State, list: &mut List) -> bool {
     let Some(values) = st.doc.values_over(&times, list.object, list.row) else {
         return false;
     };
-    let open = title(ui, k, list, &name);
+    let open = title(ui, k, st, list, &name);
     if row.light {
         ui.add_space(5.0);
     } else {
@@ -108,7 +108,7 @@ fn window(ui: &mut Ui, k: &Look, st: &mut State, list: &mut List) -> bool {
     open
 }
 
-fn title(ui: &mut Ui, k: &Look, list: &mut List, object: &str) -> bool {
+fn title(ui: &mut Ui, k: &Look, st: &mut State, list: &mut List, object: &str) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDTH, TITLE), Sense::drag());
     list.at += resp.drag_delta();
     let p = ui.painter();
@@ -117,11 +117,18 @@ fn title(ui: &mut Ui, k: &Look, list: &mut List, object: &str) -> bool {
     let y = rect.center().y;
     let end = widgets::label(p, k, Pos2::new(rect.left() + 10.0, y), list.row, k.t.text_bright);
     let button = Rect::from_center_size(Pos2::new(rect.right() - 15.0, y), Vec2::splat(20.0));
-    let room = button.left() - end - 16.0;
+    let day = button.translate(Vec2::new(-22.0, 0.0));
+    let room = day.left() - end - 16.0;
     elided_text(p, Pos2::new(end + 8.0, y), object, k.font(), k.t.text_dim, room);
+    let all = ui.interact(day, ui.id().with("all values"), Sense::click());
+    widgets::icon_cell(ui, k, day, &all, SIGN, false);
+    let all = all.on_hover_text("All values over the day").clicked();
     let close = ui.interact(button, ui.id().with("close"), Sense::click());
     widgets::icon_cell(ui, k, button, &close, icon::X, false);
-    !close.clicked()
+    if all {
+        crate::daytime_tab::open(st, Some((list.object, list.row)));
+    }
+    !all && !close.clicked()
 }
 
 /// A time and its field. A click beside the field shows the time.

@@ -135,6 +135,10 @@ fn menu(ui: &mut Ui, k: &Look, st: &mut State, times: &[Time]) {
     if action(ui, k, icon::PLUS, "New time of day") {
         st.daytime_menu.open = Open::Name(None, st.free_daytime_name());
     }
+    if action(ui, k, SIGN, "Values over the day") {
+        crate::daytime_tab::open(st, None);
+        ui.close();
+    }
     if action(ui, k, icon::SLIDERS_HORIZONTAL, "Times of Day settings") {
         open_page(st, chosen);
     }
@@ -188,7 +192,7 @@ pub fn day(ui: &mut Ui, k: &Look, st: &State, times: &[Time], chosen: Option<&st
 pub const ROWS: f32 = 10.0;
 const FEWEST: f32 = 4.0;
 /// What the menu has under its times.
-const BELOW: f32 = 14.0 + 2.0 * ROW;
+const BELOW: f32 = 14.0 + 3.0 * ROW;
 
 /// The rows, which scroll when they are higher than `height`.
 pub fn list(

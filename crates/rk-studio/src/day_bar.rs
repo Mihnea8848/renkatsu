@@ -13,6 +13,8 @@ use crate::widgets::{elided_text, hair_h, hair_v};
 
 const RULER: f32 = 24.0;
 const STRIP: f32 = 23.0;
+/// Between the day and the times without hours.
+const APART: f32 = 16.0;
 /// Beside a name on the strip.
 const PAD: f32 = 5.0;
 /// As far as the name of the chosen time goes over those beside it.
@@ -29,8 +31,8 @@ pub struct Span {
     pub time: usize,
     pub from: f32,
     pub to: f32,
-    /// Whether the one before it goes over into it.
-    pub joined: bool,
+    /// Whether it is after the day, for want of an hour.
+    aside: bool,
 }
 
 pub struct DayBar<'a> {
@@ -56,8 +58,13 @@ impl<'a> DayBar<'a> {
     }
 
     pub fn place(&self, area: Rect, span: &Span) -> Rect {
-        let x = |part: f32| (area.left() + area.width() * part).round();
-        area.with_min_x(x(span.from)).with_max_x(x(span.to))
+        let mut from = area.left();
+        if span.aside && self.day > 0.0 {
+            // They keep apart from the last hour.
+            from += APART * (1.0 - span.from) / (1.0 - self.day);
+        }
+        let x = |part: f32| (from + area.width() * part).round();
+        area.with_min_x(x(span.from)).with_max_x(x(span.to).min(area.right()))
     }
 
     /// The time at `pos`.
@@ -79,7 +86,7 @@ impl<'a> DayBar<'a> {
     /// down through its hours.
     pub fn show(&self, ui: &Ui, k: &Look, st: &State, area: Rect, resp: &Response, now: Option<usize>) {
         let area = area.with_max_y(area.top() + self.height());
-        let p = ui.painter().with_clip_rect(area);
+        let p = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
         let (ruler, strip) = area.split_top_bottom_at_y(area.bottom() - STRIP);
         p.rect_filled(ruler, 0.0, k.t.header);
         p.rect_filled(strip, 0.0, k.t.well);
@@ -175,7 +182,7 @@ impl<'a> DayBar<'a> {
 }
 
 /// Black or white, whichever reads better on `color`.
-fn ink(color: Color32) -> Color32 {
+pub fn ink(color: Color32) -> Color32 {
     let [r, g, b, _] = color.to_array().map(f32::from);
     match 0.3 * r + 0.59 * g + 0.11 * b > 140.0 {
         true => Color32::from_gray(0x15),
@@ -192,7 +199,9 @@ fn spans(times: &[Time], clock: usize, length: Option<u32>, day: f32) -> Vec<Spa
                 .filter_map(|(i, t)| Some((i, t.start?)))
                 .collect();
             let first = hours.first().map_or(0, |h| h.1);
-            let part = |start: u32| start.saturating_sub(first) as f32 / length.max(1) as f32;
+            let length = length.max(1);
+            // One after midnight still belongs to the day before.
+            let part = |start: u32| ((start + length - first) % length) as f32 / length as f32;
             hours.into_iter().map(|(i, start)| (i, part(start))).collect()
         }
         None => (0..clock).map(|i| (i, i as f32 / clock as f32)).collect(),
@@ -204,7 +213,7 @@ fn spans(times: &[Time], clock: usize, length: Option<u32>, day: f32) -> Vec<Spa
             time,
             from: from * day,
             to: starts.get(i + 1).map_or(1.0, |next| next.1) * day,
-            joined: i > 0,
+            aside: false,
         })
         .collect();
     if day >= 1.0 {
@@ -216,7 +225,7 @@ fn spans(times: &[Time], clock: usize, length: Option<u32>, day: f32) -> Vec<Spa
         time,
         from: day + wide * i as f32,
         to: day + wide * (i + 1) as f32,
-        joined: false,
+        aside: true,
     }));
     spans
 }
@@ -245,25 +254,28 @@ mod tests {
         ];
         let at = |clock, length, day| -> Vec<_> {
             let spans = spans(&times, clock, length, day);
-            spans.iter().map(|s| (s.time, s.from, s.to, s.joined)).collect()
+            spans.iter().map(|s| (s.time, s.from, s.to, s.aside)).collect()
         };
         // The day starts with the first of them.
         assert_eq!(
             at(2, Some(1440), 0.5),
             [
                 (0, 0.0, 0.25, false),
-                (1, 0.25, 0.5, true),
-                (2, 0.5, 0.75, false),
-                (3, 0.75, 1.0, false),
+                (1, 0.25, 0.5, false),
+                (2, 0.5, 0.75, true),
+                (3, 0.75, 1.0, true),
             ]
         );
         assert_eq!(at(2, Some(1440), 1.0).len(), 2);
+        let late = [time("Work", Some(360)), time("Late", Some(0))];
+        let late = spans(&late, 2, Some(1440), 1.0);
+        assert_eq!((late[1].from, late[1].to), (0.75, 1.0));
         // A clock without hours gives each of its times the same room.
         assert_eq!(
             at(2, None, 0.5)[..3],
-            [(0, 0.0, 0.25, false), (1, 0.25, 0.5, true), (2, 0.5, 0.75, false)]
+            [(0, 0.0, 0.25, false), (1, 0.25, 0.5, false), (2, 0.5, 0.75, true)]
         );
-        assert_eq!(at(0, None, 0.0)[1], (1, 0.25, 0.5, false));
+        assert_eq!(at(0, None, 0.0)[1], (1, 0.25, 0.5, true));
         assert_eq!(clock_text(1085), "18:05");
         assert_eq!(ink(Color32::from_rgb(0xcc, 0x9e, 0xb3)), Color32::from_gray(0x15));
         assert_eq!(ink(Color32::from_rgb(0x9e, 0x1a, 0x1f)), Color32::from_gray(0xf2));

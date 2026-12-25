@@ -302,7 +302,7 @@ fn fields(group: &str) -> &'static [Field] {
     GROUPS.iter().find(|g| g.0 == group).map_or(&[], |g| g.1)
 }
 
-/// The rows that show a value. An effect's eye has none in Properties.
+/// The rows that show a value. The eye of an object has none in Properties.
 fn rows_of((field, rows): &Field) -> &'static [&'static str] {
     match *field {
         ON => &[SHOWN],
@@ -341,7 +341,7 @@ fn fields_of(object: &Object) -> Option<&'static [Field]> {
 
 /// The value of an object that a row of Properties shows.
 fn field_of(object: &Object, row: &str) -> Option<&'static str> {
-    let field = fields_of(object)?.iter().find(|(_, rows)| rows.contains(&row));
+    let field = fields_of(object)?.iter().find(|f| rows_of(f).contains(&row));
     field.map(|(field, _)| *field)
 }
 
@@ -349,7 +349,7 @@ fn field_of(object: &Object, row: &str) -> Option<&'static str> {
 #[cfg(test)]
 pub fn rows_for(object: &Object) -> Vec<&'static str> {
     let fields = fields_of(object).unwrap_or_default();
-    fields.iter().flat_map(|(_, rows)| rows.iter().copied()).collect()
+    fields.iter().flat_map(rows_of).copied().collect()
 }
 
 /// Whether a time of day can change something of an object.
@@ -633,6 +633,35 @@ pub enum Set {
     Here,
 }
 
+/// What changes a scene at one time: the light of the clock, the time in
+/// all scenes, and in the open one.
+struct Layers<'a> {
+    light: Option<&'a Changes>,
+    all: Option<&'a Changes>,
+    here: Option<&'a Changes>,
+}
+
+/// A value of an object at each time; `made` is the object as the scene has
+/// it.
+fn field_over(layers: &[Layers], object: &Object, made: &Table, field: &str) -> Vec<At> {
+    let made = value_of(object, made, field);
+    let of = |changes: Option<&Changes>| changes?.values(object)?.get(field).cloned();
+    let at = |layers: &Layers| {
+        let (all, here) = (of(layers.all), of(layers.here));
+        let set = [all.is_some(), here.is_some()];
+        let all = all.or_else(|| of(layers.light)).unwrap_or_else(|| made.clone());
+        At {
+            here: here.unwrap_or_else(|| all.clone()),
+            all,
+            set,
+        }
+    };
+    layers.iter().map(at).collect()
+}
+
+/// The values of an object at each time, by the row that shows them.
+pub type Over = (ObjectId, Vec<(&'static str, Vec<At>)>);
+
 /// A value at a time of day.
 #[derive(Debug, Clone, PartialEq)]
 pub struct At {
@@ -668,32 +697,59 @@ impl Document {
     /// The value a row of Properties shows of an object, at any time.
     #[cfg(test)]
     pub fn value_at(&self, time: &str, id: ObjectId, row: &str) -> Option<At> {
-        self.values(std::iter::once(time), id, row)?.pop()
+        self.values(&[self.layers(time)], id, row)?.pop()
     }
 
     /// The value a row of Properties shows of an object, at each time.
     pub fn values_over(&self, times: &[Time], id: ObjectId, row: &str) -> Option<Vec<At>> {
-        self.values(times.iter().map(|t| t.name.as_str()), id, row)
+        self.values(&self.layers_over(times), id, row)
     }
 
-    fn values<'a>(&self, times: impl Iterator<Item = &'a str>, id: ObjectId, row: &str) -> Option<Vec<At>> {
-        let object = self.scene().get(id)?;
-        let field = field_of(object, row)?;
-        let made = value_of(object, &Table::try_from(&object.content).ok()?, field);
-        let of = |changes: Option<&Changes>| changes?.values(object)?.get(field).cloned();
-        let at = |time| {
-            let all = of(find(&self.times.project, time));
-            let here = of(find(&self.scene().daytimes, time));
-            let set = [all.is_some(), here.is_some()];
-            let light = || of(find(&self.times.lights, time));
-            let all = all.or_else(light).unwrap_or_else(|| made.clone());
-            At {
-                here: here.unwrap_or_else(|| all.clone()),
-                all,
-                set,
+    /// The values that are not the same all day, by the object they are of
+    /// and the row that shows them.
+    pub fn changes_over(&self, times: &[Time]) -> Vec<Over> {
+        let layers = self.layers_over(times);
+        let of = |object: &Object| {
+            let fields = fields_of(object)?;
+            let made = Table::try_from(&object.content).ok()?;
+            let mut rows = Vec::new();
+            for field in fields {
+                let values = field_over(&layers, object, &made, field.0);
+                if values.iter().any(|v| v.set != [false; 2] || v.all != values[0].all) {
+                    rows.extend(rows_of(field).iter().map(|row| (*row, values.clone())));
+                }
             }
+            // The two are one value, which Properties names after the mist.
+            let mist = value_of(object, &made, "mist") != Value::from(NONE);
+            let mist = mist || rows.iter().any(|(row, _)| *row == "Ground mist");
+            rows.retain(|(row, _)| *row != if mist { "Height" } else { "Mist height" });
+            (!rows.is_empty()).then_some((object.id, rows))
         };
-        Some(times.map(at).collect())
+        let mut objects: Vec<&Object> = self.scene().objects().iter().collect();
+        objects.sort_by_key(|o| match o.content {
+            Content::Map { .. } => 0,
+            Content::Effect { .. } => 1,
+            _ => 2,
+        });
+        objects.into_iter().filter_map(of).collect()
+    }
+
+    fn values(&self, layers: &[Layers], id: ObjectId, row: &str) -> Option<Vec<At>> {
+        let object = self.scene().get(id)?;
+        let made = Table::try_from(&object.content).ok()?;
+        Some(field_over(layers, object, &made, field_of(object, row)?))
+    }
+
+    fn layers_over(&self, times: &[Time]) -> Vec<Layers<'_>> {
+        times.iter().map(|t| self.layers(&t.name)).collect()
+    }
+
+    fn layers(&self, time: &str) -> Layers<'_> {
+        Layers {
+            light: find(&self.times.lights, time),
+            all: find(&self.times.project, time),
+            here: find(&self.scene().daytimes, time),
+        }
     }
 
     /// Gives a time a value, or takes it out of the time with None.
@@ -1269,6 +1325,35 @@ mod tests {
         assert_eq!(light(&doc), MapTime::Night);
         doc.change_now(|scene| scene.follows_daytimes = false);
         assert_eq!(light(&doc), MapTime::Day);
+    }
+
+    #[test]
+    fn what_changes_over_the_day_is_listed() {
+        let mut scene = Scene::new();
+        let fog = Effect::all().into_iter().find(|e| effect_type(e) == "fog").unwrap();
+        let fog = scene.add("Fog", Content::Effect { effect: fog }, None);
+        let map = scene.add("Map", Content::map(Default::default(), MapTime::Day), None);
+        let mut doc = Document::new(scene);
+        let times = ["Dusk", "Night"].map(|name| Time {
+            name: name.to_owned(),
+            start: None,
+            light: MapTime::Day,
+            own: false,
+        });
+        assert!(doc.changes_over(&times).is_empty());
+        let mut set = |time, id, row, value| doc.set_at(time, id, row, Set::Everywhere, Some(value), false);
+        set("Night", fog, SHOWN, Value::from(false));
+        set("Night", fog, "Height", Value::from(4.0));
+        set("Dusk", map, "Sun heading", Value::from(vec![90.0, 10.0]));
+        let rows = |doc: &Document| -> Vec<_> {
+            let of = |(id, rows): Over| (id, rows.into_iter().map(|r| r.0).collect::<Vec<_>>());
+            doc.changes_over(&times).into_iter().map(of).collect()
+        };
+        let sun = vec!["Sun heading", "Sun elevation"];
+        assert_eq!(rows(&doc), [(map, sun.clone()), (fog, vec![SHOWN, "Height"])]);
+        doc.set_at("Dusk", fog, "Ground mist", Set::Here, Some(Value::from(6.0)), false);
+        let misty = vec![SHOWN, "Mist height", "Ground mist", "Mist visibility"];
+        assert_eq!(rows(&doc), [(map, sun), (fog, misty)]);
     }
 
     #[test]
