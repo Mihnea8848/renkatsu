@@ -205,6 +205,14 @@ fn read_type_tree(c: &mut Cursor, version: u32) -> Result<TypeNode> {
 }
 
 impl SerializedFile {
+    /// How many bytes of the file are held unpacked.
+    pub fn held(&self) -> usize {
+        match &self.data {
+            Data::Whole(data) => data.len(),
+            Data::Packed(..) => 0,
+        }
+    }
+
     pub fn parse(data: Arc<[u8]>) -> Result<Self> {
         let head = data.clone();
         Self::parse_head(&head, Data::Whole(data))

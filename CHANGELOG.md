@@ -94,6 +94,8 @@ Pictures stay compressed on the graphics card as the games store them, character
 
 On Linux, memory freed after changing an outfit or a card goes back to the system. Before, it could grow by up to 1 GB with every change.
 
+The files of mods and games that no character in the scene uses any more are closed too, once they hold more than half a gigabyte.
+
 ### Smaller downloads
 
 Packages are packed as small as they can be: every file with xz at its highest setting, side by side, so a package unpacks on all cores. Unity bundles travel with their data stored plain, which packs several times smaller than the LZ4 the games ship them in, and are installed in LZ4HC blocks, which stay small on disk and load fast; each bundle is checked to hold the same objects in both forms. A package in parts is read in place, without joining the parts first. Older packages still install. Renkatsu's downloads now also carry AiComi's base-game character content, ready for AiComi cards; together with Koikatsu's it is 1.3 GB packed and 2.3 GB unpacked, and the installers unpack it.

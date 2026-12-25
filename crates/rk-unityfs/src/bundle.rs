@@ -93,6 +93,14 @@ impl Bundle {
         Self::new(Source::Mem(bytes))
     }
 
+    /// How much of it is held in memory rather than read from its file.
+    pub fn held(&self) -> usize {
+        match &self.src {
+            Source::Mem(bytes) => bytes.len(),
+            Source::Map(_) => 0,
+        }
+    }
+
     /// True when `bytes` starts with a UnityFS signature.
     pub fn is_bundle(bytes: &[u8]) -> bool {
         bytes.starts_with(b"UnityFS\0")
