@@ -647,7 +647,9 @@ impl Library {
             .collect();
         let donors = std::cell::RefCell::new(Donors::default());
         let base = |p: &rk_vfs::animation_loader::Position, sex: u8| donors.borrow_mut().base(game, p, sex);
+        let own = library.entries.len();
         library.add_animation_loader(&added, &installed, &base);
+        library.leave_out_missing(game, own);
         library.h_states = al_h_states(added.iter().map(|(_, p)| p), &base);
         if installed(MAKER_POSE.0) {
             library.entries.push(maker_pose(
@@ -656,6 +658,35 @@ impl Library {
         }
         library.entries.sort_by_key(|p| (p.group, p.category, p.number));
         library
+    }
+
+    /// Takes out the animations from `start` on whose controller lacks their
+    /// state. AnimationLoader lists the same clips for every position of a
+    /// mode; the ones a position does not have play nothing in CharaStudio.
+    fn leave_out_missing(&mut self, game: &Game, start: usize) {
+        use rayon::prelude::*;
+        let added = self.entries.split_off(start);
+        let mut wanted: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
+        for (i, e) in added.iter().enumerate() {
+            wanted.entry((&e.bundle, &e.controller)).or_default().push(i);
+        }
+        let missing: std::collections::HashSet<usize> = wanted
+            .into_par_iter()
+            .flat_map_iter(|((bundle, controller), mut rows)| {
+                let read = || {
+                    let kind = Some(class::ANIMATOR_CONTROLLER);
+                    let object = game.assets.find(bundle, controller, kind, None)?;
+                    rk_unityfs::animation::AnimatorController::read(&object.read().ok()?).ok()
+                };
+                match read() {
+                    Some(c) => rows.retain(|&i| c.state(&added[i].state).is_none()),
+                    None => rows.clear(),
+                }
+                rows
+            })
+            .collect();
+        let rest = added.into_iter().enumerate().filter(|(i, _)| !missing.contains(i));
+        self.entries.extend(rest.map(|(_, e)| e));
     }
 
     pub(crate) fn name_group(&mut self, group: i32, name: &str) {
@@ -2350,6 +2381,16 @@ mod tests {
             .unwrap_or_else(|e| panic!("{half:?}: {e:#}"));
             assert!(motion.duration() > 0.1 && motion.loops(), "{half:?}");
         }
+        // Only what its controller has is listed: this one comes in one size.
+        let states = |controller: &str| -> Vec<&str> {
+            let own = library.entries.iter().filter(|e| e.controller == controller);
+            own.map(|e| e.state.as_str()).collect()
+        };
+        let single = states("khe_m_05_00");
+        assert!(
+            single.is_empty() || single.contains(&"WLoop") && !single.contains(&"L_Idle"),
+            "{single:?}"
+        );
         // Positions only the H scenes list, Omega's.
         let free = library
             .entries

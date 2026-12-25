@@ -64,7 +64,7 @@ The strands of any hairstyle can be posed with FK, AiComi's and those of mods in
 
 ### Animations for two, three and more
 
-An animation made for several characters is now known by everyone in it, however many: pairs, threes and AiComi's groups of five. The import window lists each once and copies every part. Dropped on a character, it gives everyone in the scene a part: those snapped together first, then those who are left, and a small list asks only when there is a choice. Their cards become one group, everyone is snapped together, and one undo takes it all back. Characters from Koikatsu and AiComi cards can be together in any mix.
+An animation made for several characters is now known by everyone in it, however many: pairs, threes and AiComi's groups of five. The import window lists each once and copies every part. Dropped on a character, it gives everyone in the scene a part: those snapped together first, then those who are left, and a small list asks only when there is a choice. Their cards become one group, everyone is snapped together, and one undo takes it all back. Characters from Koikatsu and AiComi cards can be together in any mix. The window no longer lists the parts of an added animation that it does not have, which could not be imported.
 
 Characters of different heights line up, whichever card they came from and however many there are: each animation says whose height counts, and two females together follow each other's. AiComi animations that place a character beside another or on a seat now do so on Koikatsu characters as well.
 
