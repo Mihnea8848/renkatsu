@@ -290,7 +290,7 @@ impl Setup {
     fn appearance(&mut self, ui: &mut Ui, age: Age) -> Footer {
         let (branding, interface) = (self.offered.branding, self.offered.interface);
         let mut tall = 29.0 + 2.0 * 33.0;
-        tall += if branding { 29.0 + 114.0 + 68.0 + 54.0 } else { 0.0 };
+        tall += if branding { 29.0 + 90.0 + 68.0 + 66.0 } else { 0.0 };
         tall += if interface { 29.0 + 3.0 * 33.0 } else { 0.0 };
         let mut list = List::new(ui, 110.0, tall, 214.0, age);
         let (art, c) = (&self.art, &mut self.choices);
@@ -312,7 +312,7 @@ impl Setup {
                     });
                 };
             let mascots = [("Katsumi", &art.tile_katsumi), ("Renka", &art.tile_renka)];
-            pair(ui, 114.0, "Mascot", &mut c.mascot, mascots);
+            pair(ui, 90.0, "Mascot", &mut c.mascot, mascots);
             let logos = [
                 ("Katsumi's logo", &art.tile_logo_katsumi),
                 ("Renka's logo", &art.tile_logo_renka),
@@ -324,12 +324,11 @@ impl Setup {
                 ("Renka's eye", &art.tile_icon_renka_eye),
                 ("Renka's symbol", &art.tile_icon_renka_symbol),
             ];
-            list.named(ui, 54.0, "Program icon", |ui, value| {
+            list.named(ui, 66.0, "Program icon", |ui, value| {
                 for (n, (tip, shown)) in icons.into_iter().enumerate() {
-                    let left = value.left() + columns[n / 2] + 52.0 * (n % 2) as f32;
-                    let rect = at(left, value.center().y - 21.0, 42.0, 42.0);
-                    let face = Rect::from_center_size(rect.center(), art::size(shown));
-                    if tile(ui, rect, tip, c.icon == n, |ui| picture(ui, shown, face)) {
+                    let left = value.left() + columns[n / 2] + 151.0 * (n % 2) as f32;
+                    let rect = at(left, value.center().y - 26.0, 142.0, 52.0);
+                    if tile(ui, rect, tip, c.icon == n, |ui| studio_window(ui, rect, shown)) {
                         c.icon = n;
                     }
                 }
@@ -709,6 +708,33 @@ fn step_mark(ui: &Ui, center: Pos2, step: Step, progress: &Progress, calm: bool)
     } else {
         let gray = Color32::from_rgb(0x4a, 0x4a, 0x4a);
         text(ui, center, Align2::CENTER_CENTER, icon::CIRCLE, icons(14.0), gray);
+    }
+}
+
+/// The corner of the studio's window, with the icon it would have.
+fn studio_window(ui: &Ui, rect: Rect, shown: &TextureHandle) {
+    let bar = rect.with_max_y(rect.top() + 30.0);
+    let round = |nw, sw| egui::CornerRadius { nw, ne: nw, sw, se: sw };
+    ui.painter().rect_filled(bar, round(3, 0), INPUT);
+    ui.painter()
+        .rect_filled(rect.with_min_y(bar.bottom()), round(0, 3), HEADER);
+    let middle = bar.left_center();
+    let face = Rect::from_center_size(middle + vec2(18.0, 0.0), art::size(shown));
+    picture(ui, shown, face);
+    let name = text(
+        ui,
+        middle + vec2(34.0, 0.0),
+        Align2::LEFT_CENTER,
+        "Renkatsu",
+        bold(12.0),
+        BRIGHT,
+    );
+    let after = pos2(name.right() + 4.0, middle.y);
+    text(ui, after, Align2::LEFT_CENTER, "Studio", font(12.0), TEXT);
+    let mut x = rect.left() + 9.0;
+    for menu in ["File", "Edit", "View"] {
+        let place = pos2(x, bar.bottom() + 11.0);
+        x = text(ui, place, Align2::LEFT_CENTER, menu, font(11.0), TEXT).right() + 10.0;
     }
 }
 
