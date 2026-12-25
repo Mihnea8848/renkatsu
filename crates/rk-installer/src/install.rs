@@ -58,13 +58,14 @@ fn beside(app: &Path, what: &str) -> PathBuf {
 /// Renames a folder. On Windows a virus scanner may still be reading the
 /// files just written, which keeps the folder where it is for a moment.
 fn move_folder(from: &Path, to: &Path) -> std::io::Result<()> {
-    for _ in 0..if cfg!(windows) { 20 } else { 0 } {
-        if std::fs::rename(from, to).is_ok() {
-            return Ok(());
+    let mut tries = if cfg!(windows) { 20 } else { 1 };
+    loop {
+        tries -= 1;
+        match std::fs::rename(from, to) {
+            Err(_) if tries > 0 => std::thread::sleep(std::time::Duration::from_millis(150)),
+            done => return done,
         }
-        std::thread::sleep(std::time::Duration::from_millis(150));
     }
-    std::fs::rename(from, to)
 }
 
 impl Staged {
