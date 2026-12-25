@@ -1344,8 +1344,7 @@ impl State {
             }
             Command::Cut => {
                 if let Some(id) = selected {
-                    self.scene_clipboard = self.doc.copy(id);
-                    self.doc.delete(id);
+                    self.scene_clipboard = self.doc.cut(id);
                 }
             }
             Command::Paste => {

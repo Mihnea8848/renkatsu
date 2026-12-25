@@ -76,6 +76,8 @@ Posing with IK works on AiComi characters too.
 
 Dropping an animation made for several characters on one of them takes a few hundredths of a second after the first time; before, every drop took almost two seconds.
 
+Deleting a character no longer deletes those snapped onto it. They stay where they stand, still snapped to each other, and one undo brings everything back.
+
 ### Clothes that shape the chest
 
 A top or bra that lifts the chest with the Pushup plugin now does so only while it is fully on. Taken off, the chest goes back to its own shape at once.
