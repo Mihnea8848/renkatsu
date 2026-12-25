@@ -10,7 +10,7 @@ use crate::motion::{Age, Way};
 use crate::setup::{open_page, Page, Setup, SIZE};
 use crate::work::{Outcome, Progress, Step};
 use crate::REPOSITORY;
-use egui::{pos2, vec2, Align2, Color32, Pos2, Rect, Stroke, StrokeKind, TextureHandle, Ui, Vec2};
+use egui::{pos2, vec2, Align2, Color32, Pos2, Rect, Stroke, StrokeKind, TextureHandle, Ui, WidgetType};
 use egui_phosphor::regular as icon;
 use rk_packages::size_text;
 
@@ -290,61 +290,50 @@ impl Setup {
     fn appearance(&mut self, ui: &mut Ui, age: Age) -> Footer {
         let (branding, interface) = (self.offered.branding, self.offered.interface);
         let mut tall = 29.0 + 2.0 * 33.0;
-        tall += if branding { 29.0 + 108.0 + 66.0 + 54.0 } else { 0.0 };
+        tall += if branding { 29.0 + 114.0 + 68.0 + 54.0 } else { 0.0 };
         tall += if interface { 29.0 + 3.0 * 33.0 } else { 0.0 };
         let mut list = List::new(ui, 110.0, tall, 214.0, age);
         let (art, c) = (&self.art, &mut self.choices);
         if branding {
             list.group(ui, 29.0, "Studio Branding", "");
-            list.named(ui, 108.0, "Mascot", |ui, value| {
-                for (n, (name, face)) in [("Katsumi", &art.tile_katsumi), ("Renka", &art.tile_renka)]
-                    .into_iter()
-                    .enumerate()
-                {
-                    let rect = at(
-                        value.left() + 12.0 + 128.0 * n as f32,
-                        value.center().y - 47.0,
-                        118.0,
-                        94.0,
-                    );
-                    let chosen = tile(ui, rect, name, c.mascot == n, |ui| {
-                        picture(ui, face, rect);
-                        let label = rect.with_min_y(rect.bottom() - 19.0);
-                        let dark = Color32::from_rgba_unmultiplied(0x0f, 0x0f, 0x0f, 0xd0);
-                        ui.painter().rect_filled(label, 0.0, dark);
-                        text(ui, label.center(), Align2::CENTER_CENTER, name, font(12.0), TEXT);
-                    });
-                    if chosen {
-                        c.mascot = n;
-                    }
-                }
-            });
-            let mut tiles =
-                |ui: &mut Ui, tall: f32, name: &str, size: Vec2, chosen: &mut usize, all: &[(&str, &TextureHandle)]| {
+            // Katsumi's column and Renka's, the same in all three rows
+            let columns = [12.0, 315.0];
+            let mut pair =
+                |ui: &mut Ui, tall: f32, name: &str, chosen: &mut usize, all: [(&str, &TextureHandle); 2]| {
                     list.named(ui, tall, name, |ui, value| {
-                        for (n, (tip, shown)) in all.iter().enumerate() {
-                            let left =
-                                value.left_center() + vec2(12.0 + (size + vec2(10.0, 0.0)).x * n as f32, -size.y / 2.0);
+                        for (n, (tip, shown)) in all.into_iter().enumerate() {
+                            let size = art::size(shown);
+                            let left = value.left_center() + vec2(columns[n], -size.y / 2.0);
                             let rect = Rect::from_min_size(left, size);
-                            let face = Rect::from_center_size(rect.center(), art::size(shown));
-                            if tile(ui, rect, tip, *chosen == n, |ui| picture(ui, shown, face)) {
+                            if tile(ui, rect, tip, *chosen == n, |ui| picture(ui, shown, rect)) {
                                 *chosen = n;
                             }
                         }
                     });
                 };
+            let mascots = [("Katsumi", &art.tile_katsumi), ("Renka", &art.tile_renka)];
+            pair(ui, 114.0, "Mascot", &mut c.mascot, mascots);
             let logos = [
                 ("Katsumi's logo", &art.tile_logo_katsumi),
                 ("Renka's logo", &art.tile_logo_renka),
             ];
-            tiles(ui, 66.0, "Logo", vec2(187.0, 52.0), &mut c.logo, &logos);
+            pair(ui, 68.0, "Logo", &mut c.logo, logos);
             let icons = [
                 ("Katsumi's eye", &art.tile_icon_katsumi_eye),
                 ("Katsumi's symbol", &art.tile_icon_katsumi_symbol),
                 ("Renka's eye", &art.tile_icon_renka_eye),
                 ("Renka's symbol", &art.tile_icon_renka_symbol),
             ];
-            tiles(ui, 54.0, "Program icon", vec2(42.0, 42.0), &mut c.icon, &icons);
+            list.named(ui, 54.0, "Program icon", |ui, value| {
+                for (n, (tip, shown)) in icons.into_iter().enumerate() {
+                    let left = value.left() + columns[n / 2] + 52.0 * (n % 2) as f32;
+                    let rect = at(left, value.center().y - 21.0, 42.0, 42.0);
+                    let face = Rect::from_center_size(rect.center(), art::size(shown));
+                    if tile(ui, rect, tip, c.icon == n, |ui| picture(ui, shown, face)) {
+                        c.icon = n;
+                    }
+                }
+            });
         }
         if interface {
             list.group(ui, 29.0, "Interface Style", "");
@@ -724,14 +713,14 @@ fn step_mark(ui: &Ui, center: Pos2, step: Step, progress: &Progress, calm: bool)
 }
 
 fn swatch(ui: &Ui, rect: Rect, name: &str, color: Color32, on: bool) -> bool {
-    tile(ui, rect, name, false, |ui| {
-        ui.painter().rect_filled(rect, 3.0, color);
-        if on {
-            let ring = Stroke::new(2.0, TEXT);
-            ui.painter()
-                .rect_stroke(rect.expand(2.0), 5.0, ring, StrokeKind::Outside);
-        }
-    })
+    let resp = clickable(ui, rect, name, WidgetType::RadioButton, true, Some(on));
+    ui.painter().rect_filled(rect, 3.0, color);
+    if on {
+        let ring = Stroke::new(2.0, TEXT);
+        ui.painter()
+            .rect_stroke(rect.expand(2.0), 5.0, ring, StrokeKind::Outside);
+    }
+    resp.clicked()
 }
 
 /// A long text in a dark field that scrolls; gives whether its end shows.

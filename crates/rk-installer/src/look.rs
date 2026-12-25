@@ -148,7 +148,7 @@ pub fn picture(ui: &Ui, texture: &TextureHandle, rect: Rect) {
 }
 
 /// A place that takes clicks, the space bar and Enter.
-fn clickable(ui: &Ui, rect: Rect, name: &str, kind: WidgetType, enabled: bool, on: Option<bool>) -> Response {
+pub fn clickable(ui: &Ui, rect: Rect, name: &str, kind: WidgetType, enabled: bool, on: Option<bool>) -> Response {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let resp = ui.interact(rect, Id::new(("setup", name)), sense);
     resp.widget_info(|| match on {
@@ -298,13 +298,15 @@ pub fn radio(ui: &Ui, x: f32, y: f32, on: bool, name: &str) -> bool {
     resp.clicked()
 }
 
-/// A picture to choose, with a blue frame when it is the chosen one.
+/// A picture to choose, with a blue frame when it is the chosen one and dimmed when it is not.
 pub fn tile(ui: &Ui, rect: Rect, name: &str, on: bool, draw: impl FnOnce(&Ui)) -> bool {
     let resp = clickable(ui, rect, name, WidgetType::RadioButton, true, Some(on));
     let shown = eased(ui, &resp, "on", on);
     let hot = eased(ui, &resp, "hot", resp.hovered());
     ui.painter().rect_filled(rect, 3.0, mix(WELL, HEADER, hot));
     draw(ui);
+    let dim = (1.0 - shown) * (1.0 - 0.7 * hot);
+    ui.painter().rect_filled(rect, 3.0, PANEL.gamma_multiply(0.3 * dim));
     if shown > 0.0 {
         ui.painter().rect_stroke(
             rect,
