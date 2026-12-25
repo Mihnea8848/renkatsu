@@ -253,7 +253,8 @@ fn links_height() -> f32 {
 
 /// The home page. `now` is the time in seconds since 1970.
 pub fn home(ui: &mut Ui, k: &Look, main: Rect, sel: &mut Selector, now: u64, mascot: Mascot) -> Option<Act> {
-    brand::backdrop(ui, main);
+    let mascot = mascot.shown();
+    brand::backdrop(ui, main, mascot);
     let wide = (main.width() - 2.0 * PAD).min(1400.0);
     let left = (main.center().x - wide / 2.0).round();
     let bottom = main.bottom() - PAD;
@@ -268,7 +269,7 @@ pub fn home(ui: &mut Ui, k: &Look, main: Rect, sel: &mut Selector, now: u64, mas
         Pos2::new(news.left() - 16.0, bottom),
     );
     brand::whole(ui, Pos2::new(left + 4.0, main.top() + 24.0), Art::Logo);
-    let figure = Art::Mascot(mascot.shown());
+    let figure = Art::Mascot(mascot);
     let size = brand::size(ui, figure);
     let x = (news.center().x - size.x / 2.0).min(main.right() - size.x - 8.0);
     brand::whole(ui, Pos2::new(x.round(), news.top() - size.y), figure);

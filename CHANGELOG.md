@@ -6,7 +6,7 @@ Each section is also the text of the matching GitHub release.
 
 ### A new home page
 
-The home page shows the last project large with a button to continue it, three older ones, the newest posts, and links to GitHub and Ko-fi. The news have a page of their own, with every post in a list beside the one that is open. Katsumi or Renka greets you there; Preferences, General chooses which, or leaves it to chance. Preferences now opens from here too.
+The home page shows the last project large with a button to continue it, three older ones, the newest posts, and links to GitHub and Ko-fi. The news have a page of their own, with every post in a list beside the one that is open. Katsumi or Renka greets you there, in front of a background in the same colour; Preferences, General chooses which, or leaves it to chance. Preferences now opens from here too.
 
 Content is a page there as well: the packages in one table, to download, update, check or remove, and the Koikatsu folder under them.
 

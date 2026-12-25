@@ -13,8 +13,9 @@ use egui_phosphor::regular as icon;
 /// The pictures are twice the size they show at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Art {
-    /// Behind the top of the home page.
-    Backdrop,
+    /// The symbols behind the home page: a tile, white and black to go over
+    /// any colour.
+    Symbols,
     Logo,
     /// Down to the chest, cut straight at the bottom.
     Mascot(Mascot),
@@ -27,7 +28,7 @@ pub enum Art {
 impl Art {
     fn file(self) -> Option<&'static [u8]> {
         Some(match self {
-            Art::Backdrop => include_bytes!("../assets/brand/backdrop.webp"),
+            Art::Symbols => include_bytes!("../assets/brand/symbols.webp"),
             Art::Logo => include_bytes!("../assets/brand/logo.webp"),
             Art::Mascot(Mascot::Renka) => include_bytes!("../assets/brand/renka.webp"),
             Art::Mascot(_) => include_bytes!("../assets/brand/katsumi.webp"),
@@ -48,9 +49,11 @@ pub fn texture(ui: &Ui, which: Art) -> Option<TextureHandle> {
     let image = image::load_from_memory(bytes).ok()?.into_rgba8();
     let size = [image.width() as usize, image.height() as usize];
     let image = egui::ColorImage::from_rgba_unmultiplied(size, &image);
-    let made = ui
-        .ctx()
-        .load_texture(format!("{which:?}"), image, crate::library::SHRUNK);
+    let mut options = crate::library::SHRUNK;
+    if which == Art::Symbols {
+        options.wrap_mode = egui::TextureWrapMode::Repeat;
+    }
+    let made = ui.ctx().load_texture(format!("{which:?}"), image, options);
     ui.data_mut(|d| d.insert_temp(id, made.clone()));
     Some(made)
 }
@@ -83,39 +86,45 @@ pub fn shade(p: &egui::Painter, rect: Rect, alpha: u8) {
     p.add(mesh);
 }
 
-/// The backdrop at the top of a page, fading slowly into what is under it.
-pub fn backdrop(ui: &Ui, page: Rect) {
-    if let Some(texture) = texture(ui, Art::Backdrop) {
-        let size = texture.size_vec2();
-        let rect = page.with_max_y(page.top() + page.width() * size.y / size.x);
-        let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-        let y = |part: f32| page.top() + page.height() * part;
-        faded(ui, &texture, rect, uv, y(0.05)..=y(0.8));
-    }
-}
-
-/// Draws a picture that goes from whole to gone between the two heights.
-fn faded(ui: &Ui, texture: &TextureHandle, rect: Rect, uv: Rect, fade: std::ops::RangeInclusive<f32>) {
+/// The colour of a mascot with the symbols on it, at the top of a page. It
+/// fades slowly into what is under it.
+pub fn backdrop(ui: &Ui, page: Rect, mascot: Mascot) {
+    let color = match mascot {
+        Mascot::Renka => Color32::from_rgb(0x51, 0x39, 0x9a),
+        _ => Color32::from_rgb(0xb5, 0x38, 0x6b),
+    };
+    let mut ground = egui::Mesh::default();
+    let symbols = texture(ui, Art::Symbols);
+    let mut tiles = symbols.as_ref().map(|t| egui::Mesh::with_texture(t.id()));
+    let tile = size(ui, Art::Symbols);
     const ROWS: u32 = 24;
-    let mut mesh = egui::Mesh::with_texture(texture.id());
     for row in 0..=ROWS {
         let down = row as f32 / ROWS as f32;
-        let t = egui::remap_clamp(egui::lerp(rect.top()..=rect.bottom(), down), fade.clone(), 0.0..=1.0);
-        let gone = t * t * (3.0 - 2.0 * t);
+        let t = egui::remap_clamp(down, 0.05..=0.8, 0.0..=1.0);
+        let left = 1.0 - t * t * (3.0 - 2.0 * t);
         for x in [0.0, 1.0] {
-            mesh.vertices.push(egui::epaint::Vertex {
-                pos: rect.lerp_inside(Vec2::new(x, down)),
-                uv: uv.lerp_inside(Vec2::new(x, down)),
-                color: Color32::WHITE.gamma_multiply(1.0 - gone),
-            });
+            let pos = page.lerp_inside(Vec2::new(x, down));
+            ground.colored_vertex(pos, color.gamma_multiply(left));
+            if let Some(mesh) = &mut tiles {
+                mesh.vertices.push(egui::epaint::Vertex {
+                    pos,
+                    uv: ((pos - page.min) / tile).to_pos2(),
+                    color: Color32::WHITE.gamma_multiply(left),
+                });
+            }
         }
         if row > 0 {
             let n = row * 2;
-            mesh.add_triangle(n - 2, n - 1, n);
-            mesh.add_triangle(n - 1, n + 1, n);
+            for mesh in std::iter::once(&mut ground).chain(&mut tiles) {
+                mesh.add_triangle(n - 2, n - 1, n);
+                mesh.add_triangle(n - 1, n + 1, n);
+            }
         }
     }
-    ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())).add(mesh);
+    ui.painter().add(ground);
+    if let Some(mesh) = tiles {
+        ui.painter().add(mesh);
+    }
 }
 
 /// Draws a piece of art over `rect`, covering it and keeping its middle.
