@@ -10,6 +10,7 @@ tools/reference-capture/bin/
 tools/reference-capture/obj/
 notes/
 
-# the app icon is ours, unlike the pictures above
+# the app icon and the installer's art are ours, unlike the pictures above
 !/packaging/renkatsu.png
+!/crates/rk-installer/assets/**/*.png
 /.python/
