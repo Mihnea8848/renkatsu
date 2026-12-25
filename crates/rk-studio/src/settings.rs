@@ -46,6 +46,41 @@ impl FrameRate {
     }
 }
 
+/// The mascot the studio shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Mascot {
+    #[default]
+    Katsumi,
+    Renka,
+    /// Either of the two, drawn anew at each start.
+    Random,
+}
+
+impl Mascot {
+    pub const ALL: [Mascot; 3] = [Mascot::Katsumi, Mascot::Renka, Mascot::Random];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Mascot::Katsumi => "Katsumi",
+            Mascot::Renka => "Renka",
+            Mascot::Random => "Random",
+        }
+    }
+
+    /// The one of the two that shows, the same until Renkatsu is closed.
+    pub fn shown(self) -> Mascot {
+        static DRAWN: std::sync::LazyLock<Mascot> = std::sync::LazyLock::new(|| {
+            let time = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+            [Mascot::Katsumi, Mascot::Renka][(time.subsec_micros() % 2) as usize]
+        });
+        match self {
+            Mascot::Random => *DRAWN,
+            one => one,
+        }
+    }
+}
+
 /// When something that moves by itself does so in the editor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -211,6 +246,7 @@ pub struct Settings {
     pub check_updates: bool,
     /// Show the project's news on the home page.
     pub show_news: bool,
+    pub mascot: Mascot,
     /// The keys and mouse buttons pressed show in the viewport's corner.
     pub show_inputs: bool,
     /// Every flag's box or sphere shows faintly in the viewport, not only
@@ -271,6 +307,7 @@ impl Default for Settings {
             recent_projects: Vec::new(),
             check_updates: true,
             show_news: true,
+            mascot: Mascot::default(),
             show_inputs: false,
             flag_spaces: false,
             simulation: Simulation::default(),
@@ -399,6 +436,14 @@ mod tests {
     }
 
     #[test]
+    fn a_random_mascot_is_one_of_the_two_and_stays() {
+        let one = Mascot::Random.shown();
+        assert_ne!(one, Mascot::Random);
+        assert_eq!(Mascot::Random.shown(), one);
+        assert_eq!(Mascot::Renka.shown(), Mascot::Renka);
+    }
+
+    #[test]
     fn settings_read_back_and_missing_keys_take_defaults() {
         let mut s = Settings {
             frame_rate: FrameRate::PowerSaving,
@@ -407,6 +452,7 @@ mod tests {
             recent_projects: Vec::new(),
             check_updates: false,
             show_news: false,
+            mascot: Mascot::Renka,
             show_inputs: true,
             flag_spaces: true,
             simulation: Simulation {

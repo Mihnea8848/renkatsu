@@ -4,6 +4,10 @@ Each section is also the text of the matching GitHub release.
 
 ## Unreleased
 
+### A new home page
+
+The home page shows the last project large with a button to continue it, three older ones, the newest posts, and links to GitHub and Ko-fi. The news have a page of their own, with every post in a list beside the one that is open. Katsumi or Renka greets you there; Preferences, General chooses which, or leaves it to chance. Preferences now opens from here too.
+
 ### A new installer
 
 Linux and Windows have the same installer now, split into pages. The express way asks for the agreements and installs; the custom way also chooses the folder, the Starter Content, the shortcuts and how the script editor looks. While it works it shows real progress and Renkatsu News, which can be read in full under the mouse. Canceling at any point leaves nothing half installed, and a version that is installed already keeps working until the new one is in its place.

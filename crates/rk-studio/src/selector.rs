@@ -13,7 +13,7 @@
 
 use crate::dialogs::{Pick, ProjectForm};
 use crate::project;
-use crate::settings::{self, ProjectView, Recent, Settings};
+use crate::settings::{self, Mascot, ProjectView, Recent, Settings};
 use crate::state::{Look, State};
 use crate::theme::Theme;
 use crate::widgets::{self, boxed, glyph, hair_h, hair_v};
@@ -163,10 +163,11 @@ pub fn contents(scenes: usize, characters: usize) -> String {
 /// The parts of the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
-    /// The banner and the news; the window opens on it.
+    /// The last projects and the newest posts; the window opens on it.
     Home,
     Recent,
     New,
+    News,
 }
 
 /// How long the content takes to fade in and rise into place, a row or a
@@ -187,7 +188,7 @@ fn ease_out(x: f32) -> f32 {
     1.0 - (1.0 - x.clamp(0.0, 1.0)).powi(3)
 }
 
-fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+pub(crate) fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     a.lerp_to_gamma(b, t.clamp(0.0, 1.0))
 }
 
@@ -231,6 +232,8 @@ pub struct Selector {
     pub offer: crate::packages::Offer,
     /// The news of the home page, as of this frame.
     pub news: Vec<rk_packages::news::Post>,
+    /// The post the news page shows, by its place in the list.
+    pub post: usize,
     /// The news' pictures, fetched as posts are opened.
     pub pictures: crate::news_pictures::Pictures,
 }
@@ -257,6 +260,7 @@ impl Selector {
             starter: None,
             offer: Default::default(),
             news: Vec::new(),
+            post: 0,
             pictures: Default::default(),
         };
         selector.refresh(settings);
@@ -308,7 +312,7 @@ impl Selector {
         shown
     }
 
-    fn show_tab(&mut self, tab: Tab) {
+    pub(crate) fn show_tab(&mut self, tab: Tab) {
         if self.tab != tab {
             self.tab = tab;
             self.age = 0.0;
@@ -366,6 +370,7 @@ pub(crate) enum Act {
     ChooseGame,
     /// Show the Packages window.
     Packages,
+    Preferences,
     /// Download Starter Content: Characters & Clothing and install it.
     GetStarter,
     /// Open a web page.
@@ -400,6 +405,7 @@ fn apply(act: Act, st: &mut State, ctx: &egui::Context) {
             st.pick(Pick::GameFolder, start, ctx);
         }
         Act::Packages => st.packages.open = true,
+        Act::Preferences => st.preferences_open = true,
         Act::OpenUrl(url) => settings::open_url(&url),
         Act::InstallUpdate => st.update_clicked(ctx),
         Act::GetStarter => {
@@ -449,7 +455,9 @@ pub fn page(ui: &mut Ui, k: &Look, st: &mut State) {
     sel.window_age += dt;
     sel.offer = st.packages.offer();
     let free = st.modal.is_none() && st.picker.is_none() && !st.packages.open;
-    let act = window(ui, k, &mut sel, st.settings.project_view, settings::now(), free);
+    let (view, mascot) = (st.settings.project_view, st.settings.mascot);
+    let free = free && !st.preferences_open;
+    let act = window(ui, k, &mut sel, view, mascot, settings::now(), free);
     st.selector = Some(sel);
     if let Some(act) = act {
         apply(act, st, ui.ctx());
@@ -675,7 +683,7 @@ pub(crate) fn project_picture(ui: &Ui, k: &Look, sel: &mut Selector, entry: &Ent
 
 /// How far a tile or a row is under the pointer and how far it is chosen,
 /// each 0 to 1, eased over a moment.
-fn answer(ui: &Ui, id: egui::Id, hovered: bool, on: bool) -> (f32, f32) {
+pub(crate) fn answer(ui: &Ui, id: egui::Id, hovered: bool, on: bool) -> (f32, f32) {
     let ctx = ui.ctx();
     let time = secs(ctx, ANSWER);
     (
@@ -684,19 +692,21 @@ fn answer(ui: &Ui, id: egui::Id, hovered: bool, on: bool) -> (f32, f32) {
     )
 }
 
-/// The keys of the recent projects: the arrows move the selection, by
-/// `columns` up and down; Enter opens it; and the keys of the File menu
-/// make and open projects.
-fn keys(ui: &Ui, sel: &mut Selector, shown: &[usize], columns: usize) -> Option<Act> {
+/// The keys of the File menu that make and open projects.
+fn shortcuts(ui: &Ui, sel: &mut Selector) -> Option<Act> {
     use egui::{Key, Modifiers};
-    let ctx = ui.ctx();
-    if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::N)) {
+    if ui.ctx().input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::N)) {
         sel.show_tab(Tab::New);
-        return None;
     }
-    if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O)) {
-        return Some(Act::OpenOther);
-    }
+    let open = ui.ctx().input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O));
+    open.then_some(Act::OpenOther)
+}
+
+/// The keys of the recent projects: the arrows move the selection, by
+/// `columns` up and down; Enter opens it.
+fn keys(ui: &Ui, sel: &mut Selector, shown: &[usize], columns: usize) -> Option<Act> {
+    use egui::Key;
+    let ctx = ui.ctx();
     let typing = ctx.egui_wants_keyboard_input();
     let mut step = 0isize;
     ctx.input(|i| {
@@ -726,7 +736,7 @@ fn keys(ui: &Ui, sel: &mut Selector, shown: &[usize], columns: usize) -> Option<
 }
 
 /// The menu of a project under the right mouse button.
-fn entry_menu(resp: &egui::Response, entry: &Entry, act: &mut Option<Act>) {
+pub(crate) fn entry_menu(resp: &egui::Response, entry: &Entry, act: &mut Option<Act>) {
     resp.context_menu(|ui| {
         let mut item = |ui: &mut Ui, enabled: bool, text: &str, chosen: Act| {
             if ui.add_enabled(enabled, egui::Button::new(text)).clicked() {
@@ -760,7 +770,7 @@ fn nothing(ui: &Ui, k: &Look, sel: &Selector, rect: Rect) {
 
 /// A scrolling column in `rect`, `height` tall inside. The content gets
 /// the rectangle its rows are laid out in.
-fn scroll(ui: &mut Ui, rect: Rect, id: &str, height: f32, content: impl FnOnce(&mut Ui, Rect)) {
+pub(crate) fn scroll(ui: &mut Ui, rect: Rect, id: &str, height: f32, content: impl FnOnce(&mut Ui, Rect)) {
     let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
     egui::ScrollArea::vertical()
         .id_salt(id)
@@ -776,7 +786,7 @@ fn scroll(ui: &mut Ui, rect: Rect, id: &str, height: f32, content: impl FnOnce(&
 // what is chosen is named along the foot, by the button that opens it.
 
 const SIDE: f32 = 208.0;
-const HEAD: f32 = 52.0;
+const HEAD: f32 = 64.0;
 const FOOT: f32 = 64.0;
 const GAP: f32 = 12.0;
 /// The least width of a tile; its picture has the shape of a screen.
@@ -794,14 +804,21 @@ fn arrival(ui: &Ui, age: f32) -> f32 {
     ease_out(age / time)
 }
 
-fn window(ui: &mut Ui, k: &Look, sel: &mut Selector, view: ProjectView, now: u64, free: bool) -> Option<Act> {
+fn window(
+    ui: &mut Ui,
+    k: &Look,
+    sel: &mut Selector,
+    view: ProjectView,
+    mascot: Mascot,
+    now: u64,
+    free: bool,
+) -> Option<Act> {
     let t = &k.t;
     let full = ui.max_rect();
     let mut act = None;
 
     let side = Rect::from_min_max(full.min, Pos2::new(full.left() + SIDE, full.bottom()));
-    let whole = Rect::from_min_max(Pos2::new(side.right(), full.top()), full.max);
-    let main = whole;
+    let main = Rect::from_min_max(Pos2::new(side.right(), full.top()), full.max);
     let head = Rect::from_min_size(main.min, Vec2::new(main.width(), HEAD));
     let foot = Rect::from_min_max(Pos2::new(main.left(), main.bottom() - FOOT), main.max);
     let body = Rect::from_min_max(head.left_bottom(), foot.right_top());
@@ -809,10 +826,7 @@ fn window(ui: &mut Ui, k: &Look, sel: &mut Selector, view: ProjectView, now: u64
         let p = ui.painter();
         p.rect_filled(side, 0.0, t.well);
         p.rect_filled(main, 0.0, t.panel);
-        p.rect_filled(foot, 0.0, t.header);
         hair_v(p, side.right() - 1.0, side.top(), side.bottom(), t.divider);
-        hair_h(p, head.left(), head.right(), head.bottom() - 1.0, t.line);
-        hair_h(p, foot.left(), foot.right(), foot.top(), t.divider);
     }
     // The window's content fades in when it shows.
     let shown = arrival(ui, sel.window_age);
@@ -824,26 +838,17 @@ fn window(ui: &mut Ui, k: &Look, sel: &mut Selector, view: ProjectView, now: u64
             Vec2::new(SIDE - 1.0, 36.0),
         )
     };
-    let first = 1.0;
     if side_row(ui, k, row(0.0), icon::HOUSE, "Home", "", sel.tab == Tab::Home) {
         sel.show_tab(Tab::Home);
     }
     let recent = sel.tab == Tab::Recent;
-    if side_row(
-        ui,
-        k,
-        row(first),
-        icon::CLOCK_COUNTER_CLOCKWISE,
-        "Recent projects",
-        "",
-        recent,
-    ) {
+    if side_row(ui, k, row(1.0), icon::SQUARES_FOUR, "Projects", "", recent) {
         sel.show_tab(Tab::Recent);
     }
     if side_row(
         ui,
         k,
-        row(first + 1.0),
+        row(2.0),
         icon::PLUS,
         "New project",
         "Ctrl+N",
@@ -851,11 +856,20 @@ fn window(ui: &mut Ui, k: &Look, sel: &mut Selector, view: ProjectView, now: u64
     ) {
         sel.show_tab(Tab::New);
     }
-    let y = row(first + 2.0).top() + 8.0;
-    hair_h(ui.painter(), side.left() + 14.0, side.right() - 15.0, y, t.border);
-    let open = row(first + 2.0).translate(Vec2::new(0.0, 17.0));
-    if side_row(ui, k, open, icon::FOLDER_OPEN, "Open project", "Ctrl+O", false) {
+    if side_row(ui, k, row(3.0), icon::FOLDER_OPEN, "Open project", "Ctrl+O", false) {
         act = Some(Act::OpenOther);
+    }
+    let y = row(4.0).top() + 8.0;
+    hair_h(ui.painter(), side.left() + 14.0, side.right() - 15.0, y, t.border);
+    let below = |n: f32| row(n).translate(Vec2::new(0.0, 17.0));
+    if side_row(ui, k, below(4.0), icon::NEWSPAPER, "News", "", sel.tab == Tab::News) {
+        sel.show_tab(Tab::News);
+    }
+    if side_row(ui, k, below(5.0), icon::GEAR_SIX, "Preferences", "", false) {
+        act = Some(Act::Preferences);
+    }
+    if free && act.is_none() {
+        act = shortcuts(ui, sel);
     }
     // A newer Renkatsu sits just above the version, and the rows of the
     // foot of the column move up by one to make room.
@@ -945,26 +959,40 @@ fn window(ui: &mut Ui, k: &Look, sel: &mut Selector, view: ProjectView, now: u64
     part.multiply_opacity(come);
     let rise = Vec2::new(0.0, ((1.0 - come) * 10.0).round());
     if sel.tab == Tab::Home {
-        // The home page takes the whole part, over its head and foot.
-        part.painter().rect_filled(whole, 0.0, t.panel);
-        let today = rk_packages::news::today(now);
-        let more = crate::landing::home(&mut part, k, whole, &sel.news, &today, &mut sel.pictures);
+        let more = crate::landing::home(&mut part, k, main, sel, now, mascot);
         return act.or(more);
+    }
+    crate::brand::strip(&part, head);
+    hair_h(
+        part.painter(),
+        head.left(),
+        head.right(),
+        head.bottom() - 1.0,
+        t.divider,
+    );
+    if sel.tab != Tab::News {
+        part.painter().rect_filled(foot, 0.0, t.header);
+        hair_h(part.painter(), foot.left(), foot.right(), foot.top(), t.divider);
     }
     part.painter().text(
         Pos2::new(head.left() + 20.0, head.center().y),
         Align2::LEFT_CENTER,
-        if sel.tab == Tab::Recent {
-            "Recent projects"
-        } else {
-            "New project"
+        match sel.tab {
+            Tab::Home => "Home",
+            Tab::News => "News",
+            Tab::Recent => "Projects",
+            Tab::New => "New project",
         },
-        k.bold(15.0),
+        k.bold(19.0),
         t.text_bright,
     );
     let more = match sel.tab {
         Tab::Home => None,
         Tab::Recent => recent_part(&mut part, k, sel, view, now, free, head, body, foot, rise),
+        Tab::News => {
+            let area = main.with_min_y(head.bottom());
+            crate::landing::news(&mut part, k, area, sel, now)
+        }
         Tab::New => new_part(&mut part, k, sel, free, body, foot, rise),
     };
     act.or(more)

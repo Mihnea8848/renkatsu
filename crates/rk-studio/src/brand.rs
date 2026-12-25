@@ -1,70 +1,74 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! The pictures of the brand: the banner of the home page and the art of
-//! the splash. Until they exist their places are drawn as marked slots.
+//! The pictures of the brand. The splash has none yet; its place is drawn
+//! as a marked slot.
 
+use crate::settings::Mascot;
 use crate::state::Look;
 use crate::widgets::glyph;
-use egui::{Color32, Pos2, Rect, Stroke, TextureHandle, Ui};
+use egui::{Color32, Pos2, Rect, Stroke, TextureHandle, Ui, Vec2};
 use egui_phosphor::regular as icon;
 
-/// The banner of the home page, as a PNG of twice the slot's size
-/// (1664x352). To put the art in, name its file here:
-/// `Some(include_bytes!("../assets/brand/banner.png"))`.
-const BANNER: Option<&[u8]> = None;
-/// The art of the splash, as a PNG of twice the selector's window
-/// (2080x1360): `Some(include_bytes!("../assets/brand/splash.png"))`.
-const SPLASH: Option<&[u8]> = None;
-
-/// A place art goes.
+/// The pictures are twice the size they show at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Art {
-    Banner,
+    /// Behind the home page and the heads of the other pages.
+    Backdrop,
+    Logo,
+    Slogan,
+    /// Down to the chest, cut straight at the bottom.
+    Mascot(Mascot),
+    GitHub,
+    KoFi,
+    /// The art of the splash, 2080x1360.
     Splash,
 }
 
 impl Art {
-    fn png(self) -> Option<&'static [u8]> {
-        match self {
-            Art::Banner => BANNER,
-            Art::Splash => SPLASH,
-        }
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Art::Banner => "Banner",
-            Art::Splash => "Splash art",
-        }
-    }
-}
-
-/// Reads a PNG into a picture egui can show.
-fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
-    let mut reader = png::Decoder::new(bytes).read_info().ok()?;
-    let mut buf = vec![0; reader.output_buffer_size()];
-    let info = reader.next_frame(&mut buf).ok()?;
-    let size = [info.width as usize, info.height as usize];
-    let data = &buf[..info.buffer_size()];
-    match info.color_type {
-        png::ColorType::Rgba => Some(egui::ColorImage::from_rgba_unmultiplied(size, data)),
-        png::ColorType::Rgb => Some(egui::ColorImage::from_rgb(size, data)),
-        _ => None,
+    fn file(self) -> Option<&'static [u8]> {
+        Some(match self {
+            Art::Backdrop => include_bytes!("../assets/brand/backdrop.webp"),
+            Art::Logo => include_bytes!("../assets/brand/logo.webp"),
+            Art::Slogan => include_bytes!("../assets/brand/slogan.webp"),
+            Art::Mascot(Mascot::Renka) => include_bytes!("../assets/brand/renka.webp"),
+            Art::Mascot(_) => include_bytes!("../assets/brand/katsumi.webp"),
+            Art::GitHub => include_bytes!("../assets/brand/github.webp"),
+            Art::KoFi => include_bytes!("../assets/brand/kofi.webp"),
+            Art::Splash => return None,
+        })
     }
 }
 
-/// The texture of a piece of art, decoded once; `None` while there is no
-/// art, or when its file does not read.
-fn texture(ui: &Ui, which: Art) -> Option<TextureHandle> {
-    let bytes = which.png()?;
+/// The texture of a piece of art, decoded once.
+pub fn texture(ui: &Ui, which: Art) -> Option<TextureHandle> {
+    let bytes = which.file()?;
     let id = egui::Id::new(("brand art", which));
-    if let Some(known) = ui.data(|d| d.get_temp::<Option<TextureHandle>>(id)) {
-        return known;
+    if let Some(known) = ui.data(|d| d.get_temp::<TextureHandle>(id)) {
+        return Some(known);
     }
-    let made = decode(bytes).map(|image| ui.ctx().load_texture(which.name(), image, egui::TextureOptions::LINEAR));
+    let image = image::load_from_memory(bytes).ok()?.into_rgba8();
+    let size = [image.width() as usize, image.height() as usize];
+    let image = egui::ColorImage::from_rgba_unmultiplied(size, &image);
+    let made = ui
+        .ctx()
+        .load_texture(format!("{which:?}"), image, crate::library::SHRUNK);
     ui.data_mut(|d| d.insert_temp(id, made.clone()));
-    made
+    Some(made)
+}
+
+/// The size a piece of art shows at.
+pub fn size(ui: &Ui, which: Art) -> Vec2 {
+    texture(ui, which).map_or(Vec2::ZERO, |t| t.size_vec2() / 2.0)
+}
+
+/// Draws a piece of art whole, at its own size, from its top left corner.
+pub fn whole(ui: &Ui, at: Pos2, which: Art) {
+    if let Some(texture) = texture(ui, which) {
+        let rect = Rect::from_min_size(at, texture.size_vec2() / 2.0);
+        let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
+    }
 }
 
 /// Darkens a rectangle towards its bottom, so that text on it reads on
@@ -79,6 +83,15 @@ pub fn shade(p: &egui::Painter, rect: Rect, alpha: u8) {
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(0, 2, 3);
     p.add(mesh);
+}
+
+/// The ground of the backdrop as a strip, behind a page's title.
+pub fn strip(ui: &Ui, rect: Rect) {
+    if let Some(texture) = texture(ui, Art::Backdrop) {
+        let tall = texture.size_vec2().x / texture.size_vec2().y * rect.height() / rect.width();
+        let uv = Rect::from_min_max(Pos2::new(0.0, 0.62), Pos2::new(1.0, 0.62 + tall));
+        ui.painter().image(texture.id(), rect, uv, Color32::from_gray(190));
+    }
 }
 
 /// Draws a piece of art over `rect`, covering it and keeping its middle.
@@ -100,7 +113,7 @@ pub fn art(ui: &Ui, k: &Look, rect: Rect, which: Art) {
         );
         x += 22.0;
     }
-    let text = format!("{}  {:.0} × {:.0}", which.name(), rect.width(), rect.height());
+    let text = format!("{which:?}  {:.0} × {:.0}", rect.width(), rect.height());
     let galley = p.layout_no_wrap(text, k.small(), t.text_dim);
     let width = 14.0 + 7.0 + galley.size().x;
     let at = Pos2::new(rect.right() - 16.0 - width, rect.top() + 18.0);

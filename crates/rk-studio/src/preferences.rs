@@ -6,7 +6,7 @@
 
 use crate::editor::{ScriptColors, SIZES};
 use crate::project_settings::{paged, ruled};
-use crate::settings::{FrameRate, Runs, Simulation};
+use crate::settings::{FrameRate, Mascot, Runs, Simulation};
 use crate::state::{Look, State};
 use crate::widgets::{self, Marker};
 use egui::{Rect, Ui};
@@ -67,6 +67,18 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize) {
                     widgets::checkbox(ui, k, rect, id.with(name), on, text);
                 });
             }
+            ruled(ui, k, "Mascot", None, |ui, rect| {
+                let mut chosen = Mascot::ALL.iter().position(|m| *m == s.mascot).unwrap_or(0);
+                widgets::combo(
+                    ui,
+                    k,
+                    rect,
+                    id.with("mascot"),
+                    &mut chosen,
+                    &Mascot::ALL.map(Mascot::label),
+                );
+                s.mascot = Mascot::ALL[chosen];
+            });
             let mut open_folder = false;
             ruled(ui, k, "Settings folder", None, |ui, rect| {
                 let button = rect.with_max_x(rect.left() + 90.0);
