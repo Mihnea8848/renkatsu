@@ -2040,6 +2040,7 @@ pub(crate) fn save_png(path: &std::path::Path, image: &egui::ColorImage) -> Resu
 
 /// The editor's `main`.
 pub fn main() -> Result<()> {
+    give_memory_back();
     let result = run();
     // Without a console nobody reads the error, so it is shown in a box.
     if let Err(e) = &result {
@@ -2052,6 +2053,21 @@ pub fn main() -> Result<()> {
         }
     }
     result
+}
+
+/// glibc raises the size from which it hands freed memory back to the
+/// system as a program goes, up to 32 MB. The pictures of every character
+/// built then stay with the process, about 1 GB each time one is built again.
+fn give_memory_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        const M_MMAP_THRESHOLD: std::ffi::c_int = -3;
+        extern "C" {
+            fn mallopt(param: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        // SAFETY: glibc's own function, called before other threads start.
+        unsafe { mallopt(M_MMAP_THRESHOLD, 1 << 20) };
+    }
 }
 
 /// What a window that shows a scene asks of the graphics card.
