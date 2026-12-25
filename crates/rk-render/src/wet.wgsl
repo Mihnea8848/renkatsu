@@ -124,6 +124,8 @@ struct Beads {
     // How the water leans here, along the skin.
     lean: vec3<f32>,
     cover: f32,
+    // The share of the pixel its glint fills.
+    share: f32,
 };
 
 // Where a step along u and along v leads in the world, and the size of a
@@ -144,6 +146,12 @@ fn skin_at(i: VsOut) -> Skin {
     return Skin((px * ty.y - py * tx.y) * over, (py * tx.x - px * ty.x) * over, min(length(px), length(py)));
 }
 
+// How much of a pixel the glint of a bead fills: it is 0.28 of the bead in
+// radius. `soft` is 0.7 of a pixel in radii of the bead.
+fn glint_share(soft: f32) -> f32 {
+    return min(0.12 / (soft * soft), 1.0);
+}
+
 // Beads of water, one to a cell of a grid turned by `turn`, up to `widest`
 // metres in radius. Each swells, slips down and is gone, on its own clock.
 // `amount` is the share of cells with a bead.
@@ -155,7 +163,7 @@ fn wet_beads(uv: vec2<f32>, skin: Skin, down: vec3<f32>, scale: f32, turn: f32, 
     let life = fract(g.screen.z * mix(0.02, 0.05, r.y) + r.z);
     let size = min(widest * mix(0.35, 1.0, r.y * r.y), room * 0.24) * smoothstep(0.0, 0.3, life) * (1.0 - smoothstep(0.9, 1.0, life));
     if (r.x > amount || size < 1e-5) {
-        return Beads(vec3<f32>(0.0), 0.0);
+        return Beads(vec3<f32>(0.0), 0.0, 0.0);
     }
     let slip = smoothstep(0.55, 0.95, life) * r.y;
     let cell = (fract(at) - 0.5 - (r.zw - 0.5) * 0.24) * spin / scale;
@@ -165,7 +173,7 @@ fn wet_beads(uv: vec2<f32>, skin: Skin, down: vec3<f32>, scale: f32, turn: f32, 
     let far = length(d) / size;
     let soft = skin.pixel * 0.7 / size;
     let cover = (1.0 - smoothstep(1.0 - soft, 1.0 + soft, far)) * clamp(1.5 - soft, 0.0, 1.0);
-    return Beads(d / size * cover, cover);
+    return Beads(d / size * cover, cover, glint_share(soft));
 }
 
 // Drops running down a surface. The surface is laid out in long cells along u
@@ -174,7 +182,7 @@ fn wet_beads(uv: vec2<f32>, skin: Skin, down: vec3<f32>, scale: f32, turn: f32, 
 // starts elsewhere in the cell. Drops are up to `widest` metres in radius;
 // `amount` is the share of cells that hold one.
 fn wet_runs(i: VsOut, skin: Skin, down: vec3<f32>, widest: f32, amount: f32) -> Beads {
-    var out = Beads(vec3<f32>(0.0), 0.0);
+    var out = Beads(vec3<f32>(0.0), 0.0, 0.0);
     // Too far away to make out.
     if (skin.pixel * 0.7 > widest) {
         return out;
@@ -218,7 +226,7 @@ fn wet_runs(i: VsOut, skin: Skin, down: vec3<f32>, widest: f32, amount: f32) -> 
         let cover = max(drop, trail) * here * steep * clamp(1.6 - soft, 0.0, 1.0);
         if (cover > out.cover) {
             let lean = select(vec2<f32>(clamp(thin, -1.0, 1.0), 0.0), head, drop >= trail);
-            out = Beads((ways[1 - k] * lean.x + ways[k] * sign(flow) * lean.y) * cover, cover * mix(0.35, 0.8, own.w));
+            out = Beads((ways[1 - k] * lean.x + ways[k] * sign(flow) * lean.y) * cover, cover * mix(0.35, 0.8, own.w), glint_share(soft));
         }
     }
     return out;
@@ -232,7 +240,7 @@ fn with_beads(colour: vec3<f32>, beads: Beads, n: vec3<f32>, view: vec3<f32>) ->
     let glint = smoothstep(0.93, 0.985, dot(normalize(n + beads.lean * 1.1), normalize(toward + view)));
     let rim = smoothstep(0.45, 1.0, length(beads.lean));
     let c = colour * (1.0 + beads.cover * (0.3 * through - 0.08 - 0.22 * rim));
-    return c + beads.cover * glint * (g.light_color.rgb * g.lamp_info.y * 0.9 + 0.1) * 0.8;
+    return c + beads.cover * beads.share * glint * (g.light_color.rgb * g.lamp_info.y * 0.9 + 0.1) * 0.8;
 }
 
 // How high the folds of clinging cloth stand, 0 to 1, at a place in metres,
@@ -287,9 +295,11 @@ fn wet_skin(i: VsOut, n: vec3<f32>, view: vec3<f32>, colour: vec3<f32>) -> vec3<
     let amount = max(sweat * sweat * 0.75 + sweat * 0.1, water * 0.6) * select(1.0, 0.6, face);
     let large = wet_beads(i.uv0, skin, down, scale, 0.5, widest, amount);
     let small = wet_beads(i.uv0, skin, down, scale * 2.3, 1.9, widest * 0.45, amount * 0.8);
-    let cover = max(large.cover, small.cover);
-    let side = select(small.lean, large.lean, large.cover >= small.cover);
-    c = with_beads(c, Beads(side, cover), n, view);
+    var beads = large;
+    if (small.cover > large.cover) {
+        beads = small;
+    }
+    c = with_beads(c, beads, n, view);
     return with_beads(c, wet_runs(i, skin, down, select(0.0038, 0.0022, face), water * select(0.6, 0.35, face)), n, view);
 }
 
