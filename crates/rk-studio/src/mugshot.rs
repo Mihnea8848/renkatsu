@@ -194,8 +194,23 @@ fn shoot(
     let backdrop = [backdrop[0], backdrop[1], backdrop[2], 1.0];
     let mut effects = StudioEffects::studio(rk_chara::build::color_filter(game, 0));
     effects.backdrop = Some(backdrop);
+    // An AiComi character keeps AiComi's colours in Koikatsu's picture, as
+    // in the viewport.
+    let own = rk_render::effects::Colors::kept(
+        chara.finish,
+        rk_render::Pipeline::Krp,
+        effects.color.as_ref(),
+        &rk_render::beautify::Beautify::maker(),
+    );
     let env = Environment {
         ramp: chara.ramp.clone(),
+        own_colors: own
+            .map(|colors| rk_render::effects::OwnColors {
+                draws: (0..draws.len()).collect(),
+                colors,
+            })
+            .into_iter()
+            .collect(),
         effects: Some(effects),
         // Shrunk into a tile, smoothed edges read cleaner.
         alpha_to_coverage: true,

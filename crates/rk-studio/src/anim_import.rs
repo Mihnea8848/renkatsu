@@ -171,7 +171,12 @@ pub struct Shown {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GroupChoice {
-    One(String),
+    /// A group by its name, among the H scenes' groups or the others: a
+    /// mod may give both a group of the same name.
+    One {
+        name: String,
+        h: bool,
+    },
     H,
     /// The positions of one H mode.
     Mode(i32),
@@ -180,7 +185,7 @@ pub enum GroupChoice {
 impl GroupChoice {
     fn takes(&self, entry: &Entry) -> bool {
         match self {
-            GroupChoice::One(name) => same_name(name, &entry.group),
+            GroupChoice::One { name, h } => entry.h == *h && same_name(name, &entry.group),
             GroupChoice::H => entry.h,
             GroupChoice::Mode(mode) => entry.group == POSITIONS && entry.mode == Some(*mode),
         }
@@ -335,7 +340,7 @@ pub fn tree(entries: &[Entry], shown: &Shown, unfolded: &HashSet<String>, source
         rows.extend(group_rows(&branch, 0, &shown.source, unfolded));
     }
     if !h.is_empty() {
-        let key = "group h scenes".to_owned();
+        let key = "h groups".to_owned();
         let open = unfolded.contains(&key);
         rows.push(Node {
             depth: 0,
@@ -366,8 +371,13 @@ pub fn tree(entries: &[Entry], shown: &Shown, unfolded: &HashSet<String>, source
 /// One group's rows: the group itself, and its categories a step
 /// further in while it is unfolded.
 fn group_rows(branch: &Branch, depth: usize, source: &Option<SourceChoice>, unfolded: &HashSet<String>) -> Vec<Node> {
-    let key = format!("group {}", branch.name.to_lowercase());
-    let group = Some(GroupChoice::One(branch.name.clone()));
+    // Only the H scenes' groups sit inside another row.
+    let h = depth > 0;
+    let key = format!("{}group {}", if h { "h " } else { "" }, branch.name.to_lowercase());
+    let group = Some(GroupChoice::One {
+        name: branch.name.clone(),
+        h,
+    });
     let mut rows = vec![Node {
         depth,
         label: branch.name.clone(),
@@ -1813,6 +1823,30 @@ mod tests {
     }
 
     #[test]
+    fn a_group_of_one_name_among_both_kinds_is_two_rows() {
+        let mut all = entries();
+        all.push(entry("Wave", "CUSTOM", "Hands", Source::Game, 1.0));
+        all.push(h_entry("Hold", "CUSTOM", "Stand", 2.0));
+        let unfolded: HashSet<String> = ["h groups".to_owned()].into();
+        let rows = tree(&all, &Shown::default(), &unfolded, true);
+        let custom: Vec<&Node> = rows.iter().filter(|n| n.label == "CUSTOM").collect();
+        let [plain, h] = custom[..] else {
+            panic!("two rows: {custom:?}");
+        };
+        assert_ne!(plain.key, h.key, "each row has its own id");
+        let names = |row: &Node| -> Vec<String> {
+            all.iter()
+                .filter(|e| row.shows.takes(e))
+                .map(|e| e.name.clone())
+                .collect()
+        };
+        assert_eq!(
+            (names(plain), names(h)),
+            (vec!["Wave".to_owned()], vec!["Hold".to_owned()])
+        );
+    }
+
+    #[test]
     fn the_h_scenes_groups_sit_under_one_row() {
         let mut all = entries();
         all.push(h_entry("Stand 1", "H foreplay", "Stand", 2.0));
@@ -1834,8 +1868,8 @@ mod tests {
             ]
         );
         // Unfolded it holds its groups, and those their categories.
-        unfolded.insert("group h scenes".to_owned());
-        unfolded.insert("group h foreplay".to_owned());
+        unfolded.insert("h groups".to_owned());
+        unfolded.insert("h group h foreplay".to_owned());
         let rows = tree(&all, &Shown::default(), &unfolded, true);
         assert_eq!(
             &labels(&rows)[7..],
@@ -1878,8 +1912,8 @@ mod tests {
             position("Hand", "Stand", 1),
         ];
         let mut unfolded = HashSet::new();
-        unfolded.insert("group h scenes".to_owned());
-        unfolded.insert(format!("group {}", POSITIONS.to_lowercase()));
+        unfolded.insert("h groups".to_owned());
+        unfolded.insert(format!("h group {}", POSITIONS.to_lowercase()));
         let rows = tree(&all, &Shown::default(), &unfolded, false);
         // The modes in the game's order, folded, with nothing of the
         // categories beside them.
@@ -2007,7 +2041,7 @@ mod tests {
             .is_some_and(|h| !h.female && h.others.len() == 1 && h.others[0].controller == female));
         // Under the H scenes' row, beside the halves' own groups.
         let mut unfolded = HashSet::new();
-        unfolded.insert("group h scenes".to_owned());
+        unfolded.insert("h groups".to_owned());
         let rows = tree(&entries, &Shown::default(), &unfolded, false);
         let groups: Vec<&str> = rows.iter().filter(|n| n.depth == 1).map(|n| n.label.as_str()).collect();
         assert_eq!(groups, ["AL M houshi", "AL F houshi", POSITIONS]);

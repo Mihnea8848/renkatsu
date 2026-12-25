@@ -24,6 +24,8 @@ Their clothes and accessories work like every other character's: each piece can 
 
 The window that imports characters lists AiComi's cards and its default characters beside Koikatsu's, under the characters' names.
 
+The pictures in the Characters list show them in their own colours. In the window that imports animations, an everyday group and a scene group of the same name are two rows, each with its own animations.
+
 The mods an AiComi card uses (`.stp` files) are copied into the project with the card, as zipmods are for Koikatsu ones. The import names them with their size and asks first, and the project then opens the same on a computer without AiComi.
 
 AiComi's outfit files can be imported and put on, whole or piece by piece, and their mods come along. They hold a hairstyle and makeup too; the character keeps its own unless Hair or Makeup is ticked in the outfit's menu. An outfit made for another body stays off, and the character's warnings say which one it was.
