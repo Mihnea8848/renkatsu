@@ -301,15 +301,22 @@ impl Changes {
         });
     }
 
+    /// How many values it sets, those for only one of the times aside.
+    pub fn count(&self) -> usize {
+        let tables = self.groups.values().chain(self.lights.values());
+        let sound = [self.sound.background.is_some(), self.sound.volume.is_some()];
+        tables.map(Table::len).sum::<usize>() + sound.into_iter().filter(|s| *s).count()
+    }
+
     /// The part for one of the times, or for all day.
-    fn part_mut(&mut self, at: Option<&str>) -> &mut Changes {
+    pub fn part_mut(&mut self, at: Option<&str>) -> &mut Changes {
         match at {
             Some(time) => entry(&mut self.at, time),
             None => self,
         }
     }
 
-    fn part(&self, at: Option<&str>) -> Option<&Changes> {
+    pub fn part(&self, at: Option<&str>) -> Option<&Changes> {
         at.map_or(Some(self), |time| find(&self.at, time))
     }
 

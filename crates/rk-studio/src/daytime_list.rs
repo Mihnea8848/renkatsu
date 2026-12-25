@@ -10,6 +10,7 @@ use egui_phosphor::regular as icon;
 
 use crate::day_bar::clock_text;
 use crate::daytime_menu::{group, of, tint, DOT, OWN, SIGN, WORDS};
+use crate::daytime_page::ALL_DAY;
 use crate::daytime_value::{places, Row, TAKE_OUT};
 use crate::daytimes::{At, Category, Slot, Time};
 use crate::scene::ObjectId;
@@ -183,7 +184,7 @@ fn slot_row(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, slot: Slot, time: 
         k.t.text
     };
     let words = Pos2::new(rect.left() + WORDS, y);
-    let name = time.map_or("All day", |t| &t.name);
+    let name = time.map_or(ALL_DAY, |t| &t.name);
     let room = end - words.x - if at.set[1] { 30.0 } else { 8.0 };
     let end = elided_text(p, words, name, k.font(), color, room).right();
     if at.set[1] && !row.light {

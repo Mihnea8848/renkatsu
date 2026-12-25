@@ -11,6 +11,7 @@ use egui_phosphor::regular as icon;
 
 use crate::day_bar::{clock_text, DayBar};
 use crate::daytime_edit::COLOURS;
+use crate::daytime_page::Page;
 use crate::daytimes::{self, Category, Time};
 use crate::hint::{self, Hint, Link};
 use crate::scene::MapTime;
@@ -107,6 +108,49 @@ fn button(ui: &mut Ui, k: &Look, st: &mut State, category: Category, times: &[Ti
     let resp = step.show(ui, k);
     hint::on(&resp, k, || about(st, category, times));
     popup(k, st, &resp, category, times);
+}
+
+/// The switch between the three, with their signs and if there is room for
+/// them the names. Returns whether one was clicked.
+pub fn categories(ui: &mut Ui, k: &Look, rect: Rect, chosen: &mut Category, names: bool) -> bool {
+    widgets::boxed(ui.painter(), rect, k.radius(), k.t.input, k.t.border);
+    let wide = rect.width() / Category::ALL.len() as f32;
+    let mut clicked = false;
+    for (i, category) in Category::ALL.into_iter().enumerate() {
+        let left = (rect.left() + i as f32 * wide).round();
+        let cell = Rect::from_min_size(Pos2::new(left, rect.top()), Vec2::new(wide.round(), rect.height()));
+        let resp = ui.interact(cell, ui.id().with(("category", i)), Sense::click());
+        if resp.clicked() {
+            *chosen = category;
+            clicked = true;
+        }
+        let on = *chosen == category;
+        let group = group(category);
+        let (sign, text) = match on {
+            true => (group.color, k.t.text_bright),
+            false if resp.hovered() => (k.t.text, k.t.text),
+            false => (k.t.text_dim, k.t.text_dim),
+        };
+        let p = ui.painter();
+        if on {
+            let radius = (k.radius() - 1.0).max(0.0);
+            p.rect_filled(cell.shrink(2.0), radius, k.t.control);
+        }
+        if !names {
+            glyph(p, k, cell.center(), group.sign, 14.0, sign);
+            resp.on_hover_text(group.title);
+            continue;
+        }
+        let title = p.layout_no_wrap(group.title.to_owned(), k.font(), text);
+        let left = cell.center().x - (title.size().x + 20.0) / 2.0;
+        glyph(p, k, Pos2::new(left + 7.0, cell.center().y), group.sign, 14.0, sign);
+        p.galley(
+            Pos2::new(left + 20.0, cell.center().y - title.size().y / 2.0),
+            title,
+            text,
+        );
+    }
+    clicked
 }
 
 /// The menu of a category under what was clicked.
@@ -248,7 +292,7 @@ fn foot(ui: &mut Ui, k: &Look, st: &mut State, category: Category, chosen: Optio
     };
     let values = button(values, SIGN, "Values over the day");
     if button(settings, icon::SLIDERS_HORIZONTAL, "Settings") {
-        open_page(st, chosen);
+        open_page(st, category, chosen);
     } else if values {
         crate::daytime_tab::open(st, category, None);
         ui.close();
@@ -267,8 +311,12 @@ pub fn new(ui: &mut Ui, k: &Look, st: &mut State, category: Category) {
 }
 
 /// Opens the settings page of the times, at one of them.
-fn open_page(st: &mut State, name: Option<String>) {
-    st.daytime_page = name.or(st.daytime_page.take());
+fn open_page(st: &mut State, category: Category, name: Option<String>) {
+    st.daytime_page = Page {
+        category,
+        name,
+        at: None,
+    };
     st.project_settings_page = crate::project_settings::TIMES_OF_DAY;
     st.project_settings_open = true;
 }
@@ -500,7 +548,7 @@ fn actions(ui: &mut Ui, k: &Look, st: &mut State, time: &Time, at: Pos2) -> Opti
     if !st.project_settings_open
         && widgets::menu_item(ui, k, icon::SLIDERS_HORIZONTAL, "Open in Project Settings", "", true)
     {
-        open_page(st, Some(name()));
+        open_page(st, time.category, Some(name()));
         next = Some(Open::Nothing);
     }
     // One of the clock's is the script's.

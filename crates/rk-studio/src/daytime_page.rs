@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
 //! The page of the times of day in Project Settings: the day with its
-//! times, and under them all that the chosen one changes in every scene.
+//! times, or the weathers or the events, and under them all that the chosen
+//! one changes in every scene.
 
 use egui::{Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
@@ -23,14 +24,31 @@ use crate::widgets::{self, hair_h};
 
 const BACKGROUND: &str = "Background";
 const VOLUME: &str = "Volume";
+pub const ALL_DAY: &str = "All day";
+
+/// What the page is open at.
+#[derive(Debug, Default, PartialEq)]
+pub struct Page {
+    pub category: Category,
+    pub name: Option<String>,
+    /// The time of day whose values of a weather or an event are shown; None
+    /// for those of all day.
+    pub at: Option<String>,
+}
 
 pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
-    let times = st.daytimes.times(&st.doc);
-    let known = |name: &Option<String>| name.as_ref().is_some_and(|n| times.iter().any(|t| t.name == *n));
-    if !known(&st.daytime_page) {
-        let first = times.first().map(|t| t.name.clone());
-        let edited = st.doc.edited().map(str::to_owned);
-        st.daytime_page = if known(&edited) { edited } else { first };
+    let all = st.daytimes.times(&st.doc);
+    let shown = all.iter().find(|t| Some(&t.name) == st.daytime_page.name.as_ref());
+    if let Some(shown) = shown {
+        // One can be moved to another category while the page is open.
+        st.daytime_page.category = shown.category;
+    } else {
+        let category = st.daytime_page.category;
+        let picked = st.doc.times.picked(category);
+        let mut names = all.iter().filter(|t| t.category == category).map(|t| &t.name);
+        let first = names.clone().next();
+        let name = names.find(|n| Some(n.as_str()) == picked).or(first).cloned();
+        st.daytime_page.name = name;
     }
     ruled(ui, k, "Fade", None, |ui, rect| {
         let seconds = &mut st.project.file.game.daytime_fade;
@@ -38,14 +56,23 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     });
     if searched(ui).is_empty() {
         ui.add_space(10.0);
-        list(ui, k, st, &times);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), k.field() + 2.0), Sense::hover());
+        let mut category = st.daytime_page.category;
+        if daytime_menu::categories(ui, k, rect, &mut category, true) && category != st.daytime_page.category {
+            st.daytime_page = Page {
+                category,
+                ..Page::default()
+            };
+            ui.ctx().request_repaint();
+        }
+        ui.add_space(6.0);
+        list(ui, k, st, &daytime_menu::of(&all, category));
         ui.add_space(8.0);
         let line = ui.max_rect();
         hair_h(ui.painter(), line.left(), line.right(), ui.cursor().top(), k.t.line);
     }
-    let shown = st.daytime_page.clone();
-    if let Some(time) = times.iter().find(|t| Some(&t.name) == shown.as_ref()) {
-        chosen(ui, k, st, time);
+    if let Some(time) = all.iter().find(|t| Some(&t.name) == st.daytime_page.name.as_ref()) {
+        chosen(ui, k, st, time, &daytime_menu::of(&all, Category::Time));
     }
 }
 
@@ -65,11 +92,11 @@ pub(crate) fn about(name: &str) -> Option<Hint> {
         }
         "Name" => (
             icon::TEXT_T,
-            "The name of the time in scripts and scenes. A new name is written to all of them.",
+            "The name in scripts and scenes. A new name is written to all of them.",
         ),
         "Colour" => (
             icon::PALETTE,
-            "The colour of the time in the editor. It is not seen in the game.",
+            "The colour in the editor. It is not seen in the game.",
         ),
         "Starts at" => (
             icon::CLOCK,
@@ -77,15 +104,19 @@ pub(crate) fn about(name: &str) -> Option<Hint> {
         ),
         "Values" => (
             icon::SLIDERS_HORIZONTAL,
-            "Closes this window and shows the open scene at this time. Values of the map and the effects changed there count for all scenes.",
+            "Closes this window and shows the open scene with it. Values of the map and the effects changed there count for all scenes.",
+        ),
+        "When" => (
+            icon::CLOCK,
+            "Whether the values below count all day or only at one of the times. Rain can be darker at dusk, for example. The menu shows how many values there are for each.",
         ),
         "Add" => (
             icon::PLUS,
-            "Adds a value of the map, an effect or the sound for this time to change. Everything else stays as the scene has it.",
+            "Adds a value of the map, an effect or the sound to change. Everything else stays as the scene has it.",
         ),
         BACKGROUND => (
             icon::SPEAKER_HIGH,
-            "The sound that plays over and over at this time, such as birds or rain.",
+            "The sound that plays over and over behind the scene, such as birds or rain.",
         ),
         VOLUME => (icon::SPEAKER_LOW, "How loud the background sound is."),
         _ => return None,
@@ -94,21 +125,28 @@ pub(crate) fn about(name: &str) -> Option<Hint> {
 }
 
 fn list(ui: &mut Ui, k: &Look, st: &mut State, times: &[Time]) {
-    let shown = st.daytime_page.clone();
-    let mut next = daytime_menu::day(ui, k, st, times, shown.as_deref());
-    ui.add_space(5.0);
+    let shown = st.daytime_page.name.clone();
+    let category = st.daytime_page.category;
+    let mut next = None;
+    if category == Category::Time {
+        next = daytime_menu::day(ui, k, st, times, shown.as_deref());
+        ui.add_space(5.0);
+    }
     let height = daytime_menu::ROWS * daytime_menu::ROW;
     if let Some(Some(name)) = daytime_menu::list(ui, k, st, times, shown.as_deref(), None, height) {
         next = Some(name);
     }
-    daytime_menu::new(ui, k, st, Category::Time);
+    daytime_menu::new(ui, k, st, category);
     if next.is_some() {
-        st.daytime_page = next;
+        st.daytime_page.name = next;
     }
 }
 
-fn chosen(ui: &mut Ui, k: &Look, st: &mut State, time: &Time) {
-    let id = ui.id().with(("time of day", &time.name));
+fn chosen(ui: &mut Ui, k: &Look, st: &mut State, time: &Time, times: &[Time]) {
+    let layered = time.category != Category::Time;
+    let at = st.daytime_page.at.clone();
+    let at = at.filter(|at| layered && times.iter().any(|t| t.name == *at));
+    let id = ui.id().with(("time of day", &time.name, &at));
     ruled(ui, k, "Name", None, |ui, rect| {
         if let Some(typed) = widgets::text_field(ui, k, rect, id.with("name"), &time.name, "") {
             st.rename_daytime(ui.ctx(), &time.name, &typed);
@@ -124,33 +162,41 @@ fn chosen(ui: &mut Ui, k: &Look, st: &mut State, time: &Time) {
             daytime_menu::set_colour(st, &time.name, color, held);
         }
     });
-    let off = match time.category {
-        Category::Time => st
-            .daytime_span(&time.name)
-            .is_none()
-            .then_some("The clock has no hours"),
-        _ => Some("The story starts it"),
-    };
-    ruled(ui, k, "Starts at", off, |ui, rect| {
-        let start = time.start.map_or_else(String::new, clock_text);
-        if let Some(typed) = widgets::text_field(ui, k, rect, id.with("start"), &start, "Set by the story") {
-            match minute(&typed) {
-                Some(minute) => st.start_daytime(ui.ctx(), &time.name, minute),
-                None => st.say_wrong("An hour is written as 18:30"),
+    if !layered {
+        let off = st.daytime_span(&time.name).is_none();
+        let off = off.then_some("The clock has no hours");
+        ruled(ui, k, "Starts at", off, |ui, rect| {
+            let start = time.start.map_or_else(String::new, clock_text);
+            if let Some(typed) = widgets::text_field(ui, k, rect, id.with("start"), &start, "Set by the story") {
+                match minute(&typed) {
+                    Some(minute) => st.start_daytime(ui.ctx(), &time.name, minute),
+                    None => st.say_wrong("An hour is written as 18:30"),
+                }
             }
-        }
-    });
+        });
+    }
+    let set = daytimes::find(&st.doc.times.project, &time.name).cloned();
+    let set = set.unwrap_or_default();
+    if layered && !times.is_empty() {
+        ruled(ui, k, "When", None, |ui, rect| {
+            if let Some(next) = when(ui, k, rect, id.with("when"), &set, at.as_deref(), times) {
+                st.daytime_page.at = next;
+            }
+        });
+    }
     ruled(ui, k, "Values", None, |ui, rect| {
         let sign = Some(icon::EYE);
         if widgets::action_button(ui, k, rect, id.with("viewport"), sign, "Edit in viewport", true).clicked() {
             st.doc.times.pick(time.category, Some(time.name.clone()));
             st.doc.times.here = false;
+            st.doc.times.only_now = at.is_some();
+            if let Some(at) = &at {
+                st.doc.times.show_at(time.category, at);
+            }
             st.project_settings_open = false;
         }
     });
-    let before = daytimes::find(&st.doc.times.project, &time.name)
-        .cloned()
-        .unwrap_or_default();
+    let before = set.part(at.as_deref()).cloned().unwrap_or_default();
     let mut changes = before.clone();
     for (group, name) in daytimes::groups() {
         values(ui, k, st, id.with(group), (group, name), &mut changes);
@@ -163,8 +209,40 @@ fn chosen(ui: &mut Ui, k: &Look, st: &mut State, time: &Time) {
     }
     if changes != before {
         let held = ui.input(|i| i.pointer.any_down());
-        st.doc.edit_daytime(&time.name, held, |c| *c = changes);
+        st.doc
+            .edit_daytime(&time.name, held, |c| *c.part_mut(at.as_deref()) = changes);
     }
+}
+
+/// The choice between all day and one of the times, with how many values the
+/// weather or the event has for each. Returns the one that was clicked.
+fn when(
+    ui: &mut Ui,
+    k: &Look,
+    rect: egui::Rect,
+    id: egui::Id,
+    set: &Changes,
+    at: Option<&str>,
+    times: &[Time],
+) -> Option<Option<String>> {
+    let resp = widgets::dropdown_field(ui, k, rect, id, at.unwrap_or(ALL_DAY));
+    let mut next = None;
+    egui::Popup::menu(&resp).show(|ui| {
+        ui.set_min_width(rect.width() - 10.0);
+        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+            for time in std::iter::once(None).chain(times.iter().map(|t| Some(t.name.as_str()))) {
+                let count = match set.part(time).map_or(0, Changes::count) {
+                    0 => String::new(),
+                    1 => "1 value".to_owned(),
+                    n => format!("{n} values"),
+                };
+                if widgets::check_item(ui, k, time == at, time.unwrap_or(ALL_DAY), &count).clicked() {
+                    next = Some(time.map(str::to_owned));
+                }
+            }
+        });
+    });
+    next
 }
 
 /// `18:30`, `18.30` or `18` as minutes.

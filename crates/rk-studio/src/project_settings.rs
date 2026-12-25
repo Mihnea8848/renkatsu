@@ -533,7 +533,7 @@ mod tests {
                 assert!(about(&row).is_some(), "{title}: {row}");
             }
         }
-        for row in ["Name", "Colour", "Starts at", "Values", "Add"] {
+        for row in ["Name", "Colour", "Starts at", "Values", "When", "Add"] {
             assert!(about(row).is_some(), "{row}");
         }
     }

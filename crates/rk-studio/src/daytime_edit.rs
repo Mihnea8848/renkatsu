@@ -9,6 +9,7 @@
 use anyhow::{Context, Result};
 use rk_script::{replaced, Key, Names, Registry, Script};
 
+use crate::daytime_page::Page;
 use crate::daytimes::{self, same, Category, Changes};
 use crate::editor::Texts;
 use crate::state::State;
@@ -132,8 +133,11 @@ impl State {
             .change_scenes(&mut |scene| daytimes::rename(&mut scene.daytimes, old, new))?;
         self.doc.rename_daytime(old, new);
         daytimes::rename(&mut self.saved.daytimes, old, new);
-        if self.daytime_page.as_deref().is_some_and(|page| same(page, old)) {
-            self.daytime_page = Some(new.to_owned());
+        let page = &mut self.daytime_page;
+        for name in [&mut page.name, &mut page.at].into_iter().flatten() {
+            if same(name, old) {
+                *name = new.to_owned();
+            }
         }
         Ok([counted(scripts.get(), "script"), counted(scenes, "scene")]
             .into_iter()
@@ -173,7 +177,11 @@ impl State {
             changes.category = Some(category);
         });
         self.doc.times.pick(category, Some(name.to_owned()));
-        self.daytime_page = Some(name.to_owned());
+        self.daytime_page = Page {
+            category,
+            name: Some(name.to_owned()),
+            at: None,
+        };
     }
 
     /// Makes a time without an hour, a weather or an event one of another
@@ -720,19 +728,47 @@ mod tests {
     }
 
     #[test]
+    fn the_page_goes_with_what_is_moved_and_renamed() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        let mut st = state("page-groups");
+        st.project_settings_open = true;
+        st.project_settings_page = crate::project_settings::TIMES_OF_DAY;
+        st.read_daytimes();
+        let show = |st: &mut State| {
+            frame(&ctx, st, vec![], crate::project_settings::show);
+            (st.daytime_page.category, st.daytime_page.name.clone())
+        };
+        assert_eq!(show(&mut st), (Category::Time, Some("Dawn".to_owned())));
+        st.daytime_page = Page {
+            category: Category::Event,
+            ..Page::default()
+        };
+        assert_eq!(show(&mut st), (Category::Event, None));
+        st.new_daytime(Category::Weather, "Rain");
+        assert_eq!(show(&mut st), (Category::Weather, Some("Rain".to_owned())));
+        st.daytime_page.at = Some("Dusk".to_owned());
+        st.rename_daytime(&ctx, "Dusk", "Sunset");
+        assert_eq!(st.daytime_page.at.as_deref(), Some("Sunset"));
+        st.move_daytime("Rain", Category::Event);
+        assert_eq!(show(&mut st), (Category::Event, Some("Rain".to_owned())));
+        done(st);
+    }
+
+    #[test]
     fn an_hour_and_a_name_are_typed_on_the_page() {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts());
         let mut st = state("page");
         st.project_settings_open = true;
         st.project_settings_page = crate::project_settings::TIMES_OF_DAY;
-        st.daytime_page = Some("Dusk".to_owned());
+        st.daytime_page.name = Some("Dusk".to_owned());
         st.read_daytimes();
-        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 561.0), "19:15");
+        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 591.0), "19:15");
         assert!(read(&st, SCRIPT).contains("\"Dusk\" from 19:15"));
-        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 495.0), "Sunset");
+        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 525.0), "Sunset");
         assert!(read(&st, SCRIPT).contains("\"Sunset\" from 19:15"));
-        assert_eq!(st.daytime_page.as_deref(), Some("Sunset"));
+        assert_eq!(st.daytime_page.name.as_deref(), Some("Sunset"));
         done(st);
     }
 }

@@ -13,6 +13,7 @@ use egui_phosphor::regular as icon;
 
 use crate::day_bar::{ink, DayBar};
 use crate::daytime_menu::{self, group, OWN};
+use crate::daytime_page::ALL_DAY;
 use crate::daytime_value::{light_sign, places, when, words, Row, Shown, TAKE_OUT};
 use crate::daytimes::{At, Category, Over, Set, Slot, Source, Time};
 use crate::scene::ObjectId;
@@ -236,8 +237,10 @@ fn top(ui: &mut Ui, k: &Look, st: &mut State, area: Rect, known: &[Time]) {
         Rect::from_center_size(Pos2::new(area.center().x, y), Vec2::new(area.width(), k.field()))
     };
     let (switch, choice) = line(0.0).split_left_right_at_x(area.left() + 3.0 * SIGN_CELL);
-    signs(ui, k, st, switch);
-    let category = st.daytime_tab.view;
+    let mut category = st.daytime_tab.view;
+    if daytime_menu::categories(ui, k, switch, &mut category, false) {
+        view(st, category);
+    }
     let name = st.doc.times.picked(category).unwrap_or(group(category).none);
     let choice = choice.with_min_x(choice.left() + GAP);
     let name = crate::properties::elided(ui, name, k.font(), choice.width() - 32.0);
@@ -250,32 +253,6 @@ fn top(ui: &mut Ui, k: &Look, st: &mut State, area: Rect, known: &[Time]) {
     let (place, time) = line(1.0).split_left_right_at_fraction(0.56);
     places(ui, k, st, place.with_max_x(place.right() - GAP / 2.0));
     when(ui, k, st, time.with_min_x(time.left() + GAP / 2.0));
-}
-
-/// The switch between the times, the weather and the event.
-fn signs(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
-    widgets::boxed(ui.painter(), rect, k.radius(), k.t.input, k.t.border);
-    for (i, category) in Category::ALL.into_iter().enumerate() {
-        let left = rect.left() + i as f32 * SIGN_CELL;
-        let cell = Rect::from_min_size(Pos2::new(left, rect.top()), Vec2::new(SIGN_CELL, rect.height()));
-        let resp = ui.interact(cell, ui.id().with(("view", i)), Sense::click());
-        if resp.clicked() {
-            view(st, category);
-        }
-        let on = st.daytime_tab.view == category;
-        let group = group(category);
-        let color = match on {
-            true => group.color,
-            false if resp.hovered() => k.t.text,
-            false => k.t.text_dim,
-        };
-        if on {
-            let radius = (k.radius() - 1.0).max(0.0);
-            ui.painter().rect_filled(cell.shrink(2.0), radius, k.t.control);
-        }
-        glyph(ui.painter(), k, cell.center(), group.sign, 14.0, color);
-        resp.on_hover_text(group.title);
-    }
 }
 
 fn nothing(ui: &Ui, k: &Look, area: Rect, text: &str) {
@@ -461,11 +438,7 @@ fn value_row(ui: &mut Ui, k: &Look, st: &mut State, day: &Day, row: &Row, values
             }
         }
         let time = time.map_or("", |i| &day.bar.times[i].name);
-        let when = if piece.source == Source::AllDay {
-            "All day"
-        } else {
-            time
-        };
+        let when = if piece.source == Source::AllDay { ALL_DAY } else { time };
         over.on_hover_text_at_pointer(format!("{when}  {}", block.words()));
     }
     let edited = match category {

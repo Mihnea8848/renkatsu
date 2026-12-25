@@ -7,6 +7,7 @@ use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use toml::Value;
 
+use crate::daytime_page::ALL_DAY;
 use crate::daytimes::{short, At, Set, Slot, NONE, SHOWN};
 use crate::map_menu::own_sun;
 use crate::properties::FINE;
@@ -108,12 +109,12 @@ pub fn places(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
 pub fn when(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
     let id = ui.id().with("edit when");
     let Some(now) = st.doc.daytime() else {
-        widgets::segmented(ui, k, rect, id, &mut 0, &["All day"]);
+        widgets::segmented(ui, k, rect, id, &mut 0, &[ALL_DAY]);
         return;
     };
     let now = crate::properties::elided(ui, now, k.font(), rect.width() / 2.0 - 12.0);
     let mut chosen = usize::from(st.doc.times.only_now);
-    widgets::segmented(ui, k, rect, id, &mut chosen, &["All day", &now]);
+    widgets::segmented(ui, k, rect, id, &mut chosen, &[ALL_DAY, &now]);
     st.doc.times.only_now = chosen == 1;
 }
 

@@ -65,16 +65,17 @@ keys on the scene's Timeline follows the Timeline at every time.
 ## In one scene or in all of them
 
 While a time, a weather or an event is shown, Properties has a row such as
-**Edit Dusk in**. It chooses whether a change counts for the open scene only or for all scenes.
-What a scene has of its own goes over what counts for all. Lights belong to
+**Edit Dusk in**. It chooses whether a change counts for the open scene only
+or for all scenes. What a scene has of its own goes over what counts for all. Lights belong to
 their scene, so changes to them always stay in it.
 
 A mark before a field shows that one of them changes this value: the symbol
 of the time, the weather or the event for all scenes, a map pin for this
 scene only. Click it for a list of all the times with the value at each. For
-a weather or an event the list starts with the value for all day. The switch at its top chooses between the open scene
-and all scenes. A dim field is not set by the time itself. The X beside a
-field takes the value out of the time again.
+a weather or an event the list starts with the value for all day. The switch
+at its top chooses between the open scene and all scenes. A dim field is not
+set there but comes from below. The X beside a field takes the value out
+again.
 
 ## All values over the day
 
@@ -92,20 +93,29 @@ day. The switch **All day** and the name of the time chooses which of the two
 the fields change. To give rain its own value at dusk, choose Dusk there and
 change the field. The X beside the field takes it out again.
 
+<p align="center">
+  <img src="images/times-of-day-rain.webp" alt="The Times of Day panel with Rain: a light intensity for all day and another at dusk" width="900">
+</p>
+
 The sun in the title of a mark's list opens the panel at that value. The sun
 at the bottom of the three menus and the Window menu open it too.
 
 ## Names, colours and hours
 
-The pencil at the end of a time in the menu, or a right click, opens its
-actions. Edit > Project Settings > Times of Day has all of it on one page:
+The pencil at the end of a row in one of the three menus, or a right click,
+opens its actions. Edit > Project Settings > Times of Day has all of it on
+one page. **Fade** at the top is how many seconds light and sound take to
+change in the game. The switch below it shows the times of day, the weathers
+or the events. For the one chosen in the list, the page has:
 
 - **Name**: a new one is written to the scripts and scenes that use it.
-- **Colour**: how the studio shows the time. The game does not show it.
-- **Starts at**: the hour, which is kept in the script with `clock slots`.
+- **Colour**: how the studio shows it. The game does not show it.
+- **Starts at**: the hour of a time, which is kept in the script with
+  `clock slots`.
+- **When**: for a weather or an event, whether the values below count all day
+  or only at one of the times.
 - **The values** it changes in all scenes, each with a button that takes it
   out. Add puts in another, and it is also where the background sound is.
-- **Fade**: how many seconds light and sound take to change in the game.
 
 New time of day makes one that the clock does not have. Until it gets an
 hour, it shows only when the story asks for it.
@@ -143,7 +153,8 @@ loads a save or skips, and when transitions are switched off in the game's
 settings.
 
 The Story panel suggests the names after `daytime`, `weather` and `event` and
-marks one that the project does not have. F2 on a name gives it another everywhere.
+marks one that the project does not have. F2 on a name gives it another
+everywhere.
 
 ## Good to know
 
