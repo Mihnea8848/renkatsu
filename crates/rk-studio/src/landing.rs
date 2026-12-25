@@ -235,11 +235,10 @@ fn post_picture(ui: &Ui, k: &Look, post: &Post, rect: Rect, pictures: &mut Pictu
 const NEWS: f32 = 312.0;
 /// How far below the page's top the projects and the news begin; the logo
 /// and the mascot are over them.
-const PROJECTS_TOP: f32 = 176.0;
+const PROJECTS_TOP: f32 = 140.0;
 const NEWS_TOP: f32 = 274.0;
 const POST: f32 = 60.0;
 const LINK: f32 = 34.0;
-const BUTTON: f32 = 44.0;
 
 const REPOSITORY: &str = "https://github.com/Mihnea8848/renkatsu";
 const LINKS: [(Option<Art>, &str, &str); 3] = [
@@ -254,8 +253,7 @@ fn links_height() -> f32 {
 
 /// The home page. `now` is the time in seconds since 1970.
 pub fn home(ui: &mut Ui, k: &Look, main: Rect, sel: &mut Selector, now: u64, mascot: Mascot) -> Option<Act> {
-    brand::art(ui, k, main, Art::Backdrop);
-    brand::shade(ui.painter(), main, 80);
+    brand::backdrop(ui, main);
     let wide = (main.width() - 2.0 * PAD).min(1400.0);
     let left = (main.center().x - wide / 2.0).round();
     let bottom = main.bottom() - PAD;
@@ -270,7 +268,6 @@ pub fn home(ui: &mut Ui, k: &Look, main: Rect, sel: &mut Selector, now: u64, mas
         Pos2::new(news.left() - 16.0, bottom),
     );
     brand::whole(ui, Pos2::new(left + 4.0, main.top() + 24.0), Art::Logo);
-    brand::whole(ui, Pos2::new(left + 12.0, main.top() + 132.0), Art::Slogan);
     let figure = Art::Mascot(mascot.shown());
     let size = brand::size(ui, figure);
     let x = (news.center().x - size.x / 2.0).min(main.right() - size.x - 8.0);
@@ -280,23 +277,13 @@ pub fn home(ui: &mut Ui, k: &Look, main: Rect, sel: &mut Selector, now: u64, mas
     act.or(news_and_links(ui, k, news, sel, now))
 }
 
-/// The last projects, the newest one large, over the two buttons.
+/// The last projects, the newest one large.
 fn projects(ui: &mut Ui, k: &Look, area: Rect, sel: &mut Selector, now: u64) -> Option<Act> {
     let t = &k.t;
     let mut act = None;
     let gap = 12.0;
-    let top = area.bottom() - BUTTON;
-    let half = ((area.width() - gap) / 2.0).floor();
-    let place = |n: f32| Rect::from_min_size(Pos2::new(area.left() + n * (half + gap), top), Vec2::new(half, BUTTON));
-    if wide_button(ui, k, place(0.0), icon::PLUS, "New project", "Ctrl+N") {
-        sel.show_tab(Tab::New);
-    }
-    if wide_button(ui, k, place(1.0), icon::FOLDER_OPEN, "Open project", "Ctrl+O") {
-        act = Some(Act::OpenOther);
-    }
-
     let last: Vec<_> = sel.entries.iter().filter(|e| !e.missing).take(4).cloned().collect();
-    let mut bottom = top - 14.0;
+    let mut bottom = area.bottom();
     if last.len() > 1 {
         let width = ((area.width() - 2.0 * gap) / 3.0).floor();
         let height = (width * 9.0 / 16.0).min(area.height() * 0.24).round() + 40.0;
@@ -358,22 +345,6 @@ fn projects(ui: &mut Ui, k: &Look, area: Rect, sel: &mut Selector, now: u64) -> 
 fn frame(ui: &Ui, k: &Look, rect: Rect) {
     let stroke = egui::Stroke::new(1.0, k.t.divider);
     ui.painter().rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
-}
-
-fn wide_button(ui: &mut Ui, k: &Look, rect: Rect, mark: &str, text: &str, keys: &str) -> bool {
-    let t = &k.t;
-    let resp = ui.interact(rect, ui.id().with(("home button", text)), Sense::click());
-    let (hover, _) = selector::answer(ui, resp.id, resp.hovered(), false);
-    let p = ui.painter();
-    p.rect_filled(rect, k.radius(), selector::mix(t.menu, t.control, hover));
-    let y = rect.center().y;
-    let x = rect.left();
-    glyph(p, k, Pos2::new(x + 23.0, y), mark, 16.0, t.text_bright);
-    let left = Align2::LEFT_CENTER;
-    p.text(Pos2::new(x + 42.0, y), left, text, k.font(), t.text_bright);
-    let end = Pos2::new(rect.right() - 14.0, y);
-    p.text(end, Align2::RIGHT_CENTER, keys, k.small(), t.text_dim);
-    resp.clicked()
 }
 
 /// The newest posts over the links. Without news only the links are there.

@@ -13,10 +13,9 @@ use egui_phosphor::regular as icon;
 /// The pictures are twice the size they show at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Art {
-    /// Behind the home page and the heads of the other pages.
+    /// Behind the top of the home page and the titles of the others.
     Backdrop,
     Logo,
-    Slogan,
     /// Down to the chest, cut straight at the bottom.
     Mascot(Mascot),
     GitHub,
@@ -30,7 +29,6 @@ impl Art {
         Some(match self {
             Art::Backdrop => include_bytes!("../assets/brand/backdrop.webp"),
             Art::Logo => include_bytes!("../assets/brand/logo.webp"),
-            Art::Slogan => include_bytes!("../assets/brand/slogan.webp"),
             Art::Mascot(Mascot::Renka) => include_bytes!("../assets/brand/renka.webp"),
             Art::Mascot(_) => include_bytes!("../assets/brand/katsumi.webp"),
             Art::GitHub => include_bytes!("../assets/brand/github.webp"),
@@ -85,13 +83,49 @@ pub fn shade(p: &egui::Painter, rect: Rect, alpha: u8) {
     p.add(mesh);
 }
 
+/// The backdrop at the top of a page, fading slowly into what is under it.
+pub fn backdrop(ui: &Ui, page: Rect) {
+    if let Some(texture) = texture(ui, Art::Backdrop) {
+        let size = texture.size_vec2();
+        let rect = page.with_max_y(page.top() + page.width() * size.y / size.x);
+        let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        let y = |part: f32| page.top() + page.height() * part;
+        faded(ui, &texture, rect, uv, y(0.05)..=y(0.8));
+    }
+}
+
 /// The ground of the backdrop as a strip, behind a page's title.
 pub fn strip(ui: &Ui, rect: Rect) {
     if let Some(texture) = texture(ui, Art::Backdrop) {
-        let tall = texture.size_vec2().x / texture.size_vec2().y * rect.height() / rect.width();
+        let size = texture.size_vec2();
+        let tall = size.x / size.y * rect.height() / rect.width();
         let uv = Rect::from_min_max(Pos2::new(0.0, 0.62), Pos2::new(1.0, 0.62 + tall));
-        ui.painter().image(texture.id(), rect, uv, Color32::from_gray(190));
+        faded(ui, &texture, rect, uv, rect.top()..=rect.bottom());
     }
+}
+
+/// Draws a picture that goes from whole to gone between the two heights.
+fn faded(ui: &Ui, texture: &TextureHandle, rect: Rect, uv: Rect, fade: std::ops::RangeInclusive<f32>) {
+    const ROWS: u32 = 24;
+    let mut mesh = egui::Mesh::with_texture(texture.id());
+    for row in 0..=ROWS {
+        let down = row as f32 / ROWS as f32;
+        let t = egui::remap_clamp(egui::lerp(rect.top()..=rect.bottom(), down), fade.clone(), 0.0..=1.0);
+        let gone = t * t * (3.0 - 2.0 * t);
+        for x in [0.0, 1.0] {
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos: rect.lerp_inside(Vec2::new(x, down)),
+                uv: uv.lerp_inside(Vec2::new(x, down)),
+                color: Color32::WHITE.gamma_multiply(1.0 - gone),
+            });
+        }
+        if row > 0 {
+            let n = row * 2;
+            mesh.add_triangle(n - 2, n - 1, n);
+            mesh.add_triangle(n - 1, n + 1, n);
+        }
+    }
+    ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())).add(mesh);
 }
 
 /// Draws a piece of art over `rect`, covering it and keeping its middle.

@@ -12,6 +12,7 @@
 //! mark. A card's picture never stands for a project.
 
 use crate::dialogs::{Pick, ProjectForm};
+use crate::packages::{self, Packages};
 use crate::project;
 use crate::settings::{self, Mascot, ProjectView, Recent, Settings};
 use crate::state::{Look, State};
@@ -167,6 +168,8 @@ pub enum Tab {
     Home,
     Recent,
     New,
+    /// The packages, and the games characters are read from.
+    Content,
     News,
 }
 
@@ -316,6 +319,7 @@ impl Selector {
         if self.tab != tab {
             self.tab = tab;
             self.age = 0.0;
+            self.problem = None;
         }
     }
 
@@ -368,8 +372,7 @@ pub(crate) enum Act {
     View(ProjectView),
     /// Pick the Koikatsu install.
     ChooseGame,
-    /// Show the Packages window.
-    Packages,
+    Packages(crate::packages::Ask),
     Preferences,
     /// Download Starter Content: Characters & Clothing and install it.
     GetStarter,
@@ -404,12 +407,12 @@ fn apply(act: Act, st: &mut State, ctx: &egui::Context) {
             let start = st.selector.as_ref().and_then(|s| s.game.clone());
             st.pick(Pick::GameFolder, start, ctx);
         }
-        Act::Packages => st.packages.open = true,
+        Act::Packages(ask) => crate::packages::act(st, ask, ctx),
         Act::Preferences => st.preferences_open = true,
         Act::OpenUrl(url) => settings::open_url(&url),
         Act::InstallUpdate => st.update_clicked(ctx),
         Act::GetStarter => {
-            // The window shows how far the download is and can stop it.
+            // The page shows how far the download is and can stop it.
             st.packages.open = true;
             st.packages.download(rk_packages::STARTER_CHARACTERS, ctx);
         }
@@ -457,7 +460,7 @@ pub fn page(ui: &mut Ui, k: &Look, st: &mut State) {
     let free = st.modal.is_none() && st.picker.is_none() && !st.packages.open;
     let (view, mascot) = (st.settings.project_view, st.settings.mascot);
     let free = free && !st.preferences_open;
-    let act = window(ui, k, &mut sel, view, mascot, settings::now(), free);
+    let act = window(ui, k, &mut sel, &st.packages, view, mascot, settings::now(), free);
     st.selector = Some(sel);
     if let Some(act) = act {
         apply(act, st, ui.ctx());
@@ -468,14 +471,6 @@ pub fn page(ui: &mut Ui, k: &Look, st: &mut State) {
 
 /// One line of text from `pos`, centred on it vertically and cut with an
 /// ellipsis at `width`.
-/// How wide a line of text is drawn.
-pub(crate) fn line_width(ui: &Ui, text: &str, font: FontId) -> f32 {
-    ui.painter()
-        .layout_no_wrap(text.to_owned(), font, Color32::WHITE)
-        .size()
-        .x
-}
-
 pub(crate) fn line(ui: &Ui, pos: Pos2, width: f32, text: &str, font: FontId, color: Color32) {
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
     job.wrap = egui::text::TextWrapping {
@@ -804,10 +799,12 @@ fn arrival(ui: &Ui, age: f32) -> f32 {
     ease_out(age / time)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn window(
     ui: &mut Ui,
     k: &Look,
     sel: &mut Selector,
+    packages: &Packages,
     view: ProjectView,
     mascot: Mascot,
     now: u64,
@@ -862,87 +859,52 @@ fn window(
     let y = row(4.0).top() + 8.0;
     hair_h(ui.painter(), side.left() + 14.0, side.right() - 15.0, y, t.border);
     let below = |n: f32| row(n).translate(Vec2::new(0.0, 17.0));
-    if side_row(ui, k, below(4.0), icon::NEWSPAPER, "News", "", sel.tab == Tab::News) {
+    if side_row(ui, k, below(4.0), icon::PACKAGE, "Content", "", sel.tab == Tab::Content) {
+        sel.show_tab(Tab::Content);
+    }
+    if side_row(ui, k, below(5.0), icon::NEWSPAPER, "News", "", sel.tab == Tab::News) {
         sel.show_tab(Tab::News);
     }
-    if side_row(ui, k, below(5.0), icon::GEAR_SIX, "Preferences", "", false) {
+    if side_row(ui, k, below(6.0), icon::GEAR_SIX, "Preferences", "", false) {
         act = Some(Act::Preferences);
     }
     if free && act.is_none() {
         act = shortcuts(ui, sel);
     }
-    // A newer Renkatsu sits just above the version, and the rows of the
-    // foot of the column move up by one to make room.
-    let lift = if sel.update.is_some() { 54.0 } else { 0.0 };
-    // Packages bring content for every project. Characters are built from
-    // the content built into Renkatsu, but without the game and without
-    // Starter Content there is no card to start a project with, so the
-    // window offers to get it, and says how large the download is.
-    let offer = sel.offer.clone();
-    let packages = Rect::from_min_size(
-        Pos2::new(side.left(), side.bottom() - 138.0 - lift),
+    // Above the version: a newer Renkatsu, which its row installs by
+    // itself, and the default cards, which a new project needs where the
+    // game is missing.
+    let mut foot_row = Rect::from_min_size(
+        Pos2::new(side.left(), side.bottom() - 84.0),
         Vec2::new(SIDE - 1.0, 36.0),
     );
-    let under = match (&offer.busy, offer.starter) {
-        (Some(busy), _) => busy.clone(),
-        (None, true) => "Starter Content is installed".to_owned(),
-        (None, false) => String::new(),
-    };
-    if side_row_under(ui, k, packages, icon::PACKAGE, "Packages", &under, t.text_dim) {
-        act = Some(Act::Packages);
-    }
-    if let (None, false, None, Some(size)) = (&sel.game, offer.starter, &offer.busy, offer.download) {
-        let get = packages.translate(Vec2::new(0.0, -54.0));
-        let under = format!("Characters & clothing, {} download", rk_packages::size_text(size));
-        if side_row_under(
-            ui,
-            k,
-            get,
-            icon::DOWNLOAD_SIMPLE,
-            "Get Starter Content",
-            &under,
-            t.accent,
-        ) {
-            act = Some(Act::GetStarter);
-        }
-    }
-    // Koikatsu cards are built from the user's own install. Renkatsu works
-    // without it; the folder only adds Koikatsu characters.
-    let game = Rect::from_min_size(
-        Pos2::new(side.left(), side.bottom() - 84.0 - lift),
-        Vec2::new(SIDE - 1.0, 36.0),
-    );
-    let (glyph_name, text) = match &sel.game {
-        Some(_) => (icon::FOLDER_SIMPLE, "Koikatsu folder"),
-        None => (icon::FOLDER_SIMPLE, "Add Koikatsu folder"),
-    };
-    let under = match &sel.game {
-        Some(dir) => shown_path(dir),
-        None => "Optional".to_owned(),
-    };
-    if side_row_under(ui, k, game, glyph_name, text, &under, t.text_dim) {
-        act = Some(Act::ChooseGame);
-    }
-    // A newer Renkatsu: the row installs it by itself, its line saying how
-    // far it is.
     if sel.update.is_some() {
-        let row = Rect::from_min_size(
-            Pos2::new(side.left(), side.bottom() - 84.0),
-            Vec2::new(SIDE - 1.0, 36.0),
-        );
         let (under, color) = match &sel.updating {
             None => ("Install Update".to_owned(), t.accent),
             Some((text, Some(_))) => (text.clone(), t.stop),
             Some((text, None)) if text == "Restart to update" => (text.clone(), t.accent),
             Some((text, None)) => (text.clone(), t.text_dim),
         };
-        if side_row_under(ui, k, row, icon::ARROW_CIRCLE_UP, "Update available", &under, color) {
+        let mark = icon::ARROW_CIRCLE_UP;
+        if side_row_under(ui, k, foot_row, mark, "Update available", &under, color) {
             act = Some(Act::InstallUpdate);
         }
         if let Some((_, Some(why))) = &sel.updating {
-            let hit = Rect::from_min_max(row.min, Pos2::new(row.right(), row.bottom() + UNDER));
+            let hit = foot_row.with_max_y(foot_row.bottom() + UNDER);
             ui.interact(hit, ui.id().with("update why"), Sense::hover())
                 .on_hover_text(why.as_str());
+        }
+        foot_row = foot_row.translate(Vec2::new(0.0, -54.0));
+    }
+    let mark = icon::DOWNLOAD_SIMPLE;
+    if let Some(busy) = &sel.offer.busy {
+        if side_row_under(ui, k, foot_row, mark, "Content", busy, t.text_dim) {
+            sel.show_tab(Tab::Content);
+        }
+    } else if let (None, false, Some(size)) = (&sel.game, sel.offer.starter, sel.offer.download) {
+        let under = format!("Default characters, {}", rk_packages::size_text(size));
+        if side_row_under(ui, k, foot_row, mark, "Get Starter Content", &under, t.accent) {
+            act = Some(Act::GetStarter);
         }
     }
     ui.painter().text(
@@ -979,6 +941,7 @@ fn window(
         Align2::LEFT_CENTER,
         match sel.tab {
             Tab::Home => "Home",
+            Tab::Content => "Content",
             Tab::News => "News",
             Tab::Recent => "Projects",
             Tab::New => "New project",
@@ -989,6 +952,7 @@ fn window(
     let more = match sel.tab {
         Tab::Home => None,
         Tab::Recent => recent_part(&mut part, k, sel, view, now, free, head, body, foot, rise),
+        Tab::Content => content_part(&mut part, k, sel, packages, free, body, foot),
         Tab::News => {
             let area = main.with_min_y(head.bottom());
             crate::landing::news(&mut part, k, area, sel, now)
@@ -996,6 +960,74 @@ fn window(
         Tab::New => new_part(&mut part, k, sel, free, body, foot, rise),
     };
     act.or(more)
+}
+
+/// The packages, then the folders of the games characters are read from.
+fn content_part(
+    ui: &mut Ui,
+    k: &Look,
+    sel: &Selector,
+    packages: &Packages,
+    free: bool,
+    body: Rect,
+    foot: Rect,
+) -> Option<Act> {
+    let t = &k.t;
+    let area = body.shrink2(Vec2::new(20.0, 0.0));
+    let title = |ui: &Ui, y: f32, text: &str| {
+        let at = Pos2::new(area.left(), y);
+        ui.painter()
+            .text(at, Align2::LEFT_CENTER, text, k.bold(15.0), t.text_bright);
+    };
+    title(ui, area.top() + 26.0, "Packages");
+    let free = free && !packages.busy();
+    let (end, listed) = packages::list(ui, k, packages, area.with_min_y(area.top() + 46.0), free);
+    let ask = packages::foot(ui, k, packages, foot, free).or(listed);
+    let mut act = ask.map(Act::Packages);
+
+    title(ui, end + 36.0, "Games");
+    let row = Rect::from_min_size(
+        Pos2::new(area.left(), end + 56.0),
+        Vec2::new(area.width(), packages::ROW),
+    );
+    if game_row(ui, k, row, "Koikatsu", sel.game.as_deref(), free) {
+        act = Some(Act::ChooseGame);
+    }
+    if let Some(problem) = &sel.problem {
+        let at = Pos2::new(area.left() + 12.0, row.bottom() + 18.0);
+        line(ui, at, area.width() - 24.0, problem, k.font(), t.accent);
+    }
+    act
+}
+
+/// A game with the folder it is read from. Returns whether another folder
+/// is wanted.
+fn game_row(ui: &mut Ui, k: &Look, rect: Rect, name: &str, folder: Option<&Path>, free: bool) -> bool {
+    let t = &k.t;
+    let y = rect.center().y;
+    hair_h(ui.painter(), rect.left(), rect.right(), rect.top(), t.line);
+    hair_h(ui.painter(), rect.left(), rect.right(), rect.bottom(), t.line);
+    line(
+        ui,
+        Pos2::new(rect.left() + 12.0, y),
+        100.0,
+        name,
+        k.font(),
+        t.text_bright,
+    );
+    let browse = Rect::from_min_size(Pos2::new(rect.right() - 86.0, y - 14.0), Vec2::new(78.0, 28.0));
+    let field = Rect::from_min_max(
+        Pos2::new(rect.left() + 120.0, browse.top()),
+        Pos2::new(browse.left() - 6.0, browse.bottom()),
+    );
+    boxed(ui.painter(), field, k.radius(), t.input, t.border);
+    let (text, color) = match folder {
+        Some(folder) => (shown_path(folder), t.text),
+        None => ("Optional".to_owned(), t.text_dim),
+    };
+    let at = Pos2::new(field.left() + 10.0, y);
+    line(ui, at, field.width() - 20.0, &text, k.font(), color);
+    button(ui, k, browse, "Browse", false, free)
 }
 
 /// The two cells that choose between tiles and rows.

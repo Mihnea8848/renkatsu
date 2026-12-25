@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! Packages in the studio: the Packages window, which lists, downloads,
-//! installs, checks and removes them.
+//! Packages in the studio: the list that downloads, installs, checks and
+//! removes them, in the Packages window and on the launcher's Content page.
 //!
 //! Packages belong to the user, not to a project: they are installed
 //! once, in Renkatsu's data folder, and every project builds its
@@ -300,11 +300,15 @@ fn progress_text(task: &Task) -> String {
     }
 }
 
-/// What the user asked of a package in the list.
-enum Ask {
+/// What the user asked of the packages.
+pub(crate) enum Ask {
     Download(String),
     Verify(String),
     Remove(String),
+    /// Pick a package's file to install.
+    File,
+    /// Stop the work under way.
+    Stop,
 }
 
 /// The editor dims behind a window drawn like the project selector, and
@@ -397,116 +401,164 @@ pub(crate) fn placed(ctx: &egui::Context, want: Vec2, least: Vec2) -> Rect {
     Rect::from_center_size(screen.center(), size)
 }
 
-/// One package in the window: its mark, name, version, what it is, its
-/// sizes, and the buttons that act on it. Returns what was asked for.
-fn package_card(
-    ui: &mut Ui,
-    k: &Look,
-    rect: Rect,
-    known: Option<&Known>,
-    row: Option<&Row>,
-    free: bool,
-) -> Option<Ask> {
+/// Where the columns of the list start, from its left.
+const NAME: f32 = 12.0;
+const VERSION: f32 = 300.0;
+const SIZE: f32 = 400.0;
+/// The heights of the list's header and of a row.
+pub(crate) const COLUMNS: f32 = 28.0;
+pub(crate) const ROW: f32 = 44.0;
+
+/// One package in the list: its name, version and size, and the buttons
+/// that act on it.
+fn package_row(ui: &mut Ui, k: &Look, rect: Rect, known: Option<&Known>, row: Option<&Row>, free: bool) -> Option<Ask> {
     let t = &k.t;
-    // The name in the list Renkatsu ships comes first, so a renamed
-    // package reads the same installed or not.
-    let (id, name) = match (row, known) {
-        (_, Some(n)) => (n.id.clone(), n.name.clone()),
-        (Some(r), None) => (r.package.manifest.id.clone(), r.package.manifest.name.clone()),
+    let manifest = row.map(|r| &r.package.manifest);
+    // What the list Renkatsu ships says comes first, so that a package
+    // reads the same installed or not.
+    let (id, name, about) = match (known, manifest) {
+        (Some(n), _) => (&n.id, &n.name, &n.description),
+        (None, Some(m)) => (&m.id, &m.name, &m.description),
         (None, None) => return None,
     };
-    let newer = match (row, known) {
-        (Some(r), Some(n)) => {
-            rk_packages::manifest::version_key(&n.version)
-                > rk_packages::manifest::version_key(&r.package.manifest.version)
-        }
-        _ => false,
+    let newer = known.zip(manifest).filter(|(n, m)| {
+        rk_packages::manifest::version_key(&n.version) > rk_packages::manifest::version_key(&m.version)
+    });
+    let version = match (newer, manifest, known) {
+        (Some((n, m)), ..) => format!("{} → {}", m.version, n.version),
+        (None, Some(m), _) => m.version.clone(),
+        (None, None, n) => n.map(|n| n.version.clone()).unwrap_or_default(),
     };
-    let version = row.map_or_else(
-        || known.map_or(String::new(), |n| n.version.clone()),
-        |r| r.package.manifest.version.clone(),
-    );
-    // The short description of the list Renkatsu ships comes first; the
-    // installed manifest's may be from an older, longer version.
-    let about = known
-        .map(|n| n.description.as_str())
-        .or(row.map(|r| r.package.manifest.description.as_str()))
-        .unwrap_or_default()
-        .to_owned();
-    let size = match (row, known) {
-        (Some(r), _) => size_text(r.size),
-        (None, Some(n)) => format!("{} download", size_text(n.size())),
-        (None, None) => String::new(),
-    };
-    let facts = format!("Version {version}, {size}");
+    let size = row.map_or_else(|| known.map_or(0, Known::size), |r| r.size);
 
-    let mark = Rect::from_min_size(rect.min + Vec2::new(20.0, 14.0), Vec2::splat(52.0));
-    let p = ui.painter();
-    p.rect_filled(mark, 0.0, t.input);
-    crate::widgets::glyph(
-        p,
-        k,
-        mark.center(),
-        egui_phosphor::regular::PACKAGE,
-        24.0,
-        if row.is_some() { t.select_bright } else { t.text_dim },
-    );
-    let x = mark.right() + 16.0;
-    let buttons_w = 3.0 * 96.0 + 2.0 * 8.0;
-    let text_w = rect.right() - 20.0 - buttons_w - 16.0 - x;
-    p.text(
-        Pos2::new(x, mark.top() + 8.0),
-        egui::Align2::LEFT_CENTER,
-        &name,
-        k.bold(k.d.text + 1.0),
-        t.text_bright,
-    );
-    crate::selector::line(ui, Pos2::new(x, mark.top() + 27.0), text_w, &about, k.font(), t.text);
-    let under = Pos2::new(x, mark.top() + 45.0);
-    let shown = crate::selector::line_width(ui, &facts, k.small());
-    crate::selector::line(ui, under, text_w, &facts, k.small(), t.text_dim);
-    if let (true, Some(n)) = (newer, known) {
-        let note = format!("Update available: {}", n.version);
-        crate::selector::line(
-            ui,
-            under + Vec2::new(shown + 14.0, 0.0),
-            (text_w - shown - 14.0).max(0.0),
-            &note,
-            k.small(),
-            t.accent,
-        );
+    let y = rect.center().y;
+    let at = |x: f32| Pos2::new(rect.left() + x, y);
+    hair_h(ui.painter(), rect.left(), rect.right(), rect.bottom() - 1.0, t.line);
+    let color = if row.is_some() { t.text_bright } else { t.text };
+    crate::selector::line(ui, at(NAME), VERSION - NAME - 12.0, name, k.font(), color);
+    let color = if newer.is_some() { t.accent } else { t.text };
+    crate::selector::line(ui, at(VERSION), SIZE - VERSION - 8.0, &version, k.font(), color);
+    crate::selector::line(ui, at(SIZE), 80.0, &size_text(size), k.font(), t.text);
+    if !about.is_empty() {
+        let named = rect.with_max_x(rect.left() + VERSION);
+        ui.interact(named, ui.id().with(("package", id)), Sense::hover())
+            .on_hover_text(about);
     }
 
-    // The buttons, from the right.
-    let mut ask = None;
-    let mut right = rect.right() - 20.0;
-    let mut place = |text: &str, primary: bool, ui: &mut Ui| {
-        let r = Rect::from_min_size(Pos2::new(right - 96.0, mark.top() + 12.0), Vec2::new(96.0, 28.0));
-        right -= 104.0;
-        crate::selector::button(ui, k, r, text, primary, free)
+    let mut right = rect.right() - 8.0;
+    let mut place = |text: &str, primary: bool| {
+        let place = Rect::from_min_size(Pos2::new(right - 78.0, y - 14.0), Vec2::new(78.0, 28.0));
+        right -= 84.0;
+        crate::selector::button(ui, k, place, text, primary, free)
     };
-    match row {
-        Some(_) => {
-            if place("Remove", false, ui) {
-                ask = Some(Ask::Remove(id.clone()));
-            }
-            if place("Verify", false, ui) {
-                ask = Some(Ask::Verify(id.clone()));
-            }
-            if newer && place("Update", true, ui) {
-                ask = Some(Ask::Download(id.clone()));
-            }
+    let mut ask = None;
+    if row.is_none() {
+        if place("Download", true) {
+            ask = Some(Ask::Download(id.clone()));
         }
-        None => {
-            if place("Download", true, ui) {
-                ask = Some(Ask::Download(id.clone()));
-            }
-        }
+        return ask;
+    }
+    if place("Remove", false) {
+        ask = Some(Ask::Remove(id.clone()));
+    }
+    if place("Verify", false) {
+        ask = Some(Ask::Verify(id.clone()));
+    }
+    if newer.is_some() && place("Update", true) {
+        ask = Some(Ask::Download(id.clone()));
     }
     ask
 }
 
-/// The Packages window, drawn like the project selector.
+/// The packages Renkatsu knows, then the others that are installed, and
+/// what a check found wrong. Returns where the list ends.
+pub(crate) fn list(ui: &mut Ui, k: &Look, packages: &Packages, area: Rect, free: bool) -> (f32, Option<Ask>) {
+    let t = &k.t;
+    let head = Rect::from_min_size(area.min, Vec2::new(area.width(), COLUMNS));
+    ui.painter().rect_filled(head, 0.0, t.header);
+    for (x, text) in [(NAME, "Name"), (VERSION, "Version"), (SIZE, "Size")] {
+        let at = Pos2::new(head.left() + x, head.center().y);
+        ui.painter()
+            .text(at, egui::Align2::LEFT_CENTER, text, k.small(), t.text);
+    }
+    let known = |id: &str| packages.known.iter().any(|n| n.id == id);
+    let others = packages.installed.iter().filter(|r| !known(&r.package.manifest.id));
+    let rows = packages
+        .known
+        .iter()
+        .map(|n| (Some(n), packages.find(&n.id)))
+        .chain(others.map(|r| (None, Some(r))));
+    let mut ask = None;
+    let mut y = head.bottom();
+    for (known, row) in rows {
+        let rect = Rect::from_min_size(Pos2::new(area.left(), y), Vec2::new(area.width(), ROW));
+        ask = package_row(ui, k, rect, known, row, free).or(ask);
+        y += ROW;
+    }
+    if packages.job.is_none() && !packages.problems.is_empty() {
+        const SHOWN: usize = 6;
+        let mut lines: Vec<String> = packages.problems.iter().take(SHOWN).cloned().collect();
+        if packages.problems.len() > SHOWN {
+            lines.push(format!("and {} more", packages.problems.len() - SHOWN));
+        }
+        y += 14.0;
+        for text in lines {
+            let at = Pos2::new(area.left() + NAME, y);
+            crate::selector::line(ui, at, area.width() - 2.0 * NAME, &text, k.small(), t.text_dim);
+            y += 16.0;
+        }
+    }
+    (y, ask)
+}
+
+/// The foot under the list: the work under way with its bar, or the last
+/// result, or where packages are kept; and Install from a file.
+pub(crate) fn foot(ui: &mut Ui, k: &Look, packages: &Packages, foot: Rect, free: bool) -> Option<Ask> {
+    let t = &k.t;
+    let y = foot.center().y;
+    let button = Rect::from_min_size(Pos2::new(foot.right() - 170.0, y - 15.0), Vec2::new(150.0, 30.0));
+    let left = foot.left() + 20.0;
+    let room = button.left() - 20.0 - left;
+    let Some(job) = &packages.job else {
+        let (text, color) = match (&packages.note, &packages.store) {
+            (Some((text, failed)), _) => (text.clone(), if *failed { t.accent } else { t.text }),
+            (None, Some(store)) => (format!("Packages are kept in {}", store.dir.display()), t.text_dim),
+            (None, None) => (String::new(), t.text_dim),
+        };
+        crate::selector::line(ui, Pos2::new(left, y), room, &text, k.font(), color);
+        let clicked = crate::selector::button(ui, k, button, "Install from a file", false, free);
+        return clicked.then_some(Ask::File);
+    };
+    let (_, done, total) = job.task.progress();
+    let fraction = done as f32 / total.max(1) as f32;
+    let text = format!("{}: {}", job.name, progress_text(&job.task));
+    crate::selector::line(ui, Pos2::new(left, y - 7.0), room, &text, k.font(), t.text);
+    let bar = Rect::from_min_size(Pos2::new(left, y + 9.0), Vec2::new(room, 4.0));
+    ui.painter().rect_filled(bar, 0.0, t.input);
+    let done = bar.with_max_x(bar.left() + bar.width() * fraction.clamp(0.0, 1.0));
+    ui.painter().rect_filled(done, 0.0, t.select);
+    // The numbers move while the work goes on.
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+    let clicked = crate::selector::button(ui, k, button, "Stop", false, !job.task.cancelled());
+    clicked.then_some(Ask::Stop)
+}
+
+pub(crate) fn act(st: &mut State, ask: Ask, ctx: &egui::Context) {
+    match ask {
+        Ask::Download(id) => st.packages.download(&id, ctx),
+        Ask::Verify(id) => st.packages.verify(&id, ctx),
+        Ask::Remove(id) => st.packages.remove(&id, ctx),
+        Ask::File => st.pick(Pick::Package, None, ctx),
+        Ask::Stop => {
+            if let Some(job) = &st.packages.job {
+                job.task.cancel();
+            }
+        }
+    }
+}
+
+/// The Packages window of the editor. The launcher shows its Content page
+/// instead.
 pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
     if !std::mem::replace(&mut st.packages.builtin_checked, true) {
         st.packages.unpack_builtin(ctx);
@@ -522,14 +574,16 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
     if !st.packages.open {
         return;
     }
-    let t = k.t;
+    if let Some(selector) = &mut st.selector {
+        selector.show_tab(crate::selector::Tab::Content);
+        st.packages.open = false;
+        return;
+    }
     let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape)) | veil(ctx, "packages");
-    let mut ask = None;
-    let mut pick = false;
-    let mut cancel = false;
     let packages = &st.packages;
     let free = !packages.busy() && st.picker.is_none();
     let window = placed(ctx, Vec2::new(760.0, 520.0), Vec2::new(560.0, 380.0));
+    let mut ask = None;
     egui::Area::new(egui::Id::new("packages"))
         .order(egui::Order::Foreground)
         .fixed_pos(window.min)
@@ -537,131 +591,11 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
             ui.set_min_size(window.size());
             let (f, x) = frame(ui, k, window, "Packages", "");
             close |= x;
-
-            // The packages Renkatsu knows, then the others that are installed.
-            let mut rows: Vec<(Option<&Known>, Option<&Row>)> = packages
-                .known
-                .iter()
-                .map(|known| (Some(known), packages.find(&known.id)))
-                .collect();
-            rows.extend(
-                packages
-                    .installed
-                    .iter()
-                    .filter(|row| !packages.known.iter().any(|n| n.id == row.package.manifest.id))
-                    .map(|row| (None, Some(row))),
-            );
-            const ROW: f32 = 80.0;
-            let mut y = f.body.top();
-            for (known, row) in rows.iter().copied() {
-                let rect = Rect::from_min_size(Pos2::new(f.body.left(), y), Vec2::new(f.body.width(), ROW));
-                if let Some(a) = package_card(ui, k, rect, known, row, free) {
-                    ask = Some(a);
-                }
-                hair_h(
-                    ui.painter(),
-                    rect.left() + 20.0,
-                    rect.right() - 20.0,
-                    rect.bottom() - 1.0,
-                    t.line,
-                );
-                y += ROW;
-            }
-            if rows.is_empty() {
-                ui.painter().text(
-                    f.body.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "No package is installed",
-                    k.font(),
-                    t.text_dim,
-                );
-            }
-            // What a check found wrong.
-            if packages.job.is_none() && !packages.problems.is_empty() {
-                let mut py = y + 14.0;
-                for problem in packages.problems.iter().take(6) {
-                    crate::selector::line(
-                        ui,
-                        Pos2::new(f.body.left() + 20.0, py),
-                        f.body.width() - 40.0,
-                        problem,
-                        k.small(),
-                        t.text_dim,
-                    );
-                    py += 16.0;
-                }
-                if packages.problems.len() > 6 {
-                    let more = format!("and {} more", packages.problems.len() - 6);
-                    crate::selector::line(
-                        ui,
-                        Pos2::new(f.body.left() + 20.0, py),
-                        f.body.width() - 40.0,
-                        &more,
-                        k.small(),
-                        t.text_dim,
-                    );
-                }
-            }
-
-            // The foot: the work under way with its bar, or the last
-            // result, or where packages are kept; and Install from a file.
-            let install = Rect::from_min_size(
-                Pos2::new(f.foot.right() - 20.0 - 150.0, f.foot.center().y - 15.0),
-                Vec2::new(150.0, 30.0),
-            );
-            let left = f.foot.left() + 20.0;
-            let text_w = install.left() - 20.0 - left;
-            if let Some(job) = &packages.job {
-                let (_, done, total) = job.task.progress();
-                let fraction = if total == 0 { 0.0 } else { done as f32 / total as f32 };
-                let stop = install;
-                let text = format!("{}: {}", job.name, progress_text(&job.task));
-                crate::selector::line(
-                    ui,
-                    Pos2::new(left, f.foot.center().y - 7.0),
-                    text_w - 110.0,
-                    &text,
-                    k.font(),
-                    t.text,
-                );
-                let bar = Rect::from_min_size(Pos2::new(left, f.foot.center().y + 9.0), Vec2::new(text_w - 110.0, 4.0));
-                ui.painter().rect_filled(bar, 0.0, t.input);
-                ui.painter().rect_filled(
-                    Rect::from_min_size(bar.min, Vec2::new(bar.width() * fraction.clamp(0.0, 1.0), bar.height())),
-                    0.0,
-                    t.select,
-                );
-                if crate::selector::button(ui, k, stop, "Stop", false, !job.task.cancelled()) {
-                    cancel = true;
-                }
-                // The numbers move while the work goes on.
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
-            } else {
-                let (text, color) = match (&packages.note, &packages.store) {
-                    (Some((text, failed)), _) => (text.clone(), if *failed { t.accent } else { t.text }),
-                    (None, Some(store)) => (format!("Packages are kept in {}", store.dir.display()), t.text_dim),
-                    (None, None) => (String::new(), t.text_dim),
-                };
-                crate::selector::line(ui, Pos2::new(left, f.foot.center().y), text_w, &text, k.font(), color);
-                if crate::selector::button(ui, k, install, "Install from a file", false, free) {
-                    pick = true;
-                }
-            }
-            let _ = f.head;
+            let listed = list(ui, k, packages, f.body.shrink2(Vec2::new(20.0, 16.0)), free).1;
+            ask = foot(ui, k, packages, f.foot, free).or(listed);
         });
-    if cancel {
-        if let Some(job) = &st.packages.job {
-            job.task.cancel();
-        }
-    }
-    match ask {
-        Some(Ask::Download(id)) => st.packages.download(&id, ctx),
-        Some(Ask::Verify(id)) => st.packages.verify(&id, ctx),
-        Some(Ask::Remove(id)) => st.packages.remove(&id, ctx),
-        None => {}
-    }
-    if pick {
-        st.pick(Pick::Package, None, ctx);
+    if let Some(ask) = ask {
+        act(st, ask, ctx);
     }
     if close {
         st.packages.open = false;
