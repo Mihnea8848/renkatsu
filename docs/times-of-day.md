@@ -2,8 +2,8 @@
 
 A scene can look and sound different in the morning, at dusk and at night.
 You set how each time looks in the studio, and the game changes to it when
-its clock moves. A time can also stand outside the day, such as a storm that
-only the story starts.
+its clock moves. A weather and an event, such as rain or a blackout, go over
+the time when the story starts them.
 
 <p align="center">
   <img src="images/times-of-day.webp" alt="The Courtyard at dusk in the studio, with the list of the times open" width="900">
@@ -29,6 +29,23 @@ The map takes its evening or night light by itself for times with "evening"
 or "night" in their name. For others, write it behind the name in the script,
 as in `"Dusk" from 18:00 evening`, or choose Map light for the time.
 
+## Weather and events
+
+Behind the time of day, the bar has a button for the weather and one for the
+event. Each is only a symbol while there is none. Its menu shows the scene
+with one of them, and New weather or New event at the bottom makes one. What
+you change in Properties then is kept for it.
+
+One time, one weather and one event show together. The event goes over the
+weather and the weather over the time of day, but only with the values it
+sets. A rain that changes the fog leaves the sun of the time as it is.
+
+You always edit what you chose last. To go on with the time of day while it
+rains, choose the time again in its menu.
+
+A project has at most 24 of each. A time without an hour moves to another
+menu with Move to Weather or Move to Event, in the actions behind its pencil.
+
 ## What a time can change
 
 | Part | Values |
@@ -43,13 +60,14 @@ keys on the scene's Timeline follows the Timeline at every time.
 
 ## In one scene or in all of them
 
-While a time is shown, Properties has a row such as **Edit Dusk in**. It
-chooses whether a change counts for the open scene only or for all scenes.
+While a time, a weather or an event is shown, Properties has a row such as
+**Edit Dusk in**. It chooses whether a change counts for the open scene only or for all scenes.
 What a scene has of its own goes over what counts for all. Lights belong to
 their scene, so changes to them always stay in it.
 
-A mark before a field shows that the time changes this value: a sun for all
-scenes, a map pin for this scene only. Click it for a list of all the times
+A mark before a field shows that one of them changes this value: the symbol
+of the time, the weather or the event for all scenes, a map pin for this
+scene only. Click it for a list of all the times
 with the value at each. The switch at its top chooses between the open scene
 and all scenes. A dim field is not set by the time itself. The X beside a
 field takes the value out of the time again.
@@ -62,8 +80,8 @@ or on one of its values shows the scene at that time, and the fields at the
 left change it. A click on a name selects the object. Times without an hour
 stand at the right end, after the day.
 
-The sun in the title of a mark's list opens the panel at that value. Values
-over the day in the time menu and the Window menu open it too.
+The sun in the title of a mark's list opens the panel at that value. The sun
+at the bottom of the three menus and the Window menu open it too.
 
 ## Names, colours and hours
 
@@ -77,8 +95,8 @@ actions. Edit > Project Settings > Times of Day has all of it on one page:
   out. Add puts in another, and it is also where the background sound is.
 - **Fade**: how many seconds light and sound take to change in the game.
 
-New time of day makes one that the clock does not have. It has no hour, and
-shows only when the story asks for it.
+New time of day makes one that the clock does not have. Until it gets an
+hour, it shows only when the story asks for it.
 
 ## In the story
 

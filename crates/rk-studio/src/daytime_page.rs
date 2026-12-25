@@ -9,8 +9,8 @@ use egui_phosphor::regular as icon;
 
 use crate::day_bar::clock_text;
 use crate::daytime_edit::COLOURS;
-use crate::daytime_menu::{self, Open};
-use crate::daytimes::{self, Changes, Time, MAP, SHOWN};
+use crate::daytime_menu;
+use crate::daytimes::{self, Category, Changes, Time, MAP, SHOWN};
 use crate::hint::{self, Hint};
 use crate::map_menu::{light_pictures, own_sun, sun_elevation, sun_heading};
 use crate::project::{GameSettings, SOUNDS};
@@ -29,13 +29,8 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     let known = |name: &Option<String>| name.as_ref().is_some_and(|n| times.iter().any(|t| t.name == *n));
     if !known(&st.daytime_page) {
         let first = times.first().map(|t| t.name.clone());
-        st.daytime_page = st
-            .doc
-            .times
-            .chosen
-            .clone()
-            .filter(|c| known(&Some(c.clone())))
-            .or(first);
+        let edited = st.doc.edited().map(str::to_owned);
+        st.daytime_page = if known(&edited) { edited } else { first };
     }
     ruled(ui, k, "Fade", None, |ui, rect| {
         let seconds = &mut st.project.file.game.daytime_fade;
@@ -103,12 +98,10 @@ fn list(ui: &mut Ui, k: &Look, st: &mut State, times: &[Time]) {
     let mut next = daytime_menu::day(ui, k, st, times, shown.as_deref());
     ui.add_space(5.0);
     let height = daytime_menu::ROWS * daytime_menu::ROW;
-    if let Some(Some(name)) = daytime_menu::list(ui, k, st, times, shown.as_deref(), false, height) {
+    if let Some(Some(name)) = daytime_menu::list(ui, k, st, times, shown.as_deref(), None, height) {
         next = Some(name);
     }
-    if daytime_menu::action(ui, k, icon::PLUS, "New time of day") {
-        st.daytime_menu.open = Open::Name(None, st.free_daytime_name());
-    }
+    daytime_menu::new(ui, k, st, Category::Time);
     if next.is_some() {
         st.daytime_page = next;
     }
@@ -131,26 +124,26 @@ fn chosen(ui: &mut Ui, k: &Look, st: &mut State, time: &Time) {
             daytime_menu::set_colour(st, &time.name, color, held);
         }
     });
-    let off = st.daytime_span(&time.name).is_none();
-    ruled(
-        ui,
-        k,
-        "Starts at",
-        off.then_some("The clock has no hours"),
-        |ui, rect| {
-            let start = time.start.map_or_else(String::new, clock_text);
-            if let Some(typed) = widgets::text_field(ui, k, rect, id.with("start"), &start, "Set by the story") {
-                match minute(&typed) {
-                    Some(minute) => st.start_daytime(ui.ctx(), &time.name, minute),
-                    None => st.say_wrong("An hour is written as 18:30"),
-                }
+    let off = match time.category {
+        Category::Time => st
+            .daytime_span(&time.name)
+            .is_none()
+            .then_some("The clock has no hours"),
+        _ => Some("The story starts it"),
+    };
+    ruled(ui, k, "Starts at", off, |ui, rect| {
+        let start = time.start.map_or_else(String::new, clock_text);
+        if let Some(typed) = widgets::text_field(ui, k, rect, id.with("start"), &start, "Set by the story") {
+            match minute(&typed) {
+                Some(minute) => st.start_daytime(ui.ctx(), &time.name, minute),
+                None => st.say_wrong("An hour is written as 18:30"),
             }
-        },
-    );
+        }
+    });
     ruled(ui, k, "Values", None, |ui, rect| {
         let sign = Some(icon::EYE);
         if widgets::action_button(ui, k, rect, id.with("viewport"), sign, "Edit in viewport", true).clicked() {
-            st.doc.times.chosen = Some(time.name.clone());
+            st.doc.times.pick(time.category, Some(time.name.clone()));
             st.doc.times.here = false;
             st.project_settings_open = false;
         }

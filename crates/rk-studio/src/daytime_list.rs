@@ -34,7 +34,7 @@ pub struct List {
 /// shuts it if it is open for that one.
 pub fn toggle(st: &mut State, object: ObjectId, row: &'static str, panel: Rect, y: f32) {
     let open = st.daytime_list.take();
-    if st.doc.daytime().is_none() || open.is_some_and(|l| l.object == object && l.row == row) {
+    if st.doc.edited_category().is_none() || open.is_some_and(|l| l.object == object && l.row == row) {
         return;
     }
     let left = panel.left() - WIDTH - 8.0;
@@ -47,7 +47,7 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
     let Some(mut list) = st.daytime_list.take() else {
         return;
     };
-    if st.doc.daytime().is_none() || st.doc.selected != Some(list.object) || st.game.is_some() {
+    if st.doc.edited_category().is_none() || st.doc.selected != Some(list.object) || st.game.is_some() {
         return;
     }
     let mut open = true;
@@ -135,7 +135,7 @@ fn title(ui: &mut Ui, k: &Look, st: &mut State, list: &mut List, object: &str) -
 fn time_row(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, time: &Time, at: &At) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDTH, ROW), Sense::click());
     let rect = rect.shrink2(Vec2::new(5.0, 1.0));
-    let on = st.doc.daytime() == Some(time.name.as_str());
+    let on = st.doc.times.picked(time.category) == Some(time.name.as_str());
     let lit = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
     let chosen = ui.ctx().animate_bool_with_time(resp.id.with("chosen"), on, 0.12);
     let p = ui.painter();
@@ -166,7 +166,7 @@ fn time_row(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, time: &Time, at: &
         widgets::follow(ui, ui.id().with("chosen"), &time.name, rect);
     }
     if resp.clicked() {
-        st.doc.times.chosen = Some(time.name.clone());
+        st.doc.times.pick(time.category, Some(time.name.clone()));
     }
     row.field(ui, k, st, &time.name, at, field);
 }

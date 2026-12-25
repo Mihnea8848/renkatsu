@@ -115,6 +115,15 @@ pub enum Category {
 
 impl Category {
     pub const ALL: [Category; 3] = [Category::Time, Category::Weather, Category::Event];
+
+    /// How the studio's words have it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Category::Time => "time",
+            Category::Weather => "weather",
+            Category::Event => "event",
+        }
+    }
 }
 
 /// What a time of day changes.
@@ -620,6 +629,24 @@ impl Times {
         *self.pick_mut(category) = name;
     }
 
+    /// Puts what was picked where it belongs, after a move from one category
+    /// to another.
+    pub fn settle(&mut self, all: &[Time]) {
+        for category in Category::ALL {
+            let Some(name) = self.picked(category).map(str::to_owned) else {
+                continue;
+            };
+            let Some(time) = all.iter().find(|t| same(&t.name, &name) && t.category != category) else {
+                continue;
+            };
+            *self.pick_mut(category) = None;
+            *self.pick_mut(time.category) = Some(name);
+            if self.editing == category {
+                self.editing = time.category;
+            }
+        }
+    }
+
     fn shows(&self) -> Shows<'_> {
         Shows {
             times: self.chosen.as_deref().into_iter().collect(),
@@ -819,6 +846,11 @@ impl Document {
         order.find(|c| self.times.picked(*c).is_some())
     }
 
+    /// The time, weather or event that edits are for.
+    pub fn edited(&self) -> Option<&str> {
+        self.times.picked(self.edited_category()?)
+    }
+
     /// The part of a weather or an event for the time that shows, if it
     /// sets the value there.
     fn set_now(&self, name: &str, object: &Object, field: &str) -> Option<&str> {
@@ -963,8 +995,9 @@ impl Document {
         said.next().unwrap_or(made.visible)
     }
 
-    /// The rows of Properties whose values what shows changes, and where.
-    pub fn daytime_rows(&self, object: &Object) -> Vec<(&'static str, Set)> {
+    /// The rows of Properties whose values what shows changes, by which of
+    /// the three, and where.
+    pub fn daytime_rows(&self, object: &Object) -> Vec<(&'static str, Category, Set)> {
         let Some(fields) = fields_of(object).filter(|_| self.is_changed()) else {
             return Vec::new();
         };
@@ -978,7 +1011,8 @@ impl Document {
                     sets.then_some(())
                 };
                 let here = has(&self.scene().daytimes).map(|_| Set::Here);
-                here.or(has(&self.times.project).map(|_| Set::Everywhere))
+                let set = here.or(has(&self.times.project).map(|_| Set::Everywhere))?;
+                Some((category, set))
             })
         };
         let mut rows = Vec::new();
@@ -986,8 +1020,8 @@ impl Document {
             if scene_keys::has_field(&self.scene().sequence, object, field) {
                 continue;
             }
-            if let Some(set) = set(field) {
-                rows.extend(shown.iter().map(|row| (*row, set)));
+            if let Some((category, set)) = set(field) {
+                rows.extend(shown.iter().map(|row| (*row, category, set)));
             }
         }
         rows
@@ -1222,8 +1256,11 @@ impl Daytimes {
     /// the clock has times but not this one.
     pub fn category(&self, doc: &Document, name: &str) -> Category {
         let clock = &self.clock.times;
+        if clock.iter().any(|t| same(&t.name, name)) {
+            return Category::Time;
+        }
         let said = find(&doc.times.project, name).and_then(|c| c.category);
-        said.unwrap_or(match clock.is_empty() || clock.iter().any(|t| same(&t.name, name)) {
+        said.unwrap_or(match clock.is_empty() {
             true => Category::Time,
             false => Category::Weather,
         })
@@ -1257,6 +1294,7 @@ impl Daytimes {
                 });
             }
         }
+        times.sort_by_key(|t| t.category);
         times
     }
 
@@ -1490,7 +1528,7 @@ mod tests {
         assert_eq!(intensity(&doc.shown(map).unwrap()), 0.1);
         assert!(near(rain(&doc), (0.4, 0.3)));
         let rows = doc.daytime_rows(doc.scene().get(map).unwrap());
-        assert!(rows.contains(&("Light intensity", Set::Everywhere)));
+        assert!(rows.contains(&("Light intensity", Category::Event, Set::Everywhere)));
 
         // Without an event the last pick is edited, else what there is.
         doc.times.pick(Category::Event, None);
@@ -1541,7 +1579,7 @@ mod tests {
         let made = doc.scene().clone();
         assert_eq!(
             doc.daytime_rows(made.get(map).unwrap()),
-            [("Light intensity", Set::Everywhere)]
+            [("Light intensity", Category::Time, Set::Everywhere)]
         );
 
         // A drag is one step, and what else the object has goes to the scene.
@@ -1651,7 +1689,7 @@ mod tests {
         let rows = doc.daytime_rows(doc.scene().get(map).unwrap());
         assert_eq!(
             rows,
-            [("Light intensity", Set::Everywhere)],
+            [("Light intensity", Category::Time, Set::Everywhere)],
             "the clock is not a change"
         );
         let night = Value::try_from(MapTime::Night).unwrap();
@@ -1788,7 +1826,7 @@ mod tests {
             panic!()
         };
         assert_eq!((intensity, *color), (made, [1.0, 0.5, 0.25]));
-        assert_eq!(doc.daytime_rows(&before), [("Colour", Set::Here)]);
+        assert_eq!(doc.daytime_rows(&before), [("Colour", Category::Time, Set::Here)]);
         let mut edited = before.clone();
         let Content::Light { intensity, .. } = &mut edited.content else {
             panic!()

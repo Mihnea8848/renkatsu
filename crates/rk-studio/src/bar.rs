@@ -47,11 +47,12 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, bar: Rect) {
             name: if narrow { "" } else { &name },
             side: "",
             dot: st.dirty(),
+            caret: true,
         };
         let resp = step.show(&mut row, k);
         hint::on(&resp, k, || about_scene(st));
         egui::Popup::menu(&resp).show(|ui| crate::chrome::scene_menu(ui, k, st));
-        daytime_menu::button(&mut row, k, st, narrow);
+        daytime_menu::buttons(&mut row, k, st, narrow);
     }
     let Some(object) = st.doc.selection_shown() else {
         return;
@@ -112,6 +113,8 @@ pub struct Step<'a> {
     pub side: &'a str,
     /// The orange of unsaved changes.
     pub dot: bool,
+    /// The arrow of a menu; without it only the sign may stand there.
+    pub caret: bool,
 }
 
 impl Step<'_> {
@@ -122,7 +125,8 @@ impl Step<'_> {
             .map(|s| (!s.is_empty()).then(|| p.layout_no_wrap(s.to_owned(), k.font(), Color32::PLACEHOLDER)));
         let wide = |g: &Option<std::sync::Arc<egui::Galley>>| g.as_ref().map_or(0.0, |g| g.size().x.ceil() + 6.0);
         let dot = if self.dot { 12.0 } else { 0.0 };
-        let w = 5.0 + SIGN + 7.0 + wide(&name) + wide(&side) + dot + CARET + 5.0;
+        let words = wide(&name) + wide(&side) + dot + if self.caret { CARET } else { -6.0 };
+        let w = 5.0 + SIGN + 5.0 + if words > 0.0 { 7.0 + words } else { 0.0 };
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, k.field()), Sense::click());
         hovered(ui, k, rect, &resp);
         let y = rect.center().y;
@@ -140,6 +144,9 @@ impl Step<'_> {
             p.circle_filled(Pos2::new(x + 3.0, y + 0.5), 3.0, k.t.accent);
         }
         x += dot;
+        if !self.caret {
+            return resp;
+        }
         glyph(
             &p,
             k,

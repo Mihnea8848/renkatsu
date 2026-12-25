@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! The time of day in the row over the viewport, and its menu: the hours
-//! of the story's clock with its periods, and the times one under the
-//! other.
+//! The time of day, the weather and the event in the row over the viewport,
+//! each with its menu: what there is one under the other, and for the times
+//! the hours of the story's clock over them.
 
 use egui::text::{CCursor, CCursorRange};
 use egui::{Align2, Color32, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
@@ -11,7 +11,7 @@ use egui_phosphor::regular as icon;
 
 use crate::day_bar::{clock_text, DayBar};
 use crate::daytime_edit::COLOURS;
-use crate::daytimes::{self, Time};
+use crate::daytimes::{self, Category, Time};
 use crate::hint::{self, Hint, Link};
 use crate::scene::MapTime;
 use crate::state::{Look, State};
@@ -23,31 +23,98 @@ pub const COLOUR: Color32 = Color32::from_rgb(0xa8, 0x8c, 0xe0);
 /// The sign of what a scene has of its own for a time.
 pub const OWN: &str = icon::MAP_PIN_AREA;
 
-const WIDTH: f32 = 262.0;
-pub const ROW: f32 = 26.0;
+/// How the studio shows a category.
+pub struct Group {
+    pub sign: &'static str,
+    pub color: Color32,
+    title: &'static str,
+    /// The scene without any.
+    none: &'static str,
+    new: &'static str,
+    width: f32,
+    about: &'static str,
+}
+
+pub const fn group(category: Category) -> Group {
+    match category {
+        Category::Time => Group {
+            sign: SIGN,
+            color: COLOUR,
+            title: "Time of day",
+            none: "Default",
+            new: "New time of day",
+            width: 262.0,
+            about: "The time the scene is shown at. Changes to the map, the lights and the effects are kept for this time. Everything else in the scene is the same at all times.",
+        },
+        Category::Weather => Group {
+            sign: icon::CLOUD_RAIN,
+            color: Color32::from_rgb(0x6a, 0xb0, 0xd8),
+            title: "Weather",
+            none: "None",
+            new: "New weather",
+            width: 184.0,
+            about: "The weather the scene is shown in. It goes over the time of day and changes only what it sets. Changes to the map, the lights and the effects are kept for this weather after it is chosen here.",
+        },
+        Category::Event => Group {
+            sign: icon::FILM_SLATE,
+            color: Color32::from_rgb(0xd8, 0xb4, 0x5a),
+            title: "Event",
+            none: "None",
+            new: "New event",
+            width: 184.0,
+            about: "Something that happens in the story, such as a blackout. It goes over the time of day and the weather and changes only what it sets.",
+        },
+    }
+}
+
+pub const ROW: f32 = 24.0;
 /// Where the signs of a row stand, and its words.
 pub const DOT: f32 = 13.0;
 pub const WORDS: f32 = 26.0;
 
-pub fn button(ui: &mut Ui, k: &Look, st: &mut State, narrow: bool) {
-    let times = st.daytimes.times(&st.doc);
-    if times.is_empty() {
+/// The three buttons, once the project has any time, weather or event.
+pub fn buttons(ui: &mut Ui, k: &Look, st: &mut State, narrow: bool) {
+    let all = st.daytimes.times(&st.doc);
+    if all.is_empty() {
         return;
     }
+    st.doc.times.settle(&all);
     crate::bar::between(ui, k);
-    let chosen = st.doc.times.chosen.clone();
+    let mut open = None;
+    for category in Category::ALL {
+        let times: Vec<Time> = all.iter().filter(|t| t.category == category).cloned().collect();
+        if button(ui, k, st, category, &times, narrow) {
+            open = Some(category);
+        }
+    }
+    if st.daytime_menu.shown != open && !st.project_settings_open {
+        // One closed by a click elsewhere before the wait was over.
+        let menu = std::mem::take(&mut st.daytime_menu);
+        if let (Some(category), Some((name, _))) = (menu.shown, menu.clicked) {
+            st.doc.times.pick(category, Some(name));
+        }
+        st.daytime_menu.shown = open;
+    }
+}
+
+/// Returns whether its menu is open.
+fn button(ui: &mut Ui, k: &Look, st: &mut State, category: Category, times: &[Time], narrow: bool) -> bool {
+    let group = group(category);
+    let chosen = st.doc.times.picked(category);
     let start = times
         .iter()
-        .find(|t| Some(&t.name) == chosen.as_ref())
+        .find(|t| Some(t.name.as_str()) == chosen)
         .and_then(|t| t.start);
+    let unused = category != Category::Time && chosen.is_none();
     let step = crate::bar::Step {
-        sign: (SIGN, COLOUR),
-        name: chosen.as_deref().unwrap_or(DEFAULT),
+        sign: (group.sign, if unused { k.t.text_dim } else { group.color }),
+        name: if unused { "" } else { chosen.unwrap_or(group.none) },
         side: &start.filter(|_| !narrow).map_or_else(String::new, clock_text),
         dot: false,
+        caret: !unused,
     };
     let resp = step.show(ui, k);
-    hint::on(&resp, k, || about(st, &times));
+    hint::on(&resp, k, || about(st, category, times));
     // A click beside what is open for one of the times shuts only that.
     let closing = match st.daytime_menu.open {
         Open::Nothing => egui::PopupCloseBehavior::CloseOnClickOutside,
@@ -56,31 +123,23 @@ pub fn button(ui: &mut Ui, k: &Look, st: &mut State, narrow: bool) {
     let shown = egui::Popup::menu(&resp)
         .close_behavior(closing)
         .frame(egui::Frame::menu(ui.style()).inner_margin(egui::Margin::ZERO))
-        .show(|ui| menu(ui, k, st, &times));
-    if shown.is_none() && !st.project_settings_open {
-        // Closed by a click elsewhere before the wait was over.
-        if let Some((name, _)) = std::mem::take(&mut st.daytime_menu).clicked {
-            st.doc.times.chosen = Some(name);
-        }
-    }
+        .show(|ui| menu(ui, k, st, category, times));
+    shown.is_some()
 }
 
-fn about(st: &State, times: &[Time]) -> Hint {
-    let mut hint = Hint::new(
-        SIGN,
-        "Time of day",
-        "The time the scene is shown at. Changes to the map, the lights and the effects are kept for this time. Everything else in the scene is the same at all times.",
-    )
-    .tint(COLOUR);
-    let chosen = st.doc.times.chosen.as_deref().unwrap_or(DEFAULT);
+fn about(st: &State, category: Category, times: &[Time]) -> Hint {
+    let group = group(category);
+    let chosen = st.doc.times.picked(category).unwrap_or(group.none);
     let hours = hours(times, chosen).map(|(from, to)| format!(", {} to {}", clock_text(from), clock_text(to)));
-    hint = hint.fact("Now", format!("{chosen}{}", hours.unwrap_or_default()));
+    let hint = Hint::new(group.sign, group.title, group.about)
+        .tint(group.color)
+        .fact("Now", format!("{chosen}{}", hours.unwrap_or_default()));
     match &st.daytimes.clock.place {
-        Some((file, line)) => {
+        Some((file, line)) if category == Category::Time => {
             let name = file.rsplit('/').next().unwrap_or(file);
             hint.link("Clock", name, Link::Script(file.to_string(), *line))
         }
-        None => hint,
+        _ => hint,
     }
 }
 
@@ -92,8 +151,6 @@ fn hours(times: &[Time], name: &str) -> Option<(u32, u32)> {
     Some((starts[at].1, starts[(at + 1) % starts.len()].1))
 }
 
-/// What the scene is without a time.
-const DEFAULT: &str = "Default";
 /// How long the menu waits after a click on a time, in seconds: a second
 /// one renames it, and to show a time can take long.
 const STAYS: f64 = 0.3;
@@ -102,6 +159,8 @@ const STAYS: f64 = 0.3;
 #[derive(Default)]
 pub struct Menu {
     pub open: Open,
+    /// Whose menu is open.
+    shown: Option<Category>,
     /// The time that was clicked, and when.
     clicked: Option<(String, f64)>,
 }
@@ -113,35 +172,31 @@ pub enum Open {
     /// What can be done with a time, at a place on the screen.
     Actions(String, Pos2),
     Colour(String, Pos2),
-    /// The name being typed, for a time that has one or for a new one.
-    Name(Option<String>, String),
+    /// The name being typed, for one that has a name or for a new one of the
+    /// category.
+    Name(Option<String>, Category, String),
 }
 
-fn menu(ui: &mut Ui, k: &Look, st: &mut State, times: &[Time]) {
-    ui.set_width(WIDTH);
+fn menu(ui: &mut Ui, k: &Look, st: &mut State, category: Category, times: &[Time]) {
+    let group = group(category);
+    ui.set_width(group.width);
     ui.spacing_mut().item_spacing.y = 0.0;
     let clicked = st.daytime_menu.clicked.as_ref().map(|c| c.0.clone());
-    let chosen = clicked.or_else(|| st.doc.times.chosen.clone());
+    let chosen = clicked.or_else(|| st.doc.times.picked(category).map(str::to_owned));
     let now = ui.input(|i| i.time);
-    let mut next = day(ui, k, st, times, chosen.as_deref()).map(Some);
+    let mut next = None;
+    if category == Category::Time {
+        next = day(ui, k, st, times, chosen.as_deref()).map(Some);
+    }
     ui.add_space(5.0);
     let room = ui.ctx().content_rect().bottom() - ui.cursor().top() - BELOW - 8.0;
     let height = room.max(FEWEST * ROW);
-    next = list(ui, k, st, times, chosen.as_deref(), true, height).or(next);
+    next = list(ui, k, st, times, chosen.as_deref(), Some(group.none), height).or(next);
     ui.add_space(4.0);
     let line = ui.max_rect().shrink2(Vec2::new(5.0, 0.0));
     hair_h(ui.painter(), line.left(), line.right(), ui.cursor().top(), k.t.divider);
     ui.add_space(5.0);
-    if action(ui, k, icon::PLUS, "New time of day") {
-        st.daytime_menu.open = Open::Name(None, st.free_daytime_name());
-    }
-    if action(ui, k, SIGN, "Values over the day") {
-        crate::daytime_tab::open(st, None);
-        ui.close();
-    }
-    if action(ui, k, icon::SLIDERS_HORIZONTAL, "Times of Day settings") {
-        open_page(st, chosen);
-    }
+    foot(ui, k, st, category, chosen);
     ui.add_space(5.0);
     if st.project_settings_open {
         ui.close();
@@ -149,7 +204,8 @@ fn menu(ui: &mut Ui, k: &Look, st: &mut State, times: &[Time]) {
     match next {
         Some(Some(name)) => st.daytime_menu.clicked = Some((name, now)),
         Some(None) => {
-            st.doc.times.chosen = None;
+            st.daytime_menu.clicked = None;
+            st.doc.times.pick(category, None);
             ui.close();
         }
         None => {}
@@ -161,10 +217,47 @@ fn menu(ui: &mut Ui, k: &Look, st: &mut State, times: &[Time]) {
     match left {
         Some(left) if left > 0.0 => ui.ctx().request_repaint_after_secs(left as f32),
         Some(_) => {
-            st.doc.times.chosen = st.daytime_menu.clicked.take().map(|c| c.0);
+            let clicked = st.daytime_menu.clicked.take();
+            st.doc.times.pick(category, clicked.map(|c| c.0));
             ui.close();
         }
         None => {}
+    }
+}
+
+/// The last line of a menu: one more of the category, and at the right the
+/// panel with all values and the settings.
+fn foot(ui: &mut Ui, k: &Look, st: &mut State, category: Category, chosen: Option<String>) {
+    let line = ui.max_rect();
+    let y = ui.cursor().top() + ROW / 2.0;
+    let cell = |x: f32| Rect::from_center_size(Pos2::new(line.right() - x, y), Vec2::splat(22.0));
+    let (values, settings) = (cell(42.0), cell(18.0));
+    ui.scope(|ui| {
+        ui.set_max_width(values.left() - line.left());
+        new(ui, k, st, category);
+    });
+    let button = |rect, sign, text| {
+        let resp = ui.interact(rect, ui.id().with(text), Sense::click());
+        widgets::icon_cell(ui, k, rect, &resp, sign, false);
+        resp.on_hover_text(text).clicked()
+    };
+    let values = button(values, SIGN, "Values over the day");
+    if button(settings, icon::SLIDERS_HORIZONTAL, "Settings") {
+        open_page(st, chosen);
+    } else if values {
+        crate::daytime_tab::open(st, None);
+        ui.close();
+    }
+}
+
+/// The line that makes one more of a category.
+pub fn new(ui: &mut Ui, k: &Look, st: &mut State, category: Category) {
+    if !action(ui, k, icon::PLUS, group(category).new) {
+        return;
+    }
+    match st.daytimes_full(category) {
+        Some(why) => st.say_wrong(why),
+        None => st.daytime_menu.open = Open::Name(None, category, st.free_daytime_name(category)),
     }
 }
 
@@ -192,7 +285,7 @@ pub fn day(ui: &mut Ui, k: &Look, st: &State, times: &[Time], chosen: Option<&st
 pub const ROWS: f32 = 10.0;
 const FEWEST: f32 = 4.0;
 /// What the menu has under its times.
-const BELOW: f32 = 14.0 + 3.0 * ROW;
+const BELOW: f32 = 14.0 + ROW;
 
 /// The rows, which scroll when they are higher than `height`.
 pub fn list(
@@ -201,38 +294,40 @@ pub fn list(
     st: &mut State,
     times: &[Time],
     chosen: Option<&str>,
-    default: bool,
+    none: Option<&str>,
     height: f32,
 ) -> Option<Option<String>> {
     egui::ScrollArea::vertical()
         .id_salt("times of day")
         .max_height(height)
         .auto_shrink([false, true])
-        .show(ui, |ui| rows(ui, k, st, times, chosen, default))
+        .show(ui, |ui| rows(ui, k, st, times, chosen, none))
         .inner
 }
 
-/// The times one under the other, with `default` the scene without any
-/// first. Returns the one that was clicked, None for no time.
+/// The times one under the other, first the scene without any if that has a
+/// name, `none`. Returns the one that was clicked, None for no time.
 fn rows(
     ui: &mut Ui,
     k: &Look,
     st: &mut State,
     times: &[Time],
     chosen: Option<&str>,
-    default: bool,
+    none: Option<&str>,
 ) -> Option<Option<String>> {
     let mut next = None;
-    if default && row(ui, k, st, None, chosen.is_none()).0.clicked() {
-        next = Some(None);
+    if let Some(none) = none {
+        if row(ui, k, st, Err(none), chosen.is_none()).0.clicked() {
+            next = Some(None);
+        }
     }
     for time in times {
-        if matches!(&st.daytime_menu.open, Open::Name(Some(own), _) if *own == time.name) {
+        if matches!(&st.daytime_menu.open, Open::Name(Some(own), ..) if *own == time.name) {
             name_row(ui, k, st, tint(st, time));
             continue;
         }
         let on = chosen == Some(&time.name);
-        let (resp, edit) = row(ui, k, st, Some(time), on);
+        let (resp, edit) = row(ui, k, st, Ok(time), on);
         if on {
             widgets::follow(ui, ui.id().with("chosen"), &time.name, resp.rect);
         }
@@ -245,12 +340,12 @@ fn rows(
             st.daytime_menu.open = Open::Actions(time.name.clone(), at);
         } else if resp.double_clicked() || resp.triple_clicked() {
             // The click that opened the menu may count as the first of three.
-            st.daytime_menu.open = Open::Name(Some(time.name.clone()), time.name.clone());
+            st.daytime_menu.open = Open::Name(Some(time.name.clone()), time.category, time.name.clone());
         } else if resp.clicked() {
             next = Some(Some(time.name.clone()));
         }
     }
-    if matches!(st.daytime_menu.open, Open::Name(None, _)) {
+    if matches!(st.daytime_menu.open, Open::Name(None, ..)) {
         name_row(ui, k, st, k.t.text_dim);
     }
     over(ui, k, st, times);
@@ -285,10 +380,10 @@ fn lit(ui: &Ui, k: &Look, rect: Rect, resp: &Response) {
 
 /// The row of a time whose name is being typed.
 fn name_row(ui: &mut Ui, k: &Look, st: &mut State, color: Color32) {
-    let Open::Name(own, text) = &st.daytime_menu.open else {
+    let Open::Name(own, category, text) = &st.daytime_menu.open else {
         return;
     };
-    let (own, mut text) = (own.clone(), text.clone());
+    let (own, category, mut text) = (own.clone(), *category, text.clone());
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::hover());
     let rect = rect.shrink2(Vec2::new(5.0, 0.0));
     let dot = Pos2::new(rect.left() + DOT, rect.center().y);
@@ -331,7 +426,7 @@ fn name_row(ui: &mut Ui, k: &Look, st: &mut State, color: Color32) {
         edit.show_tooltip_text(why);
     }
     if !done {
-        st.daytime_menu.open = Open::Name(own, text);
+        st.daytime_menu.open = Open::Name(own, category, text);
         return;
     }
     st.daytime_menu.open = Open::Nothing;
@@ -340,7 +435,7 @@ fn name_row(ui: &mut Ui, k: &Look, st: &mut State, color: Color32) {
     }
     match own {
         Some(own) => st.rename_daytime(ui.ctx(), &own, &text),
-        None => st.new_daytime(&text),
+        None => st.new_daytime(category, &text),
     }
 }
 
@@ -392,7 +487,7 @@ fn actions(ui: &mut Ui, k: &Look, st: &mut State, time: &Time, at: Pos2) -> Opti
     let mut next = None;
     let name = || time.name.clone();
     if widgets::menu_item(ui, k, icon::PENCIL_SIMPLE, "Rename", "", true) {
-        next = Some(Open::Name(Some(name()), name()));
+        next = Some(Open::Name(Some(name()), time.category, name()));
     }
     if widgets::menu_item(ui, k, icon::PALETTE, "Colour", "", true) {
         next = Some(Open::Colour(name(), at));
@@ -405,6 +500,13 @@ fn actions(ui: &mut Ui, k: &Look, st: &mut State, time: &Time, at: Pos2) -> Opti
     }
     // One of the clock's is the script's.
     if time.start.is_none() && !st.daytimes.clock.times.iter().any(|t| t.name == time.name) {
+        for to in Category::ALL.into_iter().filter(|c| *c != time.category) {
+            let (sign, title) = (group(to).sign, group(to).title);
+            if widgets::menu_item(ui, k, sign, &format!("Move to {title}"), "", true) {
+                st.move_daytime(&time.name, to);
+                next = Some(Open::Nothing);
+            }
+        }
         ui.separator();
         if widgets::menu_item(ui, k, icon::TRASH, "Delete", "", true) {
             st.doc.delete_daytime(&time.name);
@@ -456,13 +558,15 @@ pub fn light_colour(light: MapTime) -> Color32 {
     }
 }
 
-/// One time, or the scene without any. At its right end a button for what
+/// One time, or the name of the scene without any. At its right end a button for what
 /// can be done with it: where to open that, once it is clicked.
-fn row(ui: &mut Ui, k: &Look, st: &State, time: Option<&Time>, on: bool) -> (Response, Option<Pos2>) {
+fn row(ui: &mut Ui, k: &Look, st: &State, time: Result<&Time, &str>, on: bool) -> (Response, Option<Pos2>) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::click());
     let rect = rect.shrink2(Vec2::new(5.0, 0.0));
     let button = Rect::from_center_size(Pos2::new(rect.right() - 13.0, rect.center().y), Vec2::splat(20.0));
-    let edit = time.map(|_| ui.interact(button, resp.id.with("edit"), Sense::click()));
+    let edit = time
+        .ok()
+        .map(|_| ui.interact(button, resp.id.with("edit"), Sense::click()));
     let over = resp.hovered() || edit.as_ref().is_some_and(Response::hovered);
     let lit = ui.ctx().animate_bool_with_time(resp.id, over, 0.12);
     let chosen = ui.ctx().animate_bool_with_time(resp.id.with("chosen"), on, 0.12);
@@ -472,14 +576,19 @@ fn row(ui: &mut Ui, k: &Look, st: &State, time: Option<&Time>, on: bool) -> (Res
     let y = rect.center().y;
     let dot = Pos2::new(rect.left() + DOT, y);
     match time {
-        Some(time) => p.circle_filled(dot, 4.0, tint(st, time)),
-        None => p.circle_stroke(dot, 3.5, Stroke::new(1.0, k.t.text_dim)),
+        Ok(time) => p.circle_filled(dot, 4.0, tint(st, time)),
+        Err(_) => p.circle_stroke(dot, 3.5, Stroke::new(1.0, k.t.text_dim)),
     };
     let color = if on || over { k.t.text_bright } else { k.t.text };
-    let name = time.map_or(DEFAULT, |t| &t.name);
-    let room = button.left() - rect.left() - WORDS - 62.0;
+    let name = time.map_or_else(|none| none, |t| &t.name);
+    let aside = if time.is_ok_and(|t| t.start.is_some()) {
+        62.0
+    } else {
+        26.0
+    };
+    let room = button.left() - rect.left() - WORDS - aside;
     let end = elided_text(p, Pos2::new(rect.left() + WORDS, y), name, k.font(), color, room).right();
-    let (Some(time), Some(edit)) = (time, edit) else {
+    let (Ok(time), Some(edit)) = (time, edit) else {
         return (resp, None);
     };
     if time.own {

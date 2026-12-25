@@ -10,7 +10,7 @@
 
 use crate::daytime_list;
 use crate::daytime_menu;
-use crate::daytimes;
+use crate::daytimes::{self, Category};
 use crate::kinds::Kind;
 use crate::profile::{self, Profile};
 use crate::scene::MapTime;
@@ -175,9 +175,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         page_title(ui, k, page_shown.name, page_shown.glyph);
         daytime_row(ui, k, st, &before);
         let set = st.doc.daytime_rows(&before);
-        let turned = set.iter().any(|(row, _)| *row == "Sun heading");
+        let turned = set.iter().any(|(row, ..)| *row == "Sun heading");
         let daytime_marks = DaytimeMarks {
-            time: st.doc.daytime().unwrap_or_default().to_owned(),
+            names: Category::ALL.map(|c| st.doc.times.picked(c).unwrap_or_default().to_owned()),
             scene: st.project.open_scene_name(&st.doc.scene().name).to_owned(),
             set,
         };
@@ -4629,12 +4629,14 @@ pub(crate) fn listed(ui: &mut Ui, rows: Vec<&'static str>, add: impl FnOnce(&mut
     })
 }
 
-/// The rows of the open page whose values the time of day changes.
+/// The rows of the open page whose values the time of day, the weather or
+/// the event changes.
 #[derive(Default)]
 struct DaytimeMarks {
-    time: String,
+    /// Of the three that show, by category.
+    names: [String; 3],
     scene: String,
-    set: Vec<(&'static str, daytimes::Set)>,
+    set: Vec<(&'static str, Category, daytimes::Set)>,
 }
 
 const DAYTIME_MARKS: &str = "property daytime marks";
@@ -4642,23 +4644,32 @@ const MARK_CLICKED: &str = "property daytime mark clicked";
 /// How far before a row's value the middle of its mark stands.
 const MARK: f32 = 14.0;
 
-/// Marks a value that the time of day changes, in front of its field.
+/// Marks a value that one of them changes, in front of its field.
 /// Returns whether it does.
 fn daytime_mark(ui: &mut Ui, k: &Look, name: &str, at: Pos2) -> bool {
     let marks = ui.data(|d| d.get_temp::<Arc<DaytimeMarks>>(Id::new(DAYTIME_MARKS)));
     let Some(marks) = marks else { return false };
-    let Some((row, set)) = marks.set.iter().find(|(row, _)| *row == name) else {
+    let Some((row, category, set)) = marks.set.iter().find(|(row, ..)| *row == name) else {
         return false;
     };
+    let group = daytime_menu::group(*category);
     let (sign, color, place) = match set {
-        daytimes::Set::Everywhere => (daytime_menu::SIGN, daytime_menu::COLOUR, "All".to_owned()),
+        daytimes::Set::Everywhere => (group.sign, group.color, "All".to_owned()),
         daytimes::Set::Here => (daytime_menu::OWN, k.t.select_bright, format!("Only {}", marks.scene)),
     };
     let button = Rect::from_center_size(at, Vec2::splat(18.0));
     let resp = ui.interact(button, ui.id().with(("daytime mark", name)), Sense::click());
     crate::hint::on(&resp, k, || {
-        let text = "The time of day changes this value. A click on the mark shows it over the whole day.";
-        crate::hint::Hint::new(sign, format!("Set by {}", marks.time), text)
+        let text = match category {
+            Category::Time => "The time of day changes this value. A click on the mark shows it for every time.",
+            Category::Weather => {
+                "The weather changes this value. A click on the mark shows it for every weather and time."
+            }
+            Category::Event => {
+                "The event changes this value. A click on the mark shows it for every event, weather and time."
+            }
+        };
+        crate::hint::Hint::new(sign, format!("Set by {}", marks.names[*category as usize]), text)
             .tint(color)
             .fact("Scenes", place)
     });
@@ -4672,10 +4683,10 @@ fn daytime_mark(ui: &mut Ui, k: &Look, name: &str, at: Pos2) -> bool {
     true
 }
 
-/// Where an edit goes while a time of day shows: to it in this scene, or in
-/// all of them.
+/// Where an edit goes while a time of day, a weather or an event shows: to
+/// the one chosen last, in this scene or in all of them.
 fn daytime_row(ui: &mut Ui, k: &Look, st: &mut State, object: &crate::scene::Object) {
-    let Some(time) = st.doc.daytime().filter(|_| daytimes::can_change(object)) else {
+    let Some(time) = st.doc.edited().filter(|_| daytimes::can_change(object)) else {
         return;
     };
     if !searched(ui).is_empty() {

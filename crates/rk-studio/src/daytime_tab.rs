@@ -94,7 +94,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     let wide = sight.span().max(clock as f32 * SLOT + aside);
     let hours = if clock == 0 { 0.0 } else { 1.0 - aside / wide };
     let bar = DayBar::new(st, &times, hours);
-    let now = times.iter().position(|t| Some(&t.name) == st.doc.times.chosen.as_ref());
+    let now = times.iter().position(|t| Some(t.name.as_str()) == st.doc.edited());
     let furthest = wide - sight.span();
     scroll(ui, st, &bar, now, wide, sight, furthest);
     let start = sight.min - st.daytime_tab.across;
@@ -113,7 +113,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     day.bar.show(&inner, k, st, line, &resp, now);
     if resp.clicked() {
         let time = resp.interact_pointer_pos().and_then(|at| day.bar.at(line, at));
-        st.doc.times.chosen = time.map(|i| times[i].name.clone()).or(st.doc.times.chosen.take());
+        if let Some(time) = time.map(|i| &times[i]) {
+            st.doc.times.pick(time.category, Some(time.name.clone()));
+        }
     }
 
     let body = body.with_max_y(body.bottom() - if furthest > 0.5 { BAR } else { 0.0 });
@@ -141,10 +143,10 @@ fn nothing(ui: &Ui, k: &Look, area: Rect, text: &str) {
 /// Moves the day sideways: by the wheel, and to a time that was chosen
 /// elsewhere.
 fn scroll(ui: &Ui, st: &mut State, bar: &DayBar, now: Option<usize>, wide: f32, sight: egui::Rangef, furthest: f32) {
+    let edited = st.doc.edited().map(str::to_owned);
     let tab = &mut st.daytime_tab;
-    let chosen = &st.doc.times.chosen;
-    if tab.seen != *chosen {
-        tab.seen.clone_from(chosen);
+    if tab.seen != edited {
+        tab.seen = edited;
         let all = Rect::from_min_size(Pos2::ZERO, Vec2::new(wide, 1.0));
         let span = bar.spans.iter().find(|s| Some(s.time) == now);
         if let Some(place) = span.map(|s| bar.place(all, s)) {
@@ -303,7 +305,7 @@ fn value_row(ui: &mut Ui, k: &Look, st: &mut State, day: &Day, times: &[Time], r
         };
         block.paint(ui, k, &over, slot, clip);
         if over.clicked() {
-            st.doc.times.chosen = Some(times[time].name.clone());
+            st.doc.times.pick(times[time].category, Some(times[time].name.clone()));
         }
         over.on_hover_text_at_pointer(format!("{}  {}", times[time].name, block.words()));
     }

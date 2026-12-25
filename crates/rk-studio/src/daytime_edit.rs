@@ -9,7 +9,7 @@
 use anyhow::{Context, Result};
 use rk_script::{replaced, Key, Names, Registry, Script};
 
-use crate::daytimes::{self, same, Changes};
+use crate::daytimes::{self, same, Category, Changes};
 use crate::editor::Texts;
 use crate::state::State;
 use crate::widgets;
@@ -26,7 +26,10 @@ pub const COLOURS: widgets::Presets = [
 ];
 
 /// What a new time is called until it has a name.
-const NEW: &str = "New time";
+/// The most times, weathers or events the studio makes: a story shows a few
+/// of each, and more are hard to tell apart in a menu. Scripts and files can
+/// have more.
+const MOST: usize = 24;
 
 fn script(texts: &Texts) -> Script {
     let stories = texts.iter().filter(|(rel, _)| !rk_script::is_python(rel));
@@ -74,9 +77,9 @@ impl State {
         let times = self.daytimes.times(&self.doc);
         let mut others = times.iter().filter(|t| !own.is_some_and(|own| same(own, &t.name)));
         rk_script::wrong_time_name(name).or_else(|| {
-            others
-                .any(|t| same(&t.name, name))
-                .then(|| format!("There is already a time '{name}'"))
+            let other = others.find(|t| same(&t.name, name))?;
+            let one = if other.category == Category::Event { "an" } else { "a" };
+            Some(format!("There is already {one} {} '{name}'", other.category.word()))
         })
     }
 
@@ -138,9 +141,21 @@ impl State {
             .collect())
     }
 
-    /// Makes a time of day that only the story switches to, until it gets
-    /// an hour.
-    pub fn new_daytime(&mut self, name: &str) {
+    /// Why there can not be one more of a category, if so.
+    pub fn daytimes_full(&self, category: Category) -> Option<String> {
+        let times = self.daytimes.times(&self.doc);
+        let full = times.iter().filter(|t| t.category == category).count() >= MOST;
+        let many = match category {
+            Category::Time => "times of day",
+            Category::Weather => "weathers",
+            Category::Event => "events",
+        };
+        full.then(|| format!("A project has at most {MOST} {many}"))
+    }
+
+    /// Makes a time, a weather or an event. A time is one that only the
+    /// story switches to, until it gets an hour.
+    pub fn new_daytime(&mut self, category: Category, name: &str) {
         let name = name.trim();
         if let Some(why) = self.wrong_daytime_name(None, name) {
             return self.say_wrong(why);
@@ -155,14 +170,29 @@ impl State {
         let color = COLOURS.iter().find(|c| !used(c.1)).unwrap_or(&COLOURS[0]).1;
         self.doc.edit_daytime(name, false, |changes: &mut Changes| {
             changes.color = Some(widgets::color_hex(color.map(|c| f32::from(c) / 255.0)));
+            changes.category = Some(category);
         });
-        self.doc.times.chosen = Some(name.to_owned());
+        self.doc.times.pick(category, Some(name.to_owned()));
         self.daytime_page = Some(name.to_owned());
     }
 
-    /// A name no time has yet.
-    pub fn free_daytime_name(&self) -> String {
-        let names = std::iter::once(NEW.to_owned()).chain((2..).map(|n| format!("{NEW} {n}")));
+    /// Makes a time without an hour, a weather or an event one of another
+    /// category.
+    pub fn move_daytime(&mut self, name: &str, to: Category) {
+        if let Some(why) = self.daytimes_full(to) {
+            return self.say_wrong(why);
+        }
+        self.doc.end_gesture();
+        self.doc
+            .edit_daytime(name, false, |changes| changes.category = Some(to));
+        let times = self.daytimes.times(&self.doc);
+        self.doc.times.settle(&times);
+    }
+
+    /// A name none has yet.
+    pub fn free_daytime_name(&self, category: Category) -> String {
+        let new = format!("New {}", category.word());
+        let names = std::iter::once(new.clone()).chain((2..).map(|n| format!("{new} {n}")));
         let mut free = names.filter(|n| self.wrong_daytime_name(None, n).is_none());
         free.next().unwrap_or_default()
     }
@@ -359,11 +389,11 @@ mod tests {
     #[test]
     fn a_new_time_is_saved_and_deleted_again() {
         let mut st = state("new");
-        let name = st.free_daytime_name();
+        let name = st.free_daytime_name(Category::Time);
         assert_eq!(name, "New time");
-        st.new_daytime(&name);
-        assert_eq!(st.free_daytime_name(), "New time 2");
-        st.new_daytime("Storm");
+        st.new_daytime(Category::Time, &name);
+        assert_eq!(st.free_daytime_name(Category::Time), "New time 2");
+        st.new_daytime(Category::Weather, "Storm");
         let colour = |st: &State, name: &str| st.doc.times.colour(name).unwrap();
         assert_ne!(colour(&st, "New time"), colour(&st, "Storm"));
         assert!(st.dirty());
@@ -372,7 +402,7 @@ mod tests {
         assert!(file.is_file());
 
         st.doc.delete_daytime("Storm");
-        assert_eq!(st.doc.times.chosen, None);
+        assert_eq!(st.doc.times.weather, None);
         // Reading the folder again does not bring it back.
         st.read_daytimes();
         assert!(find(&st.doc.times.project, "Storm").is_none());
@@ -386,6 +416,91 @@ mod tests {
     }
 
     #[test]
+    fn a_storm_moves_from_the_weathers_to_the_events() {
+        let mut st = state("move");
+        st.read_daytimes();
+        assert_eq!(st.free_daytime_name(Category::Weather), "New weather");
+        st.new_daytime(Category::Weather, "Storm");
+        assert_eq!(st.doc.edited(), Some("Storm"));
+        st.move_daytime("Storm", Category::Event);
+        let picked = |st: &State| Category::ALL.map(|c| st.doc.times.picked(c).map(str::to_owned));
+        assert_eq!(picked(&st), [None, None, Some("Storm".to_owned())]);
+        assert_eq!(st.doc.edited_category(), Some(Category::Event));
+        st.new_daytime(Category::Weather, "storm");
+        assert_eq!(st.said.as_ref().unwrap().text, "There is already an event 'storm'");
+
+        // Taken back, it is a weather again and shows as one.
+        st.doc.undo();
+        let times = st.daytimes.times(&st.doc);
+        st.doc.times.settle(&times);
+        assert_eq!(picked(&st), [None, Some("Storm".to_owned()), None]);
+        done(st);
+    }
+
+    #[test]
+    fn a_category_has_room_for_so_many() {
+        let mut st = state("full");
+        st.read_daytimes();
+        for i in 0..MOST {
+            assert_eq!(st.daytimes_full(Category::Event), None);
+            st.new_daytime(Category::Event, &format!("Event {i}"));
+        }
+        let why = "A project has at most 24 events";
+        assert_eq!(st.daytimes_full(Category::Event).as_deref(), Some(why));
+        st.new_daytime(Category::Weather, "Rain");
+        st.move_daytime("Rain", Category::Event);
+        assert_eq!(st.said.as_ref().unwrap().text, why);
+        assert_eq!(st.doc.times.weather.as_deref(), Some("Rain"));
+        done(st);
+    }
+
+    #[test]
+    fn each_button_opens_its_own_menu() {
+        fn show(ctx: &egui::Context, k: &crate::state::Look, st: &mut State) {
+            let area = egui::Area::new(egui::Id::new("bar")).fixed_pos(egui::Pos2::ZERO);
+            area.show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.horizontal(|ui| crate::daytime_menu::buttons(ui, k, st, false));
+            });
+        }
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        let mut st = state("buttons");
+        st.read_daytimes();
+        for (category, name) in [(Category::Weather, "Rain"), (Category::Event, "Blackout")] {
+            st.new_daytime(category, name);
+            st.doc.times.pick(category, None);
+        }
+        let click = |st: &mut State, x, y| {
+            let at = egui::pos2(x, y);
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for event in [egui::Event::PointerMoved(at), button(true), button(false)] {
+                frame(&ctx, st, vec![event], show);
+            }
+        };
+        frame(&ctx, &mut st, vec![], show);
+        frame(&ctx, &mut st, vec![], show);
+        // The signs of the weather and the event end the row.
+        let right = ctx.memory(|m| m.area_rect(egui::Id::new("bar"))).unwrap().right();
+        let row = |i: f32| 24.0 + 5.0 + crate::daytime_menu::ROW * (i + 0.5);
+        click(&mut st, right - 36.0, 12.0);
+        click(&mut st, right - 36.0 + 60.0, row(1.0));
+        // The wait for a second click ends when another menu is opened.
+        click(&mut st, right - 12.0, 12.0);
+        frame(&ctx, &mut st, vec![], show);
+        assert_eq!(
+            (st.doc.times.weather.as_deref(), &st.doc.times.event),
+            (Some("Rain"), &None)
+        );
+        done(st);
+    }
+
+    #[test]
     fn a_time_gets_an_hour_between_its_neighbours() {
         let ctx = egui::Context::default();
         let mut st = state("hours");
@@ -394,7 +509,7 @@ mod tests {
         assert_eq!(starts(&st), [300, 1140]);
         st.start_daytime(&ctx, "Dusk", 60);
         assert_eq!(st.said.as_ref().unwrap().text, "Dusk can start from 5:01 to 23:59");
-        st.new_daytime("Noon");
+        st.new_daytime(Category::Time, "Noon");
         st.start_daytime(&ctx, "Noon", 300);
         assert_eq!(st.said.as_ref().unwrap().text, "Another time starts at 5:00");
         st.start_daytime(&ctx, "Noon", 720);
@@ -591,9 +706,9 @@ mod tests {
         st.project_settings_page = crate::project_settings::TIMES_OF_DAY;
         st.daytime_page = Some("Dusk".to_owned());
         st.read_daytimes();
-        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 567.0), "19:15");
+        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 561.0), "19:15");
         assert!(read(&st, SCRIPT).contains("\"Dusk\" from 19:15"));
-        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 501.0), "Sunset");
+        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 495.0), "Sunset");
         assert!(read(&st, SCRIPT).contains("\"Sunset\" from 19:15"));
         assert_eq!(st.daytime_page.as_deref(), Some("Sunset"));
         done(st);
