@@ -22,6 +22,8 @@ Advanced Skirt Physics works on AiComi skirts too: they lie on the lap when a ch
 
 Their clothes and accessories work like every other character's: each piece can be on, half off or off in Properties, accessories can be shown and hidden one by one, and one that belongs to a piece of clothing, such as a tie, goes with it. The outfits carry their own names: Formal, Casual, Swimsuit and Festival.
 
+Ties, ribbons, earrings and their other loose accessories hang and swing, as do the few clothes AiComi moves the same way. An accessory a card sets not to shake stays still.
+
 The window that imports characters lists AiComi's cards and its default characters beside Koikatsu's, under the characters' names.
 
 The pictures in the Characters list show them in their own colours. In the window that imports animations, an everyday group and a scene group of the same name are two rows, each with its own animations.

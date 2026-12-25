@@ -9,6 +9,7 @@
 //! (its bone layout copied onto the head bones), face sliders, then hair and
 //! clothes rebound by bone names.
 
+use super::dynamic_bones;
 use super::lists::{category, key, Row};
 use super::{materials, shape, wear, Install};
 use crate::build::Character;
@@ -184,6 +185,8 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
         size: slider(BUST_SIZE),
     };
     let mut strands = super::bone_cloth::Strands::new(&scene, &game.assets, &anim, male, &chest);
+    let mut physics = crate::physics::Physics::default();
+    dynamic_bones::read_colliders(&mut physics, &game.assets, &anim);
     let outfit = opts.outfit.unwrap_or_else(|| card.worn_outfit());
     let mut items = materials::Items {
         eyes,
@@ -266,6 +269,15 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                     rig.add_liquid(usize::from(slot), read.made.iter().flatten().copied());
                     items.clothes.push(read);
                     strands.read(&scene, &game.assets, &garment, Belongs::Clothes, Some(&all));
+                    dynamic_bones::read(
+                        &mut physics,
+                        &scene,
+                        &game.assets,
+                        &garment,
+                        Belongs::Clothes,
+                        Some(&all),
+                        true,
+                    );
                     strands.hold(usize::from(slot), row.int(key::NO_SHAKE).unwrap_or(0));
                     worn.push(garment);
                 }
@@ -304,9 +316,17 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
         let slots = parts_of(&coord.accessory);
         let mut list = Vec::new();
         for (slot, acc) in slots.iter().enumerate() {
-            if let Some((parts, item)) =
-                accessory(&mut loader, &mut scene, install, slot, acc, &all, hips, &mut strands)
-            {
+            if let Some((parts, item)) = accessory(
+                &mut loader,
+                &mut scene,
+                install,
+                slot,
+                acc,
+                &all,
+                hips,
+                &mut strands,
+                &mut physics,
+            ) {
                 items.accessories.extend(parts);
                 list.push(item);
             }
@@ -367,6 +387,8 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     };
     character.face = Some(face);
     character.gaze = gaze;
+    character.physics = physics;
+    character.physics.start(&mut character.scene);
     if let Some((waist, rows)) = strands.skirt(&character.scene) {
         let physics = &mut character.physics;
         physics.fit_joints(&character.scene, &character.bones, waist, &rows);
@@ -388,6 +410,11 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
         let worn = Heels::wear(&mut character.scene, &character.bones, holder, heel, &config, &shoes);
         character.heels = worn.ok();
     }
+    character.physics.settle(
+        &mut character.scene,
+        crate::physics::SETTLE_FRAMES,
+        crate::physics::FRAME_TIME,
+    );
     Ok(character)
 }
 
@@ -501,6 +528,7 @@ fn accessory(
     bones: &HashMap<String, usize>,
     hips: Option<usize>,
     strands: &mut super::bone_cloth::Strands,
+    physics: &mut crate::physics::Physics,
 ) -> Option<(Option<materials::AccessoryParts>, crate::accessories::Accessory)> {
     let int = |k: &str| map_get(acc, k).and_then(Value::as_i64).unwrap_or(0) as i32;
     let (cat, id) = (int("type"), int("id"));
@@ -561,6 +589,8 @@ fn accessory(
     }
     let game = loader.game;
     strands.read(scene, &game.assets, &inst, Belongs::Accessory, None);
+    let shake = map_get(acc, "noShake").and_then(Value::as_bool) != Some(true);
+    dynamic_bones::read(physics, scene, &game.assets, &inst, Belongs::Accessory, None, shake);
     super::bone_cloth::settle_lengths(scene, &game.assets, &inst);
     let item = crate::accessories::Accessory {
         slot,

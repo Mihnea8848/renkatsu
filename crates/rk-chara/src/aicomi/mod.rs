@@ -13,6 +13,7 @@ mod bone_spring;
 pub mod build;
 mod colliders;
 pub mod create;
+mod dynamic_bones;
 pub(crate) mod face;
 mod flesh;
 mod follow;

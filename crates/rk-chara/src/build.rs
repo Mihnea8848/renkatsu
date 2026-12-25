@@ -3535,7 +3535,7 @@ impl Character {
 }
 
 /// The name of a script's class.
-fn script_class(assets: &rk_vfs::Assets, script: &rk_vfs::ObjRef) -> Option<String> {
+pub(crate) fn script_class(assets: &rk_vfs::Assets, script: &rk_vfs::ObjRef) -> Option<String> {
     let p = script.read().ok()?.get("m_Script")?.as_pptr()?;
     let ms = assets.deref(&script.file, p)?.read().ok()?;
     ms.get("m_ClassName")?.as_str().map(str::to_string)

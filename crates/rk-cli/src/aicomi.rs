@@ -393,6 +393,8 @@ pub fn dressed(
         neck.posed(&chara.scene);
         neck.update(&mut chara.scene, glam::Vec3::new(0.0, 1.4, 10.0), 0, 1.0);
     }
+    // The captures stop the physics by switching the DynamicBones off.
+    chara.physics.unposed(&mut chara.scene);
     chara.settle_strands(&[rk_chara::clothes_state::ON; rk_chara::clothes_state::KINDS]);
     Ok(chara)
 }
@@ -445,7 +447,7 @@ pub fn render(a: &crate::render::Args) -> Result<()> {
             chara.physics.set_skirt_kind(a.skirt_kind);
             chara.release_strands();
             let phase = motion.phase(a.time, false);
-            if chara.physics.has_nets() {
+            if chara.physics.has_nets() || !chara.physics.bones.is_empty() {
                 let settle = rk_chara::physics::SETTLE_FRAMES;
                 chara.settle_pose(settle, FRAME_TIME, |c| c.animate(&bound, phase, &states));
             } else {
