@@ -7,7 +7,7 @@ use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use toml::Value;
 
-use crate::daytimes::{short, At, Set, NONE, SHOWN};
+use crate::daytimes::{short, At, Set, Slot, NONE, SHOWN};
 use crate::map_menu::own_sun;
 use crate::properties::FINE;
 use crate::scene::{Content, MapTime, Object, ObjectId, FILTERS};
@@ -62,12 +62,14 @@ impl Row {
         number && value.as_str() == Some(NONE)
     }
 
-    /// Its field for one time, with the button that takes the value out at
+    /// Its field for one slot, with the button that takes the value out at
     /// the right of `rect`.
-    pub fn field(&self, ui: &mut Ui, k: &Look, st: &mut State, time: &str, at: &At, rect: Rect) {
+    pub fn field(&self, ui: &mut Ui, k: &Look, st: &mut State, slot: Slot, at: &At, rect: Rect) {
         let place = self.place(st);
         let (shown, set) = self.at(at, place);
-        let id = ui.id().with((self.object, self.name, time, place == Set::Here));
+        let id = ui
+            .id()
+            .with((self.object, self.name, slot.name, slot.at, place == Set::Here));
         let mut new = shown;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
         if !set {
@@ -79,11 +81,11 @@ impl Row {
             let held = ui.input(|i| i.pointer.any_down());
             let old = if place == Set::Here { &at.here } else { &at.all };
             let new = write(self.kind, self.name, old, new, self.sun);
-            st.doc.set_at(time, self.object, self.name, place, Some(new), held);
+            st.doc.set_at(slot, self.object, self.name, place, Some(new), held);
         }
         let button = Pos2::new(rect.right() + TAKE_OUT / 2.0, rect.center().y);
         if set && widgets::take_out(ui, k, id.with("take out"), button) {
-            st.doc.set_at(time, self.object, self.name, place, None, false);
+            st.doc.set_at(slot, self.object, self.name, place, None, false);
         }
     }
 }
@@ -99,6 +101,20 @@ pub fn places(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
     let id = ui.id().with("edit in");
     widgets::segmented(ui, k, rect, id, &mut chosen, &[&scene, "All scenes"]);
     st.doc.times.here = chosen == 0;
+}
+
+/// The switch between all day and the time that shows, for where edits of a
+/// weather or an event go.
+pub fn when(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
+    let id = ui.id().with("edit when");
+    let Some(now) = st.doc.daytime() else {
+        widgets::segmented(ui, k, rect, id, &mut 0, &["All day"]);
+        return;
+    };
+    let now = crate::properties::elided(ui, now, k.font(), rect.width() / 2.0 - 12.0);
+    let mut chosen = usize::from(st.doc.times.only_now);
+    widgets::segmented(ui, k, rect, id, &mut chosen, &["All day", &now]);
+    st.doc.times.only_now = chosen == 1;
 }
 
 /// What a value is, for its field.

@@ -27,9 +27,9 @@ pub const OWN: &str = icon::MAP_PIN_AREA;
 pub struct Group {
     pub sign: &'static str,
     pub color: Color32,
-    title: &'static str,
+    pub title: &'static str,
     /// The scene without any.
-    none: &'static str,
+    pub none: &'static str,
     new: &'static str,
     width: f32,
     about: &'static str,
@@ -80,25 +80,16 @@ pub fn buttons(ui: &mut Ui, k: &Look, st: &mut State, narrow: bool) {
     }
     st.doc.times.settle(&all);
     crate::bar::between(ui, k);
-    let mut open = None;
     for category in Category::ALL {
-        let times: Vec<Time> = all.iter().filter(|t| t.category == category).cloned().collect();
-        if button(ui, k, st, category, &times, narrow) {
-            open = Some(category);
-        }
-    }
-    if st.daytime_menu.shown != open && !st.project_settings_open {
-        // One closed by a click elsewhere before the wait was over.
-        let menu = std::mem::take(&mut st.daytime_menu);
-        if let (Some(category), Some((name, _))) = (menu.shown, menu.clicked) {
-            st.doc.times.pick(category, Some(name));
-        }
-        st.daytime_menu.shown = open;
+        button(ui, k, st, category, &of(&all, category), narrow);
     }
 }
 
-/// Returns whether its menu is open.
-fn button(ui: &mut Ui, k: &Look, st: &mut State, category: Category, times: &[Time], narrow: bool) -> bool {
+pub fn of(all: &[Time], category: Category) -> Vec<Time> {
+    all.iter().filter(|t| t.category == category).cloned().collect()
+}
+
+fn button(ui: &mut Ui, k: &Look, st: &mut State, category: Category, times: &[Time], narrow: bool) {
     let group = group(category);
     let chosen = st.doc.times.picked(category);
     let start = times
@@ -115,16 +106,30 @@ fn button(ui: &mut Ui, k: &Look, st: &mut State, category: Category, times: &[Ti
     };
     let resp = step.show(ui, k);
     hint::on(&resp, k, || about(st, category, times));
+    popup(k, st, &resp, category, times);
+}
+
+/// The menu of a category under what was clicked.
+pub fn popup(k: &Look, st: &mut State, resp: &Response, category: Category, times: &[Time]) {
     // A click beside what is open for one of the times shuts only that.
     let closing = match st.daytime_menu.open {
         Open::Nothing => egui::PopupCloseBehavior::CloseOnClickOutside,
         _ => egui::PopupCloseBehavior::IgnoreClicks,
     };
-    let shown = egui::Popup::menu(&resp)
+    let shown = egui::Popup::menu(resp)
         .close_behavior(closing)
-        .frame(egui::Frame::menu(ui.style()).inner_margin(egui::Margin::ZERO))
-        .show(|ui| menu(ui, k, st, category, times));
-    shown.is_some()
+        .frame(egui::Frame::menu(&resp.ctx.global_style()).inner_margin(egui::Margin::ZERO))
+        .show(|ui| menu(ui, k, st, category, times))
+        .is_some();
+    if shown == (st.daytime_menu.shown == Some(resp.id)) || st.project_settings_open {
+        return;
+    }
+    // This one was closed before the wait was over, or another one by this.
+    let menu = std::mem::take(&mut st.daytime_menu);
+    if let Some((category, name, _)) = menu.clicked {
+        st.doc.times.pick(category, Some(name));
+    }
+    st.daytime_menu.shown = shown.then_some(resp.id);
 }
 
 fn about(st: &State, category: Category, times: &[Time]) -> Hint {
@@ -159,10 +164,10 @@ const STAYS: f64 = 0.3;
 #[derive(Default)]
 pub struct Menu {
     pub open: Open,
-    /// Whose menu is open.
-    shown: Option<Category>,
+    /// What the open menu is under.
+    shown: Option<egui::Id>,
     /// The time that was clicked, and when.
-    clicked: Option<(String, f64)>,
+    clicked: Option<(Category, String, f64)>,
 }
 
 #[derive(Default)]
@@ -181,7 +186,7 @@ fn menu(ui: &mut Ui, k: &Look, st: &mut State, category: Category, times: &[Time
     let group = group(category);
     ui.set_width(group.width);
     ui.spacing_mut().item_spacing.y = 0.0;
-    let clicked = st.daytime_menu.clicked.as_ref().map(|c| c.0.clone());
+    let clicked = st.daytime_menu.clicked.as_ref().map(|c| c.1.clone());
     let chosen = clicked.or_else(|| st.doc.times.picked(category).map(str::to_owned));
     let now = ui.input(|i| i.time);
     let mut next = None;
@@ -202,7 +207,7 @@ fn menu(ui: &mut Ui, k: &Look, st: &mut State, category: Category, times: &[Time
         ui.close();
     }
     match next {
-        Some(Some(name)) => st.daytime_menu.clicked = Some((name, now)),
+        Some(Some(name)) => st.daytime_menu.clicked = Some((category, name, now)),
         Some(None) => {
             st.daytime_menu.clicked = None;
             st.doc.times.pick(category, None);
@@ -213,12 +218,12 @@ fn menu(ui: &mut Ui, k: &Look, st: &mut State, category: Category, times: &[Time
     if !matches!(st.daytime_menu.open, Open::Nothing) {
         st.daytime_menu.clicked = None;
     }
-    let left = st.daytime_menu.clicked.as_ref().map(|c| STAYS - (now - c.1));
+    let left = st.daytime_menu.clicked.as_ref().map(|c| STAYS - (now - c.2));
     match left {
         Some(left) if left > 0.0 => ui.ctx().request_repaint_after_secs(left as f32),
         Some(_) => {
             let clicked = st.daytime_menu.clicked.take();
-            st.doc.times.pick(category, clicked.map(|c| c.0));
+            st.doc.times.pick(category, clicked.map(|c| c.1));
             ui.close();
         }
         None => {}
@@ -245,7 +250,7 @@ fn foot(ui: &mut Ui, k: &Look, st: &mut State, category: Category, chosen: Optio
     if button(settings, icon::SLIDERS_HORIZONTAL, "Settings") {
         open_page(st, chosen);
     } else if values {
-        crate::daytime_tab::open(st, None);
+        crate::daytime_tab::open(st, category, None);
         ui.close();
     }
 }

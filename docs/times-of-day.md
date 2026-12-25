@@ -40,6 +40,10 @@ One time, one weather and one event show together. The event goes over the
 weather and the weather over the time of day, but only with the values it
 sets. A rain that changes the fog leaves the sun of the time as it is.
 
+A weather or an event has its values all day, and can have others at some of
+the times: rain can be darker at dusk. **When** in Properties chooses between
+all day and the time that shows.
+
 You always edit what you chose last. To go on with the time of day while it
 rains, choose the time again in its menu.
 
@@ -67,8 +71,8 @@ their scene, so changes to them always stay in it.
 
 A mark before a field shows that one of them changes this value: the symbol
 of the time, the weather or the event for all scenes, a map pin for this
-scene only. Click it for a list of all the times
-with the value at each. The switch at its top chooses between the open scene
+scene only. Click it for a list of all the times with the value at each. For
+a weather or an event the list starts with the value for all day. The switch at its top chooses between the open scene
 and all scenes. A dim field is not set by the time itself. The X beside a
 field takes the value out of the time again.
 
@@ -79,6 +83,14 @@ same all day, by the object it belongs to, under the hours. A click on a time
 or on one of its values shows the scene at that time, and the fields at the
 left change it. A click on a name selects the object. Times without an hour
 stand at the right end, after the day.
+
+The three symbols at the top left switch between the times, the weather and
+the event, and the menu beside them chooses which one. For a weather or an
+event, a long block is a value for all day and a block of its own is a value
+for that time only. Dim values come from what is below, such as the time of
+day. The switch **All day** and the name of the time chooses which of the two
+the fields change. To give rain its own value at dusk, choose Dusk there and
+change the field. The X beside the field takes it out again.
 
 The sun in the title of a mark's list opens the panel at that value. The sun
 at the bottom of the three menus and the Window menu open it too.

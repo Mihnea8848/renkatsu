@@ -1,16 +1,17 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! One value of the scene at every time of day: the list a mark in
-//! Properties opens, with a field for each time.
+//! One value of the scene at every time of day, or in a weather or an event
+//! all day and at each time: the list a mark in Properties opens, with a
+//! field for each.
 
 use egui::{Align2, Pos2, Rect, Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
 
 use crate::day_bar::clock_text;
-use crate::daytime_menu::{tint, DOT, OWN, SIGN, WORDS};
+use crate::daytime_menu::{group, of, tint, DOT, OWN, SIGN, WORDS};
 use crate::daytime_value::{places, Row, TAKE_OUT};
-use crate::daytimes::{At, Time};
+use crate::daytimes::{At, Category, Slot, Time};
 use crate::scene::ObjectId;
 use crate::state::{Look, State};
 use crate::widgets::{self, elided_text, glyph, hair_h};
@@ -26,21 +27,28 @@ const FIELD: f32 = 130.0;
 /// The open list.
 pub struct List {
     object: ObjectId,
+    category: Category,
     row: &'static str,
     at: Pos2,
 }
 
 /// Opens the list for the value of a row, beside the panel it is in, or
 /// shuts it if it is open for that one.
-pub fn toggle(st: &mut State, object: ObjectId, row: &'static str, panel: Rect, y: f32) {
+pub fn toggle(st: &mut State, object: ObjectId, category: Category, row: &'static str, panel: Rect, y: f32) {
     let open = st.daytime_list.take();
-    if st.doc.edited_category().is_none() || open.is_some_and(|l| l.object == object && l.row == row) {
+    let same = |l: List| (l.object, l.category, l.row) == (object, category, row);
+    if st.doc.edited_category().is_none() || open.is_some_and(same) {
         return;
     }
     let left = panel.left() - WIDTH - 8.0;
     let x = if left > 0.0 { left } else { panel.right() + 8.0 };
     let at = Pos2::new(x, y - TITLE / 2.0);
-    st.daytime_list = Some(List { object, row, at });
+    st.daytime_list = Some(List {
+        object,
+        category,
+        row,
+        at,
+    });
 }
 
 pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
@@ -77,13 +85,20 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
 
 /// Returns whether the window stays open.
 fn window(ui: &mut Ui, k: &Look, st: &mut State, list: &mut List) -> bool {
-    let times = st.daytimes.times(&st.doc);
+    let times = of(&st.daytimes.times(&st.doc), Category::Time);
+    let Some(shown) = st.doc.times.picked(list.category).map(str::to_owned) else {
+        return false;
+    };
+    let slots = Slot::over(list.category, &shown, &times);
     let Some(object) = st.doc.scene().get(list.object) else {
         return false;
     };
     let row = Row::new(st, object, list.row);
-    let name = object.name.clone();
-    let Some(values) = st.doc.values_over(&times, list.object, list.row) else {
+    let mut name = object.name.clone();
+    if list.category != Category::Time {
+        name = format!("{name}, {shown}");
+    }
+    let Some(values) = st.doc.values_over(&slots, list.object, list.row) else {
         return false;
     };
     let open = title(ui, k, st, list, &name);
@@ -100,8 +115,10 @@ fn window(ui: &mut Ui, k: &Look, st: &mut State, list: &mut List) -> bool {
         .max_height((ROWS * ROW).min(screen - 160.0).max(ROW))
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            for (time, at) in times.iter().zip(&values) {
-                time_row(ui, k, st, &row, time, at);
+            for (slot, at) in slots.iter().zip(&values) {
+                let time = slot.at.unwrap_or(slot.name);
+                let time = times.iter().find(|t| t.name == time);
+                slot_row(ui, k, st, &row, *slot, time, at);
             }
         });
     ui.add_space(5.0);
@@ -126,16 +143,21 @@ fn title(ui: &mut Ui, k: &Look, st: &mut State, list: &mut List, object: &str) -
     let close = ui.interact(button, ui.id().with("close"), Sense::click());
     widgets::icon_cell(ui, k, button, &close, icon::X, false);
     if all {
-        crate::daytime_tab::open(st, Some((list.object, list.row)));
+        crate::daytime_tab::open(st, list.category, Some((list.object, list.row)));
     }
     !all && !close.clicked()
 }
 
-/// A time and its field. A click beside the field shows the time.
-fn time_row(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, time: &Time, at: &At) {
+/// A time and its field, or without a time all day. A click beside the
+/// field shows the scene there.
+fn slot_row(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, slot: Slot, time: Option<&Time>, at: &At) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDTH, ROW), Sense::click());
     let rect = rect.shrink2(Vec2::new(5.0, 1.0));
-    let on = st.doc.times.picked(time.category) == Some(time.name.as_str());
+    let layered = slot.category != Category::Time;
+    let on = match time {
+        Some(time) => st.doc.daytime() == Some(&time.name) && (!layered || st.doc.times.only_now),
+        None => !st.doc.times.only_now || st.doc.daytime().is_none(),
+    };
     let lit = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
     let chosen = ui.ctx().animate_bool_with_time(resp.id.with("chosen"), on, 0.12);
     let p = ui.painter();
@@ -144,10 +166,14 @@ fn time_row(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, time: &Time, at: &
     let y = rect.center().y;
     let right = rect.right() - TAKE_OUT;
     let field = Rect::from_center_size(Pos2::new(right - FIELD / 2.0, y), Vec2::new(FIELD, k.field()));
-    p.circle_filled(Pos2::new(rect.left() + DOT, y), 4.0, tint(st, time));
+    let sign = Pos2::new(rect.left() + DOT, y);
+    match time {
+        Some(time) => drop(p.circle_filled(sign, 4.0, tint(st, time))),
+        None => glyph(p, k, sign, group(slot.category).sign, 14.0, group(slot.category).color),
+    }
     let hour = Pos2::new(field.left() - 10.0, y);
     let mut end = hour.x;
-    if let Some(start) = time.start {
+    if let Some(start) = time.and_then(|t| t.start) {
         let text = clock_text(start);
         end = p.text(hour, Align2::RIGHT_CENTER, text, k.font(), k.t.text_dim).left();
     }
@@ -157,16 +183,22 @@ fn time_row(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, time: &Time, at: &
         k.t.text
     };
     let words = Pos2::new(rect.left() + WORDS, y);
+    let name = time.map_or("All day", |t| &t.name);
     let room = end - words.x - if at.set[1] { 30.0 } else { 8.0 };
-    let end = elided_text(p, words, &time.name, k.font(), color, room).right();
+    let end = elided_text(p, words, name, k.font(), color, room).right();
     if at.set[1] && !row.light {
         glyph(p, k, Pos2::new(end + 12.0, y), OWN, 13.0, k.t.select_bright);
     }
     if on {
-        widgets::follow(ui, ui.id().with("chosen"), &time.name, rect);
+        widgets::follow(ui, ui.id().with("chosen"), name, rect);
     }
     if resp.clicked() {
-        st.doc.times.pick(time.category, Some(time.name.clone()));
+        if layered {
+            st.doc.times.only_now = time.is_some();
+        }
+        if let Some(time) = time {
+            st.doc.times.show_at(slot.category, &time.name);
+        }
     }
-    row.field(ui, k, st, &time.name, at, field);
+    row.field(ui, k, st, slot, at, field);
 }

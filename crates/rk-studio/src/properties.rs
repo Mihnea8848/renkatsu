@@ -1341,9 +1341,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         ui.data_mut(|d| d.remove_temp::<Arc<DaytimeMarks>>(Id::new(DAYTIME_MARKS)));
         no_matches(ui, k);
     });
-    let clicked = ui.data_mut(|d| d.remove_temp::<(&'static str, f32)>(Id::new(MARK_CLICKED)));
-    if let Some((row, y)) = clicked {
-        daytime_list::toggle(st, before.id, row, ui.max_rect(), y);
+    let clicked = ui.data_mut(|d| d.remove_temp::<(&'static str, Category, f32)>(Id::new(MARK_CLICKED)));
+    if let Some((row, category, y)) = clicked {
+        daytime_list::toggle(st, before.id, category, row, ui.max_rect(), y);
     }
     // A section asked for that this object does not have: nothing to open.
     st.show_section = None;
@@ -4678,7 +4678,7 @@ fn daytime_mark(ui: &mut Ui, k: &Look, name: &str, at: Pos2) -> bool {
     }
     glyph(ui.painter(), k, at, sign, 14.0, color);
     if resp.clicked() {
-        ui.data_mut(|d| d.insert_temp(Id::new(MARK_CLICKED), (*row, at.y)));
+        ui.data_mut(|d| d.insert_temp(Id::new(MARK_CLICKED), (*row, *category, at.y)));
     }
     true
 }
@@ -4702,6 +4702,11 @@ fn daytime_row(ui: &mut Ui, k: &Look, st: &mut State, object: &crate::scene::Obj
         }
         crate::daytime_value::places(ui, k, st, rect);
     });
+    if st.doc.daytime().is_some() && st.doc.edited_category() != Some(Category::Time) {
+        row(ui, k, "When", None, |ui, rect| {
+            crate::daytime_value::when(ui, k, st, rect)
+        });
+    }
 }
 
 /// A line of a section across both columns, for its buttons. `name` is

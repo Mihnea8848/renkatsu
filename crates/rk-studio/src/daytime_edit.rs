@@ -585,7 +585,7 @@ mod tests {
         st.read_daytimes();
         let panel = egui::Rect::from_min_size(egui::pos2(458.0, 0.0), egui::vec2(400.0, 900.0));
         let row = "Light intensity";
-        toggle(&mut st, map, row, panel, 114.0);
+        toggle(&mut st, map, Category::Time, row, panel, 114.0);
         for _ in 0..3 {
             frame(&ctx, &mut st, vec![], show);
         }
@@ -608,9 +608,9 @@ mod tests {
         }
         assert_eq!(set(&st), [true, false]);
         assert!(st.daytime_list.is_some());
-        toggle(&mut st, map, row, panel, 114.0);
+        toggle(&mut st, map, Category::Time, row, panel, 114.0);
         assert!(st.daytime_list.is_none(), "the mark shuts it again");
-        toggle(&mut st, map, row, panel, 114.0);
+        toggle(&mut st, map, Category::Time, row, panel, 114.0);
         let left = egui::Event::Key {
             key: egui::Key::Escape,
             physical_key: None,
@@ -654,17 +654,39 @@ mod tests {
         frame(&ctx, &mut st, vec![], show);
         let times = st.daytimes.times(&st.doc);
         // The first time is at the left of the bar, and of each row.
-        click(&mut st, 300.0, 35.0);
+        let field = crate::design::Design::D.spec().row - 2.0;
+        let top = (2.0 * field + 12.0).max(47.0);
+        click(&mut st, 340.0, top - 10.0);
         assert_eq!(st.doc.times.chosen.as_ref(), Some(&times[0].name));
         st.doc.times.chosen = None;
         st.doc.selected = None;
-        click(&mut st, 300.0, 47.0 + 26.0 + 14.0);
+        click(&mut st, 340.0, top + 26.0 + 14.0);
         assert_eq!(st.doc.times.chosen.as_ref(), Some(&times[0].name));
-        click(&mut st, 100.0, 47.0 + 13.0);
+        click(&mut st, 100.0, top + 13.0);
         assert_eq!(st.doc.selected, Some(map));
-        crate::daytime_tab::open(&mut st, Some((map, "Light intensity")));
+        crate::daytime_tab::open(&mut st, Category::Time, Some((map, "Light intensity")));
         assert!(std::mem::take(&mut st.daytime_tab.asked));
         frame(&ctx, &mut st, vec![], show);
+
+        // It follows to a weather, whose blocks are for all day or a time.
+        st.new_daytime(Category::Weather, "Rain");
+        let rain = "category = \"weather\"\n[map]\nlight_intensity = 0.5\n[at.Dawn.map]\nlight_intensity = 0.2";
+        st.doc
+            .times
+            .project
+            .insert("Rain".into(), toml::from_str(rain).unwrap());
+        frame(&ctx, &mut st, vec![], show);
+        click(&mut st, 340.0, top + 26.0 + 14.0);
+        let at = |st: &State| st.doc.edited_slot().unwrap().at.map(str::to_owned);
+        assert_eq!((st.doc.edited(), at(&st)), (Some("Rain"), Some("Dawn".to_owned())));
+        click(&mut st, 880.0, top + 26.0 + 14.0);
+        assert_eq!((st.doc.edited(), at(&st)), (Some("Rain"), None));
+        assert_eq!(st.doc.daytime(), Some("Dusk"));
+        // The strip changes only the time, the first sign what is shown.
+        click(&mut st, 340.0, top - 10.0);
+        assert_eq!((st.doc.edited(), st.doc.daytime()), (Some("Rain"), Some("Dawn")));
+        click(&mut st, 20.0, 4.0 + field / 2.0);
+        assert_eq!(st.doc.edited(), Some("Dawn"));
         done(st);
     }
 
@@ -687,7 +709,7 @@ mod tests {
         st.read_daytimes();
         let panel = egui::Rect::from_min_size(egui::pos2(800.0, 0.0), egui::vec2(400.0, 700.0));
         for row in ["Map light", "Light intensity"] {
-            toggle(&mut st, map, row, panel, 114.0);
+            toggle(&mut st, map, Category::Time, row, panel, 114.0);
             for _ in 0..4 {
                 frame(&ctx, &mut st, vec![], show);
             }
