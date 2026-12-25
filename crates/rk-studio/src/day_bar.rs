@@ -9,12 +9,14 @@ use egui::{Align2, Color32, Pos2, Rect, Response, Ui, Vec2};
 
 use crate::daytimes::Time;
 use crate::state::{Look, State};
-use crate::widgets::{hair_h, hair_v};
+use crate::widgets::{elided_text, hair_h, hair_v};
 
 const RULER: f32 = 24.0;
 const STRIP: f32 = 23.0;
 /// Beside a name on the strip.
 const PAD: f32 = 5.0;
+/// As far as the name of the chosen time goes over those beside it.
+const LONGEST: f32 = 130.0;
 
 /// Minutes as the clock shows them.
 pub fn clock_text(minutes: u32) -> String {
@@ -102,7 +104,7 @@ impl<'a> DayBar<'a> {
             let mut place = self.place(strip, span).shrink2(Vec2::new(1.0, 3.0));
             let ink = ink(color);
             let text = p.layout_no_wrap(time.name.clone(), k.small(), ink);
-            let wide = text.size().x + 2.0 * PAD;
+            let wide = (text.size().x + 2.0 * PAD).min(LONGEST);
             if on && wide > place.width() {
                 let last = (strip.right() - wide - 1.0).max(strip.left() + 1.0);
                 let left = (place.center().x - wide / 2.0).clamp(strip.left() + 1.0, last);
@@ -113,6 +115,9 @@ impl<'a> DayBar<'a> {
             if pad >= 2.0 {
                 let at = Pos2::new(place.left() + pad, place.center().y - text.size().y / 2.0);
                 p.galley(at, text, ink);
+            } else if on {
+                let at = Pos2::new(place.left() + PAD, place.center().y);
+                elided_text(&p, at, &time.name, k.small(), ink, place.width() - 2.0 * PAD);
             }
         }
         if let Some(time) = under.map(|i| &self.times[i]) {
@@ -138,13 +143,14 @@ impl<'a> DayBar<'a> {
             (Rect::from_center_size(Pos2::new(middle, rect.top() + 9.0), size), text)
         });
         let hours = length.div_ceil(60);
-        let major = [1, 2, 3, 6, 12, 24]
+        let wide = rect.width() / hours as f32;
+        let major = [1, 2, 3, 6, 12, 24, 48, 96]
             .into_iter()
-            .find(|m| hours <= m * 4)
+            .find(|m| *m as f32 * wide >= 60.0)
             .unwrap_or(hours);
         for hour in 0..hours {
             let whole = hour % major == 0;
-            if !whole && hours > 48 {
+            if !whole && wide < 6.0 {
                 continue;
             }
             let at = x(hour * 60);

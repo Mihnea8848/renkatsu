@@ -24,7 +24,7 @@ pub const COLOUR: Color32 = Color32::from_rgb(0xa8, 0x8c, 0xe0);
 pub const OWN: &str = icon::MAP_PIN_AREA;
 
 const WIDTH: f32 = 262.0;
-const ROW: f32 = 26.0;
+pub const ROW: f32 = 26.0;
 /// Where the signs of a row stand, and its words.
 const DOT: f32 = 13.0;
 const WORDS: f32 = 26.0;
@@ -125,7 +125,9 @@ fn menu(ui: &mut Ui, k: &Look, st: &mut State, times: &[Time]) {
     let now = ui.input(|i| i.time);
     let mut next = day(ui, k, st, times, chosen.as_deref()).map(Some);
     ui.add_space(5.0);
-    next = rows(ui, k, st, times, chosen.as_deref(), true).or(next);
+    let room = ui.ctx().content_rect().bottom() - ui.cursor().top() - BELOW - 8.0;
+    let height = room.max(FEWEST * ROW);
+    next = list(ui, k, st, times, chosen.as_deref(), true, height).or(next);
     ui.add_space(4.0);
     let line = ui.max_rect().shrink2(Vec2::new(5.0, 0.0));
     hair_h(ui.painter(), line.left(), line.right(), ui.cursor().top(), k.t.divider);
@@ -181,9 +183,34 @@ pub fn day(ui: &mut Ui, k: &Look, st: &State, times: &[Time], chosen: Option<&st
     bar.at(rect, pos).map(|i| times[i].name.clone())
 }
 
+/// How many rows of times stay in sight on the settings page, and at least
+/// in the menu.
+pub const ROWS: f32 = 10.0;
+const FEWEST: f32 = 4.0;
+/// What the menu has under its times.
+const BELOW: f32 = 14.0 + 2.0 * ROW;
+
+/// The rows, which scroll when they are higher than `height`.
+pub fn list(
+    ui: &mut Ui,
+    k: &Look,
+    st: &mut State,
+    times: &[Time],
+    chosen: Option<&str>,
+    default: bool,
+    height: f32,
+) -> Option<Option<String>> {
+    egui::ScrollArea::vertical()
+        .id_salt("times of day")
+        .max_height(height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| rows(ui, k, st, times, chosen, default))
+        .inner
+}
+
 /// The times one under the other, with `default` the scene without any
 /// first. Returns the one that was clicked, None for no time.
-pub fn rows(
+fn rows(
     ui: &mut Ui,
     k: &Look,
     st: &mut State,
@@ -200,7 +227,11 @@ pub fn rows(
             name_row(ui, k, st, tint(st, time));
             continue;
         }
-        let (resp, edit) = row(ui, k, st, Some(time), chosen == Some(&time.name));
+        let on = chosen == Some(&time.name);
+        let (resp, edit) = row(ui, k, st, Some(time), on);
+        if on {
+            widgets::follow(ui, ui.id().with("chosen"), &time.name, resp.rect);
+        }
         let at = match (edit, resp.secondary_clicked()) {
             (Some(at), _) => Some(at),
             (_, true) => resp.interact_pointer_pos(),
@@ -286,6 +317,7 @@ fn name_row(ui: &mut Ui, k: &Look, st: &mut State, color: Color32) {
         edit.request_focus();
     }
     if first {
+        ui.scroll_to_rect(rect, None);
         let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
         let all = CCursorRange::two(CCursor::new(0), CCursor::new(text.chars().count()));
         state.cursor.set_char_range(Some(all));

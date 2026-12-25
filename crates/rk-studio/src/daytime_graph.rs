@@ -26,9 +26,13 @@ const FIELDS: f32 = 34.0;
 const GRAPH: f32 = 520.0;
 const LEGEND: f32 = 92.0;
 const PLOT: f32 = 84.0;
+/// What a time of the clock takes at least, on average. A window too narrow
+/// for that scrolls, and then gives each as much as most names need.
+const SLOT: f32 = 44.0;
+const ROOMY: f32 = 76.0;
 /// How wide a time without hours is, after the day.
 const ASIDE: f32 = 62.0;
-/// How many of those the window has room for. More of them share it.
+/// How many of those the window has room for.
 const ASIDES: usize = 3;
 
 /// The window of all else: how many pictures stand in a line, how wide they
@@ -37,6 +41,8 @@ const LINE: usize = 6;
 const PICTURE: f32 = 80.0;
 const GAP: f32 = 6.0;
 const PICTURES: f32 = 444.0;
+/// How many lines of pictures are in sight. The half one tells of more.
+const LINES: f32 = 3.5;
 
 /// The open window.
 pub struct Graph {
@@ -350,28 +356,32 @@ impl Day<'_> {
 fn number_window(ui: &mut Ui, k: &Look, st: &State, day: &Day, alone: bool) -> Option<usize> {
     let wide = ui.available_width();
     let legend = if alone { 0.0 } else { LEGEND };
-    let bar = DayBar::new(st, day.times, day.part(wide - legend));
+    let room = wide - legend;
+    let aside = day.times.len() - day.clock;
+    let count = day.clock as f32;
+    let hours = match room - ASIDE * aside.min(ASIDES) as f32 {
+        _ if day.clock == 0 => 0.0,
+        hours if hours < SLOT * count => ROOMY * count,
+        hours => hours,
+    };
+    let long = (hours + ASIDE * aside as f32).max(room);
+    let bar = DayBar::new(st, day.times, if aside == 0 { 1.0 } else { hours / long });
     let (rect, _) = ui.allocate_exact_size(Vec2::new(wide, bar.height() + PLOT), Sense::hover());
     let area = rect.with_min_x(rect.left() + legend);
-    let resp = ui.interact(area, ui.id().with("hours"), Sense::click());
-    let plot = area.with_min_y(area.top() + bar.height());
-
-    let p = ui.painter().with_clip_rect(rect);
-    p.rect_filled(plot, 0.0, k.t.well);
-    for (i, span) in bar.spans.iter().enumerate() {
-        let on = ui
-            .ctx()
-            .animate_bool_with_time(resp.id.with(i), span.time == day.now, 0.12);
-        let column = bar.place(plot, span);
-        p.rect_filled(column, 0.0, Theme::glass(k.t.select, (46.0 * on) as u8));
-        if i > 0 {
-            hair_v(&p, column.left(), column.top(), column.bottom(), k.t.divider);
-        }
-    }
-    bar.show(ui, k, st, area, &resp, Some(day.now));
-    hair_h(&p, area.left(), area.right(), plot.top(), k.t.divider);
-    line(ui, k, plot, &bar, day);
+    let inside = &mut ui.new_child(egui::UiBuilder::new().max_rect(area));
+    inside.style_mut().always_scroll_the_only_direction = true;
+    let clicked = egui::ScrollArea::horizontal()
+        .id_salt("line")
+        .show(inside, |ui| {
+            let (area, resp) = ui.allocate_exact_size(Vec2::new(long, area.height()), Sense::click());
+            hours_and_line(ui, k, st, &bar, day, (area, &resp));
+            let pos = resp.interact_pointer_pos().filter(|_| resp.clicked())?;
+            bar.at(area, pos)
+        })
+        .inner;
     if !alone {
+        let p = ui.painter_at(rect);
+        let plot = area.with_min_y(area.top() + bar.height());
         let side = rect.with_max_x(area.left());
         p.rect_filled(side, 0.0, k.t.panel);
         hair_v(&p, area.left() - 1.0, rect.top(), rect.bottom(), k.t.divider);
@@ -387,8 +397,30 @@ fn number_window(ui: &mut Ui, k: &Look, st: &State, day: &Day, alone: bool) -> O
             elided_text(&p, at, name, k.small(), k.t.text, side.right() - at.x - 6.0);
         }
     }
-    let pos = resp.interact_pointer_pos().filter(|_| resp.clicked())?;
-    bar.at(area, pos)
+    clicked
+}
+
+fn hours_and_line(ui: &Ui, k: &Look, st: &State, bar: &DayBar, day: &Day, (area, resp): (Rect, &egui::Response)) {
+    let plot = area.with_min_y(area.top() + bar.height());
+    let p = ui.painter_at(area);
+    p.rect_filled(plot, 0.0, k.t.well);
+    for (i, span) in bar.spans.iter().enumerate() {
+        let on = ui
+            .ctx()
+            .animate_bool_with_time(resp.id.with(i), span.time == day.now, 0.12);
+        let column = bar.place(plot, span);
+        p.rect_filled(column, 0.0, Theme::glass(k.t.select, (46.0 * on) as u8));
+        if i > 0 {
+            hair_v(&p, column.left(), column.top(), column.bottom(), k.t.divider);
+        }
+        if span.time == day.now {
+            let name = &day.times[day.now].name;
+            widgets::follow(ui, resp.id.with("chosen"), name, column.expand2(Vec2::new(SLOT, 0.0)));
+        }
+    }
+    bar.show(ui, k, st, area, resp, Some(day.now));
+    hair_h(&p, area.left(), area.right(), plot.top(), k.t.divider);
+    line(ui, k, plot, bar, day);
 }
 
 fn own_line(k: &Look) -> Stroke {
@@ -487,59 +519,86 @@ fn pictures_window(
     let size = Vec2::new(step - GAP, ((step - GAP) * 9.0 / 16.0).min(54.0).round());
     let line = size.y + 50.0;
     let lines = day.times.len().div_ceil(columns);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(wide, line * lines as f32 + 2.0), Sense::hover());
+    let screen = ui.ctx().content_rect().height();
+    let sight = (LINES * line).min(screen - 260.0).max(line);
+    let picked = egui::ScrollArea::vertical()
+        .id_salt("pictures")
+        .max_height(sight)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            let size_of_all = Vec2::new(wide, line * lines as f32 + 2.0);
+            let (rect, _) = ui.allocate_exact_size(size_of_all, Sense::hover());
+            let mut picked = None;
+            for i in 0..day.times.len() {
+                let corner = Vec2::new(10.0 + step * (i % columns) as f32, line * (i / columns) as f32);
+                let cell = Rect::from_min_size(rect.min + corner, Vec2::new(size.x, line));
+                if i == day.now {
+                    widgets::follow(ui, ui.id().with("chosen"), &day.times[i].name, cell);
+                }
+                if ui.is_rect_visible(cell) && picture_of(ui, k, day, i, (cell, size), pictures) {
+                    picked = Some(i);
+                }
+            }
+            picked
+        })
+        .inner;
+    picked.or(clicked)
+}
+
+/// Returns whether it was clicked.
+fn picture_of(
+    ui: &Ui,
+    k: &Look,
+    day: &Day,
+    i: usize,
+    (cell, size): (Rect, Vec2),
+    pictures: &[Option<TextureHandle>; 3],
+) -> bool {
     let p = ui.painter().clone();
-    for (i, time) in day.times.iter().enumerate() {
-        let corner = Vec2::new(10.0 + step * (i % columns) as f32, line * (i / columns) as f32);
-        let cell = Rect::from_min_size(rect.min + corner, Vec2::new(size.x, line));
-        let picture = Rect::from_min_size(cell.min + Vec2::new(0.0, 25.0), size);
-        let resp = ui.interact(cell, ui.id().with(("time", i)), Sense::click());
-        if resp.clicked() {
-            clicked = Some(i);
-        }
-        let on = i == day.now;
-        let color = if on || resp.hovered() {
-            k.t.text_bright
-        } else {
-            k.t.text
-        };
-        let at = Pos2::new(cell.left(), cell.top() + 14.0);
-        elided_text(&p, at, &time.name, k.small(), color, size.x);
-        paint(
+    let picture = Rect::from_min_size(cell.min + Vec2::new(0.0, 25.0), size);
+    let resp = ui.interact(cell, ui.id().with(("time", i)), Sense::click());
+    let on = i == day.now;
+    let color = if on || resp.hovered() {
+        k.t.text_bright
+    } else {
+        k.t.text
+    };
+    let at = Pos2::new(cell.left(), cell.top() + 14.0);
+    elided_text(&p, at, &day.times[i].name, k.small(), color, size.x);
+    paint(
+        &p,
+        k,
+        picture,
+        day.shown[i][1],
+        day.kind,
+        pictures,
+        on || resp.hovered(),
+    );
+    let lit = ui.ctx().animate_bool_with_time(resp.id, on, 0.12);
+    if resp.hovered() && !on {
+        p.rect_stroke(picture, 0.0, Stroke::new(1.0, k.t.hover), StrokeKind::Outside);
+    }
+    let edge = Stroke::new(2.0, k.t.select.gamma_multiply(lit));
+    p.rect_stroke(picture, 0.0, edge, StrokeKind::Outside);
+
+    let own = day.values[i].set[1];
+    let color = if on { k.t.text_bright } else { k.t.text_dim };
+    let room = size.x - if own { 32.0 } else { 0.0 };
+    let name = words(day.shown[i][1], day.kind);
+    let middle = Pos2::new(picture.center().x, picture.bottom() + 13.0);
+    let width = widgets::text_width(ui, &name, k.small()).min(room);
+    let text = elided_text(&p, middle - Vec2::new(width / 2.0, 0.0), &name, k.small(), color, room);
+    if own {
+        glyph(
             &p,
             k,
-            picture,
-            day.shown[i][1],
-            day.kind,
-            pictures,
-            on || resp.hovered(),
+            Pos2::new(text.right() + 9.0, middle.y),
+            OWN,
+            12.0,
+            k.t.select_bright,
         );
-        let lit = ui.ctx().animate_bool_with_time(resp.id, on, 0.12);
-        if resp.hovered() && !on {
-            p.rect_stroke(picture, 0.0, Stroke::new(1.0, k.t.hover), StrokeKind::Outside);
-        }
-        let edge = Stroke::new(2.0, k.t.select.gamma_multiply(lit));
-        p.rect_stroke(picture, 0.0, edge, StrokeKind::Outside);
-
-        let own = day.values[i].set[1];
-        let color = if on { k.t.text_bright } else { k.t.text_dim };
-        let room = size.x - if own { 32.0 } else { 0.0 };
-        let name = words(day.shown[i][1], day.kind);
-        let middle = Pos2::new(picture.center().x, picture.bottom() + 13.0);
-        let width = widgets::text_width(ui, &name, k.small()).min(room);
-        let text = elided_text(&p, middle - Vec2::new(width / 2.0, 0.0), &name, k.small(), color, room);
-        if own {
-            glyph(
-                &p,
-                k,
-                Pos2::new(text.right() + 9.0, middle.y),
-                OWN,
-                12.0,
-                k.t.select_bright,
-            );
-        }
     }
-    clicked
+    resp.clicked()
 }
 
 fn words(shown: Shown, kind: Kind) -> String {

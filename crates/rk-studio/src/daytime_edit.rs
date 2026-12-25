@@ -484,6 +484,35 @@ mod tests {
     }
 
     #[test]
+    fn many_times_stay_on_the_screen() {
+        use crate::daytime_graph::{show, toggle};
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        let mut st = state("many");
+        let files: Vec<_> = (0..60)
+            .map(|i| (format!("Times of Day/Time {i}.rkdaytime"), Some(Changes::default())))
+            .collect();
+        daytimes::write_all(&st.project.root, &files).unwrap();
+        let map = st.doc.add(
+            "Map",
+            crate::scene::Content::map(Default::default(), Default::default()),
+        );
+        st.doc.selected = Some(map);
+        st.doc.times.chosen = Some("Time 40".to_owned());
+        st.read_daytimes();
+        let panel = egui::Rect::from_min_size(egui::pos2(800.0, 0.0), egui::vec2(400.0, 700.0));
+        for (row, highest) in [("Map light", 460.0), ("Light intensity", 200.0)] {
+            toggle(&mut st, map, row, panel, 114.0);
+            for _ in 0..4 {
+                frame(&ctx, &mut st, vec![], show);
+            }
+            let window = ctx.memory(|m| m.area_rect(egui::Id::new("daytime graph"))).unwrap();
+            assert!(window.height() < highest, "{row}: {window}");
+        }
+        done(st);
+    }
+
+    #[test]
     fn an_hour_and_a_name_are_typed_on_the_page() {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts());

@@ -102,7 +102,8 @@ fn list(ui: &mut Ui, k: &Look, st: &mut State, times: &[Time]) {
     let shown = st.daytime_page.clone();
     let mut next = daytime_menu::day(ui, k, st, times, shown.as_deref());
     ui.add_space(5.0);
-    if let Some(Some(name)) = daytime_menu::rows(ui, k, st, times, shown.as_deref(), false) {
+    let height = daytime_menu::ROWS * daytime_menu::ROW;
+    if let Some(Some(name)) = daytime_menu::list(ui, k, st, times, shown.as_deref(), false, height) {
         next = Some(name);
     }
     if daytime_menu::action(ui, k, icon::PLUS, "New time of day") {
