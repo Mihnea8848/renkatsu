@@ -58,6 +58,7 @@ art! {
     katsumi: "katsumi.png",
     katsumi_backdrop: "katsumi-backdrop.jpg",
     renka: "renka.png",
+    renka_notes: "renka-notes.png",
     renka_backdrop: "renka-backdrop.jpg",
     chibi_star: "chibi-star.png",
     chibi_mug: "chibi-mug.png",

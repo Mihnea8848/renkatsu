@@ -479,7 +479,7 @@ impl Setup {
             age,
             &self.art.katsumi_backdrop,
             &self.art.katsumi,
-            at(521.0, 92.0, 379.0, 588.0),
+            at(460.0, 83.0, 440.0, 597.0),
             46.0,
         );
         let Some(job) = &self.job else { return };
@@ -561,12 +561,18 @@ impl Setup {
 
     fn finished(&mut self, ui: &mut Ui, age: Age) {
         const X: f32 = 474.0;
+        let done = matches!(self.outcome, Some(Outcome::Done(_)));
+        let (renka, width) = if done {
+            (&self.art.renka, 366.0)
+        } else {
+            (&self.art.renka_notes, 387.0)
+        };
         scene(
             ui,
             age,
             &self.art.renka_backdrop,
-            &self.art.renka,
-            at(0.0, 79.0, 353.5, 601.0),
+            renka,
+            at(0.0, 68.0, width, 612.0),
             -46.0,
         );
         let logo = at(X - 6.0, 92.0, 392.0, 114.5);
@@ -590,7 +596,6 @@ impl Setup {
         line(2).show(ui, Pos2::ZERO, |ui| {
             end = paragraph(ui, pos2(X, 297.0), 386.0, &about, 14.0, 21.0, TEXT);
         });
-        let done = matches!(self.outcome, Some(Outcome::Done(_)));
         if done {
             line(3).show(ui, Pos2::ZERO, |ui| {
                 let y = end.min(380.0) + 42.0;
