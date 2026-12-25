@@ -5156,9 +5156,9 @@ impl Live {
         let (male, outfits, outfit_names) = (card.male(), card.outfits(), card.outfit_names());
         let fk = rk_chara::bone_info::on_character(fk_table(game), &chara.scene, chara.animator, chara.top, !male);
         hand_lists(game);
-        let rest = chara.scene.nodes.iter().map(|n| n.local).collect();
         chara.release_strands();
         chara.settle_strands(&[rk_chara::clothes_state::ON; rk_chara::clothes_state::KINDS]);
+        let rest = chara.scene.nodes.iter().map(|n| n.local).collect();
         let (min, max) = bounds(&chara.scene.pose());
         let home = Camera::frame(min, max, 16.0 / 9.0, 0.0);
         // Fingers push vaginas, this character's own and others'.
@@ -6377,6 +6377,10 @@ mod tests {
         assert_eq!(actor.outfits, 4);
         let drawn = actor.chara.scene.pose().len();
         assert!(drawn > 15, "only {drawn} meshes drawn");
+        // Hair and chest rest where they settled, not as the prefabs have them.
+        let settled: Vec<Trs> = actor.chara.scene.nodes.iter().map(|n| n.local).collect();
+        actor.back_to_rest();
+        assert!(actor.chara.scene.nodes.iter().map(|n| n.local).eq(settled));
         let c = &mut actor.chara;
         let rig = c.ik_rig.as_ref().expect("a rig for IK");
         let mut layer = rk_chara::pose::Layer {
