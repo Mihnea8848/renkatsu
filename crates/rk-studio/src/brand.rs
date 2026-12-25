@@ -13,7 +13,7 @@ use egui_phosphor::regular as icon;
 /// The pictures are twice the size they show at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Art {
-    /// Behind the top of the home page and the titles of the others.
+    /// Behind the top of the home page.
     Backdrop,
     Logo,
     /// Down to the chest, cut straight at the bottom.
@@ -91,16 +91,6 @@ pub fn backdrop(ui: &Ui, page: Rect) {
         let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
         let y = |part: f32| page.top() + page.height() * part;
         faded(ui, &texture, rect, uv, y(0.05)..=y(0.8));
-    }
-}
-
-/// The ground of the backdrop as a strip, behind a page's title.
-pub fn strip(ui: &Ui, rect: Rect) {
-    if let Some(texture) = texture(ui, Art::Backdrop) {
-        let size = texture.size_vec2();
-        let tall = size.x / size.y * rect.height() / rect.width();
-        let uv = Rect::from_min_max(Pos2::new(0.0, 0.62), Pos2::new(1.0, 0.62 + tall));
-        faded(ui, &texture, rect, uv, rect.top()..=rect.bottom());
     }
 }
 

@@ -924,7 +924,6 @@ fn window(
         let more = crate::landing::home(&mut part, k, main, sel, now, mascot);
         return act.or(more);
     }
-    crate::brand::strip(&part, head);
     hair_h(
         part.painter(),
         head.left(),
