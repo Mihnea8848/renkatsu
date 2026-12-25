@@ -437,11 +437,15 @@ pub fn tint(st: &State, time: &Time) -> Color32 {
         let [r, g, b] = widgets::to_bytes(own);
         return Color32::from_rgb(r, g, b);
     }
-    let layers = daytimes::layers(&st.doc.times.project, st.doc.scene(), &time.name);
-    if let Some([r, g, b]) = layers.iter().rev().find_map(|c| c.fog_colour()) {
+    let shows = daytimes::Shows {
+        times: vec![&time.name],
+        ..Default::default()
+    };
+    let layers = daytimes::layers(&st.doc.times.project, st.doc.scene(), &shows);
+    if let Some([r, g, b]) = layers.iter().rev().find_map(|l| l.1.fog_colour()) {
         return Color32::from_rgb(r, g, b);
     }
-    light_colour(layers.iter().rev().find_map(|c| c.map_time()).unwrap_or(time.light))
+    light_colour(layers.iter().rev().find_map(|l| l.1.map_time()).unwrap_or(time.light))
 }
 
 pub fn light_colour(light: MapTime) -> Color32 {

@@ -95,6 +95,7 @@ mod window;
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
+use daytimes::Category;
 use design::{Design, Overlays, TitleBar};
 use eframe::egui_wgpu::wgpu;
 use egui_dock::{DockArea, DockState};
@@ -434,6 +435,10 @@ struct Cli {
     /// Show the scene at this time of day.
     #[arg(long, hide = true)]
     daytime: Option<String>,
+    #[arg(long, hide = true)]
+    weather: Option<String>,
+    #[arg(long, hide = true)]
+    event: Option<String>,
     /// Start with the Maps library open, to picture it.
     #[arg(long, hide = true)]
     map_library: bool,
@@ -1144,7 +1149,13 @@ impl Studio {
             }
         }
         state.animations.refresh(&state.project);
-        state.doc.times.chosen = cli.daytime.clone();
+        for (category, name) in [
+            (Category::Time, &cli.daytime),
+            (Category::Weather, &cli.weather),
+            (Category::Event, &cli.event),
+        ] {
+            state.doc.times.pick(category, name.clone());
+        }
         state.open_folder(project::FOLDERS[cli.folder.unwrap_or(0).min(project::FOLDERS.len() - 1)]);
         if cli.animation_importer {
             state.importer = Some(anim_import::Importer::new(None));

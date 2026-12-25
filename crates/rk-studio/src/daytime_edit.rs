@@ -123,6 +123,7 @@ impl State {
             let root = &self.project.root;
             std::fs::rename(root.join(&from), root.join(&to)).with_context(|| format!("renaming {from}"))?;
         }
+        daytimes::rename_inside(&self.project, old, new)?;
         let scenes = self
             .project
             .change_scenes(&mut |scene| daytimes::rename(&mut scene.daytimes, old, new))?;
@@ -328,6 +329,30 @@ mod tests {
         st.rename_daytime(&ctx, "Sunset", "dawn");
         assert_eq!(st.said.as_ref().unwrap().text, "There is already a time 'dawn'");
         assert_eq!(read(&st, SCRIPT), script.replace('\n', "\r\n"));
+        done(st);
+    }
+
+    #[test]
+    fn a_weather_follows_a_rename_in_files_and_scripts() {
+        let ctx = egui::Context::default();
+        let mut st = state("weather");
+        let rel = "Times of Day/Rain.rkdaytime";
+        let rain = "format = 1\ncategory = \"weather\"\n[at.Dusk.map]\nlight_intensity = 0.2\n";
+        std::fs::create_dir_all(st.project.root.join("Times of Day")).unwrap();
+        std::fs::write(st.project.root.join(rel), rain).unwrap();
+        let script = read(&st, SCRIPT) + "    weather \"Rain\" over 2.0\r\n    $ renkatsu.weather(\"Rain\")\r\n";
+        std::fs::write(st.project.root.join(SCRIPT), script).unwrap();
+        st.read_daytimes();
+
+        st.rename_daytime(&ctx, "Dusk", "Sunset");
+        assert!(read(&st, rel).contains("[at.Sunset.map]"));
+        assert!(st.doc.times.project["Rain"].at.contains_key("Sunset"));
+        assert!(st.doc.times.unsaved().is_empty());
+
+        st.rename_daytime(&ctx, "Rain", "Shower");
+        assert!(read(&st, "Times of Day/Shower.rkdaytime").contains("[at.Sunset.map]"));
+        let script = read(&st, SCRIPT);
+        assert!(script.contains("weather \"Shower\" over 2.0") && script.contains("renkatsu.weather(\"Shower\")"));
         done(st);
     }
 

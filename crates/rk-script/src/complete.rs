@@ -841,6 +841,8 @@ impl<'a> Collect<'a> {
             ("renkatsu.light", _) if first => self.quoted(&project.lights, Offered::Light, open),
             ("renkatsu.light_group", _) if first => self.quoted(&project.light_groups, Offered::Light, open),
             ("renkatsu.daytime", _) if first => self.daytimes(open),
+            ("renkatsu.weather", _) if first => self.quoted(&project.weathers, Offered::Time, open),
+            ("renkatsu.event", _) if first => self.quoted(&project.events, Offered::Time, open),
             ("renkatsu.door", _) if first => self.quoted(&project.doors, Offered::Door, open),
             ("renkatsu.prop", _) if first => self.quoted(&project.props, Offered::Prop, open),
             ("renkatsu.timeline.play", _) if first || matches!(frame.parameter, "marker" | "to") => {
@@ -1343,6 +1345,8 @@ fn in_quotes(c: &mut Collect<'_>, statement: &str, words: &[&str], open: Option<
         ("light", 0) => c.quoted(&project.lights, Offered::Light, open),
         ("light", 1) if before == "group" => c.quoted(&project.light_groups, Offered::Light, open),
         ("daytime", 0) => c.daytimes(open),
+        ("weather", 0) => c.quoted(&project.weathers, Offered::Time, open),
+        ("event", 0) => c.quoted(&project.events, Offered::Time, open),
         ("door", 0) => c.quoted(&project.doors, Offered::Door, open),
         ("prop", 0) => c.quoted(&project.props, Offered::Prop, open),
         ("timeline play" | "timeline loop" | "timeline seek" | "timeline wait", 0) => {
@@ -1458,7 +1462,17 @@ fn clause(c: &mut Collect<'_>, source: &str, at: usize, statement: &str, words: 
             c.daytimes(None);
             c.words(&["off"], entry);
         }
-        "daytime" => c.words(&["over"], entry),
+        "weather" | "event" if count == 0 => {
+            let project = c.world.project;
+            let names = if statement == "weather" {
+                &project.weathers
+            } else {
+                &project.events
+            };
+            c.quoted(names, Offered::Time, None);
+            c.words(&["off"], entry);
+        }
+        "daytime" | "weather" | "event" => c.words(&["over"], entry),
         "map time" if count == 0 => c.words(&["day", "evening", "night"], entry),
         "style" | "init" | "python" | "stop music" | "stop sound" | "stop" => c.parts(entry, words),
         // What the game's settings are called; other names are new.
@@ -1717,6 +1731,8 @@ label gate(open=True):
             cards: set(&["Characters/Rin.png"]),
             times: set(&["Noon", "Night"]),
             daytimes: set(&["night", "Storm"]),
+            weathers: set(&["Rain", "Snow"]),
+            events: set(&["Blackout"]),
             days: set(&["Monday", "Sunday"]),
             ..ProjectNames::default()
         }
@@ -1846,6 +1862,14 @@ label gate(open=True):
         check(&own("daytime \"Storm\" |"), "over", "daytime \"Storm\" over|");
         check(&own("daytime off |"), "over", "daytime off over|");
         check(&own("daytime off over |"), "", "");
+        check(&own("weather |"), "off, Rain, Snow", "weather off|");
+        check(&own("weather \"sn|"), "Snow", "weather \"Snow\"|");
+        check(&own("event \"Blackout\" |"), "over", "event \"Blackout\" over|");
+        check(
+            &own("$ renkatsu.event(\"b|"),
+            "Blackout",
+            "$ renkatsu.event(\"Blackout\"|",
+        );
         check(
             &own("$ renkatsu.daytime(\"st|"),
             "Storm",

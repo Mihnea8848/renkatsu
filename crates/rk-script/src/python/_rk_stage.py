@@ -204,6 +204,9 @@ class Stage(RevertableObject):
         self.map_time = None
         # The time of day the story chose, by name, or None for the clock's.
         self.daytime = None
+        # Names of the project's, over the time of day.
+        self.weather = None
+        self.event = None
         # (section, to, looping, playing): the Timeline from the marker
         # `section` to the marker `to` (None for the next one), or None.
         self.timeline = None
@@ -240,6 +243,8 @@ class Stage(RevertableObject):
             "doors": dict(self.doors),
             "props": { k : { "shown": shown, "at": at } for k, (shown, at) in self.props.items() },
             "map_time": self.map_time,
+            "weather": self.weather,
+            "event": self.event,
             "timeline": None if self.timeline is None else dict(zip(("section", "to", "looping", "playing"), self.timeline)),
         }
 
@@ -282,7 +287,7 @@ def scene(stage, name):
     """`scene`: what is shown goes, and the scene `name` (or none) opens as
     saved, its Timeline stopped."""
 
-    kept = { k : stage.__dict__[k] for k in ("pictures", "attributes", "moved", "cameras", "clock", "shown", "daytime") }
+    kept = { k : stage.__dict__[k] for k in ("pictures", "attributes", "moved", "cameras", "clock", "shown", "daytime", "weather", "event") }
     stage.__init__()
     for k, v in kept.items():
         setattr(stage, k, v)
@@ -459,12 +464,24 @@ def map_time(stage, f):
 def daytime(stage, f):
     import _rk_clock
 
-    if "over" in f:
-        number(f["over"], "over")
-    stage.daytime = None if f.get("off") else name(f["time"], "time of day")
+    stage.daytime = _shown(f, "time", "time of day")
     if _rk_clock.has(stage.daytime):
         # It has a light for the map, as when the clock moves.
         stage.map_time = None
+
+
+def weather(stage, f):
+    stage.weather = _shown(f, "weather", "weather")
+
+
+def event(stage, f):
+    stage.event = _shown(f, "event", "event")
+
+
+def _shown(f, field, kind):
+    if "over" in f:
+        number(f["over"], "over")
+    return None if f.get("off") else name(f[field], kind)
 
 
 def timeline_play(stage, f):
@@ -537,6 +554,8 @@ STATEMENTS = {
     "prop": prop,
     "map time": map_time,
     "daytime": daytime,
+    "weather": weather,
+    "event": event,
     "clothes": clothes,
     "pose": pose,
     "animate": animate,
@@ -566,8 +585,9 @@ def ensure(store, log):
     # A save made before stories had sound.
     if "sound" not in stage.__dict__:
         stage.sound = RevertableDict()
-    if "daytime" not in stage.__dict__:
-        stage.daytime = None
+    for field in ("daytime", "weather", "event"):
+        if field not in stage.__dict__:
+            setattr(stage, field, None)
     # And one made before they had 2D pictures.
     import _rk_pictures
     _rk_pictures.stage_fields(stage)

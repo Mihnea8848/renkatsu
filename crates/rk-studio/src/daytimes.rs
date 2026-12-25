@@ -7,7 +7,9 @@
 //! One holds only the values it changes. The project has one file for each
 //! in `Times of Day`, named as the time is in the story's clock, and a
 //! scene can have changes of its own for the same time, which go over the
-//! project's. Values are kept by the names they have in a scene's file, so
+//! project's. A weather or an event is the same in a file of its own, over
+//! the time that shows, and can have other values at some of the times.
+//! Values are kept by the names they have in a scene's file, so
 //! that both files read alike and a new value needs no code here but its
 //! name in `GROUPS`.
 
@@ -100,10 +102,28 @@ const GROUPS: [(&str, &[Field]); 7] = [
 pub const MAP: &str = "map";
 const LIGHT: &[Field] = &[(ON, &[]), ("color", &["Colour"]), ("intensity", &["Intensity"])];
 
+/// What a set of changes is for. One of each shows at once, each over those
+/// before it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Category {
+    #[default]
+    Time,
+    Weather,
+    Event,
+}
+
+impl Category {
+    pub const ALL: [Category; 3] = [Category::Time, Category::Weather, Category::Event];
+}
+
 /// What a time of day changes.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Changes {
+    /// None in a file that does not say: see `Daytimes::category`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<Category>,
     /// The colour the time is shown in, as `#rrggbb`. It changes nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
@@ -112,6 +132,9 @@ pub struct Changes {
     /// A scene's lights, by their object's number.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub lights: BTreeMap<String, Table>,
+    /// What a weather or an event changes only at some times, by their names.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub at: BTreeMap<String, Changes>,
     #[serde(flatten)]
     pub groups: BTreeMap<String, Table>,
 }
@@ -263,6 +286,26 @@ impl Changes {
     fn tidy(&mut self) {
         self.groups.retain(|_, set| !set.is_empty());
         self.lights.retain(|_, set| !set.is_empty());
+        self.at.retain(|_, changes| {
+            changes.tidy();
+            *changes != Changes::default()
+        });
+    }
+
+    /// The part for one of the times, or for all day.
+    fn part_mut(&mut self, at: Option<&str>) -> &mut Changes {
+        match at {
+            Some(time) => entry(&mut self.at, time),
+            None => self,
+        }
+    }
+
+    fn part(&self, at: Option<&str>) -> Option<&Changes> {
+        at.map_or(Some(self), |time| find(&self.at, time))
+    }
+
+    fn sets(&self, object: &Object, field: &str) -> bool {
+        self.values(object).is_some_and(|v| v.contains_key(field))
     }
 
     /// The colour it gives the fog, as bytes.
@@ -281,7 +324,7 @@ impl Changes {
         let new = self.sound.background.as_deref().and_then(to);
         let moved = new.is_some();
         self.sound.background = new.or(self.sound.background.take());
-        moved
+        self.at.values_mut().fold(moved, |moved, c| c.retarget(to) || moved)
     }
 }
 
@@ -493,8 +536,15 @@ pub struct Times {
     pub project: BTreeMap<String, Changes>,
     /// Their files as they are on the disk.
     saved: Vec<Daytime>,
-    /// The one that shows and is edited; None for the scene as it was made.
+    /// The time that shows; None for the scene as it was made.
     pub chosen: Option<String>,
+    pub weather: Option<String>,
+    pub event: Option<String>,
+    /// Which of the three an edit is for.
+    pub editing: Category,
+    /// Whether an edit of a weather or an event is only for the time that
+    /// shows, or for all day.
+    pub only_now: bool,
     /// Whether an edit is for the open scene only, or for all scenes.
     pub here: bool,
     /// The light the story's clock gives the map at each of its times,
@@ -508,6 +558,10 @@ impl Default for Times {
             project: BTreeMap::new(),
             saved: Vec::new(),
             chosen: None,
+            weather: None,
+            event: None,
+            editing: Category::Time,
+            only_now: false,
             here: true,
             lights: BTreeMap::new(),
         }
@@ -542,6 +596,40 @@ impl Times {
         crate::widgets::hex_color(find(&self.project, name)?.color.as_ref()?)
     }
 
+    pub fn picked(&self, category: Category) -> Option<&str> {
+        match category {
+            Category::Time => self.chosen.as_deref(),
+            Category::Weather => self.weather.as_deref(),
+            Category::Event => self.event.as_deref(),
+        }
+    }
+
+    fn pick_mut(&mut self, category: Category) -> &mut Option<String> {
+        match category {
+            Category::Time => &mut self.chosen,
+            Category::Weather => &mut self.weather,
+            Category::Event => &mut self.event,
+        }
+    }
+
+    /// Shows one of them, which edits are for from then on, or none.
+    pub fn pick(&mut self, category: Category, name: Option<String>) {
+        if name.is_some() {
+            self.editing = category;
+        }
+        *self.pick_mut(category) = name;
+    }
+
+    fn shows(&self) -> Shows<'_> {
+        Shows {
+            times: self.chosen.as_deref().into_iter().collect(),
+            over: [Category::Weather, Category::Event]
+                .into_iter()
+                .filter_map(|c| self.picked(c))
+                .collect(),
+        }
+    }
+
     /// Its file on the disk, if it has one.
     pub fn file(&self, name: &str) -> Option<&str> {
         let saved = self.saved.iter().find(|d| same(&d.name, name));
@@ -554,8 +642,10 @@ impl Times {
             d.file = moved(&d.file, new);
             d.name = new.to_owned();
         }
-        if self.chosen.as_deref().is_some_and(|c| same(c, old)) {
-            self.chosen = Some(new.to_owned());
+        for picked in Category::ALL {
+            if let Some(name) = self.pick_mut(picked).as_mut().filter(|n| same(n, old)) {
+                *name = new.to_owned();
+            }
         }
     }
 
@@ -593,14 +683,36 @@ pub fn moved(file: &str, name: &str) -> String {
     format!("{folder}/{}.{EXTENSION}", project::file_name(name))
 }
 
-/// Gives a time's changes another name. Returns whether there were some.
+/// Gives a time's changes another name, also in the weathers and events that
+/// have values for it. Returns whether there were some.
 pub fn rename(times: &mut BTreeMap<String, Changes>, old: &str, new: &str) -> bool {
+    let mut some = rename_key(times, old, new);
+    for changes in times.values_mut() {
+        some |= rename_key(&mut changes.at, old, new);
+    }
+    some
+}
+
+fn rename_key(times: &mut BTreeMap<String, Changes>, old: &str, new: &str) -> bool {
     let Some(known) = times.keys().find(|n| same(n, old)).cloned() else {
         return false;
     };
     let changes = times.remove(&known).unwrap_or_default();
     times.insert(new.to_owned(), changes);
     known != new
+}
+
+/// Gives a time another name in the files of weathers and events that have
+/// values for it.
+pub fn rename_inside(project: &Project, old: &str, new: &str) -> Result<()> {
+    for path in files(project) {
+        // One that can not be read is told of when the project is.
+        let Ok(mut changes) = read(&path) else { continue };
+        if rename_key(&mut changes.at, old, new) {
+            write(&path, &changes)?;
+        }
+    }
+    Ok(())
 }
 
 /// Writes files of times of day in the project at `root`, and moves those
@@ -680,18 +792,66 @@ impl Document {
         self.times.chosen.as_deref().filter(|_| self.scene().follows_daytimes)
     }
 
-    pub fn daytime_layers(&self) -> Vec<&Changes> {
-        self.daytime().map_or_else(Vec::new, |name| self.layers_at(name))
-    }
-
-    /// All that a time changes in the scene, the weakest first, as in a
-    /// game.
-    fn layers_at(&self, name: &str) -> Vec<&Changes> {
-        let light = find(&self.times.lights, name).filter(|_| self.scene().follows_daytimes);
+    /// All that changes the scene by what shows, the weakest first, as in a
+    /// game, with the name each is from.
+    fn named_layers(&self) -> Vec<(&str, &Changes)> {
+        let light = self.daytime().and_then(|n| Some((n, find(&self.times.lights, n)?)));
         light
             .into_iter()
-            .chain(layers(&self.times.project, self.scene(), name))
+            .chain(layers(&self.times.project, self.scene(), &self.times.shows()))
             .collect()
+    }
+
+    pub fn daytime_layers(&self) -> Vec<&Changes> {
+        self.named_layers().into_iter().map(|l| l.1).collect()
+    }
+
+    /// Whether a time, a weather or an event shows.
+    fn is_changed(&self) -> bool {
+        let shows = self.times.shows();
+        self.scene().follows_daytimes && !(shows.times.is_empty() && shows.over.is_empty())
+    }
+
+    /// Which of those that show edits are for.
+    pub fn edited_category(&self) -> Option<Category> {
+        let first = std::iter::once(self.times.editing);
+        let mut order = first.chain(Category::ALL).filter(|_| self.scene().follows_daytimes);
+        order.find(|c| self.times.picked(*c).is_some())
+    }
+
+    /// The part of a weather or an event for the time that shows, if it
+    /// sets the value there.
+    fn set_now(&self, name: &str, object: &Object, field: &str) -> Option<&str> {
+        let now = self.daytime()?;
+        let places = [&self.times.project, &self.scene().daytimes];
+        let sets = |place| find(place, name)?.part(Some(now)).filter(|c| c.sets(object, field));
+        places.into_iter().any(|p| sets(p).is_some()).then_some(now)
+    }
+
+    /// Where a change of a value goes: to what it comes from, if that is
+    /// over the one that is edited, as the change would not show there.
+    fn target(&self, object: &Object, field: &str) -> Option<Target> {
+        let edited = self.edited_category()?;
+        let of = |category| {
+            let name = self.times.picked(category)?;
+            let now = self.set_now(name, object, field).filter(|_| category != Category::Time);
+            let all = [&self.times.project, &self.scene().daytimes];
+            let set = now.is_some() || all.iter().any(|p| find(p, name).is_some_and(|c| c.sets(object, field)));
+            Some((name, now, set))
+        };
+        let over = Category::ALL.into_iter().rev().take_while(|c| *c > edited);
+        let (name, now) = match over.filter_map(of).find(|o| o.2) {
+            Some((name, now, _)) => (name, now),
+            None => {
+                let (name, now, _) = of(edited)?;
+                let only = self.times.only_now && edited != Category::Time;
+                (name, now.or(self.daytime().filter(|_| only)))
+            }
+        };
+        Some(Target {
+            name: name.to_owned(),
+            at: now.map(str::to_owned),
+        })
     }
 
     /// The value a row of Properties shows of an object, at any time.
@@ -803,28 +963,32 @@ impl Document {
         said.next().unwrap_or(made.visible)
     }
 
-    /// The rows of Properties whose values the time changes, and where.
+    /// The rows of Properties whose values what shows changes, and where.
     pub fn daytime_rows(&self, object: &Object) -> Vec<(&'static str, Set)> {
-        let (Some(name), Some(fields)) = (self.daytime(), fields_of(object)) else {
+        let Some(fields) = fields_of(object).filter(|_| self.is_changed()) else {
             return Vec::new();
         };
-        let has = |changes: Option<&Changes>, field: &str| {
-            changes
-                .and_then(|c| c.values(object))
-                .is_some_and(|v| v.contains_key(field))
+        let now = self.daytime();
+        let set = |field: &str| {
+            Category::ALL.into_iter().rev().find_map(|category| {
+                let name = self.times.picked(category)?;
+                let has = |place| {
+                    let changes: &Changes = find(place, name)?;
+                    let sets = changes.sets(object, field) || changes.part(now)?.sets(object, field);
+                    sets.then_some(())
+                };
+                let here = has(&self.scene().daytimes).map(|_| Set::Here);
+                here.or(has(&self.times.project).map(|_| Set::Everywhere))
+            })
         };
-        let (here, all) = (find(&self.scene().daytimes, name), find(&self.times.project, name));
         let mut rows = Vec::new();
         for (field, shown) in fields {
             if scene_keys::has_field(&self.scene().sequence, object, field) {
                 continue;
             }
-            let set = match (has(here, field), has(all, field)) {
-                (true, _) => Set::Here,
-                (_, true) => Set::Everywhere,
-                _ => continue,
-            };
-            rows.extend(shown.iter().map(|row| (*row, set)));
+            if let Some(set) = set(field) {
+                rows.extend(shown.iter().map(|row| (*row, set)));
+            }
         }
         rows
     }
@@ -833,7 +997,7 @@ impl Document {
     /// change goes to the time, all else to the scene.
     pub fn edit_shown(&mut self, before: &Object, mut edited: Object, held: bool) -> bool {
         let values = match self.scene().get(edited.id) {
-            Some(made) if self.daytime().is_some() => split(&self.scene().sequence, made, before, &mut edited),
+            Some(made) if self.is_changed() => split(&self.scene().sequence, made, before, &mut edited),
             _ => Table::new(),
         };
         if values.is_empty() {
@@ -888,24 +1052,29 @@ impl Document {
             doc.times.project.retain(|n, _| !same(n, name));
             doc.daytimes_mut().retain(|n, _| !same(n, name));
         });
-        self.times.chosen.take_if(|c| same(c, name));
+        for picked in Category::ALL {
+            self.times.pick_mut(picked).take_if(|c| same(c, name));
+        }
     }
 
     fn change_daytime(&mut self, object: &Object, values: Table) {
-        let Some(name) = self.daytime().map(str::to_owned) else {
-            return;
-        };
         // A light is one scene's.
         let here = self.times.here || matches!(object.content, Content::Light { .. });
-        if let Some(own) = entry(self.daytimes_mut(), &name).values_mut(object) {
+        for (field, value) in values {
+            let Some(Target { name, at }) = self.target(object, &field) else {
+                continue;
+            };
+            let own = entry(self.daytimes_mut(), &name).part_mut(at.as_deref());
+            let Some(own) = own.values_mut(object) else { continue };
             if here {
-                own.extend(values);
-            } else {
-                // This scene is one of all the scenes.
-                own.retain(|field, _| !values.contains_key(field));
-                if let Some(all) = entry(&mut self.times.project, &name).values_mut(object) {
-                    all.extend(values);
-                }
+                own.insert(field, value);
+                continue;
+            }
+            // This scene is one of all the scenes.
+            own.remove(&field);
+            let all = entry(&mut self.times.project, &name).part_mut(at.as_deref());
+            if let Some(all) = all.values_mut(object) {
+                all.insert(field, value);
             }
         }
         self.daytimes_mut().retain(|_, changes| {
@@ -913,6 +1082,13 @@ impl Document {
             *changes != Changes::default()
         });
     }
+}
+
+/// What a change goes to: a time, a weather or an event, and for the last
+/// two the time it is only for.
+struct Target {
+    name: String,
+    at: Option<String>,
 }
 
 pub fn find<'a>(times: &'a BTreeMap<String, Changes>, name: &str) -> Option<&'a Changes> {
@@ -925,22 +1101,45 @@ fn entry<'a>(times: &'a mut BTreeMap<String, Changes>, name: &str) -> &'a mut Ch
     times.entry(known.unwrap_or_else(|| name.to_owned())).or_default()
 }
 
-/// The layers of a time over a scene, the project's below the scene's own;
-/// none where the scene keeps its look all day.
-pub fn layers<'a>(project: &'a BTreeMap<String, Changes>, scene: &'a Scene, name: &str) -> Vec<&'a Changes> {
+/// What shows at once, by name.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Shows<'a> {
+    /// The time of day, and in a game one that the clock lacks over it.
+    pub times: Vec<&'a str>,
+    /// The weather, and the event over it.
+    pub over: Vec<&'a str>,
+}
+
+/// What changes a scene, the weakest first, with the name each is from: of
+/// each the project's below the scene's own, and those for all day below
+/// those for the time. None where the scene keeps its look all day.
+pub fn layers<'a>(
+    project: &'a BTreeMap<String, Changes>,
+    scene: &'a Scene,
+    shows: &Shows<'a>,
+) -> Vec<(&'a str, &'a Changes)> {
+    let mut layers = Vec::new();
     if !scene.follows_daytimes {
-        return Vec::new();
+        return layers;
     }
-    find(project, name)
-        .into_iter()
-        .chain(find(&scene.daytimes, name))
-        .collect()
+    let places = [project, &scene.daytimes];
+    for name in &shows.times {
+        layers.extend(places.iter().filter_map(|p| Some((*name, find(p, name)?))));
+    }
+    for name in &shows.over {
+        for changes in places.iter().filter_map(|p| find(p, name)) {
+            layers.push((*name, changes));
+            layers.extend(shows.times.iter().filter_map(|t| Some((*name, find(&changes.at, t)?))));
+        }
+    }
+    layers
 }
 
 /// A time of day as the studio lists it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Time {
     pub name: String,
+    pub category: Category,
     /// The minute it starts at, by the story's clock.
     pub start: Option<u32>,
     /// The light the clock gives it.
@@ -1019,8 +1218,19 @@ impl Daytimes {
         (!files.iter().any(|d| same(&d.name, near))).then_some(near)
     }
 
+    /// What a name is for. A file that does not say it is for a weather, if
+    /// the clock has times but not this one.
+    pub fn category(&self, doc: &Document, name: &str) -> Category {
+        let clock = &self.clock.times;
+        let said = find(&doc.times.project, name).and_then(|c| c.category);
+        said.unwrap_or(match clock.is_empty() || clock.iter().any(|t| same(&t.name, name)) {
+            true => Category::Time,
+            false => Category::Weather,
+        })
+    }
+
     /// Every time there is: the clock's in the order of the day, then those
-    /// only the story switches to.
+    /// only the story switches to, with the weathers and the events.
     pub fn times(&self, doc: &Document) -> Vec<Time> {
         let scene = doc.scene();
         let own = |name: &str| scene.daytimes.keys().any(|n| same(n, name));
@@ -1031,6 +1241,7 @@ impl Daytimes {
             .map(|t| Time {
                 own: own(&t.name),
                 name: t.name.clone(),
+                category: Category::Time,
                 start: t.start,
                 light: crate::story::map_time(t.light),
             })
@@ -1039,6 +1250,7 @@ impl Daytimes {
             if !times.iter().any(|t| same(&t.name, name)) {
                 times.push(Time {
                     name: name.clone(),
+                    category: self.category(doc, name),
                     start: None,
                     light: MapTime::Day,
                     own: own(name),
@@ -1051,18 +1263,21 @@ impl Daytimes {
     /// Brings the shown scene in line with the edited one and the chosen
     /// time. Gives what is wrong with the time's values, once each.
     pub fn follow(&mut self, doc: &Document) -> Vec<String> {
-        let Some(name) = doc.daytime() else {
+        if !doc.is_changed() {
             self.shown = None;
             return Vec::new();
-        };
+        }
         let (from, time) = (doc.scene(), doc.driven_at());
-        let layers: Vec<Changes> = doc.daytime_layers().into_iter().cloned().collect();
+        let named = doc.named_layers();
+        let layers: Vec<Changes> = named.iter().map(|l| l.1.clone()).collect();
         let mut wrong = Vec::new();
         let same = |s: &Shown| s.time == time && s.layers == layers && s.from == *from;
         if !self.shown.as_ref().is_some_and(same) {
             let mut scene = from.clone();
-            for layer in &layers {
-                layer.apply(&mut scene, &mut wrong);
+            for (name, layer) in named {
+                let mut why = Vec::new();
+                layer.apply(&mut scene, &mut why);
+                wrong.extend(why.into_iter().map(|w| format!("{name}: {w}")));
             }
             // What the Timeline moves, it moves at any time of day.
             if let Some(time) = time {
@@ -1076,7 +1291,7 @@ impl Daytimes {
             });
         }
         wrong.retain(|w| self.said.insert(w.clone()));
-        wrong.into_iter().map(|w| format!("{name}: {w}")).collect()
+        wrong
     }
 
     /// The background sound of the chosen time, while the scene plays.
@@ -1199,6 +1414,125 @@ mod tests {
         };
         change(light_intensity, sun);
         doc.edit_shown(&before, edited, held);
+    }
+
+    /// The scene at dusk, with a rain that is darker then, and a blackout.
+    fn in_the_rain() -> (Document, ObjectId) {
+        let (mut doc, map, _) = at_dusk();
+        let rain = "category = \"weather\"\n[map]\nlight_intensity = 0.5\n[at.Dusk.map]\nlight_intensity = 0.2";
+        doc.times.project.insert("Rain".into(), changes(rain));
+        doc.times.project.insert(
+            "Blackout".into(),
+            changes("category = \"event\"\n[map]\nlight_intensity = 0.0"),
+        );
+        doc.times.pick(Category::Weather, Some("rain".into()));
+        (doc, map)
+    }
+
+    fn intensity(object: &Object) -> f32 {
+        match object.content {
+            Content::Map { light_intensity, .. } => light_intensity,
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn an_event_goes_over_the_weather_and_that_over_the_time() {
+        let (mut doc, map) = in_the_rain();
+        let light = |doc: &Document| intensity(&doc.shown(map).unwrap());
+        assert_eq!(light(&doc), 0.2);
+        doc.times.chosen = Some("Dawn".into());
+        assert_eq!(light(&doc), 0.5);
+        doc.times.chosen = None;
+        assert_eq!(light(&doc), 0.5);
+        doc.times.pick(Category::Event, Some("Blackout".into()));
+        assert_eq!(light(&doc), 0.0);
+        doc.times.pick(Category::Event, None);
+        doc.times.pick(Category::Weather, None);
+        doc.times.chosen = Some("Dusk".into());
+        assert_eq!(light(&doc), 0.8);
+
+        // What the scene sets itself all day is over the project's at dusk.
+        doc.times.pick(Category::Weather, Some("Rain".into()));
+        let own = changes("[map]\nlight_intensity = 0.6");
+        doc.change_now(|scene| drop(scene.daytimes.insert("Rain".into(), own)));
+        assert_eq!(light(&doc), 0.6);
+        doc.change_now(|scene| scene.follows_daytimes = false);
+        assert_eq!((light(&doc), doc.edited_category()), (1.0, None));
+    }
+
+    #[test]
+    fn an_edit_goes_where_it_shows() {
+        let (mut doc, map) = in_the_rain();
+        doc.times.here = false;
+        let rain = |doc: &Document| {
+            let rain = &doc.times.project["Rain"];
+            let light = |c: &Changes| c.groups["map"].get("light_intensity").and_then(Value::as_float);
+            (light(rain), rain.at.get("Dusk").and_then(light))
+        };
+        let near = |(all, dusk): (Option<f64>, Option<f64>), want: (f64, f64)| {
+            (all.unwrap() - want.0).abs() < 1e-6 && (dusk.unwrap() - want.1).abs() < 1e-6
+        };
+        // The rain has a value for dusk, so one for all day would not show.
+        set_map(&mut doc, map, false, |light, _| *light = 0.3);
+        assert!(near(rain(&doc), (0.5, 0.3)));
+        doc.times.chosen = Some("Dawn".into());
+        set_map(&mut doc, map, false, |light, _| *light = 0.4);
+        assert!(near(rain(&doc), (0.4, 0.3)));
+        doc.times.only_now = true;
+        set_map(&mut doc, map, false, |_, sun| *sun = Some([10.0, 20.0]));
+        assert!(doc.times.project["Rain"].at["Dawn"].groups["map"].contains_key("sun"));
+
+        // An event over the edited weather has the value.
+        doc.times.pick(Category::Event, Some("Blackout".into()));
+        doc.times.editing = Category::Weather;
+        set_map(&mut doc, map, false, |light, _| *light = 0.1);
+        assert_eq!(intensity(&doc.shown(map).unwrap()), 0.1);
+        assert!(near(rain(&doc), (0.4, 0.3)));
+        let rows = doc.daytime_rows(doc.scene().get(map).unwrap());
+        assert!(rows.contains(&("Light intensity", Set::Everywhere)));
+
+        // Without an event the last pick is edited, else what there is.
+        doc.times.pick(Category::Event, None);
+        assert_eq!(doc.edited_category(), Some(Category::Weather));
+        doc.times.pick(Category::Weather, None);
+        assert_eq!(doc.edited_category(), Some(Category::Time));
+    }
+
+    #[test]
+    fn a_time_keeps_its_values_in_the_weathers_under_a_new_name() {
+        let (mut doc, _) = in_the_rain();
+        doc.times.rename("dusk", "Sunset");
+        assert!(doc.times.project["Rain"].at.contains_key("Sunset"));
+        assert_eq!(doc.times.chosen.as_deref(), Some("Sunset"));
+        doc.times.rename("Rain", "Shower");
+        assert_eq!(doc.times.weather.as_deref(), Some("Shower"));
+
+        let rain = &doc.times.project["Shower"];
+        let text = toml::to_string_pretty(rain).unwrap();
+        assert_eq!(changes(&text), *rain);
+        assert!(!toml::to_string_pretty(&changes("[map]\nsun = [1.0, 2.0]"))
+            .unwrap()
+            .contains("category"));
+        doc.delete_daytime("shower");
+        assert_eq!(doc.times.weather, None);
+    }
+
+    #[test]
+    fn a_file_without_a_category_and_an_hour_is_a_weather() {
+        let (doc, _) = in_the_rain();
+        let mut times = Daytimes::default();
+        assert_eq!(times.category(&doc, "Dusk"), Category::Time);
+        times.clock.times = vec![rk_script::ClockTime {
+            name: "Dawn".into(),
+            start: Some(300),
+            light: rk_script::stage::MapTime::Day,
+        }];
+        let of = |name: &str| times.category(&doc, name);
+        assert_eq!(
+            ["dawn", "Dusk", "Rain", "Blackout"].map(of),
+            [Category::Time, Category::Weather, Category::Weather, Category::Event]
+        );
     }
 
     #[test]
@@ -1336,6 +1670,7 @@ mod tests {
         let mut doc = Document::new(scene);
         let times = ["Dusk", "Night"].map(|name| Time {
             name: name.to_owned(),
+            category: Category::Time,
             start: None,
             light: MapTime::Day,
             own: false,
@@ -1599,7 +1934,12 @@ mod tests {
             .daytimes
             .insert("Red: Moon".into(), changes("[bloom]\nintensity = 3"));
         let at = |scene: &Scene, name: &str| {
-            let (mut now, layers) = (scene.clone(), layers(&project, scene, name));
+            let shows = Shows {
+                times: vec![name],
+                ..Default::default()
+            };
+            let layers: Vec<_> = layers(&project, scene, &shows).into_iter().map(|l| l.1).collect();
+            let mut now = scene.clone();
             layers.iter().for_each(|l| drop(l.apply(&mut now, &mut Vec::new())));
             (bloom(&now), Sound::of(&layers))
         };

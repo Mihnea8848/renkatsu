@@ -35,6 +35,9 @@ pub struct Stage {
     /// A time that the clock lacks, such as a storm, which the story put
     /// over that one.
     pub daytime_over: Option<String>,
+    /// The project's weather and event that the story shows, by name.
+    pub weather: Option<String>,
+    pub event: Option<String>,
     pub timeline: Option<TimelinePlay>,
     pub sound: crate::sound::Sounds,
     /// None while there are none and the 3D view shows as it is.

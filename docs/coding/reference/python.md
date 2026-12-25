@@ -723,6 +723,28 @@ Shows a time of day of the project until it is given back to the clock.
 - `time`: Its name, or None for the clock's.
 - `over`: Seconds the change takes.
 
+### `renkatsu.weather`
+
+```text
+renkatsu.weather(name, over=None)
+```
+
+Shows a weather of the project over the time of day until it ends.
+
+- `name`: Its name, or None to end the one that shows.
+- `over`: Seconds the change takes.
+
+### `renkatsu.event`
+
+```text
+renkatsu.event(name, over=None)
+```
+
+Shows an event of the project over the time of day and the weather until it ends.
+
+- `name`: Its name, or None to end the one that shows.
+- `over`: Seconds the change takes.
+
 ### `renkatsu.where`
 
 ```text

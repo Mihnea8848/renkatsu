@@ -87,8 +87,9 @@ pub struct Game {
     waiting: Option<Waiting>,
     screens: Screens,
     transitions: Transitions,
-    /// The time of day that shows, and one the story put over it.
-    daytime: (Option<Daytime>, Option<String>),
+    /// The time of day that shows, and what is over it: a time the clock
+    /// lacks, a weather and an event.
+    daytime: (Option<Daytime>, [Option<String>; 3]),
     /// The picture passes into that of another light, not by a transition
     /// of the story.
     relights: bool,
@@ -1067,7 +1068,8 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 let none = BTreeSet::new();
                 let actors = if ui.main_menu { &none } else { &game.actors };
                 let shown = game.view.apply(st, &stage, actors, &commands);
-                let daytime = (stage.daytime.clone(), stage.daytime_over.clone());
+                let over = [&stage.daytime_over, &stage.weather, &stage.event].map(Clone::clone);
+                let daytime = (stage.daytime.clone(), over);
                 let usual = f64::from(st.project.file.game.daytime_fade);
                 let moved = std::mem::replace(&mut game.daytime, daytime.clone()) != daytime;
                 let over = match shown.changed || game.waiting.is_none() {

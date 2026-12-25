@@ -238,6 +238,7 @@ mod tests {
     fn time(name: &str, start: Option<u32>) -> Time {
         Time {
             name: name.to_owned(),
+            category: Default::default(),
             start,
             light: MapTime::Day,
             own: false,

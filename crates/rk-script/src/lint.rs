@@ -41,6 +41,9 @@ pub struct ProjectNames {
     /// Those that the project or a scene has changes for, the clock's or
     /// not: `daytime` takes both.
     pub daytimes: BTreeSet<String>,
+    /// What `weather` and `event` take.
+    pub weathers: BTreeSet<String>,
+    pub events: BTreeSet<String>,
     pub days: BTreeSet<String>,
     /// The characters' files, as `card` takes them.
     pub cards: BTreeSet<String>,
@@ -629,6 +632,8 @@ pub(crate) fn check(u: &UserStatement, actors: &Actors, media: &Media<'_>) -> Ve
                 want("time", "time of day", &times.union(&names.daytimes).cloned().collect());
             }
         }
+        "weather" => want("weather", "weather", &names.weathers),
+        "event" => want("event", "event", &names.events),
         "door" => want("door", "door", &names.doors),
         "prop" => want("prop", "prop", &names.props),
         "pose" => want("pose", "pose", &names.poses),

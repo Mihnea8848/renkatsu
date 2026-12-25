@@ -82,7 +82,9 @@ is said: `r shy "Do I look all right?"`.
 | `prop "Vase" hide` | Shows, hides or moves an item or a piece of the map |
 | `prop "Vase" move spot("Table") over 1.0` | Moves it to a place of the scene |
 | `map time evening` | Changes the light of the map |
-| `daytime "Storm" over 2.0` | Shows a [time of day](../times-of-day.md) until `daytime off` |
+| `daytime "Dusk" over 2.0` | Shows a [time of day](../times-of-day.md) until `daytime off` |
+| `weather "Rain" over 2.0` | Shows a weather over the time of day until `weather off` |
+| `event "Blackout"` | Shows an event over both until `event off` |
 
 ## Things to click
 
@@ -315,8 +317,10 @@ work out what to do. They take the same values:
 | `door "Hall door" open` | `renkatsu.door("Hall door").open()` |
 | `prop "Vase" hide` | `renkatsu.prop("Vase").hide()` |
 | `map time evening` | `renkatsu.map_time("evening")` |
-| `daytime "Storm" over 2.0` | `renkatsu.daytime("Storm", over=2.0)` |
+| `daytime "Dusk" over 2.0` | `renkatsu.daytime("Dusk", over=2.0)` |
 | `daytime off` | `renkatsu.daytime(None)` |
+| `weather "Rain" over 2.0` | `renkatsu.weather("Rain", over=2.0)` |
+| `event off` | `renkatsu.event(None)` |
 | `timeline play "enter" wait` | `renkatsu.timeline.play("enter", wait=True)` |
 | `clock advance 2` | `renkatsu.clock.advance(2)` |
 | `clock advance 45 minutes` | `renkatsu.clock.advance(minutes=45)` |

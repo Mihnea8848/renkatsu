@@ -84,22 +84,27 @@ shows only when the story asks for it.
 
 The clock changes the time by itself, with `clock advance` and the other
 statements of [the clock](coding/scenes.md#the-clock). `daytime` shows a time
-whatever the clock says:
+whatever the clock says, and `weather` and `event` put something over it:
 
 ```renpy
 label storm:
     "The wind picks up."
-    daytime "Storm" over 3.0
+    weather "Rain" over 3.0
     "Rain hammers on the roof."
-    daytime off over 2.0
+    event "Blackout" over 0.2
+    "All the lights go out."
+    event off
+    weather off over 2.0
     "Then it is over."
 ```
 
-- A time that the clock lacks, such as this storm, goes over the one the
-  clock is at and changes only what it sets.
-- A time that the clock has takes the place of the one it is at.
-- It lasts until `daytime off`, also when another scene opens or the clock
+- One time, one weather and one event show together. Where they change the
+  same value, the event counts before the weather, and the weather before the
+  time of day.
+- Each lasts until its `off`, also when another scene opens or the clock
   moves. The clock itself goes on as before.
+- A time that the clock has takes the place of the one it is at. A time that
+  the clock lacks goes over it and changes only what it sets.
 - `over` gives one change its own length. Without it Fade counts.
 - `light`, `map time` and the other statements still go over all of it.
 
@@ -107,8 +112,8 @@ Light and sound change at once, without a fade, when the player goes back,
 loads a save or skips, and when transitions are switched off in the game's
 settings.
 
-The Story panel suggests the times after `daytime` and marks one that the
-project does not have. F2 on a name gives it another everywhere.
+The Story panel suggests the names after `daytime`, `weather` and `event` and
+marks one that the project does not have. F2 on a name gives it another everywhere.
 
 ## Good to know
 

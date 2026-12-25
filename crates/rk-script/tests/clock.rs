@@ -557,6 +557,55 @@ fn a_story_chooses_the_time_of_day() {
 }
 
 #[test]
+fn a_story_puts_a_weather_and_an_event_over_the_time() {
+    let story = format!(
+        r#"{CLOCK}label start:
+    scene yard
+    weather "Rain" over 3.0
+    "One."
+    event "Blackout"
+    clock set "Evening"
+    scene yard
+    "Two."
+    weather "Snow"
+    event off over 1.0
+    "Three."
+    $ renkatsu.weather(None)
+    $ renkatsu.event("Festival", over=0.5)
+    "Four."
+"#
+    );
+    let played = play("weather", &story, &[]);
+    assert_eq!(played.failure, None);
+    let shown = played.stages.iter().map(|s| (s.weather.as_deref(), s.event.as_deref()));
+    assert_eq!(
+        shown.collect::<Vec<_>>(),
+        [
+            (Some("Rain"), None),
+            (Some("Rain"), Some("Blackout")),
+            (Some("Snow"), None),
+            (None, Some("Festival")),
+        ]
+    );
+    let times = played.stages.iter().map(|s| s.daytime.as_ref().unwrap().name.as_str());
+    assert_eq!(times.collect::<Vec<_>>(), ["Morning", "Evening", "Evening", "Evening"]);
+    let wrong = fails("weather-wrong", "label start:\n    weather 3\n    \"No.\"\n");
+    assert_eq!(wrong, "TypeError: a weather is given by its name, not 3.");
+}
+
+#[test]
+fn weather_and_event_stay_free_as_variables() {
+    let story = r#"default weather = "fine"
+default event = 1
+label start:
+    $ weather = "wet"
+    "It is [weather], [event]."
+"#;
+    let played = play("weather-names", story, &[]);
+    assert_eq!((played.failure, played.lines), (None, vec!["It is wet, 1.".to_owned()]));
+}
+
+#[test]
 fn saves_and_rollback_bring_the_time_of_day_back() {
     let story = format!("{CLOCK}label start:\n    \"Calm.\"\n    daytime \"Storm\"\n    \"Rain.\"\n    \"More.\"\n");
     let back = play("daytime-back", &story, &[Reply::Continue, Reply::Rollback]);

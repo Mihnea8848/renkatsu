@@ -957,16 +957,54 @@ daytime "Time" [over seconds]
 daytime off [over seconds]
 ```
 
-Shows a time of day of the project, whatever the clock says, until daytime off. A time of the clock takes the place of the one it is at. One that the clock lacks, such as a storm, is put over it and changes only what it sets. The clock itself does not move, a new scene keeps the time, and scenes that keep their look all day do not change.
+Shows a time of day of the project, whatever the clock says, until daytime off. A time of the clock takes the place of the one it is at. One that the clock lacks, such as an eclipse, is put over it and changes only what it sets. The clock itself does not move, a new scene keeps the time, and scenes that keep their look all day do not change.
 
 - `off`: Gives the time back to the clock.
 - `over`: Seconds the change takes. Without it, those of Fade in the project's settings for Times of Day.
 
 ```renpy
 label start:
-    daytime "Storm" over 3.0
-    "Rain hammers on the roof."
+    daytime "Dusk" over 3.0
+    "The sun goes down in a moment."
     daytime off
+```
+
+## `weather`
+
+```text
+weather "Name" [over seconds]
+weather off [over seconds]
+```
+
+Shows a weather of the project over the time of day, until weather off or another one. The clock goes on below it, and what the weather leaves alone stays as the time has it. A new scene keeps the weather, and scenes that keep their look all day do not change.
+
+- `off`: Ends the weather.
+- `over`: Seconds the change takes. Without it, those of Fade in the project's settings for Times of Day.
+
+```renpy
+label start:
+    weather "Rain" over 3.0
+    "Rain hammers on the roof."
+    weather off
+```
+
+## `event`
+
+```text
+event "Name" [over seconds]
+event off [over seconds]
+```
+
+Shows an event of the project, such as a blackout, over the time of day and the weather, until event off or another one. What the event leaves alone stays as they have it.
+
+- `off`: Ends the event.
+- `over`: Seconds the change takes. Without it, those of Fade in the project's settings for Times of Day.
+
+```renpy
+label start:
+    event "Blackout" over 0.2
+    "All the lights go out."
+    event off
 ```
 
 ## `clock hours`

@@ -17,7 +17,7 @@ use rk_script::stage::{Clothing, OnStage, Stage};
 use rk_script::ProjectNames;
 
 use crate::content;
-use crate::daytimes::{same, Changes, Sound};
+use crate::daytimes::{same, Category, Changes, Shows, Sound};
 use crate::project::{Project, STORY};
 use crate::scene::{Content, FlagKind, MapTime, ObjectId, Scene};
 use crate::state::{Playback, State};
@@ -106,11 +106,18 @@ pub fn project_names(project: &Project) -> ProjectNames {
     folders.extend(content::folders(project, characters));
     let cards = folders.iter().flat_map(|f| content::files(project, f));
     names.cards = cards.filter(|f| f.to_lowercase().ends_with(".png")).collect();
-    names.daytimes.extend(
-        crate::daytimes::files(project)
-            .iter()
-            .map(|p| p.file_stem().unwrap_or_default().to_string_lossy().into_owned()),
-    );
+    for path in crate::daytimes::files(project) {
+        let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let category = crate::daytimes::read(&path).ok().and_then(|c| c.category);
+        if matches!(category, Some(Category::Weather) | None) {
+            names.weathers.insert(name.clone());
+        }
+        match category {
+            Some(Category::Weather) => {}
+            Some(Category::Event) => drop(names.events.insert(name)),
+            _ => drop(names.daytimes.insert(name)),
+        }
+    }
     names.poses = crate::poses::scan(project).iter().map(|rel| stem(rel)).collect();
     names.animations = crate::animations::scan(project).into_iter().map(|a| a.name).collect();
     // Pictures and sounds, by the names the story finds them under.
@@ -554,27 +561,38 @@ impl StoryView {
         Some((at.to_array(), o.transform.rotation))
     }
 
-    /// Puts the time of day on the scene, and over it the one that only the
-    /// story has.
+    /// Puts the time of day on the scene, and over it the weather and the
+    /// event.
     fn daytime(&mut self, st: &mut State, stage: &Stage, warnings: &mut Vec<String>) {
         let scene = st.doc.scene();
         if !scene.follows_daytimes {
             return;
         }
-        let names = stage.daytime.iter().map(|t| &t.name).chain(&stage.daytime_over);
-        let layers: Vec<(&String, &Changes)> = names
-            .flat_map(|name| {
-                crate::daytimes::layers(&st.doc.times.project, scene, name)
-                    .into_iter()
-                    .map(move |l| (name, l))
-            })
-            .collect();
+        let shows = Shows {
+            times: stage
+                .daytime
+                .iter()
+                .map(|t| t.name.as_str())
+                .chain(stage.daytime_over.as_deref())
+                .collect(),
+            over: [&stage.weather, &stage.event]
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .collect(),
+        };
+        let layers = crate::daytimes::layers(&st.doc.times.project, scene, &shows);
         self.background = Sound::of(&layers.iter().map(|l| l.1).collect::<Vec<_>>());
-        let over = stage
-            .daytime_over
-            .as_ref()
-            .filter(|name| !layers.iter().any(|l| l.0 == *name));
-        let layers: Vec<(String, Changes)> = layers.into_iter().map(|(n, l)| (n.clone(), l.clone())).collect();
+        let said = [
+            ("time of day", &stage.daytime_over),
+            ("weather", &stage.weather),
+            ("event", &stage.event),
+        ];
+        let said = said
+            .into_iter()
+            .filter_map(|(kind, name)| Some((kind, name.as_deref()?)));
+        let unknown: Vec<_> = said.filter(|(_, n)| !layers.iter().any(|l| l.0 == *n)).collect();
+        let layers: Vec<(String, Changes)> = layers.into_iter().map(|(n, l)| (n.to_owned(), l.clone())).collect();
         st.doc.change_now(|scene| {
             if let Some(time) = &stage.daytime {
                 set_map_time(scene, map_time(time.light));
@@ -585,11 +603,11 @@ impl StoryView {
                 warnings.extend(wrong.into_iter().map(|w| format!("{name}: {w}")));
             }
         });
-        // Another scene may have changes for it.
-        if let Some(name) = over {
+        for (kind, name) in unknown {
+            // Another scene may have changes for it, or its file none.
             let all = self.daytimes.get_or_insert_with(|| scenes_daytimes(&st.project));
             if !all.iter().any(|t| same(t, name)) {
-                warnings.push(format!("The project has no time of day named '{name}'."));
+                warnings.push(format!("The project has no {kind} named '{name}'."));
             }
         }
     }
@@ -795,7 +813,7 @@ pub fn fade(commands: &[rk_script::Command], moved: bool, usual: f64) -> Option<
         };
         let over = values["over"].as_f64();
         match name.as_str() {
-            "clock" | "daytime" if moved => Some(over.unwrap_or(usual)),
+            "clock" | "daytime" | "weather" | "event" if moved => Some(over.unwrap_or(usual)),
             "light" => over.filter(|seconds| *seconds > 0.0),
             _ => None,
         }
@@ -1243,6 +1261,49 @@ mod tests {
         let shown = view.apply(&mut st, &at(Some("Storm")), &none, &[]);
         assert_eq!((shown.warnings.len(), &view.background), (0, &None));
         assert!(!st.doc.scene().objects().iter().any(|o| o.name == "Fog"));
+    }
+
+    #[test]
+    fn weather_and_event_go_over_the_time_in_a_game() {
+        use rk_script::stage::{Daytime, MapTime as Said};
+        let (mut st, ..) = studio();
+        let map = st.doc.add("Yard", Content::map("Maps/Yard.rkmap".into(), MapTime::Day));
+        st.saved = st.doc.scene().clone();
+        for (name, text) in [
+            ("Night", "[map]\nlight_intensity = 0.25\n[sound]\nbackground = \"Sounds/owl.ogg\""),
+            (
+                "Rain",
+                "[map]\nlight_intensity = 0.5\n[sound]\nbackground = \"Sounds/rain.ogg\"\n[at.Night.map]\nlight_intensity = 0.1",
+            ),
+            ("Blackout", "[map]\nlight_intensity = 0.0"),
+        ] {
+            st.doc.times.project.insert(name.into(), toml::from_str(text).unwrap());
+        }
+        let (mut view, none) = (StoryView::default(), BTreeSet::new());
+        let mut look = |time: &str, weather: Option<&str>, event: Option<&str>| {
+            let stage = Stage {
+                daytime: Some(Daytime {
+                    name: time.into(),
+                    light: Said::Night,
+                }),
+                weather: weather.map(str::to_owned),
+                event: event.map(str::to_owned),
+                ..Default::default()
+            };
+            let shown = view.apply(&mut st, &stage, &none, &[]);
+            let Content::Map { light_intensity, .. } = st.doc.scene().get(map).unwrap().content else {
+                panic!()
+            };
+            let sound = view.background.clone().map(|b| b.0).unwrap_or_default();
+            (light_intensity, sound, shown.warnings)
+        };
+        let (owl, rain) = ("Sounds/owl.ogg".to_owned(), "Sounds/rain.ogg".to_owned());
+        assert_eq!(look("Night", None, None), (0.25, owl.clone(), vec![]));
+        assert_eq!(look("Night", Some("rain"), None), (0.1, rain.clone(), vec![]));
+        assert_eq!(look("Dawn", Some("Rain"), None), (0.5, rain.clone(), vec![]));
+        assert_eq!(look("Night", Some("Rain"), Some("Blackout")), (0.0, rain, vec![]));
+        let wrong = vec!["The project has no event named 'Blakout'.".to_owned()];
+        assert_eq!(look("Night", None, Some("Blakout")), (0.25, owl, wrong));
     }
 
     #[test]
