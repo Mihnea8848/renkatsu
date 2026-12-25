@@ -1373,6 +1373,9 @@ impl Actor {
         }
         if states != self.clothes {
             self.chara.set_clothes(&states);
+            for (node, local) in self.chara.pushup.iter().flat_map(|p| p.placed()) {
+                self.rest[node] = local;
+            }
             self.clothes = states;
             again = true;
         }

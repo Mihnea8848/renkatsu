@@ -194,6 +194,8 @@ pub struct Character {
     helpers_set: bool,
     /// The mouth's sliders put on their defaults for some mouths.
     pub mouth_mask: Option<shape::MouthMask>,
+    /// The bust under a top or bra that shapes it.
+    pub pushup: Option<crate::pushup::Worn>,
     pub look_patterns: [i32; 2],
     /// The hand patterns loaded for the layer, left then right; one is
     /// played while the layer asks for its pattern.
@@ -2641,6 +2643,7 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
     }
     let hair_settings = crate::hair_accessories::for_outfit(&card.ext, outfit);
     // Bust size, softness and weight in effect; Pushup may replace them.
+    let mut pushup = None;
     let mut bust = crate::pushup::BodyData::from_body(
         &card.body.shape_value_body,
         card.body.bust_softness,
@@ -2849,15 +2852,19 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
             b.hide_under_top(&body, &top_items, &top_insts, bra.as_ref());
 
             // Pushup: the bust of a worn top or bra replaces the card's.
-            let base = bust;
-            let pushed = crate::pushup::for_outfit(&card.ext, outfit, &base)
-                .and_then(|o| crate::pushup::bust(&base, &o, kinds.top_kind(), kinds.bra_kind()));
-            if let (Some(pushed), Some(set)) = (pushed, body_set.as_mut()) {
-                for (i, v) in pushed.shapes().into_iter().enumerate() {
-                    set.set(crate::pushup::SHAPE_FIRST + i, v);
+            let settings = crate::pushup::for_outfit(&card.ext, outfit, &bust);
+            if let (Some(settings), Some(set)) = (settings, body_set.as_mut()) {
+                let place = |bust: &crate::pushup::BodyData| {
+                    for (i, v) in bust.shapes().into_iter().enumerate() {
+                        set.set(crate::pushup::SHAPE_FIRST + i, v);
+                    }
+                    set.apply_named(&mut b.scene, &body_bones, &body_rules, corrections.as_deref());
+                    body_bones.values().map(|&n| (n, b.scene.nodes[n].local)).collect()
+                };
+                pushup = crate::pushup::Worn::new(&bust, &settings, [kinds.top_kind(), kinds.bra_kind()], place);
+                if let Some(worn) = &pushup {
+                    bust = *worn.bust();
                 }
-                set.apply_named(&mut b.scene, &body_bones, &body_rules, corrections.as_deref());
-                bust = pushed;
             }
         }
 
@@ -3075,6 +3082,10 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
         }
     }
 
+    if let Some(worn) = &mut pushup {
+        worn.finish(&b.scene);
+    }
+
     // Physics runs on the finished skeleton, as the game's does once a
     // character is loaded.
     let bone_edits = crate::dynamic_bone_editor::for_outfit(&card.ext, outfit);
@@ -3147,6 +3158,7 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
         gaze,
         neck,
         mouth_mask: b.mouth_mask.take(),
+        pushup,
         look_patterns,
         ik_rig,
         hands: [None, None],
@@ -3207,6 +3219,7 @@ impl Character {
             helpers_set: false,
             neck: None,
             mouth_mask: None,
+            pushup: None,
             look_patterns: [0, 0],
             hands: [None, None],
             face: None,
@@ -3230,8 +3243,19 @@ impl Character {
     /// The physics of a piece that comes off stops and its bones go back
     /// to rest, as Unity's `OnDisable` does when the game hides it.
     pub fn set_clothes(&mut self, states: &crate::clothes_state::States) {
+        use crate::clothes_state::{BRA, ON, TOP};
         self.clothes.apply(&mut self.scene, states);
         self.physics.follow_objects(&mut self.scene);
+        if let Some(worn) = &mut self.pushup {
+            if worn.wear(states[TOP] == ON, states[BRA] == ON) {
+                for (node, local) in worn.placed() {
+                    self.scene.nodes[node].local = local;
+                }
+                let bust = worn.bust();
+                self.physics
+                    .setup_bust(&mut self.scene, bust.softness, bust.weight, bust.size);
+            }
+        }
         if let Some(heels) = &self.heels {
             heels.reset(&mut self.scene);
         }

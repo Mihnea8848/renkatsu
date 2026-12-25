@@ -74,6 +74,10 @@ AiComi's animations for several characters have their sound effects, each heard 
 
 Posing with IK works on AiComi characters too.
 
+### Clothes that shape the chest
+
+A top or bra that lifts the chest with the Pushup plugin now does so only while it is fully on. Taken off, the chest goes back to its own shape at once.
+
 ### Names in Properties
 
 Double-click the name at the top of Properties to rename the selected object, of any type, as in the Outliner.
