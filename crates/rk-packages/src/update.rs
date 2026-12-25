@@ -6,6 +6,7 @@
 
 use crate::manifest::version_key;
 use anyhow::{Context, Result};
+use std::collections::BTreeSet;
 
 /// A release of Renkatsu.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,6 +171,22 @@ pub fn install(release: &Release, task: &crate::Task) -> Result<std::path::PathB
     install_into(release, task, dir)
 }
 
+/// Lists what the installer and updates put into the program folder, so
+/// that removing Renkatsu leaves everything else there alone.
+pub const RECORD: &str = "installed.txt";
+
+/// The files and folders in `dir` that are Renkatsu's, when the installer
+/// put it there.
+pub fn recorded(dir: &std::path::Path) -> Option<BTreeSet<String>> {
+    let text = std::fs::read_to_string(dir.join(RECORD)).ok()?;
+    Some(text.lines().map(str::to_owned).collect())
+}
+
+pub fn record(dir: &std::path::Path, names: &BTreeSet<String>) -> Result<()> {
+    let text: String = names.iter().map(|n| format!("{n}\n")).collect();
+    std::fs::write(dir.join(RECORD), text).with_context(|| format!("writing the list of files in {}", dir.display()))
+}
+
 /// Downloads a release and writes its files into `dir`. Gives the program.
 pub fn install_into(release: &Release, task: &crate::Task, dir: &std::path::Path) -> Result<std::path::PathBuf> {
     let url = format!("{}/tags/v{}", RELEASE_BASE, release.version);
@@ -194,6 +211,10 @@ pub fn install_into(release: &Release, task: &crate::Task, dir: &std::path::Path
     for file in &files {
         crate::payload::write(dir, file)?;
         task.add(1)?;
+    }
+    if let Some(mut list) = recorded(dir) {
+        list.extend(files.iter().filter_map(|f| Some(f.path.split('/').next()?.to_owned())));
+        record(dir, &list)?;
     }
     let _ = std::fs::remove_file(&download);
     if let Some(list) = files.iter().find(|f| f.path == BUILTIN_LIST) {
