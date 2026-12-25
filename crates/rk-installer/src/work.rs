@@ -8,7 +8,7 @@ use crate::install::{self, Staged};
 use crate::system::{Shortcuts, System};
 use anyhow::{Context, Result};
 use rk_packages::{payload, update, Known, Stage, Store, Task};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -23,8 +23,9 @@ pub struct Carried {
 }
 
 impl Carried {
-    pub fn own() -> Result<Carried> {
-        let mut archive = payload::own()?;
+    /// What the setup `program` carries.
+    pub fn of(program: &Path) -> Result<Carried> {
+        let mut archive = payload::open(program)?;
         let mut carried = Carried::default();
         for i in 0..archive.len() {
             let entry = archive.by_index(i)?;
@@ -63,6 +64,9 @@ fn unpacked(archive: &str, packed: u64) -> u64 {
 }
 
 pub struct Plan {
+    pub system: System,
+    /// The setup program, with the files it carries.
+    pub from: PathBuf,
     pub app: PathBuf,
     pub starter: Vec<Known>,
     pub shortcuts: Shortcuts,
@@ -239,13 +243,13 @@ impl Job {
 /// Until the new folder is moved to its place, whatever ends this leaves
 /// the system as it was.
 fn run(plan: &Plan, carried: &Carried, task: &Task, next: &dyn Fn()) -> Result<Vec<String>> {
-    let system = System::user().context("the home folder is not known")?;
+    let system = &plan.system;
     let before = system.existing();
     let staged = Staged::begin(&plan.app)?;
     let mut warnings = Vec::new();
 
     let packed = |path: &str| path.starts_with(CONTENT) && path.ends_with(rk_packages::EXTENSION);
-    let mut archive = payload::own()?;
+    let mut archive = payload::open(&plan.from)?;
     task.begin(Stage::Installing, carried.programs);
     payload::extract(&mut archive, staged.folder(), |path| !packed(path), task)?;
     next();
@@ -345,5 +349,81 @@ mod tests {
         assert_eq!(carried.content(), builtin.iter().map(|k| k.installed_size).sum::<u64>());
         assert!(carried.needs(starter.iter()) > carried.content());
         assert_eq!(short_name(&starter[0]), "Characters & Clothing");
+    }
+
+    /// A setup that carries `files` and a system to install it on.
+    #[cfg(target_os = "linux")]
+    fn plan(root: &Path, files: &[(&str, &[u8])]) -> Plan {
+        use std::io::Write;
+        let (program, archive) = (root.join("program"), root.join("payload.zip"));
+        std::fs::write(&program, "program").unwrap();
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+        for (name, bytes) in files {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+        let from = root.join("setup");
+        payload::attach(&program, &archive, &from).unwrap();
+        let system = System::under(root, &root.join("data"), &root.join("Desktop"));
+        Plan {
+            app: system.default_folder(),
+            system,
+            from,
+            starter: Vec::new(),
+            shortcuts: Shortcuts {
+                menu: true,
+                desktop: false,
+            },
+            choices: None,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn finish(plan: Plan, cancel: bool) -> Outcome {
+        let carried = Carried::of(&plan.from).unwrap();
+        let job = Job::start(plan, carried, || {});
+        if cancel {
+            job.cancel();
+        }
+        loop {
+            if let Some(outcome) = job.outcome() {
+                return outcome;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_setup_installs_updates_and_leaves_no_halves() {
+        let root = install::tests::scratch("work");
+        let app = root.join("data/renkatsu/app");
+        let read = || std::fs::read_to_string(app.join("renkatsu")).unwrap();
+        let big = vec![7; 64 << 20];
+
+        assert_eq!(
+            finish(plan(&root, &[("big", &big), ("renkatsu", b"1")]), true),
+            Outcome::Cancelled
+        );
+        assert!(!app.exists() && !root.join(".local").exists());
+
+        assert_eq!(
+            finish(plan(&root, &[("renkatsu", b"1")]), false),
+            Outcome::Done(Vec::new())
+        );
+        assert_eq!(read(), "1");
+        assert!(root.join("data/applications/renkatsu.desktop").is_file());
+
+        let broken: [(&str, &[u8]); 2] = [("renkatsu", b"2"), ("content/koikatsu.rkpkg", b"cut short")];
+        assert!(matches!(finish(plan(&root, &broken), false), Outcome::Failed(_)));
+        assert_eq!(read(), "1", "the installed version still works");
+
+        let mut moved = plan(&root, &[("renkatsu", b"3")]);
+        moved.app = root.join("elsewhere");
+        assert_eq!(finish(moved, false), Outcome::Done(Vec::new()));
+        assert!(!app.exists(), "the version in the old folder is gone");
+        assert!(root.join("elsewhere/renkatsu").is_file());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

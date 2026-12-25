@@ -43,7 +43,7 @@ impl System {
         Some(System::under(&home, &data, &desktop))
     }
 
-    fn under(home: &Path, data: &Path, desktop: &Path) -> System {
+    pub fn under(home: &Path, data: &Path, desktop: &Path) -> System {
         System {
             app: data.join("renkatsu/app"),
             bin: home.join(".local/bin"),

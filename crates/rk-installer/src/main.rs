@@ -92,6 +92,8 @@ fn silent(options: &[&str]) -> Result<()> {
             },
         },
         app: existing.unwrap_or_else(|| system.default_folder()),
+        system,
+        from: std::env::current_exe()?,
         starter: Vec::new(),
         choices: None,
     };
@@ -109,7 +111,8 @@ fn silent(options: &[&str]) -> Result<()> {
         }
     }
     let app = plan.app.clone();
-    let job = Job::start(plan, Carried::own()?, || {});
+    let carried = Carried::of(&plan.from)?;
+    let job = Job::start(plan, carried, || {});
     let mut said = String::new();
     loop {
         let progress = job.progress();

@@ -53,6 +53,8 @@ pub struct After {
 }
 
 pub struct Setup {
+    /// This program, which carries the files.
+    program: PathBuf,
     pub art: Art,
     pub news: News,
     pub offered: Offered,
@@ -117,7 +119,7 @@ impl Setup {
         setup.shortcuts = shortcuts;
         setup.starter = starter;
         setup.choices = Choices::load();
-        setup.carried = Carried::own().unwrap_or_default();
+        setup.carried = Carried::of(&setup.program).unwrap_or_default();
         setup
     }
 
@@ -128,6 +130,7 @@ impl Setup {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         Setup {
+            program: std::env::current_exe().unwrap_or_default(),
             art: Art::load(ctx),
             news: News::load(ctx, now),
             offered,
@@ -242,7 +245,14 @@ impl Setup {
     }
 
     fn start_work(&mut self, ctx: &egui::Context) {
+        let Some(system) = System::user() else {
+            let why = "The home folder is not known.".to_owned();
+            (self.job, self.outcome) = (None, Some(Outcome::Failed(why)));
+            return;
+        };
         let plan = Plan {
+            system,
+            from: self.program.clone(),
             app: self.app(),
             starter: self.wanted().cloned().collect(),
             shortcuts: self.shortcuts,
@@ -302,7 +312,10 @@ impl Setup {
                 }
             }
         }
-        let ended = self.job.as_ref().and_then(Job::outcome);
+        let ended = match &self.job {
+            Some(job) => job.outcome(),
+            None => self.outcome.clone(),
+        };
         if self.page == Page::Installing && ended.is_some() {
             if self.closing {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
