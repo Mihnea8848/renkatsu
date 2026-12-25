@@ -404,6 +404,11 @@ impl Library {
                 if !installed(bundle) {
                     continue;
                 }
+                let mut controller = cell(5).to_owned();
+                // The row of `khh_m_49`'s `Idle` names the woman's base.
+                if layout == Layout::HScene && cell(layout.over().1).contains("_m_") {
+                    controller = controller.replace("_f_base", "_m_base");
+                }
                 let pose = Entry {
                     group,
                     category,
@@ -411,7 +416,7 @@ impl Library {
                     original: cell(3).to_owned(),
                     name: english(cell(3)),
                     bundle: bundle.to_owned(),
-                    controller: cell(5).to_owned(),
+                    controller,
                     state: cell(layout.state()).to_owned(),
                     override_bundle: cell(layout.over().0).to_owned(),
                     override_controller: cell(layout.over().1).to_owned(),
@@ -1873,6 +1878,26 @@ mod tests {
         assert_eq!(pose.over(), Some(("h/anim/female/00_00_00.unity3d", "kha_f_00")));
         // The groups and categories are the game's own, shared with Studio.
         assert_eq!(library.category_name(1, 100), "H foreplay: Stand");
+    }
+
+    #[test]
+    fn a_mans_part_plays_on_the_mans_base() {
+        let bundle = "h/anim/male/01_00_00.unity3d";
+        let row = [
+            "1",
+            "1",
+            "100",
+            "待機",
+            bundle,
+            "khh_f_base",
+            bundle,
+            "khh_m_49",
+            "Idle",
+        ];
+        let sheets = vec![("HAnime_00_01_100".to_owned(), sheet(&[&[], &[], &row]))];
+        let mut library = Library::default();
+        library.add_bundle(Some("00"), &sheets, &Source::Game, &|_| true);
+        assert_eq!(library.entries[0].controller, "khh_m_base");
     }
 
     #[test]
