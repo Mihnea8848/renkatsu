@@ -273,8 +273,8 @@ fn run(plan: &Plan, carried: &Carried, task: &Task, next: &dyn Fn()) -> Result<V
     let place = || -> Result<()> {
         starter?;
         system.prepare(staged.folder(), &plan.app)?;
-        system.take_over()?;
         anyhow::ensure!(!task.cancelled(), "cancelled");
+        system.take_over()?;
         staged.place()
     };
     if let Err(e) = place() {

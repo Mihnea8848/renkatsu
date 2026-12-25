@@ -55,6 +55,18 @@ fn beside(app: &Path, what: &str) -> PathBuf {
     app.with_file_name(format!("{name}.{what}"))
 }
 
+/// Renames a folder. On Windows a virus scanner may still be reading the
+/// files just written, which keeps the folder where it is for a moment.
+fn move_folder(from: &Path, to: &Path) -> std::io::Result<()> {
+    for _ in 0..if cfg!(windows) { 20 } else { 0 } {
+        if std::fs::rename(from, to).is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+    std::fs::rename(from, to)
+}
+
 impl Staged {
     pub fn begin(app: &Path) -> Result<Staged> {
         let new = beside(app, "installing");
@@ -81,11 +93,11 @@ impl Staged {
         let old = beside(&self.app, "old");
         let _ = std::fs::remove_dir_all(&old);
         if self.app.exists() {
-            std::fs::rename(&self.app, &old)
+            move_folder(&self.app, &old)
                 .with_context(|| format!("replacing {}: Renkatsu Studio may still be running", self.app.display()))?;
         }
-        if let Err(e) = std::fs::rename(&self.new, &self.app) {
-            let _ = std::fs::rename(&old, &self.app);
+        if let Err(e) = move_folder(&self.new, &self.app) {
+            let _ = move_folder(&old, &self.app);
             return Err(e).with_context(|| format!("writing {}", self.app.display()));
         }
         let ours = recorded(&old).unwrap_or_default();
