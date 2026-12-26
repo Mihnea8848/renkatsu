@@ -378,6 +378,9 @@ impl Settings {
     /// The saved settings, or the defaults when there are none or the file
     /// can't be read.
     pub fn load() -> Settings {
+        if cfg!(test) {
+            return Settings::default();
+        }
         Settings::path()
             .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|text| Settings::read(&text))
@@ -410,6 +413,10 @@ impl Settings {
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
+        // A test must never write over the settings of whoever runs it.
+        if cfg!(test) {
+            return Ok(());
+        }
         let path = Settings::path().ok_or_else(|| anyhow::anyhow!("no configuration folder"))?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;

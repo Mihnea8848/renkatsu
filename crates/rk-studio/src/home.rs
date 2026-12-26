@@ -319,6 +319,12 @@ fn darken(ui: &Ui, rect: Rect, gray: u8, stops: [(f32, f32); 3]) {
         .add(RectShape::filled(rect, 4.0, Color32::WHITE).with_texture(ramp.id(), selector::WHOLE));
 }
 
+/// How large the words and labels of a card `q` times its first size are:
+/// a small card has smaller ones than its picture alone would ask for.
+fn lettering(q: f32) -> f32 {
+    egui::remap_clamp(q, 1.0..=1.4, 0.86..=1.0)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn scene_card(
     ui: &Ui,
@@ -353,7 +359,8 @@ fn scene_card(
         ScenePlace::Told => (icon::SCROLL, Color32::from_rgb(0xf2, 0x8c, 0x28)),
         ScenePlace::Loose => (icon::MAP_PIN_AREA, brand::colors(who).1),
     };
-    let size = Vec2::new(26.0, 29.0) * q;
+    let f = lettering(q);
+    let size = Vec2::new(26.0, 29.0) * q * f;
     let label = Rect::from_min_size(Pos2::new(rect.right() - 9.0 * q - size.x, rect.top()), size);
     let round = CornerRadius {
         nw: 0,
@@ -369,15 +376,15 @@ fn scene_card(
     };
     p.add(shadow.as_shape(label, round));
     p.rect_filled(label, round, color);
-    let at = label.center_top() + Vec2::new(0.0, 13.5 * q);
-    p.text(at, Align2::CENTER_CENTER, sign, k.filled(15.0 * q), Color32::WHITE);
+    let at = label.center_top() + Vec2::new(0.0, 13.5 * q * f);
+    p.text(at, Align2::CENTER_CENTER, sign, k.filled(15.0 * q * f), Color32::WHITE);
 
     let left = rect.left() + 9.0 * q;
-    let z = 1.0 + (q - 1.0) * 0.7;
+    let z = (1.0 + (q - 1.0) * 0.7) * f;
     let y = rect.bottom() - 7.0 * q - 8.0 * z;
-    let name = Pos2::new(left, y - 8.0 * z - 9.5 * q);
+    let name = Pos2::new(left, y - 8.0 * z - 9.5 * q * f);
     let room = rect.right() - 8.0 * q - left;
-    line(ui, name, room, &scene.name, k.bold(14.5 * q), Color32::WHITE);
+    line(ui, name, room, &scene.name, k.bold(14.5 * q * f), Color32::WHITE);
 
     let font = egui::FontId::new(SMALL * z, k.font().family);
     let light = Color32::from_rgb(0xe2, 0xe2, 0xe2);
@@ -482,11 +489,18 @@ fn plain_card(ui: &Ui, k: &Look, rect: Rect, q: f32, card: &Plain, hover: f32) {
     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     darken(ui, rect, 20, [(0.45, 0.0), (0.7, 0.55), (1.0, 0.9)]);
 
-    let z = 1.0 + (q - 1.0) * 0.7;
+    let f = lettering(q);
+    let z = (1.0 + (q - 1.0) * 0.7) * f;
     let y = rect.bottom() - 7.0 * q - 8.0 * z;
     let x = rect.center().x;
-    let name = Pos2::new(x, y - 8.0 * z - 9.5 * q);
-    p.text(name, Align2::CENTER_CENTER, card.name, k.bold(14.5 * q), Color32::WHITE);
+    let name = Pos2::new(x, y - 8.0 * z - 9.5 * q * f);
+    p.text(
+        name,
+        Align2::CENTER_CENTER,
+        card.name,
+        k.bold(14.5 * q * f),
+        Color32::WHITE,
+    );
     let font = egui::FontId::new(SMALL * z, k.font().family);
     let room = rect.width() - 20.0 * q;
     if let Some(about) = card.about.iter().find(|a| text_width(ui, a, font.clone()) <= room) {

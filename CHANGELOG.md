@@ -8,6 +8,8 @@ Each section is also the text of the matching GitHub release.
 
 The home page opens on the last project: its last scenes as cards with their own picture, who is in them, how long their Timeline is and when they were last worked on. A label in the corner says whether the game starts with the scene, a story shows it, or something it needs is missing. A click opens the project on that scene; other cards make a new scene or open the project settings. The projects before it are listed below, and the newest posts stand beside them, with a mark on the ones not read yet.
 
+Every scene has a picture now. One that was never saved with one gets it as soon as the scene is open and complete, and a scene with nothing in it shows its ground.
+
 The window can be resized and maximized now, and what it shows grows with it. The column at the side folds to symbols, by itself in a small window, and tells when an update is ready or the Koikatsu folder is gone. The news have a page of their own, with every post in a list beside the one that is open. Katsumi or Renka greets you on the home page, in another pose each time; Preferences, General chooses which, or leaves it to chance.
 
 Content is a page there as well: the packages in one table, to download, update, check or remove, and the Koikatsu folder under them.

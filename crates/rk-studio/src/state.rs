@@ -389,6 +389,12 @@ pub struct State {
     /// The picture each scene file shows in the Content panel: its map's,
     /// when it has one. The open scene's is not kept, as it can change.
     pub scene_pictures: HashMap<String, Option<PathBuf>>,
+    /// The scene file whose picture is known to show all of it.
+    pictured: PathBuf,
+    /// The scene was still building when its picture was taken.
+    picture_due: bool,
+    /// How many frames in a row the scene has been complete.
+    complete: u8,
     /// When the fly speed last changed, in egui's seconds, for the meter
     /// that shows it and fades away.
     pub speed_shown: Option<f64>,
@@ -783,6 +789,7 @@ impl State {
         self.want_content();
         self.track_packages();
         self.advance_opening();
+        self.first_picture();
         self.sync_sound();
         // With no device open the sounds play on unheard, so that lines
         // end and mouths move as they would out loud. A scripted picture
@@ -1104,6 +1111,9 @@ impl State {
             map_scroll: None,
             map_pictures: crate::map_library::Pictures::default(),
             scene_pictures: HashMap::new(),
+            pictured: PathBuf::new(),
+            picture_due: false,
+            complete: 0,
             speed_shown: None,
             lens_shown: None,
             sun_turning: false,
@@ -1714,19 +1724,56 @@ impl State {
 
     /// Takes the picture of the scene that the project selector shows for
     /// the project, from the viewport's camera. Without a viewport, as in
-    /// tests, the picture stays as it is.
+    /// tests, the picture stays as it is. A scene that is still building
+    /// gets another once it is complete.
     fn take_picture(&mut self) {
         let Some(live) = self.live.as_mut() else { return };
         if self.project.is_none() {
             return;
         }
+        self.picture_due = !live.complete(self.doc.scene()) || self.importing > 0;
+        self.pictured = match self.picture_due {
+            true => PathBuf::new(),
+            false => self.project.root.join(&self.project.file.scene),
+        };
         let taken = live
             .snapshot(self.doc.scene(), project::THUMBNAIL_SIZE, [0.22, 0.22, 0.23, 1.0])
-            .and_then(|pixels| self.project.set_thumbnail(pixels.as_deref()));
+            .and_then(|pixels| self.project.set_thumbnail(&pixels));
         if let Err(e) = taken {
             self.log
                 .warn(format!("The picture of the scene could not be saved: {e:#}"));
         }
+    }
+
+    /// Gives the saved scene its picture when it has none that shows all
+    /// of it, once everything in it has been there for a few frames.
+    fn first_picture(&mut self) {
+        let scene = self.project.root.join(&self.project.file.scene);
+        if self.project.is_none() || self.project.file.scene.is_empty() || self.pictured == scene {
+            return;
+        }
+        let waits = self.opening.is_some() || self.selector.is_some() || self.game.is_some() || self.importing > 0;
+        if waits || self.live.as_ref().is_none_or(|live| live.arriving()) || self.dirty() {
+            self.complete = 0;
+            return;
+        }
+        self.complete += 1;
+        if self.complete < 10 {
+            return;
+        }
+        self.complete = 0;
+        if self.picture_due || !self.project.has_picture() {
+            self.take_picture();
+        }
+        // What is still not there now has no file and will not come.
+        self.picture_due = false;
+        self.pictured = scene;
+    }
+
+    /// Whether the scene's picture is about to be taken, for which the
+    /// frames have to go on.
+    pub fn awaits_picture(&self) -> bool {
+        self.complete > 0
     }
 
     /// The project is about to be left: when the scene is as it was saved,

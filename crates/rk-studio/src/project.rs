@@ -1072,41 +1072,34 @@ impl Project {
 
     /// Writes the picture of the saved scene, from RGBA bytes of
     /// `THUMBNAIL_SIZE`, and names it in the project file. The scene keeps a
-    /// copy as its own. `None` removes both: the scene shows nothing to
-    /// take one of.
-    pub fn set_thumbnail(&mut self, rgba: Option<&[u8]>) -> Result<()> {
+    /// copy as its own.
+    pub fn set_thumbnail(&mut self, rgba: &[u8]) -> Result<()> {
         let path = self.root.join(THUMBNAIL);
         let own = self.root.join(scene_picture(&self.file.scene));
-        let named = match rgba {
-            Some(rgba) => {
-                if let Some(dir) = path.parent() {
-                    std::fs::create_dir_all(dir)?;
-                }
-                let file = std::fs::File::create(&path).with_context(|| format!("writing {}", path.display()))?;
-                let mut encoder =
-                    png::Encoder::new(std::io::BufWriter::new(file), THUMBNAIL_SIZE[0], THUMBNAIL_SIZE[1]);
-                encoder.set_color(png::ColorType::Rgba);
-                encoder.set_depth(png::BitDepth::Eight);
-                encoder.write_header()?.write_image_data(rgba)?;
-                if !self.file.scene.is_empty() {
-                    if let Some(dir) = own.parent() {
-                        std::fs::create_dir_all(dir)?;
-                    }
-                    std::fs::copy(&path, &own).with_context(|| format!("writing {}", own.display()))?;
-                }
-                Some(THUMBNAIL.to_owned())
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let file = std::fs::File::create(&path).with_context(|| format!("writing {}", path.display()))?;
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), THUMBNAIL_SIZE[0], THUMBNAIL_SIZE[1]);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header()?.write_image_data(rgba)?;
+        if !self.file.scene.is_empty() {
+            if let Some(dir) = own.parent() {
+                std::fs::create_dir_all(dir)?;
             }
-            None => {
-                let _ = std::fs::remove_file(&path);
-                let _ = std::fs::remove_file(&own);
-                None
-            }
-        };
-        if self.file.thumbnail != named {
-            self.file.thumbnail = named;
+            std::fs::copy(&path, &own).with_context(|| format!("writing {}", own.display()))?;
+        }
+        if self.file.thumbnail.as_deref() != Some(THUMBNAIL) {
+            self.file.thumbnail = Some(THUMBNAIL.to_owned());
             self.save()?;
         }
         Ok(())
+    }
+
+    /// Whether the open scene has a picture of its own.
+    pub fn has_picture(&self) -> bool {
+        self.root.join(scene_picture(&self.file.scene)).is_file()
     }
 
     pub fn mods_dir(&self) -> PathBuf {
@@ -1860,7 +1853,7 @@ mod tests {
 
         // The scene's picture goes to a folder of its own, not the renders.
         let pixels = vec![40u8; (THUMBNAIL_SIZE[0] * THUMBNAIL_SIZE[1] * 4) as usize];
-        project.set_thumbnail(Some(&pixels)).unwrap();
+        project.set_thumbnail(&pixels).unwrap();
         assert_eq!(project.file.thumbnail.as_deref(), Some(".renkatsu/thumbnail.png"));
         assert!(root.join(".renkatsu/thumbnail.png").is_file());
         assert!(std::fs::read_dir(root.join("Renders")).unwrap().next().is_none());
@@ -1893,10 +1886,8 @@ mod tests {
         let copy = project.copy_to(&home.join("Q"), "Q").unwrap();
         assert_eq!(summary(&copy.root).unwrap().icon, Some(home.join("Q/Icon.png")));
         project.set_picture(Picture::Icon, None).unwrap();
-        project.set_thumbnail(None).unwrap();
-        let gone = summary(&root).unwrap();
-        assert_eq!((gone.icon, gone.thumbnail), (None, None));
-        assert!(!root.join("Icon.png").exists() && !root.join(".renkatsu/thumbnail.png").exists());
+        assert_eq!(summary(&root).unwrap().icon, None);
+        assert!(!root.join("Icon.png").exists());
         let _ = std::fs::remove_dir_all(&home);
     }
 

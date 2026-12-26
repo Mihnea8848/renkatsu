@@ -1422,6 +1422,9 @@ impl eframe::App for Studio {
         // What the jobs finished is taken in, and what a project that is
         // opening still waits for is moved on.
         self.state.tick(ctx.input(|i| i.time));
+        if self.state.awaits_picture() {
+            ctx.request_repaint();
+        }
         let selecting = self.state.selector.is_some();
         let opening = self.state.opening.is_some();
         // The launcher has a smaller window of its own, which a project

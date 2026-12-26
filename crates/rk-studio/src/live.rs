@@ -2743,6 +2743,17 @@ impl Live {
         self.map = MapState::default();
     }
 
+    /// Whether everything a scene shows has been built, also what was
+    /// only just added to it.
+    pub fn complete(&self, scene: &Scene) -> bool {
+        let there = |o: &crate::scene::Object| match o.content {
+            Content::Character { .. } => self.actors.iter().any(|a| a.id == o.id),
+            Content::Map { .. } => self.map.shown,
+            _ => true,
+        };
+        !self.arriving() && scene.objects().iter().filter(|o| scene.shown(o.id)).all(there)
+    }
+
     /// Whether any character is built.
     pub fn has_characters(&self) -> bool {
         !self.actors.is_empty()
@@ -5209,14 +5220,13 @@ impl Live {
 
     /// A small picture of the scene as the viewport's camera will see it
     /// once it is at rest, as RGBA bytes of `size` pixels, for the project
-    /// selector. `None` when the scene shows no character: a picture of
-    /// nothing says nothing.
-    pub fn snapshot(&mut self, scene: &Scene, size: [u32; 2], background: [f64; 4]) -> Result<Option<Vec<u8>>> {
-        if !self.actors.iter().any(|a| scene.shown(a.id)) {
-            return Ok(None);
-        }
+    /// selector. A scene with nothing to see shows its ground.
+    pub fn snapshot(&mut self, scene: &Scene, size: [u32; 2], background: [f64; 4]) -> Result<Vec<u8>> {
         let camera = self.cam.destination().camera();
-        self.shot(scene, &camera, size, background).map(Some)
+        if !self.map.shown && !self.actors.iter().any(|a| scene.shown(a.id)) {
+            return Ok(crate::grid_pass::ground_picture(&camera, size, background));
+        }
+        self.shot(scene, &camera, size, background)
     }
 
     /// A picture of the scene as the viewport shows it now, as RGBA bytes

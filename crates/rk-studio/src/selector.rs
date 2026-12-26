@@ -1697,7 +1697,7 @@ mod tests {
         std::fs::write(home.join("Here/Characters/A.png"), b"").unwrap();
         here.save_scene(&Scene::new()).unwrap();
         let pixels = vec![0u8; (project::THUMBNAIL_SIZE[0] * project::THUMBNAIL_SIZE[1] * 4) as usize];
-        here.set_thumbnail(Some(&pixels)).unwrap();
+        here.set_thumbnail(&pixels).unwrap();
         Project::create(&home.join("Bare"), "Bare").unwrap();
         let mut settings = Settings::default();
         settings.opened_at(&home.join("Gone"), 10);
