@@ -1,6 +1,6 @@
 # A Renkatsu template: the default character on the rooftop at sunset.
 name = "Ready scene"
-description = "A map with a posed character and lights"
+description = "A rooftop at sunset with one character, lighting and effects."
 icon = "user"
 
 [[scene]]

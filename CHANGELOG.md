@@ -16,7 +16,7 @@ Content is a page there as well: the packages in one table, to download, update,
 
 ### Create a New Project
 
-A new project asks what it should start with, in a window of its own: a ready scene, with Renkatsu-Chan posed on a rooftop at sunset, only the lights, or nothing at all. The ready scene needs Koikatsu or Starter Content. Own templates are in a menu beside the question.
+A new project asks what it should start with, in a window of its own: a ready scene, only the lights, or nothing at all, each with its picture. The ready scene is a shrine at dusk with two characters, four cameras and a short story whose script explains itself in comments; until its package is installed it is Renkatsu-Chan on a rooftop at sunset. It needs Koikatsu or Starter Content. Own templates are in a menu beside the question, and packages can bring templates too.
 
 A project can have a cover next to its icon, from a PNG, JPEG or WebP picture. The home page and the list of projects show it, and Project Settings has a page for the name, the icon and the cover.
 

@@ -2118,6 +2118,10 @@ impl State {
         };
         self.adopt(project, scene);
         self.stage = stage;
+        let camera = crate::story::first_camera(self.doc.scene());
+        if let (Some(camera), Some(live)) = (camera, self.live.as_mut()) {
+            live.view_from(&camera);
+        }
         self.start_fresh(start.is_some() && added.character_scene == start);
         self.begin_opening();
         Ok(())

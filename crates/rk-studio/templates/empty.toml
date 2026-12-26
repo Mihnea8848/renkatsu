@@ -1,6 +1,6 @@
 # A Renkatsu template: one scene with nothing in it.
 name = "Empty"
-description = "A scene with nothing in it"
+description = "A scene without any objects."
 icon = "empty"
 
 [[scene]]

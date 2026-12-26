@@ -711,15 +711,20 @@ pub struct Shown {
     pub changed: bool,
 }
 
+/// The view of the scene's first camera.
+pub fn first_camera(scene: &Scene) -> Option<rk_render::Camera> {
+    scene.objects().iter().find_map(|o| match &o.content {
+        Content::Camera { focal_length, .. } => Some(camera_at(scene.world(o.id), fov_of(*focal_length))),
+        _ => None,
+    })
+}
+
 /// The view a scene opens with in a game when the story names no camera:
 /// its first camera's, or else one that frames its first character,
 /// wherever the editor looked from.
 fn first_view(st: &mut State) {
     let scene = st.doc.scene();
-    let camera = scene.objects().iter().find_map(|o| match &o.content {
-        Content::Camera { focal_length, .. } => Some(camera_at(scene.world(o.id), fov_of(*focal_length))),
-        _ => None,
-    });
+    let camera = first_camera(scene);
     let Some(live) = st.live.as_mut() else { return };
     match camera {
         Some(camera) => live.place_camera(&camera),

@@ -486,10 +486,7 @@ fn question(ctx: &egui::Context, k: &Look, st: &State, modal: &mut Modal) -> Cho
 pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
     let Some(mut modal) = st.modal.take() else { return };
     let choice = match &mut modal {
-        Modal::Project(form) if !form.save_as => {
-            let who = st.settings.mascot.shown();
-            crate::new_project::show(ctx, k, form, who, st.picker.is_none())
-        }
+        Modal::Project(form) if !form.save_as => crate::new_project::show(ctx, k, form, st.picker.is_none()),
         modal => question(ctx, k, st, modal),
     };
     match (choice, modal) {

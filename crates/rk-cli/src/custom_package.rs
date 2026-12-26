@@ -14,7 +14,7 @@
 //!   cards/female/       character cards
 //!   cards/male/
 //!   mods/               zipmods, read with Sideloader's rules
-//!   animations/ poses/ maps/ items/ scenes/
+//!   animations/ poses/ maps/ items/ scenes/ templates/
 //! ```
 
 use anyhow::{bail, ensure, Context, Result};
@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 pub const KIND: &str = "custom";
 
 /// The folders a new package starts with.
-const START: [&str; 9] = [
+const START: [&str; 10] = [
     "abdata",
     "cards/female",
     "cards/male",
@@ -38,6 +38,7 @@ const START: [&str; 9] = [
     folder::MAPS,
     folder::ITEMS,
     folder::SCENES,
+    folder::TEMPLATES,
 ];
 
 /// The manifest of a new package.
@@ -118,6 +119,7 @@ pub fn contents(paths: &[&str]) -> BTreeMap<String, u64> {
             folder::MAPS => "maps",
             folder::ITEMS => "items",
             folder::SCENES => "scenes",
+            folder::TEMPLATES if rest.ends_with("/template.toml") => "templates",
             folder::MODS if rest.to_ascii_lowercase().ends_with(".zipmod") => "mods",
             _ => continue,
         };

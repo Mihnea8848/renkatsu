@@ -117,6 +117,7 @@ impl Packages {
             })
             .collect();
         self.changed = true;
+        crate::templates::refresh();
     }
 
     /// Whether the packages changed since this was last asked.
