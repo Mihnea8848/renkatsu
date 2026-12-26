@@ -22,6 +22,7 @@
 //! the face's tongue and shows the body's).
 
 use crate::expression::{self, Controller};
+use crate::face_words::Kind;
 use crate::scene::{Image, Scene, TexSlot};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -678,6 +679,7 @@ impl Rig {
             None if self.start.blink => (&self.start, blink.min(self.start_rate)),
             None => (&self.start, self.start_rate),
         };
+        let face = &self.on_head(face);
         // Eyebrows follow the blink (`SyncBlink`); with blinking off at 1.
         let brows_rate = if face.blink { blink } else { 1.0 };
         if let Some(part) = &self.eyebrows {
@@ -699,14 +701,18 @@ impl Rig {
         self.show_eye_row(scene, face.eyes);
         self.show_irises(scene, face, seconds, self.gaze_shift(gaze));
         if let Some(look) = &self.aicomi {
-            look.place_irises(scene, gaze);
+            look.place_irises(scene, gaze, face, seconds);
         }
+        let (tongue_out, holding) = match self.aicomi {
+            Some(_) => (AICOMI_TONGUE_OUT, AICOMI_HOLDING_MOUTH),
+            None => (TONGUE_OUT, HOLDING_MOUTH),
+        };
         if let Some(part) = &self.mouth {
             // Studio fixes the mouth at its slider (`FixedRate`), but
             // while a voice moves it. A mouth with the tongue out or a
             // shaft in it keeps its opening as the least (the H faces'
             // `openMinMouth`), so a voice never closes it.
-            let least = if face.mouth == self.tongue_mouth() || face.mouth == self.holding_mouth() {
+            let least = if face.mouth == tongue_out || face.mouth == holding {
                 part.controller.open_min.max(face.mouth_open.clamp(0.0, 1.0))
             } else {
                 part.controller.open_min
@@ -733,7 +739,7 @@ impl Rig {
             color[3] = 0.2 * face.blush.clamp(0.0, 1.0);
             m.set_color("_overcolor2", color);
         }
-        let out = face.mouth == self.tongue_mouth() || face.tongue > 0.0;
+        let out = face.mouth == tongue_out || face.tongue > 0.0;
         for (tongue, shown) in self.tongues.iter().zip([!out, out]) {
             for &r in tongue {
                 scene.renderers[r].enabled = shown;
@@ -875,54 +881,65 @@ impl Rig {
 
     /// The mouth pattern that swaps the face's tongue for the body's.
     pub fn tongue_mouth(&self) -> i32 {
-        if self.aicomi.is_some() {
-            AICOMI_TONGUE_OUT
-        } else {
-            TONGUE_OUT
+        match self.aicomi {
+            Some(_) => Kind::Mouth.of_aicomi(AICOMI_TONGUE_OUT),
+            None => TONGUE_OUT,
         }
     }
 
     /// The mouth pattern that holds a shaft.
     pub fn holding_mouth(&self) -> i32 {
-        if self.aicomi.is_some() {
-            AICOMI_HOLDING_MOUTH
-        } else {
-            HOLDING_MOUTH
-        }
-    }
-
-    /// What an eyebrow pattern is called here.
-    pub fn eyebrow_name(&self, pattern: i32) -> Option<&'static str> {
         match self.aicomi {
-            Some(_) => crate::aicomi::face::eyebrow_label(pattern),
-            None => eyebrow_label(pattern),
+            Some(_) => Kind::Mouth.of_aicomi(AICOMI_HOLDING_MOUTH),
+            None => HOLDING_MOUTH,
         }
     }
 
-    /// What an eye pattern is called here.
-    pub fn eye_name(&self, id: i32) -> Option<&'static str> {
+    /// The head's own number for a pattern, or for the closest it has.
+    fn own(&self, kind: Kind, pattern: i32) -> i32 {
         match self.aicomi {
-            Some(_) => crate::aicomi::face::eye_label(id),
-            None => eye_label(id),
+            Some(_) => kind.on_aicomi(pattern),
+            None => kind.on_koikatsu(pattern),
         }
     }
 
-    /// What a mouth pattern is called here.
-    pub fn mouth_name(&self, pattern: i32) -> Option<&'static str> {
+    /// The pattern the head shows where `pattern` is asked for.
+    pub fn shown(&self, kind: Kind, pattern: i32) -> i32 {
+        let own = self.own(kind, pattern);
         match self.aicomi {
-            Some(_) => crate::aicomi::face::mouth_label(pattern),
-            None => mouth_label(pattern),
+            Some(_) => kind.of_aicomi(own),
+            None => own,
         }
     }
 
-    /// The eye patterns that can be shown: Koikatsu's gag eyes' meshes are
-    /// not drawn yet.
-    pub fn eye_choices(&self) -> Vec<i32> {
-        self.eyesets
-            .iter()
-            .filter(|(_, r)| r.gag == 0 || r.gag_look.is_some())
-            .map(|(id, _)| *id)
-            .collect()
+    /// `face` in the head's own numbers.
+    fn on_head(&self, face: &Face) -> Face {
+        Face {
+            eyebrows: self.own(Kind::Eyebrows, face.eyebrows),
+            eyes: self.own(Kind::Eyes, face.eyes),
+            mouth: self.own(Kind::Mouth, face.mouth),
+            ..*face
+        }
+    }
+
+    /// The patterns the head can show.
+    pub fn choices(&self, kind: Kind) -> Vec<i32> {
+        let all = |part: &Option<Part>| (0..part.as_ref().map_or(0, Part::patterns) as i32).collect();
+        let own: Vec<i32> = match kind {
+            Kind::Eyebrows => all(&self.eyebrows),
+            Kind::Mouth => all(&self.mouth),
+            // Koikatsu's gag eyes' meshes are not drawn yet.
+            Kind::Eyes => self
+                .eyesets
+                .iter()
+                .filter(|(_, r)| r.gag == 0 || r.gag_look.is_some())
+                .map(|(id, _)| *id)
+                .collect(),
+        };
+        match self.aicomi {
+            Some(_) => own.into_iter().map(|n| kind.of_aicomi(n)).collect(),
+            None => own,
+        }
     }
 
     /// The eyes' open rate for a face set in Studio's panel, which sets
@@ -934,14 +951,6 @@ impl Rig {
         } else {
             face.eyes_open.clamp(0.0, 1.0)
         }
-    }
-
-    /// How many patterns the eyebrows and the mouth have.
-    pub fn counts(&self) -> (usize, usize) {
-        (
-            self.eyebrows.as_ref().map_or(0, Part::patterns),
-            self.mouth.as_ref().map_or(0, Part::patterns),
-        )
     }
 }
 
@@ -989,7 +998,7 @@ mod tests {
             "a tongue in the face and one in the body"
         );
         assert!(rig.eyesets[&25].expression.is_some(), "hearts in the eyes");
-        assert!(rig.eye_choices().contains(&25) && !rig.eye_choices().contains(&21));
+        assert!(rig.choices(Kind::Eyes).contains(&25) && !rig.choices(Kind::Eyes).contains(&21));
         let base = rig.eye_base.expect("n_eyebase");
 
         rig.show(

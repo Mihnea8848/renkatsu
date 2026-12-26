@@ -4,10 +4,12 @@
 //! What the look does to AiComi's eyes: `EyeLookMaterialControll.Update`
 //! moves each iris on its material, and `FaceBlendShape.OnLateUpdate`
 //! lowers the lids of eyes that look down or aside. Where the eyes look is
-//! `crate::gaze`'s.
+//! `crate::gaze`'s. The face settings that Koikatsu's plugins gave the
+//! irises (the roll, the size, the shaking highlights) work here as there.
 
 use super::materials::EyeRanges;
 use crate::eye_control::OPEN_MAX_LIMIT;
+use crate::face::{shake_factor, Face};
 use crate::gaze::EyeLook;
 use crate::scene::{Instance, Scene};
 use rk_unityfs::UValue;
@@ -17,11 +19,27 @@ use rk_vfs::Assets;
 /// -1 to 1.
 type Rates = ([f32; 2], f32);
 
+const HIGHLIGHTS: [&str; 3] = [
+    "_Highlight_01_position",
+    "_Highlight_02_position",
+    "_Highlight_03_position",
+];
+
+#[derive(Debug, Clone)]
+struct Iris {
+    renderer: usize,
+    ranges: EyeRanges,
+    /// What the card made of the material: `_Eye_position`'s scale, the
+    /// pupil's `_Pipil_size` and the highlights' places.
+    scale: [f32; 2],
+    pupil: [f32; 4],
+    highlights: [[f32; 4]; 3],
+}
+
 /// Values of the head prefab's scripts.
 #[derive(Debug, Clone, Default)]
 pub struct Look {
-    /// Each iris's renderer and the ranges of its script.
-    irises: Vec<(usize, EyeRanges)>,
+    irises: Vec<Iris>,
     /// `EyeLookUpCorrect`, `EyeLookDownCorrect`, `EyeLookSideCorrect`.
     correct: [f32; 3],
     /// The rates of eyes looking straight ahead.
@@ -41,7 +59,13 @@ impl Look {
                     .pptr("_renderer")
                     .and_then(|p| assets.deref(&script.file, p))
                     .and_then(|r| head.renderer_keys.get(&r.key()).copied());
-                look.irises.extend(renderer.map(|r| (r, ranges)));
+                look.irises.extend(renderer.map(|renderer| Iris {
+                    renderer,
+                    ranges,
+                    scale: [1.0; 2],
+                    pupil: [1.0, 1.0, 0.0, 0.0],
+                    highlights: [[2.0, 2.0, 0.0, 0.0]; 3],
+                }));
             }
             let correct = ["EyeLookUpCorrect", "EyeLookDownCorrect", "EyeLookSideCorrect"]
                 .map(|name| o.get(name).and_then(UValue::as_f32));
@@ -62,10 +86,57 @@ impl Look {
         (1.0 - up).min(open_max) + open_max * turned.max(-down.max(side)).min(up)
     }
 
-    pub fn place_irises(&self, scene: &mut Scene, rates: Option<Rates>) {
-        for (r, ranges) in &self.irises {
-            if let Some(m) = scene.renderers[*r].materials.first_mut() {
-                m.set_color("_Eye_position_add", ranges.gaze(rates.unwrap_or(self.ahead)));
+    /// Keeps where the card put the irises, once their materials are
+    /// filled in.
+    pub fn keep_places(&mut self, scene: &Scene) {
+        for iris in &mut self.irises {
+            let Some(m) = scene.renderers[iris.renderer].materials.first() else {
+                continue;
+            };
+            if let Some(eye) = m.colors.get("_Eye_position") {
+                iris.scale = [eye[0], eye[1]];
+            }
+            if let Some(size) = m.colors.get("_Pipil_size") {
+                iris.pupil = *size;
+            }
+            for (place, name) in iris.highlights.iter_mut().zip(HIGHLIGHTS) {
+                *place = m.colors.get(name).copied().unwrap_or(*place);
+            }
+        }
+    }
+
+    /// Places the irises for the look's rates and the face's settings, with
+    /// shaking highlights where they are `seconds` after they began.
+    pub fn place_irises(&self, scene: &mut Scene, rates: Option<Rates>, face: &Face, seconds: f32) {
+        let small = face.eye_small.clamp(0.0, 1.0);
+        let roll = face.eye_y.clamp(0.0, 0.5);
+        for iris in &self.irises {
+            let Some(m) = scene.renderers[iris.renderer].materials.first_mut() else {
+                continue;
+            };
+            // The plugins add to the iris texture's scale and take the roll
+            // from its offset; this shader wants a factor on the scale, and
+            // the place in the eye's own coordinates.
+            let grown = iris.scale.map(|s| (s + small) / s);
+            let mut add = iris.ranges.gaze(rates.unwrap_or(self.ahead));
+            add[0] *= grown[0];
+            add[1] *= grown[1];
+            add[3] -= roll / (iris.scale[1] + small);
+            m.set_color("_Eye_position_add", add);
+            // `_Eye_position_add` scales the highlights but not the pupil.
+            let [w, h, z, last] = iris.pupil;
+            m.set_color("_Pipil_size", [w * grown[0], h * grown[1], z, last]);
+            // `HideEyeHighlight`.
+            m.set_float("_Highlight_power", if face.hide_highlight { 0.0 } else { 1.0 });
+            // The game keeps a switch for shaking eyes and never moves them
+            // by it, so they shake by Koikatsu's rule.
+            let shake = match face.shaking {
+                true => shake_factor(seconds, usize::from(iris.ranges.right)),
+                false => [1.0; 2],
+            };
+            for (place, name) in iris.highlights.iter().zip(HIGHLIGHTS) {
+                let [w, h] = [0, 1].map(|i| 1.0 + (place[i] - 1.0) * shake[i]);
+                m.set_color(name, [w, h, place[2], place[3]]);
             }
         }
     }

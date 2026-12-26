@@ -2475,10 +2475,14 @@ impl State {
         else {
             return;
         };
-        let Content::Character { outfit, .. } = object.content else {
+        let Content::Character { card, outfit, .. } = &object.content else {
             return;
         };
-        let file = crate::scene::OutfitFile::whole(outfit, PathBuf::from(rel));
+        if !self.library.fits(Path::new(rel), card) {
+            self.log.error(format!("The clothes do not fit {}", object.name));
+            return;
+        }
+        let file = crate::scene::OutfitFile::whole(*outfit, PathBuf::from(rel));
         if object.content.put_on(file) {
             self.doc.edit(object, false);
         }

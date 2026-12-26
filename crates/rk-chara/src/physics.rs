@@ -2304,7 +2304,12 @@ impl Physics {
     /// Whether Advanced Skirt Physics runs and the character has cloth
     /// nets for it.
     pub fn has_nets(&self) -> bool {
-        self.advanced && self.cloth.as_ref().is_some_and(cloth::Cloth::has_nets)
+        self.advanced && self.has_skirt()
+    }
+
+    /// Whether a skirt is worn that Advanced Skirt Physics can move.
+    pub fn has_skirt(&self) -> bool {
+        self.cloth.as_ref().is_some_and(cloth::Cloth::has_nets)
     }
 
     /// Moves only the cloth nets on by `frames` frames of `dt` seconds,

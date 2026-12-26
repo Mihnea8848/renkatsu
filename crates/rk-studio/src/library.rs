@@ -7,6 +7,7 @@
 
 use crate::project::Project;
 use egui::TextureHandle;
+use rk_chara::import::Cut;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -22,6 +23,8 @@ pub struct Entry {
     pub path: PathBuf,
     /// Whether the card is of a man, which colours its icons blue.
     pub male: bool,
+    /// The body its clothes are cut for.
+    pub cut: Option<Cut>,
 }
 
 /// How thumbnails are filtered: they show much smaller than they are, so
@@ -43,6 +46,8 @@ pub struct Outfit {
     pub name: String,
     /// The file on disk.
     pub path: PathBuf,
+    /// The body it is cut for.
+    pub cut: Option<Cut>,
 }
 
 pub struct Library {
@@ -95,6 +100,18 @@ impl Library {
         library
     }
 
+    /// Whether an outfit file or the clothes of a card go on the character
+    /// of `card`; both are named relative to the project. True for files
+    /// the project no longer has, which say so themselves.
+    pub fn fits(&self, clothes: &Path, card: &Path) -> bool {
+        let of_card = |file: &Path| self.characters.iter().find(|c| c.file == file).and_then(|c| c.cut);
+        let of_outfit = || self.outfits.iter().find(|o| o.file == clothes).and_then(|o| o.cut);
+        match (of_card(clothes).or_else(of_outfit), of_card(card)) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        }
+    }
+
     /// Lists the project's characters again, and forgets the pictures of
     /// the cards that are gone.
     pub fn refresh(&mut self, project: &Project) {
@@ -106,6 +123,7 @@ impl Library {
                 let path = project.resolve(Path::new(&c.file));
                 Entry {
                     male: rk_card::Card::male_of(&path).unwrap_or(false),
+                    cut: Cut::of(&path).ok(),
                     path,
                     file: PathBuf::from(c.file),
                     name: c.name,
@@ -124,6 +142,7 @@ impl Library {
                         .ok()
                         .filter(|n| !n.trim().is_empty())
                         .unwrap_or(stem),
+                    cut: Cut::of(&path).ok(),
                     path,
                     file: PathBuf::from(file),
                 }
@@ -248,6 +267,7 @@ mod tests {
                 file: PathBuf::from("Characters/Simple.png"),
                 name: "Renkatsu-Chan".to_owned(),
                 path: home.join("P/Characters/Simple.png"),
+                cut: None,
                 male: false,
             }]
         );

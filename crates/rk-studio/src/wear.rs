@@ -109,8 +109,16 @@ pub fn replace(st: &State, object: &mut crate::scene::Object, file: PathBuf, bod
         _ => None,
     };
     let new = name_of(&file);
+    let outfits = rk_chara::import::Card::load(&st.project.resolve(&file)).map(|c| c.outfits());
     if !object.content.replace_card(file, body_only) {
         return false;
+    }
+    if let (crate::scene::Content::Character { outfit, .. }, Ok(outfits), false) =
+        (&mut object.content, outfits, body_only)
+    {
+        if *outfit >= outfits {
+            *outfit = 0;
+        }
     }
     if let (Some(old), Some(new)) = (old, new) {
         if object.name == old {
@@ -125,6 +133,9 @@ pub fn replace(st: &State, object: &mut crate::scene::Object, file: PathBuf, bod
 fn body_only_id() -> egui::Id {
     egui::Id::new("replace body and face only")
 }
+
+/// Why a card or an outfit file cannot be chosen.
+const CUT_OTHERWISE: &str = "The clothes do not fit this body";
 
 /// The project's cards to replace a character's with, and the choice to
 /// replace its body and face only. Returns the card chosen and that
@@ -146,7 +157,11 @@ pub fn card_items(ui: &mut Ui, k: &Look, st: &State, card: &Path) -> Option<(Pat
                 .unwrap_or_default()
                 .trim_start_matches('/')
                 .replace('/', " / ");
-            if widgets::check_item(ui, k, entry.file == card, &entry.name, &folder).clicked() {
+            let fits = !body_only || st.library.fits(card, &entry.file);
+            let item = ui.add_enabled_ui(fits, |ui| {
+                widgets::check_item(ui, k, entry.file == card, &entry.name, &folder)
+            });
+            if item.inner.on_disabled_hover_text(CUT_OTHERWISE).clicked() {
                 chosen = Some((entry.file.clone(), body_only));
                 ui.close();
             }
@@ -233,8 +248,9 @@ pub enum OutfitPick {
 /// The project's outfit files to put on outfit `outfit`, and what of them
 /// is taken: the garments, the accessories, adding them to free slots or
 /// replacing, keeping hair accessories, and per file its accessory slots.
-/// `worn` says whether files are on the outfit now.
-pub fn outfit_items(ui: &mut Ui, k: &Look, st: &State, outfit: usize, worn: bool) -> Option<OutfitPick> {
+/// `card` is the character's, `worn` says whether files are on the outfit
+/// now.
+pub fn outfit_items(ui: &mut Ui, k: &Look, st: &State, card: &Path, outfit: usize, worn: bool) -> Option<OutfitPick> {
     let mut taken = ui.data(|d| d.get_temp::<Taken>(taken_id())).unwrap_or_default();
     let before = taken.clone();
     let mut chosen = None;
@@ -263,6 +279,18 @@ pub fn outfit_items(ui: &mut Ui, k: &Look, st: &State, outfit: usize, worn: bool
     }
     egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
         for entry in &st.library.outfits {
+            if !st.library.fits(&entry.file, card) {
+                widgets::menu_item_why(
+                    ui,
+                    k,
+                    crate::kinds::Kind::Outfit.glyph(),
+                    &entry.name,
+                    "",
+                    false,
+                    CUT_OTHERWISE,
+                );
+                continue;
+            }
             widgets::menu_sub(ui, k, crate::kinds::Kind::Outfit.glyph(), &entry.name, |ui| {
                 let FileParts { slots, has_looks } = &*file_parts(ui, st, &entry.path);
                 let looks_id = egui::Id::new(("outfit file looks", &entry.path));
@@ -350,4 +378,58 @@ pub fn worn_name(st: &State, files: &[crate::scene::OutfitFile], outfit: usize) 
         .unwrap_or_else(|| last.file.file_stem().unwrap_or_default().to_string_lossy().into_owned());
     let more = files.iter().filter(|f| f.outfit == outfit).count() - 1;
     Some(if more > 0 { format!("{name} +{more}") } else { name })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::Project;
+    use crate::scene::{Content, Scene};
+
+    /// Clothes only go on the characters they are cut for, and a card with
+    /// fewer outfits leaves none that is not there; skipped where a game is
+    /// missing.
+    #[test]
+    fn clothes_stay_on_the_bodies_they_fit() {
+        let (Ok(config), Ok(install)) = (rk_core::Config::load(), rk_chara::aicomi::shared()) else {
+            return;
+        };
+        let female = config.game_dir.join("UserData/chara/female");
+        let data = install.dir.join("DefaultData/0");
+        let cards = [
+            female.join("Simple.png"),
+            female.join("Honest.png"),
+            data.join("chara/female/AC_F_000.png"),
+        ];
+        let outfit = data.join("coordinate/female/AC_CDF_001.png");
+        if !cards.iter().chain([&outfit]).all(|f| f.is_file()) {
+            return;
+        }
+        let home = std::env::temp_dir().join(format!("renkatsu-wear-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let mut project = Project::create(&home.join("P"), "P").unwrap();
+        let mut import = |i: usize, name| PathBuf::from(project.import_card(&cards[i], name).unwrap());
+        let (simple, honest, aicomi) = (import(0, "Simple"), import(1, "Honest"), import(2, "Other"));
+        let outfit = PathBuf::from(project.import_outfit(&outfit).unwrap());
+        let mut scene = Scene::new();
+        let id = scene.add("Simple", Content::character(simple.clone()), None);
+        let mut object = scene.get(id).unwrap().clone();
+        let st = State::new(project, scene);
+
+        assert!(st.library.fits(&honest, &simple) && st.library.fits(&outfit, &aicomi));
+        assert!(!st.library.fits(&simple, &aicomi) && !st.library.fits(&outfit, &simple));
+
+        if let Content::Character { outfit, .. } = &mut object.content {
+            *outfit = 6;
+        }
+        let outfit_of = |object: &crate::scene::Object| match &object.content {
+            Content::Character { outfit, .. } => *outfit,
+            _ => unreachable!(),
+        };
+        assert!(replace(&st, &mut object, honest, false));
+        assert_eq!(outfit_of(&object), 6);
+        assert!(replace(&st, &mut object, aicomi, false));
+        assert_eq!(outfit_of(&object), 0);
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

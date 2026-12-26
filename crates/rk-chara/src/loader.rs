@@ -82,6 +82,11 @@ impl<'a> Loader<'a> {
         img
     }
 
+    /// Whether a bundle is installed.
+    pub fn has_bundle(&self, vpath: &str) -> bool {
+        self.game.assets.index.bundles.contains_key(&rk_vfs::index::norm(vpath))
+    }
+
     /// Loads a texture asset by bundle path and name.
     pub fn image_by_name(&mut self, vpath: &str, name: &str, prefer_mod: Option<u32>) -> Option<Arc<Image>> {
         // A picture of an AiComi mod archive is asked for by its own name.

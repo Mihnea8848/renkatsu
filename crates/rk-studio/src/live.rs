@@ -35,6 +35,7 @@ use glam::{Mat4, Quat, Vec3};
 use rk_chara::bone_info::Part;
 use rk_chara::build::Finish;
 use rk_chara::clothes_state::{self as cs, States};
+use rk_chara::face_words::Kind;
 use rk_chara::motion::{self, Bound, Motion};
 use rk_chara::pose::BoneEdit;
 use rk_chara::scene::{ShadowCasting, Trs};
@@ -205,6 +206,7 @@ struct Actor {
     held_next: Option<rk_chara::ties::Held>,
     /// How many outfits the card has.
     outfits: usize,
+    two_pairs: bool,
     /// The names More Outfits gives the card's outfits, by outfit number.
     outfit_names: std::collections::BTreeMap<usize, String>,
     /// The clothes states the character was last brought to.
@@ -2620,13 +2622,12 @@ impl Live {
             }
             let now = actor.layer.as_ref().and_then(|l| l.face);
             let base = now.unwrap_or(rig.start);
-            let (eyebrows, mouths) = rig.counts();
-            let patterns: Vec<i32> = match face_set {
-                Pictures::Eyebrows => (0..eyebrows as i32).collect(),
-                Pictures::Eyes => rig.eye_choices(),
-                _ => (0..mouths as i32).collect(),
+            let kind = match face_set {
+                Pictures::Eyebrows => Kind::Eyebrows,
+                Pictures::Eyes => Kind::Eyes,
+                _ => Kind::Mouth,
             };
-            for pattern in patterns {
+            for pattern in rig.choices(kind) {
                 let mut face = base;
                 match face_set {
                     Pictures::Eyebrows => face.eyebrows = pattern,
@@ -2778,6 +2779,10 @@ pub struct Built {
     pub outfits: usize,
     /// The names More Outfits gives the outfits, by outfit number.
     pub outfit_names: std::collections::BTreeMap<usize, String>,
+    /// Each outfit has shoes for indoors and others for outdoors.
+    pub two_pairs: bool,
+    /// It wears a skirt Advanced Skirt Physics can move.
+    pub skirt: bool,
     pub warnings: usize,
     /// What the worn clothes say about their states.
     pub worn: cs::Worn,
@@ -3648,6 +3653,8 @@ impl Live {
             outfit: a.recipe.outfit.min(a.outfits.saturating_sub(1)),
             accessories: a.chara.accessories.clone(),
             outfits: a.outfits,
+            two_pairs: a.two_pairs,
+            skirt: a.chara.physics.has_skirt(),
             outfit_names: a.outfit_names.clone(),
             warnings: a.chara.warnings.len(),
             worn: a.chara.clothes.worn.clone(),
@@ -5197,6 +5204,7 @@ impl Live {
             pose_owed: 0,
             among_changed: false,
             outfits,
+            two_pairs: card.two_pairs(),
             outfit_names,
             clothes: [cs::ON; cs::KINDS],
             accessories: Vec::new(),

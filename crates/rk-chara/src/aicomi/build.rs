@@ -131,7 +131,9 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
             // The game always shows a pattern: without one the shapes' base
             // mesh is no face it ever has.
             face.read_controllers(&loader.game.assets, &scene, &head);
-            face.aicomi = Some(super::Look::read(&loader.game.assets, &head, gaze.as_ref()));
+            let mut look = super::Look::read(&loader.game.assets, &head, gaze.as_ref());
+            look.keep_places(&scene);
+            face.aicomi = Some(look);
             super::face::fill(&mut face, &mut loader, install, &scene, &head, &body);
             face.show(&mut scene, None);
             let src = scene.name_map(head.root);
@@ -342,6 +344,9 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
         card.coordinates.get(outfit),
         &items,
     );
+    if let Some(look) = &mut face.aicomi {
+        look.keep_places(&scene);
+    }
     // Many garments are stored with liquid on them.
     crate::siru::dress(&mut scene, &[0; crate::siru::PARTS], &rig.liquid_renderers());
     hide_unshown(&mut scene, male);

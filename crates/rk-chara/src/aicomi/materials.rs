@@ -619,7 +619,9 @@ impl Ctx<'_, '_> {
         let row = row?;
         let (name, bundle) = (row.get(tex)?, row.get(ab)?);
         let image = self.loader.image_by_name(bundle, name, None);
-        if image.is_none() {
+        // A list can name a picture its bundle never had, as the game's own
+        // does for a man's hoodie: that shows without it in the game too.
+        if image.is_none() && !self.loader.has_bundle(bundle) {
             self.loader.warn(format!("texture {name} is not in {bundle}"));
         }
         image

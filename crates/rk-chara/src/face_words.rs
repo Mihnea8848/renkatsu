@@ -1,23 +1,26 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! A face's patterns as words. Each kind of head numbers its eyebrow, eye
-//! and mouth patterns its own way, so a face made on one goes to another by
-//! what its patterns show: the same one, or the closest the head has.
+//! The numbers of a face's patterns. Every character takes Koikatsu's, so a
+//! face means the same on all of them; what only AiComi's heads have counts
+//! from [`AICOMI`]. Each head turns them into its own and shows the closest
+//! pattern it has.
 
-use crate::face::{self, Face, Rig};
-use serde::{Deserialize, Serialize};
+use crate::{aicomi, face};
 
-/// The names of a face's patterns.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Words {
-    pub eyebrows: String,
-    pub eyes: String,
-    pub mouth: String,
-}
+pub const AICOMI: i32 = 1000;
 
 /// More patterns than any head has.
 const MOST: i32 = 64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Eyebrows,
+    Eyes,
+    Mouth,
+}
+
+type Name = fn(i32) -> Option<&'static str>;
 
 /// Which patterns are alike is judged by eye, from both heads side by side.
 type Near = [(&'static str, &'static [&'static str])];
@@ -129,68 +132,102 @@ const MOUTHS: &Near = &[
     ("U, small", &["U"]),
 ];
 
-fn closest(word: &str, near: &Near, name: impl Fn(i32) -> Option<&'static str>) -> Option<i32> {
-    let find = |word: &str| (0..MOST).find(|n| name(*n) == Some(word));
-    find(word).or_else(|| {
-        let (_, others) = near.iter().find(|(of, _)| *of == word)?;
-        others.iter().find_map(|other| find(other))
-    })
+impl Kind {
+    fn koikatsu(self) -> Name {
+        match self {
+            Kind::Eyebrows => face::eyebrow_label,
+            Kind::Eyes => face::eye_label,
+            Kind::Mouth => face::mouth_label,
+        }
+    }
+
+    fn aicomi(self) -> Name {
+        match self {
+            Kind::Eyebrows => aicomi::face::eyebrow_label,
+            Kind::Eyes => aicomi::face::eye_label,
+            Kind::Mouth => aicomi::face::mouth_label,
+        }
+    }
+
+    fn near(self) -> &'static Near {
+        match self {
+            Kind::Eyebrows => EYEBROWS,
+            Kind::Eyes => EYES,
+            Kind::Mouth => MOUTHS,
+        }
+    }
+
+    pub fn name(self, pattern: i32) -> Option<&'static str> {
+        if pattern < AICOMI {
+            self.koikatsu()(pattern)
+        } else {
+            self.aicomi()(pattern - AICOMI)
+        }
+    }
+
+    /// The number everywhere of a pattern AiComi's heads number `own`.
+    pub fn of_aicomi(self, own: i32) -> i32 {
+        self.aicomi()(own)
+            .and_then(|word| find(word, self.koikatsu()))
+            .unwrap_or(AICOMI + own)
+    }
+
+    /// The number AiComi's heads have for a pattern or its closest.
+    pub fn on_aicomi(self, pattern: i32) -> i32 {
+        if pattern >= AICOMI {
+            return pattern - AICOMI;
+        }
+        self.closest(pattern, self.aicomi())
+    }
+
+    /// The number Koikatsu's heads have for a pattern or its closest.
+    pub fn on_koikatsu(self, pattern: i32) -> i32 {
+        if pattern < AICOMI {
+            return pattern;
+        }
+        self.closest(pattern, self.koikatsu())
+    }
+
+    fn closest(self, pattern: i32, name: Name) -> i32 {
+        self.name(pattern)
+            .and_then(|word| closest(word, self.near(), name))
+            .unwrap_or(0)
+    }
 }
 
-impl Words {
-    /// The patterns of a face in Koikatsu's numbers, as its plugins' presets
-    /// have them.
-    pub fn of_koikatsu(face: &Face) -> Self {
-        let word = |name: Option<&str>| name.unwrap_or_default().to_owned();
-        Self {
-            eyebrows: word(face::eyebrow_label(face.eyebrows)),
-            eyes: word(face::eye_label(face.eyes)),
-            mouth: word(face::mouth_label(face.mouth)),
-        }
-    }
+fn find(word: &str, name: Name) -> Option<i32> {
+    (0..MOST).find(|n| name(*n) == Some(word))
+}
 
-    /// The patterns of a face on `rig`'s head.
-    pub fn of(rig: &Rig, face: &Face) -> Self {
-        let word = |name: Option<&str>| name.unwrap_or_default().to_owned();
-        Self {
-            eyebrows: word(rig.eyebrow_name(face.eyebrows)),
-            eyes: word(rig.eye_name(face.eyes)),
-            mouth: word(rig.mouth_name(face.mouth)),
-        }
-    }
-
-    /// `face` with these patterns in the numbers of `rig`'s head. One no
-    /// word is known for keeps its number.
-    pub fn on(&self, rig: &Rig, face: Face) -> Face {
-        let number = |word: &str, near, own: i32, name: &dyn Fn(i32) -> Option<&'static str>| {
-            if word.is_empty() || name(own) == Some(word) {
-                return own;
-            }
-            closest(word, near, name).unwrap_or(0)
-        };
-        Face {
-            eyebrows: number(&self.eyebrows, EYEBROWS, face.eyebrows, &|n| rig.eyebrow_name(n)),
-            eyes: number(&self.eyes, EYES, face.eyes, &|n| rig.eye_name(n)),
-            mouth: number(&self.mouth, MOUTHS, face.mouth, &|n| rig.mouth_name(n)),
-            ..face
-        }
-    }
+fn closest(word: &str, near: &Near, name: Name) -> Option<i32> {
+    find(word, name).or_else(|| {
+        let (_, others) = near.iter().find(|(of, _)| *of == word)?;
+        others.iter().find_map(|other| find(other, name))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::aicomi::face as aicomi;
 
-    type Name = fn(i32) -> Option<&'static str>;
+    const KINDS: [Kind; 3] = [Kind::Eyebrows, Kind::Eyes, Kind::Mouth];
+
+    #[test]
+    fn a_pattern_means_the_same_on_every_head() {
+        assert_eq!(Kind::Mouth.name(21), Some("Licking"));
+        assert_eq!(Kind::Mouth.on_koikatsu(21), 21);
+        assert_eq!(aicomi::face::mouth_label(Kind::Mouth.on_aicomi(21)), Some("Licking"));
+        for kind in KINDS {
+            assert_eq!((kind.on_aicomi(0), kind.of_aicomi(0)), (0, 0));
+            for own in (0..MOST).filter(|n| kind.aicomi()(*n).is_some()) {
+                assert_eq!(kind.on_aicomi(kind.of_aicomi(own)), own, "{kind:?} {own}");
+                assert_eq!(kind.name(kind.of_aicomi(own)), kind.aicomi()(own));
+            }
+        }
+    }
 
     #[test]
     fn every_pattern_has_its_like_on_the_other_head() {
-        let tables: [(&Near, Name, Name); 3] = [
-            (EYEBROWS, face::eyebrow_label, aicomi::eyebrow_label),
-            (EYES, face::eye_label, aicomi::eye_label),
-            (MOUTHS, face::mouth_label, aicomi::mouth_label),
-        ];
         // What neither has anything like shows as the default.
         let plain = [
             "Happy",
@@ -203,7 +240,8 @@ mod tests {
             "Crossed out",
             "Blacked out",
         ];
-        for (near, koikatsu, aicomi) in tables {
+        for kind in KINDS {
+            let (near, koikatsu, aicomi) = (kind.near(), kind.koikatsu(), kind.aicomi());
             for (from, to) in [(koikatsu, aicomi), (aicomi, koikatsu)] {
                 for word in (0..MOST).filter_map(from) {
                     let found = closest(word, near, to);

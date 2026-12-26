@@ -18,6 +18,7 @@ use crate::widgets::{self, glyph, hair_h, icon_button, label, Marker};
 use crate::words::{self, Words};
 use egui::{Align, Align2, Color32, Id, Layout, Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
 use egui_phosphor::regular as icon;
+use rk_chara::face_words::Kind as Pattern;
 use rk_chara::profile::{self, Entry, Profile};
 use std::path::Path;
 
@@ -264,9 +265,11 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                 row(ui, k, "Simulation", None, |ui, rect| {
                     widgets::checkbox(ui, k, rect, id.with("physics"), simulate, "On");
                 });
+                let skirt = st.live.as_ref().and_then(|l| l.built(before.id)).map(|b| b.skirt);
+                let no_skirt = (skirt == Some(false)).then_some("No skirt worn");
                 // Per outfit: the ones listed move as in CharaStudio.
                 let mut advanced = !game_skirts.contains(outfit);
-                row(ui, k, "Skirt physics", None, |ui, rect| {
+                row(ui, k, "Skirt physics", no_skirt, |ui, rect| {
                     let mut chosen = usize::from(advanced);
                     let options = ["Koikatsu", "Renkatsu"];
                     widgets::segmented(ui, k, rect, ui.id().with("advanced skirts"), &mut chosen, &options);
@@ -285,7 +288,8 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                 let mut chosen = was
                     .and_then(|k| kinds.iter().position(|o| *o == k))
                     .map_or(0, |i| i + 1);
-                row(ui, k, "Skirt cloth", None, |ui, rect| {
+                let off = no_skirt.or((!advanced).then_some("For Renkatsu skirt physics"));
+                row(ui, k, "Skirt cloth", off, |ui, rect| {
                     let options = ["Auto", "Tight", "Pleated", "Flowing", "Fixed"];
                     widgets::combo(ui, k, rect, ui.id().with("skirt kind"), &mut chosen, &options);
                     if chosen == 0 {
@@ -702,7 +706,13 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                     let outfits: Vec<&str> = outfits.iter().map(String::as_str).collect();
                     let waiting = built.is_none().then_some("The character is not built");
                     row(ui, k, "Outfit", waiting, |ui, rect| {
-                        widgets::combo(ui, k, rect, id.with("outfit"), outfit, &outfits);
+                        // The last one is worn for a number past the card's.
+                        let worn = (*outfit).min(outfits.len() - 1);
+                        let mut chosen = worn;
+                        widgets::combo(ui, k, rect, id.with("outfit"), &mut chosen, &outfits);
+                        if chosen != worn {
+                            *outfit = chosen;
+                        }
                     });
                     row(ui, k, "Outfit file", None, |ui, rect| {
                         // The file on the worn outfit, a dropdown of the
@@ -735,12 +745,14 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                         let is_worn = outfit_files.iter().any(|f| f.outfit == *outfit);
                         egui::Popup::menu(&resp).show(|ui| {
                             ui.set_min_width(rect.width() - 10.0);
-                            if let Some(pick) = crate::wear::outfit_items(ui, k, st, *outfit, is_worn) {
+                            if let Some(pick) = crate::wear::outfit_items(ui, k, st, card, *outfit, is_worn) {
                                 outfit_pick = Some((pick, *outfit));
                             }
                         });
                     });
-                    row(ui, k, "Shoes", waiting, |ui, rect| {
+                    let one_pair = built.as_ref().is_some_and(|b| !b.two_pairs);
+                    let off = waiting.or(one_pair.then_some("One pair for both"));
+                    row(ui, k, "Shoes", off, |ui, rect| {
                         let mut chosen = usize::from(*outdoor_shoes);
                         widgets::segmented(ui, k, rect, id.with("shoes"), &mut chosen, &["Indoor", "Outdoor"]);
                         *outdoor_shoes = chosen == 1;
@@ -2176,25 +2188,27 @@ fn face_sections(
     if face_shown && section(ui, k, st, FACE_SECTION, "Expression") {
         key_column(ui, true);
         let mut face = next.face.unwrap_or(start);
-        preset_row(ui, k, st, waiting, ui_id.with("preset"), rig.as_ref(), &mut face);
-        let named = |n: i32, name: fn(&rk_chara::face::Rig, i32) -> Option<&'static str>| {
-            let name = rig.as_ref().and_then(|r| name(r, n));
-            name.map_or_else(|| n.to_string(), str::to_owned)
-        };
-        let eyebrow_name = |n: i32| named(n, rk_chara::face::Rig::eyebrow_name);
-        let mouth_name = |n: i32| named(n, rk_chara::face::Rig::mouth_name);
-        let eye_name = |n: i32| named(n, rk_chara::face::Rig::eye_name);
-        for (set, name, label_of, value, channel) in [
+        preset_row(ui, k, st, waiting, ui_id.with("preset"), &mut face);
+        for (set, name, kind, value, channel) in [
             (
                 Pictures::Eyebrows,
                 "Eyebrows",
-                &eyebrow_name as &dyn Fn(i32) -> String,
+                Pattern::Eyebrows,
                 &mut face.eyebrows,
                 Channel::Eyebrows,
             ),
-            (Pictures::Eyes, "Eyes", &eye_name, &mut face.eyes, Channel::Eyes),
-            (Pictures::Mouth, "Mouth", &mouth_name, &mut face.mouth, Channel::Mouth),
+            (Pictures::Eyes, "Eyes", Pattern::Eyes, &mut face.eyes, Channel::Eyes),
+            (
+                Pictures::Mouth,
+                "Mouth",
+                Pattern::Mouth,
+                &mut face.mouth,
+                Channel::Mouth,
+            ),
         ] {
+            let label_of = |n: i32| kind.name(n).map_or_else(|| n.to_string(), str::to_owned);
+            let shown = rig.as_ref().map_or(*value, |r| r.shown(kind, *value));
+            let mut picked = shown;
             let mark = keyed.mark(channel);
             if pattern_row(
                 ui,
@@ -2205,11 +2219,14 @@ fn face_sections(
                 name,
                 waiting,
                 ui_id.with(name),
-                label_of,
-                value,
+                &label_of,
+                &mut picked,
                 mark,
             ) {
                 toggled.push(channel);
+            }
+            if picked != shown {
+                *value = picked;
             }
         }
         let amount =
@@ -2958,7 +2975,6 @@ fn preset_row(
     st: &mut State,
     off: Option<&str>,
     ui_id: egui::Id,
-    rig: Option<&rk_chara::face::Rig>,
     face: &mut rk_chara::face::Face,
 ) {
     use rk_chara::expression_control as ec;
@@ -2983,10 +2999,7 @@ fn preset_row(
     let (own, plugin) = st.expressions.clone().unwrap_or_default();
     // Presets do not shake the eyes: a pick keeps the shaking as it is.
     let shaking = face.shaking;
-    let on = |preset: &ec::Preset| rk_chara::face::Face {
-        shaking,
-        ..rig.map_or(preset.face, |rig| preset.on(rig))
-    };
+    let on = |preset: &ec::Preset| rk_chara::face::Face { shaking, ..preset.face };
     let shown = own
         .iter()
         .chain(plugin.iter().flat_map(|(_, presets)| presets))
@@ -3045,7 +3058,6 @@ fn preset_row(
             own.push(ec::Preset {
                 name: name.trim().to_owned(),
                 face: *face,
-                patterns: rig.map(|rig| rk_chara::face_words::Words::of(rig, face)),
             });
             st.expression_name.clear();
         }

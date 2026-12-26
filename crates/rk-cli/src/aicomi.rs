@@ -554,7 +554,10 @@ fn draw_faces(
             eyes,
             ..Default::default()
         };
-        rig.eye_choices().into_iter().map(eyes).collect()
+        rig.choices(rk_chara::face_words::Kind::Eyes)
+            .into_iter()
+            .map(eyes)
+            .collect()
     } else {
         faces.iter().map(|f| f.parse()).collect::<Result<_>>()?
     };

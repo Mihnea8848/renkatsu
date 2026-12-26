@@ -867,7 +867,7 @@ fn outfit_menu(ui: &mut Ui, k: &Look, st: &mut State) {
     };
     for i in 0..count {
         let name = rk_chara::import::outfit_name(i, &names);
-        if widgets::check_item(ui, k, *outfit == i, &name, "").clicked() {
+        if widgets::check_item(ui, k, (*outfit).min(count - 1) == i, &name, "").clicked() {
             *outfit = i;
             ui.close();
         }
@@ -886,13 +886,17 @@ fn outfit_file_menu(ui: &mut Ui, k: &Look, st: &mut State) {
         return;
     };
     let Content::Character {
-        outfit, outfit_files, ..
+        card,
+        outfit,
+        outfit_files,
+        ..
     } = &object.content
     else {
         return;
     };
+    let card = card.clone();
     let (outfit, worn) = (*outfit, outfit_files.iter().any(|f| f.outfit == *outfit));
-    if let Some(pick) = crate::wear::outfit_items(ui, k, st, outfit, worn) {
+    if let Some(pick) = crate::wear::outfit_items(ui, k, st, &card, outfit, worn) {
         if crate::wear::wear_pick(&mut object, pick, outfit) {
             st.doc.edit(object, false);
         }
@@ -907,9 +911,17 @@ fn shoes_menu(ui: &mut Ui, k: &Look, st: &mut State) {
         return;
     };
     let before = object.clone();
+    let one_pair = st
+        .live
+        .as_ref()
+        .and_then(|live| live.built(object.id))
+        .is_some_and(|b| !b.two_pairs);
     let Content::Character { outdoor_shoes, .. } = &mut object.content else {
         return;
     };
+    if one_pair {
+        ui.disable();
+    }
     for (text, outdoor) in [("Indoor shoes", false), ("Outdoor shoes", true)] {
         if widgets::check_item(ui, k, *outdoor_shoes == outdoor, text, "").clicked() {
             *outdoor_shoes = outdoor;

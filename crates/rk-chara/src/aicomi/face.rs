@@ -187,6 +187,7 @@ pub fn mouth_label(pattern: i32) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::face_words::Kind;
 
     #[test]
     fn tiles_read_from_the_list() {
@@ -206,11 +207,12 @@ mod tests {
         let rig = chara.face.clone().expect("the head has its face controllers");
         let shown = |scene: &Scene, r: usize| scene.renderers[r].enabled && scene.world().1[scene.renderers[r].node];
         let face = |eyes, tears| crate::face::Face {
-            eyes,
+            eyes: Kind::Eyes.of_aicomi(eyes),
             tears,
             ..Default::default()
         };
-        assert_eq!(rig.eye_choices().len(), EYES.len());
+        let choices = [Kind::Eyebrows, Kind::Eyes, Kind::Mouth].map(|k| rig.choices(k).len());
+        assert_eq!(choices, [EYEBROWS.len(), EYES.len(), MOUTHS.len()]);
         // The small movements of the eyes, but not while they are controlled.
         let gaze = chara.gaze.as_ref().expect("the head's look script");
         let front = gaze.states[0].saccades.expect("the first pattern has them");
@@ -222,7 +224,6 @@ mod tests {
             .states
             .iter()
             .all(|s| s.saccades.is_some() != (s.look_type == crate::gaze::LookType::Control)));
-        assert_eq!(rig.counts(), (EYEBROWS.len(), MOUTHS.len()));
         let [gag, tears] = [rig.gags[0].unwrap(), {
             let at = rig.tears[1].unwrap();
             chara.scene.renderers.iter().position(|r| r.node == at).unwrap()
@@ -253,5 +254,57 @@ mod tests {
 
         rig.show(&mut chara.scene, None);
         assert!(!shown(&chara.scene, gag) && Arc::ptr_eq(&plain, &skin(&chara.scene)));
+    }
+
+    #[test]
+    fn the_eye_settings_move_the_irises() {
+        let Ok(install) = Install::find() else {
+            eprintln!("skipped: no AiComi");
+            return;
+        };
+        let card = install.card("ill_Default_Female").expect("the maker's character");
+        let mut chara =
+            super::super::build::build(&install, &card, &super::super::build::Options::default()).expect("she builds");
+        let rig = chara.face.clone().expect("the head has its face controllers");
+        let start = rig.start;
+        let mut iris = |change: fn(&mut crate::face::Face), seconds: f32| {
+            let mut face = start;
+            change(&mut face);
+            rig.show_at(&mut chara.scene, Some(&face), seconds);
+            let of = |name: &str| {
+                chara
+                    .scene
+                    .renderers
+                    .iter()
+                    .find_map(|r| {
+                        let m = r.materials.first()?;
+                        m.colors.contains_key("_Eye_position_add").then(|| m.clone())
+                    })
+                    .map(|m| {
+                        m.colors
+                            .get(name)
+                            .copied()
+                            .unwrap_or([m.floats.get(name).copied().unwrap_or(9.0); 4])
+                    })
+                    .unwrap()
+            };
+            [
+                "_Eye_position_add",
+                "_Pipil_size",
+                "_Highlight_01_position",
+                "_Highlight_power",
+            ]
+            .map(of)
+        };
+        let plain = iris(|_| {}, 0.0);
+        let rolled = iris(|f| f.eye_y = 0.5, 0.0);
+        assert!(rolled[0][3] < plain[0][3] - 0.05 && rolled[1] == plain[1]);
+        let small = iris(|f| f.eye_small = 1.0, 0.0);
+        let grown = small[0][0] / plain[0][0];
+        assert!(grown > 1.1 && (small[1][0] / plain[1][0] - grown).abs() < 1e-4);
+        let dull = iris(|f| f.hide_highlight = true, 0.0);
+        assert_eq!((plain[3][0], dull[3][0]), (1.0, 0.0));
+        assert_ne!(iris(|f| f.shaking = true, 1.0)[2], plain[2]);
+        assert_eq!(iris(|_| {}, 0.0), plain, "all of it goes back");
     }
 }

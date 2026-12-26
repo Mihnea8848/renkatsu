@@ -20,17 +20,19 @@ While a scene plays, their hair, hair ribbons, skirts and body move by AiComi's 
 
 Advanced Skirt Physics works on AiComi skirts too: they lie on the lap when a character sits or kneels, hang and swing as cloth and stay under a jacket worn over them. With it off they move by AiComi's own rules, and it can be switched while a scene plays.
 
-Their clothes and accessories work like every other character's: each piece can be on, half off or off in Properties, accessories can be shown and hidden one by one, and one that belongs to a piece of clothing, such as a tie, goes with it. The outfits carry their own names: Formal, Casual, Swimsuit and Festival.
+Their clothes and accessories work like every other character's: each piece can be on, half off or off in Properties, accessories can be shown and hidden one by one, and one that belongs to a piece of clothing, such as a tie, goes with it. Half off is offered for the pieces that have it. The outfits carry their own names: Formal, Casual, Swimsuit and Festival.
 
 Ties, ribbons, earrings and their other loose accessories hang and swing, as do the few clothes AiComi moves the same way. An accessory a card sets not to shake stays still.
 
 The window that imports characters lists AiComi's cards and its default characters beside Koikatsu's, under the characters' names.
 
+Expressions mean the same on every character, so a face keeps its look when a card is replaced or a pose is loaded. Eye roll, small irises, eye highlights and highlight shake work on AiComi characters.
+
 The pictures in the Characters list show them in their own colours. In the window that imports animations, an everyday group and a scene group of the same name are two rows, each with its own animations.
 
 The mods an AiComi card uses (`.stp` files) are copied into the project with the card, as zipmods are for Koikatsu ones. The import names them with their size and asks first, and the project then opens the same on a computer without AiComi.
 
-AiComi's outfit files can be imported and put on, whole or piece by piece, and their mods come along. They hold a hairstyle and makeup too; the character keeps its own unless Hair or Makeup is ticked in the outfit's menu. An outfit made for another body stays off, and the character's warnings say which one it was.
+AiComi's outfit files can be imported and put on, whole or piece by piece, and their mods come along. They hold a hairstyle and makeup too; the character keeps its own unless Hair or Makeup is ticked in the outfit's menu. An outfit made for another body is greyed out in the list, and so are the cards of another body while Body and face only is ticked.
 
 ### Everything in English
 

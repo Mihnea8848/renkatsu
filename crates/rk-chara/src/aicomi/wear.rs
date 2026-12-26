@@ -81,12 +81,42 @@ fn kind_of(slot: usize, outdoor_shoes: bool) -> usize {
     }
 }
 
+/// Whether half off leaves something of a garment and looks other than on.
+/// Mods copy the list's state type to garments without parts for it, which
+/// would only vanish or stay as they are.
+fn has_half(scene: &Scene, slot: usize, garment: &Instance) -> bool {
+    let (on, half): (&str, &[&str]) = match slot {
+        TOP | BRA => ("n_top_a", &["n_top_b", "n_bot_b"]),
+        BOTTOM | SHORTS => ("n_bot_a", &["n_bot_b"]),
+        states::PANTYHOSE => ("n_panst_a", &["n_panst_b"]),
+        _ => return false,
+    };
+    let drawn = |node| {
+        garment
+            .renderers
+            .iter()
+            .filter(|&&r| scene.renderers[r].node == node)
+            .count()
+    };
+    let under = |name: &str| -> usize {
+        let part = scene.find(garment.root, name);
+        part.map_or(0, |part| scene.subtree(part).into_iter().map(drawn).sum())
+    };
+    let taken_off = under(on);
+    half.iter().any(|name| under(name) > 0) || (taken_off > 0 && taken_off < garment.renderers.len())
+}
+
 /// Notes a loaded garment and what its list row says about its states
-/// (`AddClothesStateKind`: 0 and 2 both have on, half off and off).
+/// (`AddClothesStateKind`: 0 and 2 both have on, half off and off, 1 only
+/// on and off).
 pub fn note(rig: &mut Rig, scene: &Scene, slot: usize, row: &Row, garment: &Instance) {
     let kind = kind_of(slot, rig.outdoor_shoes);
     rig.add_piece(scene, kind, garment);
-    let state_type = row.int(key::STATE_TYPE).map(|t| if t == 2 { 0 } else { t });
+    let state_type = row.int(key::STATE_TYPE).map(|t| match t {
+        0 | 2 if has_half(scene, slot, garment) => 0,
+        0 | 2 => 1,
+        t => t,
+    });
     rig.worn.state_type[kind] = state_type;
     match slot {
         TOP | BRA => {

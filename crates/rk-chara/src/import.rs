@@ -58,6 +58,8 @@ trait Importer: Any + Send + Sync {
     fn name(&self) -> String;
     fn male(&self) -> bool;
     fn outfits(&self) -> usize;
+    /// Whether each outfit has shoes for indoors and others for outdoors.
+    fn two_pairs(&self) -> bool;
     /// What the outfits are called, by number.
     fn outfit_names(&self) -> BTreeMap<usize, String> {
         BTreeMap::new()
@@ -89,6 +91,28 @@ const GAMES: [Read; 2] = [
     |file| Some(rk_card::Card::parse(file).map(|card| Box::new(card) as Box<dyn Importer>)),
 ];
 
+/// The body the clothes of a card or an outfit file are cut for. They go on
+/// the characters of the same cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cut {
+    Koikatsu,
+    Aicomi,
+}
+
+impl Cut {
+    pub fn of(file: &Path) -> rk_card::Result<Self> {
+        let mark = rk_card::Card::mark_of(file)?;
+        let koikatsu = "KoiKatu".as_bytes();
+        if rk_card::aicomi::is_aicomi(&mark) || rk_card::aicomi::is_aicomi_outfit(&mark) {
+            Ok(Cut::Aicomi)
+        } else if mark.windows(koikatsu.len()).any(|w| w == koikatsu) {
+            Ok(Cut::Koikatsu)
+        } else {
+            Err(rk_card::CardError::NoTrailer)
+        }
+    }
+}
+
 /// A character card, of whatever game.
 pub struct Card(Box<dyn Importer>);
 
@@ -119,6 +143,11 @@ impl Card {
     /// How many outfits the card holds.
     pub fn outfits(&self) -> usize {
         self.0.outfits()
+    }
+
+    /// Whether each outfit has shoes for indoors and others for outdoors.
+    pub fn two_pairs(&self) -> bool {
+        self.0.two_pairs()
     }
 
     /// What the outfits are called, by number.
@@ -192,6 +221,10 @@ impl Importer for rk_card::Card {
         self.coordinates.len()
     }
 
+    fn two_pairs(&self) -> bool {
+        true
+    }
+
     fn outfit_names(&self) -> BTreeMap<usize, String> {
         let outfits = self.coordinates.len();
         let added = more_outfits::names(&self.ext, outfits);
@@ -260,6 +293,10 @@ impl Importer for AicomiCard {
 
     fn outfits(&self) -> usize {
         self.coordinates.len()
+    }
+
+    fn two_pairs(&self) -> bool {
+        false
     }
 
     /// `ChaFileDefine.CoordinateType`.
@@ -362,6 +399,8 @@ mod tests {
             outfit: 1,
             parts: Parts::whole(),
         };
+        let cuts = [&koikatsu, &aicomis, &wear.file].map(|f| Cut::of(f).unwrap());
+        assert_eq!(cuts, [Cut::Koikatsu, Cut::Aicomi, Cut::Aicomi]);
         let mut card = Card::load(&koikatsu).unwrap();
         let unfit = card.wear(&game, Some(&aicomis), std::slice::from_ref(&wear)).unwrap();
         assert_eq!(unfit.len(), 2, "{unfit:?}");
