@@ -246,7 +246,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                     .hair
                     .extend(materials::HairParts::read(slot as u8, &game.assets, &hair));
                 super::hair::place_strands(&mut scene, &game.assets, &hair, part);
-                strands.read(&scene, &game.assets, &hair, Belongs::Hair, None);
+                strands.read(&mut scene, &game.assets, &hair, Belongs::Hair, None);
                 worn.push(hair);
             }
         }
@@ -282,7 +282,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                     // `HumanCloth.UpdateSiru`, on every kind.
                     rig.add_liquid(usize::from(slot), read.made.iter().flatten().copied());
                     items.clothes.push(read);
-                    strands.read(&scene, &game.assets, &garment, Belongs::Clothes, Some(&all));
+                    strands.read(&mut scene, &game.assets, &garment, Belongs::Clothes, Some(&all));
                     dynamic_bones::read(
                         &mut physics,
                         &scene,
