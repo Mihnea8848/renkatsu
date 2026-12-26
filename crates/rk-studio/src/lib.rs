@@ -42,6 +42,7 @@ mod maps;
 mod modes;
 mod mods;
 mod mugshot;
+mod new_project;
 mod news_pictures;
 mod packages;
 mod pair_drop;

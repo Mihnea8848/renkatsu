@@ -4489,7 +4489,12 @@ impl Live {
     /// first seen from, and makes it the view to go back to. A character
     /// built after leaves it there.
     pub fn studio_camera(&mut self) {
-        self.cam.rehome(Orbit::from_camera(&Self::studio_view()), None);
+        self.view_from(&Self::studio_view());
+    }
+
+    /// Makes a camera's view the one a scene starts with.
+    pub fn view_from(&mut self, camera: &Camera) {
+        self.cam.rehome(Orbit::from_camera(camera), None);
         self.framed = true;
     }
 

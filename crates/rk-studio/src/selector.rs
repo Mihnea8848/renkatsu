@@ -11,12 +11,11 @@
 //! of its scene that the editor took at the last save, else under a plain
 //! mark. A card's picture never stands for a project.
 
-use crate::dialogs::{Pick, ProjectForm};
+use crate::dialogs::{Modal, Pick};
 use crate::packages::{self, Packages};
-use crate::project;
+use crate::project::{self, Picture};
 use crate::settings::{self, Mascot, ProjectView, Recent, Settings};
 use crate::state::{Look, State};
-use crate::theme::Theme;
 use crate::widgets::{self, boxed, glyph, hair_h};
 use egui::{
     Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, Ui, UiBuilder, Vec2,
@@ -49,11 +48,13 @@ pub struct Entry {
     pub opened: u64,
     pub scenes: usize,
     pub characters: usize,
-    /// The picture that stands for the project: its icon, else the picture
-    /// of its last saved scene.
+    /// The wide picture of the project: its cover, else that of its last
+    /// saved scene.
     pub picture: Option<PathBuf>,
-    /// The picture is the user's icon, which is shown whole.
-    pub icon: bool,
+    /// Small and square, beside the name.
+    pub icon: Option<PathBuf>,
+    /// The user chose the wide picture.
+    pub covered: bool,
 }
 
 /// The recent projects, in the order of the settings. A project that is
@@ -71,8 +72,9 @@ pub fn entries(recent: &[Recent]) -> Vec<Entry> {
                     opened: r.opened,
                     scenes: summary.scenes,
                     characters: summary.characters,
-                    icon: summary.icon.is_some(),
-                    picture: summary.icon.or(summary.thumbnail),
+                    icon: summary.icon,
+                    covered: summary.cover.is_some(),
+                    picture: summary.cover.or(summary.thumbnail),
                 },
                 None => Entry {
                     root: r.path.clone(),
@@ -81,7 +83,8 @@ pub fn entries(recent: &[Recent]) -> Vec<Entry> {
                     opened: r.opened,
                     scenes: 0,
                     characters: 0,
-                    icon: false,
+                    icon: None,
+                    covered: false,
                     picture: None,
                 },
             }
@@ -160,7 +163,7 @@ fn date(seconds: u64) -> String {
 }
 
 /// A folder as the user reads it: the home folder as a tilde.
-fn shown_path(path: &Path) -> String {
+pub(crate) fn shown_path(path: &Path) -> String {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     match home.as_deref().and_then(|h| path.strip_prefix(h).ok()) {
         Some(rest) if !cfg!(windows) => format!("~/{}", rest.display()),
@@ -192,7 +195,6 @@ pub enum Tab {
     /// The last projects and the newest posts; the window opens on it.
     Home,
     Recent,
-    New,
     /// The packages, and the games characters are read from.
     Content,
     News,
@@ -207,12 +209,12 @@ const CROSS: f32 = 0.18;
 
 /// A duration in step with egui's animation time, so that a style that
 /// turns animations off, as scripted pictures do, turns these off too.
-fn secs(ctx: &egui::Context, seconds: f32) -> f32 {
+pub(crate) fn secs(ctx: &egui::Context, seconds: f32) -> f32 {
     seconds * ctx.global_style().animation_time * 12.0
 }
 
 /// Fast at first and slowing into the end, `x` from 0 to 1.
-fn ease_out(x: f32) -> f32 {
+pub(crate) fn ease_out(x: f32) -> f32 {
     1.0 - (1.0 - x.clamp(0.0, 1.0)).powi(3)
 }
 
@@ -244,20 +246,16 @@ pub struct Selector {
     /// The mascot's pose, another one each time the home page opens.
     pub pose: u8,
     pub tab: Tab,
-    /// The new project, which the window fills in in place.
-    pub form: ProjectForm,
     /// What went wrong with the last thing asked for.
     pub problem: Option<String>,
-    /// The project a picture is being picked for as its icon.
-    pub icon_for: Option<PathBuf>,
+    /// The project an icon or a cover is being picked for.
+    pub picture_for: Option<PathBuf>,
     /// Pictures by file; `None` for one that did not load.
     thumbs: HashMap<PathBuf, Option<TextureHandle>>,
     /// A picture was loaded this frame; the next one waits a frame.
     loaded: bool,
     /// Load every picture at once, for scripted pictures of the window.
     pub eager: bool,
-    /// The game's default card, looked for once.
-    default_card: Option<Option<PathBuf>>,
     /// Seconds the content of the open part has been showing, for its
     /// fade; it starts over when the part changes.
     age: f32,
@@ -270,9 +268,6 @@ pub struct Selector {
     pub update: Option<rk_packages::update::Release>,
     /// Install Update at work.
     pub updating: Option<Update>,
-    /// The default card an installed package brings, which new projects
-    /// start with where the game is missing.
-    pub starter: Option<PathBuf>,
     /// What the window shows of the packages, as of this frame.
     pub offer: crate::packages::Offer,
     /// The news of the home page, as of this frame.
@@ -295,19 +290,16 @@ impl Selector {
             selected: None,
             search: String::new(),
             tab: Tab::Home,
-            form: ProjectForm::new(),
             problem: None,
-            icon_for: None,
+            picture_for: None,
             thumbs: HashMap::new(),
             loaded: false,
             eager: false,
-            default_card: None,
             age: 0.0,
             window_age: 0.0,
             game: rk_core::Config::load().ok().map(|c| c.game_dir),
             update: None,
             updating: None,
-            starter: None,
             offer: Default::default(),
             news: Vec::new(),
             post: 0,
@@ -315,19 +307,6 @@ impl Selector {
         };
         selector.refresh(settings);
         selector
-    }
-
-    /// Tells the selector the default card the installed packages bring,
-    /// or that they bring none.
-    pub fn set_starter(&mut self, card: Option<PathBuf>) {
-        self.starter = card;
-        self.default_card = None;
-    }
-
-    /// Whether a new project can start with Renkatsu-Chan: with the game
-    /// or with a package that brings a default card.
-    pub fn has_default_character(&self) -> bool {
-        self.game.is_some() || self.starter.is_some()
     }
 
     /// Lists the recent projects again, with their pictures. The selection
@@ -396,15 +375,6 @@ impl Selector {
         }
         self.thumbs.get(file).cloned().flatten()
     }
-
-    /// The default card, of the game or else of Starter Content, for the
-    /// picture of the start it stands for.
-    fn default_card(&mut self) -> Option<PathBuf> {
-        let starter = self.starter.clone();
-        self.default_card
-            .get_or_insert_with(|| crate::state::default_card(rk_core::Config::load().ok().as_ref(), starter))
-            .clone()
-    }
 }
 
 /// What a project opens with.
@@ -427,14 +397,12 @@ pub(crate) enum Act {
     /// Take a project off the list.
     Remove(PathBuf),
     OpenOther,
-    /// Look for another folder for the new project.
-    Browse,
-    /// Make the project of the form.
-    Create,
+    /// Ask what a new project starts with.
+    New,
     /// Pick a picture as a project's icon.
-    SetIcon(PathBuf),
+    SetPicture(PathBuf, Picture),
     /// Take a project's icon away.
-    ClearIcon(PathBuf),
+    ClearPicture(PathBuf, Picture),
     /// Show the recent projects as tiles or as rows.
     View(ProjectView),
     /// Pick the Koikatsu install.
@@ -487,31 +455,22 @@ fn apply(act: Act, st: &mut State, ctx: &egui::Context) {
             st.packages.open = true;
             st.packages.download(rk_packages::STARTER_CHARACTERS, ctx);
         }
-        Act::Browse => {
-            let folder = st.selector.as_ref().map(|s| s.form.folder.clone());
-            st.pick(Pick::Folder, folder, ctx);
-        }
-        Act::SetIcon(root) => {
+        Act::New => st.modal = Some(Modal::Project(st.new_form())),
+        Act::SetPicture(root, which) => {
             if let Some(selector) = &mut st.selector {
-                selector.icon_for = Some(root);
+                selector.picture_for = Some(root);
             }
-            st.pick(Pick::Icon, None, ctx);
+            let what = match which {
+                Picture::Icon => Pick::Icon,
+                Picture::Cover => Pick::Cover,
+            };
+            st.pick(what, None, ctx);
         }
-        Act::ClearIcon(root) => {
-            let cleared = project::set_icon_in(&root, None);
+        Act::ClearPicture(root, which) => {
+            let cleared = project::set_picture_in(&root, which, None);
             if let Some(selector) = &mut st.selector {
                 selector.problem = cleared.err().map(|e| format!("{e:#}"));
                 selector.refresh(&st.settings);
-            }
-        }
-        Act::Create => {
-            let Some(form) = st.selector.as_ref().map(|s| s.form.clone()) else {
-                return;
-            };
-            if let Err(e) = st.new_project(&form.root(), form.name.trim(), form.template) {
-                if let Some(selector) = &mut st.selector {
-                    selector.form.problem = Some(format!("{e:#}"));
-                }
             }
         }
     }
@@ -646,8 +605,9 @@ fn contain_rect(picture: Vec2, frame: Rect) -> Rect {
 
 pub(crate) const WHOLE: Rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
 
-/// The picture that stands for a project: its icon, shown whole, else the
-/// picture of its last saved scene, filling the frame, else a plain mark.
+/// The picture that stands for a project: its cover or the picture of its
+/// last saved scene, filling the frame, else its icon, shown whole, else a
+/// plain mark.
 /// `lit` is 0 at rest and 1 under the pointer or when chosen.
 pub(crate) fn project_picture(
     ui: &Ui,
@@ -660,13 +620,13 @@ pub(crate) fn project_picture(
 ) {
     let t = &k.t;
     ui.painter().rect_filled(rect, round, t.input);
-    let texture = match (&entry.picture, entry.missing) {
+    let texture = match (entry.picture.as_ref().or(entry.icon.as_ref()), entry.missing) {
         (Some(file), false) => sel.thumb(ui.ctx(), file),
         _ => None,
     };
     let tint = mix(Color32::from_gray(214), Color32::WHITE, lit);
     match texture {
-        Some(texture) if entry.icon => {
+        Some(texture) if entry.picture.is_none() => {
             let fit = contain_rect(texture.size_vec2(), rect.shrink((rect.height() * 0.08).round()));
             ui.painter().image(texture.id(), fit, WHOLE, tint);
         }
@@ -699,10 +659,10 @@ pub(crate) fn answer(ui: &Ui, id: egui::Id, hovered: bool, on: bool) -> (f32, f3
 }
 
 /// The keys of the File menu that make and open projects.
-fn shortcuts(ui: &Ui, sel: &mut Selector) -> Option<Act> {
+fn shortcuts(ui: &Ui) -> Option<Act> {
     use egui::{Key, Modifiers};
     if ui.ctx().input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::N)) {
-        sel.show_tab(Tab::New);
+        return Some(Act::New);
     }
     let open = ui.ctx().input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O));
     open.then_some(Act::OpenOther)
@@ -759,9 +719,15 @@ pub(crate) fn entry_items(ui: &mut Ui, entry: &Entry, act: &mut Option<Act>) {
     };
     item(ui, !entry.missing, "Open", Act::Open(entry.root.clone(), Arrive::Last));
     ui.separator();
-    item(ui, !entry.missing, "Set icon", Act::SetIcon(entry.root.clone()));
-    if entry.icon {
-        item(ui, true, "Remove icon", Act::ClearIcon(entry.root.clone()));
+    let set = |which| Act::SetPicture(entry.root.clone(), which);
+    let clear = |which| Act::ClearPicture(entry.root.clone(), which);
+    item(ui, !entry.missing, "Set icon", set(Picture::Icon));
+    if entry.icon.is_some() {
+        item(ui, true, "Remove icon", clear(Picture::Icon));
+    }
+    item(ui, !entry.missing, "Set cover", set(Picture::Cover));
+    if entry.covered {
+        item(ui, true, "Remove cover", clear(Picture::Cover));
     }
     ui.separator();
     item(ui, true, "Remove from the list", Act::Remove(entry.root.clone()));
@@ -860,7 +826,7 @@ fn window(
         None => {}
     }
     if free && act.is_none() {
-        act = shortcuts(ui, sel);
+        act = shortcuts(ui);
     }
 
     // The open part comes in with a fade and a slight rise.
@@ -891,7 +857,6 @@ fn window(
             Tab::Content => "Content",
             Tab::News => "News",
             Tab::Recent => "Projects",
-            Tab::New => "New project",
         },
         k.bold(19.0),
         t.text_bright,
@@ -915,7 +880,6 @@ fn window(
             let area = main.with_min_y(head.bottom());
             crate::landing::news(&mut part, k, area, sel, now)
         }
-        Tab::New => new_part(&mut part, k, sel, free, body, foot, rise),
     };
     act.or(more)
 }
@@ -1073,7 +1037,7 @@ fn side_column(ui: &mut Ui, k: &Look, sel: &Selector, side: Rect, fold: f32, mas
             filled: false,
             short: "New",
             end: "Ctrl+N",
-            ..Nav::new(icon::PLUS, "New project", sel.tab == Tab::New)
+            ..Nav::new(icon::PLUS, "New project", false)
         };
         let open = Nav {
             short: "Open",
@@ -1081,7 +1045,7 @@ fn side_column(ui: &mut Ui, k: &Look, sel: &Selector, side: Rect, fold: f32, mas
             ..Nav::new(icon::FOLDER_OPEN, "Open project", false)
         };
         if nav(ui, k, below(0.0), fold, &new).clicked() {
-            go = Some(Go::Tab(Tab::New));
+            go = Some(Go::Act(Act::New));
         }
         if nav(ui, k, below(1.0), fold, &open).clicked() {
             go = Some(Go::Act(Act::OpenOther));
@@ -1700,166 +1664,6 @@ fn rows(ui: &mut Ui, k: &Look, sel: &mut Selector, shown: &[usize], now: u64, ar
     act
 }
 
-#[allow(clippy::too_many_arguments)]
-fn new_part(ui: &mut Ui, k: &Look, sel: &mut Selector, free: bool, body: Rect, foot: Rect, rise: Vec2) -> Option<Act> {
-    let t = &k.t;
-    let mut act = None;
-    let top = body.top() + rise.y;
-    let x = body.left() + 20.0;
-    ui.painter().text(
-        Pos2::new(x, top + 26.0),
-        Align2::LEFT_CENTER,
-        "Start with",
-        k.font(),
-        t.text,
-    );
-    let tile = Vec2::new(256.0, 144.0 + CAPTION);
-    // Renkatsu-Chan is the default card of the game or of Starter Content:
-    // with neither, a template that wants her cannot be chosen.
-    let has_default = sel.has_default_character();
-    let templates = crate::templates::list();
-    let usable = |t: &crate::templates::Template| has_default || !t.wants_default_character();
-    if !templates.get(sel.form.template).is_some_and(usable) {
-        sel.form.template = templates.iter().position(usable).unwrap_or(0);
-    }
-    for (n, template) in templates.iter().enumerate() {
-        let available = usable(template);
-        let rect = Rect::from_min_size(Pos2::new(x + n as f32 * (tile.x + GAP), top + 44.0), tile);
-        let sense = if available { Sense::click() } else { Sense::hover() };
-        let resp = ui.interact(rect, ui.id().with(("template", n)), sense);
-        if resp.clicked() {
-            sel.form.template = n;
-        }
-        let (hover, on) = answer(ui, resp.id, resp.hovered(), sel.form.template == n);
-        let picture = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.bottom() - CAPTION));
-        let caption = Rect::from_min_max(picture.left_bottom(), rect.max);
-        ui.painter().rect_filled(picture, 0.0, t.input);
-        // The template's own picture; the default card for one that
-        // starts with her, as she is the thing itself.
-        let shown = match template.preview() {
-            Some(preview) => Some(preview),
-            None if template.wants_default_character() => sel.default_card(),
-            None => None,
-        };
-        match shown.and_then(|p| sel.thumb(ui.ctx(), &p)) {
-            Some(texture) => {
-                let uv = cover_uv(texture.size_vec2(), picture.size());
-                let tint = mix(Color32::from_gray(214), Color32::WHITE, hover.max(on));
-                ui.painter().image(texture.id(), picture, uv, tint);
-            }
-            None => {
-                let color = mix(t.border, t.hover, hover.max(on));
-                glyph(ui.painter(), k, picture.center(), template.glyph(), 44.0, color);
-            }
-        }
-        ui.painter()
-            .rect_filled(caption, 0.0, mix(mix(t.control, t.hover, hover), t.select, on));
-        let w = caption.width() - 20.0;
-        let left = caption.left() + 10.0;
-        line(
-            ui,
-            Pos2::new(left, caption.top() + 16.0),
-            w,
-            &template.name,
-            k.bold(k.d.text),
-            mix(t.text_bright, Color32::WHITE, on),
-        );
-        let under = if available {
-            template.description.as_str()
-        } else {
-            "Needs Koikatsu or Starter Content"
-        };
-        line(
-            ui,
-            Pos2::new(left, caption.top() + 34.0),
-            w,
-            under,
-            k.small(),
-            mix(t.text_dim, Color32::from_white_alpha(210), on),
-        );
-        ui.painter().rect_stroke(
-            rect,
-            0.0,
-            Stroke::new(2.0, t.select.gamma_multiply(on)),
-            StrokeKind::Inside,
-        );
-        if !available {
-            ui.painter().rect_filled(rect, 0.0, Theme::glass(t.panel, 150));
-        }
-    }
-    let below = Pos2::new(x, top + 44.0 + tile.y + 22.0);
-    let below_w = body.right() - 20.0 - x;
-    line(
-        ui,
-        below,
-        below_w,
-        &format!("The project's folder will be {}", shown_path(&sel.form.root())),
-        k.small(),
-        t.text_dim,
-    );
-    if let Some(problem) = &sel.form.problem {
-        line(ui, below + Vec2::new(0.0, 22.0), below_w, problem, k.font(), t.accent);
-    }
-
-    // The foot: the name, the place and the button that makes the project.
-    let y = foot.center().y;
-    let h = 26.0;
-    let label_y = y - 18.0;
-    let top = y - 6.0;
-    let small = |ui: &Ui, x: f32, text: &str| {
-        ui.painter()
-            .text(Pos2::new(x, label_y), Align2::LEFT_CENTER, text, k.small(), t.text_dim);
-    };
-    let create = Rect::from_min_size(
-        Pos2::new(foot.right() - 20.0 - 104.0, top - 2.0),
-        Vec2::new(104.0, 30.0),
-    );
-    let browse = Rect::from_min_size(Pos2::new(create.left() - 16.0 - 76.0, top), Vec2::new(76.0, h));
-    let name = Rect::from_min_size(Pos2::new(foot.left() + 20.0, top), Vec2::new(220.0, h));
-    let place = Rect::from_min_max(
-        Pos2::new(name.right() + 12.0, top),
-        Pos2::new(browse.left() - 6.0, top + h),
-    );
-    small(ui, name.left(), "Name");
-    small(ui, place.left(), "Location");
-    let field = ui.put(
-        name,
-        egui::TextEdit::singleline(&mut sel.form.name)
-            .margin(egui::Margin::symmetric(7, 5))
-            .desired_width(name.width()),
-    );
-    if free && ui.memory(|m| m.focused().is_none()) {
-        field.request_focus();
-    }
-    if field.changed() {
-        sel.form.problem = None;
-    }
-    boxed(ui.painter(), place, k.radius(), t.input, t.border);
-    line(
-        ui,
-        Pos2::new(place.left() + 8.0, place.center().y),
-        place.width() - 16.0,
-        &shown_path(&sel.form.folder),
-        k.font(),
-        t.text,
-    );
-    if button(ui, k, browse, "Browse", false, true) {
-        act = Some(Act::Browse);
-    }
-    let ready = sel.form.ready();
-    let entered = free && ready && ui.input(|i| i.key_pressed(egui::Key::Enter));
-    if button(ui, k, create, "Create", true, ready) || entered {
-        act = Some(Act::Create);
-    }
-    if free && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-        sel.show_tab(Tab::Recent);
-    }
-    if free && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::O)) {
-        act = Some(Act::OpenOther);
-    }
-    act
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1926,32 +1730,29 @@ mod tests {
     }
 
     #[test]
-    fn a_project_shows_its_icon_else_its_scene_and_never_a_card() {
+    fn a_project_shows_its_cover_else_its_scene_and_never_a_card() {
         let home = scratch("pictures");
         let settings = recent(&home);
+        let here = home.join("Here");
         let mut selector = Selector::new(&settings);
-        // The scene's picture stands for a project without an icon; a
+        // The scene's picture stands for a project without a cover; a
         // project with cards but neither picture has none.
-        assert_eq!(
-            selector.entries[0].picture,
-            Some(home.join("Here/.renkatsu/thumbnail.png"))
-        );
-        assert!(!selector.entries[0].icon);
+        assert_eq!(selector.entries[0].picture, Some(here.join(project::THUMBNAIL)));
         std::fs::write(home.join("Bare/Characters/card.png"), b"").unwrap();
-        selector.refresh(&settings);
-        assert_eq!(
-            (selector.entries[1].characters, &selector.entries[1].picture),
-            (1, &None)
-        );
-        // The icon comes first once the project has one.
         tiny_png(&home.join("logo.png"));
-        project::set_icon_in(&home.join("Here"), Some(&home.join("logo.png"))).unwrap();
+        for which in [Picture::Icon, Picture::Cover] {
+            project::set_picture_in(&here, which, Some(&home.join("logo.png"))).unwrap();
+        }
         selector.refresh(&settings);
-        assert_eq!(selector.entries[0].picture, Some(home.join("Here/Icon.png")));
-        assert!(selector.entries[0].icon);
-        project::set_icon_in(&home.join("Here"), None).unwrap();
+        let bare = &selector.entries[1];
+        assert_eq!((bare.characters, &bare.picture), (1, &None));
+        let entry = &selector.entries[0];
+        assert_eq!(entry.picture, Some(here.join(project::COVER)));
+        assert_eq!(entry.icon, Some(here.join(project::ICON)));
+        project::set_picture_in(&here, Picture::Cover, None).unwrap();
         selector.refresh(&settings);
-        assert!(!selector.entries[0].icon);
+        assert_eq!(selector.entries[0].picture, Some(here.join(project::THUMBNAIL)));
+        assert!(!here.join(project::COVER).exists());
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -2123,20 +1924,15 @@ mod tests {
     #[test]
     fn a_new_project_form_names_a_free_folder() {
         let home = scratch("form");
-        let form = ProjectForm {
-            save_as: false,
-            name: "A: b".to_owned(),
-            folder: home.clone(),
-            template: 0,
-            problem: None,
-        };
+        let mut form = crate::dialogs::ProjectForm::new(true, true);
+        form.name = "A: b".to_owned();
+        form.folder.clone_from(&home);
         assert_eq!(form.root(), home.join("A_ b"));
         assert!(form.ready());
-        assert!(!ProjectForm {
-            name: "  ".to_owned(),
-            ..form
-        }
-        .ready());
+        form.name = "  ".to_owned();
+        assert!(!form.ready());
+        // Without the default character it starts with the lights alone.
+        assert_eq!(crate::dialogs::ProjectForm::new(false, true).template, 1);
         let _ = std::fs::remove_dir_all(&home);
     }
 }

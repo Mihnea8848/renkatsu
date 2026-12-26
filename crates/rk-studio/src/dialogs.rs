@@ -70,13 +70,16 @@ pub struct ProjectForm {
     /// The template a new project starts from, by its place in
     /// `templates::list`.
     pub template: usize,
+    /// The default character can be had, and a map for her to stand on.
+    pub character: bool,
+    pub map: bool,
     pub problem: Option<String>,
 }
 
 impl ProjectForm {
     /// The form of a new project: in the projects folder, under the first
     /// name that is free there.
-    pub fn new() -> ProjectForm {
+    pub fn new(character: bool, map: bool) -> ProjectForm {
         let folder = project::home().unwrap_or_default();
         let name = project::free_folder(&folder, "Untitled project")
             .file_name()
@@ -85,7 +88,9 @@ impl ProjectForm {
             save_as: false,
             name,
             folder,
-            template: 0,
+            template: usize::from(!character),
+            character,
+            map,
             problem: None,
         }
     }
@@ -125,6 +130,8 @@ pub enum Pick {
     Folder,
     /// The picture that becomes a project's icon.
     Icon,
+    /// The picture that becomes a project's cover.
+    Cover,
     /// The user's Koikatsu install.
     GameFolder,
     /// A package file to install.
@@ -158,6 +165,7 @@ impl Picker {
                 Pick::Project => "Open project",
                 Pick::Folder => "Project location",
                 Pick::Icon => "Project icon",
+                Pick::Cover => "Project cover",
                 Pick::GameFolder => "Koikatsu folder",
                 Pick::Package => "Install package",
                 Pick::Animation => "Import animations",
@@ -176,7 +184,9 @@ impl Picker {
                     .add_filter("Renkatsu projects", &[crate::project::EXTENSION])
                     .pick_file(),
                 Pick::Folder | Pick::GameFolder => dialog.pick_folder(),
-                Pick::Icon => dialog.add_filter("PNG pictures", &["png"]).pick_file(),
+                Pick::Icon | Pick::Cover => dialog
+                    .add_filter("Pictures", &["png", "jpg", "jpeg", "webp"])
+                    .pick_file(),
                 Pick::Animation => dialog
                     .add_filter(
                         "Animations and zipmods",
@@ -209,7 +219,7 @@ impl Picker {
 }
 
 /// What the user chose in a dialog.
-enum Choice {
+pub(crate) enum Choice {
     /// Nothing yet.
     Wait,
     Cancel,
@@ -406,9 +416,10 @@ fn and_list(names: &[&str]) -> String {
     }
 }
 
-fn project_form(ui: &mut Ui, k: &Look, form: &mut ProjectForm) -> Choice {
+/// Asks for the name and the place of a copy of the project.
+fn copy_form(ui: &mut Ui, k: &Look, form: &mut ProjectForm) -> Choice {
     let t = &k.t;
-    heading(ui, k, if form.save_as { "Save project as" } else { "New project" });
+    heading(ui, k, "Save project as");
     let mut choice = Choice::Wait;
     egui::Grid::new("project form")
         .num_columns(2)
@@ -432,15 +443,6 @@ fn project_form(ui: &mut Ui, k: &Look, form: &mut ProjectForm) -> Choice {
                 ui.add(egui::Label::new(RichText::new(form.folder.display().to_string()).color(t.text_dim)).truncate());
             });
             ui.end_row();
-            if !form.save_as {
-                ui.label("Template");
-                ui.horizontal_wrapped(|ui| {
-                    for (i, template) in crate::templates::list().iter().enumerate() {
-                        ui.radio_value(&mut form.template, i, &template.name);
-                    }
-                });
-                ui.end_row();
-            }
         });
     ui.add_space(6.0);
     ui.label(
@@ -452,33 +454,43 @@ fn project_form(ui: &mut Ui, k: &Look, form: &mut ProjectForm) -> Choice {
         ui.add_space(4.0);
         ui.label(RichText::new(problem).color(t.accent));
     }
-    let accept = if form.save_as { "Save" } else { "Create" };
-    match buttons(ui, &[("Cancel", true), (accept, form.ready())]) {
+    match buttons(ui, &[("Cancel", true), ("Save", form.ready())]) {
         Some(0) => Choice::Cancel,
         Some(_) => Choice::Accept,
         None => choice,
     }
 }
 
-/// Draws the open dialog and carries out what the user chose in it.
-pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
-    let Some(mut modal) = st.modal.take() else { return };
+/// Draws a dialog that asks one thing, in a small box.
+fn question(ctx: &egui::Context, k: &Look, st: &State, modal: &mut Modal) -> Choice {
     let scene = st.project.open_scene_name(&st.doc.scene().name).to_owned();
     let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::symmetric(16, 14));
     let shown = egui::Modal::new(egui::Id::new("dialog")).frame(frame).show(ctx, |ui| {
         ui.set_width(WIDTH);
-        match &mut modal {
+        match modal {
             Modal::Import(pending) => import(ui, k, pending),
             Modal::VoiceImport(pending) => voice_import(ui, k, pending),
             Modal::Unsaved(_) => unsaved(ui, k, &changed(st, &scene)),
-            Modal::Project(form) => project_form(ui, k, form),
+            Modal::Project(form) => copy_form(ui, k, form),
             Modal::DeleteScenes(items) => delete_scenes(ui, k, items),
             Modal::Trust(_) => trust(ui, k, &st.project.file.name),
         }
     });
-    let choice = match shown.inner {
+    match shown.inner {
         Choice::Wait if shown.should_close() => Choice::Cancel,
-        other => other,
+        choice => choice,
+    }
+}
+
+/// Draws the open dialog and carries out what the user chose in it.
+pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
+    let Some(mut modal) = st.modal.take() else { return };
+    let choice = match &mut modal {
+        Modal::Project(form) if !form.save_as => {
+            let who = st.settings.mascot.shown();
+            crate::new_project::show(ctx, k, form, who, st.picker.is_none())
+        }
+        modal => question(ctx, k, st, modal),
     };
     match (choice, modal) {
         (Choice::Wait, modal) => st.modal = Some(modal),
@@ -509,7 +521,8 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
                 st.new_project(&form.root(), form.name.trim(), form.template)
             };
             if let Err(e) = done {
-                form.problem = Some(format!("{e:#}"));
+                // The reason alone: the paths before it fill the row.
+                form.problem = Some(e.root_cause().to_string());
                 st.modal = Some(Modal::Project(form));
             }
         }

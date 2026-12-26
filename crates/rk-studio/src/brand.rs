@@ -23,6 +23,8 @@ pub enum Art {
     Mascot(Mascot, u8),
     GitHub,
     KoFi,
+    /// What a project made from the Ready scene opens on.
+    ReadyScene,
     /// The art of the splash, 2080x1360.
     Splash,
 }
@@ -57,6 +59,7 @@ impl Art {
             Art::Mascot(..) => include_bytes!("../assets/brand/katsumi-9.webp"),
             Art::GitHub => include_bytes!("../assets/brand/github.webp"),
             Art::KoFi => include_bytes!("../assets/brand/kofi.webp"),
+            Art::ReadyScene => include_bytes!("../assets/brand/ready-scene.webp"),
             Art::Splash => return None,
         })
     }

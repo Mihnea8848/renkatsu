@@ -4,11 +4,12 @@
 //! Templates: what a project starts with, and what can be added to one
 //! later. A template is a manifest, `template.toml`, naming the scenes it
 //! makes and the game settings it starts with; a template of the user's
-//! own is a folder holding the manifest and the files it copies. Studio
-//! and Blank come with Renkatsu; the user's are in the `templates` folder
+//! own is a folder holding the manifest and the files it copies. three
+//! come with Renkatsu; the user's are in the `templates` folder
 //! beside the settings file. No project has a type: a template only adds.
 
 use crate::project::{GameSettings, Project, SCENES, SCENE_EXTENSION};
+use crate::scene::Scene;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -19,9 +20,10 @@ pub const MANIFEST: &str = "template.toml";
 pub const PREVIEW: &str = "preview.png";
 
 /// The templates that come with Renkatsu.
-const BUILT_IN: [&str; 2] = [
-    include_str!("../templates/studio.toml"),
-    include_str!("../templates/blank.toml"),
+pub const BUILT_IN: [&str; 3] = [
+    include_str!("../templates/ready.toml"),
+    include_str!("../templates/lights.toml"),
+    include_str!("../templates/empty.toml"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -29,7 +31,8 @@ pub struct Template {
     pub name: String,
     #[serde(default)]
     pub description: String,
-    /// Its symbol, by name: `user`, `light`, `book` or `walk`.
+    /// Its symbol, by name: `user`, `light`, `empty`, `book` or
+    /// `walk`.
     #[serde(default)]
     pub icon: String,
     /// The scenes it makes, in order; the first is where a new project
@@ -50,6 +53,40 @@ pub struct TemplateScene {
     /// The default character stands in it, when there is one.
     #[serde(default)]
     pub default_character: bool,
+    /// It has no light and no effects either.
+    #[serde(default)]
+    pub empty: bool,
+    /// Where the default character stands, and how.
+    #[serde(default)]
+    pub stage: Option<Stage>,
+}
+
+/// The place the default character stands in: a map of the game, or of
+/// Starter Content, her pose and the view of her. What is not installed is
+/// left out.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Stage {
+    /// The map's bundle.
+    pub map: String,
+    pub time: crate::scene::MapTime,
+    pub at: [f32; 3],
+    /// Where she faces, in degrees around the vertical axis.
+    pub turn: f32,
+    pub eye: [f32; 3],
+    pub target: [f32; 3],
+    pub pose: StagePose,
+    pub layer: rk_chara::pose::Layer,
+}
+
+/// An animation of the game's list.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct StagePose {
+    pub name: String,
+    pub group: String,
+    pub category: String,
+    pub bundle: String,
+    pub controller: String,
+    pub state: String,
 }
 
 impl Template {
@@ -60,6 +97,7 @@ impl Template {
             "light" => icon::LIGHTBULB,
             "book" => icon::BOOK_OPEN_TEXT,
             "walk" => icon::PERSON_SIMPLE_WALK,
+            "empty" => icon::FILE_DASHED,
             _ => icon::FOLDER_SIMPLE,
         }
     }
@@ -230,7 +268,8 @@ impl Project {
             }
         }
         for scene in &template.scenes {
-            let rel = self.create_scene(SCENES, &scene.name)?;
+            let holds = if scene.empty { Scene::empty() } else { Scene::new() };
+            let rel = self.create_scene_with(SCENES, &scene.name, holds)?;
             if scene.default_character && added.character_scene.is_none() {
                 added.character_scene = Some(rel.clone());
             }
@@ -263,9 +302,24 @@ mod tests {
             .iter()
             .map(|t| toml::from_str::<Template>(t).unwrap().name)
             .collect();
-        assert_eq!(names, ["Studio scene", "Blank"]);
-        let studio: Template = toml::from_str(BUILT_IN[0]).unwrap();
-        assert!(studio.wants_default_character());
+        assert_eq!(names, ["Ready scene", "Only lights", "Empty"]);
+        let ready: Template = toml::from_str(BUILT_IN[0]).unwrap();
+        assert!(ready.wants_default_character());
+        assert!(ready.scenes[0].stage.is_some());
+    }
+
+    #[test]
+    fn an_empty_project_has_nothing_in_its_scene() {
+        let home = std::env::temp_dir().join(format!("renkatsu-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        for (n, holds) in [(1, true), (2, false)] {
+            let template: Template = toml::from_str(BUILT_IN[n]).unwrap();
+            let mut project = Project::create(&home.join(&template.name), &template.name).unwrap();
+            let added = project.add_template(&template).unwrap();
+            let scene = project.read_scene_at(&added.scenes[0]).unwrap();
+            assert_eq!(!scene.objects().is_empty(), holds, "{}", template.name);
+        }
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

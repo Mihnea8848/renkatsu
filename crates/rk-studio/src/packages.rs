@@ -124,7 +124,7 @@ impl Packages {
         std::mem::take(&mut self.changed)
     }
 
-    fn find(&self, id: &str) -> Option<&Row> {
+    pub fn find(&self, id: &str) -> Option<&Row> {
         self.installed.iter().find(|r| r.package.manifest.id == id)
     }
 

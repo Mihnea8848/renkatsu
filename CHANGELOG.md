@@ -12,6 +12,16 @@ The window can be resized and maximized now, and what it shows grows with it. Th
 
 Content is a page there as well: the packages in one table, to download, update, check or remove, and the Koikatsu folder under them.
 
+### Create a New Project
+
+A new project asks what it should start with, in a window of its own: a ready scene, with Renkatsu-Chan posed on a rooftop at sunset, only the lights, or nothing at all. The ready scene needs Koikatsu or Starter Content. Own templates are in a menu beside the question.
+
+A project can have a cover next to its icon, from a PNG, JPEG or WebP picture. The home page and the list of projects show it, and Project Settings has a page for the name, the icon and the cover.
+
+### Faster map imports
+
+Bringing a map into a project is much faster: the school rooftop takes about a second instead of twenty. A scene with a map no longer counts as changed right after it opens.
+
 ### A new installer
 
 Linux and Windows have the same installer now, split into pages. The express way asks for the agreements and installs; the custom way also chooses the folder, the Starter Content, the shortcuts and how the script editor looks. While it works it shows real progress and Renkatsu News, which can be read in full under the mouse. Canceling at any point leaves nothing half installed, and a version that is installed already keeps working until the new one is in its place.

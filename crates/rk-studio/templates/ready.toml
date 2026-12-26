@@ -1,0 +1,37 @@
+# A Renkatsu template: the default character on the rooftop at sunset.
+name = "Ready scene"
+description = "A map with a posed character and lights"
+icon = "user"
+
+[[scene]]
+name = "Main"
+default_character = true
+
+[scene.stage]
+map = "map/scene/rooftop.unity3d"
+time = "evening"
+at = [4.6, 0.0, 2.7]
+turn = 232.0
+eye = [1.31, 1.25, 0.8]
+target = [4.6, 1.02, 2.7]
+
+[scene.stage.pose]
+name = "Stand 8"
+group = "Character"
+category = "Basic"
+bundle = "studio/anime/00.unity3d"
+controller = "adv"
+state = "Stand_07_00"
+
+[scene.stage.layer]
+eyes_look = 1
+neck_look = 1
+
+[scene.stage.layer.face]
+eyebrows = 0
+eyes = 0
+mouth = 1
+eyes_open = 1.0
+blink = true
+mouth_open = 0.4
+blush = 0.25

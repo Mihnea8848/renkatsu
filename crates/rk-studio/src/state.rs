@@ -15,6 +15,7 @@ use crate::mods::{self, Games};
 use crate::project::{self, Project};
 use crate::scene::{Content, Document, ObjectId, Scene};
 use crate::selector::{Arrive, Selector};
+use crate::templates::Stage as Setting;
 use crate::theme::{Theme, FILLED, ICONS, SEMIBOLD};
 use anyhow::{Context, Result};
 use egui::{Color32, FontFamily, FontId, TextureHandle};
@@ -430,6 +431,8 @@ pub struct State {
     /// Characters to set on the map's floor once its meshes are there,
     /// where it puts them: the map just came, or they did.
     pub settle: Vec<ObjectId>,
+    /// Where the default character of the project being made will stand.
+    stage: Option<Setting>,
     /// The scene being edited, with the selection and the undo history.
     pub doc: Document,
     /// The scene as it was last saved, to tell unsaved changes by.
@@ -997,6 +1000,9 @@ impl State {
         } else {
             opening.drawn = ready || failed;
         }
+        if ready && importing && !building {
+            step = "Preparing the scene".to_owned();
+        }
         let waiting = importing || building || !(ready || failed);
         items.push(Item {
             name: "Viewport".to_owned(),
@@ -1117,6 +1123,7 @@ impl State {
             selector: None,
             focus_pending: None,
             settle: Vec::new(),
+            stage: None,
             saved: scene.clone(),
             doc: Document::new(scene),
             games: Games::default(),
@@ -1562,6 +1569,8 @@ impl State {
                     name: format!("{} copy", self.project.file.name),
                     folder: folder.unwrap_or_default(),
                     template: 0,
+                    character: false,
+                    map: false,
                     problem: None,
                 }));
             }
@@ -1745,7 +1754,7 @@ impl State {
     /// Goes on with what the unsaved changes held up.
     pub fn proceed(&mut self, after: After, ctx: &egui::Context) {
         match after {
-            After::New => self.modal = Some(Modal::Project(ProjectForm::new())),
+            After::New => self.modal = Some(Modal::Project(self.new_form())),
             After::Open(Some(path)) => self.open_or_tell(&path, &Arrive::Last),
             After::Open(None) => {
                 let start = self.project.root.parent().map(Path::to_owned).or_else(project::home);
@@ -1902,17 +1911,21 @@ impl State {
             Pick::Map => self.import_map_file(&path),
             Pick::Sound => self.import_sound_file(&path),
             Pick::Package => self.packages.picked = Some(path),
-            Pick::Icon => {
-                let set = match self.selector.as_mut().and_then(|s| s.icon_for.take()) {
-                    Some(root) => project::set_icon_in(&root, Some(&path)),
+            Pick::Icon | Pick::Cover => {
+                let (which, name) = match what {
+                    Pick::Icon => (project::Picture::Icon, "icon"),
+                    _ => (project::Picture::Cover, "cover"),
+                };
+                let set = match self.selector.as_mut().and_then(|s| s.picture_for.take()) {
+                    Some(root) => project::set_picture_in(&root, which, Some(&path)),
                     None if self.project.is_none() => Ok(()),
-                    None => self.project.set_icon(Some(&path)),
+                    None => self.project.set_picture(which, Some(&path)),
                 };
                 match (set, &mut self.selector) {
                     (Ok(()), Some(selector)) => selector.refresh(&self.settings),
-                    (Ok(()), None) => self.log.info(format!("{} is the project's icon now", path.display())),
+                    (Ok(()), None) => self.log.info(format!("{} is the project's {name} now", path.display())),
                     (Err(e), Some(selector)) => selector.problem = Some(format!("{e:#}")),
-                    (Err(e), None) => self.log.error(format!("The icon could not be set: {e:#}")),
+                    (Err(e), None) => self.log.error(format!("The {name} could not be set: {e:#}")),
                 }
             }
             Pick::GameFolder => match rk_core::Config::save_user(&path) {
@@ -1931,12 +1944,7 @@ impl State {
                 },
             },
             Pick::Folder => {
-                let form = match (&mut self.modal, &mut self.selector) {
-                    (Some(Modal::Project(form)), _) => Some(form),
-                    (None, Some(selector)) => Some(&mut selector.form),
-                    _ => None,
-                };
-                if let Some(form) = form {
+                if let Some(Modal::Project(form)) = &mut self.modal {
                     form.folder = path;
                     form.problem = None;
                 }
@@ -1993,7 +2001,6 @@ impl State {
         self.packages.browser = None;
         let mut selector = Selector::new(&self.settings);
         selector.eager = self.scripted;
-        selector.set_starter(self.packages.default_card());
         self.selector = Some(selector);
     }
 
@@ -2053,6 +2060,8 @@ impl State {
         project.file.game = template.game_settings(&project.file.game)?;
         let added = project.add_template(&template)?;
         let start = added.scenes.first().cloned();
+        let stage = template.scenes.iter().find(|s| s.default_character);
+        let stage = stage.and_then(|s| s.stage.clone());
         let scene = match &start {
             Some(rel) => {
                 project.file.game.start_scene = rel.clone();
@@ -2061,9 +2070,16 @@ impl State {
             None => Scene::new(),
         };
         self.adopt(project, scene);
+        self.stage = stage;
         self.start_fresh(start.is_some() && added.character_scene == start);
         self.begin_opening();
         Ok(())
+    }
+
+    /// The form of a new project, with what it can start with.
+    pub fn new_form(&self) -> ProjectForm {
+        let maps = rk_core::Config::load().is_ok() || self.packages.find(rk_packages::STARTER_MAPS).is_some();
+        ProjectForm::new(self.default_card().is_some(), maps)
     }
 
     /// Fills the project that was just made: the default character joins
@@ -2165,10 +2181,6 @@ impl State {
     /// A package was installed or removed.
     pub fn packages_changed(&mut self) {
         self.content_changed();
-        let card = self.packages.default_card();
-        if let Some(selector) = &mut self.selector {
-            selector.set_starter(card);
-        }
     }
 
     /// The card new projects start with: the default card of the user's
@@ -2397,9 +2409,123 @@ impl State {
             self.show_folder(project::CHARACTERS);
         }
         if import.first {
-            // What a new project starts with is where its history starts.
-            self.doc.clear_history();
-            self.save();
+            match (self.stage.take(), self.doc.selection().map(|o| o.id)) {
+                (Some(stage), Some(her)) => self.set_stage(stage, her),
+                _ => self.started(),
+            }
+        }
+    }
+
+    /// What a new project starts with is where its history starts.
+    fn started(&mut self) {
+        self.doc.clear_history();
+        self.save();
+    }
+
+    /// Puts the default character of a new project in her place: her pose,
+    /// and the map around her once a job has brought it.
+    fn set_stage(&mut self, stage: Setting, her: ObjectId) {
+        let mods = self.project.mods_dir();
+        let pose = &stage.pose;
+        let pick = crate::animations::Pick {
+            name: pose.name.clone(),
+            group: pose.group.clone(),
+            category: pose.category.clone(),
+            source: "Koikatsu".to_owned(),
+            h: Some(false),
+            from: crate::animations::From::Installed {
+                bundle: pose.bundle.clone(),
+                controller: pose.controller.clone(),
+                state: pose.state.clone(),
+                over: Default::default(),
+            },
+            half: None,
+        };
+        let game = self.games.get(&mods).ok();
+        let done = crate::animations::import(&self.project, game, &[pick], project::ANIMATIONS, false);
+        self.library.refresh(&self.project);
+        self.refresh_content();
+        let clip = done
+            .files
+            .first()
+            .and_then(|f| self.animations.find(f))
+            .map(|item| item.reference());
+        if let Some(object) = self.doc.scene().get(her) {
+            let mut object = object.clone();
+            object.transform.rotation[1] = stage.turn;
+            if let Content::Character { pose_layer, .. } = &mut object.content {
+                *pose_layer = Some(Box::new(stage.layer.clone()));
+            }
+            self.doc.edit(object, false);
+            self.doc.set_animation(her, 0.0, clip, false);
+        }
+
+        let map = self.games.shared(&mods).ok().and_then(|game| {
+            let entry = rk_map::list::read(&game, false)
+                .into_iter()
+                .find(|e| e.bundle == stage.map)?;
+            Some((game, entry))
+        });
+        let Some((game, entry)) = map else {
+            self.started();
+            return;
+        };
+        let project = self.project.clone();
+        let work = move |p: &crate::jobs::Progress| -> Result<String> {
+            let plan = crate::maps::plan(&game, &entry)?;
+            p.set_bytes(0, plan.bytes());
+            crate::maps::import(&game, &project, &plan, &mut |bytes| {
+                p.add(bytes);
+                p.check()
+            })
+        };
+        let root = self.project.root.clone();
+        let done = move |st: &mut State, file: Result<String>| {
+            st.importing = st.importing.saturating_sub(1);
+            if st.project.root != root {
+                return;
+            }
+            match file {
+                Ok(file) => st.set_around(&stage, her, PathBuf::from(file)),
+                Err(e) => st.log.warn(format!("The scene starts without its map: {e:#}")),
+            }
+            st.started();
+        };
+        self.importing += 1;
+        if self.scripted {
+            let file = work(&crate::jobs::Progress::new(None));
+            done(self, file);
+        } else {
+            self.jobs.spawn("Preparing the scene", Show::Quiet, work, done);
+        }
+    }
+
+    /// The map of a stage around the character, and the view of her.
+    fn set_around(&mut self, stage: &Setting, her: ObjectId, map: PathBuf) {
+        self.add_map(map);
+        self.settle.clear();
+        self.focus_pending = None;
+        let map = self
+            .doc
+            .scene()
+            .objects()
+            .iter()
+            .find(|o| o.kind() == Kind::Map)
+            .cloned();
+        if let Some(mut map) = map {
+            if let Content::Map { time, .. } = &mut map.content {
+                *time = stage.time;
+            }
+            self.doc.edit(map, false);
+        }
+        self.doc.move_now(her, stage.at);
+        self.doc.selected = Some(her);
+        if let Some(live) = self.live.as_mut() {
+            live.view_from(&rk_render::Camera {
+                eye: stage.eye.into(),
+                target: stage.target.into(),
+                ..crate::live::Live::studio_view()
+            });
         }
     }
 
@@ -2897,11 +3023,16 @@ impl State {
                 None => Ok(None),
             },
             FileOp::Reveal(rel) => content::reveal(&self.project.root.join(rel)).map(|()| None),
-            FileOp::SetIcon(rel) => self.project.set_icon(Some(&self.project.root.join(&rel))).map(|()| {
-                self.log
-                    .info(format!("{} is the project's icon now", content::leaf(&rel)));
-                None
-            }),
+            FileOp::SetIcon(rel) => {
+                let picture = self.project.root.join(&rel);
+                self.project
+                    .set_picture(project::Picture::Icon, Some(&picture))
+                    .map(|()| {
+                        self.log
+                            .info(format!("{} is the project's icon now", content::leaf(&rel)));
+                        None
+                    })
+            }
             FileOp::CopyIn(rel) => self.copy_in(&rel).map(Some),
         };
         match done {
@@ -2997,9 +3128,14 @@ impl State {
             return;
         }
         let pieces = pieces.to_vec();
+        let clean = !self.dirty();
         // Each kind's folder starts folded: a classroom has 25 desks.
         let folders = self.doc.list_pieces_now(map, &pieces, &doors);
         self.folded.extend(folders);
+        if clean && self.game.is_none() {
+            // The map brought them, not a change of the user's.
+            self.saved = self.doc.scene().clone();
+        }
     }
 
     /// Sets the characters waiting for the map's floor on it, once the

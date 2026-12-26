@@ -127,6 +127,9 @@ pub struct ProjectFile {
     /// The picture the user gave the project, relative to its folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// The project's cover, relative to its folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
     /// The picture of the scene as it was last saved, relative to the
     /// project folder. The editor writes it; it may be deleted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -287,11 +290,39 @@ pub const HOME_VARIABLE: &str = "RENKATSU_PROJECTS";
 
 /// Where a project keeps its icon: beside the project file.
 pub const ICON: &str = "Icon.png";
+/// Where it keeps its cover.
+pub const COVER: &str = "Cover.png";
 /// Where the editor keeps the picture of the last saved scene: in a folder
 /// of its own, apart from the user's renders.
 pub const THUMBNAIL: &str = ".renkatsu/thumbnail.png";
 /// The size of that picture, in pixels.
 pub const THUMBNAIL_SIZE: [u32; 2] = [640, 360];
+
+/// A picture the user chooses for a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Picture {
+    /// Small and square, beside the project's name.
+    Icon,
+    /// Wide, in lists of projects.
+    Cover,
+}
+
+impl Picture {
+    fn file(self) -> &'static str {
+        match self {
+            Picture::Icon => ICON,
+            Picture::Cover => COVER,
+        }
+    }
+
+    /// The most pixels it has along a side.
+    fn most(self) -> u32 {
+        match self {
+            Picture::Icon => 512,
+            Picture::Cover => 1280,
+        }
+    }
+}
 
 /// What the project selector shows of a project without opening it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -299,6 +330,7 @@ pub struct Summary {
     pub name: String,
     /// The user's icon, when the project has one that is still there.
     pub icon: Option<PathBuf>,
+    pub cover: Option<PathBuf>,
     /// The picture of the last saved scene, when there is one.
     pub thumbnail: Option<PathBuf>,
     pub scenes: usize,
@@ -325,6 +357,7 @@ pub fn summary(root: &Path) -> Option<Summary> {
             None => file.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
         },
         icon: picture(read.as_ref().and_then(|f| f.icon.as_ref())),
+        cover: picture(read.as_ref().and_then(|f| f.cover.as_ref())),
         thumbnail: picture(read.as_ref().and_then(|f| f.thumbnail.as_ref())),
         scenes,
         characters: cards_in(root).len(),
@@ -436,11 +469,10 @@ fn scene_picture(rel: &str) -> PathBuf {
     Path::new(".renkatsu/scenes").join(below).with_extension("png")
 }
 
-/// Gives the project in a folder an icon, or takes it away, without the
-/// project being open.
-pub fn set_icon_in(root: &Path, source: Option<&Path>) -> Result<()> {
-    let (mut project, ..) = Project::open(root)?;
-    project.set_icon(source)
+/// Gives a project that is not open an icon or a cover, or takes it away.
+pub fn set_picture_in(root: &Path, which: Picture, source: Option<&Path>) -> Result<()> {
+    let (mut project, _, _) = Project::open(root)?;
+    project.set_picture(which, source)
 }
 
 /// The cards in a project folder's characters folder and the folders the
@@ -527,6 +559,7 @@ impl Project {
                 scene: String::new(),
                 ask_before_copying_mods: true,
                 icon: None,
+                cover: None,
                 thumbnail: None,
                 characters: Vec::new(),
                 game: GameSettings::default(),
@@ -557,6 +590,7 @@ impl Project {
                 scene: String::new(),
                 ask_before_copying_mods: true,
                 icon: None,
+                cover: None,
                 thumbnail: None,
                 characters: Vec::new(),
                 game: GameSettings {
@@ -677,6 +711,10 @@ impl Project {
         }
         if let Some(new) = self.file.icon.as_deref().and_then(to) {
             self.file.icon = Some(new);
+            changed = true;
+        }
+        if let Some(new) = self.file.cover.as_deref().and_then(to) {
+            self.file.cover = Some(new);
             changed = true;
         }
         let mut scenes = Vec::new();
@@ -882,6 +920,11 @@ impl Project {
     /// `folder`, which is `Scenes` or a folder below it, and returns its
     /// path. The open scene stays the open one.
     pub fn create_scene(&self, folder: &str, name: &str) -> Result<String> {
+        self.create_scene_with(folder, name, Scene::new())
+    }
+
+    /// As `create_scene`, with what `scene` holds.
+    pub fn create_scene_with(&self, folder: &str, name: &str, mut scene: Scene) -> Result<String> {
         let inside = folder == SCENES || folder.starts_with(&format!("{SCENES}/"));
         if !inside || folder.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
             bail!("{folder} is not a folder of scenes");
@@ -889,7 +932,6 @@ impl Project {
         let dir = self.root.join(folder);
         std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
         let leaf = crate::content::free_name(&dir, &file_name(name), Some(SCENE_EXTENSION));
-        let mut scene = Scene::new();
         scene.name = Project::scene_name(&leaf).to_owned();
         self.write_scene(&dir.join(&leaf), &scene)?;
         Ok(relative(folder, &leaf))
@@ -997,25 +1039,33 @@ impl Project {
         Ok(copy)
     }
 
-    /// Makes a PNG picture the project's icon: it is copied into the
-    /// project folder and named in the project file. `None` takes the icon
-    /// away, with its file.
-    pub fn set_icon(&mut self, source: Option<&Path>) -> Result<()> {
-        match source {
+    /// Makes a picture the project's icon or cover: a PNG of it, no larger
+    /// than it is shown, goes beside the project file, which names it.
+    /// `None` takes the picture away, with its file.
+    pub fn set_picture(&mut self, which: Picture, source: Option<&Path>) -> Result<()> {
+        let named = match source {
             Some(source) => {
-                let bytes = std::fs::read(source).with_context(|| format!("reading {}", source.display()))?;
-                png::Decoder::new(std::io::Cursor::new(&bytes))
-                    .read_info()
-                    .with_context(|| format!("{} is not a PNG picture", source.display()))?;
-                let target = self.root.join(ICON);
-                std::fs::write(&target, bytes).with_context(|| format!("writing {}", target.display()))?;
-                self.file.icon = Some(ICON.to_owned());
-            }
-            None => {
-                if let Some(old) = self.file.icon.take() {
-                    let _ = std::fs::remove_file(self.root.join(old));
+                let mut picture =
+                    image::open(source).with_context(|| format!("{} is not a picture", source.display()))?;
+                let most = which.most();
+                if picture.width().max(picture.height()) > most {
+                    picture = picture.resize(most, most, image::imageops::FilterType::Triangle);
                 }
+                let target = self.root.join(which.file());
+                picture
+                    .save(&target)
+                    .with_context(|| format!("writing {}", target.display()))?;
+                Some(which.file().to_owned())
             }
+            None => None,
+        };
+        let kept = match which {
+            Picture::Icon => &mut self.file.icon,
+            Picture::Cover => &mut self.file.cover,
+        };
+        let old = std::mem::replace(kept, named);
+        if let Some(old) = old.filter(|_| source.is_none()) {
+            let _ = std::fs::remove_file(self.root.join(old));
         }
         self.save()
     }
@@ -1818,9 +1868,11 @@ mod tests {
         // An icon is copied in; what is no picture is refused.
         tiny_png(&home.join("logo.png"));
         std::fs::write(home.join("notes.png"), b"not a picture").unwrap();
-        assert!(project.set_icon(Some(&home.join("notes.png"))).is_err());
+        assert!(project
+            .set_picture(Picture::Icon, Some(&home.join("notes.png")))
+            .is_err());
         assert_eq!(project.file.icon, None);
-        set_icon_in(&root, Some(&home.join("logo.png"))).unwrap();
+        set_picture_in(&root, Picture::Icon, Some(&home.join("logo.png"))).unwrap();
         let text = std::fs::read_to_string(project.path()).unwrap();
         assert!(text.contains("icon = \"Icon.png\""), "{text}");
         assert!(text.contains("thumbnail = \".renkatsu/thumbnail.png\""), "{text}");
@@ -1840,7 +1892,7 @@ mod tests {
         // Both follow the project to a copy, and both can go again.
         let copy = project.copy_to(&home.join("Q"), "Q").unwrap();
         assert_eq!(summary(&copy.root).unwrap().icon, Some(home.join("Q/Icon.png")));
-        project.set_icon(None).unwrap();
+        project.set_picture(Picture::Icon, None).unwrap();
         project.set_thumbnail(None).unwrap();
         let gone = summary(&root).unwrap();
         assert_eq!((gone.icon, gone.thumbnail), (None, None));

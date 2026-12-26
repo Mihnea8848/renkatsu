@@ -19,7 +19,7 @@ use rk_packages::news::Language;
 const GROUND: Color32 = Color32::from_rgb(0x1b, 0x1b, 0x1b);
 const RULE: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2b);
 const QUIET: Color32 = Color32::from_rgb(0x98, 0x98, 0x98);
-const BLUE: Color32 = Color32::from_rgb(0x4f, 0x8f, 0xd0);
+pub(crate) const BLUE: Color32 = Color32::from_rgb(0x4f, 0x8f, 0xd0);
 const TITLE: f32 = 13.0;
 const SMALL: f32 = 11.5;
 
@@ -170,7 +170,8 @@ fn last_project(ui: &mut Ui, k: &Look, rect: Rect, sel: &mut Selector, entry: &E
     );
     selector::entry_menu(&resp, entry, &mut act);
     let picture = Rect::from_min_size(Pos2::new(rect.left(), y - 21.0), Vec2::splat(42.0));
-    let shown = entry.picture.as_ref().and_then(|file| sel.thumb(ui.ctx(), file));
+    let shown = entry.icon.as_ref().or(entry.picture.as_ref());
+    let shown = shown.and_then(|file| sel.thumb(ui.ctx(), file));
     match shown {
         Some(texture) => {
             let uv = selector::cover_uv(texture.size_vec2(), picture.size());
@@ -434,10 +435,23 @@ fn scatter(x: i32, y: i32, which: i32) -> f32 {
     ((n ^ (n >> 16)) & 0xffff) as f32 / 65_535.0
 }
 
-fn plain_card(ui: &Ui, k: &Look, rect: Rect, q: f32, card: &Plain, hover: f32) {
+/// The ground of a card that is no scene: faint symbols, and a round
+/// button `down` the card from its top.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stamp(
+    ui: &Ui,
+    k: &Look,
+    rect: Rect,
+    down: f32,
+    q: f32,
+    sign: &str,
+    symbols: &[&str; 8],
+    color: Color32,
+    hover: f32,
+) {
     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     p.rect_filled(rect, 4.0, Color32::from_rgb(0x23, 0x23, 0x23));
-    let middle = Pos2::new(rect.center().x, rect.top() + rect.height() * 0.4);
+    let middle = Pos2::new(rect.center().x, rect.top() + rect.height() * down);
     // Every second row lies half a step aside, and the button takes the
     // place of one symbol, so that the pattern has no hole around it.
     let step = Vec2::new(38.0, 35.0) * q;
@@ -451,16 +465,21 @@ fn plain_card(ui: &Ui, k: &Look, rect: Rect, q: f32, card: &Plain, hover: f32) {
             let jitter = Vec2::new(scatter(x, y, 1) - 0.5, scatter(x, y, 2) - 0.5) * 6.0 * q;
             let at = middle + Vec2::new(x as f32 + aside, y as f32) * step + jitter;
             let size = (16.0 + 2.0 * (scatter(x, y, 3) * 3.0).round()) * q;
-            let color = card.color.gamma_multiply(0.13 + 0.11 * scatter(x, y, 4));
-            let sign = card.symbols[(x + 3 * y).rem_euclid(8) as usize];
-            let galley = p.layout_no_wrap(sign.to_owned(), k.filled(size), color);
+            let color = color.gamma_multiply(0.13 + 0.11 * scatter(x, y, 4));
+            let symbol = symbols[(x + 3 * y).rem_euclid(8) as usize];
+            let galley = p.layout_no_wrap(symbol.to_owned(), k.filled(size), color);
             let turn = (scatter(x, y, 5) - 0.5) * 44_f32.to_radians();
             let corner = at - galley.size() / 2.0;
             p.add(TextShape::new(corner, galley, color).with_angle_and_anchor(turn, Align2::CENTER_CENTER));
         }
     }
-    p.circle_filled(middle, 21.0 * q, mix(card.color, Color32::WHITE, 0.15 * hover));
-    glyph(&p, k, middle, card.icon, 22.0 * q, Color32::WHITE);
+    p.circle_filled(middle, 21.0 * q, mix(color, Color32::WHITE, 0.15 * hover));
+    glyph(&p, k, middle, sign, 22.0 * q, Color32::WHITE);
+}
+
+fn plain_card(ui: &Ui, k: &Look, rect: Rect, q: f32, card: &Plain, hover: f32) {
+    stamp(ui, k, rect, 0.4, q, card.icon, &card.symbols, card.color, hover);
+    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     darken(ui, rect, 20, [(0.45, 0.0), (0.7, 0.55), (1.0, 0.9)]);
 
     let z = 1.0 + (q - 1.0) * 0.7;
@@ -549,7 +568,7 @@ fn list_row(ui: &mut Ui, k: &Look, rect: Rect, tile: f32, sel: &mut Selector, ro
     if resp.clicked() {
         match row {
             Row::Project(entry) => return Some(Act::Open(entry.root.clone(), Arrive::Last)),
-            Row::Create => sel.show_tab(Tab::New),
+            Row::Create => return Some(Act::New),
             Row::Starter => sel.show_tab(Tab::Content),
         }
     }

@@ -5,15 +5,18 @@
 //! a game, kept in its project file and saved as soon as it changes. The
 //! user's own settings are in Preferences.
 
-use crate::project::{GameSettings, Project};
+use crate::dialogs::Pick;
+use crate::project::{GameSettings, Picture, Project};
 use crate::properties::row;
 use crate::state::{Look, State};
 use crate::widgets::{self, glyph, hair_h, hair_v, Marker};
 use egui::{Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
 use egui_phosphor::regular as icon;
+use std::path::Path;
 
 /// The window's pages: name and icon.
-const PAGES: [(&str, &str); 5] = [
+const PAGES: [(&str, &str); 6] = [
+    ("Project", icon::CUBE),
     ("Game", icon::GAME_CONTROLLER),
     ("Window", icon::MONITOR),
     ("User Interface", icon::APP_WINDOW),
@@ -37,7 +40,10 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
     let scenes = st.project.scenes();
     let mut chosen = st.project_settings_page;
     widgets::modal_window(ctx, k, "Project Settings", 640.0, &mut open, |ui| {
-        paged(ui, k, &PAGES, &mut chosen, |ui, i| page(ui, k, st, i, &scenes));
+        paged(ui, k, &PAGES, &mut chosen, |ui, i| match i {
+            0 => project_page(ui, k, st),
+            _ => page(ui, k, st, i, &scenes),
+        });
     });
     st.project_settings_page = chosen;
     st.project_settings_open = open;
@@ -48,7 +54,80 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
     }
 }
 
-/// One page's rows.
+/// The project itself: its name and the pictures the home page shows.
+fn project_page(ui: &mut Ui, k: &Look, st: &mut State) {
+    let id = ui.id().with("project page");
+    text_row(ui, k, id, "Name", &mut st.project.file.name);
+    let (icon, cover) = (st.project.file.icon.clone(), st.project.file.cover.clone());
+    for (which, name, file) in [(Picture::Icon, "Icon", icon), (Picture::Cover, "Cover", cover)] {
+        let file = file.map(|f| st.project.root.join(f));
+        match picture_row(ui, k, id.with(name), name, file.as_deref()) {
+            Some(PictureAsk::Choose) => {
+                let what = match which {
+                    Picture::Icon => Pick::Icon,
+                    Picture::Cover => Pick::Cover,
+                };
+                st.pick(what, None, ui.ctx());
+            }
+            Some(PictureAsk::Remove) => {
+                if let Err(e) = st.project.set_picture(which, None) {
+                    st.log.error(format!("The picture could not be removed: {e:#}"));
+                }
+            }
+            None => {}
+        }
+    }
+}
+
+enum PictureAsk {
+    Choose,
+    Remove,
+}
+
+/// A picture of the project, with the buttons that choose and remove it.
+fn picture_row(ui: &mut Ui, k: &Look, id: egui::Id, name: &str, file: Option<&Path>) -> Option<PictureAsk> {
+    let mut ask = None;
+    ruled(ui, k, name, None, |ui, rect| {
+        let shown = file.and_then(|f| texture(ui.ctx(), f));
+        let mut left = rect.left();
+        if let Some(shown) = &shown {
+            let size = shown.size_vec2() * (rect.height() / shown.size_vec2().y);
+            let picture = Rect::from_min_size(rect.min, size);
+            ui.painter()
+                .image(shown.id(), picture, crate::selector::WHOLE, egui::Color32::WHITE);
+            left = picture.right() + 6.0;
+        }
+        let mut choose = rect.with_min_x(left);
+        if file.is_some() {
+            let remove = choose.with_min_x(rect.right() - 78.0);
+            choose.max.x = remove.left() - 4.0;
+            if widgets::action_button(ui, k, remove, id.with("remove"), None, "Remove", true).clicked() {
+                ask = Some(PictureAsk::Remove);
+            }
+        }
+        let text = if file.is_some() { "Change" } else { "Choose" };
+        if widgets::action_button(ui, k, choose, id.with("choose"), Some(icon::IMAGE), text, true).clicked() {
+            ask = Some(PictureAsk::Choose);
+        }
+    });
+    ask
+}
+
+/// The texture of a picture file, read again when the file changes.
+pub(crate) fn texture(ctx: &egui::Context, file: &Path) -> Option<egui::TextureHandle> {
+    let written = std::fs::metadata(file).ok()?.modified().ok()?;
+    let id = egui::Id::new(("project picture", file));
+    let known = ctx.data(|d| d.get_temp::<(std::time::SystemTime, egui::TextureHandle)>(id));
+    if let Some((_, texture)) = known.filter(|(of, _)| *of == written) {
+        return Some(texture);
+    }
+    let picture = crate::library::picture(file)?;
+    let texture = ctx.load_texture(file.display().to_string(), picture, crate::library::SHRUNK);
+    ctx.data_mut(|d| d.insert_temp(id, (written, texture.clone())));
+    Some(texture)
+}
+
+/// The rows of a page of the game's settings.
 fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
     let id = ui.id().with(("project settings", page));
     let root = st.project.root.clone();
@@ -57,14 +136,14 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
     let file = &mut st.project.file;
     let game = &mut file.game;
     match page {
-        0 => {
+        1 => {
             text_row(ui, k, id, "Version", &mut game.version);
             text_row(ui, k, id, "Save folder", &mut game.save_folder);
             ruled(ui, k, "Start scene", None, |ui, rect| {
                 scene_field(ui, k, rect, id.with("start"), game, &file.scene, scenes);
             });
         }
-        1 => {
+        2 => {
             ruled(ui, k, "Size", None, |ui, rect| {
                 let half = (rect.width() - 4.0) / 2.0;
                 for (i, (value, low)) in game.window.iter_mut().zip([320, 240]).enumerate() {
@@ -79,7 +158,7 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
                 widgets::checkbox(ui, k, rect, id.with("full"), &mut game.fullscreen, "At start");
             });
         }
-        2 => {
+        3 => {
             ruled(ui, k, "Theme", None, |ui, rect| {
                 theme_field(ui, k, rect, id.with("theme"), &mut game.theme);
             });
@@ -102,7 +181,7 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
                 show_files = clicked && own;
             });
         }
-        3 => {
+        4 => {
             ruled(ui, k, "Text speed", None, |ui, rect| {
                 whole(ui, k, rect, id.with("speed"), &mut game.text_speed, 0, 400);
             });
