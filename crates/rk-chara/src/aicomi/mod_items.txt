@@ -1,0 +1,63 @@
+# Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# What a mod archive must say about an item of each category, as SardineTail
+# has it (CategoryExtension.All): the category's number and name, then its
+# fields. "Bundle>A,B" is a bundle that holds what A and B name, ":asset"
+# and ":image" are names of things in it, "=x" is what a field left out
+# stands for. A field without one has to be there. The first line has the
+# numbers of the fields (ChaListDefine.KeyType).
+keys CheekTex=2 ColorMask02AB=3 ColorMask02Tex=4 ColorMaskAB=5 ColorMaskTex=6 Coordinate=7 EyebrowTex=11 EyeHiUpTex=14 EyelineDownTex=15 EyelineShadowTex=16 EyelineUpTex=17 EyepipilTex=18 EyelidTex=19 EyeshadowTex=21 EyeTex=23 EyeWhiteTex=24 HideHair=25 Kind=27 LineMask=28 LiplineTex=29 LipTex=30 MainAB=31 MainData=32 MainTex=34 MainTex02=35 MainTex02AB=36 MainTexAB=37 MoleTex=41 Name=42 NipTex=43 NormalData=44 NormallMapDetail=45 NoseTex=46 NotBra=47 OverTopMask=48 OverTopMaskAB=49 OverBotMask=50 OverBotMaskAB=51 PaintTex=56 Parent=57 SetHair=59 ShapeAnime=61 StateType=62 SunburnTex=63 UnderhairTex=64 NipHide=65 KokanHide=66 PosX=69 PosY=70 Rot=71 Scale=72 CenterX=73 MoveX=74 CenterY=75 MoveY=76 CenterScale=77 AddScale=78 ColorMask03AB=98 ColorMask03Tex=99 MainTex03AB=100 MainTex03=101 LampTexAB=102 LampTex=103 MabUV=104 HideShorts=105 PaintMaskAB=106 PaintMask=107 HalfUndress=108 MoleLayoutID=112 DentTexAB=113 DentTex=114 Preset=126 NailHide=127 NoShake=128 ShoesType=129 SocksDent=135 SkirtType=136 Sort=137 ShapeAnimeAB=138
+3 bodypaint_layout Kind=0 Name PosX PosY Rot=0 Scale=-4 CenterX=0 MoveX=0 CenterY=0 MoveY=0 CenterScale=-4 AddScale=4.5
+7 facepaint_layout Kind=0 Name PosX PosY Rot=0 Scale=-2.5 CenterX=0 MoveX=0 CenterY=0 MoveY=0 CenterScale=-2.5 AddScale=3
+8 mole_layout Kind=0 Name PosX PosY Rot=0 Scale=-0.8 CenterX=0 MoveX=0 CenterY=0 MoveY=0 CenterScale=-0.8 AddScale=1
+100 bo_head Kind=0 Name MainAB>MainData MainData:asset ShapeAnimeAB>ShapeAnime ShapeAnime:asset MainTexAB>MainTex MainTex:image ColorMaskAB>ColorMaskTex ColorMaskTex:image Preset
+101 bo_hair_b Kind=1 Name MainAB>MainData MainData:asset SetHair=0
+102 bo_hair_f Kind=0 Name MainAB>MainData MainData:asset
+103 bo_hair_s Kind=0 Name MainAB>MainData MainData:asset
+104 bo_hair_o Kind=0 Name MainAB>MainData MainData:asset
+105 co_top Kind=4 Name MainAB>MainData MainData:asset NormalData=0 StateType=0 Coordinate=0 NotBra=0 NoShake=0 OverTopMaskAB>OverTopMask OverTopMask:image=0 OverBotMaskAB>OverBotMask OverBotMask:image=0 MainTexAB>MainTex MainTex:image ColorMaskAB>ColorMaskTex ColorMaskTex:image MainTex02AB>MainTex02 MainTex02:image=0 ColorMask02AB>ColorMask02Tex ColorMask02Tex:image=0 MainTex03AB>MainTex03 MainTex03:image=0 ColorMask03AB>ColorMask03Tex ColorMask03Tex:image=0 PaintMaskAB>PaintMask PaintMask:image=0 NipHide=1 KokanHide=0 HalfUndress=0
+106 co_bot Kind=4 Name MainAB>MainData MainData:asset StateType=0 Coordinate=0 HideShorts=1 NoShake=0 SkirtType=0 OverTopMaskAB>OverTopMask OverTopMask:image=0 OverBotMaskAB>OverBotMask OverBotMask:image=0 MainTexAB>MainTex MainTex:image ColorMaskAB>ColorMaskTex ColorMaskTex:image MainTex02AB>MainTex02 MainTex02:image=0 ColorMask02AB>ColorMask02Tex ColorMask02Tex:image=0 MainTex03AB>MainTex03 MainTex03:image=0 ColorMask03AB>ColorMask03Tex ColorMask03Tex:image=0 PaintMaskAB>PaintMask PaintMask:image=0 KokanHide=0
+107 co_bra Kind=1 Name MainAB>MainData MainData:asset NormalData=0 StateType=0 Coordinate=0 MabUV=0 OverTopMaskAB>OverTopMask OverTopMask:image=0 OverBotMaskAB>OverBotMask OverBotMask:image=0 MainTexAB>MainTex MainTex:image ColorMaskAB>ColorMaskTex ColorMaskTex:image MainTex02AB>MainTex02 MainTex02:image=0 ColorMask02AB>ColorMask02Tex ColorMask02Tex:image=0 PaintMaskAB>PaintMask PaintMask:image=0 NipHide=1 KokanHide=0 HalfUndress=0
+108 co_shorts Kind=1 Name MainAB>MainData MainData:asset StateType=0 OverTopMaskAB>OverTopMask OverTopMask:image=0 OverBotMaskAB>OverBotMask OverBotMask:image=0 MainTexAB>MainTex MainTex:image ColorMaskAB>ColorMaskTex ColorMaskTex:image MainTex02AB>MainTex02 MainTex02:image=0 ColorMask02AB>ColorMask02Tex ColorMask02Tex:image=0 PaintMaskAB>PaintMask PaintMask:image=0 KokanHide=1 Sort=5
+109 co_gloves Kind=0 Name MainAB>MainData MainData:asset StateType=1 NailHide=1 MainTexAB>MainTex MainTex:image ColorMaskAB>ColorMaskTex ColorMaskTex:image MainTex02AB>MainTex02 MainTex02:image=0 ColorMask02AB>ColorMask02Tex ColorMask02Tex:image=0 PaintMaskAB>PaintMask PaintMask:image=0
+110 co_panst Kind=0 Name MainAB>MainData MainData:asset StateType=1 MainTexAB>MainTex MainTex:image ColorMaskAB>ColorMaskTex ColorMaskTex:image MainTex02AB>MainTex02 MainTex02:image=0 ColorMask02AB>ColorMask02Tex ColorMask02Tex:image=0 PaintMaskAB>PaintMask PaintMask:image=0 KokanHide=0
+111 co_socks Kind=1 Name MainAB>MainData MainData:asset StateType=1 SocksDent=0 MainTexAB>MainTex MainTex:image ColorMaskAB>ColorMaskTex ColorMaskTex:image MainTex02AB>MainTex02 MainTex02:image=0 ColorMask02AB>ColorMask02Tex ColorMask02Tex:image=0 DentTexAB>DentTex DentTex:image=0 PaintMaskAB>PaintMask PaintMask:image=0
+112 co_shoes Kind=1 Name MainAB>MainData MainData:asset StateType=1 ShoesType=1 MainTexAB>MainTex MainTex:image ColorMaskAB>ColorMaskTex ColorMaskTex:image MainTex02AB>MainTex02 MainTex02:image=0 ColorMask02AB>ColorMask02Tex ColorMask02Tex:image=0 PaintMaskAB>PaintMask PaintMask:image=0
+121 ao_hair Kind=0 Name MainAB>MainData MainData:asset Parent=a_n_hair_pin
+122 ao_head Kind=0 Name MainAB>MainData MainData:asset Parent=a_n_hair_twin_L HideHair=0
+123 ao_face Kind=0 Name MainAB>MainData MainData:asset Parent=a_n_megane
+124 ao_neck Kind=0 Name MainAB>MainData MainData:asset Parent=a_n_bust
+125 ao_body Kind=0 Name MainAB>MainData MainData:asset Parent=a_n_back
+126 ao_waist Kind=0 Name MainAB>MainData MainData:asset Parent=a_n_waist_b
+127 ao_leg Kind=0 Name MainAB>MainData MainData:asset Parent=a_n_leg_L
+128 ao_arm Kind=0 Name MainAB>MainData MainData:asset Parent=a_n_wrist_L
+129 ao_hand Kind=0 Name MainAB>MainData MainData:asset Parent=a_n_ind_L
+130 ao_kokan Kind=0 Name MainAB>MainData MainData:asset Parent=a_n_kokan
+400 mt_face_detail Kind=0 Name MainAB>NormallMapDetail,LineMask NormallMapDetail:image=0 LineMask:image
+401 mt_eyeshadow Kind=0 Name MainAB>EyeshadowTex EyeshadowTex:image
+402 mt_cheek Kind=0 Name MainAB>CheekTex CheekTex:image
+403 mt_lip Kind=0 Name MainAB>LipTex LipTex:image
+404 mt_lipline Kind=0 Name MainAB>LiplineTex LiplineTex:image
+405 mt_face_paint Kind=0 Name MainAB>PaintTex PaintTex:image
+406 mt_eyebrow Kind=0 Name MainAB>EyebrowTex EyebrowTex:image
+407 mt_eye_white Kind=0 Name MainAB>EyeWhiteTex EyeWhiteTex:image
+408 mt_eye Kind=0 Name MainAB>EyeTex EyeTex:image
+409 mt_eye_gradation Kind=0 Name ColorMaskAB>ColorMaskTex ColorMaskTex:image
+410 mt_eye_hi_up Kind=0 Name MainAB>EyeHiUpTex EyeHiUpTex:image
+412 mt_eyeline_up Kind=0 Name MainAB>EyelineUpTex,EyelineShadowTex EyelineUpTex:image EyelineShadowTex:image=0
+413 mt_eyeline_down Kind=0 Name MainAB>EyelineDownTex EyelineDownTex:image
+414 mt_nose Kind=0 Name MainAB>NoseTex NoseTex:image
+415 mt_mole Kind=0 Name MainAB>MoleTex MoleTex:image MoleLayoutID=0
+417 mt_eyepipil Kind=0 Name MainAB>EyepipilTex EyepipilTex:image
+418 mt_eyelid Kind=0 Name MainAB>EyelidTex EyelidTex:image
+420 mt_body_detail Kind=0 Name MainAB>NormallMapDetail,LineMask NormallMapDetail:image LineMask:image
+421 mt_body_paint Kind=0 Name MainAB>PaintTex PaintTex:image
+422 mt_sunburn Kind=0 Name MainAB>SunburnTex SunburnTex:image
+423 mt_nip Kind=0 Name MainAB>NipTex NipTex:image
+424 mt_underhair Kind=0 Name MainAB>UnderhairTex UnderhairTex:image
+425 bo_nail Kind=0 Name MainAB>MainData MainData:asset
+426 bo_nail_leg Kind=0 Name MainAB>MainData MainData:asset
+430 mt_pattern Kind=0 Name MainTexAB>MainTex MainTex:image
+432 mt_ramp Kind=0 Name MainAB>LampTex MainTexAB>MainTex MainTex:image=0 MainTex02AB>MainTex02 MainTex02:image=0 MainTex03AB>MainTex03 MainTex03:image=0 ColorMaskAB>ColorMaskTex ColorMaskTex:image=0 ColorMask02AB>ColorMask02Tex ColorMask02Tex:image=0 LampTexAB=0 LampTex:image
+433 mt_hairgloss Kind=0 Name MainTexAB>MainTex MainTex:image

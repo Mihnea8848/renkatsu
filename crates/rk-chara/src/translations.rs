@@ -252,6 +252,15 @@ fn read_zip(path: &Path, general: bool) -> Pack {
     pack
 }
 
+/// The pairs of one text file of a zip.
+pub(crate) fn zip_text(path: &Path, name: &str) -> Option<Vec<(String, String)>> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file)).ok()?;
+    let mut bytes = Vec::new();
+    zip.by_name(name).ok()?.read_to_end(&mut bytes).ok()?;
+    Some(parse(&read_text(bytes)))
+}
+
 /// Every file under a folder, in path order.
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(read) = std::fs::read_dir(dir) else { return };
@@ -338,7 +347,7 @@ struct Cache {
 
 /// What the table is read from: each source file's path, size and time.
 fn fingerprint(sources: &[(PathBuf, bool)]) -> u64 {
-    let mut h = crate::voices::fnv1a64(&format!("v{VERSION}"));
+    let mut h = crate::names::fnv1a64(&format!("v{VERSION}"));
     let mut mix = |s: &str| {
         for b in s.bytes().chain([0]) {
             h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);

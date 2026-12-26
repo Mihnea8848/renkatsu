@@ -8,6 +8,7 @@
 //! run. Formulas are `PushupController.CalculatePush` and
 //! `CalculatePushFromClothes`.
 
+use crate::scene::{Scene, Trs};
 use rk_card::{map_get, ExtData, Value};
 
 pub const KEY: &str = "com.deathweasel.bepinex.pushup";
@@ -249,6 +250,75 @@ pub fn bust(base: &BodyData, outfit: &Outfit, top_kind: bool, bra_kind: bool) ->
         },
     };
     Some(from_clothes(base, &cloth))
+}
+
+/// The bust for each way the top and the bra can be on, for clothes that
+/// come off and on again (`ClothesStateChangeEvent`).
+#[derive(Debug, Clone, Default)]
+pub struct Worn {
+    busts: [BodyData; 4],
+    /// The bones that differ, as each of the busts places them.
+    bones: Vec<(usize, [Trs; 4])>,
+    at: usize,
+}
+
+impl Worn {
+    /// `kinds` says whether the top and the bra are clothing kinds with a
+    /// state, `place` gives where every bone of the body is with a bust.
+    /// Both are on to begin with.
+    pub fn new(
+        base: &BodyData,
+        outfit: &Outfit,
+        kinds: [bool; 2],
+        mut place: impl FnMut(&BodyData) -> Vec<(usize, Trs)>,
+    ) -> Option<Worn> {
+        let on = |i: usize| [kinds[0] && i & 1 != 0, kinds[1] && i & 2 != 0];
+        let busts = [0, 1, 2, 3].map(|i| bust(base, outfit, on(i)[0], on(i)[1]).unwrap_or(*base));
+        if busts.iter().all(|b| b == base) {
+            return None;
+        }
+        let placed = busts.each_ref().map(&mut place);
+        let bones = placed[0]
+            .iter()
+            .enumerate()
+            .map(|(n, (node, _))| (*node, placed.each_ref().map(|p| p[n].1)))
+            .filter(|(_, ways)| ways.iter().any(|w| *w != ways[0]));
+        Some(Worn {
+            busts,
+            bones: bones.collect(),
+            at: 3,
+        })
+    }
+
+    pub fn bust(&self) -> &BodyData {
+        &self.busts[self.at]
+    }
+
+    /// Takes over what was done to the bones after the sliders placed them.
+    pub fn finish(&mut self, scene: &Scene) {
+        for (node, ways) in &mut self.bones {
+            let (now, was) = (scene.nodes[*node].local, ways[self.at]);
+            for way in ways {
+                way.pos += now.pos - was.pos;
+                way.rot = now.rot * was.rot.inverse() * way.rot;
+                way.scale *= now.scale / was.scale;
+            }
+        }
+    }
+
+    /// Goes by whether the top and the bra are fully on; tells whether that
+    /// changes the bust.
+    pub fn wear(&mut self, top: bool, bra: bool) -> bool {
+        let at = usize::from(top) | usize::from(bra) << 1;
+        let changed = self.busts[at] != self.busts[self.at];
+        self.at = at;
+        changed
+    }
+
+    /// The bones as the bust places them.
+    pub fn placed(&self) -> impl Iterator<Item = (usize, Trs)> + '_ {
+        self.bones.iter().map(|(node, ways)| (*node, ways[self.at]))
+    }
 }
 
 /// `CalculatePushFromClothes`.
@@ -552,5 +622,52 @@ mod outfit_tests {
         assert!(!o.bra.use_advanced);
         // No top in the file: the default made from the card's bust.
         assert_eq!(o.top, ClothData::new(base()));
+    }
+
+    #[test]
+    fn the_bust_follows_the_clothes_and_keeps_what_came_after() {
+        let base = BodyData {
+            size: 0.5,
+            depth: 0.5,
+            ..BodyData::default()
+        };
+        let cloth = |enable, size| ClothData {
+            enable,
+            use_advanced: true,
+            ..ClothData::new(BodyData { size, ..base })
+        };
+        let outfit = Outfit {
+            bra: cloth(true, 0.9),
+            top: cloth(false, 0.7),
+        };
+        let place = |b: &BodyData| {
+            let pos = glam::Vec3::X * b.size;
+            vec![(0, Trs { pos, ..Trs::default() }), (1, Trs::default())]
+        };
+        let mut worn = Worn::new(&base, &outfit, [true, true], place).unwrap();
+        // A bone edit moves the bone on.
+        let mut scene = Scene::default();
+        scene.nodes.push(crate::scene::Node {
+            name: String::new(),
+            parent: None,
+            children: Vec::new(),
+            local: Trs {
+                pos: glam::Vec3::new(0.9, 0.2, 0.0),
+                ..Trs::default()
+            },
+            active: true,
+        });
+        worn.finish(&scene);
+        assert!(!worn.wear(false, true));
+        assert!(worn.wear(false, false));
+        assert_eq!(worn.bust(), &base);
+        let placed: Vec<_> = worn.placed().collect();
+        assert_eq!(placed.len(), 1);
+        assert!(placed[0].1.pos.distance(glam::Vec3::new(0.5, 0.2, 0.0)) < 1e-6);
+        let none = Outfit {
+            bra: cloth(false, 0.9),
+            ..outfit
+        };
+        assert!(Worn::new(&base, &none, [true, true], place).is_none());
     }
 }

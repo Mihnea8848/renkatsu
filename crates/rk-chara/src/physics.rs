@@ -14,7 +14,7 @@
 //! transforms), then every `LateUpdate` (particles move, bones follow).
 //! `Physics::settle` runs that for a number of frames.
 
-use crate::scene::Scene;
+use crate::scene::{Scene, Trs};
 use glam::{Mat3, Mat4, Quat, Vec3};
 use rk_unityfs::{PPtr, UObject};
 
@@ -37,6 +37,12 @@ fn world(scene: &Scene, node: usize) -> Mat4 {
         p = scene.nodes[i].parent;
     }
     m
+}
+
+/// Whether a mesh and every object above it are on.
+fn drawn(scene: &Scene, mesh: &crate::scene::RendererInst) -> bool {
+    let mut up = std::iter::successors(Some(mesh.node), |&n| scene.nodes[n].parent);
+    mesh.enabled && up.all(|n| scene.nodes[n].active)
 }
 
 fn position(scene: &Scene, node: usize) -> Vec3 {
@@ -78,10 +84,35 @@ fn set_rotation(scene: &mut Scene, node: usize, q: Quat) {
 
 fn set_position(scene: &mut Scene, node: usize, p: Vec3) {
     let local = match scene.nodes[node].parent {
-        Some(parent) => world(scene, parent).inverse().transform_point3(p),
+        Some(parent) => to_local(scene, parent, p),
         None => p,
     };
     scene.nodes[node].local.pos = local;
+}
+
+/// `Transform.InverseTransformPoint`. Unity takes the parents off one by one
+/// and divides by a scale of zero as if the result were zero, so a bone in a
+/// part that a card has flattened stays in it. The inverse of the whole
+/// matrix, which there is none of then, does for the rest.
+fn to_local(scene: &Scene, node: usize, p: Vec3) -> Vec3 {
+    /// `Vector3.kEpsilon`.
+    const FLAT: f32 = 1e-5;
+    let mut chain = vec![node];
+    while let Some(parent) = scene.nodes[chain[chain.len() - 1]].parent {
+        chain.push(parent);
+    }
+    let flat = |s: f32| s.abs() <= FLAT;
+    if !chain
+        .iter()
+        .any(|&n| scene.nodes[n].local.scale.to_array().into_iter().any(flat))
+    {
+        return world(scene, node).inverse().transform_point3(p);
+    }
+    chain.iter().rev().fold(p, |p, &n| {
+        let l = &scene.nodes[n].local;
+        let over = Vec3::from(l.scale.to_array().map(|s| if flat(s) { 0.0 } else { s.recip() }));
+        l.rot.inverse() * (p - l.pos) * over
+    })
 }
 
 /// `Transform.lossyScale.x`.
@@ -170,8 +201,10 @@ impl Curve {
 pub mod cloth;
 pub mod drape;
 pub mod kind;
+pub mod lid;
 pub mod net;
 pub mod shell;
+mod split;
 
 // ---------------------------------------------------------------------------
 // DynamicBoneCollider.
@@ -285,7 +318,8 @@ impl Collider {
 
 impl Shape {
     /// `DynamicBoneCollider.Collide`.
-    fn collide(&self, pos: &mut Vec3, particle_radius: f32) {
+    /// Whether it moved the particle.
+    fn collide(&self, pos: &mut Vec3, particle_radius: f32) -> bool {
         let r = self.radius + particle_radius;
         let r2 = r * r;
         // Pushes the particle to the sphere surface around `c` when needed.
@@ -300,22 +334,22 @@ impl Shape {
             if hit {
                 *pos = c + d * (r / len2.sqrt());
             }
+            hit
         };
         if !self.capsule {
-            sphere(pos, self.p0);
-            return;
+            return sphere(pos, self.p0);
         }
         let axis = self.p1 - self.p0;
         let mut d = *pos - self.p0;
         let mut t = d.dot(axis);
         if t <= 0.0 {
-            sphere(pos, self.p0);
-            return;
+            return sphere(pos, self.p0);
         }
         let axis2 = axis.length_squared();
         if t >= axis2 {
-            sphere(pos, self.p1);
-        } else if axis2 > 0.0 {
+            return sphere(pos, self.p1);
+        }
+        if axis2 > 0.0 {
             t /= axis2;
             d -= axis * t;
             let len2 = d.length_squared();
@@ -328,7 +362,9 @@ impl Shape {
                 let len = len2.sqrt();
                 *pos += d * ((r - len) / len);
             }
+            return hit;
         }
+        false
     }
 }
 
@@ -362,6 +398,9 @@ struct Particle {
     elasticity: f32,
     stiffness: f32,
     inert: f32,
+    friction: f32,
+    /// Pushed by a collider in the last step.
+    collided: bool,
     radius: f32,
     bone_length: f32,
     pos: Vec3,
@@ -399,6 +438,8 @@ impl Default for Particle {
             elasticity: 0.0,
             stiffness: 0.0,
             inert: 0.0,
+            friction: 0.0,
+            collided: false,
             radius: 0.0,
             bone_length: 0.0,
             pos: Vec3::ZERO,
@@ -505,6 +546,10 @@ pub struct DynamicBoneDef {
     pub stiffness_distrib: Option<Curve>,
     pub inert: f32,
     pub inert_distrib: Option<Curve>,
+    /// Added to the damping of a particle that touched a collider. Only the
+    /// DynamicBone of AiComi has it.
+    pub friction: f32,
+    pub friction_distrib: Option<Curve>,
     pub radius: f32,
     pub radius_distrib: Option<Curve>,
     pub end_length: f32,
@@ -536,6 +581,8 @@ impl Default for DynamicBoneDef {
             stiffness_distrib: None,
             inert: 0.0,
             inert_distrib: None,
+            friction: 0.0,
+            friction_distrib: None,
             radius: 0.0,
             radius_distrib: None,
             end_length: 0.0,
@@ -619,6 +666,7 @@ impl DynamicBone {
             p.elasticity = d.elasticity;
             p.stiffness = d.stiffness;
             p.inert = d.inert;
+            p.friction = d.friction;
             p.radius = d.radius * radius_scale;
             if self.bone_total_length > 0.0 {
                 let t = p.bone_length / self.bone_total_length;
@@ -626,12 +674,14 @@ impl DynamicBone {
                 p.elasticity *= Curve::scale(&d.elasticity_distrib, t);
                 p.stiffness *= Curve::scale(&d.stiffness_distrib, t);
                 p.inert *= Curve::scale(&d.inert_distrib, t);
+                p.friction *= Curve::scale(&d.friction_distrib, t);
                 p.radius *= Curve::scale(&d.radius_distrib, t);
             }
             p.damping = p.damping.clamp(0.0, 1.0);
             p.elasticity = p.elasticity.clamp(0.0, 1.0);
             p.stiffness = p.stiffness.clamp(0.0, 1.0);
             p.inert = p.inert.clamp(0.0, 1.0);
+            p.friction = p.friction.clamp(0.0, 1.0);
             p.radius = p.radius.max(0.0);
         }
     }
@@ -758,7 +808,12 @@ impl DynamicBone {
                 let v = p.pos - p.prev;
                 let moved = self.object_move * p.inert;
                 p.prev = p.pos + moved;
-                p.pos += v * (1.0 - p.damping) + gravity + moved;
+                let drag = if std::mem::take(&mut p.collided) {
+                    (p.damping + p.friction).min(1.0)
+                } else {
+                    p.damping
+                };
+                p.pos += v * (1.0 - drag) + gravity + moved;
             } else {
                 p.prev = p.pos;
                 p.pos = mats[i].w_axis.truncate();
@@ -785,7 +840,7 @@ impl DynamicBone {
             shape_pull(p, m.transform_point3(local), rest_len, self.weight, true);
             let radius = p.radius * self.object_scale;
             for s in shapes {
-                s.collide(&mut p.pos, radius);
+                p.collided |= s.collide(&mut p.pos, radius);
             }
             if let (1..=3, Some(pn)) = (self.def.freeze_axis, parent_node) {
                 let axis = [Vec3::X, Vec3::Y, Vec3::Z][self.def.freeze_axis as usize - 1];
@@ -973,7 +1028,7 @@ impl Ver01 {
                 p.init_pos = scene.nodes[n].local.pos;
                 p.init_rot = scene.nodes[n].local.rot;
                 if let Some(pn) = parent_node {
-                    p.local_pos = world(scene, pn).inverse().transform_point3(p.pos);
+                    p.local_pos = to_local(scene, pn, p.pos);
                 }
             }
             None => {
@@ -1326,7 +1381,7 @@ impl Ver02 {
             p.init_rot = scene.nodes[bone].local.rot;
             p.ref_node = Some(bone);
             if let Some(pn) = p.parent.and_then(|pi| self.particles[pi].node) {
-                p.local_pos = world(scene, pn).inverse().transform_point3(p.pos);
+                p.local_pos = to_local(scene, pn, p.pos);
             }
             self.particles.push(p);
         }
@@ -1366,7 +1421,7 @@ impl Ver02 {
             }
             for m in 1..pattern.params.len().min(ptns.len()) {
                 if let (Some(a), Some(b)) = (pattern.params[m].ref_node, pattern.params[m - 1].ref_node) {
-                    ptns[m].local_pos = world(scene, b).inverse().transform_point3(position(scene, a));
+                    ptns[m].local_pos = to_local(scene, b, position(scene, a));
                 }
             }
         }
@@ -1559,7 +1614,7 @@ impl Ver02 {
             }
             let Some(n) = p.node else { continue };
             if p.crush {
-                let z = world(scene, n).inverse().transform_point3(p.pos).z;
+                let z = to_local(scene, n, p.pos).z;
                 let inverse_lerp = |a: f32, b: f32, v: f32| {
                     if a != b {
                         ((v - a) / (b - a)).clamp(0.0, 1.0)
@@ -1689,6 +1744,8 @@ pub fn read_dynamic_bone(obj: &UObject, node: usize, r: &Resolve) -> DynamicBone
         stiffness_distrib: curve(obj, "m_StiffnessDistrib"),
         inert: float(obj, "m_Inert", 0.0),
         inert_distrib: curve(obj, "m_InertDistrib"),
+        friction: float(obj, "m_Friction", 0.0),
+        friction_distrib: curve(obj, "m_FrictionDistrib"),
         radius: float(obj, "m_Radius", 0.0),
         radius_distrib: curve(obj, "m_RadiusDistrib"),
         end_length: float(obj, "m_EndLength", 0.0),
@@ -1832,6 +1889,14 @@ impl Bone {
         }
     }
 
+    fn particles(&self) -> &[Particle] {
+        match self {
+            Bone::Dynamic(d) => &d.particles,
+            Bone::Ver01(d) => &d.particles,
+            Bone::Ver02(d) => &d.particles,
+        }
+    }
+
     /// The object the component sits on and whether the component itself
     /// is switched on.
     fn component(&self) -> (usize, bool) {
@@ -1877,6 +1942,11 @@ pub struct Physics {
     pub belongs: Vec<Belongs>,
     /// The kinds that hold still at their rest pose instead of moving.
     still: Vec<Belongs>,
+    /// The kinds that do not run and stay as they last moved (`freeze`).
+    frozen: Vec<Belongs>,
+    /// How the bones of the frozen kinds hang, which an animation may
+    /// write over in each frame.
+    hung: Vec<(Belongs, usize, Trs)>,
     /// Whether each of `bones` sat on an object that was active when last
     /// looked at; a component of a hidden object does not run.
     active: Vec<bool>,
@@ -2012,13 +2082,20 @@ impl Physics {
         self.end_frame(scene, dt);
     }
 
+    /// Every bone back as modelled, what switching the components off does.
+    pub fn unposed(&self, scene: &mut Scene) {
+        for b in &self.bones {
+            b.init_transforms(scene);
+        }
+    }
+
     /// The first half of a frame, the components' `Update`: the bones go
     /// back to where they were loaded. An animation writes its bones
     /// after this and before `end_frame`, as Unity's Animator does.
     pub fn begin_frame(&mut self, scene: &mut Scene) {
         self.follow_objects(scene);
         for (i, b) in self.bones.iter().enumerate() {
-            if !self.shown(i) {
+            if !self.shown(i) || self.froze(i) {
                 continue;
             }
             let moves = self.moves(i);
@@ -2038,6 +2115,11 @@ impl Physics {
         !self.still.contains(&belongs)
     }
 
+    /// The kinds `hold_still` holds.
+    pub fn held(&self) -> &[Belongs] {
+        &self.still
+    }
+
     /// Holds the kinds in `still` at their rest pose. A kind that moves
     /// again starts from where its bones are, without a jump.
     pub fn hold_still(&mut self, scene: &Scene, still: &[Belongs]) {
@@ -2051,6 +2133,33 @@ impl Physics {
             }
         }
         self.still = still.to_vec();
+    }
+
+    /// Leaves the kinds in `frozen` as they hang now: they do not run, and
+    /// go on from there once they are not frozen any more. The bones they
+    /// hang from are to keep their pose meanwhile.
+    pub fn freeze(&mut self, scene: &Scene, frozen: &[Belongs]) {
+        if self.frozen == frozen {
+            return;
+        }
+        self.hung.retain(|(b, ..)| frozen.contains(b));
+        for (i, bone) in self.bones.iter().enumerate() {
+            let belongs = self.belongs.get(i).copied().unwrap_or_default();
+            if frozen.contains(&belongs) && !self.frozen.contains(&belongs) {
+                let nodes = bone.particles().iter().filter_map(|p| p.node);
+                self.hung.extend(nodes.map(|n| (belongs, n, scene.nodes[n].local)));
+            }
+        }
+        self.frozen = frozen.to_vec();
+    }
+
+    /// The kinds that stay as they hang.
+    pub fn frozen(&self) -> &[Belongs] {
+        &self.frozen
+    }
+
+    fn froze(&self, i: usize) -> bool {
+        !self.frozen.is_empty() && self.frozen.contains(&self.belongs.get(i).copied().unwrap_or_default())
     }
 
     /// Colliders of another character that dynamic bones meet as well as
@@ -2069,8 +2178,14 @@ impl Physics {
     /// simulation moves on by `dt` seconds and poses the bones.
     pub fn end_frame(&mut self, scene: &mut Scene, dt: f32) {
         self.follow_objects(scene);
-        let moving: Vec<bool> = (0..self.bones.len()).map(|i| self.moves(i) && self.shown(i)).collect();
-        let cloth = self.cloth.as_mut().filter(|_| self.advanced);
+        for &(_, node, local) in &self.hung {
+            scene.nodes[node].local = local;
+        }
+        let moving: Vec<bool> = (0..self.bones.len())
+            .map(|i| self.moves(i) && self.shown(i) && !self.froze(i))
+            .collect();
+        let cloth_runs = self.advanced && !self.frozen.contains(&Belongs::Clothes);
+        let cloth = self.cloth.as_mut().filter(|_| cloth_runs);
         if let Some(cloth) = cloth {
             cloth.begin(scene, &self.bones);
         }
@@ -2090,13 +2205,17 @@ impl Physics {
                 _ => {}
             }
         }
-        if let Some(cloth) = self.cloth.as_mut().filter(|_| self.advanced) {
+        if let Some(cloth) = self.cloth.as_mut().filter(|_| cloth_runs) {
             cloth.solve(scene, &mut self.bones, &live, self.obstacles.as_ref());
             if !self.cloth_held {
-                cloth.step_nets(scene, &live, self.obstacles.as_ref(), dt);
+                let clothes = !self.still.contains(&Belongs::Clothes);
+                cloth.step_nets(scene, &live, clothes, self.obstacles.as_ref(), dt);
             }
         }
-        self.ran = live;
+        // Frozen skirts are still there.
+        if cloth_runs || !self.advanced {
+            self.ran = live;
+        }
         // The vertices between the skirt's bones, after skinning.
         scene.push_out = match &self.cloth {
             Some(cloth) if self.advanced => cloth.push_out(self.has_obstacles()),
@@ -2185,7 +2304,12 @@ impl Physics {
     /// Whether Advanced Skirt Physics runs and the character has cloth
     /// nets for it.
     pub fn has_nets(&self) -> bool {
-        self.advanced && self.cloth.as_ref().is_some_and(cloth::Cloth::has_nets)
+        self.advanced && self.has_skirt()
+    }
+
+    /// Whether a skirt is worn that Advanced Skirt Physics can move.
+    pub fn has_skirt(&self) -> bool {
+        self.cloth.as_ref().is_some_and(cloth::Cloth::has_nets)
     }
 
     /// Moves only the cloth nets on by `frames` frames of `dt` seconds,
@@ -2200,8 +2324,9 @@ impl Physics {
             scene.push_out = None;
             return;
         };
+        let clothes = !self.still.contains(&Belongs::Clothes);
         for _ in 0..frames {
-            cloth.step_nets(scene, &self.ran, self.obstacles.as_ref(), dt);
+            cloth.step_nets(scene, &self.ran, clothes, self.obstacles.as_ref(), dt);
         }
         scene.cloth = cloth.draw();
         scene.drape = cloth.drape();
@@ -2212,6 +2337,18 @@ impl Physics {
     pub fn fit_cloth(&mut self, scene: &Scene, names: &std::collections::HashMap<String, usize>, on: bool) {
         self.cloth = Some(cloth::Cloth::build(scene, names, &self.bones));
         self.advanced = on;
+    }
+
+    /// `fit_cloth` for a skirt that hangs on `rows` of joints below `waist`
+    /// and on none of Koikatsu's bones.
+    pub fn fit_joints(
+        &mut self,
+        scene: &Scene,
+        names: &std::collections::HashMap<String, usize>,
+        waist: usize,
+        rows: &[Vec<usize>],
+    ) {
+        self.cloth = Some(cloth::Cloth::of_joints(scene, names, waist, rows));
     }
 
     /// What the character is among (a map's floors and furniture), for
@@ -2330,6 +2467,15 @@ impl Physics {
     /// inside the legs. `moved` is the change of the character's world
     /// transform.
     pub fn carry(&mut self, moved: Mat4) {
+        self.carry_kinds(moved, &Belongs::ALL);
+    }
+
+    /// As `carry`, for the frozen kinds only while the others run.
+    pub fn carry_frozen(&mut self, moved: Mat4) {
+        self.carry_kinds(moved, &self.frozen.clone());
+    }
+
+    fn carry_kinds(&mut self, moved: Mat4, kinds: &[Belongs]) {
         let carry = |particles: &mut [Particle], prev: &mut Vec3| {
             for p in particles.iter_mut() {
                 p.pos = moved.transform_point3(p.pos);
@@ -2337,14 +2483,17 @@ impl Physics {
             }
             *prev = moved.transform_point3(*prev);
         };
-        for b in &mut self.bones {
+        for (i, b) in self.bones.iter_mut().enumerate() {
+            if !kinds.contains(&self.belongs.get(i).copied().unwrap_or_default()) {
+                continue;
+            }
             match b {
                 Bone::Dynamic(d) => carry(&mut d.particles, &mut d.object_prev),
                 Bone::Ver01(d) => carry(&mut d.particles, &mut d.object_prev),
                 Bone::Ver02(d) => carry(&mut d.particles, &mut d.object_prev),
             }
         }
-        if let Some(cloth) = &mut self.cloth {
+        if let Some(cloth) = self.cloth.as_mut().filter(|_| kinds.contains(&Belongs::Clothes)) {
             cloth.carry(moved);
         }
     }
@@ -2574,6 +2723,21 @@ mod tests {
         );
     }
 
+    #[test]
+    fn plain_joints_give_the_net_their_chains_would() {
+        let (scene, mut physics, waist) = skirt();
+        let net = physics.skirts(&scene);
+        assert_eq!(net.len(), 1);
+        let joint = |k: usize, i: usize| scene.find(waist, &format!("cf_j_sk_{k:02}_{i:02}")).unwrap();
+        let rows: Vec<Vec<usize>> = (0..4).map(|k| (0..4).map(|i| joint(k, i)).collect()).collect();
+        physics.bones.clear();
+        physics.fit_joints(&scene, &Default::default(), waist, &rows);
+        assert!(physics.has_nets());
+        assert_eq!(physics.skirts(&scene), net);
+        physics.fit_joints(&scene, &Default::default(), waist, &rows[..2]);
+        assert!(!physics.has_nets(), "two strips go round nothing");
+    }
+
     /// A waist with four skirt chains round it, as the game names them,
     /// and their physics with Advanced Skirt Physics fitted and on.
     fn skirt() -> (Scene, Physics, usize) {
@@ -2736,6 +2900,31 @@ mod tests {
             close(held, Quat::from_rotation_y(std::f32::consts::PI) * swung, 1e-4),
             "{held:?} {swung:?}"
         );
+    }
+
+    #[test]
+    fn friction_slows_a_particle_that_touched_a_collider() {
+        let mut bone = DynamicBone::new(DynamicBoneDef::default());
+        let below = |friction, collided| Particle {
+            parent: Some(0),
+            damping: 0.2,
+            friction,
+            collided,
+            pos: Vec3::X,
+            ..Default::default()
+        };
+        bone.particles = vec![
+            Particle::default(),
+            below(0.5, false),
+            below(0.5, true),
+            below(0.9, true),
+        ];
+        bone.update_particles1(&[Mat4::IDENTITY; 4], Quat::IDENTITY);
+        let moved: Vec<f32> = bone.particles[1..].iter().map(|p| p.pos.x - 1.0).collect();
+        for (moved, want) in moved.into_iter().zip([0.8, 0.3, 0.0]) {
+            assert!((moved - want).abs() < 1e-6, "{moved} is not {want}");
+        }
+        assert!(bone.particles.iter().all(|p| !p.collided), "it counts for one step");
     }
 
     #[test]
@@ -2918,6 +3107,39 @@ mod tests {
     }
 
     #[test]
+    fn a_frozen_kind_stays_as_it_hangs_and_goes_on_from_there() {
+        let mut scene = Scene::default();
+        let nodes = chain(&mut scene, Vec3::ZERO, Vec3::new(0.0, -0.1, 0.0), 2);
+        let mut physics = dynamic(DynamicBoneDef {
+            node: nodes[0],
+            root: Some(nodes[0]),
+            force: Vec3::new(0.002, 0.0, 0.0),
+            ..Default::default()
+        });
+        physics.belongs = vec![Belongs::Hair];
+        physics.start(&mut scene);
+        for _ in 0..3 {
+            physics.step(&mut scene, FRAME_TIME);
+        }
+        let hung = position(&scene, nodes[2]);
+        assert!(hung.x > 1e-4, "it was on its way: {hung}");
+        physics.freeze(&scene, &[Belongs::Hair]);
+        for _ in 0..50 {
+            // An animation writes its bones in between.
+            physics.begin_frame(&mut scene);
+            scene.nodes[nodes[1]].local.rot = Quat::from_rotation_z(0.5);
+            physics.end_frame(&mut scene, FRAME_TIME);
+        }
+        let held = position(&scene, nodes[2]);
+        assert!(close(held, hung, 1e-6), "frozen at {hung}, now at {held}");
+        // Another kind frozen leaves the hair moving, from where it hung.
+        physics.freeze(&scene, &[Belongs::Clothes]);
+        physics.step(&mut scene, FRAME_TIME);
+        let next = position(&scene, nodes[2]);
+        assert!(!close(next, hung, 1e-6) && (next - hung).length() < 0.05);
+    }
+
+    #[test]
     fn frozen_axis_keeps_the_chain_in_a_plane() {
         let mut scene = Scene::default();
         let nodes = chain(&mut scene, Vec3::ZERO, Vec3::new(0.0, -0.1, 0.0), 2);
@@ -3070,6 +3292,27 @@ mod tests {
     }
 
     #[test]
+    fn a_bone_in_a_flattened_part_stays_in_it() {
+        let mut scene = Scene::default();
+        let turned = Quat::from_rotation_y(0.4);
+        let flat = scene.add_node(
+            "flat",
+            None,
+            Trs {
+                pos: Vec3::new(0.1, 1.0, 0.0),
+                rot: turned,
+                scale: Vec3::new(1.0, 2.0, 0.0),
+            },
+        );
+        let bone = scene.add_node("bone", Some(flat), Trs::default());
+        // Half a metre out of the plane, which is where it cannot go.
+        let within = Vec3::new(0.1, 1.0, 0.0) + turned * Vec3::new(0.3, -0.4, 0.0);
+        set_position(&mut scene, bone, within + turned * Vec3::Z * 0.5);
+        assert!((position(&scene, bone) - within).length() < 1e-5);
+        assert_eq!(scene.nodes[bone].local.pos.z, 0.0);
+    }
+
+    #[test]
     fn rotation_passes_through_mirrored_parents_both_ways() {
         let mut scene = Scene::default();
         let parent = scene.add_node(
@@ -3100,5 +3343,29 @@ mod tests {
         // A world position lands in the mirrored local space.
         set_position(&mut scene, child, Vec3::new(0.3, 0.2, 0.1));
         assert!(close(position(&scene, child), Vec3::new(0.3, 0.2, 0.1), 1e-6));
+    }
+
+    #[test]
+    fn a_bone_flattened_to_nothing_keeps_what_hangs_on_it() {
+        // A side strip of a skirt as a card takes it away: nothing of it
+        // is left from front to back.
+        let mut scene = Scene::default();
+        let turned = Trs {
+            pos: Vec3::new(0.1, 1.0, 0.0),
+            rot: Quat::from_rotation_y(0.4) * Quat::from_rotation_z(0.2),
+            scale: Vec3::new(1.0, 1.0, 0.0),
+        };
+        let strip = scene.add_node("strip", None, turned);
+        let first = scene.add_node("first", Some(strip), Trs::default());
+        let second = scene.add_node("second", Some(first), Trs::default());
+        let to = Vec3::new(0.15, 0.9, 0.02);
+        for node in [first, second] {
+            set_position(&mut scene, node, to);
+            // As near as the flat bone's plane lets it.
+            let at = position(&scene, node);
+            assert!((at - to).length() < 0.1, "{at}");
+            let across = turned.rot * Vec3::Z;
+            assert!(close(at, to - across * (to - turned.pos).dot(across), 1e-5), "{at}");
+        }
     }
 }

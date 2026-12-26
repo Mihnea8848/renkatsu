@@ -329,7 +329,8 @@ fn source_rows(items: &[Item]) -> Vec<SourceRow> {
         None => 0,
         Some(Source::Package(_)) => 1,
         Some(Source::Game) => 2,
-        Some(Source::Mod(_)) => 3,
+        Some(Source::Aicomi) => 3,
+        Some(Source::Mod(_)) => 4,
     };
     let name = |source: Option<&Source>| source.map_or_else(|| "Project".to_owned(), |s| source_name(s, &known));
     sources.sort_by_key(|(source, _)| (rank(*source), name(*source).to_lowercase()));

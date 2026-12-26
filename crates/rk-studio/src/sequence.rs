@@ -1086,6 +1086,57 @@ impl Sequence {
             .any(|t| !t.only_cards() || (!t.cards.is_empty() && t.spanning(self.length, near).is_none()))
     }
 
+    /// What the sequence shows at its start, as one that times nothing: each
+    /// object's first animation over the whole of it, which repeats, and
+    /// its keys as they are at the start. A game shows a scene so while no
+    /// part of the Timeline plays. The scene's own values (`scene_keys`)
+    /// are left out, for the caller to set at the start.
+    pub fn resting(&self) -> Sequence {
+        let still = |keys: &Keys| -> Keys {
+            keys.iter()
+                .filter(|(name, _)| !crate::scene_keys::is_scene_key(name))
+                .filter_map(|(name, list)| {
+                    let edit = rk_chara::keys::sample_named(name, list, 0.0)?;
+                    Some((name.clone(), vec![rk_chara::keys::Key::new(0.0, edit)]))
+                })
+                .collect()
+        };
+        let tracks = self.tracks.iter().filter_map(|t| {
+            let shown = self.shown_at(t.object, 0.0).map(|s| s.card);
+            let card = shown.filter(|c| !c.is_sound()).map(|c| {
+                let mut card = c.clone();
+                if let (true, Some(layer)) = (c.is_keyed(), card.layer.as_mut()) {
+                    if layer.length == 0.0 {
+                        layer.length = c.length * c.speed.max(1e-4);
+                    }
+                }
+                card.start = 0.0;
+                card.length = self.length;
+                card.after = After::Hold;
+                card.blend_in = 0.0;
+                card
+            });
+            let track = Track {
+                object: t.object,
+                name: t.name.clone(),
+                cards: card.into_iter().collect(),
+                keys: still(&t.keys),
+                baked: t.baked.as_ref().map(|b| BakedClip {
+                    on: b.on,
+                    keys: still(&b.keys),
+                }),
+                voice: Vec::new(),
+                voice_repeat: Repeat::None,
+            };
+            (!track.cards.is_empty() || !track.keys.is_empty() || track.baked.is_some()).then_some(track)
+        });
+        Sequence {
+            tracks: tracks.collect(),
+            loop_range: None,
+            ..self.clone()
+        }
+    }
+
     /// The cards of one of the scene's sound rows, in time order.
     pub fn sounds(&self, row: SoundRow) -> &[Card] {
         self.cards(row.object())
@@ -2084,5 +2135,33 @@ cf_j_neck = [{ time = 0.0 }, { time = 2.0, rot = [0.0, 0.2588, 0.0, 0.9659], eas
         clip_card.layer = Some(CardLayer::default());
         let id = bare.put_card(HER, "Her", clip_card);
         assert!(bare.card(id).unwrap().1.layer.is_none());
+    }
+
+    #[test]
+    fn at_rest_the_first_animation_repeats_and_keys_hold_their_start() {
+        let object = ObjectId(7);
+        let clip = |name: &str| crate::scene::Animation {
+            clip: ClipRef::keyed(name),
+            speed: 1.0,
+            start: 0.0,
+        };
+        let mut sequence = Sequence::default();
+        sequence.put_card(object, "Chan", Card::new(0, 1.0, 2.0, clip("a")));
+        sequence.put_card(object, "Chan", Card::new(0, 4.0, 2.0, clip("b")));
+        let edit = |x: f32| rk_chara::pose::BoneEdit {
+            pos: glam::Vec3::new(x, 0.0, 0.0),
+            ..Default::default()
+        };
+        let keys = &mut sequence.track_mut(object, "Chan").keys;
+        rk_chara::keys::set(keys, "cf_j_neck", 0.0, edit(1.0), 0.01);
+        rk_chara::keys::set(keys, "cf_j_neck", 5.0, edit(3.0), 0.01);
+        let rest = sequence.resting();
+        let cards = rest.cards(object);
+        assert_eq!((cards.len(), cards[0].clip.clone()), (1, clip("a").clip));
+        // Long after the sequence's end it still plays.
+        let shown = rest.shown_at(object, 100.0).unwrap();
+        assert_eq!(shown.seconds, 100.0);
+        let neck = &rest.track(object).unwrap().keys["cf_j_neck"];
+        assert_eq!((neck.len(), neck[0].edit), (1, edit(1.0)));
     }
 }

@@ -163,11 +163,7 @@ fn labels_are_shared_by_all_files() {
         .collect();
     assert_eq!(
         lint,
-        vec![(
-            "game/a.rpy".into(),
-            3,
-            "The jump is to nonexistent label 'nowhere'.".into()
-        )]
+        vec![("game/a.rpy".into(), 3, "No label is named 'nowhere'.".into())]
     );
 }
 
@@ -181,8 +177,103 @@ fn labels_and_say_ids_may_not_repeat() {
     assert_eq!(
         m,
         vec![
-            "The label start is defined twice, at File \"game/a.rpy\", line 1 and File \"game/b.rpy\", line 1.",
-            "The say id same is used twice, at File \"game/a.rpy\", line 2 and File \"game/b.rpy\", line 2.",
+            "The label 'start' is already in game/a.rpy, line 1.",
+            "The id 'same' is already used in game/a.rpy, line 2.",
         ]
     );
+}
+
+/// The names Ren'Py gives the lines of `text`, with the other one after a
+/// slash.
+fn line_names(text: &str) -> Vec<String> {
+    let script = load(&[("script.rks", text)]);
+    let errors: Vec<String> = script.diagnostics.iter().map(|d| d.to_string()).collect();
+    assert_eq!(errors, Vec::<String>::new());
+    (0..script.ast.nodes.len())
+        .filter_map(|n| script.line_id(rk_script::ast::NodeId(n as u32)))
+        .map(|l| {
+            let other = l.other.as_ref().map(|o| format!("/{o}")).unwrap_or_default();
+            format!("{}{other}", l.name)
+        })
+        .collect()
+}
+
+#[test]
+fn lines_have_the_names_ren_py_gives_them() {
+    // md5 of each line as Ren'Py writes it, made with Python's hashlib.
+    let story = "\
+label start:
+    e \"Hello.\"
+    e   \"Hello.\"
+    e happy @ blush \"A \\\"b\\\"\\ \\ \\ c\" nointeract (what_size=30, *a) with fade
+label .part:
+    if x:
+        \"Hi.\"
+label _other:
+    e \"Hello.\"
+label end:
+    e \"Named.\" id my_line
+";
+    assert_eq!(
+        line_names(story),
+        [
+            "start_4e73b00f",
+            "start_4e73b00f_1",
+            "start_db6d4a1b",
+            "start_part_60dfd40c",
+            "start_part_4e73b00f/_other_4e73b00f",
+            "my_line/end_6128df1e",
+        ]
+    );
+}
+
+/// The lines a game of Ren'Py was translated from have their names here.
+/// `RK_RENPY_GAME` names a game folder with a `tl` folder.
+#[test]
+fn the_lines_of_a_translated_game_have_their_names() {
+    let Some(game) = std::env::var_os("RK_RENPY_GAME") else {
+        eprintln!("RK_RENPY_GAME is not set, skipping");
+        return;
+    };
+    let read = |dir: std::path::PathBuf| -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let mut dirs = vec![dir];
+        while let Some(dir) = dirs.pop() {
+            for path in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+                if path.is_dir() && !path.ends_with("tl") {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rpy") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    out.push((path.to_string_lossy().into_owned(), text));
+                }
+            }
+        }
+        out
+    };
+    let game = std::path::PathBuf::from(game);
+    let script = Script::load(read(game.clone()), &Registry::renpy());
+    let ours: std::collections::HashSet<&str> = (0..script.ast.nodes.len())
+        .filter_map(|n| script.line_id(rk_script::ast::NodeId(n as u32)))
+        .map(|l| l.name.as_str())
+        .collect();
+    for language in std::fs::read_dir(game.join("tl")).unwrap() {
+        let language = language.unwrap().path();
+        let texts = read(language.clone());
+        let names = texts.iter().flat_map(|(_, text)| text.lines()).filter_map(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let name = words.get(2)?.strip_suffix(':')?;
+            (words[0] == "translate" && !["strings", "style", "python"].contains(&name)).then_some(name)
+        });
+        let names: Vec<&str> = names.collect();
+        let missing: Vec<&&str> = names.iter().filter(|n| !ours.contains(**n)).collect();
+        // A translation may be of an older script.
+        assert!(
+            missing.len() * 10 <= names.len(),
+            "{}: {} of {} lines, such as {:?}",
+            language.display(),
+            missing.len(),
+            names.len(),
+            missing[0]
+        );
+    }
 }

@@ -20,9 +20,18 @@
 //! cut. A breath plays once; the next one is picked when the mouth goes
 //! silent, which is what makes it loop. A spoken line takes the mouth and
 //! the breath waits for it.
+//!
+//! AiComi's rules (`H.Sound.Voice`) are these with four differences: a row
+//! is for one of the women and for a phase, how experienced and how worn
+//! out she is; a breath already played may come again at once; a state that
+//! passes, as a climax, breathes once; and there are no links. Its lists
+//! are read into the same rows ([`crate::aicomi::voices`]).
 
+use crate::aicomi::voices;
 use crate::dan_look::{list_text, rows};
+use crate::recordings;
 use crate::sound_cues::ClipRef;
+use crate::stand_in::{self, Known};
 use rk_vfs::Game;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -52,10 +61,11 @@ impl Breath {
     }
 }
 
-/// A personality's breaths in one mode, by experience level and id.
+/// A personality's breaths in one mode, by id, in the columns its lists
+/// have: Koikatsu's experience levels or AiComi's phases.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PersonalityBreaths {
-    levels: [BTreeMap<i32, Breath>; 4],
+    levels: Vec<BTreeMap<i32, Breath>>,
     /// Whether the file was found: the game breathes nothing without it.
     loaded: bool,
 }
@@ -67,7 +77,10 @@ impl PersonalityBreaths {
     /// no breath at that level; a later row of the same id replaces an
     /// earlier one, level by level.
     pub fn parse(text: &str) -> PersonalityBreaths {
-        let mut out = PersonalityBreaths::default();
+        let mut out = PersonalityBreaths {
+            levels: vec![BTreeMap::new(); Experience::ALL.len()],
+            loaded: false,
+        };
         for row in rows(text) {
             out.loaded = true;
             let cell = |i: usize| row.get(i).copied().unwrap_or_default();
@@ -101,6 +114,11 @@ impl PersonalityBreaths {
             }
         }
         out
+    }
+
+    pub(crate) fn from_phases(levels: Vec<BTreeMap<i32, Breath>>) -> PersonalityBreaths {
+        let loaded = levels.iter().any(|l| !l.is_empty());
+        PersonalityBreaths { levels, loaded }
     }
 
     /// The list of a personality (`c00`, `c-1`, ...) for an H mode.
@@ -156,13 +174,20 @@ impl Default for Link {
     }
 }
 
+/// Which column of the personality's breaths a group plays from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Column {
+    /// By how experienced she is, under a rule (`GetStateSelect`).
+    Rule(i32),
+    Phase(usize),
+}
+
 /// One group of a pattern row (`VoicePtnInfo`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Group {
     /// The positions it holds for; empty or -1 for any.
     pub positions: Vec<i32>,
-    /// Which experience column (`GetStateSelect`).
-    pub rule: i32,
+    pub column: Column,
     pub conditions: Vec<i32>,
     pub breaths: Vec<i32>,
     pub link: Link,
@@ -176,10 +201,16 @@ impl Group {
 }
 
 /// The breathing of one animator state (`BreathPtn`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct StateRow {
     pub id: i32,
     pub state: String,
+    /// Which of the women it is for, and at which phase: AiComi's rows only,
+    /// else 0.
+    pub who: usize,
+    pub phase: usize,
+    /// Breathes once each time the state is entered.
+    pub once: bool,
     /// How often the face changes, in seconds; not used yet.
     pub face_every: (f32, f32),
     pub groups: Vec<Group>,
@@ -189,6 +220,8 @@ pub struct StateRow {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Patterns {
     rows: Vec<StateRow>,
+    /// A breath may come again before the others of its row were played.
+    again: bool,
 }
 
 impl Patterns {
@@ -219,6 +252,7 @@ impl Patterns {
                 state,
                 face_every: (min, max),
                 groups,
+                ..StateRow::default()
             };
             match out.rows.iter_mut().find(|r| r.state == parsed.state) {
                 Some(old) => *old = parsed,
@@ -237,7 +271,7 @@ impl Patterns {
             s.split(',').map(|n| n.trim().parse().ok()).collect()
         };
         let positions = list(cell(0))?;
-        let rule = cell(1).trim().parse().ok()?;
+        let column = Column::Rule(cell(1).trim().parse().ok()?);
         let conditions = list(cell(2))?;
         let breaths = list(cell(3))?;
         let on = cell(4) == "1";
@@ -257,11 +291,15 @@ impl Patterns {
         }
         Some(Group {
             positions,
-            rule,
+            column,
             conditions,
             breaths,
             link,
         })
+    }
+
+    pub(crate) fn from_phases(rows: Vec<StateRow>) -> Patterns {
+        Patterns { rows, again: true }
     }
 
     /// The list of an H mode.
@@ -274,12 +312,54 @@ impl Patterns {
         self.rows.iter().find(|r| r.state == state)
     }
 
+    /// The row of a state a woman breathes by, that of the nearest phase
+    /// when there is none for hers.
+    fn row(&self, state: &str, who: usize, phase: usize) -> Option<&StateRow> {
+        let of = |who: usize| self.rows.iter().filter(move |r| r.state == state && r.who == who);
+        let who = if of(who).next().is_some() { who } else { 0 };
+        of(who).min_by_key(|r| r.phase.abs_diff(phase))
+    }
+
     pub fn len(&self) -> usize {
         self.rows.len()
     }
 
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
+    }
+}
+
+/// What a voice breathes by in a position.
+#[derive(Debug, Clone, Default)]
+pub struct Lists {
+    pub patterns: Patterns,
+    pub breaths: PersonalityBreaths,
+    /// The position they are of.
+    pub known: Known,
+}
+
+impl Lists {
+    /// The lists of a voice for a position its set knows as `known`.
+    pub fn read(game: &Game, voice: i64, known: Known) -> Lists {
+        let folder = recordings::folder(voice);
+        if recordings::Set::of(voice).0 == recordings::Set::Aicomi {
+            let (patterns, clips) = voices::patterns(game, known.mode, known.id);
+            return Lists {
+                patterns,
+                breaths: voices::breaths(game, &folder, clips),
+                known,
+            };
+        }
+        let read = |known: Known| (PersonalityBreaths::read(game, &folder, known.mode), known);
+        let (mut breaths, mut known) = read(known);
+        if let Some(plainer) = known.plainer().filter(|_| !breaths.is_loaded()) {
+            (breaths, known) = read(plainer);
+        }
+        Lists {
+            patterns: Patterns::read(game, known.mode),
+            breaths,
+            known,
+        }
     }
 }
 
@@ -314,6 +394,18 @@ impl Experience {
 
     pub fn level(self) -> usize {
         self as usize
+    }
+
+    /// AiComi's phase of it (`GetBreathState`): 0 until she is experienced,
+    /// 1 then, 2 when she is lewd besides; worn out 3, or 4 for the last.
+    fn phase(self, worn: bool) -> usize {
+        match (self, worn) {
+            (Experience::FirstTime | Experience::Inexperienced, false) => 0,
+            (Experience::Experienced, false) => 1,
+            (Experience::Very, false) => 2,
+            (Experience::Very, true) => 4,
+            (_, true) => 3,
+        }
     }
 }
 
@@ -351,8 +443,12 @@ impl Heroine {
         }
     }
 
-    /// The column a group's rule picks (`GetStateSelect`).
-    pub fn column(&self, rule: i32) -> usize {
+    /// The column a group plays from.
+    pub fn column(&self, column: Column) -> usize {
+        let rule = match column {
+            Column::Rule(rule) => rule,
+            Column::Phase(phase) => return phase,
+        };
         let level = self.experience.level();
         if self.experience == Experience::Very {
             return 3;
@@ -387,7 +483,7 @@ pub struct Conditions {
     /// The motion's speed is at least 0.01.
     pub moving: bool,
     pub item_touch: bool,
-    /// Which female she is, 0 or 1.
+    /// Which of the position's females she is, from 0.
     pub main: usize,
     /// The position's voice kinds of its first and second female.
     pub voices: (i32, i32),
@@ -397,8 +493,9 @@ pub struct Conditions {
 
 impl Conditions {
     /// What a scene without the game's H logic has: her gauge at the
-    /// start of a scene, no hand, kiss or item, slow, moving.
-    pub fn scene(voices: (i32, i32)) -> Conditions {
+    /// start of a scene, no hand, kiss or item, slow, moving. `main` is which
+    /// of the position's females she is.
+    pub fn scene(voices: (i32, i32), main: usize) -> Conditions {
         Conditions {
             gauge: 0.0,
             hand: false,
@@ -407,7 +504,7 @@ impl Conditions {
             kissing: false,
             moving: true,
             item_touch: false,
-            main: 0,
+            main,
             voices,
             after_line: false,
         }
@@ -420,9 +517,11 @@ impl Conditions {
     }
 
     fn holds(&self, c: i32, gentle: bool) -> bool {
+        // Koikatsu has two women at most, AiComi four.
+        let second = self.main % 2 == 1;
         let voice = |kind: i32| {
             let (main, sub) = self.voices;
-            main == -1 || (self.main == 0 && main == kind) || (self.main == 1 && sub == kind)
+            main == -1 || (if second { sub } else { main }) == kind
         };
         match c {
             0 => self.gauge >= 50.0,
@@ -441,8 +540,8 @@ impl Conditions {
             13 => !self.moving,
             14 => self.item_touch,
             15 => !self.item_touch,
-            16 => self.main == 0,
-            17 => self.main == 1,
+            16 => !second,
+            17 => second,
             18 => voice(0),
             19 => voice(1),
             c if c >= 90 => false,
@@ -492,18 +591,43 @@ impl Default for Rng {
 
 /// What one frame of her breathing sees.
 pub struct Frame<'a> {
-    pub patterns: &'a Patterns,
-    pub breaths: &'a PersonalityBreaths,
-    /// Her animator state's name.
+    pub lists: &'a Lists,
+    /// Her animator state's name, and how many times it started over.
     pub state: &'a str,
-    /// The position's id as the lists know it.
-    pub position: i32,
+    pub pass: i32,
     pub conditions: Conditions,
     pub heroine: Heroine,
     /// Something plays on her mouth (`Voice.IsVoiceCheck`).
     pub speaking: bool,
     /// Seconds since the last frame.
     pub dt: f32,
+}
+
+impl<'a> Frame<'a> {
+    /// The row she breathes by, and its groups that hold now. In a position
+    /// the lists do not have, that of the closest state with any.
+    fn row(&self, gentle: bool) -> Option<(&'a StateRow, Vec<&'a Group>)> {
+        let Lists {
+            patterns,
+            breaths,
+            known,
+        } = self.lists;
+        let phase = self.heroine.experience.phase(self.state.starts_with("D_"));
+        let there = |g: &&Group| {
+            let column = self.heroine.column(g.column);
+            g.breaths.iter().any(|id| breaths.get(column, *id).is_some())
+        };
+        let find = |state: &str| {
+            let row = patterns.row(state, self.conditions.main, phase)?;
+            let holds = |g: &&Group| g.holds_for(known.id) && self.conditions.hold(&g.conditions, gentle);
+            let groups: Vec<&Group> = row.groups.iter().filter(holds).collect();
+            groups.iter().any(there).then_some((row, groups))
+        };
+        if known.own {
+            return find(self.state);
+        }
+        stand_in::states(self.state, known.mode == 0).into_iter().find_map(find)
+    }
 }
 
 /// A breath to play now, with the column it came from.
@@ -525,6 +649,8 @@ pub struct Breather {
     /// A link and the row it was made in, with the seconds it waited.
     link: Option<(Link, StateRow, f32)>,
     gentle: bool,
+    /// The state she last breathed in, and its pass.
+    breathed: Option<(String, i32)>,
 }
 
 impl Default for Breather {
@@ -534,6 +660,7 @@ impl Default for Breather {
             played: HashSet::new(),
             link: None,
             gentle: false,
+            breathed: None,
         }
     }
 }
@@ -563,24 +690,23 @@ impl Breather {
     /// (`absoluteOverWrite`) waits for a line someone asked for, where the
     /// game would cut the H line it asked for itself.
     pub fn tick(&mut self, f: &Frame, rng: &mut Rng) -> Option<Pick> {
-        if !f.breaths.is_loaded() {
+        if !f.lists.breaths.is_loaded() {
             return None;
         }
         if let Some(pick) = self.follow_link(f, rng) {
             return Some(pick);
         }
-        let row = f.patterns.of_state(f.state)?;
-        let groups: Vec<&Group> = row
-            .groups
-            .iter()
-            .filter(|g| g.holds_for(f.position) && f.conditions.hold(&g.conditions, self.gentle))
-            .collect();
+        let (row, groups) = f.row(self.gentle)?;
+        let now = (f.state.to_owned(), f.pass);
+        if row.once && self.breathed.as_ref() == Some(&now) {
+            return None;
+        }
         let candidates = |played: &HashSet<(usize, i32)>| -> Vec<(usize, i32, &Group)> {
             let mut out = Vec::new();
             for g in &groups {
-                let column = f.heroine.column(g.rule);
+                let column = f.heroine.column(g.column);
                 for &id in &g.breaths {
-                    if f.breaths.get(column, id).is_some() && !played.contains(&(column, id)) {
+                    if f.lists.breaths.get(column, id).is_some() && !played.contains(&(column, id)) {
                         out.push((column, id, *g));
                     }
                 }
@@ -590,7 +716,7 @@ impl Breather {
         let mut found = candidates(&self.played);
         if found.is_empty() {
             for g in &groups {
-                let column = f.heroine.column(g.rule);
+                let column = f.heroine.column(g.column);
                 for &id in &g.breaths {
                     self.played.remove(&(column, id));
                 }
@@ -601,7 +727,7 @@ impl Breather {
             return None;
         }
         let (column, id, group) = found[rng.below(found.len())];
-        let breath = f.breaths.get(column, id)?;
+        let breath = f.lists.breaths.get(column, id)?;
         let same_group = self.last == Last::Breath(Some(breath.group));
         let wait = if self.last == Last::Line {
             f.speaking
@@ -614,7 +740,10 @@ impl Breather {
             return None;
         }
         self.last = Last::Breath(Some(breath.group));
-        self.played.insert((column, id));
+        self.breathed = Some(now);
+        if !f.lists.patterns.again {
+            self.played.insert((column, id));
+        }
         self.link = group.link.on.then(|| (group.link, row.clone(), 0.0));
         Some(Pick {
             column,
@@ -659,18 +788,18 @@ impl Breather {
         let group = row
             .groups
             .iter()
-            .find(|g| g.conditions.contains(&link.to) && g.holds_for(f.position))?;
-        let column = f.heroine.column(group.rule);
+            .find(|g| g.conditions.contains(&link.to) && g.holds_for(f.lists.known.id))?;
+        let column = f.heroine.column(group.column);
         let there: Vec<i32> = group
             .breaths
             .iter()
             .copied()
-            .filter(|id| f.breaths.get(column, *id).is_some())
+            .filter(|id| f.lists.breaths.get(column, *id).is_some())
             .collect();
         if there.is_empty() {
             return None;
         }
-        let breath = f.breaths.get(column, there[rng.below(there.len())])?.clone();
+        let breath = f.lists.breaths.get(column, there[rng.below(there.len())])?.clone();
         self.last = Last::Breath(Some(breath.group));
         Some(Pick {
             column,
@@ -768,7 +897,10 @@ mod tests {
             }
         );
         let w = p.of_state("WLoop").unwrap();
-        assert_eq!((w.groups[0].rule, &w.groups[0].breaths[..]), (8, &[18, 19][..]));
+        assert_eq!(
+            (w.groups[0].column, &w.groups[0].breaths[..]),
+            (Column::Rule(8), &[18, 19][..])
+        );
         assert_eq!(w.groups[3].positions, [28]);
         // A later row of a state replaces it.
         let twice = Patterns::parse(&format!("{PATTERNS}9\tIdle\t1\t2\t-1\t0\t3\t7\t0\t0\t-1/0\n"));
@@ -782,26 +914,40 @@ mod tests {
     #[test]
     fn experience_picks_the_column_as_the_game_does() {
         let h = Heroine::of(Experience::Experienced);
-        assert_eq!((h.column(0), h.column(8), h.column(1)), (2, 2, 2));
+        assert_eq!(
+            (
+                h.column(Column::Rule(0)),
+                h.column(Column::Rule(8)),
+                h.column(Column::Rule(1))
+            ),
+            (2, 2, 2)
+        );
         let first = Heroine::of(Experience::FirstTime);
-        assert_eq!((first.column(0), first.column(8), first.column(1)), (0, 0, 0));
+        assert_eq!(
+            (
+                first.column(Column::Rule(0)),
+                first.column(Column::Rule(8)),
+                first.column(Column::Rule(1))
+            ),
+            (0, 0, 0)
+        );
         // Rule 1 raises a first time who has kissed.
         let kissed = Heroine { kissed: true, ..first };
-        assert_eq!(kissed.column(1), 1);
+        assert_eq!(kissed.column(Column::Rule(1)), 1);
         // An area not touched yet is a first time even when experienced.
         let fresh = Heroine { anal: 0.0, ..h };
-        assert_eq!((fresh.column(9), fresh.column(8)), (0, 2));
+        assert_eq!((fresh.column(Column::Rule(9)), fresh.column(Column::Rule(8))), (0, 2));
         // The most experienced always take the last column.
         let very = Heroine {
             vaginal: 0.0,
             ..Heroine::of(Experience::Very)
         };
-        assert_eq!((very.column(8), very.column(0)), (3, 3));
+        assert_eq!((very.column(Column::Rule(8)), very.column(Column::Rule(0))), (3, 3));
     }
 
     #[test]
     fn conditions_read_as_the_game_does() {
-        let c = Conditions::scene((-1, -1));
+        let c = Conditions::scene((-1, -1), 0);
         // Her gauge starts under 50, no hand, slow, not kissing.
         assert!(c.hold(&[1, 3, 4, 9], false));
         assert!(!c.hold(&[0], false) && !c.hold(&[5], false) && !c.hold(&[2], false));
@@ -809,19 +955,30 @@ mod tests {
         assert!(!c.hold(&[90], false), "link targets never match");
         // The position's voice kind, when it has one.
         assert!(c.hold(&[18, 19], false));
-        let kind = Conditions::scene((1, 0));
+        let kind = Conditions::scene((1, 0), 0);
         assert!(!kind.hold(&[18], false) && kind.hold(&[19], false));
         let second = Conditions { main: 1, ..kind };
         assert!(second.hold(&[18, 17], false));
     }
 
-    fn frame<'a>(p: &'a Patterns, b: &'a PersonalityBreaths, state: &'a str, speaking: bool) -> Frame<'a> {
+    fn of(patterns: Patterns, breaths: PersonalityBreaths) -> Lists {
+        let known = Known {
+            own: true,
+            ..Known::like(2, 1)
+        };
+        Lists {
+            patterns,
+            breaths,
+            known,
+        }
+    }
+
+    fn frame<'a>(lists: &'a Lists, state: &'a str, speaking: bool) -> Frame<'a> {
         Frame {
-            patterns: p,
-            breaths: b,
+            lists,
             state,
-            position: 1,
-            conditions: Conditions::scene((-1, -1)),
+            pass: 0,
+            conditions: Conditions::scene((-1, -1), 0),
             heroine: Heroine::of(Experience::Experienced),
             speaking,
             dt: 1.0 / 60.0,
@@ -830,50 +987,45 @@ mod tests {
 
     #[test]
     fn breath_follows_the_state_and_picks_again_when_silent() {
-        let p = Patterns::parse(PATTERNS);
-        let b = personal();
+        let l = of(Patterns::parse(PATTERNS), personal());
         let mut rng = Rng::new(7);
         let mut her = Breather::default();
         // Idle, gauge under 50, no hand: breaths 0 or 1.
-        let first = her.tick(&frame(&p, &b, "Idle", false), &mut rng).unwrap();
+        let first = her.tick(&frame(&l, "Idle", false), &mut rng).unwrap();
         assert!([0, 1].contains(&first.breath.id));
         assert_eq!(first.column, 2);
         // While it plays, the next waits.
         for _ in 0..10 {
-            assert!(her.tick(&frame(&p, &b, "Idle", true), &mut rng).is_none());
+            assert!(her.tick(&frame(&l, "Idle", true), &mut rng).is_none());
         }
         // Silent: the other one, as each is played once before a repeat.
-        let second = her.tick(&frame(&p, &b, "Idle", false), &mut rng).unwrap();
+        let second = her.tick(&frame(&l, "Idle", false), &mut rng).unwrap();
         assert_ne!(second.breath.id, first.breath.id);
-        let third = her.tick(&frame(&p, &b, "Idle", false), &mut rng).unwrap();
+        let third = her.tick(&frame(&l, "Idle", false), &mut rng).unwrap();
         assert!([0, 1].contains(&third.breath.id), "the pool fills again");
         // A state with no breaths for these ids, or none at all: nothing.
-        assert!(her.tick(&frame(&p, &b, "WLoop", false), &mut rng).is_none());
-        assert!(her.tick(&frame(&p, &b, "Orgasm", false), &mut rng).is_none());
+        assert!(her.tick(&frame(&l, "WLoop", false), &mut rng).is_none());
+        assert!(her.tick(&frame(&l, "Orgasm", false), &mut rng).is_none());
         // Without her personality's list she does not breathe.
         let none = PersonalityBreaths::default();
         assert!(Breather::default()
-            .tick(&frame(&p, &none, "Idle", false), &mut rng)
+            .tick(&frame(&of(l.patterns.clone(), none), "Idle", false), &mut rng)
             .is_none());
     }
 
     #[test]
     fn a_breath_of_another_group_cuts_the_one_playing() {
-        let p = Patterns::parse(PATTERNS);
-        let b = personal();
+        let l = of(Patterns::parse(PATTERNS), personal());
         let mut rng = Rng::new(3);
         let mut her = Breather::default();
-        assert_eq!(
-            her.tick(&frame(&p, &b, "Idle", false), &mut rng).unwrap().breath.group,
-            0
-        );
+        assert_eq!(her.tick(&frame(&l, "Idle", false), &mut rng).unwrap().breath.group, 0);
         // The hand acts: breaths 5 and 6 are not in the list, so nothing.
-        let mut f = frame(&p, &b, "Idle", true);
+        let mut f = frame(&l, "Idle", true);
         f.conditions.hand = true;
         assert!(her.tick(&f, &mut rng).is_none());
         // Breaths 2 and 3 (group 1) for a gauge of 50 or more cut the
         // group 0 breath that plays.
-        let mut f = frame(&p, &b, "Idle", true);
+        let mut f = frame(&l, "Idle", true);
         f.conditions.gauge = 60.0;
         let cut = her.tick(&f, &mut rng).unwrap();
         assert!([2, 3].contains(&cut.breath.id));
@@ -895,8 +1047,7 @@ mod tests {
 
     #[test]
     fn a_state_that_changes_picks_from_its_own_row() {
-        let p = Patterns::parse(CARDS);
-        let b = personal();
+        let l = of(Patterns::parse(CARDS), personal());
         // The breaths picked over a run of frames, each lasting 30 frames,
         // through First, Middle and First again.
         let run = |seed: u64| -> Vec<(usize, i32)> {
@@ -906,7 +1057,7 @@ mod tests {
             let mut until = 0;
             for i in 0..300usize {
                 let state = ["First", "Middle", "First"][i / 100];
-                if let Some(pick) = her.tick(&frame(&p, &b, state, i < until), &mut rng) {
+                if let Some(pick) = her.tick(&frame(&l, state, i < until), &mut rng) {
                     picks.push((i, pick.breath.id));
                     until = i + 30;
                 }
@@ -934,39 +1085,38 @@ mod tests {
         // A state of the same group waits for the breath that plays.
         let mut rng = Rng::new(5);
         let mut her = Breather::default();
-        assert!(her.tick(&frame(&p, &b, "First", false), &mut rng).is_some());
+        assert!(her.tick(&frame(&l, "First", false), &mut rng).is_some());
         for _ in 0..20 {
-            assert!(her.tick(&frame(&p, &b, "Last", true), &mut rng).is_none());
+            assert!(her.tick(&frame(&l, "Last", true), &mut rng).is_none());
         }
-        assert!(her.tick(&frame(&p, &b, "Last", false), &mut rng).is_some());
+        assert!(her.tick(&frame(&l, "Last", false), &mut rng).is_some());
         // A state without a row picks nothing; the breath that plays is
         // left to end.
-        assert!(her.tick(&frame(&p, &b, "Elsewhere", true), &mut rng).is_none());
+        assert!(her.tick(&frame(&l, "Elsewhere", true), &mut rng).is_none());
         assert!(her.breathing());
     }
 
     #[test]
     fn a_line_asked_for_takes_the_mouth_and_breath_waits() {
-        let p = Patterns::parse(PATTERNS);
-        let mut b = personal();
+        let mut l = of(Patterns::parse(PATTERNS), personal());
         let mut rng = Rng::new(11);
         let mut her = Breather::default();
-        assert!(her.tick(&frame(&p, &b, "Idle", false), &mut rng).is_some());
+        assert!(her.tick(&frame(&l, "Idle", false), &mut rng).is_some());
         her.line();
         for _ in 0..5 {
-            assert!(her.tick(&frame(&p, &b, "Idle", true), &mut rng).is_none());
+            assert!(her.tick(&frame(&l, "Idle", true), &mut rng).is_none());
         }
         // Even a breath that cuts anything waits for the line.
-        for level in b.levels.iter_mut() {
+        for level in l.breaths.levels.iter_mut() {
             for breath in level.values_mut() {
                 breath.absolute = true;
             }
         }
-        assert!(her.tick(&frame(&p, &b, "Idle", true), &mut rng).is_none());
+        assert!(her.tick(&frame(&l, "Idle", true), &mut rng).is_none());
         // The line ended: breathing goes on.
-        assert!(her.tick(&frame(&p, &b, "Idle", false), &mut rng).is_some());
+        assert!(her.tick(&frame(&l, "Idle", false), &mut rng).is_some());
         // An overwriting breath cuts a breath of another group, not its own.
-        let mut f = frame(&p, &b, "Idle", true);
+        let mut f = frame(&l, "Idle", true);
         assert!(her.tick(&f, &mut rng).is_none(), "same group");
         f.conditions.gauge = 60.0;
         assert!(her.tick(&f, &mut rng).is_some(), "another group");
@@ -975,13 +1125,12 @@ mod tests {
     #[test]
     fn a_link_follows_once_its_time_came() {
         let text = "0\tIdle\t15\t30\t-1\t0\t3\t0\t1\t91\t0/2\t-1\t0\t91\t2\t0\t0\t-1/0\n";
-        let p = Patterns::parse(text);
-        let b = personal();
+        let l = of(Patterns::parse(text), personal());
         let mut rng = Rng::new(5);
         let mut her = Breather::default();
-        assert_eq!(her.tick(&frame(&p, &b, "Idle", false), &mut rng).unwrap().breath.id, 0);
+        assert_eq!(her.tick(&frame(&l, "Idle", false), &mut rng).unwrap().breath.id, 0);
         // Two seconds later, playing or not, breath 2 follows.
-        let mut f = frame(&p, &b, "Idle", true);
+        let mut f = frame(&l, "Idle", true);
         f.dt = 0.5;
         for _ in 0..3 {
             assert!(her.tick(&f, &mut rng).is_none());
@@ -1012,11 +1161,10 @@ mod tests {
         let pick = Breather::default()
             .tick(
                 &Frame {
-                    patterns: &p,
-                    breaths: &b,
+                    lists: &of(p, b),
                     state: "WLoop",
-                    position: 0,
-                    conditions: Conditions::scene((-1, -1)),
+                    pass: 0,
+                    conditions: Conditions::scene((-1, -1), 0),
                     heroine: Heroine::of(Experience::Experienced),
                     speaking: false,
                     dt: 0.0,

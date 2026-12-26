@@ -30,7 +30,8 @@ struct Globals {
     sh: array<vec4<f32>, 7>,
     // rgb: what the scene's reflection probe shows, HDR decoded
     reflection: vec4<f32>,
-    // _ScreenParams: xy the picture's width and height in pixels
+    // _ScreenParams: xy the picture's width and height in pixels; z the
+    // clock in seconds, for materials that move by themselves
     screen: vec4<f32>,
     // _LightColor0: the light's linear colour times its intensity; w is 0
     // for meshes the light does not reach
@@ -46,6 +47,8 @@ struct Globals {
     // its linear colour, and its numbers, w 0 for none.
     fog_color: vec4<f32>,
     fog_own: vec4<f32>,
+    // unity_MatrixV, for AiComi's shaders
+    view: mat4x4<f32>,
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 
@@ -94,10 +97,17 @@ struct LampShadow {
     // Per slot, a texel's width in metres in a directional lamp's three
     // cascades.
     texel: array<vec4<f32>, 2>,
+    // On AiComi's materials alone, where the rest is `aicomi_shadow::Uniform`
+    // as well: the lamps' tiles, and by slot the first tile, how many there
+    // are, the softness and the side of a tile.
+    ac_tiles: array<mat4x4<f32>, 48>,
+    ac_slots: array<vec4<f32>, 8>,
 }
 @group(0) @binding(4) var lamp_atlas: texture_depth_2d;
 @group(0) @binding(5) var lamp_compare: sampler_comparison;
 @group(0) @binding(6) var<uniform> ls: LampShadow;
+// AiComi's skin ramp, _Lamp: green and blue hold its two darkness curves.
+@group(0) @binding(7) var lamp_tex: texture_2d<f32>;
 
 const KIND_ITEM: u32 = 1u;
 const KIND_SKIN: u32 = 2u;
@@ -171,6 +181,10 @@ struct Material {
     // x: kind, y: flags, z: item shader, w: 1 when the renderer receives
     // shadows
     info: vec4<u32>,
+    // The rows of the world-to-object matrix, for skin.
+    object: array<vec4<f32>, 3>,
+    // Sweat and water, and the kind of surface: see wet.wgsl.
+    wet: vec4<f32>,
 };
 @group(1) @binding(0) var<uniform> m: Material;
 @group(1) @binding(1) var main_tex: texture_2d<f32>;
@@ -190,6 +204,10 @@ struct Material {
 @group(1) @binding(13) var samp: sampler;
 // Always tiles, for textures that repeat on a material whose main one does not.
 @group(1) @binding(14) var wrap_samp: sampler;
+// What only vertex programs read: where AiComi's socks press into the leg.
+@group(1) @binding(15) var vertex_tex: texture_2d<f32>;
+// How the liquid on AiComi's skin and clothes spreads.
+@group(1) @binding(16) var liquid_tex: texture_2d<f32>;
 
 struct VsIn {
     @location(0) pos: vec3<f32>,
@@ -203,7 +221,8 @@ struct VsIn {
 };
 
 struct VsOut {
-    @builtin(position) clip: vec4<f32>,
+    // Exactly the same in the pass that marks pixels by their depth.
+    @builtin(position) @invariant clip: vec4<f32>,
     @location(0) normal: vec3<f32>,
     @location(1) uv0: vec2<f32>,
     @location(2) uv1: vec2<f32>,
@@ -227,6 +246,10 @@ fn has(flag: u32) -> bool {
 // the picture's own alpha do not change. With it off, each test is the
 // shader's own.
 override ALPHA_TO_COVERAGE: bool = false;
+// The outline of cloth the solver in `drape.wgsl` moves.
+override SOLVED_CLOTH: bool = false;
+// The material has sweat or water on it. Dry ones keep a program without.
+override WET: bool = false;
 // The samples the alpha tests of this pixel keep.
 var<private> coverage: u32 = 0xffffffffu;
 
@@ -250,10 +273,88 @@ fn alpha_test(alpha: f32, cutoff: f32, cut: bool) {
     }
 }
 
+// Under ARP a Koikatsu material works out its surface here and AiComi's
+// program lights it (aicomi_kk.wgsl). Its shaders then run as if fully lit:
+// no ramp, no shadow map, a white light, no rim and no darker inside, as
+// all of those are the lighting's. What the light needs beside the colour
+// they leave in `arp`. ARP is a constant of the module, so KRP compiles to
+// the game's shaders alone.
+struct ArpSurface {
+    // The mapped normal, on the outside of the surface.
+    n: vec3<f32>,
+    // Shadow painted into the masks, 0 to 1.
+    painted: f32,
+    // Hair: the gloss mask, slid along the strand.
+    gloss: f32,
+    // Clothes: how strong the material wants its rim here, and 1 when it says.
+    rim: vec2<f32>,
+    // Light of its own, on top of the lit colour.
+    glow: vec3<f32>,
+    // A colour laid over the lit one, unlit, by its alpha: the highlights
+    // in the eyes.
+    shine: vec4<f32>,
+};
+var<private> arp: ArpSurface;
+const RIM: f32 = select(1.0, 0.0, ARP);
+
+// A light ramp read at the shaders' own place.
+fn lit_ramp(x: f32) -> f32 {
+    if (ARP) {
+        return 1.0;
+    }
+    return textureSample(ramp_tex, ramp_samp, vec2<f32>(x, 0.5)).r;
+}
+
+// How bright a side of the surface is: the game draws the inside at two
+// thirds.
+fn side_light(front: bool) -> f32 {
+    if (ARP) {
+        return 1.0;
+    }
+    return select(0.660000026, 1.0, front);
+}
+
+// The light a painted shadow leaves.
+fn painted_shadow(open: f32) -> f32 {
+    if (ARP) {
+        arp.painted = clamp(1.0 - open, 0.0, 1.0);
+        return 1.0;
+    }
+    return open;
+}
+
+// The strength of the rim, which AiComi's light draws.
+fn wants_rim(strength: f32) {
+    if (ARP) {
+        arp.rim = vec2<f32>(clamp(strength, 0.0, 1.0), 1.0);
+    }
+}
+
+// A mapped normal, turned to the viewer on inside faces when `turned`.
+fn mapped_normal(i: VsOut, n: vec3<f32>, turned: bool) -> vec3<f32> {
+    if (ARP || WET) {
+        let up = normalize(i.normal);
+        arp.n = select(n, n - 2.0 * dot(n, up) * up, turned);
+    }
+    return n;
+}
+
+// Light of the material's own.
+fn own_glow(rgb: vec3<f32>) -> vec3<f32> {
+    if (ARP) {
+        arp.glow += rgb;
+        return vec3<f32>(0.0);
+    }
+    return rgb;
+}
+
 // The shadow mask at this pixel, as the shaders' shadow variants sample it
 // with their screen position. Without shadows the game runs the variants
 // that do not have the term.
 fn shadow_mask(i: VsOut) -> f32 {
+    if (ARP) {
+        return 1.0;
+    }
     // Out of the light's reach is wholly in its shadow.
     if (g.light_color.w == 0.0) {
         return 0.0;
@@ -265,8 +366,9 @@ fn shadow_mask(i: VsOut) -> f32 {
 }
 
 // Across the surface, at right angles to the tangent (Unity's convention).
+// AiComi's shaders turn it around on a mirrored object, Koikatsu's do not.
 fn bitangent_of(v: VsIn) -> vec3<f32> {
-    let b = cross(v.normal, v.tangent.xyz) * v.tangent.w;
+    let b = cross(v.normal, v.tangent.xyz) * v.tangent.w * select(1.0, m.line.w, m.info.z >= AC_FIRST);
     let len = length(b);
     return select(vec3<f32>(0.0, 1.0, 0.0), b / len, len > 1e-6);
 }
@@ -274,14 +376,19 @@ fn bitangent_of(v: VsIn) -> vec3<f32> {
 @vertex
 fn vs_main(v: VsIn) -> VsOut {
     var o: VsOut;
-    o.clip = g.view_proj * vec4<f32>(v.pos, 1.0);
+    var pos = v.pos;
+    // AiComi's hair lines are a mesh of their own, pushed out here.
+    if (m.info.z >= AC_FIRST) {
+        pos = ac_vertex(v);
+    }
+    o.clip = g.view_proj * vec4<f32>(pos, 1.0);
     o.normal = v.normal;
     o.uv0 = v.uv0;
     o.uv1 = v.uv1;
     o.uv2 = v.uv2;
     o.uv3 = v.uv3;
     o.color = v.color;
-    o.world = v.pos;
+    o.world = pos;
     o.bitangent = bitangent_of(v);
     o.tangent = v.tangent.xyz;
     return o;
@@ -316,7 +423,10 @@ fn vs_outline(v: VsIn) -> VsOut {
             width *= textureSampleLevel(alpha_mask_tex, samp, v.uv0 * m.st_alpha.xy + m.st_alpha.zw, 0.0).r;
         }
     }
-    let pos = v.pos + normalize(v.normal) * width;
+    var pos = v.pos + normalize(v.normal) * width;
+    if (m.info.z >= AC_FIRST) {
+        pos = ac_line_vertex(v);
+    }
     o.clip = g.view_proj * vec4<f32>(pos, 1.0);
     o.normal = v.normal;
     o.uv0 = v.uv0;
@@ -447,6 +557,9 @@ fn read_surface(i: VsOut) -> Surface {
 }
 
 fn light_color() -> vec3<f32> {
+    if (ARP) {
+        return vec3<f32>(1.0);
+    }
     return g.light_color.rgb * 0.600000024 + vec3<f32>(g.params.z);
 }
 
@@ -490,15 +603,19 @@ fn hair_color(i: VsOut, base: vec3<f32>, n: vec3<f32>, light: f32, ramp: f32, de
     var diffuse = base * edge - dark;
 
     var lit = clamp(ramp, 0.0, 1.0) * shadow_mask(i);
-    let open = 1.0 - detail.gb;
+    let open = vec2<f32>(painted_shadow(1.0 - detail.g), 1.0 - detail.b);
     diffuse = lit * open.x * diffuse + dark;
     lit = max(lit, open.x);
-    diffuse += gloss * (ramp * 0.5 + 0.5);
+    if (ARP) {
+        arp.gloss = gloss;
+    } else {
+        diffuse += gloss * (ramp * 0.5 + 0.5);
+    }
 
-    var rgb = clamp(open.x * m.p3.y * open.y * rim + diffuse, vec3<f32>(0.0), vec3<f32>(1.0));
+    var rgb = clamp(RIM * open.x * m.p3.y * open.y * rim + diffuse, vec3<f32>(0.0), vec3<f32>(1.0));
     lit = max(lit, 1.0 - m.p0.y);
     rgb *= lit * (1.0 - shadow) + shadow;
-    rgb *= select(0.660000026, 1.0, front);
+    rgb *= side_light(front);
     return rgb * max(light_color(), g.ambient_shadow.rgb);
 }
 
@@ -594,7 +711,7 @@ fn skin_surface(i: VsOut, front: bool) -> SkinSurface {
         t = mix(t, skin_turn(t, ripple), s.liquid);
     }
     let n = normalize(i.normal) * select(-1.0, 1.0, front);
-    s.n = normalize(t.x * i.tangent + t.y * i.bitangent + t.z * n);
+    s.n = mapped_normal(i, normalize(t.x * i.tangent + t.y * i.bitangent + t.z * n), !front);
     return s;
 }
 
@@ -610,6 +727,26 @@ fn skin_liquid_color(liquid: f32, lambert: f32, facing: f32, ndv: f32, dm: vec4<
     return tint * tone + glint + rim * m.ext[7].z;
 }
 
+// Three terms of AiComi's skin (AC/skin_body, pass Forward), which KRP
+// takes on top of main_skin. `edge` multiplies the albedo before lighting,
+// `fresnel` the lit colour, and `back` is added last, before the lines.
+struct AicomiSkin {
+    edge: vec3<f32>,
+    back: vec3<f32>,
+}
+
+// A point of the world in the drawn object's own space.
+fn object_position(world: vec3<f32>) -> vec3<f32> {
+    let p = vec4<f32>(world, 1.0);
+    return vec3<f32>(dot(m.object[0], p), dot(m.object[1], p), dot(m.object[2], p));
+}
+
+// A direction of the world in the drawn object's own space.
+fn object_normal(world: vec3<f32>) -> vec3<f32> {
+    let n = vec3<f32>(dot(m.object[0].xyz, world), dot(m.object[1].xyz, world), dot(m.object[2].xyz, world));
+    return normalize(n);
+}
+
 // Skin, after the game's main_skin pixel shader. Left out: the face normal
 // and face shadow switches (_NormalMask), which the game leaves at zero.
 // m.color2: specular colour. m.color3: specular height, specular power,
@@ -621,20 +758,20 @@ fn skin_color(i: VsOut, diffuse: vec3<f32>, front: bool, dm: vec4<f32>, lm: vec4
     let view = normalize(g.eye.xyz - i.world);
     let l = normalize(g.light_dir.xyz);
     let lambert = max(dot(l, n), 0.0);
-    let lit_ramp = textureSample(ramp_tex, ramp_samp, vec2<f32>(lambert, 0.5)).r;
+    let ramp = lit_ramp(lambert);
 
     // Shadows and lines painted into the masks. The detail strength scales
     // the ones that come with the chosen face or body detail.
     let strength = m.color3.w;
     let extend = m.p0.y * -1.20000005 + 1.0;
-    let drawn = min(1.0 - lm.b * strength, 1.0 - dm.g) * (1.0 - extend) + extend;
+    let drawn = painted_shadow(min(1.0 - lm.b * strength, 1.0 - dm.g) * (1.0 - extend) + extend);
     // The shadow variant takes max(face shadow, mask * 2 - 1); the face
     // shadow switch is zero.
     var shadowed = 1.0;
     if (g.shadow.z != 0.0 && m.info.w != 0u) {
         shadowed = clamp(shadow_mask(i) * 2.0 - 1.0, 0.0, 1.0);
     }
-    let lit = lit_ramp * shadowed * drawn;
+    let lit = ramp * shadowed * drawn;
 
     // Shine from the detail mask's red channel, shifted with the view.
     let hsv = rgb_to_hsv(diffuse);
@@ -696,7 +833,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
         let shade = overlay(scene_shadow(), m.shadow.rgb);
         let base = t.rgb * m.color1.rgb;
         let dark = shade * base;
-        let lit = textureSample(ramp_tex, ramp_samp, vec2<f32>(dot(normalize(g.light_dir.xyz), normalize(i.normal)), 0.5)).r;
+        let lit = lit_ramp(dot(normalize(g.light_dir.xyz), normalize(i.normal)));
         let rgb = lit * (base - dark) + dark;
         return vec4<f32>(rgb * max(light_color(), g.ambient_shadow.rgb), t.a);
     }
@@ -730,11 +867,16 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
             over = max(over, textureSample(over2_tex, samp, i.uv2 * m.color3.xy + m.color3.zw).a * m.over2);
         }
         let highlight = over.a * m.p3.x;
-        let base = mix(under, over.rgb, highlight);
+        var base = mix(under, over.rgb, highlight);
+        if (ARP) {
+            // AiComi's light reaches the iris; the highlights shine as here.
+            base = under;
+            arp.shine = vec4<f32>(over.rgb, clamp(highlight, 0.0, 1.0));
+        }
         let shade = overlay(scene_shadow(), m.shadow.rgb);
         let dark = shade * base;
         let lambert = max(dot(normalize(g.light_dir.xyz), normalize(i.normal)), 0.0);
-        let lit = clamp(highlight + lambert + picture, 0.0, 1.0);
+        let lit = select(clamp(highlight + lambert + picture, 0.0, 1.0), 1.0, ARP);
         let rgb = lit * (base - dark) + dark;
         let out = clamp(rgb * max(light_color(), g.ambient_shadow.rgb), vec3<f32>(0.0), vec3<f32>(1.0));
         return vec4<f32>(out, max(picture, max(iris.a, highlight)));
@@ -749,7 +891,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
         n = -n;
     }
     let lambert = clamp(dot(n, normalize(g.light_dir.xyz)), 0.0, 1.0);
-    var ramp = textureSample(ramp_tex, ramp_samp, vec2<f32>(lambert, 0.5)).r;
+    var ramp = lit_ramp(lambert);
 
     var detail = vec4<f32>(0.0);
     if (has(HAS_DETAIL)) {
@@ -773,7 +915,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
     // Shadows painted into the masks, softened by the shadow-extend sliders.
     let extend = m.p0.y * -1.20000005 + 1.0;
     var drawn_shadow = min(1.0 - line.b, 1.0 - detail.g);
-    drawn_shadow = drawn_shadow * (1.0 - extend) + extend;
+    drawn_shadow = painted_shadow(drawn_shadow * (1.0 - extend) + extend);
     ramp *= shadow_mask(i);
     ramp *= drawn_shadow;
 
@@ -788,7 +930,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
     let keep = pow((1.0 - g.params.x) * 0.889999986 + 0.00999999978, drawn_lines);
     let body = lit * (drawn_shadow * (1.0 - shade) + shade);
     // The game draws the inside of a surface at two thirds brightness.
-    let facing = select(0.660000026, 1.0, front);
+    let facing = side_light(front);
     let rgb = clamp(mix(lines, body * facing, keep), vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(rgb, select(1.0, s.alpha * m.p1.z, blended));
 }
@@ -842,17 +984,23 @@ fn item_normal(i: VsOut, front: bool) -> vec3<f32> {
         t = vec3<f32>(xy, sqrt(1.0 - min(dot(xy, xy), 1.0)));
     }
     let n = normalize(i.normal) * select(-1.0, 1.0, front);
-    return normalize(t.x * i.tangent + t.y * i.bitangent + t.z * n);
+    return mapped_normal(i, normalize(t.x * i.tangent + t.y * i.bitangent + t.z * n), !front);
 }
 
 // The scene ramp at a light amount.
 fn item_ramp(x: f32) -> f32 {
+    if (ARP) {
+        return 1.0;
+    }
     return textureSample(ramp_tex, ramp_samp, vec2<f32>(x, x)).r;
 }
 
 // The material's own ramp; white when it has none. The lookup stops at the
 // outermost texels, as a clamped texture does.
 fn item_another_ramp(x: f32) -> f32 {
+    if (ARP) {
+        return 1.0;
+    }
     if (!has(HAS_ANOTHER_RAMP)) {
         return 1.0;
     }
@@ -951,7 +1099,7 @@ fn item_surface(i: VsOut, front: bool, sheer: bool) -> SkinSurface {
         t = mix(t, skin_turn(t, ripple), s.liquid);
     }
     let n = normalize(i.normal) * select(-1.0, 1.0, front);
-    s.n = normalize(t.x * i.tangent + t.y * i.bitangent + t.z * n);
+    s.n = mapped_normal(i, normalize(t.x * i.tangent + t.y * i.bitangent + t.z * n), !front);
     return s;
 }
 
@@ -1007,7 +1155,7 @@ fn item_alpha(i: VsOut, front: bool) -> vec4<f32> {
         + clamp(item_highlight(ndh, m.over2.y), 0.0, 1.0);
 
     let ramp = clamp(min(item_another_ramp(ndv), item_ramp(ndl)), 0.0, 1.0) * shadow_mask(i);
-    let open = 1.0 - dm.g;
+    let open = painted_shadow(1.0 - dm.g);
     let lit = ramp * open;
     let diffuse = clamp(specular * (1.0 - (1.0 - lit) * 0.5) + main.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
     let factor = item_shadow_factor(main.rgb);
@@ -1021,11 +1169,12 @@ fn item_alpha(i: VsOut, front: bool) -> vec4<f32> {
     let rim = clamp(pow(fresnel, m.over3.x * 9.0 + 1.0) * 2.5 - 0.5, 0.0, 1.0);
     let hue = rgb_to_hsv(g.ambient_shadow.rgb).x;
     let rim_rgb = min(rim * (hsv_to_rgb(vec3<f32>(hue, 1.0, 1.0)) * 0.330000013 + 0.330000013), vec3<f32>(0.5));
-    rgb = clamp(open * m.over3.y * (1.0 - dm.b) * rim_rgb + rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    wants_rim(m.over3.y * (1.0 - dm.b));
+    rgb = clamp(RIM * open * m.over3.y * (1.0 - dm.b) * rim_rgb + rgb, vec3<f32>(0.0), vec3<f32>(1.0));
 
     let extend = max(1.0 - m.p0.y, max(ramp, open));
     rgb *= mix(factor, vec3<f32>(1.0), extend);
-    rgb *= select(0.660000026, 1.0, front);
+    rgb *= side_light(front);
 
     let light = light_color();
     let lines = item_lines(main.rgb * g.line_color.rgb * factor, light);
@@ -1066,7 +1215,7 @@ fn item_opaque(i: VsOut, front: bool) -> vec4<f32> {
     let scene_ramp = item_ramp(ndl);
     let ramp = mix(scene_ramp, item_another_ramp(abs(ndh)), line_r) * shadow_mask(i);
     let extend = m.p0.y * -1.20000005 + 1.0;
-    let drawn = min(1.0 - lm.b, 1.0 - dm.g) * (1.0 - extend) + extend;
+    let drawn = painted_shadow(min(1.0 - lm.b, 1.0 - dm.g) * (1.0 - extend) + extend);
     let lit = ramp * drawn;
 
     let factor = item_shadow_factor(main.rgb);
@@ -1090,11 +1239,12 @@ fn item_opaque(i: VsOut, front: bool) -> vec4<f32> {
 
     // Rim in the specular colour, kept off the drawn lines.
     let rim = clamp(((1.0 - dm.b) * 2.77777791 - 1.77777803) * pow(fresnel, m.over3.x * 9.0 + 1.0), 0.0, 0.600000024);
-    rgb = clamp(rim * spec_rgb * m.over3.y * (1.0 - dm.g) + rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    wants_rim(m.over3.y * clamp((1.0 - dm.b) * 2.77777791 - 1.77777803, 0.0, 1.0));
+    rgb = clamp(RIM * rim * spec_rgb * m.over3.y * (1.0 - dm.g) + rgb, vec3<f32>(0.0), vec3<f32>(1.0));
 
     let light = light_color();
     rgb *= max(light, g.ambient_shadow.rgb);
-    rgb *= select(0.660000026, 1.0, front);
+    rgb *= side_light(front);
     rgb *= drawn * (1.0 - shade) + shade;
 
     let lines = item_lines(main.rgb * shade * 0.5, light);
@@ -1151,7 +1301,7 @@ fn item_studio_alpha(i: VsOut, front: bool) -> vec4<f32> {
     // Light amount, with the shadows painted into the masks.
     let ramp = mix(item_ramp(ndl), item_another_ramp(ndh), another) * shadow_mask(i);
     let extend = m.p0.y * -1.20000005 + 1.0;
-    let drawn = min(1.0 - dm.g, 1.0 - lm.b) * (1.0 - extend) + extend;
+    let drawn = painted_shadow(min(1.0 - dm.g, 1.0 - lm.b) * (1.0 - extend) + extend);
     var rgb = mix(base * shade, base, ramp * drawn);
 
     // Highlight: the shine painted in the detail mask, or a plain one.
@@ -1167,10 +1317,11 @@ fn item_studio_alpha(i: VsOut, front: bool) -> vec4<f32> {
 
     // Rim towards the silhouette, tinted by the hue of the scene shadow.
     let fresnel = max(1.0 - max(ndv, 0.0), 1e-6);
+    wants_rim(m.over3.y);
     let rim = clamp(pow(fresnel, m.over3.x * 9.0 + 1.0) * 2.5 - 0.5, 0.0, 1.0) * m.over3.y
         * ((1.0 - dm.b) * 9.99999809 - 8.99999809);
     let hue = rgb_to_hsv(g.ambient_shadow.rgb).x;
-    let rim_rgb = rim * (hsv_to_rgb(vec3<f32>(hue, 1.0, 1.0)) * 0.400000006 + 0.300000012);
+    let rim_rgb = RIM * rim * (hsv_to_rgb(vec3<f32>(hue, 1.0, 1.0)) * 0.400000006 + 0.300000012);
     rgb += clamp((1.0 - dm.g) * rim_rgb, vec3<f32>(0.0), vec3<f32>(0.5));
 
     let light = light_color();
@@ -1184,7 +1335,7 @@ fn item_studio_alpha(i: VsOut, front: bool) -> vec4<f32> {
     // Glow, and the switch that shows the plain colour instead of the light.
     let off = m.over1.z;
     let glow = min(min(min(base, vec3<f32>(dm.r)), vec3<f32>(1.0 - dm.g)), vec3<f32>(m.over1.y)) * (m.over1.y * 3.0);
-    rgb = min(vec3<f32>(1.0 - off), rgb) + mix(glow, base, off);
+    rgb = min(vec3<f32>(1.0 - off), rgb) + own_glow(mix(glow, base, off));
     return vec4<f32>(rgb, alpha);
 }
 
@@ -1308,7 +1459,7 @@ fn item_main_forward(i: VsOut, front: bool) -> vec4<f32> {
         t = textureSample(over1_tex, samp, i.uv0 * m.line.xy + m.line.zw).ag * 2.0 - 1.0;
     }
     let face = normalize(i.normal) * select(-1.0, 1.0, front);
-    let n = normalize(sqrt(1.0 - min(dot(t, t), 1.0)) * face + t.x * i.tangent + t.y * i.bitangent);
+    let n = mapped_normal(i, normalize(sqrt(1.0 - min(dot(t, t), 1.0)) * face + t.x * i.tangent + t.y * i.bitangent), !front);
     let l = normalize(g.light_dir.xyz);
     let view = normalize(g.eye.xyz - i.world);
     let ndl = dot(l, n);
@@ -1338,18 +1489,19 @@ fn item_main_forward(i: VsOut, front: bool) -> vec4<f32> {
 
     // Rim towards the silhouette, tinted by the hue of the scene shadow.
     let fresnel = max(1.0 - max(ndv, 0.0), 1e-6);
+    wants_rim(m.over3.y);
     let rim = clamp(pow(fresnel, m.over3.x * 9.0 + 1.0) * 2.5 - 0.5, 0.0, 1.0) * m.over3.y
         * ((1.0 - dm.b) * 9.99999809 - 8.99999809);
     let hue = rgb_to_hsv(g.ambient_shadow.rgb).x;
-    let rim_rgb = rim * (hsv_to_rgb(vec3<f32>(hue, 1.0, 1.0)) * 0.400000006 + 0.300000012);
+    let rim_rgb = RIM * rim * (hsv_to_rgb(vec3<f32>(hue, 1.0, 1.0)) * 0.400000006 + 0.300000012);
     rgb += clamp((1.0 - dm.g) * rim_rgb, vec3<f32>(0.0), vec3<f32>(0.5));
 
     rgb *= max(light_color(), g.ambient_shadow.rgb);
     // Shadows painted into the detail mask.
     let extend = m.p0.y * -1.20000005 + 1.0;
-    let drawn = (1.0 - dm.g) * (1.0 - extend) + extend;
+    let drawn = painted_shadow((1.0 - dm.g) * (1.0 - extend) + extend);
     rgb *= drawn * (1.0 - shade) + shade;
-    rgb *= select(0.660000026, 1.0, front);
+    rgb *= side_light(front);
 
     // Lines painted into the masks; the light does not reach them.
     let lines = item_lines(base * g.line_color.rgb * shade, vec3<f32>(1.0));
@@ -1400,7 +1552,7 @@ fn acc_normal(i: VsOut, front: bool) -> vec3<f32> {
         t = textureSample(over1_tex, samp, i.uv0 * m.line.xy + m.line.zw).ag * 2.0 - 1.0;
     }
     let face = normalize(i.normal) * select(-1.0, 1.0, front);
-    return normalize(sqrt(1.0 - min(dot(t, t), 1.0)) * face + t.x * i.tangent + t.y * i.bitangent);
+    return mapped_normal(i, normalize(sqrt(1.0 - min(dot(t, t), 1.0)) * face + t.x * i.tangent + t.y * i.bitangent), !front);
 }
 
 // The three colours placed by the colour mask (m.st_alpha places it).
@@ -1416,10 +1568,11 @@ fn acc_tint(i: VsOut, c1: vec3<f32>, c2: vec3<f32>, c3: vec3<f32>) -> vec3<f32> 
 // tinted by the hue of the scene shadow.
 fn acc_rim(ndv: f32, dm: vec4<f32>) -> vec3<f32> {
     let fresnel = max(1.0 - max(ndv, 0.0), 1e-6);
+    wants_rim(m.over3.y);
     let rim = clamp(pow(fresnel, m.over3.x * 9.0 + 1.0) * 2.5 - 0.5, 0.0, 1.0) * m.over3.y
         * ((1.0 - dm.b) * 9.99999809 - 8.99999809);
     let hue = rgb_to_hsv(g.ambient_shadow.rgb).x;
-    let rim_rgb = rim * (hsv_to_rgb(vec3<f32>(hue, 1.0, 1.0)) * 0.400000006 + 0.300000012);
+    let rim_rgb = RIM * rim * (hsv_to_rgb(vec3<f32>(hue, 1.0, 1.0)) * 0.400000006 + 0.300000012);
     return clamp((1.0 - dm.g) * rim_rgb, vec3<f32>(0.0), vec3<f32>(0.5));
 }
 
@@ -1563,7 +1716,7 @@ fn item_texture(i: VsOut) -> vec4<f32> {
     let lm = acc_line_mask(i);
     let shade = item_main_shade(ba.rgb, dm, lm).rgb;
     let extend = m.p0.y * -1.20000005 + 1.0;
-    let drawn = (1.0 - dm.g) * (1.0 - extend) + extend;
+    let drawn = painted_shadow((1.0 - dm.g) * (1.0 - extend) + extend);
     let rgb = ba.rgb * max(light_color(), g.ambient_shadow.rgb) * (drawn * (1.0 - shade) + shade);
     return vec4<f32>(rgb, ba.a * 2.0 - 1.0);
 }
@@ -1602,18 +1755,18 @@ fn item_emission(i: VsOut, front: bool) -> vec4<f32> {
     // Light amount: the scene ramp, held under the material's own where
     // that is in use, and the shadows painted into the masks.
     let lit = min(item_ramp(dot(l, n)), max(1.0 - sa.w, item_another_ramp(ndh))) * shadow_mask(i);
-    let drawn = min(1.0 - lm.b, 1.0 - dm.g) * m.p0.y + (1.0 - m.p0.y);
+    let drawn = painted_shadow(min(1.0 - lm.b, 1.0 - dm.g) * m.p0.y + (1.0 - m.p0.y));
     var rgb = mix(base * shade, base, drawn * lit);
     rgb += acc_rim(dot(n, view), dm);
     rgb += min(mix(lm.r, dm.r, m.p0.w), 1.0 - m.over2.w);
     rgb *= max(light_color(), g.ambient_shadow.rgb);
-    rgb *= select(0.660000026, 1.0, front);
+    rgb *= side_light(front);
     rgb *= drawn * (1.0 - shade) + shade;
 
     rgb = mix(rgb, acc_lines(base, shade), mix(lm.g, dm.b, m.p1.x));
     let power = m.ext[1].x;
     let glow = dm.r * base * (1.0 - dm.g) * power;
-    return vec4<f32>(glow * (power * 3.0) + rgb, main.a * 2.0 - 1.0);
+    return vec4<f32>(own_glow(glow * (power * 3.0)) + rgb, main.a * 2.0 - 1.0);
 }
 
 // Outline pass of main_item_emission (programs 3 and 12).
@@ -1688,7 +1841,7 @@ fn item_studio(i: VsOut, front: bool) -> vec4<f32> {
     // Light amount: the scene ramp, the material's own where asked, and
     // the shadows painted into the masks.
     let lit = mix(item_ramp(dot(l, n)), item_another_ramp(ndh), sa.w) * shadow_mask(i);
-    let drawn = min(1.0 - lm.b, 1.0 - dm.g) * m.p0.y + (1.0 - m.p0.y);
+    let drawn = painted_shadow(min(1.0 - lm.b, 1.0 - dm.g) * m.p0.y + (1.0 - m.p0.y));
     var rgb = mix(base * shade, base, drawn * lit);
 
     // Highlight: the shine painted in the detail mask, or a plain one.
@@ -1709,12 +1862,12 @@ fn item_studio(i: VsOut, front: bool) -> vec4<f32> {
 
     rgb += acc_rim(dot(n, view), dm);
     rgb *= max(light_color(), g.ambient_shadow.rgb);
-    rgb *= select(0.660000026, 1.0, front);
+    rgb *= side_light(front);
     rgb *= drawn * (1.0 - shade) + shade;
 
     rgb = mix(rgb, acc_lines(base, shade), mix(lm.g, dm.b, m.p1.x));
     let glow = min(min(min(base, vec3<f32>(dm.r)), vec3<f32>(m.ext[1].x)), vec3<f32>(1.0 - dm.g));
-    return vec4<f32>(glow * (m.ext[1].x * 3.0) + rgb, main.a * 2.0 - 1.0);
+    return vec4<f32>(own_glow(glow * (m.ext[1].x * 3.0)) + rgb, main.a * 2.0 - 1.0);
 }
 
 // Outline pass of main_item_studio (programs 0 and 12).
@@ -1753,12 +1906,12 @@ fn item_opaque_low(i: VsOut, front: bool) -> vec4<f32> {
         t = textureSample(over1_tex, samp, i.uv0 * m.ext[2].xy + m.ext[2].zw).ag * 2.0 - 1.0;
     }
     let face = normalize(i.normal) * select(-1.0, 1.0, front);
-    let n = normalize(sqrt(1.0 - min(dot(t, t), 1.0)) * face + t.x * i.tangent + t.y * i.bitangent);
+    let n = mapped_normal(i, normalize(sqrt(1.0 - min(dot(t, t), 1.0)) * face + t.x * i.tangent + t.y * i.bitangent), !front);
     let ndl = dot(normalize(g.light_dir.xyz), n);
 
     let extend = m.p0.y * -1.20000005 + 1.0;
-    let drawn = (1.0 - dm.g) * (1.0 - extend) + extend;
-    let lit = item_ramp(ndl) * shadow_mask(i) * drawn * select(0.5, 1.0, front);
+    let drawn = painted_shadow((1.0 - dm.g) * (1.0 - extend) + extend);
+    let lit = item_ramp(ndl) * shadow_mask(i) * drawn * select(select(0.5, 1.0, ARP), 1.0, front);
     var rgb = mix(dark, base, lit) + m.p0.w * (dm.r * m.over2.y);
     rgb *= max(light_color(), g.ambient_shadow.rgb);
     rgb *= drawn * (1.0 - factor) + factor;
@@ -1770,24 +1923,45 @@ fn fs_main(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
     return fogged(i, with_lamps(i, forward(i, front)));
 }
 
+// The way from a point to a lamp, and how much of its light the distance
+// and the spot's cone leave there (`Falloff` in lib.rs).
+fn lamp_fall(world: vec3<f32>, k: u32) -> vec4<f32> {
+    let place = g.lamps[k * 3u];
+    if (place.w <= 0.5) {
+        return vec4<f32>(place.xyz, 1.0);
+    }
+    let range = g.lamps[k * 3u + 1u].w;
+    let spot = g.lamps[k * 3u + 2u];
+    let d = place.xyz - world;
+    let to_lamp = normalize(d);
+    let kind = length(spot.xyz);
+    let q = dot(d, d) / max(range * range, 1e-4);
+    if (kind > 1.5) {
+        let fade = max(1.0 - q * q, 0.0);
+        var atten = fade * fade / max(dot(d, d), 6.1e-5);
+        if (spot.w > -1.0) {
+            let along = dot(-to_lamp, spot.xyz / kind);
+            let cone = clamp((along - spot.w) / max(kind - 3.0 - spot.w, 0.001), 0.0, 1.0);
+            atten *= cone * cone;
+        }
+        return vec4<f32>(to_lamp, atten);
+    }
+    var atten = clamp((1.0 - q) * 5.0, 0.0, 1.0) / (1.0 + 25.0 * q);
+    if (spot.w > -1.0) {
+        let along = dot(-to_lamp, normalize(spot.xyz));
+        atten *= smoothstep(spot.w, mix(spot.w, 1.0, 0.2), along);
+    }
+    return vec4<f32>(to_lamp, atten);
+}
+
 // How much a lamp reaches a point: Unity's falloff over its range, the
 // spot's cone, and the turn of the surface towards it.
 fn lamp_reach(i: VsOut, k: u32) -> vec3<f32> {
     let place = g.lamps[k * 3u];
     let colour = g.lamps[k * 3u + 1u];
-    let spot = g.lamps[k * 3u + 2u];
-    var to_lamp = place.xyz;
-    var atten = 1.0;
-    if (place.w > 0.5) {
-        let d = place.xyz - i.world;
-        let q = dot(d, d) / max(colour.w * colour.w, 1e-4);
-        atten = clamp((1.0 - q) * 5.0, 0.0, 1.0) / (1.0 + 25.0 * q);
-        to_lamp = normalize(d);
-        if (spot.w > -1.0) {
-            let along = dot(-to_lamp, normalize(spot.xyz));
-            atten *= smoothstep(spot.w, mix(spot.w, 1.0, 0.2), along);
-        }
-    }
+    let fall = lamp_fall(i.world, k);
+    let to_lamp = fall.xyz;
+    let atten = fall.w;
     let ndl = dot(normalize(i.normal), normalize(to_lamp));
     // A soft toon edge: a lit side and a shadow, with a smooth border.
     let turn = smoothstep(-0.05, 0.35, ndl);
@@ -1796,6 +1970,18 @@ fn lamp_reach(i: VsOut, k: u32) -> vec3<f32> {
         shade = lamp_shadow(k, i.world);
     }
     return colour.rgb * atten * turn * shade;
+}
+
+// The side of a cube a way leaves it by: +X, -X, +Y, -Y, +Z, -Z.
+fn cube_face(d: vec3<f32>) -> i32 {
+    let a = abs(d);
+    if a.x >= a.y && a.x >= a.z {
+        return select(1, 0, d.x > 0.0);
+    }
+    if a.y >= a.z {
+        return select(3, 2, d.y > 0.0);
+    }
+    return select(5, 4, d.z > 0.0);
 }
 
 // How much of a lamp that casts shadows reaches `world`: its slot from the
@@ -1815,14 +2001,7 @@ fn lamp_shadow(k: u32, world: vec3<f32>) -> f32 {
     let d = world - place.xyz;
     var face = 0;
     if spot.w <= -1.0 {
-        let a = abs(d);
-        if a.x >= a.y && a.x >= a.z {
-            face = select(1, 0, d.x > 0.0);
-        } else if a.y >= a.z {
-            face = select(3, 2, d.y > 0.0);
-        } else {
-            face = select(5, 4, d.z > 0.0);
-        }
+        face = cube_face(d);
     }
     let tile = slot * 6 + face;
     let dist = length(d);
@@ -1880,6 +2059,10 @@ fn sun_like_shadow(slot: i32, to_lamp: vec3<f32>, world: vec3<f32>) -> f32 {
 // much as the map's light lets it (lamp_info.y, 1 without a map): in a dark
 // room only the lamps show her.
 fn with_lamps(i: VsOut, c: vec4<f32>) -> vec4<f32> {
+    // AiComi's shaders take the lamps themselves.
+    if (ARP || m.info.z >= AC_FIRST) {
+        return c;
+    }
     let own = c.rgb * g.lamp_info.y;
     let count = u32(g.lamp_info.x);
     if (count == 0u) {
@@ -1906,6 +2089,25 @@ fn fs_main_covered(i: VsOut, @builtin(front_facing) front: bool) -> Covered {
 }
 
 fn forward(i: VsOut, front: bool) -> vec4<f32> {
+    let c = lit_surface(i, front);
+    if (WET) {
+        return vec4<f32>(wet_surface(i, c.rgb), c.a);
+    }
+    return c;
+}
+
+fn lit_surface(i: VsOut, front: bool) -> vec4<f32> {
+    if (ARP) {
+        return arp_lit(i, front, surface_color(i, front));
+    }
+    if (m.info.z >= AC_FIRST) {
+        return ac_forward(i, front);
+    }
+    return surface_color(i, front);
+}
+
+// Koikatsu's own shaders.
+fn surface_color(i: VsOut, front: bool) -> vec4<f32> {
     if (m.info.z >= MOD_FIRST) {
         return mod_forward(i, front);
     }
@@ -1972,19 +2174,50 @@ fn item_alpha_outline(i: VsOut) -> vec4<f32> {
     return vec4<f32>(item_lines(main.rgb * g.line_color.rgb * factor, light_color()), 1.0);
 }
 
+// Marks where a mesh shows, for characters with colours of their own.
+@fragment
+fn fs_mark() -> @location(0) vec4<f32> {
+    return vec4<f32>(1.0);
+}
+
 @fragment
 fn fs_outline(i: VsOut) -> @location(0) vec4<f32> {
-    let c = outline(i);
-    return fogged(i, vec4<f32>(c.rgb * g.lamp_info.y, c.a));
+    return fogged(i, lit_outline(i));
 }
 
 @fragment
 fn fs_outline_covered(i: VsOut) -> Covered {
-    let c = outline(i);
-    return Covered(fogged(i, vec4<f32>(c.rgb * g.lamp_info.y, c.a)), coverage);
+    let c = lit_outline(i);
+    return Covered(fogged(i, c), coverage);
+}
+
+fn lit_outline(i: VsOut) -> vec4<f32> {
+    var c: vec4<f32>;
+    if (m.info.z >= AC_FIRST) {
+        c = ac_outline(i);
+    } else if (ARP) {
+        c = arp_lit(i, false, outline(i));
+    } else {
+        c = outline(i);
+        c = vec4<f32>(c.rgb * g.lamp_info.y, c.a);
+    }
+    if (WET) {
+        c = vec4<f32>(wet_line(c.rgb), c.a);
+    }
+    return c;
 }
 
 fn outline(i: VsOut) -> vec4<f32> {
+    // Where a layer of cloth is turned inside out in a tight fold its
+    // normals point out of the side its faces turn away from. The outline
+    // is then pushed in front of its own cloth and covers it in black. A
+    // line round a shape is always pushed behind the faces it is made of.
+    if (SOLVED_CLOTH) {
+        let face = cross(dpdxFine(i.world), dpdyFine(i.world));
+        if (dot(i.normal, face) * dot(g.eye.xyz - i.world, face) > 0.0) {
+            discard;
+        }
+    }
     if (m.info.z >= XK_FIRST) {
         return xk_outline(i);
     }
@@ -2014,9 +2247,7 @@ struct CasterOut {
 // After the shaders' SHADOWCASTER vertex programs (UnityApplyLinearShadowBias;
 // they apply no normal bias). Depth here grows away from the light, where
 // the game's shrinks.
-@vertex
-fn vs_caster(v: VsIn) -> CasterOut {
-    var o: CasterOut;
+fn caster_clip(v: VsIn) -> vec4<f32> {
     var pos = v.pos;
     if (has(CASTER_FALLBACK)) {
         // VertexLit's pass also shrinks the mesh along its normals
@@ -2028,7 +2259,39 @@ fn vs_caster(v: VsIn) -> CasterOut {
     var clip = g.view_proj * vec4<f32>(pos, 1.0);
     clip.z += clamp(g.shadow.x / clip.w, 0.0, 1.0);
     clip.z = mix(clip.z, max(clip.z, 0.0), g.shadow.y);
-    o.clip = clip;
+    return clip;
+}
+
+@vertex
+fn vs_caster(v: VsIn) -> CasterOut {
+    var o: CasterOut;
+    o.clip = caster_clip(v);
+    o.uv0 = v.uv0;
+    return o;
+}
+
+// The same for the shadow map AiComi's materials read (URP's
+// ApplyShadowBias, in the AC/... shaders' ShadowCaster programs): away from
+// the light by shadow.x, and inwards where the light grazes by shadow.w.
+fn caster_clip_ac(v: VsIn) -> vec4<f32> {
+    var light = g.light_dir.xyz;
+    if (g.light_dir.w > 0.5) {
+        // A point or spot lamp's place (_CASTING_PUNCTUAL_LIGHT_SHADOW).
+        light = normalize(light - v.pos);
+    }
+    let n = v.normal / sqrt(max(dot(v.normal, v.normal), 1.17549435e-38));
+    let graze = 1.0 - clamp(dot(light, n), 0.0, 1.0);
+    let pos = v.pos + light * g.shadow.x + n * (graze * g.shadow.w);
+    var clip = g.view_proj * vec4<f32>(pos, 1.0);
+    // At most 1 in the game's depth, which shrinks from w.
+    clip.z = max(clip.z, clip.w - 1.0);
+    return clip;
+}
+
+@vertex
+fn vs_caster_ac(v: VsIn) -> CasterOut {
+    var o: CasterOut;
+    o.clip = caster_clip_ac(v);
     o.uv0 = v.uv0;
     return o;
 }

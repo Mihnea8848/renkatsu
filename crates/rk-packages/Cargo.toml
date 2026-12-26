@@ -17,3 +17,6 @@ sha2 = "0.11"
 # bundled certificate list.
 ureq = { version = "3.5", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+liblzma = { version = "0.4.9", features = ["static"] }
+rk-unityfs.workspace = true
+rayon.workspace = true

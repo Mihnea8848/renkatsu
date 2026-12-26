@@ -4,6 +4,20 @@ name: Release
 # release of that tag, which is published by hand after a look. A push to
 # main, running the workflow by hand, or a pull request that changes the
 # packaging builds the same files as artifacts only.
+#
+# A release carries the vanilla character content of Koikatsu and AiComi
+# in a `content` folder beside the programs, packed as small as it can be
+# (xz archives, about 1.3 GB together, where unpacked they would pass
+# GitHub's 2 GB a file). The installers unpack it, and a portable copy at
+# its first start. The runner has no game: the archives are built from
+# installs with `rk package builtin` and `rk package builtin-aicomi`,
+# uploaded to releases of their own, named in
+# crates/rk-packages/builtin.toml, and fetched here with
+# `rk package fetch-builtin --download-only`. Builds that are not
+# releases go without them, which keeps their artifacts small. Each
+# release also has an update archive of the programs alone, which the app
+# updates itself from; it fetches the content only when its version
+# changes.
 on:
   push:
     tags: ["v*"]
@@ -48,15 +62,34 @@ jobs:
         run: echo "version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "rk-studio") | .version')" >>"$GITHUB_OUTPUT"
       - name: Build
         run: cargo build --release --locked -p rk-studio -p rk-cli -p rk-installer
+      - name: Built-in content
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          target/release/rk package fetch-builtin content --download-only
+          cp crates/rk-packages/builtin.toml content/
+      - name: Update archive
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist update/content update/LICENSES
+          cp target/release/renkatsu target/release/renkatsu-player target/release/rk \
+            packaging/renkatsu.png LICENSE README.md update/
+          cp LICENSES/* update/LICENSES/
+          cp crates/rk-packages/builtin.toml update/content/
+          tools/python/bundle.sh update
+          (cd update && zip -qr -X "../dist/Renkatsu-$VERSION-linux-x86_64-update.zip" .)
       - name: Installer
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p dist payload/LICENSES
-          cp target/release/renkatsu target/release/rk packaging/renkatsu.png LICENSE README.md payload/
+          cp target/release/renkatsu target/release/renkatsu-player target/release/rk \
+            packaging/renkatsu.png LICENSE README.md payload/
           cp LICENSES/* payload/LICENSES/
+          if [ -d content ]; then cp -al content payload/content; fi
           tools/python/bundle.sh payload
-          (cd payload && zip -qr -X ../payload.zip .)
+          # The archives are packed already.
+          (cd payload && zip -qr -X -n .rkpkg ../payload.zip .)
           target/release/renkatsu-installer --attach payload.zip "dist/Renkatsu-$VERSION-linux-x86_64-installer"
       - name: Portable archive with an install script
         env:
@@ -64,9 +97,10 @@ jobs:
         run: |
           name="Renkatsu-$VERSION-linux-x86_64-portable"
           mkdir -p "$name"
-          cp target/release/renkatsu target/release/rk packaging/renkatsu.desktop packaging/renkatsu.png \
-            packaging/linux/install.sh LICENSE README.md "$name/"
+          cp target/release/renkatsu target/release/renkatsu-player target/release/rk \
+            packaging/renkatsu.desktop packaging/renkatsu.png packaging/linux/install.sh LICENSE README.md "$name/"
           cp -r LICENSES "$name/"
+          if [ -d content ]; then cp -al content "$name/content"; fi
           tools/python/bundle.sh "$name"
           tar -czf "dist/$name.tar.gz" "$name"
           echo "portable=$name" >>"$GITHUB_ENV"
@@ -74,8 +108,18 @@ jobs:
         run: |
           # The Python the build used goes away, so only the packaged one is found.
           mv .python .python-build
-          payload/rk python --bundled
-          "$portable/rk" python --bundled
+          for dir in update payload "$portable"; do
+            "$dir/rk" python --bundled
+            "$dir/renkatsu-player" --project packaging/check --headless --trust-once
+          done
+      - name: The installer installs, updates and removes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: packaging/linux/check-setup.sh "dist/Renkatsu-$VERSION-linux-x86_64-installer"
+      - name: Files GitHub takes
+        run: |
+          big=$(find dist -type f -size +1999M)
+          if [ -n "$big" ]; then echo "over GitHub's 2 GB a file: $big"; exit 1; fi
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -98,31 +142,80 @@ jobs:
         shell: bash
         run: echo "version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "rk-studio") | .version')" >>"$GITHUB_OUTPUT"
       - name: Build
-        run: cargo build --release --locked -p rk-studio -p rk-cli
+        run: cargo build --release --locked -p rk-studio -p rk-cli -p rk-installer
       - name: Python for the packages
         shell: bash
         run: tools/python/bundle.sh target/release/package
+      - name: Built-in content
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          target\release\rk.exe package fetch-builtin content --download-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item crates\rk-packages\builtin.toml content\
+      - name: Update archive
+        shell: pwsh
+        run: |
+          $name = "update"
+          New-Item -ItemType Directory -Force "$name\content", dist | Out-Null
+          Copy-Item target\release\renkatsu.exe, target\release\renkatsu-player.exe, target\release\rk.exe, README.md $name
+          Copy-Item LICENSE "$name\LICENSE.txt"
+          Copy-Item -Recurse LICENSES $name
+          Copy-Item -Recurse target\release\package\* $name
+          Copy-Item crates\rk-packages\builtin.toml "$name\content\"
+          Compress-Archive -Path "$name\*" -DestinationPath "dist\Renkatsu-${{ steps.version.outputs.version }}-windows-x64-update.zip"
       - name: Installer
         shell: pwsh
         run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          & $iscc "/DVersion=${{ steps.version.outputs.version }}" packaging\windows\renkatsu.iss
+          New-Item -ItemType Directory -Force payload | Out-Null
+          Copy-Item target\release\renkatsu.exe, target\release\renkatsu-player.exe, target\release\rk.exe, README.md payload
+          Copy-Item LICENSE payload\LICENSE.txt
+          Copy-Item -Recurse LICENSES payload
+          Copy-Item -Recurse target\release\package\* payload
+          if (Test-Path content) { Copy-Item -Recurse content payload }
+          Push-Location payload
+          7z a -bso0 -tzip ..\payload.zip * "-xr!*.rkpkg"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The archives are packed already.
+          if (Test-Path content) { 7z a -bso0 -tzip -mx0 ..\payload.zip content\*.rkpkg }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          $setup = "dist\Renkatsu-${{ steps.version.outputs.version }}-windows-x64-setup.exe"
+          $attach = Start-Process target\release\renkatsu-installer.exe "--attach payload.zip $setup" -Wait -PassThru
+          if ($attach.ExitCode -ne 0) { exit 1 }
       - name: Portable archive
         shell: pwsh
         run: |
           $name = "Renkatsu-${{ steps.version.outputs.version }}-windows-x64-portable"
           New-Item -ItemType Directory -Force $name | Out-Null
-          Copy-Item target\release\renkatsu.exe, target\release\rk.exe, README.md $name
+          Copy-Item target\release\renkatsu.exe, target\release\renkatsu-player.exe, target\release\rk.exe, README.md $name
           Copy-Item LICENSE "$name\LICENSE.txt"
           Copy-Item -Recurse LICENSES $name
+          if (Test-Path content) { Copy-Item -Recurse content $name }
           Copy-Item -Recurse target\release\package\* $name
           # The Python the build used goes away, so only the packaged one is found.
           Rename-Item .python .python-build
-          & "$name\rk.exe" python --bundled
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($dir in "update", $name) {
+            & "$dir\rk.exe" python --bundled
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & "$dir\renkatsu-player.exe" --project packaging\check --headless --trust-once
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           Compress-Archive -Path $name -DestinationPath "dist\$name.zip"
+      - name: The installer installs, updates and removes
+        shell: pwsh
+        run: packaging\windows\check-setup.ps1 "$PWD\dist\Renkatsu-${{ steps.version.outputs.version }}-windows-x64-setup.exe" "$PWD\setup.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-setup-window
+          path: setup.png
+          if-no-files-found: ignore
+      - name: Files GitHub takes
+        shell: bash
+        run: |
+          big=$(find dist -type f -size +1999M)
+          if [ -n "$big" ]; then echo "over GitHub's 2 GB a file: $big"; exit 1; fi
       - uses: actions/upload-artifact@v4
         with:
           name: windows

@@ -38,8 +38,19 @@ fn folder_kind(top: &str) -> (Kind, &'static str) {
         project::SOUNDS => (Kind::Sound, "This project has no sounds yet"),
         "Items" => (Kind::Item, "Not available yet"),
         project::SCENES => (Kind::Scene, "This folder is empty"),
+        project::STORY => (Kind::Script, "This project has no scripts yet"),
+        project::SCRIPTS => (Kind::Script, "This project has no Python files yet"),
         "Renders" => (Kind::Camera, "This project has no renders yet"),
         _ => (Kind::Folder, "This project has no mods yet"),
+    }
+}
+
+/// What makes a script in a folder is called.
+fn new_script(folder: &str) -> &'static str {
+    if content::top(folder) == project::SCRIPTS {
+        "New Python file"
+    } else {
+        "New script"
     }
 }
 
@@ -115,6 +126,13 @@ fn import_items(ui: &mut Ui, k: &Look, folder: &str, asks: &mut Asks) {
             if widgets::menu_item(ui, k, icon::PLUS, "New scene", "", true) {
                 asks.open = Some(folder.to_owned());
                 asks.file(FileOp::NewScene(folder.to_owned()));
+            }
+            ui.separator();
+        }
+        project::STORY | project::SCRIPTS => {
+            if widgets::menu_item(ui, k, icon::PLUS, new_script(folder), "", true) {
+                asks.open = Some(folder.to_owned());
+                asks.file(FileOp::NewScript(folder.to_owned()));
             }
             ui.separator();
         }
@@ -252,6 +270,12 @@ fn file_menu(ui: &mut Ui, k: &Look, st: &State, rel: &str, asks: &mut Asks) {
             if widgets::menu_item(ui, k, icon::FOLDER_OPEN, "Open", "", open) {
                 asks.commands.push(Command::OpenScene(rel.to_owned()));
             }
+        }
+        project::STORY | project::SCRIPTS
+            if (crate::editor::is_script(rel) || crate::editor::is_python(rel))
+                && widgets::menu_item(ui, k, icon::FOLDER_OPEN, "Open", "", true) =>
+        {
+            asks.commands.push(Command::OpenScript(rel.to_owned()));
         }
         project::OUTFITS
             if png && widgets::menu_item(ui, k, Kind::Outfit.glyph(), "Put on selected character", "", character) =>
@@ -475,6 +499,11 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
             }
             project::SCENES if flat_button(ui, k, Some(icon::PLUS), "New scene", false, false).clicked() => {
                 asks.file(FileOp::NewScene(open.clone()));
+            }
+            project::STORY | project::SCRIPTS
+                if flat_button(ui, k, Some(icon::PLUS), new_script(&open), false, false).clicked() =>
+            {
+                asks.file(FileOp::NewScript(open.clone()));
             }
             project::SOUNDS => {
                 if flat_button(ui, k, Some(icon::FILE), "Import sound", false, false).clicked() {
@@ -1470,12 +1499,16 @@ fn files(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, kind: Ki
         let lower = rel.to_lowercase();
         let g = if lower.ends_with(".png") {
             icon::IMAGE
-        } else if lower.ends_with(".zipmod") {
+        } else if lower.ends_with(".zipmod") || lower.ends_with(".stp") {
             icon::PACKAGE
         } else if lower.ends_with(".rkscene") || lower.ends_with(".toml") {
             Kind::Scene.glyph()
         } else if lower.ends_with(".rkpose") {
             Kind::Pose.glyph()
+        } else if crate::editor::is_script(rel) {
+            Kind::Script.glyph()
+        } else if crate::editor::is_python(rel) {
+            icon::FILE_PY
         } else if crate::scene_sound::is_sound_file(rel) {
             icon::WAVEFORM
         } else {
@@ -1485,8 +1518,14 @@ fn files(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, kind: Ki
         // does; other files by their file name and size.
         let pose = is_pose(rel);
         let scene = content::top(rel) == project::SCENES && project::is_scene_file(Path::new(rel));
+        let python = crate::editor::is_python(rel);
+        let script = crate::editor::is_script(rel) || python;
         let caption = if pose {
             "Pose".to_owned()
+        } else if python {
+            "Python".to_owned()
+        } else if script {
+            "Script".to_owned()
         } else if scene {
             "Scene".to_owned()
         } else {
@@ -1494,7 +1533,7 @@ fn files(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, kind: Ki
         };
         let text = TileText {
             rel,
-            name: if pose || scene {
+            name: if pose || scene || script {
                 content::stem(rel)
             } else {
                 content::leaf(rel)
@@ -1518,6 +1557,9 @@ fn files(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, kind: Ki
         }
         if resp.double_clicked() && content::top(rel) == project::SCENES && project::is_scene_file(Path::new(rel)) {
             asks.commands.push(Command::OpenScene(rel.clone()));
+        }
+        if resp.double_clicked() && script {
+            asks.commands.push(Command::OpenScript(rel.clone()));
         }
         resp.context_menu(|ui| file_menu(ui, k, st, rel, asks));
         resp.on_hover_text(rel.as_str());
@@ -1612,5 +1654,6 @@ mod tests {
         }
         assert_eq!(folder_kind(project::ANIMATIONS).0, Kind::Animation);
         assert_eq!(folder_kind(project::POSES).0, Kind::Pose);
+        assert_eq!(folder_kind(project::STORY).0, Kind::Script);
     }
 }

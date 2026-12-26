@@ -4,9 +4,11 @@
 //! Playing stories headless: a driver answers every interaction and
 //! writes down what the story sent.
 
+mod common;
+
 use std::sync::Arc;
 
-use rk_script::{Command, Event, Interaction, Registry, Reply, Script, Story, StoryOptions, Trusted};
+use rk_script::{Command, Event, Interaction, Reply, Story, StoryOptions, Trusted};
 
 /// Plays `files` to the end, choosing menu items from `choices` in turn,
 /// and returns what happened, one line per thing shown.
@@ -30,7 +32,7 @@ fn play_replies(files: &[(&str, &str)], replies: &[Reply]) -> Vec<String> {
 }
 
 fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) -> Vec<String> {
-    let script = Script::load(files.iter().copied(), &Registry::renkatsu());
+    let script = common::load(files.iter().copied());
     assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
     let story = Story::start(Arc::new(script), &trusted(), StoryOptions::default());
     let mut out = Vec::new();
@@ -39,6 +41,7 @@ fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) 
             out.push(match c {
                 Command::Say { who, what, .. } => format!("show {}: {what}", who.as_deref().unwrap_or("-")),
                 Command::Statement { name, line, .. } => format!("{name}: {line}"),
+                Command::Sound(c) => format!("sound on {}", c.channel),
             });
         }
     };
@@ -50,7 +53,7 @@ fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) 
                 at,
                 roll_forward,
                 fixed,
-                transition,
+                changes,
                 ..
             } => {
                 assert!(!at.is_empty());
@@ -70,9 +73,12 @@ fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) 
                     },
                     Interaction::Pause { seconds } => format!("pause {seconds:?}"),
                     Interaction::Timeline { until } => format!("timeline wait {until:?}"),
+                    Interaction::Screen { name } => format!("screen {name}"),
+                    Interaction::With { seconds } => format!("with {seconds}"),
                 };
-                if let Some(t) = transition {
-                    line += &format!(" with {t}");
+                if !changes.is_empty() {
+                    let of = changes.iter().map(|(layer, c)| format!("{layer:?} in {}", c.seconds()));
+                    line += &format!(" ({})", of.collect::<Vec<_>>().join(", "));
                 }
                 if let Some(was) = roll_forward {
                     line += &format!(" (was {was:?})");
@@ -88,9 +94,12 @@ fn drive(files: &[(&str, &str)], mut answer: impl FnMut(&Interaction) -> Reply) 
                 out.push(line);
                 story.reply(reply);
             }
+            Event::Frame(_) => {}
             Event::RolledBack => out.push("rolled back".into()),
+            Event::Picture { .. } => {}
+            Event::Load { file } => panic!("loads {}", file.display()),
             Event::Saved(_) | Event::Loaded { .. } => unreachable!("no saves here"),
-            Event::Ended { commands } => {
+            Event::Ended { commands, .. } => {
                 show(commands, &mut out);
                 out.push("ended".into());
             }
@@ -182,8 +191,8 @@ fn a_story_plays_from_start_to_end() {
         "say -: Hi Bob! False",
         "pause Some(0.5)",
         "say -: After a Python call: BOB",
-        "play music: play music \"theme.ogg\"",
-        "window show: window show",
+        "sound on music",
+        "with 0.2 (All in 0.2)",
         "say -: Done: True.",
         "ended",
     ];
@@ -194,7 +203,7 @@ fn a_story_plays_from_start_to_end() {
 fn leaving_by_the_menu_jumps() {
     let out = play(&[("game/script.rks", STORY)], &[1]);
     assert_eq!(out[6], "menu [\"Add a point\", \"Leave\"] -> 1");
-    assert_eq!(out[7], "play music: play music \"theme.ogg\"");
+    assert_eq!(out[7], "sound on music");
     assert_eq!(out.last().unwrap(), "ended");
 }
 
@@ -274,10 +283,7 @@ fn errors_stop_the_story_at_their_line() {
 
 #[test]
 fn the_host_can_stop_a_story() {
-    let script = Script::load(
-        [("game/script.rks", "label start:\n    while True:\n        \"Again.\"\n")],
-        &Registry::renpy(),
-    );
+    let script = common::load([("game/script.rks", "label start:\n    while True:\n        \"Again.\"\n")]);
     let story = Story::start(Arc::new(script), &trusted(), StoryOptions::default());
     for _ in 0..3 {
         assert!(matches!(story.next_event(), Some(Event::Interact { .. })));
@@ -494,7 +500,6 @@ fn the_host_can_roll_forward() {
 #[test]
 fn say_lines_take_arguments_and_a_transition() {
     let script = r##"define e = Character("Eileen", who_color="#f00")
-define dissolve = "the dissolve object"
 label start:
     e "Hi." with dissolve
     e "Green." (what_color="#0f0")
@@ -504,7 +509,7 @@ label start:
 "##;
     let out = play(&[("game/script.rks", script)], &[]);
     let expected = [
-        "say Eileen: Hi. who_color='#f00' with dissolve",
+        "say Eileen: Hi. who_color='#f00' (All in 0.5)",
         "say Eileen: Green. what_color='#0f0' who_color='#f00'",
         "show -: Quiet.",
         "say -: Shown.",
@@ -526,7 +531,7 @@ label start:
     "Run [persistent.runs]. [persistent.names]"
 "#;
     let run = || {
-        let script = Script::load([("game/script.rks", script)], &Registry::renkatsu());
+        let script = common::load([("game/script.rks", script)]);
         let options = StoryOptions {
             persistent: Some(file.clone()),
             ..Default::default()
@@ -555,4 +560,141 @@ label start:
     assert_eq!(run(), ["Run 1. ['run']"]);
     assert_eq!(std::fs::read(&file).unwrap(), b"cos\nsystem\n(S'echo pwned'\ntR.");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Plays `text` from a line: what the first two interactions say, and the
+/// `n` of the store as the last one shows it.
+fn from_line(text: &str, line: u32) -> Vec<String> {
+    let script = common::load([("a.rks", text)]);
+    assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
+    let options = StoryOptions {
+        from_line: Some(("a.rks".into(), line)),
+        ..Default::default()
+    };
+    let story = Story::start(Arc::new(script), &trusted(), options);
+    let mut out = Vec::new();
+    while let Some(event) = story.next_event() {
+        match event {
+            Event::Interact {
+                interaction, commands, ..
+            } => {
+                if out.is_empty() {
+                    assert_eq!(commands, []);
+                }
+                match interaction {
+                    Interaction::Say { what, .. } => out.push(what),
+                    other => out.push(format!("{other:?}")),
+                }
+                story.reply(Reply::Continue);
+            }
+            Event::Ended { .. } => break,
+            Event::Failed { error, .. } => {
+                out.push(error.to_string());
+                break;
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    out
+}
+
+#[test]
+fn a_story_starts_at_a_line_as_if_it_was_played_to_there() {
+    let text = r#"default n = 0
+default who = "?"
+label start:
+    $ n += 1
+    "Never seen."
+    pause
+    call set_up("Aki")
+    if n > 5:
+        $ n = 100
+    else:
+        $ n += 10
+    while n < 1000:
+        $ n += 5000
+        "Loop [n]"
+    $ missing.thing()
+    menu:
+        "One":
+            $ n += 100
+            jump far
+        "Two":
+            "Two [n]"
+    return
+label set_up(name):
+    $ who = name
+    menu:
+        "Yes":
+            $ n += 1000
+    return
+label far:
+    "Far [n] [who]"
+    return
+"#;
+    // The call added 1000 and gave the name, and the condition, which is
+    // true then, set 100.
+    assert_eq!(from_line(text, 21), ["Two 100"]);
+    assert_eq!(from_line(text, 30), ["Far 200 Aki"]);
+    // Inside the called label it returns to where the call was.
+    assert!(from_line(text, 24)[0].starts_with("Menu"));
+    assert_eq!(from_line(text, 5)[0], "Never seen.");
+    assert!(from_line(text, 1)[0].contains("line 1: The story can not start here"));
+    let warp = format!("{text}label after_warp:\n    $ n = 7\n    return\n");
+    assert_eq!(from_line(&warp, 30), ["Far 7 Aki"]);
+}
+
+/// Only measures: `cargo test --release -- --ignored`.
+#[test]
+#[ignore = "measures"]
+fn a_far_line_is_reached_soon() {
+    let mut text = "default n = 0\nlabel start:\n".to_owned();
+    for i in 0..5000 {
+        text += &format!("    \"Line {i} [n]\"\n    $ n += 1\n");
+    }
+    text += "    \"There [n]\"\n";
+    let lines = text.lines().count() as u32;
+    let start = std::time::Instant::now();
+    assert_eq!(from_line(&text, lines), ["There 5000"]);
+    println!("{lines} lines: {:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
+}
+
+#[test]
+fn a_line_goes_on_with_extend() {
+    let story = r##"
+define r = Character("Rin")
+default points = 1
+default told = []
+init python:
+    def told_lines():
+        return [entry.what for entry in _history_list]
+label start:
+    "Nobody waits."
+    r "One [points]" (what_color="#f00")
+    extend ", two"
+    $ points = 2
+    extend ", three." (what_color="#0f0")
+    "[len(told_lines())] [told_lines()[1]]"
+    extend " And on."
+"##;
+    let continued = play_replies(
+        &[("a.rks", story)],
+        &[Reply::Continue, Reply::Continue, Reply::Continue, Reply::Rollback],
+    );
+    let whole = "say Rin: One 2{fast}, two{fast}, three. what_color='#0f0'";
+    assert_eq!(
+        continued,
+        [
+            "say -: Nobody waits.",
+            "say Rin: One 1 what_color='#f00'",
+            "say Rin: One 1{fast}, two what_color='#f00'",
+            &format!("{whole} <- back"),
+            "rolled back",
+            "say Rin: One 1{fast}, two what_color='#f00' (was Continue)",
+            whole,
+            "say -: 2 One 2{fast}, two{fast}, three.",
+            "say -: 2 One 2{fast}, two{fast}, three.{fast} And on.",
+            "ended",
+        ]
+    );
 }

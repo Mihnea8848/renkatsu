@@ -22,7 +22,8 @@
 //! Every constraint only pushes out, so a skirt that touches nothing stays
 //! where the game's step put it.
 
-use super::{keep_length, position, world, Bone, Particle};
+use super::net::{Net, Strips};
+use super::{drawn, keep_length, position, world, Bone, Particle};
 use crate::scene::{Part, Scene, Skinning};
 use glam::{Mat4, Vec3};
 use std::collections::{HashMap, HashSet};
@@ -364,6 +365,17 @@ fn near(p: Vec3, q: Vec3, (lo, hi): (Vec3, Vec3)) -> bool {
     p.min(q).cmple(hi).all() && p.max(q).cmpge(lo).all()
 }
 
+/// What a net was built from.
+#[derive(Debug, Clone)]
+struct Hung {
+    /// The ring of Koikatsu chains (index into `Cloth::rings`); none for
+    /// plain joints.
+    ring: Option<usize>,
+    strips: usize,
+    /// In the longest strip.
+    joints: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct Cloth {
     /// Rings of chains around the body: indices into `Physics::bones`.
@@ -378,17 +390,16 @@ pub struct Cloth {
     /// The skirts' moving bones, by node, for the push-out of their
     /// vertices.
     skirt: Arc<Vec<bool>>,
-    /// The cloth nets, and the ring each was built from.
-    nets: Vec<super::net::Net>,
-    net_rings: Vec<usize>,
+    nets: Vec<Net>,
+    hung: Vec<Hung>,
     /// The garments' vertices bound to the nets.
     bindings: Arc<Vec<super::net::Binding>>,
     /// The body the nets and their vertices collide with, as fitted and
     /// as it is in the world at the last step.
     pub shells: Vec<super::shell::Shell>,
     world_shells: Arc<Vec<super::shell::WorldShell>>,
-    /// The nets as the GPU solver runs them (`drape`), and whether it
-    /// does: the nets above then stand by.
+    /// The skirts as the GPU solver runs them (`drape`), on finer nets of
+    /// its own, and whether it does: the nets above then stand by.
     drape: Option<super::drape::Drape>,
     on_gpu: bool,
     /// The kind of cloth the skirts are guessed to be (`kind::guess` of
@@ -447,11 +458,6 @@ impl Cloth {
             })
             .collect();
         rings.sort();
-        let capsules = if rings.is_empty() {
-            Vec::new()
-        } else {
-            fit_limbs(scene, names)
-        };
         // The bones below the top one of each chain: the waistband sits
         // on the hips, where the limbs' fit is too thick to push from.
         let mut skirt = vec![false; scene.nodes.len()];
@@ -462,20 +468,60 @@ impl Cloth {
                 }
             }
         }
-        // The cloth nets.
-        let mut nets = Vec::new();
-        let mut net_rings = Vec::new();
-        for (i, ring) in rings.iter().enumerate() {
-            if let Some(net) = super::net::Net::build(scene, bones, ring) {
-                nets.push(net);
-                net_rings.push(i);
-            }
+        let strips = rings.iter().map(|r| Strips::of_chains(scene, bones, r)).collect();
+        Self::fit(scene, names, bones, rings, strips, skirt)
+    }
+
+    /// The cloth of a skirt that hangs on `rows` of joints below `waist`
+    /// and has no Koikatsu bones: AiComi's.
+    pub fn of_joints(scene: &Scene, names: &HashMap<String, usize>, waist: usize, rows: &[Vec<usize>]) -> Self {
+        let mut skirt = vec![false; scene.nodes.len()];
+        for &n in rows.iter().flat_map(|r| r.iter().skip(2)) {
+            skirt[n] = true;
         }
-        let bindings = Arc::new(super::net::bind(scene, &mut nets));
-        let shells = if nets.is_empty() {
+        let strips = vec![Some(Strips::of_joints(scene, waist, rows))];
+        Self::fit(scene, names, &[], Vec::new(), strips, skirt)
+    }
+
+    fn fit(
+        scene: &Scene,
+        names: &HashMap<String, usize>,
+        bones: &[Bone],
+        rings: Vec<Vec<usize>>,
+        strips: Vec<Option<Strips>>,
+        skirt: Vec<bool>,
+    ) -> Self {
+        let capsules = if strips.is_empty() {
             Vec::new()
         } else {
-            super::shell::fit(scene, names)
+            fit_limbs(scene, names)
+        };
+        let mut nets = Vec::new();
+        let mut hung = Vec::new();
+        for (i, strips) in strips.iter().enumerate() {
+            let Some(strips) = strips else { continue };
+            if let Some(net) = Net::build(scene, strips, super::net::SPACING) {
+                nets.push(net);
+                hung.push(Hung {
+                    ring: rings.get(i).map(|_| i),
+                    strips: strips.lines.len(),
+                    joints: strips.longest(),
+                });
+            }
+        }
+        let bindings = Arc::new(super::net::bind(scene, &mut nets, None));
+        // The same skirts with their points closer together, for the GPU.
+        let mut fine: Vec<_> = strips
+            .iter()
+            .flatten()
+            .filter_map(|s| Net::build(scene, s, super::net::SPACING_GPU))
+            .collect();
+        let fine_bindings = Arc::new(super::net::bind(scene, &mut fine, Some(super::split::LONGEST)));
+        let (shells, skin) = if nets.is_empty() {
+            (Vec::new(), None)
+        } else {
+            let tops: Vec<Vec3> = strips.iter().flatten().flat_map(|s| &s.lines).map(|l| l[0]).collect();
+            super::shell::fit(scene, names, &tops)
         };
         for net in &mut nets {
             net.fitted(scene, &shells);
@@ -492,7 +538,7 @@ impl Cloth {
             skirt: Arc::new(skirt),
             rings,
             nets,
-            net_rings,
+            hung,
             bindings,
             guessed: Default::default(),
             kind: Default::default(),
@@ -506,17 +552,39 @@ impl Cloth {
         cloth.kind = cloth.guessed;
         cloth.drape = super::drape::Drape::build(
             scene,
-            &cloth.nets,
+            &fine,
             &cloth.shells,
-            &cloth.bindings,
+            &fine_bindings,
+            skin,
             super::drape::Material::of(cloth.kind),
         );
         cloth
     }
 
+    /// Whether the skirt of net `k` moves: its chains ran (`live`), or for
+    /// plain joints the clothes may move and one of its meshes is worn.
+    fn runs(&self, k: usize, scene: &Scene, live: &[bool], clothes: bool) -> bool {
+        match self.hung[k].ring {
+            Some(ring) => self.rings[ring].iter().all(|&b| live.get(b).copied().unwrap_or(false)),
+            None => {
+                let worn = |b: &super::net::Binding| {
+                    b.vertices.iter().any(|v| v.net as usize == k) && drawn(scene, &scene.renderers[b.renderer])
+                };
+                clothes && self.bindings.iter().any(worn)
+            }
+        }
+    }
+
     /// Moves the cloth nets on by `dt` seconds after the chains moved;
-    /// `live` says which bones ran.
-    pub(super) fn step_nets(&mut self, scene: &Scene, live: &[bool], obstacles: Option<&Arc<Obstacles>>, dt: f32) {
+    /// `live` says which bones ran and `clothes` whether clothes may move.
+    pub(super) fn step_nets(
+        &mut self,
+        scene: &Scene,
+        live: &[bool],
+        clothes: bool,
+        obstacles: Option<&Arc<Obstacles>>,
+        dt: f32,
+    ) {
         if self.nets.is_empty() {
             return;
         }
@@ -527,16 +595,14 @@ impl Cloth {
             let m = world(scene, n);
             (m.w_axis.truncate(), m.y_axis.truncate().normalize_or_zero())
         });
+        let runs: Vec<bool> = (0..self.nets.len())
+            .map(|k| self.runs(k, scene, live, clothes))
+            .collect();
         if let Some(drape) = self.drape.as_mut().filter(|_| self.on_gpu) {
-            let active = self
-                .net_rings
-                .iter()
-                .all(|&ring| self.rings[ring].iter().all(|&b| live.get(b).copied().unwrap_or(false)));
-            drape.step(scene, active, floor, obstacles, dt);
+            drape.step(scene, runs.iter().all(|&r| r), floor, obstacles, dt);
             return;
         }
-        for (net, &ring) in self.nets.iter_mut().zip(&self.net_rings) {
-            let active = self.rings[ring].iter().all(|&b| live.get(b).copied().unwrap_or(false));
+        for (net, active) in self.nets.iter_mut().zip(runs) {
             net.step(scene, active, &self.shells, &self.world_shells, floor, obstacles, dt);
         }
     }
@@ -617,34 +683,45 @@ impl Cloth {
         for (k, net) in self.nets.iter().enumerate() {
             let part = net.part();
             let waist = world(scene, part.waist);
-            let count = part.cols * part.rows;
-            let rest: Vec<Vec3> = part.rest_on_waist.iter().map(|r| waist.transform_point3(*r)).collect();
-            let (pos, vel, pressed): (Vec<Vec3>, Vec<Vec3>, Vec<f32>) = match (gpu, &self.drape) {
+            // The GPU's nets are finer than the CPU's: each with its own
+            // grid.
+            let (grid, rest, open, (pos, vel, pressed)) = match (gpu, &self.drape) {
                 (Some((places, speeds)), Some(drape)) if self.on_gpu => {
-                    let first = drape.live.setup.nets[k].first;
+                    let setup = &drape.live.setup;
+                    let fine = &setup.nets[k];
+                    let own = fine.first..fine.first + fine.cols * fine.rows;
                     let cut = |all: &[[f32; 4]]| -> Vec<Vec3> {
-                        all[first..first + count]
-                            .iter()
-                            .map(|p| Vec3::new(p[0], p[1], p[2]))
-                            .collect()
+                        all[own.clone()].iter().map(|p| Vec3::new(p[0], p[1], p[2])).collect()
                     };
                     (
-                        cut(places),
-                        cut(speeds),
-                        places[first..first + count].iter().map(|p| p[3]).collect(),
+                        [fine.cols, fine.rows, fine.fixed],
+                        setup.points[own.clone()].iter().map(|p| p.rest).collect(),
+                        &fine.open[..],
+                        (
+                            cut(places),
+                            cut(speeds),
+                            places[own.clone()].iter().map(|p| p[3]).collect(),
+                        ),
                     )
                 }
-                _ => net.state(),
+                _ => (
+                    [part.cols, part.rows, part.fixed],
+                    part.rest_on_waist.to_vec(),
+                    part.open,
+                    net.state(),
+                ),
             };
+            let rest: Vec<Vec3> = rest.into_iter().map(|r| waist.transform_point3(r)).collect();
+            let [cols, rows, fixed] = grid;
             let mut text = String::new();
-            let _ = writeln!(text, "{} {} {} {}", part.cols, part.rows, part.fixed, bodies.len());
+            let _ = writeln!(text, "{cols} {rows} {fixed} {}", bodies.len());
             for set in [&pos, &rest, &vel] {
                 for p in set.iter() {
                     let _ = writeln!(text, "{} {} {}", p.x, p.y, p.z);
                 }
             }
             for (i, p) in pressed.iter().enumerate() {
-                let _ = writeln!(text, "{} {}", p, part.open.get(i).copied().unwrap_or(0));
+                let _ = writeln!(text, "{} {}", p, open.get(i).copied().unwrap_or(0));
             }
             text.push_str(&body);
             out.push(text);
@@ -655,19 +732,27 @@ impl Cloth {
     /// One line per skirt: its chains, its net and the meshes bound to
     /// the net, for the command line to print.
     pub(super) fn summary(&self, scene: &Scene, bones: &[Bone]) -> Vec<String> {
-        self.rings
-            .iter()
-            .enumerate()
-            .map(|(i, ring)| {
-                let longest = ring
-                    .iter()
-                    .filter_map(|&b| particles(&bones[b]))
-                    .map(<[Particle]>::len)
-                    .max()
-                    .unwrap_or(0);
-                let net = self.net_rings.iter().position(|&r| r == i);
+        let ringed = self.rings.iter().enumerate().map(|(i, ring)| {
+            let joints = ring
+                .iter()
+                .filter_map(|&b| Some(particles(&bones[b])?.len()))
+                .max()
+                .unwrap_or(0);
+            let net = self.hung.iter().position(|h| h.ring == Some(i));
+            (ring.len(), joints, net)
+        });
+        let plain = self.hung.iter().enumerate().filter(|(_, h)| h.ring.is_none());
+        ringed
+            .chain(plain.map(|(k, h)| (h.strips, h.joints, Some(k))))
+            .map(|(strips, longest, net)| {
                 let grid = net.map_or("no net".to_string(), |k| {
-                    let (cols, rows) = self.nets[k].size();
+                    let (cols, rows) = match &self.drape {
+                        Some(drape) if self.on_gpu => {
+                            let fine = &drape.live.setup.nets[k];
+                            (fine.cols, fine.rows)
+                        }
+                        _ => self.nets[k].size(),
+                    };
                     format!("net {cols}x{rows}")
                 });
                 let bound: Vec<String> = self
@@ -679,8 +764,7 @@ impl Cloth {
                     })
                     .collect();
                 format!(
-                    "{} chains of up to {longest} particles, {grid}, bound: {}",
-                    ring.len(),
+                    "{strips} chains of up to {longest} particles, {grid}, bound: {}",
                     if bound.is_empty() {
                         "nothing".to_string()
                     } else {
@@ -716,11 +800,9 @@ impl Cloth {
                     })
                     .sum::<f32>()
                     / cols as f32;
-                let chains: Vec<&[Particle]> = self.rings[self.net_rings[k]]
-                    .iter()
-                    .filter_map(|&b| particles(&bones[b]))
-                    .collect();
-                let ends: Vec<&Particle> = chains.iter().filter_map(|ps| ps.last()).collect();
+                let hung = &self.hung[k];
+                let ring = hung.ring.map_or(&[][..], |i| &self.rings[i]);
+                let ends: Vec<&Particle> = ring.iter().filter_map(|&b| particles(&bones[b])?.last()).collect();
                 let mean =
                     |of: fn(&Particle) -> f32| ends.iter().map(|p| of(p)).sum::<f32>() / ends.len().max(1) as f32;
                 super::kind::Garment {
@@ -732,8 +814,8 @@ impl Cloth {
                             (count > 0).then(|| (scene.renderers[b.renderer].name.clone(), count))
                         })
                         .collect(),
-                    chains: chains.len(),
-                    particles: chains.iter().map(|ps| ps.len()).max().unwrap_or(0),
+                    chains: hung.strips,
+                    particles: hung.joints,
                     cols,
                     rows,
                     length,
@@ -788,7 +870,7 @@ impl Cloth {
     /// What the skirts' vertices are pushed out of after skinning: the
     /// limbs, and the floor at the root where there is no map.
     pub(super) fn push_out(&self, mapped: bool) -> Option<crate::scene::PushOut> {
-        if self.rings.is_empty() {
+        if self.rings.is_empty() && self.nets.is_empty() {
             return None;
         }
         Some(crate::scene::PushOut {

@@ -5,9 +5,12 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
+mod aicomi;
+mod aicomi_content;
 mod audit;
 mod bench;
 mod bp_check;
+mod builtin_aicomi;
 mod bundle;
 mod capture_check;
 mod card;
@@ -21,6 +24,7 @@ mod reference;
 mod render;
 mod sound;
 mod state;
+mod sweep;
 mod ui;
 mod vfs;
 
@@ -174,6 +178,13 @@ enum Cmd {
         /// substeps (0 for as many as it takes itself).
         #[arg(long)]
         skirt_time: Option<u32>,
+        /// Measure what drawing a frame costs, over this many frames.
+        #[arg(long)]
+        frame_time: Option<u32>,
+        /// How many of the character stand side by side while `--frame-time`
+        /// measures.
+        #[arg(long, default_value_t = 1, requires = "frame_time")]
+        crowd: u32,
         /// Where the character stands in the map, as `x,y,z` in metres.
         #[arg(long, allow_hyphen_values = true)]
         at: Option<String>,
@@ -195,6 +206,12 @@ enum Cmd {
         /// bottom, back top and back bottom.
         #[arg(long)]
         liquid: Option<String>,
+        /// Sweat on the skin, 0 to 1.
+        #[arg(long, default_value_t = 0.0)]
+        sweat: f32,
+        /// Water on the whole character, 0 to 1.
+        #[arg(long, default_value_t = 0.0)]
+        wetness: f32,
         /// Leave the clothes dry. The game always wets them with the
         /// body.
         #[arg(long)]
@@ -247,6 +264,34 @@ enum Cmd {
         /// saliva, cum in nose).
         #[arg(long)]
         skin_effects: Option<String>,
+        /// Where the light comes from, as an `x,y,z` direction (the
+        /// character faces +z). By default it comes from the camera, a
+        /// little above and to the left.
+        #[arg(long, allow_hyphen_values = true)]
+        light: Option<String>,
+        /// A lamp that casts shadows, as `x,y,z,range,intensity` with its
+        /// place in metres and, if wanted, its colour as `,r,g,b`, each up
+        /// to one. A range of 0 makes it shine from that way, as the sun.
+        /// May be given several times.
+        #[arg(long, allow_hyphen_values = true)]
+        lamp: Vec<String>,
+        /// The strength of the character's own light.
+        #[arg(long)]
+        light_intensity: Option<f32>,
+        /// The time in seconds AiComi's materials that move by themselves
+        /// are at.
+        #[arg(long, default_value_t = 0.0)]
+        clock: f32,
+        /// The rendering pipeline: krp (Koikatsu's look) or arp (AiComi's).
+        /// Without it, the one of the card's own game.
+        #[arg(long)]
+        pipeline: Option<String>,
+        /// More pictures of the same moment under other lights, from a text
+        /// file: a name a line, then `light=x,y,z`, `intensity=n` and
+        /// `lamp=...` as the options take them. Each is saved beside the
+        /// output with the name after its own.
+        #[arg(long)]
+        lights: Option<PathBuf>,
     },
     /// CharaStudio's animations: list them, check them on a character, or
     /// write one as a Renkatsu animation file.
@@ -258,6 +303,16 @@ enum Cmd {
     /// The bones CharaStudio poses by hand (FK), as found on a card's
     /// character, by part.
     Bones { card: PathBuf },
+    /// AiComi cards, read from the AiComi install (`RENKATSU_AICOMI_DIR`,
+    /// else ~/Games/Aicomi).
+    Aicomi {
+        #[command(subcommand)]
+        cmd: aicomi::AicomiCmd,
+    },
+    /// Render cards of either game in every outfit they hold, front and
+    /// back, one picture per card (`<out>/<card>.png`), and print what each
+    /// outfit misses.
+    Sweep(sweep::Sweep),
     /// The body's inverse kinematics (FinalIK's FullBodyBipedIK).
     Ik {
         #[command(subcommand)]
@@ -467,9 +522,12 @@ enum SoundCmd {
         /// own pitch.
         #[arg(long)]
         no_follow: bool,
-        /// The personality's number.
-        #[arg(long, default_value_t = 0, allow_hyphen_values = true)]
-        personality: i64,
+        /// The voice, as a scene saves it: `tomboy`, `tomboy_2`; or a number.
+        #[arg(long, default_value = "sexy", allow_hyphen_values = true)]
+        personality: String,
+        /// Which of the position's females she is, from 0.
+        #[arg(long, default_value_t = 0)]
+        which: usize,
         /// first-time, inexperienced, experienced or very.
         #[arg(long, default_value = "experienced")]
         experience: String,
@@ -528,6 +586,86 @@ enum PackageCmd {
         /// Cut the package into parts of at most this many megabytes.
         #[arg(long)]
         part_size: Option<u64>,
+        /// How many files are packed at once; each takes about 700 MB.
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
+    },
+    /// Build the Koikatsu content built into Renkatsu from the Koikatsu
+    /// install: the game's own character parts, without mods or cards.
+    Builtin {
+        /// The folder the archive is written to.
+        #[arg(long)]
+        out: PathBuf,
+        /// Only say what it would hold.
+        #[arg(long)]
+        list: bool,
+        /// Cut the archive into parts of at most this many megabytes.
+        #[arg(long)]
+        part_size: Option<u64>,
+        /// How many files are packed at once; each takes about 700 MB.
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
+    },
+    /// Build the AiComi content built into Renkatsu from an AiComi install:
+    /// the base game's character parts and the maker's lists, without
+    /// add-on sets or mods.
+    BuiltinAicomi {
+        /// The AiComi folder; RENKATSU_AICOMI_DIR when left out.
+        #[arg(long)]
+        game: Option<PathBuf>,
+        /// The folder the archive is written to.
+        #[arg(long)]
+        out: PathBuf,
+        /// Only say what it would hold.
+        #[arg(long)]
+        list: bool,
+        /// Cut the archive into parts of at most this many megabytes.
+        #[arg(long)]
+        part_size: Option<u64>,
+        /// How many files are packed at once; each takes about 700 MB.
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
+    },
+    /// Build Starter Content from an AiComi install: its characters, its
+    /// everyday animations or its H scenes' animations, without add-on sets
+    /// or mods.
+    StarterAicomi {
+        /// Which package.
+        package: aicomi_content::Starter,
+        /// The AiComi folder; RENKATSU_AICOMI_DIR when left out.
+        #[arg(long)]
+        game: Option<PathBuf>,
+        /// The folder the package file is written to.
+        #[arg(long)]
+        out: PathBuf,
+        /// Only say what the package would hold.
+        #[arg(long)]
+        list: bool,
+        /// Cut the package into parts of at most this many megabytes.
+        #[arg(long)]
+        part_size: Option<u64>,
+        /// How many files are packed at once; each takes about 700 MB.
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
+    },
+    /// Put the content built into Renkatsu into a folder, as the release
+    /// workflow does for the `content` folder beside the programs.
+    FetchBuiltin {
+        /// The folder to put it in.
+        dir: PathBuf,
+        /// Install it from this archive instead of downloading it.
+        #[arg(long)]
+        archive: Option<PathBuf>,
+        /// Only download the archives, to be unpacked where the app is
+        /// installed.
+        #[arg(long)]
+        download_only: bool,
+    },
+    /// Unpack the archives of built-in content waiting in a folder, the
+    /// `content` folder beside the programs, as the installers do.
+    InstallBuiltin {
+        /// The folder the archives are in.
+        dir: PathBuf,
     },
     /// Start a package of your own: a folder with its package.toml and the
     /// folders content goes in.
@@ -561,6 +699,9 @@ enum PackageCmd {
         /// Cut the package into parts of at most this many megabytes.
         #[arg(long)]
         part_size: Option<u64>,
+        /// How many files are packed at once; each takes about 700 MB.
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
     },
     /// Build Starter Content: Maps from the Koikatsu install: CharaStudio's
     /// maps with their pictures, without mods.
@@ -574,6 +715,9 @@ enum PackageCmd {
         /// Cut the package into parts of at most this many megabytes.
         #[arg(long)]
         part_size: Option<u64>,
+        /// How many files are packed at once; each takes about 700 MB.
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
     },
     /// Install a package from its file.
     Install { file: PathBuf },
@@ -765,6 +909,7 @@ fn main() -> Result<()> {
                     animations,
                     no_follow,
                     personality,
+                    which,
                     experience,
                     voice_rate,
                     seconds,
@@ -774,7 +919,8 @@ fn main() -> Result<()> {
         } => sound::breath(
             &animations,
             !no_follow,
-            personality,
+            &personality,
+            which,
             &experience,
             voice_rate,
             seconds,
@@ -782,17 +928,60 @@ fn main() -> Result<()> {
             out.as_deref(),
         ),
         Cmd::Package { cmd } => match cmd {
-            PackageCmd::StarterCharacters { out, list, part_size } => {
-                package::starter_characters(&out, list, part_size.map(|mb| mb * 1024 * 1024))
-            }
+            PackageCmd::StarterCharacters {
+                out,
+                list,
+                part_size,
+                jobs,
+            } => package::starter_characters(&out, list, part_size.map(|mb| mb * 1024 * 1024), jobs),
+            PackageCmd::Builtin {
+                out,
+                list,
+                part_size,
+                jobs,
+            } => package::builtin(&out, list, part_size.map(|mb| mb * 1024 * 1024), jobs),
+            PackageCmd::StarterAicomi {
+                package,
+                game,
+                out,
+                list,
+                part_size,
+                jobs,
+            } => aicomi_content::build(
+                package,
+                game.as_deref(),
+                &out,
+                list,
+                part_size.map(|mb| mb * 1024 * 1024),
+                jobs,
+            ),
+            PackageCmd::BuiltinAicomi {
+                game,
+                out,
+                list,
+                part_size,
+                jobs,
+            } => builtin_aicomi::build(game.as_deref(), &out, list, part_size.map(|mb| mb * 1024 * 1024), jobs),
+            PackageCmd::FetchBuiltin {
+                dir,
+                archive,
+                download_only,
+            } => package::fetch_builtin(&dir, archive.as_deref(), download_only),
+            PackageCmd::InstallBuiltin { dir } => package::install_builtin(&dir),
             PackageCmd::New { dir, id, name } => custom_package::new(&dir, &id, name.as_deref()),
             PackageCmd::Build { dir, out } => custom_package::build(&dir, &out),
-            PackageCmd::StarterPoses { out, list, part_size } => {
-                package::starter_poses(&out, list, part_size.map(|mb| mb * 1024 * 1024))
-            }
-            PackageCmd::StarterMaps { out, list, part_size } => {
-                package::starter_maps(&out, list, part_size.map(|mb| mb * 1024 * 1024))
-            }
+            PackageCmd::StarterPoses {
+                out,
+                list,
+                part_size,
+                jobs,
+            } => package::starter_poses(&out, list, part_size.map(|mb| mb * 1024 * 1024), jobs),
+            PackageCmd::StarterMaps {
+                out,
+                list,
+                part_size,
+                jobs,
+            } => package::starter_maps(&out, list, part_size.map(|mb| mb * 1024 * 1024), jobs),
             PackageCmd::Install { file } => package::install(&file),
             PackageCmd::Download { id } => package::download(&id),
             PackageCmd::List => package::list(),
@@ -876,12 +1065,16 @@ fn main() -> Result<()> {
             skirt_kind,
             skirt_dump,
             skirt_time,
+            frame_time,
+            crowd,
             at,
             turn,
             list,
             no_shadows,
             clothes,
             liquid,
+            sweat,
+            wetness,
             dry_clothes,
             pose,
             time,
@@ -895,6 +1088,12 @@ fn main() -> Result<()> {
             map_time,
             face,
             skin_effects,
+            light,
+            lamp,
+            light_intensity,
+            clock,
+            pipeline,
+            lights,
         } => render::render(render::Args {
             card: &card,
             out: &out,
@@ -916,12 +1115,16 @@ fn main() -> Result<()> {
             skirt_kind: skirt_kind.map(SkirtKind::kind),
             skirt_dump: skirt_dump.as_deref(),
             skirt_time,
+            frame_time,
+            crowd,
             at: at.as_deref(),
             turn,
             list,
             shadows: !no_shadows,
             clothes: clothes.as_deref(),
             liquid: liquid.as_deref(),
+            sweat,
+            wetness,
             dry_clothes,
             pose: pose.as_deref(),
             time,
@@ -935,8 +1138,16 @@ fn main() -> Result<()> {
             map_time: &map_time,
             face: face.as_deref(),
             skin_effects: skin_effects.as_deref(),
+            light: light.as_deref(),
+            pipeline: pipeline.as_deref(),
+            lamps: &lamp,
+            lights: lights.as_deref(),
+            light_intensity,
+            clock,
         }),
         Cmd::Bones { card } => pose::bones(&card),
+        Cmd::Aicomi { cmd } => aicomi::run(cmd),
+        Cmd::Sweep(a) => sweep::run(a),
         Cmd::Ik {
             cmd: IkCmd::Settings { card, capture },
         } => pose::ik_settings(&card, capture.as_deref()),

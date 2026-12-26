@@ -6,6 +6,7 @@
 //! of it is placeholder data until the features exist.
 
 use crate::kinds::Kind;
+use crate::scene::Look;
 use egui_phosphor::regular as icon;
 
 /// An icon and a name.
@@ -25,26 +26,38 @@ pub struct Pipeline {
     pub name: &'static str,
     /// Its name as a tool of the Light mode.
     pub tool: &'static str,
-    /// Whether it exists yet.
-    pub available: bool,
+    /// What a scene picks with it; `None` for one that does not exist yet.
+    pub look: Option<Look>,
 }
 
-/// The pipelines on offer. KRP reproduces Koikatsu's picture; RRP will be
-/// the project's own look and does not exist yet.
-pub const PIPELINES: [Pipeline; 2] = [
+/// The pipelines on offer, each for the whole scene. KRP reproduces
+/// Koikatsu's picture and ARP AiComi's; RRP will be the project's own look
+/// and does not exist yet.
+pub const PIPELINES: [Pipeline; 3] = [
     Pipeline {
         short: "KRP",
         name: "Koikatsu Rendering Pipeline",
-        tool: "Koikatsu (KRP)",
-        available: true,
+        tool: "KRP (Legacy)",
+        look: Some(Look::Krp),
+    },
+    Pipeline {
+        short: "ARP",
+        name: "AiComi Rendering Pipeline",
+        tool: "ARP",
+        look: Some(Look::Arp),
     },
     Pipeline {
         short: "RRP",
         name: "Renkatsu Rendering Pipeline",
-        tool: "Renkatsu (RRP)",
-        available: false,
+        tool: "RRP",
+        look: None,
     },
 ];
+
+/// The pipeline a scene is drawn with.
+pub fn pipeline(look: Look) -> &'static Pipeline {
+    PIPELINES.iter().find(|p| p.look == Some(look)).unwrap_or(&PIPELINES[0])
+}
 
 /// The tip of a pipeline that cannot be picked yet.
 pub fn pipeline_missing(pipeline: &Pipeline) -> String {
@@ -156,7 +169,8 @@ pub const MODES: [Mode; 7] = [
                 "Rendering pipeline",
                 &[
                     (icon::PAINT_BRUSH, PIPELINES[0].tool),
-                    (icon::SPHERE, PIPELINES[1].tool),
+                    (icon::PALETTE, PIPELINES[1].tool),
+                    (icon::SPHERE, PIPELINES[2].tool),
                 ],
             ),
         ],

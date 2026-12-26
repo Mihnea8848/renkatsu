@@ -11,7 +11,8 @@
 //!   Scenes/*.rkscene   scenes, as TOML the scene model writes; older
 //!                      projects' `.toml` scenes open and move to
 //!                      `.rkscene` when they are saved
-//!   Mods/*.zipmod      the zipmods those cards need, copied from the game
+//!   Mods/*.zipmod      the mods those cards need, copied from the game
+//!   Mods/*.stp         the same for AiComi cards
 //!   Animations/        the animations the project owns, copied in on
 //!                      import as Renkatsu animation files (`.rkanim`),
 //!                      in folders the user makes
@@ -56,6 +57,10 @@ pub const POSES: &str = "Poses";
 pub const SCENES: &str = "Scenes";
 /// Sound files the scene's sound rows play (`crate::scene_sound`).
 pub const SOUNDS: &str = crate::scene_sound::SOUNDS;
+/// The story's scripts.
+pub const STORY: &str = "Story";
+/// The project's own Python files, which the story can import.
+pub const SCRIPTS: &str = "Scripts";
 /// The extension of a scene file.
 pub const SCENE_EXTENSION: &str = "rkscene";
 /// The extension scenes had before they had one of their own.
@@ -65,7 +70,7 @@ pub(crate) const MODS: &str = "Mods";
 pub const OLD_LINK: &str = "rkpose";
 /// Folders every project has, as the Content browser shows them: the ones
 /// in use and the ones kept for later.
-pub const FOLDERS: [&str; 10] = [
+pub const FOLDERS: [&str; 12] = [
     CHARACTERS,
     OUTFITS,
     ANIMATIONS,
@@ -74,6 +79,8 @@ pub const FOLDERS: [&str; 10] = [
     SOUNDS,
     "Items",
     SCENES,
+    STORY,
+    SCRIPTS,
     "Renders",
     MODS,
 ];
@@ -153,6 +160,10 @@ pub struct GameSettings {
     pub text_speed: u32,
     /// The starting volumes of music, sounds and voices, in percent.
     pub volumes: [u32; 3],
+    /// The look of the built-in screens (`rk_script::gui::THEMES`), and
+    /// their accent colour.
+    pub theme: String,
+    pub accent: String,
 }
 
 impl Default for GameSettings {
@@ -165,6 +176,8 @@ impl Default for GameSettings {
             fullscreen: false,
             text_speed: 40,
             volumes: [80, 80, 100],
+            theme: rk_script::gui::THEMES[0].to_owned(),
+            accent: rk_script::gui::ACCENT.to_owned(),
         }
     }
 }
@@ -839,7 +852,7 @@ impl Project {
     }
 
     /// Writes a scene to a file, and its sequence beside it.
-    fn write_scene(&self, path: &Path, scene: &Scene) -> Result<()> {
+    pub(crate) fn write_scene(&self, path: &Path, scene: &Scene) -> Result<()> {
         let written = scene.for_file();
         let kept = written.sequence.clone();
         let text = toml::to_string(&SceneFile {
@@ -1207,6 +1220,25 @@ mod tests {
         assert!(text.contains("[sound]"), "{text}");
         let read = project.read_scene_at(&project.file.scene.clone()).unwrap();
         assert_eq!(read.sound, scene.sound);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_scene_keeps_its_rendering_pipeline_and_an_older_one_has_koikatsus() {
+        use crate::scene::Look;
+        let home = scratch("look");
+        let root = home.join("P");
+        let mut project = Project::create(&root, "P").unwrap();
+        let mut scene = Scene::new();
+        project.save_scene(&scene).unwrap();
+        let path = root.join(&project.file.scene);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("look"));
+        let read = project.read_scene_at(&project.file.scene.clone()).unwrap();
+        assert_eq!(read.look, Look::Krp);
+        scene.look = Look::Arp;
+        project.save_scene(&scene).unwrap();
+        let read = project.read_scene_at(&project.file.scene.clone()).unwrap();
+        assert_eq!(read.look, Look::Arp);
         let _ = std::fs::remove_dir_all(&home);
     }
 

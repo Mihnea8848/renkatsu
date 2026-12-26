@@ -36,6 +36,60 @@ pub struct Diagnostic {
     /// Where in the file's source the error points.
     pub span: Span,
     pub message: String,
+    /// The script reads, but something it names is missing.
+    pub warning: bool,
+    /// Changes that may put it right, the likeliest first.
+    pub fixes: Vec<Fix>,
+}
+
+impl Diagnostic {
+    pub fn new(file: Arc<str>, line: u32, span: Span, message: impl Into<String>) -> Diagnostic {
+        Diagnostic {
+            file,
+            line,
+            span,
+            message: message.into(),
+            warning: false,
+            fixes: Vec::new(),
+        }
+    }
+}
+
+/// A change to a file's source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fix {
+    /// What it does, in a few words.
+    pub label: String,
+    /// The places it changes, in order, with their new text.
+    pub edits: Vec<(Span, String)>,
+}
+
+impl Fix {
+    pub fn new(label: impl Into<String>, span: Span, text: impl Into<String>) -> Fix {
+        Fix {
+            label: label.into(),
+            edits: vec![(span, text.into())],
+        }
+    }
+
+    /// The source with the change made. A change that no longer fits the
+    /// source leaves it as it is.
+    pub fn apply(&self, source: &str) -> String {
+        let mut out = String::with_capacity(source.len() + 16);
+        let mut at = 0;
+        for (span, text) in &self.edits {
+            let Some(kept) = source.get(at..span.start as usize) else {
+                return source.to_owned();
+            };
+            out += kept;
+            out += text;
+            at = span.end as usize;
+        }
+        match source.get(at..) {
+            Some(rest) => out + rest,
+            None => source.to_owned(),
+        }
+    }
 }
 
 impl fmt::Display for Diagnostic {

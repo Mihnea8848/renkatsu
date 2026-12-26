@@ -16,7 +16,7 @@ use crate::camera::{Focus, RightDrag, View};
 use crate::design::Overlays;
 use crate::keymap::Action;
 use crate::kinds::Kind;
-use crate::modes::{actions, pipeline_missing, Pipeline, LATER, MODES, PIPELINES, TOOLS};
+use crate::modes::{actions, pipeline, pipeline_missing, Pipeline, LATER, MODES, PIPELINES, TOOLS};
 use crate::panels::{dragged_over, dropped, DragCard};
 use crate::scene::ObjectId;
 use crate::state::{Command, Look, Rail, State};
@@ -37,6 +37,9 @@ pub enum RailShape {
 /// part of the viewport's tab row, which some designs use for the selection
 /// bar; without it that bar is drawn over the picture's top edge.
 pub fn show(ui: &mut Ui, k: &Look, st: &mut State, header: Option<Rect>) {
+    if st.game.is_some() {
+        return crate::game::show(ui, k, st, header);
+    }
     let selected = st.doc.selected_all();
     let ppp = ui.ctx().pixels_per_point();
     if let Some(live) = st.live.as_mut() {
@@ -863,8 +866,8 @@ fn outfit_menu(ui: &mut Ui, k: &Look, st: &mut State) {
         return;
     };
     for i in 0..count {
-        let name = rk_chara::more_outfits::outfit_name(i, &names);
-        if widgets::check_item(ui, k, *outfit == i, &name, "").clicked() {
+        let name = rk_chara::import::outfit_name(i, &names);
+        if widgets::check_item(ui, k, (*outfit).min(count - 1) == i, &name, "").clicked() {
             *outfit = i;
             ui.close();
         }
@@ -883,13 +886,17 @@ fn outfit_file_menu(ui: &mut Ui, k: &Look, st: &mut State) {
         return;
     };
     let Content::Character {
-        outfit, outfit_files, ..
+        card,
+        outfit,
+        outfit_files,
+        ..
     } = &object.content
     else {
         return;
     };
+    let card = card.clone();
     let (outfit, worn) = (*outfit, outfit_files.iter().any(|f| f.outfit == *outfit));
-    if let Some(pick) = crate::wear::outfit_items(ui, k, st, outfit, worn) {
+    if let Some(pick) = crate::wear::outfit_items(ui, k, st, &card, outfit, worn) {
         if crate::wear::wear_pick(&mut object, pick, outfit) {
             st.doc.edit(object, false);
         }
@@ -904,9 +911,17 @@ fn shoes_menu(ui: &mut Ui, k: &Look, st: &mut State) {
         return;
     };
     let before = object.clone();
+    let one_pair = st
+        .live
+        .as_ref()
+        .and_then(|live| live.built(object.id))
+        .is_some_and(|b| !b.two_pairs);
     let Content::Character { outdoor_shoes, .. } = &mut object.content else {
         return;
     };
+    if one_pair {
+        ui.disable();
+    }
     for (text, outdoor) in [("Indoor shoes", false), ("Outdoor shoes", true)] {
         if widgets::check_item(ui, k, *outdoor_shoes == outdoor, text, "").clicked() {
             *outdoor_shoes = outdoor;
@@ -986,18 +1001,23 @@ fn view_items(ui: &mut Ui, k: &Look, st: &mut State) {
         }
     });
     // The rendering pipeline, by its abbreviation: the bar has little room.
-    let active = &PIPELINES[0];
+    let active = pipeline(st.doc.scene().look);
     let resp = flat_button(ui, k, Some(icon::STACK), active.short, true, false)
         .on_hover_text(format!("Rendering pipeline: {}", active.name));
     egui::Popup::menu(&resp).show(|ui| {
         for pipeline in &PIPELINES {
-            let text = format!("{} ({})", pipeline.name, pipeline.short);
             let on = pipeline.short == active.short;
             let item = ui
-                .add_enabled_ui(pipeline.available, |ui| widgets::check_item(ui, k, on, &text, ""))
+                .add_enabled_ui(pipeline.look.is_some(), |ui| {
+                    widgets::check_item(ui, k, on, pipeline.tool, "")
+                })
                 .inner
+                .on_hover_text(pipeline.name)
                 .on_disabled_hover_text(pipeline_missing(pipeline));
             if item.clicked() {
+                if let Some(look) = pipeline.look {
+                    st.doc.set_look(look);
+                }
                 ui.close();
             }
         }
@@ -1352,7 +1372,12 @@ fn palette(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
             );
             let id = ui.id().with(("tool", st.mode, index));
             if let Some(pipeline) = PIPELINES.iter().find(|p| p.tool == *name) {
-                pipeline_row(ui, k, row, id, g, pipeline);
+                let on = pipeline.look == Some(st.doc.scene().look);
+                if pipeline_row(ui, k, row, id, g, pipeline, on) {
+                    if let Some(look) = pipeline.look {
+                        st.doc.set_look(look);
+                    }
+                }
             } else {
                 if matches!(*name, "Auto key" | "Onion skin" | "Motion trail") {
                     // The same switches as the Timeline's bar has.
@@ -2006,11 +2031,15 @@ fn palette_tool(st: &mut State, name: &str, index: usize) {
 
 /// A rendering pipeline among a mode's tools: the one in use carries a
 /// check mark, and one that does not exist yet is greyed and says so.
-fn pipeline_row(ui: &mut Ui, k: &Look, row: Rect, id: egui::Id, g: &str, pipeline: &Pipeline) {
+/// Whether it was clicked.
+fn pipeline_row(ui: &mut Ui, k: &Look, row: Rect, id: egui::Id, g: &str, pipeline: &Pipeline, on: bool) -> bool {
     let at = Pos2::new(row.right() - 14.0, row.center().y);
-    if pipeline.available {
-        widgets::tool_row(ui, k, row, id, g, pipeline.tool, false).on_hover_text(pipeline.name);
-        glyph(ui.painter(), k, at, icon::CHECK, 12.0, k.t.select_bright);
+    if pipeline.look.is_some() {
+        let resp = widgets::tool_row(ui, k, row, id, g, pipeline.tool, false).on_hover_text(pipeline.name);
+        if on {
+            glyph(ui.painter(), k, at, icon::CHECK, 12.0, k.t.select_bright);
+        }
+        resp.clicked()
     } else {
         ui.interact(row, id, Sense::hover())
             .on_hover_text(pipeline_missing(pipeline));
@@ -2018,6 +2047,7 @@ fn pipeline_row(ui: &mut Ui, k: &Look, row: Rect, id: egui::Id, g: &str, pipelin
         let p = ui.painter();
         glyph(p, k, Pos2::new(row.left() + 16.0, row.center().y), g, 16.0, faint);
         widgets::label(p, k, Pos2::new(row.left() + 32.0, row.center().y), pipeline.tool, faint);
+        false
     }
 }
 
@@ -2431,13 +2461,22 @@ fn tool_strip(ui: &mut Ui, k: &Look, st: &mut State, origin: Pos2, vertical: boo
 /// Draws the scene's characters into the viewport, after bringing them
 /// in line with the scene: stepping the physics while it plays and putting
 /// it back to rest when it is stopped.
-fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
+pub fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
     st.settle_on_map();
     st.clear_start_view();
     st.list_map_pieces();
     let still = st.physics_still();
     let pass = crate::timeline::depth::play_range(st);
+    // What moves by itself is the user's to choose, but a game shows all
+    // of it, and its characters blink whatever its clock does.
+    let game = st.game.is_some();
+    let set = &st.settings.simulation;
+    let physics = set.physics().map(|runs| runs.now(false) && !game);
+    let map = set.map_objects.now(false) && !game;
+    let eyes = game || set.blinking.now(crate::timeline::time::playing(st));
+    let map_motion = set.map_objects.now(true) || game;
     let Some(live) = st.live.as_mut() else { return };
+    live.map_motion = map_motion;
     live.hold_physics_still(&still);
     let dt = ui.input(|i| i.stable_dt).min(1.0 / 30.0);
     // The scene's time runs while it plays and starts over on a stop.
@@ -2468,10 +2507,17 @@ fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
             st.clock = from;
         }
     }
+    // The part of the Timeline a story plays ends where the story says;
+    // with none, the clock runs on for the animations that repeat.
+    let (end, rests) = st.game.as_ref().map_or((None, false), |g| g.section());
+    if let Some(end) = end.filter(|end| st.clock >= *end && st.playback == crate::state::Playback::Playing) {
+        st.clock = end;
+        st.playback = crate::state::Playback::Paused;
+    }
     // A sequence that times something plays to its end, then starts
     // over or holds; whole animations alone play on.
     let sequence = &st.doc.scene().sequence;
-    if st.playback == crate::state::Playback::Playing && sequence.timed() && st.clock > sequence.length {
+    if st.playback == crate::state::Playback::Playing && !rests && sequence.timed() && st.clock > sequence.length {
         if st.loop_sequence {
             st.clock = st.clock.rem_euclid(sequence.length.max(0.01));
         } else {
@@ -2493,11 +2539,14 @@ fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
             dt,
             time: st.clock,
             solo: st.solo.map(|id| (id, st.solo_time)),
+            physics,
+            map,
+            eyes,
         },
         &mut st.log,
     );
     st.doc.set_poses(live.poses().clone());
-    if st.playback == crate::state::Playback::Playing {
+    if st.playback == crate::state::Playback::Playing || map || physics.contains(&true) {
         ui.ctx().request_repaint();
     }
     // What was just added gets the camera, once there is something of it
@@ -2556,9 +2605,13 @@ fn live_picture(ui: &Ui, st: &mut State, full: Rect) {
         (full.height() * ppp).round() as u32,
     ];
     // The grid and the onion skin's ghosts lie behind the scene's depth.
-    live.keep_depth = st.gizmo.grid || st.anim.onion;
-    live.map_motion = st.settings.map_motion;
-    match live.paint(st.doc.scene(), size, [0.22, 0.22, 0.23, 1.0]) {
+    live.keep_depth = (st.gizmo.grid || st.anim.onion) && !game;
+    // Pictures of a game may lie behind the characters.
+    let background = match st.game.as_ref().is_some_and(|g| g.flat()) {
+        true => [0.0; 4],
+        false => [0.22, 0.22, 0.23, 1.0],
+    };
+    match live.paint(st.doc.scene(), size, background) {
         Ok(id) => {
             ui.painter().image(
                 id,

@@ -374,7 +374,7 @@ pub fn picker(ctx: &egui::Context, k: &Look, st: &mut State) {
     let Some(mut pk) = st.voices.picker.clone() else {
         return;
     };
-    let library = crate::voices::library(st).unwrap_or_default();
+    let library = crate::voices::library_of(st, pk.object).unwrap_or_default();
     let here = st.doc.scene().get(pk.object).is_some();
     let group = match library.is_empty() {
         false => crate::voices::group(st, pk.object, &library),
@@ -392,12 +392,7 @@ pub fn picker(ctx: &egui::Context, k: &Look, st: &mut State) {
             c => library.lines(group, c).collect(),
         }
     };
-    let groups: Vec<(i32, String)> = library
-        .groups
-        .iter()
-        .filter(|(g, _)| library.categories(**g).next().is_some())
-        .map(|(g, n)| (*g, crate::voices::group_name(*g, n)))
-        .collect();
+    let voices = crate::voices::choices(st, &library);
     let personality = crate::voices::personality(st, pk.object);
     let mut categories: Vec<(i32, String)> = library.categories(group).map(|(c, n)| (c, category_label(n))).collect();
     if !imported.is_empty() {
@@ -472,15 +467,13 @@ pub fn picker(ctx: &egui::Context, k: &Look, st: &mut State) {
                     search.request_focus();
                 }
                 // The personality whose lines show; a male has none yet.
-                let names: Vec<&str> = groups.iter().map(|(_, n)| n.as_str()).collect();
-                let at = groups
-                    .iter()
-                    .position(|(g, _)| Some(i64::from(*g)) == personality)
-                    .unwrap_or(usize::MAX);
+                let names: Vec<&str> = voices.iter().map(|(_, n)| n.as_str()).collect();
+                let at = voices.iter().position(|(v, _)| Some(*v) == personality);
+                let at = at.unwrap_or(usize::MAX);
                 let mut picked = at;
                 widgets::combo(ui, k, combo, id.with("personality"), &mut picked, &names);
                 if picked != at {
-                    new_personality = groups.get(picked).map(|(g, _)| i64::from(*g));
+                    new_personality = voices.get(picked).map(|(v, _)| *v);
                 }
                 let (body, _) = ui.allocate_exact_size(Vec2::new(WIDTH, LISTS), Sense::hover());
                 let left = Rect::from_min_size(body.min, Vec2::new(CATEGORIES, LISTS));

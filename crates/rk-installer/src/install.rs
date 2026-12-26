@@ -1,247 +1,221 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! Where Renkatsu goes on Linux and how it is put there: for the user who
-//! runs the installer, with nothing outside the home folder and no root.
-//!
-//! ```text
-//! ~/.local/share/renkatsu/app/         the programs, icon and licences
-//! ~/.local/bin/renkatsu, rk             links to the programs
-//! ~/.local/share/applications/          the application menu entry
-//! ~/.local/share/icons/hicolor/...      the icon
-//! ~/Desktop/renkatsu.desktop            the desktop shortcut, if chosen
-//! ```
+//! The folder with the programs: filled beside its place and moved there
+//! in one step, so that an installation that stops leaves nothing behind
+//! and an update keeps the old version until the new one is whole.
 
 use anyhow::{Context, Result};
-use rk_packages::payload::{self, File};
+use rk_packages::update::{record, recorded, RECORD};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// The folders an installation uses.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Layout {
-    pub app: PathBuf,
-    pub bin: PathBuf,
-    pub applications: PathBuf,
-    pub icons: PathBuf,
-    pub desktop: Option<PathBuf>,
+pub const PROGRAM: &str = if cfg!(windows) { "renkatsu.exe" } else { "renkatsu" };
+
+pub fn holds_renkatsu(folder: &Path) -> bool {
+    folder.join(PROGRAM).is_file()
 }
 
-/// What the user chose.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Options {
-    pub menu: bool,
-    pub desktop: bool,
-}
-
-impl Layout {
-    /// The folders of the user who runs the installer.
-    pub fn user() -> Option<Layout> {
-        let home = PathBuf::from(std::env::var_os("HOME")?);
-        let data = match std::env::var_os("XDG_DATA_HOME") {
-            Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-            _ => home.join(".local/share"),
-        };
-        let config = match std::env::var_os("XDG_CONFIG_HOME") {
-            Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-            _ => home.join(".config"),
-        };
-        let desktop = std::fs::read_to_string(config.join("user-dirs.dirs"))
-            .ok()
-            .and_then(|text| desktop_of(&text, &home))
-            .unwrap_or_else(|| home.join("Desktop"));
-        Some(Layout::under(&home, &data, Some(desktop)))
+/// The folder an installation uses when `chosen` is picked: a folder of
+/// its own in it, unless it is empty, missing or Renkatsu's already.
+pub fn own_folder(chosen: &Path) -> PathBuf {
+    let used = std::fs::read_dir(chosen).is_ok_and(|mut d| d.next().is_some());
+    if used && !holds_renkatsu(chosen) {
+        chosen.join(if cfg!(windows) { "Renkatsu" } else { "renkatsu" })
+    } else {
+        chosen.to_owned()
     }
+}
 
-    pub fn under(home: &Path, data: &Path, desktop: Option<PathBuf>) -> Layout {
-        Layout {
-            app: data.join("renkatsu/app"),
-            bin: home.join(".local/bin"),
-            applications: data.join("applications"),
-            icons: data.join("icons/hicolor/256x256/apps"),
-            desktop,
+/// The bytes free where `folder` is or will be.
+pub fn free_space(folder: &Path) -> Option<u64> {
+    folder
+        .ancestors()
+        .find(|f| f.is_dir())
+        .and_then(|f| fs4::available_space(f).ok())
+}
+
+fn names(folder: &Path) -> BTreeSet<String> {
+    std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+/// A new installation being filled.
+pub struct Staged {
+    app: PathBuf,
+    new: PathBuf,
+}
+
+fn beside(app: &Path, what: &str) -> PathBuf {
+    let name = app.file_name().unwrap_or_default().to_string_lossy();
+    app.with_file_name(format!("{name}.{what}"))
+}
+
+/// Renames a folder. On Windows a virus scanner may still be reading the
+/// files just written, which keeps the folder where it is for a moment.
+fn move_folder(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tries = if cfg!(windows) { 20 } else { 1 };
+    loop {
+        tries -= 1;
+        match std::fs::rename(from, to) {
+            Err(_) if tries > 0 => std::thread::sleep(std::time::Duration::from_millis(150)),
+            done => return done,
         }
     }
+}
 
-    /// Whether Renkatsu is installed here already.
-    pub fn installed(&self) -> bool {
-        self.app.join("renkatsu").is_file()
+impl Staged {
+    pub fn begin(app: &Path) -> Result<Staged> {
+        let new = beside(app, "installing");
+        let _ = std::fs::remove_dir_all(&new);
+        std::fs::create_dir_all(&new).with_context(|| format!("creating {}", app.display()))?;
+        Ok(Staged {
+            app: app.to_owned(),
+            new,
+        })
     }
 
-    fn entry(&self) -> PathBuf {
-        self.applications.join("renkatsu.desktop")
+    pub fn folder(&self) -> &Path {
+        &self.new
+    }
+
+    /// Puts the new installation in the place of the old one. What the old
+    /// folder held besides Renkatsu stays, and so does built-in content the
+    /// new version does not bring.
+    pub fn place(self) -> Result<()> {
+        let mut list = names(&self.new);
+        list.insert(RECORD.to_owned());
+        record(&self.new, &list)?;
+
+        let old = beside(&self.app, "old");
+        let _ = std::fs::remove_dir_all(&old);
+        if self.app.exists() {
+            move_folder(&self.app, &old)
+                .with_context(|| format!("replacing {}: Renkatsu Studio may still be running", self.app.display()))?;
+        }
+        if let Err(e) = move_folder(&self.new, &self.app) {
+            let _ = move_folder(&old, &self.app);
+            return Err(e).with_context(|| format!("writing {}", self.app.display()));
+        }
+        let ours = recorded(&old).unwrap_or_default();
+        for name in names(&old).difference(&list).filter(|n| !ours.contains(*n)) {
+            std::fs::rename(old.join(name), self.app.join(name))?;
+        }
+        let content = self.app.join("content");
+        for name in names(&old.join("content")).difference(&names(&content)) {
+            std::fs::create_dir_all(&content)?;
+            std::fs::rename(old.join("content").join(name), content.join(name))?;
+        }
+        let _ = std::fs::remove_dir_all(&old);
+        Ok(())
     }
 }
 
-/// The desktop folder named by the desktop's `user-dirs.dirs` file.
-fn desktop_of(text: &str, home: &Path) -> Option<PathBuf> {
-    let value = text
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("XDG_DESKTOP_DIR="))?
-        .trim()
-        .trim_matches('"');
-    let path = match value.strip_prefix("$HOME") {
-        Some(rest) => home.join(rest.trim_start_matches('/')),
-        None => PathBuf::from(value),
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.new);
+    }
+}
+
+/// Takes the programs away. A folder without a record is one of the older
+/// installers, which had it to themselves.
+pub fn remove(app: &Path) -> Result<()> {
+    let gone = |path: &Path| -> std::io::Result<()> {
+        match path.symlink_metadata() {
+            Ok(m) if m.is_dir() => std::fs::remove_dir_all(path),
+            Ok(_) => std::fs::remove_file(path),
+            Err(_) => Ok(()),
+        }
     };
-    (path.is_absolute() && path != home).then_some(path)
-}
-
-/// The menu entry, which starts the installed program.
-pub fn desktop_entry(program: &Path) -> String {
-    format!(
-        "[Desktop Entry]\nType=Application\nName=Renkatsu Studio\nGenericName=Scene editor for Koikatsu characters\n\
-         Comment=Pose and render Koikatsu characters\nExec=\"{}\"\nIcon=renkatsu\nTerminal=false\n\
-         Categories=Graphics;3DGraphics;\nStartupWMClass=renkatsu\n",
-        program.display()
-    )
-}
-
-/// A script that takes the installation away again, kept with the
-/// programs. Projects, settings and packages stay.
-pub fn uninstall_script(layout: &Layout) -> String {
-    let mut lines = vec![
-        "#!/bin/sh".to_owned(),
-        "# Removes Renkatsu. Projects, settings and packages are kept.".to_owned(),
-        format!(
-            "rm -f '{}/renkatsu' '{}/rk'",
-            layout.bin.display(),
-            layout.bin.display()
-        ),
-        format!("rm -f '{}'", layout.entry().display()),
-        format!("rm -f '{}/renkatsu.png'", layout.icons.display()),
-    ];
-    if let Some(desktop) = &layout.desktop {
-        lines.push(format!("rm -f '{}/renkatsu.desktop'", desktop.display()));
-    }
-    lines.push(format!("rm -rf '{}'", layout.app.display()));
-    lines.push("echo \"Renkatsu is uninstalled. Projects, settings and packages were kept.\"".to_owned());
-    lines.join("\n") + "\n"
-}
-
-/// Puts the payload's files in place. `step` hears each thing done.
-pub fn install(files: &[File], layout: &Layout, options: Options, step: &mut dyn FnMut(&str)) -> Result<()> {
-    step("Copying the programs");
-    for file in files {
-        payload::write(&layout.app, file)?;
-    }
-    step("Linking the programs");
-    std::fs::create_dir_all(&layout.bin).with_context(|| format!("creating {}", layout.bin.display()))?;
-    for name in ["renkatsu", "rk"] {
-        let target = layout.app.join(name);
-        if !target.is_file() {
-            continue;
+    let Some(list) = recorded(app) else {
+        if holds_renkatsu(app) {
+            gone(app).with_context(|| format!("removing {}", app.display()))?;
         }
-        let link = layout.bin.join(name);
-        let _ = std::fs::remove_file(&link);
-        link_or_copy(&target, &link)?;
+        return Ok(());
+    };
+    for name in list.iter().filter(|n| *n != RECORD) {
+        let path = app.join(name);
+        gone(&path).with_context(|| format!("removing {}", path.display()))?;
+        // An update moves a running program aside on Windows.
+        gone(&path.with_extension("old"))?;
     }
-    if options.menu {
-        step("Adding Renkatsu Studio to the application menu");
-        std::fs::create_dir_all(&layout.applications)?;
-        std::fs::write(layout.entry(), desktop_entry(&layout.app.join("renkatsu")))?;
-        let icon = layout.app.join("renkatsu.png");
-        if icon.is_file() {
-            std::fs::create_dir_all(&layout.icons)?;
-            std::fs::copy(&icon, layout.icons.join("renkatsu.png"))?;
-        }
-    }
-    if let (true, Some(desktop)) = (options.desktop, &layout.desktop) {
-        step("Adding the desktop shortcut");
-        std::fs::create_dir_all(desktop)?;
-        let shortcut = desktop.join("renkatsu.desktop");
-        std::fs::write(&shortcut, desktop_entry(&layout.app.join("renkatsu")))?;
-        make_executable(&shortcut)?;
-    }
-    let script = layout.app.join("uninstall.sh");
-    std::fs::write(&script, uninstall_script(layout))?;
-    make_executable(&script)?;
-    Ok(())
-}
-
-#[cfg(unix)]
-fn link_or_copy(target: &Path, link: &Path) -> Result<()> {
-    std::os::unix::fs::symlink(target, link).with_context(|| format!("linking {}", link.display()))
-}
-
-#[cfg(not(unix))]
-fn link_or_copy(target: &Path, link: &Path) -> Result<()> {
-    std::fs::copy(target, link)
-        .map(|_| ())
-        .with_context(|| format!("copying {}", link.display()))
-}
-
-#[cfg(unix)]
-fn make_executable(file: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755))?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn make_executable(_: &Path) -> Result<()> {
+    gone(&app.join(RECORD))?;
+    // Stays when it holds something else.
+    let _ = std::fs::remove_dir(app);
     Ok(())
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    // The installer is for Linux: file modes and desktop paths are Unix ones.
-    #[cfg(unix)]
-    #[test]
-    fn the_desktop_folder_comes_from_the_desktop_settings() {
-        let home = Path::new("/home/someone");
-        let text = "XDG_DESKTOP_DIR=\"$HOME/Schreibtisch\"\nXDG_DOCUMENTS_DIR=\"$HOME/Documents\"\n";
-        assert_eq!(desktop_of(text, home), Some(home.join("Schreibtisch")));
-        assert_eq!(desktop_of("XDG_DESKTOP_DIR=\"$HOME/\"", home), None);
-        assert_eq!(desktop_of("", home), None);
+    /// An empty folder for one test.
+    pub(crate) fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rk-installer-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn an_installation_puts_everything_in_place_and_the_script_takes_it_away() {
-        let root = std::env::temp_dir().join(format!("rk-installer-layout-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let layout = Layout::under(&root, &root.join("data"), Some(root.join("Desktop")));
-        let file = |path: &str, executable: bool| File {
-            path: path.to_owned(),
-            bytes: path.as_bytes().to_vec(),
-            executable,
-        };
-        let files = [
-            file("renkatsu", true),
-            file("rk", true),
-            file("renkatsu.png", false),
-            file("LICENSES/OFL-1.1.txt", false),
-        ];
-        let mut steps = Vec::new();
-        let options = Options {
-            menu: true,
-            desktop: true,
-        };
-        install(&files, &layout, options, &mut |s| steps.push(s.to_owned())).unwrap();
-        assert!(layout.installed());
-        assert_eq!(
-            std::fs::read_link(layout.bin.join("rk")).unwrap(),
-            layout.app.join("rk")
-        );
-        let entry = std::fs::read_to_string(layout.applications.join("renkatsu.desktop")).unwrap();
-        assert!(
-            entry.contains(&format!("Exec=\"{}\"", layout.app.join("renkatsu").display())),
-            "{entry}"
-        );
-        assert!(layout.icons.join("renkatsu.png").is_file());
-        assert!(root.join("Desktop/renkatsu.desktop").is_file());
-        assert_eq!(steps.len(), 4);
+    fn put(folder: &Path, path: &str, text: &str) {
+        let file = folder.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
 
-        let status = std::process::Command::new("sh")
-            .arg(layout.app.join("uninstall.sh"))
-            .output()
-            .unwrap();
-        assert!(status.status.success());
-        assert!(!layout.app.exists() && !layout.bin.join("renkatsu").exists());
-        assert!(!layout.applications.join("renkatsu.desktop").exists());
-        assert!(!root.join("Desktop/renkatsu.desktop").exists());
+    #[test]
+    fn an_update_replaces_renkatsu_and_keeps_the_rest() {
+        let root = scratch("update");
+        let app = root.join("app");
+        let first = Staged::begin(&app).unwrap();
+        put(first.folder(), PROGRAM, "1");
+        put(first.folder(), "outdated.txt", "1");
+        put(first.folder(), "content/koikatsu/a", "1");
+        first.place().unwrap();
+        put(&app, "notes.txt", "mine");
+
+        let second = Staged::begin(&app).unwrap();
+        put(second.folder(), PROGRAM, "2");
+        second.place().unwrap();
+        let read = |path: &str| std::fs::read_to_string(app.join(path)).ok();
+        assert_eq!(read(PROGRAM).as_deref(), Some("2"));
+        assert_eq!(read("notes.txt").as_deref(), Some("mine"));
+        assert_eq!(read("content/koikatsu/a").as_deref(), Some("1"));
+        assert_eq!(read("outdated.txt"), None);
+        assert_eq!(names(&root), BTreeSet::from(["app".to_owned()]));
+
+        remove(&app).unwrap();
+        assert!(!holds_renkatsu(&app));
+        assert_eq!(read("notes.txt").as_deref(), Some("mine"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_stopped_installation_leaves_the_old_one_alone() {
+        let root = scratch("stopped");
+        let app = root.join("app");
+        put(&app, PROGRAM, "1");
+        let staged = Staged::begin(&app).unwrap();
+        put(staged.folder(), PROGRAM, "2");
+        drop(staged);
+        assert_eq!(std::fs::read_to_string(app.join(PROGRAM)).unwrap(), "1");
+        assert_eq!(names(&root), BTreeSet::from(["app".to_owned()]));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_folder_in_use_gets_a_folder_of_its_own_in_it() {
+        let root = scratch("folder");
+        assert_eq!(own_folder(&root), root);
+        put(&root, "holiday.png", "");
+        assert_eq!(own_folder(&root).parent(), Some(root.as_path()));
+        put(&root, PROGRAM, "");
+        assert_eq!(own_folder(&root), root);
+        assert!(free_space(&root.join("not/there")).is_some_and(|b| b > 0));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

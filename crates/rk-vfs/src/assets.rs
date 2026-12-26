@@ -7,12 +7,13 @@
 use crate::index::{norm, BundleLoc, Index};
 use anyhow::{anyhow, Context, Result};
 use parking_lot::Mutex;
-use rk_unityfs::objects::{AudioClip, Texture2D};
+use rk_unityfs::objects::{AudioClip, Mesh, Texture2D};
 use rk_unityfs::objects::{ShaderPass, ShaderProp};
 use rk_unityfs::{class, Bundle, ObjectInfo, PPtr, SerializedFile, UObject, UValue};
-use std::collections::HashMap;
+use std::any::Any;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 
 pub struct AssetFile {
     pub cab: String,
@@ -29,6 +30,36 @@ pub struct LoadedBundle {
     pub files: Vec<Arc<AssetFile>>,
     /// Lowercase asset name (file stem of the container path) to objects.
     names: HashMap<String, Vec<(usize, i64)>>,
+    /// The text assets by their own lowercase name, worked out when one is
+    /// first asked for.
+    texts: OnceLock<HashMap<String, Vec<(usize, i64)>>>,
+}
+
+impl LoadedBundle {
+    /// The text assets of a name, in the order the bundle has them.
+    pub fn texts(&self, name: &str) -> Vec<String> {
+        let texts = self.texts.get_or_init(|| {
+            let mut out: HashMap<String, Vec<(usize, i64)>> = HashMap::new();
+            for (at, f) in self.files.iter().enumerate() {
+                for info in f.sf.objects_of(class::TEXT_ASSET) {
+                    if let Some(name) = f.sf.name(info) {
+                        out.entry(name.to_ascii_lowercase())
+                            .or_default()
+                            .push((at, info.path_id));
+                    }
+                }
+            }
+            out
+        });
+        let found = texts.get(&name.to_ascii_lowercase()).into_iter().flatten();
+        found
+            .filter_map(|&(at, id)| {
+                let sf = &self.files[at].sf;
+                let text: UObject = sf.read(sf.object(id)?).ok()?;
+                text.str("m_Script").map(str::to_owned)
+            })
+            .collect()
+    }
 }
 
 /// A decoded-on-demand object inside a loaded file.
@@ -54,13 +85,72 @@ impl ObjRef {
     }
 }
 
+/// The file is kept so that its address, part of the key, is not given to
+/// another.
+struct Shared {
+    _file: Weak<AssetFile>,
+    made: Weak<dyn Any + Send + Sync>,
+}
+
 /// Virtual path plus the mod it comes from (`None` for the game).
 type BundleKey = (String, Option<u32>);
 
+/// How much of the bundles nobody uses any more stays in memory, for the
+/// next character that wants them.
+const IDLE: usize = 512 << 20;
+
+/// The bundles that are open, with their bytes in memory and when each was
+/// last asked for.
+#[derive(Default)]
+struct Loaded {
+    bundles: HashMap<BundleKey, (Arc<LoadedBundle>, usize, u64)>,
+    asked: u64,
+}
+
+impl Loaded {
+    fn get(&mut self, key: &BundleKey) -> Option<Arc<LoadedBundle>> {
+        self.asked += 1;
+        let (bundle, _, last) = self.bundles.get_mut(key)?;
+        *last = self.asked;
+        Some(bundle.clone())
+    }
+
+    fn insert(&mut self, key: BundleKey, bundle: Arc<LoadedBundle>) {
+        let packed = bundle.files.first().map_or(0, |f| f.container.held());
+        let held = packed + bundle.files.iter().map(|f| f.sf.held()).sum::<usize>();
+        self.asked += 1;
+        self.bundles.insert(key, (bundle, held, self.asked));
+    }
+
+    /// Lets go of the bundles asked for longest ago until those that are
+    /// idle hold no more than `keep` bytes, and returns them.
+    fn trim(&mut self, keep: usize, idle: impl Fn(&Arc<LoadedBundle>) -> bool) -> Vec<Arc<LoadedBundle>> {
+        let mut resting: Vec<(u64, usize, BundleKey)> = self
+            .bundles
+            .iter()
+            .filter(|(_, (bundle, held, _))| *held > 0 && idle(bundle))
+            .map(|(key, (_, held, last))| (*last, *held, key.clone()))
+            .collect();
+        resting.sort_unstable();
+        let mut held: usize = resting.iter().map(|(_, held, _)| held).sum();
+        let mut gone = Vec::new();
+        for (_, size, key) in resting {
+            if held <= keep {
+                break;
+            }
+            held -= size;
+            gone.extend(self.bundles.remove(&key).map(|(bundle, ..)| bundle));
+        }
+        gone
+    }
+}
+
 pub struct Assets {
     pub index: Arc<Index>,
-    loaded: Mutex<HashMap<BundleKey, Arc<LoadedBundle>>>,
+    loaded: Mutex<Loaded>,
     by_cab: Mutex<HashMap<String, Arc<AssetFile>>>,
+    /// What characters made of an object and still use, for the others.
+    shared: Mutex<HashMap<(usize, i64), Shared>>,
     /// MaterialEditor shaders looked up so far, by name.
     me_shaders: Mutex<HashMap<String, Option<MeShaderInfo>>>,
     /// Shaders in MaterialEditor's own embedded bundles, read once.
@@ -176,6 +266,7 @@ impl Assets {
             index,
             loaded: Default::default(),
             by_cab: Default::default(),
+            shared: Default::default(),
             me_shaders: Default::default(),
             me_builtin: Default::default(),
             uncensors: Default::default(),
@@ -185,7 +276,7 @@ impl Assets {
     fn open(&self, vpath: &str, loc: &BundleLoc) -> Result<Arc<LoadedBundle>> {
         let key = (vpath.to_string(), loc.mod_idx);
         if let Some(b) = self.loaded.lock().get(&key) {
-            return Ok(b.clone());
+            return Ok(b);
         }
         let bundle = match loc.mod_idx {
             None => {
@@ -208,7 +299,7 @@ impl Assets {
         let bundle = Arc::new(bundle);
         let mut files = Vec::new();
         for n in bundle.nodes.iter().filter(|n| n.is_serialized()) {
-            let sf = SerializedFile::parse(bundle.read_node(n)?)?;
+            let sf = SerializedFile::open(&bundle, n)?;
             files.push(Arc::new(AssetFile {
                 cab: n.path.to_lowercase(),
                 vpath: vpath.to_string(),
@@ -239,19 +330,36 @@ impl Assets {
             mod_idx: loc.mod_idx,
             files,
             names,
+            texts: OnceLock::new(),
         });
         let mut cabs = self.by_cab.lock();
         for f in &lb.files {
             cabs.entry(f.cab.clone()).or_insert_with(|| f.clone());
         }
-        self.loaded.lock().insert(key, lb.clone());
+        let mut loaded = self.loaded.lock();
+        loaded.insert(key, lb.clone());
+        // Characters that still use something of a file find it there.
+        let used: HashSet<usize> = {
+            let shared = self.shared.lock();
+            let alive = shared.iter().filter(|(_, s)| s.made.strong_count() > 0);
+            alive.map(|((file, _), _)| *file).collect()
+        };
+        // Held here and in `by_cab` alone.
+        let idle = |b: &Arc<LoadedBundle>| {
+            let free = |f: &Arc<AssetFile>| Arc::strong_count(f) <= 2 && !used.contains(&(Arc::as_ptr(f) as usize));
+            Arc::strong_count(b) == 1 && b.files.iter().all(free)
+        };
+        let gone = loaded.trim(IDLE, idle);
+        if !gone.is_empty() {
+            cabs.retain(|_, f| !gone.iter().any(|b| b.files.iter().any(|g| Arc::ptr_eq(f, g))));
+        }
         Ok(lb)
     }
 
     /// Drops every loaded bundle. Zipmod bundles are held in memory, so
     /// long runs over many characters call this between them.
     pub fn clear(&self) {
-        self.loaded.lock().clear();
+        self.loaded.lock().bundles.clear();
         self.by_cab.lock().clear();
     }
 
@@ -325,13 +433,51 @@ impl Assets {
                 Some(f) => f,
                 None => {
                     let vpath = self.index.cabs.get(&cab)?.clone();
-                    self.bundles(&vpath);
-                    self.by_cab.lock().get(&cab).cloned()?
+                    let opened = self.bundles(&vpath);
+                    let found = self.by_cab.lock().get(&cab).cloned();
+                    found.or_else(|| opened.iter().flat_map(|b| &b.files).find(|f| f.cab == cab).cloned())?
                 }
             }
         };
         let info = *file.sf.object(p.path_id)?;
         Some(ObjRef { file, info })
+    }
+
+    /// Reads a mesh, its vertices from the file beside it where they lie
+    /// there.
+    pub fn mesh(&self, obj: &ObjRef) -> Result<Mesh> {
+        let mesh = obj.read()?;
+        let Some(s) = Mesh::stream(&mesh) else {
+            return Ok(Mesh::read(&mesh)?);
+        };
+        let container = &obj.file.container;
+        let node = container
+            .node(s.file_name())
+            .ok_or_else(|| anyhow!("mesh stream {} not in bundle", s.path))?;
+        let vertices = container.read_range(node.offset + s.offset, s.size)?;
+        Ok(Mesh::read_streamed(&mesh, Some(&vertices))?)
+    }
+
+    /// What `make` makes of an object, made once for everyone who uses it at
+    /// the same time.
+    pub fn shared<T: Any + Send + Sync>(&self, obj: &ObjRef, make: impl FnOnce() -> Result<T>) -> Result<Arc<T>> {
+        let find = |shared: &HashMap<(usize, i64), Shared>| shared.get(&obj.key())?.made.upgrade()?.downcast().ok();
+        if let Some(found) = find(&self.shared.lock()) {
+            return Ok(found);
+        }
+        let made = Arc::new(make()?);
+        let mut shared = self.shared.lock();
+        if let Some(found) = find(&shared) {
+            return Ok(found);
+        }
+        shared.retain(|_, s| s.made.strong_count() > 0);
+        let any: Arc<dyn Any + Send + Sync> = made.clone();
+        let entry = Shared {
+            _file: Arc::downgrade(&obj.file),
+            made: Arc::downgrade(&any),
+        };
+        shared.insert(obj.key(), entry);
+        Ok(made)
     }
 
     /// Reads a Texture2D and its pixel data as stored, every mip level
@@ -432,19 +578,8 @@ impl Assets {
 
     /// Reads a Texture2D and decodes it to RGBA8 (rows bottom-up).
     pub fn texture(&self, obj: &ObjRef) -> Result<(Texture2D, Vec<u8>)> {
-        let tex = Texture2D::read(&obj.read()?)?;
-        let pixels = match &tex.stream {
-            None => tex.decode_rgba8(&tex.data)?,
-            Some(s) => {
-                let node = obj
-                    .file
-                    .container
-                    .node(s.file_name())
-                    .ok_or_else(|| anyhow!("texture {}: stream {} not in bundle", tex.name, s.path))?;
-                let raw = obj.file.container.read_range(node.offset + s.offset, s.size)?;
-                tex.decode_rgba8(&raw)?
-            }
-        };
+        let (tex, raw) = self.texture_raw(obj)?;
+        let pixels = tex.decode_rgba8(&raw)?;
         Ok((tex, pixels))
     }
 
@@ -644,14 +779,15 @@ impl Game {
     pub fn open_with(cfg: &rk_core::Config, extra: &[std::path::PathBuf]) -> Result<Self> {
         Self::open_sources(&crate::index::Sources {
             game: Some(cfg.clone()),
+            builtin: rk_core::builtin_koikatsu(),
             packages: Vec::new(),
             mods: extra.to_vec(),
         })
     }
 
     /// Opens what this user has: the Koikatsu folder when one is chosen,
-    /// the installed packages, and the zipmods of `extra` folders. Works
-    /// with packages alone.
+    /// the built-in content, the installed packages, and the zipmods of
+    /// `extra` folders. Works without the game.
     pub fn open_user(extra: &[std::path::PathBuf]) -> Result<Self> {
         Self::open_sources(&crate::index::Sources::detect(extra))
     }
@@ -660,6 +796,19 @@ impl Game {
     /// path it had in the game (see `Index::of_bundles`).
     pub fn of_bundles(bundles: &[(String, std::path::PathBuf)]) -> Self {
         let index = Arc::new(Index::of_bundles(bundles));
+        let items = crate::items::ItemDb::build(&index);
+        Self {
+            assets: Assets::new(index),
+            items,
+        }
+    }
+
+    /// The same with mod archives behind the bundles (see
+    /// `Index::add_archives`).
+    pub fn of_bundles_and_mods(bundles: &[(String, std::path::PathBuf)], mods: &[std::path::PathBuf]) -> Self {
+        let mut index = Index::of_bundles(bundles);
+        index.add_archives(mods);
+        let index = Arc::new(index);
         let items = crate::items::ItemDb::build(&index);
         Self {
             assets: Assets::new(index),
@@ -681,7 +830,31 @@ impl Game {
 
 #[cfg(test)]
 mod tests {
-    use super::source_rank;
+    use super::*;
+
+    #[test]
+    fn idle_bundles_go_oldest_first_and_used_ones_stay() {
+        let mut loaded = Loaded::default();
+        for (name, held) in [("a", 40), ("b", 30), ("c", 20), ("used", 500), ("on disk", 0)] {
+            let bundle = LoadedBundle {
+                vpath: name.to_owned(),
+                mod_idx: None,
+                files: Vec::new(),
+                names: HashMap::new(),
+                texts: OnceLock::new(),
+            };
+            loaded.asked += 1;
+            let last = loaded.asked;
+            let entry = (Arc::new(bundle), held, last);
+            loaded.bundles.insert((name.to_owned(), None), entry);
+        }
+        // Asked for again, so the last to go.
+        assert!(loaded.get(&("a".to_owned(), None)).is_some());
+        let gone = loaded.trim(60, |b| b.vpath != "used");
+        assert_eq!(gone.iter().map(|b| b.vpath.as_str()).collect::<Vec<_>>(), ["b"]);
+        assert!(loaded.trim(60, |b| b.vpath != "used").is_empty());
+        assert_eq!(loaded.bundles.len(), 4);
+    }
 
     #[test]
     fn zipmods_come_before_the_game() {

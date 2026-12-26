@@ -93,6 +93,6 @@ fn ren_py_scripts_load_as_one_project() {
     // The one report: a call to a label a game may add, which Ren'Py
     // guards with `if renpy.has_label("hide_windows")`.
     assert_eq!(lint.len(), 1, "{}", lint.join("\n"));
-    assert!(lint[0].ends_with("The call is to nonexistent label 'hide_windows'."));
+    assert!(lint[0].contains("No label is named 'hide_windows'."));
     eprintln!("{} files, {} labels", script.files.len(), script.label_names().count());
 }

@@ -18,6 +18,8 @@ struct Header {
     push: vec4<u32>,
     // The floor's normal and its distance from the origin.
     floor: vec4<f32>,
+    // Where the root bone is, the origin of the skinned space.
+    origin: vec4<f32>,
     capsules: array<Capsule, 32>,
 }
 
@@ -98,7 +100,7 @@ fn vertex_matrix(vi: u32) -> mat4x4<f32> {
     }
     if !any_weight {
         // A vertex without weights lands on the origin of the skinned space.
-        return mat4x4<f32>(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), pose.h.node[3]);
+        return mat4x4<f32>(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), pose.h.origin);
     }
     return pose.h.node;
 }

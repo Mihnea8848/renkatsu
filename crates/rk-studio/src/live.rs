@@ -33,7 +33,9 @@ use anyhow::{Context, Result};
 use eframe::egui_wgpu::{self, wgpu};
 use glam::{Mat4, Quat, Vec3};
 use rk_chara::bone_info::Part;
+use rk_chara::build::Finish;
 use rk_chara::clothes_state::{self as cs, States};
+use rk_chara::face_words::Kind;
 use rk_chara::motion::{self, Bound, Motion};
 use rk_chara::pose::BoneEdit;
 use rk_chara::scene::{ShadowCasting, Trs};
@@ -70,11 +72,13 @@ struct Actor {
     pictures: std::collections::HashMap<Pictures, Vec<(i32, Arc<egui::ColorImage>)>>,
     pictures_wanted: Vec<Pictures>,
     /// When the eyes' highlights began to shake, which they do on the real
-    /// clock whether the scene plays or not, as in Studio.
+    /// clock, and how long they had when they last did.
     shake_since: std::time::Instant,
+    shaken: f32,
     /// The eyes' blinking, on the real clock from when the character was
-    /// built, whether the scene plays or not, as in Studio; and the open
-    /// rate the face was last shown with.
+    /// built, and the open rate the face was last shown with. In Studio
+    /// they blink whether the scene plays or not; here as the user has
+    /// it (`Clock::eyes`).
     blink: rk_chara::face::Blink,
     blink_rate: f32,
     awake: std::time::Instant,
@@ -94,6 +98,9 @@ struct Actor {
     /// whether this frame's pose turned it already.
     look_at: Vec3,
     neck_done: bool,
+    /// Frames the hair still swings after the head turned over a pose that
+    /// stands.
+    hair_owed: u32,
     /// Which way the shaft points as the animation holds it, from root
     /// to tip.
     shaft_line: Option<Vec3>,
@@ -195,8 +202,11 @@ struct Actor {
     /// Where it was when the physics last saw it: hair and skirts are
     /// carried along from there when it is moved while nothing runs.
     physics_at: Option<Mat4>,
+    /// What its hands and feet hold on to in the coming frame.
+    held_next: Option<rk_chara::ties::Held>,
     /// How many outfits the card has.
     outfits: usize,
+    two_pairs: bool,
     /// The names More Outfits gives the card's outfits, by outfit number.
     outfit_names: std::collections::BTreeMap<usize, String>,
     /// The clothes states the character was last brought to.
@@ -206,15 +216,15 @@ struct Actor {
     /// The liquid levels the skin was last laid with, and whether the
     /// clothes were laid with them too.
     liquid: (rk_chara::siru::Levels, bool),
+    /// Sweat and wetness as last laid.
+    wet: (f32, f32),
     /// The clip the actor last looked for: the one of the card that shows.
     pose: Option<ClipKey>,
     /// The clips of her other cards, read and bound, so that a card that
     /// comes up plays at once.
     stash: Vec<Stashed>,
-    /// The body height the animation plays at in place of the character's
-    /// own: the female's, while it plays the male's half of her H position,
-    /// as the main game's H scenes set it.
-    paired_height: Option<f32>,
+    /// The heights her animation goes by besides her own.
+    heights: Heights,
     /// That animation, when it could be read.
     playing: Option<Playing>,
     /// Why it could not be read.
@@ -230,6 +240,9 @@ struct Actor {
     /// Frames the cloth nets still have to settle for while the scene
     /// stands, which they do a few at a time as it is drawn.
     cloth_owed: u32,
+    /// Frames all of the physics still runs for on a new pose while only
+    /// some of it goes on in a scene that stands.
+    pose_owed: u32,
     /// What the character is among changed since it last settled.
     among_changed: bool,
     /// The edits made by hand the bones were last posed with, and their
@@ -279,6 +292,8 @@ struct TimeLook {
 /// What the shown map's time of day hands the screen effects.
 #[derive(Debug, Clone, Copy, Default)]
 struct MapLook {
+    /// A map is shown.
+    shown: bool,
     /// The colour filter's number among Studio's.
     filter: Option<i32>,
     /// The sun shafts' colour, and their sun in the scene.
@@ -564,7 +579,7 @@ fn pass_times(pass: f32, fps: f32) -> Vec<f32> {
     (0..=frames).map(|f| (f as f32 / fps).min(pass.max(0.0))).collect()
 }
 
-fn clip_key(clip: &crate::scene::ClipRef, paired_height: Option<f32>) -> ClipKey {
+fn clip_key(clip: &crate::scene::ClipRef, heights: Heights) -> ClipKey {
     [
         clip.file.clone().unwrap_or_default(),
         clip.bundle.clone(),
@@ -573,8 +588,74 @@ fn clip_key(clip: &crate::scene::ClipRef, paired_height: Option<f32>) -> ClipKey
         clip.override_bundle.clone(),
         clip.override_controller.clone(),
         clip.options.map(|[a, b]| format!("{a} {b}")).unwrap_or_default(),
-        paired_height.map(|h| h.to_string()).unwrap_or_default(),
+        [heights.own, heights.other]
+            .map(|h| h.map(|h| h.to_string()).unwrap_or_default())
+            .join(" "),
     ]
+}
+
+/// The body heights an animation plays at for the sake of the others in
+/// its position, as the games' H scenes set them.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Heights {
+    /// In place of the character's own: a male goes by the female's.
+    own: Option<f32>,
+    /// The other female's, for two of them together.
+    other: Option<f32>,
+}
+
+/// Who plays the part `wanted` with character `i`: of those `may` lets
+/// through one snapped to them, else the first.
+fn who_plays(
+    parts: &[Option<Arc<rk_chara::dan_look::Pairing>>],
+    i: usize,
+    wanted: &rk_chara::dan_look::Part,
+    bound: impl Fn(usize) -> bool,
+    may: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    let part = parts[i].as_ref()?;
+    let playing = |j: &usize| {
+        let other = parts[*j].as_ref().filter(|_| *j != i && may(*j));
+        other.is_some_and(|o| o.position.eq_ignore_ascii_case(&wanted.controller) && part.pairs_with(o))
+    };
+    let mut all = (0..parts.len()).filter(playing);
+    let first = all.clone().next();
+    all.find(|&j| bound(j)).or(first)
+}
+
+/// The heights each of several characters plays at, from the part each has,
+/// how tall each is and who is snapped together: where several couples do
+/// the same, each goes by their own.
+fn heights_together(
+    parts: &[Option<std::sync::Arc<rk_chara::dan_look::Pairing>>],
+    tall: &[f32],
+    bound: impl Fn(usize, usize) -> bool,
+) -> Vec<Heights> {
+    let of = |i: usize| {
+        let Some(part) = &parts[i] else {
+            return Heights::default();
+        };
+        let plays = |wanted: &rk_chara::dan_look::Part| who_plays(parts, i, wanted, |j| bound(i, j), |_| true);
+        let height = part.heights().find_map(plays).map(|j| tall[j]);
+        match part.female {
+            true => Heights {
+                own: None,
+                other: height,
+            },
+            false => Heights {
+                own: height,
+                other: None,
+            },
+        }
+    };
+    (0..parts.len()).map(of).collect()
+}
+
+/// Whether two characters are in one place, where the games put everyone of
+/// a position. Snapped ones may be moved a little (metres).
+fn together(a: Mat4, b: Mat4, bound: bool) -> bool {
+    let apart = a.w_axis.truncate().distance(b.w_axis.truncate());
+    apart < if bound { 0.5 } else { 0.02 }
 }
 
 /// A clip kept for a card that does not show now: read and bound, or why
@@ -638,6 +719,12 @@ pub struct Clock {
     /// A character whose keys play on a time of their own, as the
     /// Animator's solo play does, while the scene stands.
     pub solo: Option<(ObjectId, f32)>,
+    /// The kinds of physics that go on while the scene stands, by
+    /// `Belongs::ALL`, and whether the map's objects do.
+    pub physics: [bool; 4],
+    pub map: bool,
+    /// Whether the eyes blink and their highlights shake in this frame.
+    pub eyes: bool,
 }
 
 impl Clock {
@@ -649,6 +736,9 @@ impl Clock {
             dt: 0.0,
             time: 0.0,
             solo: None,
+            physics: [false; 4],
+            map: false,
+            eyes: false,
         }
     }
 }
@@ -679,15 +769,20 @@ impl Actor {
         let top = self.chara.top;
         let (scale, rot, pos) = (world * self.rest[top].matrix()).to_scale_rotation_translation();
         self.chara.scene.nodes[top].local = Trs { pos, rot, scale };
-        if !running {
-            // Hair and skirts move with the character and keep the shape
-            // they settled in; CharaStudio does not put them back on their
-            // rest shape, which in a sitting or lying pose is inside the
-            // legs. The first time there is nothing to carry.
-            match self.physics_at {
-                Some(was) => self.chara.physics.carry(world * was.inverse()),
-                None => self.chara.physics.reset(&self.chara.scene),
+        // Hair and skirts move with the character and keep the shape they
+        // settled in; CharaStudio does not put them back on their rest
+        // shape, which in a sitting or lying pose is inside the legs. They
+        // settled at the middle of the scene, where a character is built,
+        // so the first time they go with it even while the scene runs.
+        let from = match self.physics_at {
+            Some(was) if running => {
+                self.chara.physics.carry_frozen(world * was.inverse());
+                None
             }
+            was => Some(was.unwrap_or_default()),
+        };
+        if let Some(from) = from {
+            self.chara.carry_physics(world * from.inverse());
         }
         self.physics_at = Some(world);
         self.applied = Some(world);
@@ -699,6 +794,30 @@ impl Actor {
     fn bone(&self, name: &str) -> Option<Mat4> {
         let node = self.chara.scene.find(self.chara.top, name)?;
         Some(self.applied.unwrap_or_default().inverse() * self.chara.scene.world_of(node))
+    }
+
+    /// Where bones will be in the frame a card shows, by name, and whether
+    /// its animation was made for another body; none while it is not read.
+    fn spots(
+        &mut self,
+        names: &[&str],
+        world: Mat4,
+        shown: &crate::sequence::Shown,
+    ) -> Option<(Vec<Option<rk_chara::ties::Spot>>, bool)> {
+        let key = clip_key(&shown.card.clip, self.heights);
+        let playing = match self.pose.as_ref() == Some(&key) {
+            true => self.playing.as_ref(),
+            false => self.stash.iter().find(|s| s.key == key)?.playing.as_ref(),
+        }?;
+        let motion = (&playing.bound, playing.phase(shown.card, shown.seconds));
+        let top = self.rest[self.chara.top].matrix();
+        let (scale, rot, pos) = (world * top).to_scale_rotation_translation();
+        let (rest, placed) = (&self.rest, Trs { pos, rot, scale });
+        let layer = self.layer.as_ref();
+        let spots = self
+            .chara
+            .spots(names, rest, placed, motion, &self.edits, layer, &self.clothes);
+        Some((spots, playing.bound.needs_helpers()))
     }
 
     /// Poses one frame: the animation at `phase` when there is one, and
@@ -730,6 +849,9 @@ impl Actor {
                 weight: b.weight,
             }
         });
+        if let Some(held) = self.chara.held.as_mut() {
+            held.weight = from.map_or(1.0, |f| f.weight);
+        }
         self.chara
             .pose_frame_from(motion, from, &self.edits, self.layer.as_ref(), states);
         // The head turns after the animation, FK and IK, as the neck's
@@ -747,12 +869,9 @@ impl Actor {
         }
         // Where her mouth is as posed, before any lean, to measure the
         // stroke by.
-        let mouth = rk_chara::better_penetration::Mode::Oral.entry_bone();
-        self.bare_mouth = self
-            .chara
-            .scene
-            .find(self.chara.top, mouth)
-            .map(|n| self.chara.scene.world_of(n).w_axis.truncate());
+        let of = |mode: rk_chara::better_penetration::Mode| mode.entry(|n| self.chara.scene.find(self.chara.top, n));
+        self.bare_mouth =
+            of(rk_chara::better_penetration::Mode::Oral).map(|n| self.chara.scene.world_of(n).w_axis.truncate());
         for (slot, mode) in [
             rk_chara::better_penetration::Mode::Vaginal,
             rk_chara::better_penetration::Mode::Anal,
@@ -760,11 +879,7 @@ impl Actor {
         .into_iter()
         .enumerate()
         {
-            self.bare_holes[slot] = self
-                .chara
-                .scene
-                .find(self.chara.top, mode.entry_bone())
-                .map(|n| self.chara.scene.world_of(n).w_axis.truncate());
+            self.bare_holes[slot] = of(mode).map(|n| self.chara.scene.world_of(n).w_axis.truncate());
         }
         if let Some(by) = self.reach_at {
             self.reach_mouth(by, motion_on);
@@ -833,10 +948,11 @@ impl Actor {
         // A lick puts the tongue out, as the game's licking faces do; a
         // tongue put out stays out, licking the shaft; any other mouth
         // holds it.
+        let rig = self.chara.face.as_ref()?;
         if self.licking {
-            face.mouth = rk_chara::face::TONGUE_OUT;
-        } else if face.mouth != rk_chara::face::TONGUE_OUT {
-            face.mouth = rk_chara::face::HOLDING_MOUTH;
+            face.mouth = rig.tongue_mouth();
+        } else if face.mouth != rig.tongue_mouth() {
+            face.mouth = rig.holding_mouth();
         }
         face.mouth_open = 1.0;
         Some(face)
@@ -1066,6 +1182,28 @@ impl Actor {
             .any(|(&b, was)| scene.nodes[b].local.rot.angle_between(*was) > 1e-4)
     }
 
+    /// Moves the hair and the accessories on by `dt` seconds under the head
+    /// as it is now, over the edits by hand. The rest stays as it hangs.
+    fn swing_hair(&mut self, dt: f32) {
+        use rk_chara::physics::Belongs;
+        let scene = &self.chara.scene;
+        let hair = scene
+            .find(self.chara.top, "cf_J_FaceUp_ty")
+            .map(|h| scene.subtree(h))
+            .unwrap_or_default();
+        let edits: Vec<_> = self.edits.iter().filter(|(n, _)| hair.contains(n)).copied().collect();
+        self.chara.physics.freeze(scene, &[Belongs::Clothes, Belongs::Body]);
+        self.chara.physics.hold_cloth(true);
+        for &(n, _) in &edits {
+            self.chara.scene.nodes[n].local = self.rest[n];
+        }
+        self.chara.begin_physics();
+        rk_chara::pose::apply(&mut self.chara.scene, &edits);
+        self.chara.end_physics(&self.clothes, dt);
+        self.chara.physics.hold_cloth(false);
+        self.chara.physics.freeze(&self.chara.scene, &[]);
+    }
+
     /// Brings the character in line with its object for one frame: the
     /// clothes states, the pose or animation, the place, and the physics.
     /// `game` reads an animation or a hand pattern that is not loaded
@@ -1093,6 +1231,8 @@ impl Actor {
             accessories,
             liquid,
             liquid_clothes,
+            sweat,
+            wetness,
             game_skirts,
             skirt_kinds,
             pose_layer,
@@ -1128,6 +1268,16 @@ impl Actor {
             self.mouth_pull = None;
             self.mouth_at = None;
             self.mouth_next = None;
+        }
+        let held = self.held_next.take();
+        let same = match (&held, &self.chara.held) {
+            (Some(a), Some(b)) => a.near(b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            again |= clock.now != Playback::Playing;
+            self.chara.held = held;
         }
         // A new aim, or none where there was one, poses the shaft again.
         if !AimJob::near(self.aim_job.as_ref(), self.aim_posed.as_ref()) {
@@ -1225,6 +1375,9 @@ impl Actor {
         }
         if states != self.clothes {
             self.chara.set_clothes(&states);
+            for (node, local) in self.chara.pushup.iter().flat_map(|p| p.placed()) {
+                self.rest[node] = local;
+            }
             self.clothes = states;
             again = true;
         }
@@ -1241,7 +1394,7 @@ impl Actor {
         // Advanced Skirt Physics goes by the outfit; a switch settles the
         // skirts again.
         let advanced = !game_skirts.contains(&self.recipe.outfit);
-        if self.chara.physics.set_advanced(advanced) {
+        if self.chara.set_advanced_skirts(advanced) {
             again = true;
         }
         // The kind of cloth too, guessed unless the scene chose one.
@@ -1256,6 +1409,10 @@ impl Actor {
             self.chara.set_siru(liquid, *liquid_clothes);
             self.liquid = (*liquid, *liquid_clothes);
         }
+        if (*sweat, *wetness) != self.wet {
+            self.chara.set_wet(*sweat, *wetness, self.id.0);
+            self.wet = (*sweat, *wetness);
+        }
 
         // The card that shows says what plays. The H animation options
         // pick the clips to blend, so a change to them reads the motion
@@ -1263,13 +1420,13 @@ impl Actor {
         // A card of keys alone has no clip: her bones as loaded, posed
         // by its keys.
         let pose = on_card.map(|s| &s.card.clip).filter(|c| !c.is_keyed());
-        let key = pose.map(|p| clip_key(p, self.paired_height));
+        let key = pose.map(|p| clip_key(p, self.heights));
         // The clips her cards play; the ones no card plays any more go.
         let cards = track.map_or(&[][..], |t| &t.cards);
         let wanted: Vec<(ClipKey, &crate::scene::ClipRef)> = cards
             .iter()
             .filter(|c| !c.off && !c.is_keyed())
-            .map(|c| (clip_key(&c.clip, self.paired_height), &c.clip))
+            .map(|c| (clip_key(&c.clip, self.heights), &c.clip))
             .collect();
         self.stash.retain(|s| wanted.iter().any(|(k, _)| *k == s.key));
         if key != self.pose {
@@ -1293,6 +1450,7 @@ impl Actor {
                 };
                 self.playing = kept.playing;
                 self.animation_problem = kept.problem;
+                self.take_up_props(pose, &object.name, log);
             }
             // Stiletto's flags go by the animation.
             let named = pose.as_ref().filter(|_| self.playing.is_some());
@@ -1311,6 +1469,7 @@ impl Actor {
             if let Some((key, clip)) = wanted.into_iter().find(|(k, _)| !known(k)) {
                 let read = self.read_clip(key, clip, game, &object.name, log);
                 self.stash.push(read);
+                self.take_up_props(clip, &object.name, log);
             }
         }
 
@@ -1330,6 +1489,9 @@ impl Actor {
             let p = self.playing.as_ref()?;
             Some((p.phase(at.card, at.seconds), p.pass()))
         });
+        let state = pose.map(|p| p.state.as_str());
+        let phase = point.map_or(0.0, |(phase, _)| phase);
+        self.chara.props.show(&mut self.chara.scene, state, phase);
         let baked = baked_at(track, on_card, time, point);
         // The keys of the card that shows, on its own clock, under the
         // scene's.
@@ -1418,15 +1580,19 @@ impl Actor {
             again |= clock.now != Playback::Playing;
         }
         // The eyes blink and shaking highlights take a new size on the real
-        // clock, whether the scene plays or not.
+        // clock. While they stand still the eyes are open.
+        let blinks = clock.eyes;
+        if blinks {
+            self.shaken = self.shake_since.elapsed().as_secs_f32();
+        }
         let shown = self.face_shown();
         if let Some(start_blinks) = self.chara.face.as_ref().map(|r| r.start.blink) {
-            let rate = if shown.map_or(start_blinks, |f| f.blink) {
+            let rate = if blinks && shown.map_or(start_blinks, |f| f.blink) {
                 self.blink.rate(self.awake.elapsed().as_secs_f32())
             } else {
                 1.0
             };
-            let shaking = shown.is_some_and(|f| f.shaking);
+            let shaking = blinks && shown.is_some_and(|f| f.shaking);
             let gaze = self.gaze_next;
             let voice = self.voice_next;
             if shaking || rate != self.blink_rate || gaze != self.gaze_shown || voice != self.voice_shown {
@@ -1434,14 +1600,7 @@ impl Actor {
                 self.gaze_shown = gaze;
                 self.voice_shown = voice;
                 if let Some(rig) = &self.chara.face {
-                    rig.show_speaking(
-                        &mut self.chara.scene,
-                        shown.as_ref(),
-                        self.shake_since.elapsed().as_secs_f32(),
-                        rate,
-                        gaze,
-                        voice,
-                    );
+                    rig.show_speaking(&mut self.chara.scene, shown.as_ref(), self.shaken, rate, gaze, voice);
                 }
             }
         }
@@ -1486,7 +1645,7 @@ impl Actor {
                     Some(s) if s.card.baked_on().is_some() => return None,
                     Some(s) => {
                         let p = self.playing_of(s.card)?;
-                        Some((clip_key(&s.card.clip, self.paired_height), p.phase(s.card, s.seconds)))
+                        Some((clip_key(&s.card.clip, self.heights), p.phase(s.card, s.seconds)))
                     }
                     None => None,
                 };
@@ -1494,17 +1653,40 @@ impl Actor {
             });
         let blend_moved = self.blending != self.blended;
         self.blended = self.blending.clone();
-        let running = clock.now == Playback::Playing;
+        // While the scene stands and some of its physics goes on, a
+        // character moves as in a playing one, once she has settled where
+        // she was put.
+        let idle = clock.now != Playback::Playing
+            && clock.physics.contains(&true)
+            && *simulate
+            && self.physics_at.is_some()
+            && self.cloth_owed == 0;
+        if idle && (again || phase != self.phase || blend_moved) {
+            self.back_to_rest();
+            self.chara.refresh_heels(&states);
+            self.pose_owed = rk_chara::physics::SETTLE_FRAMES;
+        }
+        // The kinds that stand still settle on a new pose with the others
+        // first, and then stay as they hang.
+        let frozen: Vec<_> = rk_chara::physics::Belongs::ALL
+            .into_iter()
+            .zip(clock.physics)
+            .filter(|(_, on)| idle && self.pose_owed == 0 && !on)
+            .map(|(belongs, _)| belongs)
+            .collect();
+        self.chara.physics.freeze(&self.chara.scene, &frozen);
+        self.pose_owed = if idle { self.pose_owed.saturating_sub(1) } else { 0 };
+        let running = clock.now == Playback::Playing || idle;
         if running {
             // A frame as the game runs it: the physics puts its bones
             // back, the animation writes, the physics simulates.
             let moved = self.place(world, true);
             if *simulate {
-                self.chara.physics.begin_frame(&mut self.chara.scene);
+                self.chara.begin_physics();
             }
             self.pose_frame(phase, &states, clock.dt);
             if *simulate {
-                self.chara.physics.end_frame(&mut self.chara.scene, clock.dt);
+                self.chara.end_physics(&states, clock.dt);
             }
             self.phase = phase;
             self.cloth_owed = 0;
@@ -1541,6 +1723,9 @@ impl Actor {
         // Advanced Skirt Physics moves into the new pose from this one.
         let mut from: Vec<Trs> = self.chara.scene.nodes.iter().map(|n| n.local).collect();
         self.back_to_rest();
+        if *simulate {
+            self.chara.release_strands();
+        }
         self.place(world, false);
         let top = self.chara.top;
         from[top] = self.chara.scene.nodes[top].local;
@@ -1583,6 +1768,9 @@ impl Actor {
                 );
             }
         }
+        if *simulate {
+            self.chara.settle_strands(&states);
+        }
         self.cloth_owed = if lazy { rk_chara::physics::SETTLE_FRAMES } else { 0 };
         self.settle_cloth(CLOTH_FRAMES);
         self.phase = phase;
@@ -1600,7 +1788,7 @@ impl Actor {
     ) -> Stashed {
         match game(Load::Animation(clip)) {
             Ok(motion) => {
-                let bound = motion.bind(&motion::Skeleton::of(&self.chara.scene, self.chara.animator));
+                let bound = motion.bind(&motion::Skeleton::of_any(&self.chara.scene, self.chara.animator));
                 Stashed {
                     key,
                     playing: Some(Playing { motion, bound }),
@@ -1619,10 +1807,26 @@ impl Actor {
         }
     }
 
+    /// Loads what an animation of AiComi's has the character hold.
+    fn take_up_props(&mut self, clip: &crate::scene::ClipRef, name: &str, log: &mut Log) {
+        if !clip.bundle.starts_with(rk_chara::aicomi::animations::PREFIX) {
+            return;
+        }
+        let chara = &mut self.chara;
+        if let Err(e) = chara
+            .props
+            .take_up(&mut chara.scene, chara.top, &clip.state, &chara.parameters)
+        {
+            log.warn(format!("{name}: {e:#}"));
+        }
+        let new = &chara.scene.nodes[self.rest.len()..];
+        self.rest.extend(new.iter().map(|n| n.local));
+    }
+
     /// The clip read for a card, when it is: the one that shows or one
     /// kept for another card.
     fn playing_of(&self, card: &crate::sequence::Card) -> Option<&Playing> {
-        let key = clip_key(&card.clip, self.paired_height);
+        let key = clip_key(&card.clip, self.heights);
         if self.pose.as_ref() == Some(&key) {
             return self.playing.as_ref();
         }
@@ -1789,7 +1993,7 @@ impl BodyAim {
             options,
             front: points.front.try_into().ok()?,
             back: points.back.try_into().ok()?,
-            up: world[*names.get(mode.entry_bone())?]
+            up: world[mode.entry(|n| names.get(n).copied())?]
                 .y_axis
                 .truncate()
                 .normalize_or_zero(),
@@ -1909,7 +2113,7 @@ impl Live {
                     .filter(|(i, _)| *i != at)
                     .filter_map(|(_, a)| {
                         let names = bp::bones_by_name(&a.chara.scene, a.chara.top);
-                        let bone = *names.get(mode.entry_bone())?;
+                        let bone = mode.entry(|n| names.get(n).copied())?;
                         Some((a.id, a.chara.scene.world_of(bone).w_axis.truncate()))
                     });
                 bp::nearest(tip, shaft.base_length, candidates)?
@@ -1990,16 +2194,14 @@ impl Live {
             None if actor.playing.is_some() => bp::Mode::ALL.to_vec(),
             None => return None,
         };
-        let parent = |id: ObjectId| scene.get(id).and_then(|o| o.parent);
-        let snapped = |a: ObjectId, b: ObjectId| parent(a) == Some(b) || parent(b) == Some(a);
         let mut places = Vec::new();
         for (i, other) in self.actors.iter().enumerate() {
-            if i == at || (wanted.is_none() && !snapped(actor.id, other.id)) {
+            if i == at || (wanted.is_none() && !scene.bound(actor.id, other.id)) {
                 continue;
             }
             let names = bp::bones_by_name(&other.chara.scene, other.chara.top);
             for &mode in &modes {
-                if let Some(&bone) = names.get(mode.entry_bone()) {
+                if let Some(bone) = mode.entry(|n| names.get(n).copied()) {
                     places.push((other.id, mode, other.chara.scene.world_of(bone).w_axis.truncate()));
                 }
             }
@@ -2102,7 +2304,21 @@ impl Live {
             actor.look_at = camera;
             // A frame that did not pose the character turns the head here,
             // from the pose it holds; the eyes then look from the head.
-            let necking = !std::mem::take(&mut actor.neck_done) && actor.turn_neck(dt, false);
+            let posed = std::mem::take(&mut actor.neck_done);
+            let necking = !posed && actor.turn_neck(dt, false);
+            let simulates = scene
+                .get(actor.id)
+                .is_some_and(|o| matches!(o.content, Content::Character { simulate: true, .. }));
+            if necking && simulates {
+                actor.hair_owed = rk_chara::physics::SETTLE_FRAMES;
+            } else if posed || !simulates {
+                actor.hair_owed = 0;
+            }
+            let swings = actor.hair_owed > 0;
+            if swings {
+                actor.hair_owed -= 1;
+                actor.swing_hair(dt);
+            }
             let pattern = actor
                 .layer
                 .as_ref()
@@ -2133,7 +2349,7 @@ impl Live {
             let moved = actor.gaze_next.is_none_or(|(h, v)| {
                 (h[0] - rates.0[0]).abs() + (h[1] - rates.0[1]).abs() + (v - rates.1).abs() > 1e-4
             });
-            actor.gazing = moved || necking;
+            actor.gazing = moved || necking || swings;
             if moved {
                 actor.gaze_next = Some(rates);
             }
@@ -2155,7 +2371,7 @@ impl Live {
             let feet = read.unwrap_or_default();
             if !feet.is_empty() && self.h_library.is_none() {
                 if let Ok(game) = games.get(mods) {
-                    self.h_library = Some(std::sync::Arc::new(rk_chara::animations::Library::read(game)));
+                    self.h_library = Some(std::sync::Arc::new(rk_chara::animations::Library::of_koikatsu(game)));
                 }
             }
             self.foot_jobs = Some(std::sync::Arc::new(feet));
@@ -2173,79 +2389,178 @@ impl Live {
         }
     }
 
-    /// The heights H pairs play at: a character playing the male's half of
-    /// an H position plays it at the height of the one playing the female's
-    /// half of the same position, as `HActionBase` sets the male's `height`
-    /// to the female's body. CharaStudio leaves each at its own, so the two
-    /// halves of a pair of different heights miss each other.
-    fn pair_heights(&mut self, scene: &Scene, time: f32, project: &Project, games: &mut Games, mods: &Path) {
-        let halves: Vec<Option<(bool, String)>> = (0..self.actors.len())
-            .map(|i| match scene.sequence.shown_at(self.actors[i].id, time) {
-                Some(shown) => self.h_half_of(project, &shown.card.clip, games, mods),
-                None => None,
+    /// The heights those in an H position play at, however many they are:
+    /// a male at the height of the female his part goes by, as
+    /// `HActionBase` sets it and AiComi's lists say which, and two females
+    /// together each with the other's height as well. CharaStudio leaves
+    /// each at its own, so those of different heights miss each other.
+    fn pair_heights(
+        &mut self,
+        scene: &Scene,
+        time: f32,
+        project: &Project,
+        games: &mut Games,
+        mods: &Path,
+    ) -> Vec<Option<Arc<rk_chara::dan_look::Pairing>>> {
+        let parts: Vec<_> = (0..self.actors.len())
+            .map(|i| {
+                let shown = scene.sequence.shown_at(self.actors[i].id, time)?;
+                self.h_part_of(project, &shown.card.clip, games, mods)
             })
             .collect();
+        let tall: Vec<f32> = self.actors.iter().map(|a| a.chara.parameters.height).collect();
+        let bound = |a: usize, b: usize| scene.bound(self.actors[a].id, self.actors[b].id);
+        let heights = heights_together(&parts, &tall, bound);
+        for (actor, heights) in self.actors.iter_mut().zip(heights) {
+            actor.heights = heights;
+        }
+        parts
+    }
+
+    /// What everyone's hands and feet hold on to in the coming frame: spots
+    /// on themselves, and on whoever is in the same position at the same
+    /// place, wherever that body has them.
+    fn hold_on(
+        &mut self,
+        scene: &Scene,
+        time: f32,
+        parts: &[Option<Arc<rk_chara::dan_look::Pairing>>],
+        project: &Project,
+        games: &mut Games,
+        mods: &Path,
+    ) {
+        let worlds: Vec<Mat4> = self.actors.iter().map(|a| scene.world_by(a.id, &self.poses)).collect();
         for i in 0..self.actors.len() {
-            let paired = match &halves[i] {
-                Some((false, position)) => halves
-                    .iter()
-                    .position(|h| h.as_ref().is_some_and(|(female, p)| *female && p == position))
-                    .map(|j| self.actors[j].chara.parameters.height),
-                _ => None,
+            let id = self.actors[i].id;
+            let Some(shown) = scene.sequence.shown_at(id, time) else {
+                continue;
             };
-            self.actors[i].paired_height = paired;
+            let Some(ties) = self.ties_of(project, &shown.card.clip, parts[i].as_deref(), games, mods) else {
+                continue;
+            };
+            let bound = |j: usize| scene.bound(id, self.actors[j].id);
+            let others: Vec<Option<usize>> = parts[i].as_ref().map_or_else(Vec::new, |part| {
+                let here = |j: usize| together(worlds[i], worlds[j], bound(j));
+                part.others
+                    .iter()
+                    .map(|wanted| who_plays(parts, i, wanted, bound, here))
+                    .collect()
+            });
+            let mut held = rk_chara::ties::Held {
+                sliders: others
+                    .iter()
+                    .map(|o| o.map_or_else(Vec::new, |j| self.actors[j].chara.sliders.clone()))
+                    .collect(),
+                weight: 1.0,
+                ..Default::default()
+            };
+            for (n, other) in others.iter().enumerate() {
+                let limbs: Vec<usize> = (0..rk_chara::ties::LIMBS)
+                    .filter(|&l| ties.holds[l].who == n + 1 && !ties.holds[l].spot.is_empty())
+                    .collect();
+                let Some(j) = other.filter(|_| !limbs.is_empty()) else {
+                    continue;
+                };
+                let Some(at) = scene.sequence.shown_at(self.actors[j].id, time) else {
+                    continue;
+                };
+                let names: Vec<&str> = limbs.iter().map(|&l| ties.holds[l].spot.as_str()).collect();
+                if let Some((spots, foreign)) = self.actors[j].spots(&names, worlds[j], &at) {
+                    held.mixed |= foreign;
+                    for (l, spot) in limbs.into_iter().zip(spots) {
+                        held.spots[l] = spot;
+                    }
+                }
+            }
+            held.ties = ties;
+            let own = self.actors[i].playing_of(shown.card);
+            held.mixed |= own.is_some_and(|p| p.bound.needs_helpers());
+            self.actors[i].held_next = Some(held);
         }
     }
 
-    /// Whether an animation is the female's half of an H position, and the
-    /// position by its category's name: named in CharaStudio's list for one
-    /// played from the game, or in its file.
-    fn h_half_of(
+    /// What a part of a position holds on to: from its file, or from the
+    /// games' tables for one played from what is installed and for a file
+    /// that does not say.
+    fn ties_of(
+        &mut self,
+        project: &Project,
+        a: &crate::scene::ClipRef,
+        part: Option<&rk_chara::dan_look::Pairing>,
+        games: &mut Games,
+        mods: &Path,
+    ) -> Option<Arc<rk_chara::ties::Ties>> {
+        let file = own_file(project, a);
+        if file.is_none() && a.override_controller.is_empty() {
+            return None;
+        }
+        let key = file.clone().unwrap_or_else(|| {
+            Path::new(&a.bundle)
+                .join(&a.controller)
+                .join(&a.override_controller)
+                .join(&a.state)
+        });
+        if let Some(known) = self.h_ties.get(&key) {
+            return known.clone();
+        }
+        let stored = file
+            .as_ref()
+            .and_then(|f| rk_chara::animation_file::Stored::read(f).ok());
+        let said = stored.as_ref().and_then(|s| s.ties.clone());
+        let found = if said.is_some() || (file.is_some() && stored.as_ref().is_none_or(|s| !s.meta.h)) {
+            said
+        } else {
+            let position = self.h_position_of(project, a);
+            let bundle = stored.map_or_else(|| a.bundle.clone(), |s| s.meta.bundle);
+            position.and_then(|(controller, state)| {
+                let game = games.get(mods).ok()?;
+                let others = part.map_or(&[][..], |p| &p.others);
+                let found = self.h_tables.of(game, &bundle, &controller, &state, others);
+                found.map(Arc::new)
+            })
+        };
+        self.h_ties.insert(key, found.clone());
+        found
+    }
+
+    /// The part of an H position an animation is and who else is in it:
+    /// from its file, or from the games' lists for one played from what is
+    /// installed and for a file that does not say.
+    fn h_part_of(
         &mut self,
         project: &Project,
         a: &crate::scene::ClipRef,
         games: &mut Games,
         mods: &Path,
-    ) -> Option<(bool, String)> {
+    ) -> Option<std::sync::Arc<rk_chara::dan_look::Pairing>> {
         let file = own_file(project, a);
-        if let Some(known) = file.as_ref().and_then(|f| self.h_halves.get(f)) {
-            return known.clone();
-        }
         if file.is_none() && a.override_controller.is_empty() {
             return None;
         }
-        if self.h_library.is_none() {
+        let key = file
+            .clone()
+            .unwrap_or_else(|| Path::new(&a.bundle).join(&a.controller).join(&a.override_controller));
+        if let Some(known) = self.h_parts.get(&key) {
+            return known.clone();
+        }
+        let meta = file.as_ref().and_then(|f| rk_chara::animation_file::read_meta(f).ok());
+        let said = meta.as_ref().and_then(|m| m.pairing());
+        let found = if said.is_some() || meta.as_ref().is_some_and(|m| !m.h) || (file.is_some() && meta.is_none()) {
+            said
+        } else {
             let game = games.get(mods).ok()?;
-            self.h_library = Some(std::sync::Arc::new(rk_chara::animations::Library::read(game)));
-        }
-        let library = self.h_library.clone()?;
-        let half = |group: &str, category: &str| {
-            let category = category.rsplit(": ").next().unwrap_or(category).to_owned();
-            (rk_chara::animations::is_female_group(group), category)
+            if self.h_library.is_none() {
+                self.h_library = Some(std::sync::Arc::new(rk_chara::animations::Library::of_koikatsu(game)));
+            }
+            let casts = self
+                .casts
+                .get_or_insert_with(|| std::sync::Arc::new(rk_chara::dan_look::Halves::read_all(game)))
+                .clone();
+            self.h_position_of(project, a)
+                .and_then(|(controller, _)| casts.pairing(&controller))
         };
-        let found = match &file {
-            Some(f) => rk_chara::animation_file::read_meta(f)
-                .ok()
-                .filter(|m| m.h)
-                .map(|m| match m.pairing() {
-                    // A file that names its half says whose it is.
-                    Some(p) => (p.female, half(&m.group, &m.category).1),
-                    None => half(&m.group, &m.category),
-                }),
-            None => library
-                .entries
-                .iter()
-                .find(|e| e.h && e.override_controller == a.override_controller && e.state == a.state)
-                .map(|e| {
-                    half(
-                        &library.group_name(e.group),
-                        &library.category_name(e.group, e.category),
-                    )
-                }),
-        };
-        if let Some(f) = file {
-            self.h_halves.insert(f, found.clone());
-        }
+        let found = found.map(std::sync::Arc::new);
+        self.h_parts.insert(key, found.clone());
         found
     }
 
@@ -2328,13 +2643,12 @@ impl Live {
             }
             let now = actor.layer.as_ref().and_then(|l| l.face);
             let base = now.unwrap_or(rig.start);
-            let (eyebrows, mouths) = rig.counts();
-            let patterns: Vec<i32> = match face_set {
-                Pictures::Eyebrows => (0..eyebrows as i32).collect(),
-                Pictures::Eyes => rig.eye_choices(),
-                _ => (0..mouths as i32).collect(),
+            let kind = match face_set {
+                Pictures::Eyebrows => Kind::Eyebrows,
+                Pictures::Eyes => Kind::Eyes,
+                _ => Kind::Mouth,
             };
-            for pattern in patterns {
+            for pattern in rig.choices(kind) {
                 let mut face = base;
                 match face_set {
                     Pictures::Eyebrows => face.eyebrows = pattern,
@@ -2486,6 +2800,10 @@ pub struct Built {
     pub outfits: usize,
     /// The names More Outfits gives the outfits, by outfit number.
     pub outfit_names: std::collections::BTreeMap<usize, String>,
+    /// Each outfit has shoes for indoors and others for outdoors.
+    pub two_pairs: bool,
+    /// It wears a skirt Advanced Skirt Physics can move.
+    pub skirt: bool,
     pub warnings: usize,
     /// What the worn clothes say about their states.
     pub worn: cs::Worn,
@@ -2499,6 +2817,8 @@ pub struct Built {
     /// The body carries the mask liquid levels are read against. The
     /// game's male body does not, so nothing of them shows on it.
     pub liquid_mask: bool,
+    /// The skin effects' pictures can be laid on the skin.
+    pub skin_effects: bool,
     /// BetterPenetration's settings from the card, when the body has a
     /// shaft.
     pub better_penetration: Option<rk_chara::better_penetration::Settings>,
@@ -2520,17 +2840,27 @@ pub struct Live {
     /// CharaStudio's list, which tells the position an animation file was
     /// taken from; the position of each file, once found.
     dan_aims: Option<std::sync::Arc<rk_chara::dan_look::Aims>>,
+    /// `dan_aims` has AiComi's as well.
+    aicomi_aims: bool,
     /// The main game BetterPenetration's settings for her body, from its
     /// config in the game folder, read with the H positions.
     body_options: rk_chara::body_collision::BodyOptions,
     h_library: Option<std::sync::Arc<rk_chara::animations::Library>>,
+    whole_library: Option<std::sync::Arc<rk_chara::animations::Library>>,
     /// The halves of the positions AnimationLoader takes her shoes off
     /// for, read once a card plays.
     foot_jobs: Option<std::sync::Arc<rk_chara::foot_job::FootJobs>>,
     h_positions: std::collections::HashMap<std::path::PathBuf, Option<(String, String)>>,
-    /// The half and the position of each animation file an H pair plays,
-    /// once found.
-    h_halves: std::collections::HashMap<std::path::PathBuf, Option<(bool, String)>>,
+    /// The part of an H position each animation that played is, once found.
+    h_parts: std::collections::HashMap<std::path::PathBuf, Option<std::sync::Arc<rk_chara::dan_look::Pairing>>>,
+    /// Who takes part in each position the games' lists have, read for the
+    /// first animation that does not say it itself.
+    casts: Option<std::sync::Arc<rk_chara::dan_look::Halves>>,
+    /// What each animation asked for holds on to, by its file or by where
+    /// it is installed.
+    h_ties: std::collections::HashMap<std::path::PathBuf, Option<Arc<rk_chara::ties::Ties>>>,
+    /// The games' tables of it.
+    h_tables: rk_chara::ties::Lookup,
     /// The map as the characters' skirts rest on it, and what it was made
     /// from, so that it is made again only when the map moves.
     obstacles: Option<(ObstaclesKey, std::sync::Arc<rk_chara::physics::cloth::Obstacles>)>,
@@ -2546,6 +2876,10 @@ pub struct Live {
     pub show_builds: Show,
     /// Textures of new characters that still wait for the GPU.
     uploads_left: usize,
+    /// The look the characters are drawn in.
+    look: crate::scene::Look,
+    /// The scene has another look, whose shaders are not there yet.
+    relighting: bool,
     target: Option<Target>,
     pub cam: ViewCamera,
     /// An object is being dragged in the viewport: the camera stays where
@@ -2562,19 +2896,32 @@ pub struct Live {
     /// The scene's picture keeps its depth, which the grid is drawn
     /// behind.
     pub keep_depth: bool,
+    /// The seconds played since the stop, as last followed: what AiComi's
+    /// materials that move by themselves are at.
+    clock: f32,
     /// The map's moving objects play (the Play menu's Map objects).
     pub map_motion: bool,
+    /// How long the map's objects moved since the scene last played.
+    map_idle: f32,
+    /// Whether the eyes blinked in the last frame (`Clock::eyes`).
+    blinks: bool,
     /// The camera was framed on a character once.
     framed: bool,
     /// The first framing was looked at against the map's walls and
     /// furniture: it is turned to see past them once.
     pub view_checked: bool,
+    /// The way the camera faces before anything is framed.
+    first_orbit: Orbit,
     /// The colour tables of Studio's colour filters, once they were looked
     /// for in the game; empty when the game has none.
     filters: Option<Filters>,
     /// The job reading `filters`, apart from any character: a scene of a
     /// map alone takes its colour filter too.
     reading_luts: Option<Handle<Filters>>,
+    /// The colour table of AiComi's maps, once an ARP scene looked for it;
+    /// `None` inside when AiComi's content is not here.
+    ac_table: Option<Option<Arc<Image>>>,
+    reading_ac_table: Option<Handle<Option<Arc<Image>>>>,
     /// Where the bones are that objects are attached to, as of the last
     /// frame followed.
     poses: Poses,
@@ -2612,6 +2959,12 @@ impl Live {
         !self.pending.is_empty() || self.map.pending.is_some()
     }
 
+    /// Whether something is still to come before the picture shows all of
+    /// the scene: it builds, or goes to the graphics card.
+    pub fn arriving(&self) -> bool {
+        self.building() || self.actors.iter().any(|a| !a.warm)
+    }
+
     /// Another renderer on the same device with a scene of its own, for a
     /// preview beside the viewport. It waits for its builds.
     pub fn sibling(&self) -> Result<Live> {
@@ -2627,11 +2980,16 @@ impl Live {
         Ok(Live {
             aims: Vec::new(),
             dan_aims: None,
+            aicomi_aims: false,
             body_options: Default::default(),
             h_library: None,
+            whole_library: None,
             foot_jobs: None,
             h_positions: Default::default(),
-            h_halves: Default::default(),
+            h_parts: Default::default(),
+            h_ties: Default::default(),
+            h_tables: Default::default(),
+            casts: None,
             smooth_edges: true,
             renderer,
             render_state: render_state.clone(),
@@ -2642,19 +3000,27 @@ impl Live {
             patient: false,
             show_builds: Show::Notice,
             uploads_left: 0,
+            look: Default::default(),
+            relighting: false,
             target: None,
             cam: ViewCamera::new(Orbit::from_camera(&empty), None),
+            first_orbit: Orbit::from_camera(&empty),
             hold_camera: false,
             outline: None,
             gizmo: GizmoPass::new(&render_state.device),
             grid: GridPass::new(&render_state.device),
             ghost_layer: None,
             keep_depth: false,
+            clock: 0.0,
             map_motion: true,
+            map_idle: 0.0,
+            blinks: false,
             framed: false,
             view_checked: true,
             filters: None,
             reading_luts: None,
+            ac_table: None,
+            reading_ac_table: None,
             poses: Poses::default(),
             map: MapState::default(),
         })
@@ -2941,10 +3307,10 @@ impl Live {
         if nodes.is_empty() {
             return None;
         }
-        let (shows_key, paired_height) = (actor.pose.clone(), actor.paired_height);
+        let (shows_key, heights) = (actor.pose.clone(), actor.heights);
         let (shows, stash) = (actor.playing.as_ref(), &actor.stash);
         let of = |card: &crate::sequence::Card| {
-            let key = clip_key(&card.clip, paired_height);
+            let key = clip_key(&card.clip, heights);
             if shows_key.as_ref() == Some(&key) {
                 return shows;
             }
@@ -2990,7 +3356,7 @@ impl Live {
     /// the clip is not read yet.
     pub fn bake_card(&mut self, id: ObjectId, card: &crate::sequence::Card, fps: f32) -> Option<rk_chara::keys::Keys> {
         let actor = self.actors.iter_mut().find(|a| a.id == id)?;
-        let key = clip_key(&card.clip, actor.paired_height);
+        let key = clip_key(&card.clip, actor.heights);
         let playing = if actor.pose.as_ref() == Some(&key) {
             actor.playing.as_ref()
         } else {
@@ -3183,10 +3549,10 @@ impl Live {
         let mut written: Vec<usize> = clips.flat_map(|p| p.bound.nodes()).collect();
         written.extend(actor.edits.iter().map(|&(n, _)| n));
         // The clip of the card that shows at each time, where it is read.
-        let (shows_key, paired_height) = (actor.pose.clone(), actor.paired_height);
+        let (shows_key, heights) = (actor.pose.clone(), actor.heights);
         let (shows, stash) = (actor.playing.as_ref(), &actor.stash);
         let playing_of = |card: &crate::sequence::Card| {
-            let key = clip_key(&card.clip, paired_height);
+            let key = clip_key(&card.clip, heights);
             if shows_key.as_ref() == Some(&key) {
                 return shows;
             }
@@ -3308,6 +3674,8 @@ impl Live {
             outfit: a.recipe.outfit.min(a.outfits.saturating_sub(1)),
             accessories: a.chara.accessories.clone(),
             outfits: a.outfits,
+            two_pairs: a.two_pairs,
+            skirt: a.chara.physics.has_skirt(),
             outfit_names: a.outfit_names.clone(),
             warnings: a.chara.warnings.len(),
             worn: a.chara.clothes.worn.clone(),
@@ -3315,6 +3683,7 @@ impl Live {
             animation_problem: a.animation_problem.clone(),
             parameters: a.chara.parameters,
             liquid_mask: a.chara.liquid_mask(),
+            skin_effects: a.chara.takes_skin_effects(),
             better_penetration: a.chara.shaft.as_ref().map(|_| a.chara.better_penetration),
             belly: rk_chara::better_penetration::has_belly(&a.chara.physics, &a.chara.scene),
             pull_bones: rk_chara::better_penetration::has_pull_bones(&a.chara.scene, a.chara.top),
@@ -3350,10 +3719,32 @@ impl Live {
         Some(scene.world_of(node).w_axis.truncate())
     }
 
+    /// Where a bone the games' tables of sounds name is, which call the
+    /// male's by Koikatsu's names.
+    pub fn sound_position(&self, id: ObjectId, bone: &str) -> Option<Vec3> {
+        self.bone_position(id, Some(bone)).or_else(|| {
+            let other = bone.replacen("cm_J_", "cf_j_", 1);
+            self.bone_position(id, Some(&other))
+        })
+    }
+
+    /// Whether a character has a pair of shorts on, not pulled down.
+    pub fn wears_shorts(&self, id: ObjectId) -> bool {
+        let actor = self.actors.iter().find(|a| a.id == id);
+        actor.is_some_and(|a| a.chara.clothes.kinds().is_kind(cs::SHORTS) && a.clothes[cs::SHORTS] == cs::ON)
+    }
+
     /// CharaStudio's list, which the H halves of older files are found in,
     /// read once.
     pub fn h_library(&mut self, game: &rk_vfs::Game) -> std::sync::Arc<rk_chara::animations::Library> {
         self.h_library
+            .get_or_insert_with(|| std::sync::Arc::new(rk_chara::animations::Library::of_koikatsu(game)))
+            .clone()
+    }
+
+    /// Everything installed, AiComi's animations too, read once.
+    pub fn whole_library(&mut self, game: &rk_vfs::Game) -> std::sync::Arc<rk_chara::animations::Library> {
+        self.whole_library
             .get_or_insert_with(|| std::sync::Arc::new(rk_chara::animations::Library::read(game)))
             .clone()
     }
@@ -3396,6 +3787,8 @@ impl Live {
         clock: Clock,
         log: &mut Log,
     ) {
+        self.clock = clock.time;
+        self.blinks = clock.eyes;
         let wanted: Vec<(ObjectId, Recipe)> = scene
             .objects()
             .iter()
@@ -3569,10 +3962,11 @@ impl Live {
                 if let Ok(config) = rk_core::Config::load() {
                     self.body_options = rk_chara::body_collision::BodyOptions::of_game(&config.game_dir);
                 }
-                self.h_library = Some(std::sync::Arc::new(rk_chara::animations::Library::read(game)));
+                self.h_library = Some(std::sync::Arc::new(rk_chara::animations::Library::of_koikatsu(game)));
             }
         }
-        self.pair_heights(scene, clock.time, project, games, &mods);
+        let parts = self.pair_heights(scene, clock.time, project, games, &mods);
+        self.hold_on(scene, clock.time, &parts, project, games, &mods);
         self.shoes_off(scene, &clock, project, games, &mods);
         self.look(scene);
         for i in 0..self.actors.len() {
@@ -3583,6 +3977,15 @@ impl Live {
                 Some(shown) => self.h_position_of(project, &shown.card.clip),
                 None => None,
             };
+            // A position of AiComi's, whose tables open with the first one.
+            if let (Some((controller, _)), Some(aims)) = (&position, &mut self.dan_aims) {
+                if !self.aicomi_aims && !aims.knows(controller) {
+                    if let Ok(game) = games.get(&mods) {
+                        std::sync::Arc::make_mut(aims).add_aicomi(game);
+                    }
+                    self.aicomi_aims = true;
+                }
+            }
             self.actors[i].h_position = position;
         }
         let held = std::mem::take(&mut self.aims);
@@ -3722,7 +4125,7 @@ impl Live {
             // A map that came or changed has the skirts settle on it.
             actor.among_changed |= actor.chara.physics.set_obstacles(obstacles.clone());
             let Some(object) = scene.get(actor.id) else { continue };
-            let (body, paired_height) = (actor.chara.parameters, actor.paired_height);
+            let (body, heights) = (actor.chara.parameters, actor.heights);
             let mut read = |what: Load| -> Result<Motion> {
                 if let Load::Hand(side, pattern) = what {
                     let game = games.get(&mods)?;
@@ -3742,9 +4145,8 @@ impl Live {
                     anyhow::bail!("the character has no animation");
                 };
                 let mut parameters = body.with_options(animation.options);
-                if let Some(height) = paired_height {
-                    parameters.height = height;
-                }
+                parameters.height = heights.own.unwrap_or(parameters.height);
+                parameters.other = heights.other;
                 // The project's own file first; what is installed plays
                 // an animation the project never copied.
                 if let Some(file) = own_file(project, animation) {
@@ -3978,10 +4380,19 @@ impl Live {
         self.make_pictures();
         self.follow_map(scene, project, jobs, log);
         self.follow_color_filters(project, games, jobs);
+        self.follow_ac_table(scene, jobs);
         self.follow_map_filters(project, games, jobs);
         self.send_doors(scene, &clock);
         // Map objects that do not move stand at their first frame.
-        self.pose_map(if self.map_motion { clock.time } else { 0.0 });
+        // While the scene stands they go on from there on a time of their
+        // own, if they are to.
+        self.map_idle = match clock.now {
+            Playback::Playing => 0.0,
+            _ if clock.map => self.map_idle + clock.dt,
+            _ => self.map_idle,
+        };
+        let time = if self.map_motion { clock.time } else { 0.0 };
+        self.pose_map(time + self.map_idle);
         self.place_pieces(scene);
     }
 
@@ -4007,6 +4418,32 @@ impl Live {
         if let Some(result) = done {
             self.reading_luts = None;
             self.filters = Some(result.unwrap_or_default());
+        }
+    }
+
+    /// Reads the colour table of AiComi's maps the first time a map is
+    /// shown with a tone curve on it or on somebody there.
+    fn follow_ac_table(&mut self, scene: &Scene, jobs: &mut Jobs) {
+        let curve = |a: &Actor| a.chara.finish == Finish::ToneCurve;
+        let wanted = scene.look.pipeline().finish() == Finish::ToneCurve || self.actors.iter().any(curve);
+        if self.ac_table.is_some() || !wanted || !self.map.shown {
+            return;
+        }
+        let handle = self.reading_ac_table.get_or_insert_with(|| {
+            jobs.start("Reading AiComi's colours", Show::Quiet, false, |_| {
+                Ok(rk_chara::aicomi::shared()
+                    .ok()
+                    .and_then(|install| install.color_table()))
+            })
+        });
+        let done = if self.patient {
+            Some(handle.wait())
+        } else {
+            handle.try_take()
+        };
+        if let Some(result) = done {
+            self.reading_ac_table = None;
+            self.ac_table = Some(result.unwrap_or_default());
         }
     }
 
@@ -4243,6 +4680,7 @@ impl Live {
         MapLook {
             filter,
             shafts: Some((look.shaft_color, caster)),
+            ..Default::default()
         }
     }
 
@@ -4394,6 +4832,31 @@ impl Live {
         self.cam.rehome(Orbit::from_camera(camera), None);
         self.cam.release();
         self.cam.glide_time = glide;
+        self.framed = true;
+        self.view_checked = true;
+    }
+
+    /// Frames the scene's first character as a scene that is just opened
+    /// does, at once, or as soon as one is built.
+    pub fn frame_first(&mut self, scene: &Scene) {
+        let actor = |id| self.actors.iter().find(|a| a.id == id);
+        let subject = scene.objects().iter().find_map(|o| actor(o.id)).map(|a| a.subject());
+        let mut home = self.first_orbit;
+        if let Some(subject) = subject {
+            home.target = subject.center;
+            home.distance = subject.distance;
+        }
+        let glide = std::mem::replace(&mut self.cam.glide_time, 0.0);
+        self.cam.rehome(home, subject);
+        self.cam.glide_time = glide;
+        self.framed = subject.is_some();
+        self.view_checked = false;
+    }
+
+    /// Gives the view back a camera it had, with its focus and its way
+    /// home.
+    pub fn restore_camera(&mut self, camera: crate::camera::ViewCamera) {
+        self.cam = camera;
         self.framed = true;
         self.view_checked = true;
     }
@@ -4633,14 +5096,14 @@ impl Live {
     }
 
     /// Whether a character's cloth still settles while the scene stands,
-    /// or her eyes' highlights shake, so that frames keep being drawn.
+    /// or her eyes' highlights shake, or one is still on its way to the
+    /// GPU, so that frames keep being drawn.
     pub fn settling(&self) -> bool {
-        self.actors.iter().any(|a| {
-            a.cloth_owed > 0
-                || a.blink.busy()
-                || a.gazing
-                || a.layer.as_ref().and_then(|l| l.face).is_some_and(|f| f.shaking)
-        })
+        let moving = |a: &Actor| {
+            let shaking = || a.layer.as_ref().and_then(|l| l.face).is_some_and(|f| f.shaking);
+            !a.warm || a.cloth_owed > 0 || a.gazing || self.blinks && (a.blink.busy() || shaking())
+        };
+        self.relighting || self.actors.iter().any(moving)
     }
 
     /// How far a character's voice opens her mouth this frame: none
@@ -4661,6 +5124,9 @@ impl Live {
     /// Seconds until the next blink starts, for the view to wake then
     /// when nothing else draws it.
     pub fn next_blink(&self) -> Option<f32> {
+        if !self.blinks {
+            return None;
+        }
         self.actors
             .iter()
             .filter(|a| a.chara.face.is_some())
@@ -4692,45 +5158,34 @@ impl Live {
     /// The half of a build that needs no GPU: the card, its bundles,
     /// meshes and textures. It runs on a job's thread.
     fn build(game: &rk_vfs::Game, id: ObjectId, recipe: &Recipe) -> Result<Actor> {
-        let load = |file: &Path| rk_card::Card::load(file).with_context(|| format!("loading {}", file.display()));
-        let mut card = load(&recipe.card)?;
-        if let Some(outfits) = &recipe.outfits_from {
-            card = rk_chara::body_only::body_only(&card, &load(outfits)?);
-        }
-        if !recipe.outfit_files.is_empty() {
-            let files = recipe
-                .outfit_files
-                .iter()
-                .map(|f| {
-                    rk_card::CoordinateFile::load(&f.file).with_context(|| format!("loading {}", f.file.display()))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let loads: Vec<rk_chara::coordinate_file::Load> = recipe
-                .outfit_files
-                .iter()
-                .zip(&files)
-                .map(|(f, file)| rk_chara::coordinate_file::Load {
-                    file,
-                    outfit: f.outfit,
-                    parts: f.parts(),
-                })
-                .collect();
-            rk_chara::coordinate_file::apply(&mut card, &loads, &mut |card, outfit, slot| {
-                rk_chara::coordinate_file::is_hair_accessory(game, card, outfit, slot)
-            });
-        }
-        let options = rk_chara::BuildOptions {
-            outfit: recipe.outfit.min(card.coordinates.len().saturating_sub(1)),
-            outdoor_shoes: recipe.outdoor_shoes,
-            // The cloth solver on the GPU moves the skirts: the CPU's
-            // nets shake and throw points about while a scene plays.
-            skirts_on_gpu: true,
-            ..Default::default()
-        };
-        let chara = rk_chara::build(game, &card, &options)?;
-        let fk =
-            rk_chara::bone_info::on_character(fk_table(game), &chara.scene, chara.animator, chara.top, card.sex() == 1);
+        let mut card =
+            rk_chara::import::Card::load(&recipe.card).with_context(|| format!("loading {}", recipe.card.display()))?;
+        let files: Vec<rk_chara::import::Wear> = recipe
+            .outfit_files
+            .iter()
+            .map(|f| rk_chara::import::Wear {
+                file: f.file.clone(),
+                outfit: f.outfit,
+                parts: f.parts(),
+            })
+            .collect();
+        let unfit = card.wear(game, recipe.outfits_from.as_deref(), &files)?;
+        let mut chara = card.build(
+            game,
+            &rk_chara::import::Options {
+                outfit: Some(recipe.outfit),
+                outdoor_shoes: recipe.outdoor_shoes,
+                // The cloth solver on the GPU moves the skirts: the CPU's
+                // nets shake and throw points about while a scene plays.
+                skirts_on_gpu: true,
+            },
+        )?;
+        chara.warnings.extend(unfit);
+        let (male, outfits, outfit_names) = (card.male(), card.outfits(), card.outfit_names());
+        let fk = rk_chara::bone_info::on_character(fk_table(game), &chara.scene, chara.animator, chara.top, !male);
         hand_lists(game);
+        chara.release_strands();
+        chara.settle_strands(&[rk_chara::clothes_state::ON; rk_chara::clothes_state::KINDS]);
         let rest = chara.scene.nodes.iter().map(|n| n.local).collect();
         let (min, max) = bounds(&chara.scene.pose());
         let home = Camera::frame(min, max, 16.0 / 9.0, 0.0);
@@ -4741,8 +5196,11 @@ impl Live {
                 .iter()
                 .any(|n| chara.scene.find(chara.top, n).is_some());
         let vagina = rk_chara::better_penetration::vagina_bones(&chara.physics, &chara.scene);
+        if let Some(gaze) = &mut chara.gaze {
+            gaze.seed(id.0 as u32);
+        }
         Ok(Actor {
-            male: card.sex() == 0,
+            male,
             mouth_held: false,
             mouth_held_next: false,
             licking: false,
@@ -4762,16 +5220,20 @@ impl Live {
             distance: (home.eye - home.target).length(),
             applied: None,
             physics_at: None,
+            held_next: None,
             cloth_owed: 0,
+            pose_owed: 0,
             among_changed: false,
-            outfits: card.coordinates.len(),
-            outfit_names: rk_chara::more_outfits::names(&card.ext, card.coordinates.len()),
+            outfits,
+            two_pairs: card.two_pairs(),
+            outfit_names,
             clothes: [cs::ON; cs::KINDS],
             accessories: Vec::new(),
             liquid: ([0; rk_chara::siru::PARTS], true),
+            wet: (0.0, 0.0),
             pose: None,
             stash: Vec::new(),
-            paired_height: None,
+            heights: Heights::default(),
             layer: None,
             baked: None,
             edits: Vec::new(),
@@ -4781,6 +5243,7 @@ impl Live {
             pictures: Default::default(),
             pictures_wanted: Vec::new(),
             shake_since: std::time::Instant::now(),
+            shaken: 0.0,
             blink: rk_chara::face::Blink::new(id.0 as u32),
             blink_rate: 1.0,
             awake: std::time::Instant::now(),
@@ -4792,6 +5255,7 @@ impl Live {
             gaze_clock: std::time::Instant::now(),
             look_at: Vec3::ZERO,
             neck_done: false,
+            hair_owed: 0,
             shaft_line: None,
             shaft_length: 1.0,
             last_end: None,
@@ -4833,12 +5297,21 @@ impl Live {
     /// picture, as in CharaStudio.
     fn environment(&self, scene: &Scene, background: [f64; 4]) -> Environment {
         let map = self.map.shown;
-        let mut effects = scene_effects(scene, self.filters.as_ref(), self.map_look(scene));
+        let look = MapLook {
+            shown: map,
+            ..self.map_look(scene)
+        };
+        let mut effects = scene_effects(scene, self.filters.as_ref(), look);
+        if let Some(b) = effects.beautify.as_mut().filter(|_| map) {
+            b.lut = self.ac_table.clone().flatten();
+        }
         effects.backdrop = (!map).then_some(background);
         let mut env = Environment {
+            pipeline: scene.look.pipeline(),
             ramp: self.actors.first().and_then(|a| a.chara.ramp.clone()),
             effects: Some(effects),
             camera_depth: self.keep_depth,
+            clock: self.clock,
             alpha_to_coverage: self.smooth_edges,
             ..Default::default()
         };
@@ -4871,6 +5344,57 @@ impl Live {
             }
         }
         env
+    }
+
+    pub fn gpu(&self) -> &egui_wgpu::RenderState {
+        &self.render_state
+    }
+
+    /// The picture `paint` drew last, as egui reads it.
+    pub fn shown(&self) -> Option<wgpu::TextureView> {
+        let target = self.target.as_ref()?;
+        Some(target.texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(wgpu::TextureFormat::Rgba8Unorm),
+            ..Default::default()
+        }))
+    }
+
+    /// Sends new characters to the GPU, their textures a few a frame and
+    /// their shaders on other threads. One is drawn from the frame all of it
+    /// is there. Changing the look takes other shaders: until they are
+    /// there, this gives the scene in the look it had before.
+    fn prepare(&mut self, scene: &Scene, background: [f64; 4]) -> Option<Scene> {
+        self.uploads_left = 0;
+        self.relighting = false;
+        let relit = scene.look != self.look;
+        if self.patient || !(relit || self.actors.iter().any(|a| !a.warm)) {
+            self.look = scene.look;
+            return None;
+        }
+        let env = self.environment(scene, background);
+        let mut budget = UPLOAD_BUDGET;
+        let mut here = Vec::new();
+        for (i, actor) in self.actors.iter().enumerate().filter(|(_, a)| relit || !a.warm) {
+            let draws = actor.chara.scene.pose();
+            let shaders = self.renderer.prepare(&draws, &env);
+            if actor.warm {
+                self.relighting |= shaders > 0;
+                continue;
+            }
+            let textures = self.renderer.warm(&draws, std::mem::take(&mut budget));
+            self.uploads_left += textures;
+            here.extend((textures + shaders == 0).then_some(i));
+        }
+        if self.relighting {
+            let mut held = scene.clone();
+            held.look = self.look;
+            return Some(held);
+        }
+        self.look = scene.look;
+        for i in here {
+            self.actors[i].warm = true;
+        }
+        None
     }
 
     /// Draws the scene's characters that show into a texture of `size`
@@ -4916,19 +5440,19 @@ impl Live {
             };
             self.target = Some(Target { texture, id, size });
         }
-        // A new character's textures go to the GPU a few a frame; it is
-        // drawn from the frame they are all there.
-        self.uploads_left = 0;
-        if let Some(actor) = self.actors.iter_mut().find(|a| !a.warm) {
-            let draws = actor.chara.scene.pose();
-            self.uploads_left = self.renderer.warm(&draws, UPLOAD_BUDGET);
-            actor.warm = self.uploads_left == 0;
-        }
+        let held = self.prepare(scene, background);
+        let scene = held.as_ref().unwrap_or(scene);
         let target = self.target.as_ref().expect("made above");
         let env = self.environment(scene, background);
         let mut env = env;
         let mut draws = Vec::new();
         let mut outlined = Vec::new();
+        let look = MapLook {
+            shown: self.map.shown,
+            ..self.map_look(scene)
+        };
+        let colors = own_colors(scene, self.filters.as_ref(), look, self.ac_table.clone().flatten());
+        let mut finishes: Vec<(Finish, Vec<usize>)> = Vec::new();
         // The character lights besides the main one, as handed over.
         let mut others: Vec<ObjectId> = Vec::new();
         // The lamps: the lights that are not character lights and light
@@ -4941,6 +5465,10 @@ impl Live {
             draws.extend(actor.chara.scene.pose());
             if self.outline.as_ref().is_some_and(|o| o.objects.contains(&actor.id)) {
                 outlined.extend(from..draws.len());
+            }
+            match finishes.iter_mut().find(|(finish, _)| *finish == actor.chara.finish) {
+                Some((_, theirs)) => theirs.extend(from..draws.len()),
+                None => finishes.push((actor.chara.finish, (from..draws.len()).collect())),
             }
             // The character light of the character's light group; none
             // leaves it to the ambient light.
@@ -4970,6 +5498,10 @@ impl Live {
             env.draw_lamps.resize(from, u32::MAX);
             env.draw_lamps.resize(draws.len(), mask);
         }
+        env.own_colors = finishes
+            .into_iter()
+            .filter_map(|(finish, draws)| colors(finish).map(|colors| rk_render::effects::OwnColors { draws, colors }))
+            .collect();
         // Selected map pieces and doors are outlined too: the map's objects
         // and the copies drawn for duplicates.
         let (map_objects, map_copies) = self
@@ -5057,7 +5589,7 @@ impl Live {
                     continue;
                 }
                 let positions = draw.positions();
-                let mesh = &draw.renderer.mesh;
+                let mesh = draw.mesh;
                 for sub in mesh.submeshes.iter().filter(|s| s.topology == 0) {
                     let first = sub.first_index as usize;
                     let Some(indices) = mesh.indices.get(first..first + sub.index_count as usize) else {
@@ -5104,20 +5636,29 @@ impl Live {
     /// selector. `None` when the scene shows no character: a picture of
     /// nothing says nothing.
     pub fn snapshot(&mut self, scene: &Scene, size: [u32; 2], background: [f64; 4]) -> Result<Option<Vec<u8>>> {
+        if !self.actors.iter().any(|a| scene.shown(a.id)) {
+            return Ok(None);
+        }
+        let camera = self.cam.destination().camera();
+        self.shot(scene, &camera, size, background).map(Some)
+    }
+
+    /// A picture of the scene as the viewport shows it now, as RGBA bytes
+    /// of `size` pixels.
+    pub fn picture(&mut self, scene: &Scene, size: [u32; 2], background: [f64; 4]) -> Result<Vec<u8>> {
+        let camera = self.cam.orbit.camera();
+        self.shot(scene, &camera, size, background)
+    }
+
+    fn shot(&mut self, scene: &Scene, camera: &Camera, size: [u32; 2], background: [f64; 4]) -> Result<Vec<u8>> {
         let draws: Vec<_> = self
             .actors
             .iter()
             .filter(|a| scene.shown(a.id))
             .flat_map(|a| a.chara.scene.pose())
             .collect();
-        if draws.is_empty() {
-            return Ok(None);
-        }
         let env = self.environment(scene, background);
-        let camera = self.cam.destination().camera();
-        self.renderer
-            .render(&draws, &camera, &env, size[0], size[1], background)
-            .map(Some)
+        self.renderer.render(&draws, camera, &env, size[0], size[1], background)
     }
 }
 
@@ -5226,10 +5767,78 @@ fn own_fog(
     }
 }
 
+/// A scene's colour filter: `filter`, or the map's own.
+fn color_filter(
+    scene: &Scene,
+    filters: Option<&Filters>,
+    map_filter: Option<i32>,
+    filter: Option<usize>,
+    blend: f32,
+) -> Option<rk_render::effects::ColorFilter> {
+    let number = filter.map_or(map_filter.unwrap_or(0), |f| f as i32);
+    let lut = filters?.get(&number)?.clone();
+    // The filters were made for a lit room: in a dark one their contrast
+    // turns colours deep, so the filter fades as the map's light goes, as far
+    // as the map's Filter decay says.
+    let blend = blend.max(scene.filter_fade());
+    Some(rk_render::effects::ColorFilter {
+        lut,
+        exposure: 1.0,
+        blend,
+    })
+}
+
+/// The filter a scene has by itself, when it shows: the colours Koikatsu's
+/// characters are made to be seen in. One picked by hand is for the whole
+/// picture, and no character has colours of its own under it: `Err`.
+fn own_filter(
+    scene: &Scene,
+    filters: Option<&Filters>,
+    map_filter: Option<i32>,
+) -> Result<Option<rk_render::effects::ColorFilter>, ()> {
+    use crate::scene::Effect;
+    let shown = scene
+        .objects()
+        .iter()
+        .filter(|o| scene.shown(o.id))
+        .find_map(|o| match o.content {
+            Content::Effect {
+                effect: Effect::ColorFilter { filter, blend },
+            } => Some((filter, blend)),
+            _ => None,
+        });
+    match shown {
+        Some((Some(_), _)) => Err(()),
+        Some((None, blend)) => Ok(color_filter(scene, filters, map_filter, None, blend)),
+        None => Ok(None),
+    }
+}
+
+/// The colours characters painted for a finish keep in the scene's picture.
+fn own_colors(
+    scene: &Scene,
+    filters: Option<&Filters>,
+    map: MapLook,
+    ac_table: Option<Arc<Image>>,
+) -> impl Fn(Finish) -> Option<rk_render::effects::Colors> + use<> {
+    use rk_render::beautify::Beautify;
+    let filter = own_filter(scene, filters, map.filter);
+    let curve = if map.shown {
+        Beautify::classroom(ac_table)
+    } else {
+        Beautify::maker()
+    };
+    let pipeline = scene.look.pipeline();
+    move |finish| {
+        let filter = filter.as_ref().ok()?;
+        rk_render::effects::Colors::kept(finish, pipeline, filter.as_ref(), &curve)
+    }
+}
+
 fn scene_effects(scene: &Scene, filters: Option<&Filters>, map: MapLook) -> StudioEffects {
     let map_filter = map.filter;
     use crate::scene::Effect;
-    use rk_render::effects::{AmbientOcclusion, Bloom, ColorFilter, Vignette};
+    use rk_render::effects::{AmbientOcclusion, Bloom, Vignette};
     let mut fx = StudioEffects::default();
     // Of two shown effects of a kind, the first in the scene draws.
     let objects: Vec<_> = scene.objects().iter().filter(|o| scene.shown(o.id)).collect();
@@ -5238,18 +5847,12 @@ fn scene_effects(scene: &Scene, filters: Option<&Filters>, map: MapLook) -> Stud
             continue;
         };
         match *effect {
+            // The filter a scene has by itself is for Koikatsu's characters
+            // alone here (`own_filter`). One picked by hand is for the
+            // whole picture.
+            Effect::ColorFilter { filter: None, .. } if scene.look == crate::scene::Look::Arp => {}
             Effect::ColorFilter { filter, blend } if fx.color.is_none() => {
-                let number = filter.map_or(map_filter.unwrap_or(0), |f| f as i32);
-                let lut = filters.and_then(|f| f.get(&number)).cloned();
-                // The filters were made for a lit room: in a dark one their
-                // contrast turns colours deep, so the filter fades as the
-                // map's light goes, as far as the map's Filter decay says.
-                let blend = blend.max(scene.filter_fade());
-                fx.color = lut.map(|lut| ColorFilter {
-                    lut,
-                    exposure: 1.0,
-                    blend,
-                });
+                fx.color = color_filter(scene, filters, map_filter, filter, blend);
             }
             Effect::Bloom {
                 intensity,
@@ -5327,12 +5930,539 @@ fn scene_effects(scene: &Scene, filters: Option<&Filters>, map: MapLook) -> Stud
             _ => {}
         }
     }
+    if scene.look == crate::scene::Look::Arp {
+        finish_as_aicomi(&mut fx, map.shown);
+    }
     fx
+}
+
+/// Trades CharaStudio's bloom, vignette and occlusion for AiComi's own
+/// finish: the character maker's, or a map's in one. The scene's sliders
+/// turn AiComi's amounts up and down from where a new scene has them. The
+/// maker has no vignette and AiComi no such occlusion: those come only when
+/// asked for.
+fn finish_as_aicomi(fx: &mut StudioEffects, in_map: bool) {
+    use rk_render::beautify::Beautify;
+    use rk_render::effects::{AmbientOcclusion, Bloom, Vignette};
+    let mut own = if in_map {
+        Beautify::classroom(None)
+    } else {
+        Beautify::maker()
+    };
+    let first = Bloom::default();
+    match fx.bloom.take() {
+        Some(b) => {
+            own.bloom_intensity *= b.intensity / first.intensity;
+            own.bloom_threshold *= b.threshold / first.threshold;
+            own.bloom_spread = (own.bloom_spread * b.blur_spread / first.blur_spread).clamp(0.0, 1.0);
+        }
+        None => own.bloom_intensity = 0.0,
+    }
+    match fx.vignette.take() {
+        Some(v) => {
+            let more = v.intensity / Vignette::default().intensity - 1.0;
+            own.vignette_outer = (own.vignette_outer + 0.3 * more).clamp(0.0, 0.95);
+            if own.vignette_outer > 0.0 {
+                own.vignette_inner = 1.0;
+            }
+        }
+        None => own.vignette_outer = 0.0,
+    }
+    if own.vignette_outer == 0.0 {
+        own.vignette_inner = 0.0;
+    }
+    fx.ao = fx.ao.take().filter(|ao| {
+        let first = AmbientOcclusion::default();
+        ao.intensity != first.intensity || ao.radius != first.radius
+    });
+    fx.beautify = Some(own);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Everyone of a position in one scene, a few frames into it.
+    fn playing(
+        home: &Path,
+        cards: &[(String, Vec<u8>)],
+        picks: &[crate::animations::Pick],
+    ) -> Option<(crate::state::State, Live)> {
+        let mut config = egui_wgpu::WgpuConfiguration::default();
+        crate::set_up_graphics(&mut config, &Default::default());
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let render_state = egui_wgpu::RenderState::create(&config, &instance, None, Default::default());
+        let Ok(render_state) = pollster::block_on(render_state) else {
+            eprintln!("no graphics here; skipped");
+            return None;
+        };
+        let _ = std::fs::remove_dir_all(home);
+        std::fs::create_dir_all(home).unwrap();
+        let mut st = crate::state::State::new(Project::none(), Scene::new());
+        st.scripted = true;
+        st.new_project(&home.join("P"), "P", 1).unwrap();
+        let mut own = Vec::new();
+        for (name, bytes) in cards {
+            let file = home.join(format!("{name}.png"));
+            std::fs::write(&file, bytes).unwrap();
+            own.push(st.project.import_card(&file, name).unwrap());
+        }
+        st.project.save().unwrap();
+        st.refresh_content();
+        for card in &own {
+            st.run(crate::state::Command::AddCard(card.into()));
+        }
+        let id = |st: &crate::state::State, name: &str| {
+            let all = st.doc.scene().objects().iter();
+            all.clone().find(|o| o.name == name).map(|o| o.id)
+        };
+        let ids: Vec<ObjectId> = cards.iter().filter_map(|(name, _)| id(&st, name)).collect();
+        assert_eq!(ids.len(), cards.len());
+        st.import_animations(picks, false);
+        for (n, (&who, pick)) in ids.iter().zip(picks).enumerate() {
+            let rel = format!("Animations/{}.rkanim", crate::project::file_name(&pick.name));
+            let (place, at) = (crate::pair_drop::Place::Playhead(0.0), egui::Pos2::ZERO);
+            crate::pair_drop::dropped(&mut st, who, &rel, place, at, true, false).expect("its card");
+            if n > 0 {
+                st.snap(who, ids[0]);
+            }
+        }
+        let mut live = Live::new(&render_state).unwrap();
+        live.patient = true;
+        let mut frame = |live: &mut Live, was| {
+            let clock = Clock {
+                was,
+                now: Playback::Playing,
+                dt: 1.0 / 60.0,
+                time: 0.3,
+                ..Clock::stopped()
+            };
+            live.follow(
+                st.doc.scene(),
+                &st.project,
+                &mut st.games,
+                &mut st.jobs,
+                clock,
+                &mut st.log,
+            );
+        };
+        frame(&mut live, Playback::Stopped);
+        for _ in 0..2 {
+            frame(&mut live, Playback::Playing);
+        }
+        assert_eq!(live.actors.len(), ids.len(), "{:?}", live.failed);
+        Some((st, live))
+    }
+
+    /// How far each hand and foot is from what it holds, without the hold
+    /// and with it.
+    fn reached(st: &crate::state::State, live: &mut Live) -> Vec<[f32; 2]> {
+        let far = |live: &Live| {
+            let mut out = Vec::new();
+            for who in 0..live.actors.len() {
+                let Some(held) = live.actors[who].chara.held.clone() else {
+                    continue;
+                };
+                let limbs = ["cf_j_hand_L", "cf_j_hand_R", "cf_j_leg03_L", "cf_j_leg03_R"];
+                for (l, limb) in limbs.into_iter().enumerate() {
+                    let Some(spot) = held.spots[l].filter(|_| held.ties.holds[l].place > 0.99) else {
+                        continue;
+                    };
+                    let me = &live.actors[who].chara;
+                    let at = me.scene.world_of(me.scene.find(me.top, limb).unwrap());
+                    out.push(at.w_axis.truncate().distance(spot.0));
+                }
+            }
+            out
+        };
+        let after = far(live);
+        for actor in &mut live.actors {
+            let mut held = actor.chara.held.take();
+            if let Some(held) = &mut held {
+                held.weight = 0.0;
+            }
+            actor.chara.held = held;
+        }
+        let states = [rk_chara::clothes_state::ON; rk_chara::clothes_state::KINDS];
+        for actor in &mut live.actors {
+            let Some(p) = &actor.playing else { continue };
+            let shown = st.doc.scene().sequence.shown_at(actor.id, 0.3).unwrap();
+            let phase = p.phase(shown.card, shown.seconds);
+            actor.chara.pose_frame(Some((&p.bound, phase)), &[], None, &states);
+        }
+        let before = far(live);
+        before.into_iter().zip(after).map(|(b, a)| [b, a]).collect()
+    }
+
+    /// By how much each male's line passes the place on his partner it is
+    /// for, as his animation has it and as it is aimed.
+    fn missed(live: &Live) -> Vec<[f32; 2]> {
+        let aimed = live.actors.iter().filter_map(|a| {
+            let (job, shaft) = (a.aim_job?, a.chara.shaft.as_ref()?);
+            let at = |n: usize| a.chara.scene.world_of(n).w_axis.truncate();
+            let root = at(shaft.points[0]);
+            let to = job.entry - root;
+            let past = |line: Vec3| (to - line * to.dot(line)).length();
+            let now = shaft.points[1..]
+                .iter()
+                .map(|&p| past((at(p) - root).normalize_or_zero()))
+                .fold(f32::INFINITY, f32::min);
+            Some([past(a.shaft_line?), now])
+        });
+        aimed.collect()
+    }
+
+    fn pick(
+        name: &str,
+        e: &rk_chara::animations::Entry,
+        halves: &rk_chara::dan_look::Halves,
+    ) -> crate::animations::Pick {
+        crate::animations::Pick {
+            name: name.to_owned(),
+            group: String::new(),
+            category: String::new(),
+            source: String::new(),
+            h: Some(true),
+            from: crate::animations::From::Installed {
+                bundle: e.bundle.clone(),
+                controller: e.controller.clone(),
+                state: e.state.clone(),
+                over: [e.override_bundle.clone(), e.override_controller.clone()],
+            },
+            half: halves.pairing(&e.position_controller()),
+        }
+    }
+
+    /// Hands reach a partner whose body the animation was not made for;
+    /// skipped without the games' content.
+    #[test]
+    fn hands_hold_on_to_a_partner_with_another_body() {
+        use rk_chara::ties::Lookup;
+        let (Ok(install), Ok(game)) = (rk_chara::aicomi::shared(), rk_vfs::Game::open_user(&[])) else {
+            eprintln!("no content here; skipped");
+            return;
+        };
+        let library = rk_chara::animations::Library::of_koikatsu(&game);
+        let halves = rk_chara::dan_look::Halves::read(&game);
+        let mut ties = Lookup::default();
+        // The first position for two in which he holds her with both hands.
+        let found = library.entries.iter().find_map(|e| {
+            if !e.h || e.state != "WLoop" {
+                return None;
+            }
+            let part = halves.pairing(&e.position_controller())?;
+            if part.female || part.others.len() != 1 {
+                return None;
+            }
+            let ties = ties.of(&game, &e.bundle, &e.position_controller(), &e.state, &part.others)?;
+            let both = ties.holds[..2].iter().all(|h| h.who == 1 && h.place > 0.99);
+            let hers = library.entries.iter().find(|o| {
+                o.h && o.state == e.state && o.position_controller().eq_ignore_ascii_case(&part.others[0].controller)
+            })?;
+            both.then(|| [e.clone(), hers.clone()])
+        });
+        let Some(found) = found else {
+            eprintln!("no Koikatsu here; skipped");
+            return;
+        };
+        let picks: Vec<_> = ["his", "hers"]
+            .iter()
+            .zip(&found)
+            .map(|(name, e)| pick(name, e, &halves))
+            .collect();
+        let card = |bundle: &str, name: &str| (name.to_owned(), install.text(bundle, name).unwrap().to_vec());
+        let cards = [
+            card("custom/presets_m_00.unity3d", "ill_Default_Male"),
+            card("custom/presets_f_00.unity3d", "ill_Default_Female"),
+        ];
+        let home = std::env::temp_dir().join(format!("rk-hold-{}", std::process::id()));
+        let Some((st, mut live)) = playing(&home, &cards, &picks) else {
+            return;
+        };
+        let missed = missed(&live);
+        let far = reached(&st, &mut live);
+        live.release();
+        let _ = std::fs::remove_dir_all(&home);
+        eprintln!("{far:.3?} {missed:.3?}");
+        assert!(missed.iter().all(|[_, aimed]| *aimed < 0.003), "{missed:.3?}");
+        assert!(far.len() >= 2);
+        assert!(far.iter().all(|[_, after]| *after < 0.01), "{far:.3?}");
+        assert!(far.iter().any(|[before, _]| *before > 0.02), "{far:.3?}");
+    }
+
+    /// Three in one of AiComi's positions: he meets the first of them, and
+    /// its sounds play once for all; skipped without the games' content.
+    #[test]
+    fn a_group_meets_and_sounds_as_one() {
+        let (Ok(install), Ok(game)) = (rk_chara::aicomi::shared(), rk_vfs::Game::open_user(&[])) else {
+            eprintln!("no content here; skipped");
+            return;
+        };
+        let library = rk_chara::animations::Library::read(&game);
+        let halves = rk_chara::dan_look::Halves::read_all(&game);
+        let of = |part: &str| {
+            let mut all = library.entries.iter();
+            all.find(|e| e.h && e.state == "WLoop" && e.position_controller().eq_ignore_ascii_case(part))
+        };
+        let parts = ["3p_mf2_m_00", "3p_mf2_f1_00", "3p_mf2_f2_00"];
+        let picks: Vec<_> = parts
+            .iter()
+            .map(|part| pick(part, of(part).expect("listed"), &halves))
+            .collect();
+        let cards: Vec<_> = parts
+            .iter()
+            .map(|part| {
+                let (bundle, name) = match part.contains("_m_") {
+                    true => ("custom/presets_m_00.unity3d", "ill_Default_Male"),
+                    false => ("custom/presets_f_00.unity3d", "ill_Default_Female"),
+                };
+                ((*part).to_owned(), install.text(bundle, name).unwrap().to_vec())
+            })
+            .collect();
+        let home = std::env::temp_dir().join(format!("rk-group-{}", std::process::id()));
+        let Some((mut st, live)) = playing(&home, &cards, &picks) else {
+            return;
+        };
+        let missed = missed(&live);
+        assert!(missed.len() == 1 && missed[0][1] < 0.003, "{missed:.3?}");
+        st.audio = rk_audio::Engine::null();
+        st.live = Some(live);
+        st.playback = Playback::Playing;
+        let mut starts = Vec::new();
+        for frame in 0..90 {
+            st.clock = frame as f32 / 60.0;
+            let before = st.audio.active();
+            crate::cues::tick(&mut st);
+            starts.push(st.audio.active() - before);
+        }
+        assert!(starts.contains(&1), "{starts:?}");
+        assert!(starts.iter().all(|&n| n < 2), "{starts:?}");
+        if let Some(mut live) = st.live.take() {
+            live.release();
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Hair and chest swing when a playing scene pushes the character, and
+    /// the Play menu's switches hold them still.
+    #[test]
+    fn a_pushed_character_swings_unless_held() {
+        use rk_chara::physics::Belongs;
+        let Ok(install) = rk_chara::aicomi::shared() else {
+            eprintln!("no AiComi here; skipped");
+            return;
+        };
+        let card = install
+            .text("custom/presets_f_00.unity3d", "ill_Default_Female")
+            .unwrap();
+        let home = std::env::temp_dir().join(format!("rk-push-{}", std::process::id()));
+        let Some((mut st, mut live)) = playing(&home, &[("Her".to_owned(), card.to_vec())], &[]) else {
+            return;
+        };
+        let id = live.actors[0].id;
+        let around = |live: &Live, middle: &str, name: &str| {
+            let chara = &live.actors[0].chara;
+            let middle = chara.scene.find(chara.top, middle).unwrap();
+            let back = chara.scene.world_of(middle).inverse();
+            let nodes = chara.scene.subtree(chara.top).into_iter();
+            nodes
+                .filter(|&n| chara.scene.nodes[n].name.starts_with(name))
+                .map(|n| back.transform_point3(chara.scene.world_of(n).w_axis.truncate()))
+                .collect::<Vec<_>>()
+        };
+        let parts = [("cf_j_head", "cf_J_hair"), ("cf_j_spine03", "cf_j_bust01")];
+        let mut swing = |live: &mut Live, still: &[Belongs], settled: &[Vec<glam::Vec3>; 2]| {
+            live.hold_physics_still(still);
+            let mut most = [0.0f32; 2];
+            for frame in 0..60 {
+                let push = 0.05 * (frame as f32 * 0.15).sin();
+                st.doc.move_now(id, [push, 0.0, 0.0]);
+                let clock = Clock {
+                    was: Playback::Playing,
+                    now: Playback::Playing,
+                    dt: 1.0 / 60.0,
+                    time: 0.3,
+                    ..Clock::stopped()
+                };
+                live.follow(
+                    st.doc.scene(),
+                    &st.project,
+                    &mut st.games,
+                    &mut st.jobs,
+                    clock,
+                    &mut st.log,
+                );
+                for (most, ((middle, name), start)) in most.iter_mut().zip(parts.iter().zip(settled)) {
+                    let now = around(live, middle, name);
+                    *most = now.iter().zip(start).map(|(a, b)| a.distance(*b)).fold(*most, f32::max);
+                }
+            }
+            most
+        };
+        // Two frames of the scene ran before, with nothing to move her.
+        let settled = parts.map(|(middle, name)| around(&live, middle, name));
+        let [hair, chest] = swing(&mut live, &[], &settled);
+        assert!(hair > 0.005 && hair < 0.3, "{hair}");
+        assert!(chest > 0.001 && chest < 0.05, "{chest}");
+        let [hair, chest] = swing(&mut live, &[Belongs::Hair], &settled);
+        assert!(hair < 2e-3 && chest > 0.001, "{hair} {chest}");
+        let [_, chest] = swing(&mut live, &[Belongs::Body], &settled);
+        assert!(chest < 1e-3, "{chest}");
+
+        // The scene stands and the head turns: the hair swings on and rests.
+        live.hold_physics_still(&[]);
+        let around_head = |live: &Live| around(live, "cf_j_head", "cf_J_hair");
+        let apart = |a: &[glam::Vec3], b: &[glam::Vec3]| {
+            let far = a.iter().zip(b).map(|(a, b)| a.distance(*b));
+            far.fold(0.0f32, f32::max)
+        };
+        live.actors[0].chara.look_patterns[1] = 1;
+        let mut shapes = vec![around_head(&live)];
+        for _ in 0..240 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            live.actors[0].neck_done = false;
+            live.look(st.doc.scene());
+            shapes.push(around_head(&live));
+        }
+        assert_eq!(live.actors[0].hair_owed, 0);
+        assert!(apart(&shapes[0], &shapes[240]) > 1e-3);
+        assert!(apart(&shapes[239], &shapes[240]) < 1e-5);
+        live.release();
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Males go by the height of the female their part names first, or of
+    /// the next when nobody plays her; two females by each other's too;
+    /// and couples who do the same each by their own.
+    #[test]
+    fn everyone_together_goes_by_the_right_height() {
+        use rk_chara::dan_look::{Pairing, Part};
+        let part = |own: &str, others: &[&str]| {
+            // The females' names start with an f.
+            let part = |c: &&str| Part {
+                controller: (*c).into(),
+                female: c.starts_with('f'),
+            };
+            Some(std::sync::Arc::new(Pairing {
+                position: own.into(),
+                female: own.starts_with('f'),
+                others: others.iter().map(part).collect(),
+            }))
+        };
+        let own = |h: &[Heights]| h.iter().map(|h| h.own).collect::<Vec<_>>();
+        let three = [
+            part("m", &["f2", "f1"]),
+            part("f1", &["f2", "m"]),
+            part("f2", &["f1", "m"]),
+            None,
+        ];
+        let tall = [0.6, 0.1, 0.9, 0.4];
+        let heights = heights_together(&three, &tall, |_, _| true);
+        assert_eq!(own(&heights), [Some(0.9), None, None, None]);
+        assert_eq!((heights[1].other, heights[2].other), (Some(0.9), Some(0.1)));
+        let heights = heights_together(&three[..2], &tall[..2], |_, _| true);
+        assert_eq!(own(&heights), [Some(0.1), None]);
+        // Two couples: 0 with 3, 1 with 2.
+        let couples = [
+            part("m", &["f"]),
+            part("m", &["f"]),
+            part("f", &["m"]),
+            part("f", &["m"]),
+        ];
+        let heights = heights_together(&couples, &tall, |a, b| a + b == 3);
+        assert_eq!(own(&heights), [Some(0.4), Some(0.9), None, None]);
+        let heights = heights_together(&couples, &tall, |_, _| false);
+        assert_eq!(own(&heights), [Some(0.9), Some(0.9), None, None]);
+    }
+
+    /// An AiComi card goes through the same build as a Koikatsu one, from
+    /// AiComi's install or the built-in AiComi content; skipped when
+    /// neither is here.
+    #[test]
+    fn an_aicomi_card_builds_as_a_character() {
+        let Ok(install) = rk_chara::aicomi::shared() else {
+            eprintln!("no AiComi content here; skipped");
+            return;
+        };
+        let bytes = install
+            .text("custom/presets_f_00.unity3d", "ill_Default_Female")
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!("rk-aicomi-studio-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let card = dir.join("default.png");
+        std::fs::write(&card, bytes).unwrap();
+        let recipe = Recipe {
+            card: card.clone(),
+            outfits_from: None,
+            outfit_files: Vec::new(),
+            outfit: 0,
+            outdoor_shoes: false,
+        };
+        let game = rk_vfs::Game::of_bundles(&[]);
+        let actor = Live::build(&game, ObjectId(1), &recipe);
+        std::fs::remove_dir_all(&dir).ok();
+        let mut actor = actor.unwrap();
+        assert!(!actor.male);
+        assert_eq!(actor.outfits, 4);
+        let drawn = actor.chara.scene.pose().len();
+        assert!(drawn > 15, "only {drawn} meshes drawn");
+        // Hair and chest rest where they settled, not as the prefabs have them.
+        let settled: Vec<Trs> = actor.chara.scene.nodes.iter().map(|n| n.local).collect();
+        actor.back_to_rest();
+        assert!(actor.chara.scene.nodes.iter().map(|n| n.local).eq(settled));
+        let c = &mut actor.chara;
+        let rig = c.ik_rig.as_ref().expect("a rig for IK");
+        let mut layer = rk_chara::pose::Layer {
+            ik_on: true,
+            ik: rig.targets_on_bones(&c.scene, c.top),
+            ..Default::default()
+        };
+        const LEFT_HAND: usize = 3;
+        // Nearer the body, for the arm is stretched as loaded.
+        layer.ik[LEFT_HAND].pos *= Vec3::new(0.7, 0.9, 1.0);
+        let states = [rk_chara::clothes_state::ON; rk_chara::clothes_state::KINDS];
+        c.pose_frame(None, &[], Some(&layer), &states);
+        let hand = c.scene.world_of(c.scene.find(c.top, "cf_j_hand_L").unwrap());
+        let own = c.scene.world_of(c.top).inverse() * hand;
+        let left = own.w_axis.truncate().distance(layer.ik[LEFT_HAND].pos);
+        assert!(left < 0.005, "{left} m from its target");
+    }
+
+    #[test]
+    fn a_look_shows_once_its_shaders_are_there() {
+        use crate::scene::Look;
+        let Ok(install) = rk_chara::aicomi::shared() else {
+            eprintln!("no AiComi content here; skipped");
+            return;
+        };
+        let card = install.text("custom/presets_f_00.unity3d", "ill_Default_Female");
+        let home = std::env::temp_dir().join(format!("rk-look-{}", std::process::id()));
+        let made = playing(&home, &[("A".to_owned(), card.unwrap())], &[]);
+        std::fs::remove_dir_all(&home).ok();
+        let Some((st, mut live)) = made else { return };
+        live.patient = false;
+        live.actors[0].warm = false;
+        let mut scene = st.doc.scene().clone();
+        let until = |live: &mut Live, scene: &Scene, there: fn(&Live) -> bool| {
+            for _ in 0..6000 {
+                live.paint(scene, [64, 64], [0.2, 0.2, 0.2, 1.0]).unwrap();
+                if there(live) {
+                    return;
+                }
+                assert!(live.settling(), "nothing would draw the next frame");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("the shaders never came");
+        };
+        until(&mut live, &scene, |l| l.actors[0].warm);
+        assert_eq!(live.look, scene.look);
+        for look in [Look::Arp, Look::Krp] {
+            scene.look = look;
+            until(&mut live, &scene, |l| !l.relighting);
+            assert_eq!(live.look, look);
+            assert!(live.actors[0].warm, "the character stays in the picture");
+        }
+    }
 
     #[test]
     fn a_card_baked_to_keys_poses_as_its_clip() {
@@ -5459,6 +6589,8 @@ mod tests {
             rgba: vec![0; 4],
             srgb: false,
             repeat: false,
+            one_level: false,
+            blocks: None,
         })
     }
 
@@ -5479,6 +6611,104 @@ mod tests {
     }
 
     #[test]
+    fn an_arp_scene_has_aicomis_finish_and_its_sliders_work() {
+        use rk_render::beautify::{Beautify, Tone};
+        let mut scene = Scene::new();
+        assert!(scene_effects(&scene, None, MapLook::default()).beautify.is_none());
+        scene.look = crate::scene::Look::Arp;
+        let fx = |scene: &Scene, shown: bool| {
+            scene_effects(
+                scene,
+                None,
+                MapLook {
+                    shown,
+                    ..Default::default()
+                },
+            )
+        };
+        // A new scene has the game's own amounts, and nothing of
+        // CharaStudio's under them.
+        let new = fx(&scene, false);
+        assert!(new.bloom.is_none() && new.vignette.is_none() && new.ao.is_none());
+        let own = new.beautify.expect("on");
+        let maker = Beautify::maker();
+        assert_eq!(own.tone, Tone::Aces);
+        assert_eq!(
+            (
+                own.bloom_intensity,
+                own.bloom_threshold,
+                own.bloom_spread,
+                own.vignette_outer
+            ),
+            (maker.bloom_intensity, maker.bloom_threshold, maker.bloom_spread, 0.0)
+        );
+        let room = fx(&scene, true).beautify.expect("on");
+        assert_eq!((room.tone, room.vignette_outer), (Tone::Agx(3.5), 0.3));
+        // Twice the bloom, no vignette.
+        let bloom = rk_render::effects::Bloom::default();
+        let find = |scene: &Scene, wanted: fn(&Effect) -> bool| {
+            let mut all = scene.objects().iter();
+            all.find(|o| matches!(&o.content, Content::Effect { effect } if wanted(effect)))
+                .expect("a new scene has it")
+                .id
+        };
+        let id = find(&scene, |e| matches!(e, Effect::Bloom { .. }));
+        scene.get_mut(id).expect("there").content = Content::Effect {
+            effect: Effect::Bloom {
+                intensity: bloom.intensity * 2.0,
+                threshold: bloom.threshold,
+                spread: bloom.blur_spread,
+            },
+        };
+        let id = find(&scene, |e| matches!(e, Effect::Vignette { .. }));
+        scene.get_mut(id).expect("there").visible = false;
+        let changed = fx(&scene, true).beautify.expect("on");
+        assert_eq!((changed.bloom_intensity, changed.vignette_outer), (4.0, 0.0));
+    }
+
+    #[test]
+    fn characters_keep_the_finish_they_are_painted_for() {
+        use crate::scene::{Effect, Look};
+        use rk_render::effects::Colors;
+        let filters: Filters = [(0, table("Lut_Amount")), (1, table("Lut_TimeSunset1"))].into();
+        let mut scene = Scene::new();
+        let of = |scene: &Scene, finish| own_colors(scene, Some(&filters), MapLook::default(), None)(finish);
+        // Each pipeline's own characters take the picture's colours.
+        assert!(of(&scene, Finish::Filter).is_none());
+        assert!(matches!(of(&scene, Finish::ToneCurve), Some(Colors::ToneCurve(_))));
+        scene.look = Look::Arp;
+        assert!(of(&scene, Finish::ToneCurve).is_none());
+        match of(&scene, Finish::Filter) {
+            Some(Colors::Filter(c)) => assert_eq!(c.lut.name, "Lut_Amount"),
+            other => panic!("{other:?}"),
+        }
+        // A filter picked by hand is for everyone.
+        let filter = |o: &&crate::scene::Object| {
+            matches!(
+                o.content,
+                Content::Effect {
+                    effect: Effect::ColorFilter { .. }
+                }
+            )
+        };
+        let id = scene.objects().iter().find(filter).expect("there").id;
+        let pick = |scene: &mut Scene, filter| {
+            scene.get_mut(id).expect("there").content = Content::Effect {
+                effect: Effect::ColorFilter { filter, blend: 0.0 },
+            };
+        };
+        pick(&mut scene, Some(1));
+        assert!(of(&scene, Finish::Filter).is_none());
+        scene.look = Look::Krp;
+        assert!(of(&scene, Finish::ToneCurve).is_none());
+        // Without a filter they have the picture's colours.
+        pick(&mut scene, None);
+        scene.look = Look::Arp;
+        scene.get_mut(id).expect("there").visible = false;
+        assert!(of(&scene, Finish::Filter).is_none());
+    }
+
+    #[test]
     fn the_scenes_filter_is_the_maps_own_and_follows_its_time() {
         let filters: Filters = [(0, table("Lut_Amount")), (1, table("Lut_TimeSunset1"))].into();
         let mut scene = Scene::new();
@@ -5488,7 +6718,7 @@ mod tests {
                 Some(&filters),
                 MapLook {
                     filter: map,
-                    shafts: None,
+                    ..Default::default()
                 },
             )
             .color
@@ -5525,6 +6755,16 @@ mod tests {
             })
             .unwrap()
             .id;
+        // ARP leaves out the scene's own filter, with a map or without, and
+        // keeps one picked by hand.
+        scene.look = crate::scene::Look::Arp;
+        assert_eq!(lut(&scene, Some(1)).as_deref(), Some("Lut_Amount"));
+        scene.get_mut(own).unwrap().visible = false;
+        assert_eq!(lut(&scene, None), None);
+        assert_eq!(lut(&scene, Some(1)), None);
+        scene.look = crate::scene::Look::Krp;
+        assert_eq!(lut(&scene, Some(1)).as_deref(), Some("Lut_TimeSunset1"));
+        scene.get_mut(own).unwrap().visible = true;
         scene.get_mut(first).unwrap().visible = false;
         assert_eq!(lut(&scene, Some(1)).as_deref(), Some("Lut_Amount"));
     }

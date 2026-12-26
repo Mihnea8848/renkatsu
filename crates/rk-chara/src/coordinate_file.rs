@@ -54,6 +54,10 @@ pub struct Parts {
     /// Hair accessories stay where they are when replacing ("lock hair
     /// accessories").
     pub keep_hair: bool,
+    /// The hairstyle and the makeup of a file whose outfit has its own
+    /// (`import::Outfit::has_looks`).
+    pub hair: bool,
+    pub makeup: bool,
 }
 
 impl Default for Parts {
@@ -70,6 +74,8 @@ impl Parts {
             accessories: Slots::All,
             add: false,
             keep_hair: false,
+            hair: false,
+            makeup: false,
         }
     }
 
@@ -152,21 +158,41 @@ pub fn outfit_accessories(card: &Card, outfit: usize) -> Vec<AccessoryPart> {
     )
 }
 
+/// An accessory slot, of whatever game's outfit.
+pub trait Slot: Clone {
+    /// How many slots the game gives every outfit.
+    const FEWEST: usize;
+    fn empty() -> Self;
+    fn is_empty(&self) -> bool;
+}
+
+impl Slot for AccessoryPart {
+    const FEWEST: usize = 20;
+
+    fn empty() -> Self {
+        Self::default()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.is_empty()
+    }
+}
+
 /// `ChangeAccessories`: places the ticked file slots in the card's list and
 /// says which went where. `is_hair` tells whether a card slot holds a hair
 /// accessory.
-pub fn place_accessories(
-    target: &mut Vec<AccessoryPart>,
-    source: &[AccessoryPart],
+pub fn place_accessories<S: Slot>(
+    target: &mut Vec<S>,
+    source: &[S],
     parts: &Parts,
     is_hair: &mut dyn FnMut(usize) -> bool,
 ) -> Vec<(usize, usize)> {
     let mut moves = Vec::new();
     if target.len() < source.len() {
-        target.resize_with(source.len(), AccessoryPart::default);
+        target.resize_with(source.len(), S::empty);
     }
     let mut queue: Vec<usize> = Vec::new();
-    let change = |target: &mut Vec<AccessoryPart>, moves: &mut Vec<(usize, usize)>, from: usize, to: usize| {
+    let change = |target: &mut Vec<S>, moves: &mut Vec<(usize, usize)>, from: usize, to: usize| {
         if source[from].is_empty() && target[to].is_empty() {
             return;
         }
@@ -202,7 +228,7 @@ pub fn place_accessories(
         change(target, &mut moves, from, to);
     }
     for from in queue {
-        target.push(AccessoryPart::default());
+        target.push(S::empty());
         let to = target.len() - 1;
         change(target, &mut moves, from, to);
     }
@@ -210,10 +236,10 @@ pub fn place_accessories(
     moves
 }
 
-/// Trailing empty slots past the game's twenty are dropped
+/// Trailing empty slots past the game's own are dropped
 /// (`MoreAccessories_Support.CopyMoreAccessoriesData`).
-fn trim(list: &mut Vec<AccessoryPart>) {
-    while list.len() > 20 && list.last().is_some_and(AccessoryPart::is_empty) {
+fn trim<S: Slot>(list: &mut Vec<S>) {
+    while list.len() > S::FEWEST && list.last().is_some_and(S::is_empty) {
         list.pop();
     }
 }
@@ -648,6 +674,7 @@ pub(crate) mod tests {
             accessories: slots,
             add,
             keep_hair,
+            ..Parts::whole()
         }
     }
 

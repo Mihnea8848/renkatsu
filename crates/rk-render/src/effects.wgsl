@@ -52,6 +52,12 @@ struct Fx {
     shaft_color: vec4f,
     // _SunThreshold.
     shaft_threshold: vec4f,
+    // `fs_own`. x: 1 for a colour filter, with its exposure and blend; 0 for
+    // AiComi's finish, whose numbers follow as beautify.wgsl has them.
+    own: vec4f,
+    own_tone: vec4f,
+    own_boost: vec4f,
+    own_params: vec4f,
     // The 4 by 4 random texture: cosine, sine and a ray offset.
     rand: array<vec4f, 16>,
 }
@@ -273,28 +279,6 @@ fn fs_blur_plus(in: FxOut) -> @location(0) vec4f {
 
 // ---- Bloom's last pass and Amplify Color ----
 
-// A texel of the blend cache. Hidden/Amplify Color/BlendCache (program 0)
-// fades the table to the neutral one (CreateDefaultLut, bytes cut down)
-// by the blend amount, into an eight bit target.
-fn blend_texel(p: vec2i, size: vec2i) -> vec3f {
-    let q = vec2u(clamp(p, vec2i(0), size - 1));
-    let table = textureLoad(lut_tex, q, 0).rgb;
-    let neutral = vec3f(vec3u(q.x % 32u, q.y, q.x / 32u) * 255u / 31u) / 255.0;
-    return floor((table + fx.vignette.z * (neutral - table)) * 255.0 + 0.5) / 255.0;
-}
-
-// The blend cache read with its bilinear, clamped sampler.
-fn blend_cache(uv: vec2f) -> vec3f {
-    let size = vec2i(textureDimensions(lut_tex));
-    let p = uv * vec2f(size) - 0.5;
-    let p0 = floor(p);
-    let w = p - p0;
-    let i = vec2i(p0);
-    let low = mix(blend_texel(i, size), blend_texel(i + vec2i(1, 0), size), w.x);
-    let high = mix(blend_texel(i + vec2i(0, 1), size), blend_texel(i + vec2i(1, 1), size), w.x);
-    return mix(low, high, w.y);
-}
-
 // Hidden/Blend pass 1 (program 0) adds the blurred bright parts to the
 // picture. Hidden/Amplify Color/Base pass 10 (HDR camera, linear colour
 // space, no tone mapping, no dithering; program 25) then looks the colour
@@ -308,23 +292,19 @@ fn fs_color(in: FxOut) -> @location(0) vec4f {
     if fx.bloom.w == 0.0 {
         return c;
     }
-    let lin = max(c.rgb * fx.bloom.z, vec3f(0.0));
-    let g = saturate(pow(lin, vec3f(0.416666657)) * 1.055 - 0.055);
-    let blue = g.b * 31.0;
-    let f = fract(blue);
-    let slice = blue - f;
-    let uv0 = vec2f(g.r * 0.0302734375 + 0.00048828125 + slice * 0.03125, g.g * 0.96875 + 0.015625);
-    var a: vec3f;
-    var b: vec3f;
-    if fx.vignette.z == 0.0 {
-        a = textureSampleLevel(lut_tex, samp, uv0, 0.0).rgb;
-        b = textureSampleLevel(lut_tex, samp, uv0 + vec2f(0.03125, 0.0), 0.0).rgb;
-    } else {
-        a = blend_cache(uv0);
-        b = blend_cache(uv0 + vec2f(0.03125, 0.0));
+    return vec4f(filtered(lut_tex, samp, c.rgb * fx.bloom.z, fx.vignette.z), c.a);
+}
+
+// The same step for the characters that have colours of their own: `fx.own`
+// says whose, and `tex_c` where they are.
+@fragment
+fn fs_own(in: FxOut) -> @location(0) vec4f {
+    let c = textureSampleLevel(tex_a, samp, in.uv, 0.0).rgb + textureSampleLevel(tex_b, samp, in.uv, 0.0).rgb * fx.bloom.y;
+    let shown = textureSampleLevel(tex_c, samp, in.uv, 0.0).a;
+    if fx.own.x > 0.5 {
+        return vec4f(filtered(lut_tex, samp, c * fx.own.y, fx.own.z), shown);
     }
-    let t = mix(a, b, f);
-    return vec4f(t * (t * (t * 0.305306017 + 0.682171106) + 0.0125228781), c.a);
+    return vec4f(finished(lut_tex, samp, pulled(max(c, vec3f(0.0)), fx.own_params.y), fx.own_tone, fx.own_boost, fx.own_params.x), shown);
 }
 
 // ---- VignetteAndChromaticAberration ----

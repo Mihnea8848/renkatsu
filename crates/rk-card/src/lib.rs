@@ -15,6 +15,7 @@
 //! data     blocks: Custom, Coordinate, Parameter, Status, KKEx (plugins)
 //! ```
 
+pub mod aicomi;
 mod model;
 mod reader;
 
@@ -224,9 +225,10 @@ impl Card {
         })
     }
 
-    /// The character's name, read without the rest of the card: only
-    /// the block that holds it is taken from the file, so that a folder
-    /// of thousands of cards can be named without reading all of them.
+    /// The character's name, read without the rest of the card, which may
+    /// be one of Koikatsu's or AiComi's: only the block that holds it is
+    /// taken from the file, so that a folder of thousands of cards can be
+    /// named without reading all of them.
     pub fn name_of(path: impl AsRef<Path>) -> Result<String> {
         Self::name_in(&mut std::io::BufReader::new(std::fs::File::open(path)?))
     }
@@ -245,6 +247,17 @@ impl Card {
         Ok(map_get(&parameter, "sex").and_then(Value::as_i64) == Some(0))
     }
 
+    /// The first bytes past the picture of a card or an outfit file, which
+    /// say the game it is of.
+    pub fn mark_of(path: impl AsRef<Path>) -> Result<Vec<u8>> {
+        use std::io::Read;
+        let mut file = std::io::BufReader::new(std::fs::File::open(path)?);
+        skip_picture(&mut file)?;
+        let mut head = Vec::new();
+        file.take(64).read_to_end(&mut head)?;
+        Ok(head)
+    }
+
     /// The card's Parameter block alone.
     fn parameter_in(file: &mut (impl std::io::Read + std::io::Seek)) -> Result<Value> {
         use std::io::SeekFrom;
@@ -258,20 +271,7 @@ impl Card {
             file.read_exact(&mut buf).map_err(|_| CardError::Eof(what))?;
             Ok(buf)
         };
-        // Past the image, chunk by chunk.
-        let sig = take(file, 8, "image")?;
-        if sig == b"\x89PNG\r\n\x1a\n" {
-            loop {
-                let head = take(file, 8, "image").map_err(|_| CardError::NotPng)?;
-                let len = u32::from_be_bytes(head[..4].try_into().unwrap());
-                file.seek(SeekFrom::Current(i64::from(len) + 4))?;
-                if &head[4..8] == b"IEND" {
-                    break;
-                }
-            }
-        } else {
-            file.seek(SeekFrom::Start(0))?;
-        }
+        skip_picture(file)?;
         let i32_of = |file: &mut dyn std::io::Read, what: &'static str| -> Result<i32> {
             Ok(i32::from_le_bytes(take(file, 4, what)?.try_into().unwrap()))
         };
@@ -301,7 +301,11 @@ impl Card {
             let text = take(file, len, what)?;
             if what == "marker" {
                 let marker = String::from_utf8_lossy(&text).into_owned();
-                CardKind::from_marker(&marker).ok_or(CardError::Marker(marker))?;
+                // AiComi's cards keep the character's name and sex in the
+                // same block under the same names.
+                if marker != aicomi::MARK && CardKind::from_marker(&marker).is_none() {
+                    return Err(CardError::Marker(marker));
+                }
             }
         }
         let face = i32_of(file, "face image")?;
@@ -363,6 +367,9 @@ fn marker_error(marker: String) -> CardError {
         CardError::OtherGame("Honey Select")
     } else if marker.contains("AIS_Chara") {
         CardError::OtherGame("AI-Shoujo or Honey Select 2")
+    } else if marker == aicomi::MARK {
+        // Read with `aicomi::AicomiCard`.
+        CardError::OtherGame("AiComi")
     } else {
         CardError::Marker(marker)
     }
@@ -528,6 +535,26 @@ pub fn map_get<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
         .iter()
         .find(|(k, _)| k.as_str() == Some(key))
         .map(|(_, v)| v)
+}
+
+/// Goes past the picture a file begins with, chunk by chunk; stays at the
+/// start of a file without one.
+fn skip_picture(file: &mut (impl std::io::Read + std::io::Seek)) -> Result<()> {
+    use std::io::SeekFrom;
+    let mut head = [0; 8];
+    file.read_exact(&mut head).map_err(|_| CardError::Eof("image"))?;
+    if &head != b"\x89PNG\r\n\x1a\n" {
+        file.seek(SeekFrom::Start(0))?;
+        return Ok(());
+    }
+    loop {
+        file.read_exact(&mut head).map_err(|_| CardError::NotPng)?;
+        let len = u32::from_be_bytes(head[..4].try_into().unwrap());
+        file.seek(SeekFrom::Current(i64::from(len) + 4))?;
+        if &head[4..8] == b"IEND" {
+            return Ok(());
+        }
+    }
 }
 
 /// Length of the PNG at the start of `file`, found by walking its chunks.

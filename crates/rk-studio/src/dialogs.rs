@@ -109,6 +109,9 @@ pub enum Modal {
     Project(ProjectForm),
     /// Scenes, or folders of them, to move to the project's trash.
     DeleteScenes(Vec<String>),
+    /// Whether to trust the project's story, before it is played: from
+    /// the open scene when true, else from its start.
+    Trust(crate::game::Begin),
 }
 
 /// What a system file dialog was opened for.
@@ -124,6 +127,8 @@ pub enum Pick {
     Icon,
     /// The user's Koikatsu install.
     GameFolder,
+    /// The user's AiComi install.
+    AicomiFolder,
     /// A package file to install.
     Package,
     /// An animation file or a zipmod to import animations from.
@@ -156,6 +161,7 @@ impl Picker {
                 Pick::Folder => "Project location",
                 Pick::Icon => "Project icon",
                 Pick::GameFolder => "Koikatsu folder",
+                Pick::AicomiFolder => "AiComi folder",
                 Pick::Package => "Install package",
                 Pick::Animation => "Import animations",
                 Pick::Map => "Import map",
@@ -166,13 +172,13 @@ impl Picker {
                 dialog = dialog.set_directory(dir);
             }
             let picked = match what {
-                Pick::Card | Pick::SceneCard => dialog.add_filter("Koikatsu cards", &["png"]).pick_file(),
-                Pick::Outfit => dialog.add_filter("Koikatsu outfits", &["png"]).pick_file(),
+                Pick::Card | Pick::SceneCard => dialog.add_filter("Character cards", &["png"]).pick_file(),
+                Pick::Outfit => dialog.add_filter("Outfits", &["png"]).pick_file(),
                 Pick::Sound => dialog.add_filter("Sounds", &crate::scene_sound::EXTENSIONS).pick_file(),
                 Pick::Project => dialog
                     .add_filter("Renkatsu projects", &[crate::project::EXTENSION])
                     .pick_file(),
-                Pick::Folder | Pick::GameFolder => dialog.pick_folder(),
+                Pick::Folder | Pick::GameFolder | Pick::AicomiFolder => dialog.pick_folder(),
                 Pick::Icon => dialog.add_filter("PNG pictures", &["png"]).pick_file(),
                 Pick::Animation => dialog
                     .add_filter(
@@ -334,12 +340,41 @@ fn voice_import(ui: &mut Ui, k: &Look, pending: &crate::game_voices::PendingVoic
     }
 }
 
-fn unsaved(ui: &mut Ui, k: &Look, scene: &str) -> Choice {
+/// Names what has unsaved changes.
+fn changed(st: &State, scene: &str) -> String {
+    let scripts: Vec<&str> = st.story.unsaved().map(crate::content::leaf).collect();
+    let scripts = match scripts.as_slice() {
+        [] => return scene.to_owned(),
+        [one] => (*one).to_owned(),
+        [one, two] if !st.dirty() => format!("{one} and {two}"),
+        more => format!("{} scripts", more.len()),
+    };
+    if st.dirty() {
+        format!("{scene} and {scripts}")
+    } else {
+        scripts
+    }
+}
+
+/// `what` has the changes: the scene, scripts or both.
+fn unsaved(ui: &mut Ui, k: &Look, what: &str) -> Choice {
     heading(ui, k, "Unsaved changes");
-    ui.label(format!("Save the changes to {scene}?"));
+    ui.label(format!("Save the changes to {what}?"));
     match buttons(ui, &[("Cancel", true), ("Discard", true), ("Save", true)]) {
         Some(0) => Choice::Cancel,
         Some(1) => Choice::Discard,
+        Some(_) => Choice::Accept,
+        None => Choice::Wait,
+    }
+}
+
+/// A story's Python can do anything a program can, so the first play of a
+/// project asks.
+fn trust(ui: &mut Ui, k: &Look, project: &str) -> Choice {
+    heading(ui, k, &format!("Trust {project}?"));
+    ui.label("Its story can run code on this computer. Only play it if you trust its author.");
+    match buttons(ui, &[("Cancel", true), ("Trust and play", true)]) {
+        Some(0) => Choice::Cancel,
         Some(_) => Choice::Accept,
         None => Choice::Wait,
     }
@@ -438,9 +473,10 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
         match &mut modal {
             Modal::Import(pending) => import(ui, k, pending),
             Modal::VoiceImport(pending) => voice_import(ui, k, pending),
-            Modal::Unsaved(_) => unsaved(ui, k, &scene),
+            Modal::Unsaved(_) => unsaved(ui, k, &changed(st, &scene)),
             Modal::Project(form) => project_form(ui, k, form),
             Modal::DeleteScenes(items) => delete_scenes(ui, k, items),
+            Modal::Trust(_) => trust(ui, k, &st.project.file.name),
         }
     });
     let choice = match shown.inner {
@@ -480,6 +516,7 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
                 st.modal = Some(Modal::Project(form));
             }
         }
+        (Choice::Accept, Modal::Trust(begin)) => crate::game::trust(st, begin),
         (Choice::Discard, _) => {}
     }
 }

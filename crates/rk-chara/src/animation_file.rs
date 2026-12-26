@@ -19,6 +19,8 @@
 //! state               the state and its blend tree
 //! parameters          count, then name, id and default of each
 //! clips               count, then each clip's times, bindings and curves
+//! ties                what hands and feet hold on to, for a part of a
+//!                     position whose game says; left out otherwise
 //! ```
 //!
 //! The header is text by key, so that a list reads what it shows (the
@@ -26,7 +28,9 @@
 //! that a later version can add keys an older reader skips.
 
 use crate::animations::{Timing, STATIC_SECONDS};
+use crate::dan_look::Part;
 use crate::motion::{self, Motion, Parameters};
+use crate::ties::Ties;
 use anyhow::{bail, Context, Result};
 use rk_unityfs::animation::{AnimationClip, AnimatorController, Parameter, Reader, State, Writer};
 use rk_unityfs::class;
@@ -61,13 +65,13 @@ pub struct Meta {
     pub loops: bool,
     /// The H scenes list it, rather than CharaStudio's own menu.
     pub h: bool,
-    /// For a half of an H position, how its partner is found: the
-    /// controller naming its half, its partner's, and whether it is the
-    /// female's. Empty for the rest, and in files of Renkatsu 0.4.0 and
+    /// For a part of an H position, how the others are found: the
+    /// controller naming the part, whether it is a female's, and every
+    /// other part. Empty for the rest, and in files of Renkatsu 0.4.0 and
     /// before.
     pub position: String,
-    pub partner: String,
     pub female: bool,
+    pub others: Vec<Part>,
 }
 
 impl Meta {
@@ -98,19 +102,30 @@ impl Meta {
         ];
         if !self.position.is_empty() {
             out.push(("position", self.position.clone()));
-            out.push(("partner", self.partner.clone()));
+            // The one partner Renkatsu 0.4 knows, of the other sex.
+            let partner = self.others.iter().find(|p| p.female != self.female);
+            out.push(("partner", partner.map_or_else(String::new, |p| p.controller.clone())));
             out.push(("female", self.female.to_string()));
+            if self.others.len() > 1 || partner.is_none() {
+                let sex = |p: &Part| if p.female { "f" } else { "m" };
+                let others: Vec<String> = self
+                    .others
+                    .iter()
+                    .map(|p| format!("{}:{}", sex(p), p.controller))
+                    .collect();
+                out.push(("others", others.join(";")));
+            }
         }
         out
     }
 
-    /// How the partner half is found, for a half of an H position whose
+    /// How the other parts are found, for a part of an H position whose
     /// file says.
     pub fn pairing(&self) -> Option<crate::dan_look::Pairing> {
         (self.h && !self.position.is_empty()).then(|| crate::dan_look::Pairing {
             position: self.position.clone(),
-            partner: self.partner.clone(),
             female: self.female,
+            others: self.others.clone(),
         })
     }
 
@@ -138,8 +153,29 @@ impl Meta {
             "loops" => self.loops = value == "true",
             "h" => self.h = value == "true",
             "position" => self.position = value,
-            "partner" => self.partner = value,
-            "female" => self.female = value == "true",
+            // Of the other sex, which the next key says; a file with more
+            // than that names them all in `others`, after it.
+            "partner" if value.is_empty() => {}
+            "partner" => {
+                self.others = vec![Part {
+                    controller: value,
+                    female: false,
+                }]
+            }
+            "female" => {
+                self.female = value == "true";
+                self.others.iter_mut().for_each(|p| p.female = !self.female);
+            }
+            "others" => {
+                let part = |p: &str| {
+                    let (sex, controller) = p.split_once(':')?;
+                    Some(Part {
+                        controller: controller.to_owned(),
+                        female: sex == "f",
+                    })
+                };
+                self.others = value.split(';').filter_map(part).collect();
+            }
             // A key of a later version.
             _ => {}
         }
@@ -153,6 +189,9 @@ pub struct Stored {
     state: State,
     parameters: Vec<Parameter>,
     clips: Vec<Arc<AnimationClip>>,
+    /// What hands and feet hold on to, on the own body and on the others',
+    /// who are counted as in [`Meta::others`].
+    pub ties: Option<Arc<Ties>>,
 }
 
 impl Stored {
@@ -168,6 +207,10 @@ impl Stored {
         state: &str,
         over: crate::motion::Override,
     ) -> Result<Stored> {
+        let instead = crate::motion::replacements(game, over)?;
+        let listed = bundle;
+        let place = crate::aicomi::animations::place(game, bundle)?;
+        let (game, bundle) = (place.game(), place.bundle());
         let object = game
             .assets
             .find(bundle, controller, Some(class::ANIMATOR_CONTROLLER), None)
@@ -176,9 +219,8 @@ impl Stored {
         let found = read
             .state(state)
             .with_context(|| format!("controller {controller} has no state {state}"))?
-            .clone();
+            .into_owned();
         let indices = found.clip_indices();
-        let instead = crate::motion::replacements(game, over)?;
         let mut clips = Vec::with_capacity(indices.len());
         for &index in &indices {
             let pointer = *read
@@ -196,7 +238,7 @@ impl Stored {
         Ok(Stored::new(
             Meta {
                 name: state.to_owned(),
-                bundle: bundle.to_owned(),
+                bundle: listed.to_owned(),
                 controller: controller.to_owned(),
                 state: state.to_owned(),
                 ..Default::default()
@@ -215,11 +257,13 @@ impl Stored {
             state,
             parameters,
             clips,
+            ties: None,
         };
         let middling = Parameters {
             height: 0.5,
             breast: 0.5,
             options: None,
+            other: None,
         };
         if let Ok(motion) = stored.motion(&middling) {
             stored.meta.seconds = motion.duration();
@@ -265,6 +309,9 @@ impl Stored {
         for clip in &self.clips {
             clip.write(&mut w);
         }
+        if let Some(ties) = &self.ties {
+            ties.write(&mut w);
+        }
         w.0
     }
 
@@ -301,11 +348,17 @@ impl Stored {
         for _ in 0..r.count(4)? {
             clips.push(Arc::new(AnimationClip::read_stored(&mut r)?));
         }
+        // Files of Renkatsu 0.4 end here.
+        let ties = match r.is_done() {
+            true => None,
+            false => Some(Arc::new(Ties::read_stored(&mut r)?)),
+        };
         Ok(Stored {
             meta,
             state,
             parameters,
             clips,
+            ties,
         })
     }
 
@@ -473,6 +526,13 @@ mod tests {
         assert!(!half("h/anim/female/01_00_00.unity3d", "khh_f_base", "khh_f_42").blended());
     }
 
+    fn part(controller: &str, female: bool) -> Part {
+        Part {
+            controller: controller.to_owned(),
+            female,
+        }
+    }
+
     #[test]
     fn an_animation_file_plays_as_what_it_was_made_from() {
         let first = stored();
@@ -487,17 +547,30 @@ mod tests {
         let mut half = stored();
         half.meta.h = true;
         half.meta.position = "khs_f_00".into();
-        half.meta.partner = "khs_m_00".into();
         half.meta.female = true;
+        half.meta.others = vec![part("khs_m_00", false)];
         let back = Stored::from_bytes(&half.to_bytes()).unwrap();
         assert_eq!(back.meta, half.meta);
-        assert!(back.meta.pairing().is_some_and(|p| p.female && p.partner == "khs_m_00"));
+        assert!(back
+            .meta
+            .pairing()
+            .is_some_and(|p| p.female && p.others == [part("khs_m_00", false)]));
+        // Two females alone, and more than two.
+        for others in [
+            vec![part("les_f1_00", true)],
+            vec![part("3p_mf2_f2_00", true), part("3p_mf2_m_00", false)],
+        ] {
+            half.meta.others = others;
+            let back = Stored::from_bytes(&half.to_bytes()).unwrap();
+            assert_eq!(back.meta, half.meta);
+        }
         // Every body gets its own blend out of the file.
         for (height, seconds) in [(0.0, 1.0), (0.5, 1.5), (1.0, 2.0)] {
             let parameters = Parameters {
                 height,
                 breast: 0.5,
                 options: None,
+                other: None,
             };
             let (a, b) = (first.motion(&parameters).unwrap(), back.motion(&parameters).unwrap());
             assert_eq!(a.duration(), seconds);
@@ -507,6 +580,35 @@ mod tests {
                 assert_eq!((x.as_ref(), wx), (y.as_ref(), wy));
             }
         }
+    }
+
+    #[test]
+    fn what_hands_hold_on_to_goes_along() {
+        use crate::ties::{Change, Hold, Moves};
+        let mut half = stored();
+        assert_eq!(Stored::from_bytes(&half.to_bytes()).unwrap().ties, None);
+        let mut ties = Ties::default();
+        ties.holds[1] = Hold {
+            who: 2,
+            spot: "k_f_spine03_00".into(),
+            place: 1.0,
+            turn: 0.5,
+            toward: "k_f_elbo_L_00".into(),
+            bend: 0.25,
+        };
+        let at = [1.0, 2.0, 3.0].map(|v| [glam::Vec3::splat(v), glam::Vec3::new(v, 0.0, -v)]);
+        for moves in [Moves::Spot(1), Moves::Toward(3), Moves::Bone("cf_j_hand_L".into())] {
+            ties.changes.push(Change {
+                moves,
+                who: 2,
+                slider: 4,
+                at,
+            });
+        }
+        half.ties = Some(Arc::new(ties));
+        let bytes = half.to_bytes();
+        assert_eq!(Stored::from_bytes(&bytes).unwrap().ties, half.ties);
+        assert!(Stored::from_bytes(&bytes[..bytes.len() - 9]).is_err());
     }
 
     #[test]

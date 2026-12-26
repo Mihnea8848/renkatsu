@@ -22,8 +22,8 @@
 //! name; a name it does not know stays as the game has it.
 
 use crate::animations::{sheet_rows, Rows};
+use crate::names::fnv1a64;
 use crate::sound_cues::ClipRef;
-use crate::voices::fnv1a64;
 use rk_unityfs::class;
 use rk_unityfs::objects::GameObject;
 use rk_vfs::Game;
