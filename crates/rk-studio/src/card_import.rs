@@ -67,7 +67,7 @@ fn in_dir(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
         let path = entry.path();
         if path.is_dir() {
             dirs.push(path);
-        } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) {
+        } else if crate::project::named_as_card(&path) {
             cards.push(path);
         }
     }

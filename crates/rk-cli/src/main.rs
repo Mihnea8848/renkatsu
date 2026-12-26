@@ -117,6 +117,12 @@ enum Cmd {
         /// Outfit number to dress the character in.
         #[arg(long, default_value_t = 0)]
         outfit: usize,
+        /// Dress the character in the outfits of this card, of any game.
+        #[arg(long)]
+        outfits_from: Option<PathBuf>,
+        /// Put this outfit file on, of any game.
+        #[arg(long)]
+        outfit_file: Option<PathBuf>,
         #[arg(long, default_value_t = 900)]
         width: u32,
         #[arg(long, default_value_t = 1400)]
@@ -1048,6 +1054,8 @@ fn main() -> Result<()> {
             card,
             out,
             outfit,
+            outfits_from,
+            outfit_file,
             width,
             height,
             yaw,
@@ -1098,6 +1106,8 @@ fn main() -> Result<()> {
             card: &card,
             out: &out,
             outfit,
+            outfits_from: outfits_from.as_deref(),
+            outfit_file: outfit_file.as_deref(),
             width,
             height,
             yaw,

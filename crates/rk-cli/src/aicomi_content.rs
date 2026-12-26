@@ -216,14 +216,21 @@ impl Starter {
     /// Whether the package asks for the bundle at `path` (lower case).
     ///
     /// The clips lie in the folder of an animation's controllers, so the
-    /// lists and those folders are all an animation needs, with what an H
-    /// position holds on to, aims at and sounds like. The animations of
-    /// props (`h/animator/item`) are not listed and stay out.
+    /// lists and those folders are all an animation needs, with what a
+    /// character holds in them, and what an H position holds on to, aims
+    /// at and sounds like. The animations of props there
+    /// (`h/animator/item`) are not listed and stay out.
     fn wants(self, path: &str) -> bool {
         let below = |folders: &[&str]| folders.iter().any(|f| path.starts_with(f));
         match self {
             Starter::Characters => false,
-            Starter::Poses => below(&["custom/animation/", "custom/list/pose/", "ao/scr/", "ao/000_00/"]),
+            Starter::Poses => below(&[
+                "custom/animation/",
+                "custom/list/pose/",
+                "ao/scr/",
+                "ao/000_00/",
+                "ao/o/",
+            ]),
             Starter::Scenes => below(&[
                 "h/animator/female/",
                 "h/animator/male/",
@@ -411,6 +418,7 @@ mod tests {
     fn each_package_asks_for_its_own_animations() {
         let (poses, scenes) = (Starter::Poses, Starter::Scenes);
         assert!(poses.wants("ao/000_00/1/00.unity3d") && poses.wants("custom/list/pose/female/000_00.unity3d"));
+        assert!(poses.wants("ao/o/000_00.unity3d"));
         assert!(!poses.wants("h/animator/female/000_01/a.unity3d") && !poses.wants("ao/sound/000_00.unity3d"));
         assert!(scenes.wants("h/animator/male/000_01/a.unity3d"));
         assert!(scenes.wants("h/list/animationinfo/info/000_01.unity3d"));

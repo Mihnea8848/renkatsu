@@ -470,6 +470,7 @@ pub fn swap_meshes(
                 // with the prefab; the skin's are used instead.
                 bounds: k.bounds,
                 root_bone: k.root_bone,
+                finish: k.finish,
             };
             scene.renderers.push(copy);
             body.renderers.push(scene.renderers.len() - 1);

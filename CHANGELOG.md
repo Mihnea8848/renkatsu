@@ -22,9 +22,9 @@ Koikatsu's poses and animations play on AiComi characters, arms and fingers incl
 
 AiComi's own poses and animations are in the import window too, with English names: the maker's poses, everyday life, talking and the scenes. They play on AiComi characters as in the game, and on Koikatsu characters as well, so both kinds can share any pose.
 
-The things AiComi's everyday animations are played with, such as a broom, a drink or a clipboard, are in the character's hands and come and go as in the game. They are read from the AiComi folder and do not show without it. Walking, running and sneaking, each at its own pace, are in the list as well.
+The things AiComi's everyday animations are played with, such as a broom, a drink or a clipboard, are in the character's hands and come and go as in the game. They come with Renkatsu's AiComi content or the AiComi poses, so AiComi's folder is not needed for them. Walking, running and sneaking, each at its own pace, are in the list as well.
 
-While a scene plays, their hair, hair ribbons, skirts and body move by AiComi's own physics, at the same speed at any frame rate. The body sliders for softness and weight count, clothes that hold the body still in the game do so here, and the switches in the Play menu work on them too.
+While a scene plays, their hair, hair ribbons, skirts and body move by AiComi's own physics, at the same speed at any frame rate. The body sliders for softness and weight count, clothes that hold the body still in the game do so here, and the switches in the Play menu work on them too. A skirt hangs from the resting shape its own file gives it, so its sides hang alike.
 
 Advanced Skirt Physics works on AiComi skirts too: they lie on the lap when a character sits or kneels, hang and swing as cloth and stay under a jacket worn over them. With it off they move by AiComi's own rules, and it can be switched while a scene plays.
 
@@ -42,11 +42,19 @@ The mods an AiComi card uses (`.stp` files) are copied into the project with the
 
 Mod items made with the shaders of an earlier game, which AiComi still draws, show in their own colours instead of white.
 
-AiComi's outfit files can be imported and put on, whole or piece by piece, and their mods come along. They hold a hairstyle and makeup too; the character keeps its own unless Hair or Makeup is ticked in the outfit's menu. An outfit made for another body is greyed out in the list, and so are the cards of another body while Body and face only is ticked.
+AiComi's outfit files can be imported and put on, whole or piece by piece, and their mods come along. They hold a hairstyle and makeup too; the character keeps its own unless Hair or Makeup is ticked in the outfit's menu. The cards of another body are greyed out while Body and face only is ticked.
+
+### Outfits on any character
+
+Any outfit fits any character, whichever game either came from: a card's outfits, a single outfit file, or some pieces of one. The clothes are fitted to the body they are put on, lie over the skin in their own order and move with it, skirts, masks, heels and loose accessories included. Hair and makeup are taken over only between characters of the same kind.
+
+### Characters as files of their own
+
+A character of the scene can be saved as a card (Save as a card in its menu), with its outfits, profile, body, face and settings, in a file ending in `.rkchara`. The file is a picture: the character from the hips up in one of twelve frames. It goes into another project like any other card, from the import window or by dropping it on the window, and says which mods it needs.
 
 ### Everything in English
 
-The accessories, outfits and built-in characters of both games now have English names, wherever they are listed. So do the last voice lines that were still in Japanese. Names given by a mod or by a card's author stay as they were written.
+The hair, clothes, accessories, outfits and built-in characters of both games now have English names, wherever they are listed. So do the last voice lines that were still in Japanese. Names given by a mod or by a card's author stay as they were written.
 
 ### One profile for every character
 

@@ -8,3 +8,4 @@ publish = false
 [dependencies]
 anyhow.workspace = true
 zstd = { version = "0.13", default-features = false }
+crc32fast = "1"

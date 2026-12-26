@@ -3176,7 +3176,12 @@ impl Document {
     /// Adds a character built from a card, standing clear of the others,
     /// and selects it.
     pub fn add_character(&mut self, name: &str, card: PathBuf) -> ObjectId {
-        let id = self.add(name, Content::character(card));
+        self.add_built(name, Content::character(card))
+    }
+
+    /// The same for one that is set up already.
+    pub fn add_built(&mut self, name: &str, character: Content) -> ObjectId {
+        let id = self.add(name, character);
         let position = self.free_spot();
         if let Some(object) = self.scene.get_mut(id) {
             object.transform.position = position;

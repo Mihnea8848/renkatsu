@@ -5,8 +5,8 @@
 //! beside Koikatsu's, from an AiComi install.
 //!
 //! It holds the base game's character bundles in `lib/chara`, the maker's
-//! presets, animations and lists in `lib/custom`, and every bundle these
-//! need. What is the base game's is decided from its own lists of bundles
+//! presets, animations and lists in `lib/custom`, the map with the colour
+//! table of the game's picture, and every bundle these need. What is the base game's is decided from its own lists of bundles
 //! (see [`crate::aicomi_content`]), which leaves out add-on sets and mods.
 //! A bundle needs the bundles that hold the CAB files its serialized files
 //! refer to, wherever they lie in `lib`.
@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 /// The version of the built-in AiComi content this build makes.
-const VERSION: &str = "1.1.0";
+const VERSION: &str = "1.2.0";
 /// The release the built-in AiComi content would be uploaded to. Nothing
 /// is uploaded until AiComi's terms are checked.
 const RELEASE: &str = "https://github.com/Mihnea8848/renkatsu/releases/download/aicomi-content-1";
@@ -37,6 +37,7 @@ pub fn wanted(rel: &str) -> bool {
         || (lower.starts_with("custom/") && !lower[7..].contains('/') && file.starts_with("presets_"))
         || lower.starts_with("custom/animation/")
         || lower.starts_with("custom/list/")
+        || lower == rk_chara::aicomi::COLOR_TABLE
 }
 
 /// The CAB a serialized file's reference names, lower case:
@@ -223,6 +224,8 @@ mod tests {
         // the head its characters have is `head_02`.
         assert!(wanted("chara/head/head_02.unity3d"));
         assert!(wanted("chara/co_top_000_01.unity3d"));
+        // The colour table of ARP's picture.
+        assert!(wanted("env/sc/000_01/7.unity3d"));
         // The rest of the game is not.
         assert!(!wanted("custom/sub/presets_x.unity3d"));
         assert!(!wanted("map/scene/school.unity3d"));

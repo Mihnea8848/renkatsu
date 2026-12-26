@@ -607,6 +607,10 @@ impl Cloth {
         }
     }
 
+    pub(super) fn on_gpu(&self) -> bool {
+        self.on_gpu
+    }
+
     /// Has the GPU solver run the nets (`drape`), or the CPU's own.
     pub(super) fn solve_on_gpu(&mut self, on: bool) {
         if self.on_gpu != on {

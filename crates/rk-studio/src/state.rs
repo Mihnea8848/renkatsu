@@ -158,6 +158,8 @@ pub enum Command {
     /// Add the character of one of the project's cards, named by its path
     /// relative to the project.
     AddCard(PathBuf),
+    /// Save a character of the scene as a file of its own.
+    SaveCharacter(crate::scene::ObjectId),
     /// Put one of the project's maps in the scene, named by its sidecar
     /// relative to the project.
     AddMap(PathBuf),
@@ -461,6 +463,8 @@ pub struct State {
     pub packages: crate::packages::Packages,
     /// The question that is open over the window.
     pub modal: Option<Modal>,
+    /// The card pictures of the character being saved.
+    pub pictures: crate::save_character::Pictures,
     /// The system file dialog that is open.
     pub picker: Option<Picker>,
     /// Cards waiting to be imported, one after the other.
@@ -1129,6 +1133,7 @@ impl State {
             news: Vec::new(),
             packages: crate::packages::Packages::new(),
             modal: None,
+            pictures: Default::default(),
             picker: None,
             imports: VecDeque::new(),
             map_library: None,
@@ -1473,6 +1478,9 @@ impl State {
                 self.focus_pending = Some(id);
             }
             Command::AddCard(card) => self.add_card(card),
+            Command::SaveCharacter(id) => {
+                self.modal = crate::save_character::open(self, id).map(Modal::SaveCharacter);
+            }
             Command::AddMap(file) => self.add_map(file),
             Command::MapLibrary => self.open_map_import(),
             Command::GameVoices => self.game_voices = Some(crate::game_voices::VoiceShelf::open(self)),
@@ -2475,13 +2483,9 @@ impl State {
         else {
             return;
         };
-        let Content::Character { card, outfit, .. } = &object.content else {
+        let Content::Character { outfit, .. } = &object.content else {
             return;
         };
-        if !self.library.fits(Path::new(rel), card) {
-            self.log.error(format!("The clothes do not fit {}", object.name));
-            return;
-        }
         let file = crate::scene::OutfitFile::whole(*outfit, PathBuf::from(rel));
         if object.content.put_on(file) {
             self.doc.edit(object, false);
@@ -2984,7 +2988,8 @@ impl State {
                 return;
             }
         };
-        let id = self.doc.add_character(&name, card);
+        let file = self.project.resolve(&card);
+        let id = self.doc.add_built(&name, crate::save_character::content(card, &file));
         // On a map she stands on its floor, where the camera looks.
         let on_map = self.doc.scene().objects().iter().any(|o| o.kind() == Kind::Map);
         if on_map {

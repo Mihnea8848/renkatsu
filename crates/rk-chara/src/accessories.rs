@@ -79,6 +79,34 @@ impl Accessories {
         }
     }
 
+    /// The same on the nodes of another scene.
+    pub(crate) fn carried(&self, node: &mut dyn FnMut(usize) -> usize) -> Accessories {
+        let mut out = self.clone();
+        for a in &mut out.list {
+            a.root = node(a.root);
+        }
+        out
+    }
+
+    /// Takes in the accessories of another outfit, in the slots after its
+    /// own.
+    pub(crate) fn join(&mut self, mut other: Accessories) {
+        if self.list.is_empty() {
+            *self = other;
+            return;
+        }
+        for a in &mut other.list {
+            a.slot += self.parts;
+        }
+        for (slot, _) in &mut other.bound.slots {
+            *slot += self.parts;
+        }
+        self.parts += other.parts;
+        self.list.append(&mut other.list);
+        self.bound.slots.append(&mut other.bound.slots);
+        self.groups.append(&mut other.groups);
+    }
+
     /// Whether each accessory of `list` shows when nothing was switched by
     /// hand: the plugin's states for the clothes as they are and every
     /// custom group in state 0, as a character added in Studio has them.

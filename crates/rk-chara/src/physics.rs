@@ -1907,6 +1907,37 @@ impl Bone {
         }
     }
 
+    /// Moves it to the nodes and colliders of another scene, before it is
+    /// started there.
+    fn moved(&mut self, node: &mut dyn FnMut(usize) -> usize, collider: &mut dyn FnMut(usize) -> usize) {
+        let (at, root, colliders) = match self {
+            Bone::Dynamic(DynamicBone { def, .. }) => {
+                for n in def.exclusions.iter_mut().chain(&mut def.not_rolls) {
+                    *n = node(*n);
+                }
+                (&mut def.node, &mut def.root, &mut def.colliders)
+            }
+            Bone::Ver01(Ver01 { def, .. }) => {
+                for (n, _) in &mut def.nodes {
+                    *n = node(*n);
+                }
+                (&mut def.node, &mut def.root, &mut def.colliders)
+            }
+            Bone::Ver02(Ver02 { def, .. }) => {
+                let params = def.patterns.iter_mut().flat_map(|p| &mut p.params);
+                for n in params.filter_map(|p| p.ref_node.as_mut()).chain(&mut def.bones) {
+                    *n = node(*n);
+                }
+                (&mut def.node, &mut def.root, &mut def.colliders)
+            }
+        };
+        *at = node(*at);
+        *root = root.map(&mut *node);
+        for c in colliders {
+            *c = collider(*c);
+        }
+    }
+
     /// `OnDisable`: the bones go back to their rest transforms.
     fn init_transforms(&self, scene: &mut Scene) {
         match self {
@@ -1983,6 +2014,59 @@ impl Physics {
             .iter()
             .map(|b| active_in_hierarchy(scene, b.component().0))
             .collect();
+    }
+
+    /// The bones that came with these, on the nodes `node` gives for theirs,
+    /// not started yet.
+    pub(crate) fn carried(&self, belongs: &[Belongs], node: &mut dyn FnMut(usize) -> usize) -> Physics {
+        let mut out = Physics::default();
+        let mut colliders = std::collections::HashMap::new();
+        for (bone, of) in self
+            .bones
+            .iter()
+            .zip(&self.belongs)
+            .filter(|(_, of)| belongs.contains(of))
+        {
+            let mut bone = bone.clone();
+            let mut used = Vec::new();
+            bone.moved(node, &mut |c| {
+                *colliders.entry(c).or_insert_with(|| {
+                    used.push(c);
+                    out.colliders.len() + used.len() - 1
+                })
+            });
+            for c in used {
+                let mut collider = self.colliders[c].clone();
+                collider.node = node(collider.node);
+                out.colliders.push(collider);
+            }
+            out.bones.push(bone);
+            out.belongs.push(*of);
+        }
+        out
+    }
+
+    /// Takes in the started bones of another.
+    pub(crate) fn join(&mut self, mut other: Physics) {
+        let first = self.colliders.len();
+        for bone in &mut other.bones {
+            bone.moved(&mut |n| n, &mut |c| c + first);
+        }
+        self.belongs.resize(self.bones.len(), Belongs::Body);
+        self.active.resize(self.bones.len(), true);
+        self.colliders.append(&mut other.colliders);
+        self.bones.append(&mut other.bones);
+        self.belongs.append(&mut other.belongs);
+        self.active.append(&mut other.active);
+    }
+
+    /// Whether any of the bones carry a skirt.
+    pub(crate) fn has_skirts(&self, scene: &Scene) -> bool {
+        let name = |b: &Bone| match b {
+            Bone::Dynamic(d) => d.def.root.map(|n| scene.nodes[n].name.contains("_sk_")),
+            _ => None,
+        };
+        self.bones.iter().filter_map(name).any(|skirt| skirt)
     }
 
     /// What Unity does when an object with a component is switched off or
@@ -2229,6 +2313,11 @@ impl Physics {
             Some(cloth) if self.advanced => cloth.drape(),
             _ => None,
         };
+    }
+
+    /// Whether the skirts are the GPU's to solve.
+    pub(crate) fn skirts_on_gpu(&self) -> bool {
+        self.cloth.as_ref().is_some_and(|c| c.on_gpu())
     }
 
     /// Has the GPU solver (`drape`, run by the renderer) move the skirts'

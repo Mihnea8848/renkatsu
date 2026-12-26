@@ -244,6 +244,47 @@ impl Strands {
         }
     }
 
+    /// The chains that came with these, on the nodes `node` gives for theirs,
+    /// and the body's colliders they meet.
+    pub(crate) fn carried(self, belongs: &[Belongs], node: &mut dyn FnMut(usize) -> usize) -> Strands {
+        let mut chains = self.chains;
+        chains.retain(|c| belongs.contains(&c.belongs));
+        for c in &mut chains {
+            for n in &mut c.bones {
+                *n = node(*n);
+            }
+            c.follow.node = node(c.follow.node);
+            c.motion = None;
+        }
+        let mut colliders = if chains.is_empty() { Vec::new() } else { self.colliders };
+        for c in &mut colliders {
+            c.node = node(c.node);
+        }
+        Strands {
+            chains,
+            springs: Vec::new(),
+            colliders,
+            holds: self.holds,
+            skirts_lent: false,
+        }
+    }
+
+    /// Takes the pose the bones are in now for the one they are stored in.
+    pub(crate) fn stored(&mut self, scene: &Scene) {
+        for c in &mut self.chains {
+            c.prefab = c.bones.iter().map(|&b| scene.nodes[b].local).collect();
+            c.settled.clear();
+            c.shown.clear();
+        }
+    }
+
+    /// Takes in the chains of another.
+    pub(crate) fn join(&mut self, other: Strands) {
+        self.chains.extend(other.chains);
+        self.colliders.extend(other.colliders);
+        self.holds.extend(other.holds);
+    }
+
     /// The strips the worn skirts hang on, each from the waist down as far as
     /// a garment reaches, and the node that carries them all. None without a
     /// skirt that moves.

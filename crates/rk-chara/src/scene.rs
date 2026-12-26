@@ -6,6 +6,7 @@
 //!
 //! Math follows the stored data: left-handed, Y up, metres.
 
+use crate::build::Finish;
 use glam::{Mat4, Quat, Vec3, Vec4};
 pub use rk_unityfs::objects::{BlockFormat, Blocks};
 use rk_unityfs::objects::{Mesh, ShaderPass, ShaderProp, ShaderPropKind};
@@ -393,11 +394,14 @@ pub struct RendererInst {
     pub bounds: Option<Bounds>,
     /// `SkinnedMeshRenderer.rootBone`.
     pub root_bone: Option<usize>,
+    /// The finish its colours are painted for, when it is another than the
+    /// character's: clothes of another game.
+    pub finish: Option<Finish>,
 }
 
 impl RendererInst {
     /// Whether the renderer's vertices follow bones.
-    fn has_bones(&self) -> bool {
+    pub(crate) fn has_bones(&self) -> bool {
         self.skinned && !self.mesh.skin.is_empty() && !self.mesh.bind_poses.is_empty()
     }
 }
@@ -406,6 +410,7 @@ impl RendererInst {
 #[cfg(test)]
 pub(crate) fn test_renderer(name: &str, node: usize) -> RendererInst {
     RendererInst {
+        finish: None,
         name: name.into(),
         node,
         part: Part::Body,
