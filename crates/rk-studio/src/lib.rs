@@ -9,6 +9,7 @@
 mod about;
 mod anim_import;
 mod animations;
+mod archive;
 mod bones;
 mod brand;
 mod breath;
@@ -121,7 +122,7 @@ struct Cli {
     #[arg(long)]
     viewport_image: Option<PathBuf>,
     /// The project to open, by its folder. A folder that holds no project
-    /// gets a new one. Without this the last project opens, or a new one
+    /// gets a new one, and an exported project is imported. Without this the last project opens, or a new one
     /// is made in the documents folder.
     #[arg(long)]
     project: Option<PathBuf>,
@@ -697,10 +698,19 @@ impl Drop for Studio {
     }
 }
 
+/// The exported project named to open, which waits in the project selector
+/// until it is unpacked.
+fn named_archive(cli: &Cli) -> Option<&PathBuf> {
+    cli.project.as_ref().filter(|p| p.is_file() && archive::is_archive(p))
+}
+
 /// Whether the start shows the project selector rather than a project: no
 /// project or card was named, and the settings ask for it. A scripted
 /// picture shows it only when it names a layout.
 fn starts_on_selector(cli: &Cli, settings: &settings::Settings) -> bool {
+    if named_archive(cli).is_some() {
+        return true;
+    }
     cli.project.is_none()
         && cli.card.is_empty()
         && cli.import.is_empty()
@@ -836,6 +846,9 @@ impl Studio {
         let selecting = state.project.is_none();
         if selecting {
             state.show_selector();
+        }
+        if let Some(file) = named_archive(cli) {
+            state.import_project(file.clone());
         }
         state.mode = modes::MODES
             .iter()
@@ -1504,11 +1517,11 @@ impl eframe::App for Studio {
         pair_drop::show(ctx, &k, &mut self.state);
         self.enter(ctx, &k);
         dialogs::show(ctx, &k, &mut self.state);
+        jobs::notices(ctx, &k, &mut self.state.jobs);
         if !compact {
-            jobs::notices(ctx, &k, &mut self.state.jobs);
             chrome::import_notice(ctx, &k, &mut self.state);
-            jobs::wait_window(ctx, &k, &mut self.state.jobs);
         }
+        jobs::wait_window(ctx, &k, &mut self.state.jobs);
         self.startup_splash(ctx, &k);
         if self.state.jobs.busy() || opening {
             // The bars move also where frames come only on input.
@@ -2201,5 +2214,9 @@ mod tests {
             &off
         ));
         assert!(starts_on_selector(&cli(&["--project-selector"]), &off));
+        let file = std::env::temp_dir().join(format!("rk-named-{}.rkprojz", std::process::id()));
+        std::fs::write(&file, "").unwrap();
+        assert!(starts_on_selector(&cli(&["--project", file.to_str().unwrap()]), &off));
+        std::fs::remove_file(&file).unwrap();
     }
 }

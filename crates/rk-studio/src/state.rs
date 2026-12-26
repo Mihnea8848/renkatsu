@@ -230,6 +230,10 @@ pub enum Command {
     /// Save a copy of the project under another name and work on that.
     SaveAs,
     NewProject,
+    /// Unpack a project from one file and open it.
+    ImportProject,
+    /// Write the project to one file.
+    ExportProject,
     /// Open a project: the one named, or one the user picks.
     OpenProject(Option<PathBuf>),
     /// Open another of the project's scenes, named relative to it.
@@ -476,6 +480,8 @@ pub struct State {
     pub modal: Option<Modal>,
     /// The system file dialog that is open.
     pub picker: Option<Picker>,
+    /// The project that is written to the file being picked.
+    exporting: Option<PathBuf>,
     /// Cards waiting to be imported, one after the other.
     pub imports: VecDeque<Import>,
     /// The Maps library, while it is open.
@@ -1151,6 +1157,7 @@ impl State {
             packages: crate::packages::Packages::new(),
             modal: None,
             picker: None,
+            exporting: None,
             imports: VecDeque::new(),
             map_library: None,
             game_voices: None,
@@ -1544,6 +1551,8 @@ impl State {
             // The rest need the window, and go through `ask`.
             Command::SaveAs
             | Command::NewProject
+            | Command::ImportProject
+            | Command::ExportProject
             | Command::OpenProject(_)
             | Command::OpenScene(_)
             | Command::NewScene
@@ -1590,6 +1599,8 @@ impl State {
             Command::ProjectSelector => self.request(After::Selector, ctx),
             Command::SetIcon => self.pick(Pick::Icon, None, ctx),
             Command::NewProject => self.request(After::New, ctx),
+            Command::ImportProject => self.request(After::Import, ctx),
+            Command::ExportProject => self.request(After::Export, ctx),
             // Open project goes through the project selector, which lists the
             // recent projects and can pick any other.
             Command::OpenProject(None) => self.request(After::Selector, ctx),
@@ -1813,6 +1824,8 @@ impl State {
                 let start = self.project.root.parent().map(Path::to_owned).or_else(project::home);
                 self.pick(Pick::Project, start, ctx);
             }
+            After::Import => self.pick(Pick::Archive, project::home(), ctx),
+            After::Export => self.pick_export(self.project.root.clone(), &self.project.file.name.clone(), ctx),
             After::Selector => self.show_selector(),
             After::Quit => {
                 self.leave();
@@ -1935,6 +1948,62 @@ impl State {
         self.begin_opening();
     }
 
+    /// Asks where the project in `root` is written to as one file.
+    pub fn pick_export(&mut self, root: PathBuf, name: &str, ctx: &egui::Context) {
+        let folder = root.parent().unwrap_or(&root);
+        let file = folder.join(format!("{}.{}", project::file_name(name), crate::archive::EXTENSION));
+        if self.picker.is_none() {
+            self.exporting = Some(root);
+            self.pick(Pick::Export, Some(file), ctx);
+        }
+    }
+
+    fn export_project(&mut self, mut file: PathBuf) {
+        let Some(root) = self.exporting.take() else { return };
+        if file.extension().is_none_or(|e| e != crate::archive::EXTENSION) {
+            file.as_mut_os_string().push(format!(".{}", crate::archive::EXTENSION));
+        }
+        let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        self.jobs.spawn(
+            &format!("Exporting {name}"),
+            Show::Notice,
+            move |p| {
+                crate::archive::write(&root, &file, p)?;
+                p.step(&crate::selector::shown_path(&file));
+                Ok(file)
+            },
+            |st: &mut State, result| match result {
+                Ok(file) => st.log.info(format!("Exported the project to {}", file.display())),
+                Err(e) if crate::jobs::was_cancelled(&e) => {}
+                Err(e) => st.log.error(format!("The project could not be exported: {e:#}")),
+            },
+        );
+    }
+
+    /// Unpacks a project from one file into the projects folder and opens
+    /// it there.
+    pub fn import_project(&mut self, file: PathBuf) {
+        let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        self.jobs.spawn(
+            &format!("Importing {name}"),
+            Show::Wait,
+            move |p| {
+                let home = project::home().context("no documents folder is known")?;
+                let root = crate::archive::read(&file, &home, p)?;
+                // An earlier project in the same folder may have been trusted.
+                if let Some(mut list) = crate::player::trust_file().and_then(|f| rk_script::TrustList::load(&f).ok()) {
+                    list.revoke(&root)?;
+                }
+                Ok(root)
+            },
+            |st: &mut State, result| match result {
+                Ok(root) => st.open_or_tell(&root, &Arrive::Last),
+                Err(e) if crate::jobs::was_cancelled(&e) => {}
+                Err(e) => st.log.error(format!("The project could not be imported: {e:#}")),
+            },
+        );
+    }
+
     /// Opens a system file dialog, unless one is open.
     pub fn pick(&mut self, what: Pick, start: Option<PathBuf>, ctx: &egui::Context) {
         if self.picker.is_none() {
@@ -1959,7 +2028,9 @@ impl State {
                 name: None,
                 first: false,
             }),
-            Pick::Project => self.open_or_tell(&path, &Arrive::Last),
+            Pick::Project | Pick::Archive if crate::archive::is_archive(&path) => self.import_project(path),
+            Pick::Project | Pick::Archive => self.open_or_tell(&path, &Arrive::Last),
+            Pick::Export => self.export_project(path),
             Pick::Animation => self.import_animation_file(&path),
             Pick::Map => self.import_map_file(&path),
             Pick::Sound => self.import_sound_file(&path),
@@ -2146,6 +2217,21 @@ impl State {
         }
         self.start_fresh(start.is_some() && added.character_scene == start);
         self.begin_opening();
+        Ok(())
+    }
+
+    /// Makes a project of the sample, the first template, and opens it.
+    pub fn open_sample(&mut self, arrive: Arrive, ctx: &egui::Context) -> Result<()> {
+        let template = crate::templates::list().into_iter().next().context("no template")?;
+        let home = project::home().context("no documents folder is known")?;
+        let root = project::free_folder(&home, &project::file_name(template.sample_name()));
+        let name = root.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        self.new_project(&root, &name, 0)?;
+        match arrive {
+            Arrive::Last | Arrive::Scene(_) => {}
+            Arrive::NewScene => self.ask(Command::NewScene, ctx),
+            Arrive::Settings => self.project_settings_open = true,
+        }
         Ok(())
     }
 
@@ -3791,6 +3877,25 @@ mod tests {
         assert_eq!(at(&st, high).y, 3.0);
         assert_eq!(at(&st, low).y, -3.0);
         assert!(!st.doc.can_undo());
+    }
+
+    #[test]
+    fn a_project_is_exported_under_the_name_that_was_picked() {
+        let dir = std::env::temp_dir().join(format!("rk-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let project = Project::create(&dir.join("Town"), "Town").unwrap();
+        let mut st = State::new(project, Scene::new());
+        st.exporting = Some(dir.join("Town"));
+        st.export_project(dir.join("Town v1.2"));
+        while st.jobs.busy() {
+            for apply in st.jobs.poll(0.0) {
+                apply(&mut st);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(dir.join("Town v1.2.rkprojz").is_file());
+        assert!(st.exporting.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -2,6 +2,7 @@
 name = "Ready scene"
 description = "A rooftop at sunset with one character, lighting and effects."
 icon = "user"
+sample = "Rooftop at Sunset"
 
 [[scene]]
 name = "Main"

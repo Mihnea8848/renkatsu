@@ -7,12 +7,12 @@
 use crate::brand::{self, Art};
 use crate::landing::post_picture;
 use crate::project::{ScenePlace, SceneSummary};
-use crate::selector::{self, answer, line, mix, Act, Arrive, Entry, Selector, Tab};
+use crate::selector::{self, answer, line, mix, Act, Arrive, Entry, Sample, Selector, Tab};
 use crate::settings::Mascot;
 use crate::state::Look;
 use crate::widgets::{glyph, hair_h, text_width};
 use egui::epaint::{RectShape, TextShape};
-use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use rk_packages::news::Language;
 
@@ -116,19 +116,32 @@ fn projects(ui: &mut Ui, k: &Look, area: Rect, sel: &mut Selector, now: u64, who
     let inner = area.shrink2(Vec2::new(SIDES, 0.0));
     let mut act = None;
     let mut top = area.top();
-    if let Some(entry) = entries.first() {
-        act = last_project(ui, k, inner.with_max_y(top + HEAD), sel, entry, now);
+    let sample = sel.sample.take().filter(|_| entries.is_empty());
+    if let Some(root) = entries.first().map(|e| Some(&e.root)).or(sample.as_ref().map(|_| None)) {
+        let head = inner.with_max_y(top + HEAD);
+        act = match (entries.first(), &sample) {
+            (Some(entry), _) => last_project(ui, k, head, sel, entry, now),
+            (None, Some(sample)) => sample_head(ui, k, head, sel, sample),
+            (None, None) => None,
+        };
         let first = Rect::from_min_size(Pos2::new(inner.left(), top + HEAD), shares.card);
+        let last = sample.as_ref().map_or_else(|| sel.scenes.clone(), |s| s.scenes.clone());
         // A project without a saved scene has two things to do, which share
         // the width.
         let q = (shares.card.y / 131.0).clamp(1.0, 1.4);
-        let count = if sel.scenes.is_empty() { 2 } else { 3 };
+        let count = if last.is_empty() { 2 } else { 3 };
         let wide = (inner.width() + shares.gap) / count as f32 - shares.gap;
         let cards = (0..count).map(|n| {
             let aside = Vec2::new(n as f32 * (wide + shares.gap), 0.0);
             Rect::from_min_size(first.min + aside, Vec2::new(wide, first.height()))
         });
-        act = act.or(scenes(ui, k, cards, q, sel, entry, now, who));
+        let picture = sample.as_ref().map(|s| sample_picture(ui, sel, s));
+        let arrive = scenes(ui, k, cards, q, sel, &last, picture.flatten(), now, who);
+        act = act.or(arrive.and_then(|arrive| match (root, &sample) {
+            (Some(root), _) => Some(Act::Open(root.clone(), arrive)),
+            (None, Some(sample)) => open_sample(sel, sample, arrive),
+            (None, None) => None,
+        }));
         top = first.bottom() + 12.0;
         hair_h(ui.painter(), inner.left(), inner.right(), top, RULE);
     }
@@ -142,10 +155,16 @@ fn projects(ui: &mut Ui, k: &Look, area: Rect, sel: &mut Selector, now: u64, who
     let at = Pos2::new(inner.left(), y);
     ui.painter()
         .text(at, Align2::LEFT_CENTER, title, k.bold(TITLE), k.t.text_bright);
-    if !others.is_empty() && more(ui, k, Pos2::new(inner.right(), y), "All projects") {
-        sel.show_tab(Tab::Recent);
+    let end = Pos2::new(inner.right(), y);
+    if !others.is_empty() {
+        if more(ui, k, end, "All projects") {
+            sel.show_tab(Tab::Recent);
+        }
+    } else if shares.rows < 3 && more(ui, k, end, "Import project") {
+        act = Some(Act::Import);
     }
-    let rows = others.iter().map(Row::Project).chain([Row::Create, Row::Starter]);
+    let rows = others.iter().map(Row::Project);
+    let rows = rows.chain([Row::Create, Row::Starter, Row::Import]);
     for (n, row) in rows.take(shares.rows).enumerate() {
         let at = Pos2::new(inner.left(), top + LIST_HEAD + n as f32 * shares.row);
         let rect = Rect::from_min_size(at, Vec2::new(inner.width(), shares.row));
@@ -155,24 +174,76 @@ fn projects(ui: &mut Ui, k: &Look, area: Rect, sel: &mut Selector, now: u64, who
         }
         act = act.or(list_row(ui, k, rect, shares.tile, sel, row, now));
     }
+    if sample.is_some() {
+        sel.sample = sample;
+    }
     act
+}
+
+/// The picture of the sample: its own, else the one Renkatsu has of its
+/// ready scene.
+fn sample_picture(ui: &Ui, sel: &mut Selector, sample: &Sample) -> Option<TextureHandle> {
+    match sample.picture() {
+        Some(file) => sel.thumb(ui.ctx(), &file),
+        None => brand::texture(ui, Art::ReadyScene),
+    }
+}
+
+/// Makes the sample, or shows where to get what it lacks.
+fn open_sample(sel: &mut Selector, sample: &Sample, arrive: Arrive) -> Option<Act> {
+    if sample.ready {
+        return Some(Act::Sample(arrive));
+    }
+    sel.show_tab(Tab::Content);
+    None
+}
+
+fn sample_head(ui: &mut Ui, k: &Look, rect: Rect, sel: &mut Selector, sample: &Sample) -> Option<Act> {
+    let picture = sample_picture(ui, sel, sample);
+    let text = if sample.ready { "Open sample" } else { "Get content" };
+    let clicked = head(ui, k, rect, picture, sample.name(), &sample.about, text);
+    clicked.then(|| open_sample(sel, sample, Arrive::Last)).flatten()
 }
 
 /// The last project's name, what it holds, and the button that opens it.
 fn last_project(ui: &mut Ui, k: &Look, rect: Rect, sel: &mut Selector, entry: &Entry, now: u64) -> Option<Act> {
     let mut act = None;
-    let y = rect.center().y;
-    let button = Rect::from_min_size(Pos2::new(rect.right() - 108.0, y - 17.0), Vec2::new(108.0, 34.0));
     let resp = ui.interact(
-        rect.with_max_x(button.left() - 8.0),
+        rect.with_max_x(rect.right() - BUTTON.x - 8.0),
         ui.id().with("last project"),
         Sense::click(),
     );
     selector::entry_menu(&resp, entry, &mut act);
+    let picture = entry.icon.as_ref().or(entry.picture.as_ref());
+    let picture = picture.and_then(|file| sel.thumb(ui.ctx(), file));
+    let mut about = selector::contents(entry.scenes, entry.characters);
+    if entry.opened > 0 {
+        let ago = selector::ago(now, entry.opened);
+        about = format!("{about}, {}", ago.replace("Just", "just").replace("Yest", "yest"));
+    }
+    if head(ui, k, rect, picture, &entry.name, &about, "Continue") {
+        act = Some(Act::Open(entry.root.clone(), Arrive::Last));
+    }
+    act
+}
+
+const BUTTON: Vec2 = Vec2::new(108.0, 34.0);
+
+/// The top of the box: a project's picture, its name, a line about it, and
+/// the button that opens it. Returns whether that was clicked.
+fn head(
+    ui: &mut Ui,
+    k: &Look,
+    rect: Rect,
+    texture: Option<TextureHandle>,
+    name: &str,
+    about: &str,
+    text: &str,
+) -> bool {
+    let y = rect.center().y;
+    let button = Rect::from_min_size(Pos2::new(rect.right() - BUTTON.x, y - BUTTON.y / 2.0), BUTTON);
     let picture = Rect::from_min_size(Pos2::new(rect.left(), y - 21.0), Vec2::splat(42.0));
-    let shown = entry.icon.as_ref().or(entry.picture.as_ref());
-    let shown = shown.and_then(|file| sel.thumb(ui.ctx(), file));
-    match shown {
+    match texture {
         Some(texture) => {
             let uv = selector::cover_uv(texture.size_vec2(), picture.size());
             ui.painter()
@@ -185,20 +256,8 @@ fn last_project(ui: &mut Ui, k: &Look, rect: Rect, sel: &mut Selector, entry: &E
     }
     let left = picture.right() + 12.0;
     let room = button.left() - 12.0 - left;
-    line(
-        ui,
-        Pos2::new(left, y - 9.5),
-        room,
-        &entry.name,
-        k.bold(17.0),
-        k.t.text_bright,
-    );
-    let mut about = selector::contents(entry.scenes, entry.characters);
-    if entry.opened > 0 {
-        let ago = selector::ago(now, entry.opened);
-        about = format!("{about}, {}", ago.replace("Just", "just").replace("Yest", "yest"));
-    }
-    line(ui, Pos2::new(left, y + 9.5), room, &about, small(k), QUIET);
+    line(ui, Pos2::new(left, y - 9.5), room, name, k.bold(17.0), k.t.text_bright);
+    line(ui, Pos2::new(left, y + 9.5), room, about, small(k), QUIET);
 
     let resp = ui.interact(button, ui.id().with("continue"), Sense::click());
     let (hover, _) = answer(ui, resp.id, resp.hovered(), false);
@@ -207,14 +266,11 @@ fn last_project(ui: &mut Ui, k: &Look, rect: Rect, sel: &mut Selector, entry: &E
     p.text(
         button.center(),
         Align2::CENTER_CENTER,
-        "Continue",
+        text,
         k.bold(TITLE),
         Color32::WHITE,
     );
-    if resp.clicked() {
-        act = Some(Act::Open(entry.root.clone(), Arrive::Last));
-    }
-    act
+    resp.clicked()
 }
 
 fn small(k: &Look) -> egui::FontId {
@@ -222,7 +278,8 @@ fn small(k: &Look) -> egui::FontId {
 }
 
 /// The cards of a project: its last scenes, and what there is to do in the
-/// places they leave. They are drawn `q` times their first size.
+/// places they leave. They are drawn `q` times their first size. `stand_in`
+/// is the picture of a scene without one.
 #[allow(clippy::too_many_arguments)]
 fn scenes(
     ui: &mut Ui,
@@ -230,11 +287,11 @@ fn scenes(
     cards: impl Iterator<Item = Rect>,
     q: f32,
     sel: &mut Selector,
-    entry: &Entry,
+    last: &[SceneSummary],
+    stand_in: Option<TextureHandle>,
     now: u64,
     who: Mascot,
-) -> Option<Act> {
-    let last = sel.scenes.clone();
+) -> Option<Arrive> {
     let new = Plain {
         icon: icon::PLUS,
         name: "New scene",
@@ -268,13 +325,14 @@ fn scenes(
         ],
     };
     let mut plain = [(new, Arrive::NewScene), (settings, Arrive::Settings)].into_iter();
-    let mut act = None;
+    let mut chosen = None;
     for (n, rect) in cards.enumerate() {
         let resp = ui.interact(rect, ui.id().with(("card", n)), Sense::click());
         let (hover, _) = answer(ui, resp.id, resp.hovered(), false);
         let arrive = match last.get(n) {
             Some(scene) => {
-                scene_card(ui, k, rect, q, sel, scene, now, who, hover);
+                let own = scene.picture.as_ref().and_then(|file| sel.thumb(ui.ctx(), file));
+                scene_card(ui, k, rect, q, own.or(stand_in.clone()), scene, now, who, hover);
                 Some(Arrive::Scene(scene.file.clone()))
             }
             None => plain.next().map(|(card, arrive)| {
@@ -284,10 +342,10 @@ fn scenes(
         };
         outline(ui, k, rect, hover);
         if resp.clicked() {
-            act = arrive.map(|arrive| Act::Open(entry.root.clone(), arrive));
+            chosen = arrive;
         }
     }
-    act
+    chosen
 }
 
 fn outline(ui: &Ui, k: &Look, rect: Rect, shown: f32) {
@@ -331,13 +389,12 @@ fn scene_card(
     k: &Look,
     rect: Rect,
     q: f32,
-    sel: &mut Selector,
+    picture: Option<TextureHandle>,
     scene: &SceneSummary,
     now: u64,
     who: Mascot,
     hover: f32,
 ) {
-    let picture = scene.picture.as_ref().and_then(|file| sel.thumb(ui.ctx(), file));
     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     p.rect_filled(rect, 4.0, RULE);
     match picture {
@@ -388,7 +445,10 @@ fn scene_card(
 
     let font = egui::FontId::new(SMALL * z, k.font().family);
     let light = Color32::from_rgb(0xe2, 0xe2, 0xe2);
-    let ago = selector::ago_short(now, scene.saved);
+    let ago = match scene.saved {
+        0 => String::new(),
+        saved => selector::ago_short(now, saved),
+    };
     let mut free = room - text_width(ui, &ago, font.clone());
     let mut facts = vec![(icon::USER, scene.characters.to_string())];
     let length = scene.length.map(|s| {
@@ -514,6 +574,7 @@ enum Row<'a> {
     Project(&'a Entry),
     Create,
     Starter,
+    Import,
 }
 
 fn list_row(ui: &mut Ui, k: &Look, rect: Rect, tile: f32, sel: &mut Selector, row: Row, now: u64) -> Option<Act> {
@@ -522,6 +583,7 @@ fn list_row(ui: &mut Ui, k: &Look, rect: Rect, tile: f32, sel: &mut Selector, ro
         Row::Project(entry) => ui.id().with(("row", &entry.root)),
         Row::Create => ui.id().with("create"),
         Row::Starter => ui.id().with("starter"),
+        Row::Import => ui.id().with("import"),
     };
     let resp = ui.interact(rect, id, Sense::click());
     let over = ui.rect_contains_pointer(rect);
@@ -547,6 +609,11 @@ fn list_row(ui: &mut Ui, k: &Look, rect: Rect, tile: f32, sel: &mut Selector, ro
             "Explore Starter Content",
             "Sample projects, characters, maps, animations".to_owned(),
             Some(icon::CUBE),
+        ),
+        Row::Import => (
+            "Import project from file",
+            "A project exported from Renkatsu".to_owned(),
+            Some(icon::FILE_ARROW_DOWN),
         ),
     };
     let mut right = rect.right();
@@ -584,6 +651,7 @@ fn list_row(ui: &mut Ui, k: &Look, rect: Rect, tile: f32, sel: &mut Selector, ro
             Row::Project(entry) => return Some(Act::Open(entry.root.clone(), Arrive::Last)),
             Row::Create => return Some(Act::New),
             Row::Starter => sel.show_tab(Tab::Content),
+            Row::Import => return Some(Act::Import),
         }
     }
     act

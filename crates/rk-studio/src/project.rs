@@ -185,6 +185,17 @@ impl Default for GameSettings {
     }
 }
 
+impl ProjectFile {
+    /// Reads a project file's text, unless a newer Renkatsu wrote it.
+    pub fn read(text: &str) -> Result<ProjectFile> {
+        let file: ProjectFile = toml::from_str(text)?;
+        if file.format > FORMAT {
+            bail!("it was saved by a newer Renkatsu (format {})", file.format);
+        }
+        Ok(file)
+    }
+}
+
 /// A folder name made from a project's name: its letters and digits,
 /// lower case, words joined by dashes.
 pub fn folder_name(name: &str) -> String {
@@ -406,6 +417,24 @@ pub fn last_scenes(root: &Path, count: usize) -> Vec<SceneSummary> {
         file,
     };
     project.settle_game();
+    last_scenes_of(&project, count)
+}
+
+/// The scenes a template's files make, as [`last_scenes`] tells them.
+pub fn template_scenes(folder: &Path, count: usize) -> Vec<SceneSummary> {
+    let mut project = Project::none();
+    project.root = folder.to_owned();
+    let first = project.scenes().into_iter().next();
+    project.file.game.start_scene = first.unwrap_or_default();
+    let mut scenes = last_scenes_of(&project, count);
+    for scene in &mut scenes {
+        scene.saved = 0;
+    }
+    scenes
+}
+
+fn last_scenes_of(project: &Project, count: usize) -> Vec<SceneSummary> {
+    let root = &project.root;
     let saved_at = |rel: &str| {
         let time = std::fs::metadata(root.join(rel)).ok()?.modified().ok()?;
         Some(time.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())
@@ -417,7 +446,7 @@ pub fn last_scenes(root: &Path, count: usize) -> Vec<SceneSummary> {
         .collect();
     scenes.sort_by_key(|(saved, _)| std::cmp::Reverse(*saved));
     scenes.truncate(count);
-    let told = crate::story::scenes_told(&project);
+    let told = crate::story::scenes_told(project);
     scenes
         .into_iter()
         .map(|(saved, rel)| {
@@ -629,14 +658,7 @@ impl Project {
             (path, file)
         };
         let text = std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
-        let file: ProjectFile = toml::from_str(&text).with_context(|| format!("reading {}", file.display()))?;
-        if file.format > FORMAT {
-            bail!(
-                "{} was saved by a newer Renkatsu (format {})",
-                root.display(),
-                file.format
-            );
-        }
+        let file = ProjectFile::read(&text).with_context(|| format!("reading {}", file.display()))?;
         let mut project = Project {
             root: root.to_owned(),
             file,

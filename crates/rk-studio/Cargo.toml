@@ -37,6 +37,7 @@ rk-card.workspace = true
 rk-vfs.workspace = true
 rk-unityfs.workspace = true
 rk-packages.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate"] }
 rk-chara.workspace = true
 rk-render.workspace = true
 rk-script.workspace = true

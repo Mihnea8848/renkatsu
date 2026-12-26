@@ -247,7 +247,8 @@ fn preview(ui: &Ui, rect: Rect, form: &ProjectForm, templates: &[Template]) {
             texture => texture,
         };
         let Some(texture) = texture else { continue };
-        let light = if n == 0 && !form.character { 90 } else { 255 };
+        let can = templates.get(n).is_none_or(|t| form.can_make(t));
+        let light = if can { 255 } else { 90 };
         let tint = Color32::from_gray(light).gamma_multiply(if before == chosen { 1.0 } else { seen });
         let uv = cover_uv(texture.size_vec2(), rect.size());
         let shape = RectShape::filled(rect, CornerRadius::same(4), tint);
@@ -279,7 +280,7 @@ fn ground(ctx: &egui::Context) -> egui::TextureHandle {
 /// One of the three starts: a row with its name and what it holds.
 fn start(ui: &mut Ui, k: &Look, form: &mut ProjectForm, n: usize, template: &Template) {
     let rect = ui.max_rect();
-    let can = n != 0 || form.character;
+    let can = form.can_make(template);
     let sense = if can { Sense::click() } else { Sense::hover() };
     let resp = ui.interact(rect, ui.id().with(("start", n)), sense);
     if resp.clicked() {
@@ -327,7 +328,7 @@ fn own_templates(ui: &mut Ui, k: &Look, right: Pos2, form: &mut ProjectForm, own
     let resp = widgets::dropdown_field(ui, k, rect, ui.id().with("own templates"), shown);
     egui::Popup::menu(&resp).show(|ui| {
         for (n, template) in own.iter().enumerate() {
-            let can = form.character || !template.wants_default_character();
+            let can = form.can_make(template);
             let on = form.template == first + n;
             let resp = widgets::check_item(ui, k, on, &template.name, "");
             if resp.clicked() && can {

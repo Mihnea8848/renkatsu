@@ -15,7 +15,8 @@ use crate::dialogs::{Modal, Pick};
 use crate::packages::{self, Packages};
 use crate::project::{self, Picture};
 use crate::settings::{self, Mascot, ProjectView, Recent, Settings};
-use crate::state::{Look, State};
+use crate::state::{Command, Look, State};
+use crate::templates::{Template, TemplateScene};
 use crate::widgets::{self, boxed, glyph, hair_h};
 use egui::{
     Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, Ui, UiBuilder, Vec2,
@@ -234,6 +235,8 @@ pub struct Selector {
     pub entries: Vec<Entry>,
     /// The last scenes of the last project.
     pub scenes: Vec<project::SceneSummary>,
+    /// What the home page shows while there is no project.
+    pub sample: Option<Sample>,
     /// The side column was unfolded in a window that folds it by itself.
     unfolded: bool,
     /// The game's folder is set but gone.
@@ -287,6 +290,7 @@ impl Selector {
             pose: crate::brand::chance(crate::brand::POSES.into()) as u8,
             entries: Vec::new(),
             scenes: Vec::new(),
+            sample: None,
             unfolded: false,
             game_missing: false,
             unread: 0,
@@ -381,6 +385,47 @@ impl Selector {
     }
 }
 
+/// The project Renkatsu can make of its first template.
+pub struct Sample {
+    template: Template,
+    pub scenes: Vec<project::SceneSummary>,
+    pub about: String,
+    /// Its characters and its map are there.
+    pub ready: bool,
+}
+
+impl Sample {
+    fn new(template: Template, ready: bool) -> Sample {
+        let scenes = match &template.folder {
+            Some(folder) => project::template_scenes(folder, 3),
+            None => template.scenes.iter().map(TemplateScene::summary).collect(),
+        };
+        let story = template
+            .folder
+            .as_ref()
+            .is_some_and(|f| f.join(project::STORY).is_dir());
+        Sample {
+            scenes,
+            about: match (ready, story) {
+                (false, _) => "Requires Koikatsu or Starter Content",
+                (true, true) => "Sample project with a short story",
+                (true, false) => "Sample project",
+            }
+            .to_owned(),
+            ready,
+            template,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        self.template.sample_name()
+    }
+
+    pub fn picture(&self) -> Option<PathBuf> {
+        self.template.preview()
+    }
+}
+
 /// What a project opens with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Arrive {
@@ -403,6 +448,12 @@ pub(crate) enum Act {
     OpenOther,
     /// Ask what a new project starts with.
     New,
+    /// Pick a project in one file and open it.
+    Import,
+    /// Write a project to one file.
+    Export(PathBuf, String),
+    /// Make a project of the sample and open it.
+    Sample(Arrive),
     /// Pick a picture as a project's icon.
     SetPicture(PathBuf, Picture),
     /// Take a project's icon away.
@@ -466,6 +517,13 @@ fn apply(act: Act, st: &mut State, ctx: &egui::Context) {
             st.packages.download(rk_packages::STARTER_CHARACTERS, ctx);
         }
         Act::New => st.modal = Some(Modal::Project(st.new_form())),
+        Act::Import => st.ask(Command::ImportProject, ctx),
+        Act::Export(root, name) => st.pick_export(root, &name, ctx),
+        Act::Sample(arrive) => {
+            if let Err(e) = st.open_sample(arrive, ctx) {
+                st.log.error(format!("The sample project could not be made: {e:#}"));
+            }
+        }
         Act::SetPicture(root, which) => {
             if let Some(selector) = &mut st.selector {
                 selector.picture_for = Some(root);
@@ -514,6 +572,15 @@ pub fn page(ui: &mut Ui, k: &Look, st: &mut State) {
     sel.age += dt;
     sel.window_age += dt;
     sel.offer = st.packages.offer();
+    if sel.entries.iter().all(|e| e.missing) {
+        if let Some(template) = crate::templates::list().into_iter().next() {
+            let ready = st.new_form().can_make(&template);
+            let known = |s: &Sample| s.template == template && s.ready == ready;
+            if !sel.sample.as_ref().is_some_and(known) {
+                sel.sample = Some(Sample::new(template, ready));
+            }
+        }
+    }
     let free = st.modal.is_none() && st.picker.is_none() && !st.packages.open;
     let free = free && !st.preferences_open;
     let act = window(ui, k, &mut sel, &st.packages, &st.settings, settings::now(), free);
@@ -740,6 +807,8 @@ pub(crate) fn entry_items(ui: &mut Ui, entry: &Entry, act: &mut Option<Act>) {
         item(ui, true, "Remove cover", clear(Picture::Cover));
     }
     ui.separator();
+    let export = Act::Export(entry.root.clone(), entry.name.clone());
+    item(ui, !entry.missing, "Export", export);
     item(ui, true, "Remove from the list", Act::Remove(entry.root.clone()));
 }
 

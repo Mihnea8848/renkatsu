@@ -35,6 +35,9 @@ pub struct Template {
     /// `walk`.
     #[serde(default)]
     pub icon: String,
+    /// The name of the project the home page makes of it.
+    #[serde(default)]
+    pub sample: String,
     /// The scenes it makes, in order; the first is where a new project
     /// starts.
     #[serde(default, rename = "scene")]
@@ -89,6 +92,23 @@ pub struct StagePose {
     pub state: String,
 }
 
+impl TemplateScene {
+    /// The scene as the home page shows it before it is made.
+    pub fn summary(&self) -> crate::project::SceneSummary {
+        let map = self.stage.as_ref().and_then(|s| Path::new(&s.map).file_stem());
+        crate::project::SceneSummary {
+            file: String::new(),
+            name: self.name.clone(),
+            saved: 0,
+            characters: usize::from(self.default_character),
+            length: None,
+            map: map.map(|m| crate::bones::capitalised(&m.to_string_lossy())),
+            picture: None,
+            place: crate::project::ScenePlace::First,
+        }
+    }
+}
+
 impl Template {
     pub fn glyph(&self) -> &'static str {
         use egui_phosphor::regular as icon;
@@ -100,6 +120,13 @@ impl Template {
             "walk" => icon::PERSON_SIMPLE_WALK,
             "empty" => icon::FILE,
             _ => icon::FOLDER_SIMPLE,
+        }
+    }
+
+    pub fn sample_name(&self) -> &str {
+        match self.sample.is_empty() {
+            true => &self.name,
+            false => &self.sample,
         }
     }
 

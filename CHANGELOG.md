@@ -6,7 +6,7 @@ Each section is also the text of the matching GitHub release.
 
 ### A new home page
 
-The home page opens on the last project: its last scenes as cards with their own picture, who is in them, how long their Timeline is and when they were last worked on. A label in the corner says whether the game starts with the scene, a story shows it, or something it needs is missing. A click opens the project on that scene; other cards make a new scene or open the project settings. The projects before it are listed below, and the newest posts stand beside them, with a mark on the ones not read yet.
+The home page opens on the last project: its last scenes as cards with their own picture, who is in them, how long their Timeline is and when they were last worked on. A label in the corner says whether the game starts with the scene, a story shows it, or something it needs is missing. A click opens the project on that scene; other cards make a new scene or open the project settings. Without any project it shows a sample that opens with one click. The projects before it are listed below, and the newest posts stand beside them, with a mark on the ones not read yet.
 
 Every scene has a picture now. One that was never saved with one gets it as soon as the scene is open and complete, and a scene with nothing in it shows its ground.
 
@@ -19,6 +19,10 @@ Content is a page there as well: the packages in one table, to download, update,
 A new project asks what it should start with, in a window of its own: a ready scene, only the lights, or nothing at all, each with its picture. The ready scene is a shrine at dusk with two characters, four cameras and a short story whose script explains itself in comments; until its package is installed it is Renkatsu-Chan on a rooftop at sunset. It needs Koikatsu or Starter Content. Own templates are in a menu beside the question, and packages can bring templates too.
 
 A project can have a cover next to its icon, from a PNG, JPEG or WebP picture. The home page and the list of projects show it, and Project Settings has a page for the name, the icon and the cover.
+
+### Projects as one file
+
+Export project in the File menu, or Export in the menu of a project on the home page, writes a whole project to one `.rkprojz` file, with its scenes, characters, mods and stories. Import project unpacks such a file into the projects folder and opens it. The file is an ordinary zip, so a project folder zipped by hand can be imported as well. Before the first play of an imported project Renkatsu asks whether to trust its story.
 
 ### Faster map imports
 

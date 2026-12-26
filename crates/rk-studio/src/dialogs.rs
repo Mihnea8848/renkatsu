@@ -47,6 +47,10 @@ pub enum After {
     New,
     /// Open a project: this one, or the one the user picks.
     Open(Option<PathBuf>),
+    /// Write the open project to one file.
+    Export,
+    /// Pick such a file and open the project in it.
+    Import,
     /// Close the project and show the project selector.
     Selector,
     Quit,
@@ -76,6 +80,11 @@ pub struct ProjectForm {
     pub problem: Option<String>,
 }
 
+fn can_make(character: bool, map: bool, template: &crate::templates::Template) -> bool {
+    let stage = template.scenes.iter().any(|s| s.stage.is_some());
+    (character || !template.wants_default_character()) && (map || !stage)
+}
+
 impl ProjectForm {
     /// The form of a new project: in the projects folder, under the first
     /// name that is free there.
@@ -88,11 +97,20 @@ impl ProjectForm {
             save_as: false,
             name,
             folder,
-            template: usize::from(!character),
+            template: crate::templates::list()
+                .iter()
+                .position(|t| can_make(character, map, t))
+                .unwrap_or_default(),
             character,
             map,
             problem: None,
         }
+    }
+
+    /// Whether what a template brings in is there. One with files of its
+    /// own needs nothing else.
+    pub fn can_make(&self, template: &crate::templates::Template) -> bool {
+        can_make(self.character, self.map, template)
     }
 
     /// The folder the project will have.
@@ -126,6 +144,10 @@ pub enum Pick {
     /// A card whose character goes into the scene once imported.
     SceneCard,
     Project,
+    /// A project in one file, to unpack.
+    Archive,
+    /// The one file a project is written to.
+    Export,
     /// The folder a new project goes into.
     Folder,
     /// The picture that becomes a project's icon.
@@ -165,6 +187,8 @@ impl Picker {
                 Pick::Card => "Import card",
                 Pick::SceneCard => "Character from a card",
                 Pick::Project => "Open project",
+                Pick::Archive => "Import project",
+                Pick::Export => "Export project",
                 Pick::Folder => "Project location",
                 Pick::Icon => "Project icon",
                 Pick::Cover => "Project cover",
@@ -176,16 +200,30 @@ impl Picker {
                 Pick::Outfit => "Import outfit",
                 Pick::Sound => "Import sound",
             });
-            if let Some(dir) = start.filter(|d| d.is_dir()) {
-                dialog = dialog.set_directory(dir);
+            let mut start = start.unwrap_or_default();
+            if what == Pick::Export {
+                dialog = dialog.set_file_name(start.file_name().unwrap_or_default().to_string_lossy());
+                start.pop();
+            }
+            if start.is_dir() {
+                dialog = dialog.set_directory(start);
             }
             let picked = match what {
                 Pick::Card | Pick::SceneCard => dialog.add_filter("Character cards", &["png"]).pick_file(),
                 Pick::Outfit => dialog.add_filter("Outfits", &["png"]).pick_file(),
                 Pick::Sound => dialog.add_filter("Sounds", &crate::scene_sound::EXTENSIONS).pick_file(),
                 Pick::Project => dialog
-                    .add_filter("Renkatsu projects", &[crate::project::EXTENSION])
+                    .add_filter(
+                        "Renkatsu projects",
+                        &[crate::project::EXTENSION, crate::archive::EXTENSION],
+                    )
                     .pick_file(),
+                Pick::Archive => dialog
+                    .add_filter("Exported projects", &[crate::archive::EXTENSION, "zip"])
+                    .pick_file(),
+                Pick::Export => dialog
+                    .add_filter("Exported projects", &[crate::archive::EXTENSION])
+                    .save_file(),
                 Pick::Folder | Pick::GameFolder | Pick::AicomiFolder => dialog.pick_folder(),
                 Pick::Icon | Pick::Cover => dialog
                     .add_filter("Pictures", &["png", "jpg", "jpeg", "webp"])

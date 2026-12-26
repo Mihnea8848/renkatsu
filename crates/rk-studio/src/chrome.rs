@@ -633,11 +633,13 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
             ("Open project", key(Action::OpenProject), Command::OpenProject(None)),
             ("Save", key(Action::Save), Command::Save),
             ("Save as", key(Action::SaveAs), Command::SaveAs),
+            ("Import project", String::new(), Command::ImportProject),
+            ("Export project", String::new(), Command::ExportProject),
             ("Set project icon", String::new(), Command::SetIcon),
             ("Close project", String::new(), Command::ProjectSelector),
             ("Quit", key(Action::Quit), Command::Quit),
         ] {
-            if matches!(text, "Save" | "Set project icon") {
+            if matches!(text, "Save" | "Import project" | "Set project icon") {
                 ui.separator();
             }
             if item(ui, text, &keys).clicked() {
