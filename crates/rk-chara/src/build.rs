@@ -4,20 +4,21 @@
 //! Character assembly, following the order the game's loader uses.
 
 use crate::compose::{self, ClothColor, Decal};
-use crate::expression;
 use crate::eyelook::{self, EyeLook};
 use crate::foreground;
 use crate::loader::{assign_weights, Loader};
 use crate::overlays::{self, kind, ClothOverlay};
 use crate::scene::{euler_deg, Image, Instance, Part, Scene, TexSlot};
 use crate::shape::{self, Rules, ShapeSet};
+use crate::skin_layout::SkinBase;
 use anyhow::{Context, Result};
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 use rk_card::Card;
 use rk_unityfs::UValue;
 use rk_vfs::uncensor::ColorMatch;
 use rk_vfs::{cat, resolve_infos, Game, Item, Lookup, ResolveInfo};
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hasher};
 use std::sync::Arc;
 
 const BASE: &str = "chara/oo_base.unity3d";
@@ -139,7 +140,20 @@ impl Default for BuildOptions {
     }
 }
 
+/// How a picture's colours are finished once everything is drawn. A
+/// character's own are painted for one finish, which it keeps in the
+/// pipelines that have another.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Finish {
+    /// The colour filter of the scene.
+    Filter,
+    /// A tone curve, a colour table and a change of saturation.
+    ToneCurve,
+}
+
 pub struct Character {
+    /// The finish its colours are painted for.
+    pub finish: Finish,
     pub scene: Scene,
     /// Root node everything hangs from.
     pub top: usize,
@@ -148,6 +162,18 @@ pub struct Character {
     pub animator: usize,
     /// What animations are told about the body.
     pub parameters: crate::motion::Parameters,
+    /// The body's sliders, 0 to 1, in Koikatsu's order; wrist and hand,
+    /// which only AiComi has, come after them.
+    pub sliders: Vec<f32>,
+    /// What the animation has the character hold on to, on itself and on
+    /// others, set before a frame is posed.
+    pub held: Option<crate::ties::Held>,
+    /// The bones the last frame shifted for it, as they were.
+    shifted: Vec<(usize, crate::scene::Trs)>,
+    /// The last frame's hands were brought somewhere.
+    pulled: bool,
+    /// The spots others hold on to, while they are looked for.
+    asked: Vec<usize>,
     /// The pieces of clothing and what their states switch.
     pub clothes: crate::clothes_state::Rig,
     /// The heels Stiletto put on, when the worn shoes have some.
@@ -161,8 +187,15 @@ pub struct Character {
     pub gaze: Option<crate::gaze::EyeLook>,
     /// The neck's look (`crate::neck`).
     pub neck: Option<crate::neck::NeckLook>,
+    /// The bone chains and springs of an AiComi character.
+    pub strands: Option<crate::aicomi::Strands>,
+    /// The bones the joints drive, for poses that do not carry them.
+    pub helpers: Option<crate::aicomi::rig::Driven>,
+    helpers_set: bool,
     /// The mouth's sliders put on their defaults for some mouths.
     pub mouth_mask: Option<shape::MouthMask>,
+    /// The bust under a top or bra that shapes it.
+    pub pushup: Option<crate::pushup::Worn>,
     pub look_patterns: [i32; 2],
     /// The hand patterns loaded for the layer, left then right; one is
     /// played while the layer asks for its pattern.
@@ -173,10 +206,10 @@ pub struct Character {
     pub better_penetration: crate::better_penetration::Settings,
     /// The shaft BetterPenetration moves, when the body has one.
     pub shaft: Option<crate::better_penetration::Shaft>,
-    /// The body's and the face's skin textures before the skin effects,
-    /// with the renderers wearing them, and the levels shown.
-    skin_base: [Option<(Vec<usize>, Arc<Image>)>; 2],
-    skin_shown: crate::skin_effects::Levels,
+    /// The body's and the face's skin textures before the skin effects, and
+    /// the levels shown.
+    pub(crate) skin_base: [Option<SkinBase>; 2],
+    pub(crate) skin_shown: crate::skin_effects::Levels,
     /// Skeleton bones by name.
     pub bones: HashMap<String, usize>,
     /// The scene's shading ramp: light amount to brightness.
@@ -213,7 +246,7 @@ struct Builder<'g> {
     face: Option<crate::face::Rig>,
     /// The body's and the face's finished skin textures and the renderers
     /// that wear them, for the skin effects to be laid over.
-    skin_base: [Option<(Vec<usize>, Arc<Image>)>; 2],
+    skin_base: [Option<SkinBase>; 2],
     /// Renderers that a `ChaCopyBodyMaterial` component gives the body's
     /// material, with the queue it asks for (-1 keeps the body's).
     body_copies: Vec<(Vec<usize>, i32)>,
@@ -445,7 +478,7 @@ pub fn color_filters(game: &Game) -> std::collections::BTreeMap<i32, Arc<Image>>
         .collect()
 }
 
-fn filter_table(game: &Game, bundle: &str, name: &str) -> Option<Arc<Image>> {
+pub(crate) fn filter_table(game: &Game, bundle: &str, name: &str) -> Option<Arc<Image>> {
     let image = Loader::new(game).image_by_name(bundle, name, None)?;
     // The effect reads the table as data, whatever the texture says.
     Some(Arc::new(Image {
@@ -455,6 +488,8 @@ fn filter_table(game: &Game, bundle: &str, name: &str) -> Option<Arc<Image>> {
         rgba: image.rgba.clone(),
         srgb: false,
         repeat: false,
+        one_level: false,
+        blocks: None,
     }))
 }
 
@@ -573,7 +608,7 @@ impl<'g> Builder<'g> {
         renderers: &[&str],
         draw: Option<crate::scene::MaterialInst>,
         image: Image,
-    ) -> (Vec<usize>, Arc<Image>) {
+    ) -> SkinBase {
         let image = Arc::new(image);
         let worn: Vec<usize> = inst
             .renderers
@@ -599,7 +634,13 @@ impl<'g> Builder<'g> {
             }
             r.materials[0].textures.insert("_MainTex".into(), slot.clone());
         }
-        (worn, image)
+        SkinBase {
+            worn,
+            property: "_MainTex",
+            image,
+            bare: None,
+            layout: None,
+        }
     }
 
     /// Sets the values the game writes onto a skin material from the card:
@@ -656,9 +697,7 @@ impl<'g> Builder<'g> {
 
     /// Class name of a script, from its MonoScript.
     fn script_class(&self, script: &rk_vfs::ObjRef) -> Option<String> {
-        let p = script.read().ok()?.get("m_Script")?.as_pptr()?;
-        let ms = self.game.assets.deref(&script.file, p)?.read().ok()?;
-        ms.get("m_ClassName")?.as_str().map(str::to_string)
+        script_class(&self.game.assets, script)
     }
 
     /// The head's eye look script (`EyeLookCalc`), set up at the pose the
@@ -697,7 +736,7 @@ impl<'g> Builder<'g> {
                 let states = o
                     .array("eyeTypeStates")?
                     .iter()
-                    .filter_map(crate::gaze::EyeTypeState::read)
+                    .filter_map(|v| crate::gaze::EyeTypeState::read(v, None))
                     .collect();
                 let (world, _) = self.scene.world();
                 let parents = |n: usize| self.scene.nodes[n].parent;
@@ -728,41 +767,7 @@ impl<'g> Builder<'g> {
                 if self.script_class(script).as_deref() != Some("NeckLookCalcVer2") {
                     continue;
                 }
-                let Ok(o) = script.read() else { continue };
-                let node_of =
-                    |p: rk_unityfs::PPtr| source.transforms.get(&assets.deref(&script.file, p)?.key()).copied();
-                let bones: Vec<(usize, usize, glam::Quat)> = o
-                    .array("aBones")?
-                    .iter()
-                    .filter_map(|b| {
-                        let q = b.get("fixAngle")?;
-                        let fix = glam::Quat::from_xyzw(
-                            q.get("x")?.as_f32()?,
-                            q.get("y")?.as_f32()?,
-                            q.get("z")?.as_f32()?,
-                            q.get("w")?.as_f32()?,
-                        );
-                        Some((
-                            node_of(b.get("referenceCalc")?.as_pptr()?)?,
-                            node_of(b.get("neckBone")?.as_pptr()?)?,
-                            fix,
-                        ))
-                    })
-                    .collect();
-                let states = o
-                    .array("neckTypeStates")?
-                    .iter()
-                    .filter_map(crate::neck::NeckTypeState::read)
-                    .collect();
-                return crate::neck::NeckLook::new(
-                    o.pptr("transformAim").and_then(node_of)?,
-                    o.pptr("boneCalcAngle").and_then(node_of)?,
-                    &bones,
-                    states,
-                    o.get("changeTypeLeapTime").and_then(UValue::as_f32).unwrap_or(1.0),
-                    o.get("changeTypeLerpCurve").and_then(crate::neck::Curve::read),
-                    o.get("calcLerp").and_then(UValue::as_f32).unwrap_or(1.0),
-                );
+                return crate::neck::NeckLook::read(assets, script, &source.transforms);
             }
         }
         None
@@ -1204,45 +1209,7 @@ impl<'g> Builder<'g> {
             up_correct: crate::eye_control::EYE_LOOK_UP_CORRECT,
             ..Default::default()
         };
-        for (_, script) in &inst.scripts {
-            let Ok(obj) = script.read() else { continue };
-            for field in [expression::EYEBROWS, expression::EYES, expression::MOUTH] {
-                let Some(controller) = obj
-                    .get(field)
-                    .and_then(rk_unityfs::UValue::as_object)
-                    .and_then(expression::Controller::read)
-                else {
-                    continue;
-                };
-                if field == expression::EYES {
-                    if let Some(up) = obj.get("EyeLookUpCorrect").and_then(rk_unityfs::UValue::as_f32) {
-                        rig.up_correct = up;
-                    }
-                }
-                let renderers = controller
-                    .targets
-                    .iter()
-                    .map(|target| {
-                        let node = self
-                            .game
-                            .assets
-                            .deref(&script.file, target.object)
-                            .and_then(|o| inst.object_nodes.get(&o.key()).copied());
-                        inst.renderers
-                            .iter()
-                            .copied()
-                            .filter(|&r| Some(self.scene.renderers[r].node) == node)
-                            .collect()
-                    })
-                    .collect();
-                let part = Some(crate::face::Part { controller, renderers });
-                match field {
-                    expression::EYEBROWS => rig.eyebrows = part,
-                    expression::EYES => rig.eyes = part,
-                    _ => rig.mouth = part,
-                }
-            }
-        }
+        rig.read_controllers(&self.game.assets, &self.scene, inst);
         // Studio's eye patterns are the `cha_eyeset` items. Studio's
         // characters are high poly, so the pictures have no `_low`.
         for id in self.game.items.vanilla_ids(cat::CHA_EYESET) {
@@ -1264,6 +1231,7 @@ impl<'g> Builder<'g> {
                     pupils: item.int("EyeHitomi").unwrap_or(0) != 0,
                     gag: item.int("EyeObjNo").unwrap_or(0),
                     expression,
+                    ..Default::default()
                 },
             );
         }
@@ -1294,16 +1262,7 @@ impl<'g> Builder<'g> {
 
     /// The FullBodyBipedIK component of a prefab, its bones as scene nodes.
     fn read_fbbik(&self, inst: &crate::scene::Instance) -> Option<crate::fbbik::Settings> {
-        let (_, script) = inst
-            .scripts
-            .iter()
-            .find(|(_, s)| self.script_class(s).as_deref() == Some("FullBodyBipedIK"))?;
-        let obj = script.read().ok()?;
-        let node = |p: rk_unityfs::PPtr| {
-            let target = self.game.assets.deref(&script.file, p)?;
-            inst.transform_nodes.get(&target.key()).copied()
-        };
-        Some(crate::fbbik::read(&obj, &node))
+        read_fbbik(&self.game.assets, inst)
     }
 
     /// First value of a script field on the prefab, e.g. a `useColor01` flag.
@@ -2678,12 +2637,13 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
     // What the clothes states switch.
     let mut rig = crate::clothes_state::Rig::new(opts.outdoor_shoes);
     rig.add_body(&b.scene, &body);
-    rig.son = crate::clothes_state::Son::of_card(card);
+    rig.son = crate::clothes_state::Son::of_card(&card.status, card.param_int("exType").unwrap_or(0));
     if let Some(on) = opts.visible_son {
         rig.son.switched_on = on;
     }
     let hair_settings = crate::hair_accessories::for_outfit(&card.ext, outfit);
     // Bust size, softness and weight in effect; Pushup may replace them.
+    let mut pushup = None;
     let mut bust = crate::pushup::BodyData::from_body(
         &card.body.shape_value_body,
         card.body.bust_softness,
@@ -2892,15 +2852,19 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
             b.hide_under_top(&body, &top_items, &top_insts, bra.as_ref());
 
             // Pushup: the bust of a worn top or bra replaces the card's.
-            let base = bust;
-            let pushed = crate::pushup::for_outfit(&card.ext, outfit, &base)
-                .and_then(|o| crate::pushup::bust(&base, &o, kinds.top_kind(), kinds.bra_kind()));
-            if let (Some(pushed), Some(set)) = (pushed, body_set.as_mut()) {
-                for (i, v) in pushed.shapes().into_iter().enumerate() {
-                    set.set(crate::pushup::SHAPE_FIRST + i, v);
+            let settings = crate::pushup::for_outfit(&card.ext, outfit, &bust);
+            if let (Some(settings), Some(set)) = (settings, body_set.as_mut()) {
+                let place = |bust: &crate::pushup::BodyData| {
+                    for (i, v) in bust.shapes().into_iter().enumerate() {
+                        set.set(crate::pushup::SHAPE_FIRST + i, v);
+                    }
+                    set.apply_named(&mut b.scene, &body_bones, &body_rules, corrections.as_deref());
+                    body_bones.values().map(|&n| (n, b.scene.nodes[n].local)).collect()
+                };
+                pushup = crate::pushup::Worn::new(&bust, &settings, [kinds.top_kind(), kinds.bra_kind()], place);
+                if let Some(worn) = &pushup {
+                    bust = *worn.bust();
                 }
-                set.apply_named(&mut b.scene, &body_bones, &body_rules, corrections.as_deref());
-                bust = pushed;
             }
         }
 
@@ -2972,7 +2936,7 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
                 accessory_nodes.insert(i, b.scene.name_map(inst.root));
                 worn.push(crate::accessories::Accessory {
                     slot: i,
-                    name: item.name().trim().to_string(),
+                    name: crate::names::english(item.name()).to_owned(),
                     root: inst.root,
                 });
                 b.physics_source(&inst, true, false, !acc.no_shake, crate::physics::Belongs::Accessory);
@@ -3024,19 +2988,13 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
     // Stiletto turns the bones after the animation, each frame.
     let mut heels = None;
     if let Some((item, renderers)) = shoe.filter(|_| opts.stiletto) {
-        use crate::stiletto as st;
-        let config = st::Config::load(&game.assets.index.game_dir);
+        use crate::stiletto::{Config, Heels};
+        let config = Config::load(&game.assets.index.game_dir);
+        // `objBodyBone.transform.parent`: what holds `cf_j_root`.
+        let holder = b.scene.nodes[body_root].parent.unwrap_or(anim.root);
         let heel = config.heel(item.name());
-        // No animation is played, so the lookup has no controller or clip.
-        match st::flags_for(&config.flag_files, None, None) {
-            Ok(flags) => {
-                st::warp_shoe(&mut b.scene, &renderers, &heel, flags);
-                // `objBodyBone.transform.parent`: what holds `cf_j_root`.
-                let holder = b.scene.nodes[body_root].parent.unwrap_or(anim.root);
-                let worn = st::Heels::new(&b.scene, &bones, holder, heel, &config, flags);
-                worn.apply(&mut b.scene, &bones);
-                heels = Some(worn);
-            }
+        match Heels::wear(&mut b.scene, &bones, holder, heel, &config, &renderers) {
+            Ok(worn) => heels = Some(worn),
             Err(pattern) => b.loader.warn(format!(
                 "Stiletto: flags pattern `{pattern}` is not supported, heels are not applied"
             )),
@@ -3124,6 +3082,10 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
         }
     }
 
+    if let Some(worn) = &mut pushup {
+        worn.finish(&b.scene);
+    }
+
     // Physics runs on the finished skeleton, as the game's does once a
     // character is loaded.
     let bone_edits = crate::dynamic_bone_editor::for_outfit(&card.ext, outfit);
@@ -3189,9 +3151,14 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
     };
     let look_patterns = [pattern("eyesLookPtn"), pattern("neckLookPtn")];
     Ok(Character {
+        finish: Finish::Filter,
+        strands: None,
+        helpers: crate::aicomi::rig::Driven::find(&b.scene, anim.root),
+        helpers_set: false,
         gaze,
         neck,
         mouth_mask: b.mouth_mask.take(),
+        pushup,
         look_patterns,
         ik_rig,
         hands: [None, None],
@@ -3204,6 +3171,11 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
         top,
         animator: anim.root,
         parameters: crate::motion::Parameters::of(&card.body.shape_value_body),
+        sliders: card.body.shape_value_body.clone(),
+        held: None,
+        shifted: Vec::new(),
+        pulled: false,
+        asked: Vec::new(),
         clothes: rig,
         heels,
         ik,
@@ -3217,6 +3189,53 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
 }
 
 impl Character {
+    /// A character of a scene built elsewhere (an AiComi card), with none
+    /// of the Koikatsu parts: no clothes states, physics, face rig or IK.
+    pub fn from_parts(
+        scene: Scene,
+        top: usize,
+        animator: usize,
+        bones: HashMap<String, usize>,
+        warnings: Vec<String>,
+    ) -> Self {
+        Self {
+            scene,
+            top,
+            animator,
+            parameters: Default::default(),
+            sliders: Vec::new(),
+            held: None,
+            shifted: Vec::new(),
+            pulled: false,
+            asked: Vec::new(),
+            clothes: Default::default(),
+            heels: None,
+            ik: None,
+            ik_rig: None,
+            gaze: None,
+            finish: Finish::Filter,
+            strands: None,
+            helpers: None,
+            helpers_set: false,
+            neck: None,
+            mouth_mask: None,
+            pushup: None,
+            look_patterns: [0, 0],
+            hands: [None, None],
+            face: None,
+            better_penetration: Default::default(),
+            shaft: None,
+            skin_base: [None, None],
+            skin_shown: Default::default(),
+            bones,
+            ramp: None,
+            material_edits: Default::default(),
+            physics: Default::default(),
+            warnings,
+            accessories: Default::default(),
+        }
+    }
+
     /// Brings the clothes to the given states without building again: the
     /// objects each state shows, the masks under the top, and the heels,
     /// which come off with the shoes. Bones the heels moved are put back
@@ -3224,8 +3243,19 @@ impl Character {
     /// The physics of a piece that comes off stops and its bones go back
     /// to rest, as Unity's `OnDisable` does when the game hides it.
     pub fn set_clothes(&mut self, states: &crate::clothes_state::States) {
+        use crate::clothes_state::{BRA, ON, TOP};
         self.clothes.apply(&mut self.scene, states);
         self.physics.follow_objects(&mut self.scene);
+        if let Some(worn) = &mut self.pushup {
+            if worn.wear(states[TOP] == ON, states[BRA] == ON) {
+                for (node, local) in worn.placed() {
+                    self.scene.nodes[node].local = local;
+                }
+                let bust = worn.bust();
+                self.physics
+                    .setup_bust(&mut self.scene, bust.softness, bust.weight, bust.size);
+            }
+        }
         if let Some(heels) = &self.heels {
             heels.reset(&mut self.scene);
         }
@@ -3251,6 +3281,17 @@ impl Character {
         let worn = if clothes { *levels } else { [0; crate::siru::PARTS] };
         let renderers = self.clothes.liquid_renderers();
         crate::siru::dress(&mut self.scene, &worn, &renderers);
+    }
+
+    /// How sweaty the skin is and how wet the whole character, 0 to 1.
+    pub fn set_wet(&mut self, sweat: f32, wet: f32) {
+        // Two characters in the same clothes get drops of their own.
+        let mut own = DefaultHasher::new();
+        for slider in &self.sliders {
+            own.write_u32(slider.to_bits());
+        }
+        let seed = (own.finish() % 4096) as f32 / 4096.0;
+        crate::siru::soak(&mut self.scene, sweat, wet, seed);
     }
 
     /// Whether the body carries the mask that liquid levels are read
@@ -3317,37 +3358,62 @@ impl Character {
         self.pose_frame(Some((motion, phase)), &[], None, states);
     }
 
+    /// Puts an AiComi character's bone chains and springs back where their
+    /// prefabs have them, before a new pose.
+    pub fn release_strands(&mut self) {
+        if let Some(strands) = &self.strands {
+            strands.release(&mut self.scene);
+        }
+    }
+
+    /// Puts them where they come to rest in the pose it holds.
+    pub fn settle_strands(&mut self, clothes: &crate::clothes_state::States) {
+        if let Some(strands) = &mut self.strands {
+            strands.settle(&mut self.scene, clothes);
+        }
+    }
+
+    /// Switches Advanced Skirt Physics on or off; true when that changed
+    /// anything, so that the skirts are to settle again.
+    pub fn set_advanced_skirts(&mut self, on: bool) -> bool {
+        let changed = self.physics.set_advanced(on);
+        if let Some(strands) = &mut self.strands {
+            strands.lend_skirts(self.physics.has_nets());
+        }
+        changed
+    }
+
+    /// Moves the physics with the character, with nothing to react to.
+    pub fn carry_physics(&mut self, moved: Mat4) {
+        self.physics.carry(moved);
+        if let Some(strands) = &mut self.strands {
+            strands.carry(moved);
+        }
+    }
+
+    /// The first half of a frame while a scene plays: the physics puts its
+    /// bones back for the animation to write.
+    pub fn begin_physics(&mut self) {
+        self.physics.begin_frame(&mut self.scene);
+        if let Some(strands) = &self.strands {
+            strands.begin(&mut self.scene, self.physics.held(), self.physics.frozen());
+        }
+    }
+
+    /// The second half: the physics moves on by `dt` seconds.
+    pub fn end_physics(&mut self, clothes: &crate::clothes_state::States, dt: f32) {
+        // The springs move the hips, which the skirts' cloth lies on.
+        if let Some(strands) = &mut self.strands {
+            let (still, frozen) = (self.physics.held(), self.physics.frozen());
+            strands.run(&mut self.scene, clothes, still, frozen, dt);
+        }
+        self.physics.end_frame(&mut self.scene, dt);
+    }
+
     /// Poses one frame: the heels come off, the motion (if any) writes the
     /// bones it names, the edits made by hand go on top of that
     /// (`crate::pose`), IK moves the body to the layer's targets while it
     /// is on (`crate::ik`), and the heels go on again.
-    /// Lays the skin effects at `levels` over the body and the face, as
-    /// KK_SkinEffects does; a part whose effects did not change keeps its
-    /// texture.
-    pub fn show_skin_effects(&mut self, levels: &crate::skin_effects::Levels) {
-        use crate::skin_effects::{paint, EFFECTS};
-        for (part, face) in [(0, false), (1, true)] {
-            let changed = EFFECTS
-                .iter()
-                .zip(levels.iter().zip(&self.skin_shown))
-                .any(|(e, (a, b))| e.face == face && a != b);
-            let Some((worn, base)) = self.skin_base[part].as_ref().filter(|_| changed) else {
-                continue;
-            };
-            let image = paint(base, levels, face).map_or_else(|| base.clone(), Arc::new);
-            for &r in worn {
-                if let Some(slot) = self.scene.renderers[r]
-                    .materials
-                    .first_mut()
-                    .and_then(|m| m.textures.get_mut("_MainTex"))
-                {
-                    slot.image = image.clone();
-                }
-            }
-        }
-        self.skin_shown = *levels;
-    }
-
     pub fn pose_frame(
         &mut self,
         motion: Option<(&crate::motion::Bound, f32)>,
@@ -3356,6 +3422,49 @@ impl Character {
         states: &crate::clothes_state::States,
     ) {
         self.pose_frame_from(motion, None, edits, layer, states);
+    }
+
+    /// Where bones are in a pose, by name, without posing the character:
+    /// for what others hold on to. `rest` is every bone as it was loaded and
+    /// `placed` where the character stands.
+    #[allow(clippy::too_many_arguments)]
+    pub fn spots(
+        &mut self,
+        names: &[&str],
+        rest: &[crate::scene::Trs],
+        placed: crate::scene::Trs,
+        motion: (&crate::motion::Bound, f32),
+        edits: &[(usize, crate::pose::BoneEdit)],
+        layer: Option<&crate::pose::Layer>,
+        states: &crate::clothes_state::States,
+    ) -> Vec<Option<crate::ties::Spot>> {
+        let was: Vec<_> = self.scene.nodes.iter().map(|n| n.local).collect();
+        let held = self.held.clone();
+        let (shifted, pulled, set) = (std::mem::take(&mut self.shifted), self.pulled, self.helpers_set);
+        for (node, rest) in self.scene.nodes.iter_mut().zip(rest) {
+            node.local = *rest;
+        }
+        self.scene.nodes[self.top].local = placed;
+        if let Some(held) = self.held.as_mut() {
+            held.still = true;
+        }
+        let find = |name: &&str| {
+            self.bones
+                .get(*name)
+                .copied()
+                .or_else(|| self.scene.find(self.top, name))
+        };
+        let nodes: Vec<Option<usize>> = names.iter().map(find).collect();
+        self.asked = nodes.iter().flatten().copied().collect();
+        self.pose_frame(Some(motion), edits, layer, states);
+        self.asked.clear();
+        let at = |node: Option<usize>| Some(crate::ties::placed(self.scene.world_of(node?)));
+        let out = nodes.into_iter().map(at).collect();
+        for (node, was) in self.scene.nodes.iter_mut().zip(was) {
+            node.local = was;
+        }
+        (self.held, self.shifted, self.pulled, self.helpers_set) = (held, shifted, pulled, set);
+        out
     }
 
     /// As `pose_frame`, the motion blended from `from` before the hands,
@@ -3369,12 +3478,21 @@ impl Character {
         states: &crate::clothes_state::States,
     ) {
         let ik = layer.filter(|l| l.ik_on);
-        if let (Some(rig), Some(_)) = (&self.ik_rig, ik) {
+        for (node, was) in self.shifted.drain(..) {
+            self.scene.nodes[node].local = was;
+        }
+        if let Some(rig) = self.ik_rig.as_ref().filter(|_| ik.is_some() || self.pulled) {
             rig.fix(&mut self.scene);
         }
         if let Some(heels) = &self.heels {
             heels.reset(&mut self.scene);
         }
+        if let Some(helpers) = self.helpers.as_ref().filter(|_| self.helpers_set) {
+            helpers.release(&mut self.scene);
+        }
+        let own = self.held.iter().flat_map(|h| h.own_spots());
+        let own = own.filter_map(|name| self.scene.find(self.top, name));
+        self.scene.wanted = own.chain(self.asked.iter().copied()).collect();
         crate::motion::apply_blended(&mut self.scene, motion, from);
         // The hand patterns over the animation's fingers, held at their
         // first frame: the clips are still to within 0.004, and the game's
@@ -3386,13 +3504,55 @@ impl Character {
                 }
             }
         }
+        let foreign = |m: Option<(&crate::motion::Bound, f32)>| m.is_some_and(|(m, _)| m.needs_helpers());
+        // Hands on somebody go where that body is, before what is posed by
+        // hand goes over them.
+        self.pulled = false;
+        if let Some(held) = self.held.as_ref().filter(|_| motion.is_some()) {
+            self.shifted = held.shift_bones(&mut self.scene, self.top, &self.sliders);
+            if let Some(rig) = self.ik_rig.as_mut() {
+                let pulls = held.pulls(&self.scene, self.top, self.animator, &self.sliders, foreign(motion));
+                rig.pull(&mut self.scene, &pulls);
+                self.pulled = true;
+            }
+        }
         crate::pose::apply(&mut self.scene, edits);
         // IK over the animation and FK, before the heels go on.
         if let (Some(rig), Some(layer)) = (self.ik_rig.as_mut(), ik) {
             rig.solve(&mut self.scene, self.top, layer);
         }
+        let follow = self.helpers.as_ref().is_some_and(|h| h.follow_edits());
+        let by_hand = follow && (!edits.is_empty() || ik.is_some());
+        // Hands on another game's body are off the clip, and so are the
+        // bones between the joints.
+        let off = self.pulled && self.held.as_ref().is_some_and(|h| h.mixed);
+        self.helpers_set = by_hand || off || foreign(motion) || from.is_some_and(|f| foreign(f.motion));
+        if let Some(helpers) = self.helpers.as_ref().filter(|_| self.helpers_set) {
+            helpers.drive(&mut self.scene);
+        }
         self.wear_heels(states);
     }
+}
+
+/// The name of a script's class.
+pub(crate) fn script_class(assets: &rk_vfs::Assets, script: &rk_vfs::ObjRef) -> Option<String> {
+    let p = script.read().ok()?.get("m_Script")?.as_pptr()?;
+    let ms = assets.deref(&script.file, p)?.read().ok()?;
+    ms.get("m_ClassName")?.as_str().map(str::to_string)
+}
+
+/// The FullBodyBipedIK component of a prefab, its bones as scene nodes.
+pub(crate) fn read_fbbik(assets: &rk_vfs::Assets, inst: &crate::scene::Instance) -> Option<crate::fbbik::Settings> {
+    let (_, script) = inst
+        .scripts
+        .iter()
+        .find(|(_, s)| script_class(assets, s).as_deref() == Some("FullBodyBipedIK"))?;
+    let obj = script.read().ok()?;
+    let node = |p: rk_unityfs::PPtr| {
+        let target = assets.deref(&script.file, p)?;
+        inst.transform_nodes.get(&target.key()).copied()
+    };
+    Some(crate::fbbik::read(&obj, &node))
 }
 
 /// A clothing item's `StateType`, as `ChaControl` reads it: a list without
@@ -3451,6 +3611,8 @@ mod tests {
             rgba: vec![128, 128, 255, 128],
             srgb: false,
             repeat: true,
+            one_level: false,
+            blocks: None,
         });
         let mut m = crate::scene::MaterialInst::default();
         m.tex_st.insert("_NormalMapDetail".into(), [2.0, 3.0, 0.5, 0.25]);

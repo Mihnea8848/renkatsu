@@ -14,9 +14,109 @@ On Windows it installs for the user who runs it, without asking for an administr
 
 Koikatsu's vanilla character content, the bodies, faces, hair, clothes and accessories, now comes with Renkatsu, so characters are built without the game and without a separate download. Starter Content: Characters & Clothing holds only the game's default characters as cards, 11 MB in place of 800 MB. A chosen Koikatsu folder is still read first, with its mods and maps. Updates download only the programs, and the content only when it changes. The Linux installer unpacks its files one at a time and no longer reads itself into memory. The portable Linux archive's `install.sh` now installs into `~/.local/share/renkatsu/app` like the installer, with links in `~/.local/bin`.
 
+### AiComi cards
+
+AiComi character cards can be imported like Koikatsu ones. They are built from AiComi's own bodies, clothes and shaders, read from the AiComi folder when one is chosen (Add AiComi folder in the project window, or Preferences), else from AiComi's base-game content that now comes with Renkatsu.
+
+Koikatsu's poses and animations play on AiComi characters, arms and fingers included, and their skirts follow the legs. AiComi's arms are shorter and its knees are shaped differently, so a hand that rests on a knee, the lap, the head or the other arm is brought to the same spot and lies on the skin.
+
+AiComi's own poses and animations are in the import window too, with English names: the maker's poses, everyday life, talking and the scenes. They play on AiComi characters as in the game, and on Koikatsu characters as well, so both kinds can share any pose.
+
+While a scene plays, their hair, hair ribbons, skirts and body move by AiComi's own physics, at the same speed at any frame rate. The body sliders for softness and weight count, clothes that hold the body still in the game do so here, and the switches in the Play menu work on them too.
+
+Advanced Skirt Physics works on AiComi skirts too: they lie on the lap when a character sits or kneels, hang and swing as cloth and stay under a jacket worn over them. With it off they move by AiComi's own rules, and it can be switched while a scene plays.
+
+Their clothes and accessories work like every other character's: each piece can be on, half off or off in Properties, accessories can be shown and hidden one by one, and one that belongs to a piece of clothing, such as a tie, goes with it. Half off is offered for the pieces that have it. The outfits carry their own names: Formal, Casual, Swimsuit and Festival.
+
+Ties, ribbons, earrings and their other loose accessories hang and swing, as do the few clothes AiComi moves the same way. An accessory a card sets not to shake stays still.
+
+The window that imports characters lists AiComi's cards and its default characters beside Koikatsu's, under the characters' names.
+
+Expressions mean the same on every character, so a face keeps its look when a card is replaced or a pose is loaded. Eye roll, small irises, eye highlights and highlight shake work on AiComi characters.
+
+The pictures in the Characters list show them in their own colours. In the window that imports animations, an everyday group and a scene group of the same name are two rows, each with its own animations.
+
+The mods an AiComi card uses (`.stp` files) are copied into the project with the card, as zipmods are for Koikatsu ones. The import names them with their size and asks first, and the project then opens the same on a computer without AiComi.
+
+AiComi's outfit files can be imported and put on, whole or piece by piece, and their mods come along. They hold a hairstyle and makeup too; the character keeps its own unless Hair or Makeup is ticked in the outfit's menu. An outfit made for another body is greyed out in the list, and so are the cards of another body while Body and face only is ticked.
+
+### Everything in English
+
+The accessories, outfits and built-in characters of both games now have English names, wherever they are listed. So do the last voice lines that were still in Japanese. Names given by a mod or by a card's author stay as they were written.
+
+### One profile for every character
+
+Every character's Profile page is the same, whatever card it came from and for men as for women. Personalities, clubs, traits and likes are one list each, with 14 personalities, 4 clubs, 7 traits and 11 likes new from AiComi's cards. Traits and likes are check boxes that show what the character has; Show all unfolds the whole list in place, with a field for a custom one. Anything can be left empty. A character speaks with the voice of its personality until you choose another; the new personalities have no voice of their own yet. Scenes you saved before open as they were.
+
+### AiComi's voices
+
+With AiComi's folder chosen, its characters speak and breathe with their own voices. Breathing plays by itself in animations and follows the state and the character's experience, by the game's own rules. Any voice breathes in any animation of either game, in groups of up to five.
+
+AiComi's voice lines, about everyday life as well as those of the scenes, are in the window that imports game voices, in English. A personality both games recorded, such as Tomboy, has two voices to choose from, and a character keeps the one of its card.
+
+The Liquid levels in Properties now show on AiComi characters and their clothes.
+
+### Shoes and heels on AiComi characters
+
+An AiComi character wears the same shoes indoors and outdoors, so the switch works as on any other. Shoes with a high heel or a thick sole now stand on the ground instead of in it: the body rises and the foot tips as far as the sole asks for.
+
+### Sweat, wetness and skin effects on every character
+
+Properties has two new sliders, Sweat and Wetness. Sweat puts beads on the skin of the face and body that swell, slip down and go, over a wet shine; the higher it is, the more and the larger they get. Wetness soaks skin, hair and clothes: clothes turn dark and heavy, with soft wet folds that catch the light, drops come up on cloth and skin, run down in rushes and dry, hair clings together in locks with bright streaks, and skin gleams. It goes further than AiComi, where the idea comes from, and looks the same on every character and in either rendering pipeline.
+
+Skin effects such as blush, tears and drool now show on AiComi characters too, each in the same place on the face or body.
+
+### Expressions fit every face
+
+An expression preset gives the same look on every character, whichever game its card came from. A pattern a head does not have becomes the closest one it has. Presets saved from now on remember their patterns by name.
+
+### Posing hair by hand
+
+The strands of any hairstyle can be posed with FK, AiComi's and those of mods included. When a character's head turns while the scene stands still, the hair now swings after it and comes to rest.
+
+### Animations for two, three and more
+
+An animation made for several characters is now known by everyone in it, however many: pairs, threes and AiComi's groups of five. The import window lists each once and copies every part. Dropped on a character, it gives everyone in the scene a part: those snapped together first, then those who are left, and a small list asks only when there is a choice. Their cards become one group, everyone is snapped together, and one undo takes it all back. Characters from Koikatsu and AiComi cards can be together in any mix. The window no longer lists the parts of an added animation that it does not have, which could not be imported.
+
+Characters of different heights line up, whichever card they came from and however many there are: each animation says whose height counts, and two females together follow each other's. AiComi animations that place a character beside another or on a seat now do so on Koikatsu characters as well.
+
+Hands and feet that hold on to someone now stay on them, whatever body each has. In pairs and groups of three, hands that hung several centimetres away or sank in now rest where the animation means them to. Animations imported from now on carry this with them, so it works without the game installed; older ones find it while the game is there, or once they are imported again.
+
+AiComi's animations for several characters have their sound effects, each heard once for the whole group and from where it happens, and partners meet where the animation means them to, in any mix of characters and in groups of up to five.
+
+Posing with IK works on AiComi characters too.
+
+Dropping an animation made for several characters on one of them takes a few hundredths of a second after the first time; before, every drop took almost two seconds.
+
+Deleting a character no longer deletes those snapped onto it. They stay where they stand, still snapped to each other, and one undo brings everything back.
+
+### Clothes that shape the chest
+
+A top or bra that lifts the chest with the Pushup plugin now does so only while it is fully on. Taken off, the chest goes back to its own shape at once.
+
+### Names in Properties
+
+Double-click the name at the top of Properties to rename the selected object, of any type, as in the Outliner.
+
+### Characters load faster
+
+Textures are unpacked and shaders prepared on several processor cores at once. The first time a character appears after an install, its shaders are prepared while the window stays usable, and changing the rendering pipeline keeps the picture as it was until the new shaders are ready. An AiComi character that kept the window frozen for about 40 seconds that first time now takes about 9 seconds in the background, and later loads take about a third of the time.
+
+### Less graphics memory
+
+Pictures stay compressed on the graphics card as the games store them, characters in a scene share the ones they have in common, and loading no longer needs twice the room. Five AiComi characters now take about 1.9 GB, as much as a single one used to need while loading. Maps are kept compressed as well.
+
+On Linux, memory freed after changing an outfit or a card goes back to the system. Before, it could grow by up to 1 GB with every change.
+
+The files of mods and games that no character in the scene uses any more are closed too, once they hold more than half a gigabyte.
+
 ### Smaller downloads
 
 Packages are packed as small as they can be: every file with xz at its highest setting, side by side, so a package unpacks on all cores. Unity bundles travel with their data stored plain, which packs several times smaller than the LZ4 the games ship them in, and are installed in LZ4HC blocks, which stay small on disk and load fast; each bundle is checked to hold the same objects in both forms. A package in parts is read in place, without joining the parts first. Older packages still install. Renkatsu's downloads now also carry AiComi's base-game character content, ready for AiComi cards; together with Koikatsu's it is 1.3 GB packed and 2.3 GB unpacked, and the installers unpack it.
+
+### Warmer skin edges, light through the skin
+
+Koikatsu's vanilla character content, the bodies, faces, hair, clothes and accessories, now comes with Renkatsu, so characters are built without the game and without a separate download. Starter Content: Characters & Clothing holds only the game's default characters as cards, 11 MB in place of 800 MB. A chosen Koikatsu folder is still read first, with its mods and maps. Updates download only the programs, and the content only when it changes. The Linux installer unpacks its files one at a time and no longer reads itself into memory. The portable Linux archive's `install.sh` now installs into `~/.local/share/renkatsu/app` like the installer, with links in `~/.local/bin`.
 
 ### Write the story in the studio
 
@@ -122,7 +222,7 @@ An improved skirt no longer swings out over a jacket or loose shirt that is worn
 
 ### Linings and hips stay covered
 
-The lining of an improved skirt no longer shows through its outer cloth as grey slits where a long skirt folds tightly, and a hip no longer comes through a thin wrap when a character sits or through a short skirt on a running character.
+The lining of an improved skirt no longer shows through its outer cloth as grey slits where a long skirt folds tightly, and a hip no longer comes through a thin wrap when a character sits or through a short skirt on a running character. Where a dress lies on the hip its lining stays under it, long tails hang from the hem in place of sticking out when a character lies down, and a long skirt on a wide body no longer has spikes at the hip.
 
 ### Skirts of cards that flatten part of them
 

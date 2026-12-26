@@ -9,7 +9,7 @@
 use crate::design::{Overlays, TitleBar};
 use crate::keymap::Action;
 use crate::kinds::Kind;
-use crate::modes::{MODES, PIPELINES, TOOLS};
+use crate::modes::{pipeline, MODES, TOOLS};
 use crate::panels::{self, Panel};
 use crate::scene::SoundPlacement;
 use crate::settings::{Runs, Simulation};
@@ -1239,7 +1239,7 @@ pub fn status_bar(ui: &mut Ui, k: &Look, st: &mut State) {
         } else {
             "Power saving".to_owned()
         },
-        PIPELINES[0].name.to_owned(),
+        pipeline(st.doc.scene().look).name.to_owned(),
         match st
             .doc
             .scene()

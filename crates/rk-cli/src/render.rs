@@ -3,11 +3,11 @@
 
 use anyhow::{Context, Result};
 use rk_card::Card;
-use rk_chara::BuildOptions;
+use rk_chara::{BuildOptions, DrawMesh};
 use rk_render::shadow::ShadowSettings;
-use rk_render::{bounds, save_png, Camera, Environment, Renderer, StudioEffects};
+use rk_render::{bounds, save_png, Camera, Environment, Pipeline, Renderer, StudioEffects};
 use rk_vfs::Game;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 pub struct Args<'a> {
@@ -51,6 +51,9 @@ pub struct Args<'a> {
     pub clothes: Option<&'a str>,
     /// The liquid levels, as five digits from 0 to 2.
     pub liquid: Option<&'a str>,
+    /// Sweat on the skin and water on everything, 0 to 1.
+    pub sweat: f32,
+    pub wetness: f32,
     /// Keep the clothes dry, which the game never does.
     pub dry_clothes: bool,
     /// An animation as `group/category/number`.
@@ -77,10 +80,135 @@ pub struct Args<'a> {
     pub face: Option<&'a str>,
     /// KK_SkinEffects' levels, one digit an effect in its order.
     pub skin_effects: Option<&'a str>,
+    /// Where the light comes from, as `x,y,z`; `None` from the camera.
+    pub light: Option<&'a str>,
+    /// The strength of the character's own light.
+    pub light_intensity: Option<f32>,
+    /// The time AiComi's moving materials are at, in seconds.
+    pub clock: f32,
+    /// The rendering pipeline by its short name; `None` is the one of the
+    /// card's own game.
+    pub pipeline: Option<&'a str>,
+    /// Lamps as `lamp` reads them.
+    pub lamps: &'a [String],
+    /// A file of other lights to draw the same moment under.
+    pub lights: Option<&'a Path>,
+}
+
+impl Args<'_> {
+    /// Lays the liquid asked for on the character.
+    pub(crate) fn wet(&self, chara: &mut rk_chara::Character) -> Result<()> {
+        if self.sweat + self.wetness > 0.0 {
+            chara.set_wet(self.sweat, self.wetness);
+        }
+        let Some(spec) = self.liquid else { return Ok(()) };
+        let levels = parse_liquid(spec)?;
+        chara.set_siru(&levels, !self.dry_clothes);
+        println!("liquid levels {levels:?}");
+        if !chara.liquid_mask() {
+            println!("this body carries no liquid mask, so none of it shows");
+        }
+        Ok(())
+    }
+
+    /// Lays the skin effects asked for on the character.
+    pub(crate) fn paint(&self, chara: &mut rk_chara::Character) -> Result<()> {
+        let Some(spec) = self.skin_effects else { return Ok(()) };
+        let mut levels = rk_chara::skin_effects::Levels::default();
+        for (level, digit) in levels.iter_mut().zip(spec.chars()) {
+            *level = digit.to_digit(10).context("skin effect levels are digits")? as u8;
+        }
+        chara.show_skin_effects(&levels);
+        Ok(())
+    }
+
+    /// The character's light and the lamps as asked for.
+    pub(crate) fn lit(&self) -> Result<Environment> {
+        let defaults = Environment::default();
+        Ok(Environment {
+            pipeline: match self.pipeline {
+                Some("arp") => Pipeline::Arp,
+                Some("krp") => Pipeline::Krp,
+                Some(other) => anyhow::bail!("pipeline `{other}`: expected krp or arp"),
+                None if crate::aicomi::is_card(self.card) => Pipeline::Arp,
+                None => Pipeline::Krp,
+            },
+            light_dir: self.light.map(point).transpose()?,
+            light_intensity: self.light_intensity.unwrap_or(defaults.light_intensity),
+            clock: self.clock,
+            lamps: (0..)
+                .zip(self.lamps)
+                .map(|(slot, text)| lamp(text, slot))
+                .collect::<Result<_>>()?,
+            ..defaults
+        })
+    }
+
+    /// `env` under each of the lights of `lights`, with the file its
+    /// picture goes to.
+    pub(crate) fn other_lights(&self, env: &Environment) -> Result<Vec<(Environment, PathBuf)>> {
+        let Some(path) = self.lights else {
+            return Ok(Vec::new());
+        };
+        let text = std::fs::read_to_string(path)?;
+        let stem = self.out.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
+        let mut out = Vec::new();
+        for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            let mut words = line.split_whitespace();
+            let name = words.next().unwrap_or_default();
+            let mut lit = Environment {
+                light_dir: None,
+                light_intensity: Environment::default().light_intensity,
+                lamps: Vec::new(),
+                ..env.clone()
+            };
+            for word in words {
+                match word.split_once('=') {
+                    Some(("light", v)) => lit.light_dir = Some(point(v)?),
+                    Some(("intensity", v)) => lit.light_intensity = v.parse()?,
+                    Some(("lamp", v)) => lit.lamps.push(lamp(v, lit.lamps.len() as u8)?),
+                    _ => anyhow::bail!("`{word}` in `{line}`: expected light=, intensity= or lamp="),
+                }
+            }
+            out.push((lit, self.out.with_file_name(format!("{stem}-{name}.png"))));
+        }
+        Ok(out)
+    }
+}
+
+/// A point lamp written as `x,y,z,range,intensity[,r,g,b]`; with a range of
+/// 0 a directional one that shines from there.
+fn lamp(text: &str, slot: u8) -> Result<rk_render::Lamp> {
+    let n: Vec<f32> = text
+        .split(',')
+        .map(|p| p.trim().parse())
+        .collect::<Result<_, _>>()
+        .map_err(|_| anyhow::anyhow!("lamp `{text}`: expected numbers"))?;
+    let color = match n[..] {
+        [_, _, _, _, _] => [1.0; 3],
+        [_, _, _, _, _, r, g, b] => [r, g, b],
+        _ => anyhow::bail!("lamp `{text}`: expected x,y,z,range,intensity and maybe r,g,b"),
+    };
+    let place = [n[0], n[1], n[2]];
+    let point = n[3] > 0.0;
+    Ok(rk_render::Lamp {
+        at: point.then_some(place),
+        dir: if point {
+            [0.0, -1.0, 0.0]
+        } else {
+            glam::Vec3::from(place).normalize_or(glam::Vec3::Y).to_array()
+        },
+        color,
+        intensity: n[4],
+        range: n[3],
+        spot_angle: None,
+        falloff: rk_render::Falloff::Range,
+        shadow: Some(slot),
+    })
 }
 
 /// The colour behind the character when none is asked for.
-const BACKGROUND: [f64; 4] = [0.93, 0.93, 0.95, 1.0];
+pub(crate) const BACKGROUND: [f64; 4] = [0.93, 0.93, 0.95, 1.0];
 
 /// The liquid levels written as five digits, one per part of the body in
 /// the game's order.
@@ -117,7 +245,7 @@ fn collider_switches(text: &str) -> Result<rk_chara::colliders::Settings> {
     Ok(s)
 }
 
-fn colour(text: &str) -> Result<[f64; 4]> {
+pub(crate) fn colour(text: &str) -> Result<[f64; 4]> {
     let [r, g, b] = point(text)?;
     anyhow::ensure!(
         [r, g, b].iter().all(|c| (0.0..=1.0).contains(c)),
@@ -126,17 +254,100 @@ fn colour(text: &str) -> Result<[f64; 4]> {
     Ok([r.into(), g.into(), b.into(), 1.0])
 }
 
+/// Reads an animation of CharaStudio's list, given as
+/// `group/category/number`, and binds it to the character.
+pub(crate) fn listed(
+    game: &Game,
+    spec: &str,
+    chara: &rk_chara::Character,
+) -> Result<(
+    rk_chara::animations::Entry,
+    rk_chara::motion::Motion,
+    rk_chara::motion::Bound,
+)> {
+    use anyhow::Context;
+    let numbers: Vec<i32> = spec.split('/').filter_map(|n| n.parse().ok()).collect();
+    let [group, category, number] = numbers[..] else {
+        anyhow::bail!("{spec}: expected group/category/number");
+    };
+    let library = rk_chara::animations::Library::read(game);
+    let pose = library
+        .find(group, category, number)
+        .with_context(|| format!("CharaStudio's list has no animation {spec}"))?
+        .clone();
+    let motion = rk_chara::motion::load(
+        game,
+        &pose.bundle,
+        &pose.controller,
+        &pose.state,
+        pose.over(),
+        &chara.parameters,
+    )?;
+    let bound = motion.bind(&rk_chara::motion::Skeleton::of_any(&chara.scene, chara.animator));
+    println!(
+        "{} ({}/{}): {} clips, {:.2} s, {} bone properties, {} curves without a bone",
+        pose.name,
+        pose.controller,
+        pose.state,
+        motion.clips.len(),
+        motion.duration(),
+        bound.tracks(),
+        bound.unbound
+    );
+    Ok((pose, motion, bound))
+}
+
 /// The look of Renkatsu Studio's viewport: what a new CharaStudio scene has
 /// on, with its first colour filter when the game has it, around a plain
 /// `background` the effects leave alone.
-fn studio_look(game: &Game, background: [f64; 4]) -> StudioEffects {
+pub(crate) fn studio_look(game: &Game, background: [f64; 4]) -> StudioEffects {
     let mut effects = StudioEffects::studio(rk_chara::build::color_filter(game, 0));
     effects.backdrop = Some(background);
     effects
 }
 
+/// The same for an ARP picture: the finish of AiComi's character maker,
+/// or of its maps in one, with their colour table when AiComi's content is
+/// here.
+pub(crate) fn arp_look(background: [f64; 4], in_map: bool) -> StudioEffects {
+    use rk_render::beautify::Beautify;
+    StudioEffects {
+        beautify: Some(if in_map {
+            let install = rk_chara::aicomi::shared().ok();
+            Beautify::classroom(install.and_then(|i| i.color_table()))
+        } else {
+            Beautify::maker()
+        }),
+        backdrop: Some(background),
+        ..Default::default()
+    }
+}
+
+/// The colours a lone character painted for `finish` keeps in that look, on
+/// all its `draws`.
+pub(crate) fn own_colors(
+    finish: rk_chara::build::Finish,
+    pipeline: Pipeline,
+    filter: Option<rk_render::effects::ColorFilter>,
+    draws: usize,
+) -> Vec<rk_render::effects::OwnColors> {
+    use rk_render::effects::{Colors, OwnColors};
+    Colors::kept(
+        finish,
+        pipeline,
+        filter.as_ref(),
+        &rk_render::beautify::Beautify::maker(),
+    )
+    .map(|colors| OwnColors {
+        draws: (0..draws).collect(),
+        colors,
+    })
+    .into_iter()
+    .collect()
+}
+
 /// A point written as `x,y,z`.
-fn point(text: &str) -> Result<[f32; 3]> {
+pub(crate) fn point(text: &str) -> Result<[f32; 3]> {
     let parts: Vec<f32> = text
         .split(',')
         .map(|p| p.trim().parse::<f32>())
@@ -146,6 +357,9 @@ fn point(text: &str) -> Result<[f32; 3]> {
 }
 
 pub fn render(a: Args) -> Result<()> {
+    if crate::aicomi::is_card(a.card) {
+        return crate::aicomi::render(&a);
+    }
     let t = Instant::now();
     let game = Game::open_user(&[])?;
     let card = Card::load(a.card)?;
@@ -166,13 +380,7 @@ pub fn render(a: Args) -> Result<()> {
         let face: rk_chara::face::Face = spec.parse()?;
         rig.show(&mut chara.scene, Some(&face));
     }
-    if let Some(spec) = a.skin_effects {
-        let mut levels = rk_chara::skin_effects::Levels::default();
-        for (level, digit) in levels.iter_mut().zip(spec.chars()) {
-            *level = digit.to_digit(10).context("skin effect levels are digits")? as u8;
-        }
-        chara.show_skin_effects(&levels);
-    }
+    a.paint(&mut chara)?;
     if a.gpu_skirts {
         chara.physics.solve_skirts_on_gpu(true);
     }
@@ -206,48 +414,8 @@ pub fn render(a: Args) -> Result<()> {
         chara.set_clothes(&states);
         println!("clothes states {states:?}");
     }
-    if let Some(spec) = a.liquid {
-        let levels = parse_liquid(spec)?;
-        chara.set_siru(&levels, !a.dry_clothes);
-        println!("liquid levels {levels:?}");
-        if !chara.liquid_mask() {
-            println!("this body carries no liquid mask, so none of it shows");
-        }
-    }
-    // Reads an animation of CharaStudio's list and binds it to the
-    // character.
-    let read = |spec: &str, chara: &rk_chara::Character| {
-        use anyhow::Context;
-        let numbers: Vec<i32> = spec.split('/').filter_map(|n| n.parse().ok()).collect();
-        let [group, category, number] = numbers[..] else {
-            anyhow::bail!("{spec}: expected group/category/number");
-        };
-        let library = rk_chara::animations::Library::read(&game);
-        let pose = library
-            .find(group, category, number)
-            .with_context(|| format!("CharaStudio's list has no animation {spec}"))?
-            .clone();
-        let motion = rk_chara::motion::load(
-            &game,
-            &pose.bundle,
-            &pose.controller,
-            &pose.state,
-            pose.over(),
-            &chara.parameters,
-        )?;
-        let bound = motion.bind(&rk_chara::motion::Skeleton::of(&chara.scene, chara.animator));
-        println!(
-            "{} ({}/{}): {} clips, {:.2} s, {} bone properties, {} curves without a bone",
-            pose.name,
-            pose.controller,
-            pose.state,
-            motion.clips.len(),
-            motion.duration(),
-            bound.tracks(),
-            bound.unbound
-        );
-        Ok((pose, motion, bound))
-    };
+    a.wet(&mut chara)?;
+    let read = |spec: &str, chara: &rk_chara::Character| listed(&game, spec, chara);
     // What plays on after the picture's first pose, and from where.
     let mut playing = None;
     if let Some(spec) = a.pose {
@@ -273,13 +441,7 @@ pub fn render(a: Args) -> Result<()> {
         }
         playing = Some((motion, bound, 0.0));
     }
-    for line in chara.physics.skirts(&chara.scene) {
-        println!("skirt: {line}");
-    }
-    for g in chara.physics.garments(&chara.scene) {
-        let names: Vec<_> = g.meshes.iter().map(|(n, _)| n.as_str()).collect();
-        println!("skirt kind: {} [{}]", g.line(), names.join(" "));
-    }
+    print_skirts(&chara);
     let draws = chara.scene.pose();
     if a.list {
         for d in &draws {
@@ -319,15 +481,25 @@ pub fn render(a: Args) -> Result<()> {
     if let Some(scene) = &map {
         renderer.set_map(Some(scene));
     }
-    let env = Environment {
+    let lit = a.lit()?;
+    let mut env = Environment {
         ramp: chara.ramp.clone(),
-        effects: a.studio_look.then(|| studio_look(&game, background)),
+        effects: a.studio_look.then(|| match lit.pipeline {
+            Pipeline::Arp => arp_look(background, a.map.is_some()),
+            Pipeline::Krp => studio_look(&game, background),
+        }),
+        own_colors: own_colors(
+            chara.finish,
+            lit.pipeline,
+            studio_look(&game, background).color,
+            draws.len(),
+        ),
         shadows: ShadowSettings {
             enabled: a.shadows,
             ..Default::default()
         },
         alpha_to_coverage: a.alpha_to_coverage,
-        ..Default::default()
+        ..lit
     };
     let meshes = draws.len();
     drop(draws);
@@ -338,6 +510,7 @@ pub fn render(a: Args) -> Result<()> {
         let dt = rk_chara::physics::FRAME_TIME;
         let mut playing = playing;
         for frame in 1..=a.play {
+            env.clock = a.clock + frame as f32 / 60.0;
             if !a.no_physics {
                 chara.physics.begin_frame(&mut chara.scene);
             }
@@ -384,6 +557,10 @@ pub fn render(a: Args) -> Result<()> {
     let draws = chara.scene.pose();
     let pixels = renderer.render(&draws, &camera, &env, a.width, a.height, background)?;
     save_png(a.out, a.width, a.height, &pixels)?;
+    for (env, path) in a.other_lights(&env)? {
+        let pixels = renderer.render(&draws, &camera, &env, a.width, a.height, background)?;
+        save_png(&path, a.width, a.height, &pixels)?;
+    }
     println!(
         "{}: {} meshes, {} nodes, built in {:.2}s, total {:.2}s -> {}",
         card.full_name(),
@@ -393,19 +570,7 @@ pub fn render(a: Args) -> Result<()> {
         t.elapsed().as_secs_f32(),
         a.out.display()
     );
-    if let Some(live) = &chara.scene.drape {
-        let setup = &live.setup;
-        println!(
-            "cloth on the GPU: {} points in {} nets, fastest limb {:.1} cm a frame",
-            setup.points.len(),
-            setup.nets.len(),
-            chara.physics.fastest_limb() * 100.0
-        );
-        if let Some(substeps) = a.skirt_time {
-            let (ms, substeps, triangles) = renderer.time_drape(live, substeps, 300)?;
-            println!("  a frame of {substeps} substeps among {triangles} map triangles: {ms:.3} ms");
-        }
-    }
+    time_cloth(&mut renderer, &chara, a.skirt_time)?;
     if let Some(times) = a.frame_time {
         // The others stand in their first pose, 70 cm apart, each with
         // meshes and cloth of its own.
@@ -433,12 +598,7 @@ pub fn render(a: Args) -> Result<()> {
         for other in &others {
             draws.extend(other.scene.pose());
         }
-        let t = renderer.time_frame(&draws, &camera, &env, a.width, a.height, background, times)?;
-        let t = t.ok_or_else(|| anyhow::anyhow!("this graphics card has no clocks to measure with"))?;
-        println!(
-            "drawing a frame of {} x {} with {}: {:.3} ms on the GPU (posing {:.3}, shadows {:.3}, picture {:.3}, effects {:.3}), {:.3} ms on the CPU",
-            a.width, a.height, a.crowd, t.gpu, t.pose, t.shadows, t.picture, t.effects, t.cpu
-        );
+        time_frames(&a, &mut renderer, &draws, &camera, &env, background, times)?;
     }
     let e = chara.material_edits;
     if e != Default::default() {
@@ -450,6 +610,55 @@ pub fn render(a: Args) -> Result<()> {
     for w in &chara.warnings {
         println!("  warning: {w}");
     }
+    Ok(())
+}
+
+/// The skirts that have cloth and what it is taken to be.
+pub fn print_skirts(chara: &rk_chara::Character) {
+    for line in chara.physics.skirts(&chara.scene) {
+        println!("skirt: {line}");
+    }
+    for g in chara.physics.garments(&chara.scene) {
+        let names: Vec<_> = g.meshes.iter().map(|(n, _)| n.as_str()).collect();
+        println!("skirt kind: {} [{}]", g.line(), names.join(" "));
+    }
+}
+
+/// The size of the cloth on the GPU and, with `substeps`, what a frame of
+/// it costs.
+pub fn time_cloth(renderer: &mut Renderer, chara: &rk_chara::Character, substeps: Option<u32>) -> Result<()> {
+    let Some(live) = &chara.scene.drape else {
+        return Ok(());
+    };
+    println!(
+        "cloth on the GPU: {} points in {} nets, fastest limb {:.1} cm a frame",
+        live.setup.points.len(),
+        live.setup.nets.len(),
+        chara.physics.fastest_limb() * 100.0
+    );
+    if let Some(substeps) = substeps {
+        let (ms, substeps, triangles) = renderer.time_drape(live, substeps, 300)?;
+        println!("  a frame of {substeps} substeps among {triangles} map triangles: {ms:.3} ms");
+    }
+    Ok(())
+}
+
+/// Prints what drawing a frame of `draws` costs, over `times` frames.
+pub fn time_frames(
+    a: &Args,
+    renderer: &mut Renderer,
+    draws: &[DrawMesh],
+    camera: &Camera,
+    env: &Environment,
+    background: [f64; 4],
+    times: u32,
+) -> Result<()> {
+    let t = renderer.time_frame(draws, camera, env, a.width, a.height, background, times)?;
+    let t = t.ok_or_else(|| anyhow::anyhow!("this graphics card has no clocks to measure with"))?;
+    println!(
+        "drawing a frame of {} x {} with {}: {:.3} ms on the GPU (posing {:.3}, shadows {:.3}, picture {:.3}, effects {:.3}), {:.3} ms on the CPU",
+        a.width, a.height, a.crowd, t.gpu, t.pose, t.shadows, t.picture, t.effects, t.cpu
+    );
     Ok(())
 }
 

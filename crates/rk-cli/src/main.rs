@@ -5,6 +5,8 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
+mod aicomi;
+mod aicomi_content;
 mod audit;
 mod bench;
 mod bp_check;
@@ -22,6 +24,7 @@ mod reference;
 mod render;
 mod sound;
 mod state;
+mod sweep;
 mod ui;
 mod vfs;
 
@@ -203,6 +206,12 @@ enum Cmd {
         /// bottom, back top and back bottom.
         #[arg(long)]
         liquid: Option<String>,
+        /// Sweat on the skin, 0 to 1.
+        #[arg(long, default_value_t = 0.0)]
+        sweat: f32,
+        /// Water on the whole character, 0 to 1.
+        #[arg(long, default_value_t = 0.0)]
+        wetness: f32,
         /// Leave the clothes dry. The game always wets them with the
         /// body.
         #[arg(long)]
@@ -255,6 +264,34 @@ enum Cmd {
         /// saliva, cum in nose).
         #[arg(long)]
         skin_effects: Option<String>,
+        /// Where the light comes from, as an `x,y,z` direction (the
+        /// character faces +z). By default it comes from the camera, a
+        /// little above and to the left.
+        #[arg(long, allow_hyphen_values = true)]
+        light: Option<String>,
+        /// A lamp that casts shadows, as `x,y,z,range,intensity` with its
+        /// place in metres and, if wanted, its colour as `,r,g,b`, each up
+        /// to one. A range of 0 makes it shine from that way, as the sun.
+        /// May be given several times.
+        #[arg(long, allow_hyphen_values = true)]
+        lamp: Vec<String>,
+        /// The strength of the character's own light.
+        #[arg(long)]
+        light_intensity: Option<f32>,
+        /// The time in seconds AiComi's materials that move by themselves
+        /// are at.
+        #[arg(long, default_value_t = 0.0)]
+        clock: f32,
+        /// The rendering pipeline: krp (Koikatsu's look) or arp (AiComi's).
+        /// Without it, the one of the card's own game.
+        #[arg(long)]
+        pipeline: Option<String>,
+        /// More pictures of the same moment under other lights, from a text
+        /// file: a name a line, then `light=x,y,z`, `intensity=n` and
+        /// `lamp=...` as the options take them. Each is saved beside the
+        /// output with the name after its own.
+        #[arg(long)]
+        lights: Option<PathBuf>,
     },
     /// CharaStudio's animations: list them, check them on a character, or
     /// write one as a Renkatsu animation file.
@@ -266,6 +303,16 @@ enum Cmd {
     /// The bones CharaStudio poses by hand (FK), as found on a card's
     /// character, by part.
     Bones { card: PathBuf },
+    /// AiComi cards, read from the AiComi install (`RENKATSU_AICOMI_DIR`,
+    /// else ~/Games/Aicomi).
+    Aicomi {
+        #[command(subcommand)]
+        cmd: aicomi::AicomiCmd,
+    },
+    /// Render cards of either game in every outfit they hold, front and
+    /// back, one picture per card (`<out>/<card>.png`), and print what each
+    /// outfit misses.
+    Sweep(sweep::Sweep),
     /// The body's inverse kinematics (FinalIK's FullBodyBipedIK).
     Ik {
         #[command(subcommand)]
@@ -475,9 +522,12 @@ enum SoundCmd {
         /// own pitch.
         #[arg(long)]
         no_follow: bool,
-        /// The personality's number.
-        #[arg(long, default_value_t = 0, allow_hyphen_values = true)]
-        personality: i64,
+        /// The voice, as a scene saves it: `tomboy`, `tomboy_2`; or a number.
+        #[arg(long, default_value = "sexy", allow_hyphen_values = true)]
+        personality: String,
+        /// Which of the position's females she is, from 0.
+        #[arg(long, default_value_t = 0)]
+        which: usize,
         /// first-time, inexperienced, experienced or very.
         #[arg(long, default_value = "experienced")]
         experience: String,
@@ -570,6 +620,28 @@ enum PackageCmd {
         #[arg(long)]
         list: bool,
         /// Cut the archive into parts of at most this many megabytes.
+        #[arg(long)]
+        part_size: Option<u64>,
+        /// How many files are packed at once; each takes about 700 MB.
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
+    },
+    /// Build Starter Content from an AiComi install: its characters, its
+    /// everyday animations or its H scenes' animations, without add-on sets
+    /// or mods.
+    StarterAicomi {
+        /// Which package.
+        package: aicomi_content::Starter,
+        /// The AiComi folder; RENKATSU_AICOMI_DIR when left out.
+        #[arg(long)]
+        game: Option<PathBuf>,
+        /// The folder the package file is written to.
+        #[arg(long)]
+        out: PathBuf,
+        /// Only say what the package would hold.
+        #[arg(long)]
+        list: bool,
+        /// Cut the package into parts of at most this many megabytes.
         #[arg(long)]
         part_size: Option<u64>,
         /// How many files are packed at once; each takes about 700 MB.
@@ -837,6 +909,7 @@ fn main() -> Result<()> {
                     animations,
                     no_follow,
                     personality,
+                    which,
                     experience,
                     voice_rate,
                     seconds,
@@ -846,7 +919,8 @@ fn main() -> Result<()> {
         } => sound::breath(
             &animations,
             !no_follow,
-            personality,
+            &personality,
+            which,
             &experience,
             voice_rate,
             seconds,
@@ -866,6 +940,21 @@ fn main() -> Result<()> {
                 part_size,
                 jobs,
             } => package::builtin(&out, list, part_size.map(|mb| mb * 1024 * 1024), jobs),
+            PackageCmd::StarterAicomi {
+                package,
+                game,
+                out,
+                list,
+                part_size,
+                jobs,
+            } => aicomi_content::build(
+                package,
+                game.as_deref(),
+                &out,
+                list,
+                part_size.map(|mb| mb * 1024 * 1024),
+                jobs,
+            ),
             PackageCmd::BuiltinAicomi {
                 game,
                 out,
@@ -984,6 +1073,8 @@ fn main() -> Result<()> {
             no_shadows,
             clothes,
             liquid,
+            sweat,
+            wetness,
             dry_clothes,
             pose,
             time,
@@ -997,6 +1088,12 @@ fn main() -> Result<()> {
             map_time,
             face,
             skin_effects,
+            light,
+            lamp,
+            light_intensity,
+            clock,
+            pipeline,
+            lights,
         } => render::render(render::Args {
             card: &card,
             out: &out,
@@ -1026,6 +1123,8 @@ fn main() -> Result<()> {
             shadows: !no_shadows,
             clothes: clothes.as_deref(),
             liquid: liquid.as_deref(),
+            sweat,
+            wetness,
             dry_clothes,
             pose: pose.as_deref(),
             time,
@@ -1039,8 +1138,16 @@ fn main() -> Result<()> {
             map_time: &map_time,
             face: face.as_deref(),
             skin_effects: skin_effects.as_deref(),
+            light: light.as_deref(),
+            pipeline: pipeline.as_deref(),
+            lamps: &lamp,
+            lights: lights.as_deref(),
+            light_intensity,
+            clock,
         }),
         Cmd::Bones { card } => pose::bones(&card),
+        Cmd::Aicomi { cmd } => aicomi::run(cmd),
+        Cmd::Sweep(a) => sweep::run(a),
         Cmd::Ik {
             cmd: IkCmd::Settings { card, capture },
         } => pose::ik_settings(&card, capture.as_deref()),

@@ -865,21 +865,29 @@ fn halves(st: &State, a: &crate::scene::ClipRef, b: &crate::scene::ClipRef) -> b
         .is_some_and(|(a, b)| crate::animations::same_h_animation(a, b))
 }
 
-/// Makes the cards of a snapped pair that play the two halves of one H
-/// animation over the same time into groups. Whether any was made.
+/// Makes the cards of characters snapped together that play the parts of
+/// one H animation over the same time into groups: those of `a` with
+/// those of `b` and of everyone `b` is snapped together with. Whether
+/// any was made.
 pub fn group_halves(st: &State, sequence: &mut Sequence, a: ObjectId, b: ObjectId) -> bool {
+    let scene = st.doc.scene();
+    let others = scene.objects().iter().map(|o| o.id);
+    let others: Vec<ObjectId> = others.filter(|&o| o != a && (o == b || scene.bound(o, b))).collect();
     let mut made = false;
     let mine: Vec<Card> = sequence.cards(a).to_vec();
     for card in mine {
-        let theirs = sequence.cards(b).iter().find(|c| {
-            c.start < card.end()
-                && c.end() > card.start
-                && (c.group.is_none() || c.group != card.group)
-                && halves(st, &card.clip, &c.clip)
-        });
-        let Some(his) = theirs.map(|c| c.id) else { continue };
-        let pair = [card.id, his];
-        made |= card_edit::group(sequence, &pair, his) || card_edit::group(sequence, &pair, card.id);
+        let part = |o: &ObjectId| {
+            let cards = sequence.cards(*o).iter();
+            let mut over = cards.filter(|c| c.start < card.end() && c.end() > card.start);
+            over.find(|c| halves(st, &card.clip, &c.clip))
+        };
+        let theirs: Vec<&Card> = others.iter().filter_map(part).collect();
+        if theirs.iter().all(|c| c.group.is_some() && c.group == card.group) {
+            continue;
+        }
+        let mut ids: Vec<u32> = theirs.iter().map(|c| c.id).collect();
+        ids.push(card.id);
+        made |= ids.clone().iter().any(|&lead| card_edit::group(sequence, &ids, lead));
     }
     made
 }

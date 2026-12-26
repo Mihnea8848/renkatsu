@@ -4,23 +4,25 @@
 //! An animation of the project dropped on a character: on a Timeline row,
 //! on her row in the Outliner or on her in the viewport.
 //!
-//! A half of an H position is the whole position when dropped: the
-//! character it lands on plays the half of her sex, and a character of
-//! the other sex plays the other half over the same time, the two cards
-//! one group, one step of the history. Which halves pair comes from the
-//! game's data each file keeps ([`crate::animations::same_h_animation`]).
-//! The partner is the character she is snapped to, else the one already
-//! playing the other half there, else the only one of that sex; with
-//! several, a small list asks which, and with none she plays her half
-//! alone. Held Alt drops the dragged half alone. The other half, when the
-//! project lacks it, is copied in from what is installed beside the
-//! dragged one.
+//! A part of an H position is the whole position when dropped: the
+//! character it lands on plays a part made for their sex, and other
+//! characters of the scene play the other parts over the same time,
+//! however many there are, the cards one group, one step of the history.
+//! Which parts belong together comes from the game's data each file keeps
+//! ([`crate::animations::same_h_animation`]). A part goes to a character
+//! of its sex who is snapped together with those in it, else to one
+//! already playing it there, else to who is left when there are no more
+//! than the parts need; with more, a small list asks, and a part nobody
+//! can play stays empty. Held Alt drops the dragged part alone. The other
+//! parts, when the project lacks them, are copied in from what is
+//! installed beside the dragged one.
 
 use crate::scene::{Animation, Content, ObjectId};
 use crate::sequence::{Card, Sequence};
 use crate::state::{Look, State};
 use crate::timeline::card_edit;
 use egui::{Align2, Pos2, Sense, Vec2};
+use rk_chara::dan_look::{Pairing, Part};
 
 /// Where the dropped-on character's half goes on her track.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -34,17 +36,31 @@ pub enum Place {
     Playhead(f32),
 }
 
-/// A drop waiting for its partner to be picked.
-pub struct Pending {
+/// A part of a dropped position that has no character yet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Role {
+    pub animation: Animation,
+    pub female: bool,
+}
+
+/// A drop that casts the parts of a position: who has one already and
+/// what is left.
+pub struct Casting {
     pub target: ObjectId,
     pub place: Place,
     pub mine: Animation,
-    pub theirs: Animation,
-    pub candidates: Vec<ObjectId>,
+    pub given: Vec<(ObjectId, Animation)>,
+    pub rest: Vec<Role>,
     /// Where it was let go, which the list opens at.
     pub at: Pos2,
     /// It was let go on the Timeline, whose card it selects.
     pub timeline: bool,
+}
+
+/// A drop waiting for the character who plays the first part left.
+pub struct Pending {
+    pub casting: Casting,
+    pub candidates: Vec<ObjectId>,
 }
 
 /// The card of `object` that plays over `card`'s time: the one under its
@@ -56,17 +72,17 @@ fn over(sequence: &Sequence, object: ObjectId, card: &Card) -> Option<Card> {
     first.or_else(|| overlapping.next()).cloned()
 }
 
-/// Puts the dropped-on character's half on her track, and with a partner
-/// the other half on his over the same time: onto his card there, else
-/// as a new card; the two cards become one group. Returns her card and
-/// his, when he got one.
+/// Puts the dropped-on character's part on their track, and the other
+/// parts on the others' over the same time: onto the card there, else as
+/// a new card; the cards become one group. Returns the target's card and
+/// the others'.
 pub fn put(
     sequence: &mut Sequence,
     target: (ObjectId, &str),
     place: Place,
     mine: Animation,
-    partner: Option<(ObjectId, &str, Animation)>,
-) -> Option<(u32, Option<u32>)> {
+    others: Vec<(ObjectId, &str, Animation)>,
+) -> Option<(u32, Vec<u32>)> {
     let id = match place {
         Place::At { under: Some(id), .. } => {
             card_edit::replace(sequence, id, mine.clip);
@@ -78,25 +94,26 @@ pub fn put(
             sequence.card_for(target.0, t)?.id
         }
     };
-    let Some((him, name, theirs)) = partner else {
-        return Some((id, None));
-    };
     let card = sequence.card(id)?.1.clone();
-    let his = match over(sequence, him, &card) {
-        Some(c) => {
-            card_edit::replace(sequence, c.id, theirs.clip);
-            Some(c.id)
-        }
-        None => card_edit::add(sequence, him, name, card.start, card.length, theirs),
-    };
-    if let Some(his) = his {
-        let pair = [id, his];
-        if !card_edit::group(sequence, &pair, id) {
-            card_edit::group(sequence, &pair, his);
-        }
+    let mut theirs = Vec::new();
+    for (who, name, animation) in others {
+        let made = match over(sequence, who, &card) {
+            Some(c) => {
+                card_edit::replace(sequence, c.id, animation.clip);
+                Some(c.id)
+            }
+            None => card_edit::add(sequence, who, name, card.start, card.length, animation),
+        };
+        theirs.extend(made);
+    }
+    if !theirs.is_empty() {
+        let mut all = vec![id];
+        all.extend(&theirs);
+        // The first whose time has room on every row leads.
+        all.iter().any(|&lead| card_edit::group(sequence, &all, lead));
     }
     sequence.tidy();
-    Some((id, his))
+    Some((id, theirs))
 }
 
 /// Whether a character of the scene is a woman, by her card.
@@ -105,13 +122,6 @@ fn female(st: &State, id: ObjectId) -> Option<bool> {
         Content::Character { card, .. } => Some(!st.library.characters.iter().any(|c| c.file == *card && c.male)),
         _ => None,
     }
-}
-
-/// Whether one character is snapped onto the other, either way.
-fn snapped(st: &State, a: ObjectId, b: ObjectId) -> bool {
-    let scene = st.doc.scene();
-    let onto = |x: ObjectId, y: ObjectId| scene.get(x).is_some_and(|o| o.parent == Some(y) && o.bone.is_none());
-    onto(a, b) || onto(b, a)
 }
 
 /// Makes sure every half of an H position in the project knows its
@@ -131,22 +141,35 @@ fn resolve(st: &mut State) {
     st.animations.resolve(&halves, library.as_deref());
 }
 
-/// The other half of a dragged one copied in from what is installed,
-/// beside it: its file, relative to the project.
-fn copy_partner(st: &mut State, rel: &str) -> Option<String> {
+/// Whether a file came out of AiComi, whose lists are read apart.
+fn of_aicomi(meta: &rk_chara::animation_file::Meta) -> bool {
+    meta.bundle.starts_with(rk_chara::aicomi::animations::PREFIX)
+}
+
+/// Another part of the position of a dragged one copied in from what is
+/// installed, beside it: its file, relative to the project.
+fn copy_part(st: &mut State, rel: &str, part: &Part) -> Option<String> {
     let meta = st.animations.find(rel)?.meta.clone()?;
-    let pairing = meta.pairing()?;
-    let halves = crate::cues::halves(st)?;
+    let mine = meta.pairing()?;
     let game = st.content()?;
     let library = match st.live.as_mut() {
+        Some(live) if of_aicomi(&meta) => live.whole_library(&game),
         Some(live) => live.h_library(&game),
-        None => std::sync::Arc::new(rk_chara::animations::Library::read(&game)),
+        None if of_aicomi(&meta) => std::sync::Arc::new(rk_chara::animations::Library::read(&game)),
+        None => std::sync::Arc::new(rk_chara::animations::Library::of_koikatsu(&game)),
     };
     let entry = library.entries.iter().find(|e| {
         e.h && e.state == meta.state
             && e.blended() == meta.blended()
-            && e.position_controller().eq_ignore_ascii_case(&pairing.partner)
+            && e.position_controller().eq_ignore_ascii_case(&part.controller)
     })?;
+    // The others of this part: the dragged one and its others.
+    let mut others = vec![Part {
+        controller: mine.position.clone(),
+        female: mine.female,
+    }];
+    others.extend(mine.others.iter().filter(|p| *p != part).cloned());
+    others.sort_by_key(|p| !p.female);
     let pick = crate::animations::Pick {
         name: entry.name.clone(),
         group: library.group_name(entry.group),
@@ -159,10 +182,15 @@ fn copy_partner(st: &mut State, rel: &str) -> Option<String> {
             state: entry.state.clone(),
             over: [entry.override_bundle.clone(), entry.override_controller.clone()],
         },
-        half: halves.pairing(&entry.position_controller()),
+        half: Some(Pairing {
+            position: part.controller.clone(),
+            female: part.female,
+            others,
+        }),
     };
     let folder = crate::content::parent(rel).to_owned();
-    let done = crate::animations::import(&st.project, Some(&game), &[pick], &folder, false);
+    let ties = st.animations.ties(&st.project);
+    let done = crate::animations::import(&st.project, Some(&game), &[pick], &folder, false, &ties);
     for problem in &done.problems {
         st.log.error(format!("Not imported: {problem}"));
     }
@@ -173,8 +201,8 @@ fn copy_partner(st: &mut State, rel: &str) -> Option<String> {
 }
 
 /// An animation of the project let go on a character. `alone` drops the
-/// dragged half alone. Returns her card, unless a list now asks for the
-/// partner.
+/// dragged part alone. Returns the target's card, unless a list now asks
+/// who plays another part.
 pub fn dropped(
     st: &mut State,
     target: ObjectId,
@@ -189,100 +217,145 @@ pub fn dropped(
     let h = item.meta.as_ref().is_some_and(|m| m.h);
     let her_sex = female(st, target);
     if alone || !h || her_sex.is_none() {
-        return finish(st, target, place, dragged, None);
+        return finish(st, target, place, dragged, Vec::new());
     }
     resolve(st);
     let Some(item) = st.animations.find(rel).cloned() else {
-        return finish(st, target, place, dragged, None);
+        return finish(st, target, place, dragged, Vec::new());
     };
     let Some(pairing) = item.meta.as_ref().and_then(|m| m.pairing()) else {
-        return finish(st, target, place, dragged, None);
+        return finish(st, target, place, dragged, Vec::new());
     };
-    let other = match st.animations.partner(&item) {
-        Some(other) => Some(other.reference()),
-        None => copy_partner(st, rel).and_then(|f| st.animations.find(&f).map(|i| i.reference())),
-    };
-    let Some(other) = other else {
-        return finish(st, target, place, dragged, None);
-    };
-    // Her half to her, whichever half was dragged.
-    let (mine, theirs, partner_female) = if Some(pairing.female) == her_sex {
-        (dragged, other, !pairing.female)
-    } else {
-        (other, dragged, pairing.female)
-    };
-    let scene = st.doc.scene();
-    let candidates: Vec<ObjectId> = scene
-        .objects()
-        .iter()
-        .map(|o| o.id)
-        .filter(|&o| o != target && female(st, o) == Some(partner_female))
-        .collect();
-    let plays_theirs = |o: ObjectId| {
-        let sequence = &st.doc.scene().sequence;
-        let t = match place {
-            Place::At { t, .. } | Place::Playhead(t) => t,
+    let mut roles = vec![Role {
+        animation: dragged.clone(),
+        female: pairing.female,
+    }];
+    for part in &pairing.others {
+        let animation = match st.animations.part(&item, part) {
+            Some(other) => Some(other.reference()),
+            None => copy_part(st, rel, part).and_then(|f| st.animations.find(&f).map(|i| i.reference())),
         };
-        sequence.card_at(o, t).is_some_and(|c| {
-            let a = st.animations.of(&c.clip).and_then(|i| i.meta.as_ref());
-            let b = st.animations.of(&theirs.clip).and_then(|i| i.meta.as_ref());
-            a.zip(b)
-                .is_some_and(|(a, b)| a.state == b.state && a.position == b.position)
-        })
-    };
-    let chosen = candidates
-        .iter()
-        .copied()
-        .find(|&o| snapped(st, target, o))
-        .or_else(|| candidates.iter().copied().find(|&o| plays_theirs(o)))
-        .or_else(|| (candidates.len() == 1).then(|| candidates[0]));
-    match (chosen, candidates.len()) {
-        (Some(him), _) => finish(st, target, place, mine, Some((him, theirs))),
-        (None, 0) => finish(st, target, place, mine, None),
-        (None, _) => {
-            st.pair_pick = Some(Pending {
-                target,
-                place,
-                mine,
-                theirs,
-                candidates,
-                at,
-                timeline,
-            });
-            None
-        }
+        roles.extend(animation.map(|animation| Role {
+            animation,
+            female: part.female,
+        }));
     }
+    // A part of the target's sex to them, the dragged one first.
+    let mine = roles.iter().position(|r| Some(r.female) == her_sex);
+    let mine = roles.remove(mine.unwrap_or(0));
+    // Those of the other sex first: the target is snapped onto one.
+    roles.sort_by_key(|r| Some(r.female) == her_sex);
+    cast(
+        st,
+        Casting {
+            target,
+            place,
+            mine: mine.animation,
+            given: Vec::new(),
+            rest: roles,
+            at,
+            timeline,
+        },
+    )
 }
 
-/// Carries a drop out as one step of the history: her card, his and the
-/// group, and the pair snapped together when it was not.
+/// Gives the parts left to characters of the scene, and carries the drop
+/// out once each has one or nobody can take it. Returns the target's
+/// card, unless a list now asks.
+pub fn cast(st: &mut State, mut casting: Casting) -> Option<u32> {
+    while let Some(role) = casting.rest.first() {
+        let scene = st.doc.scene();
+        let taken = |o: ObjectId| o == casting.target || casting.given.iter().any(|(g, _)| *g == o);
+        let candidates: Vec<ObjectId> = scene
+            .objects()
+            .iter()
+            .map(|o| o.id)
+            .filter(|&o| !taken(o) && female(st, o) == Some(role.female))
+            .collect();
+        let bound = |o: ObjectId| {
+            let mut those = casting.given.iter().map(|(g, _)| *g);
+            scene.bound(o, casting.target) || those.any(|g| scene.bound(o, g))
+        };
+        let plays = |o: ObjectId| {
+            let t = match casting.place {
+                Place::At { t, .. } | Place::Playhead(t) => t,
+            };
+            scene.sequence.card_at(o, t).is_some_and(|c| {
+                let a = st.animations.of(&c.clip).and_then(|i| i.meta.as_ref());
+                let b = st.animations.of(&role.animation.clip).and_then(|i| i.meta.as_ref());
+                a.zip(b)
+                    .is_some_and(|(a, b)| a.state == b.state && a.position == b.position)
+            })
+        };
+        // Enough parts for everyone who is left: nothing to ask.
+        let parts = casting.rest.iter().filter(|r| r.female == role.female).count();
+        let find = |test: &dyn Fn(ObjectId) -> bool| candidates.iter().copied().find(|&o| test(o));
+        let chosen = find(&|o| bound(o) && plays(o))
+            .or_else(|| find(&bound))
+            .or_else(|| find(&plays))
+            .or_else(|| find(&|_| candidates.len() <= parts));
+        match chosen {
+            Some(who) => {
+                let role = casting.rest.remove(0);
+                casting.given.push((who, role.animation));
+            }
+            None if candidates.is_empty() => {
+                casting.rest.remove(0);
+            }
+            None => {
+                st.pair_pick = Some(Pending { casting, candidates });
+                return None;
+            }
+        }
+    }
+    finish(st, casting.target, casting.place, casting.mine, casting.given)
+}
+
+/// The character picked from the list takes the part it asked for.
+pub fn picked(st: &mut State, pending: Pending, who: ObjectId) -> Option<u32> {
+    let mut casting = pending.casting;
+    let role = casting.rest.remove(0);
+    casting.given.push((who, role.animation));
+    cast(st, casting)
+}
+
+/// Carries a drop out as one step of the history: the cards, their group,
+/// and everyone in it snapped together who was not.
 pub fn finish(
     st: &mut State,
     target: ObjectId,
     place: Place,
     mine: Animation,
-    partner: Option<(ObjectId, Animation)>,
+    others: Vec<(ObjectId, Animation)>,
 ) -> Option<u32> {
     let scene = st.doc.scene();
     let name_of = |id: ObjectId| scene.get(id).map(|o| o.name.clone()).unwrap_or_default();
-    let her_name = name_of(target);
-    let his_name = partner.as_ref().map(|(id, _)| name_of(*id)).unwrap_or_default();
+    let name = name_of(target);
+    let named: Vec<(ObjectId, String, Animation)> = others.into_iter().map(|(o, a)| (o, name_of(o), a)).collect();
+    let everyone: Vec<ObjectId> = named.iter().map(|(o, ..)| *o).collect();
+    let named = named.iter().map(|(o, n, a)| (*o, n.as_str(), a.clone())).collect();
     let mut sequence = scene.sequence.clone();
-    let partner_ref = partner.map(|(id, a)| (id, his_name.as_str(), a));
-    let him = partner_ref.as_ref().map(|(id, ..)| *id);
-    let made = put(&mut sequence, (target, &her_name), place, mine, partner_ref);
+    let made = put(&mut sequence, (target, &name), place, mine, named);
     st.doc.end_gesture();
     st.doc.edit_sequence(sequence, true);
-    if let (Some(him), Some((_, Some(_)))) = (him, made) {
-        if !snapped(st, target, him) {
-            st.snap(target, him);
+    if made.is_some() {
+        // The target onto the first of them, then the rest onto the one
+        // all of them hang from.
+        for (i, &who) in everyone.iter().enumerate() {
+            if st.doc.scene().bound(target, who) {
+                continue;
+            }
+            match i {
+                0 => st.snap_along(target, who),
+                _ => st.snap_along(who, st.doc.scene().bond(target)),
+            }
         }
     }
     st.doc.end_gesture();
     made.map(|(id, _)| id)
 }
 
-/// The small list that asks which character plays the other half, while
+/// The small list that asks which character plays a part, while
 /// a drop waits for it. It eases in; a click elsewhere or Escape drops
 /// nothing.
 pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
@@ -297,11 +370,11 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
             Some((o, object.name.clone(), st.library.color_of(&object.content)))
         })
         .collect();
-    let mut picked = None;
+    let mut clicked = None;
     let mut away = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     let area = egui::Area::new(id)
         .order(egui::Order::Foreground)
-        .fixed_pos(pending.at + Vec2::new(4.0, 4.0))
+        .fixed_pos(pending.casting.at + Vec2::new(4.0, 4.0))
         .show(ctx, |ui| {
             ui.set_opacity(shown);
             egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -334,7 +407,7 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
                         k.t.text,
                     );
                     if hit.clicked() {
-                        picked = Some(*o);
+                        clicked = Some(*o);
                     }
                 }
             });
@@ -342,10 +415,11 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
     if area.response.clicked_elsewhere() {
         away = true;
     }
-    if let Some(him) = picked {
+    if let Some(him) = clicked {
         let Some(p) = st.pair_pick.take() else { return };
-        let made = finish(st, p.target, p.place, p.mine, Some((him, p.theirs)));
-        if let (true, Some(card)) = (p.timeline, made) {
+        let timeline = p.casting.timeline;
+        let made = picked(st, p, him);
+        if let (true, Some(card)) = (timeline, made) {
             crate::timeline::cards::prune(st);
             crate::timeline::cards::select(st, card, false);
         }
@@ -395,10 +469,10 @@ mod tests {
             (her, "Her"),
             place,
             clip("Insertion F"),
-            Some((him, "Him", clip("Insertion M"))),
+            vec![(him, "Him", clip("Insertion M"))],
         )
         .unwrap();
-        let his = his.expect("his card");
+        let his = his[0];
         let (_, a) = sequence.card(hers).unwrap();
         let (owner, b) = sequence.card(his).unwrap();
         assert_eq!(owner, him);
@@ -421,10 +495,10 @@ mod tests {
             (her, "Her"),
             Place::Playhead(4.0),
             clip("Insertion F"),
-            None,
+            Vec::new(),
         )
         .unwrap();
-        assert_eq!(his, None);
+        assert!(his.is_empty());
         let (_, card) = alone.card(hers).unwrap();
         assert_eq!((card.start, card.length, card.group), (0.0, 10.0, None));
 
@@ -434,10 +508,10 @@ mod tests {
             (her, "Her"),
             Place::Playhead(4.0),
             clip("Kiss F"),
-            Some((other, "Other", clip("Kiss M"))),
+            vec![(other, "Other", clip("Kiss M"))],
         )
         .unwrap();
-        let (_, b) = alone.card(his.unwrap()).unwrap();
+        let (_, b) = alone.card(his[0]).unwrap();
         let (_, a) = alone.card(hers).unwrap();
         assert_eq!((b.clip.name.as_str(), b.start, b.length), ("Kiss M", 0.0, 10.0));
         assert!(a.group.is_some() && a.group == b.group);

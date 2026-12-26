@@ -11,7 +11,8 @@
 //!   Scenes/*.rkscene   scenes, as TOML the scene model writes; older
 //!                      projects' `.toml` scenes open and move to
 //!                      `.rkscene` when they are saved
-//!   Mods/*.zipmod      the zipmods those cards need, copied from the game
+//!   Mods/*.zipmod      the mods those cards need, copied from the game
+//!   Mods/*.stp         the same for AiComi cards
 //!   Animations/        the animations the project owns, copied in on
 //!                      import as Renkatsu animation files (`.rkanim`),
 //!                      in folders the user makes
@@ -1219,6 +1220,25 @@ mod tests {
         assert!(text.contains("[sound]"), "{text}");
         let read = project.read_scene_at(&project.file.scene.clone()).unwrap();
         assert_eq!(read.sound, scene.sound);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_scene_keeps_its_rendering_pipeline_and_an_older_one_has_koikatsus() {
+        use crate::scene::Look;
+        let home = scratch("look");
+        let root = home.join("P");
+        let mut project = Project::create(&root, "P").unwrap();
+        let mut scene = Scene::new();
+        project.save_scene(&scene).unwrap();
+        let path = root.join(&project.file.scene);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("look"));
+        let read = project.read_scene_at(&project.file.scene.clone()).unwrap();
+        assert_eq!(read.look, Look::Krp);
+        scene.look = Look::Arp;
+        project.save_scene(&scene).unwrap();
+        let read = project.read_scene_at(&project.file.scene.clone()).unwrap();
+        assert_eq!(read.look, Look::Arp);
         let _ = std::fs::remove_dir_all(&home);
     }
 

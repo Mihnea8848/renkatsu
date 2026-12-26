@@ -109,8 +109,16 @@ pub fn replace(st: &State, object: &mut crate::scene::Object, file: PathBuf, bod
         _ => None,
     };
     let new = name_of(&file);
+    let outfits = rk_chara::import::Card::load(&st.project.resolve(&file)).map(|c| c.outfits());
     if !object.content.replace_card(file, body_only) {
         return false;
+    }
+    if let (crate::scene::Content::Character { outfit, .. }, Ok(outfits), false) =
+        (&mut object.content, outfits, body_only)
+    {
+        if *outfit >= outfits {
+            *outfit = 0;
+        }
     }
     if let (Some(old), Some(new)) = (old, new) {
         if object.name == old {
@@ -125,6 +133,9 @@ pub fn replace(st: &State, object: &mut crate::scene::Object, file: PathBuf, bod
 fn body_only_id() -> egui::Id {
     egui::Id::new("replace body and face only")
 }
+
+/// Why a card or an outfit file cannot be chosen.
+const CUT_OTHERWISE: &str = "The clothes do not fit this body";
 
 /// The project's cards to replace a character's with, and the choice to
 /// replace its body and face only. Returns the card chosen and that
@@ -146,7 +157,11 @@ pub fn card_items(ui: &mut Ui, k: &Look, st: &State, card: &Path) -> Option<(Pat
                 .unwrap_or_default()
                 .trim_start_matches('/')
                 .replace('/', " / ");
-            if widgets::check_item(ui, k, entry.file == card, &entry.name, &folder).clicked() {
+            let fits = !body_only || st.library.fits(card, &entry.file);
+            let item = ui.add_enabled_ui(fits, |ui| {
+                widgets::check_item(ui, k, entry.file == card, &entry.name, &folder)
+            });
+            if item.inner.on_disabled_hover_text(CUT_OTHERWISE).clicked() {
                 chosen = Some((entry.file.clone(), body_only));
                 ui.close();
             }
@@ -193,36 +208,34 @@ fn taken_id() -> egui::Id {
     egui::Id::new("outfit file parts")
 }
 
-/// The accessory slots of an outfit file, by number and item name, read
-/// once per file while the studio runs.
-fn file_slots(ui: &Ui, st: &State, path: &Path) -> std::sync::Arc<Vec<(usize, String)>> {
-    let id = egui::Id::new(("outfit file slots", path));
-    if let Some(slots) = ui.data(|d| d.get_temp::<std::sync::Arc<Vec<(usize, String)>>>(id)) {
-        return slots;
-    }
+/// What the menu of an outfit file offers of it.
+#[derive(Clone)]
+struct FileParts {
+    /// The accessory slots, by number and item name.
+    slots: Vec<(usize, String)>,
+    has_looks: bool,
+}
+
+/// Read once per file while the studio runs, and again once the content
+/// that names the accessories is open.
+fn file_parts(ui: &Ui, st: &State, path: &Path) -> std::sync::Arc<FileParts> {
     let game = st.games.ready(&st.project.mods_dir());
-    let slots: Vec<(usize, String)> = match rk_card::CoordinateFile::load(path) {
-        Ok(file) => {
-            let infos = rk_vfs::items::resolve_infos(&file.ext);
-            rk_chara::more_accessories::file_list(&file.ext, &file.coordinate.accessory.parts)
-                .iter()
-                .enumerate()
-                .filter(|(_, a)| !a.is_empty())
-                .map(|(i, a)| {
-                    let prop = format!("accessory{i}.ChaFileAccessory.PartsInfo.id");
-                    let name = match game.as_ref().map(|g| g.items.lookup(&infos, &prop, a.kind, a.id)) {
-                        Some(rk_vfs::items::Lookup::Found(item)) => item.name().trim().to_owned(),
-                        _ => String::new(),
-                    };
-                    (i, slot_name(i, &name))
-                })
-                .collect()
-        }
-        Err(_) => Vec::new(),
-    };
-    let slots = std::sync::Arc::new(slots);
-    ui.data_mut(|d| d.insert_temp(id, slots.clone()));
-    slots
+    let open = (game.is_some(), rk_chara::aicomi::opened().is_some());
+    let id = egui::Id::new(("outfit file parts", path, open));
+    if let Some(parts) = ui.data(|d| d.get_temp::<std::sync::Arc<FileParts>>(id)) {
+        return parts;
+    }
+    let file = rk_chara::import::Outfit::load(path).ok();
+    let slots = file
+        .as_ref()
+        .map(|f| f.accessories(game.as_deref()))
+        .unwrap_or_default();
+    let parts = std::sync::Arc::new(FileParts {
+        slots: slots.into_iter().map(|(i, name)| (i, slot_name(i, &name))).collect(),
+        has_looks: file.is_some_and(|f| f.has_looks()),
+    });
+    ui.data_mut(|d| d.insert_temp(id, parts.clone()));
+    parts
 }
 
 /// What the outfit file menu asks for.
@@ -235,8 +248,9 @@ pub enum OutfitPick {
 /// The project's outfit files to put on outfit `outfit`, and what of them
 /// is taken: the garments, the accessories, adding them to free slots or
 /// replacing, keeping hair accessories, and per file its accessory slots.
-/// `worn` says whether files are on the outfit now.
-pub fn outfit_items(ui: &mut Ui, k: &Look, st: &State, outfit: usize, worn: bool) -> Option<OutfitPick> {
+/// `card` is the character's, `worn` says whether files are on the outfit
+/// now.
+pub fn outfit_items(ui: &mut Ui, k: &Look, st: &State, card: &Path, outfit: usize, worn: bool) -> Option<OutfitPick> {
     let mut taken = ui.data(|d| d.get_temp::<Taken>(taken_id())).unwrap_or_default();
     let before = taken.clone();
     let mut chosen = None;
@@ -265,18 +279,32 @@ pub fn outfit_items(ui: &mut Ui, k: &Look, st: &State, outfit: usize, worn: bool
     }
     egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
         for entry in &st.library.outfits {
+            if !st.library.fits(&entry.file, card) {
+                widgets::menu_item_why(
+                    ui,
+                    k,
+                    crate::kinds::Kind::Outfit.glyph(),
+                    &entry.name,
+                    "",
+                    false,
+                    CUT_OTHERWISE,
+                );
+                continue;
+            }
             widgets::menu_sub(ui, k, crate::kinds::Kind::Outfit.glyph(), &entry.name, |ui| {
-                let slots = file_slots(ui, st, &entry.path);
+                let FileParts { slots, has_looks } = &*file_parts(ui, st, &entry.path);
+                let looks_id = egui::Id::new(("outfit file looks", &entry.path));
+                let mut looks: [bool; 2] = ui.data(|d| d.get_temp(looks_id)).unwrap_or_default();
                 let off_id = egui::Id::new(("outfit file slots off", &entry.path));
                 let mut off: Vec<usize> = ui.data(|d| d.get_temp(off_id)).unwrap_or_default();
-                let ready = taken.accessories || taken.clothes.contains(&true);
+                let ready = taken.accessories || taken.clothes.contains(&true) || looks.contains(&true);
                 if widgets::menu_item(ui, k, "", "Put on", "", ready) {
                     let accessories = if !taken.accessories {
                         rk_chara::coordinate_file::Slots::None
                     } else if off.is_empty() {
                         rk_chara::coordinate_file::Slots::All
                     } else {
-                        let all = 0..slots.last().map_or(0, |s| s.0 + 1).max(20);
+                        let all = 0..slots.last().map_or(0, |s| s.0 + 1).max(40);
                         rk_chara::coordinate_file::Slots::Some(all.filter(|s| !off.contains(s)).collect())
                     };
                     chosen = Some(OutfitPick::PutOn(crate::scene::OutfitFile {
@@ -286,7 +314,19 @@ pub fn outfit_items(ui: &mut Ui, k: &Look, st: &State, outfit: usize, worn: bool
                         accessories,
                         add: taken.accessories && taken.add,
                         keep_hair: taken.accessories && taken.keep_hair,
+                        hair: looks[0],
+                        makeup: looks[1],
                     }));
+                }
+                if *has_looks {
+                    ui.separator();
+                    for (on, name) in looks.iter_mut().zip(["Hair", "Makeup"]) {
+                        if widgets::check_item(ui, k, *on, name, "").clicked() {
+                            *on = !*on;
+                            ui.data_mut(|d| d.insert_temp(looks_id, looks));
+                            break;
+                        }
+                    }
                 }
                 if taken.accessories && !slots.is_empty() {
                     ui.separator();
@@ -338,4 +378,58 @@ pub fn worn_name(st: &State, files: &[crate::scene::OutfitFile], outfit: usize) 
         .unwrap_or_else(|| last.file.file_stem().unwrap_or_default().to_string_lossy().into_owned());
     let more = files.iter().filter(|f| f.outfit == outfit).count() - 1;
     Some(if more > 0 { format!("{name} +{more}") } else { name })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::Project;
+    use crate::scene::{Content, Scene};
+
+    /// Clothes only go on the characters they are cut for, and a card with
+    /// fewer outfits leaves none that is not there; skipped where a game is
+    /// missing.
+    #[test]
+    fn clothes_stay_on_the_bodies_they_fit() {
+        let (Ok(config), Ok(install)) = (rk_core::Config::load(), rk_chara::aicomi::shared()) else {
+            return;
+        };
+        let female = config.game_dir.join("UserData/chara/female");
+        let data = install.dir.join("DefaultData/0");
+        let cards = [
+            female.join("Simple.png"),
+            female.join("Honest.png"),
+            data.join("chara/female/AC_F_000.png"),
+        ];
+        let outfit = data.join("coordinate/female/AC_CDF_001.png");
+        if !cards.iter().chain([&outfit]).all(|f| f.is_file()) {
+            return;
+        }
+        let home = std::env::temp_dir().join(format!("renkatsu-wear-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let mut project = Project::create(&home.join("P"), "P").unwrap();
+        let mut import = |i: usize, name| PathBuf::from(project.import_card(&cards[i], name).unwrap());
+        let (simple, honest, aicomi) = (import(0, "Simple"), import(1, "Honest"), import(2, "Other"));
+        let outfit = PathBuf::from(project.import_outfit(&outfit).unwrap());
+        let mut scene = Scene::new();
+        let id = scene.add("Simple", Content::character(simple.clone()), None);
+        let mut object = scene.get(id).unwrap().clone();
+        let st = State::new(project, scene);
+
+        assert!(st.library.fits(&honest, &simple) && st.library.fits(&outfit, &aicomi));
+        assert!(!st.library.fits(&simple, &aicomi) && !st.library.fits(&outfit, &simple));
+
+        if let Content::Character { outfit, .. } = &mut object.content {
+            *outfit = 6;
+        }
+        let outfit_of = |object: &crate::scene::Object| match &object.content {
+            Content::Character { outfit, .. } => *outfit,
+            _ => unreachable!(),
+        };
+        assert!(replace(&st, &mut object, honest, false));
+        assert_eq!(outfit_of(&object), 6);
+        assert!(replace(&st, &mut object, aicomi, false));
+        assert_eq!(outfit_of(&object), 0);
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

@@ -26,6 +26,7 @@ pub fn list(details: bool) -> Result<()> {
         height: 0.5,
         breast: 0.5,
         options: None,
+        other: None,
     };
     for category in library.categories() {
         println!(

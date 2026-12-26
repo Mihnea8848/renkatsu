@@ -295,6 +295,9 @@ pub struct Index {
     pub studio_sheets: Vec<StudioSheet>,
     pub migrations: Vec<Migration>,
     pub skipped: Vec<(String, String)>,
+    /// AiComi's mod archives (`.stp`) in the packages and the folders of
+    /// mods. They are only listed here: AiComi's content reads them.
+    pub archives: Vec<PathBuf>,
 }
 
 pub(crate) fn stamp(p: &Path) -> FileStamp {
@@ -320,6 +323,13 @@ fn rel(root: &Path, p: &Path) -> String {
 
 pub fn norm(path: &str) -> String {
     path.replace('\\', "/").trim_start_matches('/').to_lowercase()
+}
+
+/// How a file of a mod archive is asked for when it must be that archive's:
+/// the archive's file name, a colon and the path in it.
+pub fn in_archive(archive: &Path, path: &str) -> String {
+    let name = archive.file_name().unwrap_or_default().to_string_lossy();
+    format!("{name}:{path}")
 }
 
 /// Key of a loose PNG that Sideloader serves in place of the texture `name`
@@ -707,6 +717,7 @@ impl Index {
         );
         let mut trees = Vec::new();
         let mut zips = HashMap::new();
+        let mut archives = Vec::new();
         let mut game_dir = PathBuf::new();
         if let Some(cfg) = &sources.game {
             let cache = Self::scan_game(cfg)?;
@@ -727,12 +738,18 @@ impl Index {
             let mods = package.join("mods");
             if mods.is_dir() {
                 zips.extend(scan_extra(&mods));
+                rk_core::walk_files(&mods, "stp", &mut archives);
             }
         }
         for dir in &sources.mods {
             zips.extend(scan_extra(dir));
+            rk_core::walk_files(dir, "stp", &mut archives);
         }
-        Ok(Self::build(game_dir, trees, zips))
+        archives.sort();
+        Ok(Self {
+            archives,
+            ..Self::build(game_dir, trees, zips)
+        })
     }
 
     /// An index of a few loose bundles alone, each answering to the
@@ -760,6 +777,48 @@ impl Index {
             });
         }
         idx
+    }
+
+    /// Adds the bundles inside mod archives (zip files), each answering to
+    /// its path in the archive, after what has that path already. An
+    /// archive that cannot be read is left out.
+    pub fn add_archives(&mut self, archives: &[PathBuf]) {
+        for file in archives {
+            let zip = std::fs::File::open(file)
+                .ok()
+                .and_then(|f| zip::ZipArchive::new(std::io::BufReader::new(f)).ok());
+            let Some(zip) = zip else {
+                self.skipped
+                    .push((file.display().to_string(), "not a readable archive".to_owned()));
+                continue;
+            };
+            let mod_idx = self.mods.len() as u32;
+            let mut any = false;
+            let names = zip.file_names().flatten().map(|n| n.into_owned());
+            for name in names {
+                let lower = name.to_lowercase();
+                let own = in_archive(file, &name);
+                let loc = BundleLoc {
+                    mod_idx: Some(mod_idx),
+                    root: 0,
+                    path: name,
+                };
+                if lower.ends_with(".unity3d") {
+                    any = true;
+                    self.bundles.entry(norm(&own)).or_default().push(loc.clone());
+                    self.bundles.entry(norm(&lower)).or_default().push(loc);
+                } else if lower.ends_with(".png") {
+                    any = true;
+                    self.pngs.insert(png_key("", &own), loc);
+                }
+            }
+            if any {
+                self.mods.push(ModInfo {
+                    path: file.to_string_lossy().into_owned(),
+                    ..ModInfo::default()
+                });
+            }
+        }
     }
 
     /// The game's bundles and zipmods, from its cache where they did not
@@ -982,6 +1041,28 @@ mod tests {
         assert_eq!(file("top"), Path::new("/game/mods/top.zipmod"));
         assert_eq!(file("only"), Path::new("/project/mods/only.zipmod"));
         assert_eq!(idx.skipped.len(), 2);
+    }
+
+    #[test]
+    fn bundles_in_mod_archives_answer_to_their_path() {
+        let dir = std::env::temp_dir().join(format!("rk-archives-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (good, bad) = (dir.join("good.stp"), dir.join("bad.stp"));
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&good).unwrap());
+        for name in ["chara/Item.unity3d", "values.json", "mt_eye/1/Tex.png"] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        }
+        zip.finish().unwrap();
+        std::fs::write(&bad, b"no archive").unwrap();
+        let mut idx = Index::build(PathBuf::from("/game"), Vec::new(), HashMap::new());
+        idx.add_archives(&[bad, good]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((idx.bundles.len(), idx.mods.len(), idx.skipped.len()), (2, 1, 1));
+        for asked in ["chara/Item.unity3d", "good.stp:chara/Item.unity3d"] {
+            let found = &idx.bundles[&norm(asked)][0];
+            assert_eq!((found.mod_idx, found.path.as_str()), (Some(0), "chara/Item.unity3d"));
+        }
+        assert!(idx.pngs.contains_key(&png_key("", "good.stp:mt_eye/1/Tex.png")));
     }
 
     /// A scanned bundle that holds one serialized file and maybe one list.

@@ -10,6 +10,7 @@
 //! (`HSeCtrl.Proc`). That test, the list and the bookkeeping of the loops
 //! are here; what plays the sound is the caller's [`Sink`].
 
+use crate::aicomi::animations::place;
 use crate::dan_look::{list_text, rows};
 use rk_audio::{Bus, ClipCache, Decoded, Engine, PlayParams, Rolloff, SourceId, Spatial};
 use rk_unityfs::class;
@@ -18,11 +19,12 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::Arc;
 
-/// Whose bone a sound is placed at (the list's parent kind: 0, 1, 2).
+/// Whose bone a sound is placed at (the list's parent kind: 0, 1, 2): of
+/// several of a sex, which.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Who {
-    Male,
-    Female,
+    Male(usize),
+    Female(usize),
     Map,
 }
 
@@ -67,7 +69,24 @@ pub struct SoundCue {
     pub at: f32,
     pub kind: CueKind,
     pub clip: ClipRef,
+    /// More clips: each time one of them or `clip` plays, by chance.
+    pub others: Vec<ClipRef>,
+    /// What plays instead while she has shorts on; none for no difference.
+    pub over_shorts: Vec<ClipRef>,
     pub anchor: Anchor,
+}
+
+impl SoundCue {
+    /// The clip a draw gives.
+    pub fn drawn(&self, draw: u32, shorts: bool) -> &ClipRef {
+        if shorts && !self.over_shorts.is_empty() {
+            return &self.over_shorts[draw as usize % self.over_shorts.len()];
+        }
+        match draw as usize % (1 + self.others.len()) {
+            0 => &self.clip,
+            n => &self.others[n - 1],
+        }
+    }
 }
 
 /// A whole list, by state in the order the states first appear.
@@ -104,8 +123,8 @@ impl CueList {
         let cell = |i: usize| cells.get(i).copied().unwrap_or_default();
         let id = cell(0).trim().parse().ok()?;
         let who = match cell(2).trim().parse::<i32>().ok()? {
-            0 => Who::Male,
-            1 => Who::Female,
+            0 => Who::Male(0),
+            1 => Who::Female(0),
             2 => Who::Map,
             _ => return None,
         };
@@ -126,6 +145,8 @@ impl CueList {
                     bundle: cell(7).to_owned(),
                     name: cell(8).to_owned(),
                 },
+                others: Vec::new(),
+                over_shorts: Vec::new(),
                 anchor: Anchor {
                     who,
                     bone: cell(3).to_owned(),
@@ -134,8 +155,20 @@ impl CueList {
         ))
     }
 
-    /// The list of that name from every bundle under `h/list/`.
+    /// From the cues of each state.
+    pub(crate) fn from_states(states: Vec<(String, Vec<SoundCue>)>) -> CueList {
+        let numbered = |cues: Vec<SoundCue>| (0..).zip(cues).collect();
+        CueList {
+            states: states.into_iter().map(|(s, cues)| (s, numbered(cues))).collect(),
+        }
+    }
+
+    /// The list of that name from every bundle under `h/list/`, or one of
+    /// AiComi's.
     pub fn read(game: &Game, name: &str) -> CueList {
+        if let Some(name) = name.strip_prefix(crate::aicomi::animations::PREFIX) {
+            return crate::aicomi::sounds::list(game, name);
+        }
         Self::parse(&list_text(game, "h/list/", name))
     }
 
@@ -154,8 +187,10 @@ impl CueList {
     pub fn clips(&self) -> Vec<&ClipRef> {
         let mut out: Vec<&ClipRef> = Vec::new();
         for cue in self.cues() {
-            if !out.contains(&&cue.clip) {
-                out.push(&cue.clip);
+            for clip in std::iter::once(&cue.clip).chain(&cue.others).chain(&cue.over_shorts) {
+                if !out.contains(&clip) {
+                    out.push(clip);
+                }
             }
         }
         out
@@ -497,12 +532,12 @@ impl Clips {
             return Ok(None);
         }
         let loaded = self.cache.get_or_load(&key, || {
-            let obj = game
-                .assets
-                .find(&clip.bundle, &clip.name, Some(class::AUDIO_CLIP), None)
+            let place = place(game, &clip.bundle).map_err(|e| rk_audio::Error::Format(format!("{e:#}")))?;
+            let assets = &place.game().assets;
+            let obj = assets
+                .find(place.bundle(), &clip.name, Some(class::AUDIO_CLIP), None)
                 .ok_or_else(|| rk_audio::Error::Format(format!("no audio clip {} in {}", clip.name, clip.bundle)))?;
-            let (_, bytes) = game
-                .assets
+            let (_, bytes) = assets
                 .audio_bytes(&obj)
                 .map_err(|e| rk_audio::Error::Format(format!("{e:#}")))?;
             rk_audio::decode(&bytes)
@@ -568,6 +603,10 @@ pub struct EngineSink<'a, F: FnMut(&Anchor) -> [f32; 3]> {
     /// How fast the sounds play at their own pitch (`rk_audio::stretch`):
     /// 1 as recorded, which is all the game does.
     pub tempo: f32,
+    /// What picks one of a cue's clips this frame.
+    pub draw: u32,
+    /// She has shorts on.
+    pub shorts: bool,
     /// What could not be played, for the log.
     pub problems: Vec<String>,
 }
@@ -576,7 +615,7 @@ impl<F: FnMut(&Anchor) -> [f32; 3]> Sink for EngineSink<'_, F> {
     type Id = SourceId;
 
     fn play(&mut self, cue: &SoundCue, looping: bool) -> Option<SourceId> {
-        let clip = match self.clips.get(self.game, &cue.clip) {
+        let clip = match self.clips.get(self.game, cue.drawn(self.draw, self.shorts)) {
             Ok(Some(c)) => c,
             Ok(None) => return None,
             Err(e) => {
@@ -630,6 +669,8 @@ pub fn mixdown(
         clips: &mut clips,
         place,
         tempo: 1.0,
+        draw: 0,
+        shorts: false,
         problems: Vec::new(),
     };
     let mut player: Player<u8, SourceId> = Player::new();
@@ -714,7 +755,7 @@ mod tests {
         assert_eq!(
             o[1].anchor,
             Anchor {
-                who: Who::Female,
+                who: Who::Female(0),
                 bone: "cf_j_kokan".into()
             }
         );

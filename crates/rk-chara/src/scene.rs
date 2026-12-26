@@ -7,13 +7,14 @@
 //! Math follows the stored data: left-handed, Y up, metres.
 
 use glam::{Mat4, Quat, Vec3, Vec4};
+pub use rk_unityfs::objects::{BlockFormat, Blocks};
 use rk_unityfs::objects::{Mesh, ShaderPass, ShaderProp, ShaderPropKind};
 use rk_vfs::ObjRef;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Trs {
     pub pos: Vec3,
     pub rot: Quat,
@@ -72,6 +73,12 @@ pub struct Image {
     /// False for data textures (masks, normal maps) that must not be gamma-decoded.
     pub srgb: bool,
     pub repeat: bool,
+    /// True when the game's file stores no smaller levels, so the picture
+    /// stays sharp from afar. Only AiComi's materials follow it so far.
+    pub one_level: bool,
+    /// The same picture as the game's file stores it, where graphics cards
+    /// can draw from that.
+    pub blocks: Option<Blocks>,
 }
 
 impl Image {
@@ -86,6 +93,8 @@ impl Image {
             rgba: vec![0, 0, 0, 0],
             srgb: true,
             repeat: true,
+            one_level: false,
+            blocks: None,
         }
     }
 }
@@ -117,6 +126,9 @@ pub enum Stencil {
     Write,
     /// Does not draw where the buffer holds the reference value.
     SkipEqual,
+    /// Draws only where the buffer is below the reference value (Unity's
+    /// `Comp Greater`).
+    Below,
 }
 
 /// The shadow caster pass of a shader. The game also draws the camera's
@@ -175,6 +187,12 @@ pub enum Blend {
     /// (toon_glasses). main_skin, main_item, main_opaque and main_emblem
     /// have these factors too.
     Premultiplied,
+    /// DstColor, Zero: the pixel multiplies what is behind (AiComi's
+    /// eyelid shade).
+    Multiply,
+    /// SrcAlpha, DstAlpha into a picture without alpha, which reads as one:
+    /// the pixel adds to what is behind (the light in AiComi's gag eyes).
+    AddAlpha,
 }
 
 impl Blend {
@@ -431,6 +449,10 @@ pub struct Scene {
     /// The same nets when the GPU solver runs them: the renderer moves
     /// them and puts the vertices on them. Set by the physics.
     pub drape: Option<std::sync::Arc<crate::physics::drape::Live>>,
+    /// The spots somebody holds on to in the coming frame. A clip of another
+    /// game has only these put where they belong, for each has to be found
+    /// on the skin.
+    pub wanted: Vec<usize>,
 }
 
 /// Most capsules a skinned mesh is pushed out of; the shader holds a
@@ -639,6 +661,10 @@ pub struct DrawMesh<'a> {
     pub base_tangents: Option<Vec<[f32; 4]>>,
     /// The mesh's place on the GPU solver's cloth, for a skirt on it.
     pub drape: Option<crate::physics::drape::Dress>,
+    /// The mesh's object space in the world (`unity_ObjectToWorld`): a
+    /// skinned mesh's root bone, as Unity draws skinned meshes, else the
+    /// renderer's own node.
+    pub object: Mat4,
 }
 
 /// How a posed mesh's vertices reach the world.
@@ -661,6 +687,13 @@ pub struct Posed {
 }
 
 impl DrawMesh<'_> {
+    /// Whether the object is mirrored in the world. Unity then takes the
+    /// other winding for a mesh's front (`unity_WorldTransformParams.w` is
+    /// minus one).
+    pub fn mirrored(&self) -> bool {
+        self.object.determinant() < 0.0
+    }
+
     fn has_normals(&self) -> bool {
         self.mesh.normals.len() == self.mesh.positions.len()
     }
@@ -692,9 +725,10 @@ impl DrawMesh<'_> {
                 } else if bw.weights.iter().all(|w| *w <= 0.0) {
                     // Unity sums weight times bone matrix, so a vertex
                     // without weights gets the zero matrix and lands on
-                    // the origin of the skinned space. Triangles made of
-                    // such vertices have no area and are not drawn.
-                    Mat4::from_cols(Vec4::ZERO, Vec4::ZERO, Vec4::ZERO, node.w_axis)
+                    // the origin of the skinned space, which is the root
+                    // bone's (the hips for clothes). Triangles made of such
+                    // vertices have no area and are not drawn.
+                    Mat4::from_cols(Vec4::ZERO, Vec4::ZERO, Vec4::ZERO, self.object.w_axis)
                 } else {
                     *node
                 }
@@ -831,6 +865,11 @@ impl Scene {
                     normal: matrix.inverse().transpose(),
                 }
             };
+            let object = if matches!(skinning, Skinning::Bones { .. }) {
+                world[r.root_bone.unwrap_or(r.node)]
+            } else {
+                world[r.node]
+            };
             let bounds = r.bounds.map(|b| b.transformed(world[r.root_bone.unwrap_or(r.node)]));
             let push = self.push_out.as_ref().and_then(|push| {
                 let skirt_slots: Vec<bool> = r
@@ -875,6 +914,7 @@ impl Scene {
                 push,
                 base_tangents: None,
                 drape: None,
+                object,
             }
         }
     }

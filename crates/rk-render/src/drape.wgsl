@@ -144,6 +144,9 @@ const HINGE_SKEW: vec2<f32> = vec2<f32>(0.2, 0.5);
 const ROUND: f32 = 0.75;
 const BULGE: f32 = 0.15;
 const VERTEX_GAP: f32 = 0.003;
+// How much further out a vertex at `VERTEX_GAP` goes, to leave room for
+// the layers under it.
+const LAYERS: f32 = 0.0015;
 // How fast the push out of the skin comes in with how much a vertex
 // follows the net.
 const SKIN_FROM: f32 = 10.0;
@@ -151,6 +154,8 @@ const SKIN_FROM: f32 = 10.0;
 // by the whole of the hips just above and by nothing below, the cloth had
 // a step there over a thigh swung forward.
 const OPEN: f32 = 0.25;
+// The hips go on above a thigh.
+const ABOVE: f32 = 0.12;
 const ACROSS: f32 = 1.4142135;
 // As `ACROSS` and `LIKE` of the twin.
 const LIKE: f32 = 0.866;
@@ -303,9 +308,11 @@ struct OnShell {
     dir: vec3<f32>,
     dist: f32,
     r: f32,
-    // How much of it is there: it comes in from nothing over `OPEN` of
-    // its line from an end that is open.
+    // For what is drawn: how much of it is there, which comes in from
+    // nothing over `OPEN` of its line from an open end and over `ABOVE`
+    // before a closed one, and how thick it is without a step there.
     whole: f32,
+    even: f32,
 }
 
 // Where `l`, in shell `k`'s own space, is on the shell.
@@ -320,7 +327,7 @@ fn on_shell(k: u32, l: vec3<f32>) -> OnShell {
     if (t < 0.0 && (caps & 1u) == 0u) || (t > 1.0 && (caps & 2u) == 0u) {
         return o;
     }
-    o.whole = select(smoothstep(0.0, OPEN, t), 1.0, (caps & 1u) != 0u);
+    o.whole = select(smoothstep(0.0, OPEN, t), smoothstep(-ABOVE, 0.0, t), (caps & 1u) != 0u);
     let beyond = t < 0.0 || t > 1.0;
     t = clamp(t, 0.0, 1.0);
     o.on = a + axis * t;
@@ -330,10 +337,12 @@ fn on_shell(k: u32, l: vec3<f32>) -> OnShell {
         return o;
     }
     o.dir = off / o.dist;
+    o.r = radius(k, t, atan2(dot(off, shell_vec(k, 3u)), dot(off, shell_vec(k, 2u))));
+    o.even = o.r;
     if beyond {
+        let up = dot(o.dir, axis);
         o.r = select(body[k * SHELL + 16u], body[k * SHELL + 17u], t > 0.5);
-    } else {
-        o.r = radius(k, t, atan2(dot(off, shell_vec(k, 3u)), dot(off, shell_vec(k, 2u))));
+        o.even = mix(o.even, o.r, up * up / len2);
     }
     o.ok = true;
     return o;
@@ -1223,10 +1232,12 @@ fn cs_dress(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         // Near the waistband the gap goes, but not the push: a bent hip
         // comes through there too.
-        let deep = s.r * scale + VERTEX_GAP * weight - s.dist * scale;
-        if deep > 0.0 {
-            p += normalize_or_zero(vector_of(pose.m, s.dir)) * (deep * min(weight * SKIN_FROM, 1.0) * s.whole);
-        }
+        // What was further out stays further out: stopped at one distance,
+        // a lining comes through the cloth over it.
+        let high = (s.dist - s.even) * scale - VERTEX_GAP * weight;
+        let soft = 2.0 * LAYERS * weight;
+        let push = (sqrt(high * high + soft * soft) - high) * 0.5;
+        p += normalize_or_zero(vector_of(pose.m, s.dir)) * (push * min(weight * SKIN_FROM, 1.0) * s.whole);
     }
     if (sub.flags & 2u) != 0u {
         let height = dot(p, sub.floor.xyz) - sub.floor.w;

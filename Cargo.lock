@@ -3332,6 +3332,7 @@ dependencies = [
  "rmpv",
  "roxmltree",
  "serde",
+ "serde_json",
  "toml",
  "zip",
 ]
@@ -3440,6 +3441,7 @@ dependencies = [
  "glam",
  "png 0.17.16",
  "pollster",
+ "rayon",
  "rk-chara",
  "wgpu",
 ]
@@ -3468,6 +3470,7 @@ dependencies = [
  "glam",
  "image",
  "png 0.17.16",
+ "pollster",
  "regex",
  "rfd",
  "rk-asset",

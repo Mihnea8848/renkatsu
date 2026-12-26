@@ -219,6 +219,9 @@ pub struct Selector {
     /// The Koikatsu install characters are read from; `None` until the
     /// user chooses it.
     pub game: Option<PathBuf>,
+    /// The AiComi install AiComi cards are read from; `None` until the
+    /// user chooses it.
+    pub aicomi: Option<PathBuf>,
     /// A newer Renkatsu, when the check at start found one.
     pub update: Option<rk_packages::update::Release>,
     /// Install Update at work: what its line says, and why it stopped
@@ -252,6 +255,7 @@ impl Selector {
             age: 0.0,
             window_age: 0.0,
             game: rk_core::Config::load().ok().map(|c| c.game_dir),
+            aicomi: rk_core::aicomi_dir(),
             update: None,
             updating: None,
             starter: None,
@@ -364,6 +368,8 @@ pub(crate) enum Act {
     View(ProjectView),
     /// Pick the Koikatsu install.
     ChooseGame,
+    /// Pick the AiComi install.
+    ChooseAicomi,
     /// Show the Packages window.
     Packages,
     /// Download Starter Content: Characters & Clothing and install it.
@@ -398,6 +404,10 @@ fn apply(act: Act, st: &mut State, ctx: &egui::Context) {
         Act::ChooseGame => {
             let start = st.selector.as_ref().and_then(|s| s.game.clone());
             st.pick(Pick::GameFolder, start, ctx);
+        }
+        Act::ChooseAicomi => {
+            let start = st.selector.as_ref().and_then(|s| s.aicomi.clone());
+            st.pick(Pick::AicomiFolder, start, ctx);
         }
         Act::Packages => st.packages.open = true,
         Act::OpenUrl(url) => settings::open_url(&url),
@@ -866,7 +876,7 @@ fn window(ui: &mut Ui, k: &Look, sel: &mut Selector, view: ProjectView, now: u64
     // window offers to get it, and says how large the download is.
     let offer = sel.offer.clone();
     let packages = Rect::from_min_size(
-        Pos2::new(side.left(), side.bottom() - 138.0 - lift),
+        Pos2::new(side.left(), side.bottom() - 192.0 - lift),
         Vec2::new(SIDE - 1.0, 36.0),
     );
     let under = match (&offer.busy, offer.starter) {
@@ -895,7 +905,7 @@ fn window(ui: &mut Ui, k: &Look, sel: &mut Selector, view: ProjectView, now: u64
     // Koikatsu cards are built from the user's own install. Renkatsu works
     // without it; the folder only adds Koikatsu characters.
     let game = Rect::from_min_size(
-        Pos2::new(side.left(), side.bottom() - 84.0 - lift),
+        Pos2::new(side.left(), side.bottom() - 138.0 - lift),
         Vec2::new(SIDE - 1.0, 36.0),
     );
     let (glyph_name, text) = match &sel.game {
@@ -908,6 +918,19 @@ fn window(ui: &mut Ui, k: &Look, sel: &mut Selector, view: ProjectView, now: u64
     };
     if side_row_under(ui, k, game, glyph_name, text, &under, t.text_dim) {
         act = Some(Act::ChooseGame);
+    }
+    // AiComi cards are built from the AiComi install when there is one,
+    // else from the content built into Renkatsu.
+    let aicomi = Rect::from_min_size(
+        Pos2::new(side.left(), side.bottom() - 84.0 - lift),
+        Vec2::new(SIDE - 1.0, 36.0),
+    );
+    let (text, under) = match &sel.aicomi {
+        Some(dir) => ("AiComi folder", shown_path(dir)),
+        None => ("Add AiComi folder", "Optional".to_owned()),
+    };
+    if side_row_under(ui, k, aicomi, icon::FOLDER_SIMPLE, text, &under, t.text_dim) {
+        act = Some(Act::ChooseAicomi);
     }
     // A newer Renkatsu: the row installs it by itself, its line saying how
     // far it is.

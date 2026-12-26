@@ -14,7 +14,7 @@ use crate::animations::{sheet_rows, Rows};
 use crate::scene::Scene;
 use rk_unityfs::class;
 use rk_vfs::Game;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 /// One bone of the table.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,7 +201,9 @@ pub struct FkBone {
 /// below `cf_J_FaceUp_ty` (the hair's parent), the others below `cf_j_root`
 /// under the body's Animator, the first of a name in depth-first order;
 /// level 2 bones are left out on women (`sex` 1). Bones not found are left
-/// out, in table order.
+/// out, in table order. After them come the strands of hair the table does
+/// not name: it knows Koikatsu's own, by a number each, and not AiComi's or a
+/// mod's.
 pub fn on_character(
     table: &BTreeMap<i32, BoneInfo>,
     scene: &Scene,
@@ -211,7 +213,7 @@ pub fn on_character(
 ) -> Vec<FkBone> {
     let body = scene.find(animator, "cf_j_root");
     let hair = scene.find(top, "cf_J_FaceUp_ty");
-    table
+    let mut found: Vec<FkBone> = table
         .values()
         .filter(|info| !(female && info.level == 2))
         .filter_map(|info| {
@@ -222,7 +224,38 @@ pub fn on_character(
                 node,
             })
         })
-        .collect()
+        .collect();
+    let mut named: HashSet<String> = found.iter().map(|b| b.info.bone.clone()).collect();
+    for node in hair.map(|h| scene.subtree(h)).unwrap_or_default() {
+        let bone = &scene.nodes[node].name;
+        let Some(group) = strand(bone).filter(|_| named.insert(bone.clone())) else {
+            continue;
+        };
+        let info = BoneInfo {
+            no: -1,
+            bone: bone.clone(),
+            name: String::new(),
+            group,
+            level: 0,
+        };
+        found.push(FkBone { info, node });
+    }
+    found
+}
+
+/// The group of a bone of a strand of hair, `cf_J_hairF_01_00` and the like:
+/// which side, which strand and which bone of it.
+fn strand(bone: &str) -> Option<i32> {
+    let mut parts = bone.strip_prefix("cf_J_hair")?.rsplit('_');
+    let number = |part: Option<&str>| part.is_some_and(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_digit()));
+    if !(number(parts.next()) && number(parts.next())) {
+        return None;
+    }
+    match parts.next_back()?.bytes().next()? {
+        b'F' => Some(7),
+        b'B' => Some(8),
+        _ => Some(9),
+    }
 }
 
 #[cfg(test)]
@@ -251,6 +284,41 @@ mod tests {
             &mut table,
         );
         assert_eq!(table[&1].bone, "cf_j_waist01");
+    }
+
+    #[test]
+    fn strands_of_hair_are_known_by_their_names() {
+        assert_eq!(strand("cf_J_hairF_01_00"), Some(7));
+        assert_eq!(strand("cf_J_hairB_twin_L_06_01"), Some(8));
+        assert_eq!(strand("cf_J_hairO_01_02"), Some(9));
+        for other in ["cf_J_hairF_top", "cf_J_hairF_01_s", "cf_J_hairB_03", "cf_j_sk_00_01"] {
+            assert_eq!(strand(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_strand_posed_by_hand_shows_it_and_comes_to_rest_there() {
+        let Ok(install) = crate::aicomi::shared() else { return };
+        let card = install.card("ill_Default_Female").unwrap();
+        let mut chara = crate::aicomi::build(&install, &card, &Default::default()).unwrap();
+        let bones = on_character(&BTreeMap::new(), &chara.scene, chara.animator, chara.top, true);
+        assert!(bones.len() > 10 && bones.iter().all(|b| b.info.parts() == [Part::Hair]));
+        let on = [crate::clothes_state::ON; crate::clothes_state::KINDS];
+        let first = bones.iter().find(|b| b.info.bone.ends_with("_00")).unwrap().node;
+        let tip = *chara.scene.subtree(first).last().unwrap();
+        let mut hang = |edits: &[(usize, crate::pose::BoneEdit)]| {
+            chara.release_strands();
+            chara.pose_frame(None, edits, None, &on);
+            chara.settle_strands(&on);
+            chara.scene.world_of(tip).w_axis.truncate()
+        };
+        let before = hang(&[]);
+        let turn = crate::pose::BoneEdit {
+            rot: glam::Quat::from_rotation_z(0.5),
+            ..Default::default()
+        };
+        assert!(hang(&[(first, turn)]).distance(before) > 0.01);
+        assert!(hang(&[]).distance(before) < 1e-4);
     }
 
     #[test]

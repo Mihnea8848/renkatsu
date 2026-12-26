@@ -50,7 +50,6 @@ pub mod player;
 mod popup;
 mod poses;
 mod preferences;
-mod profile;
 mod project;
 mod project_settings;
 mod properties;
@@ -78,16 +77,18 @@ mod voices;
 mod wear;
 mod widgets;
 mod window;
+mod words;
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 use design::{Design, Overlays, TitleBar};
-use eframe::egui_wgpu::wgpu;
+use eframe::egui_wgpu::{self, wgpu};
 use egui_dock::{DockArea, DockState};
 use panels::Panel;
 use project::Project;
 use state::{Command, Look, Playback, Rail, State};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Bottom {
@@ -882,7 +883,7 @@ impl Studio {
         }
         state.remember();
         for card in &cli.card {
-            rk_card::Card::load(card).with_context(|| format!("loading {}", card.display()))?;
+            rk_chara::import::Card::load(card).with_context(|| format!("loading {}", card.display()))?;
             state.imports.push_back(dialogs::Import {
                 path: card.clone(),
                 place: true,
@@ -994,7 +995,7 @@ impl Studio {
         if !cli.import_animation.is_empty() {
             let game = state.games.get(&state.project.mods_dir())?;
             let library = rk_chara::animations::Library::read(game);
-            let halves = rk_chara::dan_look::Halves::read(game);
+            let halves = rk_chara::dan_look::Halves::read_all(game);
             let entries = anim_import::listed(&library, None, &|s| s.label().to_owned(), Some(&halves));
             let mut picks = Vec::new();
             for spec in &cli.import_animation {
@@ -2039,6 +2040,7 @@ pub(crate) fn save_png(path: &std::path::Path, image: &egui::ColorImage) -> Resu
 
 /// The editor's `main`.
 pub fn main() -> Result<()> {
+    give_memory_back();
     let result = run();
     // Without a console nobody reads the error, so it is shown in a box.
     if let Err(e) = &result {
@@ -2051,6 +2053,40 @@ pub fn main() -> Result<()> {
         }
     }
     result
+}
+
+/// glibc raises the size from which it hands freed memory back to the
+/// system as a program goes, up to 32 MB. The pictures of every character
+/// built then stay with the process, about 1 GB each time one is built again.
+fn give_memory_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        const M_MMAP_THRESHOLD: std::ffi::c_int = -3;
+        extern "C" {
+            fn mallopt(param: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        // SAFETY: glibc's own function, called before other threads start.
+        unsafe { mallopt(M_MMAP_THRESHOLD, 1 << 20) };
+    }
+}
+
+/// What a window that shows a scene asks of the graphics card.
+fn set_up_graphics(options: &mut egui_wgpu::WgpuConfiguration, settings: &settings::Settings) {
+    options.surface.present_mode = if settings.frame_rate.vsync() {
+        wgpu::PresentMode::AutoVsync
+    } else {
+        wgpu::PresentMode::AutoNoVsync
+    };
+    if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup {
+        let usual = setup.device_descriptor.clone();
+        setup.device_descriptor = Arc::new(move |adapter| {
+            let mut device = usual(adapter);
+            // Without it every picture takes four to eight times the memory.
+            device.required_features |= adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC;
+            device.required_limits.max_sampled_textures_per_shader_stage = rk_render::SAMPLED_TEXTURES;
+            device
+        });
+    }
 }
 
 fn run() -> Result<()> {
@@ -2082,11 +2118,7 @@ fn run() -> Result<()> {
     if let [x, y] = cli.at[..] {
         options.viewport = options.viewport.with_position([x, y]).with_active(false);
     }
-    options.wgpu_options.surface.present_mode = if settings.frame_rate.vsync() {
-        wgpu::PresentMode::AutoVsync
-    } else {
-        wgpu::PresentMode::AutoNoVsync
-    };
+    set_up_graphics(&mut options.wgpu_options, &settings);
     let mut error = None;
     eframe::run_native(
         "Renkatsu Studio",

@@ -51,6 +51,8 @@ pub struct ShadowSettings {
     /// Whether the light's shadows are soft (`LightShadows.Soft`). Soft
     /// shadows take a larger normal bias; the mask is filtered either way.
     pub soft: bool,
+    /// How AiComi's materials take the light's shadows.
+    pub aicomi: crate::aicomi_shadow::Settings,
 }
 
 impl Default for ShadowSettings {
@@ -68,6 +70,7 @@ impl Default for ShadowSettings {
             resolution: 3,
             max_resolution: 4096,
             soft: true,
+            aicomi: Default::default(),
         }
     }
 }

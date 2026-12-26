@@ -47,7 +47,7 @@ impl<'a> Loader<'a> {
         if let Some(m) = self.meshes.get(&obj.key()) {
             return Ok(m.clone());
         }
-        let m = Arc::new(Mesh::read(&obj.read()?)?);
+        let m = Arc::new(self.game.assets.mesh(obj)?);
         self.meshes.insert(obj.key(), m.clone());
         Ok(m)
     }
@@ -57,15 +57,22 @@ impl<'a> Loader<'a> {
         if let Some(i) = self.images.get(&obj.key()) {
             return i.clone();
         }
-        let img = match self.game.assets.texture(obj) {
-            Ok((tex, rgba)) => Some(Arc::new(Image {
+        let assets = &self.game.assets;
+        let read = || {
+            let (tex, raw) = assets.texture_raw(obj)?;
+            Ok(Image {
+                rgba: tex.decode_rgba8(&raw)?,
+                blocks: tex.blocks(&raw),
                 name: tex.name,
                 width: tex.width,
                 height: tex.height,
-                rgba,
                 srgb: tex.color_space == 1,
                 repeat: tex.wrap_mode == 0,
-            })),
+                one_level: tex.mip_count <= 1,
+            })
+        };
+        let img = match assets.shared(obj, read) {
+            Ok(image) => Some(image),
             Err(e) => {
                 self.warn(format!("texture {}: {e:#}", obj.name()));
                 None
@@ -75,8 +82,16 @@ impl<'a> Loader<'a> {
         img
     }
 
+    /// Whether a bundle is installed.
+    pub fn has_bundle(&self, vpath: &str) -> bool {
+        self.game.assets.index.bundles.contains_key(&rk_vfs::index::norm(vpath))
+    }
+
     /// Loads a texture asset by bundle path and name.
     pub fn image_by_name(&mut self, vpath: &str, name: &str, prefer_mod: Option<u32>) -> Option<Arc<Image>> {
+        // A picture of an AiComi mod archive is asked for by its own name.
+        let archived = name.contains(".stp:");
+        let vpath = if archived { "" } else { vpath };
         // A loose PNG in a mod wins over any bundle, as in Sideloader.
         let key = rk_vfs::png_key(vpath, name);
         if let Some(image) = self.pngs.get(&key) {
@@ -87,7 +102,9 @@ impl<'a> Loader<'a> {
             // no name, so the extension tells the two apart.
             let image = crate::material_editor::decode(&bytes, format!("{name}.png")).map(|mut image| {
                 // Sideloader takes the wrap mode from the file's path.
-                if key.contains("clamp") {
+                if archived {
+                    image.repeat = crate::aicomi::mods::repeats(name);
+                } else if key.contains("clamp") {
                     image.repeat = false;
                 }
                 Arc::new(image)

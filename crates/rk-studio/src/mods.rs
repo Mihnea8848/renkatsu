@@ -1,157 +1,60 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! The zipmods a card needs, and bringing them into a project. A project
-//! carries its cards' mods so that it still opens where the game has other
-//! mods, or none of them.
-//!
-//! What a card needs is worked out as `rk resolve` does: every item the
-//! card names, in every outfit, is looked up in the item database, and the
-//! mods the found items come from are the ones needed. To these come the
-//! mods the card's Sideloader records name by GUID, the mods that bring
-//! the shaders its MaterialEditor data switches to, and the mod of the body
-//! its Uncensor Selector data asks for.
+//! Bringing the mods a card needs into a project. A project carries its
+//! cards' mods so that it still opens where a game has other mods, or no
+//! game is installed.
 
 use anyhow::{Context, Result};
-use rk_card::{map_get, Card, Value};
-use rk_vfs::index::{mod_info, version_key, Migration, MigrationKind};
-use rk_vfs::{resolve::card_items, Game, Lookup};
-use std::collections::BTreeSet;
+use rk_chara::needed_mods::{self, ModFile, Needed};
+use rk_vfs::index::version_key;
+use rk_vfs::Game;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-/// A zipmod on disk.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ModFile {
-    pub guid: String,
-    pub version: String,
-    pub path: PathBuf,
-    pub size: u64,
-}
-
-/// The mods a card needs: the installed ones, one per GUID, and the GUIDs
-/// of the ones that are not installed.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Needed {
-    pub mods: Vec<ModFile>,
-    pub missing: Vec<String>,
-}
-
-/// The installed mods a GUID named by a card leads to, following the
-/// migrations other mods declare for it, and whether it leads nowhere.
-/// A GUID that a mod tells Sideloader to strip stands for the game's own
-/// items and needs nothing.
-pub fn settle(guid: &str, installed: &dyn Fn(&str) -> bool, migrations: &[Migration]) -> (Vec<String>, bool) {
-    let mut found = Vec::new();
-    if installed(guid) {
-        found.push(guid.to_owned());
-    }
-    let mut stripped = false;
-    for m in migrations.iter().filter(|m| m.guid_old == guid) {
-        match m.kind {
-            MigrationKind::StripAll => stripped = true,
-            _ if installed(&m.guid_new) && !found.contains(&m.guid_new) => found.push(m.guid_new.clone()),
-            _ => {}
-        }
-    }
-    let missing = found.is_empty() && !stripped;
-    (found, missing)
-}
-
-/// The shaders a card's MaterialEditor data switches materials to.
-fn shader_names(card: &Card) -> Vec<String> {
-    let Some(plugin) = card.ext.get(rk_chara::material_editor::KEY) else {
-        return Vec::new();
-    };
-    let Some(Value::Array(list)) = plugin.nested("MaterialShaderList") else {
-        return Vec::new();
-    };
-    list.iter()
-        .filter_map(|e| map_get(e, "ShaderName").and_then(Value::as_str))
-        .map(str::to_owned)
-        .collect()
-}
-
-/// Works out the mods a card needs from an opened game.
-pub fn needed(game: &Game, card: &Card) -> Needed {
-    let index = &game.assets.index;
-    let mut used: BTreeSet<u32> = BTreeSet::new();
-    let mut missing: BTreeSet<String> = BTreeSet::new();
-
-    // Every part of every outfit, the face, the body and the hair.
-    let items = card_items(&game.items, card);
-    for slot in &items.slots {
-        match &slot.lookup {
-            Lookup::Found(item) => used.extend(item.mod_idx),
-            Lookup::MissingMod { guid, .. } => {
-                missing.insert(guid.clone());
-            }
-            Lookup::Missing { .. } => {}
-        }
-    }
-    // Every mod the Sideloader records name, also for what no slot above
-    // covers, such as the accessories plugins add.
-    let position = |guid: &str| index.mods.iter().position(|m| m.guid == guid);
-    for info in items.infos.values().filter(|i| !i.guid.is_empty()) {
-        let (found, lost) = settle(&info.guid, &|g| position(g).is_some(), &index.migrations);
-        used.extend(found.iter().filter_map(|g| position(g)).map(|i| i as u32));
-        if lost {
-            missing.insert(info.guid.clone());
-        }
-    }
-    // Shaders MaterialEditor takes from zipmods.
-    for name in shader_names(card) {
-        used.extend(index.me_shaders.get(&name).and_then(|s| s.mod_idx));
-    }
-    // The body Uncensor Selector was told to use.
-    let uncensors = game.assets.uncensors();
-    if let Some(guid) = rk_chara::uncensor_selector::stored_body(&card.ext, uncensors) {
-        match uncensors.body(&guid) {
-            Some(body) => used.extend(body.mod_idx),
-            None => {
-                missing.insert(guid);
-            }
-        }
-    }
-
-    let mods = used
-        .into_iter()
-        .map(|m| {
-            let info = &index.mods[m as usize];
-            // A mod of the game is listed relative to it, any other in full.
-            let path = index.game_dir.join(&info.path);
-            ModFile {
-                guid: info.guid.clone(),
-                version: info.version.clone(),
-                size: path.metadata().map_or(0, |m| m.len()),
-                path,
-            }
-        })
-        .collect();
-    Needed {
-        mods,
-        missing: missing.into_iter().collect(),
-    }
-}
-
-/// The zipmods a folder holds, read from their manifests.
+/// The mods a folder holds.
 pub fn in_folder(dir: &Path) -> Vec<ModFile> {
     let mut files = Vec::new();
-    for ext in ["zipmod", "zip"] {
+    for ext in ["zipmod", "zip", "stp"] {
         rk_core::walk_files(dir, ext, &mut files);
     }
     files.sort();
-    files
-        .into_iter()
-        .filter_map(|path| {
-            let info = mod_info(&path)?;
-            Some(ModFile {
-                guid: info.guid,
-                version: info.version,
-                size: path.metadata().map_or(0, |m| m.len()),
-                path,
-            })
-        })
-        .collect()
+    files.iter().filter_map(|file| needed_mods::read(file)).collect()
+}
+
+/// A file being imported: the name it has for its character or outfit, and
+/// what it asks of the project's mods.
+pub struct Looked {
+    pub name: String,
+    pub plan: Plan,
+    /// The mods it names that are not installed.
+    pub missing: Vec<String>,
+    /// Why the mods could not be worked out.
+    pub unknown: Option<anyhow::Error>,
+}
+
+/// Reads a card or an outfit file and works out the mods to copy for it.
+pub fn look_into(file: &Path, game: Result<Arc<Game>>, mods_dir: &Path) -> Result<Looked> {
+    let (name, needed) = match rk_chara::import::Card::load(file) {
+        Ok(card) => (card.name(), game.and_then(|game| card.mods(&game))),
+        Err(not_a_card) => match rk_chara::import::Outfit::load(file) {
+            Ok(outfit) => (outfit.name().to_owned(), game.and_then(|game| outfit.mods(&game))),
+            Err(rk_card::CardError::Marker(_)) => {
+                return Err(anyhow::Error::new(not_a_card).context("not a card that can be read"))
+            }
+            Err(e) => return Err(anyhow::Error::new(e).context("not an outfit that can be read")),
+        },
+    };
+    let (Needed { mods, missing }, unknown) = match needed {
+        Ok(needed) => (needed, None),
+        Err(e) => (Needed::default(), Some(e)),
+    };
+    Ok(Looked {
+        name,
+        plan: plan(&mods, &in_folder(mods_dir)),
+        missing,
+        unknown,
+    })
 }
 
 /// What an import does to a project's mods.
@@ -173,23 +76,23 @@ impl Plan {
 }
 
 /// Decides which of the needed mods to copy into a project that holds
-/// `have`: one file per GUID, as Sideloader loads them. A mod the project
+/// `have`: one file per mod, as the games load them. A mod the project
 /// has in the same or a newer version stays; an older one is replaced.
 pub fn plan(needed: &[ModFile], have: &[ModFile]) -> Plan {
     let mut plan = Plan::default();
-    let mut seen: Vec<&str> = Vec::new();
+    let mut seen: Vec<&ModFile> = Vec::new();
     for wanted in needed {
-        // The same GUID twice in what is needed: the newer one counts.
-        if seen.contains(&wanted.guid.as_str()) {
+        // The same mod twice in what is needed: the newer one counts.
+        if seen.iter().any(|m| m.same_mod(wanted)) {
             continue;
         }
-        seen.push(&wanted.guid);
+        seen.push(wanted);
         let wanted = needed
             .iter()
-            .filter(|m| m.guid == wanted.guid)
+            .filter(|m| m.same_mod(wanted))
             .max_by_key(|m| version_key(&m.version))
             .expect("the mod itself");
-        let held: Vec<&ModFile> = have.iter().filter(|m| m.guid == wanted.guid).collect();
+        let held: Vec<&ModFile> = have.iter().filter(|m| m.same_mod(wanted)).collect();
         let newest = held.iter().map(|m| version_key(&m.version)).max();
         if held.iter().any(|m| m.path == wanted.path) || newest.is_some_and(|v| v >= version_key(&wanted.version)) {
             plan.present += 1;
@@ -301,7 +204,7 @@ pub fn count_text(n: usize) -> String {
 #[derive(Default)]
 pub struct Games {
     /// Shared with the threads that read from it.
-    game: Option<std::sync::Arc<Game>>,
+    game: Option<Arc<Game>>,
     mods: PathBuf,
 }
 
@@ -313,14 +216,14 @@ impl Games {
     }
 
     /// The same content, to hand to a thread.
-    pub fn shared(&mut self, mods_dir: &Path) -> Result<std::sync::Arc<Game>> {
+    pub fn shared(&mut self, mods_dir: &Path) -> Result<Arc<Game>> {
         Ok(self.open(mods_dir)?.clone())
     }
 
-    fn open(&mut self, mods_dir: &Path) -> Result<&std::sync::Arc<Game>> {
+    fn open(&mut self, mods_dir: &Path) -> Result<&Arc<Game>> {
         if self.game.is_none() || self.mods != mods_dir {
             self.game = None;
-            self.game = Some(std::sync::Arc::new(Game::open_user(&[mods_dir.to_owned()])?));
+            self.game = Some(Arc::new(Game::open_user(&[mods_dir.to_owned()])?));
             self.mods = mods_dir.to_owned();
         }
         Ok(self.game.as_ref().expect("opened above"))
@@ -328,7 +231,7 @@ impl Games {
 
     /// Takes content a thread opened with the zipmods of `mods_dir`,
     /// unless the same is open already.
-    pub fn adopt(&mut self, mods_dir: &Path, game: std::sync::Arc<Game>) {
+    pub fn adopt(&mut self, mods_dir: &Path, game: Arc<Game>) {
         if self.game.is_none() || self.mods != mods_dir {
             self.game = Some(game);
             self.mods = mods_dir.to_owned();
@@ -336,12 +239,12 @@ impl Games {
     }
 
     /// The content with the zipmods of `mods_dir`, when it is open.
-    pub fn ready(&self, mods_dir: &Path) -> Option<std::sync::Arc<Game>> {
+    pub fn ready(&self, mods_dir: &Path) -> Option<Arc<Game>> {
         self.game.clone().filter(|_| self.mods == mods_dir)
     }
 
     /// Takes in content that was opened on another thread.
-    pub fn install(&mut self, mods_dir: &Path, game: std::sync::Arc<Game>) {
+    pub fn install(&mut self, mods_dir: &Path, game: Arc<Game>) {
         self.game = Some(game);
         self.mods = mods_dir.to_owned();
     }
@@ -418,6 +321,15 @@ mod tests {
     }
 
     #[test]
+    fn a_zipmod_and_an_archive_of_one_name_are_two_mods() {
+        let needed = [file("ears", "2.0", "/aicomi/sardines/ears-2.0.stp", 5)];
+        let have = [file("ears", "1.0", "/project/mods/ears.zipmod", 3)];
+        let plan = plan(&needed, &have);
+        assert_eq!(plan.copy, needed);
+        assert!(plan.replace.is_empty());
+    }
+
+    #[test]
     fn copies_land_in_the_folder_and_replace_older_files() {
         let dir = std::env::temp_dir().join(format!("renkatsu-mods-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -483,37 +395,6 @@ mod tests {
         assert!(project.join("big.zipmod").is_file() && project.join("hair 3.zipmod").is_file());
         assert!(!project.join("big old.zipmod").exists());
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_guid_follows_migrations_to_an_installed_mod() {
-        let migration = |kind, old: &str, new: &str| Migration {
-            kind,
-            guid_old: old.to_owned(),
-            guid_new: new.to_owned(),
-            category: 0,
-            id_old: 0,
-            id_new: 0,
-        };
-        let migrations = [
-            migration(MigrationKind::MigrateAll, "old.hair", "new.hair"),
-            migration(MigrationKind::Migrate, "old.top", "gone.top"),
-            migration(MigrationKind::StripAll, "official.dlc", ""),
-        ];
-        let installed = |guid: &str| ["new.hair", "plain"].contains(&guid);
-        assert_eq!(
-            settle("plain", &installed, &migrations),
-            (vec!["plain".to_owned()], false)
-        );
-        assert_eq!(
-            settle("old.hair", &installed, &migrations),
-            (vec!["new.hair".to_owned()], false)
-        );
-        // Moved to a mod that is not installed either: missing.
-        assert_eq!(settle("old.top", &installed, &migrations), (vec![], true));
-        // Stripped: the game's own items, nothing to bring.
-        assert_eq!(settle("official.dlc", &installed, &migrations), (vec![], false));
-        assert_eq!(settle("unknown", &installed, &migrations), (vec![], true));
     }
 
     #[test]
