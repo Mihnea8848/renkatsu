@@ -26,6 +26,7 @@ mod game_voices;
 mod gizmo;
 mod gizmo_pass;
 mod grid_pass;
+mod home;
 mod jobs;
 mod keycaps;
 mod keying;
@@ -604,6 +605,9 @@ struct Studio {
     /// The size of the editor's window, for when the project selector's
     /// own smaller window gives way to it.
     editor_size: egui::Vec2,
+    /// The launcher's window when a project was last opened from it, and
+    /// whether it was maximized.
+    launcher: (egui::Vec2, bool),
     /// The window has the size of the project selector's own.
     small: bool,
     /// Seconds since a project opened from the selector, while the editor
@@ -1272,6 +1276,10 @@ impl Studio {
             closing: false,
             temporary,
             editor_size: editor_size(cli)?,
+            launcher: (
+                cli.size.as_ref().map_or(Ok(selector::WINDOW), |_| editor_size(cli))?,
+                false,
+            ),
             small: (selecting || state_opening) && cli.size.is_none(),
             entering: None,
             splash: splash.then_some(f64::NAN),
@@ -1314,6 +1322,11 @@ fn fonts() -> egui::FontDefinitions {
         "interface-semibold",
         Some(include_bytes!("../assets/fonts/OpenSans-SemiBold.ttf").to_vec()),
         egui::FontFamily::Name(theme::SEMIBOLD.into()),
+    );
+    add(
+        "icons-filled",
+        Some(egui_phosphor::Variant::Fill.font_bytes().to_vec()),
+        egui::FontFamily::Name(theme::FILLED.into()),
     );
     add(
         "console",
@@ -1410,20 +1423,32 @@ impl eframe::App for Studio {
         self.state.tick(ctx.input(|i| i.time));
         let selecting = self.state.selector.is_some();
         let opening = self.state.opening.is_some();
-        // The project selector has a smaller window of its own, which a
-        // project that opens keeps for its splash. The desktop resizes it
-        // in one step, so the editor's content fades in instead.
+        // The launcher has a smaller window of its own, which a project
+        // that opens keeps for its splash. The desktop resizes it in one
+        // step, so the editor's content fades in instead.
         let compact = selecting || opening;
+        let window = ctx.content_rect().size() * ctx.zoom_factor();
+        // The launcher grows with its window.
+        ctx.set_zoom_factor(if compact { selector::zoom(window) } else { 1.0 });
         if compact != self.small {
             self.small = compact;
             // A project opens in a maximized window; scripted pictures keep
-            // their asked size. The selector goes back to its own size.
-            let maximize = !compact && self.screenshot.is_none();
+            // their asked size. The launcher goes back to the size it had.
+            let scale = ctx.zoom_factor();
+            if !compact {
+                self.launcher = (window, ctx.input(|i| i.viewport().maximized == Some(true)));
+            }
+            let (size, maximize) = if compact {
+                self.launcher
+            } else {
+                (self.editor_size, self.screenshot.is_none())
+            };
+            let least = if compact { selector::LEAST } else { EDITOR_LEAST };
+            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(least / scale));
             if !maximize {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
             }
-            let size = if compact { selector::WINDOW } else { self.editor_size };
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size / scale));
             if maximize {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
             }
@@ -1439,7 +1464,7 @@ impl eframe::App for Studio {
         // The title bar is a strip of its own, a shade darker than the menu
         // row under it.
         egui::Panel::top("title")
-            .exact_size(self.state.title_bar.height())
+            .exact_size(if compact { 32.0 } else { self.state.title_bar.height() })
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(t.input))
             .show(ui, |ui| chrome::title_bar(ui, &k, &self.state));
@@ -1460,7 +1485,9 @@ impl eframe::App for Studio {
         }
 
         preferences::show(ctx, &k, &mut self.state);
-        project_settings::show(ctx, &k, &mut self.state);
+        if !opening {
+            project_settings::show(ctx, &k, &mut self.state);
+        }
         templates::show_window(ctx, &k, &mut self.state);
         shortcuts::show(ctx, &k, &mut self.state);
         about::show(ctx, &k, &mut self.state);
@@ -2053,6 +2080,9 @@ pub fn main() -> Result<()> {
     result
 }
 
+/// The smallest the editor's window gets.
+const EDITOR_LEAST: egui::Vec2 = egui::Vec2::new(960.0, 600.0);
+
 fn run() -> Result<()> {
     let cli = Cli::parse();
     let settings = settings::Settings::load();
@@ -2074,11 +2104,12 @@ fn run() -> Result<()> {
             .with_app_id("renkatsu")
             .with_inner_size(size)
             .with_maximized(maximized)
-            .with_min_inner_size([960.0, 600.0])
+            .with_min_inner_size(if selecting { selector::LEAST } else { EDITOR_LEAST })
             // The window draws its own title bar and border, as Unreal does.
             .with_decorations(false),
         ..Default::default()
     };
+    options.centered = cli.at.is_empty();
     if let [x, y] = cli.at[..] {
         options.viewport = options.viewport.with_position([x, y]).with_active(false);
     }

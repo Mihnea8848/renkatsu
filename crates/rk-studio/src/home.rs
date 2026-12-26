@@ -1,0 +1,775 @@
+// Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+
+//! The home page of the launcher: the logo and the mascot over two boxes,
+//! the last project with its scenes and the newest posts.
+
+use crate::brand::{self, Art};
+use crate::landing::post_picture;
+use crate::project::{ScenePlace, SceneSummary};
+use crate::selector::{self, answer, line, mix, Act, Arrive, Entry, Selector, Tab};
+use crate::settings::Mascot;
+use crate::state::Look;
+use crate::widgets::{glyph, hair_h, text_width};
+use egui::epaint::{RectShape, TextShape};
+use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use egui_phosphor::regular as icon;
+use rk_packages::news::Language;
+
+const GROUND: Color32 = Color32::from_rgb(0x1b, 0x1b, 0x1b);
+const RULE: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2b);
+const QUIET: Color32 = Color32::from_rgb(0x98, 0x98, 0x98);
+const BLUE: Color32 = Color32::from_rgb(0x4f, 0x8f, 0xd0);
+const TITLE: f32 = 13.0;
+const SMALL: f32 = 11.5;
+
+const REPOSITORY: &str = "https://github.com/Mihnea8848/renkatsu";
+const SUPPORT: &str = "https://ko-fi.com/mihnea8848";
+/// The two links, with the space around them.
+const LINKS: f32 = 98.0;
+
+/// The page. `width` is the window's, side column included, and `now` the
+/// time in seconds since 1970.
+pub fn page(ui: &mut Ui, k: &Look, main: Rect, width: f32, sel: &mut Selector, now: u64, who: Mascot) -> Option<Act> {
+    brand::backdrop(ui, main, who);
+    let pad = if width >= 1000.0 { 28.0 } else { 20.0 };
+    let area = main.shrink2(Vec2::new(pad, 0.0)).with_max_y(main.bottom() - pad);
+    let head = (main.height() * 0.39).clamp(190.0, 400.0).round();
+    let news_width = (area.width() * 0.402).clamp(286.0, 420.0).round();
+    let work = area
+        .with_min_y(area.top() + head)
+        .with_max_x(area.right() - news_width - 16.0);
+    let mut news = area.with_min_y(area.top() + head).with_min_x(area.right() - news_width);
+    if sel.news.is_empty() {
+        news.min.y = news.bottom() - LINKS - 8.0;
+    }
+
+    let logo = Art::Logo(who);
+    let tall = brand::tall(ui, logo);
+    let wide = work.width().min((head - 50.0) / tall).min(780.0);
+    let middle = Pos2::new(work.center().x, main.top() + head / 2.0);
+    brand::whole(ui, Rect::from_center_size(middle, Vec2::new(wide, wide * tall)), logo);
+
+    // The pose reaches an eighth below the box's edge, which hides it.
+    let pose = Art::Mascot(who, sel.pose);
+    let height = (head - 12.0) * 1.125;
+    let wide = height / brand::tall(ui, pose);
+    let x = (news.center().x - wide / 2.0).min(main.right() - wide - 8.0);
+    let top = news.top() - head + 12.0;
+    brand::whole(
+        ui,
+        Rect::from_min_size(Pos2::new(x, top), Vec2::new(wide, height)),
+        pose,
+    );
+
+    for rect in [work, news] {
+        ui.painter().rect_filled(rect, 5.0, GROUND);
+    }
+    let act = projects(ui, k, work, sel, now, who);
+    act.or(newest(ui, k, news, sel, now, who))
+}
+
+/// The box of the projects from its top: the last project, its cards, and
+/// the rows under them.
+struct Shares {
+    card: Vec2,
+    gap: f32,
+    rows: usize,
+    row: f32,
+    /// The height of the picture in a row; a low one leaves the row one
+    /// line of text.
+    tile: f32,
+}
+
+const HEAD: f32 = 66.0;
+const LIST_HEAD: f32 = 42.0;
+const SIDES: f32 = 14.0;
+
+fn shares(size: Vec2, others: bool) -> Shares {
+    let gap = if size.x > 620.0 { 12.0 } else { 10.0 };
+    let width = (size.x - 2.0 * SIDES - 2.0 * gap) / 3.0;
+    let least = if size.y > 330.0 { 112.0 } else { 58.0 };
+    let height = (width * 0.98)
+        .min(size.y * 0.4)
+        .round()
+        .min(size.y - HEAD - LIST_HEAD - 16.0 - least);
+    let rest = size.y - HEAD - height - 12.0 - LIST_HEAD - 4.0;
+    let (rows, tile) = if size.y < 330.0 && !others {
+        (2, 28.0)
+    } else {
+        let rows = (rest / 56.0).max(1.0).floor();
+        (rows as usize, ((rest / rows).min(74.0) - 12.0).min(56.0).round())
+    };
+    Shares {
+        card: Vec2::new(width, height),
+        gap,
+        rows,
+        row: (rest / rows as f32).min(74.0),
+        tile,
+    }
+}
+
+fn projects(ui: &mut Ui, k: &Look, area: Rect, sel: &mut Selector, now: u64, who: Mascot) -> Option<Act> {
+    let mut entries: Vec<Entry> = sel.entries.iter().filter(|e| !e.missing).cloned().collect();
+    let others = entries.split_off(entries.len().min(1));
+    let shares = shares(area.size(), !others.is_empty());
+    let inner = area.shrink2(Vec2::new(SIDES, 0.0));
+    let mut act = None;
+    let mut top = area.top();
+    if let Some(entry) = entries.first() {
+        act = last_project(ui, k, inner.with_max_y(top + HEAD), sel, entry, now);
+        let first = Rect::from_min_size(Pos2::new(inner.left(), top + HEAD), shares.card);
+        // A project without a saved scene has two things to do, which share
+        // the width.
+        let q = (shares.card.y / 131.0).clamp(1.0, 1.4);
+        let count = if sel.scenes.is_empty() { 2 } else { 3 };
+        let wide = (inner.width() + shares.gap) / count as f32 - shares.gap;
+        let cards = (0..count).map(|n| {
+            let aside = Vec2::new(n as f32 * (wide + shares.gap), 0.0);
+            Rect::from_min_size(first.min + aside, Vec2::new(wide, first.height()))
+        });
+        act = act.or(scenes(ui, k, cards, q, sel, entry, now, who));
+        top = first.bottom() + 12.0;
+        hair_h(ui.painter(), inner.left(), inner.right(), top, RULE);
+    }
+
+    let title = if others.is_empty() {
+        "Get started"
+    } else {
+        "Other projects"
+    };
+    let y = top + LIST_HEAD / 2.0 + 0.5;
+    let at = Pos2::new(inner.left(), y);
+    ui.painter()
+        .text(at, Align2::LEFT_CENTER, title, k.bold(TITLE), k.t.text_bright);
+    if !others.is_empty() && more(ui, k, Pos2::new(inner.right(), y), "All projects") {
+        sel.show_tab(Tab::Recent);
+    }
+    let rows = others.iter().map(Row::Project).chain([Row::Create, Row::Starter]);
+    for (n, row) in rows.take(shares.rows).enumerate() {
+        let at = Pos2::new(inner.left(), top + LIST_HEAD + n as f32 * shares.row);
+        let rect = Rect::from_min_size(at, Vec2::new(inner.width(), shares.row));
+        if n > 0 {
+            let rule = Color32::from_rgb(0x26, 0x26, 0x26);
+            hair_h(ui.painter(), rect.left(), rect.right(), rect.top(), rule);
+        }
+        act = act.or(list_row(ui, k, rect, shares.tile, sel, row, now));
+    }
+    act
+}
+
+/// The last project's name, what it holds, and the button that opens it.
+fn last_project(ui: &mut Ui, k: &Look, rect: Rect, sel: &mut Selector, entry: &Entry, now: u64) -> Option<Act> {
+    let mut act = None;
+    let y = rect.center().y;
+    let button = Rect::from_min_size(Pos2::new(rect.right() - 108.0, y - 17.0), Vec2::new(108.0, 34.0));
+    let resp = ui.interact(
+        rect.with_max_x(button.left() - 8.0),
+        ui.id().with("last project"),
+        Sense::click(),
+    );
+    selector::entry_menu(&resp, entry, &mut act);
+    let picture = Rect::from_min_size(Pos2::new(rect.left(), y - 21.0), Vec2::splat(42.0));
+    let shown = entry.picture.as_ref().and_then(|file| sel.thumb(ui.ctx(), file));
+    match shown {
+        Some(texture) => {
+            let uv = selector::cover_uv(texture.size_vec2(), picture.size());
+            ui.painter()
+                .add(RectShape::filled(picture, 5.0, Color32::WHITE).with_texture(texture.id(), uv));
+        }
+        None => {
+            ui.painter().rect_filled(picture, 5.0, RULE);
+            glyph(ui.painter(), k, picture.center(), icon::CUBE, 20.0, QUIET);
+        }
+    }
+    let left = picture.right() + 12.0;
+    let room = button.left() - 12.0 - left;
+    line(
+        ui,
+        Pos2::new(left, y - 9.5),
+        room,
+        &entry.name,
+        k.bold(17.0),
+        k.t.text_bright,
+    );
+    let mut about = selector::contents(entry.scenes, entry.characters);
+    if entry.opened > 0 {
+        let ago = selector::ago(now, entry.opened);
+        about = format!("{about}, {}", ago.replace("Just", "just").replace("Yest", "yest"));
+    }
+    line(ui, Pos2::new(left, y + 9.5), room, &about, small(k), QUIET);
+
+    let resp = ui.interact(button, ui.id().with("continue"), Sense::click());
+    let (hover, _) = answer(ui, resp.id, resp.hovered(), false);
+    let p = ui.painter();
+    p.rect_filled(button, 3.0, mix(k.t.select, k.t.select_bright, hover));
+    p.text(
+        button.center(),
+        Align2::CENTER_CENTER,
+        "Continue",
+        k.bold(TITLE),
+        Color32::WHITE,
+    );
+    if resp.clicked() {
+        act = Some(Act::Open(entry.root.clone(), Arrive::Last));
+    }
+    act
+}
+
+fn small(k: &Look) -> egui::FontId {
+    egui::FontId::new(SMALL, k.font().family)
+}
+
+/// The cards of a project: its last scenes, and what there is to do in the
+/// places they leave. They are drawn `q` times their first size.
+#[allow(clippy::too_many_arguments)]
+fn scenes(
+    ui: &mut Ui,
+    k: &Look,
+    cards: impl Iterator<Item = Rect>,
+    q: f32,
+    sel: &mut Selector,
+    entry: &Entry,
+    now: u64,
+    who: Mascot,
+) -> Option<Act> {
+    let last = sel.scenes.clone();
+    let new = Plain {
+        icon: icon::PLUS,
+        name: "New scene",
+        about: &["Map, characters, lights", "Map, characters"],
+        color: brand::colors(who).1,
+        symbols: [
+            icon::MAP_TRIFOLD,
+            icon::USER,
+            icon::LIGHTBULB,
+            icon::CAMERA,
+            icon::FILM_STRIP,
+            icon::MUSIC_NOTES,
+            icon::TREE,
+            icon::SUN,
+        ],
+    };
+    let settings = Plain {
+        icon: icon::SLIDERS_HORIZONTAL,
+        name: "Project settings",
+        about: &["Name, icon, cover"],
+        color: BLUE,
+        symbols: [
+            icon::IMAGE,
+            icon::TAG,
+            icon::PALETTE,
+            icon::SPEAKER_HIGH,
+            icon::TEXT_AA,
+            icon::TRANSLATE,
+            icon::GAME_CONTROLLER,
+            icon::IMAGE,
+        ],
+    };
+    let mut plain = [(new, Arrive::NewScene), (settings, Arrive::Settings)].into_iter();
+    let mut act = None;
+    for (n, rect) in cards.enumerate() {
+        let resp = ui.interact(rect, ui.id().with(("card", n)), Sense::click());
+        let (hover, _) = answer(ui, resp.id, resp.hovered(), false);
+        let arrive = match last.get(n) {
+            Some(scene) => {
+                scene_card(ui, k, rect, q, sel, scene, now, who, hover);
+                Some(Arrive::Scene(scene.file.clone()))
+            }
+            None => plain.next().map(|(card, arrive)| {
+                plain_card(ui, k, rect, q, &card, hover);
+                arrive
+            }),
+        };
+        outline(ui, k, rect, hover);
+        if resp.clicked() {
+            act = arrive.map(|arrive| Act::Open(entry.root.clone(), arrive));
+        }
+    }
+    act
+}
+
+fn outline(ui: &Ui, k: &Look, rect: Rect, shown: f32) {
+    let stroke = Stroke::new(2.0, k.t.select.gamma_multiply(shown));
+    ui.painter().rect_stroke(rect, 4.0, stroke, StrokeKind::Outside);
+}
+
+/// Darkens a card towards its bottom: `stops` are heights from 0 to 1
+/// with how dark it is there, from 0 to 1.
+fn darken(ui: &Ui, rect: Rect, gray: u8, stops: [(f32, f32); 3]) {
+    let id = egui::Id::new(("card shade", gray));
+    let known = ui.data(|d| d.get_temp::<egui::TextureHandle>(id));
+    let ramp = known.unwrap_or_else(|| {
+        let pixels = (0..256)
+            .map(|y| {
+                let y = y as f32 / 255.0;
+                let [a, b, c] = stops;
+                let (from, to) = if y < b.0 { (a, b) } else { (b, c) };
+                let dark = egui::remap_clamp(y, from.0..=to.0, from.1..=to.1);
+                Color32::from_rgba_unmultiplied(gray, gray, gray, (dark * 255.0).round() as u8)
+            })
+            .collect();
+        let image = egui::ColorImage::new([1, 256], pixels);
+        let made = ui.ctx().load_texture("card shade", image, egui::TextureOptions::LINEAR);
+        ui.data_mut(|d| d.insert_temp(id, made.clone()));
+        made
+    });
+    ui.painter()
+        .add(RectShape::filled(rect, 4.0, Color32::WHITE).with_texture(ramp.id(), selector::WHOLE));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scene_card(
+    ui: &Ui,
+    k: &Look,
+    rect: Rect,
+    q: f32,
+    sel: &mut Selector,
+    scene: &SceneSummary,
+    now: u64,
+    who: Mascot,
+    hover: f32,
+) {
+    let picture = scene.picture.as_ref().and_then(|file| sel.thumb(ui.ctx(), file));
+    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    p.rect_filled(rect, 4.0, RULE);
+    match picture {
+        Some(texture) => {
+            let uv = selector::cover_uv(texture.size_vec2(), rect.size());
+            let uv = uv.scale_from_center(1.0 / (1.0 + 0.03 * hover));
+            p.add(RectShape::filled(rect, 4.0, Color32::WHITE).with_texture(texture.id(), uv));
+        }
+        None => {
+            let at = Pos2::new(rect.center().x, rect.top() + rect.height() * 0.4);
+            glyph(&p, k, at, icon::FILM_SLATE, 28.0 * q, k.t.text_dim);
+        }
+    }
+    darken(ui, rect, 0, [(0.42, 0.0), (0.68, 0.6), (1.0, 0.88)]);
+
+    let (sign, color) = match scene.place {
+        ScenePlace::Broken => (icon::WARNING, Color32::from_rgb(0xf0, 0xb4, 0x29)),
+        ScenePlace::First => (icon::FLAG_CHECKERED, Color32::from_rgb(0x2d, 0xbd, 0x76)),
+        ScenePlace::Told => (icon::SCROLL, Color32::from_rgb(0xf2, 0x8c, 0x28)),
+        ScenePlace::Loose => (icon::MAP_PIN_AREA, brand::colors(who).1),
+    };
+    let size = Vec2::new(26.0, 29.0) * q;
+    let label = Rect::from_min_size(Pos2::new(rect.right() - 9.0 * q - size.x, rect.top()), size);
+    let round = CornerRadius {
+        nw: 0,
+        ne: 0,
+        sw: (6.0 * q).round() as u8,
+        se: (6.0 * q).round() as u8,
+    };
+    let shadow = egui::Shadow {
+        offset: [0, 1],
+        blur: 4,
+        spread: 0,
+        color: Color32::from_black_alpha(115),
+    };
+    p.add(shadow.as_shape(label, round));
+    p.rect_filled(label, round, color);
+    let at = label.center_top() + Vec2::new(0.0, 13.5 * q);
+    p.text(at, Align2::CENTER_CENTER, sign, k.filled(15.0 * q), Color32::WHITE);
+
+    let left = rect.left() + 9.0 * q;
+    let z = 1.0 + (q - 1.0) * 0.7;
+    let y = rect.bottom() - 7.0 * q - 8.0 * z;
+    let name = Pos2::new(left, y - 8.0 * z - 9.5 * q);
+    let room = rect.right() - 8.0 * q - left;
+    line(ui, name, room, &scene.name, k.bold(14.5 * q), Color32::WHITE);
+
+    let font = egui::FontId::new(SMALL * z, k.font().family);
+    let light = Color32::from_rgb(0xe2, 0xe2, 0xe2);
+    let ago = selector::ago_short(now, scene.saved);
+    let mut free = room - text_width(ui, &ago, font.clone());
+    let mut facts = vec![(icon::USER, scene.characters.to_string())];
+    let length = scene.length.map(|s| {
+        let s = s.round() as u32;
+        (icon::FILM_STRIP, format!("{}:{:02}", s / 60, s % 60))
+    });
+    let map = scene.map.clone().map(|name| (icon::MAP_TRIFOLD, name));
+    let wide = |text: &str| 26.0 * z + text_width(ui, text, font.clone());
+    free -= wide(&facts[0].1);
+    for (first, fact) in [(false, length), (true, map)] {
+        let Some(fact) = fact.filter(|(_, text)| wide(text) <= free + 5.0 * z) else {
+            continue;
+        };
+        free -= wide(&fact.1);
+        facts.insert(if first { 0 } else { facts.len() }, fact);
+    }
+    let mut x = left;
+    for (sign, text) in facts {
+        let at = Pos2::new(x + 6.5 * z, y);
+        let quiet = Color32::from_rgb(0xc9, 0xc9, 0xc9);
+        p.text(at, Align2::CENTER_CENTER, sign, k.filled(13.0 * z), quiet);
+        let at = Pos2::new(x + 17.0 * z, y);
+        x = p.text(at, Align2::LEFT_CENTER, text, font.clone(), light).right() + 9.0 * z;
+    }
+    let end = Pos2::new(rect.right() - 8.0 * q, y);
+    p.text(
+        end,
+        Align2::RIGHT_CENTER,
+        ago,
+        font,
+        Color32::from_rgb(0xcf, 0xcf, 0xcf),
+    );
+}
+
+/// A card that is no scene: what it does on a round button, over faint
+/// symbols of what it is about.
+struct Plain {
+    icon: &'static str,
+    name: &'static str,
+    /// The longest that fits is shown.
+    about: &'static [&'static str],
+    color: Color32,
+    symbols: [&'static str; 8],
+}
+
+/// A number from 0 to 1 that is always the same for a place.
+fn scatter(x: i32, y: i32, which: i32) -> f32 {
+    let mix = |n: i32, by: i32| n.wrapping_mul(by);
+    let n = mix(x, 374_761_393) ^ mix(y, 668_265_263) ^ mix(which, 1_274_126_177);
+    let n = mix(n ^ (n >> 13), 1_103_515_245);
+    ((n ^ (n >> 16)) & 0xffff) as f32 / 65_535.0
+}
+
+fn plain_card(ui: &Ui, k: &Look, rect: Rect, q: f32, card: &Plain, hover: f32) {
+    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    p.rect_filled(rect, 4.0, Color32::from_rgb(0x23, 0x23, 0x23));
+    let middle = Pos2::new(rect.center().x, rect.top() + rect.height() * 0.4);
+    // Every second row lies half a step aside, and the button takes the
+    // place of one symbol, so that the pattern has no hole around it.
+    let step = Vec2::new(38.0, 35.0) * q;
+    let reach = (rect.size() / step / 2.0).ceil() + Vec2::splat(1.0);
+    for y in -reach.y as i32..=reach.y as i32 + 1 {
+        for x in -reach.x as i32..=reach.x as i32 {
+            if (x, y) == (0, 0) {
+                continue;
+            }
+            let aside = if y % 2 == 0 { 0.0 } else { 0.5 };
+            let jitter = Vec2::new(scatter(x, y, 1) - 0.5, scatter(x, y, 2) - 0.5) * 6.0 * q;
+            let at = middle + Vec2::new(x as f32 + aside, y as f32) * step + jitter;
+            let size = (16.0 + 2.0 * (scatter(x, y, 3) * 3.0).round()) * q;
+            let color = card.color.gamma_multiply(0.13 + 0.11 * scatter(x, y, 4));
+            let sign = card.symbols[(x + 3 * y).rem_euclid(8) as usize];
+            let galley = p.layout_no_wrap(sign.to_owned(), k.filled(size), color);
+            let turn = (scatter(x, y, 5) - 0.5) * 44_f32.to_radians();
+            let corner = at - galley.size() / 2.0;
+            p.add(TextShape::new(corner, galley, color).with_angle_and_anchor(turn, Align2::CENTER_CENTER));
+        }
+    }
+    p.circle_filled(middle, 21.0 * q, mix(card.color, Color32::WHITE, 0.15 * hover));
+    glyph(&p, k, middle, card.icon, 22.0 * q, Color32::WHITE);
+    darken(ui, rect, 20, [(0.45, 0.0), (0.7, 0.55), (1.0, 0.9)]);
+
+    let z = 1.0 + (q - 1.0) * 0.7;
+    let y = rect.bottom() - 7.0 * q - 8.0 * z;
+    let x = rect.center().x;
+    let name = Pos2::new(x, y - 8.0 * z - 9.5 * q);
+    p.text(name, Align2::CENTER_CENTER, card.name, k.bold(14.5 * q), Color32::WHITE);
+    let font = egui::FontId::new(SMALL * z, k.font().family);
+    let room = rect.width() - 20.0 * q;
+    if let Some(about) = card.about.iter().find(|a| text_width(ui, a, font.clone()) <= room) {
+        let light = Color32::from_rgb(0xe2, 0xe2, 0xe2);
+        p.text(Pos2::new(x, y), Align2::CENTER_CENTER, about, font, light);
+    }
+}
+
+/// A row of the list under the cards.
+enum Row<'a> {
+    Project(&'a Entry),
+    Create,
+    Starter,
+}
+
+fn list_row(ui: &mut Ui, k: &Look, rect: Rect, tile: f32, sel: &mut Selector, row: Row, now: u64) -> Option<Act> {
+    let mut act = None;
+    let id = match &row {
+        Row::Project(entry) => ui.id().with(("row", &entry.root)),
+        Row::Create => ui.id().with("create"),
+        Row::Starter => ui.id().with("starter"),
+    };
+    let resp = ui.interact(rect, id, Sense::click());
+    let over = ui.rect_contains_pointer(rect);
+    let (hover, _) = answer(ui, resp.id, over, false);
+    let field = rect.expand2(Vec2::new(8.0, -2.0));
+    ui.painter()
+        .rect_filled(field, 4.0, mix(Color32::TRANSPARENT, k.t.panel, hover));
+    let y = rect.center().y;
+    let size = Vec2::new((tile * 1.78).round(), tile);
+    let picture = Rect::from_min_size(Pos2::new(rect.left(), (y - tile / 2.0).round()), size);
+    let (name, about, sign) = match &row {
+        Row::Project(entry) => (
+            entry.name.as_str(),
+            selector::contents(entry.scenes, entry.characters),
+            None,
+        ),
+        Row::Create => (
+            "Create a New Project",
+            "With a ready scene, only lights, or empty".to_owned(),
+            Some(icon::PLUS),
+        ),
+        Row::Starter => (
+            "Explore Starter Content",
+            "Sample projects, characters, maps, animations".to_owned(),
+            Some(icon::CUBE),
+        ),
+    };
+    let mut right = rect.right();
+    match &row {
+        Row::Project(entry) => {
+            selector::project_picture(ui, k, sel, entry, picture, 3.into(), 1.0);
+            selector::entry_menu(&resp, entry, &mut act);
+            right = menu_button(ui, k, Pos2::new(right + 5.0, y), entry, hover, &mut act) - 4.0;
+            let ago = selector::ago(now, entry.opened);
+            let at = Pos2::new(right, y);
+            right = ui.painter().text(at, Align2::RIGHT_CENTER, ago, small(k), QUIET).left();
+        }
+        _ => {
+            ui.painter().rect_filled(picture, 4.0, RULE);
+            let size = if tile > 30.0 { 22.0 } else { 16.0 };
+            let color = Color32::from_rgb(0xb9, 0xb9, 0xb9);
+            glyph(ui.painter(), k, picture.center(), sign.unwrap_or_default(), size, color);
+            right -= 7.0;
+            let color = Color32::from_rgb(0x9a, 0x9a, 0x9a);
+            glyph(ui.painter(), k, Pos2::new(right, y), icon::CARET_RIGHT, 14.0, color);
+            right -= 7.0;
+        }
+    }
+    let left = picture.right() + 14.0;
+    let room = right - 14.0 - left;
+    let bright = k.t.text_bright;
+    if tile > 30.0 {
+        line(ui, Pos2::new(left, y - 8.5), room, name, k.bold(TITLE), bright);
+        line(ui, Pos2::new(left, y + 8.5), room, &about, small(k), QUIET);
+    } else {
+        line(ui, Pos2::new(left, y), room, name, k.bold(TITLE), bright);
+    }
+    if resp.clicked() {
+        match row {
+            Row::Project(entry) => return Some(Act::Open(entry.root.clone(), Arrive::Last)),
+            Row::Create => sel.show_tab(Tab::New),
+            Row::Starter => sel.show_tab(Tab::Content),
+        }
+    }
+    act
+}
+
+/// The dots at the end of a project's row, with its menu. Returns where
+/// they begin.
+fn menu_button(ui: &mut Ui, k: &Look, end: Pos2, entry: &Entry, lit: f32, act: &mut Option<Act>) -> f32 {
+    let rect = Rect::from_min_max(end - Vec2::new(20.0, 14.0), end + Vec2::new(0.0, 14.0));
+    let resp = ui.interact(rect, ui.id().with(("menu", &entry.root)), Sense::click());
+    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    let (hover, _) = answer(ui, resp.id, resp.hovered() || open, false);
+    let color = mix(Color32::from_gray(0x77), k.t.text_bright, (0.4 * lit).max(hover));
+    glyph(ui.painter(), k, rect.center(), icon::DOTS_THREE_VERTICAL, 18.0, color);
+    egui::Popup::menu(&resp).show(|ui| selector::entry_items(ui, entry, act));
+    rect.left()
+}
+
+/// The button that opens the page with all of something, ending at `end`.
+fn more(ui: &mut Ui, k: &Look, end: Pos2, text: &str) -> bool {
+    let font = egui::FontId::new(12.0, k.font().family);
+    let wide = text_width(ui, text, font.clone());
+    let rect = Rect::from_min_max(end - Vec2::new(wide + 46.0, 15.0), end + Vec2::new(0.0, 15.0));
+    let resp = ui.interact(rect, ui.id().with(text), Sense::click());
+    let (hover, _) = answer(ui, resp.id, resp.hovered(), false);
+    let p = ui.painter();
+    p.rect_filled(rect, 4.0, mix(Color32::from_gray(0x30), k.t.select, hover));
+    let color = mix(Color32::from_gray(0xdc), Color32::WHITE, hover);
+    p.text(
+        rect.left_center() + Vec2::new(14.0, 0.0),
+        Align2::LEFT_CENTER,
+        text,
+        font,
+        color,
+    );
+    let at = rect.right_center() + Vec2::new(2.0 * hover - 17.0, 0.0);
+    let color = mix(Color32::from_gray(0x9a), Color32::WHITE, hover);
+    glyph(p, k, at, icon::CARET_RIGHT, 12.0, color);
+    resp.clicked()
+}
+
+/// The newest posts over the links. Without news only the links are there.
+fn newest(ui: &mut Ui, k: &Look, area: Rect, sel: &mut Selector, now: u64, who: Mascot) -> Option<Act> {
+    let bright = k.t.text_bright;
+    let inner = area.shrink2(Vec2::new(SIDES, 0.0));
+    if !sel.news.is_empty() {
+        let y = area.top() + 22.0;
+        let p = ui.painter();
+        let at = Pos2::new(inner.left() + 9.5, y);
+        let paper = Color32::from_gray(0xd9);
+        p.text(at, Align2::CENTER_CENTER, icon::NEWSPAPER, k.filled(19.0), paper);
+        let at = Pos2::new(inner.left() + 28.0, y);
+        p.text(at, Align2::LEFT_CENTER, "Renkatsu News", k.bold(15.0), bright);
+        if more(ui, k, Pos2::new(inner.right(), y), "All news") {
+            sel.show_tab(Tab::News);
+        }
+    }
+    let today = rk_packages::news::today(now);
+    let room = area.height() - 44.0 - LINKS;
+    let count = ((room / 66.0) as usize).min(6);
+    let height = room / count.max(1) as f32;
+    let most = if area.width() < 400.0 { 98.0 } else { 128.0 };
+    let wide = ((height - 12.0) / 0.57).min(most).round();
+    let mut opened = None;
+    for (n, post) in sel.news.iter().take(count).enumerate() {
+        let at = Pos2::new(inner.left(), area.top() + 44.0 + n as f32 * height);
+        let rect = Rect::from_min_size(at, Vec2::new(inner.width(), height));
+        let resp = ui.interact(rect, ui.id().with(("post", n)), Sense::click());
+        let (hover, _) = answer(ui, resp.id, resp.hovered(), false);
+        let size = Vec2::new(wide, (wide * 0.57).round());
+        let picture = Rect::from_min_size(Pos2::new(rect.left(), (rect.center().y - size.y / 2.0).round()), size);
+        post_picture(ui, k, post, picture, &mut sel.pictures);
+        let left = picture.right() + 12.0;
+        let format = egui::TextFormat {
+            font_id: k.bold(TITLE),
+            color: mix(bright, k.t.select_bright, hover),
+            line_height: Some(17.0),
+            ..Default::default()
+        };
+        let text = post.title_in(Language::default()).to_owned();
+        let mut job = egui::text::LayoutJob::single_section(text, format);
+        job.wrap.max_width = rect.right() - left;
+        job.wrap.max_rows = 2;
+        let title = ui.painter().layout_job(job);
+        let under = if n < sel.unread { 20.0 } else { 17.0 };
+        let at = Pos2::new(left, rect.center().y - (title.size().y + under) / 2.0);
+        let day = at + Vec2::new(0.0, title.size().y + under / 2.0);
+        ui.painter().galley(at, title, bright);
+        let day = ui
+            .painter()
+            .text(day, Align2::LEFT_CENTER, post.day(&today), small(k), QUIET);
+        if n < sel.unread {
+            new_mark(ui, Pos2::new(day.right() + 7.0, day.center().y), who);
+        }
+        if resp.clicked() {
+            opened = Some(n);
+        }
+    }
+
+    if let Some(post) = opened {
+        sel.post = post;
+        sel.show_tab(Tab::News);
+    }
+
+    let mut act = None;
+    let links = [
+        (Art::GitHub, "Star us on GitHub!", icon::STAR, 0xf5c542, REPOSITORY),
+        (Art::KoFi, "Support us on Ko-fi!", icon::HEART, 0xff5c8a, SUPPORT),
+    ];
+    for (n, (art, text, sign, color, url)) in links.into_iter().enumerate() {
+        let top = area.bottom() - 92.0 + n as f32 * 42.0;
+        let rect = Rect::from_min_size(Pos2::new(area.left() + 13.0, top), Vec2::new(area.width() - 26.0, 36.0));
+        let resp = ui.interact(rect, ui.id().with(("link", n)), Sense::click());
+        let (hover, _) = answer(ui, resp.id, resp.hovered(), false);
+        ui.painter().rect_filled(rect, 4.0, mix(RULE, k.t.control, hover));
+        let y = rect.center().y;
+        let mark = Vec2::new(20.0, 20.0 * brand::tall(ui, art));
+        brand::whole(ui, Rect::from_center_size(Pos2::new(rect.left() + 22.0, y), mark), art);
+        let p = ui.painter();
+        let at = Pos2::new(rect.left() + 43.0, y);
+        p.text(at, Align2::LEFT_CENTER, text, k.bold(TITLE), Color32::from_gray(0xf0));
+        let [_, r, g, b] = u32::to_be_bytes(color);
+        let at = Pos2::new(rect.right() - 19.5, y);
+        p.text(
+            at,
+            Align2::CENTER_CENTER,
+            sign,
+            k.filled(15.0),
+            Color32::from_rgb(r, g, b),
+        );
+        if resp.clicked() {
+            act = Some(Act::OpenUrl(url.to_owned()));
+        }
+    }
+    act
+}
+
+/// "new" in round lines, from its left end.
+fn new_mark(ui: &Ui, at: Pos2, who: Mascot) {
+    const SIZE: f32 = 0.8;
+    const N: &[&[[f32; 2]]] = &[&[[0.0, 0.0], [0.0, -9.0], [7.4, -9.0], [7.4, 0.0]]];
+    const E: &[&[[f32; 2]]] = &[&[
+        [7.6, 0.0],
+        [0.0, 0.0],
+        [0.0, -9.0],
+        [7.6, -9.0],
+        [7.6, -4.5],
+        [0.0, -4.5],
+    ]];
+    const W: &[&[[f32; 2]]] = &[
+        &[[0.0, -9.0], [0.0, 0.0], [10.8, 0.0], [10.8, -9.0]],
+        &[[5.4, 0.0], [5.4, -7.0]],
+    ];
+    let shades = match who {
+        Mascot::Renka => [0x8a6cf0, 0xb19bff, 0x9a7ff5],
+        _ => [0xff4b82, 0xff7ca6, 0xff5b90],
+    };
+    for ((letter, x), shade) in [(N, 1.3), (E, 12.5), (W, 23.9)].into_iter().zip(shades) {
+        let [_, r, g, b] = u32::to_be_bytes(shade);
+        let color = Color32::from_rgb(r, g, b);
+        for stroke in letter {
+            let points: Vec<Pos2> = rounded(stroke)
+                .into_iter()
+                .map(|p| at + (p + Vec2::new(x, 4.5)) * SIZE)
+                .collect();
+            for end in [points[0], points[points.len() - 1]] {
+                ui.painter().circle_filled(end, 1.25 * SIZE, color);
+            }
+            ui.painter()
+                .add(egui::Shape::line(points, Stroke::new(2.5 * SIZE, color)));
+        }
+    }
+}
+
+/// A line through some points with its corners rounded; the last corner of
+/// the e, where its bar begins, stays as it is.
+fn rounded(points: &[[f32; 2]]) -> Vec<Vec2> {
+    const ROUND: f32 = 3.0;
+    let at = |n: usize| Vec2::from(points[n]);
+    let mut line = vec![at(0)];
+    for n in 1..points.len() - 1 {
+        let (before, corner, after) = (at(n - 1), at(n), at(n + 1));
+        if n == 4 {
+            line.push(corner);
+            continue;
+        }
+        let from = corner + (before - corner).normalized() * ROUND;
+        let to = corner + (after - corner).normalized() * ROUND;
+        for step in 0..=6 {
+            let t = step as f32 / 6.0;
+            line.push(from * (1.0 - t) * (1.0 - t) + corner * 2.0 * t * (1.0 - t) + to * t * t);
+        }
+    }
+    line.push(at(points.len() - 1));
+    line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_projects_fill_their_box_at_every_size() {
+        for (size, card, rows, row) in [
+            (Vec2::new(448.0, 367.0), 131.0, 2, 56.0),
+            (Vec2::new(777.0, 445.0), 178.0, 2, 71.5),
+            (Vec2::new(424.0, 314.0), 123.0, 2, 33.5),
+        ] {
+            let shares = shares(size, false);
+            assert_eq!((shares.card.y, shares.rows, shares.row), (card, rows, row));
+        }
+        for y in 280..900 {
+            for x in [330.0, 448.0, 700.0, 1100.0] {
+                for others in [false, true] {
+                    let s = shares(Vec2::new(x, y as f32), others);
+                    let used = HEAD + s.card.y + 12.0 + LIST_HEAD + s.rows as f32 * s.row;
+                    assert!(used <= y as f32 && s.card.y > 90.0 && s.tile < s.row);
+                }
+            }
+        }
+    }
+}

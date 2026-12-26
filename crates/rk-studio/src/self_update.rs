@@ -67,6 +67,14 @@ impl Updating {
         }
     }
 
+    /// How much of the download is here, from 0 to 1.
+    pub fn fraction(&self) -> f32 {
+        match self.task.progress() {
+            (Stage::Installing, ..) => 1.0,
+            (_, done, total) => done as f32 / total.max(1) as f32,
+        }
+    }
+
     /// Looks whether the work is done. When it is, with `restart` the new
     /// program starts and this one closes; without, it waits for
     /// `restart_into`.

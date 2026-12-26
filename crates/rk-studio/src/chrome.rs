@@ -182,16 +182,15 @@ pub fn title_bar(ui: &mut Ui, k: &Look, st: &State) {
     let y = rect.center().y;
     if st.project.is_none() {
         // No project is open: the application's name alone.
-        if !slim {
-            mark(ui, k, Pos2::new(rect.left() + 21.0, y));
-        }
-        ui.painter().text(
-            Pos2::new(rect.center().x.round(), y),
-            Align2::CENTER_CENTER,
-            APP,
-            if slim { k.small() } else { k.font() },
-            t.text_dim,
-        );
+        let eye = Rect::from_center_size(Pos2::new(rect.left() + 19.0, y), Vec2::splat(20.0));
+        crate::brand::whole(ui, eye, crate::brand::Art::Eye(st.settings.mascot.shown()));
+        let p = ui.painter();
+        let at = Pos2::new(rect.left() + 38.0, y);
+        let bright = Color32::from_gray(0xf3);
+        let name = p.text(at, Align2::LEFT_CENTER, "Renkatsu", k.bold(13.0), bright);
+        let at = Pos2::new(name.right() + 4.0, y);
+        let font = egui::FontId::new(13.0, k.font().family);
+        p.text(at, Align2::LEFT_CENTER, "Studio", font, Color32::from_gray(0xc9));
         return;
     }
     let rest = format!(" - {APP}");

@@ -70,10 +70,8 @@ impl Mascot {
 
     /// The one of the two that shows, the same until Renkatsu is closed.
     pub fn shown(self) -> Mascot {
-        static DRAWN: std::sync::LazyLock<Mascot> = std::sync::LazyLock::new(|| {
-            let time = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
-            [Mascot::Katsumi, Mascot::Renka][(time.subsec_micros() % 2) as usize]
-        });
+        static DRAWN: std::sync::LazyLock<Mascot> =
+            std::sync::LazyLock::new(|| [Mascot::Katsumi, Mascot::Renka][crate::brand::chance(2) as usize]);
         match self {
             Mascot::Random => *DRAWN,
             one => one,
@@ -246,6 +244,10 @@ pub struct Settings {
     pub check_updates: bool,
     /// Show the project's news on the home page.
     pub show_news: bool,
+    /// The newest post when the news were last looked at.
+    pub news_seen: String,
+    /// The launcher's side column shows icons only.
+    pub side_folded: bool,
     pub mascot: Mascot,
     /// The keys and mouse buttons pressed show in the viewport's corner.
     pub show_inputs: bool,
@@ -307,6 +309,8 @@ impl Default for Settings {
             recent_projects: Vec::new(),
             check_updates: true,
             show_news: true,
+            news_seen: String::new(),
+            side_folded: false,
             mascot: Mascot::default(),
             show_inputs: false,
             flag_spaces: false,
@@ -450,6 +454,8 @@ mod tests {
             show_project_selector: false,
             project_view: ProjectView::List,
             recent_projects: Vec::new(),
+            news_seen: "2026-12-23 Stories play as games".to_owned(),
+            side_folded: true,
             check_updates: false,
             show_news: false,
             mascot: Mascot::Renka,

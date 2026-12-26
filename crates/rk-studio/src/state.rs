@@ -14,8 +14,8 @@ use crate::library::Library;
 use crate::mods::{self, Games};
 use crate::project::{self, Project};
 use crate::scene::{Content, Document, ObjectId, Scene};
-use crate::selector::Selector;
-use crate::theme::{Theme, ICONS, SEMIBOLD};
+use crate::selector::{Arrive, Selector};
+use crate::theme::{Theme, FILLED, ICONS, SEMIBOLD};
 use anyhow::{Context, Result};
 use egui::{Color32, FontFamily, FontId, TextureHandle};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -41,6 +41,10 @@ impl Look {
 
     pub fn bold(&self, size: f32) -> FontId {
         FontId::new(size, FontFamily::Name(SEMIBOLD.into()))
+    }
+
+    pub fn filled(&self, size: f32) -> FontId {
+        FontId::new(size, FontFamily::Name(FILLED.into()))
     }
 
     pub fn icons(&self, size: f32) -> FontId {
@@ -1742,7 +1746,7 @@ impl State {
     pub fn proceed(&mut self, after: After, ctx: &egui::Context) {
         match after {
             After::New => self.modal = Some(Modal::Project(ProjectForm::new())),
-            After::Open(Some(path)) => self.open_or_tell(&path),
+            After::Open(Some(path)) => self.open_or_tell(&path, &Arrive::Last),
             After::Open(None) => {
                 let start = self.project.root.parent().map(Path::to_owned).or_else(project::home);
                 self.pick(Pick::Project, start, ctx);
@@ -1893,7 +1897,7 @@ impl State {
                 name: None,
                 first: false,
             }),
-            Pick::Project => self.open_or_tell(&path),
+            Pick::Project => self.open_or_tell(&path, &Arrive::Last),
             Pick::Animation => self.import_animation_file(&path),
             Pick::Map => self.import_map_file(&path),
             Pick::Sound => self.import_sound_file(&path),
@@ -1995,8 +1999,8 @@ impl State {
 
     /// Opens a project and, when that fails, says so where the user looks:
     /// in the project selector while it shows, else in the console.
-    pub fn open_or_tell(&mut self, path: &Path) {
-        if let Err(e) = self.open_project(path) {
+    pub fn open_or_tell(&mut self, path: &Path, arrive: &Arrive) {
+        if let Err(e) = self.open_project(path, arrive) {
             let problem = format!("{} could not be opened: {e:#}", path.display());
             match &mut self.selector {
                 Some(selector) => selector.problem = Some(problem),
@@ -2018,8 +2022,14 @@ impl State {
     }
 
     /// Opens the project in a folder.
-    pub fn open_project(&mut self, path: &Path) -> Result<()> {
-        let (project, scene, note) = Project::open(path)?;
+    fn open_project(&mut self, path: &Path, arrive: &Arrive) -> Result<()> {
+        let (mut project, mut scene, note) = Project::open(path)?;
+        match arrive {
+            Arrive::Last => {}
+            Arrive::Scene(file) => scene = project.open_scene(file)?,
+            Arrive::NewScene => scene = project.new_scene("Scene")?,
+            Arrive::Settings => self.project_settings_open = true,
+        }
         self.log.info(format!("Opened {}", project.file.name));
         if let Some(note) = note {
             self.log.warn(note);

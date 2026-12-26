@@ -1,14 +1,11 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! The home page of the project selector, with the last projects, the news
-//! and the links, and the page that shows a post whole. The news come from
-//! `rk_packages::news`.
+//! The news page of the project selector: every post in a list, and one of
+//! them whole. The news come from `rk_packages::news`.
 
-use crate::brand::{self, Art};
 use crate::news_pictures::{Pictures, State};
-use crate::selector::{self, Act, Selector, Tab};
-use crate::settings::Mascot;
+use crate::selector::{self, Act, Selector};
 use crate::state::Look;
 use crate::widgets::{glyph, hair_h, hair_v};
 use egui::{Align2, Color32, Pos2, Rect, Sense, Ui, Vec2};
@@ -210,7 +207,7 @@ fn picture_ui(ui: &Ui, p: &egui::Painter, k: &Look, state: &State, at: Rect) {
 
 /// The first picture of a post, filling `rect`; the mark of its kind when
 /// it has none.
-fn post_picture(ui: &Ui, k: &Look, post: &Post, rect: Rect, pictures: &mut Pictures) {
+pub fn post_picture(ui: &Ui, k: &Look, post: &Post, rect: Rect, pictures: &mut Pictures) {
     let t = &k.t;
     let p = ui.painter();
     p.rect_filled(rect, k.radius(), t.input);
@@ -229,208 +226,6 @@ fn post_picture(ui: &Ui, k: &Look, post: &Post, rect: Rect, pictures: &mut Pictu
         Kind::Post => icon::NEWSPAPER,
     };
     glyph(p, k, rect.center(), mark, 20.0, t.text_dim);
-}
-
-/// The width of the column with the news and the links.
-const NEWS: f32 = 312.0;
-/// How far below the page's top the projects and the news begin; the logo
-/// and the mascot are over them.
-const PROJECTS_TOP: f32 = 140.0;
-const NEWS_TOP: f32 = 274.0;
-const POST: f32 = 60.0;
-const LINK: f32 = 34.0;
-
-const REPOSITORY: &str = "https://github.com/Mihnea8848/renkatsu";
-const LINKS: [(Option<Art>, &str, &str); 3] = [
-    (None, "Getting started", "https://github.com/Mihnea8848/renkatsu#usage"),
-    (Some(Art::GitHub), "Star on GitHub", REPOSITORY),
-    (Some(Art::KoFi), "Support on Ko-fi", "https://ko-fi.com/mihnea8848"),
-];
-
-fn links_height() -> f32 {
-    LINKS.len() as f32 * (LINK + 4.0) - 4.0
-}
-
-/// The home page. `now` is the time in seconds since 1970.
-pub fn home(ui: &mut Ui, k: &Look, main: Rect, sel: &mut Selector, now: u64, mascot: Mascot) -> Option<Act> {
-    let mascot = mascot.shown();
-    brand::backdrop(ui, main, mascot);
-    let wide = (main.width() - 2.0 * PAD).min(1400.0);
-    let left = (main.center().x - wide / 2.0).round();
-    let bottom = main.bottom() - PAD;
-    let top = if sel.news.is_empty() {
-        bottom - links_height() - 56.0
-    } else {
-        main.top() + NEWS_TOP
-    };
-    let news = Rect::from_min_max(Pos2::new(left + wide - NEWS, top), Pos2::new(left + wide, bottom));
-    let work = Rect::from_min_max(
-        Pos2::new(left, main.top() + PROJECTS_TOP),
-        Pos2::new(news.left() - 16.0, bottom),
-    );
-    brand::whole(ui, Pos2::new(left + 4.0, main.top() + 24.0), Art::Logo);
-    let figure = Art::Mascot(mascot);
-    let size = brand::size(ui, figure);
-    let x = (news.center().x - size.x / 2.0).min(main.right() - size.x - 8.0);
-    brand::whole(ui, Pos2::new(x.round(), news.top() - size.y), figure);
-
-    let act = projects(ui, k, work, sel, now);
-    act.or(news_and_links(ui, k, news, sel, now))
-}
-
-/// The last projects, the newest one large.
-fn projects(ui: &mut Ui, k: &Look, area: Rect, sel: &mut Selector, now: u64) -> Option<Act> {
-    let t = &k.t;
-    let mut act = None;
-    let gap = 12.0;
-    let last: Vec<_> = sel.entries.iter().filter(|e| !e.missing).take(4).cloned().collect();
-    let mut bottom = area.bottom();
-    if last.len() > 1 {
-        let width = ((area.width() - 2.0 * gap) / 3.0).floor();
-        let height = (width * 9.0 / 16.0).min(area.height() * 0.24).round() + 40.0;
-        for (n, entry) in last[1..].iter().enumerate() {
-            let at = Pos2::new(area.left() + n as f32 * (width + gap), bottom - height);
-            let rect = Rect::from_min_size(at, Vec2::new(width, height));
-            let resp = ui.interact(rect, ui.id().with(("last project", n)), Sense::click());
-            let (hover, _) = selector::answer(ui, resp.id, resp.hovered(), false);
-            let picture = rect.with_max_y(rect.bottom() - 40.0);
-            selector::project_picture(ui, k, sel, entry, picture, hover);
-            let caption = rect.with_min_y(picture.bottom());
-            ui.painter()
-                .rect_filled(caption, 0.0, selector::mix(t.menu, t.control, hover));
-            let x = rect.left() + 10.0;
-            let room = width - 20.0;
-            let y = picture.bottom();
-            let opened = selector::ago(now, entry.opened);
-            selector::line(ui, Pos2::new(x, y + 13.0), room, &entry.name, k.font(), t.text_bright);
-            selector::line(ui, Pos2::new(x, y + 29.0), room, &opened, k.small(), t.text_dim);
-            frame(ui, k, rect);
-            if resp.clicked() {
-                act = Some(Act::Open(entry.root.clone()));
-            }
-            selector::entry_menu(&resp, entry, &mut act);
-        }
-        bottom -= height + gap;
-    }
-
-    let rect = area.with_max_y(bottom);
-    let resp = ui.interact(rect, ui.id().with("last project, large"), Sense::click());
-    let (hover, _) = selector::answer(ui, resp.id, resp.hovered(), false);
-    let button = Rect::from_min_size(rect.max - Vec2::new(126.0, 50.0), Vec2::new(112.0, 34.0));
-    let at = Pos2::new(rect.left() + 16.0, button.center().y);
-    let room = button.left() - at.x - 12.0;
-    let Some(entry) = last.first() else {
-        ui.painter().rect_filled(rect, 0.0, t.menu);
-        glyph(ui.painter(), k, rect.center(), icon::CUBE, 44.0, t.border);
-        frame(ui, k, rect);
-        selector::line(ui, at, room, "No projects yet", k.bold(19.0), t.text_bright);
-        if selector::button(ui, k, button, "New project", true, true) || resp.clicked() {
-            sel.show_tab(Tab::New);
-        }
-        return act;
-    };
-    selector::project_picture(ui, k, sel, entry, rect, hover);
-    brand::shade(ui.painter(), rect.with_min_y(rect.bottom() - 110.0), 220);
-    frame(ui, k, rect);
-    let name = at - Vec2::new(0.0, 9.0);
-    selector::line(ui, name, room, &entry.name, k.bold(19.0), t.text_bright);
-    let opened = selector::ago(now, entry.opened);
-    selector::line(ui, at + Vec2::new(0.0, 13.0), room, &opened, k.small(), t.text);
-    selector::entry_menu(&resp, entry, &mut act);
-    if selector::button(ui, k, button, "Continue", true, true) || resp.clicked() {
-        act = Some(Act::Open(entry.root.clone()));
-    }
-    act
-}
-
-fn frame(ui: &Ui, k: &Look, rect: Rect) {
-    let stroke = egui::Stroke::new(1.0, k.t.divider);
-    ui.painter().rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
-}
-
-/// The newest posts over the links. Without news only the links are there.
-fn news_and_links(ui: &mut Ui, k: &Look, area: Rect, sel: &mut Selector, now: u64) -> Option<Act> {
-    let t = &k.t;
-    let mut act = None;
-    let inner = area.shrink(14.0);
-    let links = inner.bottom() - links_height();
-    ui.painter().rect_filled(area, k.radius(), t.menu.gamma_multiply(0.95));
-    let head = Pos2::new(inner.left(), area.top() + 21.0);
-    let title = |text: &str| {
-        ui.painter()
-            .text(head, Align2::LEFT_CENTER, text, k.bold(15.0), t.text_bright);
-    };
-    if sel.news.is_empty() {
-        title("Renkatsu");
-    } else {
-        title("Renkatsu News");
-        let all = Rect::from_min_max(
-            Pos2::new(inner.right() - 60.0, head.y - 12.0),
-            Pos2::new(inner.right(), head.y + 12.0),
-        );
-        let resp = ui.interact(all, ui.id().with("all news"), Sense::click());
-        let (hover, _) = selector::answer(ui, resp.id, resp.hovered(), false);
-        let color = selector::mix(t.select_bright, t.text_bright, hover);
-        let end = all.right_center();
-        ui.painter()
-            .text(end, Align2::RIGHT_CENTER, "All news", k.font(), color);
-        if resp.clicked() {
-            sel.show_tab(Tab::News);
-        }
-    }
-    let today = rk_packages::news::today(now);
-    let first = area.top() + 42.0;
-    let room = ((links - first) / POST).floor() as usize;
-    for (n, post) in sel.news.iter().take(room).enumerate() {
-        let at = Pos2::new(inner.left(), first + n as f32 * POST);
-        let rect = Rect::from_min_size(at, Vec2::new(inner.width(), 50.0));
-        let resp = ui.interact(rect, ui.id().with(("home post", n)), Sense::click());
-        let (hover, _) = selector::answer(ui, resp.id, resp.hovered(), false);
-        let picture = Rect::from_min_size(at, Vec2::new(86.0, 50.0));
-        post_picture(ui, k, post, picture, &mut sel.pictures);
-        let mut job = egui::text::LayoutJob::simple(
-            post.title_in(Language::default()).to_owned(),
-            k.font(),
-            selector::mix(t.text_bright, t.select_bright, hover),
-            rect.right() - picture.right() - 11.0,
-        );
-        job.wrap.max_rows = 2;
-        let title = ui.painter().layout_job(job);
-        let at = Pos2::new(picture.right() + 11.0, rect.top() - 2.0);
-        let below = at + Vec2::new(0.0, title.size().y + 1.0);
-        ui.painter().galley(at, title, t.text_bright);
-        ui.painter()
-            .text(below, Align2::LEFT_TOP, post.day(&today), k.small(), t.text_dim);
-        if resp.clicked() {
-            sel.post = n;
-            sel.tab = Tab::News;
-        }
-    }
-    for (n, (art, text, url)) in LINKS.into_iter().enumerate() {
-        let rect = Rect::from_min_size(
-            Pos2::new(inner.left(), links + n as f32 * (LINK + 4.0)),
-            Vec2::new(inner.width(), LINK),
-        );
-        let resp = ui.interact(rect, ui.id().with(("link", n)), Sense::click());
-        let (hover, _) = selector::answer(ui, resp.id, resp.hovered(), false);
-        ui.painter()
-            .rect_filled(rect, k.radius(), selector::mix(t.control, t.hover, hover));
-        let y = rect.center().y;
-        let mark = Pos2::new(rect.left() + 24.0, y);
-        match art {
-            Some(art) => brand::whole(ui, mark - brand::size(ui, art) / 2.0, art),
-            None => glyph(ui.painter(), k, mark, icon::BOOK_OPEN, 18.0, t.text_bright),
-        }
-        let p = ui.painter();
-        let start = Pos2::new(rect.left() + 46.0, y);
-        p.text(start, Align2::LEFT_CENTER, text, k.font(), t.text_bright);
-        let end = Pos2::new(rect.right() - 18.0, y);
-        glyph(p, k, end, icon::ARROW_SQUARE_OUT, 14.0, t.text_dim);
-        if resp.clicked() {
-            act = Some(Act::OpenUrl(url.to_owned()));
-        }
-    }
-    act
 }
 
 /// The width of the list of posts, and the height of a row in it.

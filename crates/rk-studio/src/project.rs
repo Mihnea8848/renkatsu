@@ -34,7 +34,7 @@
 //! their characters by a path relative to the project folder, with forward
 //! slashes, never by an absolute path.
 
-use crate::scene::Scene;
+use crate::scene::{Content, Scene};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -329,6 +329,111 @@ pub fn summary(root: &Path) -> Option<Summary> {
         scenes,
         characters: cards_in(root).len(),
     })
+}
+
+/// A scene as the home page shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneSummary {
+    /// Its file, relative to the project.
+    pub file: String,
+    pub name: String,
+    /// When it was last saved, in seconds since 1970.
+    pub saved: u64,
+    pub characters: usize,
+    /// Seconds its Timeline lasts, when it has one.
+    pub length: Option<f32>,
+    pub map: Option<String>,
+    pub picture: Option<PathBuf>,
+    pub place: ScenePlace,
+}
+
+/// What a scene is to the game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScenePlace {
+    /// It cannot be read, or a card or the map it names is gone.
+    Broken,
+    /// The game starts in it.
+    First,
+    /// A story shows it.
+    Told,
+    Loose,
+}
+
+/// The `count` scenes of a project that were saved last, the latest first.
+pub fn last_scenes(root: &Path, count: usize) -> Vec<SceneSummary> {
+    let Some(file) = project_files(root).into_iter().next() else {
+        return Vec::new();
+    };
+    let Some(file) = std::fs::read_to_string(file).ok().and_then(|t| toml::from_str(&t).ok()) else {
+        return Vec::new();
+    };
+    let mut project = Project {
+        root: root.to_owned(),
+        file,
+    };
+    project.settle_game();
+    let saved_at = |rel: &str| {
+        let time = std::fs::metadata(root.join(rel)).ok()?.modified().ok()?;
+        Some(time.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())
+    };
+    let mut scenes: Vec<_> = project
+        .scenes()
+        .into_iter()
+        .filter_map(|rel| Some((saved_at(&rel)?, rel)))
+        .collect();
+    scenes.sort_by_key(|(saved, _)| std::cmp::Reverse(*saved));
+    scenes.truncate(count);
+    let told = crate::story::scenes_told(&project);
+    scenes
+        .into_iter()
+        .map(|(saved, rel)| {
+            let own = root.join(scene_picture(&rel));
+            // Projects from before scenes had their own picture have the
+            // project's, taken as the scene was saved.
+            let last = project.file.thumbnail.as_ref();
+            let last = last.filter(|t| rel == project.file.scene && saved_at(t) >= Some(saved));
+            let mut summary = SceneSummary {
+                name: Project::scene_name(&rel).to_owned(),
+                saved,
+                characters: 0,
+                length: crate::sequence::length_of(&root.join(&rel)),
+                map: None,
+                picture: [Some(own), last.map(|t| root.join(t))]
+                    .into_iter()
+                    .flatten()
+                    .find(|p| p.is_file()),
+                place: ScenePlace::Broken,
+                file: rel,
+            };
+            let text = std::fs::read_to_string(root.join(&summary.file)).unwrap_or_default();
+            let Ok(SceneFile { scene, .. }) = toml::from_str(&text) else {
+                return summary;
+            };
+            let cards = scene.objects().iter().filter_map(|o| match &o.content {
+                Content::Character { card, .. } => Some(card.as_path()),
+                _ => None,
+            });
+            let map = scene.map_file();
+            summary.characters = cards.clone().count();
+            summary.map = map.and_then(|m| Some(m.file_stem()?.to_string_lossy().into_owned()));
+            if cards.chain(map).all(|p| project.resolve(p).exists()) {
+                summary.place = if summary.file == project.file.game.start_scene {
+                    ScenePlace::First
+                } else if told.contains(&crate::story::scene_name(&summary.file)) {
+                    ScenePlace::Told
+                } else {
+                    ScenePlace::Loose
+                };
+            }
+            summary
+        })
+        .collect()
+}
+
+/// Where the picture of a scene is kept, relative to the project.
+fn scene_picture(rel: &str) -> PathBuf {
+    let below = Path::new(rel).strip_prefix(SCENES).unwrap_or(Path::new(rel));
+    Path::new(".renkatsu/scenes").join(below).with_extension("png")
 }
 
 /// Gives the project in a folder an icon, or takes it away, without the
@@ -916,10 +1021,12 @@ impl Project {
     }
 
     /// Writes the picture of the saved scene, from RGBA bytes of
-    /// `THUMBNAIL_SIZE`, and names it in the project file. `None` removes
-    /// the picture: the scene shows nothing to take one of.
+    /// `THUMBNAIL_SIZE`, and names it in the project file. The scene keeps a
+    /// copy as its own. `None` removes both: the scene shows nothing to
+    /// take one of.
     pub fn set_thumbnail(&mut self, rgba: Option<&[u8]>) -> Result<()> {
         let path = self.root.join(THUMBNAIL);
+        let own = self.root.join(scene_picture(&self.file.scene));
         let named = match rgba {
             Some(rgba) => {
                 if let Some(dir) = path.parent() {
@@ -931,10 +1038,17 @@ impl Project {
                 encoder.set_color(png::ColorType::Rgba);
                 encoder.set_depth(png::BitDepth::Eight);
                 encoder.write_header()?.write_image_data(rgba)?;
+                if !self.file.scene.is_empty() {
+                    if let Some(dir) = own.parent() {
+                        std::fs::create_dir_all(dir)?;
+                    }
+                    std::fs::copy(&path, &own).with_context(|| format!("writing {}", own.display()))?;
+                }
                 Some(THUMBNAIL.to_owned())
             }
             None => {
                 let _ = std::fs::remove_file(&path);
+                let _ = std::fs::remove_file(&own);
                 None
             }
         };
@@ -1049,7 +1163,6 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::Content;
 
     /// A folder of its own under the system's temporary folder.
     fn scratch(name: &str) -> PathBuf {
@@ -1057,6 +1170,75 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn the_last_scenes_say_what_they_hold_and_what_they_are_to_the_game() {
+        let home = std::env::temp_dir().join(format!("renkatsu-last-scenes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let mut project = Project::create(&home.join("P"), "P").unwrap();
+        for (n, name) in ["Hall", "Great room", "Yard", "Roof"].into_iter().enumerate() {
+            project.create_scene(SCENES, name).unwrap();
+            let file = std::fs::File::options()
+                .append(true)
+                .open(project.root.join(format!("Scenes/{name}.rkscene")))
+                .unwrap();
+            let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000 + n as u64);
+            file.set_modified(time).unwrap();
+        }
+        project.file.game.start_scene = "Scenes/Yard.rkscene".to_owned();
+        project.save().unwrap();
+        std::fs::write(
+            project.root.join("Story/one.rks"),
+            "label start:\n    scene great room with fade\n",
+        )
+        .unwrap();
+        std::fs::write(
+            project.root.join("Scenes/Great room.rkseq"),
+            "format = 1\nlength = 42.5\n",
+        )
+        .unwrap();
+        std::fs::write(project.root.join("Scenes/Roof.rkscene"), "not a scene").unwrap();
+        let last = last_scenes(&project.root, 3);
+        let brief: Vec<_> = last.iter().map(|s| (s.name.as_str(), s.place, s.length)).collect();
+        assert_eq!(
+            brief,
+            [
+                ("Roof", ScenePlace::Broken, None),
+                ("Yard", ScenePlace::First, None),
+                ("Great room", ScenePlace::Told, Some(42.5)),
+            ]
+        );
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_new_scene_does_not_borrow_the_picture_of_another() {
+        let home = scratch("borrowed-picture");
+        let mut project = Project::create(&home.join("P"), "P").unwrap();
+        project.create_scene(SCENES, "Hall").unwrap();
+        project.file.scene = "Scenes/Hall.rkscene".to_owned();
+        project.file.thumbnail = Some(THUMBNAIL.to_owned());
+        project.save().unwrap();
+        let picture = project.root.join(THUMBNAIL);
+        std::fs::create_dir_all(picture.parent().unwrap()).unwrap();
+        let set = |path: &Path, secs| {
+            let file = std::fs::File::options().create(true).append(true).open(path).unwrap();
+            let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+            file.set_modified(time).unwrap();
+        };
+        set(&project.root.join("Scenes/Hall.rkscene"), 2000);
+        let hall = || {
+            last_scenes(&project.root, 3)
+                .into_iter()
+                .find(|s| s.name == "Hall")
+                .unwrap()
+        };
+        set(&picture, 1000);
+        assert_eq!(hall().picture, None);
+        set(&picture, 2000);
+        assert_eq!(hall().picture, Some(picture.clone()));
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

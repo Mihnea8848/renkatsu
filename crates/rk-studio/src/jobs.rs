@@ -639,7 +639,7 @@ pub fn splash(ui: &mut Ui, k: &Look, full: Rect, what: &Splash) -> bool {
     let p = ui.painter().clone();
     // The text stays readable on any picture.
     let shade = Rect::from_min_max(Pos2::new(full.left(), full.bottom() - 190.0), full.max);
-    crate::brand::shade(&p, shade, 225);
+    crate::brand::shade(&p, shade, 225, egui::CornerRadius::ZERO);
 
     let left = full.left() + 28.0;
     let right = full.right() - 28.0;
