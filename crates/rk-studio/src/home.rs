@@ -10,7 +10,7 @@ use crate::project::{ScenePlace, SceneSummary};
 use crate::selector::{self, answer, line, mix, Act, Arrive, Entry, Sample, Selector, Tab};
 use crate::settings::Mascot;
 use crate::state::Look;
-use crate::widgets::{glyph, hair_h, text_width};
+use crate::widgets::{eased, eased_on, glyph, hair_h, text_width};
 use egui::epaint::{RectShape, TextShape};
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, Ui, Vec2};
 use egui_phosphor::regular as icon;
@@ -31,8 +31,11 @@ const LINKS: f32 = 98.0;
 /// The page. `width` is the window's, side column included, and `now` the
 /// time in seconds since 1970.
 pub fn page(ui: &mut Ui, k: &Look, main: Rect, width: f32, sel: &mut Selector, now: u64, who: Mascot) -> Option<Act> {
-    brand::backdrop(ui, main, who);
+    let ctx = ui.ctx().clone();
+    let id = ui.id();
+    brand::backdrop(ui, main, who, drift(ui, main));
     let pad = if width >= 1000.0 { 28.0 } else { 20.0 };
+    let pad = eased(&ctx, id.with("pad"), pad, STEP);
     let area = main.shrink2(Vec2::new(pad, 0.0)).with_max_y(main.bottom() - pad);
     let head = (main.height() * 0.39).clamp(190.0, 400.0).round();
     let news_width = (area.width() * 0.402).clamp(286.0, 420.0).round();
@@ -40,33 +43,136 @@ pub fn page(ui: &mut Ui, k: &Look, main: Rect, width: f32, sel: &mut Selector, n
         .with_min_y(area.top() + head)
         .with_max_x(area.right() - news_width - 16.0);
     let mut news = area.with_min_y(area.top() + head).with_min_x(area.right() - news_width);
-    if sel.news.is_empty() {
-        news.min.y = news.bottom() - LINKS - 8.0;
-    }
+    let some = eased_on(&ctx, id.with("news"), !sel.news.is_empty(), STEP);
+    news.min.y = egui::lerp(news.bottom() - LINKS - 8.0..=news.top(), some);
 
     let logo = Art::Logo(who);
     let tall = brand::tall(ui, logo);
     let wide = work.width().min((head - 50.0) / tall).min(780.0);
     let middle = Pos2::new(work.center().x, main.top() + head / 2.0);
-    brand::whole(ui, Rect::from_center_size(middle, Vec2::new(wide, wide * tall)), logo);
+    let full = ui.opacity();
+    let come = sel.opening(&ctx, 0.0, 0.2);
+    ui.multiply_opacity(come);
+    let size = Vec2::new(wide, wide * tall) * (0.94 + 0.06 * come);
+    brand::whole(ui, Rect::from_center_size(middle, size), logo);
+    ui.set_opacity(full);
 
-    // The pose reaches an eighth below the box's edge, which hides it.
-    let pose = Art::Mascot(who, sel.pose);
-    let height = (head - 12.0) * 1.125;
-    let wide = height / brand::tall(ui, pose);
-    let x = (news.center().x - wide / 2.0).min(main.right() - wide - 8.0);
-    let top = news.top() - head + 12.0;
-    brand::whole(
-        ui,
-        Rect::from_min_size(Pos2::new(x, top), Vec2::new(wide, height)),
-        pose,
-    );
+    let come = sel.opening(&ctx, 0.04, 0.26);
+    let below = Vec2::new(0.0, 12.0 * (1.0 - come));
+    let edge = news.top() + below.y;
+    let clip = ui.clip_rect();
+    ui.set_clip_rect(clip.with_max_y(clip.bottom().min(edge + 4.0)));
+    let place = main.with_max_y(area.top() + head);
+    let hopped = mascot(ui, sel, who, place, news.center().x);
+    ui.set_clip_rect(clip);
 
+    ui.multiply_opacity(come);
+    let (work, news) = (work.translate(below), news.translate(below));
     for rect in [work, news] {
         ui.painter().rect_filled(rect, 5.0, GROUND);
     }
     let act = projects(ui, k, work, sel, now, who);
-    act.or(newest(ui, k, news, sel, now, who))
+    let act = act.or(newest(ui, k, news, sel, now, who));
+    ui.set_opacity(full);
+    hopped.or(act)
+}
+
+/// How long what changes in steps takes as the window is resized.
+const STEP: f32 = 0.2;
+
+/// How far the symbols behind the page are off their place: a little
+/// against the pointer.
+fn drift(ui: &Ui, main: Rect) -> Vec2 {
+    let ctx = ui.ctx();
+    if selector::secs(ctx, STEP) <= 0.0 {
+        return Vec2::ZERO;
+    }
+    let pointer = ctx.pointer_latest_pos().map_or(Vec2::ZERO, |at| {
+        let off = (at - main.center()) / main.size();
+        off.clamp(Vec2::splat(-0.5), Vec2::splat(0.5)) * -14.0
+    });
+    let id = ui.id().with("drift");
+    Vec2::new(
+        eased(ctx, id.with("x"), pointer.x, 0.5),
+        eased(ctx, id.with("y"), pointer.y, 0.5),
+    )
+}
+
+/// Where a hop is `age` seconds after the click: how far up, as a share of
+/// the mascot's place, how tall she is drawn, and whether she has the next
+/// pose yet. `None` once she has landed.
+fn hop(age: f32) -> Option<(f32, f32, bool)> {
+    const CROUCH: f32 = 0.06;
+    const RISE: f32 = 0.11;
+    const FALL: f32 = 0.12;
+    const SETTLE: f32 = 0.09;
+    let out = |x: f32| 1.0 - (1.0 - x) * (1.0 - x);
+    let mut t = age;
+    if t < CROUCH {
+        let x = out(t / CROUCH);
+        return Some((-0.06 * x, 1.0 - 0.03 * x, false));
+    }
+    t -= CROUCH;
+    if t < RISE {
+        let x = out(t / RISE);
+        return Some((egui::lerp(-0.06..=0.042, x), egui::lerp(0.97..=1.006, x), true));
+    }
+    t -= RISE;
+    if t < FALL {
+        let x = 1.0 - (t / FALL).powi(2);
+        return Some((0.042 * x, 1.0 + 0.006 * x, true));
+    }
+    t -= FALL;
+    let x = (std::f32::consts::PI * t / SETTLE).sin();
+    (t < SETTLE).then_some((-0.012 * x, 1.0 - 0.012 * x, true))
+}
+
+/// The mascot, standing behind the box at the bottom of `place` around
+/// `x`. She rises as the window opens, and hops into another pose when she
+/// is clicked.
+fn mascot(ui: &mut Ui, sel: &mut Selector, who: Mascot, place: Rect, x: f32) -> Option<Act> {
+    let ctx = ui.ctx().clone();
+    let moving = selector::secs(&ctx, 1.0) > 0.0;
+    let state = sel.hop.filter(|_| moving).map(|(old, age)| (old, hop(age)));
+    let (up, tall, pose) = match state {
+        Some((old, Some((up, tall, changed)))) => {
+            ctx.request_repaint();
+            (up, tall, if changed { sel.pose } else { old })
+        }
+        _ => {
+            sel.hop = None;
+            (0.0, 1.0, sel.pose)
+        }
+    };
+    let art = Art::Mascot(who, pose);
+    let space = place.height() - 12.0;
+    // An eighth of her is below the box's edge, for the hop to show.
+    let height = space * 1.125;
+    let wide = height / brand::tall(ui, art);
+    let middle = x.min(place.right() - wide / 2.0 - 8.0);
+    let size = Vec2::new(wide / tall.sqrt(), height * tall);
+    let hidden = 1.1 * space * (1.0 - sel.opening(&ctx, 0.14, 0.38));
+    let top = place.bottom() - space * tall - up * space + hidden;
+    let rect = Rect::from_min_size(Pos2::new(middle - size.x / 2.0, top), size);
+    brand::whole(ui, rect, art);
+
+    let resp = ui.interact(rect.with_max_y(place.bottom()), ui.id().with("mascot"), Sense::click());
+    let over = resp
+        .hover_pos()
+        .is_some_and(|at| brand::covers(ui, art, (at - rect.min) / rect.size()));
+    if !over {
+        return None;
+    }
+    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    // Decoded now, so that the hop does not wait for it.
+    brand::texture(ui, Art::Mascot(who, sel.next_pose));
+    if !resp.clicked() {
+        return None;
+    }
+    sel.hop = Some((sel.pose, 0.0));
+    sel.new_pose();
+    ctx.request_repaint();
+    Some(Act::Chirp)
 }
 
 /// The box of the projects from its top: the last project, its cards, and
@@ -75,10 +181,18 @@ struct Shares {
     card: Vec2,
     gap: f32,
     rows: usize,
-    row: f32,
-    /// The height of the picture in a row; a low one leaves the row one
-    /// line of text.
-    tile: f32,
+    /// The height all rows have together.
+    rest: f32,
+    /// The box is so low that a row has one line of text.
+    low: bool,
+}
+
+impl Shares {
+    /// The heights of a row and of its picture with `rows` of them.
+    fn row(&self, rows: f32) -> (f32, f32) {
+        let row = (self.rest / rows).min(74.0);
+        (row, if self.low { 28.0 } else { (row - 12.0).min(56.0).round() })
+    }
 }
 
 const HEAD: f32 = 66.0;
@@ -94,18 +208,13 @@ fn shares(size: Vec2, others: bool) -> Shares {
         .round()
         .min(size.y - HEAD - LIST_HEAD - 16.0 - least);
     let rest = size.y - HEAD - height - 12.0 - LIST_HEAD - 4.0;
-    let (rows, tile) = if size.y < 330.0 && !others {
-        (2, 28.0)
-    } else {
-        let rows = (rest / 56.0).max(1.0).floor();
-        (rows as usize, ((rest / rows).min(74.0) - 12.0).min(56.0).round())
-    };
+    let low = size.y < 330.0 && !others;
     Shares {
         card: Vec2::new(width, height),
         gap,
-        rows,
-        row: (rest / rows as f32).min(74.0),
-        tile,
+        rows: if low { 2 } else { (rest / 56.0).max(1.0) as usize },
+        rest,
+        low,
     }
 }
 
@@ -165,15 +274,23 @@ fn projects(ui: &mut Ui, k: &Look, area: Rect, sel: &mut Selector, now: u64, who
     }
     let rows = others.iter().map(Row::Project);
     let rows = rows.chain([Row::Create, Row::Starter, Row::Import]);
-    for (n, row) in rows.take(shares.rows).enumerate() {
-        let at = Pos2::new(inner.left(), top + LIST_HEAD + n as f32 * shares.row);
-        let rect = Rect::from_min_size(at, Vec2::new(inner.width(), shares.row));
+    // While a row comes or goes the others make room for it.
+    let count = eased(ui.ctx(), ui.id().with("rows"), shares.rows as f32, STEP);
+    let (row_height, tile) = shares.row(count);
+    let (clip, full) = (ui.clip_rect(), ui.opacity());
+    ui.set_clip_rect(clip.intersect(area));
+    for (n, row) in rows.take(count.ceil() as usize).enumerate() {
+        let at = Pos2::new(inner.left(), top + LIST_HEAD + n as f32 * row_height);
+        let rect = Rect::from_min_size(at, Vec2::new(inner.width(), row_height));
+        ui.set_opacity(full * (count - n as f32).min(1.0));
         if n > 0 {
             let rule = Color32::from_rgb(0x26, 0x26, 0x26);
             hair_h(ui.painter(), rect.left(), rect.right(), rect.top(), rule);
         }
-        act = act.or(list_row(ui, k, rect, shares.tile, sel, row, now));
+        act = act.or(list_row(ui, k, rect, tile, sel, row, now));
     }
+    ui.set_clip_rect(clip);
+    ui.set_opacity(full);
     if sample.is_some() {
         sel.sample = sample;
     }
@@ -417,7 +534,7 @@ fn scene_card(
         ScenePlace::Loose => (icon::MAP_PIN_AREA, brand::colors(who).1),
     };
     let f = lettering(q);
-    let size = Vec2::new(26.0, 29.0) * q * f;
+    let size = Vec2::new(26.0, 29.0 + 3.0 * hover) * q * f;
     let label = Rect::from_min_size(Pos2::new(rect.right() - 9.0 * q - size.x, rect.top()), size);
     let round = CornerRadius {
         nw: 0,
@@ -433,7 +550,7 @@ fn scene_card(
     };
     p.add(shadow.as_shape(label, round));
     p.rect_filled(label, round, color);
-    let at = label.center_top() + Vec2::new(0.0, 13.5 * q * f);
+    let at = label.center_top() + Vec2::new(0.0, (13.5 + 2.0 * hover) * q * f);
     p.text(at, Align2::CENTER_CENTER, sign, k.filled(15.0 * q * f), Color32::WHITE);
 
     let left = rect.left() + 9.0 * q;
@@ -540,7 +657,7 @@ pub(crate) fn stamp(
             p.add(TextShape::new(corner, galley, color).with_angle_and_anchor(turn, Align2::CENTER_CENTER));
         }
     }
-    p.circle_filled(middle, 21.0 * q, mix(color, Color32::WHITE, 0.15 * hover));
+    p.circle_filled(middle, (21.0 + hover) * q, mix(color, Color32::WHITE, 0.15 * hover));
     glyph(&p, k, middle, sign, 22.0 * q, Color32::WHITE);
 }
 
@@ -633,7 +750,8 @@ fn list_row(ui: &mut Ui, k: &Look, rect: Rect, tile: f32, sel: &mut Selector, ro
             glyph(ui.painter(), k, picture.center(), sign.unwrap_or_default(), size, color);
             right -= 7.0;
             let color = Color32::from_rgb(0x9a, 0x9a, 0x9a);
-            glyph(ui.painter(), k, Pos2::new(right, y), icon::CARET_RIGHT, 14.0, color);
+            let at = Pos2::new(right + 2.0 * hover, y);
+            glyph(ui.painter(), k, at, icon::CARET_RIGHT, 14.0, color);
             right -= 7.0;
         }
     }
@@ -711,12 +829,16 @@ fn newest(ui: &mut Ui, k: &Look, area: Rect, sel: &mut Selector, now: u64, who: 
     }
     let today = rk_packages::news::today(now);
     let room = area.height() - 44.0 - LINKS;
-    let count = ((room / 66.0) as usize).min(6);
-    let height = room / count.max(1) as f32;
+    let count = ((room / 66.0) as usize).clamp(1, 6);
+    let count = eased(ui.ctx(), ui.id().with("posts"), count as f32, STEP);
+    let height = room / count;
     let most = if area.width() < 400.0 { 98.0 } else { 128.0 };
     let wide = ((height - 12.0) / 0.57).min(most).round();
     let mut opened = None;
-    for (n, post) in sel.news.iter().take(count).enumerate() {
+    let (clip, full) = (ui.clip_rect(), ui.opacity());
+    ui.set_clip_rect(clip.intersect(area.with_max_y(area.bottom() - LINKS)));
+    for (n, post) in sel.news.iter().take(count.ceil() as usize).enumerate() {
+        ui.set_opacity(full * (count - n as f32).min(1.0));
         let at = Pos2::new(inner.left(), area.top() + 44.0 + n as f32 * height);
         let rect = Rect::from_min_size(at, Vec2::new(inner.width(), height));
         let resp = ui.interact(rect, ui.id().with(("post", n)), Sense::click());
@@ -751,6 +873,8 @@ fn newest(ui: &mut Ui, k: &Look, area: Rect, sel: &mut Selector, now: u64, who: 
         }
     }
 
+    ui.set_clip_rect(clip);
+    ui.set_opacity(full);
     if let Some(post) = opened {
         sel.post = post;
         sel.show_tab(Tab::News);
@@ -789,6 +913,28 @@ fn newest(ui: &mut Ui, k: &Look, area: Rect, sel: &mut Selector, now: u64, who: 
     act
 }
 
+/// How high each letter of the new mark is: they rise one after another
+/// once a round. Only the window that is worked in moves.
+fn wave(ctx: &egui::Context) -> [f32; 3] {
+    const ROUND: f64 = 7.2;
+    const APART: f32 = 0.25;
+    const LASTS: f32 = 1.4;
+    if selector::secs(ctx, 1.0) <= 0.0 || ctx.input(|i| i.viewport().focused) == Some(false) {
+        return [0.0; 3];
+    }
+    let time = ctx.input(|i| i.time) % ROUND;
+    let still = f64::from(2.0 * APART + LASTS);
+    if time < still {
+        ctx.request_repaint();
+    } else {
+        ctx.request_repaint_after_secs((ROUND - time) as f32);
+    }
+    [0.0, 1.0, 2.0].map(|n| {
+        let x = ((time as f32 - APART * n) / LASTS).clamp(0.0, 1.0);
+        1.25 * (1.0 - (std::f32::consts::TAU * x).cos())
+    })
+}
+
 /// "new" in round lines, from its left end.
 fn new_mark(ui: &Ui, at: Pos2, who: Mascot) {
     const SIZE: f32 = 0.8;
@@ -809,13 +955,14 @@ fn new_mark(ui: &Ui, at: Pos2, who: Mascot) {
         Mascot::Renka => [0x8a6cf0, 0xb19bff, 0x9a7ff5],
         _ => [0xff4b82, 0xff7ca6, 0xff5b90],
     };
-    for ((letter, x), shade) in [(N, 1.3), (E, 12.5), (W, 23.9)].into_iter().zip(shades) {
+    let letters = [(N, 1.3), (E, 12.5), (W, 23.9)].into_iter().zip(shades);
+    for (((letter, x), shade), up) in letters.zip(wave(ui.ctx())) {
         let [_, r, g, b] = u32::to_be_bytes(shade);
         let color = Color32::from_rgb(r, g, b);
         for stroke in letter {
             let points: Vec<Pos2> = rounded(stroke)
                 .into_iter()
-                .map(|p| at + (p + Vec2::new(x, 4.5)) * SIZE)
+                .map(|p| at + (p + Vec2::new(x, 4.5)) * SIZE - Vec2::new(0.0, up))
                 .collect();
             for end in [points[0], points[points.len() - 1]] {
                 ui.painter().circle_filled(end, 1.25 * SIZE, color);
@@ -854,6 +1001,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_hop_has_no_jumps_and_ends_where_it_began() {
+        let mut last = (0.0, 1.0);
+        for n in 0..=380 {
+            let (up, tall, _) = hop(n as f32 / 1000.0).unwrap_or((0.0, 1.0, true));
+            assert!((up - last.0).abs() < 0.004 && (tall - last.1).abs() < 0.002, "{n}");
+            last = (up, tall);
+        }
+        assert!(hop(0.381).is_none() && last.0.abs() < 0.001);
+        assert!(!hop(0.05).unwrap().2 && hop(0.07).unwrap().2);
+    }
+
+    #[test]
     fn the_projects_fill_their_box_at_every_size() {
         for (size, card, rows, row) in [
             (Vec2::new(448.0, 367.0), 131.0, 2, 56.0),
@@ -861,14 +1020,18 @@ mod tests {
             (Vec2::new(424.0, 314.0), 123.0, 2, 33.5),
         ] {
             let shares = shares(size, false);
-            assert_eq!((shares.card.y, shares.rows, shares.row), (card, rows, row));
+            assert_eq!(
+                (shares.card.y, shares.rows, shares.row(rows as f32).0),
+                (card, rows, row)
+            );
         }
         for y in 280..900 {
             for x in [330.0, 448.0, 700.0, 1100.0] {
                 for others in [false, true] {
                     let s = shares(Vec2::new(x, y as f32), others);
-                    let used = HEAD + s.card.y + 12.0 + LIST_HEAD + s.rows as f32 * s.row;
-                    assert!(used <= y as f32 && s.card.y > 90.0 && s.tile < s.row);
+                    let (row, tile) = s.row(s.rows as f32);
+                    let used = HEAD + s.card.y + 12.0 + LIST_HEAD + s.rows as f32 * row;
+                    assert!(used <= y as f32 && s.card.y > 90.0 && tile < row);
                 }
             }
         }

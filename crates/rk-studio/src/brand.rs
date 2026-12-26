@@ -9,6 +9,7 @@ use crate::state::Look;
 use crate::widgets::glyph;
 use egui::{Color32, CornerRadius, Pos2, Rect, Stroke, TextureHandle, Ui, Vec2};
 use egui_phosphor::regular as icon;
+use std::sync::Arc;
 
 /// The pictures are at least twice the size they show at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -96,6 +97,10 @@ pub fn texture(ui: &Ui, which: Art) -> Option<TextureHandle> {
     }
     let image = image::load_from_memory(bytes).ok()?.into_rgba8();
     let size = [image.width() as usize, image.height() as usize];
+    if matches!(which, Art::Mascot(..)) {
+        let outline: Vec<u8> = image.pixels().map(|p| p[3]).collect();
+        ui.data_mut(|d| d.insert_temp(outline_id(which), (size[0], Arc::<[u8]>::from(outline))));
+    }
     let image = egui::ColorImage::from_rgba_unmultiplied(size, &image);
     let mut options = crate::library::SHRUNK;
     if matches!(which, Art::Symbols(_)) {
@@ -104,6 +109,41 @@ pub fn texture(ui: &Ui, which: Art) -> Option<TextureHandle> {
     let made = ui.ctx().load_texture(format!("{which:?}"), image, options);
     ui.data_mut(|d| d.insert_temp(id, made.clone()));
     Some(made)
+}
+
+fn outline_id(which: Art) -> egui::Id {
+    egui::Id::new(("brand outline", which))
+}
+
+/// Whether the mascot is at a point of her picture, from 0 to 1.
+pub fn covers(ui: &Ui, which: Art, at: Vec2) -> bool {
+    let known = ui.data(|d| d.get_temp::<(usize, Arc<[u8]>)>(outline_id(which)));
+    let Some((wide, outline)) = known else { return false };
+    let (x, y) = (at.x * wide as f32, at.y * (outline.len() / wide) as f32);
+    let inside = x >= 0.0 && x < wide as f32 && y >= 0.0;
+    inside && outline.get(y as usize * wide + x as usize).is_some_and(|a| *a > 40)
+}
+
+/// The sound of a click on the mascot: two short round notes.
+pub fn chirp() -> rk_audio::Decoded {
+    const RATE: u32 = 44_100;
+    let note = |t: f32, pitch: f32, fade: f32| {
+        if t < 0.0 {
+            return 0.0;
+        }
+        let turn = std::f32::consts::TAU * pitch * t;
+        (turn.sin() + 0.25 * (2.0 * turn).sin()) * (t / 0.003).min(1.0) * (-t / fade).exp()
+    };
+    let samples = (0..RATE * 26 / 100).map(|n| {
+        let t = n as f32 / RATE as f32;
+        let end = ((0.26 - t) / 0.02).min(1.0);
+        0.55 * end * (note(t, 1174.7, 0.03) + note(t - 0.055, 1760.0, 0.045))
+    });
+    rk_audio::Decoded {
+        rate: RATE,
+        channels: 1,
+        samples: samples.collect(),
+    }
 }
 
 /// The height of a piece of art over its width.
@@ -136,8 +176,9 @@ pub fn shade(p: &egui::Painter, rect: Rect, alpha: u8, round: CornerRadius) {
     p.add(egui::epaint::RectShape::filled(rect, round, Color32::WHITE).with_texture(ramp.id(), uv));
 }
 
-/// The symbols at the top of a page, faint, and gone before its bottom.
-pub fn backdrop(ui: &Ui, page: Rect, mascot: Mascot) {
+/// The symbols at the top of a page, faint, and gone before its bottom,
+/// `off` their place.
+pub fn backdrop(ui: &Ui, page: Rect, mascot: Mascot, off: Vec2) {
     let Some(symbols) = texture(ui, Art::Symbols(mascot)) else {
         return;
     };
@@ -150,7 +191,7 @@ pub fn backdrop(ui: &Ui, page: Rect, mascot: Mascot) {
             let pos = page.lerp_inside(Vec2::new(x, down));
             mesh.vertices.push(egui::epaint::Vertex {
                 pos,
-                uv: ((pos - page.min) / symbols.size_vec2()).to_pos2(),
+                uv: ((pos - page.min - off) / symbols.size_vec2()).to_pos2(),
                 color: Color32::WHITE.gamma_multiply(0.2 * left),
             });
         }
@@ -193,6 +234,14 @@ pub fn art(ui: &Ui, k: &Look, rect: Rect, which: Art) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_chirp_is_short_and_not_too_loud() {
+        let sound = chirp();
+        assert!(sound.seconds() < 0.3);
+        assert!(sound.samples.iter().all(|s| s.abs() < 1.0));
+        assert!(sound.samples.last().unwrap().abs() < 0.01);
+    }
 
     #[test]
     fn the_next_pose_is_another_one() {

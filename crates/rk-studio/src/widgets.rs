@@ -204,6 +204,23 @@ pub fn eased_jump(ctx: &egui::Context, id: Id, value: f32) {
     ctx.data_mut(|d| d.insert_temp(id.with("eased"), (value, value, now)));
 }
 
+/// How far something has come in, from 0 to 1 over `seconds`. It starts
+/// over when it was not there the frame before.
+pub fn arrival(ctx: &egui::Context, id: Id, seconds: f32) -> f32 {
+    let (now, frame) = (ctx.input(|i| i.time), ctx.cumulative_frame_nr());
+    let known = ctx.data(|d| d.get_temp::<(f64, u64)>(id));
+    let since = known
+        .filter(|(_, last)| last + 1 >= frame)
+        .map_or(now, |(since, _)| since);
+    ctx.data_mut(|d| d.insert_temp(id, (since, frame)));
+    let time = crate::selector::secs(ctx, seconds);
+    let come = if time > 0.0 { (now - since) as f32 / time } else { 1.0 };
+    if come < 1.0 {
+        ctx.request_repaint();
+    }
+    come.min(1.0)
+}
+
 /// `eased` for a switch: 0 off, 1 on, in between while it changes.
 pub fn eased_on(ctx: &egui::Context, id: Id, on: bool, seconds: f32) -> f32 {
     eased(ctx, id, if on { 1.0 } else { 0.0 }, seconds)

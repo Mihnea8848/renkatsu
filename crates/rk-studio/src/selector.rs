@@ -205,6 +205,7 @@ pub enum Tab {
 /// tile to answer the pointer, and the two views to cross over, in seconds
 /// at egui's usual animation time.
 const APPEAR: f32 = 0.22;
+const LEAVE: f32 = 0.08;
 const ANSWER: f32 = 0.12;
 const CROSS: f32 = 0.18;
 
@@ -246,9 +247,17 @@ pub struct Selector {
     /// The selected entry, by index.
     pub selected: Option<usize>,
     pub search: String,
-    /// The mascot's pose, another one each time the home page opens.
+    /// The mascot's pose, another one each time the home page opens, and
+    /// the one after it.
     pub pose: u8,
+    pub next_pose: u8,
+    /// The pose a hop started in, and the seconds since.
+    pub hop: Option<(u8, f32)>,
     pub tab: Tab,
+    /// The page on the screen: the last one, until it has faded.
+    shown: Tab,
+    /// How far that one has faded, from 0 to 1.
+    leaving: f32,
     /// What went wrong with the last thing asked for.
     pub problem: Option<String>,
     /// The project an icon or a cover is being picked for.
@@ -264,6 +273,9 @@ pub struct Selector {
     age: f32,
     /// Seconds the window has been showing, for its fade.
     window_age: f32,
+    /// The home page has been there since the window opened, so its parts
+    /// come in one after another.
+    fresh: bool,
     /// The Koikatsu install characters are read from; `None` until the
     /// user chooses it.
     pub game: Option<PathBuf>,
@@ -286,8 +298,11 @@ pub struct Selector {
 
 impl Selector {
     pub fn new(settings: &Settings) -> Selector {
+        let pose = crate::brand::chance(crate::brand::POSES.into()) as u8;
         let mut selector = Selector {
-            pose: crate::brand::chance(crate::brand::POSES.into()) as u8,
+            pose,
+            next_pose: crate::brand::next_pose(pose),
+            hop: None,
             entries: Vec::new(),
             scenes: Vec::new(),
             sample: None,
@@ -297,6 +312,9 @@ impl Selector {
             selected: None,
             search: String::new(),
             tab: Tab::Home,
+            shown: Tab::Home,
+            leaving: 0.0,
+            fresh: true,
             problem: None,
             picture_for: None,
             thumbs: HashMap::new(),
@@ -355,12 +373,47 @@ impl Selector {
     pub(crate) fn show_tab(&mut self, tab: Tab) {
         if self.tab != tab {
             self.tab = tab;
-            self.age = 0.0;
             self.problem = None;
-            if tab == Tab::Home {
-                self.pose = crate::brand::next_pose(self.pose);
+        }
+    }
+
+    /// Fades the page on the screen out, then puts the chosen one there.
+    fn turn_page(&mut self, ctx: &egui::Context, dt: f32) {
+        let time = secs(ctx, LEAVE);
+        let step = if time > 0.0 { dt / time } else { 1.0 };
+        if self.tab == self.shown {
+            self.leaving = (self.leaving - step).max(0.0);
+        } else {
+            self.leaving += step;
+            if self.leaving >= 1.0 {
+                self.shown = self.tab;
+                self.leaving = 0.0;
+                self.age = 0.0;
+                self.fresh = false;
+                if self.tab == Tab::Home {
+                    self.new_pose();
+                }
             }
         }
+        if self.leaving > 0.0 {
+            ctx.request_repaint();
+        }
+    }
+
+    pub(crate) fn new_pose(&mut self) {
+        self.pose = self.next_pose;
+        self.next_pose = crate::brand::next_pose(self.pose);
+    }
+
+    /// How far a part of the home page has come in as the window opens,
+    /// `from` to `to` seconds after it did.
+    pub(crate) fn opening(&self, ctx: &egui::Context, from: f32, to: f32) -> f32 {
+        let (from, to) = (secs(ctx, from), secs(ctx, to));
+        if !self.fresh || to <= 0.0 || self.window_age >= to {
+            return 1.0;
+        }
+        ctx.request_repaint();
+        ease_out((self.window_age - from) / (to - from))
     }
 
     /// A picture from a PNG file. Pictures load one a frame, so there may
@@ -448,6 +501,8 @@ pub(crate) enum Act {
     OpenOther,
     /// Ask what a new project starts with.
     New,
+    /// The mascot was clicked.
+    Chirp,
     /// Pick a project in one file and open it.
     Import,
     /// Write a project to one file.
@@ -517,6 +572,13 @@ fn apply(act: Act, st: &mut State, ctx: &egui::Context) {
             st.packages.download(rk_packages::STARTER_CHARACTERS, ctx);
         }
         Act::New => st.modal = Some(Modal::Project(st.new_form())),
+        Act::Chirp => {
+            let params = rk_audio::PlayParams {
+                gain: 0.4,
+                ..rk_audio::PlayParams::new(rk_audio::Bus::Effects)
+            };
+            st.audio.play(crate::brand::chirp().into(), params);
+        }
         Act::Import => st.ask(Command::ImportProject, ctx),
         Act::Export(root, name) => st.pick_export(root, &name, ctx),
         Act::Sample(arrive) => {
@@ -571,6 +633,10 @@ pub fn page(ui: &mut Ui, k: &Look, st: &mut State) {
     let dt = ui.input(|i| i.stable_dt).min(1.0 / 30.0);
     sel.age += dt;
     sel.window_age += dt;
+    sel.turn_page(ui.ctx(), dt);
+    if let Some((_, age)) = &mut sel.hop {
+        *age += dt;
+    }
     sel.offer = st.packages.offer();
     if sel.entries.iter().all(|e| e.missing) {
         if let Some(template) = crate::templates::list().into_iter().next() {
@@ -889,9 +955,6 @@ fn window(
     let edge = full.left() + egui::lerp(SIDE..=SIDE_FOLDED, fold).round();
     let side = full.with_max_x(edge);
     let main = full.with_min_x(edge);
-    let head = Rect::from_min_size(main.min, Vec2::new(main.width(), HEAD));
-    let foot = Rect::from_min_max(Pos2::new(main.left(), main.bottom() - FOOT), main.max);
-    let body = Rect::from_min_max(head.left_bottom(), foot.right_top());
     ui.painter().rect_filled(main, 0.0, t.panel);
     // The window's content fades in when it shows.
     let shown = arrival(ui, sel.window_age);
@@ -908,15 +971,19 @@ fn window(
         act = shortcuts(ui);
     }
 
-    // The open part comes in with a fade and a slight rise.
-    let come = arrival(ui, sel.age);
+    // The page comes in with a fade and a slight rise.
+    let come = if sel.fresh { 1.0 } else { arrival(ui, sel.age) };
     let mut part = ui.new_child(UiBuilder::new().max_rect(main));
-    part.multiply_opacity(come);
-    let rise = Vec2::new(0.0, ((1.0 - come) * 10.0).round());
-    if sel.tab == Tab::Home {
+    part.set_clip_rect(main.intersect(ui.clip_rect()));
+    part.multiply_opacity(come * (1.0 - sel.leaving));
+    let main = main.translate(Vec2::new(0.0, ((1.0 - come) * 8.0).round()));
+    if sel.shown == Tab::Home {
         let more = crate::home::page(&mut part, k, main, full.width(), sel, now, mascot);
         return act.or(more);
     }
+    let head = Rect::from_min_size(main.min, Vec2::new(main.width(), HEAD));
+    let foot = Rect::from_min_max(Pos2::new(main.left(), main.bottom() - FOOT), main.max);
+    let body = Rect::from_min_max(head.left_bottom(), foot.right_top());
     hair_h(
         part.painter(),
         head.left(),
@@ -924,14 +991,14 @@ fn window(
         head.bottom() - 1.0,
         t.divider,
     );
-    if sel.tab != Tab::News {
+    if sel.shown != Tab::News {
         part.painter().rect_filled(foot, 0.0, t.header);
         hair_h(part.painter(), foot.left(), foot.right(), foot.top(), t.divider);
     }
     part.painter().text(
         Pos2::new(head.left() + 20.0, head.center().y),
         Align2::LEFT_CENTER,
-        match sel.tab {
+        match sel.shown {
             Tab::Home => "Home",
             Tab::Content => "Content",
             Tab::News => "News",
@@ -940,20 +1007,9 @@ fn window(
         k.bold(19.0),
         t.text_bright,
     );
-    let more = match sel.tab {
+    let more = match sel.shown {
         Tab::Home => None,
-        Tab::Recent => recent_part(
-            &mut part,
-            k,
-            sel,
-            settings.project_view,
-            now,
-            free,
-            head,
-            body,
-            foot,
-            rise,
-        ),
+        Tab::Recent => recent_part(&mut part, k, sel, settings.project_view, now, free, head, body, foot),
         Tab::Content => content_part(&mut part, k, sel, packages, free, body, foot),
         Tab::News => {
             let area = main.with_min_y(head.bottom());
@@ -1081,11 +1137,18 @@ fn side_column(ui: &mut Ui, k: &Look, sel: &Selector, side: Rect, fold: f32, mas
         (icon::CUBE, "Content", Tab::Content),
         (icon::NEWSPAPER, "News", Tab::News),
     ];
+    // The field of the open page glides from one entry to the next.
+    let ctx = ui.ctx().clone();
+    let open = tabs.iter().position(|(.., tab)| *tab == sel.tab).unwrap_or_default();
+    let y = widgets::eased(&ctx, ui.id().with("open page"), open as f32, FOLD);
+    let field = place(top + y * NAV, top + y * tall);
+    ui.painter().rect_filled(field, 4.0, Color32::from_gray(0x2d));
     let mut at = 0.0;
     for (sign, text, tab) in tabs {
         let on = sel.tab == tab;
+        let near = (1.0 - (at - y).abs()).max(0.0);
         let entry = Nav {
-            tint: on.then(|| crate::brand::colors(mascot).0),
+            tint: (near > 0.0).then(|| mix(Color32::from_gray(0xc4), crate::brand::colors(mascot).0, near)),
             ..Nav::new(sign, text, on)
         };
         if nav(ui, k, place(top + at * NAV, top + at * tall), fold, &entry).clicked() {
@@ -1146,7 +1209,11 @@ fn side_column(ui: &mut Ui, k: &Look, sel: &Selector, side: Rect, fold: f32, mas
     }
     let count = notices.len();
     for (n, notice) in notices.into_iter().enumerate() {
-        let rect = above((count - n) as f32 + 1.0);
+        let id = ui.id().with(("notice", notice.icon, notice.short));
+        let come = ease_out(widgets::arrival(&ctx, id, APPEAR));
+        let rect = above((count - n) as f32 + 1.0).translate(Vec2::new(0.0, 12.0 * (1.0 - come)));
+        let full = ui.opacity();
+        ui.multiply_opacity(come);
         let entry = Nav {
             filled: true,
             tint: Some(notice.color),
@@ -1155,9 +1222,10 @@ fn side_column(ui: &mut Ui, k: &Look, sel: &Selector, side: Rect, fold: f32, mas
             ..Nav::new(notice.icon, &notice.text, false)
         };
         let resp = nav(ui, k, rect, fold, &entry);
-        let open = (1.0 - 2.0 * fold).max(0.0);
+        let open = (1.0 - 4.0 * fold).max(0.0);
         match notice.fraction {
             Some(part) => {
+                let part = widgets::eased(&ctx, id, part, FOLD);
                 let left = rect.left() + 43.0;
                 let bar = Rect::from_min_max(
                     Pos2::new(left, rect.bottom() - 7.0),
@@ -1175,6 +1243,7 @@ fn side_column(ui: &mut Ui, k: &Look, sel: &Selector, side: Rect, fold: f32, mas
             }
             None => {}
         }
+        ui.set_opacity(full);
         if resp.clicked() {
             go = notice.go.or(go);
         }
@@ -1206,8 +1275,8 @@ fn nav(ui: &mut Ui, k: &Look, rect: Rect, fold: f32, entry: &Nav) -> egui::Respo
     let resp = ui.interact(rect, ui.id().with(("side", entry.icon, entry.short)), Sense::click());
     let (hover, on) = answer(ui, resp.id, resp.hovered(), entry.on);
     let p = ui.painter();
-    let field = mix(Color32::TRANSPARENT, Color32::from_gray(0x24), hover);
-    p.rect_filled(rect, 4.0, mix(field, Color32::from_gray(0x2d), on));
+    let field = mix(Color32::TRANSPARENT, Color32::from_gray(0x24), hover * (1.0 - on));
+    p.rect_filled(rect, 4.0, field);
     let color = mix(Color32::from_gray(0xc4), Color32::WHITE, on.max(0.6 * hover));
     let half = rect.height() / 2.0;
     let middle = rect.center();
@@ -1219,7 +1288,7 @@ fn nav(ui: &mut Ui, k: &Look, rect: Rect, fold: f32, entry: &Nav) -> egui::Respo
     let font = if entry.filled { k.filled(size) } else { k.icons(size) };
     p.text(at, Align2::CENTER_CENTER, entry.icon, font, entry.tint.unwrap_or(color));
 
-    let open = (1.0 - 2.0 * fold).max(0.0);
+    let open = (1.0 - 4.0 * fold).max(0.0);
     if open > 0.0 {
         let font = if entry.on {
             k.bold(13.0)
@@ -1280,7 +1349,7 @@ fn fold_row(ui: &mut Ui, k: &Look, rect: Rect, fold: f32) -> bool {
     let (hover, _) = answer(ui, resp.id, resp.hovered(), false);
     let field = mix(Color32::TRANSPARENT, Color32::from_gray(0x24), hover);
     ui.painter().rect_filled(hit, 4.0, field);
-    let open = (1.0 - 2.0 * fold).max(0.0);
+    let open = (1.0 - 4.0 * fold).max(0.0);
     let p = ui.painter();
     p.text(
         Pos2::new(rect.left() + 12.0, rect.center().y),
@@ -1432,7 +1501,6 @@ fn recent_part(
     head: Rect,
     body: Rect,
     foot: Rect,
-    rise: Vec2,
 ) -> Option<Act> {
     let t = &k.t;
     let mut act = view_toggle(ui, k, head.right() - 20.0, head.center().y, view).map(Act::View);
@@ -1466,18 +1534,13 @@ fn recent_part(
         if opacity <= 0.0 {
             continue;
         }
-        let mut layer = ui.new_child(
-            UiBuilder::new()
-                .max_rect(area.translate(rise))
-                .id_salt(("view", is_list)),
-        );
+        let mut layer = ui.new_child(UiBuilder::new().max_rect(area).id_salt(("view", is_list)));
         layer.set_clip_rect(body.intersect(ui.clip_rect()));
         layer.multiply_opacity(opacity);
-        let rect = area.translate(rise);
         let more = if is_list {
-            rows(&mut layer, k, sel, &shown, now, rect)
+            rows(&mut layer, k, sel, &shown, now, area)
         } else {
-            tiles(&mut layer, k, sel, &shown, now, rect, columns)
+            tiles(&mut layer, k, sel, &shown, now, area, columns)
         };
         // Only the view that is coming in is acted on.
         if (opacity >= 0.5) && more.is_some() {

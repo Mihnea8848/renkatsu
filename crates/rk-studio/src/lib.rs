@@ -162,6 +162,10 @@ struct Cli {
     /// Save a picture of the window here after a few frames, then quit.
     #[arg(long)]
     screenshot: Option<PathBuf>,
+    /// Save this many pictures instead, one a frame from the first and
+    /// sixty a second, with all that moves moving: OUT.0000.png and on.
+    #[arg(long, requires = "screenshot")]
+    film: Option<u32>,
     /// Window size, as WIDTHxHEIGHT. The editor's is 1600x900 unless this
     /// says otherwise.
     #[arg(long)]
@@ -583,6 +587,8 @@ struct Studio {
     /// The selected character's clip is to be baked once she is built.
     bake_pending: bool,
     screenshot: Option<PathBuf>,
+    /// Pictures of `--film` still to take, and the ones taken.
+    film: (u32, u32),
     /// The game `--game-shots` plays.
     game_run: Option<game::Run>,
     /// A story run by `--story`.
@@ -789,7 +795,7 @@ impl Studio {
         cc.egui_ctx.all_styles_mut(|s| {
             look.t.apply(s, look.d.text);
             // A picture must not catch a menu halfway through fading in.
-            if cli.screenshot.is_some() {
+            if cli.screenshot.is_some() && cli.film.is_none() {
                 s.animation_time = 0.0;
             }
         });
@@ -1258,6 +1264,7 @@ impl Studio {
             bottom,
             bake_pending,
             screenshot: cli.screenshot.clone(),
+            film: (cli.film.unwrap_or(1), 0),
             game_run: match &cli.game_shots {
                 Some(dir) => {
                     let clicks = cli.click.iter().map(|c| (c.at, c.right)).collect();
@@ -1396,6 +1403,10 @@ impl eframe::App for Studio {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         if self.screenshot.is_some() {
             self.scripted_pointer(raw_input);
+            // A film has sixty pictures a second however long each takes.
+            if self.film.0 > 1 {
+                raw_input.time = Some(f64::from(self.frames) / 60.0);
+            }
         }
         if let Some(run) = self.game_run.as_mut() {
             run.input(raw_input);
@@ -1688,8 +1699,10 @@ impl eframe::App for Studio {
         }
         // A voice moves the mouth and goes on through its play list.
         let speaking = self.state.voices.busy(&self.state.audio);
-        // While the game has a window of its own, the graphics card is its.
-        if self.state.settings.frame_rate.continuous() && self.state.popup.is_none()
+        // While the game has a window of its own, the graphics card is its,
+        // and the project selector draws only what moves.
+        let editing = self.state.popup.is_none() && self.state.selector.is_none();
+        if self.state.settings.frame_rate.continuous() && editing
             || speaking
             || self.state.live.as_ref().is_some_and(live::Live::settling)
         {
@@ -1715,7 +1728,11 @@ impl eframe::App for Studio {
             }
         }
         if let Some(path) = self.screenshot.clone() {
-            if self.frames == 5 + (self.clicks.len() as u32 + 1) * CLICK_FRAMES + self.keys.len() as u32 {
+            let first = match self.film.0 {
+                1 => 5 + (self.clicks.len() as u32 + 1) * CLICK_FRAMES + self.keys.len() as u32,
+                _ => 1,
+            };
+            if (first..first + self.film.0).contains(&self.frames) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
             }
             let shot = ctx.input(|i| {
@@ -1725,10 +1742,17 @@ impl eframe::App for Studio {
                 })
             });
             if let Some(image) = shot {
+                let path = match self.film.0 {
+                    1 => path,
+                    _ => path.with_extension(format!("{:04}.png", self.film.1)),
+                };
                 if let Err(e) = save_png(&path, &image) {
                     eprintln!("could not save {}: {e:#}", path.display());
                 }
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.film.1 += 1;
+                if self.film.1 >= self.film.0 {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             }
             ctx.request_repaint();
         }

@@ -25,27 +25,9 @@ const COME: f32 = 0.45;
 const QUIET: Color32 = Color32::from_rgb(0x98, 0x98, 0x98);
 const LABEL: Color32 = Color32::from_rgb(0xc4, 0xc4, 0xc4);
 
-/// How far the window has come in, from 0 to 1. It starts over when the
-/// window was not there the frame before.
-fn arrival(ctx: &egui::Context) -> f32 {
-    let id = egui::Id::new("new project arrival");
-    let (now, frame) = (ctx.input(|i| i.time), ctx.cumulative_frame_nr());
-    let known = ctx.data(|d| d.get_temp::<(f64, u64)>(id));
-    let since = known
-        .filter(|(_, last)| last + 1 >= frame)
-        .map_or(now, |(since, _)| since);
-    ctx.data_mut(|d| d.insert_temp(id, (since, frame)));
-    let time = secs(ctx, COME);
-    let come = if time > 0.0 { (now - since) as f32 / time } else { 1.0 };
-    if come < 1.0 {
-        ctx.request_repaint();
-    }
-    come.min(1.0)
-}
-
 /// Draws the window. `free` is false while a system dialog is open.
 pub(crate) fn show(ctx: &egui::Context, k: &Look, form: &mut ProjectForm, free: bool) -> Choice {
-    let come = arrival(ctx);
+    let come = widgets::arrival(ctx, egui::Id::new("new project arrival"), COME);
     let box_come = ease_out(come / 0.7);
     let window = ctx.content_rect();
     let size = Vec2::new(

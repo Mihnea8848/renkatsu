@@ -12,6 +12,8 @@ Every scene has a picture now. One that was never saved with one gets it as soon
 
 The window can be resized and maximized now, and what it shows grows with it. The column at the side folds to symbols, by itself in a small window, and tells when an update is ready or the Koikatsu folder is gone. The news have a page of their own, with every post in a list beside the one that is open. Katsumi or Renka greets you on the home page, in another pose each time; Preferences, General chooses which, or leaves it to chance.
 
+Everything on it moves gently: the logo, the boxes and the mascot come in one after another, pages fade into each other, rows make room as the window is resized, and a click on the mascot makes her hop into another pose. While nothing moves the window draws nothing, so it costs no power to leave it open.
+
 Content is a page there as well: the packages in one table, to download, update, check or remove, and the Koikatsu folder under them.
 
 ### Create a New Project
