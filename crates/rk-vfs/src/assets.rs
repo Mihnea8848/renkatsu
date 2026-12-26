@@ -7,13 +7,13 @@
 use crate::index::{norm, BundleLoc, Index};
 use anyhow::{anyhow, Context, Result};
 use parking_lot::Mutex;
-use rk_unityfs::objects::{AudioClip, Texture2D};
+use rk_unityfs::objects::{AudioClip, Mesh, Texture2D};
 use rk_unityfs::objects::{ShaderPass, ShaderProp};
 use rk_unityfs::{class, Bundle, ObjectInfo, PPtr, SerializedFile, UObject, UValue};
-use std::collections::HashMap;
+use std::any::Any;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 
 pub struct AssetFile {
     pub cab: String,
@@ -33,8 +33,36 @@ pub struct LoadedBundle {
     pub files: Vec<Arc<AssetFile>>,
     /// Lowercase asset name (file stem of the container path) to objects.
     names: HashMap<String, Vec<(usize, i64)>>,
-    /// The memory it takes, in bytes.
-    size: usize,
+    /// The text assets by their own lowercase name, worked out when one is
+    /// first asked for.
+    texts: OnceLock<HashMap<String, Vec<(usize, i64)>>>,
+}
+
+impl LoadedBundle {
+    /// The text assets of a name, in the order the bundle has them.
+    pub fn texts(&self, name: &str) -> Vec<String> {
+        let texts = self.texts.get_or_init(|| {
+            let mut out: HashMap<String, Vec<(usize, i64)>> = HashMap::new();
+            for (at, f) in self.files.iter().enumerate() {
+                for info in f.sf.objects_of(class::TEXT_ASSET) {
+                    if let Some(name) = f.sf.name(info) {
+                        out.entry(name.to_ascii_lowercase())
+                            .or_default()
+                            .push((at, info.path_id));
+                    }
+                }
+            }
+            out
+        });
+        let found = texts.get(&name.to_ascii_lowercase()).into_iter().flatten();
+        found
+            .filter_map(|&(at, id)| {
+                let sf = &self.files[at].sf;
+                let text: UObject = sf.read(sf.object(id)?).ok()?;
+                text.str("m_Script").map(str::to_owned)
+            })
+            .collect()
+    }
 }
 
 /// A decoded-on-demand object inside a loaded file.
@@ -63,71 +91,76 @@ impl ObjRef {
 /// Virtual path plus the mod it comes from (`None` for the game).
 type BundleKey = (String, Option<u32>);
 
-/// How much of the bundles stays open for the next one who asks, in bytes.
-const KEPT: usize = 1 << 30;
+/// How much of the bundles nobody uses any more stays in memory, for the
+/// next character that wants them.
+const IDLE: usize = 512 << 20;
 
-/// Whoever opens the bundle holds the lock, so that two threads who want
-/// the same one open it once.
-type Slot = Arc<Mutex<Option<Arc<LoadedBundle>>>>;
-
-struct Entry {
-    slot: Slot,
-    id: usize,
-    /// When it was last asked for, counted in requests.
-    used: u64,
-}
-
-/// Every bundle asked for so far. A closed one keeps its entry.
+/// The bundles that are open, with their bytes in memory and when each was
+/// last asked for.
 #[derive(Default)]
-struct Opened {
-    bundles: HashMap<BundleKey, Entry>,
-    clock: u64,
+struct Loaded {
+    bundles: HashMap<BundleKey, (Arc<LoadedBundle>, usize, u64)>,
+    asked: u64,
+    /// Every bundle opened so far, the closed ones too: its number, and what
+    /// whoever opens it holds, so that two threads open it once.
+    known: HashMap<BundleKey, (usize, Arc<Mutex<()>>)>,
 }
 
-impl Opened {
-    fn slot(&mut self, key: BundleKey) -> (Slot, usize) {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        self.clock += 1;
-        let entry = self.bundles.entry(key).or_insert_with(|| Entry {
-            slot: Slot::default(),
-            id: NEXT.fetch_add(1, Ordering::Relaxed),
-            used: 0,
-        });
-        entry.used = self.clock;
-        (entry.slot.clone(), entry.id)
+impl Loaded {
+    fn get(&mut self, key: &BundleKey) -> Option<Arc<LoadedBundle>> {
+        self.asked += 1;
+        let (bundle, _, last) = self.bundles.get_mut(key)?;
+        *last = self.asked;
+        Some(bundle.clone())
     }
 
-    fn close_all(&self) {
-        for entry in self.bundles.values() {
-            *entry.slot.lock() = None;
-        }
+    fn number(&mut self, key: &BundleKey) -> (usize, Arc<Mutex<()>>) {
+        let next = self.known.len();
+        self.known
+            .entry(key.clone())
+            .or_insert_with(|| (next, Default::default()))
+            .clone()
     }
 
-    /// Closes those not asked for the longest, down to `kept` bytes, but
-    /// never the last one.
-    fn close(&self, kept: usize) {
-        let mut open: Vec<_> = self
+    fn insert(&mut self, key: BundleKey, bundle: Arc<LoadedBundle>) {
+        let packed = bundle.files.first().map_or(0, |f| f.container.held());
+        let held = packed + bundle.files.iter().map(|f| f.sf.held()).sum::<usize>();
+        self.asked += 1;
+        self.bundles.insert(key, (bundle, held, self.asked));
+    }
+
+    /// Lets go of the bundles asked for longest ago until those that are
+    /// idle hold no more than `keep` bytes, and returns them.
+    fn trim(&mut self, keep: usize, idle: impl Fn(&Arc<LoadedBundle>) -> bool) -> Vec<Arc<LoadedBundle>> {
+        let mut resting: Vec<(u64, usize, BundleKey)> = self
             .bundles
-            .values()
-            .filter_map(|e| Some((e.used, e.slot.try_lock().filter(|b| b.is_some())?)))
+            .iter()
+            .filter(|(_, (bundle, held, _))| *held > 0 && idle(bundle))
+            .map(|(key, (_, held, last))| (*last, *held, key.clone()))
             .collect();
-        open.sort_unstable_by_key(|(used, _)| std::cmp::Reverse(*used));
-        let mut sum = 0;
-        for (i, (_, bundle)) in open.iter_mut().enumerate() {
-            sum += bundle.as_ref().map_or(0, |b| b.size);
-            if i > 0 && sum > kept {
-                **bundle = None;
+        resting.sort_unstable();
+        let mut held: usize = resting.iter().map(|(_, held, _)| held).sum();
+        let mut gone = Vec::new();
+        for (_, size, key) in resting {
+            if held <= keep {
+                break;
             }
+            held -= size;
+            gone.extend(self.bundles.remove(&key).map(|(bundle, ..)| bundle));
         }
+        gone
     }
 }
 
 pub struct Assets {
     pub index: Arc<Index>,
-    loaded: Mutex<Opened>,
+    loaded: Mutex<Loaded>,
+    by_cab: Mutex<HashMap<String, Arc<AssetFile>>>,
     /// Where each file opened so far is, by its lowercase CAB name. The
     /// index only has those of the game.
-    by_cab: Mutex<HashMap<String, (String, BundleLoc)>>,
+    places: Mutex<HashMap<String, (String, BundleLoc)>>,
+    /// What characters made of an object and still use, for the others.
+    shared: Mutex<HashMap<(usize, i64), Weak<dyn Any + Send + Sync>>>,
     /// MaterialEditor shaders looked up so far, by name.
     me_shaders: Mutex<HashMap<String, Option<MeShaderInfo>>>,
     /// Shaders in MaterialEditor's own embedded bundles, read once.
@@ -243,6 +276,8 @@ impl Assets {
             index,
             loaded: Default::default(),
             by_cab: Default::default(),
+            places: Default::default(),
+            shared: Default::default(),
             me_shaders: Default::default(),
             me_builtin: Default::default(),
             uncensors: Default::default(),
@@ -250,25 +285,15 @@ impl Assets {
     }
 
     fn open(&self, vpath: &str, loc: &BundleLoc) -> Result<Arc<LoadedBundle>> {
-        let (slot, id) = self.loaded.lock().slot((vpath.to_string(), loc.mod_idx));
-        let mut open = slot.lock();
-        if let Some(bundle) = &*open {
-            return Ok(bundle.clone());
+        let key = (vpath.to_string(), loc.mod_idx);
+        if let Some(b) = self.loaded.lock().get(&key) {
+            return Ok(b);
         }
-        let bundle = self.read(vpath, loc, id)?;
-        *open = Some(bundle.clone());
-        drop(open);
-        self.loaded.lock().close(KEPT);
-        let mut cabs = self.by_cab.lock();
-        for f in &bundle.files {
-            cabs.entry(f.cab.clone())
-                .or_insert_with(|| (vpath.to_string(), loc.clone()));
+        let (id, opening) = self.loaded.lock().number(&key);
+        let _opening = opening.lock();
+        if let Some(b) = self.loaded.lock().get(&key) {
+            return Ok(b);
         }
-        Ok(bundle)
-    }
-
-    fn read(&self, vpath: &str, loc: &BundleLoc, id: usize) -> Result<Arc<LoadedBundle>> {
-        let mut size = 0;
         let bundle = match loc.mod_idx {
             None => {
                 let root = self
@@ -284,15 +309,13 @@ impl Assets {
                 let mut entry = zip.by_name(&loc.path)?;
                 let mut bytes = Vec::with_capacity(entry.size() as usize);
                 entry.read_to_end(&mut bytes)?;
-                size += bytes.len();
                 Bundle::from_bytes(bytes)?
             }
         };
         let bundle = Arc::new(bundle);
         let mut files = Vec::new();
         for n in bundle.nodes.iter().filter(|n| n.is_serialized()) {
-            let sf = SerializedFile::parse(bundle.read_node(n)?)?;
-            size += n.size as usize;
+            let sf = SerializedFile::open(&bundle, n)?;
             files.push(Arc::new(AssetFile {
                 cab: n.path.to_lowercase(),
                 vpath: vpath.to_string(),
@@ -319,18 +342,49 @@ impl Assets {
                 }
             }
         }
-        Ok(Arc::new(LoadedBundle {
+        let lb = Arc::new(LoadedBundle {
             vpath: vpath.to_string(),
             mod_idx: loc.mod_idx,
             files,
             names,
-            size,
-        }))
+            texts: OnceLock::new(),
+        });
+        let mut places = self.places.lock();
+        for f in &lb.files {
+            places
+                .entry(f.cab.clone())
+                .or_insert_with(|| (vpath.to_string(), loc.clone()));
+        }
+        drop(places);
+        let mut cabs = self.by_cab.lock();
+        for f in &lb.files {
+            cabs.entry(f.cab.clone()).or_insert_with(|| f.clone());
+        }
+        let mut loaded = self.loaded.lock();
+        loaded.insert(key, lb.clone());
+        // Characters that still use something of a file find it there.
+        let used: HashSet<usize> = {
+            let shared = self.shared.lock();
+            let alive = shared.iter().filter(|(_, made)| made.strong_count() > 0);
+            alive.map(|((file, _), _)| *file).collect()
+        };
+        // Held here and in `by_cab` alone.
+        let idle = |b: &Arc<LoadedBundle>| {
+            let free = |f: &Arc<AssetFile>| Arc::strong_count(f) <= 2 && !used.contains(&f.id);
+            Arc::strong_count(b) == 1 && b.files.iter().all(free)
+        };
+        let gone = loaded.trim(IDLE, idle);
+        if !gone.is_empty() {
+            cabs.retain(|_, f| !gone.iter().any(|b| b.files.iter().any(|g| Arc::ptr_eq(f, g))));
+        }
+        Ok(lb)
     }
 
-    /// Closes every bundle.
+    /// Drops every loaded bundle. Zipmod bundles are held in memory, so
+    /// long runs over many characters call this between them.
     pub fn clear(&self) {
-        self.loaded.lock().close_all();
+        self.loaded.lock().bundles.clear();
+        self.by_cab.lock().clear();
     }
 
     /// All sources of a virtual bundle path, zipmods first. A bundle that
@@ -399,15 +453,55 @@ impl Assets {
             let ext = from.sf.externals.get(p.file_id as usize - 1)?;
             let cab = ext.file_name().to_lowercase();
             let known = self.by_cab.lock().get(&cab).cloned();
-            let bundles = match known {
-                Some((vpath, loc)) => vec![self.open(&vpath, &loc).ok()?],
-                None => self.bundles(self.index.cabs.get(&cab)?),
-            };
-            let mut files = bundles.iter().flat_map(|b| &b.files);
-            files.find(|f| f.cab == cab)?.clone()
+            match known {
+                Some(f) => f,
+                None => {
+                    let place = self.places.lock().get(&cab).cloned();
+                    let opened = match place {
+                        Some((vpath, loc)) => vec![self.open(&vpath, &loc).ok()?],
+                        None => self.bundles(self.index.cabs.get(&cab)?),
+                    };
+                    let found = self.by_cab.lock().get(&cab).cloned();
+                    found.or_else(|| opened.iter().flat_map(|b| &b.files).find(|f| f.cab == cab).cloned())?
+                }
+            }
         };
         let info = *file.sf.object(p.path_id)?;
         Some(ObjRef { file, info })
+    }
+
+    /// Reads a mesh, its vertices from the file beside it where they lie
+    /// there.
+    pub fn mesh(&self, obj: &ObjRef) -> Result<Mesh> {
+        let mesh = obj.read()?;
+        let Some(s) = Mesh::stream(&mesh) else {
+            return Ok(Mesh::read(&mesh)?);
+        };
+        let container = &obj.file.container;
+        let node = container
+            .node(s.file_name())
+            .ok_or_else(|| anyhow!("mesh stream {} not in bundle", s.path))?;
+        let vertices = container.read_range(node.offset + s.offset, s.size)?;
+        Ok(Mesh::read_streamed(&mesh, Some(&vertices))?)
+    }
+
+    /// What `make` makes of an object, made once for everyone who uses it at
+    /// the same time.
+    pub fn shared<T: Any + Send + Sync>(&self, obj: &ObjRef, make: impl FnOnce() -> Result<T>) -> Result<Arc<T>> {
+        let find =
+            |shared: &HashMap<_, Weak<dyn Any + Send + Sync>>| shared.get(&obj.key())?.upgrade()?.downcast().ok();
+        if let Some(found) = find(&self.shared.lock()) {
+            return Ok(found);
+        }
+        let made = Arc::new(make()?);
+        let mut shared = self.shared.lock();
+        if let Some(found) = find(&shared) {
+            return Ok(found);
+        }
+        shared.retain(|_, made| made.strong_count() > 0);
+        let any: Arc<dyn Any + Send + Sync> = made.clone();
+        shared.insert(obj.key(), Arc::downgrade(&any));
+        Ok(made)
     }
 
     /// Reads a Texture2D and its pixel data as stored, every mip level
@@ -508,19 +602,8 @@ impl Assets {
 
     /// Reads a Texture2D and decodes it to RGBA8 (rows bottom-up).
     pub fn texture(&self, obj: &ObjRef) -> Result<(Texture2D, Vec<u8>)> {
-        let tex = Texture2D::read(&obj.read()?)?;
-        let pixels = match &tex.stream {
-            None => tex.decode_rgba8(&tex.data)?,
-            Some(s) => {
-                let node = obj
-                    .file
-                    .container
-                    .node(s.file_name())
-                    .ok_or_else(|| anyhow!("texture {}: stream {} not in bundle", tex.name, s.path))?;
-                let raw = obj.file.container.read_range(node.offset + s.offset, s.size)?;
-                tex.decode_rgba8(&raw)?
-            }
-        };
+        let (tex, raw) = self.texture_raw(obj)?;
+        let pixels = tex.decode_rgba8(&raw)?;
         Ok((tex, pixels))
     }
 
@@ -744,6 +827,19 @@ impl Game {
         }
     }
 
+    /// The same with mod archives behind the bundles (see
+    /// `Index::add_archives`).
+    pub fn of_bundles_and_mods(bundles: &[(String, std::path::PathBuf)], mods: &[std::path::PathBuf]) -> Self {
+        let mut index = Index::of_bundles(bundles);
+        index.add_archives(mods);
+        let index = Arc::new(index);
+        let items = crate::items::ItemDb::build(&index);
+        Self {
+            assets: Assets::new(index),
+            items,
+        }
+    }
+
     /// Opens the game, the packages and the folders of mods that
     /// `sources` names.
     pub fn open_sources(sources: &crate::index::Sources) -> Result<Self> {
@@ -758,58 +854,40 @@ impl Game {
 
 #[cfg(test)]
 mod tests {
-    use super::{source_rank, LoadedBundle, Opened};
-    use std::sync::Arc;
+    use super::*;
 
-    /// Opens a bundle of `size` bytes, or asks for it again.
-    fn ask(opened: &mut Opened, name: &str, size: usize) -> usize {
-        let (slot, id) = opened.slot((name.to_string(), None));
-        slot.lock().get_or_insert_with(|| {
-            Arc::new(LoadedBundle {
-                vpath: name.to_string(),
+    #[test]
+    fn idle_bundles_go_oldest_first_and_used_ones_stay() {
+        let mut loaded = Loaded::default();
+        for (name, held) in [("a", 40), ("b", 30), ("c", 20), ("used", 500), ("on disk", 0)] {
+            let bundle = LoadedBundle {
+                vpath: name.to_owned(),
                 mod_idx: None,
                 files: Vec::new(),
-                names: Default::default(),
-                size,
-            })
-        });
-        id
-    }
-
-    fn open(opened: &Opened) -> Vec<&str> {
-        let entries = opened.bundles.iter().filter(|(_, e)| e.slot.lock().is_some());
-        let mut out: Vec<_> = entries.map(|((name, _), _)| name.as_str()).collect();
-        out.sort();
-        out
-    }
-
-    #[test]
-    fn bundles_not_asked_for_the_longest_are_closed() {
-        let mut opened = Opened::default();
-        ask(&mut opened, "a", 40);
-        let b = ask(&mut opened, "b", 40);
-        opened.close(100);
-        assert_eq!(open(&opened), ["a", "b"]);
-        ask(&mut opened, "a", 40);
-        ask(&mut opened, "c", 40);
-        opened.close(100);
-        assert_eq!(open(&opened), ["a", "c"]);
-        // Larger than all that is kept, and still in use.
-        ask(&mut opened, "d", 500);
-        opened.close(100);
-        assert_eq!(open(&opened), ["d"]);
-        assert_eq!(ask(&mut opened, "b", 40), b);
+                names: HashMap::new(),
+                texts: OnceLock::new(),
+            };
+            loaded.asked += 1;
+            let last = loaded.asked;
+            let entry = (Arc::new(bundle), held, last);
+            loaded.bundles.insert((name.to_owned(), None), entry);
+        }
+        // Asked for again, so the last to go.
+        assert!(loaded.get(&("a".to_owned(), None)).is_some());
+        let gone = loaded.trim(60, |b| b.vpath != "used");
+        assert_eq!(gone.iter().map(|b| b.vpath.as_str()).collect::<Vec<_>>(), ["b"]);
+        assert!(loaded.trim(60, |b| b.vpath != "used").is_empty());
+        assert_eq!(loaded.bundles.len(), 4);
     }
 
     #[test]
-    fn a_bundle_being_opened_is_left_alone() {
-        let mut opened = Opened::default();
-        ask(&mut opened, "a", 40);
-        let (slot, _) = opened.slot(("a".to_string(), None));
-        let opening = slot.lock();
-        ask(&mut opened, "b", 500);
-        opened.close(100);
-        assert!(opening.is_some());
+    fn a_bundle_has_the_same_number_when_it_is_opened_again() {
+        let mut loaded = Loaded::default();
+        let key = |name: &str| (name.to_owned(), None);
+        let a = loaded.number(&key("a")).0;
+        assert_ne!(loaded.number(&key("b")).0, a);
+        loaded.bundles.clear();
+        assert_eq!(loaded.number(&key("a")).0, a);
     }
 
     #[test]

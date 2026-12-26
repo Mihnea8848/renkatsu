@@ -31,7 +31,7 @@ const POSES_VERSION: &str = "1.1.0";
 /// The version of Starter Content: Maps this build makes.
 const MAPS_VERSION: &str = "1.0.0";
 /// The release the packages are uploaded to, apart from the app's own.
-const RELEASE: &str = "https://github.com/Mihnea8848/renkatsu/releases/download/starter-content-1";
+pub(crate) const RELEASE: &str = "https://github.com/Mihnea8848/renkatsu/releases/download/starter-content-1";
 /// The release the built-in content is uploaded to, which the release
 /// workflow fetches it from to put it into the app's downloads.
 const BUILTIN_RELEASE: &str = "https://github.com/Mihnea8848/renkatsu/releases/download/koikatsu-content-1";
@@ -59,7 +59,7 @@ pub fn is_list_name(name: &str) -> bool {
         || name.strip_prefix("studio").is_some_and(numbered)
 }
 
-fn norm(path: &str) -> String {
+pub(crate) fn norm(path: &str) -> String {
     path.replace('\\', "/").trim_start_matches('/').to_lowercase()
 }
 
@@ -152,7 +152,7 @@ pub fn select(lists: &[BundleList], want: &dyn Fn(&str) -> bool) -> Selection {
 }
 
 /// Reads one of the game's bundle lists.
-fn read_list(path: &Path) -> Result<BundleList> {
+pub(crate) fn read_list(path: &Path) -> Result<BundleList> {
     let bundle = Bundle::open(path)?;
     let mut list = BundleList {
         name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
@@ -220,15 +220,15 @@ fn read_lists(abdata: &Path) -> Result<Vec<BundleList>> {
 }
 
 /// A card found in one of the game's bundles.
-struct FoundCard {
+pub(crate) struct FoundCard {
     /// The name of the asset that holds it.
-    asset: String,
-    female: bool,
-    bytes: Vec<u8>,
+    pub asset: String,
+    pub female: bool,
+    pub bytes: Vec<u8>,
 }
 
 /// The cards a bundle holds as text assets: the ones that read as cards.
-fn cards_in(path: &Path) -> Result<Vec<FoundCard>> {
+pub(crate) fn cards_in(path: &Path) -> Result<Vec<FoundCard>> {
     let bundle = Bundle::open(path)?;
     let mut cards = Vec::new();
     for node in bundle.nodes.iter().filter(|n| n.is_serialized()) {
@@ -238,10 +238,16 @@ fn cards_in(path: &Path) -> Result<Vec<FoundCard>> {
             let (Some(name), Some(bytes)) = (value.str("m_Name"), value.bytes("m_Script")) else {
                 continue;
             };
-            if let Ok(card) = rk_card::Card::parse(bytes) {
+            let sex = match rk_card::Card::parse(bytes) {
+                Ok(card) => Some(card.sex()),
+                Err(_) => rk_card::aicomi::AicomiCard::parse(bytes)
+                    .ok()
+                    .map(|c| i64::from(c.sex())),
+            };
+            if let Some(sex) = sex {
                 cards.push(FoundCard {
                     asset: name.to_owned(),
-                    female: card.sex() != 0,
+                    female: sex != 0,
                     bytes: bytes.to_vec(),
                 });
             }
@@ -253,7 +259,7 @@ fn cards_in(path: &Path) -> Result<Vec<FoundCard>> {
 
 /// A file name people can read for a card, from the bundle and the asset
 /// it came from: `Default female.png`, `Story c-8.png`, `Extra tia a.png`.
-fn card_file(bundle: &str, asset: &str) -> String {
+pub(crate) fn card_file(bundle: &str, asset: &str) -> String {
     let group = match bundle {
         b if b.starts_with("action/fixchara/") => "Story ",
         b if b.starts_with("action/mobchara/") => "Extra ",
@@ -277,7 +283,7 @@ fn card_file(bundle: &str, asset: &str) -> String {
 }
 
 /// Loose files under `abdata`, by their lower case path.
-fn on_disk(abdata: &Path) -> BTreeMap<String, PathBuf> {
+pub(crate) fn on_disk(abdata: &Path) -> BTreeMap<String, PathBuf> {
     let mut files = Vec::new();
     rk_core::walk_files(abdata, "unity3d", &mut files);
     files
@@ -395,8 +401,8 @@ pub fn starter_maps(out: &Path, list_only: bool, part_size: Option<u64>, jobs: u
     )
 }
 
-const STARTER_KIND: &str = "starter-content";
-const PACKAGES_LIST: &str = "crates/rk-packages/packages.toml";
+pub(crate) const STARTER_KIND: &str = "starter-content";
+pub(crate) const PACKAGES_LIST: &str = "crates/rk-packages/packages.toml";
 
 /// Builds the Koikatsu content built into Renkatsu from the configured
 /// install into `out`, or only says what it would hold: the game's own

@@ -1,4 +1,8 @@
-# Renkatsu
+<h1 align="center">
+  <img src="docs/images/logo.svg" alt="Renkatsu" width="640">
+</h1>
+
+<div align="center">
 
 [![Latest release](https://img.shields.io/github/v/release/Mihnea8848/renkatsu?label=latest)](https://github.com/Mihnea8848/renkatsu/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Mihnea8848/renkatsu/total)](https://github.com/Mihnea8848/renkatsu/releases)
@@ -7,6 +11,8 @@
 [![License: PolyForm Shield 1.0](https://img.shields.io/badge/license-PolyForm%20Shield%201.0-555)](#license)
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/mihnea8848)
+
+</div>
 
 Renkatsu Studio is a scene editor for Koikatsu characters. Bring in your
 cards, dress and animate them, put them in CharaStudio's maps, light the
@@ -250,11 +256,13 @@ Download Renkatsu from the
 [releases page](https://github.com/Mihnea8848/renkatsu/releases):
 
 - Windows: `Renkatsu-<version>-windows-x64-setup.exe` installs Renkatsu
-  Studio with a Start menu entry. A portable `.zip` is there too
+  Studio for your user, with a Start menu entry and an optional desktop
+  icon. The list of installed apps removes it. A portable `.zip` is there
+  too
 - Linux: `Renkatsu-<version>-linux-x86_64-installer` installs Renkatsu
   Studio for your user (run it after `chmod +x`, or open it from the file
   manager), with an application menu entry and an optional desktop
-  shortcut. `uninstall.sh` in `~/.local/share/renkatsu/app` removes it. The
+  icon. `uninstall.sh` in `~/.local/share/renkatsu/app` removes it. The
   portable `.tar.gz` holds the same programs with an `install.sh`
 
 Both include `renkatsu-player`, which plays a project's game, the `rk`
@@ -263,9 +271,10 @@ AiComi, packed: each download is about 1.3 GB,
 and the content takes about 2.3 GB once unpacked. The installers unpack
 it; a portable copy does at its first start. Updates download only the
 programs, and the content only when it changes. Both installers can
-download Starter Content: Characters & Clothing, the game's default
-characters as cards, on the way. Renkatsu Studio also offers it in the
-project selector and in Window, Packages.
+download Starter Content on the way: characters, animations and maps.
+Renkatsu Studio also offers it in the project selector and in Window,
+Packages. With `--silent` the installers run without a window, and
+`--folder DIR` and `--starter ID` choose the folder and what to download.
 
 To build from source instead:
 
@@ -437,7 +446,7 @@ The code is split into crates, each with one job:
 | `rk-core` | Shared configuration |
 | `rk-cli` | Command line tools |
 | `rk-studio` | Renkatsu Studio, the editor |
-| `rk-installer` | The Linux installer |
+| `rk-installer` | The installer for Linux and Windows |
 
 ## Contributing
 

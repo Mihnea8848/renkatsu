@@ -152,6 +152,7 @@ mod tests {
             intensity: 1.0,
             range: 4.0,
             spot_angle: spot,
+            falloff: crate::Falloff::Range,
             shadow,
         }
     }

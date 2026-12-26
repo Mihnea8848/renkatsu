@@ -9,6 +9,7 @@
 
 use crate::value::{PPtr, UObject, UValue};
 use crate::{Error, Result};
+use rayon::prelude::*;
 
 fn missing(what: &str) -> Error {
     Error::Format(format!("missing or malformed field {what}"))
@@ -226,7 +227,19 @@ fn half_to_f32(h: u16) -> f32 {
 }
 
 impl Mesh {
+    /// Where the vertices lie when they are not in the object itself: in a
+    /// file beside it, as a big mesh's can be since Unity 2018.
+    pub fn stream(o: &UObject) -> Option<StreamRef> {
+        StreamRef::read(o)
+    }
+
+    /// Reads a mesh that holds its own vertices.
     pub fn read(o: &UObject) -> Result<Self> {
+        Self::read_streamed(o, None)
+    }
+
+    /// Reads a mesh, its vertices from `streamed` where given (`stream`).
+    pub fn read_streamed(o: &UObject, streamed: Option<&[u8]>) -> Result<Self> {
         let mut m = Mesh {
             name: o.str("m_Name").unwrap_or_default().to_string(),
             ..Default::default()
@@ -280,7 +293,10 @@ impl Mesh {
             .and_then(UValue::as_object)
             .ok_or_else(|| missing("m_VertexData"))?;
         let count = vd.i64("m_VertexCount").unwrap_or(0) as usize;
-        let data = vd.bytes("m_DataSize").ok_or_else(|| missing("m_DataSize"))?;
+        let data = match streamed {
+            Some(data) => data,
+            None => vd.bytes("m_DataSize").ok_or_else(|| missing("m_DataSize"))?,
+        };
         struct Chan {
             stream: usize,
             offset: usize,
@@ -299,11 +315,20 @@ impl Mesh {
                 dim: (c.i64("dimension").unwrap_or(0) & 0xf) as usize,
             })
             .collect();
-        // Legacy (pre-2017) vertex formats: float, half, colour byte, byte, u32.
-        let fmt_size = |f: u8| match f {
-            0 | 4 => 4,
-            1 => 2,
-            _ => 1,
+        // Unity 2019 and later have 14 channels (position, normal, tangent,
+        // colour, uv0..uv7, blend weights, blend indices) and the
+        // `VertexFormat` enum: Float, Float16, UNorm8, SNorm8, UNorm16,
+        // SNorm16, UInt8, SInt8, UInt16, SInt16, UInt32, SInt32. Before 2017
+        // there were 8 channels (position, normal, colour, uv0..uv3,
+        // tangent) and the formats float, half, colour byte, byte, u32.
+        let modern = chans.len() >= 14;
+        let fmt_size = |f: u8| match (modern, f) {
+            (false, 0 | 4) => 4,
+            (false, 1) => 2,
+            (false, _) => 1,
+            (true, 0 | 10 | 11) => 4,
+            (true, 1 | 4 | 5 | 8 | 9) => 2,
+            (true, _) => 1,
         };
         let stream_count = chans
             .iter()
@@ -332,12 +357,24 @@ impl Mesh {
                 let mut val = [0.0, 0.0, 0.0, default_w];
                 for (k, slot) in val.iter_mut().enumerate().take(c.dim.min(want)) {
                     let b = &raw[k * size..(k + 1) * size];
-                    *slot = match c.format {
-                        0 => f32::from_le_bytes(b.try_into().unwrap()),
-                        1 => half_to_f32(u16::from_le_bytes(b.try_into().unwrap())),
-                        2 => b[0] as f32 / 255.0,
-                        3 => b[0] as f32,
-                        _ => u32::from_le_bytes(b.try_into().unwrap()) as f32,
+                    *slot = match (modern, c.format) {
+                        (false, 0) => f32::from_le_bytes(b.try_into().unwrap()),
+                        (false, 1) => half_to_f32(u16::from_le_bytes(b.try_into().unwrap())),
+                        (false, 2) => b[0] as f32 / 255.0,
+                        (false, 3) => b[0] as f32,
+                        (false, _) => u32::from_le_bytes(b.try_into().unwrap()) as f32,
+                        (true, 0) => f32::from_le_bytes(b.try_into().unwrap()),
+                        (true, 1) => half_to_f32(u16::from_le_bytes(b.try_into().unwrap())),
+                        (true, 2) => b[0] as f32 / 255.0,
+                        (true, 3) => (b[0] as i8 as f32 / 127.0).max(-1.0),
+                        (true, 4) => u16::from_le_bytes(b.try_into().unwrap()) as f32 / 65535.0,
+                        (true, 5) => (i16::from_le_bytes(b.try_into().unwrap()) as f32 / 32767.0).max(-1.0),
+                        (true, 6) => b[0] as f32,
+                        (true, 7) => b[0] as i8 as f32,
+                        (true, 8) => u16::from_le_bytes(b.try_into().unwrap()) as f32,
+                        (true, 9) => i16::from_le_bytes(b.try_into().unwrap()) as f32,
+                        (true, 10) => u32::from_le_bytes(b.try_into().unwrap()) as f32,
+                        (true, _) => i32::from_le_bytes(b.try_into().unwrap()) as f32,
                     };
                 }
                 out.push(val);
@@ -346,18 +383,44 @@ impl Mesh {
         };
         let v3 = |v: Vec<[f32; 4]>| v.into_iter().map(|a| [a[0], a[1], a[2]]).collect::<Vec<_>>();
         let v2 = |v: Vec<[f32; 4]>| v.into_iter().map(|a| [a[0], a[1]]).collect::<Vec<_>>();
-        // Channel order: position, normal, colour, uv0..uv3, tangent.
+        let mut weights = None;
+        let mut indices = None;
         for (i, c) in chans.iter().enumerate() {
             if c.dim == 0 {
                 continue;
             }
-            match i {
-                0 => m.positions = v3(read(c, 3, 0.0)?),
-                1 => m.normals = v3(read(c, 3, 0.0)?),
-                2 => m.colors = read(c, 4, 1.0)?,
-                3..=6 => m.uv[i - 3] = v2(read(c, 2, 0.0)?),
-                7 => m.tangents = read(c, 4, 1.0)?,
+            match (modern, i) {
+                (_, 0) => m.positions = v3(read(c, 3, 0.0)?),
+                (_, 1) => m.normals = v3(read(c, 3, 0.0)?),
+                (false, 2) | (true, 3) => m.colors = read(c, 4, 1.0)?,
+                (false, 3..=6) => m.uv[i - 3] = v2(read(c, 2, 0.0)?),
+                (true, 4..=7) => m.uv[i - 4] = v2(read(c, 2, 0.0)?),
+                (false, 7) | (true, 2) => m.tangents = read(c, 4, 1.0)?,
+                (true, 12) => weights = Some((c.dim, read(c, 4, 0.0)?)),
+                (true, 13) => indices = Some(read(c, 4, 0.0)?),
                 _ => {}
+            }
+        }
+        // Skin weights in the vertex data (Unity 2019 and later). With
+        // fewer weights than indices, the last weight is what the others
+        // leave of 1; one bone and no weights means a weight of 1.
+        if let Some(indices) = indices {
+            let (dim, weights) = weights.unwrap_or((0, vec![[0.0; 4]; indices.len()]));
+            for (b, w) in indices.iter().zip(&weights) {
+                let mut bw = BoneWeight::default();
+                let mut left: f32 = 1.0;
+                for k in 0..4 {
+                    bw.bones[k] = b[k] as u32;
+                    bw.weights[k] = if k < dim {
+                        w[k]
+                    } else if k == dim {
+                        left.max(0.0)
+                    } else {
+                        0.0
+                    };
+                    left -= bw.weights[k];
+                }
+                m.skin.push(bw);
             }
         }
 
@@ -446,12 +509,27 @@ pub struct Material {
     pub colors: Vec<(String, [f32; 4])>,
 }
 
+/// A material's keywords, separated by spaces: `m_ShaderKeywords` as it is,
+/// or the names of `m_ValidKeywords`, which newer Unity stores in its place.
+fn keywords(o: &UObject) -> String {
+    if let Some(s) = o.str("m_ShaderKeywords") {
+        return s.to_string();
+    }
+    let names: Vec<&str> = o
+        .array("m_ValidKeywords")
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    names.join(" ")
+}
+
 impl Material {
     pub fn read(o: &UObject) -> Result<Self> {
         let mut m = Material {
             name: o.str("m_Name").unwrap_or_default().to_string(),
             shader: o.pptr("m_Shader").unwrap_or_default(),
-            keywords: o.str("m_ShaderKeywords").unwrap_or_default().to_string(),
+            keywords: keywords(o),
             render_queue: o.i64("m_CustomRenderQueue").unwrap_or(-1) as i32,
             ..Default::default()
         };
@@ -780,7 +858,33 @@ pub struct StreamRef {
     pub size: u64,
 }
 
+/// Compressed 4 by 4 pixel blocks that graphics cards draw from as they are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockFormat {
+    Bc1,
+    Bc3,
+    Bc7,
+}
+
+/// A texture as stored, one entry a mip level.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Blocks {
+    pub format: BlockFormat,
+    pub levels: Vec<Vec<u8>>,
+}
+
 impl StreamRef {
+    fn read(o: &UObject) -> Option<Self> {
+        let s = o.get("m_StreamData").and_then(UValue::as_object)?;
+        let size = s.i64("size")? as u64;
+        let path = s.str("path")?;
+        (size > 0 && !path.is_empty()).then(|| StreamRef {
+            path: path.to_string(),
+            offset: s.i64("offset").unwrap_or(0) as u64,
+            size,
+        })
+    }
+
     pub fn file_name(&self) -> &str {
         self.path.rsplit('/').next().unwrap_or(&self.path)
     }
@@ -789,15 +893,7 @@ impl StreamRef {
 impl Texture2D {
     pub fn read(o: &UObject) -> Result<Self> {
         let settings = o.get("m_TextureSettings").and_then(UValue::as_object);
-        let stream = o.get("m_StreamData").and_then(UValue::as_object).and_then(|s| {
-            let size = s.i64("size")? as u64;
-            let path = s.str("path")?;
-            (size > 0 && !path.is_empty()).then(|| StreamRef {
-                path: path.to_string(),
-                offset: s.i64("offset").unwrap_or(0) as u64,
-                size,
-            })
-        });
+        let stream = StreamRef::read(o);
         Ok(Self {
             name: o.str("m_Name").unwrap_or_default().to_string(),
             width: o.i64("m_Width").ok_or_else(|| missing("m_Width"))? as u32,
@@ -815,6 +911,29 @@ impl Texture2D {
         })
     }
 
+    /// The blocks in the pixel data `raw`; `None` for a texture stored
+    /// another way or of a size cards do not take.
+    pub fn blocks(&self, raw: &[u8]) -> Option<Blocks> {
+        let (format, bytes) = match self.format {
+            10 => (BlockFormat::Bc1, 8),
+            12 => (BlockFormat::Bc3, 16),
+            25 => (BlockFormat::Bc7, 16),
+            _ => return None,
+        };
+        let mut levels = Vec::new();
+        let mut rest = raw;
+        for level in 0..self.mip_count.max(1) {
+            let side = |full: u32| (full >> level).max(1).div_ceil(4) as usize;
+            let Some((data, after)) = rest.split_at_checked(side(self.width) * side(self.height) * bytes) else {
+                break;
+            };
+            levels.push(data.to_vec());
+            rest = after;
+        }
+        let fits = self.width.is_multiple_of(4) && self.height.is_multiple_of(4);
+        (fits && !levels.is_empty()).then_some(Blocks { format, levels })
+    }
+
     /// Decodes the top mip level to RGBA8, rows bottom-up as stored.
     /// `data` is the embedded or streamed pixel data.
     pub fn decode_rgba8(&self, data: &[u8]) -> Result<Vec<u8>> {
@@ -823,14 +942,25 @@ impl Texture2D {
         let need = |n: usize| data.get(..n).ok_or(Error::Eof);
         let mut out = vec![0u8; px * 4];
         type Decoder = fn(&[u8], usize, usize, &mut [u32]) -> std::result::Result<(), &'static str>;
-        let bc = |f: Decoder, out: &mut [u8]| -> Result<()> {
-            let mut buf = vec![0u32; px];
-            f(data, w, h, &mut buf).map_err(|e| Error::Format(format!("texture decode: {e}")))?;
+        // Decodes a band of so many rows, from its own stored bytes.
+        let band = |f: Decoder, data: &[u8], out: &mut [u8]| -> Result<()> {
+            let mut buf = vec![0u32; out.len() / 4];
+            f(data, w, out.len() / 4 / w, &mut buf).map_err(|e| Error::Format(format!("texture decode: {e}")))?;
             for (o, p) in out.chunks_exact_mut(4).zip(&buf) {
                 // Decoder output is 0xAARRGGBB.
                 o.copy_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8]);
             }
             Ok(())
+        };
+        // Blocks of 4 by 4 pixels, `size` bytes each, stand on their own.
+        let bc = |f: Decoder, size: usize, out: &mut [u8]| -> Result<()> {
+            const ROWS: usize = 64;
+            if px == 0 {
+                return Ok(());
+            }
+            let stored = w.div_ceil(4) * size * (ROWS / 4);
+            let bands = out.par_chunks_mut(w * 4 * ROWS).enumerate();
+            bands.try_for_each(|(i, out)| band(f, data.get(i * stored..).ok_or(Error::Eof)?, out))
         };
         match self.format {
             1 => {
@@ -896,14 +1026,15 @@ impl Texture2D {
                     }
                 }
             }
-            10 => bc(texture2ddecoder::decode_bc1, &mut out)?,
-            12 => bc(texture2ddecoder::decode_bc3, &mut out)?,
+            10 => bc(texture2ddecoder::decode_bc1, 8, &mut out)?,
+            12 => bc(texture2ddecoder::decode_bc3, 16, &mut out)?,
             // BC6H holds a high range; what is above white is cut off here.
-            24 => bc(texture2ddecoder::decode_bc6_unsigned, &mut out)?,
-            25 => bc(texture2ddecoder::decode_bc7, &mut out)?,
-            26 => bc(texture2ddecoder::decode_bc4, &mut out)?,
-            27 => bc(texture2ddecoder::decode_bc5, &mut out)?,
-            28 | 29 => bc(texture2ddecoder::decode_unity_crunch, &mut out)?,
+            24 => bc(texture2ddecoder::decode_bc6_unsigned, 16, &mut out)?,
+            25 => bc(texture2ddecoder::decode_bc7, 16, &mut out)?,
+            26 => bc(texture2ddecoder::decode_bc4, 8, &mut out)?,
+            27 => bc(texture2ddecoder::decode_bc5, 16, &mut out)?,
+            28 | 29 if px == 0 => {}
+            28 | 29 => band(texture2ddecoder::decode_unity_crunch, data, &mut out)?,
             f => {
                 return Err(Error::Format(format!(
                     "texture format {f} is not supported yet ({})",
@@ -924,6 +1055,79 @@ mod tests {
         UObject {
             ty: Arc::from("AudioClip"),
             fields: fields.into_iter().map(|(n, v)| (Arc::from(n), v)).collect(),
+        }
+    }
+
+    #[test]
+    fn keywords_come_from_either_field() {
+        let old = obj(vec![("m_ShaderKeywords", UValue::Str("A B".into()))]);
+        assert_eq!(keywords(&old), "A B");
+        let names = vec![UValue::Str("_ALPHATEST_ON".into()), UValue::Str("_X".into())];
+        let new = obj(vec![("m_ValidKeywords", UValue::Array(names))]);
+        assert_eq!(keywords(&new), "_ALPHATEST_ON _X");
+        assert_eq!(keywords(&obj(vec![])), "");
+    }
+
+    fn texture(width: u32, height: u32, format: i32, mip_count: u32) -> Texture2D {
+        Texture2D {
+            name: String::new(),
+            width,
+            height,
+            format,
+            mip_count,
+            color_space: 0,
+            wrap_mode: 0,
+            filter_mode: 0,
+            lightmap_format: 0,
+            data: Vec::new(),
+            stream: None,
+        }
+    }
+
+    #[test]
+    fn blocks_are_kept_level_by_level() {
+        let raw: Vec<u8> = (0..=255).collect();
+        // 8 by 4, 4 by 2, 2 by 1 and 1 by 1 pixels: 2, 1, 1 and 1 blocks.
+        let blocks = texture(8, 4, 25, 4).blocks(&raw).unwrap();
+        assert_eq!(blocks.format, BlockFormat::Bc7);
+        let sizes: Vec<usize> = blocks.levels.iter().map(Vec::len).collect();
+        assert_eq!(sizes, [32, 16, 16, 16]);
+        assert_eq!(blocks.levels.concat(), raw[..80]);
+        // A file cut short keeps the levels it has.
+        assert_eq!(texture(8, 4, 10, 4).blocks(&raw[..24]).unwrap().levels.len(), 2);
+        assert_eq!(texture(8, 4, 10, 4).blocks(&raw[..8]), None);
+        assert_eq!(texture(6, 4, 10, 1).blocks(&raw), None);
+        assert_eq!(texture(8, 4, 4, 1).blocks(&raw), None);
+    }
+
+    #[test]
+    fn bands_decode_as_the_whole_picture() {
+        let (w, h) = (130, 150);
+        let mut seed = 7u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 24) as u8
+        };
+        let data: Vec<u8> = (0..33 * 38 * 16).map(|_| next()).collect();
+        type Decoder = fn(&[u8], usize, usize, &mut [u32]) -> std::result::Result<(), &'static str>;
+        let formats: [(i32, Decoder); 6] = [
+            (10, texture2ddecoder::decode_bc1),
+            (12, texture2ddecoder::decode_bc3),
+            (24, texture2ddecoder::decode_bc6_unsigned),
+            (25, texture2ddecoder::decode_bc7),
+            (26, texture2ddecoder::decode_bc4),
+            (27, texture2ddecoder::decode_bc5),
+        ];
+        for (format, whole) in formats {
+            let tex = texture(w as u32, h as u32, format, 1);
+            let mut want = vec![0u32; w * h];
+            whole(&data, w, h, &mut want).unwrap();
+            let want: Vec<u8> = want
+                .iter()
+                .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8])
+                .collect();
+            assert!(tex.decode_rgba8(&data).unwrap() == want, "format {format}");
+            assert!(tex.decode_rgba8(&data[..data.len() / 3]).is_err(), "format {format}");
         }
     }
 

@@ -368,8 +368,7 @@ pub fn part(bone: &str) -> &'static str {
 /// among the keys, the name shown and its icon.
 type Listed = (&'static str, String, String, &'static str);
 
-/// An object's values that take keys, as rows: where it is, and a
-/// light's own (`crate::scene_keys`).
+/// An object's values that take keys, as rows (`crate::scene_keys`).
 fn props(st: &State, id: ObjectId) -> Vec<Listed> {
     use crate::scene_keys::Prop;
     let Some(object) = st.doc.scene().get(id) else {

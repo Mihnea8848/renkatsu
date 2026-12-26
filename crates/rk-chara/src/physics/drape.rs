@@ -82,6 +82,7 @@
 //! is guessed from the clothing (`kind::guess`) unless one is chosen.
 
 use super::cloth::{Nearby, Obstacles};
+use super::lid::Lid;
 use super::net::{between, turn, Binding, Net};
 use super::shell::{Shell, Skin, ANGLES};
 use super::world;
@@ -392,6 +393,9 @@ pub const HINGE_SKEW: (f32, f32) = (0.2, 0.5);
 /// How much of being pressed is left 1/60 s after the cloth came off, as
 /// the net before this (`net.rs`).
 pub const PRESSED_FADE: f32 = 0.7;
+/// Cloth further outside the lid than this, m, is left where it is: what
+/// lies on a lap or spreads round a wearer who sits was never under it.
+pub const LID_REACH: f32 = 0.12;
 /// How far a vertex on the net is kept off the skin.
 pub const VERTEX_GAP: f32 = 0.003;
 /// Frames the body is moved into its pose over when the cloth starts,
@@ -411,6 +415,9 @@ const TAKEN: f32 = 1.5;
 /// where it shrinks, m/s. In a fold, as of a lap, a direction meets now
 /// the outer skin and now the inner with every breath: the outer stays.
 const THICKER: f32 = 1.0;
+/// How fast the lid over the cloth follows the garment it is measured
+/// from, either way, m/s.
+const LID: f32 = 1.0;
 const THINNER: f32 = 0.05;
 /// How fast the cloth feels the character's own place in the scene speed
 /// up or slow down, m/s2, and its turning, 1/s2. A character dragged
@@ -438,12 +445,17 @@ pub struct Point {
     /// How deep in the body it rests as the garment was made: it may be
     /// that deep in it.
     pub allow: f32,
+    /// How far it rests outside the lid shrunk by `gap_out`: it may be
+    /// that far outside it.
+    pub over: f32,
     /// The fixed point at the top of its column and the most it gets
     /// away from it.
     pub anchor: u32,
     pub tether: f32,
     /// How far out of the net its innermost layer rests.
     pub inner: f32,
+    /// How far out of the net its outermost layer rests.
+    pub outer: f32,
     /// The points that give the directions round the skirt and down it
     /// here (`round = (p[1] - p[0]) * turn`, `down = p[3] - p[2]`).
     pub around: [u32; 4],
@@ -629,6 +641,12 @@ pub struct Setup {
     pub hinges: Vec<Hinge>,
     /// The body, each shell in the space of its node.
     pub shells: Vec<Shell>,
+    /// What is worn over the cloth and holds it in (`lid.rs`): a table
+    /// as a shell's, and the shell it moves with.
+    pub lid: Option<(Shell, usize)>,
+    /// How far each vertex of each of `bindings` rests outside the lid;
+    /// empty without one.
+    pub over: Arc<Vec<Vec<f32>>>,
     pub nets: Vec<Part>,
     /// The garments' vertices on the nets; corners count from their
     /// net's first point.
@@ -655,6 +673,15 @@ impl Setup {
         }
         shells
     }
+
+    /// The lid as it is in `frame`, where it is there.
+    fn lid_in(&self, frame: &Frame) -> Option<(Shell, usize)> {
+        let (mut lid, slot) = self.lid.clone().filter(|_| frame.lid)?;
+        if let Some(radii) = &frame.radii {
+            lid.radii = radii[radii.len() - lid.radii.len()..].into();
+        }
+        Some((lid, slot))
+    }
 }
 
 /// How a frame begins.
@@ -679,8 +706,11 @@ pub struct Frame {
     /// substeps: `(substeps + 1) * slots`, the frame's start first.
     pub poses: Vec<Mat4>,
     /// The shells' thicknesses, one shell after another, with the skin
-    /// as it lies in this pose; none for as they were fitted.
+    /// as it lies in this pose, then the lid's; none for as they were
+    /// fitted.
     pub radii: Option<Arc<[f32]>>,
+    /// Whether anything is worn over the cloth.
+    pub lid: bool,
     pub begin: Begin,
     /// Whether arms and hands are there.
     pub arms: bool,
@@ -941,6 +971,7 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
         }
     }
     let shells = setup.shells_in(frame);
+    let over = setup.lid_in(frame);
     let ends: Vec<[f32; 2]> = setup.shells.iter().map(Shell::ends).collect();
     let damp = (-material.damping * h).exp();
     let calm = 1.0 - (-material.calm * h).exp();
@@ -1084,7 +1115,24 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
                 let home = waist(sub + 1, p.net).transform_point3(p.rest);
                 x = home + (x - home) * keep;
             }
-            // 4. Contact: the planes of the body near the point.
+            // 4. Contact: the lid, which gives way to all else.
+            let mut lid = Plane::default();
+            if let Some((s, k)) = &over {
+                let (from, to) = (pose(0, *k), pose(1, *k));
+                let scale = to.x_axis.truncate().length();
+                let l = from.inverse().transform_point3(x0);
+                if let Some((on, dir, dist, r)) = on_shell(s, [0.0; 2], l) {
+                    let most = (r * scale - p.gap_out + p.over).max(0.0);
+                    let began = dist * scale - most;
+                    if (-NEAR..LID_REACH).contains(&began) {
+                        // Under it slowly, as out of a limb.
+                        lid.n = -to.transform_vector3(dir).normalize_or_zero();
+                        lid.d = to.transform_point3(on).dot(lid.n) - most - (began - LEAVE * h).max(0.0);
+                        lid.moved = to.transform_point3(l) - x0;
+                    }
+                }
+            }
+            // The planes of the body near the point.
             let up = above(&setup.points, i as u32);
             let hung = waist(sub, p.net).transform_point3(p.rest);
             let off = STAND_OFF * (((x0 - hung).length() - BENT[0]) / (BENT[1] - BENT[0])).clamp(0.0, 1.0);
@@ -1252,6 +1300,11 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
             }
             let free = x;
             for _ in 0..2 {
+                let c = x.dot(lid.n) - lid.d;
+                if c < 0.0 {
+                    x -= lid.n * c;
+                    lid.pushed -= c;
+                }
                 for (set, hold) in [(&mut body[..bodies], hold), (&mut ground[..grounds], 1.0)] {
                     let (mut sum, mut count) = (Vec3::ZERO, 0.0f32);
                     for plane in set.iter() {
@@ -1276,7 +1329,7 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
             // 5. Friction, against each thing that pushed.
             let (mut rub, mut rubs, mut carried) = (Vec3::ZERO, 0.0f32, Vec3::ZERO);
             let (mut first, mut sides) = (None, false);
-            for plane in body[..bodies].iter().chain(&ground[..grounds]) {
+            for plane in body[..bodies].iter().chain(&ground[..grounds]).chain([&lid]) {
                 if plane.pushed <= 0.0 {
                     continue;
                 }
@@ -1476,6 +1529,8 @@ pub struct Drape {
     /// The skin the shells follow, and their thicknesses as they were
     /// fitted and at the frame before.
     skin: Option<Skin>,
+    /// What is worn over the cloth.
+    lid: Option<Lid>,
     fitted: Arc<[f32]>,
     radii: Arc<[f32]>,
 }
@@ -1564,6 +1619,7 @@ impl Clone for Drape {
             owed: 0.0,
             spans: self.spans.clone(),
             skin: self.skin.clone(),
+            lid: self.lid.clone(),
             fitted: self.fitted.clone(),
             radii: self.fitted.clone(),
         }
@@ -1672,6 +1728,7 @@ impl Drape {
                     gap: part.gap[i],
                     gap_out: part.gap_out[i],
                     allow,
+                    over: 0.0,
                     anchor: if fixed(i) {
                         NONE
                     } else {
@@ -1679,6 +1736,7 @@ impl Drape {
                     },
                     tether,
                     inner: (material.thickness - part.gap[i]) * part.outward,
+                    outer: (part.gap_out[i] - material.thickness) * part.outward,
                     around: [round[0], round[1], down[0], down[1]].map(|j| (first + j) as u32),
                     turn,
                     grid: [first as u32, cols as u32, rows as u32],
@@ -1800,7 +1858,27 @@ impl Drape {
         while let Some(over) = scene.nodes[top].parent {
             top = over;
         }
-        let fitted: Arc<[f32]> = shells.iter().flat_map(|s| s.radii.iter().copied()).collect();
+        // What is worn over the skirts, and how far their cloth rests
+        // outside it.
+        let cloth: Vec<[Vec3; 3]> = nets.iter().flat_map(Net::resting_cloth).collect();
+        let lid = Lid::find(scene, shells, &cloth, &|r| bindings.iter().any(|b| b.renderer == r));
+        let mut over = Vec::new();
+        if let Some(lid) = &lid {
+            let places = nets.iter().flat_map(|n| n.part().rest.iter().copied());
+            let gaps: Vec<f32> = points.iter().map(|p| p.gap_out).collect();
+            for (p, over) in points.iter_mut().zip(lid.outside(scene, places.zip(gaps))) {
+                p.over = over;
+            }
+            over = bindings
+                .iter()
+                .map(|b| lid.outside(scene, super::net::resting(nets, b).into_iter().map(|p| (p, VERTEX_GAP))))
+                .collect();
+        }
+        let fitted: Arc<[f32]> = shells
+            .iter()
+            .chain(lid.as_ref().map(|l| &l.shell))
+            .flat_map(|s| s.radii.iter().copied())
+            .collect();
         Some(Drape {
             skin,
             radii: fitted.clone(),
@@ -1812,11 +1890,14 @@ impl Drape {
                     links,
                     hinges,
                     shells: shells.to_vec(),
+                    lid: lid.as_ref().map(|l| (l.shell.clone(), l.slot)),
+                    over: Arc::new(over),
                     nets: parts,
                     bindings: bindings.clone(),
                 },
                 pending: Mutex::default(),
             }),
+            lid,
             was: Vec::new(),
             top,
             moved: Moved::default(),
@@ -1864,6 +1945,7 @@ impl Drape {
             radii: Some(self.radii.clone()),
             begin: Begin::Carry(moved),
             arms: false,
+            lid: self.lid.is_some(),
             floor: None,
             map: None,
             lift: 0.0,
@@ -1889,10 +1971,32 @@ impl Drape {
         let shells = live.setup.shells.len();
         let now: Vec<Mat4> = self.nodes.iter().map(|&n| world(scene, n)).collect();
         let waist = now[shells];
-        let radii = match &mut self.skin {
+        // The body's thicknesses, then the lid's.
+        let thickest = self.fitted.len() - self.lid.as_ref().map_or(0, |l| l.shell.radii.len());
+        let mut radii = match &mut self.skin {
             Some(skin) => skin.measure(scene),
-            None => self.fitted.clone(),
+            None => self.fitted[..thickest].into(),
         };
+        let mut covered = false;
+        if let Some(lid) = &mut self.lid {
+            let mut first = 0;
+            let body: Vec<_> = live
+                .setup
+                .shells
+                .iter()
+                .zip(&now)
+                .map(|(s, m)| {
+                    let radii = radii[first..first + s.radii.len()].into();
+                    first += s.radii.len();
+                    Shell { radii, ..s.clone() }.in_world(m)
+                })
+                .collect();
+            // Taken off, it stays as it was for when it is put on again.
+            let table = lid.measure(scene, &body);
+            covered = table.is_some();
+            let table = table.unwrap_or_else(|| self.radii[thickest..].to_vec());
+            radii = radii.iter().copied().chain(table).collect();
+        }
         // The garment's make holds its shape for a wearer who is
         // upright, and less the more she leans: lying, cloth falls as
         // cloth.
@@ -1940,6 +2044,7 @@ impl Drape {
                     radii: Some(thick(&self.fitted, &radii, f)),
                     begin: if k == 1 { Begin::Reset } else { Begin::Keep },
                     arms: false,
+                    lid: covered,
                     floor: None,
                     map: None,
                     lift,
@@ -2017,6 +2122,7 @@ impl Drape {
                     radii: Some(thick(&self.radii, &radii, k as f32 / taken as f32)),
                     begin: std::mem::replace(&mut begin, Begin::Keep),
                     arms: false,
+                    lid: covered,
                     floor,
                     map: map.clone(),
                     lift,
@@ -2027,7 +2133,7 @@ impl Drape {
                 self.was.clone_from(&now);
                 self.radii = radii.clone();
             }
-            self.radii = eased(&self.radii, &radii, dt);
+            self.radii = eased(&self.radii, &radii, thickest, dt);
             live.push(Frame {
                 dt,
                 substeps: subs,
@@ -2035,6 +2141,7 @@ impl Drape {
                 radii: Some(self.radii.clone()),
                 begin,
                 arms: true,
+                lid: covered,
                 floor,
                 map,
                 lift,
@@ -2046,11 +2153,15 @@ impl Drape {
 }
 
 /// The thicknesses of a body measured `now`, `dt` seconds after `was`:
-/// see `THICKER`.
-fn eased(was: &[f32], now: &[f32], dt: f32) -> Arc<[f32]> {
+/// see `THICKER`. From the `lid`th on they are the lid's.
+fn eased(was: &[f32], now: &[f32], lid: usize, dt: f32) -> Arc<[f32]> {
     was.iter()
         .zip(now)
-        .map(|(&was, &now)| now.clamp(was - THINNER * dt, was + THICKER * dt))
+        .enumerate()
+        .map(|(i, (&was, &now))| {
+            let (thinner, thicker) = if i < lid { (THINNER, THICKER) } else { (LID, LID) };
+            now.clamp(was - thinner * dt, was + thicker * dt)
+        })
         .collect()
 }
 
@@ -2074,11 +2185,24 @@ pub mod sample {
             radii: None,
             begin,
             arms: true,
+            lid: true,
             floor,
             map: None,
             lift: 0.0,
             along: Vec3::ZERO,
         }
+    }
+
+    /// Something round the tube worn over it, `far` off its line from the
+    /// first shell's start down to `down` of its length and nothing below.
+    pub fn cover(setup: &mut Setup, far: f32, down: f32) {
+        let mut lid = setup.shells[0].clone();
+        lid.stations = 16;
+        lid.caps = [false, false];
+        lid.radii = (0..16 * ANGLES)
+            .map(|i| if (i / ANGLES) as f32 / 15.0 <= down { far } else { 0.6 })
+            .collect();
+        setup.lid = Some((lid, 0));
     }
 
     /// A tube of cloth round the y axis that hangs from a fixed top row,
@@ -2119,9 +2243,11 @@ pub mod sample {
                 gap: material.thickness,
                 gap_out: material.thickness,
                 allow: 0.0,
+                over: 0.0,
                 anchor: if r == 0 { NONE } else { c as u32 },
                 tether: r as f32 * spacing,
                 inner: 0.0,
+                outer: 0.0,
                 around: [
                     at(c + cols - 1, r),
                     at(c + 1, r),
@@ -2229,6 +2355,8 @@ pub mod sample {
                 fixed: 1,
                 open: Vec::new(),
             }],
+            lid: None,
+            over: Arc::default(),
             bindings: Arc::default(),
         }
     }
@@ -2245,6 +2373,7 @@ pub mod sample {
                     substeps: subs,
                     poses: poses(&at(k as f32 / frames as f32), &at((k + 1) as f32 / frames as f32), subs),
                     radii: None,
+                    lid: true,
                     begin: if k == 0 { Begin::Reset } else { Begin::Keep },
                     arms: true,
                     floor,
@@ -2293,9 +2422,11 @@ mod tests {
                 gap: material.thickness,
                 gap_out: material.thickness,
                 allow: 0.0,
+                over: 0.0,
                 anchor: if i < 2 { NONE } else { 1 },
                 tether: (i as f32 - 1.0) * spacing,
                 inner: 0.0,
+                outer: 0.0,
                 around: [0; 4],
                 turn: 1.0,
                 grid: [0, 1, count as u32],
@@ -2339,6 +2470,8 @@ mod tests {
                 fixed: 2,
                 open: Vec::new(),
             }],
+            lid: None,
+            over: Arc::default(),
             bindings: Arc::default(),
         }
     }
@@ -2508,6 +2641,7 @@ mod tests {
             spans: Vec::new(),
             down: Vec3::NEG_Y,
             owed: 0.0,
+            lid: None,
             skin: None,
             fitted: vec![0.03; 2 * ANGLES].into(),
             radii: vec![0.03; 2 * ANGLES].into(),
@@ -2577,6 +2711,39 @@ mod tests {
             before = felt;
         }
         assert!(before.length() < 1e-3 && moved.turn.length() < 1e-3);
+    }
+
+    #[test]
+    fn what_is_worn_over_the_cloth_holds_it_in() {
+        let (a, b) = (Vec3::new(0.0, -0.02, 0.0), Vec3::new(0.0, -0.3, 0.0));
+        let widest = |covered: bool| {
+            let mut setup = tube(24, 10, 0.1, 0.04, a, b);
+            // Blown out from the line on all sides.
+            for p in setup.points.iter_mut().filter(|p| !p.fixed) {
+                p.prop = Vec3::new(p.rest.x, 0.0, p.rest.z).normalize() * 60.0;
+            }
+            sample::cover(&mut setup, 0.105, 0.5);
+            let mut state = State::new(setup.points.len());
+            for k in 0..30 {
+                let begin = if k == 0 { Begin::Reset } else { Begin::Keep };
+                let mut frame = still(&setup, begin, None);
+                frame.lift = 1.0;
+                frame.lid = covered;
+                run(&setup, &mut state, &frame);
+            }
+            let off = |p: &Vec3| Vec3::new(p.x, 0.0, p.z).length();
+            let at = |low: f32, high: f32| {
+                let there = state.pos.iter().filter(|p| (low..high).contains(&p.y));
+                there.map(off).fold(0.0, f32::max)
+            };
+            [at(-0.15, -0.03), at(-0.3, -0.2)]
+        };
+        let (free, held) = (widest(false), widest(true));
+        let gap = tube(24, 10, 0.1, 0.04, a, b).points[0].gap_out;
+        assert!(free[0] > 0.108, "{free:?}");
+        assert!(held[0] < 0.105 - gap + 1e-3, "{held:?}");
+        // What hangs out below is not held.
+        assert!(held[1] > 0.108, "{held:?}");
     }
 
     #[test]

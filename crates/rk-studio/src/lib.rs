@@ -67,7 +67,6 @@ mod pointing;
 mod popup;
 mod poses;
 mod preferences;
-mod profile;
 mod project;
 mod project_settings;
 mod properties;
@@ -95,17 +94,19 @@ mod voices;
 mod wear;
 mod widgets;
 mod window;
+mod words;
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 use daytimes::Category;
 use design::{Design, Overlays, TitleBar};
-use eframe::egui_wgpu::wgpu;
+use eframe::egui_wgpu::{self, wgpu};
 use egui_dock::{DockArea, DockState};
 use panels::Panel;
 use project::Project;
 use state::{Command, Look, Playback, Rail, State};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Bottom {
@@ -913,7 +914,7 @@ impl Studio {
         }
         state.remember();
         for card in &cli.card {
-            rk_card::Card::load(card).with_context(|| format!("loading {}", card.display()))?;
+            rk_chara::import::Card::load(card).with_context(|| format!("loading {}", card.display()))?;
             state.imports.push_back(dialogs::Import {
                 path: card.clone(),
                 place: true,
@@ -1025,7 +1026,7 @@ impl Studio {
         if !cli.import_animation.is_empty() {
             let game = state.games.get(&state.project.mods_dir())?;
             let library = rk_chara::animations::Library::read(game);
-            let halves = rk_chara::dan_look::Halves::read(game);
+            let halves = rk_chara::dan_look::Halves::read_all(game);
             let entries = anim_import::listed(&library, None, &|s| s.label().to_owned(), Some(&halves));
             let mut picks = Vec::new();
             for spec in &cli.import_animation {
@@ -2087,6 +2088,25 @@ pub fn main() -> Result<()> {
     result
 }
 
+/// What a window that shows a scene asks of the graphics card.
+fn set_up_graphics(options: &mut egui_wgpu::WgpuConfiguration, settings: &settings::Settings) {
+    options.surface.present_mode = if settings.frame_rate.vsync() {
+        wgpu::PresentMode::AutoVsync
+    } else {
+        wgpu::PresentMode::AutoNoVsync
+    };
+    if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup {
+        let usual = setup.device_descriptor.clone();
+        setup.device_descriptor = Arc::new(move |adapter| {
+            let mut device = usual(adapter);
+            // Without it every picture takes four to eight times the memory.
+            device.required_features |= adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC;
+            device.required_limits.max_sampled_textures_per_shader_stage = rk_render::SAMPLED_TEXTURES;
+            device
+        });
+    }
+}
+
 fn run() -> Result<()> {
     let cli = Cli::parse();
     let settings = settings::Settings::load();
@@ -2116,7 +2136,7 @@ fn run() -> Result<()> {
     if let [x, y] = cli.at[..] {
         options.viewport = options.viewport.with_position([x, y]).with_active(false);
     }
-    graphics(&mut options, &settings);
+    set_up_graphics(&mut options.wgpu_options, &settings);
     let mut error = None;
     eframe::run_native(
         "Renkatsu Studio",
@@ -2133,27 +2153,6 @@ fn run() -> Result<()> {
         Some(inner) => inner,
         None => anyhow::anyhow!("{e}"),
     })
-}
-
-/// Sets up how a window draws: with the screen's rate as the settings say,
-/// and on a device that takes the maps' textures as the game stores them,
-/// where the card can. Unpacked they take four times the memory.
-fn graphics(options: &mut eframe::NativeOptions, settings: &settings::Settings) {
-    use eframe::egui_wgpu::WgpuSetup;
-    let wgpu_options = &mut options.wgpu_options;
-    wgpu_options.surface.present_mode = if settings.frame_rate.vsync() {
-        wgpu::PresentMode::AutoVsync
-    } else {
-        wgpu::PresentMode::AutoNoVsync
-    };
-    if let WgpuSetup::CreateNew(setup) = &mut wgpu_options.wgpu_setup {
-        let usual = setup.device_descriptor.clone();
-        setup.device_descriptor = std::sync::Arc::new(move |adapter| {
-            let mut device = usual(adapter);
-            device.required_features |= adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC;
-            device
-        });
-    }
 }
 
 #[cfg(test)]

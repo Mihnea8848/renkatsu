@@ -647,6 +647,8 @@ fn image_bytes(o: &mut Out, image: &MapImage) -> Vec<u8> {
                 rgba,
                 srgb,
                 repeat,
+                one_level: _,
+                blocks: _,
             } = i.as_ref();
             o.u8(1);
             o.str(name);
@@ -932,6 +934,8 @@ fn make_image(head: &ImageHead, data: Vec<u8>, compressed: bool) -> Result<MapIm
                     rgba,
                     srgb: *srgb,
                     repeat: *repeat,
+                    one_level: false,
+                    blocks: None,
                 })));
             }
             let mut at = 0;
@@ -968,6 +972,8 @@ fn make_image(head: &ImageHead, data: Vec<u8>, compressed: bool) -> Result<MapIm
                 rgba: data,
                 srgb: *srgb,
                 repeat: *repeat,
+                one_level: false,
+                blocks: None,
             })))
         }
     }
@@ -1597,6 +1603,8 @@ mod tests {
             rgba: vec![1, 2, 3, 4, 5, 6, 7, 8],
             srgb: false,
             repeat: true,
+            one_level: false,
+            blocks: None,
         })))
     }
 

@@ -157,6 +157,21 @@ fn every_studio_colour_filter_loads() {
     assert_eq!(tables.len(), 17, "two filters share a table");
 }
 
+/// Characters are loaded apart from each other and still share a picture.
+#[test]
+fn loaders_share_a_picture() {
+    let Ok(cfg) = rk_core::Config::load() else { return };
+    let Ok(game) = rk_vfs::Game::open(&cfg) else { return };
+    let load = || rk_chara::Loader::new(&game).image_by_name("chara/mt_eyebrow_00.unity3d", "cw_t_mayuge_005", None);
+    let (Some(one), Some(other)) = (load(), load()) else {
+        panic!("the picture is gone")
+    };
+    assert!(std::sync::Arc::ptr_eq(&one, &other));
+    let kept = std::sync::Arc::downgrade(&one);
+    drop((one, other));
+    assert!(kept.upgrade().is_none(), "a picture nobody uses stays in memory");
+}
+
 /// CharaStudio's music and the 3D sound items read from the game: 30
 /// tracks, 15 ambient loops, and the game's own effects, each with a
 /// clip that is there and an English name.

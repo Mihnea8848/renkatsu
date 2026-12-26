@@ -169,7 +169,11 @@ impl Listing {
     /// cards keep their files' names, as the game's extras all carry the
     /// default character's name.
     fn name_all(&mut self) {
-        let names: Vec<rk_card::Result<String>> = self.cards.iter().map(|c| rk_card::Card::name_of(&c.path)).collect();
+        let names: Vec<rk_card::Result<String>> = self
+            .cards
+            .iter()
+            .map(|c| rk_chara::import::Card::name_of(&c.path))
+            .collect();
         let read: Vec<(String, Option<String>)> = self
             .cards
             .iter()
@@ -196,6 +200,8 @@ pub enum Place {
     Package(PathBuf),
     /// The user's Koikatsu.
     Game(PathBuf),
+    /// The user's AiComi.
+    Aicomi(PathBuf),
 }
 
 /// What the thread that reads a source sends.
@@ -233,6 +239,26 @@ pub fn game_listing(game: &Path) -> Listing {
     let mut listing = Listing::default();
     listing.add_folder(&chara.join("female"), "Female", 0);
     listing.add_folder(&chara.join("male"), "Male", 0);
+    listing
+}
+
+/// The cards in an AiComi folder: the user's own, and the game's default
+/// characters, which it keeps as files.
+pub fn aicomi_listing(game: &Path) -> Listing {
+    let mut listing = Listing::default();
+    let own = game.join("UserData").join("chara");
+    listing.add_folder(&own.join("female"), "Female", 0);
+    listing.add_folder(&own.join("male"), "Male", 0);
+    let from = listing.folders.len();
+    listing.add_folder(&game.join("DefaultData/0/chara"), "Default", 0);
+    for folder in &mut listing.folders[from..] {
+        match folder.label.as_str() {
+            "female" => folder.label = "Female".to_owned(),
+            "male" => folder.label = "Male".to_owned(),
+            "fix" => folder.label = "Story".to_owned(),
+            _ => {}
+        }
+    }
     listing
 }
 
@@ -344,17 +370,29 @@ fn read(place: Place, send: Sender<Message>) {
             if send.send(Message::More(default_listing(&game, &out))).is_err() {
                 return;
             }
-            for (i, path) in paths.iter().enumerate() {
-                let read = rk_card::Card::name_of(path);
-                let message = match (&read, foreign(&read)) {
-                    (_, Some(game)) => Message::Foreign(i, game),
-                    (Ok(name), None) if !name.is_empty() => Message::Name(i, name.clone()),
-                    _ => continue,
-                };
-                if send.send(message).is_err() {
-                    return;
-                }
+            name_each(&paths, &send);
+        }
+        Place::Aicomi(game) => {
+            let listing = aicomi_listing(&game);
+            let paths: Vec<PathBuf> = listing.cards.iter().map(|c| c.path.clone()).collect();
+            if send.send(Message::Listed(listing)).is_ok() {
+                name_each(&paths, &send);
             }
+        }
+    }
+}
+
+/// Sends the name of each card, by its place in `paths`.
+fn name_each(paths: &[PathBuf], send: &Sender<Message>) {
+    for (i, path) in paths.iter().enumerate() {
+        let read = rk_chara::import::Card::name_of(path);
+        let message = match (&read, foreign(&read)) {
+            (_, Some(game)) => Message::Foreign(i, game),
+            (Ok(name), None) if !name.is_empty() => Message::Name(i, name.clone()),
+            _ => continue,
+        };
+        if send.send(message).is_err() {
+            return;
         }
     }
 }
@@ -394,7 +432,7 @@ impl Source {
             Message::Listed(listing) => {
                 self.listing = listing;
                 // The game's folders are many: it opens on the first.
-                if let (Place::Game(_), Some(first)) = (&self.place, self.listing.folders.first()) {
+                if let (Place::Game(_) | Place::Aicomi(_), Some(first)) = (&self.place, self.listing.folders.first()) {
                     self.folder = Some(0);
                     self.unfolded.insert(first.key.clone());
                 }
@@ -451,9 +489,9 @@ impl Source {
 }
 
 /// The sources there are: the installed packages that bring cards, each
-/// under the name the Packages window shows it by, and Koikatsu when its
-/// folder is set.
-pub fn sources(packages: &[Installed], game: Option<&rk_core::Config>) -> Vec<Source> {
+/// under the name the Packages window shows it by, and Koikatsu and AiComi
+/// when their folders are set.
+pub fn sources(packages: &[Installed], game: Option<&rk_core::Config>, aicomi: Option<&Path>) -> Vec<Source> {
     let known = rk_packages::index::known();
     let mut sources: Vec<Source> = packages
         .iter()
@@ -468,6 +506,9 @@ pub fn sources(packages: &[Installed], game: Option<&rk_core::Config>) -> Vec<So
         .collect();
     if let Some(game) = game {
         sources.push(Source::new("Koikatsu".to_owned(), Place::Game(game.game_dir.clone())));
+    }
+    if let Some(dir) = aicomi {
+        sources.push(Source::new("AiComi".to_owned(), Place::Aicomi(dir.to_owned())));
     }
     sources
 }
@@ -511,7 +552,7 @@ pub struct Browser {
 impl Browser {
     pub fn new(packages: &[Installed], game: Option<&rk_core::Config>) -> Browser {
         Browser {
-            sources: sources(packages, game),
+            sources: sources(packages, game, rk_core::aicomi_dir().filter(|d| d.is_dir()).as_deref()),
             source: 0,
             search: String::new(),
             chosen: BTreeMap::new(),
@@ -1021,11 +1062,42 @@ mod tests {
     }
 
     #[test]
+    fn aicomis_own_and_default_cards_are_listed() {
+        let game = temp("aicomi");
+        for file in [
+            "UserData/chara/female/Mine.png",
+            "DefaultData/0/chara/female/AC_F_000.png",
+            "DefaultData/0/chara/fix/AC_F_-1.png",
+            "DefaultData/0/chara/male/AC_M_001.png",
+        ] {
+            write(&game.join(file));
+        }
+        let mut found = sources(&[], None, Some(&game));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "AiComi");
+        assert!(!found[0].advance(true));
+        let listing = &found[0].listing;
+        let all: HashSet<String> = listing.folders.iter().map(|f| f.key.clone()).collect();
+        let row = |depth: usize, label: &str, count: usize| (depth, label.to_owned(), count);
+        assert_eq!(
+            folders(listing, &listing.rows(&all)),
+            [
+                row(0, "Female", 1),
+                row(0, "Default", 3),
+                row(1, "Female", 1),
+                row(1, "Story", 1),
+                row(1, "Male", 1)
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&game);
+    }
+
+    #[test]
     fn koikatsu_is_a_source_only_when_its_folder_is_set() {
         let game = game("sources");
-        assert!(sources(&[], None).is_empty());
+        assert!(sources(&[], None, None).is_empty());
         let config = rk_core::Config { game_dir: game.clone() };
-        let mut found = sources(&[], Some(&config));
+        let mut found = sources(&[], Some(&config), None);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name, "Koikatsu");
         // Read to the end, it opens on the game's first folder; cards

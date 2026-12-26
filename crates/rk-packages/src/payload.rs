@@ -10,7 +10,7 @@
 //! ```
 
 use anyhow::{bail, Context, Result};
-use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 /// The last eight bytes of an installer that carries files.
@@ -139,43 +139,84 @@ pub fn open(program: &Path) -> Result<zip::ZipArchive<Window<std::io::BufReader<
     zip::ZipArchive::new(window).context("reading the installer's files")
 }
 
+/// Writes `program` to `out` without the files it carries.
+pub fn program_alone(program: &Path, out: &Path) -> Result<()> {
+    let mut from = std::fs::File::open(program).with_context(|| format!("reading {}", program.display()))?;
+    let carried = open(program).map_or(0, |archive| archive.into_inner().len + 16);
+    let len = from.metadata()?.len() - carried;
+    let mut to = std::fs::File::create(out).with_context(|| format!("writing {}", out.display()))?;
+    std::io::copy(&mut Read::by_ref(&mut from).take(len), &mut to)?;
+    Ok(())
+}
+
 /// The payload of the running installer (see [`open`]).
 pub fn own() -> Result<zip::ZipArchive<Window<std::io::BufReader<std::fs::File>>>> {
     let exe: PathBuf = std::env::current_exe().context("finding the installer program")?;
     open(&exe)
 }
 
-/// Writes every file of a payload below `dir`, one at a time, and gives
-/// how many there were.
-pub fn extract<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, dir: &Path) -> Result<usize> {
+/// Makes the installer that is released: `program` with `zip` at its end,
+/// written to `out`. Gives how many files it carries.
+pub fn attach(program: &Path, zip: &Path, out: &Path) -> Result<usize> {
+    let mut to = std::fs::File::create(out).with_context(|| format!("writing {}", out.display()))?;
+    let mut copy = |from: &Path| -> Result<u64> {
+        let mut from = std::fs::File::open(from).with_context(|| format!("reading {}", from.display()))?;
+        Ok(std::io::copy(&mut from, &mut to)?)
+    };
+    copy(program)?;
+    let len = copy(zip)?;
+    to.write_all(&len.to_le_bytes())?;
+    to.write_all(MARK)?;
+    drop(to);
+    std::fs::set_permissions(out, std::fs::metadata(program)?.permissions())?;
+    let mut archive = open(out)?;
+    for i in 0..archive.len() {
+        safe_name(&archive.by_index(i)?)?;
+    }
+    Ok(archive.len())
+}
+
+fn safe_name<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> Result<String> {
+    let Some(path) = entry.enclosed_name() else {
+        bail!("the installer holds a file with an unsafe name: {:?}", entry.name_raw());
+    };
+    Ok(path.to_string_lossy().replace('\\', "/"))
+}
+
+/// Writes the files of a payload that are `wanted` below `dir`, one at a
+/// time, counts their bytes on `task`, and gives how many there were.
+pub fn extract<R: Read + Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    dir: &Path,
+    wanted: impl Fn(&str) -> bool,
+    task: &crate::Task,
+) -> Result<usize> {
     let mut count = 0;
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)?;
-        if entry.is_dir() {
+        let entry = archive.by_index(i)?;
+        let path = safe_name(&entry)?;
+        if entry.is_dir() || !wanted(&path) {
             continue;
         }
-        let Some(path) = entry.enclosed_name() else {
-            bail!("the installer holds a file with an unsafe name: {:?}", entry.name_raw());
-        };
-        let path = path.to_string_lossy().replace('\\', "/");
         let executable = entry.unix_mode().is_some_and(|m| m & 0o111 != 0);
-        write_from(dir, &path, &mut entry, executable)?;
+        write_from(dir, &path, &mut Counted { from: entry, task }, executable)?;
         count += 1;
     }
     Ok(count)
 }
 
-/// Checks that a payload zip reads and names only safe paths, without
-/// unpacking it.
-pub fn check(zip: &[u8]) -> Result<usize> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(zip)).context("reading the installer's files")?;
-    for i in 0..archive.len() {
-        let entry = archive.by_index_raw(i)?;
-        if entry.enclosed_name().is_none() {
-            bail!("the installer holds a file with an unsafe name: {:?}", entry.name_raw());
-        }
+/// Counts what is read on a task, and ends when that is cancelled.
+struct Counted<'a, R> {
+    from: R,
+    task: &'a crate::Task,
+}
+
+impl<R: Read> Read for Counted<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.from.read(buf)?;
+        self.task.add(n as u64).map_err(std::io::Error::other)?;
+        Ok(n)
     }
-    Ok(archive.len())
 }
 
 /// Writes a payload file below `dir`.
@@ -218,7 +259,6 @@ fn write_from(dir: &Path, path: &str, from: &mut dyn Read, executable: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
 
     fn zip_of(files: &[(&str, &[u8], u32)]) -> Vec<u8> {
         let mut out = Cursor::new(Vec::new());
@@ -268,11 +308,21 @@ mod tests {
             ("renkatsu", b"app", 0o755),
             ("content/koikatsu/abdata/chara/a.unity3d", b"bundle", 0o644),
         ]);
+        let (program, archive) = (dir.join("program"), dir.join("payload.zip"));
+        std::fs::write(&program, b"program bytes").unwrap();
+        std::fs::write(&archive, &zip).unwrap();
         let installer = dir.join("installer");
-        std::fs::write(&installer, append(b"program bytes", &zip)).unwrap();
-        assert_eq!(check(&zip).unwrap(), 2);
+        assert_eq!(attach(&program, &archive, &installer).unwrap(), 2);
+        assert_eq!(std::fs::read(&installer).unwrap(), append(b"program bytes", &zip));
+        program_alone(&installer, &program).unwrap();
+        assert_eq!(std::fs::read(&program).unwrap(), b"program bytes");
         let out = dir.join("app");
-        assert_eq!(extract(&mut open(&installer).unwrap(), &out).unwrap(), 2);
+        let task = crate::Task::new();
+        let all = |task| extract(&mut open(&installer).unwrap(), &out, |_| true, task);
+        assert_eq!(all(&task).unwrap(), 2);
+        assert_eq!(task.progress().1, 9);
+        task.cancel();
+        assert!(all(&task).is_err());
         assert_eq!(
             std::fs::read(out.join("content/koikatsu/abdata/chara/a.unity3d")).unwrap(),
             b"bundle"

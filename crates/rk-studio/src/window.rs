@@ -269,7 +269,7 @@ pub fn run(options: Options) -> Result<()> {
             .with_min_inner_size([240.0, 240.0]),
         ..Default::default()
     };
-    crate::graphics(&mut native, &settings);
+    crate::set_up_graphics(&mut native.wgpu_options, &settings);
     let mut error = None;
     eframe::run_native(
         "renkatsu-player",

@@ -126,7 +126,7 @@ impl Task {
     }
 
     /// Counts bytes done, and fails when the work was asked to stop.
-    pub(crate) fn add(&self, bytes: u64) -> Result<()> {
+    pub fn add(&self, bytes: u64) -> Result<()> {
         self.done.fetch_add(bytes, Ordering::Relaxed);
         if self.cancelled() {
             bail!("cancelled");
