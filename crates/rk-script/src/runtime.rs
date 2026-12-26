@@ -1159,7 +1159,7 @@ fn statement_name(kind: &NodeKind) -> String {
         NodeKind::Menu {
             arguments: Some(given), ..
         } if on_the_page(given) => "menu-nvl",
-        NodeKind::Menu { items, .. } if items.iter().any(|i| i.block.is_none()) => "menu-with-caption",
+        NodeKind::Menu { has_caption: true, .. } => "menu-with-caption",
         NodeKind::Menu { .. } => "menu",
         NodeKind::Pick { .. } => "pick",
         NodeKind::Label { .. } => "label",
