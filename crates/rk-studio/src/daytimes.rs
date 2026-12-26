@@ -21,6 +21,7 @@ use rk_script::sound::Sounds;
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
+use crate::daytime_slots::Set;
 use crate::project::{self, Project};
 use crate::scene::{Content, Document, Effect, MapTime, Object, ObjectId, Scene};
 use crate::scene_keys;
@@ -34,7 +35,7 @@ const FORMAT: u32 = 1;
 
 /// Whether an effect or a light is on: its object's eye, not one of its
 /// values.
-const ON: &str = "on";
+pub(crate) const ON: &str = "on";
 /// The row for it where values are listed.
 pub const SHOWN: &str = "Shown";
 
@@ -44,7 +45,7 @@ pub const NONE: &str = "none";
 
 /// A value a time of day can change, and the rows of Properties that show
 /// it.
-type Field = (&'static str, &'static [&'static str]);
+pub(crate) type Field = (&'static str, &'static [&'static str]);
 
 /// The values a time of day can change, by the group they are in: the map,
 /// and each effect by its type.
@@ -212,14 +213,14 @@ impl Changes {
     }
 
     /// What it has for an object.
-    fn values(&self, object: &Object) -> Option<&Table> {
+    pub(crate) fn values(&self, object: &Object) -> Option<&Table> {
         match object.content {
             Content::Light { .. } => self.lights.get(&object.id.0.to_string()),
             _ => self.groups.get(group_of(&object.content)?),
         }
     }
 
-    fn values_mut(&mut self, object: &Object) -> Option<&mut Table> {
+    pub(crate) fn values_mut(&mut self, object: &Object) -> Option<&mut Table> {
         Some(match object.content {
             Content::Light { .. } => self.lights.entry(object.id.0.to_string()).or_default(),
             _ => self.groups.entry(group_of(&object.content)?.to_owned()).or_default(),
@@ -292,7 +293,7 @@ impl Changes {
         Some(object)
     }
 
-    fn tidy(&mut self) {
+    pub(crate) fn tidy(&mut self) {
         self.groups.retain(|_, set| !set.is_empty());
         self.lights.retain(|_, set| !set.is_empty());
         self.at.retain(|_, changes| {
@@ -362,14 +363,14 @@ fn fields(group: &str) -> &'static [Field] {
 }
 
 /// The rows that show a value. The eye of an object has none in Properties.
-fn rows_of((field, rows): &Field) -> &'static [&'static str] {
+pub(crate) fn rows_of((field, rows): &Field) -> &'static [&'static str] {
     match *field {
         ON => &[SHOWN],
         _ => rows,
     }
 }
 
-fn effect_type(effect: &Effect) -> &'static str {
+pub(crate) fn effect_type(effect: &Effect) -> &'static str {
     match effect {
         Effect::ColorFilter { .. } => "color_filter",
         Effect::Bloom { .. } => "bloom",
@@ -381,7 +382,7 @@ fn effect_type(effect: &Effect) -> &'static str {
     }
 }
 
-fn group_of(content: &Content) -> Option<&'static str> {
+pub(crate) fn group_of(content: &Content) -> Option<&'static str> {
     match content {
         Content::Map { .. } => Some(MAP),
         Content::Effect { effect } => Some(effect_type(effect)),
@@ -390,7 +391,7 @@ fn group_of(content: &Content) -> Option<&'static str> {
 }
 
 /// What of an object a time of day can change; None for nothing.
-fn fields_of(object: &Object) -> Option<&'static [Field]> {
+pub(crate) fn fields_of(object: &Object) -> Option<&'static [Field]> {
     if matches!(object.content, Content::Light { .. }) {
         return Some(LIGHT);
     }
@@ -399,7 +400,7 @@ fn fields_of(object: &Object) -> Option<&'static [Field]> {
 }
 
 /// The value of an object that a row of Properties shows.
-fn field_of(object: &Object, row: &str) -> Option<&'static str> {
+pub(crate) fn field_of(object: &Object, row: &str) -> Option<&'static str> {
     let field = fields_of(object)?.iter().find(|f| rows_of(f).contains(&row));
     field.map(|(field, _)| *field)
 }
@@ -431,7 +432,7 @@ fn change(object: &mut Object, group: &str, values: &Table, fields: &[Field], wr
 }
 
 /// An object's value as the files have it.
-fn value_of(object: &Object, content: &Table, field: &str) -> Value {
+pub(crate) fn value_of(object: &Object, content: &Table, field: &str) -> Value {
     if field == ON {
         return Value::Boolean(object.visible);
     }
@@ -565,7 +566,7 @@ pub struct Times {
     pub here: bool,
     /// The light the story's clock gives the map at each of its times,
     /// below all other changes.
-    lights: BTreeMap<String, Changes>,
+    pub(crate) lights: BTreeMap<String, Changes>,
 }
 
 impl Default for Times {
@@ -779,116 +780,6 @@ pub fn write_all(root: &Path, files: &[(String, Option<Changes>)]) -> Result<()>
     Ok(())
 }
 
-/// Where a value that a time of day changes is changed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Set {
-    Everywhere,
-    Here,
-}
-
-/// Where a value can be set: at a time, or in a weather or an event for all
-/// day or only at one of the times.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Slot<'a> {
-    pub category: Category,
-    pub name: &'a str,
-    pub at: Option<&'a str>,
-}
-
-impl<'a> From<&'a str> for Slot<'a> {
-    fn from(name: &'a str) -> Slot<'a> {
-        Slot {
-            category: Category::Time,
-            name,
-            at: None,
-        }
-    }
-}
-
-impl<'a> Slot<'a> {
-    /// The times themselves, or all day and then each time of a weather or
-    /// an event.
-    pub fn over(category: Category, name: &'a str, times: &'a [Time]) -> Vec<Slot<'a>> {
-        let each = times.iter().map(|t| t.name.as_str());
-        if category == Category::Time {
-            return each.map(Slot::from).collect();
-        }
-        let slot = |at| Slot { category, name, at };
-        std::iter::once(None).chain(each.map(Some)).map(slot).collect()
-    }
-}
-
-/// Changes that count where a value is looked up.
-struct Layer<'a> {
-    changes: &'a Changes,
-    place: Set,
-    /// Whether they are those of the slot itself, not from below it.
-    own: bool,
-}
-
-/// A value of an object in each slot; `made` is the object as the scene has
-/// it.
-fn field_over(slots: &[Vec<Layer>], object: &Object, made: &Table, field: &str) -> Vec<At> {
-    let made = value_of(object, made, field);
-    let at = |layers: &Vec<Layer>| {
-        let (mut all, mut here, mut set) = (&made, &made, [false; 2]);
-        for layer in layers {
-            let Some(value) = layer.changes.values(object).and_then(|v| v.get(field)) else {
-                continue;
-            };
-            here = value;
-            if layer.place == Set::Everywhere {
-                all = value;
-            }
-            set[layer.place as usize] |= layer.own;
-        }
-        At {
-            all: all.clone(),
-            here: here.clone(),
-            set,
-        }
-    };
-    slots.iter().map(at).collect()
-}
-
-/// The values of an object at each time, by the row that shows them.
-pub type Over = (ObjectId, Vec<(&'static str, Vec<At>)>);
-
-/// A value at a time of day.
-#[derive(Debug, Clone, PartialEq)]
-pub struct At {
-    /// As all scenes have it that do not change it themselves.
-    pub all: Value,
-    pub here: Value,
-    /// Whether the time changes it in all scenes, and in the open one.
-    pub set: [bool; 2],
-}
-
-/// Where a value comes from that a weather or an event has at a time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Source {
-    /// Set for just this time.
-    Own,
-    AllDay,
-    /// From what is below: the time, or the scene.
-    Below,
-}
-
-impl At {
-    /// `all_day` is the value of the same weather or event for all day.
-    pub fn source(&self, all_day: Option<&At>, place: Set) -> Source {
-        for place in [Set::Here, Set::Everywhere].into_iter().filter(|p| *p <= place) {
-            if self.set[place as usize] {
-                return Source::Own;
-            }
-            if all_day.is_some_and(|a| a.set[place as usize]) {
-                return Source::AllDay;
-            }
-        }
-        Source::Below
-    }
-}
-
 /// An object at the time that shows. The scene itself stays as it was
 /// made, so what reads or edits a value for the user goes through here.
 impl Document {
@@ -962,134 +853,6 @@ impl Document {
             name: name.to_owned(),
             at: now.map(str::to_owned),
         })
-    }
-
-    /// The value a row of Properties shows of an object, at any time.
-    #[cfg(test)]
-    pub fn value_at<'a>(&self, slot: impl Into<Slot<'a>>, id: ObjectId, row: &str) -> Option<At> {
-        self.values_over(&[slot.into()], id, row)?.pop()
-    }
-
-    /// The value a row of Properties shows of an object, in each slot.
-    pub fn values_over(&self, slots: &[Slot], id: ObjectId, row: &str) -> Option<Vec<At>> {
-        let object = self.scene().get(id)?;
-        let made = Table::try_from(&object.content).ok()?;
-        let layers: Vec<_> = slots.iter().map(|s| self.layers(*s)).collect();
-        Some(field_over(&layers, object, &made, field_of(object, row)?))
-    }
-
-    /// The values that are set in one of the slots or not the same in all,
-    /// by the object they are of and the row that shows them.
-    pub fn changes_over(&self, slots: &[Slot]) -> Vec<Over> {
-        let layers: Vec<_> = slots.iter().map(|s| self.layers(*s)).collect();
-        let of = |object: &Object| {
-            let fields = fields_of(object)?;
-            let made = Table::try_from(&object.content).ok()?;
-            let mut rows = Vec::new();
-            for field in fields {
-                let values = field_over(&layers, object, &made, field.0);
-                if values.iter().any(|v| v.set != [false; 2] || v.all != values[0].all) {
-                    rows.extend(rows_of(field).iter().map(|row| (*row, values.clone())));
-                }
-            }
-            // The two are one value, which Properties names after the mist.
-            let mist = value_of(object, &made, "mist") != Value::from(NONE);
-            let mist = mist || rows.iter().any(|(row, _)| *row == "Ground mist");
-            rows.retain(|(row, _)| *row != if mist { "Height" } else { "Mist height" });
-            (!rows.is_empty()).then_some((object.id, rows))
-        };
-        let mut objects: Vec<&Object> = self.scene().objects().iter().collect();
-        objects.sort_by_key(|o| match o.content {
-            Content::Map { .. } => 0,
-            Content::Effect { .. } => 1,
-            _ => 2,
-        });
-        objects.into_iter().filter_map(of).collect()
-    }
-
-    /// What counts in a slot, the weakest first.
-    fn layers<'a>(&'a self, slot: Slot) -> Vec<Layer<'a>> {
-        let places = [
-            (Set::Everywhere, &self.times.project),
-            (Set::Here, &self.scene().daytimes),
-        ];
-        let mut layers = Vec::new();
-        let mut add = |changes: Option<&'a Changes>, place, own| {
-            layers.extend(changes.map(|changes| Layer { changes, place, own }));
-        };
-        let time = match slot.category {
-            Category::Time => Some(slot.name),
-            _ => slot.at.or(self.times.chosen.as_deref()),
-        };
-        if let Some(time) = time {
-            add(find(&self.times.lights, time), Set::Everywhere, false);
-            for (place, of) in places {
-                add(find(of, time), place, slot.category == Category::Time);
-            }
-        }
-        for category in [Category::Weather, Category::Event] {
-            let own = category == slot.category;
-            let name = if own {
-                Some(slot.name)
-            } else {
-                self.times.picked(category)
-            };
-            let Some(name) = name.filter(|_| category <= slot.category) else {
-                continue;
-            };
-            for (place, of) in places {
-                let changes = find(of, name);
-                add(changes, place, own && slot.at.is_none());
-                if !own || slot.at.is_some() {
-                    add(changes.and_then(|c| find(&c.at, time?)), place, own);
-                }
-            }
-        }
-        layers
-    }
-
-    /// The slot that edits are for.
-    #[cfg(test)]
-    pub fn edited_slot(&self) -> Option<Slot<'_>> {
-        let category = self.edited_category()?;
-        let only = self.times.only_now && category != Category::Time;
-        Some(Slot {
-            category,
-            name: self.times.picked(category)?,
-            at: self.daytime().filter(|_| only),
-        })
-    }
-
-    /// Gives a slot a value, or takes it out of the slot with None.
-    pub fn set_at<'a>(
-        &mut self,
-        slot: impl Into<Slot<'a>>,
-        id: ObjectId,
-        row: &str,
-        place: Set,
-        value: Option<Value>,
-        held: bool,
-    ) {
-        let slot = slot.into();
-        let Some(object) = self.scene().get(id).cloned() else {
-            return;
-        };
-        let Some(field) = field_of(&object, row) else { return };
-        self.one_step(held, |doc| {
-            let times = match place {
-                Set::Everywhere => &mut doc.times.project,
-                Set::Here => doc.daytimes_mut(),
-            };
-            let changes = entry(times, slot.name);
-            if let Some(values) = changes.part_mut(slot.at).values_mut(&object) {
-                match value {
-                    Some(value) => values.insert(field.to_owned(), value),
-                    None => values.remove(field),
-                };
-            }
-            changes.tidy();
-            doc.daytimes_mut().retain(|_, changes| *changes != Changes::default());
-        });
     }
 
     /// An object with the values it has at the time.
@@ -1260,7 +1023,7 @@ pub fn find<'a>(times: &'a BTreeMap<String, Changes>, name: &str) -> Option<&'a 
 }
 
 /// The changes of a time, by the name it has there already.
-fn entry<'a>(times: &'a mut BTreeMap<String, Changes>, name: &str) -> &'a mut Changes {
+pub(crate) fn entry<'a>(times: &'a mut BTreeMap<String, Changes>, name: &str) -> &'a mut Changes {
     let known = times.keys().find(|n| same(n, name)).cloned();
     times.entry(known.unwrap_or_else(|| name.to_owned())).or_default()
 }
@@ -1496,6 +1259,7 @@ impl Daytimes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::daytime_slots::{Part, Slot, Source, VOLUME};
     use crate::kinds::Kind;
 
     fn changes(text: &str) -> Changes {
@@ -1894,20 +1658,44 @@ mod tests {
             own: false,
         });
         let slots = Slot::over(Category::Time, "", &times);
-        assert!(doc.changes_over(&slots).is_empty());
-        let mut set = |time, id, row, value| doc.set_at(time, id, row, Set::Everywhere, Some(value), false);
-        set("Night", fog, SHOWN, Value::from(false));
-        set("Night", fog, "Height", Value::from(4.0));
-        set("Dusk", map, "Sun heading", Value::from(vec![90.0, 10.0]));
-        let rows = |doc: &Document| -> Vec<_> {
-            let of = |(id, rows): Over| (id, rows.into_iter().map(|r| r.0).collect::<Vec<_>>());
-            doc.changes_over(&slots).into_iter().map(of).collect()
-        };
-        let sun = vec!["Sun heading", "Sun elevation"];
-        assert_eq!(rows(&doc), [(map, sun.clone()), (fog, vec![SHOWN, "Height"])]);
+        let parts = doc.parts();
+        let rays = Part::Effect("sun_shafts");
+        assert_eq!((parts[0], parts.last()), (map.into(), Some(&Part::Sound)));
+        assert!(parts.contains(&fog.into()) && parts.contains(&rays));
+        let mut set = |time, part, row, value| doc.set_at(time, part, row, Set::Everywhere, Some(value), false);
+        set("Night", fog.into(), SHOWN, Value::from(false));
+        set("Night", Part::Sound, VOLUME, Value::from(0.5));
+        set("Dusk", map.into(), "Sun heading", Value::from(vec![90.0, 10.0]));
+        assert_eq!(doc.changed_parts("Night", &parts), [fog.into(), Part::Sound]);
+        assert_eq!(doc.changed_parts("Dusk", &parts), [Part::from(map)]);
+        let volume = &doc.part_over(&slots, Part::Sound)[1];
+        let values = [Value::from(1.0), Value::from(0.5)];
+        assert_eq!(
+            (volume.0, &volume.1[0].here, &volume.1[1].here),
+            (VOLUME, &values[0], &values[1])
+        );
+        assert_eq!((volume.1[0].set, volume.1[1].set), ([false; 2], [true, false]));
+
+        let rows = |doc: &Document, part| -> Vec<_> { doc.part_over(&slots, part).iter().map(|r| r.0).collect() };
+        assert!(rows(&doc, fog.into()).contains(&"Height"));
         doc.set_at("Dusk", fog, "Ground mist", Set::Here, Some(Value::from(6.0)), false);
-        let misty = vec![SHOWN, "Mist height", "Ground mist", "Mist visibility"];
-        assert_eq!(rows(&doc), [(map, sun), (fog, misty)]);
+        let misty = rows(&doc, fog.into());
+        assert!(misty.contains(&"Mist height") && !misty.contains(&"Height"));
+
+        // An effect the scene lacks is there where a time has values for it.
+        let shown = |doc: &Document| {
+            doc.part_over(&slots, rays)[0]
+                .1
+                .iter()
+                .map(|at| at.here.as_bool())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&doc), [Some(false); 2]);
+        let white = Value::from(vec![1.0; 3]);
+        doc.set_at("Dusk", rays, "Ray colour", Set::Here, Some(white), false);
+        assert_eq!(shown(&doc), [Some(true), Some(false)]);
+        doc.set_at("Dusk", rays, SHOWN, Set::Here, Some(Value::from(false)), false);
+        assert_eq!(shown(&doc), [Some(false); 2]);
     }
 
     #[test]

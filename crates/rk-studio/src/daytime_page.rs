@@ -11,6 +11,7 @@ use egui_phosphor::regular as icon;
 use crate::day_bar::clock_text;
 use crate::daytime_edit::COLOURS;
 use crate::daytime_menu;
+use crate::daytime_slots::{BACKGROUND, VOLUME};
 use crate::daytimes::{self, Category, Changes, Time, MAP, SHOWN};
 use crate::hint::{self, Hint};
 use crate::map_menu::{light_pictures, own_sun, sun_elevation, sun_heading};
@@ -22,8 +23,6 @@ use crate::scene_sound::is_sound_file;
 use crate::state::{Look, State};
 use crate::widgets::{self, hair_h};
 
-const BACKGROUND: &str = "Background";
-const VOLUME: &str = "Volume";
 pub const ALL_DAY: &str = "All day";
 
 /// What the page is open at.
@@ -367,7 +366,7 @@ fn sound(ui: &mut Ui, k: &Look, st: &State, id: egui::Id, changes: &mut Changes)
     }
 }
 
-fn background(ui: &mut Ui, k: &Look, st: &State, rect: egui::Rect, id: egui::Id, file: &mut String) {
+pub fn background(ui: &mut Ui, k: &Look, st: &State, rect: egui::Rect, id: egui::Id, file: &mut String) {
     let name = |file: &str| match file {
         "" => "None".to_owned(),
         file => file.trim_start_matches("Sounds/").to_owned(),

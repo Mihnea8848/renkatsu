@@ -4636,7 +4636,7 @@ struct DaytimeMarks {
     /// Of the three that show, by category.
     names: [String; 3],
     scene: String,
-    set: Vec<(&'static str, Category, daytimes::Set)>,
+    set: Vec<(&'static str, Category, crate::daytime_slots::Set)>,
 }
 
 const DAYTIME_MARKS: &str = "property daytime marks";
@@ -4654,8 +4654,8 @@ fn daytime_mark(ui: &mut Ui, k: &Look, name: &str, at: Pos2) -> bool {
     };
     let group = daytime_menu::group(*category);
     let (sign, color, place) = match set {
-        daytimes::Set::Everywhere => (group.sign, group.color, "All".to_owned()),
-        daytimes::Set::Here => (daytime_menu::OWN, k.t.select_bright, format!("Only {}", marks.scene)),
+        crate::daytime_slots::Set::Everywhere => (group.sign, group.color, "All".to_owned()),
+        crate::daytime_slots::Set::Here => (daytime_menu::OWN, k.t.select_bright, format!("Only {}", marks.scene)),
     };
     let button = Rect::from_center_size(at, Vec2::splat(18.0));
     let resp = ui.interact(button, ui.id().with(("daytime mark", name)), Sense::click());

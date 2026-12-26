@@ -559,6 +559,11 @@ fn track(ui: &mut Ui, k: &Look, rect: Rect, id: Id, at: f32, stops: usize) -> Op
         .map(|at| ((at.x - left) / (right - left).max(1.0)).clamp(0.0, 1.0))
 }
 
+/// Where a slider has its number.
+pub fn slider_box(rect: Rect) -> Rect {
+    rect.with_min_x(rect.right() - TRACK_BOX.min(rect.width() * 0.45))
+}
+
 /// A number between `low` and `high` as a slider, Unity's: a track whose
 /// handle follows the pointer, and beside it the number in a field, which
 /// is dragged by `speed` or typed after a click as [`number`].
@@ -576,7 +581,7 @@ pub fn slider(
     let span = (high - low).max(f32::EPSILON);
     // What the track sets is kept to the places that show.
     let places = 10f32.powi(decimals as i32);
-    let field = rect.with_min_x(rect.right() - TRACK_BOX.min(rect.width() * 0.45));
+    let field = slider_box(rect);
     let at = (*value - low) / span;
     if let Some(to) = track(ui, k, rect.with_max_x(field.left() - 8.0), id.with("track"), at, 0) {
         *value = ((low + to * span) * places).round() / places;
@@ -591,7 +596,7 @@ pub fn slider(
 pub fn steps(ui: &mut Ui, k: &Look, rect: Rect, id: Id, chosen: usize, names: &[&str]) -> Option<usize> {
     let last = names.len().saturating_sub(1).max(1);
     let at = chosen.min(last) as f32 / last as f32;
-    let field = rect.with_min_x(rect.right() - TRACK_BOX.min(rect.width() * 0.45));
+    let field = slider_box(rect);
     value_box(ui, k, field, names.get(chosen).copied().unwrap_or(""));
     let to = track(ui, k, rect.with_max_x(field.left() - 8.0), id, at, names.len());
     to.map(|to| (to * last as f32).round() as usize)

@@ -11,8 +11,9 @@ use egui_phosphor::regular as icon;
 use crate::day_bar::clock_text;
 use crate::daytime_menu::{group, of, tint, DOT, OWN, SIGN, WORDS};
 use crate::daytime_page::ALL_DAY;
+use crate::daytime_slots::{At, Slot};
 use crate::daytime_value::{places, Row, TAKE_OUT};
-use crate::daytimes::{At, Category, Slot, Time};
+use crate::daytimes::{Category, Time};
 use crate::scene::ObjectId;
 use crate::state::{Look, State};
 use crate::widgets::{self, elided_text, glyph, hair_h};
@@ -94,7 +95,7 @@ fn window(ui: &mut Ui, k: &Look, st: &mut State, list: &mut List) -> bool {
     let Some(object) = st.doc.scene().get(list.object) else {
         return false;
     };
-    let row = Row::new(st, object, list.row);
+    let row = Row::new(st, list.object.into(), Some(object), list.row);
     let mut name = object.name.clone();
     if list.category != Category::Time {
         name = format!("{name}, {shown}");
@@ -201,5 +202,5 @@ fn slot_row(ui: &mut Ui, k: &Look, st: &mut State, row: &Row, slot: Slot, time: 
             st.doc.times.show_at(slot.category, &time.name);
         }
     }
-    row.field(ui, k, st, slot, at, field);
+    row.field(ui, k, st, &[slot], std::slice::from_ref(at), field);
 }

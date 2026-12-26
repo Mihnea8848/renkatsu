@@ -569,9 +569,13 @@ mod tests {
             t: crate::theme::THEME,
             d: crate::design::Design::D.spec(),
         };
+        let held = events.iter().find_map(|event| match event {
+            egui::Event::PointerButton { modifiers, .. } => Some(egui::Event::ModifiersChanged(*modifiers)),
+            _ => None,
+        });
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
-            events,
+            events: held.into_iter().chain(events).collect(),
             ..Default::default()
         };
         let mut out = ctx.run_ui(input, |ui| show(ui.ctx(), &k, st));
@@ -632,11 +636,11 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_picks_times_and_goes_to_a_value() {
+    fn the_panel_shows_what_is_chosen_and_changes_it() {
         fn show(ctx: &egui::Context, k: &crate::state::Look, st: &mut State) {
             let area = egui::Area::new(egui::Id::new("panel")).fixed_pos(egui::Pos2::ZERO);
             area.show(ctx, |ui| {
-                let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 140.0));
+                let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 400.0));
                 let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                 crate::daytime_tab::show(&mut ui, k, st);
             });
@@ -646,55 +650,75 @@ mod tests {
         let mut st = state("panel");
         let map = crate::scene::Content::map(Default::default(), Default::default());
         let map = st.doc.add("Map", map);
+        let rain = "category = \"weather\"\n[map]\nlight_intensity = 0.5\n[at.Dawn.map]\nlight_intensity = 0.2";
+        st.doc
+            .edit_daytime("Rain", false, |c| *c = toml::from_str(rain).unwrap());
         st.read_daytimes();
-        let click = |st: &mut State, x, y| {
-            let at = egui::pos2(x, y);
+        let click = |st: &mut State, x, y, modifiers| {
+            let pos = egui::pos2(x, y);
             let button = |pressed| egui::Event::PointerButton {
-                pos: at,
+                pos,
                 button: egui::PointerButton::Primary,
                 pressed,
-                modifiers: egui::Modifiers::NONE,
+                modifiers,
             };
-            for event in [egui::Event::PointerMoved(at), button(true), button(false)] {
+            for event in [egui::Event::PointerMoved(pos), button(true), button(false)] {
                 frame(&ctx, st, vec![event], show);
             }
         };
+        let none = egui::Modifiers::NONE;
+        // The middle of a line of the tree.
+        let line = |i: usize| 3.0 + 24.0 * i as f32 + 12.0;
+        let bar = 24.0 + 14.0;
         frame(&ctx, &mut st, vec![], show);
-        let times = st.daytimes.times(&st.doc);
-        // The first time is at the left of the bar, and of each row.
-        let field = crate::design::Design::D.spec().row - 2.0;
-        let top = (2.0 * field + 12.0).max(47.0);
-        click(&mut st, 340.0, top - 10.0);
-        assert_eq!(st.doc.times.chosen.as_ref(), Some(&times[0].name));
-        st.doc.times.chosen = None;
-        st.doc.selected = None;
-        click(&mut st, 340.0, top + 26.0 + 14.0);
-        assert_eq!(st.doc.times.chosen.as_ref(), Some(&times[0].name));
-        click(&mut st, 100.0, top + 13.0);
-        assert_eq!(st.doc.selected, Some(map));
+        let times: Vec<String> = st.daytimes.times(&st.doc).into_iter().map(|t| t.name).collect();
+        assert_eq!(times, ["Dawn", "Dusk", "Rain"]);
+        let picked = |st: &State| {
+            (
+                st.doc.edited().map(str::to_owned),
+                st.doc.edited_slot().unwrap().at.map(str::to_owned),
+            )
+        };
+
+        // A time from the tree, and the next one with the arrow at its side.
+        click(&mut st, 100.0, line(1), none);
+        assert_eq!(picked(&st), (Some("Dawn".into()), None));
+        let end = {
+            let known = st.daytimes.times(&st.doc);
+            let known = crate::daytime_menu::of(&known, Category::Time);
+            let bar = crate::day_bar::DayBar::new(&st, &known, 1.0);
+            let area = egui::Rect::from_x_y_ranges(237.0..=1400.0, 0.0..=10.0);
+            bar.place(area, &bar.spans[0]).right()
+        };
+        click(&mut st, end + 10.0, bar, none);
+        assert_eq!(picked(&st), (Some("Dusk".into()), None));
+
+        // With Ctrl the other one is edited together with it, as one step.
+        click(&mut st, 260.0, bar, egui::Modifiers::COMMAND);
+        assert_eq!(st.doc.daytime(), Some("Dusk"));
         crate::daytime_tab::open(&mut st, Category::Time, Some((map, "Light intensity")));
         assert!(std::mem::take(&mut st.daytime_tab.asked));
         frame(&ctx, &mut st, vec![], show);
+        let value = |st: &State, time: &str| st.doc.value_at(time, map, "Light intensity").unwrap();
+        let before = ["Dawn", "Dusk"].map(|t| value(&st, t));
+        // The first box: under its title Map light, Light intensity.
+        let row = 24.0 + 28.0 + 1.0 + 32.0 + 28.0 + 1.5 * 25.0;
+        click(&mut st, 247.0 + 11.0 + 106.0 + 40.0, row, none);
+        let after = ["Dawn", "Dusk"].map(|t| value(&st, t));
+        assert_eq!(after[0].here, after[1].here);
+        assert!(after.iter().all(|at| at.set[1]) && after != before);
+        st.doc.undo();
+        assert_eq!(["Dawn", "Dusk"].map(|t| value(&st, t)), before);
 
-        // It follows to a weather, whose blocks are for all day or a time.
-        st.new_daytime(Category::Weather, "Rain");
-        let rain = "category = \"weather\"\n[map]\nlight_intensity = 0.5\n[at.Dawn.map]\nlight_intensity = 0.2";
-        st.doc
-            .times
-            .project
-            .insert("Rain".into(), toml::from_str(rain).unwrap());
+        // A weather is for all day, and by a click on an hour for that time.
         frame(&ctx, &mut st, vec![], show);
-        click(&mut st, 340.0, top + 26.0 + 14.0);
-        let at = |st: &State| st.doc.edited_slot().unwrap().at.map(str::to_owned);
-        assert_eq!((st.doc.edited(), at(&st)), (Some("Rain"), Some("Dawn".to_owned())));
-        click(&mut st, 880.0, top + 26.0 + 14.0);
-        assert_eq!((st.doc.edited(), at(&st)), (Some("Rain"), None));
-        assert_eq!(st.doc.daytime(), Some("Dusk"));
-        // The strip changes only the time, the first sign what is shown.
-        click(&mut st, 340.0, top - 10.0);
-        assert_eq!((st.doc.edited(), st.doc.daytime()), (Some("Rain"), Some("Dawn")));
-        click(&mut st, 20.0, 4.0 + field / 2.0);
-        assert_eq!(st.doc.edited(), Some("Dawn"));
+        st.doc.times.pick(Category::Weather, Some("Rain".to_owned()));
+        frame(&ctx, &mut st, vec![], show);
+        assert_eq!(picked(&st), (Some("Rain".into()), None));
+        click(&mut st, 260.0, bar, none);
+        assert_eq!(picked(&st), (Some("Rain".into()), Some("Dawn".into())));
+        click(&mut st, 260.0, bar, none);
+        assert_eq!(picked(&st), (Some("Rain".into()), None));
         done(st);
     }
 

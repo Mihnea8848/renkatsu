@@ -7,18 +7,19 @@ use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use toml::Value;
 
-use crate::daytime_page::ALL_DAY;
-use crate::daytimes::{short, At, Set, Slot, NONE, SHOWN};
+use crate::daytime_page::{background, ALL_DAY};
+use crate::daytime_slots::{At, Part, Set, Slot, BACKGROUND, VOLUME};
+use crate::daytimes::{short, NONE, SHOWN};
 use crate::map_menu::own_sun;
 use crate::properties::FINE;
-use crate::scene::{Content, MapTime, Object, ObjectId, FILTERS};
+use crate::scene::{Content, MapTime, Object, FILTERS};
 use crate::state::{Look, State};
 use crate::widgets::{self, glyph, Marker};
 
-/// A row of Properties whose value times of day can change.
+/// A row whose value times of day can change.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Row {
-    pub object: ObjectId,
+    pub part: Part,
     pub name: &'static str,
     pub kind: Kind,
     /// Whether it is of a light, which is one scene's.
@@ -28,12 +29,13 @@ pub struct Row {
 }
 
 impl Row {
-    pub fn new(st: &State, object: &Object, name: &'static str) -> Row {
+    /// A row of an object, or without one of the background sound.
+    pub fn new(st: &State, part: Part, object: Option<&Object>, name: &'static str) -> Row {
         Row {
-            object: object.id,
+            part,
             name,
-            kind: kind(object, name),
-            light: matches!(object.content, Content::Light { .. }),
+            kind: object.map_or_else(|| sound_kind(name), |o| kind(o, name)),
+            light: object.is_some_and(|o| matches!(o.content, Content::Light { .. })),
             sun: own_sun(st),
         }
     }
@@ -46,47 +48,58 @@ impl Row {
         }
     }
 
-    /// What it shows for a place, and whether the time sets it there.
-    pub fn at(&self, at: &At, place: Set) -> (Shown, bool) {
-        let (value, set) = match place {
-            Set::Everywhere => (&at.all, at.set[0]),
-            Set::Here => (&at.here, at.set[1]),
-        };
-        (read(self.kind, self.name, value, self.sun), set)
+    pub fn shown(&self, at: &At, place: Set) -> Shown {
+        read(self.kind, self.name, at.value(place), self.sun)
     }
 
-    /// Whether it is a number that is switched off, as without mist. The
-    /// sun is never: it stands where the map has it.
-    pub fn off(&self, at: &At, place: Set) -> bool {
-        let value = if place == Set::Here { &at.here } else { &at.all };
+    /// Its value in a word or two.
+    pub fn words(&self, at: &At, place: Set) -> String {
+        // The sun is never off: it stands where the map has it.
         let number = matches!(self.kind, Kind::Number(..)) && !self.name.starts_with("Sun ");
-        number && value.as_str() == Some(NONE)
+        if number && at.value(place).as_str() == Some(NONE) {
+            return "Off".to_owned();
+        }
+        words(self.kind, &self.shown(at, place))
     }
 
-    /// Its field for one slot, with the button that takes the value out at
-    /// the right of `rect`.
-    pub fn field(&self, ui: &mut Ui, k: &Look, st: &mut State, slot: Slot, at: &At, rect: Rect) {
+    /// Its field for one or more slots, with the button that takes the
+    /// value out at the right of `rect`.
+    pub fn field(&self, ui: &mut Ui, k: &Look, st: &mut State, slots: &[Slot], values: &[At], rect: Rect) {
+        let (Some(slot), Some(first)) = (slots.first(), values.first()) else {
+            return;
+        };
         let place = self.place(st);
-        let (shown, set) = self.at(at, place);
+        let mixed = values.iter().any(|at| at.value(place) != first.value(place));
         let id = ui
             .id()
-            .with((self.object, self.name, slot.name, slot.at, place == Set::Here));
-        let mut new = shown;
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-        if !set {
-            // As it comes from the time in all scenes, or from the scene.
-            child.set_opacity(0.6);
+            .with((self.part, self.name, slot.name, slot.at, place == Set::Here));
+        let mut old = self.shown(first, place);
+        if let (Shown::Number(n), Kind::Number(low, high, _)) = (&mut old, self.kind) {
+            *n = n.clamp(low, high);
         }
-        editor(&mut child, k, rect, id, self.kind, &mut new);
-        if new != shown {
+        let mut new = old.clone();
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        if !values.iter().all(|at| at.changed(place)) {
+            // As it comes from the time in all scenes, or from the scene.
+            child.set_opacity(0.5);
+        }
+        let picked = editor(&mut child, k, st, rect, id, self.kind, &mut new, mixed);
+        if picked || new != old {
             let held = ui.input(|i| i.pointer.any_down());
-            let old = if place == Set::Here { &at.here } else { &at.all };
-            let new = write(self.kind, self.name, old, new, self.sun);
-            st.doc.set_at(slot, self.object, self.name, place, Some(new), held);
+            for (i, (slot, at)) in slots.iter().zip(values).enumerate() {
+                let value = write(self.kind, self.name, at.value(place), &new, self.sun);
+                // All of them are one step of the history.
+                let held = held || i + 1 < slots.len();
+                st.doc.set_at(*slot, self.part, self.name, place, Some(value), held);
+            }
         }
         let button = Pos2::new(rect.right() + TAKE_OUT / 2.0, rect.center().y);
+        let set = values.iter().any(|at| at.set[place as usize]);
         if set && widgets::take_out(ui, k, id.with("take out"), button) {
-            st.doc.set_at(slot, self.object, self.name, place, None, false);
+            for (i, slot) in slots.iter().enumerate() {
+                let more = i + 1 < slots.len();
+                st.doc.set_at(*slot, self.part, self.name, place, None, more);
+            }
         }
     }
 }
@@ -126,6 +139,7 @@ pub enum Kind {
     Colour(Option<[f32; 3]>),
     Switch,
     Choice(&'static [&'static str]),
+    SoundFile,
 }
 
 impl Kind {
@@ -134,12 +148,13 @@ impl Kind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Shown {
     Number(f32),
     Colour(Option<[f32; 3]>),
     Switch(bool),
     Choice(usize),
+    SoundFile(String),
 }
 
 const MAPS_OWN: &str = "Map's own";
@@ -177,6 +192,13 @@ pub fn kind(object: &Object, row: &str) -> Kind {
     }
 }
 
+fn sound_kind(row: &str) -> Kind {
+    match row {
+        VOLUME => Kind::Number(0.0, 1.0, 2),
+        _ => Kind::SoundFile,
+    }
+}
+
 /// A value as its field shows it. `sun` is the map's own.
 fn read(kind: Kind, row: &str, value: &Value, sun: [f32; 2]) -> Shown {
     let none = value.as_str() == Some(NONE);
@@ -189,6 +211,7 @@ fn read(kind: Kind, row: &str, value: &Value, sun: [f32; 2]) -> Shown {
         }),
         Kind::Colour(_) => Shown::Colour(value.clone().try_into().ok()),
         Kind::Switch => Shown::Switch(value.as_bool().unwrap_or(!none)),
+        Kind::SoundFile => Shown::SoundFile(value.as_str().unwrap_or_default().to_owned()),
         Kind::Choice(names) => Shown::Choice(match row {
             "Map light" => {
                 let light = value.clone().try_into::<MapTime>().unwrap_or_default();
@@ -201,25 +224,26 @@ fn read(kind: Kind, row: &str, value: &Value, sun: [f32; 2]) -> Shown {
 }
 
 /// What a value becomes when its field shows `shown`.
-fn write(kind: Kind, row: &str, old: &Value, shown: Shown, sun: [f32; 2]) -> Value {
+fn write(kind: Kind, row: &str, old: &Value, shown: &Shown, sun: [f32; 2]) -> Value {
     let float = |n: f32| short(Value::from(f64::from(n)));
     match (shown, kind) {
         (Shown::Number(n), _) => match row {
-            "Sun heading" => Value::from(vec![float(n), float(angles(old, sun)[1])]),
-            "Sun elevation" => Value::from(vec![float(angles(old, sun)[0]), float(n)]),
-            _ => float(n),
+            "Sun heading" => Value::from(vec![float(*n), float(angles(old, sun)[1])]),
+            "Sun elevation" => Value::from(vec![float(angles(old, sun)[0]), float(*n)]),
+            _ => float(*n),
         },
         (Shown::Colour(Some(color)), _) => Value::from(color.map(float).to_vec()),
-        (Shown::Switch(on), _) if row == SHOWN => Value::from(on),
+        (Shown::Switch(on), _) if row == SHOWN => Value::from(*on),
         (Shown::Switch(true), _) => float(MIST),
         (Shown::Colour(None) | Shown::Switch(false), _) => Value::from(NONE),
         (Shown::Choice(chosen), Kind::Choice(names)) => match row {
-            "Map light" => Value::try_from(MapTime::ALL[chosen]).unwrap_or_else(|_| old.clone()),
+            "Map light" => Value::try_from(MapTime::ALL[*chosen]).unwrap_or_else(|_| old.clone()),
             "Filter" => chosen
                 .checked_sub(1)
                 .map_or(Value::from(NONE), |f| Value::from(f as i64)),
-            _ => float(chosen as f32 / (names.len() - 1) as f32),
+            _ => float(*chosen as f32 / (names.len() - 1) as f32),
         },
+        (Shown::SoundFile(file), _) => Value::from(file.as_str()),
         (Shown::Choice(_), _) => old.clone(),
     }
 }
@@ -233,17 +257,20 @@ fn angles(value: &Value, sun: [f32; 2]) -> [f32; 2] {
     value.clone().try_into().unwrap_or(sun)
 }
 
-/// A value in words, for where it has no field.
-pub fn words(kind: Kind, shown: Shown) -> String {
+fn words(kind: Kind, shown: &Shown) -> String {
     match (shown, kind) {
         (Shown::Number(n), Kind::Number(_, _, places)) => format!("{n:.places$}"),
         (Shown::Colour(Some(color)), _) => {
-            let [r, g, b] = widgets::to_bytes(color);
+            let [r, g, b] = widgets::to_bytes(*color);
             format!("{r:02X}{g:02X}{b:02X}")
         }
         (Shown::Colour(None), _) => MAPS_OWN.to_owned(),
-        (Shown::Switch(on), _) => if on { "On" } else { "Off" }.to_owned(),
-        (Shown::Choice(i), Kind::Choice(names)) => names[i].to_owned(),
+        (Shown::Switch(on), _) => if *on { "On" } else { "Off" }.to_owned(),
+        (Shown::Choice(i), Kind::Choice(names)) => names[*i].to_owned(),
+        (Shown::SoundFile(file), _) => match std::path::Path::new(file).file_stem() {
+            Some(name) => name.to_string_lossy().into_owned(),
+            None => "None".to_owned(),
+        },
         _ => String::new(),
     }
 }
@@ -257,13 +284,18 @@ pub fn light_sign(light: usize) -> (&'static str, Color32) {
     }
 }
 
+/// The sign of a light before its name.
+const SIGN: f32 = 18.0;
+
 fn lights(ui: &mut Ui, k: &Look, rect: Rect, id: egui::Id, chosen: &mut usize) {
     widgets::boxed(ui.painter(), rect, k.radius(), k.t.input, k.t.border);
     let wide = (rect.width() - 2.0) / LIGHTS.len() as f32;
+    let longest = LIGHTS.map(|name| widgets::text_width(ui, name, k.font()));
+    let named = longest.into_iter().fold(0.0, f32::max) + SIGN + 4.0 <= wide;
     for (i, name) in LIGHTS.iter().enumerate() {
         let corner = Pos2::new((rect.left() + 1.0 + i as f32 * wide).round(), rect.top() + 1.0);
         let cell = Rect::from_min_size(corner, Vec2::new(wide.round(), rect.height() - 2.0));
-        let resp = ui.interact(cell, id.with(i), Sense::click()).on_hover_text(*name);
+        let resp = ui.interact(cell, id.with(i), Sense::click());
         if resp.clicked() {
             *chosen = i;
         }
@@ -273,23 +305,61 @@ fn lights(ui: &mut Ui, k: &Look, rect: Rect, id: egui::Id, chosen: &mut usize) {
             ui.painter().rect_filled(cell.shrink(1.0), radius, k.t.control);
         }
         let (sign, color) = light_sign(i);
-        let color = match (on, resp.hovered()) {
-            (true, _) => color,
-            (_, true) => k.t.text,
-            _ => k.t.text_dim,
+        let (sign_color, color) = match (on, resp.hovered()) {
+            (true, _) => (color, k.t.text_bright),
+            (_, true) => (k.t.text, k.t.text),
+            _ => (k.t.text_dim, k.t.text_dim),
         };
-        glyph(ui.painter(), k, cell.center(), sign, 14.0, color);
+        let p = ui.painter();
+        if !named {
+            glyph(p, k, cell.center(), sign, 14.0, sign_color);
+            resp.on_hover_text(*name);
+            continue;
+        }
+        let text = p.layout_no_wrap((*name).to_owned(), k.font(), color);
+        let left = cell.center().x - (SIGN + text.size().x) / 2.0;
+        glyph(p, k, Pos2::new(left + 7.0, cell.center().y), sign, 14.0, sign_color);
+        p.galley(
+            Pos2::new(left + SIGN, cell.center().y - text.size().y / 2.0),
+            text,
+            color,
+        );
     }
 }
 
-fn editor(ui: &mut Ui, k: &Look, rect: Rect, id: egui::Id, kind: Kind, shown: &mut Shown) {
+/// From this width on a number has a slider.
+const SLIDER: f32 = 130.0;
+/// Up to here a slider can be set to what is wanted.
+const FAR: f32 = 400.0;
+const MIXED: &str = "Mixed";
+
+/// `mixed` is for several values that are not the same, of which `shown` is
+/// the first. Returns whether one was picked for all of them.
+#[allow(clippy::too_many_arguments)]
+fn editor(
+    ui: &mut Ui,
+    k: &Look,
+    st: &State,
+    rect: Rect,
+    id: egui::Id,
+    kind: Kind,
+    shown: &mut Shown,
+    mixed: bool,
+) -> bool {
+    // Where the field has the value in words.
+    let mut words = Some(rect);
     match (shown, kind) {
         (Shown::Number(n), Kind::Number(low, high, places)) => {
             let speed = ((high - low) / 300.0).max(FINE);
-            let before = *n;
-            widgets::number_to(ui, k, rect, id, n, Marker::None, true, speed, places);
-            if *n != before {
+            if rect.width() >= SLIDER && high <= FAR {
+                widgets::slider(ui, k, rect, id, n, (low, high), speed, places);
+                words = Some(widgets::slider_box(rect));
+            } else {
+                widgets::number_to(ui, k, rect, id, n, Marker::None, true, speed, places);
                 *n = n.clamp(low, high);
+            }
+            if ui.data(|d| d.get_temp::<String>(id.with("typing")).is_some()) {
+                words = None;
             }
         }
         (Shown::Colour(color), Kind::Colour(own)) => {
@@ -312,12 +382,42 @@ fn editor(ui: &mut Ui, k: &Look, rect: Rect, id: egui::Id, kind: Kind, shown: &m
                 Some(color) => widgets::color_field(ui, k, field, id, color),
                 None => widgets::value_box(ui, k, field, MAPS_OWN),
             }
+            words = Some(field);
         }
-        (Shown::Switch(on), _) => widgets::checkbox(ui, k, rect, id, on, ""),
-        (Shown::Choice(chosen), _) if kind.is_map_light() => lights(ui, k, rect, id, chosen),
-        (Shown::Choice(chosen), Kind::Choice(names)) => widgets::combo(ui, k, rect, id, chosen, names),
+        (Shown::Switch(on), _) => {
+            widgets::checkbox(ui, k, rect, id, on, if mixed { MIXED } else { "" });
+            words = None;
+        }
+        (Shown::Choice(chosen), _) if kind.is_map_light() => {
+            let mut picked = if mixed { usize::MAX } else { *chosen };
+            lights(ui, k, rect, id, &mut picked);
+            return pick(chosen, picked, mixed);
+        }
+        (Shown::Choice(chosen), Kind::Choice(names)) => {
+            let mut picked = if mixed { usize::MAX } else { *chosen };
+            widgets::combo_or(ui, k, rect, id, &mut picked, names, MIXED);
+            return pick(chosen, picked, mixed);
+        }
+        (Shown::SoundFile(file), _) => background(ui, k, st, rect, id.with(BACKGROUND), file),
         _ => {}
     }
+    if let Some(field) = words.filter(|_| mixed) {
+        // A dim field would let the value under it through.
+        let opacity = ui.opacity();
+        ui.set_opacity(1.0);
+        ui.painter().rect_filled(field, k.radius(), k.t.header);
+        ui.set_opacity(opacity);
+        widgets::value_box(ui, k, field, MIXED);
+    }
+    false
+}
+
+fn pick(chosen: &mut usize, picked: usize, mixed: bool) -> bool {
+    if picked == usize::MAX {
+        return false;
+    }
+    *chosen = picked;
+    mixed
 }
 
 #[cfg(test)]
@@ -352,7 +452,7 @@ mod tests {
                 let kind = kind(object, row);
                 let shown = read(kind, row, &value, sun);
                 let fits = matches!(
-                    (kind, shown),
+                    (kind, &shown),
                     (Kind::Number(..), Shown::Number(_))
                         | (Kind::Colour(_), Shown::Colour(_))
                         | (Kind::Switch, Shown::Switch(_))
@@ -362,7 +462,7 @@ mod tests {
                 if kind == Kind::Colour(None) {
                     assert_ne!(shown, Shown::Colour(None), "{row} of {}", object.name);
                 }
-                let written = write(kind, row, &value, shown, sun);
+                let written = write(kind, row, &value, &shown, sun);
                 assert_eq!(read(kind, row, &written, sun), shown, "{row} of {}", object.name);
                 read_ones += 1;
             }

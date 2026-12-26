@@ -31,7 +31,7 @@ pub struct Group {
     pub title: &'static str,
     /// The scene without any.
     pub none: &'static str,
-    new: &'static str,
+    pub new: &'static str,
     width: f32,
     about: &'static str,
 }
@@ -194,7 +194,7 @@ fn about(st: &State, category: Category, times: &[Time]) -> Hint {
 
 /// From when to when a time of the clock is; the last goes on until the
 /// first of the next day.
-fn hours(times: &[Time], name: &str) -> Option<(u32, u32)> {
+pub fn hours(times: &[Time], name: &str) -> Option<(u32, u32)> {
     let starts: Vec<(&str, u32)> = times.iter().filter_map(|t| Some((t.name.as_str(), t.start?))).collect();
     let at = starts.iter().position(|(n, _)| *n == name)?;
     Some((starts[at].1, starts[(at + 1) % starts.len()].1))
@@ -304,6 +304,17 @@ pub fn new(ui: &mut Ui, k: &Look, st: &mut State, category: Category) {
     if !action(ui, k, icon::PLUS, group(category).new) {
         return;
     }
+    name_new(st, category);
+}
+
+/// Whether a name, a colour or the actions of a time are not already open
+/// in one of the menus or on the settings page.
+pub fn is_free(st: &State) -> bool {
+    st.daytime_menu.shown.is_none() && !st.project_settings_open
+}
+
+/// Asks for the name of one more of a category.
+pub fn name_new(st: &mut State, category: Category) {
     match st.daytimes_full(category) {
         Some(why) => st.say_wrong(why),
         None => st.daytime_menu.open = Open::Name(None, category, st.free_daytime_name(category)),
@@ -432,7 +443,7 @@ fn lit(ui: &Ui, k: &Look, rect: Rect, resp: &Response) {
 }
 
 /// The row of a time whose name is being typed.
-fn name_row(ui: &mut Ui, k: &Look, st: &mut State, color: Color32) {
+pub fn name_row(ui: &mut Ui, k: &Look, st: &mut State, color: Color32) {
     let Open::Name(own, category, text) = &st.daytime_menu.open else {
         return;
     };
@@ -495,7 +506,7 @@ fn name_row(ui: &mut Ui, k: &Look, st: &mut State, color: Color32) {
 const PICKER: &str = "daytime colour";
 
 /// What can be done with a time, or its colour, over the list.
-fn over(ui: &mut Ui, k: &Look, st: &mut State, times: &[Time]) {
+pub fn over(ui: &mut Ui, k: &Look, st: &mut State, times: &[Time]) {
     let (Open::Actions(name, at) | Open::Colour(name, at)) = &st.daytime_menu.open else {
         return;
     };

@@ -79,23 +79,28 @@ again.
 
 ## All values over the day
 
-The Times of Day panel, beside the Timeline, has every value that is not the
-same all day, by the object it belongs to, under the hours. A click on a time
-or on one of its values shows the scene at that time, and the fields at the
-left change it. A click on a name selects the object. Times without an hour
-stand at the right end, after the day.
+The Times of Day panel, beside the Timeline, has all of it in one place. At
+the left are the times, the weathers and the events, each with what it
+changes. The plus beside a heading makes a new one, a double click renames,
+and a right click has the other actions.
 
-The three symbols at the top left switch between the times, the weather and
-the event, and the menu beside them chooses which one. For a weather or an
-event, a long block is a value for all day and a block of its own is a value
-for that time only. Dim values come from what is below, such as the time of
-day. The switch **All day** and the name of the time chooses which of the two
-the fields change. To give rain its own value at dusk, choose Dusk there and
-change the field. The X beside the field takes it out again.
+At the top is the day. What you edit has its colour and an outline, all else
+is grey. A click on a time chooses it, and the arrows at its sides go to the
+time before and after it.
 
-<p align="center">
-  <img src="images/times-of-day-rain.webp" alt="The Times of Day panel with Rain: a light intensity for all day and another at dusk" width="900">
-</p>
+Below are the values, in a box for each thing they belong to. The bright ones
+are set by what you chose. The dim ones come from below, such as from the
+scene, and are set as soon as you change them. The X takes a value out again.
+What has no change yet is in the list at the right, and a click on it adds
+its box.
+
+- **One thing over the day:** click on Fog under a time. Only its values show,
+  and a line under the hours has it for the whole day.
+- **Several times at once:** click on more times with Ctrl held. A field says
+  Mixed where they are not the same, and a change counts for all of them.
+- **A weather or an event** is for all day. A click on a time in the bar gives
+  it values for that time only, and a second click goes back to all day. Its
+  times are listed under it, such as **at Dusk**. The eye hides it.
 
 The sun in the title of a mark's list opens the panel at that value. The sun
 at the bottom of the three menus and the Window menu open it too.
