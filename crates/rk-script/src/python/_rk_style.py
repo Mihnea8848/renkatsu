@@ -41,7 +41,7 @@ PREFIX_SEARCH = {
 SIMPLE = frozenset("""
     xpos ypos xanchor yanchor xoffset yoffset xminimum yminimum xmaximum ymaximum xfill yfill clipping
     left_margin top_margin right_margin bottom_margin left_padding top_padding right_padding bottom_padding
-    background foreground child rounded border border_color shadow size_group modal focus_mask mouse sound
+    background foreground child rounded border border_color shadow zoom size_group modal focus_mask mouse sound
     hover_sound activate_sound keyboard_focus keyboard_focus_insets key_events hover_key_events
     spacing first_spacing xspacing yspacing box_wrap box_wrap_spacing box_reverse box_layout box_align box_justify
     order_reverse fit_first xfit yfit

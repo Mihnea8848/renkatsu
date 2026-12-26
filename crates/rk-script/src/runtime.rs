@@ -326,6 +326,11 @@ pub struct StoryOptions {
     pub accent: Option<String>,
     /// How things to pick are marked, one of [`crate::gui::MARKS`].
     pub marks: Option<String>,
+    /// How places on a map look, one of [`crate::gui::PLACES`].
+    pub places: Option<String>,
+    /// The game plays for its developer, in Renkatsu (`config.developer`):
+    /// what is missing is told on the screen too.
+    pub developer: bool,
     /// The game shows on a phone or another small touch screen
     /// (`renpy.variant("touch")`).
     pub small_touch: bool,
@@ -1269,7 +1274,8 @@ impl Runner {
             .map(|f| f.source.to_string())
             .collect();
         let root = options.root.as_ref().map(|p| p.to_string_lossy().into_owned());
-        let (theme, accent, marks) = (options.theme.clone(), options.accent.clone(), options.marks.clone());
+        let look = [&options.theme, &options.accent, &options.marks, &options.places].map(Clone::clone);
+        let developer = options.developer;
         let touch = options.small_touch;
         let (speed, volumes) = (options.text_speed, options.volumes);
         let (name, version) = (options.name.clone(), options.version.clone());
@@ -1286,10 +1292,7 @@ impl Runner {
             .and_then(|()| self.renpy_call_with("_set_scripts", |py| PyTuple::new(py, [scripts])))
             .and_then(|()| {
                 self.renpy_call_with("_setup", |py| {
-                    (
-                        root, theme, accent, marks, touch, speed, volumes, name, version, fullscreen,
-                    )
-                        .into_pyobject(py)
+                    (root, look, developer, touch, speed, volumes, name, version, fullscreen).into_pyobject(py)
                 })
             })
             .and_then(|()| self.builtin())

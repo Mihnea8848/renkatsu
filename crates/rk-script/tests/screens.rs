@@ -866,7 +866,7 @@ fn a_game_is_saved_and_loaded_in_its_menu() {
     // Its slot shows the picture, and when it was made.
     let back = |n: &Node| n.style.background.as_ref().map(|b| b.kind.clone());
     let picture = find(&p.ui, &|n| matches!(back(n), Some(Kind::Image { .. })));
-    let Some(Some(Kind::Image { file, made })) = picture.map(back) else {
+    let Some(Some(Kind::Image { file, made, .. })) = picture.map(back) else {
         panic!("no picture")
     };
     assert_eq!(Path::new(&file), dir.join("1-2.png"));

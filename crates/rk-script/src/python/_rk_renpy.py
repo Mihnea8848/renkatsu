@@ -883,15 +883,18 @@ def _set_scripts(scripts):
     _context().scripts = scripts
 
 
-def _setup(root, theme, accent, marks, tall, text_speed, volumes, name, version, fullscreen):
+def _setup(root, look, developer, tall, text_speed, volumes, name, version, fullscreen):
     """What the host tells the story before its scripts run."""
 
     context = _context()
     context.root = root
     gui = context.store.gui
+    theme, accent, marks, places = look
     gui.project_theme = theme or "round dark"
     gui.project_accent_color = accent or "#f08d00"
     gui.project_mark_look = marks or "round sticker"
+    gui.project_place_look = places or "banner"
+    context.store.config.developer = developer
     context.store.config.name = context.store.config.window_title = name
     context.store.config.version = version
     preferences = context.store.preferences

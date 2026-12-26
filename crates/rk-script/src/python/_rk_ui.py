@@ -109,10 +109,12 @@ class Image(Displayable):
     def __init__(self, filename, **properties):
         super(Image, self).__init__(**properties)
         self.filename = filename
+        # Its `crop` and `fit`, from the transform around it.
+        self.part = {}
 
     def _kind(self, find, state):
         file = find([self.filename], state)
-        return {"is": "image", "file": file} if file else {"is": "null"}, []
+        return dict({"is": "image", "file": file}, **self.part) if file else {"is": "null"}, []
 
 
 class Borders(object):
@@ -203,10 +205,34 @@ class Transform(Displayable):
         return look_of(self.properties)
 
     def _kind(self, find, state):
-        return self._look(), [self.child] if self.child is not None else []
+        look, child = self._look(), self.child
+        part = part_of(self.properties)
+        if part and isinstance(child, Image):
+            child = Image(child.filename)
+            child.part = part
+            if look == PLAIN_LOOK:
+                return child._kind(find, state)
+        return look, [child] if child is not None else []
 
     def _style(self):
         return place_only(self.properties)
+
+
+FITS = {"contain": "contain", "scale-down": "contain", "scale-up": "cover", "cover": "cover", "fill": "fill"}
+PLAIN_LOOK = {"is": "transform", "alpha": 1.0, "zoom": [1.0, 1.0]}
+
+
+def part_of(properties):
+    """What part of a picture shows, and how it fills its space."""
+
+    out = {}
+    if properties.get("crop") is not None:
+        out["crop"] = [n if isinstance(n, float) else int(n) for n in properties["crop"]]
+    if properties.get("fit") is not None:
+        if properties["fit"] not in FITS:
+            raise ValueError("fit is one of %s, not %r." % (", ".join(FITS), properties["fit"]))
+        out["fit"] = FITS[properties["fit"]]
+    return out
 
 
 def look_of(properties):

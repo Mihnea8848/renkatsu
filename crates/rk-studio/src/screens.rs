@@ -23,7 +23,7 @@ use egui::{
     Align, Color32, CornerRadius, FontFamily, FontId, Galley, Key, Modifiers, Painter, Pos2, Rect, Stroke, StrokeKind,
     TextureHandle, Vec2,
 };
-use rk_script::ui::{Color, KeyAction, Kind, Length, Node, Scrollbar, Style, Thing};
+use rk_script::ui::{Color, Fit, KeyAction, Kind, Length, Node, Scrollbar, Style, Thing};
 use rk_script::Ui;
 
 use crate::pointing::Spots;
@@ -330,7 +330,8 @@ enum What<'a> {
     Nothing,
     Fill(Color),
     Text(Block),
-    Picture(egui::TextureId),
+    /// A texture, and the part of it that shows.
+    Picture(egui::TextureId, Rect),
     Frame {
         texture: egui::TextureId,
         natural: Vec2,
@@ -1141,6 +1142,23 @@ fn is_key(name: &str, (key, pressed): (Key, Modifiers)) -> bool {
     is && pressed.matches_logically(wanted)
 }
 
+/// All of a texture.
+const WHOLE: Rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+
+/// The size a picture takes in `space`. One that covers it shows less of
+/// `part`.
+fn fitted(fit: Fit, space: Vec2, part: &mut Rect) -> Vec2 {
+    let scale = space / part.size().max(Vec2::splat(1.0));
+    match fit {
+        Fit::Fill => space,
+        Fit::Contain => part.size() * scale.min_elem(),
+        Fit::Cover => {
+            *part = Rect::from_center_size(part.center(), space / scale.max_elem().max(f32::EPSILON));
+            space
+        }
+    }
+}
+
 /// Where a style places something of `size` in `space`.
 fn placed(style: &Style, size: Vec2, space: Vec2) -> Vec2 {
     let axis = |pos: Option<Length>, anchor: Option<Length>, offset: Option<f32>, size: f32, space: f32| {
@@ -1219,6 +1237,39 @@ impl<'a> Layout<'a, '_> {
             .is_some_and(|f| f.0 == place.0 && (place.1..end).contains(&f.1));
         let id = egui::Id::new("game button").with(place);
         let t = self.ctx.animate_bool_with_time(id, on, FADE);
+        let zoom = |style: Option<&Style>| style.and_then(|s| s.zoom).unwrap_or(1.0);
+        let zoom = egui::lerp(zoom(Some(&node.style))..=zoom(node.hover.as_deref()), t);
+        if zoom == 1.0 {
+            return self.changing(node, space, place, (on, t));
+        }
+        let scale = self.scale;
+        self.scale = scale * zoom;
+        let laid = self.changing(node, space, place, (on, t));
+        self.scale = scale;
+        let (style, size) = (laid.style, laid.size);
+        let grown = Laid {
+            style,
+            size: size * zoom,
+            place,
+            over: None,
+            what: What::Transform {
+                alpha: 1.0,
+                zoom: Vec2::splat(zoom),
+                child: Some(Box::new(laid)),
+            },
+        };
+        Laid {
+            style,
+            size,
+            place,
+            over: None,
+            what: What::Group(vec![(size * (1.0 - zoom) / 2.0, grown)]),
+        }
+    }
+
+    /// A button on its way to how it looks under the pointer, `on` if it
+    /// is there now. At a `t` of 1 it is done.
+    fn changing(&mut self, node: &'a Node, space: Vec2, place: Place, (on, t): (bool, f32)) -> Laid<'a> {
         if let Some((over, color)) = node.over.as_ref().and_then(|o| Some((o, o.highlight?))) {
             // The one that comes, while another one goes.
             if t > 0.0 && (on || self.kept.outlined.is_none()) {
@@ -1267,7 +1318,7 @@ impl<'a> Layout<'a, '_> {
                 let unit = self.scale * self.ctx.pixels_per_point();
                 let pixels = [size.x * unit.x, size.y * unit.y].map(|n| n.round().clamp(1.0, 4096.0) as usize);
                 let texture = self.kept.plates.get(&self.ctx, plate, pixels, unit.y);
-                (size, What::Picture(texture.id()))
+                (size, What::Picture(texture.id(), WHOLE))
             }
             Kind::Text { text, slow } => {
                 let (size, mut what) = self.text(text, style, space, least);
@@ -1277,9 +1328,16 @@ impl<'a> Layout<'a, '_> {
                 (size, what)
             }
             Kind::Icon { name } => self.icon(name, style, least),
-            Kind::Image { file, made } => match self.kept.picture(&self.ctx, file, *made) {
+            Kind::Image { file, made, crop, fit } => match self.kept.picture(&self.ctx, file, *made) {
                 Some(texture) => {
-                    let natural = texture.size_vec2();
+                    let whole = texture.size_vec2();
+                    let mut part = crop.map_or(Rect::from_min_size(Pos2::ZERO, whole), |[x, y, w, h]| {
+                        Rect::from_min_size(
+                            Pos2::new(x.of(whole.x), y.of(whole.y)),
+                            Vec2::new(w.of(whole.x), h.of(whole.y)),
+                        )
+                    });
+                    let natural = fit.map_or(part.size(), |_| space);
                     let fixed = |least: Option<Length>, most: Option<Length>, natural: f32, space: f32| match least {
                         Some(l) if least == most => l.of(space),
                         _ => natural,
@@ -1288,7 +1346,12 @@ impl<'a> Layout<'a, '_> {
                         fixed(style.xminimum, style.xmaximum, natural.x, space.x),
                         fixed(style.yminimum, style.ymaximum, natural.y, space.y),
                     );
-                    (size, What::Picture(texture.id()))
+                    let size = fit.map_or(size, |fit| fitted(fit, size, &mut part));
+                    let part = Rect::from_min_max(
+                        (part.min.to_vec2() / whole).to_pos2(),
+                        (part.max.to_vec2() / whole).to_pos2(),
+                    );
+                    (size, What::Picture(texture.id(), part))
                 }
                 None => (least, What::Nothing),
             },
@@ -1778,6 +1841,10 @@ impl<'a> Layout<'a, '_> {
     }
 
     fn icon(&mut self, name: &str, style: &Style, least: Vec2) -> (Vec2, What<'a>) {
+        let (name, filled) = match name.strip_suffix("-fill") {
+            Some(name) => (name, true),
+            None => (name, false),
+        };
         let Some(glyph) = symbol(name) else {
             let warning = format!("There is no icon named {name}.");
             if self.kept.fonts.insert(warning.clone()) {
@@ -1787,7 +1854,10 @@ impl<'a> Layout<'a, '_> {
         };
         let size = style.size.unwrap_or(22.0);
         let color = shade(style.color.unwrap_or([255; 4]));
-        let font = self.k.icons(size * self.scale.y);
+        let mut font = self.k.icons(size * self.scale.y);
+        if filled {
+            font.family = FontFamily::Name(crate::theme::ICONS_FILLED.into());
+        }
         let galley = self.ctx.fonts_mut(|f| f.layout_no_wrap(glyph.to_owned(), font, color));
         // The picture in the middle of its square.
         let square = Vec2::splat(size).max(least);
@@ -2107,7 +2177,6 @@ impl Draw<'_> {
     fn laid(&mut self, laid: &Laid, at: Pos2, scale: Vec2) {
         let at = laid.over.map_or(at, |(own, _)| self.corner + own * scale);
         let rect = Rect::from_min_size(at, laid.size * scale);
-        let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
         let within = |r: Rect| Rect::from_min_size(at + r.min.to_vec2() * scale, r.size() * scale);
         match &laid.what {
             What::Nothing => {}
@@ -2116,8 +2185,8 @@ impl Draw<'_> {
                     .rect_filled(rect, corners(laid.style, rect, scale), shade(*color));
             }
             What::Text(block) => self.block(block, laid.style, at, scale),
-            What::Picture(texture) => {
-                self.painter.image(*texture, rect, whole, Color32::WHITE);
+            What::Picture(texture, part) => {
+                self.painter.image(*texture, rect, *part, Color32::WHITE);
             }
             What::Frame {
                 texture,
@@ -2222,9 +2291,10 @@ impl Draw<'_> {
     fn window(&mut self, window: &Window, style: &Style, at: Pos2, scale: Vec2) {
         let inner = Rect::from_min_size(at + window.inner.min.to_vec2() * scale, window.inner.size() * scale);
         let corners = corners(style, inner, scale);
-        if let Some((x, y, color)) = style.shadow {
-            let shadow = inner.translate(Vec2::new(x, y) * scale);
-            self.painter.rect_filled(shadow, corners, shade(color));
+        if let Some((x, y, color, blur)) = style.shadow {
+            let under = inner.translate(Vec2::new(x, y) * scale);
+            self.painter
+                .add(RectShape::filled(under, corners, shade(color)).with_blur_width(blur * scale.y));
         }
         if let Some((offset, back)) = &window.back {
             let from = inner.min + *offset * scale;
@@ -2234,9 +2304,8 @@ impl Draw<'_> {
                 What::Fill(color) => {
                     self.painter.rect_filled(rect, corners, shade(*color));
                 }
-                What::Picture(texture) if corners != CornerRadius::ZERO => {
-                    let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-                    let shape = RectShape::filled(rect, corners, Color32::WHITE).with_texture(*texture, whole);
+                What::Picture(texture, part) if corners != CornerRadius::ZERO => {
+                    let shape = RectShape::filled(rect, corners, Color32::WHITE).with_texture(*texture, *part);
                     self.painter.add(shape);
                 }
                 _ => self.laid(back, from, scale),
@@ -2258,25 +2327,12 @@ impl Draw<'_> {
         for (size, color, x, y) in &style.outlines {
             let middle = at + Vec2::new(*x, *y) * scale;
             let size = size * scale.y;
-            let around: &[(f32, f32)] = match size > 0.0 {
-                true => &[
-                    (-1.0, 0.0),
-                    (1.0, 0.0),
-                    (0.0, -1.0),
-                    (0.0, 1.0),
-                    (-0.7, -0.7),
-                    (0.7, -0.7),
-                    (-0.7, 0.7),
-                    (0.7, 0.7),
-                ],
-                false => &[(0.0, 0.0)],
-            };
-            for (dx, dy) in around {
-                self.painter.galley_with_override_text_color(
-                    middle + Vec2::new(*dx, *dy) * size,
-                    block.galley.clone(),
-                    shade(*color),
-                );
+            // A wide one needs more copies to have round corners.
+            let copies = if size > 3.0 { 16 } else { 8 };
+            let around = (0..copies).map(|i| Vec2::angled(std::f32::consts::TAU * i as f32 / copies as f32));
+            for way in around.take(if size > 0.0 { copies } else { 1 }) {
+                self.painter
+                    .galley_with_override_text_color(middle + way * size, block.galley.clone(), shade(*color));
             }
         }
         self.painter.galley(at, block.galley.clone(), Color32::WHITE);
@@ -2340,7 +2396,7 @@ symbols! {
     "fast-forward" FAST_FORWARD "fire" FIRE "flag" FLAG "floppy-disk" FLOPPY_DISK "flower" FLOWER
     "folder" FOLDER "folder-open" FOLDER_OPEN "game-controller" GAME_CONTROLLER "gear" GEAR
     "gear-six" GEAR_SIX "gift" GIFT "hand" HAND "heart" HEART "heart-break" HEART_BREAK "house" HOUSE
-    "image" IMAGE "info" INFO "key" KEY "leaf" LEAF "lightning" LIGHTNING "list" LIST "lock" LOCK
+    "image" IMAGE "image-broken" IMAGE_BROKEN "info" INFO "key" KEY "leaf" LEAF "lightning" LIGHTNING "list" LIST "lock" LOCK
     "lock-open" LOCK_OPEN "magnifying-glass" MAGNIFYING_GLASS "map-pin" MAP_PIN "map-trifold" MAP_TRIFOLD
     "minus" MINUS "moon" MOON "music-note" MUSIC_NOTE "pause" PAUSE "pencil" PENCIL "phone" PHONE "play" PLAY
     "play-circle" PLAY_CIRCLE "plus" PLUS "power" POWER "question" QUESTION "rewind" REWIND "scroll" SCROLL
@@ -2533,6 +2589,39 @@ mod tests {
             game.frame(vec![]);
         }
         assert_eq!(game.ctx.animate_bool_with_time(id(0), true, FADE), 1.0);
+    }
+
+    #[test]
+    fn a_button_grows_about_its_middle_under_the_pointer() {
+        let mut button = block(200, 100, Some(1));
+        button.style.xpos = pixels(100);
+        button.style.ypos = pixels(100);
+        let mut hover = button.style.clone();
+        hover.zoom = Some(1.5);
+        button.hover = Some(hover);
+        let mut game = Game::new(vec![button]);
+        // 10 above it: only there once it has grown.
+        assert_eq!(game.click(200.0, 90.0), Some(Answer::GoOn));
+        assert_eq!(game.click(200.0, 150.0), Some(Answer::Act(1, None)));
+        for _ in 0..60 {
+            game.frame(vec![]);
+        }
+        assert_eq!(game.click(200.0, 90.0), Some(Answer::Act(1, None)));
+    }
+
+    #[test]
+    fn a_picture_fits_its_space() {
+        let fitted = |fit| {
+            let mut part = rect(0.0, 0.0, 400.0, 200.0);
+            (super::fitted(fit, Vec2::new(100.0, 100.0), &mut part), part)
+        };
+        let all = rect(0.0, 0.0, 400.0, 200.0);
+        assert_eq!(fitted(Fit::Contain), (Vec2::new(100.0, 50.0), all));
+        assert_eq!(
+            fitted(Fit::Cover),
+            (Vec2::new(100.0, 100.0), rect(100.0, 0.0, 200.0, 200.0))
+        );
+        assert_eq!(fitted(Fit::Fill), (Vec2::new(100.0, 100.0), all));
     }
 
     #[test]

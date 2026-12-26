@@ -23,7 +23,7 @@ clap.workspace = true
 eframe = { version = "0.36", default-features = false, features = ["wgpu", "wayland", "x11", "default_fonts", "accesskit"] }
 egui = "0.36"
 egui_dock = { version = "0.21", features = ["serde"] }
-egui-phosphor = "0.14"
+egui-phosphor = { version = "0.14", features = ["fill"] }
 png = "0.17"
 regex = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }

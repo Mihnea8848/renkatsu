@@ -1268,14 +1268,12 @@ impl Studio {
             (Some(file), Some(dir)) => Some(story::StoryRun::start(&state, file, dir.clone())?),
             _ => None,
         };
+        // A scripted run always has the default layout.
+        let kept = (!state.scripted).then(panels::saved_layout).flatten();
         Ok(Studio {
             look,
             state,
-            // A picture of the window is always of the default layout.
-            dock: match cli.screenshot {
-                None => panels::saved_layout().unwrap_or_else(|| panels::default_layout(bottom, share)),
-                Some(_) => panels::default_layout(bottom, share),
-            },
+            dock: kept.unwrap_or_else(|| panels::default_layout(bottom, share)),
             bottom,
             bake_pending,
             screenshot: cli.screenshot.clone(),
@@ -1329,6 +1327,12 @@ impl Studio {
 fn fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    let filled = egui::FontData::from_static(egui_phosphor::Variant::Fill.font_bytes());
+    fonts.font_data.insert(theme::ICONS_FILLED.into(), filled.into());
+    fonts.families.insert(
+        egui::FontFamily::Name(theme::ICONS_FILLED.into()),
+        vec![theme::ICONS_FILLED.into()],
+    );
     let fallback = fonts
         .families
         .get(&egui::FontFamily::Proportional)
@@ -1391,7 +1395,7 @@ fn fonts() -> egui::FontDefinitions {
 impl eframe::App for Studio {
     fn on_exit(&mut self) {
         popup::close(&mut self.state, true);
-        if self.screenshot.is_none() {
+        if !self.state.scripted {
             if let Err(e) = panels::save_layout(&self.dock) {
                 eprintln!("The layout could not be kept: {e:#}");
             }

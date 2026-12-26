@@ -889,13 +889,269 @@ screen choice(items):
 ## no action. `close` is None for a map that has to be answered.
 
 screen place_map(name, picture, items, close):
-    style_prefix "choice"
+    $ placed = any(i.at for i in items)
+    $ lost = [i for i in items if not i.at]
+    $ look = "place_" + gui.place_look
 
-    vbox:
+    if picture and renpy.loadable(picture):
+        add Transform(picture, fit="cover")
+        if not placed:
+            add Solid(gui.dim_color)
+    elif placed and config.developer:
+        use place_no_picture(name, picture)
+    else:
+        add Solid(gui.dim_color)
+
+    if placed:
         for i in items:
-            textbutton i.caption action i.action
-        if close:
-            textbutton close.caption action close.action
+            button:
+                style "place_round"
+                ## One with no position waits at the foot of the screen.
+                pos (i.at or ((lost.index(i) + 0.5) / len(lost), 0.88))
+                action i.action
+                use expression look pass (i=i, tile=False)
+    else:
+        viewport:
+            style "place_rows"
+            mousewheel True
+            draggable True
+            scrollbars "vertical"
+            frame:
+                style "empty"
+                padding (60, 80, 60, 60)
+                grid min(gui.place_columns, len(items)) ceil(len(items) / gui.place_columns):
+                    spacing 45
+                    yspacing 58
+                    for i in items:
+                        button:
+                            style "place_tile"
+                            action i.action
+                            use expression look pass (i=i, tile=True)
+
+    if close:
+        button:
+            style "place_close"
+            action close.action
+            icon "x" size 30 color (gui.text_color if gui.boxed else "#ffffff") align (0.5, 0.5)
+
+## What the developer sees in place of a picture that is not there. Players
+## never do.
+screen place_no_picture(name, picture):
+    add Solid("#ffffff")
+    vbox:
+        align (0.5, 0.5)
+        icon "warning-fill" size 104 color "#e58a00" xalign 0.5
+        text "Map not provided" size 46 bold True color "#e58a00" xalign 0.5
+        text (f"There is no {picture} in the folder Story/images" if picture else f"Put a picture in the folder Story/images\nand name it here: map \"{name}\" \"{name}.png\""):
+            size 28
+            color "#e58a00"
+            text_align 0.5
+            xalign 0.5
+            substitute False
+
+init python:
+    from math import ceil
+
+    def place_radius(tile, inset):
+        square = 8 if gui.place_look == "outline" else gui.place_tile_radius
+        return max(0, (square if tile else gui.place_size // 2) - inset)
+
+    def place_area(tile, inset):
+        width, height = gui.place_tile_size if tile else (gui.place_size, gui.place_size)
+        return (inset, inset, width - 2 * inset, height - 2 * inset)
+
+style place_round is default:
+    anchor (0.5, 0.5)
+    xysize (gui.place_size, gui.place_size)
+    hover_zoom 1.1
+
+style place_tile is default:
+    xysize gui.place_tile_size
+    hover_zoom 1.04
+
+style place_rows is default:
+    align (0.5, 0.5)
+    ymaximum 940
+
+style place_close is box:
+    align (1.0, 0.0)
+    offset (-44, 40)
+    xysize (58, 58)
+    padding (0, 0)
+    rounded (4 if gui.boxed else 29)
+    background (gui.box_color if gui.boxed else gui.accent_color)
+    hover_background (gui.hover_box_color if gui.boxed else Color(gui.accent_color).tint(0.85))
+
+style place_name is default:
+    size 28
+    bold True
+    color "#ffffff"
+    layout "nobreak"
+    align (0.5, 0.5)
+
+## A place's picture, `inset` from its edge. `lift` keeps its icon clear of a
+## name over its foot.
+screen place_picture(i, tile, inset, lift=0):
+    frame:
+        style "empty"
+        area place_area(tile, inset)
+        rounded place_radius(tile, inset)
+        if not i.action:
+            background "#3a383e"
+            icon "lock-fill" size (74 if tile else 58) color "#d9d7dc" align (0.5, 0.5) yoffset -lift
+        elif i.picture:
+            background Transform(i.picture, fit="cover")
+        elif config.developer:
+            background "#ffffff"
+            icon "image-broken-fill" size (78 if tile else 60) color "#e58a00" align (0.5, 0.5) yoffset -lift
+        else:
+            background i.color
+            icon "map-pin-fill" size (78 if tile else 60) color "#ffffff" align (0.5, 0.5) yoffset -lift
+
+## What stands at a place's corners: who is there, an event, and the player.
+screen place_marks(i, tile):
+    for n, who in enumerate(i.people[:3]):
+        $ face = renkatsu.portrait(who)
+        frame:
+            style "place_face"
+            xoffset ((-18 if tile else 6) - n * 40 - (44 if i.badge else 0))
+            background (face or i.color)
+            if not face:
+                icon "user-fill" size 34 color "#ffffff" align (0.5, 0.5)
+    if i.badge:
+        text "!" style "place_event" xoffset (-22 if tile else 6)
+    if i.here:
+        icon "map-pin-fill":
+            style "place_here"
+            xalign (0.0 if tile else 0.5)
+            xoffset (22 if tile else 0)
+
+style place_face is default:
+    xysize (62, 62)
+    xalign 1.0
+    yoffset -18
+    rounded 31
+    border 4
+    border_color "#ffffff"
+    shadow (0, 2, "#00000066", 6)
+
+style place_event is default:
+    size 78
+    bold True
+    color "#ffcf33"
+    outlines [(6, gui.place_dark_color, 0, 0)]
+    xalign 1.0
+    yoffset -56
+
+style place_here is default:
+    size 68
+    color gui.accent_color
+    outlines [(4, "#ffffff", 0, 0)]
+    yoffset -64
+
+## The ring or the edge of a place, `inset` from its own.
+screen place_ring(tile, inset, color, hover, shadow=None):
+    frame:
+        style "empty"
+        area place_area(tile, inset)
+        rounded place_radius(tile, inset)
+        background color
+        hover_background hover
+        shadow shadow
+
+screen place_pill(i, tile):
+    use place_ring(tile, 0, "#17151a55", "#17151a55", (0, 6, "#00000050", 14))
+    use place_ring(tile, 2, "#ffffff", gui.accent_color)
+    use place_picture(i, tile, 9, 10)
+    frame:
+        style "place_pill_name"
+        if not i.action:
+            background gui.place_closed_color
+        text i.caption style "place_name" color (gui.text_color if i.action else "#ffffff") hover_color "#ffffff"
+    use place_marks(i, tile)
+
+style place_pill_name is default:
+    xalign 0.5
+    yalign 1.0
+    yoffset 22
+    ysize 52
+    xpadding 25
+    rounded (8 if gui.boxed else 26)
+    background gui.place_name_box_color
+    hover_background gui.accent_color
+    border 3
+    border_color gui.place_name_line_color
+    shadow (0, 4, "#00000066", 9)
+
+screen place_sticker(i, tile):
+    $ color = i.color if i.action else Color(gui.place_closed_color)
+    if not tile:
+        frame:
+            style "empty"
+            xysize (34, 34)
+            xalign 0.5
+            ypos (gui.place_size - 18)
+            background Plate(color, tail=(0.5, 34, 24))
+            hover_background Plate(gui.accent_color, tail=(0.5, 34, 24))
+    use place_ring(tile, (0 if tile else 2), color, gui.accent_color, (0, 5, "#00000050", 12))
+    if tile:
+        use place_picture(i, tile, 8, 24)
+        frame:
+            style "empty"
+            xfill True
+            ysize 56
+            yalign 1.0
+            rounded (0, 0, gui.place_tile_radius, gui.place_tile_radius)
+            background color
+            hover_background gui.accent_color
+            text i.caption style "place_name" size 30
+    else:
+        use place_ring(tile, 13, "#ffffff", "#ffffff")
+        use place_picture(i, tile, 18)
+        text i.caption:
+            style "place_name"
+            size 33
+            yalign 0.0
+            ypos (gui.place_size + 8)
+            outlines [(5, color, 0, 0)]
+            hover_outlines [(5, gui.accent_color, 0, 0)]
+    use place_marks(i, tile)
+
+screen place_banner(i, tile):
+    $ color = i.color if i.action else Color(gui.place_closed_color)
+    use place_ring(tile, 0, "#17151a55", "#17151a55", (0, 6, "#00000050", 14))
+    use place_ring(tile, 2, "#ffffff", "#ffffff")
+    use place_ring(tile, 7, color, gui.accent_color)
+    use place_picture(i, tile, 13, (22 if tile else 19))
+    frame:
+        style "place_banner_name"
+        xalign (0.0 if tile else 0.5)
+        xoffset (-14 if tile else 0)
+        yoffset (-18 if tile else -14)
+        xminimum (264 if tile else 190)
+        background Plate(color, line=4, line_color="#ffffff", slant=13, shadow=(0, 4, "#00000040"))
+        hover_background Plate(gui.accent_color, line=4, line_color="#ffffff", slant=13, shadow=(0, 4, "#00000040"))
+        text i.caption style "place_name" xalign (0.0 if tile else 0.5)
+    use place_marks(i, tile)
+
+style place_banner_name is default:
+    yalign 1.0
+    ysize 56
+    padding (38, 0, 38, 4)
+
+screen place_outline(i, tile):
+    use place_ring(tile, 0, gui.place_dark_color, gui.place_dark_color)
+    use place_ring(tile, 3, "#ffffff", gui.accent_color)
+    if not tile:
+        use place_ring(tile, 10, gui.place_dark_color, gui.place_dark_color)
+    use place_picture(i, tile, (9 if tile else 12), 16)
+    text i.caption:
+        style "place_name"
+        size 33
+        yalign 1.0
+        yoffset -12
+        outlines [(4, gui.place_dark_color, 0, 0)]
+    use place_marks(i, tile)
 
 screen pick(items):
     for i in items:

@@ -17,14 +17,14 @@ import _rk_stage
 
 from _rk_clock import locate, where, who
 from _rk_pick import target
-from _rk_place import here, map_open, place_here
+from _rk_place import here, map_open, place_here, portrait
 from _rk_stage import face, spot, Spot
 from _rk_statements import register_statement
 
 __all__ = [
     "scene", "current_scene", "actor", "shot", "light", "light_group", "door", "prop",
     "map_time", "daytime", "weather", "event", "clock", "where", "who", "locate", "pick", "target",
-    "here", "place_here", "map_open", "timeline", "face", "spot", "Spot", "register_statement",
+    "here", "place_here", "map_open", "portrait", "timeline", "face", "spot", "Spot", "register_statement",
 ]
 
 

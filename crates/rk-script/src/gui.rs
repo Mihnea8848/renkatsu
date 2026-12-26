@@ -21,6 +21,9 @@ pub const THEMES: &[&str] = &["round dark", "round light", "boxed dark", "boxed 
 /// How `pick` marks what can be clicked, the first being the usual one.
 pub const MARKS: &[&str] = &["round sticker", "speech bubble", "slanted tag", "comic caption"];
 
+/// How the places on a map look, the first being the usual one.
+pub const PLACES: &[&str] = &["banner", "pill", "sticker", "outline"];
+
 /// The accent colour of a new project.
 pub const ACCENT: &str = "#f08d00";
 

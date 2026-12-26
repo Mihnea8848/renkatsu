@@ -91,7 +91,7 @@ A box with a background around what is under it.
 - `rounded`: How round the corners are, in pixels.
 - `border`: How thick the line along the edge is.
 - `border_color`: The colour of that line.
-- `shadow`: Its distance to the side and down, and its colour.
+- `shadow`: Its distance to the side and down, its colour, and how soft it is, in pixels.
 
 ```renpy
 screen a():
@@ -463,7 +463,7 @@ Parts for dragging, for areas under the pointer, and for things that open beside
 icon "name"
 ```
 
-One of the built-in symbols.
+One of the built-in symbols. With -fill after its name it is filled, as "heart-fill".
 
 - `size`: In pixels.
 - `color`: As "#ffffff".
@@ -637,6 +637,14 @@ border number
 ```
 
 A line along the edge, its colour, and a shadow. These are Renkatsu's own.
+
+### `hover_zoom`
+
+```text
+hover_zoom 1.1
+```
+
+How large a button gets under the pointer. This is Renkatsu's own.
 
 ### `spacing`
 

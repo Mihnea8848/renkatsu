@@ -702,6 +702,26 @@ Something for renkatsu.pick, with the options of a line of the pick statement.
 - `mark`: "talk", "look", "exit", "use" or "none".
 - `area`: Its place in a 2D picture: (x, y, width, height).
 
+### `renkatsu.portrait`
+
+```text
+renkatsu.portrait(actor)
+```
+
+A small picture of an actor's face, for a screen: the image named after it with the word face, such as "hana face.png" in Story/images, else the head on its card. None if it has neither.
+
+- `actor`: The actor's tag, as in the actor statement.
+
+```renpy
+actor hana:
+    card "Characters/Hana.png"
+screen friend():
+    frame:
+        xysize (80, 80)
+        rounded 40
+        background renkatsu.portrait("hana")
+```
+
 ### `renkatsu.here`
 
 ```text

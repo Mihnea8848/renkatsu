@@ -325,7 +325,7 @@ fn problem(line: &str) -> String {
 fn mistakes_are_told() {
     assert_eq!(
         problem("place \"A\" mapp \"town\"\n"),
-        "'mapp' is not one of the choices here: map, at, icon, badge, locked, hidden, refuse, jump, if. Did you mean 'map'?"
+        "'mapp' is not one of the choices here: map, at, icon, color, badge, locked, hidden, refuse, jump, if. Did you mean 'map'?"
     );
     assert_eq!(problem("place \"A\" jump a jump b\n"), "'jump' is given twice.");
     assert!(problem("place \"A\" map \"town\"\n").contains("leads to a label"));
@@ -413,4 +413,50 @@ label town:
     let why = |new: &str| names.refuses(&Key::place("Old town"), new, &registry);
     assert_eq!(why("The harbour"), None);
     assert!(why("a \"b\"").unwrap().contains("quotes"));
+}
+
+/// What a town shows as its map opens, in one look.
+fn shown(text: &str, look: &str, developer: bool) -> rk_script::Ui {
+    let options = StoryOptions {
+        places: Some(look.into()),
+        accent: Some("#112233".into()),
+        developer,
+        ..StoryOptions::default()
+    };
+    let story = Story::start(script(text), &trusted(), options);
+    let ui = match story.next_event() {
+        Some(Event::Interact { ui, .. }) => ui,
+        other => panic!("{look}: {other:?}"),
+    };
+    story.reply(Reply::Stop);
+    *ui
+}
+
+#[test]
+fn every_look_shows_places_on_a_map_and_in_rows() {
+    let on_map = r##"map "town"
+place "School" map "town" at (520, 230) color "#3f78c9" badge jump school
+place "Lake" map "town" at (1750, 490) jump school if False
+label start:
+    map open "town"
+label school:
+    pass
+"##;
+    let rows = on_map.replace("at (520, 230) ", "").replace("at (1750, 490) ", "");
+    for look in rk_script::gui::PLACES {
+        let ui = shown(on_map, look, true);
+        let texts = ui.texts();
+        assert!(texts.contains(&"Map not provided"), "{look}");
+        for text in ["School", "?????", "!"] {
+            assert_eq!(texts.iter().filter(|t| **t == text).count(), 1, "{look} {text}");
+        }
+        assert!(
+            !shown(on_map, look, false).texts().contains(&"Map not provided"),
+            "{look}"
+        );
+        let lost = on_map.replace("map \"town\"\n", "map \"town\" \"town.png\"\n");
+        let told = "There is no town.png in the folder Story/images";
+        assert!(shown(&lost, look, true).texts().contains(&told), "{look}");
+        assert_eq!(shown(&rows, look, true).texts(), ["School", "!", "?????"], "{look}");
+    }
 }

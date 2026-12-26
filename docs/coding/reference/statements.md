@@ -1104,7 +1104,7 @@ map "Name" ["picture.png"]
 
 Makes a map that places can be on. map open shows it.
 
-- `picture`: The picture that fills the screen, a file in the folder Story. A value in brackets counts when the map opens, so "town_[renkatsu.clock.time].png" has a picture for each time of day. Without one, the places are in rows.
+- `picture`: The picture that fills the screen, a file in Story/images. A value in brackets counts when the map opens, so "town_[renkatsu.clock.time].png" has a picture for each time of day. Without one, the places are in rows.
 
 ```renpy
 map "town" "town.png"
@@ -1113,15 +1113,16 @@ map "town" "town.png"
 ## `place`
 
 ```text
-place "Name" [map "Map"] [at (x, y)] [icon "icon"] [jump label] [if condition]
+place "Name" [map "Map"] [at (x, y)] [icon "icon"] [color "#rrggbb"] [jump label] [if condition]
 place "Name" ... [badge "icon" if condition] [refuse character "Text" if condition] [hidden if condition] [locked "Text"]
 ```
 
 Makes a place of the game, and puts it on a map. Its options can be in any order.
 
 - `map`: The map it is on. It needs a label to go to.
-- `at`: Its position on the map's picture, in pixels.
+- `at`: The position of its middle on the screen, in pixels of 1920 by 1080. When no place of a map has one, they show in rows.
 - `icon`: The name of an icon, such as "school", or a picture file.
+- `color`: Its colour, as "#3f78c9". Without one, each place gets another.
 - `jump`: The label the story goes to when the player picks the place.
 - `if`: The place is open while this is true. Until then it has a padlock and no name. Right after badge, refuse or hidden, it is only for that.
 - `badge`: A small icon at its corner while the condition is true, an exclamation mark if none is named.

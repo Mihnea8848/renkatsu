@@ -21,7 +21,9 @@ pub(crate) const DECLARATIONS: [(&str, ParseFn); 2] = [("map", parse_map), ("pla
 
 pub(crate) const MOVES: [(&str, ParseFn); 2] = [("place here", parse_here), ("map open", parse_open)];
 
-pub(crate) const OPTIONS: &[&str] = &["map", "at", "icon", "badge", "locked", "hidden", "refuse", "jump", "if"];
+pub(crate) const OPTIONS: &[&str] = &[
+    "map", "at", "icon", "color", "badge", "locked", "hidden", "refuse", "jump", "if",
+];
 
 /// The pictures that come with Renkatsu, for `icon` and `badge`.
 pub(crate) const ICONS: &[&str] = &[
@@ -120,7 +122,7 @@ fn parse_place(l: &mut Lexer<'_>) -> PResult<Value> {
     if has("map") && !has("jump") {
         return Err(l.missing("A place on a map leads to a label: 'jump' and its name"));
     }
-    if let Some(alone) = ["at", "locked"].iter().find(|o| has(o) && !has("map")) {
+    if let Some(alone) = ["at", "color", "locked"].iter().find(|o| has(o) && !has("map")) {
         return Err(l.error_before(format!("'{alone}' is for a place on a map. Name the map with 'map'.")));
     }
     Ok(dict(fields))

@@ -329,8 +329,8 @@ def _corners(value):
 def _shadow(value):
     if not value:
         return None
-    x, y, color = value
-    return [float(x), float(y), _color(color)]
+    x, y, color, blur = tuple(value) + (0,) * (4 - len(value))
+    return [float(x), float(y), _color(color), float(blur)]
 
 
 def _outlines(value):
@@ -348,7 +348,7 @@ PLACE = {
     "yfill": _flag, "clipping": _flag,
 }
 WINDOW = {
-    "rounded": _corners, "border": _number, "border_color": _color, "shadow": _shadow,
+    "rounded": _corners, "border": _number, "border_color": _color, "shadow": _shadow, "zoom": _number,
     "size_group": lambda v: None if v is None else str(v), "spacing": _number, "first_spacing": _number,
     "xspacing": _number, "yspacing": _number, "box_wrap": _flag, "box_wrap_spacing": _number, "box_reverse": _flag,
     "xfit": _flag, "yfit": _flag,
@@ -710,7 +710,7 @@ class Builder(object):
         if not isinstance(transform, _rk_ui.Transform):
             return node
         style = style_json(_rk_ui.settled(transform, "idle_").get, "idle_", (PLACE,))
-        if not style and transform._look() == {"is": "transform", "alpha": 1.0, "zoom": [1.0, 1.0]}:
+        if not style and transform._look() == _rk_ui.PLAIN_LOOK:
             return node
         # Where the transform says nothing, the child's own place holds.
         own = {k: v for k, v in node["style"].items() if k in ("xpos", "ypos", "xanchor", "yanchor", "xoffset", "yoffset")}

@@ -168,6 +168,8 @@ pub struct GameSettings {
     pub accent: String,
     /// How things to pick are marked (`rk_script::gui::MARKS`).
     pub marks: String,
+    /// How places on a map look (`rk_script::gui::PLACES`).
+    pub places: String,
     /// Seconds from one time of day to the next, where the story does not
     /// say.
     pub daytime_fade: f32,
@@ -186,6 +188,7 @@ impl Default for GameSettings {
             theme: rk_script::gui::THEMES[0].to_owned(),
             accent: rk_script::gui::ACCENT.to_owned(),
             marks: rk_script::gui::MARKS[0].to_owned(),
+            places: rk_script::gui::PLACES[0].to_owned(),
             daytime_fade: 1.5,
         }
     }

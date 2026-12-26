@@ -13,6 +13,8 @@ use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, Style, TextStyle, 
 pub const SEMIBOLD: &str = "semibold";
 /// The family of the icon font.
 pub const ICONS: &str = "phosphor";
+/// That of its filled icons, which only games show.
+pub const ICONS_FILLED: &str = "phosphor-fill";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Theme {

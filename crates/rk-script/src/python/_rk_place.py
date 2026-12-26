@@ -7,18 +7,26 @@ Where the player is stands in the store, so that rollback and saves have it."""
 
 import renpy
 import _rk_clock
+import _rk_screen
 import _rk_subst
+import _rk_ui
+from _rk_style import Color
+
+
+# Of the places that name none, one after the other.
+COLORS = ("#3f78c9", "#7d55c0", "#c2622f", "#168aa3", "#bd4a70", "#4c8a30", "#2f8a63", "#8a6a2c")
 
 
 class Place(object):
     """A place as the script declares it, made at init time. The conditions
     are functions."""
 
-    def __init__(self, f):
+    def __init__(self, f, number):
         self.name = _name(f["name"], "place")
         self.map = f.get("map")
         self.at = _position(f["at"]) if "at" in f else None
         self.icon = f.get("icon")
+        self.color = Color(f.get("color") or COLORS[number % len(COLORS)])
         self.badge = f.get("badge")
         self.locked = f.get("locked")
         self.hidden = f.get("hidden")
@@ -50,9 +58,10 @@ class Pin(object):
     """A place on a map that is open. The `place_map` screen gets these.
 
     `action` is None for one that is closed, whose `caption` does not tell
-    what it is. `at` is its position on the map's picture, if it has one.
-    `icon` and `badge` are names of icons or picture files, or None, and
-    `people` has the tags of the actors that are there now."""
+    what it is. `at` is its position on the screen, if it has one. `icon`
+    and `badge` are names of icons or picture files, or None. `picture` is
+    the icon as a file, where there is one. `people` has the tags of the
+    actors that are there now."""
 
     def __init__(self, place, open):
         self.name = place.name
@@ -60,6 +69,8 @@ class Pin(object):
         self.caption = _text(place.name if open else place.locked or "?????")
         self.at = place.at
         self.icon = place.icon
+        self.picture = place.icon if place.icon is not None and _rk_screen.loadable(place.icon) else None
+        self.color = place.color
         self.badge = place.badge.get("icon", "quest") if place.badge is not None and _holds(place.badge) else None
         self.here = here() == place.name
         self.people = _rk_clock.who(place.name) if open else []
@@ -107,7 +118,7 @@ def _declare_map(f):
 
 def _declare_place(f):
     places = _places().places
-    place = Place(f)
+    place = Place(f, len(places))
     if place.name in places:
         raise Exception("The place %r is given twice." % place.name)
     places[place.name] = place
@@ -127,6 +138,21 @@ def here():
     return renpy._context().store.__dict__.get("_place")
 
 
+def portrait(actor):
+    """A small picture of an actor's face: the image named after it with the
+    word `face`, else its card. None if it has neither."""
+
+    tag = _rk_clock._tag(actor)
+    file = _rk_screen.image_file(tag + " face")
+    if file is not None:
+        return _rk_ui.Transform(file, fit="cover")
+    known = renpy._context().actors.get(tag)
+    if known is None or known.card is None or not _rk_screen.loadable(known.card):
+        return None
+    # Where the head is on most cards.
+    return _rk_ui.Transform(known.card, crop=(0.25, 0.04, 0.5, 0.36), fit="cover")
+
+
 def place_here(name):
     """`place here`: the player is at this place now, or nowhere with None."""
 
@@ -137,6 +163,10 @@ def _pick(name, close):
     """Shows the map until the player picks a place, or None to close it."""
 
     picture = _places().map(name)
+    if picture is not None:
+        picture = _text(picture)
+        if not _rk_screen.loadable(picture):
+            _rk_screen.warn("There is no picture %s for the map %r." % (picture, name))
     there = [p for p in _places().places.values() if p.map == name and not (p.hidden and p.hidden())]
     pins = [(Pin(p, p.condition is None or bool(p.condition())), p) for p in there]
     open = [(pin, p) for pin, p in pins if pin.open]
@@ -146,7 +176,7 @@ def _pick(name, close):
     items = [pin for pin, _ in open] + ([closes] if closes else [])
     shown = {
         "name": name,
-        "picture": picture if picture is None else _text(picture),
+        "picture": picture,
         "items": [pin for pin, _ in pins],
         "close": closes,
     }

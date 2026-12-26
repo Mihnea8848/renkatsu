@@ -154,6 +154,12 @@ pub enum Kind {
         file: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         made: Option<u64>,
+        /// The part of it that shows: left, top, width and height.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        crop: Option<[Length; 4]>,
+        /// How it takes the space it gets, where not in its own size.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fit: Option<Fit>,
     },
     /// A picture stretched to the space it gets, but for its borders:
     /// left, top, right, bottom.
@@ -223,6 +229,17 @@ pub enum Kind {
         alpha: f32,
         zoom: [f32; 2],
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fit {
+    /// All of it shows.
+    Contain,
+    /// It leaves no room, and its middle shows.
+    Cover,
+    /// It stretches.
+    Fill,
 }
 
 /// A box with a line around it, dots over it and a tail. Its lengths are
@@ -334,7 +351,10 @@ pub struct Style {
     #[serde(skip_serializing_if = "Option::is_none")] pub rounded: Option<[f32; 4]>,
     #[serde(skip_serializing_if = "Option::is_none")] pub border: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")] pub border_color: Option<Color>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub shadow: Option<(f32, f32, Color)>,
+    /// To the side, down, its colour and how soft it is.
+    #[serde(skip_serializing_if = "Option::is_none")] pub shadow: Option<(f32, f32, Color, f32)>,
+    /// How large a button is drawn, about its middle.
+    #[serde(skip_serializing_if = "Option::is_none")] pub zoom: Option<f32>,
     /// Windows of one group are all as large as the largest.
     #[serde(skip_serializing_if = "Option::is_none")] pub size_group: Option<String>,
     // Boxes and grids.

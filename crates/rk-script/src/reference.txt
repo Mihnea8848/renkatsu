@@ -615,16 +615,17 @@ Tells where a character is at which time. The first line that fits counts, and w
 == statement map
     map "Name" ["picture.png"]
 Makes a map that places can be on. map open shows it.
-- picture: The picture that fills the screen, a file in the folder Story. A value in brackets counts when the map opens, so "town_[renkatsu.clock.time].png" has a picture for each time of day. Without one, the places are in rows.
+- picture: The picture that fills the screen, a file in Story/images. A value in brackets counts when the map opens, so "town_[renkatsu.clock.time].png" has a picture for each time of day. Without one, the places are in rows.
 > map "town" "town.png"
 
 == statement place
-    place "Name" [map "Map"] [at (x, y)] [icon "icon"] [jump label] [if condition]
+    place "Name" [map "Map"] [at (x, y)] [icon "icon"] [color "#rrggbb"] [jump label] [if condition]
     place "Name" ... [badge "icon" if condition] [refuse character "Text" if condition] [hidden if condition] [locked "Text"]
 Makes a place of the game, and puts it on a map. Its options can be in any order.
 - map: The map it is on. It needs a label to go to.
-- at: Its position on the map's picture, in pixels.
+- at: The position of its middle on the screen, in pixels of 1920 by 1080. When no place of a map has one, they show in rows.
 - icon: The name of an icon, such as "school", or a picture file.
+- color: Its colour, as "#3f78c9". Without one, each place gets another.
 - jump: The label the story goes to when the player picks the place.
 - if: The place is open while this is true. Until then it has a padlock and no name. Right after badge, refuse or hidden, it is only for that.
 - badge: A small icon at its corner while the condition is true, an exclamation mark if none is named.
@@ -778,7 +779,7 @@ A box with a background around what is under it.
 - rounded: How round the corners are, in pixels.
 - border: How thick the line along the edge is.
 - border_color: The colour of that line.
-- shadow: Its distance to the side and down, and its colour.
+- shadow: Its distance to the side and down, its colour, and how soft it is, in pixels.
 > screen a():
 >     frame:
 >         padding (20, 12)
@@ -974,7 +975,7 @@ Parts for dragging, for areas under the pointer, and for things that open beside
 
 == screen icon
     icon "name"
-One of the built-in symbols.
+One of the built-in symbols. With -fill after its name it is filled, as "heart-fill".
 - size: In pixels.
 - color: As "#ffffff".
 
@@ -1038,6 +1039,9 @@ How round the corners are, in pixels.
 == property border, border_color, shadow
     border number
 A line along the edge, its colour, and a shadow. These are Renkatsu's own.
+== property hover_zoom
+    hover_zoom 1.1
+How large a button gets under the pointer. This is Renkatsu's own.
 == property spacing
     spacing number
 The room between things, in pixels.
@@ -2281,6 +2285,18 @@ Something for renkatsu.pick, with the options of a line of the pick statement.
 - caption: What is written beside it.
 - mark: "talk", "look", "exit", "use" or "none".
 - area: Its place in a 2D picture: (x, y, width, height).
+
+== function renkatsu.portrait
+    renkatsu.portrait(actor)
+A small picture of an actor's face, for a screen: the image named after it with the word face, such as "hana face.png" in Story/images, else the head on its card. None if it has neither.
+- actor: The actor's tag, as in the actor statement.
+> actor hana:
+>     card "Characters/Hana.png"
+> screen friend():
+>     frame:
+>         xysize (80, 80)
+>         rounded 40
+>         background renkatsu.portrait("hana")
 
 == function renkatsu.here
     renkatsu.here()

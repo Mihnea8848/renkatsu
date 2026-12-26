@@ -230,6 +230,8 @@ fn options(project: &Project) -> StoryOptions {
         theme: Some(project.file.game.theme.clone()),
         accent: Some(project.file.game.accent.clone()),
         marks: Some(project.file.game.marks.clone()),
+        places: Some(project.file.game.places.clone()),
+        developer: true,
         text_speed: project.file.game.text_speed,
         volumes: Some(project.file.game.volumes),
         name: project.file.name.clone(),

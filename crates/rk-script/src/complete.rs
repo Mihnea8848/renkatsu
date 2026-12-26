@@ -1769,7 +1769,7 @@ label gate(open=True):
             "map \"town\" \"images/moon.png\"|",
         );
         let place = |line: &str| own(&format!("place \"Gate\" {line}"));
-        check(&place("|"), "at, badge, hidden, icon", "place \"Gate\" at|");
+        check(&place("|"), "at, badge, color, hidden", "place \"Gate\" at|");
         check(&place("map |"), "town, world", "place \"Gate\" map \"town\"|");
         check(&place("map \"town\" m|"), "", "");
         check(&place("icon \"scho|"), "school", "place \"Gate\" icon \"school\"|");
@@ -2044,7 +2044,11 @@ label gate(open=True):
         }
         // A screen has no movement, and does not offer it.
         check("screen s():\n    text \"a\" blu|", "", "");
-        check("screen s():\n    text \"a\" zo|", "zoom, zorder", "text \"a\" zoom |");
+        check(
+            "screen s():\n    text \"a\" zo|",
+            "zoom, zorder, hover_zoom",
+            "text \"a\" zoom |",
+        );
     }
 
     #[test]

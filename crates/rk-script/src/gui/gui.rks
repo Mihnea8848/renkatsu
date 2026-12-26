@@ -21,6 +21,9 @@ define gui.accent_color = gui.project_accent_color
 ## "slanted tag" or "comic caption".
 define gui.mark_look = gui.project_mark_look
 
+## How the places on a map look: "banner", "pill", "sticker" or "outline".
+define gui.place_look = gui.project_place_look
+
 define gui.boxed = gui.theme.startswith("boxed")
 define gui.light = gui.theme.endswith("light")
 define gui.small = renpy.variant("small")
@@ -154,6 +157,20 @@ define gui.choice_spacing = 10 if gui.boxed else 20
 ## Their distance from the right of the screen, and where the last one ends.
 define gui.choice_right = 240 if gui.boxed else 280
 define gui.choice_bottom = 760 if gui.boxed else 564
+
+## Maps #######################################################################
+
+## A place on a map's picture, and one in rows where no place has a position.
+define gui.place_size = 160
+define gui.place_tile_size = (420, 226)
+define gui.place_tile_radius = 8 if gui.boxed else 22
+define gui.place_columns = 3
+
+## The name on a pill, the lines around names, and a place that is closed.
+define gui.place_name_box_color = "#fffbf6" if gui.light else "#17151a"
+define gui.place_name_line_color = "#c9bfb6" if gui.light else "#ffffff"
+define gui.place_dark_color = "#17151a"
+define gui.place_closed_color = "#77747c"
 
 ## How the menus come and go ##################################################
 
