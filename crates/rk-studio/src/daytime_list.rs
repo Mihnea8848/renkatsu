@@ -95,7 +95,7 @@ fn window(ui: &mut Ui, k: &Look, st: &mut State, list: &mut List) -> bool {
     let Some(object) = st.doc.scene().get(list.object) else {
         return false;
     };
-    let row = Row::new(st, list.object.into(), Some(object), list.row);
+    let row = Row::new(st, st.doc.times.place(), list.object.into(), Some(object), list.row);
     let mut name = object.name.clone();
     if list.category != Category::Time {
         name = format!("{name}, {shown}");

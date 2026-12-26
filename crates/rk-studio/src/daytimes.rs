@@ -227,72 +227,6 @@ impl Changes {
         })
     }
 
-    /// The values of a group that it has, by the rows that show them.
-    pub fn rows(&self, group: &str) -> Vec<&'static str> {
-        let Some(values) = self.groups.get(group) else {
-            return Vec::new();
-        };
-        let set = fields(group).iter().filter(|(field, _)| values.contains_key(*field));
-        set.flat_map(rows_of).copied().collect()
-    }
-
-    /// Takes over what an edit of a group's sample changed of the values it
-    /// has.
-    pub fn edited(&mut self, group: &str, before: &Object, after: &Object) {
-        let tables = [before, after].map(|o| Table::try_from(&o.content));
-        let [Ok(old), Ok(new)] = tables else { return };
-        for (field, held) in self.groups.get_mut(group).into_iter().flatten() {
-            let value = value_of(after, &new, field);
-            if value != value_of(before, &old, field) {
-                *held = value;
-            }
-        }
-    }
-
-    /// Gives it the value a row shows, as the sample has it.
-    pub fn put(&mut self, group: &str, row: &str, sample: &Object) {
-        let Ok(table) = Table::try_from(&sample.content) else {
-            return;
-        };
-        if let Some((field, _)) = fields(group).iter().find(|f| rows_of(f).contains(&row)) {
-            self.set(group, field, value_of(sample, &table, field));
-        }
-    }
-
-    fn set(&mut self, group: &str, field: &str, value: Value) {
-        let values = self.groups.entry(group.to_owned()).or_default();
-        values.insert(field.to_owned(), value);
-    }
-
-    /// Takes the value a row shows back out.
-    pub fn remove(&mut self, group: &str, row: &str) {
-        let field = fields(group).iter().find(|f| rows_of(f).contains(&row));
-        if let (Some((field, _)), Some(values)) = (field, self.groups.get_mut(group)) {
-            values.remove(*field);
-        }
-    }
-
-    /// An object of a group with these values, over those the scene has:
-    /// what an effect is like that the scene lacks is as a new one.
-    pub fn sample(&self, scene: &Scene, group: &str) -> Option<Object> {
-        let known = scene.objects().iter().find(|o| group_of(&o.content) == Some(group));
-        let mut object = known.cloned().or_else(|| {
-            let content = match group {
-                MAP => Content::map(Default::default(), MapTime::Day),
-                _ => Content::Effect {
-                    effect: Effect::all().into_iter().find(|e| effect_type(e) == group)?,
-                },
-            };
-            let mut new = Scene::new();
-            let id = new.add("", content, None);
-            new.get(id).cloned()
-        })?;
-        if let Some(values) = self.groups.get(group) {
-            change(&mut object, group, values, fields(group), &mut Vec::new());
-        }
-        Some(object)
-    }
-
     pub(crate) fn tidy(&mut self) {
         self.groups.retain(|_, set| !set.is_empty());
         self.lights.retain(|_, set| !set.is_empty());
@@ -300,13 +234,6 @@ impl Changes {
             changes.tidy();
             *changes != Changes::default()
         });
-    }
-
-    /// How many values it sets, those for only one of the times aside.
-    pub fn count(&self) -> usize {
-        let tables = self.groups.values().chain(self.lights.values());
-        let sound = [self.sound.background.is_some(), self.sound.volume.is_some()];
-        tables.map(Table::len).sum::<usize>() + sound.into_iter().filter(|s| *s).count()
     }
 
     /// The part for one of the times, or for all day.
@@ -351,15 +278,6 @@ pub fn groups() -> impl Iterator<Item = (&'static str, &'static str)> {
         let effect = Effect::all().into_iter().find(|e| effect_type(e) == *group);
         (*group, effect.map_or("Map", |e| e.label()))
     })
-}
-
-/// The first row of every value of a group.
-pub fn values_of(group: &str) -> impl Iterator<Item = &'static str> {
-    fields(group).iter().map(|f| rows_of(f)[0])
-}
-
-fn fields(group: &str) -> &'static [Field] {
-    GROUPS.iter().find(|g| g.0 == group).map_or(&[], |g| g.1)
 }
 
 /// The rows that show a value. The eye of an object has none in Properties.
@@ -611,6 +529,14 @@ impl Times {
 
     pub fn colour(&self, name: &str) -> Option<[f32; 3]> {
         crate::widgets::hex_color(find(&self.project, name)?.color.as_ref()?)
+    }
+
+    /// Where edits of the values go.
+    pub fn place(&self) -> Set {
+        match self.here {
+            true => Set::Here,
+            false => Set::Everywhere,
+        }
     }
 
     pub fn picked(&self, category: Category) -> Option<&str> {
@@ -1100,7 +1026,8 @@ impl Daytimes {
         let light = |time: rk_script::stage::MapTime| {
             let mut changes = Changes::default();
             if let Ok(value) = Value::try_from(crate::story::map_time(time)) {
-                changes.set(MAP, "time", value);
+                let map = Table::from_iter([("time".to_owned(), value)]);
+                changes.groups.insert(MAP.to_owned(), map);
             }
             changes
         };
@@ -1659,15 +1586,18 @@ mod tests {
         });
         let slots = Slot::over(Category::Time, "", &times);
         let parts = doc.parts();
-        let rays = Part::Effect("sun_shafts");
+        let rays = Part::Group("sun_shafts");
         assert_eq!((parts[0], parts.last()), (map.into(), Some(&Part::Sound)));
         assert!(parts.contains(&fog.into()) && parts.contains(&rays));
         let mut set = |time, part, row, value| doc.set_at(time, part, row, Set::Everywhere, Some(value), false);
         set("Night", fog.into(), SHOWN, Value::from(false));
         set("Night", Part::Sound, VOLUME, Value::from(0.5));
         set("Dusk", map.into(), "Sun heading", Value::from(vec![90.0, 10.0]));
-        assert_eq!(doc.changed_parts("Night", &parts), [fog.into(), Part::Sound]);
-        assert_eq!(doc.changed_parts("Dusk", &parts), [Part::from(map)]);
+        assert_eq!(
+            doc.changed_parts("Night", &parts, Set::Everywhere),
+            [fog.into(), Part::Sound]
+        );
+        assert_eq!(doc.changed_parts("Dusk", &parts, Set::Everywhere), [Part::from(map)]);
         let volume = &doc.part_over(&slots, Part::Sound)[1];
         let values = [Value::from(1.0), Value::from(0.5)];
         assert_eq!(
@@ -1681,6 +1611,11 @@ mod tests {
         doc.set_at("Dusk", fog, "Ground mist", Set::Here, Some(Value::from(6.0)), false);
         let misty = rows(&doc, fog.into());
         assert!(misty.contains(&"Mist height") && !misty.contains(&"Height"));
+        // As the settings have it, which know no object.
+        let group = Part::Group("fog");
+        assert_eq!(doc.part_over(&slots, group), doc.part_over(&slots, fog.into()));
+        assert_eq!(doc.changed_parts("Dusk", &[group], Set::Everywhere), []);
+        assert_eq!(doc.changed_parts("Dusk", &[group], Set::Here), [group]);
 
         // An effect the scene lacks is there where a time has values for it.
         let shown = |doc: &Document| {
@@ -1707,43 +1642,6 @@ mod tests {
         set_map(&mut doc, map, false, |light, _| *light = 0.4);
         assert!(doc.scene().daytimes.is_empty());
         assert_eq!(doc.shown(map).as_ref(), doc.scene().get(map));
-    }
-
-    #[test]
-    fn values_are_put_in_a_time_and_taken_out_again() {
-        let (scene, ..) = scene();
-        let mut dusk = Changes::default();
-        assert!(dusk.rows("map").is_empty());
-        // As the scene has it, or as a new effect.
-        for (group, row) in [("map", "Sun elevation"), ("map", "Light intensity"), ("bloom", SHOWN)] {
-            let sample = dusk.sample(&scene, group).unwrap();
-            dusk.put(group, row, &sample);
-        }
-        assert_eq!(
-            dusk,
-            changes("[map]\nsun = \"none\"\nlight_intensity = 1.0\n[bloom]\non = true")
-        );
-        assert_eq!(dusk.rows("map"), ["Light intensity", "Sun heading", "Sun elevation"]);
-        let before = dusk.sample(&scene, "map").unwrap();
-        let mut after = before.clone();
-        let Content::Map {
-            light_intensity,
-            filter_decay,
-            ..
-        } = &mut after.content
-        else {
-            panic!()
-        };
-        // Only what is in the time changes there.
-        (*light_intensity, *filter_decay) = (0.25, 0.75);
-        dusk.edited("map", &before, &after);
-        dusk.remove("map", "Sun heading");
-        dusk.remove("bloom", SHOWN);
-        dusk.tidy();
-        assert_eq!(dusk, changes("[map]\nlight_intensity = 0.25"));
-        for (group, _) in groups() {
-            assert!(values_of(group).all(|row| !row.is_empty()));
-        }
     }
 
     #[test]

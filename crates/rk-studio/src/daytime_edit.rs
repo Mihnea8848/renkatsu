@@ -780,6 +780,42 @@ mod tests {
     }
 
     #[test]
+    fn the_page_shows_and_finds_what_the_chosen_one_has() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        let mut st = state("page-values");
+        st.read_daytimes();
+        st.new_daytime(Category::Weather, "Rain");
+        let show = |st: &mut State, name: &str, query: &str| -> Vec<String> {
+            st.daytime_page.name = Some(name.to_owned());
+            let mut texts = Vec::new();
+            for _ in 0..2 {
+                texts = crate::hint::tests::frame(&ctx, vec![], 0.0, |ui, k| {
+                    crate::properties::searching(ui, query, "Times of Day", |ui| crate::daytime_page::show(ui, k, st));
+                });
+            }
+            texts.into_iter().map(|t| t.0).collect()
+        };
+        let has = |texts: &[String], words: &str| texts.iter().any(|t| t == words);
+        let dusk = show(&mut st, "Dusk", "");
+        assert!(
+            ["Light intensity", "18:00", "Fade"].iter().all(|w| has(&dusk, w)),
+            "{dusk:?}"
+        );
+        assert!(!has(&dusk, "Sun heading"));
+        let rain = show(&mut st, "Rain", "");
+        assert!(
+            !has(&rain, "Light intensity") && !has(&rain, "Set by the story"),
+            "{rain:?}"
+        );
+        let found = show(&mut st, "Dusk", "intensity");
+        assert!(has(&found, "Light intensity") && !has(&found, "Fade"), "{found:?}");
+        assert!(has(&show(&mut st, "Dusk", "starts"), "Starts at"));
+        assert!(!has(&show(&mut st, "Rain", "starts"), "Starts at"));
+        done(st);
+    }
+
+    #[test]
     fn an_hour_and_a_name_are_typed_on_the_page() {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts());
@@ -788,9 +824,9 @@ mod tests {
         st.project_settings_page = crate::project_settings::TIMES_OF_DAY;
         st.daytime_page.name = Some("Dusk".to_owned());
         st.read_daytimes();
-        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 591.0), "19:15");
+        typed_on_the_page(&ctx, &mut st, egui::pos2(1220.0, 376.0), "19:15");
         assert!(read(&st, SCRIPT).contains("\"Dusk\" from 19:15"));
-        typed_on_the_page(&ctx, &mut st, egui::pos2(1177.0, 525.0), "Sunset");
+        typed_on_the_page(&ctx, &mut st, egui::pos2(1080.0, 376.0), "Sunset");
         assert!(read(&st, SCRIPT).contains("\"Sunset\" from 19:15"));
         assert_eq!(st.daytime_page.name.as_deref(), Some("Sunset"));
         done(st);

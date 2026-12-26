@@ -110,49 +110,6 @@ fn button(ui: &mut Ui, k: &Look, st: &mut State, category: Category, times: &[Ti
     popup(k, st, &resp, category, times);
 }
 
-/// The switch between the three, with their signs and if there is room for
-/// them the names. Returns whether one was clicked.
-pub fn categories(ui: &mut Ui, k: &Look, rect: Rect, chosen: &mut Category, names: bool) -> bool {
-    widgets::boxed(ui.painter(), rect, k.radius(), k.t.input, k.t.border);
-    let wide = rect.width() / Category::ALL.len() as f32;
-    let mut clicked = false;
-    for (i, category) in Category::ALL.into_iter().enumerate() {
-        let left = (rect.left() + i as f32 * wide).round();
-        let cell = Rect::from_min_size(Pos2::new(left, rect.top()), Vec2::new(wide.round(), rect.height()));
-        let resp = ui.interact(cell, ui.id().with(("category", i)), Sense::click());
-        if resp.clicked() {
-            *chosen = category;
-            clicked = true;
-        }
-        let on = *chosen == category;
-        let group = group(category);
-        let (sign, text) = match on {
-            true => (group.color, k.t.text_bright),
-            false if resp.hovered() => (k.t.text, k.t.text),
-            false => (k.t.text_dim, k.t.text_dim),
-        };
-        let p = ui.painter();
-        if on {
-            let radius = (k.radius() - 1.0).max(0.0);
-            p.rect_filled(cell.shrink(2.0), radius, k.t.control);
-        }
-        if !names {
-            glyph(p, k, cell.center(), group.sign, 14.0, sign);
-            resp.on_hover_text(group.title);
-            continue;
-        }
-        let title = p.layout_no_wrap(group.title.to_owned(), k.font(), text);
-        let left = cell.center().x - (title.size().x + 20.0) / 2.0;
-        glyph(p, k, Pos2::new(left + 7.0, cell.center().y), group.sign, 14.0, sign);
-        p.galley(
-            Pos2::new(left + 20.0, cell.center().y - title.size().y / 2.0),
-            title,
-            text,
-        );
-    }
-    clicked
-}
-
 /// The menu of a category under what was clicked.
 pub fn popup(k: &Look, st: &mut State, resp: &Response, category: Category, times: &[Time]) {
     // A click beside what is open for one of the times shuts only that.
@@ -344,9 +301,7 @@ pub fn day(ui: &mut Ui, k: &Look, st: &State, times: &[Time], chosen: Option<&st
     bar.at(rect, pos).map(|i| times[i].name.clone())
 }
 
-/// How many rows of times stay in sight on the settings page, and at least
-/// in the menu.
-pub const ROWS: f32 = 10.0;
+/// How many rows of times stay in sight at least in the menu.
 const FEWEST: f32 = 4.0;
 /// What the menu has under its times.
 const BELOW: f32 = 14.0 + ROW;

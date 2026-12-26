@@ -4353,7 +4353,7 @@ fn key_column(ui: &mut Ui, on: bool) {
 
 /// A map's times of day as their pictures side by side, under each its
 /// name; a time the map lacks shows an empty frame and cannot be chosen.
-pub(crate) fn time_pictures(
+fn time_pictures(
     ui: &mut Ui,
     k: &Look,
     id: Id,
@@ -4434,7 +4434,7 @@ pub(crate) fn row(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, add: imp
 }
 
 /// The values of an effect.
-pub(crate) fn effect_rows(ui: &mut Ui, k: &Look, id: Id, effect: &mut Effect) {
+fn effect_rows(ui: &mut Ui, k: &Look, id: Id, effect: &mut Effect) {
     let ranges = effect.clone();
     // The design's slider, or the plain number where the range is too long
     // for one.
@@ -4551,7 +4551,7 @@ pub(crate) fn effect_rows(ui: &mut Ui, k: &Look, id: Id, effect: &mut Effect) {
 }
 
 /// How far the colour filter has faded when the map has no light.
-pub(crate) fn filter_decay_steps(ui: &mut Ui, k: &Look, rect: Rect, id: Id, decay: &mut f32) {
+fn filter_decay_steps(ui: &mut Ui, k: &Look, rect: Rect, id: Id, decay: &mut f32) {
     const STEPS: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
     let names = ["None", "25%", "50%", "75%", "100%"];
     let off = |step: f32| (step - *decay).abs();
@@ -4605,28 +4605,9 @@ fn sized_row(
     drop: f32,
     add: impl FnOnce(&mut Ui, Rect),
 ) {
-    let only = ui.data(|d| d.get_temp::<Arc<Vec<&'static str>>>(Id::new(ONLY)));
-    if only.is_some_and(|only| !only.contains(&name)) {
-        return;
-    }
     if matches(ui, name, &searched(ui)) {
         sized_row_shown(ui, k, name, off, extra, drop, add);
     }
-}
-
-/// The only rows to show, where a list holds some of the values.
-const ONLY: &str = "property rows of a list";
-const TAKEN: &str = "property row taken out";
-
-/// Draws `add` with only the rows named `rows`, each with a button that
-/// takes it out of the list. Returns the one that was taken out.
-pub(crate) fn listed(ui: &mut Ui, rows: Vec<&'static str>, add: impl FnOnce(&mut Ui)) -> Option<String> {
-    ui.data_mut(|d| d.insert_temp(Id::new(ONLY), Arc::new(rows)));
-    add(ui);
-    ui.data_mut(|d| {
-        d.remove_temp::<Arc<Vec<&'static str>>>(Id::new(ONLY));
-        d.remove_temp::<String>(Id::new(TAKEN))
-    })
 }
 
 /// The rows of the open page whose values the time of day, the weather or
@@ -4760,15 +4741,6 @@ fn sized_row_shown(
     crate::hint::row(ui, k, at, name, shown != name);
     if ui.data(|d| d.get_temp::<bool>(Id::new(KEYS))).unwrap_or(false) {
         to -= KEY_COLUMN;
-    }
-    if ui
-        .data(|d| d.get_temp::<Arc<Vec<&'static str>>>(Id::new(ONLY)))
-        .is_some()
-    {
-        if widgets::take_out(ui, k, ui.id().with(("take out", name)), Pos2::new(to - 9.0, y)) {
-            ui.data_mut(|d| d.insert_temp(Id::new(TAKEN), name.to_owned()));
-        }
-        to -= KEY_COLUMN + 4.0;
     }
     let half = k.field() / 2.0;
     let value = Rect::from_min_max(

@@ -70,21 +70,21 @@ pub fn telling(rows: &Rows, place: Set) -> usize {
     changed(false).or_else(|| changed(true)).or_else(first).unwrap_or(0)
 }
 
-pub fn brief(st: &State, slot: Slot, part: Part) -> Brief {
+pub fn brief(st: &State, slot: Slot, part: Part, place: Set) -> Brief {
     let object = st.doc.part_object(part);
     let rows = st.doc.part_over(&[slot], part);
-    let place = place(st, part, object.as_ref());
+    let place = Row::new(st, place, part, object.as_ref(), SHOWN).place;
     let Some((name, values)) = rows.get(telling(&rows, place)) else {
         return Brief {
             words: String::new(),
             colour: None,
         };
     };
-    brief_of(&Row::new(st, part, object.as_ref(), name), &values[0], place)
+    brief_of(&Row::new(st, place, part, object.as_ref(), name), &values[0])
 }
 
-pub fn brief_of(row: &Row, at: &At, place: Set) -> Brief {
-    let colour = match row.shown(at, place) {
+pub fn brief_of(row: &Row, at: &At) -> Brief {
+    let colour = match row.shown(at) {
         Shown::Colour(Some(color)) => {
             let [r, g, b] = widgets::to_bytes(color);
             Some(Color32::from_rgb(r, g, b))
@@ -92,13 +92,9 @@ pub fn brief_of(row: &Row, at: &At, place: Set) -> Brief {
         _ => None,
     };
     Brief {
-        words: row.words(at, place),
+        words: row.words(at),
         colour,
     }
-}
-
-fn place(st: &State, part: Part, object: Option<&crate::scene::Object>) -> Set {
-    Row::new(st, part, object, SHOWN).place(st)
 }
 
 /// What the boxes are of, and which are there beside those with changes.
@@ -139,14 +135,14 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, area: Rect, asked: &Asked) ->
         let object = st.doc.part_object(part);
         let rows = st.doc.part_over(asked.slots, part);
         let look = look(st, part);
-        let place = place(st, part, object.as_ref());
+        let place = Row::new(st, st.doc.times.place(), part, object.as_ref(), SHOWN).place;
         let changed = rows.iter().any(|(_, values)| values.iter().any(|v| v.changed(place)));
         let wanted = asked.part.is_some() || asked.opened.contains(&part);
         if !changed && !wanted {
             rest.push((part, look));
             continue;
         }
-        let row = |(name, values)| (Row::new(st, part, object.as_ref(), name), values);
+        let row = |(name, values)| (Row::new(st, place, part, object.as_ref(), name), values);
         let rows = rows.into_iter().map(row).collect();
         groups.push(Group {
             part,
@@ -243,7 +239,7 @@ fn boxed(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect, group: &Group, asked
 
 #[allow(clippy::too_many_arguments)]
 fn value(ui: &mut Ui, k: &Look, st: &mut State, line: Rect, row: &Row, values: &[At], slots: &[Slot], here: bool) {
-    let place = row.place(st);
+    let place = row.place;
     let glow = ui.id().with((row.part, row.name));
     if here {
         ui.scroll_to_rect(line, Some(Align::Center));

@@ -80,33 +80,30 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
 
     let (tree, main) = area.split_left_right_at_x(area.left() + TREE.min(area.width() * 0.4).round());
     let main = main.with_min_x(main.left() + 1.0);
-    let click = daytime_tree::show(
-        ui,
-        k,
-        st,
-        tree,
-        &known,
-        &Chosen {
-            category,
-            names: &names,
-            at: at.as_deref(),
-            part: st.daytime_tab.part,
-        },
-    );
+    let chosen = Chosen {
+        category,
+        names: &names,
+        at: at.as_deref(),
+        part: st.daytime_tab.part,
+        settings: false,
+    };
+    let click = daytime_tree::show(ui, k, st, tree, &known, &chosen);
     hair_v(ui.painter(), tree.right(), area.top(), area.bottom(), k.t.divider);
 
     let mut top = main.top();
     if !times.is_empty() {
-        top += day(ui, k, st, main, &times, &names, at.as_deref());
+        let (high, click) = day(ui, k, st, main, &times, &chosen);
+        top += high;
+        if let Some(click) = click {
+            let selected = st.doc.selected;
+            choose(st, click);
+            st.doc.selected = selected;
+        }
     }
     hair_h(ui.painter(), main.left(), main.right(), top, k.t.divider);
     let body = main.with_min_y(top + 1.0);
     if names.is_empty() {
-        let empty = match category {
-            Category::Time => "No time of day chosen",
-            Category::Weather => "No weather chosen",
-            Category::Event => "No event chosen",
-        };
+        let empty = none(category);
         let center = egui::Align2::CENTER_CENTER;
         ui.painter().text(body.center(), center, empty, k.font(), k.t.text_dim);
     } else {
@@ -184,9 +181,19 @@ fn also(st: &mut State, name: String) {
     st.daytime_tab.several = Some((first, others)).filter(|s| !s.1.is_empty());
 }
 
+/// What is said where none of a category is chosen.
+pub fn none(category: Category) -> &'static str {
+    match category {
+        Category::Time => "No time of day chosen",
+        Category::Weather => "No weather chosen",
+        Category::Event => "No event chosen",
+    }
+}
+
 /// The bar of the day, and under it over the whole day the part that is
-/// chosen. Returns its height.
-fn day(ui: &mut Ui, k: &Look, st: &mut State, area: Rect, times: &[Time], names: &[String], at: Option<&str>) -> f32 {
+/// chosen. Returns its height, and what was clicked.
+pub fn day(ui: &mut Ui, k: &Look, st: &State, area: Rect, times: &[Time], chosen: &Chosen) -> (f32, Option<Click>) {
+    let (category, names, at) = (chosen.category, chosen.names, chosen.at);
     let clock = st.daytimes.clock.times.len();
     let aside = times.len().saturating_sub(clock) as f32 * ASIDE;
     let hours = match clock {
@@ -194,8 +201,7 @@ fn day(ui: &mut Ui, k: &Look, st: &mut State, area: Rect, times: &[Time], names:
         _ => 1.0 - (aside / area.width()).min(0.5),
     };
     let bar = DayBar::new(st, times, hours).outlined();
-    let category = st.daytime_tab.view;
-    let lane = st.daytime_tab.part.filter(|_| !names.is_empty());
+    let lane = chosen.part.filter(|_| !names.is_empty());
     let high = bar.height() + if lane.is_some() { LANE } else { 0.0 };
     let rect = area.with_max_y(area.top() + high);
     let resp = ui.interact(rect, ui.id().with("day"), Sense::click());
@@ -209,13 +215,15 @@ fn day(ui: &mut Ui, k: &Look, st: &mut State, area: Rect, times: &[Time], names:
     let arrow = bar.show_chosen(ui, k, st, rect, &resp, &Lit { times: &lit, all_day });
     if let Some(part) = lane {
         let line = rect.with_min_y(rect.bottom() - LANE);
-        over_the_day(ui, k, st, line, &bar, &names[0], part);
+        over_the_day(ui, k, st, line, &bar, (category, &names[0]), part);
     }
     let pointed = resp.interact_pointer_pos().filter(|_| resp.clicked());
     let clicked = arrow.or_else(|| bar.at(rect, pointed?));
-    let Some(time) = clicked else { return high };
+    let Some(time) = clicked else {
+        return (high, None);
+    };
     let name = times[time].name.clone();
-    let part = st.daytime_tab.part;
+    let part = chosen.part;
     let click = match layered && !names.is_empty() {
         // The chosen one again is all day.
         true => Click {
@@ -233,31 +241,35 @@ fn day(ui: &mut Ui, k: &Look, st: &mut State, area: Rect, times: &[Time], names:
             add: arrow.is_none() && ui.input(|i| i.modifiers.command),
         },
     };
-    let selected = st.doc.selected;
-    choose(st, click);
-    st.doc.selected = selected;
-    high
+    (high, Some(click))
 }
 
 /// The most telling value of a part at each time.
 #[allow(clippy::too_many_arguments)]
-fn over_the_day(ui: &Ui, k: &Look, st: &State, line: Rect, bar: &DayBar, name: &str, part: Part) {
-    let category = st.daytime_tab.view;
+fn over_the_day(
+    ui: &Ui,
+    k: &Look,
+    st: &State,
+    line: Rect,
+    bar: &DayBar,
+    (category, name): (Category, &str),
+    part: Part,
+) {
     let slots = Slot::over(category, name, bar.times);
     let rows = st.doc.part_over(&slots, part);
     let object = st.doc.part_object(part);
-    let place = Row::new(st, part, object.as_ref(), "").place(st);
+    let place = Row::new(st, st.doc.times.place(), part, object.as_ref(), "").place;
     let Some((name, values)) = rows.get(telling(&rows, place)) else {
         return;
     };
-    let row = Row::new(st, part, object.as_ref(), name);
+    let row = Row::new(st, place, part, object.as_ref(), name);
     let p = ui.painter();
     p.rect_filled(line, 0.0, k.t.well);
     let (all_day, values) = values.split_at(slots.len() - bar.times.len());
     for span in &bar.spans {
         let at = &values[span.time];
         let rect = bar.place(line, span).shrink2(Vec2::new(1.0, 2.0));
-        let value = brief_of(&row, at, place);
+        let value = brief_of(&row, at);
         let changed = at.source(all_day.first(), place) != Source::Below;
         let part = if changed { 1.0 } else { 0.5 };
         let (fill, text) = match value.colour {

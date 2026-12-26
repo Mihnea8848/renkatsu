@@ -24,42 +24,38 @@ pub struct Row {
     pub kind: Kind,
     /// Whether it is of a light, which is one scene's.
     pub light: bool,
+    /// Where an edit of it goes.
+    pub place: Set,
     /// The map's own sun.
     sun: [f32; 2],
 }
 
 impl Row {
     /// A row of an object, or without one of the background sound.
-    pub fn new(st: &State, part: Part, object: Option<&Object>, name: &'static str) -> Row {
+    pub fn new(st: &State, place: Set, part: Part, object: Option<&Object>, name: &'static str) -> Row {
+        let light = object.is_some_and(|o| matches!(o.content, Content::Light { .. }));
         Row {
             part,
             name,
             kind: object.map_or_else(|| sound_kind(name), |o| kind(o, name)),
-            light: object.is_some_and(|o| matches!(o.content, Content::Light { .. })),
+            light,
+            place: if light { Set::Here } else { place },
             sun: own_sun(st),
         }
     }
 
-    /// Where an edit of it goes.
-    pub fn place(&self, st: &State) -> Set {
-        match self.light || st.doc.times.here {
-            true => Set::Here,
-            false => Set::Everywhere,
-        }
-    }
-
-    pub fn shown(&self, at: &At, place: Set) -> Shown {
-        read(self.kind, self.name, at.value(place), self.sun)
+    pub fn shown(&self, at: &At) -> Shown {
+        read(self.kind, self.name, at.value(self.place), self.sun)
     }
 
     /// Its value in a word or two.
-    pub fn words(&self, at: &At, place: Set) -> String {
+    pub fn words(&self, at: &At) -> String {
         // The sun is never off: it stands where the map has it.
         let number = matches!(self.kind, Kind::Number(..)) && !self.name.starts_with("Sun ");
-        if number && at.value(place).as_str() == Some(NONE) {
+        if number && at.value(self.place).as_str() == Some(NONE) {
             return "Off".to_owned();
         }
-        words(self.kind, &self.shown(at, place))
+        words(self.kind, &self.shown(at))
     }
 
     /// Its field for one or more slots, with the button that takes the
@@ -68,12 +64,12 @@ impl Row {
         let (Some(slot), Some(first)) = (slots.first(), values.first()) else {
             return;
         };
-        let place = self.place(st);
+        let place = self.place;
         let mixed = values.iter().any(|at| at.value(place) != first.value(place));
         let id = ui
             .id()
             .with((self.part, self.name, slot.name, slot.at, place == Set::Here));
-        let mut old = self.shown(first, place);
+        let mut old = self.shown(first);
         if let (Shown::Number(n), Kind::Number(low, high, _)) = (&mut old, self.kind) {
             *n = n.clamp(low, high);
         }

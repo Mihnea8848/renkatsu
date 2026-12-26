@@ -84,6 +84,10 @@ the left are the times, the weathers and the events, each with what it
 changes. The plus beside a heading makes a new one, a double click renames,
 and a right click has the other actions.
 
+<p align="center">
+  <img src="images/times-of-day-panel.webp" alt="The Times of Day panel with Dusk chosen: the tree, the day and the values of the map and the fog" width="900">
+</p>
+
 At the top is the day. What you edit has its colour and an outline, all else
 is grey. A click on a time chooses it, and the arrows at its sides go to the
 time before and after it.
@@ -108,19 +112,28 @@ at the bottom of the three menus and the Window menu open it too.
 ## Names, colours and hours
 
 The pencil at the end of a row in one of the three menus, or a right click,
-opens its actions. Edit > Project Settings > Times of Day has all of it on
-one page. **Fade** at the top is how many seconds light and sound take to
-change in the game. The switch below it shows the times of day, the weathers
-or the events. For the one chosen in the list, the page has:
+opens its actions. Edit > Project Settings > Times of Day has the same tree
+and the same bar as the panel, but what is changed there always counts for
+all scenes, and the open scene stays as it is. **Fade**, beside the title, is
+how many seconds light and sound take to change in the game.
 
-- **Name**: a new one is written to the scripts and scenes that use it.
-- **Colour**: how the studio shows it. The game does not show it.
-- **Starts at**: the hour of a time, which is kept in the script with
+<p align="center">
+  <img src="images/times-of-day-page.webp" alt="The Times of Day page in Project Settings with Dusk chosen" width="700">
+</p>
+
+For the one chosen in the tree, the page has:
+
+- **The colour and the name.** The colour is how the studio shows it, the game
+  does not. A new name is written to the scripts and scenes that use it.
+- **The hour** a time starts at, which is kept in the script with
   `clock slots`.
-- **When**: for a weather or an event, whether the values below count all day
-  or only at one of the times.
-- **The values** it changes in all scenes, each with a button that takes it
-  out. Add puts in another, and it is also where the background sound is.
+- **Edit in viewport**, which closes the window and shows the open scene with
+  it.
+- **The values** it changes, each with an X that takes it out. Add a value
+  puts in another, and it is also where the background sound is.
+
+A weather or an event can have other values at one of the times here too:
+click on the time in the bar.
 
 New time of day makes one that the clock does not have. Until it gets an
 hour, it shows only when the story asks for it.

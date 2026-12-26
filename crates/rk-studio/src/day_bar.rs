@@ -191,7 +191,7 @@ impl<'a> DayBar<'a> {
             let edge = egui::Stroke::new(2.0, k.t.select);
             p.rect_stroke(place, 2.0, edge, egui::StrokeKind::Outside);
             if alone && self.spans.len() > 1 {
-                let to = self.arrows(ui, k, strip, place, span, resp);
+                let to = self.arrows(ui, k, strip, place, (span, ink(color)), resp);
                 if to.is_some() {
                     return to;
                 }
@@ -201,7 +201,15 @@ impl<'a> DayBar<'a> {
         None
     }
 
-    fn arrows(&self, ui: &Ui, k: &Look, strip: Rect, place: Rect, span: &Span, resp: &Response) -> Option<usize> {
+    fn arrows(
+        &self,
+        ui: &Ui,
+        k: &Look,
+        strip: Rect,
+        place: Rect,
+        (span, own): (&Span, Color32),
+        resp: &Response,
+    ) -> Option<usize> {
         let p = &ui.painter().with_clip_rect(strip.intersect(ui.clip_rect()));
         let count = self.spans.len();
         let at = self.spans.iter().position(|s| s == span)?;
@@ -222,8 +230,10 @@ impl<'a> DayBar<'a> {
             };
             let button = ui.interact(rect, resp.id.with(sign), egui::Sense::click());
             let lit = ui.ctx().animate_bool_with_time(button.id, button.hovered(), 0.12);
-            p.rect_filled(rect, 2.0, k.t.input.lerp_to_gamma(k.t.select, lit));
-            crate::widgets::glyph(p, k, rect.center(), sign, 12.0, Color32::WHITE);
+            // Over the time itself it is on that one's colour.
+            let ink = if rect.intersects(place) { own } else { k.t.text_bright };
+            p.rect_filled(rect, 2.0, ink.gamma_multiply(0.2 * lit));
+            crate::widgets::glyph(p, k, rect.center(), sign, 13.0, ink);
             let next = self.spans[(at + by) % count].time;
             if button.clicked() {
                 to = Some(next);

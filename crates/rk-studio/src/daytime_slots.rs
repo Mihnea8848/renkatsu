@@ -10,7 +10,7 @@ use crate::daytimes::{
     effect_type, entry, field_of, fields_of, find, group_of, rows_of, same, value_of, Category, Changes, Time, MAP,
     NONE, ON, SHOWN,
 };
-use crate::scene::{Content, Document, Effect, Object, ObjectId, Scene};
+use crate::scene::{Content, Document, Effect, MapTime, Object, ObjectId, Scene};
 
 /// Where a value that a time of day changes is changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -55,10 +55,16 @@ impl<'a> Slot<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Part {
     Object(ObjectId),
-    /// An effect that the scene has no object for.
-    Effect(&'static str),
+    /// The map or an effect, whichever object a scene has for it.
+    Group(&'static str),
     /// The background sound.
     Sound,
+}
+
+/// All that times of day can change in every scene.
+pub fn project_parts() -> Vec<Part> {
+    let groups = crate::daytimes::groups().map(|g| Part::Group(g.0));
+    groups.chain([Part::Sound]).collect()
 }
 
 impl From<ObjectId> for Part {
@@ -181,7 +187,7 @@ impl Document {
         let of = |group: &str| objects.iter().find(|o| group_of(&o.content) == Some(group));
         let map = of(MAP).map(|o| Part::Object(o.id));
         let effects = crate::daytimes::groups().filter(|g| g.0 != MAP);
-        let effects = effects.map(|(group, _)| of(group).map_or(Part::Effect(group), |o| Part::Object(o.id)));
+        let effects = effects.map(|(group, _)| of(group).map_or(Part::Group(group), |o| Part::Object(o.id)));
         let lights = objects.iter().filter(|o| matches!(o.content, Content::Light { .. }));
         let mut parts: Vec<Part> = map.into_iter().chain(effects).collect();
         parts.extend(lights.map(|o| Part::Object(o.id)));
@@ -189,15 +195,22 @@ impl Document {
         parts
     }
 
-    /// The object a part is, or for an effect that the scene lacks what it
-    /// would be, switched off.
+    /// The object a part is, or for one that the scene lacks what it would
+    /// be, switched off.
     pub fn part_object(&self, part: Part) -> Option<Object> {
         match part {
             Part::Object(id) => self.scene().get(id).cloned(),
-            Part::Effect(group) => {
-                let effect = Effect::all().into_iter().find(|e| effect_type(e) == group)?;
+            Part::Group(group) => {
+                let mut objects = self.scene().objects().iter();
+                if let Some(object) = objects.find(|o| group_of(&o.content) == Some(group)) {
+                    return Some(object.clone());
+                }
+                let content = match Effect::all().into_iter().find(|e| effect_type(e) == group) {
+                    Some(effect) => Content::Effect { effect },
+                    None => Content::map(Default::default(), MapTime::Day),
+                };
                 let mut scene = Scene::new();
-                let id = scene.add(effect.label(), Content::Effect { effect }, None);
+                let id = scene.add(content.label(), content, None);
                 scene.get_mut(id)?.visible = false;
                 scene.get(id).cloned()
             }
@@ -244,7 +257,14 @@ impl Document {
             let values: Vec<At> = layers.iter().map(|l| at(l, &made, &get)).collect();
             rows.extend(rows_of(field).iter().map(|row| (*row, values.clone())));
         }
-        if let (Part::Effect(_), Some((_, shown))) = (part, rows.iter_mut().find(|r| r.0 == SHOWN)) {
+        let own = |group| {
+            self.scene()
+                .objects()
+                .iter()
+                .any(|o| group_of(&o.content) == Some(group))
+        };
+        let lacks = matches!(part, Part::Group(group) if !own(group));
+        if let (true, Some((_, shown))) = (lacks, rows.iter_mut().find(|r| r.0 == SHOWN)) {
             // Any value brings it into the scene, unless one switches it off.
             let shows = |layers: &mut dyn Iterator<Item = &Layer>| {
                 let shows = layers.fold(None, |shows, layer| match layer.changes.values(&object) {
@@ -261,39 +281,38 @@ impl Document {
         rows
     }
 
-    /// The parts that a time, a weather or an event changes, at any time of
-    /// the day.
-    pub fn changed_parts(&self, name: &str, parts: &[Part]) -> Vec<Part> {
-        let places = [&self.times.project, &self.scene().daytimes];
-        let all_day = places.iter().filter_map(|p| find(p, name));
-        let layers: Vec<&Changes> = all_day.flat_map(|c| std::iter::once(c).chain(c.at.values())).collect();
-        let changes = |part: &Part| {
+    /// The parts that a time, a weather or an event changes for `place`, at
+    /// any time of the day.
+    pub fn changed_parts(&self, name: &str, parts: &[Part], place: Set) -> Vec<Part> {
+        let (project, here) = (find(&self.times.project, name), find(&self.scene().daytimes, name));
+        let has = |changes: Option<&Changes>, part: Part| {
             let object = match part {
-                Part::Object(id) => self.scene().get(*id),
+                Part::Object(id) => self.scene().get(id),
                 _ => None,
             };
-            layers.iter().any(|c| match (part, object) {
+            let mut layers = changes
+                .into_iter()
+                .flat_map(|c| std::iter::once(c).chain(c.at.values()));
+            layers.any(|c| match (part, object) {
                 (Part::Sound, _) => c.sound != Default::default(),
-                (Part::Effect(group), _) => c.groups.contains_key(*group),
+                (Part::Group(group), _) => c.groups.contains_key(group),
                 (_, Some(object)) => c.values(object).is_some(),
                 _ => false,
             })
         };
-        parts.iter().copied().filter(changes).collect()
+        // A light is one scene's, wherever edits go.
+        let light = |part: Part| matches!(part, Part::Object(id) if self.scene().get(id).is_some_and(|o| matches!(o.content, Content::Light { .. })));
+        let changed = |part: &Part| has(project, *part) || ((place == Set::Here || light(*part)) && has(here, *part));
+        parts.iter().copied().filter(changed).collect()
     }
 
     /// The times that a weather or an event has values of its own for.
-    pub fn times_with_values<'a>(&self, name: &str, times: &'a [Time]) -> Vec<&'a Time> {
-        let places = [&self.times.project, &self.scene().daytimes];
-        let names: Vec<&String> = places
-            .iter()
-            .filter_map(|p| find(p, name))
-            .flat_map(|c| c.at.keys())
-            .collect();
-        times
-            .iter()
-            .filter(|t| names.iter().any(|n| same(n, &t.name)))
-            .collect()
+    pub fn times_with_values<'a>(&self, name: &str, times: &'a [Time], place: Set) -> Vec<&'a Time> {
+        let here = Some(&self.scene().daytimes).filter(|_| place == Set::Here);
+        let places = std::iter::once(&self.times.project).chain(here);
+        let names: Vec<&String> = places.filter_map(|p| find(p, name)).flat_map(|c| c.at.keys()).collect();
+        let has = |time: &&Time| names.iter().any(|n| same(n, &time.name));
+        times.iter().filter(has).collect()
     }
 
     /// What counts in a slot, the weakest first.

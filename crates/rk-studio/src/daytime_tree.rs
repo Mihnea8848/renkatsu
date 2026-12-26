@@ -10,7 +10,7 @@ use egui_phosphor::regular as icon;
 use crate::day_bar::clock_text;
 use crate::daytime_boxes::{brief, look};
 use crate::daytime_menu::{self, group, tint, Open};
-use crate::daytime_slots::{Part, Slot};
+use crate::daytime_slots::{project_parts, Part, Set, Slot};
 use crate::daytimes::{same, Category, Time};
 use crate::state::{Look, State};
 use crate::widgets::{self, elided_text, glyph};
@@ -30,6 +30,23 @@ pub struct Chosen<'a> {
     /// The time that a weather or an event is chosen for; None for all day.
     pub at: Option<&'a str>,
     pub part: Option<Part>,
+    /// Whether it is in the project's settings, which are for all scenes.
+    pub settings: bool,
+}
+
+impl Chosen<'_> {
+    /// Whether names are typed and actions open here, not in a menu or on
+    /// the settings page over the panel.
+    fn free(&self, st: &State) -> bool {
+        self.settings || daytime_menu::is_free(st)
+    }
+
+    fn place(&self, st: &State) -> Set {
+        match self.settings {
+            true => Set::Everywhere,
+            false => st.doc.times.place(),
+        }
+    }
 }
 
 /// What was clicked.
@@ -47,7 +64,10 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, area: Rect, known: &[Time], c
     let mut child = ui.new_child(UiBuilder::new().id_salt("daytime tree").max_rect(area));
     child.set_clip_rect(area.intersect(ui.clip_rect()));
     child.spacing_mut().item_spacing = Vec2::ZERO;
-    let parts = st.doc.parts();
+    let parts = match chosen.settings {
+        true => project_parts(),
+        false => st.doc.parts(),
+    };
     let mut clicked = None;
     ScrollArea::vertical().auto_shrink(false).show(&mut child, |ui| {
         ui.add_space(3.0);
@@ -61,12 +81,12 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, area: Rect, known: &[Time], c
                 clicked = clicked.take().or(click);
             }
             let new = matches!(&st.daytime_menu.open, Open::Name(None, of, _) if *of == category);
-            if new && daytime_menu::is_free(st) {
+            if new && chosen.free(st) {
                 naming(ui, k, st, k.t.text_dim);
             }
             ui.add_space(3.0);
         }
-        if daytime_menu::is_free(st) {
+        if chosen.free(st) {
             daytime_menu::over(ui, k, st, known);
         }
     });
@@ -136,7 +156,7 @@ fn entry(
     chosen: &Chosen,
 ) -> Option<Click> {
     let named = matches!(&st.daytime_menu.open, Open::Name(Some(own), ..) if *own == time.name);
-    if named && daytime_menu::is_free(st) {
+    if named && chosen.free(st) {
         naming(ui, k, st, tint(st, time));
         return None;
     }
@@ -150,11 +170,11 @@ fn entry(
     if !open && place.is_none() && !ui.is_rect_visible(rect) {
         return None;
     }
-    let changed = st.doc.changed_parts(&time.name, parts);
+    let changed = st.doc.changed_parts(&time.name, parts, chosen.place(st));
     let layered = time.category != Category::Time;
     let at = chosen.at.filter(|_| place == Some(0));
     let mut times = match layered {
-        true => st.doc.times_with_values(&time.name, known),
+        true => st.doc.times_with_values(&time.name, known, chosen.place(st)),
         false => Vec::new(),
     };
     if let Some(at) = at.filter(|at| !times.iter().any(|t| same(&t.name, at))) {
@@ -199,7 +219,7 @@ fn entry(
     }
     let shows = st.doc.times.picked(time.category) == Some(&time.name);
     let mut right = rect.right() - END;
-    if layered && shows {
+    if layered && shows && !chosen.settings {
         let eye = Rect::from_center_size(Pos2::new(right - 6.0, y), Vec2::splat(20.0));
         let resp = ui.interact(eye, resp.id.with("eye"), Sense::click());
         widgets::icon_cell(ui, k, eye, &resp, icon::EYE, false);
@@ -220,7 +240,7 @@ fn entry(
         glyph(p, k, caret.center(), sign, 10.0, color);
     }
     p.circle_filled(Pos2::new(rect.left() + DOT, y), 4.0, tint(st, time));
-    if !open {
+    if !open && !chosen.settings {
         for part in changed.iter().rev().take(MOST_SIGNS) {
             glyph(
                 p,
@@ -233,7 +253,7 @@ fn entry(
             right -= 17.0;
         }
     }
-    let color = if place.is_some() || shows {
+    let color = if place.is_some() || (shows && !chosen.settings) {
         k.t.text_bright
     } else {
         k.t.text
@@ -243,7 +263,11 @@ fn entry(
     let words = Pos2::new(rect.left() + WORDS, y);
     let room = right - words.x - hour.size().x - 12.0;
     let end = elided_text(p, words, &time.name, k.font(), color, room).right();
-    p.galley(Pos2::new(end + 8.0, y - hour.size().y / 2.0), hour, k.t.text_dim);
+    let left = match chosen.settings {
+        true => right - hour.size().x,
+        false => end + 8.0,
+    };
+    p.galley(Pos2::new(left, y - hour.size().y / 2.0), hour, k.t.text_dim);
     if !open {
         return clicked;
     }
@@ -255,7 +279,7 @@ fn entry(
     };
     for part in changed {
         let on = place == Some(0) && at.is_none() && chosen.part == Some(part);
-        if part_row(ui, k, st, slot, part, on) {
+        if part_row(ui, k, st, slot, (part, chosen.place(st)), on) {
             clicked = Some(click(None, Some(part), false));
         }
     }
@@ -283,7 +307,7 @@ fn entry(
 const MOST_SIGNS: usize = 5;
 
 /// A line of what a time changes, with its most telling value.
-fn part_row(ui: &mut Ui, k: &Look, st: &State, slot: Slot, part: Part, on: bool) -> bool {
+fn part_row(ui: &mut Ui, k: &Look, st: &State, slot: Slot, (part, place): (Part, Set), on: bool) -> bool {
     let (rect, resp) = line(ui, Sense::click());
     lit(ui, k, rect, &resp, on);
     let look = look(st, part);
@@ -297,7 +321,7 @@ fn part_row(ui: &mut Ui, k: &Look, st: &State, slot: Slot, part: Part, on: bool)
         14.0,
         look.color,
     );
-    let value = brief(st, slot, part);
+    let value = brief(st, slot, part, place);
     let right = rect.right() - END;
     let end = match value.colour {
         Some(color) => {

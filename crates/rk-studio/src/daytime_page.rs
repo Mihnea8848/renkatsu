@@ -1,29 +1,35 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! The page of the times of day in Project Settings: the day with its
-//! times, or the weathers or the events, and under them all that the chosen
-//! one changes in every scene.
+//! The page of the times of day in Project Settings: the day, the tree of
+//! the times, the weathers and the events, and beside it all that the
+//! chosen one changes in every scene.
 
-use egui::{Sense, Ui, Vec2};
+use egui::{Align2, Pos2, Rect, ScrollArea, Sense, Ui, UiBuilder, Vec2};
 use egui_phosphor::regular as icon;
 
 use crate::day_bar::clock_text;
+use crate::daytime_boxes::look;
 use crate::daytime_edit::COLOURS;
 use crate::daytime_menu;
-use crate::daytime_slots::{BACKGROUND, VOLUME};
-use crate::daytimes::{self, Category, Changes, Time, MAP, SHOWN};
+use crate::daytime_slots::{project_parts, Part, Rows, Set, Slot, BACKGROUND, VOLUME};
+use crate::daytime_tab::{day, none};
+use crate::daytime_tree::{self, Chosen, Click};
+use crate::daytime_value::{Row, TAKE_OUT};
+use crate::daytimes::{self, Category, Time, MAP, SHOWN};
 use crate::hint::{self, Hint};
-use crate::map_menu::{light_pictures, own_sun, sun_elevation, sun_heading};
 use crate::project::{GameSettings, SOUNDS};
-use crate::project_settings::ruled;
-use crate::properties::{effect_rows, filter_decay_steps, found, listed, row, searched, time_pictures};
-use crate::scene::{Content, MapTime, Object};
+use crate::project_settings::{beside_title, ruled};
+use crate::properties::{found, row, searched};
 use crate::scene_sound::is_sound_file;
 use crate::state::{Look, State};
-use crate::widgets::{self, hair_h};
+use crate::widgets::{self, glyph, hair_h, hair_v};
 
 pub const ALL_DAY: &str = "All day";
+
+const TREE: f32 = 190.0;
+const GAP: f32 = 6.0;
+const TITLE: f32 = 30.0;
 
 /// What the page is open at.
 #[derive(Debug, Default, PartialEq)]
@@ -37,10 +43,87 @@ pub struct Page {
 
 pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     let all = st.daytimes.times(&st.doc);
-    let shown = all.iter().find(|t| Some(&t.name) == st.daytime_page.name.as_ref());
-    if let Some(shown) = shown {
-        // One can be moved to another category while the page is open.
-        st.daytime_page.category = shown.category;
+    let times = daytime_menu::of(&all, Category::Time);
+    follow(st, &all, &times);
+    if !searched(ui).is_empty() {
+        ruled(ui, k, "Fade", None, |ui, rect| fade(ui, k, st, rect));
+        if let Some(time) = shown(st, &all) {
+            fields(ui, k, st, time);
+            values(ui, k, st, time, None);
+        }
+        return;
+    }
+    let title = beside_title(ui, k);
+    let field = title.with_min_x(title.right() - 64.0);
+    explained(ui, k, field, "Fade");
+    fade(ui, k, st, field);
+    let words = Pos2::new(field.left() - 9.0, field.center().y);
+    let p = ui.painter();
+    p.text(
+        field.right_center() - Vec2::new(8.0, 0.0),
+        Align2::RIGHT_CENTER,
+        "s",
+        k.font(),
+        k.t.text_dim,
+    );
+    p.text(words, Align2::RIGHT_CENTER, "Fade", k.font(), k.t.text_dim);
+
+    let left = ui.cursor().min;
+    let size = Vec2::new(ui.available_width(), (ui.clip_rect().bottom() - left.y).max(200.0));
+    let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+    let names: Vec<String> = st.daytime_page.name.iter().cloned().collect();
+    let at = st.daytime_page.at.clone();
+    let chosen = Chosen {
+        category: st.daytime_page.category,
+        names: &names,
+        at: at.as_deref(),
+        part: None,
+        settings: true,
+    };
+    let mut clicked = None;
+    let mut top = area.top();
+    if !times.is_empty() {
+        let (high, click) = day(ui, k, st, area, &times, &chosen);
+        (top, clicked) = (top + high, click);
+    }
+    let body = area.with_min_y(top);
+    let (tree, right) = body.split_left_right_at_x(area.left() + TREE);
+    let click = daytime_tree::show(ui, k, st, tree, &all, &chosen);
+    clicked = click.or(clicked);
+    hair_h(ui.painter(), area.left(), area.right(), top, k.t.line);
+    hair_v(ui.painter(), tree.right(), top, area.bottom(), k.t.line);
+
+    let part = clicked.as_ref().and_then(|c| c.part);
+    if let Some(Click { category, name, at, .. }) = clicked {
+        st.daytime_page = Page {
+            category,
+            name: Some(name),
+            at,
+        };
+        ui.ctx().request_repaint();
+    }
+    if let Some(time) = shown(st, &all) {
+        let right = right.with_min_x(right.left() + 12.0).with_min_y(top + 10.0);
+        let line = right.with_max_y(right.top() + k.field());
+        head(ui, k, st, line, time);
+        let mut below = ui.new_child(UiBuilder::new().max_rect(right.with_min_y(line.bottom() + 4.0)));
+        below.spacing_mut().item_spacing.y = 0.0;
+        ScrollArea::vertical()
+            .id_salt((&time.name, &st.daytime_page.at))
+            .auto_shrink(false)
+            .show(&mut below, |ui| values(ui, k, st, time, part));
+    } else {
+        let text = none(st.daytime_page.category);
+        let p = ui.painter();
+        p.text(right.center(), Align2::CENTER_CENTER, text, k.font(), k.t.text_dim);
+    }
+}
+
+/// Keeps the page at what there is: one can be moved, renamed or deleted
+/// while it is open.
+fn follow(st: &mut State, all: &[Time], times: &[Time]) {
+    if let Some(category) = shown(st, all).map(|t| t.category) {
+        st.daytime_page.category = category;
     } else {
         let category = st.daytime_page.category;
         let picked = st.doc.times.picked(category);
@@ -49,30 +132,114 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         let name = names.find(|n| Some(n.as_str()) == picked).or(first).cloned();
         st.daytime_page.name = name;
     }
-    ruled(ui, k, "Fade", None, |ui, rect| {
-        let seconds = &mut st.project.file.game.daytime_fade;
-        widgets::slider(ui, k, rect, ui.id().with("fade"), seconds, (0.0, 10.0), 0.1, 1);
-    });
-    if searched(ui).is_empty() {
-        ui.add_space(10.0);
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), k.field() + 2.0), Sense::hover());
-        let mut category = st.daytime_page.category;
-        if daytime_menu::categories(ui, k, rect, &mut category, true) && category != st.daytime_page.category {
-            st.daytime_page = Page {
-                category,
-                ..Page::default()
-            };
-            ui.ctx().request_repaint();
+    let layered = st.daytime_page.category != Category::Time;
+    let known = |at: &String| layered && times.iter().any(|t| t.name == *at);
+    st.daytime_page.at = st.daytime_page.at.take().filter(known);
+}
+
+fn shown<'a>(st: &State, all: &'a [Time]) -> Option<&'a Time> {
+    let name = st.daytime_page.name.as_ref()?;
+    all.iter().find(|t| t.name == *name)
+}
+
+/// Explains a field that has no name beside it.
+fn explained(ui: &Ui, k: &Look, rect: Rect, name: &'static str) {
+    let resp = ui.interact(rect, ui.id().with(("about", name)), Sense::hover());
+    if resp.contains_pointer() {
+        if let Some(about) = about(name) {
+            hint::on(&resp, k, || about);
         }
-        ui.add_space(6.0);
-        list(ui, k, st, &daytime_menu::of(&all, category));
-        ui.add_space(8.0);
-        let line = ui.max_rect();
-        hair_h(ui.painter(), line.left(), line.right(), ui.cursor().top(), k.t.line);
     }
-    if let Some(time) = all.iter().find(|t| Some(&t.name) == st.daytime_page.name.as_ref()) {
-        chosen(ui, k, st, time, &daytime_menu::of(&all, Category::Time));
+}
+
+fn fade(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect) {
+    let seconds = &mut st.project.file.game.daytime_fade;
+    let id = ui.id().with("fade");
+    widgets::number_to(ui, k, rect, id, seconds, widgets::Marker::None, true, 0.05, 1);
+    *seconds = seconds.clamp(0.0, 10.0);
+}
+
+/// The colour, the name, the hour and the button to the viewport on one
+/// line.
+fn head(ui: &mut Ui, k: &Look, st: &mut State, line: Rect, time: &Time) {
+    let (colour, rest) = line.split_left_right_at_x(line.left() + 24.0);
+    let button = rest.with_min_x(rest.right() - 134.0);
+    let mut end = button.left() - GAP;
+    explained(ui, k, colour, "Colour");
+    colour_field(ui, k, st, colour, time);
+    if time.category == Category::Time {
+        let wide = if time.start.is_some() { 58.0 } else { 116.0 };
+        let hour = rest.with_max_x(end).with_min_x(end - wide);
+        explained(ui, k, hour, "Starts at");
+        hour_field(ui, k, st, hour, time);
+        end = hour.left() - GAP;
     }
+    let name = rest.with_min_x(rest.left() + 4.0).with_max_x(end);
+    explained(ui, k, name, "Name");
+    name_field(ui, k, st, name, time);
+    explained(ui, k, button, "Values");
+    viewport(ui, k, st, button, time);
+}
+
+/// The same as rows, for a search.
+fn fields(ui: &mut Ui, k: &Look, st: &mut State, time: &Time) {
+    ruled(ui, k, "Name", None, |ui, rect| name_field(ui, k, st, rect, time));
+    ruled(ui, k, "Colour", None, |ui, rect| colour_field(ui, k, st, rect, time));
+    if time.category == Category::Time {
+        ruled(ui, k, "Starts at", None, |ui, rect| hour_field(ui, k, st, rect, time));
+    }
+    ruled(ui, k, "Values", None, |ui, rect| viewport(ui, k, st, rect, time));
+}
+
+fn name_field(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect, time: &Time) {
+    let id = ui.id().with(("daytime name", &time.name));
+    if let Some(typed) = widgets::text_field(ui, k, rect, id, &time.name, "") {
+        st.rename_daytime(ui.ctx(), &time.name, &typed);
+    }
+}
+
+fn colour_field(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect, time: &Time) {
+    let [r, g, b, _] = daytime_menu::tint(st, time).to_array();
+    let before = [r, g, b].map(|c| f32::from(c) / 255.0);
+    let mut color = before;
+    let id = ui.id().with(("daytime colour", &time.name));
+    widgets::color_field_from(ui, k, rect, id, &mut color, &COLOURS);
+    if color != before {
+        let held = ui.input(|i| i.pointer.any_down());
+        daytime_menu::set_colour(st, &time.name, color, held);
+    }
+}
+
+fn hour_field(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect, time: &Time) {
+    let start = time.start.map_or_else(String::new, clock_text);
+    let id = ui.id().with(("daytime start", &time.name));
+    let mut field = ui.new_child(UiBuilder::new().max_rect(rect));
+    if st.daytime_span(&time.name).is_none() {
+        field.disable();
+        ui.interact(rect, id.with("off"), Sense::hover())
+            .on_hover_text("The clock has no hours");
+    }
+    if let Some(typed) = widgets::text_field(&mut field, k, rect, id, &start, "Set by the story") {
+        match minute(&typed) {
+            Some(minute) => st.start_daytime(ui.ctx(), &time.name, minute),
+            None => st.say_wrong("An hour is written as 18:30"),
+        }
+    }
+}
+
+fn viewport(ui: &mut Ui, k: &Look, st: &mut State, rect: Rect, time: &Time) {
+    let id = ui.id().with("edit in viewport");
+    if !widgets::action_button(ui, k, rect, id, Some(icon::EYE), "Edit in viewport", true).clicked() {
+        return;
+    }
+    let at = st.daytime_page.at.clone();
+    st.doc.times.pick(time.category, Some(time.name.clone()));
+    st.doc.times.here = false;
+    st.doc.times.only_now = at.is_some();
+    if let Some(at) = &at {
+        st.doc.times.show_at(time.category, at);
+    }
+    st.project_settings_open = false;
 }
 
 pub(crate) fn about(name: &str) -> Option<Hint> {
@@ -105,10 +272,6 @@ pub(crate) fn about(name: &str) -> Option<Hint> {
             icon::SLIDERS_HORIZONTAL,
             "Closes this window and shows the open scene with it. Values of the map and the effects changed there count for all scenes.",
         ),
-        "When" => (
-            icon::CLOCK,
-            "Whether the values below count all day or only at one of the times. Rain can be darker at dusk, for example. The menu shows how many values there are for each.",
-        ),
         "Add" => (
             icon::PLUS,
             "Adds a value of the map, an effect or the sound to change. Everything else stays as the scene has it.",
@@ -123,127 +286,6 @@ pub(crate) fn about(name: &str) -> Option<Hint> {
     Some(Hint::new(sign, name, text))
 }
 
-fn list(ui: &mut Ui, k: &Look, st: &mut State, times: &[Time]) {
-    let shown = st.daytime_page.name.clone();
-    let category = st.daytime_page.category;
-    let mut next = None;
-    if category == Category::Time {
-        next = daytime_menu::day(ui, k, st, times, shown.as_deref());
-        ui.add_space(5.0);
-    }
-    let height = daytime_menu::ROWS * daytime_menu::ROW;
-    if let Some(Some(name)) = daytime_menu::list(ui, k, st, times, shown.as_deref(), None, height) {
-        next = Some(name);
-    }
-    daytime_menu::new(ui, k, st, category);
-    if next.is_some() {
-        st.daytime_page.name = next;
-    }
-}
-
-fn chosen(ui: &mut Ui, k: &Look, st: &mut State, time: &Time, times: &[Time]) {
-    let layered = time.category != Category::Time;
-    let at = st.daytime_page.at.clone();
-    let at = at.filter(|at| layered && times.iter().any(|t| t.name == *at));
-    let id = ui.id().with(("time of day", &time.name, &at));
-    ruled(ui, k, "Name", None, |ui, rect| {
-        if let Some(typed) = widgets::text_field(ui, k, rect, id.with("name"), &time.name, "") {
-            st.rename_daytime(ui.ctx(), &time.name, &typed);
-        }
-    });
-    ruled(ui, k, "Colour", None, |ui, rect| {
-        let [r, g, b, _] = daytime_menu::tint(st, time).to_array();
-        let before = [r, g, b].map(|c| f32::from(c) / 255.0);
-        let mut color = before;
-        widgets::color_field_from(ui, k, rect, id.with("colour"), &mut color, &COLOURS);
-        if color != before {
-            let held = ui.input(|i| i.pointer.any_down());
-            daytime_menu::set_colour(st, &time.name, color, held);
-        }
-    });
-    if !layered {
-        let off = st.daytime_span(&time.name).is_none();
-        let off = off.then_some("The clock has no hours");
-        ruled(ui, k, "Starts at", off, |ui, rect| {
-            let start = time.start.map_or_else(String::new, clock_text);
-            if let Some(typed) = widgets::text_field(ui, k, rect, id.with("start"), &start, "Set by the story") {
-                match minute(&typed) {
-                    Some(minute) => st.start_daytime(ui.ctx(), &time.name, minute),
-                    None => st.say_wrong("An hour is written as 18:30"),
-                }
-            }
-        });
-    }
-    let set = daytimes::find(&st.doc.times.project, &time.name).cloned();
-    let set = set.unwrap_or_default();
-    if layered && !times.is_empty() {
-        ruled(ui, k, "When", None, |ui, rect| {
-            if let Some(next) = when(ui, k, rect, id.with("when"), &set, at.as_deref(), times) {
-                st.daytime_page.at = next;
-            }
-        });
-    }
-    ruled(ui, k, "Values", None, |ui, rect| {
-        let sign = Some(icon::EYE);
-        if widgets::action_button(ui, k, rect, id.with("viewport"), sign, "Edit in viewport", true).clicked() {
-            st.doc.times.pick(time.category, Some(time.name.clone()));
-            st.doc.times.here = false;
-            st.doc.times.only_now = at.is_some();
-            if let Some(at) = &at {
-                st.doc.times.show_at(time.category, at);
-            }
-            st.project_settings_open = false;
-        }
-    });
-    let before = set.part(at.as_deref()).cloned().unwrap_or_default();
-    let mut changes = before.clone();
-    for (group, name) in daytimes::groups() {
-        values(ui, k, st, id.with(group), (group, name), &mut changes);
-    }
-    sound(ui, k, st, id, &mut changes);
-    if found(ui, "Add") {
-        ui.add_space(12.0);
-        add(ui, k, st, id, &mut changes);
-        ui.add_space(12.0);
-    }
-    if changes != before {
-        let held = ui.input(|i| i.pointer.any_down());
-        st.doc
-            .edit_daytime(&time.name, held, |c| *c.part_mut(at.as_deref()) = changes);
-    }
-}
-
-/// The choice between all day and one of the times, with how many values the
-/// weather or the event has for each. Returns the one that was clicked.
-fn when(
-    ui: &mut Ui,
-    k: &Look,
-    rect: egui::Rect,
-    id: egui::Id,
-    set: &Changes,
-    at: Option<&str>,
-    times: &[Time],
-) -> Option<Option<String>> {
-    let resp = widgets::dropdown_field(ui, k, rect, id, at.unwrap_or(ALL_DAY));
-    let mut next = None;
-    egui::Popup::menu(&resp).show(|ui| {
-        ui.set_min_width(rect.width() - 10.0);
-        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-            for time in std::iter::once(None).chain(times.iter().map(|t| Some(t.name.as_str()))) {
-                let count = match set.part(time).map_or(0, Changes::count) {
-                    0 => String::new(),
-                    1 => "1 value".to_owned(),
-                    n => format!("{n} values"),
-                };
-                if widgets::check_item(ui, k, time == at, time.unwrap_or(ALL_DAY), &count).clicked() {
-                    next = Some(time.map(str::to_owned));
-                }
-            }
-        });
-    });
-    next
-}
-
 /// `18:30`, `18.30` or `18` as minutes.
 fn minute(text: &str) -> Option<u32> {
     let text = text.trim().replace('.', ":");
@@ -252,117 +294,59 @@ fn minute(text: &str) -> Option<u32> {
     hour.parse::<u32>().ok()?.checked_mul(60)?.checked_add(minute)
 }
 
-fn heading(ui: &mut Ui, k: &Look, name: &str) {
+fn heading(ui: &mut Ui, k: &Look, st: &State, part: Part, asked: bool) {
     if !searched(ui).is_empty() {
         return;
     }
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::hover());
-    let at = egui::Pos2::new(rect.left() + 16.0, rect.bottom() - 13.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), TITLE), Sense::hover());
+    if asked {
+        ui.scroll_to_rect(rect, Some(egui::Align::TOP));
+    }
+    let look = look(st, part);
+    let name = match part {
+        Part::Group(group) => daytimes::groups().find(|g| g.0 == group).map_or("", |g| g.1),
+        _ => &look.name,
+    };
+    let y = rect.center().y + 2.0;
     let p = ui.painter();
-    p.text(at, egui::Align2::LEFT_CENTER, name, k.bold(k.d.text), k.t.text_bright);
-    hair_h(p, rect.left(), rect.right(), rect.bottom() - 1.0, k.t.line);
-    ui.add_space(4.0);
+    glyph(p, k, Pos2::new(rect.left() + 8.0, y), look.sign, 15.0, look.color);
+    let words = Pos2::new(rect.left() + 23.0, y);
+    p.text(words, Align2::LEFT_CENTER, name, k.bold(k.d.text), k.t.text_bright);
+    hair_h(p, rect.left(), rect.right() - GAP, rect.bottom() - 1.0, k.t.line);
+    ui.add_space(3.0);
 }
 
-/// What the time changes of the map or of an effect.
-fn values(ui: &mut Ui, k: &Look, st: &mut State, id: egui::Id, (group, name): (&str, &str), changes: &mut Changes) {
-    let rows = changes.rows(group);
-    let Some(before) = changes.sample(st.doc.scene(), group).filter(|_| !rows.is_empty()) else {
-        return;
+/// All that the time changes, `asked` in sight.
+fn values(ui: &mut Ui, k: &Look, st: &mut State, time: &Time, asked: Option<Part>) {
+    let at = st.daytime_page.at.clone();
+    let slot = Slot {
+        category: time.category,
+        name: &time.name,
+        at: at.as_deref(),
     };
-    let mut after = before.clone();
-    heading(ui, k, name);
-    let map = (group == MAP).then_some(crate::map_menu::about as hint::Rows);
-    let explained = hint::rows(ui, map);
-    let taken = listed(ui, rows, |ui| {
-        if group != MAP {
-            row(ui, k, SHOWN, None, |ui, rect| {
-                widgets::checkbox(ui, k, rect, id.with("shown"), &mut after.visible, "");
+    let mut left = Vec::new();
+    for part in project_parts() {
+        let object = st.doc.part_object(part);
+        let rows = st.doc.part_over(&[slot], part);
+        let (set, unset): (Vec<_>, Vec<_>) = rows.into_iter().partition(|(_, values)| values[0].set[0]);
+        left.push((part, unset));
+        if set.is_empty() {
+            continue;
+        }
+        heading(ui, k, st, part, asked == Some(part));
+        let map = (part == Part::Group(MAP)).then_some(crate::map_menu::about as hint::Rows);
+        let before = hint::rows(ui, map.or(Some(about)));
+        for (name, values) in set {
+            let value = Row::new(st, Set::Everywhere, part, object.as_ref(), name);
+            row(ui, k, name, None, |ui, rect| {
+                let rect = rect.with_max_x(rect.right() - TAKE_OUT);
+                value.field(ui, k, st, &[slot], &values, rect);
             });
         }
-        match &mut after.content {
-            Content::Effect { effect } => effect_rows(ui, k, id, effect),
-            _ => map_rows(ui, k, st, id, &mut after),
-        }
-    });
-    hint::rows(ui, explained);
-    changes.edited(group, &before, &after);
-    if let Some(row) = taken {
-        changes.remove(group, &row);
+        hint::rows(ui, before);
     }
-}
-
-fn map_rows(ui: &mut Ui, k: &Look, st: &mut State, id: egui::Id, object: &mut Object) {
-    let Content::Map {
-        time,
-        light_intensity,
-        filter_decay,
-        sun,
-        ..
-    } = &mut object.content
-    else {
-        return;
-    };
-    // The open scene's map stands for all of them.
-    let map = st.doc.scene().objects().iter().find_map(|o| match &o.content {
-        Content::Map { map, .. } => Some(map.clone()),
-        _ => None,
-    });
-    let pictures = map.map(|map| light_pictures(ui.ctx(), st, &map)).unwrap_or_default();
-    if pictures.iter().any(Option::is_some) {
-        time_pictures(ui, k, id.with("light"), time, &MapTime::ALL, &pictures);
-    } else {
-        row(ui, k, "Map light", None, |ui, rect| {
-            let mut chosen = MapTime::ALL.iter().position(|t| t == time).unwrap_or(0);
-            let names = MapTime::ALL.map(|t| t.label());
-            widgets::segmented(ui, k, rect, id.with("light"), &mut chosen, &names);
-            *time = MapTime::ALL[chosen];
-        });
-    }
-    let was = sun.unwrap_or_else(|| own_sun(st));
-    let mut angles = was;
-    row(ui, k, "Sun heading", None, |ui, rect| {
-        sun_heading(ui, k, rect, id.with("heading"), &mut angles, None);
-    });
-    row(ui, k, "Sun elevation", None, |ui, rect| {
-        sun_elevation(ui, k, rect, id.with("elevation"), &mut angles);
-    });
-    if angles != was {
-        *sun = Some(angles);
-    }
-    row(ui, k, "Light intensity", None, |ui, rect| {
-        widgets::slider(ui, k, rect, id.with("intensity"), light_intensity, (0.0, 1.0), 0.005, 2);
-    });
-    row(ui, k, "Filter decay", None, |ui, rect| {
-        filter_decay_steps(ui, k, rect, id.with("decay"), filter_decay);
-    });
-}
-
-fn sound(ui: &mut Ui, k: &Look, st: &State, id: egui::Id, changes: &mut Changes) {
-    let sound = &mut changes.sound;
-    let mut rows = Vec::new();
-    rows.extend(sound.background.is_some().then_some(BACKGROUND));
-    rows.extend(sound.volume.is_some().then_some(VOLUME));
-    if rows.is_empty() {
-        return;
-    }
-    heading(ui, k, "Sound");
-    let taken = listed(ui, rows, |ui| {
-        if let Some(file) = &mut sound.background {
-            row(ui, k, BACKGROUND, None, |ui, rect| {
-                background(ui, k, st, rect, id, file)
-            });
-        }
-        if let Some(volume) = &mut sound.volume {
-            row(ui, k, VOLUME, None, |ui, rect| {
-                widgets::slider(ui, k, rect, id.with(VOLUME), volume, (0.0, 1.0), 0.005, 2);
-            });
-        }
-    });
-    match taken.as_deref() {
-        Some(BACKGROUND) => sound.background = None,
-        Some(_) => sound.volume = None,
-        None => {}
+    if found(ui, "Add") {
+        add(ui, k, st, slot, left);
     }
 }
 
@@ -384,44 +368,57 @@ pub fn background(ui: &mut Ui, k: &Look, st: &State, rect: egui::Rect, id: egui:
 }
 
 /// The values the time does not change yet, by what they are of.
-fn add(ui: &mut Ui, k: &Look, st: &State, id: egui::Id, changes: &mut Changes) {
-    row(ui, k, "Add", None, |ui, rect| {
-        let resp = widgets::dropdown_field(ui, k, rect, id.with("add"), "Choose a value");
-        egui::Popup::menu(&resp).show(|ui| {
-            for (group, name) in daytimes::groups() {
-                let set = changes.rows(group);
-                let left: Vec<&str> = daytimes::values_of(group).filter(|v| !set.contains(v)).collect();
-                if left.is_empty() {
-                    continue;
-                }
-                let sign = match group {
-                    MAP => crate::kinds::Kind::Map.glyph(),
-                    _ => crate::kinds::Kind::Effect.glyph(),
-                };
-                widgets::menu_sub(ui, k, sign, name, |ui| {
-                    for value in left {
-                        if widgets::menu_item(ui, k, "", value, "", true) {
-                            if let Some(sample) = changes.sample(st.doc.scene(), group) {
-                                changes.put(group, value, &sample);
-                            }
-                        }
+fn add(ui: &mut Ui, k: &Look, st: &mut State, slot: Slot, left: Vec<(Part, Rows)>) {
+    ui.add_space(8.0);
+    let (line, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), daytime_menu::ROW), Sense::hover());
+    let button = line.with_max_x(line.left() + 118.0);
+    let resp = ui.interact(button, ui.id().with("add a value"), Sense::click());
+    let lit = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+    let p = ui.painter();
+    p.rect_filled(button, k.radius(), k.t.row_hover.gamma_multiply(lit));
+    let ink = k.t.text_dim.lerp_to_gamma(k.t.text_bright, lit);
+    glyph(
+        p,
+        k,
+        Pos2::new(button.left() + 8.0, button.center().y),
+        icon::PLUS,
+        13.0,
+        ink,
+    );
+    widgets::label(
+        p,
+        k,
+        Pos2::new(button.left() + 23.0, button.center().y),
+        "Add a value",
+        ink,
+    );
+    if let Some(about) = about("Add") {
+        hint::on(&resp, k, || about);
+    }
+    let mut picked = None;
+    egui::Popup::menu(&resp).show(|ui| {
+        for (part, rows) in &left {
+            if rows.is_empty() {
+                continue;
+            }
+            let name = match part {
+                Part::Group(group) => daytimes::groups().find(|g| g.0 == *group).map_or("", |g| g.1),
+                _ => "Sound",
+            };
+            widgets::menu_sub(ui, k, look(st, *part).sign, name, |ui| {
+                for (row, values) in rows {
+                    if widgets::menu_item(ui, k, "", row, "", true) {
+                        picked = Some((*part, *row, values[0].all.clone()));
                     }
-                });
-            }
-            let sound = &mut changes.sound;
-            if sound.background.is_some() && sound.volume.is_some() {
-                return;
-            }
-            widgets::menu_sub(ui, k, crate::kinds::Kind::Sound.glyph(), "Sound", |ui| {
-                if sound.background.is_none() && widgets::menu_item(ui, k, "", BACKGROUND, "", true) {
-                    sound.background = Some(String::new());
-                }
-                if sound.volume.is_none() && widgets::menu_item(ui, k, "", VOLUME, "", true) {
-                    sound.volume = Some(1.0);
                 }
             });
-        });
+        }
     });
+    if let Some((part, row, value)) = picked {
+        // It is there to be seen, so an effect starts switched on.
+        let value = if row == SHOWN { true.into() } else { value };
+        st.doc.set_at(slot, part, row, Set::Everywhere, Some(value), false);
+    }
 }
 
 #[cfg(test)]

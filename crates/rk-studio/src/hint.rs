@@ -251,7 +251,7 @@ pub(crate) mod tests {
         None
     }
 
-    fn frame(
+    pub fn frame(
         ctx: &egui::Context,
         events: Vec<egui::Event>,
         time: f64,

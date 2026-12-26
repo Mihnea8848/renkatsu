@@ -459,6 +459,16 @@ fn paged(
         });
 }
 
+/// Where a field can stand beside the title of a page, which was drawn just
+/// before.
+pub(crate) fn beside_title(ui: &Ui, k: &Look) -> Rect {
+    let line = Pos2::new(ui.max_rect().right(), ui.cursor().top() - 6.0 - (k.d.row + 10.0) / 2.0);
+    Rect::from_min_max(
+        Pos2::new(line.x - 200.0, line.y - k.field() / 2.0),
+        Pos2::new(line.x - 6.0, line.y + k.field() / 2.0),
+    )
+}
+
 /// A page's title, its icon before it, over a line.
 fn page_head(ui: &mut Ui, k: &Look, (title, sign): (&str, &str)) {
     let (head, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), k.d.row + 10.0), Sense::hover());
@@ -533,7 +543,7 @@ mod tests {
                 assert!(about(&row).is_some(), "{title}: {row}");
             }
         }
-        for row in ["Name", "Colour", "Starts at", "Values", "When", "Add"] {
+        for row in ["Name", "Colour", "Starts at", "Values", "Add"] {
             assert!(about(row).is_some(), "{row}");
         }
     }
