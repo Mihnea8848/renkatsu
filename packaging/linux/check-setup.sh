@@ -16,7 +16,13 @@ unset XDG_DATA_HOME XDG_CONFIG_HOME
 trap 'rm -rf "$HOME"' EXIT
 app="$HOME/.local/share/renkatsu/app"
 
+icon="$HOME/.local/share/icons/hicolor/256x256/apps/renkatsu.png"
+mkdir -p "$(dirname "$icon")" "$HOME/.config/renkatsu"
+echo "an earlier icon" >"$icon"
+echo 'mascot = "renka"' >"$HOME/.config/renkatsu/studio.toml"
+
 "$setup" --silent
+cmp "$icon" "$check/../../crates/rk-installer/assets/icons/renka-eye.png"
 "$HOME/.local/bin/rk" python --bundled
 "$HOME/.local/bin/renkatsu-player" --project "$check" --headless --trust-once
 test -f "$HOME/.local/share/applications/renkatsu.desktop"
@@ -24,7 +30,7 @@ test -f "$HOME/.local/share/applications/renkatsu.desktop"
 touch "$app/kept.txt"
 "$setup" --silent
 "$app/uninstall.sh"
-if [ "$(ls -A "$app")" != kept.txt ] || [ -L "$HOME/.local/bin/renkatsu" ]; then
+if [ "$(ls -A "$app")" != kept.txt ] || [ -L "$HOME/.local/bin/renkatsu" ] || [ -e "$icon" ]; then
     echo "not removed cleanly:"
     find "$app" "$HOME/.local/bin"
     exit 1

@@ -28,6 +28,8 @@ Linux and Windows have the same installer now, split into pages. The express way
 
 On Windows it installs for the user who runs it, without asking for an administrator, and takes the place of an earlier installation. Settings, projects and downloaded content stay. `--silent` installs without a window.
 
+The mascot and the program's icon are chosen there too: the eye or the symbol of Katsumi or Renka. The menu, the desktop and the list of installed apps show the chosen one, which takes the place of the old icon.
+
 ### Characters built in
 
 Koikatsu's vanilla character content, the bodies, faces, hair, clothes and accessories, now comes with Renkatsu, so characters are built without the game and without a separate download. Starter Content: Characters & Clothing holds only the game's default characters as cards, 11 MB in place of 800 MB. A chosen Koikatsu folder is still read first, with its mods and maps. Updates download only the programs, and the content only when it changes. The Linux installer unpacks its files one at a time and no longer reads itself into memory. The portable Linux archive's `install.sh` now installs into `~/.local/share/renkatsu/app` like the installer, with links in `~/.local/bin`.

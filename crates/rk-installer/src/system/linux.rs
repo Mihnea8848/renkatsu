@@ -10,6 +10,7 @@
 //! ```
 
 use super::Shortcuts;
+use crate::icon;
 use anyhow::{Context, Result};
 use rk_packages::update::RECORD;
 use std::os::unix::fs::PermissionsExt;
@@ -94,11 +95,9 @@ impl System {
             let _ = std::fs::remove_file(&link);
             std::os::unix::fs::symlink(app.join(name), &link).with_context(|| format!("linking {}", link.display()))?;
         }
-        let picture = app.join("renkatsu.png");
-        if picture.is_file() {
-            std::fs::create_dir_all(self.icon.parent().unwrap_or(&self.icon))?;
-            std::fs::copy(&picture, &self.icon)?;
-        }
+        std::fs::create_dir_all(self.icon.parent().unwrap_or(&self.icon))?;
+        std::fs::copy(icon::path(app)?, &self.icon).with_context(|| format!("writing {}", self.icon.display()))?;
+        self.show_icon();
         for (wanted, file) in [(shortcuts.menu, &self.entry), (shortcuts.desktop, &self.desktop)] {
             if !wanted {
                 let _ = std::fs::remove_file(file);
@@ -110,6 +109,18 @@ impl System {
             make_executable(file)?;
         }
         Ok(())
+    }
+
+    /// Desktops remember a theme's pictures until its folder is newer, and
+    /// a running Plasma until it is told.
+    fn show_icon(&self) {
+        if let Some(theme) = self.icon.ancestors().nth(3) {
+            let _ = std::fs::File::open(theme).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+        }
+        let _ = std::process::Command::new("dbus-send")
+            .args(["--session", "--type=signal", "/KIconLoader"])
+            .args(["org.kde.KIconLoader.iconChanged", "int32:0"])
+            .output();
     }
 
     /// The script kept with the programs that takes them away again.
@@ -200,10 +211,13 @@ mod tests {
         assert_eq!(system.existing(), None);
         let app = root.join("It's here/Renkatsu");
         let staged = Staged::begin(&app).unwrap();
-        for name in PROGRAMS.iter().chain(&["renkatsu.png", "LICENSE"]) {
+        for name in PROGRAMS.iter().chain(&["LICENSE"]) {
             std::fs::write(staged.folder().join(name), name).unwrap();
         }
         system.prepare(staged.folder(), &app).unwrap();
+        icon::write(staged.folder(), 2).unwrap();
+        std::fs::create_dir_all(system.icon.parent().unwrap()).unwrap();
+        std::fs::write(&system.icon, "an earlier icon").unwrap();
         staged.place().unwrap();
         let both = Shortcuts {
             menu: true,
@@ -212,6 +226,9 @@ mod tests {
         system.register(&app, both).unwrap();
         assert_eq!(system.existing(), Some(app.clone()));
         assert_eq!(system.shortcuts(), both);
+        assert_eq!(icon::chosen(&app), Some(2));
+        let shown = std::fs::read(&system.icon).unwrap();
+        assert_eq!(shown, include_bytes!("../../assets/icons/renka-eye.png"));
         let entry = std::fs::read_to_string(&system.entry).unwrap();
         assert!(entry.contains(&format!("Exec=\"{}\"", app.join("renkatsu").display())));
         for name in PROGRAMS {
