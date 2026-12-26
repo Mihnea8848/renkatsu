@@ -93,6 +93,14 @@ impl Bundle {
         Self::new(Source::Mem(bytes))
     }
 
+    /// How much of it is held in memory rather than read from its file.
+    pub fn held(&self) -> usize {
+        match &self.src {
+            Source::Mem(bytes) => bytes.len(),
+            Source::Map(_) => 0,
+        }
+    }
+
     /// True when `bytes` starts with a UnityFS signature.
     pub fn is_bundle(bytes: &[u8]) -> bool {
         bytes.starts_with(b"UnityFS\0")
@@ -201,6 +209,13 @@ impl Bundle {
             return Err(Error::Eof);
         }
         Ok(out)
+    }
+
+    /// Whether a part of the data can be read without unpacking much more.
+    pub(crate) fn in_small_blocks(&self) -> bool {
+        self.blocks
+            .iter()
+            .all(|b| b.compression == 0 || b.uncomp_size <= 1 << 20)
     }
 
     /// The size of the bundle's data, uncompressed: every node lies in it.

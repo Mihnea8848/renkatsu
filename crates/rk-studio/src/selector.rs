@@ -264,6 +264,9 @@ pub struct Selector {
     /// The Koikatsu install characters are read from; `None` until the
     /// user chooses it.
     pub game: Option<PathBuf>,
+    /// The AiComi install AiComi cards are read from; `None` until the
+    /// user chooses it.
+    pub aicomi: Option<PathBuf>,
     /// A newer Renkatsu, when the check at start found one.
     pub update: Option<rk_packages::update::Release>,
     /// Install Update at work.
@@ -298,6 +301,7 @@ impl Selector {
             age: 0.0,
             window_age: 0.0,
             game: rk_core::Config::load().ok().map(|c| c.game_dir),
+            aicomi: rk_core::aicomi_dir(),
             update: None,
             updating: None,
             offer: Default::default(),
@@ -407,6 +411,8 @@ pub(crate) enum Act {
     View(ProjectView),
     /// Pick the Koikatsu install.
     ChooseGame,
+    /// Pick the AiComi install.
+    ChooseAicomi,
     Packages(crate::packages::Ask),
     Preferences,
     /// Download Starter Content: Characters & Clothing and install it.
@@ -445,6 +451,10 @@ fn apply(act: Act, st: &mut State, ctx: &egui::Context) {
         Act::ChooseGame => {
             let start = st.selector.as_ref().and_then(|s| s.game.clone());
             st.pick(Pick::GameFolder, start, ctx);
+        }
+        Act::ChooseAicomi => {
+            let start = st.selector.as_ref().and_then(|s| s.aicomi.clone());
+            st.pick(Pick::AicomiFolder, start, ctx);
         }
         Act::Packages(ask) => crate::packages::act(st, ask, ctx),
         Act::Preferences => st.preferences_open = true,
@@ -1257,12 +1267,16 @@ fn content_part(
     let mut act = ask.map(Act::Packages);
 
     title(ui, end + 36.0, "Games");
-    let row = Rect::from_min_size(
+    let mut row = Rect::from_min_size(
         Pos2::new(area.left(), end + 56.0),
         Vec2::new(area.width(), packages::ROW),
     );
     if game_row(ui, k, row, "Koikatsu", sel.game.as_deref(), free) {
         act = Some(Act::ChooseGame);
+    }
+    row = row.translate(Vec2::new(0.0, packages::ROW));
+    if game_row(ui, k, row, "AiComi", sel.aicomi.as_deref(), free) {
+        act = Some(Act::ChooseAicomi);
     }
     if let Some(problem) = &sel.problem {
         let at = Pos2::new(area.left() + 12.0, row.bottom() + 18.0);

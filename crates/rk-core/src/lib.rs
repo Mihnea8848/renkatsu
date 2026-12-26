@@ -66,11 +66,7 @@ impl Config {
     /// every Renkatsu tool finds it from then on.
     pub fn save_user(game_dir: &Path) -> Result<Self> {
         let cfg = Self::from_dir(game_dir.to_owned())?;
-        let file = Self::user_file().context("no configuration folder is known")?;
-        if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-        }
-        std::fs::write(&file, toml::to_string(&cfg)?).with_context(|| format!("writing {}", file.display()))?;
+        set_user_key("game_dir", &cfg.game_dir)?;
         Ok(cfg)
     }
 
@@ -93,6 +89,50 @@ impl Config {
     pub fn userdata(&self) -> PathBuf {
         self.game_dir.join("UserData")
     }
+}
+
+/// Writes one key of the user's `renkatsu.toml`, keeping the others.
+fn set_user_key(key: &str, dir: &Path) -> Result<()> {
+    let file = Config::user_file().context("no configuration folder is known")?;
+    set_key(&file, key, dir)
+}
+
+fn set_key(file: &Path, key: &str, dir: &Path) -> Result<()> {
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+    }
+    let mut table: toml::Table = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .unwrap_or_default();
+    table.insert(key.to_owned(), toml::Value::String(dir.to_string_lossy().into_owned()));
+    std::fs::write(file, toml::to_string(&table)?).with_context(|| format!("writing {}", file.display()))
+}
+
+/// The variable that names the AiComi install in place of the one chosen
+/// in the studio.
+pub const AICOMI_VARIABLE: &str = "RENKATSU_AICOMI_DIR";
+
+/// The AiComi install AiComi cards are read from: `RENKATSU_AICOMI_DIR`,
+/// else `aicomi_dir` of the user's `renkatsu.toml`, which the studio
+/// writes. `None` when neither names one. AiComi is optional: without it,
+/// AiComi cards are built from the content built into Renkatsu.
+pub fn aicomi_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os(AICOMI_VARIABLE).filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    let text = std::fs::read_to_string(Config::user_file()?).ok()?;
+    let table: toml::Table = text.parse().ok()?;
+    table.get("aicomi_dir")?.as_str().map(PathBuf::from)
+}
+
+/// Checks that `dir` is an AiComi install (it has a `lib` folder of
+/// bundles) and saves it as `aicomi_dir` in the user's `renkatsu.toml`.
+pub fn save_aicomi_dir(dir: &Path) -> Result<()> {
+    if !dir.join("lib").is_dir() {
+        bail!("{} does not look like an AiComi install (no lib folder)", dir.display());
+    }
+    set_user_key("aicomi_dir", dir)
 }
 
 /// The variable that names Renkatsu's data folder instead of the user's
@@ -210,6 +250,19 @@ pub fn walk_files(root: &Path, ext: &str, out: &mut Vec<PathBuf>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn saving_one_folder_keeps_the_other() {
+        let dir = std::env::temp_dir().join(format!("rk-core-keys-{}", std::process::id()));
+        let file = dir.join("renkatsu.toml");
+        set_key(&file, "game_dir", Path::new("/games/kk")).unwrap();
+        set_key(&file, "aicomi_dir", Path::new("/games/ac")).unwrap();
+        set_key(&file, "game_dir", Path::new("/games/kk2")).unwrap();
+        let table: toml::Table = std::fs::read_to_string(&file).unwrap().parse().unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(table["game_dir"].as_str(), Some("/games/kk2"));
+        assert_eq!(table["aicomi_dir"].as_str(), Some("/games/ac"));
+    }
+
     use super::*;
 
     #[test]

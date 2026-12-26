@@ -19,7 +19,7 @@
 //! and the lid opens.
 
 use super::shell::{bones_of, measure, Patch, Place, Shell, Take, WorldShell, ANGLES};
-use super::world;
+use super::{drawn, world};
 use crate::scene::{Part, Scene};
 use glam::{Mat4, Vec3};
 use std::collections::HashMap;
@@ -454,11 +454,10 @@ impl Lid {
 impl Worn {
     /// Whether it is worn now, and still the mesh it was.
     fn shown(&self, scene: &Scene) -> bool {
-        scene.renderers.get(self.renderer).is_some_and(|r| {
-            r.enabled
-                && std::sync::Arc::as_ptr(&r.mesh) as *const u8 as usize == self.mesh
-                && std::iter::successors(Some(r.node), |&n| scene.nodes[n].parent).all(|n| scene.nodes[n].active)
-        })
+        scene
+            .renderers
+            .get(self.renderer)
+            .is_some_and(|r| std::sync::Arc::as_ptr(&r.mesh) as *const u8 as usize == self.mesh && drawn(scene, r))
     }
 
     /// Measures it in the space `inv` takes the world to, unless it is

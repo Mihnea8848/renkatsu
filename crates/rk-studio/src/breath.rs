@@ -7,7 +7,7 @@
 //!
 //! What the game reads from its own H logic and save data is set as a
 //! scene without that logic has it: her gauge at the start of a scene, no
-//! hand, kiss or item, slow motion, the first female. Her experience is
+//! hand, kiss or item, slow motion. Her experience is
 //! the scene's choice per character (Experienced unless set), with the
 //! save data it implies (`Heroine::of`). Breathing goes on only while the
 //! scene plays and its sounds are on; a pause holds it, a stop ends it,
@@ -31,20 +31,24 @@
 
 use crate::scene::ObjectId;
 use crate::state::State;
-use rk_chara::breath::{Breather, Conditions, Frame, Heroine, Patterns, PersonalityBreaths, Rng};
+use rk_chara::breath::{Breather, Conditions, Frame, Heroine, Lists, Rng};
+use rk_chara::recordings::Set;
+use rk_chara::stand_in::Known;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+/// A voice, and the mode and position it breathes in.
+type Key = (i64, i32, i32);
 
 #[derive(Default)]
 pub struct Breathing {
     /// The content the lists were read from.
     at: Option<PathBuf>,
-    patterns: HashMap<i32, Arc<Patterns>>,
-    personal: HashMap<(i64, i32), Arc<PersonalityBreaths>>,
-    /// The personality and mode each character breathes in: a change
-    /// starts her afresh, as a new H scene does.
-    keys: HashMap<ObjectId, (i64, i32)>,
+    lists: HashMap<Key, Arc<Lists>>,
+    /// The voice and position each character breathes in: a change starts
+    /// her afresh, as a new H scene does.
+    keys: HashMap<ObjectId, Key>,
     /// Each character's random source, and what it was seeded for: the
     /// card, the pass, and the count of times play started anew.
     rngs: HashMap<ObjectId, ((u32, i32, u32), Rng)>,
@@ -65,32 +69,13 @@ pub(crate) fn seed(id: ObjectId, card: u32, pass: i32) -> u64 {
 }
 
 impl Breathing {
-    fn lists(
-        &mut self,
-        game: &rk_vfs::Game,
-        at: PathBuf,
-        personality: i64,
-        mode: i32,
-    ) -> (Arc<Patterns>, Arc<PersonalityBreaths>) {
+    fn lists(&mut self, game: &rk_vfs::Game, at: PathBuf, key: Key, known: Known) -> Arc<Lists> {
         if self.at.as_ref() != Some(&at) {
-            self.patterns.clear();
-            self.personal.clear();
+            self.lists.clear();
             self.at = Some(at);
         }
-        let patterns = self
-            .patterns
-            .entry(mode)
-            .or_insert_with(|| Arc::new(Patterns::read(game, mode)))
-            .clone();
-        let personal = self
-            .personal
-            .entry((personality, mode))
-            .or_insert_with(|| {
-                let name = rk_chara::breath::personality_name(personality);
-                Arc::new(PersonalityBreaths::read(game, &name, mode))
-            })
-            .clone();
-        (patterns, personal)
+        let read = || Arc::new(Lists::read(game, key.0, known));
+        self.lists.entry(key).or_insert_with(read).clone()
     }
 
     /// A character's random source for a pass of a card's clip: seeded
@@ -147,31 +132,28 @@ pub fn tick(
     }
     let crate::cues::Played {
         half,
+        which,
         state,
         card,
         pass,
     } = breathes(st, id)?;
-    // The voice's personality, as chosen in the scene, else her own.
-    let personality = match crate::voices::personality(st, id) {
-        Some(p) => p,
-        None => crate::voices::personality_and_pitch(st, id).0,
-    };
+    let personality = crate::voices::personality(st, id)?;
     let game = st.content()?;
-    let mode = half.position.0;
-    let key = (personality, mode);
+    let (set, _) = Set::of(personality);
+    let known = half.known_to(set);
+    let key = (personality, known.mode, known.id);
     let at = st.project.mods_dir();
     let breathing = &mut st.voices.breathing;
     if breathing.keys.insert(id, key) != Some(key) {
         breather.reset();
     }
-    let (patterns, personal) = breathing.lists(&game, at, personality, mode);
+    let lists = breathing.lists(&game, at, key, known);
     let experience = crate::voices::settings(st, id).experience;
     let frame = Frame {
-        patterns: &patterns,
-        breaths: &personal,
+        lists: &lists,
         state: &state,
-        position: half.listed,
-        conditions: Conditions::scene(half.voices),
+        pass,
+        conditions: Conditions::scene(lists.known.voices, which),
         heroine: Heroine::of(experience),
         speaking,
         dt,

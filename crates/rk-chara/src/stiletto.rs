@@ -570,6 +570,25 @@ pub struct Heels {
 }
 
 impl Heels {
+    /// Puts the heels of a shoe on a character standing as it was built.
+    /// `holder` is what holds `cf_j_root`, `renderers` the shoe's. `Err`
+    /// names a flags pattern that cannot be evaluated.
+    pub fn wear(
+        scene: &mut Scene,
+        bones: &HashMap<String, usize>,
+        holder: usize,
+        heel: Heel,
+        config: &Config,
+        renderers: &[usize],
+    ) -> Result<Heels, String> {
+        // No animation is played, so the lookup has no controller or clip.
+        let flags = flags_for(&config.flag_files, None, None)?;
+        warp_shoe(scene, renderers, &heel, flags);
+        let worn = Heels::new(scene, bones, holder, heel, config, flags);
+        worn.apply(scene, bones);
+        Ok(worn)
+    }
+
     /// Notes the bones as they are, before `pose` runs for the first time.
     pub fn new(
         scene: &Scene,

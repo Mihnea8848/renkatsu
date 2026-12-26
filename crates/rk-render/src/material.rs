@@ -98,13 +98,17 @@ pub fn item_shader(shader: &str) -> ItemShader {
     }
 }
 
+/// The hair of the game's low-detail characters.
+const HAIR_LOW: &str = "Shader Forge/main_hair_low";
+
 /// Shaders whose pixel program is ported from the game's own disassembly.
 /// Everything else goes through an approximation; `rk audit` reports how
 /// many materials that leaves.
-pub const PORTED: [&str; 44] = [
+pub const PORTED: [&str; 45] = [
     "Shader Forge/main_skin",
     "Shader Forge/main_hair",
     "Shader Forge/main_hair_front",
+    HAIR_LOW,
     "Shader Forge/toon_eye_lod0",
     "Shader Forge/toon_eyew_lod0",
     "Shader Forge/toon_nose_lod0",
@@ -193,6 +197,12 @@ pub struct MaterialUniform {
     /// xukmi.wgsl say what each keeps where.
     pub ext: [[f32; 4]; EXT],
     pub info: [u32; 4],
+    /// The rows of the draw's world-to-object matrix (the inverse of
+    /// `unity_ObjectToWorld`), set per draw for skin.
+    pub object: [[f32; 4]; 3],
+    /// Sweat, water, the kind of surface, and how many metres one turn of the
+    /// texture covers, set per draw (wet.wgsl).
+    pub wet: [f32; 4],
 }
 
 pub struct MaterialDesc {
@@ -214,6 +224,9 @@ pub struct MaterialDesc {
     pub shadow: ShadowPass,
     pub uniform: MaterialUniform,
     pub textures: [Option<Arc<Image>>; SLOTS.len()],
+    /// Those with a place of their own behind the slots: what only the
+    /// vertex program reads, and how the liquid spreads.
+    pub behind: [Option<Arc<Image>>; 2],
 }
 
 /// Material kind from a Unity shader name such as `Shader Forge/main_skin`.
@@ -282,6 +295,12 @@ pub fn state_for_name(shader: &str, kind: Kind) -> DrawState {
             stencil_ref: 2,
             ..solid
         },
+        // main_hair_low
+        Kind::Hair if name == "main_hair_low" => DrawState {
+            queue: 2000,
+            outline: false,
+            ..solid
+        },
         // main_skin
         Kind::Skin => DrawState { queue: 2350, ..solid },
         // toon_glasses
@@ -331,6 +350,14 @@ pub fn state_for_name(shader: &str, kind: Kind) -> DrawState {
             shadow: ShadowPass::Fallback,
             ..solid
         },
+        // AiComi's mesh that only casts the face's shadow. Its caster pass
+        // culls back faces.
+        _ if shader == "AC/sub/shadowcast" => DrawState {
+            queue: 2000,
+            outline: false,
+            shadow: ShadowPass::CullBack,
+            ..solid
+        },
         // main_alpha
         _ if name.contains("alpha") => DrawState {
             queue: 3040,
@@ -360,11 +387,20 @@ impl MaterialDesc {
     pub fn new(mat: Option<&MaterialInst>) -> Self {
         let empty = MaterialInst::default();
         let mat = mat.unwrap_or(&empty);
+        let mut desc = Self::dry(mat);
+        desc.uniform.wet = crate::aicomi::wet(mat, &desc.uniform);
+        desc
+    }
+
+    fn dry(mat: &MaterialInst) -> Self {
         if let Some(x) = crate::xukmi::shader(&mat.shader) {
             return crate::xukmi::desc(mat, x);
         }
         if let Some(x) = crate::modshader::shader(&mat.shader) {
             return crate::modshader::desc(mat, x);
+        }
+        if let Some(x) = crate::aicomi::shader(&mat.shader, &mat.keywords) {
+            return crate::aicomi::desc(mat, x);
         }
         let kind = classify(&mat.shader);
         let state = mat.draw.unwrap_or_else(|| state_for_name(&mat.shader, kind));
@@ -653,7 +689,12 @@ impl MaterialDesc {
                 let front = mat.shader.to_lowercase().contains("front");
                 [
                     float("_rimpower", 0.5),
-                    float("_rimV", 0.75),
+                    // main_hair_low is main_hair without the rim.
+                    if mat.shader == HAIR_LOW {
+                        0.0
+                    } else {
+                        float("_rimV", 0.75)
+                    },
                     float("_SpeclarHeight", 0.85),
                     if front { 1.0 } else { 0.0 },
                 ]
@@ -775,6 +816,8 @@ impl MaterialDesc {
                 [[0.0; 4]; EXT]
             },
             info: [kind as u32, flags, item as u32, 0],
+            object: [[0.0; 4]; 3],
+            wet: [0.0; 4],
         };
         Self {
             kind,
@@ -793,6 +836,7 @@ impl MaterialDesc {
             shadow: state.shadow,
             uniform,
             textures,
+            behind: [None, None],
         }
     }
 }
@@ -881,6 +925,8 @@ mod tests {
         assert_eq!(nose.shadow, ShadowPass::Fallback);
         let brow = MaterialDesc::new(Some(&mat("Shader Forge/toon_eyew_lod0", -1)));
         assert_eq!(brow.shadow, ShadowPass::CullBack);
+        let hidden = state_for_name("AC/sub/shadowcast", Kind::Item);
+        assert_eq!(hidden.shadow, ShadowPass::CullBack);
         let none = MaterialDesc::new(None);
         assert_eq!((none.kind, none.uniform.info[1]), (Kind::Item, 0));
     }
@@ -926,6 +972,8 @@ mod tests {
                 rgba: vec![255; 4],
                 srgb: false,
                 repeat,
+                one_level: false,
+                blocks: None,
             }),
             scale: [scale, scale],
             offset: [0.5, 0.25],
@@ -993,6 +1041,8 @@ mod tests {
                 rgba: vec![255; 4],
                 srgb: false,
                 repeat,
+                one_level: false,
+                blocks: None,
             }),
             scale: [scale, scale],
             offset: [0.5, 0.25],
@@ -1111,6 +1161,8 @@ mod tests {
                 rgba: vec![255; 4],
                 srgb,
                 repeat: false,
+                one_level: false,
+                blocks: None,
             })
         };
         let slot = |srgb| rk_chara::TexSlot {
@@ -1286,6 +1338,8 @@ mod tests {
                 rgba: vec![255; 4],
                 srgb: false,
                 repeat: false,
+                one_level: false,
+                blocks: None,
             }),
             scale: [scale, scale],
             offset: [0.5, 0.25],
@@ -1387,6 +1441,8 @@ mod tests {
                 rgba: vec![255; 4],
                 srgb: false,
                 repeat: true,
+                one_level: false,
+                blocks: None,
             }),
             scale: [scale, scale],
             offset: [0.5, 0.0],
@@ -1462,6 +1518,8 @@ mod tests {
                 rgba: vec![255; 4],
                 srgb: false,
                 repeat: false,
+                one_level: false,
+                blocks: None,
             }),
             scale: [scale, scale],
             offset: [0.5, 0.25],
@@ -1488,10 +1546,25 @@ mod tests {
     }
 
     #[test]
+    fn low_detail_hair_has_no_rim() {
+        let rim = |shader: &str| {
+            let mut mat = MaterialInst {
+                shader: shader.into(),
+                ..Default::default()
+            };
+            // A value left from another shader is not read.
+            mat.floats.insert("_rimV".into(), 0.6);
+            MaterialDesc::new(Some(&mat)).uniform.p3[1]
+        };
+        assert_eq!((rim("Shader Forge/main_hair"), rim(HAIR_LOW)), (0.6, 0.0));
+    }
+
+    #[test]
     fn unread_states_are_those_of_the_game_shaders() {
         // (queue, blend after the alpha rule, outline, shadow pass)
         for (name, want) in [
             ("main_emblem", (2450, Blend::Off, false, ShadowPass::CullBack)),
+            ("main_hair_low", (2000, Blend::Off, false, ShadowPass::TwoSided)),
             (
                 "main_item_emission",
                 (2450, Blend::Premultiplied, true, ShadowPass::TwoSided),
@@ -1653,7 +1726,7 @@ mod tests {
 
     #[test]
     fn uniform_matches_the_shader_layout() {
-        // WGSL: fourteen vec4<f32>, an array of twenty-four and one vec4<u32>.
-        assert_eq!(std::mem::size_of::<MaterialUniform>(), 624);
+        // WGSL: eighteen vec4<f32>, an array of twenty-four and one vec4<u32>.
+        assert_eq!(std::mem::size_of::<MaterialUniform>(), 688);
     }
 }

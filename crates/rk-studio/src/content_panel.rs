@@ -1499,7 +1499,7 @@ fn files(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, kind: Ki
         let lower = rel.to_lowercase();
         let g = if lower.ends_with(".png") {
             icon::IMAGE
-        } else if lower.ends_with(".zipmod") {
+        } else if lower.ends_with(".zipmod") || lower.ends_with(".stp") {
             icon::PACKAGE
         } else if lower.ends_with(".rkscene") || lower.ends_with(".toml") {
             Kind::Scene.glyph()

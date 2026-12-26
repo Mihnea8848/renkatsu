@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
 //! Keys of the scene's objects beside a character's bones: where an
-//! object is, how it is turned and sized, and a light's continuous
-//! values. They live among the keys of the object's track
+//! object is, how it is turned and sized, a light's continuous values and
+//! how wet a character is. They live among the keys of the object's track
 //! (`crate::sequence::Track::keys`), under names of their own
 //! (`object/position`, `light/intensity`), each value held in the place of
 //! a bone edit: a place, a size, a colour or two angles in its `pos`, a
@@ -34,10 +34,12 @@ pub enum Prop {
     SpotAngle,
     /// A character light's two angles.
     Angles,
+    Sweat,
+    Wetness,
 }
 
 impl Prop {
-    pub const ALL: [Prop; 8] = [
+    pub const ALL: [Prop; 10] = [
         Prop::Position,
         Prop::Rotation,
         Prop::Scale,
@@ -46,6 +48,8 @@ impl Prop {
         Prop::Range,
         Prop::SpotAngle,
         Prop::Angles,
+        Prop::Sweat,
+        Prop::Wetness,
     ];
 
     /// Its name among the keys.
@@ -59,6 +63,8 @@ impl Prop {
             Prop::Range => "light/range",
             Prop::SpotAngle => "light/spot_angle",
             Prop::Angles => "light/angles",
+            Prop::Sweat => "skin/sweat",
+            Prop::Wetness => "skin/wetness",
         }
     }
 
@@ -78,6 +84,8 @@ impl Prop {
             Prop::Range => "Range",
             Prop::SpotAngle => "Spot angle",
             Prop::Angles => "Angles",
+            Prop::Sweat => "Sweat",
+            Prop::Wetness => "Wetness",
         }
     }
 
@@ -85,6 +93,7 @@ impl Prop {
     pub fn group(self) -> &'static str {
         match self {
             Prop::Position | Prop::Rotation | Prop::Scale => "Transform",
+            Prop::Sweat | Prop::Wetness => "Skin",
             _ => "Light",
         }
     }
@@ -97,7 +106,7 @@ impl Prop {
             Prop::Scale => &["Scale X", "Scale Y", "Scale Z"],
             Prop::Color => &["Red", "Green", "Blue"],
             Prop::Angles => &["Angle X", "Angle Y"],
-            Prop::Intensity | Prop::Range | Prop::SpotAngle => &["Value"],
+            Prop::Intensity | Prop::Range | Prop::SpotAngle | Prop::Sweat | Prop::Wetness => &["Value"],
         }
     }
 
@@ -128,6 +137,7 @@ impl Prop {
             Prop::Range => matches!(light, Some(LightKind::Point | LightKind::Spot)),
             Prop::SpotAngle => light == Some(LightKind::Spot),
             Prop::Angles => light == Some(LightKind::Character),
+            Prop::Sweat | Prop::Wetness => matches!(object.content, Content::Character { .. }),
         }
     }
 
@@ -155,6 +165,10 @@ impl Prop {
             _ => None,
         };
         let (angles, intensity, color, range, spot) = light.unwrap_or_default();
+        let (sweaty, wet) = match &object.content {
+            Content::Character { sweat, wetness, .. } => (*sweat, *wetness),
+            _ => (0.0, 0.0),
+        };
         match self {
             Prop::Position => vector(Vec3::from(t.position)),
             Prop::Rotation => BoneEdit {
@@ -167,6 +181,8 @@ impl Prop {
             Prop::Range => rk_chara::channels::as_edit(range),
             Prop::SpotAngle => rk_chara::channels::as_edit(spot),
             Prop::Angles => vector(Vec3::new(angles[0], angles[1], 0.0)),
+            Prop::Sweat => rk_chara::channels::as_edit(sweaty),
+            Prop::Wetness => rk_chara::channels::as_edit(wet),
         }
     }
 
@@ -182,6 +198,14 @@ impl Prop {
             Prop::Scale => t.scale = crate::scene::clean(edit.pos),
             _ => {}
         }
+        let value = rk_chara::channels::of_edit(edit);
+        if let Content::Character { sweat, wetness, .. } = &mut object.content {
+            match self {
+                Prop::Sweat => *sweat = value.clamp(0.0, 1.0),
+                Prop::Wetness => *wetness = value.clamp(0.0, 1.0),
+                _ => {}
+            }
+        }
         let Content::Light {
             angles,
             intensity,
@@ -193,7 +217,6 @@ impl Prop {
         else {
             return;
         };
-        let value = rk_chara::channels::of_edit(edit);
         match self {
             Prop::Intensity => *intensity = value.max(0.0),
             Prop::Color => *color = edit.pos.clamp(Vec3::ZERO, Vec3::splat(8.0)).to_array(),
@@ -313,9 +336,12 @@ mod tests {
     fn every_prop_round_trips_its_name_and_value() {
         let mut scene = Scene::new();
         let lamp = scene.add("Lamp", Content::light(), None);
-        let mut object = scene.get(lamp).unwrap().clone();
-        assert_eq!(object.kind(), Kind::Light);
+        let girl = scene.add("Girl", Content::character("a.png".into()), None);
+        let [mut light, mut character] = [lamp, girl].map(|id| scene.get(id).unwrap().clone());
+        assert_eq!(light.kind(), Kind::Light);
         for prop in Prop::ALL {
+            let wet = matches!(prop, Prop::Sweat | Prop::Wetness);
+            let object = if wet { &mut character } else { &mut light };
             assert_eq!(Prop::of_key(prop.key()), Some(prop));
             let edit = match prop {
                 Prop::Rotation => BoneEdit {
@@ -327,11 +353,12 @@ mod tests {
                     ..BoneEdit::default()
                 },
             };
-            prop.set(&mut object, edit);
-            let back = prop.get(&object);
+            prop.set(object, edit);
+            let back = prop.get(object);
             match prop {
                 Prop::Rotation => assert!(back.rot.angle_between(edit.rot) < 1e-3),
                 Prop::Intensity | Prop::Range | Prop::SpotAngle => assert_eq!(back.pos.x, 2.0),
+                _ if wet => assert_eq!(back.pos.x, 1.0, "no wetter than wet"),
                 _ => assert_eq!(back.pos, edit.pos, "{}", prop.key()),
             }
         }

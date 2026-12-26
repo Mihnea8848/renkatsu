@@ -134,6 +134,8 @@ pub enum Pick {
     Cover,
     /// The user's Koikatsu install.
     GameFolder,
+    /// The user's AiComi install.
+    AicomiFolder,
     /// A package file to install.
     Package,
     /// An animation file or a zipmod to import animations from.
@@ -167,6 +169,7 @@ impl Picker {
                 Pick::Icon => "Project icon",
                 Pick::Cover => "Project cover",
                 Pick::GameFolder => "Koikatsu folder",
+                Pick::AicomiFolder => "AiComi folder",
                 Pick::Package => "Install package",
                 Pick::Animation => "Import animations",
                 Pick::Map => "Import map",
@@ -177,13 +180,13 @@ impl Picker {
                 dialog = dialog.set_directory(dir);
             }
             let picked = match what {
-                Pick::Card | Pick::SceneCard => dialog.add_filter("Koikatsu cards", &["png"]).pick_file(),
-                Pick::Outfit => dialog.add_filter("Koikatsu outfits", &["png"]).pick_file(),
+                Pick::Card | Pick::SceneCard => dialog.add_filter("Character cards", &["png"]).pick_file(),
+                Pick::Outfit => dialog.add_filter("Outfits", &["png"]).pick_file(),
                 Pick::Sound => dialog.add_filter("Sounds", &crate::scene_sound::EXTENSIONS).pick_file(),
                 Pick::Project => dialog
                     .add_filter("Renkatsu projects", &[crate::project::EXTENSION])
                     .pick_file(),
-                Pick::Folder | Pick::GameFolder => dialog.pick_folder(),
+                Pick::Folder | Pick::GameFolder | Pick::AicomiFolder => dialog.pick_folder(),
                 Pick::Icon | Pick::Cover => dialog
                     .add_filter("Pictures", &["png", "jpg", "jpeg", "webp"])
                     .pick_file(),

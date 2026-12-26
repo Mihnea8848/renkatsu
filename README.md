@@ -1,4 +1,8 @@
-# Renkatsu
+<h1 align="center">
+  <img src="docs/images/logo.svg" alt="Renkatsu" width="640">
+</h1>
+
+<div align="center">
 
 [![Latest release](https://img.shields.io/github/v/release/Mihnea8848/renkatsu?label=latest)](https://github.com/Mihnea8848/renkatsu/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Mihnea8848/renkatsu/total)](https://github.com/Mihnea8848/renkatsu/releases)
@@ -7,6 +11,8 @@
 [![License: PolyForm Shield 1.0](https://img.shields.io/badge/license-PolyForm%20Shield%201.0-555)](#license)
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/mihnea8848)
+
+</div>
 
 Renkatsu Studio is a scene editor for Koikatsu characters. Bring in your
 cards, dress and animate them, put them in CharaStudio's maps, light the

@@ -153,6 +153,7 @@ fn capture_effects(v: &Value) -> StudioEffects {
         shafts: None,
         dof: None,
         backdrop: None,
+        beautify: None,
     };
     for component in v["effect_params"].as_array().map(Vec::as_slice).unwrap_or_default() {
         let fields = &component["fields"];

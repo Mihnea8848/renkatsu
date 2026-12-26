@@ -341,6 +341,11 @@ pub struct OutfitFile {
     /// Hair accessories stayed in their slots.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_hair: bool,
+    /// The file's hairstyle and makeup were taken too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hair: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub makeup: bool,
 }
 
 fn all_clothes() -> [bool; 9] {
@@ -357,6 +362,8 @@ impl OutfitFile {
             accessories: rk_chara::coordinate_file::Slots::All,
             add: false,
             keep_hair: false,
+            hair: false,
+            makeup: false,
         }
     }
 
@@ -366,6 +373,8 @@ impl OutfitFile {
             accessories: self.accessories.clone(),
             add: self.add,
             keep_hair: self.keep_hair,
+            hair: self.hair,
+            makeup: self.makeup,
         }
     }
 
@@ -432,7 +441,11 @@ pub struct VoiceSettings {
     pub experience: rk_chara::breath::Experience,
     /// The personality whose lines the line picker lists and whose
     /// breaths she breathes; none for her own.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        with = "rk_chara::recordings::saved",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub personality: Option<i64>,
     /// Her animation's sounds are muted, from the Sound row's menu.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -545,6 +558,11 @@ pub enum Content {
         /// game.
         #[serde(default = "yes")]
         liquid_clothes: bool,
+        /// How sweaty the skin is and how wet the whole character, 0 to 1.
+        #[serde(default, skip_serializing_if = "is_default")]
+        sweat: f32,
+        #[serde(default, skip_serializing_if = "is_default")]
+        wetness: f32,
         /// Accessories shown or hidden by hand; the others show as the
         /// card and Accessory States say.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -582,7 +600,7 @@ pub enum Content {
         /// Who the character is, as changed in this scene; none keeps the
         /// card's. The card itself is never written.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        profile: Option<Box<crate::profile::Profile>>,
+        profile: Option<Box<rk_chara::profile::Profile>>,
         /// The light group the character is in; none is the group every
         /// scene has.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -799,6 +817,8 @@ impl Content {
             clothes: [0; 9],
             liquid: [0; rk_chara::siru::PARTS],
             liquid_clothes: true,
+            sweat: 0.0,
+            wetness: 0.0,
             game_skirts: Vec::new(),
             skirt_kinds: Vec::new(),
             file_animation: None,
@@ -1329,7 +1349,8 @@ pub const FILTERS: [&str; 17] = [
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Effect {
     /// `filter` is one of `FILTERS` by its number; none is the map's own
-    /// filter for its time of day, or the first without a map.
+    /// filter for its time of day, or the first without a map; under ARP
+    /// no filter at all.
     ColorFilter {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         filter: Option<usize>,
@@ -1606,12 +1627,40 @@ impl SceneSound {
     }
 }
 
+/// The rendering pipeline a scene is drawn with, all its characters alike
+/// whichever game they come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Look {
+    /// Koikatsu's.
+    #[default]
+    Krp,
+    /// AiComi's.
+    Arp,
+}
+
+impl Look {
+    pub fn is_default(&self) -> bool {
+        *self == Look::default()
+    }
+
+    /// The same for the renderer.
+    pub fn pipeline(self) -> rk_render::Pipeline {
+        match self {
+            Look::Krp => rk_render::Pipeline::Krp,
+            Look::Arp => rk_render::Pipeline::Arp,
+        }
+    }
+}
+
 /// A scene: its name and its objects. Siblings keep the order they have
 /// in the list.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Scene {
     pub name: String,
     next_id: u64,
+    #[serde(default, skip_serializing_if = "Look::is_default")]
+    pub look: Look,
     #[serde(default)]
     objects: Vec<Object>,
     /// The light groups characters can be put in, besides the one every
@@ -1634,6 +1683,7 @@ impl Scene {
         Scene {
             name: "Untitled scene".to_owned(),
             next_id: 1,
+            look: Look::default(),
             objects: Vec::new(),
             light_groups: Vec::new(),
             sound: SceneSound::default(),
@@ -1740,6 +1790,7 @@ impl Scene {
                     intensity: *intensity,
                     range: *range,
                     spot_angle: (*light == LightKind::Spot).then_some(*spot_angle),
+                    falloff: rk_render::Falloff::Range,
                     shadow,
                 },
             ));
@@ -2479,6 +2530,28 @@ impl Scene {
                 .count()
     }
 
+    /// The character the ones snapped together with `id` hang from:
+    /// itself, when it is snapped onto nobody.
+    pub fn bond(&self, id: ObjectId) -> ObjectId {
+        let character = |id: ObjectId| self.get(id).filter(|o| o.kind() == Kind::Character);
+        let mut at = id;
+        // No longer than there are objects, should a file hold a circle.
+        for _ in 0..self.objects.len() {
+            let onto = character(at).filter(|o| o.bone.is_none()).and_then(|o| o.parent);
+            match onto.filter(|&p| character(p).is_some()) {
+                Some(parent) => at = parent,
+                None => break,
+            }
+        }
+        at
+    }
+
+    /// Whether two characters are snapped together, straight or through
+    /// others, however many are.
+    pub fn bound(&self, a: ObjectId, b: ObjectId) -> bool {
+        a != b && self.bond(a) == self.bond(b)
+    }
+
     /// Whether an object may be moved to a place: the target must exist,
     /// and nothing can go inside itself.
     pub fn can_place(&self, id: ObjectId, place: Place) -> bool {
@@ -2712,13 +2785,17 @@ impl Document {
 
     /// Deletes several objects as one step of the history.
     pub fn delete_many(&mut self, ids: &[ObjectId]) -> bool {
-        let ids: Vec<ObjectId> = ids.iter().copied().filter(|id| self.scene.get(*id).is_some()).collect();
+        let mut ids: Vec<ObjectId> = ids.iter().copied().filter(|id| self.scene.get(*id).is_some()).collect();
         match ids[..] {
             [] => false,
             [one] => self.delete(one),
             _ => {
                 self.checkpoint();
+                // From the inside out: whoever leaves a character that is
+                // deleted may stand in another that is.
+                ids.sort_by_key(|id| std::cmp::Reverse(self.scene.depth(*id)));
                 for id in ids {
+                    self.let_go(id);
                     self.scene.delete(id);
                 }
                 self.selected = None;
@@ -2839,10 +2916,8 @@ impl Document {
     /// clips are played at, so a pair holding different ones drifts
     /// apart. The character takes the one it is snapped onto.
     ///
-    /// What the game runs on top of this is partner IK (`MotionIK`, a
-    /// full-body biped solver whose hand and foot targets are worked out
-    /// against the partner for every animation state). Renkatsu has
-    /// none, so two bodies of different sizes line up but do not touch.
+    /// On top of this hands and feet are brought to where they hold the
+    /// other's body, whatever size it is (`rk_chara::ties`).
     pub fn snap(&mut self, id: ObjectId, to: ObjectId) -> bool {
         let character = |scene: &Scene, id: ObjectId| scene.get(id).is_some_and(|o| o.kind() == Kind::Character);
         let place = Place::Into(Some(to));
@@ -3130,11 +3205,31 @@ impl Document {
             .map_or([0.0; 3], |x| [x, 0.0, 0.0])
     }
 
-    /// Deletes an object with everything below it. The selection moves to
-    /// the next sibling, else the previous one, else the folder around it.
+    /// Deletes an object with everything below it, but for the characters
+    /// inside a character, who stay. The selection moves to the next
+    /// sibling, else the previous one, else the folder around it.
     pub fn delete(&mut self, id: ObjectId) -> bool {
-        let Some(object) = self.scene.get(id) else { return false };
-        let parent = object.parent;
+        if self.scene.get(id).is_none() {
+            return false;
+        }
+        self.checkpoint();
+        self.let_go(id);
+        self.remove(id);
+        true
+    }
+
+    /// Copies an object and deletes it, both with everything below it.
+    pub fn cut(&mut self, id: ObjectId) -> Vec<Object> {
+        let copied = self.copy(id);
+        if self.scene.get(id).is_some() {
+            self.checkpoint();
+            self.remove(id);
+        }
+        copied
+    }
+
+    fn remove(&mut self, id: ObjectId) {
+        let parent = self.scene.get(id).and_then(|o| o.parent);
         let siblings = self.scene.children(parent);
         let at = siblings.iter().position(|s| *s == id).unwrap_or(0);
         let neighbour = siblings
@@ -3142,12 +3237,37 @@ impl Document {
             .or_else(|| at.checked_sub(1).and_then(|i| siblings.get(i)))
             .copied()
             .or(parent);
-        self.checkpoint();
         let gone = self.scene.delete(id);
         if self.selected.is_some_and(|s| gone.contains(&s)) {
             self.selected = neighbour;
         }
-        true
+    }
+
+    /// Takes the characters inside a character out of it, to where they
+    /// stand. Those snapped onto it stay snapped together, onto the first.
+    fn let_go(&mut self, id: ObjectId) {
+        let kind = |scene: &Scene, id: ObjectId| scene.get(id).map(Object::kind);
+        if kind(&self.scene, id) != Some(Kind::Character) {
+            return;
+        }
+        let mut inside = self.scene.children(Some(id));
+        let (mut last, mut first) = (id, None);
+        while !inside.is_empty() {
+            let at = inside.remove(0);
+            if kind(&self.scene, at) != Some(Kind::Character) {
+                inside.extend(self.scene.children(Some(at)));
+                continue;
+            }
+            let snapped = self.scene.bond(at) == self.scene.bond(id);
+            let place = match first.filter(|_| snapped) {
+                Some(first) => Place::Into(Some(first)),
+                None => Place::After(std::mem::replace(&mut last, at)),
+            };
+            self.keeping_place(at, |scene| scene.place(at, place));
+            if snapped {
+                first = first.or(Some(at));
+            }
+        }
     }
 
     /// Copies an object with everything below it and selects the copy.
@@ -3275,6 +3395,17 @@ impl Document {
         }
         self.gesture = held;
         self.scene.sound = sound;
+        true
+    }
+
+    /// Draws the scene with another rendering pipeline, as a step of its own.
+    pub fn set_look(&mut self, look: Look) -> bool {
+        if self.scene.look == look {
+            return false;
+        }
+        self.end_gesture();
+        self.checkpoint();
+        self.scene.look = look;
         true
     }
 
@@ -4067,6 +4198,53 @@ mod tests {
     }
 
     #[test]
+    fn characters_snapped_onto_a_deleted_one_stay_where_they_stand() {
+        let (mut doc, [folder, anna, bea, light, _]) = cast();
+        let cleo = doc.add_character("Cleo", card("cleo"));
+        let dana = doc.add_character("Dana", card("dana"));
+        let mut moved = doc.scene().get(anna).unwrap().clone();
+        moved.transform.position = [2.0, 0.0, 1.0];
+        doc.edit(moved, false);
+        assert!(doc.snap(bea, anna) && doc.snap(cleo, anna));
+        // Dana sits in a folder of Anna's, snapped onto nobody.
+        let seat = doc.add_in("Seat", Content::Folder, None);
+        assert_eq!(doc.attach(&[light, seat], anna, None), 2);
+        assert_eq!(doc.place_many(&[dana], Place::Into(Some(seat))), 1);
+        let before = doc.scene().clone();
+        let stood = [bea, cleo, dana].map(|id| before.world(id));
+
+        doc.selected = Some(anna);
+        assert!(doc.delete(anna));
+        let scene = doc.scene();
+        assert_eq!([anna, light, seat].map(|id| scene.get(id).is_some()), [false; 3]);
+        for (id, stood) in [bea, cleo, dana].into_iter().zip(stood) {
+            assert!(scene.world(id).abs_diff_eq(stood, 1e-5));
+        }
+        assert!(scene.bound(bea, cleo) && !scene.bound(bea, dana));
+        assert_eq!(scene.get(bea).unwrap().parent, before.get(anna).unwrap().parent);
+        assert_eq!(doc.selected, Some(bea));
+        assert!(doc.undo());
+        assert_eq!(doc.scene(), &before);
+
+        // Two of the three at once leave the third; the folder takes all.
+        assert!(doc.delete_many(&[anna, bea]));
+        assert!(doc.scene().get(cleo).unwrap().transform.position == [2.0, 0.0, 1.0]);
+        assert!(doc.undo());
+        assert_eq!(doc.scene(), &before);
+        assert!(before.contains(folder, anna));
+        assert!(doc.delete(folder));
+        assert!([anna, bea, cleo].iter().all(|id| doc.scene().get(*id).is_none()));
+        assert!(doc.undo());
+
+        // Cut takes her with everyone, so that Paste makes no one twice.
+        let cut = doc.cut(anna);
+        assert_eq!(cut.len(), 6);
+        assert!(doc.scene().get(bea).is_none());
+        assert!(doc.undo());
+        assert_eq!(doc.scene(), &before);
+    }
+
+    #[test]
     fn the_selection_after_a_delete_is_a_neighbour() {
         let (mut doc, [folder, anna, bea, light, camera]) = cast();
         doc.selected = Some(anna);
@@ -4342,25 +4520,52 @@ mod tests {
 
     #[test]
     fn a_changed_profile_is_saved_with_the_character() {
-        use crate::profile::{self, Profile};
+        use rk_chara::profile::Profile;
         let (mut doc, [_, anna, ..]) = cast();
         let mut edited = doc.scene().get(anna).unwrap().clone();
         let Content::Character { profile: own, .. } = &mut edited.content else {
             panic!("Anna is a character");
         };
-        let mut p = Profile {
+        let p = Profile {
             nickname: "Annie".into(),
+            personality: "tsundere".into(),
+            likes: vec!["sweets".into(), "Jazz".into()],
             ..Profile::default()
         };
-        profile::add_custom(&mut p.custom_likes, &profile::LIKES, "Jazz", true);
-        profile::add_custom(&mut p.custom_traits, &profile::TRAITS, "Early riser", false);
         *own = Some(Box::new(p));
         assert!(doc.edit(edited.clone(), false));
         let text = toml::to_string(doc.scene()).unwrap();
         assert!(text.contains("nickname = \"Annie\""), "{text}");
-        assert!(text.contains("name = \"Jazz\""), "{text}");
+        assert!(text.contains("likes = [\"sweets\", \"Jazz\"]"), "{text}");
         let back: Scene = toml::from_str(&text).unwrap();
         assert_eq!(back.get(anna).unwrap().content, edited.content);
+    }
+
+    #[test]
+    fn a_scene_saved_with_a_profile_of_numbers_opens() {
+        use rk_chara::profile::Profile;
+        let (mut doc, [_, anna, ..]) = cast();
+        let mut edited = doc.scene().get(anna).unwrap().clone();
+        let Content::Character { profile, .. } = &mut edited.content else {
+            panic!("Anna is a character");
+        };
+        *profile = Some(Box::new(Profile {
+            personality: "pure".into(),
+            likes: vec!["sweets".into()],
+            ..Profile::default()
+        }));
+        assert!(doc.edit(edited, false));
+        let text = toml::to_string(doc.scene()).unwrap();
+        let old = text
+            .replace("personality = \"pure\"", "personality = 8\nclub = 5\nweak_point = -1")
+            .replace("likes = [\"sweets\"]", "likes = [\"sweet\"]");
+        assert_ne!(old, text);
+        let back: Scene = toml::from_str(&old).unwrap();
+        let Content::Character { profile: Some(p), .. } = &back.get(anna).unwrap().content else {
+            panic!("Anna has a profile");
+        };
+        assert_eq!((p.personality.as_str(), p.club.as_str()), ("pure", "track"));
+        assert_eq!((p.weak_point.as_str(), &p.likes[..]), ("", &["sweets".to_owned()][..]));
     }
 
     #[test]

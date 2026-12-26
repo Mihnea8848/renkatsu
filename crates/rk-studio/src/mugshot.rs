@@ -164,14 +164,17 @@ fn shoot(
     job: &Job,
 ) -> Result<bool> {
     let game = &*job.game;
-    let card = rk_card::Card::load(&job.card).with_context(|| format!("loading {}", job.card.display()))?;
-    let mut chara = rk_chara::build(game, &card, &rk_chara::BuildOptions::default())?;
+    let card = rk_chara::import::Card::load(&job.card).with_context(|| format!("loading {}", job.card.display()))?;
+    let mut chara = card.build(game, &Default::default())?;
+    let dressed = [clothes_state::ON; clothes_state::KINDS];
+    chara.release_strands();
     // Without the pose in the game or Starter Content, the shot keeps the
     // T pose.
     if let Ok(motion) = motion::load(game, POSE.0, POSE.1, POSE.2, None, &chara.parameters) {
-        let bound = motion.bind(&motion::Skeleton::of(&chara.scene, chara.animator));
-        chara.animate(&bound, 0.0, &[clothes_state::ON; clothes_state::KINDS]);
+        let bound = motion.bind(&motion::Skeleton::of_any(&chara.scene, chara.animator));
+        chara.animate(&bound, 0.0, &dressed);
     }
+    chara.settle_strands(&dressed);
     let draws = chara.scene.pose();
     // The face alone frames the shot; hair may reach far below it.
     let head: Vec<_> = chara
@@ -191,8 +194,23 @@ fn shoot(
     let backdrop = [backdrop[0], backdrop[1], backdrop[2], 1.0];
     let mut effects = StudioEffects::studio(rk_chara::build::color_filter(game, 0));
     effects.backdrop = Some(backdrop);
+    // An AiComi character keeps AiComi's colours in Koikatsu's picture, as
+    // in the viewport.
+    let own = rk_render::effects::Colors::kept(
+        chara.finish,
+        rk_render::Pipeline::Krp,
+        effects.color.as_ref(),
+        &rk_render::beautify::Beautify::maker(),
+    );
     let env = Environment {
         ramp: chara.ramp.clone(),
+        own_colors: own
+            .map(|colors| rk_render::effects::OwnColors {
+                draws: (0..draws.len()).collect(),
+                colors,
+            })
+            .into_iter()
+            .collect(),
         effects: Some(effects),
         // Shrunk into a tile, smoothed edges read cleaner.
         alpha_to_coverage: true,

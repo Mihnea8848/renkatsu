@@ -4,12 +4,14 @@
 //! Building AiComi's vanilla character content, built into Renkatsu
 //! beside Koikatsu's, from an AiComi install.
 //!
-//! It holds the base game's character bundles in `lib/chara`, without the
-//! add-on sets (names ending `_01` and `_02`) and without `lib/chara/MOD`,
-//! the maker's presets, animations and lists in `lib/custom`, and every
-//! bundle these need. A bundle needs the bundles that hold the CAB files
-//! its serialized files refer to, wherever they lie in `lib`.
+//! It holds the base game's character bundles in `lib/chara`, the maker's
+//! presets, animations and lists in `lib/custom`, and every bundle these
+//! need. What is the base game's is decided from its own lists of bundles
+//! (see [`crate::aicomi_content`]), which leaves out add-on sets and mods.
+//! A bundle needs the bundles that hold the CAB files its serialized files
+//! refer to, wherever they lie in `lib`.
 
+use crate::aicomi_content::Content;
 use crate::package::{publish, Release};
 use anyhow::{ensure, Context, Result};
 use rayon::prelude::*;
@@ -18,24 +20,20 @@ use rk_packages::pack::Pack;
 use rk_packages::size_text;
 use rk_unityfs::{Bundle, SerializedFile};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The version of the built-in AiComi content this build makes.
-const VERSION: &str = "1.0.0";
+const VERSION: &str = "1.1.0";
 /// The release the built-in AiComi content would be uploaded to. Nothing
 /// is uploaded until AiComi's terms are checked.
 const RELEASE: &str = "https://github.com/Mihnea8848/renkatsu/releases/download/aicomi-content-1";
-/// The variable that names the AiComi folder when `--game` does not.
-pub const GAME_VARIABLE: &str = "RENKATSU_AICOMI_DIR";
 
 /// Whether the bundle at `rel`, its path under `lib`, is one the content
 /// asks for by itself.
 pub fn wanted(rel: &str) -> bool {
     let lower = rel.to_ascii_lowercase();
     let file = lower.rsplit('/').next().unwrap_or(&lower);
-    let stem = file.trim_end_matches(".unity3d");
-    let add_on = stem.ends_with("_01") || stem.ends_with("_02");
-    (lower.starts_with("chara/") && !lower.starts_with("chara/mod/") && !add_on)
+    lower.starts_with("chara/")
         || (lower.starts_with("custom/") && !lower[7..].contains('/') && file.starts_with("presets_"))
         || lower.starts_with("custom/animation/")
         || lower.starts_with("custom/list/")
@@ -72,16 +70,9 @@ fn rel(lib: &Path, path: &Path) -> String {
 /// or the folder `RENKATSU_AICOMI_DIR` names, into `out`, or only says
 /// what it would hold.
 pub fn build(game: Option<&Path>, out: &Path, list_only: bool, part_size: Option<u64>, jobs: usize) -> Result<()> {
-    let game = game
-        .map(Path::to_path_buf)
-        .or_else(|| std::env::var_os(GAME_VARIABLE).map(PathBuf::from))
-        .with_context(|| format!("name the AiComi folder with --game or {GAME_VARIABLE}"))?;
-    let lib = game.join("lib");
-    ensure!(
-        lib.is_dir(),
-        "{} has no lib folder: it is not an AiComi install",
-        game.display()
-    );
+    let content = Content::open(game)?;
+    println!("{}", content.summary());
+    let lib = content.lib.clone();
     let mut files = Vec::new();
     rk_core::walk_files(&lib, "unity3d", &mut files);
     files.sort();
@@ -113,7 +104,11 @@ pub fn build(game: Option<&Path>, out: &Path, list_only: bool, part_size: Option
         holder.len()
     );
 
-    let mut take: BTreeSet<String> = held.iter().map(|(r, _)| r.clone()).filter(|r| wanted(r)).collect();
+    let mut take: BTreeSet<String> = held
+        .iter()
+        .map(|(r, _)| r.clone())
+        .filter(|r| wanted(r) && content.is_base(r))
+        .collect();
     let mut todo: Vec<String> = take.iter().cloned().collect();
     let mut unknown: BTreeSet<String> = BTreeSet::new();
     let mut followed: BTreeSet<String> = BTreeSet::new();
@@ -122,6 +117,10 @@ pub fn build(game: Option<&Path>, out: &Path, list_only: bool, part_size: Option
             followed.insert(cab.clone());
             match holder.get(&cab) {
                 Some(dep) => {
+                    ensure!(
+                        content.is_base(dep),
+                        "{bundle} needs {dep}, which is not the base game's"
+                    );
                     if take.insert(dep.clone()) {
                         println!("taken because {bundle} needs it: {dep}");
                         todo.push(dep.clone());
@@ -220,10 +219,11 @@ mod tests {
         assert!(wanted("custom/presets_f_00.unity3d"));
         assert!(wanted("custom/animation/custom_pose_f.unity3d"));
         assert!(wanted("custom/list/list_00.unity3d"));
-        // Add-on sets, mods and the rest of the game are not.
-        assert!(!wanted("chara/co_top_000_01.unity3d"));
-        assert!(!wanted("chara/co_top_000_02.unity3d"));
-        assert!(!wanted("chara/MOD/co_top_mod.unity3d"));
+        // The numbers at the end are parts of the game, not add-on sets:
+        // the head its characters have is `head_02`.
+        assert!(wanted("chara/head/head_02.unity3d"));
+        assert!(wanted("chara/co_top_000_01.unity3d"));
+        // The rest of the game is not.
         assert!(!wanted("custom/sub/presets_x.unity3d"));
         assert!(!wanted("map/scene/school.unity3d"));
     }

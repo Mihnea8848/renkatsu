@@ -704,8 +704,9 @@ impl Patch {
 }
 
 /// Fits the shells to the body as it is posed now, which should be the
-/// pose it was built in, and finds the skin they go on following.
-pub fn fit(scene: &Scene, names: &HashMap<String, usize>) -> (Vec<Shell>, Option<Skin>) {
+/// pose it was built in, and finds the skin they go on following. The
+/// pelvis goes up to the highest of `tops`, where the skirts begin.
+pub fn fit(scene: &Scene, names: &HashMap<String, usize>, tops: &[Vec3]) -> (Vec<Shell>, Option<Skin>) {
     let posed = scene.pose();
     let Some(body) = posed
         .iter()
@@ -787,6 +788,8 @@ pub fn fit(scene: &Scene, names: &HashMap<String, usize>) -> (Vec<Shell>, Option
         let middle = (l + r) * 0.5;
         let up = (top - middle).normalize_or_zero();
         let a = middle - up * (l - r).length() * CROTCH;
+        let higher = tops.iter().map(|t| (*t - top).dot(up)).fold(0.0, f32::max);
+        let top = top + up * higher;
         let skin = triangles(&|g| g <= 2);
         if let Some(measured) = measure(a, top, l - r, PELVIS_STATIONS, &skin, &[], Take::Last, PELVIS_REACH) {
             out.push(shell_of(

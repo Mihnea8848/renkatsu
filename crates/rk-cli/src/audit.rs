@@ -150,6 +150,7 @@ pub fn audit(count: usize, threads: usize) -> Result<()> {
                             Part::Hair(_) => "hair",
                             Part::Clothes(_) => "clothes",
                             Part::Accessory(_) => "accessory",
+                            Part::Held => "prop",
                         };
                         s.blank.push(format!("{part} [{}]", m.shader));
                     }

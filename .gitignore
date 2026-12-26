@@ -8,6 +8,8 @@ renkatsu.toml
 !crates/rk-chara/data/skin_effects/*.png
 tools/reference-capture/bin/
 tools/reference-capture/obj/
+tools/aicomi-capture/bin/
+tools/aicomi-capture/obj/
 notes/
 
 # the app icon and the installer's art are ours, unlike the pictures above

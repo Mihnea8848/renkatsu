@@ -120,7 +120,13 @@ pub fn contents(paths: &[&str]) -> BTreeMap<String, u64> {
             folder::ITEMS => "items",
             folder::SCENES => "scenes",
             folder::TEMPLATES if rest.ends_with("/template.toml") => "templates",
-            folder::MODS if rest.to_ascii_lowercase().ends_with(".zipmod") => "mods",
+            folder::MODS
+                if [".zipmod", ".stp"]
+                    .iter()
+                    .any(|x| rest.to_ascii_lowercase().ends_with(x)) =>
+            {
+                "mods"
+            }
             _ => continue,
         };
         *counts.entry(kind.to_owned()).or_insert(0) += 1;
@@ -286,8 +292,9 @@ mod tests {
             "cards/male/B.PNG",
             "poses/wave.png",
             "mods/Some poses v1.0.zipmod",
+            "mods/ribbons-1.0.0.stp",
         ]);
-        assert_eq!(counts["mods"], 1);
+        assert_eq!(counts["mods"], 2);
         assert_eq!(counts["bundles"], 2);
         assert_eq!(counts["cards"], 2);
         assert_eq!(counts["poses"], 1);
