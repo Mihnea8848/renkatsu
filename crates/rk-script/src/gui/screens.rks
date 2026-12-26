@@ -885,6 +885,18 @@ screen choice(items):
         for i in items:
             textbutton i.caption action i.action
 
+## The places on a map. `items` has all of them, and those that are closed have
+## no action. `close` is None for a map that has to be answered.
+
+screen place_map(name, picture, items, close):
+    style_prefix "choice"
+
+    vbox:
+        for i in items:
+            textbutton i.caption action i.action
+        if close:
+            textbutton close.caption action close.action
+
 screen pick(items):
     for i in items:
         hotspot i:

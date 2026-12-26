@@ -36,6 +36,7 @@ pub mod parser;
 pub mod path;
 pub mod pick;
 pub mod pictures;
+mod place;
 pub mod py;
 pub mod reference;
 pub mod remote;

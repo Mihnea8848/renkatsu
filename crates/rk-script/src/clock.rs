@@ -325,16 +325,8 @@ impl Clock {
 
 /// Why a time of the clock can not have a name, if so.
 pub fn wrong_name(name: &str) -> Option<String> {
-    let wrong = if name.trim().is_empty() {
-        "A time of day needs a name"
-    } else if name.contains(['"', '\\', '[', '{', '\n']) {
-        "The name can not have quotes, brackets or backslashes"
-    } else if minutes(name.trim()).is_some() {
-        "The name can not be an hour"
-    } else {
-        return None;
-    };
-    Some(wrong.to_owned())
+    let hour = minutes(name.trim()).is_some();
+    crate::names::wrong_name("A time of day", name).or_else(|| hour.then(|| "The name can not be an hour".to_owned()))
 }
 
 /// A piece of a script to replace.

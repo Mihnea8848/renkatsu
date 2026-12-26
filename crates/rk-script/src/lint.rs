@@ -45,6 +45,10 @@ pub struct ProjectNames {
     pub weathers: BTreeSet<String>,
     pub events: BTreeSet<String>,
     pub days: BTreeSet<String>,
+    /// The places and the maps, which the script names too
+    /// (Script::place_names).
+    pub places: BTreeSet<String>,
+    pub maps: BTreeSet<String>,
     /// The characters' files, as `card` takes them.
     pub cards: BTreeSet<String>,
     /// The sound files, by the names `play` takes; none are checked without.
@@ -251,6 +255,7 @@ pub(crate) struct Media<'a> {
     audio: Option<BTreeSet<String>>,
     channels: BTreeSet<String>,
     clock: crate::clock::Names,
+    places: crate::place::Names,
 }
 
 impl<'a> Media<'a> {
@@ -319,6 +324,7 @@ impl<'a> Media<'a> {
             audio,
             channels,
             clock: crate::clock::Names::read(ast),
+            places: crate::place::Names::read(ast),
         }
     }
 
@@ -519,7 +525,7 @@ pub(crate) fn missing_of(whose: &str, p: &Value, field: &str, kind: &str, set: &
 }
 
 /// Where the text of a literal is, without its quotes.
-fn inside(e: &PyExpr) -> Option<Span> {
+pub(crate) fn inside(e: &PyExpr) -> Option<Span> {
     let (start, end) = (e.span.start as usize, e.span.end as usize);
     (end - start == e.text.len() && end > start + 1).then(|| Span::new(start + 1, end - 1))
 }
@@ -619,6 +625,7 @@ pub(crate) fn check(u: &UserStatement, actors: &Actors, media: &Media<'_>) -> Ve
     if u.name[0] == "clock" {
         out.extend(media.clock.check(&name, p));
     }
+    out.extend(media.places.check(&name, p, media));
     let Some(names) = media.names else {
         return out;
     };

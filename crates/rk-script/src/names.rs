@@ -39,6 +39,9 @@ pub enum Space {
     Module,
     /// The times of day of the clock.
     Time,
+    Place,
+    /// The maps that places are on.
+    Map,
 }
 
 /// What a name refers to. Two words with the same key are the same thing.
@@ -64,6 +67,14 @@ impl Key {
         Key::of(Space::Time, name)
     }
 
+    pub fn place(name: &str) -> Key {
+        Key::of(Space::Place, name)
+    }
+
+    pub fn map(name: &str) -> Key {
+        Key::of(Space::Map, name)
+    }
+
     pub(crate) fn module(name: &str) -> Key {
         Key::of(Space::Module, name)
     }
@@ -80,7 +91,7 @@ impl Key {
     pub fn own(&self) -> &str {
         match self.space {
             // These may have dots of their own.
-            Space::Scene | Space::Time => &self.name,
+            Space::Scene | Space::Time | Space::Place | Space::Map => &self.name,
             _ => self.name.rsplit('.').next().unwrap_or_default(),
         }
     }
@@ -635,13 +646,14 @@ impl Reader<'_> {
         }
     }
 
-    /// A time of the clock in quotes. `"13:30"` is an hour.
-    fn time(&mut self, span: Span) {
+    /// The name of a time, a place or a map in quotes. `"13:30"` is an hour.
+    fn quoted(&mut self, space: Space, span: Span) {
         let name = Span::new(span.start as usize + 1, (span.end as usize).max(2) - 1);
         let text = self.source.get(name.start as usize..name.end as usize);
-        let plain = |t: &&str| !t.is_empty() && !t.contains(['\\', '\n']) && clock::minutes(t).is_none();
+        let hour = |t: &str| space == Space::Time && clock::minutes(t).is_some();
+        let plain = |t: &&str| !t.is_empty() && !t.contains(['\\', '\n']) && !hour(t);
         if let Some(text) = text.filter(plain) {
-            self.put(Space::Time, name, text, None);
+            self.put(space, name, text, None);
         }
     }
 
@@ -935,16 +947,23 @@ fn line(
             let prefix = &source[lead.len()..span.start as usize];
             formatted = prefix.len() <= 2 && prefix.contains(['f', 'F']);
             let start = &source[row.start..span.start as usize];
-            let time = match (&block, statement.as_str()) {
-                (Some(Block::Times), _) | (_, "clock slots") if frames.is_empty() => Some(Role::Gives),
-                (Some(Block::Schedule), _) if start.is_empty() => Some(Role::Uses),
-                (_, "clock set") if start.split_whitespace().eq(["clock", "set"]) => Some(Role::Uses),
-                (_, "daytime" | "weather" | "event") if start.trim() == statement.as_str() => Some(Role::Uses),
-                _ => (takes_time(frames.last()) || compared(start, &source[at..end])).then_some(Role::Uses),
+            let first = start.split_whitespace().eq(statement.split(' '));
+            let quoted = match (&block, statement.as_str()) {
+                (Some(Block::Times), _) | (_, "clock slots") if frames.is_empty() => Some((Space::Time, Role::Gives)),
+                (Some(Block::Schedule), _) if start.is_empty() => Some((Space::Time, Role::Uses)),
+                (_, "clock set" | "daytime" | "weather" | "event") if first => Some((Space::Time, Role::Uses)),
+                (_, "place") if first => Some((Space::Place, Role::Gives)),
+                (_, "place here") if first => Some((Space::Place, Role::Uses)),
+                (_, "map") if first => Some((Space::Map, Role::Gives)),
+                (_, "map open") if first => Some((Space::Map, Role::Uses)),
+                (_, "place") if frames.is_empty() && before == "map" => Some((Space::Map, Role::Uses)),
+                _ => taken(frames.last())
+                    .or_else(|| compared(start, &source[at..end]))
+                    .map(|space| (space, Role::Uses)),
             };
-            if let Some(role) = time {
+            if let Some((space, role)) = quoted {
                 r.role = role;
-                r.time(span);
+                r.quoted(space, span);
                 r.role = Role::Uses;
                 chain.clear();
                 before = "";
@@ -1085,23 +1104,41 @@ fn line(
     }
 }
 
-/// Whether the argument being read is a time of day.
-fn takes_time(frame: Option<&Frame>) -> bool {
-    let Some(f) = frame else { return false };
-    let place = match f.callee.as_str() {
-        "renkatsu.clock.set" | "renkatsu.daytime" | "renkatsu.weather" | "renkatsu.event" => 0,
-        "renkatsu.where" | "renkatsu.who" => 1,
-        _ => return false,
-    };
-    f.parameter == "time" || f.parameter.is_empty() && f.commas == place
+/// Why something that has a name in quotes can not have this one, if so.
+pub(crate) fn wrong_name(what: &str, name: &str) -> Option<String> {
+    if name.trim().is_empty() {
+        Some(format!("{what} needs a name"))
+    } else if name.contains(['"', '\\', '[', '{', '\n']) {
+        Some("The name can not have quotes, brackets or backslashes".to_owned())
+    } else {
+        None
+    }
 }
 
-/// Whether a text is compared with the clock's time, by what is before it
-/// and after it: `renkatsu.clock.time == "Dusk"`, `in ("Dusk", "Night")`.
-fn compared(before: &str, after: &str) -> bool {
-    const TIME: &str = "renkatsu.clock.time";
+/// What the argument being read names: a time of day, a place or a map.
+fn taken(frame: Option<&Frame>) -> Option<Space> {
+    let f = frame?;
+    let (space, parameter, place) = match f.callee.as_str() {
+        "renkatsu.clock.set" | "renkatsu.daytime" | "renkatsu.weather" | "renkatsu.event" => (Space::Time, "time", 0),
+        "renkatsu.where" | "renkatsu.who" => (Space::Time, "time", 1),
+        "renkatsu.place_here" => (Space::Place, "name", 0),
+        "renkatsu.map_open" => (Space::Map, "name", 0),
+        _ => return None,
+    };
+    (f.parameter == parameter || f.parameter.is_empty() && f.commas == place).then_some(space)
+}
+
+/// What a text is compared with, by what is before it and after it:
+/// `renkatsu.clock.time == "Dusk"`, `renkatsu.here() in ("Lake", "Park")`.
+fn compared(before: &str, after: &str) -> Option<Space> {
+    const VALUES: [(&str, Space); 2] = [("renkatsu.clock.time", Space::Time), ("renkatsu.here()", Space::Place)];
+    let found = VALUES.iter().find(|(value, _)| compared_with(value, before, after));
+    found.map(|(_, space)| *space)
+}
+
+fn compared_with(value: &str, before: &str, after: &str) -> bool {
     let ends = |text: &str| {
-        let before = text.trim_end().strip_suffix(TIME);
+        let before = text.trim_end().strip_suffix(value);
         before.is_some_and(|b| !b.ends_with(|c| is_word_char(c) || c == '.'))
     };
     let equals = |text: &str| ["==", "!="].iter().any(|op| text.strip_suffix(op).is_some_and(ends));
@@ -1117,7 +1154,7 @@ fn compared(before: &str, after: &str) -> bool {
     };
     let after = after.trim_start();
     let first = ["==", "!="].iter().find_map(|op| after.strip_prefix(op));
-    let first = first.and_then(|rest| rest.trim_start().strip_prefix(TIME));
+    let first = first.and_then(|rest| rest.trim_start().strip_prefix(value));
     equals(before.trim_end()) || one_of(before) || first.is_some_and(|rest| !rest.starts_with(is_word_char))
 }
 
@@ -1490,6 +1527,12 @@ impl Names {
             let other = new.to_lowercase() != own.to_lowercase();
             return clock::wrong_name(new)
                 .or_else(|| (taken && other).then(|| format!("The clock already has '{new}'")));
+        }
+        if matches!(key.space, Space::Place | Space::Map) {
+            let gives = |n: &Name| n.role == Role::Gives && n.key.space == key.space && n.key.name == new;
+            let taken = self.files.values().flatten().any(gives);
+            let what = if key.space == Space::Place { "A place" } else { "A map" };
+            return wrong_name(what, new).or_else(|| taken.then(|| format!("The project already has '{new}'")));
         }
         if !is_name(new) {
             return Some("A name has letters, digits and _, and does not start with a digit".to_owned());

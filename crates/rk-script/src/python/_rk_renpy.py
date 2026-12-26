@@ -67,6 +67,11 @@ def _clock():
     return _rk_clock
 
 
+def _place():
+    import _rk_place
+    return _rk_place
+
+
 class _Context(object):
     """A story's state that is not in the store."""
 
@@ -88,6 +93,8 @@ class _Context(object):
         self.hotspots = {}
         # The clock's declarations, made at init time (_rk_clock.Clock).
         self.clock = _clock().Clock()
+        # Those of the places and maps (_rk_place.Places).
+        self.places = _place().Places()
         # `clock` calls the label on_clock.
         self.calls_clock = False
         # What the last stage statement waits for, from wait_after.
@@ -446,8 +453,13 @@ def _clock_statement(name, fields):
     _clock().statement(name, fields)
 
 
-def _clock_ready():
+def _place_statement(name, fields):
+    return _place().statement(name, fields)
+
+
+def _check_declared():
     _clock().ready()
+    _place().ready()
 
 
 def _is_actor(tag):
@@ -1167,12 +1179,14 @@ def _choose(items, screen, args, kwargs, nvl=False):
 
 
 def _ask(screen, items, captions, args=(), kwargs={}, nvl=False, widgets=None):
-    """Shows `items` in a screen and returns the index of the one chosen."""
+    """Shows `items` in a screen and returns the index of the one chosen.
+    `kwargs` may have other `items` for the screen, with more than can be
+    chosen."""
 
     for index, item in enumerate(items):
         # Return(None) would give True, so the action gives a tuple.
         item.action = _rk_ui.Return((index,))
-    show_screen(screen, *args, _transient=True, _box=nvl, _widget_properties=widgets, items=items, **kwargs)
+    show_screen(screen, *args, _transient=True, _box=nvl, _widget_properties=widgets, **{ "items": items, **kwargs })
     _rk_window.show(_context())
     try:
         index = _rk_host.menu(captions, roll_forward_info())

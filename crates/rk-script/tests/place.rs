@@ -1,0 +1,416 @@
+// Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+
+//! `map` and `place`: where the player can go, and where they are.
+
+mod common;
+
+use std::sync::Arc;
+
+use common::trusted;
+use rk_script::lint::ProjectNames;
+use rk_script::{replaced, Event, Interaction, Key, Names, Registry, Reply, Script, Story, StoryOptions};
+
+const TOWN: &str = r#"define n = Character(None)
+default found = False
+default late = False
+default secret = True
+map "town" "town.png"
+place "School" map "town" at (520, 230) icon "school" jump school
+place "Lake" map "town" at (1750, 490) jump lake if found refuse n "Too late for [renkatsu.here()]." if late
+place "Shrine" map "town" at (90, 90) jump shrine hidden if secret
+place "Kitchen" jump kitchen
+
+label start:
+    "Home."
+    map open "town"
+    "Stayed."
+    return
+label school:
+    "School, [renkatsu.here()]."
+    $ found = True
+    map open "town"
+    "Never."
+label lake:
+    "Lake, [renkatsu.here()]."
+    $ late = True
+    $ secret = False
+    jump kitchen
+label shrine:
+    "Shrine."
+    return
+label kitchen:
+    place here "Kitchen"
+    "Kitchen, [renkatsu.here()]."
+    map open "town" noclose
+"#;
+
+fn script(text: &str) -> Arc<Script> {
+    let script = common::load([("a.rks", text)]);
+    assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
+    Arc::new(script)
+}
+
+/// What a story waits for, one after the other, and the saves it made.
+fn drive(story: Story, replies: &[Reply]) -> (Vec<String>, Vec<Vec<u8>>) {
+    let mut replies = replies.iter().cloned();
+    let (mut lines, mut saves) = (Vec::new(), Vec::new());
+    while let Some(event) = story.next_event() {
+        let reply = match event {
+            Event::Interact { interaction, .. } => {
+                lines.push(match interaction {
+                    Interaction::Say { what, .. } => what,
+                    Interaction::Menu { choices } => choices.join(" / "),
+                    other => format!("{other:?}"),
+                });
+                replies.next()
+            }
+            Event::Saved(save) => {
+                saves.push(save.unwrap());
+                replies.next()
+            }
+            Event::Failed { error, .. } => {
+                lines.push(error.to_string());
+                continue;
+            }
+            _ => continue,
+        };
+        story.reply(reply.unwrap_or(Reply::Stop));
+    }
+    (lines, saves)
+}
+
+fn played(text: &str, replies: &[Reply]) -> Vec<String> {
+    drive(Story::start(script(text), &trusted(), StoryOptions::default()), replies).0
+}
+
+const NEXT: Reply = Reply::Continue;
+
+#[test]
+fn the_player_goes_from_place_to_place() {
+    let lines = played(
+        TOWN,
+        &[
+            NEXT,
+            Reply::Choose(0),
+            NEXT,
+            Reply::Choose(1),
+            NEXT,
+            NEXT,
+            Reply::Choose(2),
+            NEXT,
+        ],
+    );
+    assert_eq!(
+        lines,
+        [
+            "Home.",
+            // The lake is closed, and nobody knows of the shrine.
+            "School / Close",
+            "School, School.",
+            "School / Lake / Close",
+            "Lake, Lake.",
+            "Kitchen, Kitchen.",
+            "School / Lake / Shrine",
+            "Shrine.",
+        ]
+    );
+}
+
+#[test]
+fn a_closed_map_goes_back_to_where_the_player_is() {
+    assert_eq!(
+        played(TOWN, &[NEXT, Reply::Choose(1)]),
+        ["Home.", "School / Close", "Stayed."]
+    );
+    let lines = played(TOWN, &[NEXT, Reply::Choose(0), NEXT, Reply::Choose(2)]);
+    assert_eq!(
+        lines[2..],
+        ["School, School.", "School / Lake / Close", "School, School."]
+    );
+}
+
+#[test]
+fn a_place_refuses_with_a_line_and_the_map_shows_again() {
+    let text = TOWN.replace(
+        "default found = False\ndefault late = False",
+        "default found = True\ndefault late = True",
+    );
+    let replies = [
+        NEXT,
+        Reply::Choose(1),
+        NEXT,
+        Reply::Choose(1),
+        Reply::Rollback,
+        Reply::Choose(0),
+    ];
+    let lines = played(&text, &replies);
+    assert_eq!(
+        lines,
+        [
+            "Home.",
+            "School / Lake / Close",
+            "Too late for None.",
+            "School / Lake / Close",
+            "Too late for None.",
+            "School / Lake / Close",
+            "School, School."
+        ]
+    );
+}
+
+#[test]
+fn a_map_that_leads_nowhere_can_be_closed() {
+    let text = "map \"town\"\nplace \"Lake\" map \"town\" jump lake if False\nlabel start:\n    map open \"town\" noclose\n    \"Over.\"\n    return\nlabel lake:\n    return\n";
+    assert_eq!(played(text, &[Reply::Choose(0)]), ["Close", "Over."]);
+}
+
+#[test]
+fn where_the_player_is_rolls_back() {
+    let text = r#"place "Hall"
+place "Attic"
+label start:
+    "[renkatsu.here()]"
+    place here "Hall"
+    "[renkatsu.here()]"
+    $ renkatsu.place_here("Attic")
+    "[renkatsu.here()]"
+    $ renkatsu.place_here(None)
+    "[renkatsu.here()]"
+"#;
+    let lines = played(text, &[NEXT, NEXT, Reply::Rollback, NEXT, NEXT]);
+    assert_eq!(lines, ["None", "Hall", "Attic", "Hall", "Attic", "None"]);
+}
+
+#[test]
+fn a_save_has_where_the_player_is() {
+    let start = Story::start(script(TOWN), &trusted(), StoryOptions::default());
+    let replies = [NEXT, Reply::Choose(0), NEXT, Reply::Save, Reply::Stop];
+    let (_, saves) = drive(start, &replies);
+    let story = Story::load(script(TOWN), &saves[0], &trusted(), StoryOptions::default()).unwrap();
+    let (lines, _) = drive(story, &[Reply::Choose(2)]);
+    assert_eq!(lines, ["School / Lake / Close", "School, School."]);
+}
+
+#[test]
+fn a_save_from_before_a_place_was_renamed_goes_on() {
+    let start = Story::start(script(TOWN), &trusted(), StoryOptions::default());
+    let (_, saves) = drive(start, &[NEXT, Reply::Choose(0), NEXT, Reply::Save, Reply::Stop]);
+    let renamed = script(&TOWN.replace("place \"School\"", "place \"Academy\""));
+    let story = Story::load(renamed, &saves[0], &trusted(), StoryOptions::default()).unwrap();
+    let (lines, _) = drive(story, &[Reply::Choose(2)]);
+    assert_eq!(lines, ["Academy / Lake / Close", "Never."]);
+}
+
+#[test]
+fn a_story_starts_at_a_line_behind_a_map() {
+    let line = 1 + TOWN.lines().position(|l| l.contains("Lake, ")).unwrap() as u32;
+    let options = StoryOptions {
+        from_line: Some(("a.rks".into(), line)),
+        ..Default::default()
+    };
+    let (lines, _) = drive(Story::start(script(TOWN), &trusted(), options), &[]);
+    assert_eq!(lines, ["Lake, None."]);
+}
+
+#[test]
+fn python_opens_a_map_as_the_statement_does() {
+    let text = TOWN
+        .replace(
+            "    map open \"town\"\n    \"Stayed.\"",
+            "    $ renkatsu.map_open(\"town\", close=False)",
+        )
+        .replace(
+            "default found = False\ndefault late = False",
+            "default found = True\ndefault late = True",
+        );
+    let lines = played(&text, &[NEXT, Reply::Choose(1), NEXT, Reply::Choose(0)]);
+    assert_eq!(
+        lines[1..],
+        [
+            "School / Lake",
+            "Too late for None.",
+            "School / Lake",
+            "School, School."
+        ]
+    );
+}
+
+#[test]
+fn the_old_words_keep_their_meaning() {
+    let text = r#"init python:
+    def map(a):
+        return "mine %s" % a
+default place = 3
+screen map():
+    text "Own"
+label start:
+    map time evening
+    "[map(1)] [place]"
+    jump map
+label map:
+    call screen map
+"#;
+    let lines = played(text, &[NEXT]);
+    assert_eq!(lines[0], "mine 1 3");
+    assert!(lines[1].contains("map"), "{lines:?}");
+}
+
+#[test]
+fn a_project_draws_its_own_map() {
+    let text = r#"screen place_map(name, picture, items, close):
+    text "[name] [picture] [close]"
+    for i in items:
+        if i.action:
+            textbutton i.caption action i.action
+        else:
+            text i.caption
+        text "[i.at] [i.icon] [i.badge] [i.here] [i.people]"
+clock slots "Morning" "Night"
+actor hana
+clock schedule hana:
+    any "Lake"
+map "town" "town_[renkatsu.clock.time].png"
+place "Kitchen" map "town" at (1, 2) icon "home" badge "love" jump kitchen
+place "Lake" map "town" badge jump lake
+place "Attic" map "town" badge if False jump lake if False
+place "Cellar" map "town" locked "Too dark" jump lake if False
+label start:
+    place here "Kitchen"
+    map open "town" noclose
+label kitchen:
+    return
+label lake:
+    "Lake."
+"#;
+    let story = Story::start(script(text), &trusted(), StoryOptions::default());
+    let mut said = Vec::new();
+    while let Some(event) = story.next_event() {
+        let Event::Interact { interaction, ui, .. } = event else {
+            continue;
+        };
+        if let Interaction::Say { what, .. } = interaction {
+            said.push(what);
+            story.reply(Reply::Continue);
+            continue;
+        }
+        assert_eq!(
+            ui.texts(),
+            [
+                "town town_Morning.png None",
+                "Kitchen",
+                "(1, 2) home love True []",
+                "Lake",
+                "None None quest False ['hana']",
+                "?????",
+                "None None None False []",
+                "Too dark",
+                "None None None False []",
+            ]
+        );
+        let mut buttons = ui.screens[0].children.iter().filter_map(|n| n.button.as_ref());
+        let action = buttons.nth(1).and_then(|b| b.action).unwrap();
+        story.reply(Reply::Act { action, value: None });
+    }
+    assert_eq!(said, ["Lake."]);
+}
+
+fn problem(line: &str) -> String {
+    let script = Script::load([("a.rks", line)], &Registry::renkatsu());
+    let d = script.diagnostics.first().expect("a problem");
+    d.message.clone()
+}
+
+#[test]
+fn mistakes_are_told() {
+    assert_eq!(
+        problem("place \"A\" mapp \"town\"\n"),
+        "'mapp' is not one of the choices here: map, at, icon, badge, locked, hidden, refuse, jump, if. Did you mean 'map'?"
+    );
+    assert_eq!(problem("place \"A\" jump a jump b\n"), "'jump' is given twice.");
+    assert!(problem("place \"A\" map \"town\"\n").contains("leads to a label"));
+    assert!(problem("place \"A\" at (1, 2)\n").contains("'at' is for a place on a map"));
+    assert!(problem("place \"A\" hidden night\n").contains("if"));
+    assert!(problem("place \"A\" map \"b\" jump a refuse e if late\n").contains("The line in quotes"));
+    assert!(problem("place \"A\" jump a if time = 3\n").contains("=="));
+    assert!(problem("place \"A\"\n    jump a\n").contains("takes no lines under it"));
+    let fails = |text: &str| played(&format!("{text}\nlabel start:\n    \"Hi.\"\n"), &[]).remove(0);
+    assert!(fails("place \"A\"\nplace \"A\"").contains("'A' is given twice"));
+    assert!(fails("place \"A\" map \"town\" jump start").contains("There is no map 'town'"));
+    assert!(fails("map \"town\"\nplace \"A\" map \"town\" at 3 jump start").contains("(x, y)"));
+}
+
+#[test]
+fn names_the_project_lacks_are_found_on_their_line() {
+    let text = r#"map "town" "twon.png"
+map "Town hall"
+place "School" map "town" at (1, 2) icon "scool" jump school
+place "Lake" map "twn" badge "Icons/bell.png" jump lake
+place "Park" map "town" jump start
+place "Park" jump start
+label start:
+    place here "Shcool"
+    map open "towns"
+label lake:
+    pass
+"#;
+    let names = ProjectNames {
+        pictures: Some(["town.png", "Icons/ball.png"].map(String::from).into()),
+        ..Default::default()
+    };
+    let script = script(text);
+    let found = script.lint_project(&names);
+    let said: Vec<String> = found.iter().map(|d| format!("{}: {}", d.line, d.message)).collect();
+    assert_eq!(
+        said,
+        [
+            "1: The project has no picture file 'twon.png'. Did you mean 'town.png'?",
+            "3: There is no icon named 'scool'. Did you mean 'school'?",
+            "3: No label is named 'school'.",
+            "4: The project has no map named 'twn'. Did you mean 'town'?",
+            "4: The project has no picture file 'Icons/bell.png'. Did you mean 'Icons/ball.png'?",
+            "5: The project has more than one place named 'Park'.",
+            "5: The map 'town' does not show this place, as it has no position: 'at (x, y)'.",
+            "6: The project has more than one place named 'Park'.",
+            "8: The project has no place named 'Shcool'. Did you mean 'School'?",
+            "9: The project has no map named 'towns'. Did you mean 'town'?",
+        ]
+    );
+    // The label, not the icon or the name before it.
+    let label = &found[2];
+    let at = text.find("jump school").unwrap() + 5;
+    assert_eq!(label.span.start as usize, at);
+    assert_eq!(label.fixes.len(), 1, "{:?}", label.fixes);
+    let (places, maps) = script.place_names();
+    assert_eq!(Vec::from_iter(places), ["Lake", "Park", "School"]);
+    assert_eq!(Vec::from_iter(maps), ["Town hall", "town"]);
+}
+
+#[test]
+fn a_place_and_a_map_are_renamed_everywhere() {
+    let text = r#"map "town"
+place "Old town" map "town" jump town
+label town:
+    place here "Old town"
+    if renkatsu.here() == "Old town" or renkatsu.here() in ("Lake", "Old town"):
+        map open "town"
+    $ renkatsu.place_here("Old town")
+    $ renkatsu.map_open("town")
+    "town"
+"#;
+    let registry = Registry::renkatsu();
+    let names = Names::read([("a.rks", text)], &registry);
+    let renamed = |key: &Key, new: &str| {
+        let spans = names.places(key, "a.rks", text);
+        (spans.len(), replaced(text, &spans, new))
+    };
+    let (count, new) = renamed(&Key::place("Old town"), "Harbour");
+    assert_eq!((count, new), (5, text.replace("Old town", "Harbour")));
+    let (count, new) = renamed(&Key::map("town"), "city");
+    assert_eq!(count, 4);
+    assert!(new.contains("jump town\nlabel town:"), "{new}");
+    assert!(new.contains("map_open(\"city\")\n    \"town\""), "{new}");
+    let why = |new: &str| names.refuses(&Key::place("Old town"), new, &registry);
+    assert_eq!(why("The harbour"), None);
+    assert!(why("a \"b\"").unwrap().contains("quotes"));
+}

@@ -1210,6 +1210,7 @@ fn ahead(script: &Script, at: &StmtId, count: usize) -> Vec<(String, Option<Stri
             | NodeKind::Menu { .. }
             | NodeKind::If { .. }
             | NodeKind::While { .. } => None,
+            NodeKind::User(u) if u.name == ["map", "open"] => None,
             _ => node.next,
         };
     }
@@ -1519,7 +1520,7 @@ impl Runner {
         })
         .ok();
         self.defaults(false)?;
-        self.renpy_call("_clock_ready", vec![])?;
+        self.renpy_call("_check_declared", vec![])?;
         self.renpy_call("_keep_preferences", vec![])?;
         let told = self.tell("after_load_callbacks", current, Some(current))?;
         let current = told.unwrap_or(current);
@@ -1538,7 +1539,7 @@ impl Runner {
         let script = self.script.clone();
         self.renpy_call("_stage_ensure", vec![])?;
         self.defaults(true)?;
-        self.renpy_call("_clock_ready", vec![])?;
+        self.renpy_call("_check_declared", vec![])?;
         if let Some((file, line)) = self.from_line.clone() {
             return self.start_at(&file, line);
         }
@@ -1709,6 +1710,10 @@ impl Runner {
             let Some(planned) = way.next(at) else { return Ok(()) };
             let enters = match &script.ast.get(at).kind {
                 NodeKind::Menu { .. } | NodeKind::Pick { .. } => {
+                    at = planned;
+                    continue;
+                }
+                NodeKind::User(u) if u.name == ["map", "open"] => {
                     at = planned;
                     continue;
                 }
@@ -2129,6 +2134,16 @@ impl Runner {
         })
     }
 
+    /// Gives whether the statement runs again, as `map open` does after a
+    /// place refused.
+    fn place_statement(&self, name: &str, fields: &Value, loc: &Loc) -> Result<bool, PyError> {
+        self.rt.with(&loc.file, loc.line, |py| {
+            let fields = self.value_to_py(py, &crate::place::asked_later(fields))?;
+            let again = self.rt.renpy(py)?.getattr("_place_statement")?.call1((name, fields))?;
+            again.extract()
+        })
+    }
+
     /// `play`, `queue` and `stop`. The sound's name may be one of the
     /// `audio` store.
     fn sound_statement(&self, name: &str, fields: &Value, loc: &Loc) -> Result<(), PyError> {
@@ -2456,6 +2471,10 @@ impl Runner {
                     self.declare_actor(user, loc)?;
                 } else if user.name[0] == "clock" {
                     self.clock_statement(&name, &user.parsed, loc)?;
+                } else if matches!(name.as_str(), "map" | "map open" | "place" | "place here") {
+                    if self.place_statement(&name, &user.parsed, loc)? {
+                        return Ok(Some(id));
+                    }
                 } else if STAGE_STATEMENTS.contains(&name.as_str()) {
                     self.stage_statement(&name, &user.parsed, loc)?;
                 } else {

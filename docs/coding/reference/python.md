@@ -702,6 +702,43 @@ Something for renkatsu.pick, with the options of a line of the pick statement.
 - `mark`: "talk", "look", "exit", "use" or "none".
 - `area`: Its place in a 2D picture: (x, y, width, height).
 
+### `renkatsu.here`
+
+```text
+renkatsu.here()
+```
+
+The name of the place the player is at, or None if the story did not tell.
+
+```renpy
+place "Kitchen" jump kitchen
+label kitchen:
+    place here "Kitchen"
+    if renkatsu.here() == "Kitchen":
+        "Something smells good."
+```
+
+### `renkatsu.place_here`
+
+```text
+renkatsu.place_here(name)
+```
+
+Tells where the player is, as place here does.
+
+- `name`: The name of a place, or None for nowhere.
+
+### `renkatsu.map_open`
+
+```text
+renkatsu.map_open(name, close=True)
+```
+
+Shows a map and goes to the label of the place the player picks, as map open does.
+
+- `name`: The name of the map.
+- `close`: Whether the player can close it.
+
 ### `renkatsu.map_time`
 
 ```text

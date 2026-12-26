@@ -137,6 +137,10 @@ impl Script {
                 out.extend(first(self.ast.child_blocks(id)));
                 out
             }
+            NodeKind::User(u) if u.name == ["map", "open"] => {
+                let labels = crate::place::leads(&self.ast, u).into_iter();
+                labels.filter_map(|l| self.label(l)).chain(node.next).collect()
+            }
             NodeKind::While { .. } => {
                 let mut out = first(self.ast.child_blocks(id));
                 out.extend(node.next);

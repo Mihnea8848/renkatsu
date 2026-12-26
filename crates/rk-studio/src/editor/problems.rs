@@ -84,6 +84,7 @@ impl Checked {
         let mut problems: BTreeMap<String, Vec<Diagnostic>> = BTreeMap::new();
         let mut holds = crate::story::project_names(project);
         (holds.times, holds.days) = script.clock_names();
+        (holds.places, holds.maps) = script.place_names();
         let found = script.diagnostics.iter().cloned();
         let (known, new) = python.known(&script, &files);
         for d in found.chain(script.lint_project(&holds)) {

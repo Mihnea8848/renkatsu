@@ -339,6 +339,12 @@ impl Script {
         (names.times.unwrap_or_default(), names.days.unwrap_or_default())
     }
 
+    /// The places and the maps, in the same way.
+    pub fn place_names(&self) -> (BTreeSet<String>, BTreeSet<String>) {
+        let names = crate::place::Names::read(&self.ast);
+        (names.places(), names.maps())
+    }
+
     pub fn clock(&self) -> crate::Clock {
         crate::Clock::read(&self.ast)
     }
@@ -369,6 +375,22 @@ impl Script {
         let mut out = Vec::new();
         for node in &self.ast.nodes {
             let mut create = None;
+            // The label it goes to, if it is not in the script.
+            let target = match &node.kind {
+                NodeKind::Jump {
+                    target,
+                    expression: None,
+                    ..
+                }
+                | NodeKind::Call {
+                    target,
+                    expression: None,
+                    ..
+                } => Some(target.as_str()),
+                NodeKind::User(u) => crate::place::label(u),
+                _ => None,
+            };
+            let target = target.filter(|t| !self.has_label(t) && !unread.contains(t));
             let missing = match &node.kind {
                 NodeKind::User(u) => lint::check(u, &actors, &media),
                 NodeKind::Show { imspec, atl } => {
@@ -402,32 +424,28 @@ impl Script {
                     }
                     missing.into_iter().collect()
                 }
-                NodeKind::Jump {
-                    target,
-                    expression: None,
-                    ..
-                }
-                | NodeKind::Call {
-                    target,
-                    expression: None,
-                    ..
-                } if !self.has_label(target) && !unread.contains(&target.as_str()) => {
-                    create = Some(self.add_label(&node.loc.file, target));
-                    vec![Missing {
-                        message: format!("No label is named '{target}'."),
-                        name: target.clone(),
-                        span: None,
-                        near: closest(target, self.label_names()).map(str::to_owned),
-                    }]
-                }
+                NodeKind::Jump { .. } | NodeKind::Call { .. } if target.is_some() => Vec::new(),
                 _ => continue,
             };
-            let jumps = matches!(node.kind, NodeKind::Jump { .. } | NodeKind::Call { .. });
+            let missing = missing.into_iter().map(|m| (m, false));
+            let no_label = target.map(|target| Missing {
+                message: format!("No label is named '{target}'."),
+                name: target.to_owned(),
+                // A place often has the name of its label.
+                span: matches!(node.kind, NodeKind::User(_)).then(|| {
+                    let end = self.place(&node.loc, &format!("jump {target}")).end;
+                    Span::new(end as usize - target.len(), end as usize)
+                }),
+                near: closest(target, self.label_names()).map(str::to_owned),
+            });
             let pictures = matches!(
                 node.kind,
                 NodeKind::Show { .. } | NodeKind::Hide { .. } | NodeKind::Scene { .. }
             );
-            for m in missing {
+            for (m, jumps) in missing.chain(no_label.map(|m| (m, true))) {
+                if jumps {
+                    create = Some(self.add_label(&node.loc.file, &m.name));
+                }
                 if pictures && unread_pictures.contains(&m.name.as_str()) {
                     continue;
                 }

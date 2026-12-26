@@ -1,0 +1,327 @@
+// Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+
+//! The places of a game and the maps they are on: `map "town" "town.png"`
+//! and `place "School" map "town" ... jump school` say what there is,
+//! `place here "School"` tells where the player is, and `map open "town"`
+//! lets the player choose where to go. python/_rk_place.py runs them.
+
+use std::collections::BTreeSet;
+
+use crate::ast::{Ast, NodeKind, UserStatement, Value};
+use crate::help;
+use crate::lexer::{Lexer, PyExpr};
+use crate::lint::{expr, inside, is_picture_file, literal, missing_of, Media, Missing};
+use crate::parser::{self, PResult};
+use crate::renkatsu::{dict, options, simple, text, with_options};
+use crate::statements::ParseFn;
+
+/// Those that run at init time, as `define` does.
+pub(crate) const DECLARATIONS: [(&str, ParseFn); 2] = [("map", parse_map), ("place", parse_place)];
+
+pub(crate) const MOVES: [(&str, ParseFn); 2] = [("place here", parse_here), ("map open", parse_open)];
+
+pub(crate) const OPTIONS: &[&str] = &["map", "at", "icon", "badge", "locked", "hidden", "refuse", "jump", "if"];
+
+/// The pictures that come with Renkatsu, for `icon` and `badge`.
+pub(crate) const ICONS: &[&str] = &[
+    "home",
+    "school",
+    "shop",
+    "park",
+    "forest",
+    "mountains",
+    "beach",
+    "pool",
+    "gym",
+    "library",
+    "cafe",
+    "food",
+    "bed",
+    "bath",
+    "infirmary",
+    "church",
+    "train",
+    "bus",
+    "city",
+    "shrine",
+    "quest",
+    "ask",
+    "done",
+    "talk",
+    "love",
+    "gift",
+    "star",
+    "fight",
+    "sleep",
+    "wait",
+    "map",
+    "bag",
+    "quests",
+    "phone",
+    "diary",
+    "money",
+    "people",
+    "photos",
+    "key",
+    "lock",
+];
+
+/// `map "town" "town.png"`.
+fn parse_map(l: &mut Lexer<'_>) -> PResult<Value> {
+    let mut fields = vec![("name", simple(l, "name of a map")?)];
+    if !l.eol() {
+        fields.push(("picture", simple(l, "picture")?));
+    }
+    l.expect_eol()?;
+    l.expect_noblock("map")?;
+    Ok(dict(fields))
+}
+
+/// `place "Lake" map "town" at (750, 820) icon "beach" jump lake if found
+/// refuse e "Too cold." if winter`. An `if` right after `badge`, `hidden` or
+/// `refuse` is theirs, any other is that of the place.
+fn parse_place(l: &mut Lexer<'_>) -> PResult<Value> {
+    let mut fields = vec![("name", simple(l, "name of a place")?)];
+    l.expect_noblock("place")?;
+    while !l.eol() {
+        let option = OPTIONS.iter().find(|w| l.keyword(w));
+        let option = *option.ok_or_else(|| help::choice(l, OPTIONS))?;
+        if fields.iter().any(|(k, _)| *k == option) {
+            return Err(l.error_before(format!("'{option}' is given twice.")));
+        }
+        let value = match option {
+            "at" => simple(l, "place for 'at'")?,
+            "jump" => {
+                let label = l.label_name();
+                text(&parser::require(l, label, "label")?)
+            }
+            "if" => condition(l)?,
+            "badge" => {
+                let icon = match l.eol() || l.here().is_some_and(|w| OPTIONS.contains(&w)) {
+                    true => vec![],
+                    false => vec![("icon", simple(l, "icon")?)],
+                };
+                on_condition(l, icon)?
+            }
+            "hidden" => {
+                parser::require_str(l, "if")?;
+                condition(l)?
+            }
+            "refuse" => {
+                let line = refusal(l)?;
+                on_condition(l, line)?
+            }
+            _ => simple(l, &format!("value for '{option}'"))?,
+        };
+        fields.push((option, value));
+    }
+    let has = |option: &str| fields.iter().any(|(k, _)| *k == option);
+    if has("map") && !has("jump") {
+        return Err(l.missing("A place on a map leads to a label: 'jump' and its name"));
+    }
+    if let Some(alone) = ["at", "locked"].iter().find(|o| has(o) && !has("map")) {
+        return Err(l.error_before(format!("'{alone}' is for a place on a map. Name the map with 'map'.")));
+    }
+    Ok(dict(fields))
+}
+
+/// `"Too cold."` or `e "Too cold."`.
+fn refusal(l: &mut Lexer<'_>) -> PResult<Vec<(&'static str, Value)>> {
+    let mut fields = Vec::new();
+    if !is_text(l) {
+        let who = l.say_expression()?;
+        fields.push(("who", Value::Expr(parser::require(l, who, "line in quotes")?)));
+        if !is_text(l) {
+            return Err(l.missing("The line in quotes"));
+        }
+    }
+    fields.push(("line", simple(l, "line in quotes")?));
+    Ok(fields)
+}
+
+fn is_text(l: &mut Lexer<'_>) -> bool {
+    let start = l.checkpoint();
+    let found = l.string().is_some();
+    l.revert(start);
+    found
+}
+
+fn on_condition(l: &mut Lexer<'_>, mut fields: Vec<(&str, Value)>) -> PResult<Value> {
+    if l.keyword("if") {
+        fields.push(("if", condition(l)?));
+    }
+    Ok(dict(fields))
+}
+
+/// A condition up to the next option.
+fn condition(l: &mut Lexer<'_>) -> PResult<Value> {
+    let e = l.simple_expression(false, true, false)?;
+    let e = e.ok_or_else(|| l.missing("The condition"))?;
+    // The expression ends before a single `=`.
+    let end = l.checkpoint();
+    if l.match_str("=") {
+        l.revert(end);
+        let rest = l.rest();
+        return Err(help::equals(l, &rest).unwrap_or_else(|| help::choice(l, OPTIONS)));
+    }
+    Ok(Value::Expr(e))
+}
+
+fn parse_here(l: &mut Lexer<'_>) -> PResult<Value> {
+    let name = simple(l, "name of a place")?;
+    l.expect_eol()?;
+    Ok(dict(vec![("name", name)]))
+}
+
+/// `map open "town" [noclose]`.
+fn parse_open(l: &mut Lexer<'_>) -> PResult<Value> {
+    let name = simple(l, "name of a map")?;
+    let options = options(l, &[], &["noclose"])?;
+    Ok(with_options(vec![("name", name)], options))
+}
+
+/// A place's fields with what counts later as functions: its conditions, and
+/// who refuses, who may be defined further on.
+pub(crate) fn asked_later(value: &Value) -> Value {
+    let Value::Dict(fields) = value else {
+        return value.clone();
+    };
+    let fields = fields.iter().map(|(k, v)| {
+        let v = match v {
+            Value::Expr(e) if matches!(k.as_str(), "if" | "hidden" | "who") => Value::Expr(PyExpr {
+                text: format!("lambda: ({})", e.text),
+                ..e.clone()
+            }),
+            v => asked_later(v),
+        };
+        (k.clone(), v)
+    });
+    Value::Dict(fields.collect())
+}
+
+/// The label a `place` leads to.
+pub(crate) fn label(u: &UserStatement) -> Option<&str> {
+    match u.parsed.get("jump") {
+        Some(Value::Text(label)) if u.name == ["place"] => Some(label),
+        _ => None,
+    }
+}
+
+/// The labels that the places on the map of a `map open` lead to.
+pub(crate) fn leads<'a>(ast: &'a Ast, open: &UserStatement) -> Vec<&'a str> {
+    let Some(map) = expr(open.parsed.get("name")).and_then(literal) else {
+        return Vec::new();
+    };
+    let on_it = users(ast).filter(|p| expr(p.parsed.get("map")).and_then(literal) == Some(map));
+    on_it.filter_map(label).collect()
+}
+
+fn users(ast: &Ast) -> impl Iterator<Item = &UserStatement> {
+    ast.nodes.iter().filter_map(|n| match &n.kind {
+        NodeKind::User(u) => Some(&**u),
+        _ => None,
+    })
+}
+
+/// The names of all places and maps, as often as they are given. None if
+/// code makes some of them.
+pub(crate) struct Names {
+    places: Option<Vec<String>>,
+    maps: Option<Vec<String>>,
+    /// The maps that have a place with a position.
+    placed: BTreeSet<String>,
+}
+
+impl Names {
+    pub fn read(ast: &Ast) -> Names {
+        let all = |kind: &str| {
+            let of_kind = users(ast).filter(|u| u.name == [kind]);
+            of_kind
+                .map(|u| Some(literal(expr(u.parsed.get("name"))?)?.to_owned()))
+                .collect()
+        };
+        let placed = users(ast).filter(|u| u.name == ["place"] && u.parsed.get("at").is_some());
+        Names {
+            places: all("place"),
+            maps: all("map"),
+            placed: placed
+                .filter_map(|u| literal(expr(u.parsed.get("map"))?))
+                .map(str::to_owned)
+                .collect(),
+        }
+    }
+
+    pub fn places(&self) -> BTreeSet<String> {
+        self.places.iter().flatten().cloned().collect()
+    }
+
+    pub fn maps(&self) -> BTreeSet<String> {
+        self.maps.iter().flatten().cloned().collect()
+    }
+
+    pub fn check(&self, name: &str, p: &Value, media: &Media<'_>) -> Vec<Missing> {
+        let mut out = Vec::new();
+        let on_map = |field| {
+            self.maps.as_ref()?;
+            missing_of("project", p, field, "map", &self.maps())
+        };
+        match name {
+            "map open" => out.extend(on_map("name")),
+            "place here" if self.places.is_some() => {
+                out.extend(missing_of("project", p, "name", "place", &self.places()));
+            }
+            "map" => {
+                out.extend(twice(p, "map", &self.maps));
+                out.extend(expr(p.get("picture")).and_then(|e| media.check_file(e)));
+            }
+            "place" => {
+                out.extend(twice(p, "place", &self.places));
+                out.extend(on_map("map"));
+                out.extend(self.unplaced(p));
+                let badge = p.get("badge").and_then(|b| b.get("icon"));
+                let icons = [p.get("icon"), badge].into_iter().filter_map(expr);
+                out.extend(icons.filter_map(|e| check_icon(e, media)));
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// A place that its map can not show, as others on it have a position.
+    fn unplaced(&self, p: &Value) -> Option<Missing> {
+        let map = literal(expr(p.get("map"))?)?;
+        let e = expr(p.get("name"))?;
+        if p.get("at").is_some() || !self.placed.contains(map) {
+            return None;
+        }
+        let message = format!("The map '{map}' does not show this place, as it has no position: 'at (x, y)'.");
+        Some(at_name(message, e))
+    }
+}
+
+fn at_name(message: String, e: &PyExpr) -> Missing {
+    Missing {
+        span: inside(e),
+        ..Missing::new(message, literal(e).unwrap_or_default(), [])
+    }
+}
+
+fn twice(p: &Value, kind: &str, all: &Option<Vec<String>>) -> Option<Missing> {
+    let e = expr(p.get("name"))?;
+    let name = literal(e)?;
+    let count = all.iter().flatten().filter(|n| *n == name).count();
+    (count > 1).then(|| at_name(format!("The project has more than one {kind} named '{name}'."), e))
+}
+
+fn check_icon(e: &PyExpr, media: &Media<'_>) -> Option<Missing> {
+    let name = literal(e)?;
+    if is_picture_file(name) {
+        return media.check_file(e);
+    }
+    let icons: Vec<String> = ICONS.iter().map(|i| (*i).to_owned()).collect();
+    (!ICONS.contains(&name)).then(|| Missing {
+        span: inside(e),
+        ..Missing::new(format!("There is no icon named '{name}'."), name, &icons)
+    })
+}

@@ -145,6 +145,8 @@ pub fn offered_kind(offered: &Offered, given: &[Given]) -> (&'static str, &'stat
         Offered::Marker => (icon::BOOKMARK_SIMPLE, "Marker", Token::String),
         Offered::Time => (icon::CLOCK, "Time", Token::String),
         Offered::Place => (Held::Flag.glyph(), "Place", Token::String),
+        Offered::Map => (Held::Map.glyph(), "Map", Token::String),
+        Offered::Icon => (icon::STICKER, "Icon", Token::String),
         Offered::Card => (Held::Character.glyph(), "Character", Token::String),
     }
 }

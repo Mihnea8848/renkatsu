@@ -29,7 +29,10 @@ impl Collect<'_> {
         match statement {
             "clock set" if words.is_empty() => self.quoted(&project.times, Offered::Time, open),
             "clock schedule" if words.is_empty() => self.quoted(&project.times, Offered::Time, open),
-            "clock schedule" if words.len() == 1 => self.quoted(&project.scenes, Offered::Scene, open),
+            "clock schedule" if words.len() == 1 => {
+                self.quoted(&project.scenes, Offered::Scene, open);
+                self.quoted(&project.places, Offered::Place, open);
+            }
             "clock schedule" if last_option(words) == Some("on") => self.quoted(&project.days, Offered::Time, open),
             _ => {}
         }

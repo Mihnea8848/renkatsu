@@ -15,6 +15,7 @@ use crate::clock;
 use crate::help;
 use crate::lexer::Lexer;
 use crate::parser::{self, PResult};
+use crate::place;
 use crate::statements::{BlockKind, Registry, StatementDef};
 
 /// The words that start Renkatsu statements. None of them can be the
@@ -30,7 +31,11 @@ pub const STATEMENTS: &[&str] = &[
     "light",
     "door",
     "prop",
+    "map",
+    "map open",
     "map time",
+    "place",
+    "place here",
     "daytime",
     "weather",
     "event",
@@ -395,11 +400,12 @@ pub(crate) fn add_statements(r: &mut Registry) {
         ("timeline stop", parse_timeline_stop),
         ("timeline seek", parse_timeline_seek),
     ];
-    let declarations = clock::DECLARATIONS.map(|(name, _)| name);
-    for (name, parse) in parsers.into_iter().chain(clock::DECLARATIONS).chain(clock::MOVES) {
+    let declarations = [&clock::DECLARATIONS[..], &place::DECLARATIONS].concat();
+    let moves = [&clock::MOVES[..], &place::MOVES].concat();
+    for (name, parse) in parsers.into_iter().chain(declarations.iter().copied()).chain(moves) {
         debug_assert!(STATEMENTS.contains(&name));
         let mut def = StatementDef::new(name, parse);
-        if name == "actor" || declarations.contains(&name) {
+        if name == "actor" || declarations.iter().any(|(d, _)| *d == name) {
             // As `define` and `image` are.
             def.block = BlockKind::Possible;
             def.init = true;

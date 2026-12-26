@@ -7,6 +7,7 @@
 
 use crate::clock::LIGHTS;
 use crate::pick::{MARKS, OPTIONS};
+use crate::place;
 use crate::source::{is_word_char, Span};
 use crate::statements::Registry;
 
@@ -271,6 +272,11 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
             s.rest(false);
             continue;
         }
+        s.item = match statement.as_str() {
+            "place" => Some((place::OPTIONS, &[])),
+            "map open" => Some((&["noclose"], &[])),
+            _ => s.item,
+        };
         let last = texts[count - 1];
         let is_python = match texts[0] {
             "init" | "python" => {
@@ -508,8 +514,12 @@ impl Scanner<'_> {
                     if word == "if" && depth == 0 && self.quoted == Token::Dialogue {
                         self.quoted = Token::String;
                     }
+                    let goes = word == "jump" && token == Some(Token::Keyword);
                     if let Some(token) = token {
-                        self.put(start, token);
+                        self.put(start, if goes { Token::Control } else { token });
+                    }
+                    if goes {
+                        self.dotted(Token::Label);
                     }
                 }
                 _ => {
@@ -798,6 +808,28 @@ mod tests {
                 ("1", Number),
                 ("r", Speaker),
                 ("\"Hi\"", Dialogue),
+            ]
+        );
+        let place = "place \"A\" map \"b\" at (1, x) refuse e \"No.\" jump home.in if icon\nmap open \"b\" noclose\n";
+        assert_eq!(
+            pieces(place),
+            [
+                ("place", Keyword),
+                ("\"A\"", String),
+                ("map", Keyword),
+                ("\"b\"", String),
+                ("at", Keyword),
+                ("1", Number),
+                ("refuse", Keyword),
+                ("\"No.\"", String),
+                ("jump", Control),
+                ("home.in", Label),
+                ("if", Control),
+                ("icon", Keyword),
+                ("map", Keyword),
+                ("open", Keyword),
+                ("\"b\"", String),
+                ("noclose", Keyword),
             ]
         );
         let nested = "pick:\n  rin mark look:\n    pick:\n      \"Cup\":\n        r \"Hi\"\n  mia area (1, x) if a:\n    r \"Hi\"\n";

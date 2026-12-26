@@ -8,6 +8,7 @@
 
 mod clock;
 mod pick;
+mod place;
 
 use std::collections::BTreeSet;
 
@@ -62,6 +63,8 @@ pub enum Offered {
     Prop,
     Marker,
     Place,
+    Map,
+    Icon,
     Card,
     /// A time or a day of the clock.
     Time,
@@ -841,6 +844,8 @@ impl<'a> Collect<'a> {
             ("renkatsu.light", _) if first => self.quoted(&project.lights, Offered::Light, open),
             ("renkatsu.light_group", _) if first => self.quoted(&project.light_groups, Offered::Light, open),
             ("renkatsu.daytime", _) if first => self.daytimes(open),
+            ("renkatsu.place_here", _) if first => self.quoted(&project.places, Offered::Place, open),
+            ("renkatsu.map_open", _) if first => self.quoted(&project.maps, Offered::Map, open),
             ("renkatsu.weather", _) if first => self.quoted(&project.weathers, Offered::Time, open),
             ("renkatsu.event", _) if first => self.quoted(&project.events, Offered::Time, open),
             ("renkatsu.door", _) if first => self.quoted(&project.doors, Offered::Door, open),
@@ -1257,6 +1262,9 @@ fn statement_is_whole(statement: &str, words: &[&str], world: &World<'_>) -> boo
     if world.registry.own_named(statement).is_some() {
         return true;
     }
+    if statement == "place" && matches!(before, "map" | "icon" | "locked" | "refuse" | "hidden" | "jump" | "if") {
+        return false;
+    }
     let least = match statement {
         // Someone who speaks may have an expression.
         "" if words.first().is_some_and(|w| world.names.tag_of(w).is_some()) => 1,
@@ -1354,6 +1362,10 @@ fn in_quotes(c: &mut Collect<'_>, statement: &str, words: &[&str], open: Option<
         }
         ("timeline play", _) if before == "to" => c.quoted(&project.markers, Offered::Marker, open),
         ("clock set", _) => c.clock_names(statement, words, open),
+        ("place here", 0) => c.quoted(&project.places, Offered::Place, open),
+        ("map open", 0) => c.quoted(&project.maps, Offered::Map, open),
+        ("map", 1) => c.quoted(project.pictures.as_ref().unwrap_or(&none), Offered::Picture, open),
+        ("place", _) => c.place_names(before, open),
         _ => {}
     }
 }
@@ -1473,6 +1485,9 @@ fn clause(c: &mut Collect<'_>, source: &str, at: usize, statement: &str, words: 
             c.words(&["off"], entry);
         }
         "daytime" | "weather" | "event" => c.words(&["over"], entry),
+        "map" => in_quotes(c, statement, words, None),
+        "map open" if count == 1 => c.words(&["noclose"], entry),
+        "place" => return c.place_clause(source, at, words),
         "map time" if count == 0 => c.words(&["day", "evening", "night"], entry),
         "style" | "init" | "python" | "stop music" | "stop sound" | "stop" => c.parts(entry, words),
         // What the game's settings are called; other names are new.
@@ -1734,8 +1749,54 @@ label gate(open=True):
             weathers: set(&["Rain", "Snow"]),
             events: set(&["Blackout"]),
             days: set(&["Monday", "Sunday"]),
+            places: set(&["Lake", "School"]),
+            maps: set(&["town", "world"]),
             ..ProjectNames::default()
         }
+    }
+
+    #[test]
+    fn a_map_and_its_places_have_their_words() {
+        let own = |line: &str| format!("    {line}");
+        check(&own("place |"), "here", "place here |");
+        check(&own("place here |"), "Lake, School", "place here \"Lake\"|");
+        check(&own("map |"), "open, time", "map open |");
+        check(&own("map open \"w|"), "world", "map open \"world\"|");
+        check(&own("map open \"town\" |"), "noclose", "map open \"town\" noclose|");
+        check(
+            &own("map \"town\" \"moo|"),
+            "images/moon.png",
+            "map \"town\" \"images/moon.png\"|",
+        );
+        let place = |line: &str| own(&format!("place \"Gate\" {line}"));
+        check(&place("|"), "at, badge, hidden, icon", "place \"Gate\" at|");
+        check(&place("map |"), "town, world", "place \"Gate\" map \"town\"|");
+        check(&place("map \"town\" m|"), "", "");
+        check(&place("icon \"scho|"), "school", "place \"Gate\" icon \"school\"|");
+        check(
+            &place("icon \"moon|"),
+            "images/moon.png",
+            "place \"Gate\" icon \"images/moon.png\"|",
+        );
+        check(&place("jump ga|"), "gate", "place \"Gate\" jump gate|");
+        check(&place("hidden |"), "if", "place \"Gate\" hidden if|");
+        check(
+            &place("jump gate if poi|"),
+            "points",
+            "place \"Gate\" jump gate if points|",
+        );
+        check(&place("refuse |"), "m, r", "place \"Gate\" refuse m|");
+        check(
+            &place("if points badge i|"),
+            "icon, if, images/bg street.webp, images/moon.png",
+            "place \"Gate\" if points badge icon|",
+        );
+        check(&place("at (1, |"), "", "");
+        check(
+            &own("$ renkatsu.map_open(\"t|"),
+            "town",
+            "$ renkatsu.map_open(\"town\"|",
+        );
     }
 
     /// What is offered at `|` in lines after the story: the first few, and

@@ -1096,6 +1096,93 @@ clock schedule hana:
     any "Home"
 ```
 
+## `map`
+
+```text
+map "Name" ["picture.png"]
+```
+
+Makes a map that places can be on. map open shows it.
+
+- `picture`: The picture that fills the screen, a file in the folder Story. A value in brackets counts when the map opens, so "town_[renkatsu.clock.time].png" has a picture for each time of day. Without one, the places are in rows.
+
+```renpy
+map "town" "town.png"
+```
+
+## `place`
+
+```text
+place "Name" [map "Map"] [at (x, y)] [icon "icon"] [jump label] [if condition]
+place "Name" ... [badge "icon" if condition] [refuse character "Text" if condition] [hidden if condition] [locked "Text"]
+```
+
+Makes a place of the game, and puts it on a map. Its options can be in any order.
+
+- `map`: The map it is on. It needs a label to go to.
+- `at`: Its position on the map's picture, in pixels.
+- `icon`: The name of an icon, such as "school", or a picture file.
+- `jump`: The label the story goes to when the player picks the place.
+- `if`: The place is open while this is true. Until then it has a padlock and no name. Right after badge, refuse or hidden, it is only for that.
+- `badge`: A small icon at its corner while the condition is true, an exclamation mark if none is named.
+- `refuse`: A line that is said when the player picks the place while the condition is true. Then the map shows again.
+- `hidden`: The place is not on the map while the condition is true.
+- `locked`: What is written under the place while it is closed, in place of ?????.
+
+```renpy
+define e = Character("Eileen")
+default found_lake = False
+default raining = False
+map "town"
+place "School" map "town" at (520, 230) icon "school" badge jump school
+place "Lake" map "town" at (1750, 490) icon "beach" jump lake if found_lake refuse e "Not in this rain." if raining
+place "Kitchen" jump kitchen
+label start:
+    map open "town"
+label school:
+    "The bell rings."
+label lake:
+    "The water is still."
+label kitchen:
+    "Something smells good."
+```
+
+## `place here`
+
+```text
+place here "Name"
+```
+
+Tells where the player is. The map shows it, and goes back there when it is closed. A place that is picked on a map is told by itself.
+
+```renpy
+place "Kitchen" jump kitchen
+label kitchen:
+    place here "Kitchen"
+    "Something smells good."
+```
+
+## `map open`
+
+```text
+map open "Map" [noclose]
+```
+
+Shows a map and waits until the player picks a place, then goes to its label. Closing the map goes back to the label of the place the player is at. If the story never told where that is, it goes on with the next line.
+
+- `noclose`: The player has to pick a place.
+
+> The screen place_map shows it. A project can have its own.
+
+```renpy
+map "town"
+place "Park" map "town" icon "park" jump park
+label start:
+    map open "town" noclose
+label park:
+    "The trees are in bloom."
+```
+
 ## `clock advance`
 
 ```text
