@@ -99,7 +99,7 @@ impl Args<'_> {
     /// Lays the liquid asked for on the character.
     pub(crate) fn wet(&self, chara: &mut rk_chara::Character) -> Result<()> {
         if self.sweat + self.wetness > 0.0 {
-            chara.set_wet(self.sweat, self.wetness);
+            chara.set_wet(self.sweat, self.wetness, 0);
         }
         let Some(spec) = self.liquid else { return Ok(()) };
         let levels = parse_liquid(spec)?;

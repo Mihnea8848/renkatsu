@@ -162,6 +162,7 @@ impl<'a> Loader<'a> {
         }
         inst.floats = m.floats.into_iter().collect();
         inst.colors = m.colors.into_iter().collect();
+        crate::aicomi::materials::renew(&mut inst);
         Ok(inst)
     }
 

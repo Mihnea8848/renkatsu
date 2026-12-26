@@ -219,7 +219,7 @@ impl Stored {
         let found = read
             .state(state)
             .with_context(|| format!("controller {controller} has no state {state}"))?
-            .clone();
+            .into_owned();
         let indices = found.clip_indices();
         let mut clips = Vec::with_capacity(indices.len());
         for &index in &indices {

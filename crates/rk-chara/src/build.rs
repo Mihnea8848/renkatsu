@@ -18,7 +18,6 @@ use rk_unityfs::UValue;
 use rk_vfs::uncensor::ColorMatch;
 use rk_vfs::{cat, resolve_infos, Game, Item, Lookup, ResolveInfo};
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hasher};
 use std::sync::Arc;
 
 const BASE: &str = "chara/oo_base.unity3d";
@@ -189,6 +188,8 @@ pub struct Character {
     pub neck: Option<crate::neck::NeckLook>,
     /// The bone chains and springs of an AiComi character.
     pub strands: Option<crate::aicomi::Strands>,
+    /// What its animations have it hold.
+    pub props: crate::aicomi::props::InHand,
     /// The bones the joints drive, for poses that do not carry them.
     pub helpers: Option<crate::aicomi::rig::Driven>,
     helpers_set: bool,
@@ -3032,7 +3033,7 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
             Part::Clothes(k) => Owner::Clothing(k as i64),
             Part::Accessory(k) => Owner::Accessory(k as i64),
             Part::Hair(k) => Owner::Hair(k as i64),
-            Part::Body | Part::Head => continue,
+            Part::Body | Part::Head | Part::Held => continue,
         };
         targets.entry(owner).or_default().push(ri);
     }
@@ -3153,6 +3154,7 @@ pub fn build(game: &Game, card: &Card, opts: &BuildOptions) -> Result<Character>
     Ok(Character {
         finish: Finish::Filter,
         strands: None,
+        props: Default::default(),
         helpers: crate::aicomi::rig::Driven::find(&b.scene, anim.root),
         helpers_set: false,
         gaze,
@@ -3215,6 +3217,7 @@ impl Character {
             gaze: None,
             finish: Finish::Filter,
             strands: None,
+            props: Default::default(),
             helpers: None,
             helpers_set: false,
             neck: None,
@@ -3284,13 +3287,11 @@ impl Character {
     }
 
     /// How sweaty the skin is and how wet the whole character, 0 to 1.
-    pub fn set_wet(&mut self, sweat: f32, wet: f32) {
-        // Two characters in the same clothes get drops of their own.
-        let mut own = DefaultHasher::new();
-        for slider in &self.sliders {
-            own.write_u32(slider.to_bits());
-        }
-        let seed = (own.finish() % 4096) as f32 / 4096.0;
+    /// `own` tells the characters of a scene apart: each has drops of its
+    /// own, two of one card too.
+    pub fn set_wet(&mut self, sweat: f32, wet: f32, own: u64) {
+        // Steps of the golden ratio stay far apart for any count.
+        let seed = (own as f64 * 0.618_033_988_749_895).fract() as f32;
         crate::siru::soak(&mut self.scene, sweat, wet, seed);
     }
 
@@ -3491,6 +3492,7 @@ impl Character {
             helpers.release(&mut self.scene);
         }
         let own = self.held.iter().flat_map(|h| h.own_spots());
+        let own = own.chain(self.props.bones(&self.scene));
         let own = own.filter_map(|name| self.scene.find(self.top, name));
         self.scene.wanted = own.chain(self.asked.iter().copied()).collect();
         crate::motion::apply_blended(&mut self.scene, motion, from);

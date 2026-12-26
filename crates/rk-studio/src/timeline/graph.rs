@@ -36,7 +36,7 @@ fn of(name: &str) -> Of {
     if let Some(prop) = Prop::of_key(name) {
         return match prop {
             Prop::Rotation => Of::Turn,
-            Prop::Intensity | Prop::Range | Prop::SpotAngle => Of::Value,
+            Prop::Intensity | Prop::Range | Prop::SpotAngle | Prop::Sweat | Prop::Wetness => Of::Value,
             other => Of::Axes(other.axes().len()),
         };
     }

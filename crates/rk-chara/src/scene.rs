@@ -61,6 +61,8 @@ pub enum Part {
     /// Index into the nine clothing slots; sub-parts share their top's slot.
     Clothes(u8),
     Accessory(u16),
+    /// What the animation holds ([`crate::aicomi::props`]).
+    Held,
 }
 
 /// Decoded RGBA8 image, rows bottom-up as Unity stores them.

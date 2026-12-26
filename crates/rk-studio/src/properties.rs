@@ -188,11 +188,18 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
             if has(Part::Liquid) && section(ui, k, st, 10, "Liquid") {
                 use rk_chara::siru;
                 let waiting = built.is_none().then_some("The character is not built");
-                for (name, value) in [("Sweat", &mut *sweat), ("Wetness", &mut *wetness)] {
+                key_column(ui, true);
+                for (prop, value) in [(Prop::Sweat, &mut *sweat), (Prop::Wetness, &mut *wetness)] {
+                    let name = prop.label();
                     row(ui, k, name, waiting, |ui, rect| {
+                        let (rect, click) = key_mark(ui, k, rect, id.with((prop.key(), "key")), marks.of(prop));
+                        if click {
+                            toggled_props.push(prop);
+                        }
                         widgets::slider(ui, k, rect, id.with(name), value, (0.0, 1.0), FINE, 2);
                     });
                 }
+                key_column(ui, false);
                 // A body without a liquid mask, the game's male one, has no
                 // use for the levels, so they are left out.
                 if built.as_ref().is_none_or(|b| b.liquid_mask) {
@@ -678,7 +685,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                             10.0,
                             color,
                         );
-                        egui::Popup::menu(&resp).show(|ui| {
+                        stays_open(&resp).show(|ui| {
                             ui.set_min_width(field.width() - 10.0);
                             replace_with = crate::wear::card_items(ui, k, st, card);
                         });
@@ -743,10 +750,11 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                             color,
                         );
                         let is_worn = outfit_files.iter().any(|f| f.outfit == *outfit);
-                        egui::Popup::menu(&resp).show(|ui| {
+                        stays_open(&resp).show(|ui| {
                             ui.set_min_width(rect.width() - 10.0);
                             if let Some(pick) = crate::wear::outfit_items(ui, k, st, card, *outfit, is_worn) {
                                 outfit_pick = Some((pick, *outfit));
+                                egui::Popup::close_id(ui.ctx(), egui::Popup::default_response_id(&resp));
                             }
                         });
                     });
@@ -1594,6 +1602,11 @@ impl CardChange {
             CardChange::Ungroup => card_edit::ungroup(sequence, &[id]),
         }
     }
+}
+
+/// A menu that stays open while things in it are ticked.
+fn stays_open(resp: &egui::Response) -> egui::Popup<'_> {
+    egui::Popup::menu(resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
 }
 
 /// The Card box: a card selected on the Timeline, its clip, where and
@@ -3399,10 +3412,9 @@ fn key_section(ui: &mut Ui, k: &Look, st: &mut State, id: crate::scene::ObjectId
     // An object's amount reads as a value, its turn as a bone's, and its
     // place, size or colour as three numbers.
     let prop = |name: &str| Prop::of_key(name);
-    let values = keys.iter().all(|key| {
-        Channel::of_key(&key.1).is_some()
-            || matches!(prop(&key.1), Some(Prop::Intensity | Prop::Range | Prop::SpotAngle))
-    });
+    let values = keys
+        .iter()
+        .all(|key| Channel::of_key(&key.1).is_some() || prop(&key.1).is_some_and(|p| p.axes().len() == 1));
     let bones = keys.iter().all(|key| {
         prop(&key.1) == Some(Prop::Rotation)
             || Channel::of_key(&key.1).is_none()

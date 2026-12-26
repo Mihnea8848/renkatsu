@@ -3,15 +3,16 @@
 
 //! AiComi's voice lines for the index of game lines
 //! ([`crate::game_voices`]): the H scenes' from `h/list/sound/voice/hvoice`,
-//! the breaths, and the everyday scenes' from `adv/scene`.
+//! the breaths, the everyday scenes' from `adv/scene`, what is said and
+//! hummed on the maps (`ao/scr`) and the nicknames.
 //!
 //! The H lists name clips and no words. The words are those of the
 //! install's English translation, which names each clip; so are the
 //! everyday lines' where it has them, else the game's.
 
-use super::animations::PREFIX;
+use super::animations::{table, texts_named, PREFIX};
 use super::lists::Mp;
-use super::voices::{faces, shelves, tables, ClipNames};
+use super::voices::{clip_names, faces, shelves, tables, ClipNames};
 use crate::dan_look::mode_label;
 use crate::game_voices::{scenario_lines, Commands, Kind, Line, Personality, Situation};
 use crate::recordings::Set;
@@ -53,7 +54,12 @@ pub fn read(install: &super::Install) -> Vec<Personality> {
                 number: Set::Aicomi.voice(number.into()) as i32,
                 folder: folder.clone(),
                 h,
-                everyday: real(everyday(install, folder)),
+                everyday: real(
+                    everyday(install, folder)
+                        .into_iter()
+                        .chain(daily(install, folder))
+                        .collect(),
+                ),
             })
         })
         .collect()
@@ -244,6 +250,110 @@ fn everyday(install: &super::Install, folder: &str) -> Vec<Situation> {
     out
 }
 
+/// The little lines of the maps, which go with what one does there, and
+/// the nicknames one is called by, which no list gives the words of.
+fn daily(install: &super::Install, folder: &str) -> Vec<Situation> {
+    let english = dialogue(&install.dir, folder);
+    let of = format!("voice_{:0>3}[", folder.trim_start_matches('c'));
+    let mut lines = Vec::new();
+    let mut seen = HashSet::new();
+    for (_, bytes) in texts_named(&install.game, "ao/scr/", |n| n.starts_with(&of)) {
+        let mut last = (String::new(), "");
+        for row in table(&bytes).unwrap_or_default() {
+            let [number, title, _, words, _, _, bundle, clip, ..] = &row[..] else {
+                continue;
+            };
+            // The same tables have breaths of the H scenes, listed above.
+            if !bundle.contains("/map/") || !seen.insert(clip.clone()) {
+                continue;
+            }
+            // Only the first line of a number has its title.
+            let title = MOMENTS.iter().find(|(jp, _)| title.starts_with(jp)).map(|(_, en)| *en);
+            if title.is_some() || last.0 != *number {
+                last = (number.clone(), title.unwrap_or("Other"));
+            }
+            let text = match english.get(&spaced(words)) {
+                Some(words) => format!("{}: {words}", last.1),
+                None => last.1.to_owned(),
+            };
+            lines.push(line(format!("{PREFIX}{bundle}"), clip.clone(), text, Kind::Voice, -1));
+        }
+    }
+    let nicknames = format!("sound/r/pcm/{folder}/nickname/");
+    let bundles = install.game.assets.index.bundles.keys();
+    let mut clips: Vec<(String, String)> = bundles
+        .filter(|b| b.starts_with(&nicknames))
+        .map(|b| format!("{PREFIX}{b}"))
+        .flat_map(|b| {
+            clip_names(&install.game, &b)
+                .into_iter()
+                .map(move |clip| (b.clone(), clip))
+        })
+        .collect();
+    clips.sort();
+    let names = clips.into_iter().enumerate().map(|(i, (bundle, clip))| {
+        let text = format!("Nickname {}", i + 1);
+        line(bundle, clip, text, Kind::Voice, -1)
+    });
+    let names = names.collect();
+    let kinds = [("map", "Daily life", lines), ("nickname", "Nicknames", names)];
+    let kinds = kinds.into_iter().filter(|(.., lines)| !lines.is_empty());
+    kinds
+        .map(|(key, label, lines)| Situation {
+            key: key.to_owned(),
+            label: label.to_owned(),
+            lines,
+        })
+        .collect()
+}
+
+/// What the lines of the maps go with, by how their titles begin.
+const MOMENTS: &[(&str, &str)] = &[
+    ("驚き反応", "Surprised"),
+    ("会話\u{3000}単音（疑い）", "Chatting, doubtful"),
+    ("会話\u{3000}単音", "Chatting"),
+    ("食事中のボイス", "Eating"),
+    ("飲む\u{3000}ループ", "Drinking"),
+    ("食事感想のボイス", "After eating"),
+    ("飲む感想ボイス", "After drinking"),
+    ("くしゃみ", "Sneeze"),
+    ("あくび", "Yawn"),
+    ("一息つく", "Relaxing"),
+    ("暑がる", "Feeling hot"),
+    ("通常呼吸", "Breathing"),
+    ("着替え中", "Changing clothes"),
+    ("着替え完了", "Done changing"),
+    ("観察する", "Observing"),
+    ("水をかけられる", "Splashed with water"),
+    ("水をかける", "Splashing water"),
+    ("鼻歌", "Humming"),
+    ("思案", "Thinking"),
+    ("相槌", "Agreeing"),
+    ("微笑", "Smiling"),
+    ("運動時の呼吸", "Breathing, exercise"),
+    ("ストレッチ中", "Stretching"),
+    ("ゴミ袋を捨てる", "Taking out the rubbish"),
+    ("(少し重いゴミ)", "Taking out heavy rubbish"),
+    ("掃除をする", "Cleaning"),
+    ("ポスターを張る", "Putting up a poster"),
+    ("写真を撮る", "Taking a picture"),
+    ("虫眼鏡で観察", "Looking through a magnifier"),
+    ("レベル（三脚）", "Looking through a level"),
+    ("筋トレ中", "Working out"),
+    ("呼吸を整える", "Catching breath"),
+    ("プールのスライダー", "Before the water slide"),
+    ("ウォータースライダー", "On the water slide"),
+    ("携帯ゲーム機で遊ぶ", "Playing a game"),
+    ("携帯ゲーム機で勝ち", "Winning a game"),
+    ("携帯ゲーム機で負け", "Losing a game"),
+    ("吹き出し笑い", "Stifled laugh"),
+    ("オタク会話", "Talking about a hobby"),
+    ("豪快にドリンク", "Big gulp"),
+    ("声にならない声", "Speechless"),
+    ("寝息", "Asleep"),
+    ("追加：荒い呼吸", "Out of breath"),
+];
+
 /// A scene's name and its commands. The bundles have no type trees: an
 /// object is its header, its name and the commands as MemoryPack bytes.
 fn scene(raw: &[u8]) -> Result<(String, Commands)> {
@@ -302,13 +412,21 @@ mod tests {
         let spoken = spoken(&lists, &subtitles(&install.dir));
         let labels: Vec<&str> = spoken.iter().map(|s| s.label.as_str()).collect();
         assert_eq!(labels[..4], ["General", "Caress", "Service", "Intercourse"]);
+        let japanese = |l: &Line| l.text.chars().any(|c| ('\u{3040}'..'\u{30ff}').contains(&c));
         let everyday = everyday(&install, "c14");
         assert_eq!(everyday[0].label, "Events");
+        let daily = daily(&install, "c14");
+        assert_eq!(
+            (daily[0].label.as_str(), daily[0].lines.len() > 80),
+            ("Daily life", true)
+        );
+        assert!(daily[0]
+            .lines
+            .iter()
+            .all(|l| !l.text.starts_with("Other") && !japanese(l)));
         let lines = |of: &[Situation]| -> Vec<Line> { of.iter().flat_map(|s| s.lines.clone()).collect() };
         for lines in [lines(&spoken), lines(&everyday)] {
-            let japanese =
-                |l: &&Line| l.text.is_empty() || l.text.chars().any(|c| ('\u{3040}'..'\u{30ff}').contains(&c));
-            let left = lines.iter().filter(japanese).count();
+            let left = lines.iter().filter(|l| l.text.is_empty() || japanese(l)).count();
             assert!(
                 lines.len() > 1000 && left * 100 < lines.len(),
                 "{left} of {}",

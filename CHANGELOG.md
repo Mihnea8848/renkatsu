@@ -22,6 +22,8 @@ Koikatsu's poses and animations play on AiComi characters, arms and fingers incl
 
 AiComi's own poses and animations are in the import window too, with English names: the maker's poses, everyday life, talking and the scenes. They play on AiComi characters as in the game, and on Koikatsu characters as well, so both kinds can share any pose.
 
+The things AiComi's everyday animations are played with, such as a broom, a drink or a clipboard, are in the character's hands and come and go as in the game. They are read from the AiComi folder and do not show without it. Walking, running and sneaking, each at its own pace, are in the list as well.
+
 While a scene plays, their hair, hair ribbons, skirts and body move by AiComi's own physics, at the same speed at any frame rate. The body sliders for softness and weight count, clothes that hold the body still in the game do so here, and the switches in the Play menu work on them too.
 
 Advanced Skirt Physics works on AiComi skirts too: they lie on the lap when a character sits or kneels, hang and swing as cloth and stay under a jacket worn over them. With it off they move by AiComi's own rules, and it can be switched while a scene plays.
@@ -37,6 +39,8 @@ Expressions mean the same on every character, so a face keeps its look when a ca
 The pictures in the Characters list show them in their own colours. In the window that imports animations, an everyday group and a scene group of the same name are two rows, each with its own animations.
 
 The mods an AiComi card uses (`.stp` files) are copied into the project with the card, as zipmods are for Koikatsu ones. The import names them with their size and asks first, and the project then opens the same on a computer without AiComi.
+
+Mod items made with the shaders of an earlier game, which AiComi still draws, show in their own colours instead of white.
 
 AiComi's outfit files can be imported and put on, whole or piece by piece, and their mods come along. They hold a hairstyle and makeup too; the character keeps its own unless Hair or Makeup is ticked in the outfit's menu. An outfit made for another body is greyed out in the list, and so are the cards of another body while Body and face only is ticked.
 
@@ -54,6 +58,8 @@ With AiComi's folder chosen, its characters speak and breathe with their own voi
 
 AiComi's voice lines, about everyday life as well as those of the scenes, are in the window that imports game voices, in English. A personality both games recorded, such as Tomboy, has two voices to choose from, and a character keeps the one of its card.
 
+The lines characters say in daily life and the nicknames they call out are listed too.
+
 The Liquid levels in Properties now show on AiComi characters and their clothes.
 
 ### Shoes and heels on AiComi characters
@@ -63,6 +69,8 @@ An AiComi character wears the same shoes indoors and outdoors, so the switch wor
 ### Sweat, wetness and skin effects on every character
 
 Properties has two new sliders, Sweat and Wetness. Sweat puts beads on the skin of the face and body that swell, slip down and go, over a wet shine; the higher it is, the more and the larger they get. Wetness soaks skin, hair and clothes: clothes turn dark and heavy, with soft wet folds that catch the light, drops come up on cloth and skin, run down in rushes and dry, hair clings together in locks with bright streaks, and skin gleams. It goes further than AiComi, where the idea comes from, and looks the same on every character and in either rendering pipeline.
+
+Both can be keyed on the Timeline. Two copies of one character no longer wear the same drops.
 
 Skin effects such as blush, tears and drool now show on AiComi characters too, each in the same place on the face or body.
 
@@ -89,6 +97,8 @@ Posing with IK works on AiComi characters too.
 Dropping an animation made for several characters on one of them takes a few hundredths of a second after the first time; before, every drop took almost two seconds.
 
 Deleting a character no longer deletes those snapped onto it. They stay where they stand, still snapped to each other, and one undo brings everything back.
+
+The Card and Outfit file menus in Properties stay open while things in them are ticked.
 
 ### Clothes that shape the chest
 

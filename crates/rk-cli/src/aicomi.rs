@@ -863,7 +863,7 @@ fn reference(
     let mut cap = crate::reference::Capture::parse(&text)?;
     let json: serde_json::Value = serde_json::from_str(&text)?;
     if let Some([sweat, wet]) = floats(&json["conditions"]["wet"]) {
-        chara.set_wet(sweat, wet);
+        chara.set_wet(sweat, wet, 0);
     }
     let place = Place::read(&json);
     let lamps = place.lamps(install, &json)?;

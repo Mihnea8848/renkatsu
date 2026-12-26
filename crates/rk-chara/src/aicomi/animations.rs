@@ -146,9 +146,8 @@ fn poses(bytes: &[u8]) -> Result<Vec<Row>> {
     Ok(out)
 }
 
-/// A table of what characters do in the maps (`anim_f_000`, `anim_f_adv`,
-/// `anim_m`): rows of cells, among them the bundle, controller and state.
-fn table(bytes: &[u8]) -> Result<Vec<Row>> {
+/// The rows of a table of what characters do in the maps.
+pub(super) fn table(bytes: &[u8]) -> Result<Vec<Vec<String>>> {
     let mut r = Mp { b: bytes, i: 0 };
     r.members(6)?;
     r.string()?;
@@ -164,23 +163,32 @@ fn table(bytes: &[u8]) -> Result<Vec<Row>> {
     for _ in 0..n.max(0) {
         r.i32()?;
         r.members(1)?;
-        r.i32()?;
-        r.i32()?;
-        let cells = r.i32()?;
-        let cells = (0..cells.max(0)).map(|_| r.string()).collect::<Result<Vec<_>>>()?;
-        let Some(at) = cells.iter().position(|c| c.ends_with(".unity3d")) else {
-            continue;
-        };
-        if let [bundle, controller, state, ..] = &cells[at..] {
-            out.push(Row {
-                name: cells.get(1).cloned().unwrap_or_default(),
-                bundle: bundle.clone(),
-                controller: controller.clone(),
-                state: state.clone(),
-            });
+        // The lines of one number, of which most have one.
+        for _ in 0..r.i32()?.max(0) {
+            r.i32()?;
+            let cells = r.i32()?;
+            out.push((0..cells.max(0)).map(|_| r.string()).collect::<Result<_>>()?);
         }
     }
     Ok(out)
+}
+
+/// The animations of a table (`anim_f_000`, `anim_f_adv`, `anim_m`), whose
+/// rows have the bundle, controller and state among their cells.
+fn listed(bytes: &[u8]) -> Result<Vec<Row>> {
+    let rows = table(bytes)?.into_iter().filter_map(|cells| {
+        let at = cells.iter().position(|c| c.ends_with(".unity3d"))?;
+        let [bundle, controller, state, ..] = &cells[at..] else {
+            return None;
+        };
+        Some(Row {
+            name: cells.get(1).cloned().unwrap_or_default(),
+            bundle: bundle.clone(),
+            controller: controller.clone(),
+            state: state.clone(),
+        })
+    });
+    Ok(rows.collect())
 }
 
 /// Who plays one part of an H position (`CharaInfo`).
@@ -457,7 +465,7 @@ impl Listed {
                 n if n.starts_with("anim_f_") => &mut self.daily,
                 _ => continue,
             };
-            take(to, table(&bytes).unwrap_or_default());
+            take(to, listed(&bytes).unwrap_or_default());
         }
         for (_, bytes) in texts(game, &format!("{prefix}h/list/animationinfo/")) {
             for p in positions(&bytes).unwrap_or_default() {
@@ -490,21 +498,35 @@ impl Listed {
         };
         let mut put = |listed: &mut Listed, group: Group, category: &str, original: &str, name: String, row: Row| {
             let category = listed.category(group, category);
-            out.push(Entry {
-                group: group as i32,
-                category,
-                number: out.len() as i32,
-                original: original.to_owned(),
-                name,
-                bundle: format!("{PREFIX}{}", row.bundle),
-                controller: row.controller,
-                state: row.state,
-                override_bundle: String::new(),
-                override_controller: String::new(),
-                timing: None,
-                source: Source::Aicomi,
-                h: false,
-            });
+            let mut add = |name: String, state: String| {
+                out.push(Entry {
+                    group: group as i32,
+                    category,
+                    number: out.len() as i32,
+                    original: original.to_owned(),
+                    name,
+                    bundle: format!("{PREFIX}{}", row.bundle),
+                    controller: row.controller.clone(),
+                    state,
+                    override_bundle: String::new(),
+                    override_controller: String::new(),
+                    timing: None,
+                    source: Source::Aicomi,
+                    h: false,
+                });
+            };
+            // The game blends these by how fast one goes. Here each pace is
+            // an animation; the first is standing, which is listed anyway.
+            let paces = Some(&row)
+                .filter(|r| r.state.contains("_move_"))
+                .and_then(|r| paces(game, &r.bundle, &r.controller, &r.state))
+                .unwrap_or_default();
+            for (step, clip) in paces.iter().enumerate().skip(1) {
+                add(pace_name(clip).to_owned(), format!("{}#{step}", row.state));
+            }
+            if paces.is_empty() {
+                add(name, row.state);
+            }
         };
         for (female, row) in std::mem::take(&mut self.poses) {
             let category = if female { "Female" } else { "Male" };
@@ -689,6 +711,32 @@ impl Controllers<'_> {
             .filter(|(_, clips)| clips.iter().any(|c| has.contains(c)))
             .map(|(state, _)| state.clone())
             .collect()
+    }
+}
+
+/// The clips a state blends by how fast one goes, from standing on.
+fn paces(game: &Game, bundle: &str, controller: &str, state: &str) -> Option<Vec<String>> {
+    let path = format!("{PREFIX}{bundle}");
+    let place = place(game, &path).ok()?;
+    let assets = &place.game().assets;
+    let object = assets.find(place.bundle(), controller, Some(class::ANIMATOR_CONTROLLER), None)?;
+    let read = AnimatorController::read(&object.read().ok()?).ok()?;
+    let clip = |step| {
+        let index = *read.state(&format!("{state}#{step}"))?.clip_indices().first()?;
+        Some(assets.deref(&object.file, *read.clips.get(index)?)?.name())
+    };
+    Some((0..).map_while(clip).collect())
+}
+
+/// What a pace of the walking blends is called, by its clip
+/// (`ac_f_walk_00`).
+fn pace_name(clip: &str) -> &'static str {
+    match clip.get(5..).unwrap_or_default() {
+        "run_00" => "Run",
+        "run_01" => "Dash",
+        "run_02" => "Run, arms out",
+        "walk_01" => "Sneak, walk",
+        _ => "Walk",
     }
 }
 

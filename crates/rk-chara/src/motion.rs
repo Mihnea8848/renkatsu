@@ -591,16 +591,28 @@ pub fn load(
         .assets
         .find(bundle, controller, Some(class::ANIMATOR_CONTROLLER), None)
         .with_context(|| format!("no animator controller {controller} in {bundle}"))?;
-    let read = AnimatorController::read(&object.read()?)?;
+    of_controller(game, &object, state, &instead, parameters)
+}
+
+/// As [`load`], from a controller at hand, such as a prefab's own.
+pub fn of_controller(
+    game: &Game,
+    controller: &ObjRef,
+    state: &str,
+    instead: &BTreeMap<String, ObjRef>,
+    parameters: &Parameters,
+) -> Result<Motion> {
+    let read = AnimatorController::read(&controller.read()?)?;
+    let name = controller.name();
     resolve(&read, state, parameters, &mut |index| {
         let pointer = *read
             .clips
             .get(index)
-            .with_context(|| format!("controller {controller} has no clip {index}"))?;
+            .with_context(|| format!("controller {name} has no clip {index}"))?;
         let clip = game
             .assets
-            .deref(&object.file, pointer)
-            .with_context(|| format!("a clip of {controller} is missing from {bundle}"))?;
+            .deref(&controller.file, pointer)
+            .with_context(|| format!("a clip of {name} is missing"))?;
         let clip = instead.get(&clip.name()).unwrap_or(&clip);
         Ok(Arc::new(AnimationClip::read(&clip.read()?)?))
     })

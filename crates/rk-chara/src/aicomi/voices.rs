@@ -197,7 +197,7 @@ impl ClipNames {
 }
 
 /// The names of a bundle's clips.
-fn clip_names(game: &Game, bundle: &str) -> HashSet<String> {
+pub(super) fn clip_names(game: &Game, bundle: &str) -> HashSet<String> {
     let Ok(place) = super::animations::place(game, bundle) else {
         return HashSet::new();
     };

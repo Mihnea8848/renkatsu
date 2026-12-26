@@ -978,6 +978,28 @@ pub fn apply(
     skins
 }
 
+/// Puts a mod's material on AiComi's own shader where it has the version
+/// of an earlier game, whose properties are the same but for one name.
+pub fn renew(m: &mut MaterialInst) {
+    let own = match m.shader.trim_start_matches("LIF/") {
+        "lif_main_acs" => "AC/acs",
+        "lif_main_acs_alpha" => "AC/acs_alpha",
+        "lif_main_cloth" => "LIF/lif_main_cloth",
+        "lif_main_cloth_alpha" => "AC/cloth_alpha",
+        "lif_main_hair" => "AC/hair",
+        "lif_main_hair_outline" => "AC/hair_outline",
+        _ => return,
+    };
+    m.shader = own.to_owned();
+    // The earlier versions let no light through.
+    m.floats.entry("_sss_Intensity".to_owned()).or_insert(0.0);
+    if own == "AC/cloth_alpha" {
+        if let Some(mask) = m.textures.remove("_Main_color_mask") {
+            m.textures.insert("_ColorMask".to_owned(), mask);
+        }
+    }
+}
+
 /// A stored colour of a create material.
 fn stored_color(m: Option<&MaterialInst>, prop: &str, or: [f32; 4]) -> [f32; 4] {
     m.and_then(|m| m.colors.get(prop).copied()).unwrap_or(or)

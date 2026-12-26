@@ -1410,7 +1410,7 @@ impl Actor {
             self.liquid = (*liquid, *liquid_clothes);
         }
         if (*sweat, *wetness) != self.wet {
-            self.chara.set_wet(*sweat, *wetness);
+            self.chara.set_wet(*sweat, *wetness, self.id.0);
             self.wet = (*sweat, *wetness);
         }
 
@@ -1450,6 +1450,7 @@ impl Actor {
                 };
                 self.playing = kept.playing;
                 self.animation_problem = kept.problem;
+                self.take_up_props(pose, &object.name, log);
             }
             // Stiletto's flags go by the animation.
             let named = pose.as_ref().filter(|_| self.playing.is_some());
@@ -1468,6 +1469,7 @@ impl Actor {
             if let Some((key, clip)) = wanted.into_iter().find(|(k, _)| !known(k)) {
                 let read = self.read_clip(key, clip, game, &object.name, log);
                 self.stash.push(read);
+                self.take_up_props(clip, &object.name, log);
             }
         }
 
@@ -1487,6 +1489,9 @@ impl Actor {
             let p = self.playing.as_ref()?;
             Some((p.phase(at.card, at.seconds), p.pass()))
         });
+        let state = pose.map(|p| p.state.as_str());
+        let phase = point.map_or(0.0, |(phase, _)| phase);
+        self.chara.props.show(&mut self.chara.scene, state, phase);
         let baked = baked_at(track, on_card, time, point);
         // The keys of the card that shows, on its own clock, under the
         // scene's.
@@ -1800,6 +1805,22 @@ impl Actor {
                 }
             }
         }
+    }
+
+    /// Loads what an animation of AiComi's has the character hold.
+    fn take_up_props(&mut self, clip: &crate::scene::ClipRef, name: &str, log: &mut Log) {
+        if !clip.bundle.starts_with(rk_chara::aicomi::animations::PREFIX) {
+            return;
+        }
+        let chara = &mut self.chara;
+        if let Err(e) = chara
+            .props
+            .take_up(&mut chara.scene, chara.top, &clip.state, &chara.parameters)
+        {
+            log.warn(format!("{name}: {e:#}"));
+        }
+        let new = &chara.scene.nodes[self.rest.len()..];
+        self.rest.extend(new.iter().map(|n| n.local));
     }
 
     /// The clip read for a card, when it is: the one that shows or one

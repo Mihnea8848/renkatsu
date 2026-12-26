@@ -63,7 +63,7 @@ const SPOTS: [Hung; 21] = [
     hung("k_f_shoulder*_", 1, ("cf_j_shoulder_*", "cf_d_shoulder02_*/cf_s_shoulder02_*", [-0.094, 0.0, 0.0], THICK), ("cf_j_shoulder_*", "cf_s_shoulder01_*", [0.0; 3], ONE)),
     hung("k_f_armup*_", 1, ("cf_j_arm00_*", "cf_d_arm02_*/cf_s_arm02_*", [-0.1192, 0.0, -0.0002], THICK), ("cf_j_arm00_*", "cf_d_arm00_*/cf_d_arm02_*/cf_s_arm02_*", [-0.1, 0.0, 0.002], ONE)),
     hung("k_f_armlow*_", 1, ("cf_j_forearm01_*", "cf_s_forearm01_*", [0.0, 0.0, -0.0004], THICK), ("cf_j_forearm01_*", "cf_d_forearm00_*/cf_d_forearm01_*/cf_s_forearm01_*", [0.0; 3], ONE)),
-    soft(hung("k_f_hand*_", 1, ("cf_j_hand_*", "cf_s_hand_*", [0.0; 3], [1.05; 3]), ("cf_j_hand_*", "cf_s_hand_sub_*/cf_s_hand_*", [0.0; 3], [1.1; 3]))),
+    soft(hung("k_f_hand*_", 2, ("cf_j_hand_*", "cf_s_hand_*", [0.0; 3], [1.05; 3]), ("cf_j_hand_*", "cf_s_hand_sub_*/cf_s_hand_*", [0.0; 3], [1.1; 3]))),
     hung("k_f_legup*_", 3, ("cf_j_thigh00_*", "cf_d_thigh01_*/cf_s_thigh01_*", [0.0; 3], WIDE), ("cf_j_thigh00_*", "cf_d_thigh00_*/cf_d_thigh01_*/cf_s_thigh01_*", [0.0, -0.03, 0.0], ONE)),
     hung("k_f_legknee*_", 2, ("cf_j_leg01_*", "cf_d_kneeF_*", [0.0; 3], ONE), ("cf_j_thigh00_*", "cf_s_knee_*/cf_d_kneeF_*", [0.0, -0.4176, 0.0], ONE)),
     hung("k_f_leglow*_", 1, ("cf_j_leg01_*", "cf_s_leg01_*", [0.0; 3], WIDE), ("cf_j_leg01_*", "cf_d_leg00_*/cf_d_leg01_*/cf_s_leg01_*", [0.0, -0.0163, -0.0253], ONE)),

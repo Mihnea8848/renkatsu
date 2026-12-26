@@ -8,6 +8,7 @@
 //! play. Transforms and names are stored as CRC-32 hashes of their text.
 
 use crate::{Error, PPtr, Result, UObject, UValue};
+use std::borrow::Cow;
 
 /// CRC-32 (the zlib polynomial) of a text, as Unity hashes transform
 /// paths, state names and parameter names.
@@ -617,12 +618,33 @@ impl AnimatorController {
         Ok(layers)
     }
 
-    pub fn state(&self, name: &str) -> Option<&State> {
-        self.states.iter().find(|s| s.name == name)
+    /// A state by its name, or one step of a state's blend on its own:
+    /// `walk#2` is the blend's third clip ([`State::step`]).
+    pub fn state(&self, name: &str) -> Option<Cow<'_, State>> {
+        let named = |name: &str| self.states.iter().find(|s| s.name == name);
+        if let Some(whole) = named(name) {
+            return Some(Cow::Borrowed(whole));
+        }
+        let (whole, step) = name.rsplit_once('#')?;
+        named(whole)?.step(step.parse().ok()?).map(Cow::Owned)
     }
 }
 
 impl State {
+    /// The state with one clip of its outermost blend alone, whatever the
+    /// blend's parameter is.
+    fn step(&self, at: usize) -> Option<State> {
+        let Blend::Simple1D { children, .. } = &self.nodes.first()?.blend else {
+            return None;
+        };
+        let node = self.nodes.get(children.get(at)?.0)?;
+        matches!(node.blend, Blend::Clip(_)).then(|| State {
+            name: format!("{}#{at}", self.name),
+            nodes: vec![node.clone()],
+            ..self.clone()
+        })
+    }
+
     /// The clips the state plays and how much of each, for the given
     /// parameter values (by the CRC-32 of the parameter's name): pairs of
     /// an index into the controller's clips and a weight. The weights of a
@@ -1068,6 +1090,37 @@ mod tests {
             transitions: 0,
             loops: false,
         }
+    }
+
+    #[test]
+    fn a_step_of_a_blend_plays_alone() {
+        let clip = |n| BlendNode { blend: Blend::Clip(n) };
+        let children = vec![(1, 0.0), (2, 0.5), (3, 1.0)];
+        let walk = State {
+            name: "move".into(),
+            speed: 1.0,
+            nodes: vec![
+                BlendNode {
+                    blend: Blend::Simple1D { parameter: 9, children },
+                },
+                clip(4),
+                clip(5),
+                clip(6),
+            ],
+            transitions: 0,
+            loops: true,
+        };
+        let controller = AnimatorController {
+            name: "walks".into(),
+            states: vec![walk],
+            clips: Vec::new(),
+            parameters: Vec::new(),
+        };
+        let clips = |name: &str| controller.state(name).map(|s| s.weights(&|_| 0.0));
+        assert_eq!(clips("move"), Some(vec![(4, 1.0)]));
+        assert_eq!(clips("move#1"), Some(vec![(5, 1.0)]));
+        assert_eq!(controller.state("move#2").unwrap().clip_indices(), [6]);
+        assert!(clips("move#3").is_none() && clips("run#1").is_none());
     }
 
     #[test]

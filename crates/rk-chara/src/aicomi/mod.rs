@@ -27,6 +27,7 @@ pub mod materials;
 pub mod mods;
 pub mod outfit;
 pub mod profile;
+pub mod props;
 mod reach;
 pub mod rig;
 pub mod shape;
@@ -58,6 +59,8 @@ pub struct Install {
     pub lists: lists::Lists,
     /// The items of the mod archives, whose rows are in `lists`.
     pub mods: mods::ModItems,
+    /// What its everyday animations hold, read when first asked for.
+    props: std::sync::OnceLock<props::Props>,
 }
 
 /// The AiComi install: the one chosen (`rk_core::aicomi_dir`), else
@@ -201,6 +204,7 @@ impl Install {
             game,
             lists,
             mods,
+            props: Default::default(),
         })
     }
 
