@@ -374,9 +374,9 @@ impl ShapeSet {
 
     pub fn set(&mut self, slider: usize, value: f32) {
         for c in self.categories.iter().filter(|c| c.slider == slider) {
-            let Some(sample) = self.keys.sample(&c.source, value) else {
-                continue;
-            };
+            // Both games clear the sample first and copy it even when the
+            // source has no keys.
+            let sample = self.keys.sample(&c.source, value).unwrap_or_default();
             let dst = self.sources.entry(c.source.clone()).or_insert(REST);
             for k in 0..9 {
                 if c.used[k] {
@@ -409,37 +409,6 @@ impl ShapeSet {
                     b'*' => a * b,
                     _ => a / b,
                 }
-            }
-        }
-    }
-
-    /// Writes each source's flagged channels into the bone of the same name,
-    /// as AiComi's face does (its sources and bones share names). This
-    /// covers channels the sliders hold at one value, which no rule sees
-    /// move; rules applied after it take precedence.
-    pub fn apply_own(&self, scene: &mut Scene, names: &HashMap<String, usize>) {
-        let mut flags: HashMap<&str, [bool; 9]> = HashMap::new();
-        for c in &self.categories {
-            let f = flags.entry(c.source.as_str()).or_insert([false; 9]);
-            for (f, u) in f.iter_mut().zip(c.used) {
-                *f |= u;
-            }
-        }
-        for (source, used) in flags {
-            let (Some(&node), Some(v)) = (names.get(source), self.sources.get(source)) else {
-                continue;
-            };
-            let local = &mut scene.nodes[node].local;
-            for k in 0..3 {
-                if used[k] {
-                    local.pos[k] = v[k];
-                }
-                if used[6 + k] {
-                    local.scale[k] = v[6 + k];
-                }
-            }
-            if used[3..6].iter().any(|u| *u) {
-                local.rot = euler_deg(v[3], v[4], v[5]);
             }
         }
     }
