@@ -1191,7 +1191,8 @@ mod tests {
     /// an ambient intensity of 1.3, the others of 1.
     #[test]
     fn three_ambient_colours_make_the_engines_probe() {
-        let scenes: [([[f32; 4]; 3], [[f32; 4]; 3]); 3] = [
+        type Rows = [[f32; 4]; 3];
+        let scenes: [(Rows, Rows); 3] = [
             (
                 [
                     [0.2509804, 0.3597386, 0.5019608, 1.0],
