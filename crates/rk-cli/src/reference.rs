@@ -7,7 +7,8 @@
 
 use anyhow::{bail, Context, Result};
 use glam::{Quat, Vec3};
-use rk_card::Card;
+use rk_card::{Card, CoordinateFile};
+use rk_chara::coordinate_file::{self, Load, Parts};
 use rk_chara::BuildOptions;
 use rk_core::Config;
 use rk_render::shadow::ShadowSettings;
@@ -99,6 +100,8 @@ pub struct Case {
     pub normalized_time: Option<f32>,
     /// The scene file name of the map the capture was taken in.
     pub map: Option<String>,
+    /// The outfit file of `UserData/coordinate` put on over the outfit.
+    pub wear: Option<String>,
     /// Where the joints were with FK or IK on, in their parents' space.
     pub by_hand: Vec<(String, rk_chara::scene::Trs)>,
 }
@@ -136,6 +139,7 @@ impl Case {
         }
         case.normalized_time = v["animation"]["normalized_time"].as_f64().map(|n| n as f32);
         case.map = asked["map"].as_str().map(str::to_owned);
+        case.wear = asked["wear"].as_str().map(str::to_owned);
         let line = asked["line"].as_str().unwrap_or_default();
         if ["fk=", "ik="].iter().any(|word| line.contains(word)) {
             let bones = v["bones"].as_array().map(Vec::as_slice).unwrap_or_default();
@@ -587,11 +591,24 @@ pub fn run(
     let capture_text = std::fs::read_to_string(capture_path)?;
     let cap = Capture::parse(&capture_text)?;
     let (w, h) = (cap.width, cap.height);
-    let card = Card::load(card_path)?;
+    let mut card = Card::load(card_path)?;
     // Dress the character in the outfit the capture was taken in.
     let mut opts = opts.clone();
     if let Some(outfit) = captured_outfit(&capture_text) {
         opts.outfit = outfit;
+    }
+    if let Some(wear) = &cap.case.wear {
+        let user = capture_path.ancestors().find(|dir| dir.ends_with("UserData"));
+        let path = user
+            .context("the capture is not under UserData")?
+            .join("coordinate")
+            .join(wear);
+        let load = Load {
+            file: &CoordinateFile::load(&path).with_context(|| format!("loading {}", path.display()))?,
+            outfit: opts.outfit,
+            parts: Parts::whole(),
+        };
+        coordinate_file::apply(&mut card, &[load], &mut |_, _, _| false);
     }
     let mut chara = rk_chara::build(game, &card, &opts)?;
     let capture_value: Value = serde_json::from_str(&capture_text)?;
