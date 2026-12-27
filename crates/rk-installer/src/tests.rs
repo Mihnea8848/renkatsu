@@ -12,6 +12,7 @@ use egui_kittest::Harness;
 const ALL: Offered = Offered {
     projects: true,
     branding: true,
+    logo: true,
     interface: true,
     adult: true,
 };
@@ -120,6 +121,11 @@ fn the_custom_way_shows_what_the_studio_follows() {
     click(&mut window, "Next");
     assert_eq!(setup(&mut window).page, Page::Appearance);
     assert_eq!(window.query_by_label("Katsumi").is_some(), OFFERED.branding);
+    if OFFERED.branding {
+        click(&mut window, "Katsumi's symbol");
+        click(&mut window, "Renka");
+        assert_eq!(setup(&mut window).choices.icon, 3, "the icon goes with the mascot");
+    }
     click(&mut window, "Back");
     assert_eq!(setup(&mut window).page, Page::Options);
 }

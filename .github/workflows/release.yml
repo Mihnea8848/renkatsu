@@ -84,7 +84,7 @@ jobs:
         run: |
           mkdir -p dist payload/LICENSES
           cp target/release/renkatsu target/release/renkatsu-player target/release/rk \
-            packaging/renkatsu.png LICENSE README.md payload/
+            LICENSE README.md payload/
           cp LICENSES/* payload/LICENSES/
           if [ -d content ]; then cp -al content payload/content; fi
           tools/python/bundle.sh payload

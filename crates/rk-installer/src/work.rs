@@ -4,6 +4,7 @@
 //! The installation itself, on a thread of its own.
 
 use crate::choices::Choices;
+use crate::icon;
 use crate::install::{self, Staged};
 use crate::system::{Shortcuts, System};
 use anyhow::{Context, Result};
@@ -70,6 +71,8 @@ pub struct Plan {
     pub app: PathBuf,
     pub starter: Vec<Known>,
     pub shortcuts: Shortcuts,
+    /// Its place in the list of `icon.rs`.
+    pub icon: usize,
     /// Written to the studio's settings; `None` leaves them as they are.
     pub choices: Option<Choices>,
 }
@@ -273,6 +276,7 @@ fn run(plan: &Plan, carried: &Carried, task: &Task, next: &dyn Fn()) -> Result<V
     let place = || -> Result<()> {
         starter?;
         system.prepare(staged.folder(), &plan.app)?;
+        icon::write(staged.folder(), plan.icon)?;
         anyhow::ensure!(!task.cancelled(), "cancelled");
         system.take_over()?;
         staged.place()
@@ -375,6 +379,7 @@ mod tests {
                 menu: true,
                 desktop: false,
             },
+            icon: 0,
             choices: None,
         }
     }

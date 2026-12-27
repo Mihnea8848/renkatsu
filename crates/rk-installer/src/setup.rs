@@ -115,10 +115,10 @@ impl Setup {
             .collect();
         let mut setup = Setup::with(ctx, OFFERED, system::calm());
         setup.folder = folder.display().to_string();
+        setup.choices = Choices::load(existing.as_deref());
         setup.existing = existing;
         setup.shortcuts = shortcuts;
         setup.starter = starter;
-        setup.choices = Choices::load();
         setup.carried = Carried::of(&setup.program).unwrap_or_default();
         setup
     }
@@ -256,6 +256,7 @@ impl Setup {
             app: self.app(),
             starter: self.wanted().cloned().collect(),
             shortcuts: self.shortcuts,
+            icon: self.choices.icon,
             choices: (!self.express).then(|| self.choices.clone()),
         };
         self.outcome = None;

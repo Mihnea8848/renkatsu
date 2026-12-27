@@ -15,6 +15,7 @@
 
 mod art;
 mod choices;
+mod icon;
 mod install;
 mod look;
 mod motion;
@@ -83,6 +84,7 @@ fn attach(zip: &Path, out: &Path) -> Result<()> {
 fn silent(options: &[&str]) -> Result<()> {
     let system = system::System::user().context("the home folder is not known")?;
     let existing = system.existing();
+    let icon = choices::Choices::load(existing.as_deref()).icon;
     let mut plan = Plan {
         shortcuts: match existing {
             Some(_) => system.shortcuts(),
@@ -95,6 +97,7 @@ fn silent(options: &[&str]) -> Result<()> {
         system,
         from: std::env::current_exe()?,
         starter: Vec::new(),
+        icon,
         choices: None,
     };
     let mut options = options.iter();

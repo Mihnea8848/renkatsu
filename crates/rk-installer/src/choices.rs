@@ -4,6 +4,7 @@
 //! What is chosen on the pages and how the studio gets to know it: through
 //! its settings file.
 
+use crate::icon;
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use toml::{Table, Value};
@@ -15,6 +16,10 @@ pub const SCRIPT_COLORS: [(&str, &str); 4] = [
     ("Quiet", "quiet"),
     ("Vivid", "vivid"),
 ];
+
+/// The mascots by their names in the settings file. A random one is chosen
+/// in the studio only.
+const MASCOTS: [&str; 3] = ["katsumi", "renka", "random"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Choices {
@@ -57,13 +62,16 @@ impl Default for Choices {
 pub struct Offered {
     pub projects: bool,
     pub branding: bool,
+    /// The studio's logo is the mascot's.
+    pub logo: bool,
     pub interface: bool,
     pub adult: bool,
 }
 
 pub const OFFERED: Offered = Offered {
     projects: false,
-    branding: false,
+    branding: true,
+    logo: false,
     interface: false,
     adult: false,
 };
@@ -107,11 +115,14 @@ pub fn usual_projects() -> Option<PathBuf> {
 }
 
 impl Choices {
-    /// The defaults, or what an installed studio is set to.
-    pub fn load() -> Choices {
+    /// The defaults, or what the studio installed in `app` is set to.
+    pub fn load(app: Option<&Path>) -> Choices {
         let mut choices = Choices::default();
         if let Some(file) = settings_file() {
             choices.take(&read(&file));
+        }
+        if let Some(icon) = app.and_then(icon::chosen) {
+            choices.icon = icon;
         }
         if choices.projects.is_empty() {
             choices.projects = usual_projects().map(|p| p.display().to_string()).unwrap_or_default();
@@ -127,6 +138,10 @@ impl Choices {
         if let Some(size) = table.get("script_size").and_then(Value::as_float) {
             self.script_size = size as f32;
         }
+        if let Some(n) = name("mascot").and_then(|v| MASCOTS.iter().position(|m| *m == v)) {
+            self.mascot = n;
+            self.icon = if n < 2 { icon::of_mascot(0, n) } else { 0 };
+        }
         if let Some(folder) = name("projects_folder") {
             self.projects = folder.to_owned();
         }
@@ -135,6 +150,9 @@ impl Choices {
     fn put(&self, table: &mut Table) {
         table.insert("script_colors".into(), SCRIPT_COLORS[self.script_colors].1.into());
         table.insert("script_size".into(), f64::from(self.script_size).into());
+        if OFFERED.branding {
+            table.insert("mascot".into(), MASCOTS[self.mascot].into());
+        }
         if !OFFERED.projects {
             return;
         }
@@ -176,11 +194,14 @@ mod tests {
         choices.take(&read(&file));
         assert_eq!(choices.script_size, 11.0);
         choices.script_colors = 2;
+        choices.mascot = 1;
+        choices.icon = 2;
         choices.save_to(&file).unwrap();
 
         let table = read(&file);
         assert_eq!(table["show_news"].as_bool(), Some(false));
         assert_eq!(table["script_colors"].as_str(), Some("quiet"));
+        assert_eq!(table["mascot"].as_str(), Some("renka"));
         let mut again = Choices::default();
         again.take(&table);
         assert_eq!(again, choices);
