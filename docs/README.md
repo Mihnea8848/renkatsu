@@ -8,6 +8,7 @@
 | [The story language](coding/language.md) | Lines, choices, variables, conditions and labels |
 | [Characters and scenes](coding/scenes.md) | Actors, cameras, lights, doors and the Timeline |
 | [Times of day](times-of-day.md) | Light and sound that follow the clock |
+| [A map with places](places.md) | Where the player can go, on a picture or in rows |
 | [Pictures and movement](coding/pictures.md) | 2D pictures, moving them, shaking the screen |
 | [Music, sounds and voices](coding/sound.md) | Playing sound files, channels, a voice for each line |
 | [Python in a project](coding/python.md) | Python files, what saves keep, and going back |
@@ -16,9 +17,6 @@
 | [The game's interface](coding/interface.md) | Screens, styles, menus and the looks |
 | [Playing and testing](coding/testing.md) | Playing from any line, errors, tests without a window |
 | [Coming from Ren'Py](coding/renpy.md) | What is the same, what differs and what is missing |
-
-The [errands example](../examples/errands) is a small project that uses
-most of this.
 
 ### Reference
 

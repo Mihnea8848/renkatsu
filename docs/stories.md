@@ -45,6 +45,7 @@ run code on your computer.
   and labels
 - [Characters and scenes](coding/scenes.md): show characters, change their
   looks and poses, move the camera, and use lights, doors and the Timeline
+- [A map with places](places.md): let the player choose where to go
 - [The game's interface](coding/interface.md): the look of the text box and
   the menus, and screens of your own
 - [Python in a project](coding/python.md): code in files of its own

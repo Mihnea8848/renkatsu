@@ -1120,7 +1120,7 @@ place "Name" ... [badge "icon" if condition] [refuse character "Text" if conditi
 Makes a place of the game, and puts it on a map. Its options can be in any order.
 
 - `map`: The map it is on. It needs a label to go to.
-- `at`: The position of its middle on the screen, in pixels of 1920 by 1080. When no place of a map has one, they show in rows.
+- `at`: The position of its middle on the screen, in pixels of 1920 by 1080. Move places, over the viewport while the map shows, sets it by dragging. When no place of a map has one, they show in rows.
 - `zoom`: How large it is next to the others, with its icon and name: 1.5 is half as large again, 0.7 is smaller. Place size in Project Settings changes all of them.
 - `icon`: The name of an icon, such as "school", or a picture file. The screen element icon has their names.
 - `color`: Its colour, as "#3f78c9". Without one, each place gets another.

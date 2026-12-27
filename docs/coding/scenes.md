@@ -256,6 +256,9 @@ From Python, `renkatsu.where("hana", "Night", day=3)` asks about another time,
 `renkatsu.locate("hana", "Kitchen")` puts someone at a place until the next
 time of day. An hour is written `"13:30"` there.
 
+The place can also be one of a map that the player opens. [A map with
+places](../places.md) is the guide to those.
+
 ## Transitions
 
 `with` shows what changed with a transition, and waits until it is over:

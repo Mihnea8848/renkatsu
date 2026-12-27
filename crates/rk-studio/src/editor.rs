@@ -2418,15 +2418,20 @@ mod tests {
     }
 
     #[test]
-    fn the_example_has_no_problems() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/errands");
-        let (project, scene, _) = Project::open(&root).unwrap();
-        let mut st = State::new(project.clone(), scene);
-        st.story.open(&project, "Story/script.rks").unwrap();
+    fn a_statement_of_the_projects_own_is_no_problem() {
+        let story = "label start:\n    errand \"Post the letter\"\n    erand \"Buy a stamp\"\n";
+        let (_, mut st) = writing("own statement", story, 0);
+        let project = st.project.clone();
+        std::fs::create_dir_all(project.root.join("Scripts")).unwrap();
+        std::fs::write(
+            project.root.join("Scripts/errands.py"),
+            "import renpy\nrenpy.register_statement(\"errand\", parse=lambda l: l.require(l.string), execute=print)\n",
+        )
+        .unwrap();
         st.story.check(&project);
-        let problems: Vec<String> = st.story.problems().map(|(_, d)| d.to_string()).collect();
-        assert_eq!(problems, [""; 0]);
-        assert!(st.story.checked.holds.images.contains("letter"));
+        let lines: Vec<u32> = st.story.problems().map(|(_, d)| d.line).collect();
+        assert_eq!(lines, [3]);
+        std::fs::remove_dir_all(&project.root).unwrap();
     }
 
     #[test]

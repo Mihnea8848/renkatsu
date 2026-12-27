@@ -79,9 +79,10 @@ class Pin(object):
 
     `action` is None for one that is closed, whose `caption` does not tell
     what it is. `at` is its position on the screen, or None on a map in
-    rows, and `zoom` how large it is next to the others. `icon` is the name of an icon and `picture` a file, or both are None. So are
-    `badge` and `badge_picture`. `people` has the tags of the actors that
-    are there now."""
+    rows, and `zoom` how large it is next to the others. `icon` is the name
+    of an icon and `picture` a file, or both are None. So are `badge` and
+    `badge_picture`. `people` has the tags of the actors that are there
+    now."""
 
     def __init__(self, place, open):
         self.name = place.name
