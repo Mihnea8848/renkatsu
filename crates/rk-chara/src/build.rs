@@ -3,6 +3,7 @@
 
 //! Character assembly, following the order the game's loader uses.
 
+use crate::aicomi::rig::Limbs;
 use crate::compose::{self, ClothColor, Decal};
 use crate::eyelook::{self, EyeLook};
 use crate::foreground;
@@ -3441,6 +3442,11 @@ impl Character {
     ) -> Vec<Option<crate::ties::Spot>> {
         let was: Vec<_> = self.scene.nodes.iter().map(|n| n.local).collect();
         let held = self.held.clone();
+        let nets = (
+            self.scene.push_out.take(),
+            self.scene.cloth.take(),
+            self.scene.drape.take(),
+        );
         let (shifted, pulled, set) = (std::mem::take(&mut self.shifted), self.pulled, self.helpers_set);
         for (node, rest) in self.scene.nodes.iter_mut().zip(rest) {
             node.local = *rest;
@@ -3464,6 +3470,7 @@ impl Character {
         for (node, was) in self.scene.nodes.iter_mut().zip(was) {
             node.local = was;
         }
+        (self.scene.push_out, self.scene.cloth, self.scene.drape) = nets;
         (self.held, self.shifted, self.pulled, self.helpers_set) = (held, shifted, pulled, set);
         out
     }
@@ -3479,6 +3486,7 @@ impl Character {
         states: &crate::clothes_state::States,
     ) {
         let ik = layer.filter(|l| l.ik_on);
+        self.scene.off_the_nets();
         for (node, was) in self.shifted.drain(..) {
             self.scene.nodes[node].local = was;
         }
@@ -3507,6 +3515,7 @@ impl Character {
             }
         }
         let foreign = |m: Option<(&crate::motion::Bound, f32)>| m.is_some_and(|(m, _)| m.needs_helpers());
+        let on_clip = self.helpers.as_ref().map(|h| h.joints(&self.scene));
         // Hands on somebody go where that body is, before what is posed by
         // hand goes over them.
         self.pulled = false;
@@ -3523,14 +3532,13 @@ impl Character {
         if let (Some(rig), Some(layer)) = (self.ik_rig.as_mut(), ik) {
             rig.solve(&mut self.scene, self.top, layer);
         }
-        let follow = self.helpers.as_ref().is_some_and(|h| h.follow_edits());
-        let by_hand = follow && (!edits.is_empty() || ik.is_some());
-        // Hands on another game's body are off the clip, and so are the
-        // bones between the joints.
-        let off = self.pulled && self.held.as_ref().is_some_and(|h| h.mixed);
-        self.helpers_set = by_hand || off || foreign(motion) || from.is_some_and(|f| foreign(f.motion));
-        if let Some(helpers) = self.helpers.as_ref().filter(|_| self.helpers_set) {
-            helpers.drive(&mut self.scene);
+        // The bones between the joints go with every limb that the hands,
+        // the edits or IK took off the clip.
+        if let (Some(helpers), Some(on_clip)) = (self.helpers.as_ref(), on_clip) {
+            let foreign = foreign(motion) || from.is_some_and(|f| foreign(f.motion));
+            let moved = on_clip.moved(&helpers.joints(&self.scene));
+            self.helpers_set = foreign || moved != Limbs::NONE;
+            helpers.drive(&mut self.scene, foreign, moved);
         }
         self.wear_heels(states);
     }

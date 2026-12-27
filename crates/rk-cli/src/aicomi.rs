@@ -88,10 +88,6 @@ pub enum AicomiCmd {
         #[arg(long, num_args = 2, value_names = ["SIDEWAYS", "DOWN"], allow_negative_numbers = true)]
         eyes: Option<Vec<f32>>,
     },
-    /// The skeleton's bones as the prefabs place them, before any slider,
-    /// as JSON (name: position, euler angles, scale), for
-    /// tools/gen_aicomi_shape_rules.py.
-    Rest { card: String },
     /// Write a TextAsset of the install to a file, by bundle path relative
     /// to lib and asset name.
     Text { bundle: String, name: String, out: PathBuf },
@@ -187,32 +183,6 @@ pub fn run(cmd: AicomiCmd) -> Result<()> {
             eyes,
         } => reference(&install, &card, &capture, &out, post, eyes)?,
         AicomiCmd::Text { bundle, name, out } => std::fs::write(out, install.text(&bundle, &name)?)?,
-        AicomiCmd::Rest { card } => {
-            let c = install.card(&card)?;
-            let opts = aicomi::Options {
-                sliders: false,
-                clothes: false,
-                ..Default::default()
-            };
-            let built = aicomi::build(&install, &c, &opts)?;
-            let mut out = serde_json::Map::new();
-            let mut names: Vec<_> = built.bones.iter().collect();
-            names.sort();
-            for (name, &n) in names {
-                let l = &built.scene.nodes[n].local;
-                let (ry, rx, rz) = l.rot.to_euler(glam::EulerRot::YXZ);
-                let e = [rx.to_degrees(), ry.to_degrees(), rz.to_degrees()];
-                let v: Vec<f32> = l
-                    .pos
-                    .to_array()
-                    .into_iter()
-                    .chain(e)
-                    .chain(l.scale.to_array())
-                    .collect();
-                out.insert(name.clone(), serde_json::json!(v));
-            }
-            println!("{}", serde_json::Value::Object(out));
-        }
         AicomiCmd::Bones { card, dump } => {
             let c = install.card(&card)?;
             let built = aicomi::build(&install, &c, &Default::default())?;
@@ -372,17 +342,22 @@ pub fn dressed(
     Ok(chara)
 }
 
-/// Stands a character as the game's maker does.
-pub fn stand(install: &Install, male: bool, chara: &mut rk_chara::Character) -> Result<()> {
+/// The pose of the game's maker.
+pub fn standing(install: &Install, male: bool, chara: &rk_chara::Character) -> Result<rk_chara::motion::Motion> {
     let sex = if male { "m" } else { "f" };
-    let motion = rk_chara::motion::load(
+    rk_chara::motion::load(
         &install.game,
         &format!("custom/animation/{sex}/000.unity3d"),
         &format!("custom_pose_{sex}"),
         if male { "mannequin_pose" } else { "f_pose_00_01" },
         None,
         &chara.parameters,
-    )?;
+    )
+}
+
+/// Stands a character as the game's maker does.
+pub fn stand(install: &Install, male: bool, chara: &mut rk_chara::Character) -> Result<()> {
+    let motion = standing(install, male, chara)?;
     let bound = motion.bind(&rk_chara::motion::Skeleton::of_any(&chara.scene, chara.animator));
     chara.release_strands();
     if let Some(heels) = chara.heels.take() {

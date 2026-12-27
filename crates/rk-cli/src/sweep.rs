@@ -69,7 +69,6 @@ fn play(
     chara.settle_pose(options.settle_frames, options.frame_time, |c| {
         c.animate(&bound, phase, &clothes)
     });
-    chara.animate(&bound, phase, &clothes);
     chara.settle_strands(&clothes);
     Ok(chara)
 }

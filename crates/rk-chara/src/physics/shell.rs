@@ -20,8 +20,9 @@
 use super::{position, world};
 use crate::scene::{Part, RendererInst, Scene, Skinning};
 use glam::{Mat3, Mat4, Vec3, Vec3A};
+use rayon::prelude::*;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 /// Directions round a shell's line.
 pub const ANGLES: usize = 24;
@@ -236,7 +237,7 @@ impl WorldShell {
 
 /// Where the ray from `o` along the unit `d` meets the triangle, as the
 /// distance along it (Moeller and Trumbore), either face.
-fn ray_triangle(o: Vec3, d: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
+pub(super) fn ray_triangle(o: Vec3, d: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
     let (e1, e2) = (b - a, c - a);
     let h = d.cross(e2);
     let det = e1.dot(h);
@@ -448,30 +449,37 @@ pub(super) struct Place {
     pub turn: f32,
 }
 
+/// Of its own: rayon's shared threads are busy for seconds while a card or
+/// a map loads, and a frame would wait for them.
+static THREADS: LazyLock<Option<rayon::ThreadPool>> = LazyLock::new(|| {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let threads = rayon::ThreadPoolBuilder::new().num_threads((cores / 2).clamp(1, 3));
+    threads.thread_name(|n| format!("skin {n}")).build().ok()
+});
+
 impl Skin {
     /// The thicknesses of all shells, one after another, with the body as
     /// it is posed in `scene`.
     pub fn measure(&mut self, scene: &Scene) -> Arc<[f32]> {
         let world_of: Vec<Mat4> = self.bones.iter().map(|&(n, bind)| world(scene, n) * bind).collect();
-        let found: Vec<Option<Vec<f32>>> = self
-            .patches
-            .iter_mut()
-            .map(|p| {
-                let inv = world(scene, p.shell.node).inverse();
-                let now: Vec<Mat4> = p.bones.iter().map(|&b| inv * world_of[b]).collect();
-                p.moved(&now).then(|| {
-                    let out = p.measure(&now);
-                    p.last = now;
-                    out
-                })
-            })
-            .collect();
-        if found.iter().any(Option::is_some) {
+        let mut moved = Vec::new();
+        for p in &mut self.patches {
+            let inv = world(scene, p.shell.node).inverse();
+            let now: Vec<Mat4> = p.bones.iter().map(|&b| inv * world_of[b]).collect();
+            if p.moved(&now) {
+                p.last = now;
+                moved.push(&*p);
+            }
+        }
+        if !moved.is_empty() {
+            let measure = || moved.par_iter().map(|p| p.measure(&p.last)).collect();
+            let found: Vec<Vec<f32>> = match &*THREADS {
+                Some(threads) => threads.install(measure),
+                None => moved.iter().map(|p| p.measure(&p.last)).collect(),
+            };
             let mut radii = self.radii.to_vec();
-            for (p, new) in self.patches.iter().zip(&found) {
-                if let Some(new) = new {
-                    radii[p.first..p.first + new.len()].copy_from_slice(new);
-                }
+            for (p, new) in moved.iter().zip(&found) {
+                radii[p.first..p.first + new.len()].copy_from_slice(new);
             }
             self.radii = radii.into();
         }

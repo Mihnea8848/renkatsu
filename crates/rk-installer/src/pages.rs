@@ -5,6 +5,7 @@
 
 use crate::art::{self, Art};
 use crate::choices::SCRIPT_COLORS;
+use crate::icon as icons;
 use crate::look::*;
 use crate::motion::{Age, Way};
 use crate::setup::{open_page, Page, Setup, SIZE};
@@ -290,7 +291,8 @@ impl Setup {
     fn appearance(&mut self, ui: &mut Ui, age: Age) -> Footer {
         let (branding, interface) = (self.offered.branding, self.offered.interface);
         let mut tall = 29.0 + 2.0 * 33.0;
-        tall += if branding { 29.0 + 90.0 + 68.0 + 66.0 } else { 0.0 };
+        tall += if branding { 29.0 + 90.0 + 66.0 } else { 0.0 };
+        tall += if branding && self.offered.logo { 68.0 } else { 0.0 };
         tall += if interface { 29.0 + 3.0 * 33.0 } else { 0.0 };
         let mut list = List::new(ui, 110.0, tall, 214.0, age);
         let (art, c) = (&self.art, &mut self.choices);
@@ -312,12 +314,18 @@ impl Setup {
                     });
                 };
             let mascots = [("Katsumi", &art.tile_katsumi), ("Renka", &art.tile_renka)];
+            let before = c.mascot;
             pair(ui, 90.0, "Mascot", &mut c.mascot, mascots);
+            if c.mascot != before {
+                c.icon = icons::of_mascot(c.icon, c.mascot);
+            }
             let logos = [
                 ("Katsumi's logo", &art.tile_logo_katsumi),
                 ("Renka's logo", &art.tile_logo_renka),
             ];
-            pair(ui, 68.0, "Logo", &mut c.logo, logos);
+            if self.offered.logo {
+                pair(ui, 68.0, "Logo", &mut c.logo, logos);
+            }
             let icons = [
                 ("Katsumi's eye", &art.tile_icon_katsumi_eye),
                 ("Katsumi's symbol", &art.tile_icon_katsumi_symbol),

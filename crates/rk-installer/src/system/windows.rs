@@ -9,6 +9,7 @@
 //! ```
 
 use super::Shortcuts;
+use crate::icon;
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use windows::core::{Interface, HSTRING};
@@ -94,12 +95,7 @@ impl System {
     /// The uninstaller is this program without the files it carries.
     pub fn prepare(&self, staged: &Path, _app: &Path) -> Result<()> {
         let program = std::env::current_exe()?;
-        rk_packages::payload::program_alone(&program, &staged.join(UNINSTALL))?;
-        std::fs::write(
-            staged.join("renkatsu.ico"),
-            include_bytes!("../../../../packaging/windows/renkatsu.ico"),
-        )?;
-        Ok(())
+        rk_packages::payload::program_alone(&program, &staged.join(UNINSTALL))
     }
 
     pub fn register(&self, app: &Path, shortcuts: Shortcuts) -> Result<()> {
@@ -115,7 +111,7 @@ impl System {
         for (name, value) in [
             ("DisplayName", NAME.to_owned()),
             ("DisplayVersion", env!("CARGO_PKG_VERSION").to_owned()),
-            ("DisplayIcon", app.join("renkatsu.ico").display().to_string()),
+            ("DisplayIcon", icon::path(app)?.display().to_string()),
             ("Publisher", "Renkatsu Development Team".to_owned()),
             ("InstallLocation", app.display().to_string()),
             ("URLInfoAbout", crate::REPOSITORY.to_owned()),
@@ -163,7 +159,7 @@ fn link(file: &Path, app: &Path) -> Result<()> {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         link.SetPath(&text(&app.join("renkatsu.exe")))?;
         link.SetWorkingDirectory(&text(app))?;
-        link.SetIconLocation(&text(&app.join("renkatsu.ico")), 0)?;
+        link.SetIconLocation(&text(&icon::path(app)?), 0)?;
         link.cast::<IPersistFile>()?.Save(&text(file), true)?;
     }
     Ok(())

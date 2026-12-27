@@ -122,10 +122,10 @@ fn lossy_scale_x(scene: &Scene, node: usize) -> f32 {
     (r.transpose() * m).x_axis.x
 }
 
-fn lossy_scale_z(scene: &Scene, node: usize) -> f32 {
-    let m = Mat3::from_mat4(world(scene, node));
+/// `Transform.lossyScale.z` of the node that is at `m`.
+fn lossy_scale_z(scene: &Scene, node: usize, m: Mat4) -> f32 {
     let r = Mat3::from_quat(rotation(scene, node));
-    (r.transpose() * m).z_axis.z
+    (r.transpose() * Mat3::from_mat4(m)).z_axis.z
 }
 
 /// `Quaternion.FromToRotation`.
@@ -290,7 +290,7 @@ impl Collider {
     pub fn scaled_shape(&self, scene: &Scene, radius_scale: f32, height_scale: f32) -> Shape {
         let m = world(scene, self.node);
         let (radius, height) = (self.radius * radius_scale, self.height * height_scale);
-        let radius_world = radius * lossy_scale_z(scene, self.node).abs();
+        let radius_world = radius * lossy_scale_z(scene, self.node, m).abs();
         let half = (height - radius) * 0.5;
         if half <= 0.0 {
             let c = m.transform_point3(self.center);
@@ -317,6 +317,14 @@ impl Collider {
 }
 
 impl Shape {
+    #[cfg(test)]
+    fn bits(&self) -> ([u32; 7], bool, bool) {
+        let [a, b, c] = self.p0.to_array();
+        let [d, e, f] = self.p1.to_array();
+        let numbers = [a, b, c, d, e, f, self.radius].map(f32::to_bits);
+        (numbers, self.capsule, self.inside)
+    }
+
     /// `DynamicBoneCollider.Collide`.
     /// Whether it moved the particle.
     fn collide(&self, pos: &mut Vec3, particle_radius: f32) -> bool {
@@ -368,12 +376,54 @@ impl Shape {
     }
 }
 
-fn shapes(scene: &Scene, colliders: &[Collider], list: &[usize], need_active: bool) -> Vec<Shape> {
-    list.iter()
-        .filter_map(|&i| colliders.get(i))
-        .filter(|c| c.enabled && (!need_active || active_in_hierarchy(scene, c.node)))
-        .map(|c| c.shape(scene))
-        .collect()
+/// The colliders in the world while the bones run one after another, which
+/// mostly share them. A bone writes only the nodes of its own particles,
+/// so a collider that hangs from none of those is where it was.
+struct Placed<'a> {
+    colliders: &'a [Collider],
+    /// The nodes that any of the bones writes.
+    written: Vec<bool>,
+    shapes: Vec<Option<Shape>>,
+}
+
+impl<'a> Placed<'a> {
+    fn new<'b>(scene: &Scene, colliders: &'a [Collider], bones: impl Iterator<Item = &'b Bone>) -> Self {
+        let mut written = vec![false; scene.nodes.len()];
+        for n in bones.flat_map(Bone::particles).filter_map(|p| p.node) {
+            written[n] = true;
+        }
+        Self {
+            colliders,
+            written,
+            shapes: vec![None; colliders.len()],
+        }
+    }
+
+    fn shape(&mut self, scene: &Scene, i: usize) -> Shape {
+        let c = &self.colliders[i];
+        if let Some(shape) = self.shapes[i] {
+            #[cfg(test)]
+            assert_eq!(shape.bits(), c.shape(scene).bits());
+            return shape;
+        }
+        let shape = c.shape(scene);
+        let mut up = std::iter::successors(Some(c.node), |&n| scene.nodes[n].parent);
+        if up.all(|n| !self.written[n]) {
+            self.shapes[i] = Some(shape);
+        }
+        shape
+    }
+
+    fn all(&mut self, scene: &Scene, list: &[usize], need_active: bool) -> Vec<Shape> {
+        let mut out = Vec::with_capacity(list.len());
+        for &i in list {
+            let Some(c) = self.colliders.get(i) else { continue };
+            if c.enabled && (!need_active || active_in_hierarchy(scene, c.node)) {
+                out.push(self.shape(scene, i));
+            }
+        }
+        out
+    }
 }
 
 fn active_in_hierarchy(scene: &Scene, node: usize) -> bool {
@@ -772,7 +822,7 @@ impl DynamicBone {
 
     /// `UpdateDynamicBones`, `guests` met after the component's own
     /// colliders.
-    fn late_update(&mut self, scene: &mut Scene, colliders: &[Collider], guests: &[Shape], dt: f32) {
+    fn late_update(&mut self, scene: &mut Scene, placed: &mut Placed, guests: &[Shape], dt: f32) {
         let Some(root) = self.def.root else { return };
         if self.particles.is_empty() {
             return;
@@ -784,7 +834,7 @@ impl DynamicBone {
         let n = loops(&mut self.time, self.def.update_rate, dt, 3);
         if n > 0 {
             let mats = rest_mats(scene, &self.particles);
-            let mut shapes = shapes(scene, colliders, &self.def.colliders, false);
+            let mut shapes = placed.all(scene, &self.def.colliders, false);
             shapes.extend_from_slice(guests);
             let root_rot = rotation(scene, root);
             for _ in 0..n {
@@ -1073,7 +1123,7 @@ impl Ver01 {
         }
     }
 
-    fn late_update(&mut self, scene: &mut Scene, colliders: &[Collider], dt: f32) {
+    fn late_update(&mut self, scene: &mut Scene, placed: &mut Placed, dt: f32) {
         if self.def.root.is_none() || self.particles.is_empty() {
             return;
         }
@@ -1084,7 +1134,7 @@ impl Ver01 {
         let n = loops(&mut self.time, self.def.update_rate, dt, 3);
         let mats = rest_mats(scene, &self.particles);
         if n > 0 {
-            let shapes = shapes(scene, colliders, &self.def.colliders, false);
+            let shapes = placed.all(scene, &self.def.colliders, false);
             for _ in 0..n {
                 let gravity = (self.def.gravity + self.def.force) * self.object_scale;
                 for (i, p) in self.particles.iter_mut().enumerate() {
@@ -1518,7 +1568,7 @@ impl Ver02 {
     }
 
     /// `LateUpdate`.
-    fn late_update(&mut self, scene: &mut Scene, colliders: &[Collider], dt: f32) {
+    fn late_update(&mut self, scene: &mut Scene, placed: &mut Placed, dt: f32) {
         self.init_transforms(scene);
         let Some(root) = self.def.root else { return };
         if self.particles.is_empty() {
@@ -1531,7 +1581,7 @@ impl Ver02 {
         let n = loops(&mut self.time, self.def.update_rate, dt, self.def.heavy_loop_max);
         if n > 0 {
             let mats = rest_mats(scene, &self.particles);
-            let shapes = shapes(scene, colliders, &self.def.colliders, true);
+            let shapes = placed.all(scene, &self.def.colliders, true);
             for _ in 0..n {
                 self.update_particles1(&mats);
                 self.update_particles2(&mats, &shapes);
@@ -2168,6 +2218,7 @@ impl Physics {
 
     /// Every bone back as modelled, what switching the components off does.
     pub fn unposed(&self, scene: &mut Scene) {
+        scene.off_the_nets();
         for b in &self.bones {
             b.init_transforms(scene);
         }
@@ -2274,6 +2325,13 @@ impl Physics {
             cloth.begin(scene, &self.bones);
         }
         let mut live = vec![false; self.bones.len()];
+        let running = self
+            .bones
+            .iter()
+            .zip(&moving)
+            .filter(|(_, &moves)| moves)
+            .map(|(b, _)| b);
+        let mut placed = Placed::new(scene, &self.colliders, running);
         for (i, ((b, moves), live)) in self.bones.iter_mut().zip(moving).zip(&mut live).enumerate() {
             if !moves {
                 continue;
@@ -2281,11 +2339,11 @@ impl Physics {
             match b {
                 Bone::Dynamic(d) if d.running() => {
                     let guests = self.guests.iter().find(|(b, _)| *b == i).map_or(&[][..], |(_, g)| g);
-                    d.late_update(scene, &self.colliders, guests, dt);
+                    d.late_update(scene, &mut placed, guests, dt);
                     *live = true;
                 }
-                Bone::Ver01(d) if d.running() => d.late_update(scene, &self.colliders, dt),
-                Bone::Ver02(d) if d.running() => d.late_update(scene, &self.colliders, dt),
+                Bone::Ver01(d) if d.running() => d.late_update(scene, &mut placed, dt),
+                Bone::Ver02(d) if d.running() => d.late_update(scene, &mut placed, dt),
                 _ => {}
             }
         }
@@ -2408,9 +2466,7 @@ impl Physics {
     /// them.
     pub fn settle_cloth(&mut self, scene: &mut Scene, frames: u32, dt: f32) {
         let Some(cloth) = self.cloth.as_mut().filter(|_| self.advanced) else {
-            scene.cloth = None;
-            scene.drape = None;
-            scene.push_out = None;
+            scene.off_the_nets();
             return;
         };
         let clothes = !self.still.contains(&Belongs::Clothes);
@@ -3014,6 +3070,68 @@ mod tests {
             assert!((moved - want).abs() < 1e-6, "{moved} is not {want}");
         }
         assert!(bone.particles.iter().all(|p| !p.collided), "it counts for one step");
+    }
+
+    #[test]
+    fn bones_that_share_colliders_move_as_if_each_placed_them_anew() {
+        let made = || {
+            let mut scene = Scene::default();
+            let body = scene.add_node("body", None, at(Vec3::Y));
+            let first = chain(&mut scene, Vec3::Y, Vec3::new(0.0, -0.1, 0.02), 4);
+            let second = chain(&mut scene, Vec3::new(0.05, 1.0, 0.0), Vec3::new(0.0, -0.1, 0.0), 4);
+            let carried = scene.add_node("carried", Some(first[2]), at(Vec3::X * 0.03));
+            let collider = |node| Collider {
+                node,
+                radius: 0.08,
+                ..Default::default()
+            };
+            let chained = |root| {
+                Bone::Dynamic(DynamicBone::new(DynamicBoneDef {
+                    node: root,
+                    root: Some(root),
+                    damping: 0.1,
+                    elasticity: 0.05,
+                    stiffness: 0.1,
+                    radius: 0.02,
+                    gravity: Vec3::new(0.0, -0.002, 0.0),
+                    colliders: vec![0, 1, 2],
+                    ..Default::default()
+                }))
+            };
+            let mut physics = Physics {
+                colliders: [body, first[2], carried].map(collider).to_vec(),
+                bones: [first[0], second[0]].map(chained).to_vec(),
+                ..Default::default()
+            };
+            physics.start(&mut scene);
+            (scene, physics, [body, first[0], second[2]])
+        };
+        let (mut scene, mut physics, [body, root, met]) = made();
+        let (mut other_scene, mut other, _) = made();
+        let mut shared = 0;
+        for frame in 0..240 {
+            let sway = (frame as f32 * 0.2).sin() * 0.06;
+            for scene in [&mut scene, &mut other_scene] {
+                scene.nodes[body].local.pos.x = sway;
+                scene.nodes[root].local.pos.z = -sway;
+            }
+            let mut placed = Placed::new(&scene, &physics.colliders, physics.bones.iter());
+            for (b, o) in physics.bones.iter_mut().zip(&mut other.bones) {
+                let (Bone::Dynamic(b), Bone::Dynamic(o)) = (b, o) else {
+                    unreachable!()
+                };
+                b.late_update(&mut scene, &mut placed, &[], 1.0 / 60.0);
+                // With nothing kept from the bone before.
+                let mut own = Placed::new(&other_scene, &other.colliders, [].into_iter());
+                o.late_update(&mut other_scene, &mut own, &[], 1.0 / 60.0);
+            }
+            assert!(placed.shapes[0].is_some() && placed.shapes[1..].iter().all(Option::is_none));
+            shared += usize::from(scene.nodes[met].local.pos.x != 0.0);
+            for (a, b) in scene.nodes.iter().zip(&other_scene.nodes) {
+                assert_eq!(a.local, b.local, "frame {frame}, {}", a.name);
+            }
+        }
+        assert!(shared > 100, "the second chain was moved in {shared} frames only");
     }
 
     #[test]

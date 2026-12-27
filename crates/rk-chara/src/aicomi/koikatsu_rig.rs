@@ -189,6 +189,7 @@ pub struct Helpers {
     sides: [Side; 2],
     /// The upper spine, and the bone both breasts hang from.
     chest: (usize, (usize, Trs)),
+    pub(super) script: super::koikatsu_joints::Joints,
 }
 
 /// `x^i y^(d-i)` up to the degree, then the same times `z` up to one
@@ -242,12 +243,18 @@ impl Helpers {
                 scene.find(root, "cf_j_spine03")?,
                 rest(scene.find(root, "cf_d_bust00")?),
             ),
+            script: super::koikatsu_joints::Joints::find(scene, root)?,
         })
     }
 
     /// Every bone [`Helpers::drive`] sets, with its place at rest.
     pub fn rests(&self) -> impl Iterator<Item = &(usize, Trs)> {
         self.sides.iter().flat_map(|(_, set)| set).chain([&self.chest.1])
+    }
+
+    /// The joints each side's rules read, and the upper spine.
+    pub fn joints(&self) -> ([[usize; READ.len()]; 2], usize) {
+        ([self.sides[0].0, self.sides[1].0], self.chest.0)
     }
 
     /// Sets the bones for the pose the joints hold.

@@ -49,6 +49,8 @@ struct Globals {
     fog_own: vec4<f32>,
     // unity_MatrixV, for AiComi's shaders
     view: mat4x4<f32>,
+    // `sh` for AiComi's shaders
+    aicomi_sh: array<vec4<f32>, 7>,
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 

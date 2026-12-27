@@ -83,7 +83,7 @@
 
 use super::cloth::{Nearby, Obstacles};
 use super::lid::Lid;
-use super::net::{between, turn, Binding, Net};
+use super::net::{between, turn, Binding, Net, Passage};
 use super::shell::{Shell, Skin, ANGLES};
 use super::world;
 use crate::scene::Scene;
@@ -275,6 +275,16 @@ impl Default for Material {
         Material::of(Kind::default())
     }
 }
+
+/// How far above the ground the opening under the hips is where it starts
+/// to be closed (`under`) and where it is closed fully. Nearer the ground
+/// cloth has nowhere to go below it: it was squeezed between the two.
+const ROOM: [f32; 2] = [0.15, 0.35];
+/// How much of the way between the two it goes in a second at most.
+const ROOM_RATE: f32 = 4.0;
+/// How far in from its rim the opening is closed. Cloth in the crease over
+/// a raised leg lies at the rim, and would be pressed into the leg.
+const RIM: f32 = 0.01;
 
 const GRAVITY: f32 = 9.81;
 /// The time one substep stands for. The fastest a leg goes in the walk
@@ -726,6 +736,8 @@ pub struct Frame {
     /// along. Held back by it, a skirt crept up its wearer with every
     /// drag of a character who lay down.
     pub along: Vec3,
+    /// How much of the opening under the hips is closed, by the room below.
+    pub room: f32,
 }
 
 /// The cloth read back from the GPU: each point's place with how much
@@ -802,6 +814,54 @@ fn on_shell(s: &Shell, ends: [f32; 2], l: Vec3) -> Option<(Vec3, Vec3, f32, f32)
         radius(&s.radii, s.stations, t, off.dot(s.e2).atan2(off.dot(s.e1)))
     };
     Some((on, off / dist, dist, r))
+}
+
+/// A point beside the opening under the hips.
+struct Beside {
+    /// How far it is along the hips from the opening, below 0 outside.
+    along: f32,
+    /// The hips' length.
+    len: f32,
+    /// The way out to the rim.
+    out: Vec3,
+    /// How far inside the skin it is.
+    inside: f32,
+}
+
+/// Where `l` is by the opening under the hips, if `s` are the hips.
+fn beside(s: &Shell, l: Vec3) -> Option<Beside> {
+    if s.outside || s.caps[0] {
+        return None;
+    }
+    let axis = s.b - s.a;
+    let len = axis.length().max(1e-6);
+    let t = (l - s.a).dot(axis) / (len * len);
+    let off = l - s.a - axis * t;
+    let skin = radius(&s.radii, s.stations, t, off.dot(s.e2).atan2(off.dot(s.e1)));
+    Some(Beside {
+        along: t * len,
+        len,
+        out: off.normalize_or_zero(),
+        inside: skin - off.length(),
+    })
+}
+
+impl Beside {
+    /// How far the point is under the plane that closes the opening, if it
+    /// is within `reach` of it and nearer the opening than the skin: cloth
+    /// between raised legs went in there and the sides held it inside. The
+    /// plane is at the opening with all the `room` and at the hips' other
+    /// end with none.
+    fn under(&self, deep: f32, reach: f32, room: f32) -> Option<f32> {
+        let low = (1.0 - room) * self.len - self.along;
+        ((0.0..reach).contains(&low) && self.inside > self.along.max(0.0) + deep).then_some(low)
+    }
+
+    /// Whether the point is just past the rim. Cloth pulled over it caught
+    /// there and then went in by centimetres at once.
+    fn past(&self, reach: f32) -> bool {
+        (-reach..0.0).contains(&self.along) && self.inside > -reach
+    }
 }
 
 /// A plane a point is kept in front of during a substep.
@@ -1145,6 +1205,36 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
                 let (from, to) = (pose(0, k), pose(1, k));
                 let scale = to.x_axis.truncate().length();
                 let l = from.inverse().transform_point3(x0);
+                let reach = (p.gap + NEAR) / scale;
+                if let Some(b) = beside(s, l).filter(|_| frame.room > 0.0) {
+                    let at = to.transform_point3(l);
+                    if let Some(low) = b.under((p.allow + RIM) / scale, reach, frame.room) {
+                        let n = to.transform_vector3(s.a - s.b).normalize_or_zero();
+                        body[bodies] = Plane {
+                            n,
+                            d: to.transform_point3(s.b.lerp(s.a, frame.room)).dot(n) + p.gap
+                                - (p.gap - low * scale - LEAVE * h).max(0.0),
+                            moved: at - x0,
+                            pushed: 0.0,
+                        };
+                        bodies += 1;
+                        if bodies == BODY_PLANES {
+                            continue;
+                        }
+                    }
+                    if b.past(reach) {
+                        // In no faster than the sides push it out.
+                        let n = to.transform_vector3(b.out).normalize_or_zero();
+                        body[bodies] = Plane {
+                            n,
+                            d: at.dot(n) + b.inside.min(0.0) * scale - LEAVE * h,
+                            moved: at - x0,
+                            pushed: 0.0,
+                        };
+                        bodies += 1;
+                        continue;
+                    }
+                }
                 let Some((on, dir, dist, r)) = on_shell(s, ends[k], l) else {
                     continue;
                 };
@@ -1424,13 +1514,13 @@ pub struct Dress {
 /// The poses of a frame of `substeps` in which every slot goes from
 /// `from` to `to`.
 fn poses(from: &[Mat4], to: &[Mat4], substeps: u32) -> Vec<Mat4> {
+    let ways: Vec<Passage> = from.iter().zip(to).map(|(a, b)| Passage::new(a, b)).collect();
     let mut out = Vec::with_capacity((substeps as usize + 1) * to.len());
-    for k in 0..=substeps {
+    for k in 0..substeps {
         let f = k as f32 / substeps as f32;
-        for (a, b) in from.iter().zip(to) {
-            out.push(if k == substeps { *b } else { between(a, b, f) });
-        }
+        out.extend(ways.iter().map(|w| w.at(f)));
     }
+    out.extend(from.iter().zip(to).map(|(_, b)| *b));
     out
 }
 
@@ -1533,6 +1623,8 @@ pub struct Drape {
     lid: Option<Lid>,
     fitted: Arc<[f32]>,
     radii: Arc<[f32]>,
+    /// As `Frame::room`.
+    room: f32,
 }
 
 /// How many rows of a net of `cols` by `rows` points resting at `rest`
@@ -1622,6 +1714,7 @@ impl Clone for Drape {
             lid: self.lid.clone(),
             fitted: self.fitted.clone(),
             radii: self.fitted.clone(),
+            room: 0.0,
         }
     }
 }
@@ -1913,7 +2006,41 @@ impl Drape {
             spans,
             down: back.transform_vector3(Vec3::Y).normalize_or_zero() * -1.0,
             owed: 0.0,
+            room: 0.0,
         })
+    }
+
+    /// The middle of the opening under the hips, with the slots at `now`.
+    fn opening(&self, now: &[Mat4]) -> Option<Vec3> {
+        let mut shells = self.live.setup.shells.iter().zip(now);
+        let (s, m) = shells.find(|(s, _)| !s.outside && !s.caps[0])?;
+        Some(m.transform_point3(s.a))
+    }
+
+    /// The box the map matters in with the waists at `waists`: around the
+    /// cloth, and as far down from `opening` as `ROOM` looks.
+    fn around<'a>(&self, waists: impl Iterator<Item = &'a Mat4>, opening: Option<Vec3>) -> (Vec3, Vec3) {
+        let reach = Vec3::splat(self.reach + MAP_MARGIN);
+        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        for m in waists {
+            lo = lo.min(m.w_axis.truncate() - reach);
+            hi = hi.max(m.w_axis.truncate() + reach);
+        }
+        if let Some(at) = opening {
+            lo = lo.min(at - Vec3::Y * ROOM[1]);
+            hi = hi.max(at);
+        }
+        (lo, hi)
+    }
+
+    /// How much of `opening` is to be closed, by how far below it the
+    /// ground is.
+    fn room_below(&self, opening: Vec3, floor: Option<(Vec3, Vec3)>) -> f32 {
+        let floor = floor.map(|(at, up)| (opening - at).dot(up));
+        let map = self.nearby.surfaces.below(opening, ROOM[1]);
+        let below = floor.into_iter().chain(map).fold(ROOM[1], f32::min);
+        let t = ((below - ROOM[0]) / (ROOM[1] - ROOM[0])).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
     }
 
     /// Whether it has made a frame since it last started.
@@ -1950,6 +2077,7 @@ impl Drape {
             map: None,
             lift: 0.0,
             along: Vec3::ZERO,
+            room: 0.0,
         });
     }
 
@@ -2022,6 +2150,12 @@ impl Drape {
             self.fastest = self.fastest.max(far);
         }
         self.middles = middles;
+        let opening = self.opening(&now);
+        let (lo, hi) = self.around(now[shells..].iter(), opening);
+        self.nearby.refresh(obstacles, lo, hi);
+        let room = opening.map_or(0.0, |at| self.room_below(at, floor));
+        let most = if self.ready && !jumped { ROOM_RATE * dt } else { 1.0 };
+        self.room += (room - self.room).clamp(-most, most);
         if !self.ready || jumped {
             // The cloth begins as it rests on the waist with the body as
             // it was fitted around it, and the body is moved into its
@@ -2049,6 +2183,7 @@ impl Drape {
                     map: None,
                     lift,
                     along: Vec3::ZERO,
+                    room: self.room,
                 });
                 from = to;
             }
@@ -2096,12 +2231,7 @@ impl Drape {
                 taken = ((far(&self.was) / (TAKEN * WARM_UP_STEP)).ceil() as u32).min(WARM_UP);
             }
             let mut begin = along.map_or(Begin::Keep, Begin::Carry);
-            let reach = Vec3::splat(self.reach + MAP_MARGIN);
-            let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-            for m in now[shells..].iter().chain(&self.was[shells..]) {
-                lo = lo.min(m.w_axis.truncate() - reach);
-                hi = hi.max(m.w_axis.truncate() + reach);
-            }
+            let (lo, hi) = self.around(now[shells..].iter().chain(&self.was[shells..]), opening);
             self.nearby.refresh(obstacles, lo, hi);
             let from = Arc::as_ptr(&self.nearby.surfaces) as usize;
             if self.map.as_ref().is_none_or(|(of, _)| *of != from) {
@@ -2127,6 +2257,7 @@ impl Drape {
                     map: map.clone(),
                     lift,
                     along: Vec3::ZERO,
+                    room: self.room,
                 });
             }
             if taken > 0 {
@@ -2146,6 +2277,7 @@ impl Drape {
                 map,
                 lift,
                 along: self.moved.speed,
+                room: self.room,
             });
         }
         self.was = now;
@@ -2190,6 +2322,7 @@ pub mod sample {
             map: None,
             lift: 0.0,
             along: Vec3::ZERO,
+            room: 0.0,
         }
     }
 
@@ -2380,6 +2513,7 @@ pub mod sample {
                     map: None,
                     lift: 0.0,
                     along: Vec3::ZERO,
+                    room: 0.0,
                 }
             })
             .collect::<Vec<_>>()
@@ -2641,6 +2775,7 @@ mod tests {
             spans: Vec::new(),
             down: Vec3::NEG_Y,
             owed: 0.0,
+            room: 0.0,
             lid: None,
             skin: None,
             fitted: vec![0.03; 2 * ANGLES].into(),
@@ -2804,6 +2939,92 @@ mod tests {
         let p = state.pos[8];
         assert!((p.y - (-0.03 + setup.material.thickness)).abs() < 1e-4, "{p}");
         assert!(state.vel[8].length() < 1e-3, "{}", state.vel[8]);
+    }
+
+    #[test]
+    fn the_poses_of_a_frame_are_those_of_each_substep_alone() {
+        let mut seed = 7u32;
+        let mut any = |most: f32| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            ((seed >> 8) as f32 / (1 << 24) as f32 * 2.0 - 1.0) * most
+        };
+        // Any numbers at all: skewed, mirrored, flattened and nearly equal.
+        let mut from: Vec<Mat4> = (0..500)
+            .map(|k| {
+                let most = [1.0, 1e-6, 1e4][k % 3];
+                Mat4::from_cols_array(&std::array::from_fn(|_| any(most)))
+            })
+            .collect();
+        from.push(Mat4::ZERO);
+        from.push(Mat4::IDENTITY);
+        let mut to: Vec<Mat4> = from.iter().map(|m| *m * (1.0 + any(1e-3))).collect();
+        to[..250].reverse();
+        for substeps in [0, 1, 7, 16, MOST_SUBSTEPS] {
+            let all = poses(&from, &to, substeps);
+            assert_eq!(all.len(), (substeps as usize + 1) * to.len());
+            for (i, m) in all.iter().enumerate() {
+                let (k, slot) = ((i / to.len()) as u32, i % to.len());
+                let alone = match k == substeps {
+                    true => to[slot],
+                    false => between(&from[slot], &to[slot], k as f32 / substeps as f32),
+                };
+                assert_eq!(
+                    m.to_cols_array().map(f32::to_bits),
+                    alone.to_cols_array().map(f32::to_bits)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cloth_stays_out_of_the_opening_under_the_hips() {
+        let mut setup = one_point_by_a_limb();
+        setup.shells[0].caps = [false, false];
+        // Thrown at the open end, 2 cm before it.
+        let end = |room: f32| {
+            let mut state = State::new(setup.points.len());
+            let mut frame = still(&setup, Begin::Reset, None);
+            frame.room = room;
+            run(&setup, &mut state, &frame);
+            frame.begin = Begin::Keep;
+            for i in 8..16 {
+                state.pos[i] = Vec3::new(-0.32, 0.01, 0.0);
+                state.vel[i] = Vec3::X;
+            }
+            for _ in 0..3 {
+                run(&setup, &mut state, &frame);
+            }
+            state.pos[8].x
+        };
+        assert!(end(1.0) < -0.3, "{}", end(1.0));
+        // Without the rule the sides catch it just inside and hold it there.
+        assert!(end(0.0) > -0.3, "{}", end(0.0));
+    }
+
+    #[test]
+    fn cloth_pulled_over_the_rim_of_the_hips_goes_in_slowly() {
+        let mut setup = one_point_by_a_limb();
+        setup.shells[0].caps = [false, false];
+        // Just past the open end and at its side, thrown inward at 2 m/s.
+        let mut state = State::new(setup.points.len());
+        let mut frame = still(&setup, Begin::Reset, None);
+        run(&setup, &mut state, &frame);
+        frame.begin = Begin::Keep;
+        let rim = |state: &State| Vec3::new(0.0, state.pos[8].y, state.pos[8].z).length();
+        let mut went = |room: f32| {
+            frame.room = room;
+            for i in 8..16 {
+                state.pos[i] = Vec3::new(-0.301, 0.05, 0.0);
+                state.vel[i] = Vec3::new(0.0, -2.0, 0.0);
+            }
+            let before = rim(&state);
+            run(&setup, &mut state, &frame);
+            before - rim(&state)
+        };
+        // As far as the sides push out in a frame.
+        let most = LEAVE / 60.0 + 1e-3;
+        assert!(went(1.0) < most, "{}", went(1.0));
+        assert!(went(0.0) > 2.0 * most, "{}", went(0.0));
     }
 
     /// A limb along x through the origin, 5 cm thick, and the points of

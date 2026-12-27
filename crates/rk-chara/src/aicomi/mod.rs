@@ -18,6 +18,8 @@ pub(crate) mod face;
 mod flesh;
 mod follow;
 mod hair;
+mod joints;
+mod koikatsu_joints;
 mod koikatsu_rig;
 pub mod lights;
 mod limits;
