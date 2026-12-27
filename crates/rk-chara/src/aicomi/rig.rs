@@ -1089,6 +1089,74 @@ mod tests {
 
     /// Pairs across the games: whichever game a clip is from, a limb bent on
     /// top of it is shaped by the character's own game.
+    /// How far the skirt lies before the skin in front, in metres, at its
+    /// closest: over cells of 10 by 25 mm that both have a vertex in.
+    fn before_the_skin(chara: &crate::build::Character) -> f32 {
+        let waist = chara.scene.find(chara.animator, "cf_j_waist01").unwrap();
+        let to_waist = chara.scene.world_of(waist).inverse();
+        let mut front = [[0.0f32; 24 * 10]; 2];
+        for d in chara.scene.pose() {
+            let which = match d.renderer.name.as_str() {
+                n if n.starts_with("o_body") => 0,
+                n if n.starts_with("o_bot") => 1,
+                _ => continue,
+            };
+            for p in d.posed().positions {
+                let p = to_waist.transform_point3(p.into());
+                let (across, down) = ((p.x + 0.12) / 0.01, (-p.y - 0.04) / 0.025);
+                if (0.0..24.0).contains(&across) && (0.0..10.0).contains(&down) {
+                    let cell = &mut front[which][down as usize * 24 + across as usize];
+                    *cell = cell.max(p.z);
+                }
+            }
+        }
+        let both = front[0]
+            .iter()
+            .zip(&front[1])
+            .filter(|(skin, skirt)| **skin > 0.0 && **skirt > 0.0);
+        let gaps: Vec<f32> = both.map(|(skin, skirt)| skirt - skin).collect();
+        assert!(gaps.len() > 40, "{}", gaps.len());
+        gaps.into_iter().fold(f32::MAX, f32::min)
+    }
+
+    #[test]
+    fn a_skirt_goes_with_a_pose_no_physics_follows() {
+        let (Ok(install), Ok(game)) = (crate::aicomi::shared(), rk_vfs::Game::open_user(&[])) else {
+            eprintln!("skipped: needs both games");
+            return;
+        };
+        let card = |dir: &str| rk_card::Card::load(std::path::Path::new(dir).join("UserData/chara/female/Simple.png"));
+        let Some(Ok(simple)) = std::env::var("RENKATSU_GAME_DIR").ok().map(|dir| card(&dir)) else {
+            eprintln!("skipped: no card");
+            return;
+        };
+        let female = install.card("ill_Default_Female").unwrap();
+        let on = [crate::clothes_state::ON; crate::clothes_state::KINDS];
+        for mut chara in [
+            crate::aicomi::build(&install, &female, &Default::default()).unwrap(),
+            crate::build(&game, &simple, &Default::default()).unwrap(),
+        ] {
+            assert!(chara.scene.cloth.is_some() && before_the_skin(&chara) > 0.0);
+            let motion = crate::motion::load(
+                &install.game,
+                "custom/animation/f/000.unity3d",
+                "custom_pose_f",
+                "f_pose_00_01",
+                None,
+                &chara.parameters,
+            )
+            .unwrap();
+            let bound = motion.bind(&Skeleton::of_any(&chara.scene, chara.animator));
+            chara.pose_frame(Some((&bound, 0.0)), &[], None, &on);
+            assert!(before_the_skin(&chara) > 0.0);
+            // The next step of the physics has it back on its net.
+            chara.begin_physics();
+            chara.pose_frame(Some((&bound, 0.0)), &[], None, &on);
+            chara.end_physics(&on, crate::physics::FRAME_TIME);
+            assert!(chara.scene.cloth.is_some());
+        }
+    }
+
     #[test]
     fn a_bent_limb_keeps_to_its_own_game_under_any_clip() {
         let (Ok(install), Ok(game)) = (crate::aicomi::shared(), rk_vfs::Game::open_user(&[])) else {

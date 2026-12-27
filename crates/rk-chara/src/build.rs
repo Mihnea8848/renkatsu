@@ -3442,6 +3442,11 @@ impl Character {
     ) -> Vec<Option<crate::ties::Spot>> {
         let was: Vec<_> = self.scene.nodes.iter().map(|n| n.local).collect();
         let held = self.held.clone();
+        let nets = (
+            self.scene.push_out.take(),
+            self.scene.cloth.take(),
+            self.scene.drape.take(),
+        );
         let (shifted, pulled, set) = (std::mem::take(&mut self.shifted), self.pulled, self.helpers_set);
         for (node, rest) in self.scene.nodes.iter_mut().zip(rest) {
             node.local = *rest;
@@ -3465,6 +3470,7 @@ impl Character {
         for (node, was) in self.scene.nodes.iter_mut().zip(was) {
             node.local = was;
         }
+        (self.scene.push_out, self.scene.cloth, self.scene.drape) = nets;
         (self.held, self.shifted, self.pulled, self.helpers_set) = (held, shifted, pulled, set);
         out
     }
@@ -3480,6 +3486,7 @@ impl Character {
         states: &crate::clothes_state::States,
     ) {
         let ik = layer.filter(|l| l.ik_on);
+        self.scene.off_the_nets();
         for (node, was) in self.shifted.drain(..) {
             self.scene.nodes[node].local = was;
         }
