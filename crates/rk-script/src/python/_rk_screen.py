@@ -768,10 +768,14 @@ class Builder(object):
         return look.put({"kind": kind}, self.focus)
 
     def make_icon(self, name, args, words, block, scope):
-        look = self.look("icon", words, (PLACE, TEXT))
-        file = next((f for f in (locate(d + "%s.png" % args[0]) for d in ("icons/", "")) if f), None)
-        kind = {"is": "image", "file": file} if file else {"is": "icon", "name": str(args[0])}
-        return look.put({"kind": kind}, self.focus)
+        look = self.look("icon", dict(words), (PLACE, TEXT))
+        file = locate("icons/%s.png" % args[0])
+        if file is None:
+            return look.put({"kind": {"is": "icon", "name": str(args[0])}}, self.focus)
+        # The project's own picture of it.
+        size = look.get(self.focus[0], "size")
+        look = self.look("icon", dict(words, xysize=(size, size)), (PLACE,))
+        return look.put({"kind": {"is": "image", "file": file, "fit": "contain"}}, self.focus)
 
     def box(self, kind, name, words, block, scope):
         look = self.look(name, words, (PLACE, WINDOW))

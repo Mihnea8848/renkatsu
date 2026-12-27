@@ -238,6 +238,9 @@ def _interacted(data, keep_rollback=False, hard=True):
     rolling forward."""
     log = _context().log
     log.did_interaction = True
+    # Closing a map goes back to the one before only straight from it.
+    if _context().store.__dict__.get("_place_back") is not None:
+        _context().store._place_back = None
     log.checkpoint(data, keep_rollback=keep_rollback, hard=hard)
 
 
@@ -883,7 +886,7 @@ def _set_scripts(scripts):
     _context().scripts = scripts
 
 
-def _setup(root, look, developer, tall, text_speed, volumes, name, version, fullscreen):
+def _setup(root, look, place_size, developer, tall, text_speed, volumes, name, version, fullscreen):
     """What the host tells the story before its scripts run."""
 
     context = _context()
@@ -894,6 +897,7 @@ def _setup(root, look, developer, tall, text_speed, volumes, name, version, full
     gui.project_accent_color = accent or "#f08d00"
     gui.project_mark_look = marks or "round sticker"
     gui.project_place_look = places or "banner"
+    gui.project_place_zoom = place_size / 100
     context.store.config.developer = developer
     context.store.config.name = context.store.config.window_title = name
     context.store.config.version = version

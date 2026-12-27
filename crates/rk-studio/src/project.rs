@@ -170,6 +170,8 @@ pub struct GameSettings {
     pub marks: String,
     /// How places on a map look (`rk_script::gui::PLACES`).
     pub places: String,
+    /// How large they are, in percent.
+    pub place_size: u32,
     /// Seconds from one time of day to the next, where the story does not
     /// say.
     pub daytime_fade: f32,
@@ -189,6 +191,7 @@ impl Default for GameSettings {
             accent: rk_script::gui::ACCENT.to_owned(),
             marks: rk_script::gui::MARKS[0].to_owned(),
             places: rk_script::gui::PLACES[0].to_owned(),
+            place_size: 100,
             daytime_fade: 1.5,
         }
     }

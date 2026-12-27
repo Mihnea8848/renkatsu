@@ -25,6 +25,7 @@ class Place(object):
         self.name = _name(f["name"], "place")
         self.map = f.get("map")
         self.at = _position(f["at"]) if "at" in f else None
+        self.zoom = _zoom(f.get("zoom", 1.0))
         self.icon = f.get("icon")
         self.color = Color(f.get("color") or COLORS[number % len(COLORS)])
         self.badge = f.get("badge")
@@ -58,20 +59,22 @@ class Pin(object):
     """A place on a map that is open. The `place_map` screen gets these.
 
     `action` is None for one that is closed, whose `caption` does not tell
-    what it is. `at` is its position on the screen, if it has one. `icon`
-    and `badge` are names of icons or picture files, or None. `picture` is
-    the icon as a file, where there is one. `people` has the tags of the
-    actors that are there now."""
+    what it is. `at` is its position on the screen, if it has one, and `zoom`
+    how large it is next to the others. `icon` is the name of an icon and `picture` a file, or both are None. So are
+    `badge` and `badge_picture`. `people` has the tags of the actors that
+    are there now."""
 
     def __init__(self, place, open):
         self.name = place.name
         self.open = open
         self.caption = _text(place.name if open else place.locked or "?????")
         self.at = place.at
-        self.icon = place.icon
-        self.picture = place.icon if place.icon is not None and _rk_screen.loadable(place.icon) else None
+        self.zoom = place.zoom
+        self.icon, self.picture = _icon(place.icon)
         self.color = place.color
-        self.badge = place.badge.get("icon", "quest") if place.badge is not None and _holds(place.badge) else None
+        badge = place.badge
+        shown = badge is not None and _holds(badge)
+        self.badge, self.badge_picture = _icon(badge.get("icon", "quest") if shown else None)
         self.here = here() == place.name
         self.people = _rk_clock.who(place.name) if open else []
         self.action = None
@@ -94,6 +97,23 @@ def _position(value):
     if not isinstance(value, tuple) or len(value) != 2 or not all(isinstance(n, (int, float)) for n in value):
         raise ValueError("The position of a place is (x, y), not %r." % (value,))
     return value
+
+
+def _zoom(value):
+    if not isinstance(value, (int, float)) or not value > 0:
+        raise ValueError("The zoom of a place is a number above 0, such as 1.5, not %r." % (value,))
+    return value
+
+
+def _icon(name):
+    """An icon by its name, or a file: one of the two is None."""
+
+    if name is None or "." not in name:
+        return name, None
+    if _rk_screen.loadable(name):
+        return None, name
+    _rk_screen.warn("There is no picture %s." % name)
+    return None, None
 
 
 def _text(text):
@@ -187,11 +207,16 @@ def _pick(name, close):
 
 def go(name, close=True):
     """Lets the player pick a place and goes to its label. Closing the map
-    goes back to the place the player is at, or on in the story if the
-    script did not tell. Returns True if a place refused, and the map is to
-    be shown again."""
+    goes back to the map that led straight to it, or to the place the
+    player is at, or on in the story if the script did not tell. Returns
+    True if a place refused, and the map is to be shown again."""
 
+    store = renpy._context().store
+    back = store.__dict__.get("_place_back")
     place = _pick(name, close)
+    if place is None and back is not None:
+        statement, store._place, store._place_back = back
+        renpy.jump(statement)
     if place is None:
         place = _places().places.get(here())
         if place is None or place.label is None:
@@ -199,7 +224,9 @@ def go(name, close=True):
     elif place.refusal and _holds(place.refusal):
         who = place.refusal.get("who")
         renpy.say(who and who(), place.refusal["line"])
+        store._place_back = back
         return True
+    store._place_back = (renpy._context().log.current.current, here(), back)
     place_here(place.name)
     renpy.jump(place.label)
 

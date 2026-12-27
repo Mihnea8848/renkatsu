@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use common::trusted;
 use rk_script::lint::ProjectNames;
-use rk_script::{replaced, Event, Interaction, Key, Names, Registry, Reply, Script, Story, StoryOptions};
+use rk_script::ui::{Kind, Node};
+use rk_script::{replaced, Event, Interaction, Key, Names, Registry, Reply, Script, Story, StoryOptions, Ui};
 
 const TOWN: &str = r#"define n = Character(None)
 default found = False
@@ -127,6 +128,44 @@ fn a_closed_map_goes_back_to_where_the_player_is() {
     assert_eq!(
         lines[2..],
         ["School, School.", "School / Lake / Close", "School, School."]
+    );
+}
+
+#[test]
+fn a_map_behind_a_map_closes_back_to_it() {
+    let text = r#"define n = Character(None)
+map "world"
+map "town"
+map "mall"
+place "Town" map "world" jump town
+place "Mall" map "town" jump mall
+place "Bank" map "town" jump bank refuse n "Closed." if True
+place "Shop" map "mall" jump shop
+label start:
+    map open "world"
+    "Stayed, [renkatsu.here()]."
+    return
+label town:
+    map open "town"
+label mall:
+    map open "mall"
+label bank:
+    pass
+label shop:
+    "Shop."
+    map open "mall"
+"#;
+    let (world, town, mall) = ("Town / Close", "Mall / Bank / Close", "Shop / Close");
+    let pick = Reply::Choose;
+    let closing = [pick(0), pick(0), pick(1), pick(1), NEXT, pick(2), pick(1)];
+    assert_eq!(
+        played(text, &closing),
+        [world, town, mall, town, "Closed.", town, world, "Stayed, None."]
+    );
+    // After a line the player is at the place, and goes back there.
+    assert_eq!(
+        played(text, &[pick(0), pick(0), pick(0), NEXT, pick(1)]),
+        [world, town, mall, "Shop.", mall, "Shop."]
     );
 }
 
@@ -325,11 +364,12 @@ fn problem(line: &str) -> String {
 fn mistakes_are_told() {
     assert_eq!(
         problem("place \"A\" mapp \"town\"\n"),
-        "'mapp' is not one of the choices here: map, at, icon, color, badge, locked, hidden, refuse, jump, if. Did you mean 'map'?"
+        "'mapp' is not one of the choices here: map, at, zoom, icon, color, badge, locked, hidden, refuse, jump, if. Did you mean 'map'?"
     );
     assert_eq!(problem("place \"A\" jump a jump b\n"), "'jump' is given twice.");
     assert!(problem("place \"A\" map \"town\"\n").contains("leads to a label"));
     assert!(problem("place \"A\" at (1, 2)\n").contains("'at' is for a place on a map"));
+    assert!(problem("place \"A\" map \"b\" zoom 2 jump a\n").contains("Give it one with 'at (x, y)'"));
     assert!(problem("place \"A\" hidden night\n").contains("if"));
     assert!(problem("place \"A\" map \"b\" jump a refuse e if late\n").contains("The line in quotes"));
     assert!(problem("place \"A\" jump a if time = 3\n").contains("=="));
@@ -338,6 +378,8 @@ fn mistakes_are_told() {
     assert!(fails("place \"A\"\nplace \"A\"").contains("'A' is given twice"));
     assert!(fails("place \"A\" map \"town\" jump start").contains("There is no map 'town'"));
     assert!(fails("map \"town\"\nplace \"A\" map \"town\" at 3 jump start").contains("(x, y)"));
+    let none = "map \"town\"\nplace \"A\" map \"town\" at (1, 2) zoom 0 jump start";
+    assert!(fails(none).contains("a number above 0"));
 }
 
 #[test]
@@ -416,20 +458,121 @@ label town:
 }
 
 /// What a town shows as its map opens, in one look.
-fn shown(text: &str, look: &str, developer: bool) -> rk_script::Ui {
-    let options = StoryOptions {
-        places: Some(look.into()),
-        accent: Some("#112233".into()),
-        developer,
-        ..StoryOptions::default()
-    };
+fn shown(text: &str, look: &str, developer: bool) -> Ui {
+    opened(
+        text,
+        StoryOptions {
+            places: Some(look.into()),
+            accent: Some("#112233".into()),
+            developer,
+            ..StoryOptions::default()
+        },
+    )
+}
+
+fn opened(text: &str, options: StoryOptions) -> Ui {
     let story = Story::start(script(text), &trusted(), options);
     let ui = match story.next_event() {
         Some(Event::Interact { ui, .. }) => ui,
-        other => panic!("{look}: {other:?}"),
+        other => panic!("{other:?}"),
     };
     story.reply(Reply::Stop);
     *ui
+}
+
+#[test]
+fn the_icons_are_in_the_reference() {
+    let text = include_str!("../src/reference.txt");
+    let line = text.lines().find(|l| l.contains("The icons for places are"));
+    let line = line.unwrap().replace(['.', ','], " ");
+    for name in rk_script::icons::icons() {
+        assert!(line.split(' ').any(|word| word == name), "{name}");
+    }
+}
+
+/// The icons and pictures a screen shows, in their order.
+fn icons(ui: &Ui) -> Vec<&str> {
+    fn walk<'a>(node: &'a Node, out: &mut Vec<&'a str>) {
+        match &node.kind {
+            Kind::Icon { name } => out.push(name),
+            Kind::Image { file, .. } => out.push(file),
+            _ => {}
+        }
+        node.children.iter().for_each(|child| walk(child, out));
+    }
+    let mut out = Vec::new();
+    let map = ui.screens.iter().find(|s| s.name == "place_map").unwrap();
+    map.children.iter().for_each(|node| walk(node, &mut out));
+    out
+}
+
+#[test]
+fn a_place_shows_its_icon_or_the_project_s_own() {
+    let dir = std::env::temp_dir().join(format!("renkatsu-icons-{}", std::process::id()));
+    let images = dir.join("Story/images");
+    std::fs::create_dir_all(images.join("icons")).unwrap();
+    // The first is a background that only has the name of an icon.
+    for name in ["park.png", "icons/gym.png", "lamp.png"] {
+        std::fs::write(images.join(name), []).unwrap();
+    }
+    let text = r#"map "town"
+place "Park" map "town" icon "park" badge jump open
+place "Gym" map "town" icon "gym" badge "love" jump open
+place "Shop" map "town" icon "lost.png" badge "lamp.png" jump open
+label start:
+    jump open
+label open:
+    map open "town"
+"#;
+    let options = StoryOptions {
+        root: Some(dir.clone()),
+        developer: true,
+        ..StoryOptions::default()
+    };
+    let ui = opened(text, options);
+    std::fs::remove_dir_all(&dir).unwrap();
+    let own = "Story/images/icons/gym.png";
+    assert_eq!(
+        icons(&ui),
+        [
+            "park",
+            "quest",
+            own,
+            "love",
+            "image-broken-fill",
+            "Story/images/lamp.png",
+            "x"
+        ]
+    );
+}
+
+#[test]
+fn places_have_a_size_together_and_each_its_own() {
+    fn walk(node: &Node, out: &mut Vec<f32>) {
+        out.extend(node.style.zoom);
+        node.children.iter().for_each(|n| walk(n, out));
+    }
+    let town = r#"map "town"
+place "School" map "town" at (520, 230) jump school
+place "Castle" map "town" at (1200, 500) zoom 1.5 jump school if False
+label start:
+    map open "town"
+label school:
+    pass
+"#;
+    let sizes = |place_size| {
+        let options = StoryOptions {
+            place_size,
+            ..StoryOptions::default()
+        };
+        let mut out = Vec::new();
+        let ui = opened(town, options);
+        let map = ui.screens.iter().find(|s| s.name == "place_map").unwrap();
+        map.children.iter().for_each(|n| walk(n, &mut out));
+        out
+    };
+    assert_eq!(sizes(None), [1.0, 1.5]);
+    assert_eq!(sizes(Some(80)), [0.8, 1.2]);
 }
 
 #[test]
@@ -447,9 +590,10 @@ label school:
         let ui = shown(on_map, look, true);
         let texts = ui.texts();
         assert!(texts.contains(&"Map not provided"), "{look}");
-        for text in ["School", "?????", "!"] {
+        for text in ["School", "?????"] {
             assert_eq!(texts.iter().filter(|t| **t == text).count(), 1, "{look} {text}");
         }
+        assert!(icons(&ui).contains(&"quest"), "{look}");
         assert!(
             !shown(on_map, look, false).texts().contains(&"Map not provided"),
             "{look}"
@@ -457,6 +601,6 @@ label school:
         let lost = on_map.replace("map \"town\"\n", "map \"town\" \"town.png\"\n");
         let told = "There is no town.png in the folder Story/images";
         assert!(shown(&lost, look, true).texts().contains(&told), "{look}");
-        assert_eq!(shown(&rows, look, true).texts(), ["School", "!", "?????"], "{look}");
+        assert_eq!(shown(&rows, look, true).texts(), ["School", "?????"], "{look}");
     }
 }

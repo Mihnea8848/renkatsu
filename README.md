@@ -482,6 +482,12 @@ the KK_SkinEffects plugin and are under GPL-3.0 as well.
 The interface font, Open Sans, is under the SIL Open Font License 1.1, in
 [LICENSES/OFL-1.1.txt](LICENSES/OFL-1.1.txt).
 
+The icons for places and events in games are by Delapouite, Lorc and Caro
+Asercion from [game-icons.net](https://game-icons.net), made into a font.
+They are under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/): a
+game that shows them has to name their makers, for which
+`renkatsu.credits` has the text.
+
 The Renkatsu repository holds no game files, apart from four small
 headers needed to decode the game's sounds. Renkatsu's downloads carry
 the vanilla character content of Koikatsu and AiComi, built into each

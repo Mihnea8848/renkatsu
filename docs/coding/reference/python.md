@@ -1881,6 +1881,19 @@ The 3D scene from Python: each function does what the statement of the same name
 $ renkatsu.actor("rin").pose("Sit", blend=0.3)
 ```
 
+### `renkatsu.credits`
+
+```text
+renkatsu.credits
+```
+
+The text that names who made the icons for places and events. A game that shows them has to show it somewhere, such as in its credits.
+
+```renpy
+label end:
+    "[renkatsu.credits]"
+```
+
 ### `renkatsu.clock`
 
 ```text

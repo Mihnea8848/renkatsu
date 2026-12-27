@@ -908,6 +908,8 @@ screen place_map(name, picture, items, close):
                 style "place_round"
                 ## One with no position waits at the foot of the screen.
                 pos (i.at or ((lost.index(i) + 0.5) / len(lost), 0.88))
+                zoom gui.place_zoom * i.zoom
+                hover_zoom 1.1 * gui.place_zoom * i.zoom
                 action i.action
                 use expression look pass (i=i, tile=False)
     else:
@@ -952,18 +954,20 @@ screen place_no_picture(name, picture):
 init python:
     from math import ceil
 
+    ## The size of a round place, before it is zoomed.
+    place_size = 160
+
     def place_radius(tile, inset):
         square = 8 if gui.place_look == "outline" else gui.place_tile_radius
-        return max(0, (square if tile else gui.place_size // 2) - inset)
+        return max(0, (square if tile else place_size // 2) - inset)
 
     def place_area(tile, inset):
-        width, height = gui.place_tile_size if tile else (gui.place_size, gui.place_size)
+        width, height = gui.place_tile_size if tile else (place_size, place_size)
         return (inset, inset, width - 2 * inset, height - 2 * inset)
 
 style place_round is default:
     anchor (0.5, 0.5)
-    xysize (gui.place_size, gui.place_size)
-    hover_zoom 1.1
+    xysize (place_size, place_size)
 
 style place_tile is default:
     xysize gui.place_tile_size
@@ -1001,6 +1005,9 @@ screen place_picture(i, tile, inset, lift=0):
             icon "lock-fill" size (74 if tile else 58) color "#d9d7dc" align (0.5, 0.5) yoffset -lift
         elif i.picture:
             background Transform(i.picture, fit="cover")
+        elif i.icon:
+            background i.color
+            icon i.icon size (110 if tile else 84) color "#ffffff" align (0.5, 0.5) yoffset -lift
         elif config.developer:
             background "#ffffff"
             icon "image-broken-fill" size (78 if tile else 60) color "#e58a00" align (0.5, 0.5) yoffset -lift
@@ -1010,21 +1017,28 @@ screen place_picture(i, tile, inset, lift=0):
 
 ## What stands at a place's corners: who is there, an event, and the player.
 screen place_marks(i, tile):
+    $ marked = i.badge or i.badge_picture
+    $ beside = 0 if tile else 68 if i.people else 24
+    ## At the top of the screen there is no room above a place.
+    $ high = i.at and i.at[1] < 144 * gui.place_zoom * i.zoom
     for n, who in enumerate(i.people[:3]):
         $ face = renkatsu.portrait(who)
         frame:
             style "place_face"
-            xoffset ((-18 if tile else 6) - n * 40 - (44 if i.badge else 0))
+            xoffset ((-62 if marked else -18) if tile else 6) - n * 40
             background (face or i.color)
             if not face:
                 icon "user-fill" size 34 color "#ffffff" align (0.5, 0.5)
     if i.badge:
-        text "!" style "place_event" xoffset (-22 if tile else 6)
+        icon i.badge style "place_event" xoffset beside
+    elif i.badge_picture:
+        add Transform(i.badge_picture, fit="contain", xysize=(64, 64)) xalign 1.0 yoffset -36 xoffset beside
     if i.here:
         icon "map-pin-fill":
             style "place_here"
-            xalign (0.0 if tile else 0.5)
-            xoffset (22 if tile else 0)
+            xalign (0.0 if tile or high else 0.5)
+            xoffset (22 if tile else -58 if high else 0)
+            yoffset (10 if high else -64)
 
 style place_face is default:
     xysize (62, 62)
@@ -1036,18 +1050,16 @@ style place_face is default:
     shadow (0, 2, "#00000066", 6)
 
 style place_event is default:
-    size 78
-    bold True
+    size 62
     color "#ffcf33"
-    outlines [(6, gui.place_dark_color, 0, 0)]
+    outlines [(5, gui.place_dark_color, 0, 0)]
     xalign 1.0
-    yoffset -56
+    yoffset -36
 
 style place_here is default:
     size 68
     color gui.accent_color
     outlines [(4, "#ffffff", 0, 0)]
-    yoffset -64
 
 ## The ring or the edge of a place, `inset` from its own.
 screen place_ring(tile, inset, color, hover, shadow=None):
@@ -1090,7 +1102,7 @@ screen place_sticker(i, tile):
             style "empty"
             xysize (34, 34)
             xalign 0.5
-            ypos (gui.place_size - 18)
+            ypos (place_size - 18)
             background Plate(color, tail=(0.5, 34, 24))
             hover_background Plate(gui.accent_color, tail=(0.5, 34, 24))
     use place_ring(tile, (0 if tile else 2), color, gui.accent_color, (0, 5, "#00000050", 12))
@@ -1112,7 +1124,7 @@ screen place_sticker(i, tile):
             style "place_name"
             size 33
             yalign 0.0
-            ypos (gui.place_size + 8)
+            ypos (place_size + 8)
             outlines [(5, color, 0, 0)]
             hover_outlines [(5, gui.accent_color, 0, 0)]
     use place_marks(i, tile)

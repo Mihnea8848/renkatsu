@@ -463,7 +463,7 @@ Parts for dragging, for areas under the pointer, and for things that open beside
 icon "name"
 ```
 
-One of the built-in symbols. With -fill after its name it is filled, as "heart-fill".
+One of the built-in symbols. With -fill after its name it is filled, as "heart-fill". The icons for places are home, school, shop, park, forest, mountains, beach, pool, gym, library, cafe, food, bed, bath, infirmary, church, train, bus, city, shrine. The others from the same set are quest, ask, done, talk, love, present, round-star, fight, sleep, wait, map, bag, quests, smartphone, diary, money, people, photos, keys, padlock. A game that shows those names their makers, as renkatsu.credits does. A picture in Story/images/icons takes the place of the icon with its name.
 
 - `size`: In pixels.
 - `color`: As "#ffffff".

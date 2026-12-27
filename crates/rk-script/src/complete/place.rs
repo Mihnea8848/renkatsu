@@ -4,8 +4,9 @@
 //! What fits in a `place` line.
 
 use super::{find, Collect, Kind, Offered};
+use crate::icons::icons;
 use crate::index::Gives;
-use crate::place::{ICONS, OPTIONS};
+use crate::place::OPTIONS;
 
 impl Collect<'_> {
     /// The names in quotes that may come after an option.
@@ -14,7 +15,7 @@ impl Collect<'_> {
         match option {
             "map" => self.quoted(&project.maps, Offered::Map, open),
             "icon" | "badge" => {
-                let icons = ICONS.iter().map(|i| (*i).to_owned()).collect();
+                let icons = icons().map(str::to_owned).collect();
                 self.quoted(&icons, Offered::Icon, open);
                 if let Some(files) = &project.pictures {
                     self.quoted(files, Offered::Picture, open);
@@ -30,7 +31,7 @@ impl Collect<'_> {
         let before = words.last().copied().unwrap_or_default();
         self.place_names(before, None);
         match before {
-            "" | "at" | "locked" => return false,
+            "" | "at" | "zoom" | "locked" => return false,
             "map" | "icon" => return true,
             "jump" => {
                 self.labels("");

@@ -160,8 +160,9 @@ define gui.choice_bottom = 760 if gui.boxed else 564
 
 ## Maps #######################################################################
 
-## A place on a map's picture, and one in rows where no place has a position.
-define gui.place_size = 160
+## How large the places on a map's picture are. Without a position, places are
+## tiles in rows.
+define gui.place_zoom = gui.project_place_zoom
 define gui.place_tile_size = (420, 226)
 define gui.place_tile_radius = 8 if gui.boxed else 22
 define gui.place_columns = 3

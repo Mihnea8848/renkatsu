@@ -1113,7 +1113,7 @@ map "town" "town.png"
 ## `place`
 
 ```text
-place "Name" [map "Map"] [at (x, y)] [icon "icon"] [color "#rrggbb"] [jump label] [if condition]
+place "Name" [map "Map"] [at (x, y)] [zoom number] [icon "icon"] [color "#rrggbb"] [jump label] [if condition]
 place "Name" ... [badge "icon" if condition] [refuse character "Text" if condition] [hidden if condition] [locked "Text"]
 ```
 
@@ -1121,7 +1121,8 @@ Makes a place of the game, and puts it on a map. Its options can be in any order
 
 - `map`: The map it is on. It needs a label to go to.
 - `at`: The position of its middle on the screen, in pixels of 1920 by 1080. When no place of a map has one, they show in rows.
-- `icon`: The name of an icon, such as "school", or a picture file.
+- `zoom`: How large it is next to the others, with its icon and name: 1.5 is half as large again, 0.7 is smaller. Place size in Project Settings changes all of them.
+- `icon`: The name of an icon, such as "school", or a picture file. The screen element icon has their names.
 - `color`: Its colour, as "#3f78c9". Without one, each place gets another.
 - `jump`: The label the story goes to when the player picks the place.
 - `if`: The place is open while this is true. Until then it has a padlock and no name. Right after badge, refuse or hidden, it is only for that.
@@ -1169,7 +1170,7 @@ label kitchen:
 map open "Map" [noclose]
 ```
 
-Shows a map and waits until the player picks a place, then goes to its label. Closing the map goes back to the label of the place the player is at. If the story never told where that is, it goes on with the next line.
+Shows a map and waits until the player picks a place, then goes to its label. Closing the map goes back to the label of the place the player is at. A map that a place leads straight to closes back to the map before it. If the story never told where that is, it goes on with the next line.
 
 - `noclose`: The player has to pick a place.
 

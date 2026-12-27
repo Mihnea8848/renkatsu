@@ -22,6 +22,7 @@ pub mod complete;
 pub mod gui;
 pub mod help;
 pub mod highlight;
+pub mod icons;
 pub mod ids;
 pub mod index;
 pub mod lexer;

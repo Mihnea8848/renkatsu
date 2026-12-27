@@ -1327,12 +1327,16 @@ impl Studio {
 fn fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
-    let filled = egui::FontData::from_static(egui_phosphor::Variant::Fill.font_bytes());
-    fonts.font_data.insert(theme::ICONS_FILLED.into(), filled.into());
-    fonts.families.insert(
-        egui::FontFamily::Name(theme::ICONS_FILLED.into()),
-        vec![theme::ICONS_FILLED.into()],
-    );
+    for (name, bytes) in [
+        (theme::ICONS_FILLED, egui_phosphor::Variant::Fill.font_bytes()),
+        (theme::ICONS_GAME, include_bytes!("../assets/fonts/game-icons.ttf")),
+    ] {
+        let data = egui::FontData::from_static(bytes);
+        fonts.font_data.insert(name.into(), data.into());
+        fonts
+            .families
+            .insert(egui::FontFamily::Name(name.into()), vec![name.into()]);
+    }
     let fallback = fonts
         .families
         .get(&egui::FontFamily::Proportional)

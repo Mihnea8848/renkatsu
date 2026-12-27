@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 use crate::ast::{Ast, NodeKind, UserStatement, Value};
 use crate::help;
+use crate::icons::icons;
 use crate::lexer::{Lexer, PyExpr};
 use crate::lint::{expr, inside, is_picture_file, literal, missing_of, Media, Missing};
 use crate::parser::{self, PResult};
@@ -22,51 +23,7 @@ pub(crate) const DECLARATIONS: [(&str, ParseFn); 2] = [("map", parse_map), ("pla
 pub(crate) const MOVES: [(&str, ParseFn); 2] = [("place here", parse_here), ("map open", parse_open)];
 
 pub(crate) const OPTIONS: &[&str] = &[
-    "map", "at", "icon", "color", "badge", "locked", "hidden", "refuse", "jump", "if",
-];
-
-/// The pictures that come with Renkatsu, for `icon` and `badge`.
-pub(crate) const ICONS: &[&str] = &[
-    "home",
-    "school",
-    "shop",
-    "park",
-    "forest",
-    "mountains",
-    "beach",
-    "pool",
-    "gym",
-    "library",
-    "cafe",
-    "food",
-    "bed",
-    "bath",
-    "infirmary",
-    "church",
-    "train",
-    "bus",
-    "city",
-    "shrine",
-    "quest",
-    "ask",
-    "done",
-    "talk",
-    "love",
-    "gift",
-    "star",
-    "fight",
-    "sleep",
-    "wait",
-    "map",
-    "bag",
-    "quests",
-    "phone",
-    "diary",
-    "money",
-    "people",
-    "photos",
-    "key",
-    "lock",
+    "map", "at", "zoom", "icon", "color", "badge", "locked", "hidden", "refuse", "jump", "if",
 ];
 
 /// `map "town" "town.png"`.
@@ -124,6 +81,9 @@ fn parse_place(l: &mut Lexer<'_>) -> PResult<Value> {
     }
     if let Some(alone) = ["at", "color", "locked"].iter().find(|o| has(o) && !has("map")) {
         return Err(l.error_before(format!("'{alone}' is for a place on a map. Name the map with 'map'.")));
+    }
+    if has("zoom") && !has("at") {
+        return Err(l.error_before("'zoom' is for a place with a position. Give it one with 'at (x, y)'.".to_owned()));
     }
     Ok(dict(fields))
 }
@@ -321,8 +281,8 @@ fn check_icon(e: &PyExpr, media: &Media<'_>) -> Option<Missing> {
     if is_picture_file(name) {
         return media.check_file(e);
     }
-    let icons: Vec<String> = ICONS.iter().map(|i| (*i).to_owned()).collect();
-    (!ICONS.contains(&name)).then(|| Missing {
+    let icons: Vec<String> = icons().map(str::to_owned).collect();
+    (!icons.iter().any(|i| i == name)).then(|| Missing {
         span: inside(e),
         ..Missing::new(format!("There is no icon named '{name}'."), name, &icons)
     })

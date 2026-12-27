@@ -15,6 +15,8 @@ pub const SEMIBOLD: &str = "semibold";
 pub const ICONS: &str = "phosphor";
 /// That of its filled icons, which only games show.
 pub const ICONS_FILLED: &str = "phosphor-fill";
+/// That of the icons for places and events, `rk_script::icons`.
+pub const ICONS_GAME: &str = "game-icons";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Theme {

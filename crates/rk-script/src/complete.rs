@@ -1262,7 +1262,12 @@ fn statement_is_whole(statement: &str, words: &[&str], world: &World<'_>) -> boo
     if world.registry.own_named(statement).is_some() {
         return true;
     }
-    if statement == "place" && matches!(before, "map" | "icon" | "locked" | "refuse" | "hidden" | "jump" | "if") {
+    if statement == "place"
+        && matches!(
+            before,
+            "map" | "zoom" | "icon" | "locked" | "refuse" | "hidden" | "jump" | "if"
+        )
+    {
         return false;
     }
     let least = match statement {

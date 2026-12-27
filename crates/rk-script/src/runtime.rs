@@ -328,6 +328,8 @@ pub struct StoryOptions {
     pub marks: Option<String>,
     /// How places on a map look, one of [`crate::gui::PLACES`].
     pub places: Option<String>,
+    /// How large they are, in percent.
+    pub place_size: Option<u32>,
     /// The game plays for its developer, in Renkatsu (`config.developer`):
     /// what is missing is told on the screen too.
     pub developer: bool,
@@ -967,6 +969,7 @@ pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
             },
         )?,
     )?;
+    module.add("credits", crate::icons::CREDITS)?;
     module.add(
         "has_label",
         PyCFunction::new_closure(
@@ -1275,6 +1278,7 @@ impl Runner {
             .collect();
         let root = options.root.as_ref().map(|p| p.to_string_lossy().into_owned());
         let look = [&options.theme, &options.accent, &options.marks, &options.places].map(Clone::clone);
+        let place_size = options.place_size.unwrap_or(100);
         let developer = options.developer;
         let touch = options.small_touch;
         let (speed, volumes) = (options.text_speed, options.volumes);
@@ -1292,7 +1296,10 @@ impl Runner {
             .and_then(|()| self.renpy_call_with("_set_scripts", |py| PyTuple::new(py, [scripts])))
             .and_then(|()| {
                 self.renpy_call_with("_setup", |py| {
-                    (root, look, developer, touch, speed, volumes, name, version, fullscreen).into_pyobject(py)
+                    (
+                        root, look, place_size, developer, touch, speed, volumes, name, version, fullscreen,
+                    )
+                        .into_pyobject(py)
                 })
             })
             .and_then(|()| self.builtin())
@@ -1916,9 +1923,14 @@ impl Runner {
         })
     }
 
+    /// A label, or a statement by its id. One that an update changed gives
+    /// the label it was under.
     fn lookup(&self, label: &str, at: NodeId) -> Result<NodeId, PyError> {
+        let id = StmtId::new(label);
         self.script
             .label(label)
+            .or_else(|| self.script.node(&id))
+            .or_else(|| self.script.label(id.label()?))
             .ok_or_else(|| failure_at(&self.script, at, format!("could not find label '{label}'.")))
     }
 

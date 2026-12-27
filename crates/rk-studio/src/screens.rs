@@ -1225,7 +1225,8 @@ impl<'a> Layout<'a, '_> {
         let clicks = node.button.as_ref().is_some_and(|b| b.action.is_some());
         let place = (self.serial, self.next);
         if !clicks || self.hover {
-            return self.look(node, space);
+            let zoom = node.style.zoom.unwrap_or(1.0);
+            return self.zoomed(zoom, |s| s.look(node, space));
         }
         // A button, in both its looks while it changes from one to the
         // other.
@@ -1239,13 +1240,20 @@ impl<'a> Layout<'a, '_> {
         let t = self.ctx.animate_bool_with_time(id, on, FADE);
         let zoom = |style: Option<&Style>| style.and_then(|s| s.zoom).unwrap_or(1.0);
         let zoom = egui::lerp(zoom(Some(&node.style))..=zoom(node.hover.as_deref()), t);
-        if zoom == 1.0 {
-            return self.changing(node, space, place, (on, t));
-        }
+        self.zoomed(zoom, |s| s.changing(node, space, place, (on, t)))
+    }
+
+    /// Lays something out larger or smaller, about its middle. It takes the
+    /// room it would without.
+    fn zoomed(&mut self, zoom: f32, lay: impl FnOnce(&mut Self) -> Laid<'a>) -> Laid<'a> {
         let scale = self.scale;
         self.scale = scale * zoom;
-        let laid = self.changing(node, space, place, (on, t));
+        let laid = lay(self);
         self.scale = scale;
+        if zoom == 1.0 {
+            return laid;
+        }
+        let place = laid.place;
         let (style, size) = (laid.style, laid.size);
         let grown = Laid {
             style,
@@ -1841,11 +1849,12 @@ impl<'a> Layout<'a, '_> {
     }
 
     fn icon(&mut self, name: &str, style: &Style, least: Vec2) -> (Vec2, What<'a>) {
-        let (name, filled) = match name.strip_suffix("-fill") {
-            Some(name) => (name, true),
-            None => (name, false),
+        let found = match (rk_script::icons::letter(name), name.strip_suffix("-fill")) {
+            (Some(letter), _) => Some((letter.to_string(), crate::theme::ICONS_GAME)),
+            (_, Some(name)) => symbol(name).map(|s| (s.to_owned(), crate::theme::ICONS_FILLED)),
+            _ => symbol(name).map(|s| (s.to_owned(), crate::theme::ICONS)),
         };
-        let Some(glyph) = symbol(name) else {
+        let Some((glyph, family)) = found else {
             let warning = format!("There is no icon named {name}.");
             if self.kept.fonts.insert(warning.clone()) {
                 self.kept.warnings.push(warning);
@@ -1854,11 +1863,8 @@ impl<'a> Layout<'a, '_> {
         };
         let size = style.size.unwrap_or(22.0);
         let color = shade(style.color.unwrap_or([255; 4]));
-        let mut font = self.k.icons(size * self.scale.y);
-        if filled {
-            font.family = FontFamily::Name(crate::theme::ICONS_FILLED.into());
-        }
-        let galley = self.ctx.fonts_mut(|f| f.layout_no_wrap(glyph.to_owned(), font, color));
+        let font = FontId::new(size * self.scale.y, FontFamily::Name(family.into()));
+        let galley = self.ctx.fonts_mut(|f| f.layout_no_wrap(glyph, font, color));
         // The picture in the middle of its square.
         let square = Vec2::splat(size).max(least);
         let block = Block {
@@ -2607,6 +2613,32 @@ mod tests {
             game.frame(vec![]);
         }
         assert_eq!(game.click(200.0, 90.0), Some(Answer::Act(1, None)));
+    }
+
+    #[test]
+    fn a_button_that_does_nothing_has_its_size_too() {
+        let mut button = block(200, 100, None);
+        button.style.zoom = Some(0.5);
+        button.children = vec![block(10, 10, None)];
+        let mut game = Game::new(vec![button]);
+        // The room it takes, itself, and what is in it.
+        let rects = game.rects();
+        assert_eq!(rects[0], rect(0.0, 0.0, 200.0, 100.0));
+        assert_eq!(rects[1], rect(50.0, 25.0, 100.0, 50.0));
+    }
+
+    #[test]
+    fn every_icon_has_its_picture() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        ctx.begin_pass(egui::RawInput::default());
+        let font = FontId::new(20.0, FontFamily::Name(crate::theme::ICONS_GAME.into()));
+        for name in rk_script::icons::icons() {
+            assert!(symbol(name).is_none(), "{name} is an icon of the interface too");
+            let letter = rk_script::icons::letter(name).unwrap();
+            assert!(ctx.fonts_mut(|f| f.has_glyph(&font, letter)), "{name}");
+        }
+        ctx.end_pass().textures_delta.clear();
     }
 
     #[test]

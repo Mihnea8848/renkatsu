@@ -53,6 +53,7 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
             "Renkatsu is not made by ILLUSION.",
             "Built with egui, wgpu and egui_dock.",
             "Icons: Phosphor. Font: Open Sans.",
+            "Game icons: Delapouite, Lorc and Caro Asercion, game-icons.net, CC BY 3.0.",
         ] {
             line(ui, text);
         }
