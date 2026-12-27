@@ -1087,8 +1087,6 @@ mod tests {
         }
     }
 
-    /// Pairs across the games: whichever game a clip is from, a limb bent on
-    /// top of it is shaped by the character's own game.
     /// How far the skirt lies before the skin in front, in metres, at its
     /// closest: over cells of 10 by 25 mm that both have a vertex in.
     fn before_the_skin(chara: &crate::build::Character) -> f32 {
@@ -1157,6 +1155,8 @@ mod tests {
         }
     }
 
+    /// Pairs across the games: whichever game a clip is from, a limb bent on
+    /// top of it is shaped by the character's own game.
     #[test]
     fn a_bent_limb_keeps_to_its_own_game_under_any_clip() {
         let (Ok(install), Ok(game)) = (crate::aicomi::shared(), rk_vfs::Game::open_user(&[])) else {
