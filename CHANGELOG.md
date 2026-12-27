@@ -126,6 +126,10 @@ Skin effects such as blush, tears and drool now show on AiComi characters too, e
 
 An expression preset gives the same look on every character, whichever game its card came from. A pattern a head does not have becomes the closest one it has. Presets saved from now on remember their patterns by name.
 
+### Knees, elbows and wrists keep their shape
+
+Limbs posed by hand or held by IK bend as in their own game: the small bones between the joints follow, so knees and elbows stay full and wrists do not pinch. Koikatsu characters use CharaStudio's joint correction and AiComi characters the game's own, also when both share a scene or an animation.
+
 ### Posing hair by hand
 
 The strands of any hairstyle can be posed with FK, AiComi's and those of mods included. When a character's head turns while the scene stands still, the hair now swings after it and comes to rest.
