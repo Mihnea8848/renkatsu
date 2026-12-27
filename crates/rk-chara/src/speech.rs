@@ -1,11 +1,13 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! Mouth shapes from the sound of a voice, as AiComi has them by uLipSync
-//! (hecomi, MIT licence): the last 64 ms of a voice are compared with
-//! patterns of its vowels, and the mouth goes to the shape of the closest.
+//! Mouth shapes from the sound of a voice, as AiComi has them by uLipSync:
+//! the last 64 ms of a voice are compared with patterns of its vowels, and
+//! the mouth goes to the shape of the closest.
 //!
-//! The steps are `uLipSync.LipSyncJob.Execute` and `uLipSyncBlendShape`.
+//! Ported from `uLipSync.LipSyncJob.Execute` and `uLipSyncBlendShape` of
+//! uLipSync (<https://github.com/hecomi/uLipSync>), Copyright (c) 2021
+//! hecomi, MIT License: `LICENSES/MIT-uLipSync.txt`.
 
 use rk_unityfs::{UObject, UValue};
 use std::f32::consts::{PI, TAU};

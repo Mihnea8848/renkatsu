@@ -479,6 +479,9 @@ is in [LICENSES/GPL-3.0-or-later.txt](LICENSES/GPL-3.0-or-later.txt).
 The skin effect pictures in `crates/rk-chara/data/skin_effects` come from
 the KK_SkinEffects plugin and are under GPL-3.0 as well.
 
+`crates/rk-chara/src/speech.rs` is ported from uLipSync by hecomi, whose
+MIT License is in [LICENSES/MIT-uLipSync.txt](LICENSES/MIT-uLipSync.txt).
+
 The interface font, Open Sans, is under the SIL Open Font License 1.1, in
 [LICENSES/OFL-1.1.txt](LICENSES/OFL-1.1.txt).
 
