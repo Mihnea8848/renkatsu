@@ -1279,7 +1279,7 @@ impl Studio {
             screenshot: cli.screenshot.clone(),
             game_run: match &cli.game_shots {
                 Some(dir) => {
-                    let clicks = cli.click.iter().map(|c| (c.at, c.right)).collect();
+                    let clicks = cli.click.iter().map(game::Hand::of).collect();
                     let begin = match &cli.game_line {
                         Some((file, line)) => game::Begin::Line {
                             file: file.clone(),

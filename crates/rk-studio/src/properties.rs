@@ -4295,7 +4295,7 @@ pub(crate) fn section_end(ui: &mut Ui, k: &Look) {
 /// A small name over a few rows of a long section that belong together,
 /// with a line to the section's right end. Not while a search shows the
 /// rows alone.
-fn sub(ui: &mut Ui, k: &Look, name: &str) {
+pub(crate) fn sub(ui: &mut Ui, k: &Look, name: &str) {
     if searched(ui).is_empty() {
         sub_shown(ui, k, name);
     }

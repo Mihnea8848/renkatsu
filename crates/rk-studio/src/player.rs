@@ -267,7 +267,7 @@ fn window(cli: Cli) -> Result<()> {
         studio: cli.studio,
         shots: cli
             .game_shots
-            .map(|dir| (dir, cli.click.iter().map(|c| (c.at, c.right)).collect())),
+            .map(|dir| (dir, cli.click.iter().map(crate::game::Hand::of).collect())),
     })
 }
 

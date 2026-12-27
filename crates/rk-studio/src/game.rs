@@ -8,6 +8,8 @@
 //! was being edited, with its history, is put aside at the start and comes
 //! back as it was when the game stops.
 
+mod places;
+
 use std::collections::{BTreeSet, HashSet};
 
 use eframe::wgpu;
@@ -32,6 +34,7 @@ use crate::timeline::time::{play_shape, Press};
 use crate::transitions::{Drawn, Frame, Transitions};
 use crate::widgets::{self, bar_divider, flat_button, glyph, hair_v, icon_button};
 use crate::Look;
+use places::MovePlaces;
 
 /// What was being edited, put aside while the game plays.
 struct Kept {
@@ -124,6 +127,7 @@ pub struct Game {
     menu: bool,
     /// What was said to be wrong already.
     told: BTreeSet<String>,
+    places: MovePlaces,
 }
 
 /// The 2D pictures as the story told them last.
@@ -460,6 +464,7 @@ impl Game {
         let story = RemoteStory::start(command).map_err(|e| e.to_string())?;
         self.replace(|game| &mut game.loading, None);
         self.replace(|game| &mut game.story, story);
+        self.places.anew();
         self.waiting.iter_mut().for_each(|w| w.answered = true);
         self.pictures.clear();
         self.menu_next = true;
@@ -489,6 +494,7 @@ impl Game {
                 Message::Event(Event::Interact { .. }) => {
                     let story = self.loading.take()?;
                     self.replace(|game| &mut game.story, story);
+                    self.places.anew();
                     self.sound.settle(&mut st.audio);
                     self.waiting = None;
                     self.transitions.clear();
@@ -897,6 +903,7 @@ fn show_story(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, from
         building: true,
         menu: false,
         told: BTreeSet::new(),
+        places: MovePlaces::default(),
     });
 }
 
@@ -1116,6 +1123,7 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                     heard,
                     answered: false,
                 });
+                game.places.shows(&mut game.screens);
             }
             Message::Event(Event::Saved(saved)) if game.leaves => match saved {
                 Ok(save) => {
@@ -1177,22 +1185,26 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
     st.game = Some(game);
 }
 
+fn pressed(ctx: &egui::Context, st: &State, action: Action) -> bool {
+    let chords = st.keys.chords(action);
+    ctx.input_mut(|i| chords.iter().any(|c| i.consume_key(c.modifiers(), c.key)))
+}
+
 /// The keys while the game plays: all are the game's but the one that
 /// stops it, and those of a script that is written meanwhile.
 pub fn keys(ctx: &egui::Context, st: &mut State) {
-    let pressed = |action| {
-        let chords = st.keys.chords(action).to_vec();
-        ctx.input_mut(|i| chords.iter().any(|c| i.consume_key(c.modifiers(), c.key)))
-    };
-    if pressed(Action::StopGame) {
+    if pressed(ctx, st, Action::StopGame) {
         return stop(st, false);
+    }
+    if !ctx.text_edit_focused() && places::keys(ctx, st) {
+        return;
     }
     if st.focus != crate::panels::Panel::Story || !ctx.text_edit_focused() {
         return;
     }
-    if pressed(Action::Save) {
+    if pressed(ctx, st, Action::Save) {
         st.run(Command::SaveScript);
-    } else if pressed(Action::PlayGameLine) {
+    } else if pressed(ctx, st, Action::PlayGameLine) {
         if let Some(begin) = st.story.begin_here() {
             stop(st, false);
             start(st, begin);
@@ -1412,6 +1424,9 @@ fn header(ui: &mut Ui, k: &Look, st: &mut State, bar: Rect) {
             }
         });
     });
+    if let Some(game) = &mut st.game {
+        places::button(&mut right, k, game);
+    }
     let name = match st.game.as_ref().map(|g| g.view.shown()) {
         Some(rel) if !rel.is_empty() => crate::project::Project::scene_name(rel).to_owned(),
         _ => String::new(),
@@ -1599,6 +1614,8 @@ fn play(ui: &mut Ui, k: &Look, st: &mut State, game: &mut Game, area: &egui::Res
         let over = area.contains_pointer().then(|| ui.input(|i| i.pointer.latest_pos()));
         sight.find(&things, over.flatten())
     };
+    let map = waiting.ui.map;
+    let hears = if map && game.places.on { Hears::No } else { hears };
     let answer = game.screens.show(ui, k, &waiting.ui, ui.max_rect(), area, hears);
     let painted = &mut game.screens.painted;
     if let Some(live) = st.live.as_ref().filter(|_| game.transitions.active()) {
@@ -1635,6 +1652,10 @@ fn play(ui: &mut Ui, k: &Look, st: &mut State, game: &mut Game, area: &egui::Res
     {
         st.log.warn(warning);
     }
+    if map {
+        places::show(ui, k, st, game, area);
+    }
+    let Some(waiting) = &game.waiting else { return };
     match (answer, &waiting.interaction) {
         (Some(Answer::Act(action, value)), _) => game.answer(Reply::Act { action, value }),
         // These wait for a button.
@@ -1660,19 +1681,40 @@ pub struct Run {
     frames: u32,
     /// The input to give next, the last first, one a frame.
     next: Vec<egui::Event>,
-    /// Clicks to make in place of the answers, one after each picture.
-    /// The pointer only rests at one marked so.
-    clicks: Vec<(Pos2, bool)>,
+    /// What to do in place of the answers, one after each picture.
+    clicks: Vec<(Pos2, Hand)>,
     asked: bool,
     count: u32,
     over: bool,
+}
+
+/// What a scripted player's pointer does at a point: `--click X,Y` clicks,
+/// `rX,Y` only goes there, `cX,Y` presses, and `dX,Y` goes there and lets go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hand {
+    Click,
+    Rest,
+    Press,
+    LetGo,
+}
+
+impl Hand {
+    pub(crate) fn of(click: &crate::Click) -> (Pos2, Hand) {
+        let hand = match click {
+            c if c.right => Hand::Rest,
+            c if c.ctrl => Hand::Press,
+            c if c.double => Hand::LetGo,
+            _ => Hand::Click,
+        };
+        (click.at, hand)
+    }
 }
 
 /// Frames a changed picture gets to settle before it is taken.
 const SETTLE: u32 = 30;
 
 impl Run {
-    pub fn new(dir: std::path::PathBuf, begin: Begin, mut clicks: Vec<(Pos2, bool)>) -> std::io::Result<Run> {
+    pub fn new(dir: std::path::PathBuf, begin: Begin, mut clicks: Vec<(Pos2, Hand)>) -> std::io::Result<Run> {
         clicks.reverse();
         std::fs::create_dir_all(&dir)?;
         Ok(Run {
@@ -1689,7 +1731,7 @@ impl Run {
     }
 
     /// For a game that was started.
-    pub fn playing(dir: std::path::PathBuf, clicks: Vec<(Pos2, bool)>) -> std::io::Result<Run> {
+    pub fn playing(dir: std::path::PathBuf, clicks: Vec<(Pos2, Hand)>) -> std::io::Result<Run> {
         let mut run = Run::new(dir, Begin::Start, clicks)?;
         run.started = true;
         Ok(run)
@@ -1736,20 +1778,22 @@ impl Run {
                 return true;
             }
             let modifiers = Default::default();
-            if let Some((pos, rests)) = self.clicks.pop() {
-                if rests {
-                    // The first place a pointer is at is no move to egui.
-                    let beside = pos + egui::Vec2::splat(1.0);
-                    self.next = [pos, beside].map(egui::Event::PointerMoved).to_vec();
-                    return false;
-                }
+            if let Some((pos, hand)) = self.clicks.pop() {
                 let button = |pressed| egui::Event::PointerButton {
                     pos,
                     button: egui::PointerButton::Primary,
                     pressed,
                     modifiers,
                 };
-                self.next = vec![button(false), button(true), egui::Event::PointerMoved(pos)];
+                let there = egui::Event::PointerMoved(pos);
+                // The first place a pointer is at is no move to egui.
+                let beside = egui::Event::PointerMoved(pos + egui::Vec2::splat(1.0));
+                self.next = match hand {
+                    Hand::Click => vec![button(false), button(true), there],
+                    Hand::Rest => vec![there, beside],
+                    Hand::Press => vec![button(true), there],
+                    Hand::LetGo => vec![button(false), there],
+                };
                 return false;
             }
             // The last first.

@@ -5,6 +5,8 @@
 
 Where the player is stands in the store, so that rollback and saves have it."""
 
+import json
+
 import renpy
 import _rk_clock
 import _rk_screen
@@ -43,6 +45,10 @@ class Places(object):
         self.places = {}
         # The picture of each map, or None.
         self.maps = {}
+        # What the open map shows, as (Pin, Place), or None.
+        self.shown = None
+        # The developer moves the places.
+        self.moving = False
 
     def place(self, name):
         if name not in self.places:
@@ -55,12 +61,25 @@ class Places(object):
         return self.maps[name]
 
 
+class At(tuple):
+    """The position of a place. What a screen puts there can be moved in
+    Renkatsu."""
+
+    def __new__(cls, at, place):
+        self = super().__new__(cls, at)
+        self.place = place
+        return self
+
+    def __reduce__(self):
+        return At, (tuple(self), self.place)
+
+
 class Pin(object):
     """A place on a map that is open. The `place_map` screen gets these.
 
     `action` is None for one that is closed, whose `caption` does not tell
-    what it is. `at` is its position on the screen, if it has one, and `zoom`
-    how large it is next to the others. `icon` is the name of an icon and `picture` a file, or both are None. So are
+    what it is. `at` is its position on the screen, or None on a map in
+    rows, and `zoom` how large it is next to the others. `icon` is the name of an icon and `picture` a file, or both are None. So are
     `badge` and `badge_picture`. `people` has the tags of the actors that
     are there now."""
 
@@ -68,7 +87,7 @@ class Pin(object):
         self.name = place.name
         self.open = open
         self.caption = _text(place.name if open else place.locked or "?????")
-        self.at = place.at
+        self.at = None
         self.zoom = place.zoom
         self.icon, self.picture = _icon(place.icon)
         self.color = place.color
@@ -179,6 +198,35 @@ def place_here(name):
     renpy._context().store._place = None if name is None else _places().place(name).name
 
 
+def _lay():
+    """Gives what the open map shows its positions. Where only some have
+    one, the others wait at the foot of the screen."""
+
+    places = _places()
+    lost = [pin for pin, place in places.shown if place.at is None]
+    placed = places.moving or len(lost) < len(places.shown)
+    config = renpy._context().store.config
+    for pin, place in places.shown:
+        at = place.at
+        if at is None and placed:
+            part = (lost.index(pin) + 0.5) / len(lost)
+            at = (round(config.screen_width * part), round(config.screen_height * 0.88))
+        pin.at = None if at is None else At(at, place.name)
+
+
+def _moved(told):
+    """The host has other positions, as JSON, for the places."""
+
+    places = _places()
+    told = json.loads(told)
+    places.moving = told["moving"]
+    for name, at in told["at"].items():
+        if name in places.places:
+            places.places[name].at = None if at is None else tuple(at)
+    if places.shown is not None:
+        _lay()
+
+
 def _pick(name, close):
     """Shows the map until the player picks a place, or None to close it."""
 
@@ -201,7 +249,12 @@ def _pick(name, close):
         "close": closes,
     }
     renpy.mode("screen")
-    chosen = renpy._ask("place_map", items, [i.caption for i in items], kwargs=shown)
+    _places().shown = pins
+    try:
+        _lay()
+        chosen = renpy._ask("place_map", items, [i.caption for i in items], kwargs=shown)
+    finally:
+        _places().shown = None
     return open[chosen][1] if chosen < len(open) else None
 
 

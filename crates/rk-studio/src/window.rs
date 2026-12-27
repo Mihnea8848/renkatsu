@@ -31,7 +31,7 @@ pub struct Options {
     pub studio: bool,
     /// Play with no one there, and save a picture of each thing the story
     /// waits for in this folder, clicking at these points.
-    pub shots: Option<(PathBuf, Vec<(egui::Pos2, bool)>)>,
+    pub shots: Option<(PathBuf, Vec<(egui::Pos2, crate::game::Hand)>)>,
 }
 
 /// What the studio asks.

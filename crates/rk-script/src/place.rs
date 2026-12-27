@@ -6,16 +6,20 @@
 //! `place here "School"` tells where the player is, and `map open "town"`
 //! lets the player choose where to go. python/_rk_place.py runs them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{Ast, NodeKind, UserStatement, Value};
+use crate::clock::Edit;
 use crate::help;
 use crate::icons::icons;
 use crate::lexer::{Lexer, PyExpr};
 use crate::lint::{expr, inside, is_picture_file, literal, missing_of, Media, Missing};
 use crate::parser::{self, PResult};
 use crate::renkatsu::{dict, options, simple, text, with_options};
+use crate::script::Script;
+use crate::source::Span;
 use crate::statements::ParseFn;
+use crate::ui::Length;
 
 /// Those that run at init time, as `define` does.
 pub(crate) const DECLARATIONS: [(&str, ParseFn); 2] = [("map", parse_map), ("place", parse_place)];
@@ -160,6 +164,64 @@ pub(crate) fn asked_later(value: &Value) -> Value {
         (k.clone(), v)
     });
     Value::Dict(fields.collect())
+}
+
+/// Where a place is on its map, across and down.
+pub type Position = [Length; 2];
+
+/// `(520, 230)`, or None if it is not two plain numbers.
+pub fn position(text: &str) -> Option<Position> {
+    let (x, y) = text.trim().strip_prefix('(')?.strip_suffix(')')?.split_once(',')?;
+    let number = |n: &str| {
+        let n = n.trim();
+        let whole = n.parse().map(Length::Pixels);
+        whole
+            .ok()
+            .or_else(|| n.parse().ok().filter(|p: &f64| p.is_finite()).map(Length::Part))
+    };
+    Some([number(x)?, number(y)?])
+}
+
+impl Script {
+    /// The places on maps with their positions, without those whose
+    /// position the script calculates.
+    pub fn positions(&self) -> BTreeMap<String, Option<Position>> {
+        let on_maps = users(&self.ast).filter(|u| u.name == ["place"] && u.parsed.get("map").is_some());
+        let read = |u: &UserStatement| {
+            let name = literal(expr(u.parsed.get("name"))?)?;
+            let at = match expr(u.parsed.get("at")) {
+                Some(e) => Some(position(&e.text)?),
+                None => None,
+            };
+            Some((name.to_owned(), at))
+        };
+        on_maps.filter_map(read).collect()
+    }
+
+    /// Writes the position `at` into the line of a place, or takes the one
+    /// it has away. Gives the one it had, too, as it is written.
+    pub fn place_at(&self, name: &str, at: Option<&str>) -> Option<(Edit, Option<String>)> {
+        let is = |u: &&UserStatement| u.name == ["place"] && expr(u.parsed.get("name")).and_then(literal) == Some(name);
+        let place = users(&self.ast).find(is)?;
+        let had = expr(place.parsed.get("at"));
+        let map = expr(place.parsed.get("map"))?;
+        let (span, text) = match (had, at) {
+            (Some(had), Some(at)) => (had.span, at.to_owned()),
+            // From the end of what is before it.
+            (Some(had), None) => {
+                let file = self.files.iter().find(|f| f.name == had.file)?;
+                let before = file.source[..had.span.start as usize].trim_end().strip_suffix("at")?;
+                (Span::new(before.trim_end().len(), had.span.end as usize), String::new())
+            }
+            (None, Some(at)) => {
+                let end = map.span.end as usize;
+                (Span::new(end, end), format!(" at {at}"))
+            }
+            (None, None) => return None,
+        };
+        let file = map.file.clone();
+        Some((Edit { file, span, text }, had.map(|h| h.text.clone())))
+    }
 }
 
 /// The label a `place` leads to.

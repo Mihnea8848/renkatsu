@@ -26,7 +26,6 @@ pub const COLOURS: widgets::Presets = [
     ("Grey", [0x86, 0x93, 0xa1]),
 ];
 
-/// What a new time is called until it has a name.
 /// The most times, weathers or events the studio makes: a story shows a few
 /// of each, and more are hard to tell apart in a menu. Scripts and files can
 /// have more.

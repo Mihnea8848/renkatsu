@@ -27,6 +27,8 @@ pub struct Checked {
     /// Every place a name is at.
     pub names: Names,
     pub clock: rk_script::Clock,
+    /// Where the places on maps are ([`Script::positions`]).
+    pub positions: BTreeMap<String, Option<rk_script::Position>>,
     /// What the project holds.
     pub holds: ProjectNames,
     /// The statements the scripts know, the project's own among them.
@@ -108,6 +110,7 @@ impl Checked {
         }
         let mut checked = Checked {
             clock: script.clock(),
+            positions: script.positions(),
             unsure: script.unsure_labels(),
             ask: Ask::new(project, &script, &texts, &saved).filter(|_| trusted(&project.root)),
             own: Vec::new(),

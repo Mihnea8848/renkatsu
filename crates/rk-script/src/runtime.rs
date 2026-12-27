@@ -39,6 +39,7 @@ use crate::ast::{
 };
 use crate::ids::StmtId;
 use crate::lexer::PyExpr;
+use crate::place::Position;
 use crate::py::{rollback_error, stop_error, PyError, PyFailure, PyRuntime};
 use crate::save::{SaveFile, SaveMeta};
 use crate::screen::{Block, Item, ItemKind, UseTarget};
@@ -258,6 +259,14 @@ pub enum Reply {
     /// Goes forward again with the answer given here before a rollback
     /// (`roll_forward`). Without one, the same interaction comes again.
     RollForward,
+    /// Where the places on maps are now, as the developer moves them: those
+    /// that changed, None for one that lost its position. While `moving`, a
+    /// map that shows rows has them all on its picture. The interaction
+    /// comes again.
+    Places {
+        at: BTreeMap<String, Option<Position>>,
+        moving: bool,
+    },
     /// Makes a save of the story as it is now; [`Event::Saved`] brings it.
     /// The story then waits for another reply.
     Save,
@@ -660,6 +669,11 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
                 }
                 Ok(Reply::Shown { part, whole }) => {
                     renpy.getattr("_text_shown")?.call1((part, whole))?;
+                    break;
+                }
+                Ok(Reply::Places { at, moving }) => {
+                    let told = serde_json::json!({ "at": at, "moving": moving }).to_string();
+                    py.import("_rk_place")?.getattr("_moved")?.call1((told,))?;
                     break;
                 }
                 Ok(Reply::RollForward) => match &roll_forward {

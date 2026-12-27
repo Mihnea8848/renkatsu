@@ -74,6 +74,19 @@ pub struct Screens {
     pub outlined: Option<(Thing, Color, f32)>,
     /// What the hotspots of the next `show` lie over.
     pub spots: Spots,
+    /// The places on a map, the topmost last.
+    pub pins: Vec<Pin>,
+    /// The place the developer moves, and how far, in the game's pixels.
+    pub carried: Option<(String, Vec2)>,
+}
+
+/// A place on a map, as it was drawn.
+pub struct Pin {
+    pub name: String,
+    pub rect: Rect,
+    /// Its position, in the game's pixels.
+    pub at: Vec2,
+    place: Place,
 }
 
 /// A part of a screen: the number of the showing, and which part.
@@ -485,6 +498,7 @@ impl Screens {
             reading.pass(dt);
         }
         let mut hits = Vec::new();
+        self.pins.clear();
         let mut slow = false;
         let layer = ui.layer_id();
         let drawn = || ctx.graphics_mut(|g| g.entry(layer).next_idx().0);
@@ -512,6 +526,7 @@ impl Screens {
                 hits.iter_mut().for_each(|h: &mut Hit| h.under = true);
             }
             let mut draw = Draw {
+                pins: &mut self.pins,
                 painter: ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())),
                 hits: &mut hits,
                 screen: &screen.name,
@@ -589,6 +604,7 @@ impl Screens {
         let size = laid.size;
         let layer = egui::LayerId::new(egui::Order::Background, egui::Id::new("game picture"));
         let mut draw = Draw {
+            pins: &mut Vec::new(),
             painter: Painter::new(ctx.clone(), layer, Rect::EVERYTHING),
             hits: &mut Vec::new(),
             screen: "",
@@ -1197,7 +1213,20 @@ impl<'a> Layout<'a, '_> {
             .iter()
             .map(|n| {
                 let laid = self.node(n, space);
-                (placed(laid.style, laid.size, space), laid)
+                let mut at = placed(laid.style, laid.size, space);
+                if let Some(name) = &n.pin {
+                    let carried = self.kept.carried.as_ref().filter(|c| c.0 == *name);
+                    let by = carried.map_or(Vec2::ZERO, |c| c.1);
+                    at += by;
+                    let pos = |l: Option<Length>, space: f32| l.unwrap_or_default().of(space);
+                    self.kept.pins.push(Pin {
+                        name: name.clone(),
+                        rect: Rect::NOTHING,
+                        at: Vec2::new(pos(n.style.xpos, space.x), pos(n.style.ypos, space.y)) + by,
+                        place: laid.place,
+                    });
+                }
+                (at, laid)
             })
             .collect()
     }
@@ -2140,6 +2169,7 @@ fn hex(text: &str) -> Option<Color32> {
 /// Draws what is laid out, and notes what can be acted on.
 struct Draw<'d> {
     painter: Painter,
+    pins: &'d mut Vec<Pin>,
     hits: &'d mut Vec<Hit>,
     screen: &'d str,
     /// Where the screen begins.
@@ -2183,6 +2213,10 @@ impl Draw<'_> {
     fn laid(&mut self, laid: &Laid, at: Pos2, scale: Vec2) {
         let at = laid.over.map_or(at, |(own, _)| self.corner + own * scale);
         let rect = Rect::from_min_size(at, laid.size * scale);
+        // A zoomed one comes twice, the second time as large as it shows.
+        if let Some(pin) = self.pins.iter_mut().find(|p| p.place == laid.place) {
+            pin.rect = rect;
+        }
         let within = |r: Rect| Rect::from_min_size(at + r.min.to_vec2() * scale, r.size() * scale);
         match &laid.what {
             What::Nothing => {}
@@ -2501,6 +2535,12 @@ mod tests {
             self.frame(vec![event(true), event(false)])
         }
 
+        /// Where the places of a map are, and their positions.
+        fn pins(&mut self) -> Vec<(Rect, Vec2)> {
+            self.frame(vec![]);
+            self.screens.pins.iter().map(|p| (p.rect, p.at)).collect()
+        }
+
         /// Where each of the screen's nodes is.
         fn rects(&mut self) -> Vec<Rect> {
             fn walk(laid: &Laid, at: Vec2, out: &mut Vec<Rect>) {
@@ -2625,6 +2665,26 @@ mod tests {
         let rects = game.rects();
         assert_eq!(rects[0], rect(0.0, 0.0, 200.0, 100.0));
         assert_eq!(rects[1], rect(50.0, 25.0, 100.0, 50.0));
+    }
+
+    #[test]
+    fn a_place_is_found_where_it_shows_and_follows_the_pointer() {
+        let mut place = block(200, 100, Some(1));
+        place.pin = Some("Lake".into());
+        place.style.zoom = Some(0.5);
+        (place.style.xpos, place.style.ypos) = (pixels(300), part(0.5));
+        (place.style.xanchor, place.style.yanchor) = (part(0.5), part(0.5));
+        let mut game = Game::new(vec![place]);
+        let half = game.size.y / 2.0;
+        assert_eq!(
+            game.pins(),
+            [(rect(250.0, half - 25.0, 100.0, 50.0), Vec2::new(300.0, half))]
+        );
+        game.screens.carried = Some(("Lake".into(), Vec2::new(-40.0, 10.0)));
+        assert_eq!(
+            game.pins(),
+            [(rect(210.0, half - 15.0, 100.0, 50.0), Vec2::new(260.0, half + 10.0))]
+        );
     }
 
     #[test]

@@ -71,6 +71,7 @@ pub use modules::is_python;
 pub use names::{replaced, Key, Name, Names, Role, Space};
 pub use own::OwnStatement;
 pub use parser::{parse_file, ParsedFile};
+pub use place::{position, Position};
 pub use py::{PyError, PyFailure, PyRuntime};
 pub use remote::{Message, RemoteStory};
 pub use runtime::{

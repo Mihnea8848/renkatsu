@@ -436,6 +436,7 @@ class Look(object):
     def __init__(self, style, properties, groups, parts=()):
         self.style = style
         self.own = settle([properties])
+        self.pin = getattr(properties.get("pos"), "place", None)
         self.groups = groups
         self.parts = parts
 
@@ -452,6 +453,8 @@ class Look(object):
 
         state, hover = focus
         node["style"] = self.json(state)
+        if self.pin is not None:
+            node["pin"] = self.pin
         if hover is not None:
             over = self.json(hover)
             if over != node["style"]:
@@ -1130,6 +1133,7 @@ def build(context):
     return json.dumps({"size": size, "screens": screens, "keys": keys, "menu": held(),
                        "fullscreen": bool(context.store.preferences.fullscreen) if context.window else None,
                        "main_menu": bool(context.store.__dict__.get("main_menu")),
+                       "map": context.places.shown is not None and context.menu is None,
                        "volumes": {m: volume(m) for m in sys.modules["_rk_sound"].get_all_mixers()}},
                       allow_nan=False)
 

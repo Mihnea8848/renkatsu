@@ -7,7 +7,7 @@
 
 use crate::hint::{self, on_off, Hint, Link};
 use crate::project::{GameSettings, Project};
-use crate::properties::{found, row, searching};
+use crate::properties::{found, row, searching, sub};
 use crate::state::{Look, State};
 use crate::widgets::{self, glyph, hair_h, hair_v, Marker};
 use egui::{Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
@@ -202,6 +202,7 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
             });
         }
         2 => {
+            sub(ui, k, "General");
             ruled(ui, k, "Theme", None, |ui, rect| {
                 named_field(ui, k, rect, id.with("theme"), &mut game.theme, rk_script::gui::THEMES);
             });
@@ -213,17 +214,6 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
                     game.accent = widgets::color_hex(color);
                 }
             });
-            ruled(ui, k, "Marks", None, |ui, rect| {
-                named_field(ui, k, rect, id.with("marks"), &mut game.marks, rk_script::gui::MARKS);
-            });
-            ruled(ui, k, "Places", None, |ui, rect| {
-                named_field(ui, k, rect, id.with("places"), &mut game.places, rk_script::gui::PLACES);
-            });
-            ruled(ui, k, "Place size", None, |ui, rect| {
-                let mut shown = game.place_size as f32;
-                widgets::slider(ui, k, rect, id.with("place size"), &mut shown, (50.0, 200.0), 1.0, 0);
-                game.place_size = shown.round().clamp(50.0, 200.0) as u32;
-            });
             ruled(ui, k, "Screens", None, |ui, rect| {
                 let own = rk_script::gui::customised(&root);
                 let (sign, text) = match own {
@@ -233,6 +223,19 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
                 let clicked = widgets::action_button(ui, k, rect, id.with("screens"), Some(sign), text, true).clicked();
                 customise = clicked && !own;
                 show_files = clicked && own;
+            });
+            sub(ui, k, "Interaction");
+            ruled(ui, k, "Marks", None, |ui, rect| {
+                named_field(ui, k, rect, id.with("marks"), &mut game.marks, rk_script::gui::MARKS);
+            });
+            sub(ui, k, "Map");
+            ruled(ui, k, "Places", None, |ui, rect| {
+                named_field(ui, k, rect, id.with("places"), &mut game.places, rk_script::gui::PLACES);
+            });
+            ruled(ui, k, "Place size", None, |ui, rect| {
+                let mut shown = game.place_size as f32;
+                widgets::slider(ui, k, rect, id.with("place size"), &mut shown, (50.0, 200.0), 1.0, 0);
+                game.place_size = shown.round().clamp(50.0, 200.0) as u32;
             });
         }
         3 => {

@@ -890,7 +890,6 @@ screen choice(items):
 
 screen place_map(name, picture, items, close):
     $ placed = any(i.at for i in items)
-    $ lost = [i for i in items if not i.at]
     $ look = "place_" + gui.place_look
 
     if picture and renpy.loadable(picture):
@@ -906,8 +905,7 @@ screen place_map(name, picture, items, close):
         for i in items:
             button:
                 style "place_round"
-                ## One with no position waits at the foot of the screen.
-                pos (i.at or ((lost.index(i) + 0.5) / len(lost), 0.88))
+                pos i.at
                 zoom gui.place_zoom * i.zoom
                 hover_zoom 1.1 * gui.place_zoom * i.zoom
                 action i.action
@@ -1020,7 +1018,7 @@ screen place_marks(i, tile):
     $ marked = i.badge or i.badge_picture
     $ beside = 0 if tile else 68 if i.people else 24
     ## At the top of the screen there is no room above a place.
-    $ high = i.at and i.at[1] < 144 * gui.place_zoom * i.zoom
+    $ high = i.at and 1 < i.at[1] < 144 * gui.place_zoom * i.zoom
     for n, who in enumerate(i.people[:3]):
         $ face = renkatsu.portrait(who)
         frame:

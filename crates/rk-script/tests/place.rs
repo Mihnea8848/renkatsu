@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use common::trusted;
 use rk_script::lint::ProjectNames;
-use rk_script::ui::{Kind, Node};
+use rk_script::ui::{Kind, Length, Node};
 use rk_script::{replaced, Event, Interaction, Key, Names, Registry, Reply, Script, Story, StoryOptions, Ui};
 
 const TOWN: &str = r#"define n = Character(None)
@@ -340,11 +340,11 @@ label lake:
                 "Kitchen",
                 "(1, 2) home love True []",
                 "Lake",
-                "None None quest False ['hana']",
+                "(320, 950) None quest False ['hana']",
                 "?????",
-                "None None None False []",
+                "(960, 950) None None False []",
                 "Too dark",
-                "None None None False []",
+                "(1600, 950) None None False []",
             ]
         );
         let mut buttons = ui.screens[0].children.iter().filter_map(|n| n.button.as_ref());
@@ -544,6 +544,92 @@ label open:
             "x"
         ]
     );
+}
+
+#[test]
+fn a_running_game_takes_other_positions() {
+    let town = r#"map "town"
+place "School" map "town" jump school
+place "Lake" map "town" jump school
+label start:
+    map open "town"
+label school:
+    "At [renkatsu.here()]."
+"#;
+    fn pins(ui: &Ui) -> Vec<(String, [Option<Length>; 2])> {
+        let map = ui.screens.iter().find(|s| s.name == "place_map").unwrap();
+        let all = map.children.iter();
+        all.filter_map(|n| Some((n.pin.clone()?, [n.style.xpos, n.style.ypos])))
+            .collect()
+    }
+    let story = Story::start(script(town), &trusted(), StoryOptions::default());
+    let next = || match story.next_event() {
+        Some(Event::Interact { ui, interaction, .. }) => (ui, interaction),
+        other => panic!("{other:?}"),
+    };
+    let tell = |name: &str, at, moving| {
+        let at = [(name.to_owned(), at)].into();
+        story.reply(Reply::Places { at, moving });
+    };
+    let (ui, _) = next();
+    assert!(ui.map);
+    assert_eq!(pins(&ui), []);
+    // While they move, rows are on the picture too.
+    tell("Lake", None, true);
+    let foot = |x| [Some(Length::Pixels(x)), Some(Length::Pixels(950))];
+    let (school, lake) = ("School".to_owned(), "Lake".to_owned());
+    assert_eq!(
+        pins(&next().0),
+        [(school.clone(), foot(480)), (lake.clone(), foot(1440))]
+    );
+    let at = [Length::Pixels(700), Length::Pixels(400)];
+    tell("Lake", Some(at), false);
+    assert_eq!(pins(&next().0), [(school, foot(960)), (lake, at.map(Some))]);
+    // It is the same question still.
+    story.reply(Reply::Choose(1));
+    let (ui, said) = next();
+    assert!(!ui.map);
+    assert!(matches!(said, Interaction::Say { what, .. } if what == "At Lake."));
+    story.reply(Reply::Stop);
+}
+
+#[test]
+fn a_position_is_written_into_its_line() {
+    let town = r#"map "town"
+place "School" map "town" at (520, 230) icon "school" jump start
+place "Lake" map "town" jump start if (1, 2)
+place "Hill" map "town" at spot jump start
+place "Kitchen" jump start
+label start:
+    pass
+"#;
+    let script = script(town);
+    let whole = |x, y| Some([Length::Pixels(x), Length::Pixels(y)]);
+    let known = [("Lake".to_owned(), None), ("School".to_owned(), whole(520, 230))];
+    assert_eq!(script.positions(), known.into());
+    let moved = |name, at| {
+        let (edit, had) = script.place_at(name, at)?;
+        let text = edit.apply(town);
+        let line = text.lines().find(|l| l.contains(name)).unwrap().to_owned();
+        Some((line, had))
+    };
+    assert_eq!(
+        moved("School", Some("(9, 8)")),
+        Some((
+            r#"place "School" map "town" at (9, 8) icon "school" jump start"#.into(),
+            Some("(520, 230)".into())
+        ))
+    );
+    assert_eq!(
+        moved("School", None).unwrap().0,
+        r#"place "School" map "town" icon "school" jump start"#
+    );
+    assert_eq!(
+        moved("Lake", Some("(9, 8)")),
+        Some((r#"place "Lake" map "town" at (9, 8) jump start if (1, 2)"#.into(), None))
+    );
+    assert_eq!(moved("Kitchen", Some("(9, 8)")), None);
+    assert_eq!(moved("Nowhere", Some("(9, 8)")), None);
 }
 
 #[test]

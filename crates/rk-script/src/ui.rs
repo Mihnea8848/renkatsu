@@ -25,6 +25,8 @@ pub struct Ui {
     pub menu: bool,
     /// The main menu, or a page over it: the story has not begun.
     pub main_menu: bool,
+    /// The player picks a place on a map.
+    pub map: bool,
     /// How loud the player wants the game.
     pub volumes: Volumes,
     /// Whether the game fills the screen; none where it has no window of
@@ -91,6 +93,9 @@ pub struct Node {
     /// It lies over this, in place of where its style puts it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub over: Option<Over>,
+    /// The place on a map whose position it has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<Node>,
     /// It shows once the line is there whole, and a click goes on.

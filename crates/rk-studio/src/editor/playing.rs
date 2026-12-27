@@ -6,16 +6,19 @@
 //! mistakes in the scripts' Python, which the player's process finds
 //! without playing.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
-use rk_script::{index, mistakes, Code, Diagnostic, Names, Piece, PyFailure, Script, Slip};
+use anyhow::{Context, Result};
+use rk_script::{index, mistakes, Code, Diagnostic, Names, Piece, Position, PyFailure, Registry, Script, Slip};
 
 use super::problems::{self, Mark};
 use super::{plain, Story};
 use crate::game::Begin;
+use crate::project::Project;
 
 /// The game that plays, or the last one.
 #[derive(Default)]
@@ -32,6 +35,8 @@ pub struct Playing {
     pub began: bool,
     /// What stopped it, at its place in `texts`.
     pub broke: Option<Diagnostic>,
+    /// Where it has the places on maps.
+    pub positions: BTreeMap<String, Option<Position>>,
     /// The same as it came, for the studio that opened this window.
     pub failure: Option<PyFailure>,
 }
@@ -73,6 +78,7 @@ impl Story {
             texts: texts.chain(python).collect(),
             turns: self.playing.turns + 1,
             began: true,
+            positions: script.positions(),
             ..Default::default()
         };
         self.checks += 1;
@@ -86,6 +92,45 @@ impl Story {
             self.playing.turns += 1;
             self.playing.moved = true;
         }
+    }
+
+    /// Where the places on maps are in the scripts as they are now; None
+    /// while they are read.
+    pub fn positions(&self) -> Option<&BTreeMap<String, Option<Position>>> {
+        let known = !self.stale && self.checking.is_none();
+        known.then_some(&self.checked.positions)
+    }
+
+    /// Writes where a place is into its line, or takes it away, and shows
+    /// the line. Gives what was there.
+    pub fn place_at(
+        &mut self,
+        ctx: &egui::Context,
+        project: &Project,
+        name: &str,
+        at: Option<&str>,
+    ) -> Result<Option<String>> {
+        let mut texts = self.texts();
+        for rel in super::scripts(project) {
+            if let Entry::Vacant(entry) = texts.entry(rel) {
+                let path = project.root.join(entry.key());
+                let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+                entry.insert(plain(text).0);
+            }
+        }
+        texts.retain(|rel, _| !rk_script::is_python(rel));
+        let script = Script::load(texts.iter().map(|(rel, t)| (rel.clone(), t)), &Registry::renkatsu());
+        let (edit, had) = script.place_at(name, at).context("the scripts have no such place")?;
+        let rel = &*edit.file;
+        self.change(ctx, project, rel, edit.apply(&texts[rel]))?;
+        self.stale = true;
+        if self.open.as_deref() == Some(rel) {
+            if let Some(file) = self.files.get_mut(rel) {
+                let start = file.text[..edit.span.start as usize].chars().count();
+                file.show(start, start);
+            }
+        }
+        Ok(had)
     }
 
     /// An error stopped the game. Gives where it is, if in a script.
