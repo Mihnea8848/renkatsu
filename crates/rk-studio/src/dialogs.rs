@@ -99,7 +99,7 @@ impl ProjectForm {
             folder,
             template: crate::templates::list()
                 .iter()
-                .position(|t| can_make(character, map, t))
+                .position(|t| t.files.is_empty() && can_make(character, map, t))
                 .unwrap_or_default(),
             character,
             map,

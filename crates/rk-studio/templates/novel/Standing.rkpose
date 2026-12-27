@@ -1,0 +1,14 @@
+format = 1
+
+[base]
+name = "Standing"
+bundle = "studio/anime/00.unity3d"
+controller = "adv"
+state = "Stand_07_00"
+force_loop = false
+speed = 1.0
+start = 0.0
+
+[layer]
+eyes_look = 1
+neck_look = 1

@@ -289,7 +289,7 @@ def go(name, close=True):
 def _current():
     """The statement that runs."""
 
-    return renpy._context().log.current.current
+    return renpy._context().last_state[0]
 
 
 def open_over(name):

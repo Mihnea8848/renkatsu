@@ -473,6 +473,8 @@ pub struct State {
     pub settle: Vec<ObjectId>,
     /// Where the default character of the project being made will stand.
     stage: Option<Setting>,
+    /// The maps that the scenes of a template still wait for.
+    scenery: Vec<crate::templates::TemplateMap>,
     /// The scene being edited, with the selection and the undo history.
     pub doc: Document,
     /// The scene as it was last saved, to tell unsaved changes by.
@@ -1181,6 +1183,7 @@ impl State {
             focus_pending: None,
             settle: Vec::new(),
             stage: None,
+            scenery: Vec::new(),
             saved: scene.clone(),
             doc: Document::new(scene),
             games: Games::default(),
@@ -1904,7 +1907,12 @@ impl State {
         let Some(template) = crate::templates::list().into_iter().nth(i) else {
             return;
         };
-        let added = match self.project.add_template(&template) {
+        if let Some(why) = template.clash(&self.project) {
+            self.log.warn(format!("{} was not added. {why}", template.name));
+            return;
+        }
+        let character = self.default_card().is_some();
+        let added = match self.project.add_template(&template, character) {
             Ok(added) => added,
             Err(e) => {
                 self.log.error(format!("{} could not be added: {e:#}", template.name));
@@ -1925,8 +1933,9 @@ impl State {
             Ok(scene) => {
                 self.switch_scene(scene);
                 if added.character_scene.as_ref() == Some(first) {
-                    self.add_default_character();
+                    self.add_default_character(DEFAULT_NAME, true);
                 }
+                self.bring(&template);
             }
             Err(e) => self.log.error(format!("The scene could not be opened: {e:#}")),
         }
@@ -2258,7 +2267,7 @@ impl State {
             .context("no such template")?;
         let mut project = Project::create(root, name)?;
         project.file.game = template.game_settings(&project.file.game)?;
-        let added = project.add_template(&template)?;
+        let added = project.add_template(&template, self.default_card().is_some())?;
         let start = added.scenes.first().cloned();
         let stage = template.scenes.iter().find(|s| s.default_character);
         let stage = stage.and_then(|s| s.stage.clone());
@@ -2276,8 +2285,90 @@ impl State {
             live.view_from(&camera);
         }
         self.start_fresh(start.is_some() && added.character_scene == start);
+        self.bring(&template);
         self.begin_opening();
         Ok(())
+    }
+
+    /// Brings in what the story of a template needs, as far as it is there:
+    /// its character and the maps of its scenes.
+    fn bring(&mut self, template: &crate::templates::Template) {
+        if let Some(name) = &template.character {
+            let card = format!("{}/{name}.png", project::CHARACTERS);
+            if !self.project.root.join(card).is_file() {
+                self.add_default_character(name, false);
+            }
+        }
+        self.scenery = template.maps.clone();
+        if self.scripted {
+            self.furnish();
+        }
+    }
+
+    /// Puts the maps that wait into their scenes, once a job has brought
+    /// them.
+    fn furnish(&mut self) {
+        let wanted = std::mem::take(&mut self.scenery);
+        let game = self.games.shared(&self.project.mods_dir()).ok();
+        let list = game.as_ref().map(|g| rk_map::list::read(g, false)).unwrap_or_default();
+        let maps: Vec<_> = wanted
+            .iter()
+            .filter_map(|w| Some((w.scene.clone(), list.iter().find(|e| e.bundle == w.bundle)?.clone())))
+            .collect();
+        if maps.len() < wanted.len() {
+            self.log.warn(
+                "Scenes start without their map: choose the Koikatsu folder or install Starter Content: Maps, \
+                 under Window, Packages",
+            );
+        }
+        let Some(game) = game.filter(|_| !maps.is_empty()) else {
+            return;
+        };
+        let project = self.project.clone();
+        let work = move |p: &crate::jobs::Progress| -> Result<Vec<(String, String)>> {
+            let import = |(scene, entry): (String, rk_map::list::Entry)| {
+                let plan = crate::maps::plan(&game, &entry)?;
+                let file = crate::maps::import(&game, &project, &plan, &mut |_| p.check())?;
+                Ok((scene, file))
+            };
+            maps.into_iter().map(import).collect()
+        };
+        let root = self.project.root.clone();
+        let done = move |st: &mut State, maps: Result<Vec<(String, String)>>| {
+            st.importing = st.importing.saturating_sub(1);
+            if st.project.root != root {
+                return;
+            }
+            let placed = maps.and_then(|maps| maps.iter().try_for_each(|(scene, file)| st.place_map(scene, file)));
+            if let Err(e) = placed {
+                st.log.warn(format!("Scenes start without their map: {e:#}"));
+            }
+            st.refresh_content();
+            st.started();
+        };
+        self.importing += 1;
+        if self.scripted {
+            let maps = work(&crate::jobs::Progress::new(None));
+            done(self, maps);
+        } else {
+            self.jobs.spawn("Preparing the scenes", Show::Quiet, work, done);
+        }
+    }
+
+    /// Puts a map of the project into one of its scenes, open or not.
+    fn place_map(&mut self, rel: &str, file: &str) -> Result<()> {
+        let map = crate::maps::MapFile::read(&self.project.root.join(file))?;
+        let content = Content::map(PathBuf::from(file), map.first_time());
+        if rel == self.project.file.scene {
+            self.doc.add(&map.name, content);
+            self.doc.add_map_effects();
+            self.doc.selected = None;
+            return Ok(());
+        }
+        let mut scene = self.project.read_scene_at(rel)?;
+        scene.add(&map.name, content, None);
+        scene.add_map_effects();
+        self.project.write_scene(&self.project.root.join(rel), &scene)
     }
 
     /// Makes a project of the sample, the first template, and opens it.
@@ -2311,7 +2402,7 @@ impl State {
             self.project.root.display()
         ));
         if default_character {
-            self.add_default_character();
+            self.add_default_character(DEFAULT_NAME, true);
         }
         // What a new project starts with is where its history starts.
         self.doc.clear_history();
@@ -2411,22 +2502,22 @@ impl State {
         default_card(rk_core::Config::load().ok().as_ref(), self.packages.default_card())
     }
 
-    /// Imports the default card as Renkatsu-Chan and puts her in the
-    /// scene. Without the game and without Starter Content the project
-    /// starts with the key light alone.
-    fn add_default_character(&mut self) {
+    /// Imports the default card under a name, and puts her in the scene if
+    /// asked. Without the game and without Starter Content the project
+    /// starts without her.
+    fn add_default_character(&mut self, name: &str, place: bool) {
         let Some(card) = self.default_card() else {
             self.log.warn(format!(
-                "The project starts without {DEFAULT_NAME}: choose the Koikatsu folder or install Starter Content: \
+                "The project starts without {name}: choose the Koikatsu folder or install Starter Content: \
                  Characters, under Window, Packages"
             ));
             return;
         };
         let import = Import {
             path: card,
-            place: true,
+            place,
             ask: false,
-            name: Some(DEFAULT_NAME.to_owned()),
+            name: Some(name.to_owned()),
             first: true,
         };
         if self.scripted {
@@ -2439,7 +2530,8 @@ impl State {
 
     /// Starts the next import that waits, once no dialog is open.
     pub fn next_import(&mut self) {
-        if self.modal.is_some() || self.importing > 0 || self.imports.is_empty() || self.game.is_some() {
+        let none = self.imports.is_empty() && self.scenery.is_empty();
+        if self.modal.is_some() || self.importing > 0 || none || self.game.is_some() {
             return;
         }
         // The mods a card needs are worked out from the content, which a
@@ -2449,8 +2541,9 @@ impl State {
         if !self.scripted && !failed && self.games.ready(&mods).is_none() {
             return;
         }
-        if let Some(import) = self.imports.pop_front() {
-            self.begin_import(import);
+        match self.imports.pop_front() {
+            Some(import) => self.begin_import(import),
+            None => self.furnish(),
         }
     }
 
@@ -2610,7 +2703,11 @@ impl State {
             }
             return;
         }
-        let file = match self.project.import_card(&import.path, &title) {
+        let copied = match &import.name {
+            Some(name) => self.project.import_card_as(&import.path, name),
+            None => self.project.import_card(&import.path, &title),
+        };
+        let file = match copied {
             Ok(file) => file,
             Err(e) => {
                 self.log.error(format!("{title} could not be imported: {e:#}"));
@@ -2626,7 +2723,7 @@ impl State {
         self.asset = Some(file.clone());
         if import.place {
             self.add_card(file);
-        } else {
+        } else if !import.first {
             // A notice offers to put it in the scene.
             self.offered = Some((title.clone(), file, std::time::Instant::now()));
             self.show_folder(project::CHARACTERS);
@@ -3911,7 +4008,7 @@ mod tests {
     fn editor(home: &Path) -> State {
         let mut st = State::new(Project::none(), Scene::new());
         st.scripted = true;
-        st.new_project(&home.join("P"), "P", 1).unwrap();
+        st.new_project(&home.join("P"), "P", 2).unwrap();
         st
     }
 

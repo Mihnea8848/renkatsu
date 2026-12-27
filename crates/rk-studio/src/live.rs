@@ -6193,7 +6193,7 @@ mod tests {
         std::fs::create_dir_all(home).unwrap();
         let mut st = crate::state::State::new(Project::none(), Scene::new());
         st.scripted = true;
-        st.new_project(&home.join("P"), "P", 1).unwrap();
+        st.new_project(&home.join("P"), "P", 2).unwrap();
         let mut own = Vec::new();
         for (name, bytes) in cards {
             let file = home.join(format!("{name}.png"));

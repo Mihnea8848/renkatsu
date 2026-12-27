@@ -32,6 +32,13 @@ label start:
     return
 ```
 
+The Visual novel template has a longer one to look into and change: three
+places, a clock, a map, and a character who is somewhere else at each time of
+the day. Choose it for a new project, or add it to one without a story with
+File, Add template. It uses the bedroom, the courtyard and the library of the
+game. Without Koikatsu or Starter Content its scenes start empty, and the story
+plays all the same.
+
 A story starts at `label start`. A line in quotes is told by nobody, and
 a name before it says who speaks. `menu` gives the player a choice. The
 blocks under a line are indented by four spaces.

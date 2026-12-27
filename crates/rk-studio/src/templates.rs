@@ -5,10 +5,10 @@
 //! later. A template is a manifest, `template.toml`, naming the scenes it
 //! makes and the game settings it starts with; a template of the user's
 //! own, or of a package, is a folder holding the manifest and the files it
-//! copies. Three come with Renkatsu; the user's are in the `templates` folder
+//! copies. Four come with Renkatsu; the user's are in the `templates` folder
 //! beside the settings file. No project has a type: a template only adds.
 
-use crate::project::{GameSettings, Project, SCENES, SCENE_EXTENSION};
+use crate::project::{GameSettings, Project, SCENES, SCENE_EXTENSION, STORY};
 use crate::scene::Scene;
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -20,10 +20,32 @@ pub const MANIFEST: &str = "template.toml";
 pub const PREVIEW: &str = "preview.png";
 
 /// The templates that come with Renkatsu.
-pub const BUILT_IN: [&str; 3] = [
+pub const BUILT_IN: [&str; 4] = [
     include_str!("../templates/ready.toml"),
+    include_str!("../templates/novel.toml"),
     include_str!("../templates/lights.toml"),
     include_str!("../templates/empty.toml"),
+];
+
+/// The files of the Visual novel template.
+const NOVEL: [(&str, &str); 5] = [
+    ("Story/script.rks", include_str!("../templates/novel/script.rks")),
+    (
+        "Poses/Standing.rkpose",
+        include_str!("../templates/novel/Standing.rkpose"),
+    ),
+    (
+        "Scenes/Bedroom.rkscene",
+        include_str!("../templates/novel/Bedroom.rkscene"),
+    ),
+    (
+        "Scenes/Courtyard.rkscene",
+        include_str!("../templates/novel/Courtyard.rkscene"),
+    ),
+    (
+        "Scenes/Library.rkscene",
+        include_str!("../templates/novel/Library.rkscene"),
+    ),
 ];
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -42,12 +64,30 @@ pub struct Template {
     /// starts.
     #[serde(default, rename = "scene")]
     pub scenes: Vec<TemplateScene>,
+    /// What the default character is called in its story, when it has one.
+    #[serde(default)]
+    pub character: Option<String>,
+    /// The maps of its scenes. What is not installed is left out.
+    #[serde(default, rename = "map")]
+    pub maps: Vec<TemplateMap>,
     /// Project settings a new project takes over the defaults.
     #[serde(default)]
     pub game: toml::Table,
     /// The folder of a template of the user's own, whose files it copies.
     #[serde(skip)]
     pub folder: Option<PathBuf>,
+    /// The files of one that comes with Renkatsu, by their place in the
+    /// project.
+    #[serde(skip)]
+    pub files: &'static [(&'static str, &'static str)],
+}
+
+/// A map of the game, or of Starter Content, around a scene.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TemplateMap {
+    pub scene: String,
+    /// The map's bundle.
+    pub bundle: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -136,6 +176,19 @@ impl Template {
         self.scenes.iter().any(|s| s.default_character)
     }
 
+    /// Why it can not be added to a project: its scenes and its story only
+    /// work together, and a game has one start.
+    pub fn clash(&self, project: &Project) -> Option<String> {
+        if self.files.is_empty() {
+            return None;
+        }
+        if !crate::editor::scripts(project).is_empty() {
+            return Some("The project has a story already.".to_owned());
+        }
+        let there = self.files.iter().find(|(rel, _)| project.root.join(rel).exists());
+        there.map(|(rel, _)| format!("The project has {rel} already."))
+    }
+
     /// Its picture, for a template folder that has one.
     pub fn preview(&self) -> Option<PathBuf> {
         self.folder.as_ref().map(|f| f.join(PREVIEW)).filter(|p| p.is_file())
@@ -181,10 +234,11 @@ pub fn show_window(ctx: &egui::Context, k: &crate::state::Look, st: &mut crate::
                 k.bold(k.d.text),
                 t.text_bright,
             );
+            let clash = template.clash(&st.project);
             p.text(
                 Pos2::new(rect.left() + 40.0, rect.center().y + 10.0),
                 egui::Align2::LEFT_CENTER,
-                &template.description,
+                clash.as_ref().unwrap_or(&template.description),
                 k.small(),
                 t.text_dim,
             );
@@ -192,7 +246,17 @@ pub fn show_window(ctx: &egui::Context, k: &crate::state::Look, st: &mut crate::
                 Pos2::new(rect.right() - 45.0, rect.center().y),
                 Vec2::new(90.0, k.field()),
             );
-            if widgets::action_button(ui, k, button, ui.id().with(("add template", i)), None, "Add", true).clicked() {
+            if widgets::action_button(
+                ui,
+                k,
+                button,
+                ui.id().with(("add template", i)),
+                None,
+                "Add",
+                clash.is_none(),
+            )
+            .clicked()
+            {
                 chosen = Some(i);
             }
             widgets::hair_h(ui.painter(), rect.left(), rect.right(), rect.bottom(), t.line);
@@ -233,6 +297,7 @@ pub fn all() -> Vec<Template> {
         .iter()
         .map(|text| toml::from_str(text).expect("a template that comes with Renkatsu reads"))
         .collect();
+    list[1].files = &NOVEL;
     if let Some(folder) = user_folder() {
         list.extend(in_folder(&folder));
     }
@@ -286,9 +351,26 @@ pub struct Added {
 
 impl Project {
     /// Adds a template's content: its files, where the project has none of
-    /// the same name, and its scenes, under free names.
-    pub fn add_template(&mut self, template: &Template) -> Result<Added> {
+    /// the same name, and its scenes, under free names. Without a
+    /// `character` its story goes on without one.
+    pub fn add_template(&mut self, template: &Template, character: bool) -> Result<Added> {
         let mut added = Added::default();
+        for (rel, text) in template.files {
+            let target = self.root.join(rel);
+            if let Some(dir) = target.parent() {
+                std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+            }
+            let story = rel.starts_with(STORY);
+            let text = if story && !character {
+                alone(text)
+            } else {
+                (*text).to_owned()
+            };
+            std::fs::write(&target, text).with_context(|| format!("writing {rel}"))?;
+            if rel.starts_with(SCENES) {
+                added.scenes.push((*rel).to_owned());
+            }
+        }
         if let Some(folder) = &template.folder {
             let mut files = Vec::new();
             walk(folder, folder, &mut files)?;
@@ -323,6 +405,19 @@ impl Project {
     }
 }
 
+/// The story of the Visual novel template for a project without a
+/// character. A flag of the scene is clicked in place of her.
+fn alone(story: &str) -> String {
+    let card = "    card \"Characters/Aki.png\"\n";
+    let hint = "    # Import a character and name its file here:\n    #     card \"Characters/Aki.png\"\n";
+    let mut story = story.replacen(card, hint, 1);
+    for (flag, place) in [("Path", "Courtyard"), ("Aisle", "Library")] {
+        let talk = format!("\"{flag}\" caption \"Talk\" mark talk if renkatsu.where(\"aki\") == \"{place}\":");
+        story = story.replacen("aki caption \"Talk\":", &talk, 1);
+    }
+    story
+}
+
 /// The files below `dir`, relative to `root`, with forward slashes.
 fn walk(root: &Path, dir: &Path, files: &mut Vec<String>) -> Result<()> {
     for entry in std::fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
@@ -346,7 +441,7 @@ mod tests {
             .iter()
             .map(|t| toml::from_str::<Template>(t).unwrap().name)
             .collect();
-        assert_eq!(names, ["Ready scene", "Only lights", "Empty"]);
+        assert_eq!(names, ["Ready scene", "Visual novel", "Only lights", "Empty"]);
         let ready: Template = toml::from_str(BUILT_IN[0]).unwrap();
         assert!(ready.wants_default_character());
         assert!(ready.scenes[0].stage.is_some());
@@ -370,7 +465,7 @@ mod tests {
         let packages = vec![package("novels", "Novel"), package(rk_packages::READY_SCENE, "Shrine")];
         from_packages(&mut list, packages);
         let names: Vec<&str> = list.iter().map(|t| t.name.as_str()).collect();
-        assert_eq!(names, ["Shrine", "Only lights", "Empty", "Novel"]);
+        assert_eq!(names, ["Shrine", "Visual novel", "Only lights", "Empty", "Novel"]);
         assert!(list[0].folder.is_some() && !list[0].wants_default_character());
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -379,12 +474,47 @@ mod tests {
     fn an_empty_project_has_nothing_in_its_scene() {
         let home = std::env::temp_dir().join(format!("renkatsu-empty-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
-        for (n, holds) in [(1, true), (2, false)] {
+        for (n, holds) in [(2, true), (3, false)] {
             let template: Template = toml::from_str(BUILT_IN[n]).unwrap();
             let mut project = Project::create(&home.join(&template.name), &template.name).unwrap();
-            let added = project.add_template(&template).unwrap();
+            let added = project.add_template(&template, true).unwrap();
             let scene = project.read_scene_at(&added.scenes[0]).unwrap();
             assert_eq!(!scene.objects().is_empty(), holds, "{}", template.name);
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn the_visual_novel_holds_all_that_its_story_names() {
+        let home = std::env::temp_dir().join(format!("renkatsu-novel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let novel = Template {
+            files: &NOVEL,
+            ..toml::from_str(BUILT_IN[1]).unwrap()
+        };
+        for character in [true, false] {
+            let mut project = Project::create(&home.join(character.to_string()), "N").unwrap();
+            assert_eq!(novel.clash(&project), None);
+            let added = project.add_template(&novel, character).unwrap();
+            assert_eq!(added.scenes[0], "Scenes/Bedroom.rkscene");
+            assert!(novel.maps.iter().all(|m| added.scenes.contains(&m.scene)));
+            if character {
+                std::fs::write(project.root.join("Characters/Aki.png"), "").unwrap();
+            }
+            let story = std::fs::read_to_string(project.root.join("Story/script.rks")).unwrap();
+            let script = rk_script::Script::load([("script.rks", story.as_str())], &rk_script::Registry::renkatsu());
+            assert!(script.diagnostics.is_empty(), "{:?}", script.diagnostics);
+            let missing = script.lint_project(&crate::story::project_names(&project));
+            assert!(missing.is_empty(), "{missing:?}");
+            // The spots that take her place are in the scenes.
+            for (scene, spot) in [("Courtyard", "Path"), ("Library", "Aisle")] {
+                let scene = project.read_scene_at(&format!("Scenes/{scene}.rkscene")).unwrap();
+                assert!(scene.objects().iter().any(|o| o.name == spot));
+                assert_eq!(story.contains(&format!("\"{spot}\" caption \"Talk\"")), !character);
+            }
+            assert_eq!(novel.clash(&project).unwrap(), "The project has a story already.");
+            std::fs::remove_file(project.root.join("Story/script.rks")).unwrap();
+            assert!(novel.clash(&project).unwrap().contains("Standing.rkpose"));
         }
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -414,7 +544,7 @@ mod tests {
         let mut project = Project::create(&home.join("P"), "P").unwrap();
         std::fs::create_dir_all(project.root.join("Story")).unwrap();
         std::fs::write(project.root.join("Story").join("notes.txt"), "mine").unwrap();
-        let added = project.add_template(novel).unwrap();
+        let added = project.add_template(novel, true).unwrap();
         assert_eq!(added.scenes, ["Scenes/Room.rkscene"]);
         assert_eq!(added.kept, ["Story/notes.txt"]);
         assert_eq!(added.character_scene, None);
@@ -423,7 +553,7 @@ mod tests {
         assert_eq!(read("Story/script.rks"), "label start:\n");
         assert!(!project.root.join(MANIFEST).exists() && !project.root.join(PREVIEW).exists());
         // Added again, its scene takes a free name and nothing is copied.
-        let again = project.add_template(novel).unwrap();
+        let again = project.add_template(novel, true).unwrap();
         assert_eq!(again.scenes, ["Scenes/Room 2.rkscene"]);
         assert_eq!(again.kept, ["Story/notes.txt", "Story/script.rks"]);
         let _ = std::fs::remove_dir_all(&home);

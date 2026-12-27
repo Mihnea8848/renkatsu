@@ -202,6 +202,11 @@ struct Cli {
     /// screenshot would not, to picture it.
     #[arg(long, hide = true)]
     project_selector: bool,
+    /// Make the project that `--project` names from this template, by its
+    /// place in the list, or choose it in the new project window, to
+    /// picture it.
+    #[arg(long, hide = true)]
+    template: Option<usize>,
     /// Show work in progress in this way, on sample jobs, to picture it.
     #[arg(long, hide = true, value_enum)]
     loading: Option<Picture>,
@@ -747,7 +752,7 @@ fn named_archive(cli: &Cli) -> Option<&PathBuf> {
 /// project or card was named, and the settings ask for it. A scripted
 /// picture shows it only when it names a layout.
 fn starts_on_selector(cli: &Cli, settings: &settings::Settings) -> bool {
-    if named_archive(cli).is_some() {
+    if named_archive(cli).is_some() || cli.template.is_some() {
         return true;
     }
     cli.project.is_none()
@@ -942,6 +947,16 @@ impl Studio {
         if fresh {
             // A project that is pictured as still opening has no character yet.
             state.start_fresh(cli.card.is_empty() && cli.loading != Some(Picture::Opening));
+        }
+        if let Some(n) = cli.template {
+            if let Some(root) = &cli.project {
+                let name = root.file_name().unwrap_or_default().to_string_lossy();
+                state.new_project(root, &name, n)?;
+            } else {
+                let mut form = state.new_form();
+                form.template = n;
+                state.modal = Some(dialogs::Modal::Project(form));
+            }
         }
         state.remember();
         for card in &cli.card {

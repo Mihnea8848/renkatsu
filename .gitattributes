@@ -1,4 +1,5 @@
-# Shell scripts and the files they read keep Unix line ends, also when
-# Windows checks them out.
+# Shell scripts, the files they read and what a template writes keep Unix
+# line ends, also when Windows checks them out.
 *.sh text eol=lf
 tools/python/python.toml text eol=lf
+crates/rk-studio/templates/novel/* text eol=lf

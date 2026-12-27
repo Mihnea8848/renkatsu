@@ -71,7 +71,7 @@ pub fn is_python(rel: &str) -> bool {
 }
 
 /// The project's story files, by name.
-fn scripts(project: &Project) -> Vec<String> {
+pub(crate) fn scripts(project: &Project) -> Vec<String> {
     let mut folders = vec![STORY.to_owned()];
     folders.extend(content::folders(project, STORY));
     let files = folders.iter().flat_map(|f| content::files(project, f));

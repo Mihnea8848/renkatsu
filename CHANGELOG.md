@@ -28,7 +28,7 @@ A project that opens shows its own picture over the whole window, with what load
 
 ### Create a New Project
 
-A new project asks what it should start with, in a window of its own: a ready scene, only the lights, or nothing at all, each with its picture. The ready scene is a shrine at dusk with two characters, four cameras and a short story whose script explains itself in comments; until its package is installed it is Renkatsu-Chan on a rooftop at sunset. It needs Koikatsu or Starter Content. Own templates are in a menu beside the question, and packages can bring templates too.
+A new project asks what it should start with, in a window of its own: a ready scene, a visual novel, only the lights, or nothing at all, each with its picture. The ready scene is a shrine at dusk with two characters, four cameras and a short story whose script explains itself in comments; until its package is installed it is Renkatsu-Chan on a rooftop at sunset. It needs Koikatsu or Starter Content. Own templates are in a menu beside the question, and packages can bring templates too.
 
 A project can have a cover next to its icon, from a PNG, JPEG or WebP picture. The home page and the list of projects show it, and Project Settings has a page for the name, the icon and the cover.
 
@@ -211,6 +211,10 @@ A game can have a map: `map` names it with its picture, `place` puts a place on 
 ### The clock and buttons on the game's screen
 
 While the player can pick something, a game with a clock shows the time and the day at the top left. `hud button` puts a button at the top right that opens a map, runs a label and comes back, or goes to a label. A button has an icon or a picture, can have a key and a badge, and can be there only while something is true. `hud hide` and `hud show` take everything off the screen and put it back. Project Settings, User Interface, Clock and buttons has a switch for the clock and a size, and a screen `pick_hud` replaces the look with a project's own. `docs/clock-and-buttons.md` is the guide.
+
+### A visual novel to start from
+
+The Visual novel template is a small game to look into and change: three places, a clock with three times of day, a map, a bag, choices, and a character who goes from place to place through the day. New projects can start with it, and File, Add template adds it to a project that has no story. Its script explains itself in comments. It plays without Koikatsu too, on empty ground.
 
 ### Times of day
 

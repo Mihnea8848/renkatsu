@@ -117,7 +117,7 @@ impl Game {
                 }
             });
         }
-        let action = action.unwrap_or_else(|| panic!("no button {name} in {:?}", hud(&self.ui)));
+        let action = action.unwrap_or_else(|| panic!("no button {name} at {}", self.asks()));
         self.reply(Reply::Act { action, value: None })
     }
 
@@ -185,6 +185,30 @@ fn a_map_opens_over_what_waits() {
     // The story has hidden them since.
     game.reply(NEXT);
     assert_eq!((game.asks().as_str(), hud(&game.ui).len()), ("Window", 0));
+}
+
+#[test]
+fn a_map_runs_nothing_twice() {
+    let story = r#"default n = 0
+map "town"
+place "Park" map "town" at (1, 1) jump start
+hud button "Map" map "town"
+hud button "Wait" jump wait
+
+label start:
+    pick:
+        "Window" caption "Window":
+            "[n] waits."
+    return
+
+label wait:
+    $ n += 1
+    jump start
+"#;
+    let mut game = Game::new(story);
+    game.click("Wait").click("Map").reply(Reply::Choose(1));
+    game.reply(Reply::Choose(0));
+    assert_eq!(game.asks(), "1 waits.");
 }
 
 #[test]
@@ -296,4 +320,56 @@ label open:
         told,
         [mark(3, "twn", "town"), mark(4, "bga", "bag"), mark(4, "opne", "open")]
     );
+}
+
+const NOVEL: &str = include_str!("../../rk-studio/templates/novel/script.rks");
+
+/// Goes on through what is said, and answers what it said.
+fn talk(game: &mut Game) -> Vec<String> {
+    let mut said = Vec::new();
+    while !matches!(game.asked, Interaction::Menu { .. }) {
+        if matches!(game.asked, Interaction::Say { .. }) {
+            said.push(game.asks());
+        }
+        game.reply(NEXT);
+    }
+    said
+}
+
+fn pick(game: &mut Game, name: &str) -> Vec<String> {
+    let there = game.asks();
+    let n = there.split(" / ").position(|c| c == name);
+    game.reply(Reply::Choose(n.unwrap_or_else(|| panic!("no {name} in {there}"))));
+    talk(game)
+}
+
+#[test]
+fn the_story_of_the_visual_novel_template_can_be_played() {
+    let mut game = Game::new(NOVEL);
+    assert_eq!(talk(&mut game).len(), 1);
+    assert_eq!(hud(&game.ui), ["Morning", "Monday, day 1", "Map", "Wait"]);
+    pick(&mut game, "Bookcase");
+    assert_eq!(hud(&game.ui)[3], "Bag");
+    game.click("Map").click("Library");
+    assert_eq!(talk(&mut game), ["The library opens in the afternoon."]);
+    game.click("Courtyard");
+    assert_eq!(game.asks(), "Talk / Library");
+    assert_eq!(pick(&mut game, "Talk"), ["Hello. Is that library book still at home?"]);
+    pick(&mut game, "It goes back today.");
+    game.click("Wait");
+    // Aki has gone to the library, and so does the player.
+    assert_eq!(game.asks(), "Library");
+    pick(&mut game, "Library");
+    assert_eq!(game.asks(), "Talk / Counter / Shelf / Courtyard");
+    assert_eq!(pick(&mut game, "Counter"), ["The book is back in time."]);
+    pick(&mut game, "Shelf");
+    game.click("Bag");
+    assert_eq!(talk(&mut game), ["A novel with a blue cover, for Aki."]);
+    assert_eq!(pick(&mut game, "Talk").len(), 2);
+    game.click("Wait").click("Map").click("Bedroom");
+    game.reply(Reply::Choose(1));
+    while !matches!(game.asked, Interaction::Say { .. }) {
+        game.reply(NEXT);
+    }
+    assert_eq!(game.asks(), "The book is back in the library, and Aki has her novel.");
 }

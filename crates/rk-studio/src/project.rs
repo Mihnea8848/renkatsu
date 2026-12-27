@@ -1205,7 +1205,15 @@ impl Project {
     /// card with the same file name gets a number. Returns the card's path
     /// relative to the project. The project file is not written.
     pub fn import_card(&mut self, source: &Path, name: &str) -> Result<String> {
-        let file = self.copy_in(source, CHARACTERS)?;
+        let file = self.copy_in(source, None, CHARACTERS)?;
+        self.list_character(&file, name);
+        Ok(file)
+    }
+
+    /// Imports a card whose file takes the name of its character, for a
+    /// story that names the file.
+    pub fn import_card_as(&mut self, source: &Path, name: &str) -> Result<String> {
+        let file = self.copy_in(source, Some(name), CHARACTERS)?;
         self.list_character(&file, name);
         Ok(file)
     }
@@ -1237,7 +1245,7 @@ impl Project {
     /// Copies an outfit file into the project's outfits, as cards are
     /// copied. Returns its path relative to the project.
     pub fn import_outfit(&mut self, source: &Path) -> Result<String> {
-        self.copy_in(source, OUTFITS)
+        self.copy_in(source, None, OUTFITS)
     }
 
     /// The outfit files the project owns, relative to it, by file name.
@@ -1255,7 +1263,7 @@ impl Project {
     /// Copies a card or outfit into a folder of the project. A file that is
     /// already there, byte for byte, is not copied again; another with the
     /// same name gets a number.
-    fn copy_in(&self, source: &Path, folder: &str) -> Result<String> {
+    fn copy_in(&self, source: &Path, name: Option<&str>, folder: &str) -> Result<String> {
         let bytes = std::fs::read(source).with_context(|| format!("reading {}", source.display()))?;
         let stem = source.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let own = rk_chara::import::renkatsu::EXTENSION;
@@ -1264,7 +1272,7 @@ impl Project {
         } else {
             "png"
         };
-        self.write_in(&bytes, &file_name(&stem), kind, folder)
+        self.write_in(&bytes, &file_name(name.unwrap_or(&stem)), kind, folder)
     }
 
     fn write_in(&self, bytes: &[u8], stem: &str, kind: &str, folder: &str) -> Result<String> {

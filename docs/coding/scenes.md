@@ -26,7 +26,7 @@ define r = Character("Rin", image="rin")
 
 actor rin:
     card "Characters/Rin.png"
-    expression happy = face(eyes=1, mouth=1)
+    expression happy = face(eyes=3, mouth=1)
     expression shy = face(eyes=3, mouth=6, blush=0.8)
     outfit uniform = 0
     outfit sport = 2
