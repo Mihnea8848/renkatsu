@@ -259,9 +259,9 @@ fn move_menu(ui: &mut Ui, k: &Look, st: &State, rel: &str, asks: &mut Asks) {
 fn file_menu(ui: &mut Ui, k: &Look, st: &State, rel: &str, asks: &mut Asks) {
     let top = content::top(rel);
     let character = st.doc.selection().is_some_and(|o| o.kind() == Kind::Character);
-    let png = rel.to_lowercase().ends_with(".png");
+    let card = project::named_as_card(Path::new(rel));
     match top {
-        project::CHARACTERS if png && widgets::menu_item(ui, k, icon::PLUS, "Add to scene", "", true) => {
+        project::CHARACTERS if card && widgets::menu_item(ui, k, icon::PLUS, "Add to scene", "", true) => {
             asks.commands.push(Command::AddCard(PathBuf::from(rel)));
         }
         project::CHARACTERS => {}
@@ -278,7 +278,7 @@ fn file_menu(ui: &mut Ui, k: &Look, st: &State, rel: &str, asks: &mut Asks) {
             asks.commands.push(Command::OpenScript(rel.to_owned()));
         }
         project::OUTFITS
-            if png && widgets::menu_item(ui, k, Kind::Outfit.glyph(), "Put on selected character", "", character) =>
+            if card && widgets::menu_item(ui, k, Kind::Outfit.glyph(), "Put on selected character", "", character) =>
         {
             asks.commands.push(Command::PutOn(rel.to_owned()));
         }
@@ -313,7 +313,7 @@ fn file_menu(ui: &mut Ui, k: &Look, st: &State, rel: &str, asks: &mut Asks) {
         }
         _ => {}
     }
-    if png && widgets::menu_item(ui, k, icon::IMAGE, "Set as project icon", "", true) {
+    if rel.to_lowercase().ends_with(".png") && widgets::menu_item(ui, k, icon::IMAGE, "Set as project icon", "", true) {
         asks.file(FileOp::SetIcon(rel.to_owned()));
     }
     ui.separator();
@@ -444,7 +444,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                 if flat_button(ui, k, Some(icon::BOOKS), "From library", false, false).clicked() {
                     asks.commands.push(Command::ImportFromPackage);
                 }
-                let card = st.asset.clone().filter(|a| slashes(a).to_lowercase().ends_with(".png"));
+                let card = st.asset.clone().filter(|a| project::named_as_card(a));
                 let add = flat_button(ui, k, Some(icon::PLUS), "Add to scene", false, false);
                 let add = if card.is_none() {
                     add.on_hover_text("No character selected")
@@ -1497,9 +1497,11 @@ fn files(ui: &mut Ui, k: &Look, st: &mut State, grid: Rect, open: &str, kind: Ki
         let resp = ui.interact(cell, ui.id().with(("file", rel)), Sense::click_and_drag());
         let on = picked(st, rel, asks);
         let lower = rel.to_lowercase();
-        let g = if lower.ends_with(".png") {
+        let g = if lower.ends_with(".rkchara") {
+            Kind::Character.glyph()
+        } else if lower.ends_with(".png") {
             icon::IMAGE
-        } else if lower.ends_with(".zipmod") {
+        } else if lower.ends_with(".zipmod") || lower.ends_with(".stp") {
             icon::PACKAGE
         } else if lower.ends_with(".rkscene") || lower.ends_with(".toml") {
             Kind::Scene.glyph()

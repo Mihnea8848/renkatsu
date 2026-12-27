@@ -6,10 +6,9 @@
 
 use crate::brand::{self, Art};
 use crate::dialogs::{Choice, ProjectForm};
-use crate::home::stamp;
 use crate::selector::{answer, cover_uv, ease_out, line, mix, secs, shown_path};
-use crate::settings::Mascot;
 use crate::state::Look;
+use crate::templates::Template;
 use crate::widgets::{self, glyph, hair_h, text_width};
 use egui::epaint::RectShape;
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2};
@@ -18,57 +17,17 @@ use egui_phosphor::regular as icon;
 /// The room at the sides, and between two cards.
 const SIDE: f32 = 25.0;
 const GAP: f32 = 12.0;
-/// The height without the pictures of the cards, and of a card's text.
+/// The height of the window beside the space for the picture.
 const REST: f32 = 287.0;
-const CAPTION: f32 = 59.0;
-/// The seconds the window takes to come, its cards one after another.
+/// The seconds the window takes to come, its rows one after another.
 const COME: f32 = 0.45;
 
 const QUIET: Color32 = Color32::from_rgb(0x98, 0x98, 0x98);
 const LABEL: Color32 = Color32::from_rgb(0xc4, 0xc4, 0xc4);
 
-const LIGHTS: [&str; 8] = [
-    icon::LIGHTBULB,
-    icon::SUN,
-    icon::LAMP,
-    icon::FLASHLIGHT,
-    icon::SPARKLE,
-    icon::LIGHTBULB,
-    icon::LAMP,
-    icon::SUN,
-];
-const ANYTHING: [&str; 8] = [
-    icon::MAP_TRIFOLD,
-    icon::USER,
-    icon::LIGHTBULB,
-    icon::FILM_STRIP,
-    icon::TREE,
-    icon::CAMERA,
-    icon::MUSIC_NOTES,
-    icon::SUN,
-];
-
-/// How far the window has come in, from 0 to 1. It starts over when the
-/// window was not there the frame before.
-fn arrival(ctx: &egui::Context) -> f32 {
-    let id = egui::Id::new("new project arrival");
-    let (now, frame) = (ctx.input(|i| i.time), ctx.cumulative_frame_nr());
-    let known = ctx.data(|d| d.get_temp::<(f64, u64)>(id));
-    let since = known
-        .filter(|(_, last)| last + 1 >= frame)
-        .map_or(now, |(since, _)| since);
-    ctx.data_mut(|d| d.insert_temp(id, (since, frame)));
-    let time = secs(ctx, COME);
-    let come = if time > 0.0 { (now - since) as f32 / time } else { 1.0 };
-    if come < 1.0 {
-        ctx.request_repaint();
-    }
-    come.min(1.0)
-}
-
 /// Draws the window. `free` is false while a system dialog is open.
-pub(crate) fn show(ctx: &egui::Context, k: &Look, form: &mut ProjectForm, who: Mascot, free: bool) -> Choice {
-    let come = arrival(ctx);
+pub(crate) fn show(ctx: &egui::Context, k: &Look, form: &mut ProjectForm, free: bool) -> Choice {
+    let come = widgets::arrival(ctx, egui::Id::new("new project arrival"), COME);
     let box_come = ease_out(come / 0.7);
     let window = ctx.content_rect();
     let size = Vec2::new(
@@ -85,7 +44,7 @@ pub(crate) fn show(ctx: &egui::Context, k: &Look, form: &mut ProjectForm, who: M
         let aside = middle * (1.0 - grown) + Vec2::new(0.0, 14.0 * (1.0 - box_come));
         ctx.set_transform_layer(ui.layer_id(), egui::emath::TSTransform::new(aside, grown));
         ui.set_opacity(box_come);
-        body(ui, k, rect, form, who, come, free)
+        body(ui, k, rect, form, come, free)
     });
     match shown.inner {
         Choice::Wait if free && shown.should_close() => Choice::Cancel,
@@ -93,7 +52,7 @@ pub(crate) fn show(ctx: &egui::Context, k: &Look, form: &mut ProjectForm, who: M
     }
 }
 
-fn body(ui: &mut Ui, k: &Look, rect: Rect, form: &mut ProjectForm, who: Mascot, come: f32, free: bool) -> Choice {
+fn body(ui: &mut Ui, k: &Look, rect: Rect, form: &mut ProjectForm, come: f32, free: bool) -> Choice {
     let mut choice = Choice::Wait;
     let p = ui.painter();
     let shadow = egui::Shadow {
@@ -147,17 +106,22 @@ fn body(ui: &mut Ui, k: &Look, rect: Rect, form: &mut ProjectForm, who: Mascot, 
         own_templates(ui, k, Pos2::new(right, y), form, own);
     }
 
-    let wide = (right - left - 2.0 * GAP) / 3.0;
-    let cards = Rect::from_min_size(
+    let cards = Rect::from_min_max(
         Pos2::new(left, rect.top() + 101.0),
-        Vec2::new(wide, rect.height() - REST + CAPTION),
+        Pos2::new(right, rect.bottom() - REST + 160.0),
     );
-    for n in 0..crate::templates::BUILT_IN.len() {
-        let come = ease_out((come - 0.25 - 0.12 * n as f32) / 0.45);
-        let aside = Vec2::new(n as f32 * (wide + GAP), 12.0 * (1.0 - come));
-        let mut ui = ui.new_child(UiBuilder::new().max_rect(cards.translate(aside)));
+    let picture = cards.with_max_x(left + (cards.height() * 16.0 / 9.0).min(cards.width() - 270.0));
+    preview(ui, picture, form, &templates);
+    let high = (cards.height() - 2.0 * GAP) / 3.0;
+    for (n, template) in templates.iter().take(crate::templates::BUILT_IN.len()).enumerate() {
+        let come = ease_out((come - 0.25 - 0.1 * n as f32) / 0.45);
+        let row = Rect::from_min_size(
+            Pos2::new(picture.right() + GAP, cards.top() + n as f32 * (high + GAP)),
+            Vec2::new(right - picture.right() - GAP, high),
+        );
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(row.translate(Vec2::new(12.0 * (1.0 - come), 0.0))));
         ui.multiply_opacity(come);
-        start(&mut ui, k, form, n, who);
+        start(&mut ui, k, form, n, template);
     }
 
     // The name and the place share a row.
@@ -244,87 +208,101 @@ fn press(ui: &mut Ui, k: &Look, rect: Rect, text: &str, primary: bool, enabled: 
     resp.clicked()
 }
 
-/// One of the three starts: a picture over its name and what it holds.
-fn start(ui: &mut Ui, k: &Look, form: &mut ProjectForm, n: usize, who: Mascot) {
+/// What the project starts with, as a picture. Another choice fades in
+/// over the one before.
+fn preview(ui: &Ui, rect: Rect, form: &ProjectForm, templates: &[Template]) {
+    let chosen = form.template;
+    let id = ui.id().with("preview");
+    let (last, before) = ui.data(|d| d.get_temp(id)).unwrap_or((chosen, chosen));
+    let before = if last == chosen { before } else { last };
+    ui.data_mut(|d| d.insert_temp(id, (chosen, before)));
+    let shown = |n: usize| {
+        ui.ctx()
+            .animate_bool_with_time(id.with(n), n == chosen, secs(ui.ctx(), 0.2))
+    };
+    ui.painter().rect_filled(rect, 4.0, Color32::from_rgb(0x1a, 0x1a, 0x1a));
+    for (n, seen) in [(before, 1.0), (chosen, shown(chosen))] {
+        let own = templates.get(n).and_then(Template::preview);
+        let texture = match own.and_then(|file| crate::project_settings::texture(ui.ctx(), &file)) {
+            None if n == 0 => brand::texture(ui, Art::ReadyScene),
+            None => Some(ground(ui.ctx())),
+            texture => texture,
+        };
+        let Some(texture) = texture else { continue };
+        let can = templates.get(n).is_none_or(|t| form.can_make(t));
+        let light = if can { 255 } else { 90 };
+        let tint = Color32::from_gray(light).gamma_multiply(if before == chosen { 1.0 } else { seen });
+        let uv = cover_uv(texture.size_vec2(), rect.size());
+        let shape = RectShape::filled(rect, CornerRadius::same(4), tint);
+        ui.painter().add(shape.with_texture(texture.id(), uv));
+    }
+    shown(before);
+    ui.painter().rect_stroke(
+        rect,
+        4.0,
+        Stroke::new(1.0, Color32::from_rgb(0x38, 0x38, 0x38)),
+        StrokeKind::Outside,
+    );
+}
+
+/// The ground of a scene with nothing on it, as the viewport shows it.
+fn ground(ctx: &egui::Context) -> egui::TextureHandle {
+    let id = egui::Id::new("empty scene");
+    if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return texture;
+    }
+    let size = [640, 360];
+    let pixels = crate::grid_pass::ground_picture(&crate::live::Live::studio_view(), size, [0.22, 0.22, 0.23, 1.0]);
+    let picture = egui::ColorImage::from_rgba_unmultiplied(size.map(|n: u32| n as usize), &pixels);
+    let texture = ctx.load_texture("empty scene", picture, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
+    texture
+}
+
+/// One of the three starts: a row with its name and what it holds.
+fn start(ui: &mut Ui, k: &Look, form: &mut ProjectForm, n: usize, template: &Template) {
     let rect = ui.max_rect();
-    let can = n != 0 || form.character;
+    let can = form.can_make(template);
     let sense = if can { Sense::click() } else { Sense::hover() };
     let resp = ui.interact(rect, ui.id().with(("start", n)), sense);
     if resp.clicked() {
         form.template = n;
     }
     let (hover, on) = answer(ui, resp.id, can && resp.hovered(), form.template == n);
-    let picture = rect.with_max_y(rect.bottom() - CAPTION);
-    let caption = rect.with_min_y(picture.bottom());
-    let (up, down) = (
-        CornerRadius {
-            nw: 4,
-            ne: 4,
-            sw: 0,
-            se: 0,
-        },
-        CornerRadius {
-            nw: 0,
-            ne: 0,
-            sw: 4,
-            se: 4,
-        },
-    );
-    let (name, about) = match n {
-        0 => {
-            if let Some(texture) = brand::texture(ui, Art::ReadyScene) {
-                let seen = texture.size_vec2();
-                let mut uv = cover_uv(seen, picture.size());
-                // She stands right of the picture's middle.
-                uv = uv.translate(Vec2::new((1.0 - uv.width()) * 0.14, 0.0));
-                uv = uv.scale_from_center(1.0 / (1.0 + 0.03 * hover));
-                let light = Color32::from_gray(if can { 255 } else { 90 });
-                ui.painter()
-                    .add(RectShape::filled(picture, up, light).with_texture(texture.id(), uv));
-            }
-            let about = match (form.character, form.map) {
-                (false, _) => "Needs Koikatsu or Starter Content",
-                (true, false) => "Posed character, lights",
-                (true, true) => "Map, posed character, lights",
-            };
-            ("Ready scene", about)
-        }
-        1 => {
-            let color = brand::colors(who).1;
-            stamp(ui, k, picture, 0.5, 1.25, icon::LIGHTBULB, &LIGHTS, color, hover);
-            ("Only lights", "No map or character")
-        }
-        _ => {
-            let blue = crate::home::BLUE;
-            stamp(ui, k, picture, 0.5, 1.25, icon::FILE_DASHED, &ANYTHING, blue, hover);
-            ("Empty", "Nothing in the scene")
-        }
-    };
     let p = ui.painter();
-    let fill = Color32::from_rgb(0x2d, 0x2d, 0x2d);
-    p.rect_filled(caption, down, mix(fill, k.t.control, hover));
-    let x = rect.center().x;
-    p.text(
-        Pos2::new(x, caption.top() + 19.5),
-        Align2::CENTER_CENTER,
-        name,
-        k.bold(14.5),
-        if can { Color32::WHITE } else { QUIET },
+    p.rect_filled(rect, 4.0, mix(Color32::from_rgb(0x28, 0x28, 0x28), k.t.control, hover));
+    let bright = |color| if can { color } else { QUIET };
+    let sign = Pos2::new(rect.left() + 30.0, rect.center().y);
+    glyph(
+        p,
+        k,
+        sign,
+        template.glyph(),
+        24.0,
+        bright(Color32::from_rgb(0xc9, 0xc9, 0xc9)),
     );
+    let about = match can {
+        true => template.description.clone(),
+        false => "Requires Koikatsu or Starter Content.".to_owned(),
+    };
     let font = egui::FontId::new(12.5, k.font().family);
+    let left = rect.left() + 58.0;
+    let about = p.layout(about, font, QUIET, rect.right() - 14.0 - left);
+    let top = rect.center().y - (21.0 + about.size().y) / 2.0;
     p.text(
-        Pos2::new(x, caption.top() + 38.5),
-        Align2::CENTER_CENTER,
-        about,
-        font,
-        QUIET,
+        Pos2::new(left, top + 9.0),
+        Align2::LEFT_CENTER,
+        &template.name,
+        k.bold(14.5),
+        bright(Color32::WHITE),
     );
+    p.galley(Pos2::new(left, top + 21.0), about, QUIET);
     let edge = mix(Color32::from_rgb(0x38, 0x38, 0x38), k.t.select, on);
     p.rect_stroke(rect, 4.0, Stroke::new(1.0 + on, edge), StrokeKind::Outside);
 }
 
 /// The templates of the user's own, in a menu that ends at `right`.
-fn own_templates(ui: &mut Ui, k: &Look, right: Pos2, form: &mut ProjectForm, own: &[crate::templates::Template]) {
+fn own_templates(ui: &mut Ui, k: &Look, right: Pos2, form: &mut ProjectForm, own: &[Template]) {
     let first = crate::templates::BUILT_IN.len();
     let chosen = form.template.checked_sub(first).and_then(|n| own.get(n));
     let rect = Rect::from_min_size(right - Vec2::new(200.0, 13.0), Vec2::new(200.0, 26.0));
@@ -332,7 +310,7 @@ fn own_templates(ui: &mut Ui, k: &Look, right: Pos2, form: &mut ProjectForm, own
     let resp = widgets::dropdown_field(ui, k, rect, ui.id().with("own templates"), shown);
     egui::Popup::menu(&resp).show(|ui| {
         for (n, template) in own.iter().enumerate() {
-            let can = form.character || !template.wants_default_character();
+            let can = form.can_make(template);
             let on = form.template == first + n;
             let resp = widgets::check_item(ui, k, on, &template.name, "");
             if resp.clicked() && can {

@@ -37,8 +37,13 @@ pub mod folder {
     /// AiComi's game data: bundles under the paths the game has them at
     /// in its `lib` folder.
     pub const LIB: &str = "lib";
+    /// What a project can start with: a folder each, with its
+    /// `template.toml` and the files it copies.
+    pub const TEMPLATES: &str = "templates";
     /// Every folder a package may have at its root.
-    pub const ALL: [&str; 9] = [ABDATA, CARDS, MAPS, ANIMATIONS, POSES, ITEMS, SCENES, MODS, LIB];
+    pub const ALL: [&str; 10] = [
+        ABDATA, CARDS, MAPS, ANIMATIONS, POSES, ITEMS, SCENES, MODS, LIB, TEMPLATES,
+    ];
     /// The first Renkatsu that reads a package's `mods` folder.
     pub const MODS_SINCE: &str = "0.1.4";
 }

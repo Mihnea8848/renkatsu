@@ -18,11 +18,11 @@ folders for content:
 ```text
 my-animations/
   package.toml       what the package is
-  mods/              zipmods
+  mods/              zipmods, and AiComi's .stp mods
   abdata/            game style bundles and list files
   cards/female/      character cards
   cards/male/
-  animations/ poses/ maps/ items/ scenes/
+  animations/ poses/ maps/ items/ scenes/ templates/
 ```
 
 The id is how Renkatsu names the package on disk. Use lower case letters,
@@ -54,12 +54,19 @@ newer.
   Koikatsu. Renkatsu reads them with the same rules as Sideloader: the
   newest version of a mod wins over older copies. Packages with mods need
   Renkatsu 0.1.4 or newer.
+  AiComi's mods (`.stp`) go here too, for AiComi cards; these need
+  Renkatsu 0.5.0 or newer.
 - `abdata/`: Unity asset bundles and list files at the paths the game uses,
   for example `abdata/studio/anime/...`, as they are inside a zipmod.
 - `cards/female/` and `cards/male/`: character cards (`.png`). Projects can
   import them with File, Import from a package.
 - `animations/`: Renkatsu animation files (`.rkanim`), in folders by group
   and category. See Animations below.
+
+- `templates/`: what a project can start with. Each template is a folder with
+  a `template.toml` (`name`, `description`), a `preview.png` if it has one,
+  and the files it copies into the project: `Scenes`, `Characters`, `Maps`,
+  `Mods`, `Story`. Packages with templates need Renkatsu 0.5.0 or newer.
 
 Files outside these folders are refused when the package is built, so
 nothing ends up in it by accident.

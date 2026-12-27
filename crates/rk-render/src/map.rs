@@ -10,7 +10,7 @@ use crate::{Camera, Renderer, COLOR_FORMAT};
 use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
-use rk_chara::scene::Image;
+use rk_chara::scene::{BlockFormat, Image};
 use std::collections::HashMap;
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
@@ -836,68 +836,6 @@ pub(crate) struct Pipelines {
     sky: crate::sky::SkyPass,
     /// The mirrors' surfaces.
     mirror: crate::mirror::MirrorPass,
-}
-
-/// Uploads BC blocks with their mip levels.
-fn upload_blocks(device: &wgpu::Device, queue: &wgpu::Queue, image: &MapImage) -> Option<wgpu::TextureView> {
-    let MapImage::Compressed {
-        name,
-        width,
-        height,
-        bc3,
-        levels,
-        srgb,
-        ..
-    } = image
-    else {
-        return None;
-    };
-    let format = match (bc3, srgb) {
-        (false, true) => wgpu::TextureFormat::Bc1RgbaUnormSrgb,
-        (false, false) => wgpu::TextureFormat::Bc1RgbaUnorm,
-        (true, true) => wgpu::TextureFormat::Bc3RgbaUnormSrgb,
-        (true, false) => wgpu::TextureFormat::Bc3RgbaUnorm,
-    };
-    let block = if *bc3 { 16 } else { 8 };
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some(name),
-        size: wgpu::Extent3d {
-            width: *width,
-            height: *height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: levels.len().max(1) as u32,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    for (i, data) in levels.iter().enumerate() {
-        let (w, h) = ((width >> i).max(1), (height >> i).max(1));
-        let (bw, bh) = (w.div_ceil(4), h.div_ceil(4));
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: i as u32,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            data,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(bw * block),
-                rows_per_image: Some(bh),
-            },
-            // A level smaller than a block still takes a whole block.
-            wgpu::Extent3d {
-                width: bw * 4,
-                height: bh * 4,
-                depth_or_array_layers: 1,
-            },
-        );
-    }
-    Some(texture.create_view(&Default::default()))
 }
 
 impl Pipelines {
@@ -2181,7 +2119,7 @@ impl MapGpu {
                 ..*l
             })
             .collect();
-        let (lamp_rows, mut lamp_info) = crate::lamp_rows(&local, u32::MAX);
+        let (lamp_rows, mut lamp_info) = crate::lamp_rows(&local, u32::MAX, crate::lamp_shadow::SLOTS);
         lamp_info[1] = baked;
         let globals = Globals {
             lamps: lamp_rows,
@@ -2694,11 +2632,19 @@ impl Renderer {
                         if i.width == 0 || i.height == 0 || i.width > max || i.height > max {
                             self.white.clone()
                         } else {
-                            Renderer::upload(&self.device, &self.queue, i.width, i.height, &i.rgba, i.srgb)
+                            self.uploader.image([i.width, i.height], &i.rgba, i.srgb, false)
                         }
                     }
-                    MapImage::Compressed { .. } => {
-                        upload_blocks(&self.device, &self.queue, image).unwrap_or_else(|| self.white.clone())
+                    MapImage::Compressed {
+                        width,
+                        height,
+                        bc3,
+                        levels,
+                        srgb,
+                        ..
+                    } => {
+                        let format = if *bc3 { BlockFormat::Bc3 } else { BlockFormat::Bc1 };
+                        self.uploader.blocks([*width, *height], format, levels, *srgb)
                     }
                 };
                 (image.clone(), view)
@@ -3104,6 +3050,8 @@ mod tests {
             rgba: vec![255; 4],
             srgb: false,
             repeat: true,
+            one_level: false,
+            blocks: None,
         }))))
     }
 

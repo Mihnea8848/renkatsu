@@ -95,6 +95,12 @@ impl Mode {
         }
     }
 
+    /// The entry on a partner: [`Mode::entry_bone`], or on a body that came
+    /// without one the point the games' own rule looks at.
+    pub fn entry(self, find: impl Fn(&str) -> Option<usize>) -> Option<usize> {
+        find(self.entry_bone()).or_else(|| (self == Mode::Vaginal).then(|| find("k_f_kokan_00"))?)
+    }
+
     /// Where on that bone, in its own space: a little below the lower lip
     /// for the mouth.
     pub fn entry_offset(self) -> Vec3 {
@@ -117,7 +123,7 @@ impl Mode {
 /// where it heads past that. NodesConstraints puts each at
 /// `parent.TransformPoint(offset)` with its default locks and factors.
 pub fn targets(mode: Mode, partner_world: &[Mat4], find: impl Fn(&str) -> Option<usize>) -> Option<(Vec3, Vec3)> {
-    let entry = partner_world[find(mode.entry_bone())?].transform_point3(mode.entry_offset());
+    let entry = partner_world[mode.entry(&find)?].transform_point3(mode.entry_offset());
     let end = partner_world[find(mode.end_bone())?].w_axis.truncate();
     Some((entry, end))
 }
@@ -172,6 +178,8 @@ impl Shaft {
     /// The shaft of a character, when it has at least two points and the
     /// balls' top; the base length from `world`.
     pub fn find(scene: &Scene, world: &[Mat4], find: impl Fn(&str) -> Option<usize>) -> Option<Shaft> {
+        // AiComi's body has the same bones under its own prefix.
+        let find = |n: &str| find(n).or_else(|| find(&n.replacen("cm_J_dan", "cf_j_dan", 1)));
         let points: Vec<usize> = SHAFT_BONES.iter().filter_map(|n| find(n)).collect();
         let virtual_points = VIRTUAL_BONES.iter().filter_map(|n| find(n)).collect();
         let balls_top = find("cm_J_dan_f_top")?;
@@ -279,7 +287,12 @@ pub fn solve(
     let mut v2 = unity::normalize(end - entry);
     let mut straight = false;
     if starts.len() <= 2 {
-        v1 = unity::normalize(end - start);
+        // The plugin points it at the end, past the entry by up to a
+        // centimetre; the games' own rule looks at the entry
+        // (`Lookat_dan.LookAtProc`). Where the root all but touches it
+        // that says no direction, and the end takes over.
+        let near = 1.0 - distance / (0.25 * base_length);
+        v1 = unity::normalize(entry.lerp(end, near.clamp(0.0, 1.0)) - start);
         v2 = v1;
         straight = true;
     } else if vectors_equal(v1, v2, 0.001) || length <= distance {
@@ -1404,7 +1417,7 @@ mod tests {
     }
 
     #[test]
-    fn a_far_target_or_two_points_go_straight() {
+    fn a_far_target_goes_straight() {
         let s = Settings::default();
         let entry = Vec3::new(0.0, 0.1, 0.5);
         let solved = solve(&shaft(9, 0.19), &[], entry, entry + Vec3::Y, 0.19, &s, false);
@@ -1413,12 +1426,21 @@ mod tests {
             (tip - entry.normalize() * 0.19).length() < 1e-4,
             "straight at the entry, at its length"
         );
-        let two = solve(&shaft(2, 0.19), &[], entry, entry + Vec3::Y, 0.19, &s, false);
-        let towards_end = (entry + Vec3::Y).normalize();
-        assert!(
-            (two.points[1] - towards_end * 0.19).length() < 1e-4,
-            "two points aim at the end"
-        );
+    }
+
+    #[test]
+    fn a_shaft_that_cannot_bend_points_at_the_entry() {
+        let s = Settings::default();
+        let (entry, end) = (Vec3::new(0.0, 0.0, 0.08), Vec3::new(0.0, 0.1, 0.1));
+        let tip = |entry| {
+            *solve(&shaft(2, 0.19), &[], entry, end, 0.19, &s, false)
+                .points
+                .last()
+                .unwrap()
+        };
+        assert!(tip(entry).y.abs() < 1e-6, "{}", tip(entry));
+        // With the root at the entry, towards the end.
+        assert!(tip(Vec3::ZERO).normalize().dot(end.normalize()) > 0.9999);
     }
 
     #[test]

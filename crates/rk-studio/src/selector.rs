@@ -13,9 +13,11 @@
 
 use crate::dialogs::{Modal, Pick};
 use crate::packages::{self, Packages};
+use crate::pages;
 use crate::project::{self, Picture};
-use crate::settings::{self, Mascot, ProjectView, Recent, Settings};
-use crate::state::{Look, State};
+use crate::settings::{self, Mascot, Recent, Settings};
+use crate::state::{Command, Look, State};
+use crate::templates::{Template, TemplateScene};
 use crate::widgets::{self, boxed, glyph, hair_h};
 use egui::{
     Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, Ui, UiBuilder, Vec2,
@@ -198,14 +200,15 @@ pub enum Tab {
     /// The packages, and the games characters are read from.
     Content,
     News,
+    Learn,
 }
 
 /// How long the content takes to fade in and rise into place, a row or a
 /// tile to answer the pointer, and the two views to cross over, in seconds
 /// at egui's usual animation time.
 const APPEAR: f32 = 0.22;
+const LEAVE: f32 = 0.08;
 const ANSWER: f32 = 0.12;
-const CROSS: f32 = 0.18;
 
 /// A duration in step with egui's animation time, so that a style that
 /// turns animations off, as scripted pictures do, turns these off too.
@@ -234,6 +237,10 @@ pub struct Selector {
     pub entries: Vec<Entry>,
     /// The last scenes of the last project.
     pub scenes: Vec<project::SceneSummary>,
+    /// What the home page shows while there is no project.
+    pub sample: Option<Sample>,
+    /// Where the picture of the project that is opened shows.
+    pub grow: Option<Rect>,
     /// The side column was unfolded in a window that folds it by itself.
     unfolded: bool,
     /// The game's folder is set but gone.
@@ -243,15 +250,24 @@ pub struct Selector {
     /// The selected entry, by index.
     pub selected: Option<usize>,
     pub search: String,
-    /// The mascot's pose, another one each time the home page opens.
+    /// The mascot's pose, another one each time the home page opens, and
+    /// the one after it.
     pub pose: u8,
+    pub next_pose: u8,
+    /// The pose a hop started in, and the seconds since.
+    pub hop: Option<(u8, f32)>,
     pub tab: Tab,
+    /// The page on the screen: the last one, until it has faded.
+    shown: Tab,
+    /// How far that one has faded, from 0 to 1.
+    leaving: f32,
     /// What went wrong with the last thing asked for.
     pub problem: Option<String>,
     /// The project an icon or a cover is being picked for.
     pub picture_for: Option<PathBuf>,
-    /// Pictures by file; `None` for one that did not load.
-    thumbs: HashMap<PathBuf, Option<TextureHandle>>,
+    /// Pictures by file and the most pixels across they were kept at;
+    /// `None` for one that did not load.
+    thumbs: HashMap<(PathBuf, usize), Option<TextureHandle>>,
     /// A picture was loaded this frame; the next one waits a frame.
     loaded: bool,
     /// Load every picture at once, for scripted pictures of the window.
@@ -261,9 +277,15 @@ pub struct Selector {
     age: f32,
     /// Seconds the window has been showing, for its fade.
     window_age: f32,
+    /// The home page has been there since the window opened, so its parts
+    /// come in one after another.
+    fresh: bool,
     /// The Koikatsu install characters are read from; `None` until the
     /// user chooses it.
     pub game: Option<PathBuf>,
+    /// The AiComi install AiComi cards are read from; `None` until the
+    /// user chooses it.
+    pub aicomi: Option<PathBuf>,
     /// A newer Renkatsu, when the check at start found one.
     pub update: Option<rk_packages::update::Release>,
     /// Install Update at work.
@@ -272,24 +294,34 @@ pub struct Selector {
     pub offer: crate::packages::Offer,
     /// The news of the home page, as of this frame.
     pub news: Vec<rk_packages::news::Post>,
-    /// The post the news page shows, by its place in the list.
-    pub post: usize,
+    /// The post that is open on the news page, by its place in the list.
+    pub post: Option<usize>,
+    /// The scenes of the project chosen on the projects page.
+    chosen_scenes: Option<(PathBuf, Vec<project::SceneSummary>)>,
     /// The news' pictures, fetched as posts are opened.
     pub pictures: crate::news_pictures::Pictures,
 }
 
 impl Selector {
     pub fn new(settings: &Settings) -> Selector {
+        let pose = crate::brand::chance(crate::brand::POSES.into()) as u8;
         let mut selector = Selector {
-            pose: crate::brand::chance(crate::brand::POSES.into()) as u8,
+            pose,
+            next_pose: crate::brand::next_pose(pose),
+            hop: None,
             entries: Vec::new(),
             scenes: Vec::new(),
+            sample: None,
+            grow: None,
             unfolded: false,
             game_missing: false,
             unread: 0,
             selected: None,
             search: String::new(),
             tab: Tab::Home,
+            shown: Tab::Home,
+            leaving: 0.0,
+            fresh: true,
             problem: None,
             picture_for: None,
             thumbs: HashMap::new(),
@@ -298,11 +330,13 @@ impl Selector {
             age: 0.0,
             window_age: 0.0,
             game: rk_core::Config::load().ok().map(|c| c.game_dir),
+            aicomi: rk_core::aicomi_dir(),
             update: None,
             updating: None,
             offer: Default::default(),
             news: Vec::new(),
-            post: 0,
+            post: None,
+            chosen_scenes: None,
             pictures: Default::default(),
         };
         selector.refresh(settings);
@@ -319,6 +353,7 @@ impl Selector {
         self.scenes = last.map_or_else(Vec::new, |e| project::last_scenes(&e.root, 3));
         self.game_missing = self.game.as_ref().is_some_and(|g| !g.is_dir());
         self.thumbs.clear();
+        self.chosen_scenes = None;
         self.selected = before
             .and_then(|root| self.entries.iter().position(|e| e.root == root))
             .or_else(|| self.entries.iter().position(|e| !e.missing))
@@ -331,12 +366,12 @@ impl Selector {
         self.refresh(settings);
     }
 
-    fn chosen(&self) -> Option<&Entry> {
+    pub(crate) fn chosen(&self) -> Option<&Entry> {
         self.selected.and_then(|i| self.entries.get(i))
     }
 
     /// The entries the search leaves, with the selection kept among them.
-    fn shown(&mut self) -> Vec<usize> {
+    pub(crate) fn shown(&mut self) -> Vec<usize> {
         let shown = matching(&self.entries, &self.search);
         if !self.selected.is_some_and(|i| shown.contains(&i)) {
             self.selected = shown.first().copied();
@@ -344,36 +379,132 @@ impl Selector {
         shown
     }
 
-    pub(crate) fn show_tab(&mut self, tab: Tab) {
-        if self.tab != tab {
-            self.tab = tab;
-            self.age = 0.0;
-            self.problem = None;
-            if tab == Tab::Home {
-                self.pose = crate::brand::next_pose(self.pose);
+    /// The scenes of the project chosen in the list, read once.
+    pub(crate) fn scenes_of(&mut self, entry: &Entry) -> Vec<project::SceneSummary> {
+        match &self.chosen_scenes {
+            Some((root, scenes)) if *root == entry.root => scenes.clone(),
+            _ => {
+                let scenes = project::last_scenes(&entry.root, crate::projects::SCENES);
+                self.chosen_scenes = Some((entry.root.clone(), scenes.clone()));
+                scenes
             }
         }
     }
 
-    /// A picture from a PNG file. Pictures load one a frame, so there may
-    /// be none yet; the window is then drawn again.
-    pub(crate) fn thumb(&mut self, ctx: &egui::Context, file: &Path) -> Option<TextureHandle> {
-        if !self.thumbs.contains_key(file) {
+    /// Goes to a page, on News to the list of posts.
+    pub(crate) fn show_tab(&mut self, tab: Tab) {
+        self.post = None;
+        if self.tab != tab {
+            self.tab = tab;
+            self.problem = None;
+        }
+    }
+
+    /// Fades the page on the screen out, then puts the chosen one there.
+    fn turn_page(&mut self, ctx: &egui::Context, dt: f32) {
+        let time = secs(ctx, LEAVE);
+        let step = if time > 0.0 { dt / time } else { 1.0 };
+        if self.tab == self.shown {
+            self.leaving = (self.leaving - step).max(0.0);
+        } else {
+            self.leaving += step;
+            if self.leaving >= 1.0 {
+                self.shown = self.tab;
+                self.leaving = 0.0;
+                self.age = 0.0;
+                self.fresh = false;
+                if self.tab == Tab::Home {
+                    self.new_pose();
+                }
+            }
+        }
+        if self.leaving > 0.0 {
+            ctx.request_repaint();
+        }
+    }
+
+    pub(crate) fn new_pose(&mut self) {
+        self.pose = self.next_pose;
+        self.next_pose = crate::brand::next_pose(self.pose);
+    }
+
+    /// How far a part of the home page has come in as the window opens,
+    /// `from` to `to` seconds after it did.
+    pub(crate) fn opening(&self, ctx: &egui::Context, from: f32, to: f32) -> f32 {
+        let (from, to) = (secs(ctx, from), secs(ctx, to));
+        if !self.fresh || to <= 0.0 || self.window_age >= to {
+            return 1.0;
+        }
+        ctx.request_repaint();
+        ease_out((self.window_age - from) / (to - from))
+    }
+
+    /// A picture from a file, to show `across` points wide. Pictures load
+    /// one a frame, so there may be none yet; the window is then drawn
+    /// again.
+    pub(crate) fn thumb(&mut self, ctx: &egui::Context, file: &Path, across: f32) -> Option<TextureHandle> {
+        const STEPS: [usize; 4] = [160, 320, 640, usize::MAX];
+        let need = across * ctx.pixels_per_point();
+        let most = STEPS.into_iter().find(|s| need <= *s as f32).unwrap_or(usize::MAX);
+        let key = (file.to_owned(), most);
+        if !self.thumbs.contains_key(&key) {
             if self.loaded && !self.eager {
                 ctx.request_repaint();
-                return None;
+                let other = |most| self.thumbs.get(&(file.to_owned(), most)).cloned().flatten();
+                return STEPS.into_iter().rev().find_map(other);
             }
             self.loaded = true;
             let texture = crate::library::picture(file).map(|image| {
                 ctx.load_texture(
                     format!("project {}", file.display()),
-                    image,
+                    shrunk(image, most),
                     egui::TextureOptions::LINEAR,
                 )
             });
-            self.thumbs.insert(file.to_owned(), texture);
+            self.thumbs.insert(key.clone(), texture);
         }
-        self.thumbs.get(file).cloned().flatten()
+        self.thumbs.get(&key).cloned().flatten()
+    }
+}
+
+/// The project Renkatsu can make of its first template.
+pub struct Sample {
+    template: Template,
+    pub scenes: Vec<project::SceneSummary>,
+    pub about: String,
+    /// Its characters and its map are there.
+    pub ready: bool,
+}
+
+impl Sample {
+    fn new(template: Template, ready: bool) -> Sample {
+        let scenes = match &template.folder {
+            Some(folder) => project::template_scenes(folder, 3),
+            None => template.scenes.iter().map(TemplateScene::summary).collect(),
+        };
+        let story = template
+            .folder
+            .as_ref()
+            .is_some_and(|f| f.join(project::STORY).is_dir());
+        Sample {
+            scenes,
+            about: match (ready, story) {
+                (false, _) => "Requires Koikatsu or Starter Content",
+                (true, true) => "Sample project with a short story",
+                (true, false) => "Sample project",
+            }
+            .to_owned(),
+            ready,
+            template,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        self.template.sample_name()
+    }
+
+    pub fn picture(&self) -> Option<PathBuf> {
+        self.template.preview()
     }
 }
 
@@ -399,14 +530,22 @@ pub(crate) enum Act {
     OpenOther,
     /// Ask what a new project starts with.
     New,
+    /// The mascot was clicked.
+    Chirp,
+    /// Pick a project in one file and open it.
+    Import,
+    /// Write a project to one file.
+    Export(PathBuf, String),
+    /// Make a project of the sample and open it.
+    Sample(Arrive),
     /// Pick a picture as a project's icon.
     SetPicture(PathBuf, Picture),
     /// Take a project's icon away.
     ClearPicture(PathBuf, Picture),
-    /// Show the recent projects as tiles or as rows.
-    View(ProjectView),
     /// Pick the Koikatsu install.
     ChooseGame,
+    /// Pick the AiComi install.
+    ChooseAicomi,
     Packages(crate::packages::Ask),
     Preferences,
     /// Download Starter Content: Characters & Clothing and install it.
@@ -425,8 +564,14 @@ fn apply(act: Act, st: &mut State, ctx: &egui::Context) {
             }
         }
     };
+    let from = st.selector.as_mut().and_then(|s| s.grow.take());
     match act {
-        Act::Open(path, arrive) => st.open_or_tell(&path, &arrive),
+        Act::Open(path, arrive) => {
+            st.open_or_tell(&path, &arrive);
+            if let Some(opening) = &mut st.opening {
+                opening.from = from;
+            }
+        }
         Act::Fold(fold) => {
             st.settings.side_folded = fold;
             save(st);
@@ -437,14 +582,14 @@ fn apply(act: Act, st: &mut State, ctx: &egui::Context) {
             }
             save(st);
         }
-        Act::View(view) => {
-            st.settings.project_view = view;
-            save(st);
-        }
         Act::OpenOther => st.proceed(crate::dialogs::After::Open(None), ctx),
         Act::ChooseGame => {
             let start = st.selector.as_ref().and_then(|s| s.game.clone());
             st.pick(Pick::GameFolder, start, ctx);
+        }
+        Act::ChooseAicomi => {
+            let start = st.selector.as_ref().and_then(|s| s.aicomi.clone());
+            st.pick(Pick::AicomiFolder, start, ctx);
         }
         Act::Packages(ask) => crate::packages::act(st, ask, ctx),
         Act::Preferences => st.preferences_open = true,
@@ -456,6 +601,23 @@ fn apply(act: Act, st: &mut State, ctx: &egui::Context) {
             st.packages.download(rk_packages::STARTER_CHARACTERS, ctx);
         }
         Act::New => st.modal = Some(Modal::Project(st.new_form())),
+        Act::Chirp => {
+            let params = rk_audio::PlayParams {
+                gain: 0.4,
+                ..rk_audio::PlayParams::new(rk_audio::Bus::Effects)
+            };
+            st.audio.play(crate::brand::chirp().into(), params);
+        }
+        Act::Import => st.ask(Command::ImportProject, ctx),
+        Act::Export(root, name) => st.pick_export(root, &name, ctx),
+        Act::Sample(arrive) => {
+            if let Err(e) = st.open_sample(arrive, ctx) {
+                st.log.error(format!("The sample project could not be made: {e:#}"));
+            }
+            if let Some(opening) = &mut st.opening {
+                opening.from = from;
+            }
+        }
         Act::SetPicture(root, which) => {
             if let Some(selector) = &mut st.selector {
                 selector.picture_for = Some(root);
@@ -503,7 +665,20 @@ pub fn page(ui: &mut Ui, k: &Look, st: &mut State) {
     let dt = ui.input(|i| i.stable_dt).min(1.0 / 30.0);
     sel.age += dt;
     sel.window_age += dt;
+    sel.turn_page(ui.ctx(), dt);
+    if let Some((_, age)) = &mut sel.hop {
+        *age += dt;
+    }
     sel.offer = st.packages.offer();
+    if sel.entries.iter().all(|e| e.missing) {
+        if let Some(template) = crate::templates::list().into_iter().next() {
+            let ready = st.new_form().can_make(&template);
+            let known = |s: &Sample| s.template == template && s.ready == ready;
+            if !sel.sample.as_ref().is_some_and(known) {
+                sel.sample = Some(Sample::new(template, ready));
+            }
+        }
+    }
     let free = st.modal.is_none() && st.picker.is_none() && !st.packages.open;
     let free = free && !st.preferences_open;
     let act = window(ui, k, &mut sel, &st.packages, &st.settings, settings::now(), free);
@@ -583,6 +758,22 @@ fn version() -> String {
     format!("Version {}", env!("CARGO_PKG_VERSION"))
 }
 
+/// A picture no more than `most` pixels wide, so that it stays smooth when
+/// it is shown small.
+fn shrunk(picture: egui::ColorImage, most: usize) -> egui::ColorImage {
+    let [w, h] = picture.size;
+    if w <= most {
+        return picture;
+    }
+    let size = [most, (h * most / w).max(1)];
+    let bytes = picture.pixels.iter().flat_map(Color32::to_array).collect();
+    let Some(full) = image::RgbaImage::from_raw(w as u32, h as u32, bytes) else {
+        return picture;
+    };
+    let small = image::imageops::thumbnail(&full, size[0] as u32, size[1] as u32);
+    egui::ColorImage::from_rgba_premultiplied(size, &small)
+}
+
 /// The part of a picture that fills a frame of another shape: the middle
 /// in width, and near the top in height, as texture coordinates.
 pub(crate) fn cover_uv(picture: Vec2, frame: Vec2) -> Rect {
@@ -621,7 +812,7 @@ pub(crate) fn project_picture(
     let t = &k.t;
     ui.painter().rect_filled(rect, round, t.input);
     let texture = match (entry.picture.as_ref().or(entry.icon.as_ref()), entry.missing) {
-        (Some(file), false) => sel.thumb(ui.ctx(), file),
+        (Some(file), false) => sel.thumb(ui.ctx(), file, rect.width()),
         _ => None,
     };
     let tint = mix(Color32::from_gray(214), Color32::WHITE, lit);
@@ -668,25 +859,11 @@ fn shortcuts(ui: &Ui) -> Option<Act> {
     open.then_some(Act::OpenOther)
 }
 
-/// The keys of the recent projects: the arrows move the selection, by
-/// `columns` up and down; Enter opens it.
-fn keys(ui: &Ui, sel: &mut Selector, shown: &[usize], columns: usize) -> Option<Act> {
+/// The keys of the projects: the arrows move the selection, Enter opens it.
+pub(crate) fn keys(ui: &Ui, sel: &mut Selector, shown: &[usize]) -> Option<Act> {
     use egui::Key;
     let ctx = ui.ctx();
-    let typing = ctx.egui_wants_keyboard_input();
-    let mut step = 0isize;
-    ctx.input(|i| {
-        if i.key_pressed(Key::ArrowDown) {
-            step += columns as isize;
-        }
-        if i.key_pressed(Key::ArrowUp) {
-            step -= columns as isize;
-        }
-        if columns > 1 && !typing {
-            step += isize::from(i.key_pressed(Key::ArrowRight));
-            step -= isize::from(i.key_pressed(Key::ArrowLeft));
-        }
-    });
+    let step = ctx.input(|i| isize::from(i.key_pressed(Key::ArrowDown)) - isize::from(i.key_pressed(Key::ArrowUp)));
     if step != 0 && !shown.is_empty() {
         let at = sel.selected.and_then(|s| shown.iter().position(|i| *i == s));
         let to = match at {
@@ -730,20 +907,9 @@ pub(crate) fn entry_items(ui: &mut Ui, entry: &Entry, act: &mut Option<Act>) {
         item(ui, true, "Remove cover", clear(Picture::Cover));
     }
     ui.separator();
+    let export = Act::Export(entry.root.clone(), entry.name.clone());
+    item(ui, !entry.missing, "Export", export);
     item(ui, true, "Remove from the list", Act::Remove(entry.root.clone()));
-}
-
-/// What a list says when it has nothing to show.
-fn nothing(ui: &Ui, k: &Look, sel: &Selector, rect: Rect) {
-    let t = &k.t;
-    let title = if sel.entries.is_empty() {
-        "No projects yet".to_owned()
-    } else {
-        format!("No project matches \"{}\"", sel.search.trim())
-    };
-    let c = Pos2::new(rect.center().x, rect.top() + (rect.height() * 0.4).min(120.0));
-    ui.painter()
-        .text(c, Align2::CENTER_CENTER, title, k.bold(k.d.text + 1.0), t.text);
 }
 
 /// A scrolling column in `rect`, `height` tall inside. The content gets
@@ -759,21 +925,12 @@ pub(crate) fn scroll(ui: &mut Ui, rect: Rect, id: &str, height: f32, content: im
         });
 }
 
-// The window, after Unreal's project browser: a column chooses between
-// the recent projects and a new one; the recent projects are tiles or rows;
-// what is chosen is named along the foot, by the button that opens it.
+// The window: a column at the left chooses the page.
 
 const SIDE: f32 = 208.0;
 const SIDE_FOLDED: f32 = 84.0;
 /// A window narrower than this folds the side column by itself.
 const NARROW: f32 = 960.0;
-const HEAD: f32 = 64.0;
-const FOOT: f32 = 64.0;
-const GAP: f32 = 12.0;
-/// The least width of a tile; its picture has the shape of a screen.
-const TILE_MIN: f32 = 240.0;
-const CAPTION: f32 = 50.0;
-const ROW: f32 = 58.0;
 
 /// How far something has come in, 0 to 1, `age` seconds after it showed.
 fn arrival(ui: &Ui, age: f32) -> f32 {
@@ -810,9 +967,6 @@ fn window(
     let edge = full.left() + egui::lerp(SIDE..=SIDE_FOLDED, fold).round();
     let side = full.with_max_x(edge);
     let main = full.with_min_x(edge);
-    let head = Rect::from_min_size(main.min, Vec2::new(main.width(), HEAD));
-    let foot = Rect::from_min_max(Pos2::new(main.left(), main.bottom() - FOOT), main.max);
-    let body = Rect::from_min_max(head.left_bottom(), foot.right_top());
     ui.painter().rect_filled(main, 0.0, t.panel);
     // The window's content fades in when it shows.
     let shown = arrival(ui, sel.window_age);
@@ -829,56 +983,25 @@ fn window(
         act = shortcuts(ui);
     }
 
-    // The open part comes in with a fade and a slight rise.
-    let come = arrival(ui, sel.age);
+    // The page comes in with a fade and a slight rise.
+    let come = if sel.fresh { 1.0 } else { arrival(ui, sel.age) };
     let mut part = ui.new_child(UiBuilder::new().max_rect(main));
-    part.multiply_opacity(come);
-    let rise = Vec2::new(0.0, ((1.0 - come) * 10.0).round());
-    if sel.tab == Tab::Home {
+    part.set_clip_rect(main.intersect(ui.clip_rect()));
+    part.multiply_opacity(come * (1.0 - sel.leaving));
+    let main = main.translate(Vec2::new(0.0, ((1.0 - come) * 8.0).round()));
+    if sel.shown == Tab::Home {
         let more = crate::home::page(&mut part, k, main, full.width(), sel, now, mascot);
         return act.or(more);
     }
-    hair_h(
-        part.painter(),
-        head.left(),
-        head.right(),
-        head.bottom() - 1.0,
-        t.divider,
-    );
-    if sel.tab != Tab::News {
-        part.painter().rect_filled(foot, 0.0, t.header);
-        hair_h(part.painter(), foot.left(), foot.right(), foot.top(), t.divider);
-    }
-    part.painter().text(
-        Pos2::new(head.left() + 20.0, head.center().y),
-        Align2::LEFT_CENTER,
-        match sel.tab {
-            Tab::Home => "Home",
-            Tab::Content => "Content",
-            Tab::News => "News",
-            Tab::Recent => "Projects",
-        },
-        k.bold(19.0),
-        t.text_bright,
-    );
-    let more = match sel.tab {
+    let width = full.width();
+    let more = match sel.shown {
         Tab::Home => None,
-        Tab::Recent => recent_part(
-            &mut part,
-            k,
-            sel,
-            settings.project_view,
-            now,
-            free,
-            head,
-            body,
-            foot,
-            rise,
-        ),
-        Tab::Content => content_part(&mut part, k, sel, packages, free, body, foot),
-        Tab::News => {
-            let area = main.with_min_y(head.bottom());
-            crate::landing::news(&mut part, k, area, sel, now)
+        Tab::Recent => crate::projects::page(&mut part, k, main, width, sel, now, free),
+        Tab::Content => content_part(&mut part, k, sel, packages, free, main, width),
+        Tab::News => crate::landing::news(&mut part, k, main, width, sel, now),
+        Tab::Learn => {
+            crate::pages::learn(&part, k, main, width);
+            None
         }
     };
     act.or(more)
@@ -1001,12 +1124,20 @@ fn side_column(ui: &mut Ui, k: &Look, sel: &Selector, side: Rect, fold: f32, mas
         (icon::SQUARES_FOUR, "Projects", Tab::Recent),
         (icon::CUBE, "Content", Tab::Content),
         (icon::NEWSPAPER, "News", Tab::News),
+        (icon::BOOK_OPEN, "Learn", Tab::Learn),
     ];
+    // The field of the open page glides from one entry to the next.
+    let ctx = ui.ctx().clone();
+    let open = tabs.iter().position(|(.., tab)| *tab == sel.tab).unwrap_or_default();
+    let y = widgets::eased(&ctx, ui.id().with("open page"), open as f32, FOLD);
+    let field = place(top + y * NAV, top + y * tall);
+    ui.painter().rect_filled(field, 4.0, Color32::from_gray(0x2d));
     let mut at = 0.0;
     for (sign, text, tab) in tabs {
         let on = sel.tab == tab;
+        let near = (1.0 - (at - y).abs()).max(0.0);
         let entry = Nav {
-            tint: on.then(|| crate::brand::colors(mascot).0),
+            tint: (near > 0.0).then(|| mix(Color32::from_gray(0xc4), crate::brand::colors(mascot).0, near)),
             ..Nav::new(sign, text, on)
         };
         if nav(ui, k, place(top + at * NAV, top + at * tall), fold, &entry).clicked() {
@@ -1014,12 +1145,6 @@ fn side_column(ui: &mut Ui, k: &Look, sel: &Selector, side: Rect, fold: f32, mas
         }
         at += 1.0;
     }
-    let learn = Nav::new(icon::BOOK_OPEN, "Learn", false);
-    if nav(ui, k, place(top + at * NAV, top + at * tall), fold, &learn).clicked() {
-        go = Some(Go::Act(Act::OpenUrl(GUIDE.to_owned())));
-    }
-    at += 1.0;
-
     // Folded, making and opening a project step aside when a notice needs
     // their place; the keys still do both.
     let notices = notices(sel);
@@ -1067,7 +1192,11 @@ fn side_column(ui: &mut Ui, k: &Look, sel: &Selector, side: Rect, fold: f32, mas
     }
     let count = notices.len();
     for (n, notice) in notices.into_iter().enumerate() {
-        let rect = above((count - n) as f32 + 1.0);
+        let id = ui.id().with(("notice", notice.icon, notice.short));
+        let come = ease_out(widgets::arrival(&ctx, id, APPEAR));
+        let rect = above((count - n) as f32 + 1.0).translate(Vec2::new(0.0, 12.0 * (1.0 - come)));
+        let full = ui.opacity();
+        ui.multiply_opacity(come);
         let entry = Nav {
             filled: true,
             tint: Some(notice.color),
@@ -1076,9 +1205,10 @@ fn side_column(ui: &mut Ui, k: &Look, sel: &Selector, side: Rect, fold: f32, mas
             ..Nav::new(notice.icon, &notice.text, false)
         };
         let resp = nav(ui, k, rect, fold, &entry);
-        let open = (1.0 - 2.0 * fold).max(0.0);
+        let open = (1.0 - 4.0 * fold).max(0.0);
         match notice.fraction {
             Some(part) => {
+                let part = widgets::eased(&ctx, id, part, FOLD);
                 let left = rect.left() + 43.0;
                 let bar = Rect::from_min_max(
                     Pos2::new(left, rect.bottom() - 7.0),
@@ -1096,6 +1226,7 @@ fn side_column(ui: &mut Ui, k: &Look, sel: &Selector, side: Rect, fold: f32, mas
             }
             None => {}
         }
+        ui.set_opacity(full);
         if resp.clicked() {
             go = notice.go.or(go);
         }
@@ -1105,9 +1236,6 @@ fn side_column(ui: &mut Ui, k: &Look, sel: &Selector, side: Rect, fold: f32, mas
     }
     go
 }
-
-/// Where Learn leads.
-const GUIDE: &str = "https://github.com/Mihnea8848/renkatsu#usage";
 
 impl<'a> Nav<'a> {
     fn new(icon: &'a str, text: &'a str, on: bool) -> Nav<'a> {
@@ -1127,8 +1255,8 @@ fn nav(ui: &mut Ui, k: &Look, rect: Rect, fold: f32, entry: &Nav) -> egui::Respo
     let resp = ui.interact(rect, ui.id().with(("side", entry.icon, entry.short)), Sense::click());
     let (hover, on) = answer(ui, resp.id, resp.hovered(), entry.on);
     let p = ui.painter();
-    let field = mix(Color32::TRANSPARENT, Color32::from_gray(0x24), hover);
-    p.rect_filled(rect, 4.0, mix(field, Color32::from_gray(0x2d), on));
+    let field = mix(Color32::TRANSPARENT, Color32::from_gray(0x24), hover * (1.0 - on));
+    p.rect_filled(rect, 4.0, field);
     let color = mix(Color32::from_gray(0xc4), Color32::WHITE, on.max(0.6 * hover));
     let half = rect.height() / 2.0;
     let middle = rect.center();
@@ -1140,7 +1268,7 @@ fn nav(ui: &mut Ui, k: &Look, rect: Rect, fold: f32, entry: &Nav) -> egui::Respo
     let font = if entry.filled { k.filled(size) } else { k.icons(size) };
     p.text(at, Align2::CENTER_CENTER, entry.icon, font, entry.tint.unwrap_or(color));
 
-    let open = (1.0 - 2.0 * fold).max(0.0);
+    let open = (1.0 - 4.0 * fold).max(0.0);
     if open > 0.0 {
         let font = if entry.on {
             k.bold(13.0)
@@ -1201,7 +1329,7 @@ fn fold_row(ui: &mut Ui, k: &Look, rect: Rect, fold: f32) -> bool {
     let (hover, _) = answer(ui, resp.id, resp.hovered(), false);
     let field = mix(Color32::TRANSPARENT, Color32::from_gray(0x24), hover);
     ui.painter().rect_filled(hit, 4.0, field);
-    let open = (1.0 - 2.0 * fold).max(0.0);
+    let open = (1.0 - 4.0 * fold).max(0.0);
     let p = ui.painter();
     p.text(
         Pos2::new(rect.left() + 12.0, rect.center().y),
@@ -1240,33 +1368,51 @@ fn content_part(
     sel: &Selector,
     packages: &Packages,
     free: bool,
-    body: Rect,
-    foot: Rect,
+    main: Rect,
+    width: f32,
 ) -> Option<Act> {
     let t = &k.t;
-    let area = body.shrink2(Vec2::new(20.0, 0.0));
+    let (head, body) = pages::split(main, width);
+    pages::title(ui, k, head.left_center(), "Content");
+    let foot = body.with_min_y(body.bottom() - 56.0);
+    // The boxes are as tall as what is in them, which is drawn first.
+    let grounds = [ui.painter().add(egui::Shape::Noop), ui.painter().add(egui::Shape::Noop)];
+    ui.painter().rect_filled(foot, pages::BOX, pages::GROUND);
+    let area = body.shrink2(Vec2::new(18.0, 0.0));
     let title = |ui: &Ui, y: f32, text: &str| {
-        let at = Pos2::new(area.left(), y);
+        let at = Pos2::new(area.left(), y + 23.5);
         ui.painter()
-            .text(at, Align2::LEFT_CENTER, text, k.bold(15.0), t.text_bright);
+            .text(at, Align2::LEFT_CENTER, text, k.bold(13.0), t.text_bright);
     };
-    title(ui, area.top() + 26.0, "Packages");
+    title(ui, area.top(), "Packages");
     let free = free && !packages.busy();
-    let (end, listed) = packages::list(ui, k, packages, area.with_min_y(area.top() + 46.0), free);
+    let (end, listed) = packages::list(ui, k, packages, area.with_min_y(area.top() + 43.0), free);
     let ask = packages::foot(ui, k, packages, foot, free).or(listed);
     let mut act = ask.map(Act::Packages);
 
-    title(ui, end + 36.0, "Games");
-    let row = Rect::from_min_size(
-        Pos2::new(area.left(), end + 56.0),
+    let second = end + 10.0 + pages::GAP;
+    title(ui, second, "Games");
+    let mut row = Rect::from_min_size(
+        Pos2::new(area.left(), second + 43.0),
         Vec2::new(area.width(), packages::ROW),
     );
     if game_row(ui, k, row, "Koikatsu", sel.game.as_deref(), free) {
         act = Some(Act::ChooseGame);
     }
+    row = row.translate(Vec2::new(0.0, packages::ROW));
+    if game_row(ui, k, row, "AiComi", sel.aicomi.as_deref(), free) {
+        act = Some(Act::ChooseAicomi);
+    }
+    let mut last = row.bottom() + 10.0;
     if let Some(problem) = &sel.problem {
         let at = Pos2::new(area.left() + 12.0, row.bottom() + 18.0);
         line(ui, at, area.width() - 24.0, problem, k.font(), t.accent);
+        last += 24.0;
+    }
+    for (ground, (top, bottom)) in grounds.into_iter().zip([(body.top(), end + 10.0), (second, last)]) {
+        let rect = Rect::from_min_max(Pos2::new(body.left(), top), Pos2::new(body.right(), bottom));
+        let filled = egui::epaint::RectShape::filled(rect, pages::BOX, pages::GROUND);
+        ui.painter().set(ground, filled);
     }
     act
 }
@@ -1299,369 +1445,6 @@ fn game_row(ui: &mut Ui, k: &Look, rect: Rect, name: &str, folder: Option<&Path>
     let at = Pos2::new(field.left() + 10.0, y);
     line(ui, at, field.width() - 20.0, &text, k.font(), color);
     button(ui, k, browse, "Browse", false, free)
-}
-
-/// The two cells that choose between tiles and rows.
-fn view_toggle(ui: &mut Ui, k: &Look, right: f32, y: f32, view: ProjectView) -> Option<ProjectView> {
-    let t = &k.t;
-    let size = Vec2::new(28.0, k.field());
-    let frame = Rect::from_min_size(
-        Pos2::new(right - size.x * 2.0, y - size.y / 2.0),
-        Vec2::new(size.x * 2.0, size.y),
-    );
-    boxed(ui.painter(), frame, k.radius(), t.input, t.border);
-    let mut chosen = None;
-    for (n, (which, mark, tip)) in [
-        (ProjectView::Grid, icon::SQUARES_FOUR, "Show as tiles"),
-        (ProjectView::List, icon::LIST, "Show as a list"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let cell = Rect::from_min_size(frame.min + Vec2::new(n as f32 * size.x, 0.0), size);
-        let resp = ui
-            .interact(cell, ui.id().with(("view", n)), Sense::click())
-            .on_hover_text(tip);
-        let (hover, on) = answer(ui, resp.id, resp.hovered(), view == which);
-        let inner = cell.shrink(2.0);
-        ui.painter().rect_filled(
-            inner,
-            k.radius() - 1.0,
-            mix(Color32::TRANSPARENT, t.control, on.max(hover * 0.6)),
-        );
-        let color = mix(mix(t.text_dim, t.text, hover), t.text_bright, on);
-        glyph(ui.painter(), k, cell.center(), mark, 15.0, color);
-        if resp.clicked() && view != which {
-            chosen = Some(which);
-        }
-    }
-    chosen
-}
-
-#[allow(clippy::too_many_arguments)]
-fn recent_part(
-    ui: &mut Ui,
-    k: &Look,
-    sel: &mut Selector,
-    view: ProjectView,
-    now: u64,
-    free: bool,
-    head: Rect,
-    body: Rect,
-    foot: Rect,
-    rise: Vec2,
-) -> Option<Act> {
-    let t = &k.t;
-    let mut act = view_toggle(ui, k, head.right() - 20.0, head.center().y, view).map(Act::View);
-    let search = Rect::from_min_size(
-        Pos2::new(
-            head.right() - 20.0 - 56.0 - 10.0 - 230.0,
-            head.center().y - k.field() / 2.0,
-        ),
-        Vec2::new(230.0, k.field()),
-    );
-    let mut child = ui.new_child(UiBuilder::new().max_rect(search));
-    widgets::search(&mut child, k, &mut sel.search, "Search", search.width());
-
-    let shown = sel.shown();
-    let area = body.shrink2(Vec2::new(20.0, 0.0));
-    let columns = (((area.width() + GAP) / (TILE_MIN + GAP)).floor() as usize).max(1);
-    if free && act.is_none() {
-        act = keys(ui, sel, &shown, if view == ProjectView::Grid { columns } else { 1 });
-    }
-    if shown.is_empty() {
-        nothing(ui, k, sel, body);
-    }
-    // The two views cross over when the user changes between them.
-    let list = ui.ctx().animate_bool_with_time_and_easing(
-        ui.id().with("project view"),
-        view == ProjectView::List,
-        secs(ui.ctx(), CROSS),
-        egui::emath::easing::cubic_out,
-    );
-    for (opacity, is_list) in [(1.0 - list, false), (list, true)] {
-        if opacity <= 0.0 {
-            continue;
-        }
-        let mut layer = ui.new_child(
-            UiBuilder::new()
-                .max_rect(area.translate(rise))
-                .id_salt(("view", is_list)),
-        );
-        layer.set_clip_rect(body.intersect(ui.clip_rect()));
-        layer.multiply_opacity(opacity);
-        let rect = area.translate(rise);
-        let more = if is_list {
-            rows(&mut layer, k, sel, &shown, now, rect)
-        } else {
-            tiles(&mut layer, k, sel, &shown, now, rect, columns)
-        };
-        // Only the view that is coming in is acted on.
-        if (opacity >= 0.5) && more.is_some() {
-            act = more;
-        }
-    }
-
-    // The foot names what is chosen, by the button that opens it.
-    let y = foot.center().y;
-    let button_size = Vec2::new(104.0, 30.0);
-    let open = Rect::from_min_size(
-        Pos2::new(foot.right() - 20.0 - button_size.x, y - button_size.y / 2.0),
-        button_size,
-    );
-    let chosen = sel.chosen().cloned();
-    let mut text_right = open.left() - 16.0;
-    if let Some(entry) = &chosen {
-        if entry.missing {
-            let remove = Rect::from_min_size(
-                Pos2::new(open.left() - 10.0 - 150.0, open.top()),
-                Vec2::new(150.0, button_size.y),
-            );
-            text_right = remove.left() - 16.0;
-            if button(ui, k, remove, "Remove from the list", false, true) {
-                act = Some(Act::Remove(entry.root.clone()));
-            }
-        }
-        let x = foot.left() + 20.0;
-        let w = text_right - x;
-        let (second, color) = match (&sel.problem, entry.missing) {
-            (Some(problem), _) => (problem.clone(), t.accent),
-            (None, true) => (
-                format!("No project is at {} any more", shown_path(&entry.root)),
-                t.accent,
-            ),
-            (None, false) => (shown_path(&entry.root), t.text_dim),
-        };
-        line(
-            ui,
-            Pos2::new(x, y - 9.0),
-            w,
-            &entry.name,
-            k.bold(k.d.text),
-            t.text_bright,
-        );
-        line(ui, Pos2::new(x, y + 9.0), w, &second, k.small(), color);
-    } else if let Some(problem) = &sel.problem {
-        line(
-            ui,
-            Pos2::new(foot.left() + 20.0, y),
-            text_right - foot.left() - 20.0,
-            problem,
-            k.font(),
-            t.accent,
-        );
-    }
-    let can_open = chosen.as_ref().is_some_and(|e| !e.missing);
-    if button(ui, k, open, "Open", true, can_open) {
-        act = chosen.map(|e| Act::Open(e.root, Arrive::Last));
-    }
-    act
-}
-
-/// What a click, a double click and the right button do on a project.
-fn entry_clicks(resp: &egui::Response, sel: &mut Selector, index: usize, entry: &Entry, act: &mut Option<Act>) {
-    if resp.clicked() || resp.secondary_clicked() {
-        sel.selected = Some(index);
-        sel.problem = None;
-    }
-    if resp.double_clicked() && !entry.missing {
-        *act = Some(Act::Open(entry.root.clone(), Arrive::Last));
-    }
-    entry_menu(resp, entry, act);
-}
-
-/// The recent projects as tiles: the picture, then the name over what the
-/// project holds and when it was last opened.
-fn tiles(
-    ui: &mut Ui,
-    k: &Look,
-    sel: &mut Selector,
-    shown: &[usize],
-    now: u64,
-    area: Rect,
-    columns: usize,
-) -> Option<Act> {
-    let t = &k.t;
-    let mut act = None;
-    let width = ((area.width() + GAP) / columns as f32).floor() - GAP;
-    let tile = Vec2::new(width, (width * 9.0 / 16.0).round() + CAPTION);
-    let height = 16.0 + shown.len().div_ceil(columns) as f32 * (tile.y + GAP) + 4.0;
-    let entries = sel.entries.clone();
-    scroll(ui, area, "project tiles", height, |ui, inner| {
-        for (n, index) in shown.iter().copied().enumerate() {
-            let entry = &entries[index];
-            let cell = Vec2::new((n % columns) as f32, (n / columns) as f32);
-            let rect = Rect::from_min_size(
-                inner.min + Vec2::new(0.0, 16.0) + cell * (tile + Vec2::splat(GAP)),
-                tile,
-            );
-            if !ui.is_rect_visible(rect) {
-                continue;
-            }
-            let resp = ui.interact(rect, ui.id().with(("tile", index)), Sense::click());
-            entry_clicks(&resp, sel, index, entry, &mut act);
-            let (hover, on) = answer(ui, resp.id, resp.hovered(), sel.selected == Some(index));
-            let picture = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.bottom() - CAPTION));
-            let caption = Rect::from_min_max(picture.left_bottom(), rect.max);
-            project_picture(ui, k, sel, entry, picture, CornerRadius::ZERO, hover.max(on));
-            ui.painter()
-                .rect_filled(caption, 0.0, mix(mix(t.control, t.hover, hover), t.select, on));
-            let name = mix(
-                if entry.missing { t.text_dim } else { t.text_bright },
-                Color32::WHITE,
-                on,
-            );
-            let small = mix(t.text_dim, Color32::from_white_alpha(210), on);
-            let x = caption.left() + 10.0;
-            let w = caption.width() - 20.0;
-            line(
-                ui,
-                Pos2::new(x, caption.top() + 16.0),
-                w,
-                &entry.name,
-                k.bold(k.d.text),
-                name,
-            );
-            let y = caption.top() + 34.0;
-            if entry.missing {
-                line(
-                    ui,
-                    Pos2::new(x, y),
-                    w,
-                    "Missing",
-                    k.small(),
-                    mix(t.accent, Color32::WHITE, on),
-                );
-            } else {
-                let time = ui
-                    .painter()
-                    .text(
-                        Pos2::new(caption.right() - 10.0, y),
-                        Align2::RIGHT_CENTER,
-                        ago(now, entry.opened),
-                        k.small(),
-                        small,
-                    )
-                    .left();
-                line(
-                    ui,
-                    Pos2::new(x, y),
-                    time - 10.0 - x,
-                    &contents(entry.scenes, entry.characters),
-                    k.small(),
-                    small,
-                );
-            }
-            let p = ui.painter();
-            p.rect_stroke(
-                rect,
-                0.0,
-                Stroke::new(1.0, t.hover.gamma_multiply(hover * (1.0 - on))),
-                StrokeKind::Inside,
-            );
-            p.rect_stroke(
-                rect,
-                0.0,
-                Stroke::new(2.0, t.select.gamma_multiply(on)),
-                StrokeKind::Inside,
-            );
-        }
-    });
-    act
-}
-
-/// The recent projects as rows: the picture, the name over the folder,
-/// then the scenes, the characters and when it was last opened.
-fn rows(ui: &mut Ui, k: &Look, sel: &mut Selector, shown: &[usize], now: u64, area: Rect) -> Option<Act> {
-    let t = &k.t;
-    let mut act = None;
-    let columns = Rect::from_min_size(area.min + Vec2::new(0.0, 16.0), Vec2::new(area.width(), 26.0));
-    let opened_x = area.right() - 124.0;
-    let characters_x = opened_x - 108.0;
-    let scenes_x = characters_x - 84.0;
-    let picture_size = Vec2::new(80.0, 45.0);
-    let name_x = area.left() + 10.0 + picture_size.x + 14.0;
-    ui.painter().rect_filled(columns, 0.0, t.header);
-    for (x, text) in [
-        (name_x, "Name"),
-        (scenes_x, "Scenes"),
-        (characters_x, "Characters"),
-        (opened_x, "Last opened"),
-    ] {
-        ui.painter().text(
-            Pos2::new(x, columns.center().y),
-            Align2::LEFT_CENTER,
-            text,
-            k.small(),
-            t.text,
-        );
-    }
-    let list = Rect::from_min_max(columns.left_bottom(), area.max);
-    let entries = sel.entries.clone();
-    scroll(ui, list, "project rows", shown.len() as f32 * ROW + 4.0, |ui, inner| {
-        for (n, index) in shown.iter().copied().enumerate() {
-            let entry = &entries[index];
-            let rect = Rect::from_min_size(
-                inner.min + Vec2::new(0.0, n as f32 * ROW),
-                Vec2::new(inner.width(), ROW),
-            );
-            if !ui.is_rect_visible(rect) {
-                continue;
-            }
-            let resp = ui.interact(rect, ui.id().with(("row", index)), Sense::click());
-            entry_clicks(&resp, sel, index, entry, &mut act);
-            let (hover, on) = answer(ui, resp.id, resp.hovered(), sel.selected == Some(index));
-            let p = ui.painter();
-            p.rect_filled(
-                rect,
-                0.0,
-                mix(mix(Color32::TRANSPARENT, t.row_hover, hover), t.select_soft, on),
-            );
-            p.rect_filled(
-                Rect::from_min_max(rect.min, Pos2::new(rect.left() + 2.0, rect.bottom())),
-                0.0,
-                t.select.gamma_multiply(on),
-            );
-            hair_h(p, rect.left(), rect.right(), rect.bottom() - 1.0, t.line);
-            let y = rect.center().y;
-            let picture = Rect::from_min_size(
-                Pos2::new(rect.left() + 10.0, (y - picture_size.y / 2.0).round()),
-                picture_size,
-            );
-            project_picture(ui, k, sel, entry, picture, CornerRadius::ZERO, hover.max(on));
-            let name = if entry.missing { t.text_dim } else { t.text_bright };
-            let dim = mix(t.text_dim, t.text, on);
-            let name_w = scenes_x - name_x - 20.0;
-            line(
-                ui,
-                Pos2::new(name_x, y - 9.0),
-                name_w,
-                &entry.name,
-                k.bold(k.d.text),
-                name,
-            );
-            line(
-                ui,
-                Pos2::new(name_x, y + 9.0),
-                name_w,
-                &shown_path(&entry.root),
-                k.small(),
-                dim,
-            );
-            if entry.missing {
-                line(ui, Pos2::new(scenes_x, y), 200.0, "Missing", k.font(), t.accent);
-                continue;
-            }
-            for (x, text) in [
-                (scenes_x, counted(entry.scenes, "scene")),
-                (characters_x, counted(entry.characters, "character")),
-                (opened_x, ago(now, entry.opened)),
-            ] {
-                line(ui, Pos2::new(x, y), 120.0, &text, k.font(), dim);
-            }
-        }
-    });
-    act
 }
 
 #[cfg(test)]
@@ -1697,7 +1480,7 @@ mod tests {
         std::fs::write(home.join("Here/Characters/A.png"), b"").unwrap();
         here.save_scene(&Scene::new()).unwrap();
         let pixels = vec![0u8; (project::THUMBNAIL_SIZE[0] * project::THUMBNAIL_SIZE[1] * 4) as usize];
-        here.set_thumbnail(Some(&pixels)).unwrap();
+        here.set_thumbnail(&pixels).unwrap();
         Project::create(&home.join("Bare"), "Bare").unwrap();
         let mut settings = Settings::default();
         settings.opened_at(&home.join("Gone"), 10);
@@ -1754,6 +1537,15 @@ mod tests {
         assert_eq!(selector.entries[0].picture, Some(here.join(project::THUMBNAIL)));
         assert!(!here.join(project::COVER).exists());
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn small_pictures_are_shrunk_and_never_enlarged() {
+        let picture = egui::ColorImage::filled([640, 360], Color32::from_rgb(10, 200, 90));
+        let small = shrunk(picture.clone(), 160);
+        assert_eq!(small.size, [160, 90]);
+        assert_eq!(small.pixels[0], Color32::from_rgb(10, 200, 90));
+        assert_eq!(shrunk(picture, 1280).size, [640, 360]);
     }
 
     #[test]

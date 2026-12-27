@@ -9,11 +9,13 @@
 mod about;
 mod anim_import;
 mod animations;
+mod archive;
 mod bones;
 mod brand;
 mod breath;
 mod camera;
 mod card_import;
+mod card_picture;
 mod chrome;
 mod content;
 mod content_panel;
@@ -35,6 +37,7 @@ mod kinds;
 mod landing;
 mod library;
 mod live;
+mod loading;
 mod map_library;
 mod map_menu;
 mod map_pieces;
@@ -45,6 +48,7 @@ mod mugshot;
 mod new_project;
 mod news_pictures;
 mod packages;
+mod pages;
 mod pair_drop;
 mod panels;
 pub mod pictures;
@@ -52,10 +56,11 @@ pub mod player;
 mod popup;
 mod poses;
 mod preferences;
-mod profile;
 mod project;
 mod project_settings;
+mod projects;
 mod properties;
+mod save_character;
 mod scene;
 mod scene_keys;
 mod scene_sound;
@@ -80,16 +85,18 @@ mod voices;
 mod wear;
 mod widgets;
 mod window;
+mod words;
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 use design::{Design, Overlays, TitleBar};
-use eframe::egui_wgpu::wgpu;
+use eframe::egui_wgpu::{self, wgpu};
 use egui_dock::{DockArea, DockState};
 use panels::Panel;
 use project::Project;
 use state::{Command, Look, Playback, Rail, State};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Bottom {
@@ -120,7 +127,7 @@ struct Cli {
     #[arg(long)]
     viewport_image: Option<PathBuf>,
     /// The project to open, by its folder. A folder that holds no project
-    /// gets a new one. Without this the last project opens, or a new one
+    /// gets a new one, and an exported project is imported. Without this the last project opens, or a new one
     /// is made in the documents folder.
     #[arg(long)]
     project: Option<PathBuf>,
@@ -160,6 +167,10 @@ struct Cli {
     /// Save a picture of the window here after a few frames, then quit.
     #[arg(long)]
     screenshot: Option<PathBuf>,
+    /// Save this many pictures instead, one a frame from the first and
+    /// sixty a second, with all that moves moving: OUT.0000.png and on.
+    #[arg(long, requires = "screenshot")]
+    film: Option<u32>,
     /// Window size, as WIDTHxHEIGHT. The editor's is 1600x900 unless this
     /// says otherwise.
     #[arg(long)]
@@ -581,6 +592,8 @@ struct Studio {
     /// The selected character's clip is to be baked once she is built.
     bake_pending: bool,
     screenshot: Option<PathBuf>,
+    /// Pictures of `--film` still to take, and the ones taken.
+    film: (u32, u32),
     /// The game `--game-shots` plays.
     game_run: Option<game::Run>,
     /// A story run by `--story`.
@@ -611,6 +624,8 @@ struct Studio {
     launcher: (egui::Vec2, bool),
     /// The window has the size of the project selector's own.
     small: bool,
+    /// The launcher or a project that opens showed last frame.
+    compact: bool,
     /// Seconds since a project opened from the selector, while the editor
     /// still fades in.
     entering: Option<f32>,
@@ -696,10 +711,19 @@ impl Drop for Studio {
     }
 }
 
+/// The exported project named to open, which waits in the project selector
+/// until it is unpacked.
+fn named_archive(cli: &Cli) -> Option<&PathBuf> {
+    cli.project.as_ref().filter(|p| p.is_file() && archive::is_archive(p))
+}
+
 /// Whether the start shows the project selector rather than a project: no
 /// project or card was named, and the settings ask for it. A scripted
 /// picture shows it only when it names a layout.
 fn starts_on_selector(cli: &Cli, settings: &settings::Settings) -> bool {
+    if named_archive(cli).is_some() {
+        return true;
+    }
     cli.project.is_none()
         && cli.card.is_empty()
         && cli.import.is_empty()
@@ -778,7 +802,7 @@ impl Studio {
         cc.egui_ctx.all_styles_mut(|s| {
             look.t.apply(s, look.d.text);
             // A picture must not catch a menu halfway through fading in.
-            if cli.screenshot.is_some() {
+            if cli.screenshot.is_some() && cli.film.is_none() {
                 s.animation_time = 0.0;
             }
         });
@@ -836,6 +860,9 @@ impl Studio {
         if selecting {
             state.show_selector();
         }
+        if let Some(file) = named_archive(cli) {
+            state.import_project(file.clone());
+        }
         state.mode = modes::MODES
             .iter()
             .position(|m| m.name.eq_ignore_ascii_case(&cli.mode))
@@ -887,7 +914,7 @@ impl Studio {
         }
         state.remember();
         for card in &cli.card {
-            rk_card::Card::load(card).with_context(|| format!("loading {}", card.display()))?;
+            rk_chara::import::Card::load(card).with_context(|| format!("loading {}", card.display()))?;
             state.imports.push_back(dialogs::Import {
                 path: card.clone(),
                 place: true,
@@ -999,7 +1026,7 @@ impl Studio {
         if !cli.import_animation.is_empty() {
             let game = state.games.get(&state.project.mods_dir())?;
             let library = rk_chara::animations::Library::read(game);
-            let halves = rk_chara::dan_look::Halves::read(game);
+            let halves = rk_chara::dan_look::Halves::read_all(game);
             let entries = anim_import::listed(&library, None, &|s| s.label().to_owned(), Some(&halves));
             let mut picks = Vec::new();
             for spec in &cli.import_animation {
@@ -1193,12 +1220,12 @@ impl Studio {
             state.viewport_image = Some(texture);
             state.backdrop = corner;
         }
-        // A project opens behind its splash, in the selector's window.
+        // A project opens behind its loading screen, in the selector's window.
         if !selecting {
             state.begin_opening();
         }
         match cli.loading {
-            Some(Picture::Opening) => state.opening = Some(state::Opening::sample()),
+            Some(Picture::Opening) => state.opening = Some(state::Opening::sample(&state.settings, &cc.egui_ctx)),
             Some(Picture::Notices) => {
                 use jobs::{Outcome, Show};
                 let jobs = &mut state.jobs;
@@ -1218,7 +1245,7 @@ impl Studio {
         let splash = match cli.loading {
             Some(Picture::Startup) => true,
             Some(_) => false,
-            // The splash of an opening project is the splash of the start.
+            // A project that opens has a screen of its own.
             None => !state.scripted && state.opening.is_none(),
         };
         let bottom = match cli.bottom {
@@ -1244,6 +1271,7 @@ impl Studio {
             bottom,
             bake_pending,
             screenshot: cli.screenshot.clone(),
+            film: (cli.film.unwrap_or(1), 0),
             game_run: match &cli.game_shots {
                 Some(dir) => {
                     let clicks = cli.click.iter().map(|c| (c.at, c.right)).collect();
@@ -1282,6 +1310,7 @@ impl Studio {
                 false,
             ),
             small: (selecting || state_opening) && cli.size.is_none(),
+            compact: selecting || state_opening,
             entering: None,
             splash: splash.then_some(f64::NAN),
             hold_splash: cli.loading == Some(Picture::Startup),
@@ -1382,6 +1411,10 @@ impl eframe::App for Studio {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         if self.screenshot.is_some() {
             self.scripted_pointer(raw_input);
+            // A film has sixty pictures a second however long each takes.
+            if self.film.0 > 1 {
+                raw_input.time = Some(f64::from(self.frames) / 60.0);
+            }
         }
         if let Some(run) = self.game_run.as_mut() {
             run.input(raw_input);
@@ -1422,29 +1455,38 @@ impl eframe::App for Studio {
         // What the jobs finished is taken in, and what a project that is
         // opening still waits for is moved on.
         self.state.tick(ctx.input(|i| i.time));
+        if self.state.awaits_picture() {
+            ctx.request_repaint();
+        }
         let selecting = self.state.selector.is_some();
         let opening = self.state.opening.is_some();
         // The launcher has a smaller window of its own, which a project
-        // that opens keeps for its splash. The desktop resizes it in one
+        // that opens keeps while it loads. The desktop resizes it in one
         // step, so the editor's content fades in instead.
         let compact = selecting || opening;
         let window = ctx.content_rect().size() * ctx.zoom_factor();
         // The launcher grows with its window.
         ctx.set_zoom_factor(if compact { selector::zoom(window) } else { 1.0 });
-        if compact != self.small {
-            self.small = compact;
+        if self.compact && !compact {
+            self.entering = Some(0.0);
+        }
+        self.compact = compact;
+        // Another scene or project loads in the window the editor has.
+        let small = selecting || (opening && self.small);
+        if small != self.small {
+            self.small = small;
             // A project opens in a maximized window; scripted pictures keep
             // their asked size. The launcher goes back to the size it had.
             let scale = ctx.zoom_factor();
-            if !compact {
+            if !small {
                 self.launcher = (window, ctx.input(|i| i.viewport().maximized == Some(true)));
             }
-            let (size, maximize) = if compact {
+            let (size, maximize) = if small {
                 self.launcher
             } else {
                 (self.editor_size, self.screenshot.is_none())
             };
-            let least = if compact { selector::LEAST } else { EDITOR_LEAST };
+            let least = if small { selector::LEAST } else { EDITOR_LEAST };
             ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(least / scale));
             if !maximize {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
@@ -1453,7 +1495,6 @@ impl eframe::App for Studio {
             if maximize {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
             }
-            self.entering = (!compact).then_some(0.0);
         }
         if !compact {
             keymap::handle(ctx, &mut self.state);
@@ -1470,11 +1511,18 @@ impl eframe::App for Studio {
             .frame(egui::Frame::new().fill(t.input))
             .show(ui, |ui| chrome::title_bar(ui, &k, &self.state));
         if opening {
-            // The splash of the project that opens takes the window.
+            // The project that opens takes the window.
             chrome::window_edges(ui.ctx(), &k);
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(t.input))
-                .show(ui, |ui| opening_page(ui, &k, &self.state));
+                .show(ui, |ui| {
+                    let mascot = self.state.settings.mascot.shown();
+                    let Some(opening) = &mut self.state.opening else { return };
+                    let full = ui.max_rect();
+                    if loading::opening(ui, &k, full, opening, mascot) {
+                        opening.progress.cancel();
+                    }
+                });
         } else if selecting {
             // The selector takes the window; the editor is not drawn.
             chrome::window_edges(ui.ctx(), &k);
@@ -1500,11 +1548,11 @@ impl eframe::App for Studio {
         pair_drop::show(ctx, &k, &mut self.state);
         self.enter(ctx, &k);
         dialogs::show(ctx, &k, &mut self.state);
+        jobs::notices(ctx, &k, &mut self.state.jobs);
         if !compact {
-            jobs::notices(ctx, &k, &mut self.state.jobs);
             chrome::import_notice(ctx, &k, &mut self.state);
-            jobs::wait_window(ctx, &k, &mut self.state.jobs);
         }
+        jobs::wait_window(ctx, &k, &mut self.state.jobs);
         self.startup_splash(ctx, &k);
         if self.state.jobs.busy() || opening {
             // The bars move also where frames come only on input.
@@ -1671,8 +1719,10 @@ impl eframe::App for Studio {
         }
         // A voice moves the mouth and goes on through its play list.
         let speaking = self.state.voices.busy(&self.state.audio);
-        // While the game has a window of its own, the graphics card is its.
-        if self.state.settings.frame_rate.continuous() && self.state.popup.is_none()
+        // While the game has a window of its own, the graphics card is its,
+        // and the project selector draws only what moves.
+        let editing = self.state.popup.is_none() && self.state.selector.is_none();
+        if self.state.settings.frame_rate.continuous() && editing
             || speaking
             || self.state.live.as_ref().is_some_and(live::Live::settling)
         {
@@ -1698,7 +1748,11 @@ impl eframe::App for Studio {
             }
         }
         if let Some(path) = self.screenshot.clone() {
-            if self.frames == 5 + (self.clicks.len() as u32 + 1) * CLICK_FRAMES + self.keys.len() as u32 {
+            let first = match self.film.0 {
+                1 => 5 + (self.clicks.len() as u32 + 1) * CLICK_FRAMES + self.keys.len() as u32,
+                _ => 1,
+            };
+            if (first..first + self.film.0).contains(&self.frames) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
             }
             let shot = ctx.input(|i| {
@@ -1708,10 +1762,17 @@ impl eframe::App for Studio {
                 })
             });
             if let Some(image) = shot {
+                let path = match self.film.0 {
+                    1 => path,
+                    _ => path.with_extension(format!("{:04}.png", self.film.1)),
+                };
                 if let Err(e) = save_png(&path, &image) {
                     eprintln!("could not save {}: {e:#}", path.display());
                 }
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.film.1 += 1;
+                if self.film.1 >= self.film.0 {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             }
             ctx.request_repaint();
         }
@@ -1796,8 +1857,8 @@ impl Studio {
             });
     }
 
-    /// The splash of the start: the art and the name over the whole
-    /// window for a moment, then it fades. A click sends it away.
+    /// The splash of the start: the logo over the window for a moment,
+    /// then it fades. A click sends it away.
     fn startup_splash(&mut self, ctx: &egui::Context, k: &Look) {
         const SHOWN: f64 = 1.1;
         const FADE: f64 = 0.3;
@@ -1817,23 +1878,19 @@ impl Studio {
             return;
         }
         let full = ctx.content_rect();
-        let sub = format!("Version {}", env!("CARGO_PKG_VERSION"));
+        let bar = if self.small {
+            32.0
+        } else {
+            self.state.title_bar.height()
+        };
+        let full = full.with_min_y(full.top() + bar);
         let clicked = egui::Area::new(egui::Id::new("startup splash"))
             .order(egui::Order::Foreground)
             .fixed_pos(full.min)
             .show(ctx, |ui| {
                 let resp = ui.allocate_rect(full, egui::Sense::click());
-                let what = jobs::Splash {
-                    title: "Renkatsu Studio",
-                    sub: &sub,
-                    step: "",
-                    count: "",
-                    fraction: None,
-                    items: &[],
-                    cancel: false,
-                    opacity,
-                };
-                jobs::splash(ui, k, full, &what);
+                ui.set_opacity(opacity);
+                loading::start(ui, k, full, self.state.settings.mascot.shown());
                 resp.clicked()
             })
             .inner;
@@ -2008,29 +2065,6 @@ impl Studio {
     }
 }
 
-/// The splash of a project that opens: its name, what loads and how far
-/// it is.
-fn opening_page(ui: &mut egui::Ui, k: &Look, st: &State) {
-    let Some(opening) = &st.opening else { return };
-    let progress = &opening.progress;
-    let (items, step, count) = (progress.items(), progress.step_text(), progress.count());
-    let sub = format!("Renkatsu Studio {}", env!("CARGO_PKG_VERSION"));
-    let what = jobs::Splash {
-        title: &opening.name,
-        sub: &sub,
-        step: &step,
-        count: &count,
-        fraction: Some(progress.fraction()),
-        items: &items,
-        cancel: true,
-        opacity: 1.0,
-    };
-    let full = ui.max_rect();
-    if jobs::splash(ui, k, full, &what) {
-        progress.cancel();
-    }
-}
-
 /// Loads a PNG as a texture and returns it with the colour of its top
 /// left corner.
 fn load_texture(ctx: &egui::Context, path: &std::path::Path) -> Result<(egui::TextureHandle, egui::Color32)> {
@@ -2067,6 +2101,7 @@ pub(crate) fn save_png(path: &std::path::Path, image: &egui::ColorImage) -> Resu
 
 /// The editor's `main`.
 pub fn main() -> Result<()> {
+    give_memory_back();
     let result = run();
     // Without a console nobody reads the error, so it is shown in a box.
     if let Err(e) = &result {
@@ -2083,6 +2118,40 @@ pub fn main() -> Result<()> {
 
 /// The smallest the editor's window gets.
 const EDITOR_LEAST: egui::Vec2 = egui::Vec2::new(960.0, 600.0);
+
+/// glibc raises the size from which it hands freed memory back to the
+/// system as a program goes, up to 32 MB. The pictures of every character
+/// built then stay with the process, about 1 GB each time one is built again.
+fn give_memory_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        const M_MMAP_THRESHOLD: std::ffi::c_int = -3;
+        extern "C" {
+            fn mallopt(param: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        // SAFETY: glibc's own function, called before other threads start.
+        unsafe { mallopt(M_MMAP_THRESHOLD, 1 << 20) };
+    }
+}
+
+/// What a window that shows a scene asks of the graphics card.
+fn set_up_graphics(options: &mut egui_wgpu::WgpuConfiguration, settings: &settings::Settings) {
+    options.surface.present_mode = if settings.frame_rate.vsync() {
+        wgpu::PresentMode::AutoVsync
+    } else {
+        wgpu::PresentMode::AutoNoVsync
+    };
+    if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup {
+        let usual = setup.device_descriptor.clone();
+        setup.device_descriptor = Arc::new(move |adapter| {
+            let mut device = usual(adapter);
+            // Without it every picture takes four to eight times the memory.
+            device.required_features |= adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC;
+            device.required_limits.max_sampled_textures_per_shader_stage = rk_render::SAMPLED_TEXTURES;
+            device
+        });
+    }
+}
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
@@ -2114,11 +2183,7 @@ fn run() -> Result<()> {
     if let [x, y] = cli.at[..] {
         options.viewport = options.viewport.with_position([x, y]).with_active(false);
     }
-    options.wgpu_options.surface.present_mode = if settings.frame_rate.vsync() {
-        wgpu::PresentMode::AutoVsync
-    } else {
-        wgpu::PresentMode::AutoNoVsync
-    };
+    set_up_graphics(&mut options.wgpu_options, &settings);
     let mut error = None;
     eframe::run_native(
         "Renkatsu Studio",
@@ -2166,5 +2231,9 @@ mod tests {
             &off
         ));
         assert!(starts_on_selector(&cli(&["--project-selector"]), &off));
+        let file = std::env::temp_dir().join(format!("rk-named-{}.rkprojz", std::process::id()));
+        std::fs::write(&file, "").unwrap();
+        assert!(starts_on_selector(&cli(&["--project", file.to_str().unwrap()]), &off));
+        std::fs::remove_file(&file).unwrap();
     }
 }

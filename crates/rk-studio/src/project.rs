@@ -11,7 +11,8 @@
 //!   Scenes/*.rkscene   scenes, as TOML the scene model writes; older
 //!                      projects' `.toml` scenes open and move to
 //!                      `.rkscene` when they are saved
-//!   Mods/*.zipmod      the zipmods those cards need, copied from the game
+//!   Mods/*.zipmod      the mods those cards need, copied from the game
+//!   Mods/*.stp         the same for AiComi cards
 //!   Animations/        the animations the project owns, copied in on
 //!                      import as Renkatsu animation files (`.rkanim`),
 //!                      in folders the user makes
@@ -184,6 +185,17 @@ impl Default for GameSettings {
     }
 }
 
+impl ProjectFile {
+    /// Reads a project file's text, unless a newer Renkatsu wrote it.
+    pub fn read(text: &str) -> Result<ProjectFile> {
+        let file: ProjectFile = toml::from_str(text)?;
+        if file.format > FORMAT {
+            bail!("it was saved by a newer Renkatsu (format {})", file.format);
+        }
+        Ok(file)
+    }
+}
+
 /// A folder name made from a project's name: its letters and digits,
 /// lower case, words joined by dashes.
 pub fn folder_name(name: &str) -> String {
@@ -244,8 +256,16 @@ fn by_name(a: &Path, b: &Path) -> std::cmp::Ordering {
     key(a).cmp(&key(b))
 }
 
+/// Whether a file name is a card's or an outfit's: a game's picture, or a
+/// character of Renkatsu's own.
+pub fn named_as_card(path: &Path) -> bool {
+    let own = rk_chara::import::renkatsu::EXTENSION;
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("png") || e.eq_ignore_ascii_case(own))
+}
+
 fn is_card(path: &Path) -> bool {
-    path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"))
+    path.is_file() && named_as_card(path)
 }
 
 /// Copies a folder with everything below it.
@@ -296,7 +316,7 @@ pub const COVER: &str = "Cover.png";
 /// of its own, apart from the user's renders.
 pub const THUMBNAIL: &str = ".renkatsu/thumbnail.png";
 /// The size of that picture, in pixels.
-pub const THUMBNAIL_SIZE: [u32; 2] = [640, 360];
+pub const THUMBNAIL_SIZE: [u32; 2] = [1280, 720];
 
 /// A picture the user chooses for a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -405,6 +425,24 @@ pub fn last_scenes(root: &Path, count: usize) -> Vec<SceneSummary> {
         file,
     };
     project.settle_game();
+    last_scenes_of(&project, count)
+}
+
+/// The scenes a template's files make, as [`last_scenes`] tells them.
+pub fn template_scenes(folder: &Path, count: usize) -> Vec<SceneSummary> {
+    let mut project = Project::none();
+    project.root = folder.to_owned();
+    let first = project.scenes().into_iter().next();
+    project.file.game.start_scene = first.unwrap_or_default();
+    let mut scenes = last_scenes_of(&project, count);
+    for scene in &mut scenes {
+        scene.saved = 0;
+    }
+    scenes
+}
+
+fn last_scenes_of(project: &Project, count: usize) -> Vec<SceneSummary> {
+    let root = &project.root;
     let saved_at = |rel: &str| {
         let time = std::fs::metadata(root.join(rel)).ok()?.modified().ok()?;
         Some(time.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())
@@ -416,7 +454,7 @@ pub fn last_scenes(root: &Path, count: usize) -> Vec<SceneSummary> {
         .collect();
     scenes.sort_by_key(|(saved, _)| std::cmp::Reverse(*saved));
     scenes.truncate(count);
-    let told = crate::story::scenes_told(&project);
+    let told = crate::story::scenes_told(project);
     scenes
         .into_iter()
         .map(|(saved, rel)| {
@@ -628,14 +666,7 @@ impl Project {
             (path, file)
         };
         let text = std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
-        let file: ProjectFile = toml::from_str(&text).with_context(|| format!("reading {}", file.display()))?;
-        if file.format > FORMAT {
-            bail!(
-                "{} was saved by a newer Renkatsu (format {})",
-                root.display(),
-                file.format
-            );
-        }
+        let file = ProjectFile::read(&text).with_context(|| format!("reading {}", file.display()))?;
         let mut project = Project {
             root: root.to_owned(),
             file,
@@ -1039,6 +1070,21 @@ impl Project {
         Ok(copy)
     }
 
+    /// The picture that stands for the project while it opens: its cover,
+    /// else that of the open scene, else that of the scene saved last.
+    pub fn picture(&self) -> Option<PathBuf> {
+        let scene = Some(&self.file.scene).filter(|s| !s.is_empty());
+        [
+            self.file.cover.as_ref().map(PathBuf::from),
+            scene.map(|s| scene_picture(s)),
+            self.file.thumbnail.as_ref().map(PathBuf::from),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|rel| self.root.join(rel))
+        .find(|p| p.is_file())
+    }
+
     /// Makes a picture the project's icon or cover: a PNG of it, no larger
     /// than it is shown, goes beside the project file, which names it.
     /// `None` takes the picture away, with its file.
@@ -1072,41 +1118,34 @@ impl Project {
 
     /// Writes the picture of the saved scene, from RGBA bytes of
     /// `THUMBNAIL_SIZE`, and names it in the project file. The scene keeps a
-    /// copy as its own. `None` removes both: the scene shows nothing to
-    /// take one of.
-    pub fn set_thumbnail(&mut self, rgba: Option<&[u8]>) -> Result<()> {
+    /// copy as its own.
+    pub fn set_thumbnail(&mut self, rgba: &[u8]) -> Result<()> {
         let path = self.root.join(THUMBNAIL);
         let own = self.root.join(scene_picture(&self.file.scene));
-        let named = match rgba {
-            Some(rgba) => {
-                if let Some(dir) = path.parent() {
-                    std::fs::create_dir_all(dir)?;
-                }
-                let file = std::fs::File::create(&path).with_context(|| format!("writing {}", path.display()))?;
-                let mut encoder =
-                    png::Encoder::new(std::io::BufWriter::new(file), THUMBNAIL_SIZE[0], THUMBNAIL_SIZE[1]);
-                encoder.set_color(png::ColorType::Rgba);
-                encoder.set_depth(png::BitDepth::Eight);
-                encoder.write_header()?.write_image_data(rgba)?;
-                if !self.file.scene.is_empty() {
-                    if let Some(dir) = own.parent() {
-                        std::fs::create_dir_all(dir)?;
-                    }
-                    std::fs::copy(&path, &own).with_context(|| format!("writing {}", own.display()))?;
-                }
-                Some(THUMBNAIL.to_owned())
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let file = std::fs::File::create(&path).with_context(|| format!("writing {}", path.display()))?;
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), THUMBNAIL_SIZE[0], THUMBNAIL_SIZE[1]);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header()?.write_image_data(rgba)?;
+        if !self.file.scene.is_empty() {
+            if let Some(dir) = own.parent() {
+                std::fs::create_dir_all(dir)?;
             }
-            None => {
-                let _ = std::fs::remove_file(&path);
-                let _ = std::fs::remove_file(&own);
-                None
-            }
-        };
-        if self.file.thumbnail != named {
-            self.file.thumbnail = named;
+            std::fs::copy(&path, &own).with_context(|| format!("writing {}", own.display()))?;
+        }
+        if self.file.thumbnail.as_deref() != Some(THUMBNAIL) {
+            self.file.thumbnail = Some(THUMBNAIL.to_owned());
             self.save()?;
         }
         Ok(())
+    }
+
+    /// Whether the open scene has a picture of its own.
+    pub fn has_picture(&self) -> bool {
+        self.root.join(scene_picture(&self.file.scene)).is_file()
     }
 
     pub fn mods_dir(&self) -> PathBuf {
@@ -1124,13 +1163,32 @@ impl Project {
     /// relative to the project. The project file is not written.
     pub fn import_card(&mut self, source: &Path, name: &str) -> Result<String> {
         let file = self.copy_in(source, CHARACTERS)?;
+        self.list_character(&file, name);
+        Ok(file)
+    }
+
+    /// Adds a character file under a name, in the place of an older one of
+    /// the same character. Returns its path relative to the project. The
+    /// project file is not written.
+    pub fn add_character(&mut self, file: &[u8], name: &str) -> Result<String> {
+        let own = rk_chara::import::renkatsu::EXTENSION;
+        let id = |file: &[u8]| Some(rk_chara::import::Card::parse(file).ok()?.sheet()?.id.clone());
+        let old = self.root.join(CHARACTERS).join(format!("{}.{own}", file_name(name)));
+        if std::fs::read(&old).is_ok_and(|was| id(&was).is_some() && id(&was) == id(file)) {
+            std::fs::remove_file(&old)?;
+        }
+        let rel = self.write_in(file, &file_name(name), own, CHARACTERS)?;
+        self.list_character(&rel, name);
+        Ok(rel)
+    }
+
+    fn list_character(&mut self, file: &str, name: &str) {
         if !self.file.characters.iter().any(|c| c.file == file) {
             self.file.characters.push(Character {
-                file: file.clone(),
+                file: file.to_owned(),
                 name: name.to_owned(),
             });
         }
-        Ok(file)
     }
 
     /// Copies an outfit file into the project's outfits, as cards are
@@ -1151,16 +1209,25 @@ impl Project {
         files.iter().filter_map(|f| relative_to(&self.root, f)).collect()
     }
 
-    /// Copies a PNG file into a folder of the project. A file that is
+    /// Copies a card or outfit into a folder of the project. A file that is
     /// already there, byte for byte, is not copied again; another with the
     /// same name gets a number.
     fn copy_in(&self, source: &Path, folder: &str) -> Result<String> {
-        let dir = self.root.join(folder);
-        std::fs::create_dir_all(&dir)?;
         let bytes = std::fs::read(source).with_context(|| format!("reading {}", source.display()))?;
         let stem = source.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        let stem = file_name(&stem);
-        let mut file = format!("{stem}.png");
+        let own = rk_chara::import::renkatsu::EXTENSION;
+        let kind = if source.extension().is_some_and(|e| e.eq_ignore_ascii_case(own)) {
+            own
+        } else {
+            "png"
+        };
+        self.write_in(&bytes, &file_name(&stem), kind, folder)
+    }
+
+    fn write_in(&self, bytes: &[u8], stem: &str, kind: &str, folder: &str) -> Result<String> {
+        let dir = self.root.join(folder);
+        std::fs::create_dir_all(&dir)?;
+        let mut file = format!("{stem}.{kind}");
         let mut number = 1;
         loop {
             let target = dir.join(&file);
@@ -1168,10 +1235,10 @@ impl Project {
                 Ok(there) if there == bytes => break,
                 Ok(_) => {
                     number += 1;
-                    file = format!("{stem} {number}.png");
+                    file = format!("{stem} {number}.{kind}");
                 }
                 Err(_) => {
-                    std::fs::write(&target, &bytes).with_context(|| format!("writing {}", target.display()))?;
+                    std::fs::write(&target, bytes).with_context(|| format!("writing {}", target.display()))?;
                     break;
                 }
             }
@@ -1451,6 +1518,25 @@ mod tests {
         assert!(text.contains("[sound]"), "{text}");
         let read = project.read_scene_at(&project.file.scene.clone()).unwrap();
         assert_eq!(read.sound, scene.sound);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_scene_keeps_its_rendering_pipeline_and_an_older_one_has_koikatsus() {
+        use crate::scene::Look;
+        let home = scratch("look");
+        let root = home.join("P");
+        let mut project = Project::create(&root, "P").unwrap();
+        let mut scene = Scene::new();
+        project.save_scene(&scene).unwrap();
+        let path = root.join(&project.file.scene);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("look"));
+        let read = project.read_scene_at(&project.file.scene.clone()).unwrap();
+        assert_eq!(read.look, Look::Krp);
+        scene.look = Look::Arp;
+        project.save_scene(&scene).unwrap();
+        let read = project.read_scene_at(&project.file.scene.clone()).unwrap();
+        assert_eq!(read.look, Look::Arp);
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -1860,7 +1946,7 @@ mod tests {
 
         // The scene's picture goes to a folder of its own, not the renders.
         let pixels = vec![40u8; (THUMBNAIL_SIZE[0] * THUMBNAIL_SIZE[1] * 4) as usize];
-        project.set_thumbnail(Some(&pixels)).unwrap();
+        project.set_thumbnail(&pixels).unwrap();
         assert_eq!(project.file.thumbnail.as_deref(), Some(".renkatsu/thumbnail.png"));
         assert!(root.join(".renkatsu/thumbnail.png").is_file());
         assert!(std::fs::read_dir(root.join("Renders")).unwrap().next().is_none());
@@ -1881,6 +1967,18 @@ mod tests {
         // Scenes and characters are counted from their folders.
         let (mut project, ..) = Project::open(&root).unwrap();
         project.save_scene(&Scene::new()).unwrap();
+
+        // While it opens the scene's own picture stands for it, unless the
+        // user chose a cover.
+        assert_eq!(project.picture(), Some(root.join(".renkatsu/thumbnail.png")));
+        project.set_thumbnail(&pixels).unwrap();
+        assert_eq!(project.picture(), Some(root.join(scene_picture(&project.file.scene))));
+        project
+            .set_picture(Picture::Cover, Some(&home.join("logo.png")))
+            .unwrap();
+        assert_eq!(project.picture(), Some(root.join(COVER)));
+        project.set_picture(Picture::Cover, None).unwrap();
+
         std::fs::write(root.join("Scenes/Second.toml"), b"").unwrap();
         std::fs::write(root.join("Scenes/notes.txt"), b"").unwrap();
         std::fs::write(root.join("Characters/a.png"), b"").unwrap();
@@ -1893,10 +1991,8 @@ mod tests {
         let copy = project.copy_to(&home.join("Q"), "Q").unwrap();
         assert_eq!(summary(&copy.root).unwrap().icon, Some(home.join("Q/Icon.png")));
         project.set_picture(Picture::Icon, None).unwrap();
-        project.set_thumbnail(None).unwrap();
-        let gone = summary(&root).unwrap();
-        assert_eq!((gone.icon, gone.thumbnail), (None, None));
-        assert!(!root.join("Icon.png").exists() && !root.join(".renkatsu/thumbnail.png").exists());
+        assert_eq!(summary(&root).unwrap().icon, None);
+        assert!(!root.join("Icon.png").exists());
         let _ = std::fs::remove_dir_all(&home);
     }
 

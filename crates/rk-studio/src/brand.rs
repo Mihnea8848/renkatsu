@@ -1,14 +1,13 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! The pictures of the brand. The splash has none yet; its place is drawn
-//! as a marked slot.
+//! The pictures of the brand.
 
 use crate::settings::Mascot;
-use crate::state::Look;
-use crate::widgets::glyph;
-use egui::{Color32, CornerRadius, Pos2, Rect, Stroke, TextureHandle, Ui, Vec2};
-use egui_phosphor::regular as icon;
+
+use egui::{Color32, Rect, TextureHandle, Ui, Vec2};
+
+use std::sync::Arc;
 
 /// The pictures are at least twice the size they show at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -21,12 +20,13 @@ pub enum Art {
     Eye(Mascot),
     /// One of the POSES, down to where a box hides the rest.
     Mascot(Mascot, u8),
+    /// Both mascots in one of the SCENES, and the place it is in.
+    Together(u8),
+    Place(u8),
     GitHub,
     KoFi,
     /// What a project made from the Ready scene opens on.
     ReadyScene,
-    /// The art of the splash, 2080x1360.
-    Splash,
 }
 
 impl Art {
@@ -57,16 +57,30 @@ impl Art {
             Art::Mascot(_, 6) => include_bytes!("../assets/brand/katsumi-7.webp"),
             Art::Mascot(_, 7) => include_bytes!("../assets/brand/katsumi-8.webp"),
             Art::Mascot(..) => include_bytes!("../assets/brand/katsumi-9.webp"),
+            Art::Together(0) => include_bytes!("../assets/brand/together-1.webp"),
+            Art::Together(1) => include_bytes!("../assets/brand/together-2.webp"),
+            Art::Together(2) => include_bytes!("../assets/brand/together-3.webp"),
+            Art::Together(3) => include_bytes!("../assets/brand/together-4.webp"),
+            Art::Together(4) => include_bytes!("../assets/brand/together-5.webp"),
+            Art::Together(_) => include_bytes!("../assets/brand/together-6.webp"),
+            Art::Place(0) => include_bytes!("../assets/brand/place-1.webp"),
+            Art::Place(1) => include_bytes!("../assets/brand/place-2.webp"),
+            Art::Place(2) => include_bytes!("../assets/brand/place-3.webp"),
+            Art::Place(3) => include_bytes!("../assets/brand/place-4.webp"),
+            Art::Place(4) => include_bytes!("../assets/brand/place-5.webp"),
+            Art::Place(_) => include_bytes!("../assets/brand/place-6.webp"),
             Art::GitHub => include_bytes!("../assets/brand/github.webp"),
             Art::KoFi => include_bytes!("../assets/brand/kofi.webp"),
             Art::ReadyScene => include_bytes!("../assets/brand/ready-scene.webp"),
-            Art::Splash => return None,
         })
     }
 }
 
 /// How many poses each mascot has.
 pub const POSES: u8 = 9;
+
+/// How many scenes both mascots are in.
+pub const SCENES: u8 = 6;
 
 /// The mascot's colour for icons, and the deeper one white is read on.
 pub fn colors(mascot: Mascot) -> (Color32, Color32) {
@@ -96,6 +110,10 @@ pub fn texture(ui: &Ui, which: Art) -> Option<TextureHandle> {
     }
     let image = image::load_from_memory(bytes).ok()?.into_rgba8();
     let size = [image.width() as usize, image.height() as usize];
+    if matches!(which, Art::Mascot(..)) {
+        let outline: Vec<u8> = image.pixels().map(|p| p[3]).collect();
+        ui.data_mut(|d| d.insert_temp(outline_id(which), (size[0], Arc::<[u8]>::from(outline))));
+    }
     let image = egui::ColorImage::from_rgba_unmultiplied(size, &image);
     let mut options = crate::library::SHRUNK;
     if matches!(which, Art::Symbols(_)) {
@@ -104,6 +122,41 @@ pub fn texture(ui: &Ui, which: Art) -> Option<TextureHandle> {
     let made = ui.ctx().load_texture(format!("{which:?}"), image, options);
     ui.data_mut(|d| d.insert_temp(id, made.clone()));
     Some(made)
+}
+
+fn outline_id(which: Art) -> egui::Id {
+    egui::Id::new(("brand outline", which))
+}
+
+/// Whether the mascot is at a point of her picture, from 0 to 1.
+pub fn covers(ui: &Ui, which: Art, at: Vec2) -> bool {
+    let known = ui.data(|d| d.get_temp::<(usize, Arc<[u8]>)>(outline_id(which)));
+    let Some((wide, outline)) = known else { return false };
+    let (x, y) = (at.x * wide as f32, at.y * (outline.len() / wide) as f32);
+    let inside = x >= 0.0 && x < wide as f32 && y >= 0.0;
+    inside && outline.get(y as usize * wide + x as usize).is_some_and(|a| *a > 40)
+}
+
+/// The sound of a click on the mascot: two short round notes.
+pub fn chirp() -> rk_audio::Decoded {
+    const RATE: u32 = 44_100;
+    let note = |t: f32, pitch: f32, fade: f32| {
+        if t < 0.0 {
+            return 0.0;
+        }
+        let turn = std::f32::consts::TAU * pitch * t;
+        (turn.sin() + 0.25 * (2.0 * turn).sin()) * (t / 0.003).min(1.0) * (-t / fade).exp()
+    };
+    let samples = (0..RATE * 26 / 100).map(|n| {
+        let t = n as f32 / RATE as f32;
+        let end = ((0.26 - t) / 0.02).min(1.0);
+        0.55 * end * (note(t, 1174.7, 0.03) + note(t - 0.055, 1760.0, 0.045))
+    });
+    rk_audio::Decoded {
+        rate: RATE,
+        channels: 1,
+        samples: samples.collect(),
+    }
 }
 
 /// The height of a piece of art over its width.
@@ -119,25 +172,9 @@ pub fn whole(ui: &Ui, rect: Rect, which: Art) {
     }
 }
 
-/// Darkens a rectangle towards its bottom, so that text on it reads on
-/// any picture.
-pub fn shade(p: &egui::Painter, rect: Rect, alpha: u8, round: CornerRadius) {
-    let id = egui::Id::new("brand shade");
-    let known = p.ctx().data(|d| d.get_temp::<TextureHandle>(id));
-    let ramp = known.unwrap_or_else(|| {
-        let pixels = (0..=255).map(Color32::from_black_alpha).collect();
-        let image = egui::ColorImage::new([1, 256], pixels);
-        let made = p.ctx().load_texture("shade", image, egui::TextureOptions::LINEAR);
-        p.ctx().data_mut(|d| d.insert_temp(id, made.clone()));
-        made
-    });
-    let to = f32::from(alpha) / 255.0;
-    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, to));
-    p.add(egui::epaint::RectShape::filled(rect, round, Color32::WHITE).with_texture(ramp.id(), uv));
-}
-
-/// The symbols at the top of a page, faint, and gone before its bottom.
-pub fn backdrop(ui: &Ui, page: Rect, mascot: Mascot) {
+/// The symbols at the top of a page, faint, and gone before its bottom,
+/// `off` their place.
+pub fn backdrop(ui: &Ui, page: Rect, mascot: Mascot, off: Vec2) {
     let Some(symbols) = texture(ui, Art::Symbols(mascot)) else {
         return;
     };
@@ -150,7 +187,7 @@ pub fn backdrop(ui: &Ui, page: Rect, mascot: Mascot) {
             let pos = page.lerp_inside(Vec2::new(x, down));
             mesh.vertices.push(egui::epaint::Vertex {
                 pos,
-                uv: ((pos - page.min) / symbols.size_vec2()).to_pos2(),
+                uv: ((pos - page.min - off) / symbols.size_vec2()).to_pos2(),
                 color: Color32::WHITE.gamma_multiply(0.2 * left),
             });
         }
@@ -163,36 +200,17 @@ pub fn backdrop(ui: &Ui, page: Rect, mascot: Mascot) {
     ui.painter().add(mesh);
 }
 
-/// Draws a piece of art over `rect`, covering it and keeping its middle.
-/// While the art does not exist the place is marked: stripes, and its size.
-pub fn art(ui: &Ui, k: &Look, rect: Rect, which: Art) {
-    let t = &k.t;
-    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    p.rect_filled(rect, 0.0, t.input);
-    if let Some(texture) = texture(ui, which) {
-        let uv = crate::selector::cover_uv(texture.size_vec2(), rect.size());
-        p.image(texture.id(), rect, uv, Color32::WHITE);
-        return;
-    }
-    let mut x = rect.left() - rect.height();
-    while x < rect.right() {
-        p.line_segment(
-            [Pos2::new(x, rect.bottom()), Pos2::new(x + rect.height(), rect.top())],
-            Stroke::new(1.0, t.well),
-        );
-        x += 22.0;
-    }
-    let text = format!("{which:?}  {:.0} × {:.0}", rect.width(), rect.height());
-    let galley = p.layout_no_wrap(text, k.small(), t.text_dim);
-    let width = 14.0 + 7.0 + galley.size().x;
-    let at = Pos2::new(rect.right() - 16.0 - width, rect.top() + 18.0);
-    glyph(&p, k, Pos2::new(at.x + 7.0, at.y), icon::IMAGE, 14.0, t.text_dim);
-    p.galley(Pos2::new(at.x + 21.0, at.y - galley.size().y / 2.0), galley, t.text_dim);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_chirp_is_short_and_not_too_loud() {
+        let sound = chirp();
+        assert!(sound.seconds() < 0.3);
+        assert!(sound.samples.iter().all(|s| s.abs() < 1.0));
+        assert!(sound.samples.last().unwrap().abs() < 0.01);
+    }
 
     #[test]
     fn the_next_pose_is_another_one() {

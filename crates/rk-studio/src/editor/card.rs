@@ -293,17 +293,14 @@ fn with_picture(st: &State, found: &Given) -> Card {
 
 /// Who a character file is of.
 fn person(st: &State, file: &str) -> Person {
-    use crate::profile::{Profile, CLUBS, PERSONALITIES};
+    use rk_chara::profile::{name, CLUBS, PERSONALITIES};
     let mut person = Person::default();
-    if let Ok(card) = rk_card::Card::load(st.project.root.join(file)) {
-        let p = Profile::read(&card.parameter);
+    if let Ok(card) = rk_chara::import::Card::load(&st.project.root.join(file)) {
+        let p = card.profile();
         person.name = format!("{} {}", p.last_name, p.first_name).trim().to_owned();
-        let of = |list: &[&'static str], n: i64| usize::try_from(n).ok().and_then(|n| list.get(n).copied());
-        let about = [
-            of(&PERSONALITIES, p.personality).filter(|_| !p.male),
-            of(&CLUBS, p.club),
-        ];
-        person.about = about.into_iter().flatten().collect::<Vec<_>>().join(", ");
+        let mut about = vec![name(&PERSONALITIES, &p.personality), name(&CLUBS, &p.club)];
+        about.retain(|a| !a.is_empty());
+        person.about = about.join(", ");
     }
     if let Some(name) = st.project.character_name(file) {
         person.name = name.to_owned();

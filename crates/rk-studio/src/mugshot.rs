@@ -9,7 +9,7 @@
 use anyhow::{Context, Result};
 use eframe::egui_wgpu::wgpu;
 use glam::Vec3;
-use rk_chara::scene::Part;
+use rk_chara::scene::{DrawMesh, Part};
 use rk_chara::{clothes_state, motion};
 use rk_render::{bounds, Camera, Environment, Renderer, StudioEffects};
 use rk_vfs::Game;
@@ -58,6 +58,21 @@ struct Job {
     backdrop: [u8; 3],
 }
 
+/// A character to draw for the pictures of its file.
+pub struct Figure {
+    pub card: PathBuf,
+    pub outfits_from: Option<PathBuf>,
+    pub worn: Vec<rk_chara::import::Wear>,
+    pub options: rk_chara::import::Options,
+    pub game: Arc<Game>,
+    pub done: crate::save_character::Drawn,
+}
+
+enum Work {
+    Face(Job),
+    Figure(Figure),
+}
+
 /// Lets the thread draw only while the editor is open. The process must not
 /// end while another thread is inside the graphics driver: the driver's
 /// exit handlers free what that thread is using and it crashes there.
@@ -82,7 +97,7 @@ impl Gate {
 
 /// The thread that takes face shots, and what it was asked and finished.
 pub struct Mugshots {
-    jobs: Sender<Job>,
+    jobs: Sender<Work>,
     done: Receiver<PathBuf>,
     asked: HashSet<PathBuf>,
     gate: Arc<Gate>,
@@ -99,7 +114,7 @@ impl Mugshots {
     /// Starts the thread, drawing on the window's device. `ctx` is asked to
     /// draw again when a shot is ready.
     pub fn new(device: wgpu::Device, queue: wgpu::Queue, ctx: eframe::egui::Context) -> Mugshots {
-        let (jobs, inbox) = channel::<Job>();
+        let (jobs, inbox) = channel::<Work>();
         let (outbox, done) = channel();
         let gate = Arc::new(Gate::default());
         let open = gate.clone();
@@ -107,7 +122,18 @@ impl Mugshots {
             .name("face shots".into())
             .spawn(move || {
                 let mut renderer = None;
-                for job in inbox {
+                for work in inbox {
+                    let job = match work {
+                        Work::Face(job) => job,
+                        Work::Figure(figure) => {
+                            let cards = draw_cards(&mut renderer, &device, &queue, &open, &figure);
+                            let Some(cards) = cards.transpose() else { break };
+                            let cards = cards.map_err(|e| format!("{e:#}"));
+                            *figure.done.lock().unwrap_or_else(PoisonError::into_inner) = Some(cards);
+                            ctx.request_repaint();
+                            continue;
+                        }
+                    };
                     match shoot(&mut renderer, &device, &queue, &open, &job) {
                         Ok(true) => {
                             let _ = outbox.send(job.card);
@@ -134,13 +160,18 @@ impl Mugshots {
     /// once.
     pub fn ask(&mut self, card: &Path, game: Arc<Game>, shot: PathBuf, backdrop: [u8; 3]) {
         if self.asked.insert(card.to_owned()) {
-            let _ = self.jobs.send(Job {
+            let _ = self.jobs.send(Work::Face(Job {
                 card: card.to_owned(),
                 game,
                 shot,
                 backdrop,
-            });
+            }));
         }
+    }
+
+    /// Asks for the card pictures of a character.
+    pub fn draw(&self, figure: Figure) {
+        let _ = self.jobs.send(Work::Figure(figure));
     }
 
     /// The cards whose face shots were finished since the last call.
@@ -164,14 +195,10 @@ fn shoot(
     job: &Job,
 ) -> Result<bool> {
     let game = &*job.game;
-    let card = rk_card::Card::load(&job.card).with_context(|| format!("loading {}", job.card.display()))?;
-    let mut chara = rk_chara::build(game, &card, &rk_chara::BuildOptions::default())?;
-    // Without the pose in the game or Starter Content, the shot keeps the
-    // T pose.
-    if let Ok(motion) = motion::load(game, POSE.0, POSE.1, POSE.2, None, &chara.parameters) {
-        let bound = motion.bind(&motion::Skeleton::of(&chara.scene, chara.animator));
-        chara.animate(&bound, 0.0, &[clothes_state::ON; clothes_state::KINDS]);
-    }
+    let mut card =
+        rk_chara::import::Card::load(&job.card).with_context(|| format!("loading {}", job.card.display()))?;
+    let mut chara = card.build(game, &Default::default())?;
+    stand(&mut chara, game);
     let draws = chara.scene.pose();
     // The face alone frames the shot; hair may reach far below it.
     let head: Vec<_> = chara
@@ -189,15 +216,7 @@ fn shoot(
         .backdrop
         .map(|c| (f64::from(c) / 255.0 / f64::from(BRIGHTNESS)).min(1.0));
     let backdrop = [backdrop[0], backdrop[1], backdrop[2], 1.0];
-    let mut effects = StudioEffects::studio(rk_chara::build::color_filter(game, 0));
-    effects.backdrop = Some(backdrop);
-    let env = Environment {
-        ramp: chara.ramp.clone(),
-        effects: Some(effects),
-        // Shrunk into a tile, smoothed edges read cleaner.
-        alpha_to_coverage: true,
-        ..Default::default()
-    };
+    let env = environment(&chara, game, &draws, backdrop);
     // Drawn and saved in one pass of the gate, so closing the editor cuts
     // neither the drawing nor the file.
     gate.pass(|| {
@@ -210,6 +229,75 @@ fn shoot(
     })
     .transpose()
     .map(|done| done.is_some())
+}
+
+/// Stands a character as the maker does. Without the pose in the game or
+/// Starter Content it keeps the T pose.
+fn stand(chara: &mut rk_chara::Character, game: &Game) {
+    let dressed = [clothes_state::ON; clothes_state::KINDS];
+    chara.release_strands();
+    if let Ok(motion) = motion::load(game, POSE.0, POSE.1, POSE.2, None, &chara.parameters) {
+        let bound = motion.bind(&motion::Skeleton::of_any(&chara.scene, chara.animator));
+        chara.animate(&bound, 0.0, &dressed);
+    }
+    chara.settle_strands(&dressed);
+}
+
+/// The light and look of a picture of one character.
+fn environment(chara: &rk_chara::Character, game: &Game, draws: &[DrawMesh], backdrop: [f64; 4]) -> Environment {
+    let mut effects = StudioEffects::studio(rk_chara::build::color_filter(game, 0));
+    effects.backdrop = Some(backdrop);
+    let (finish, pipeline) = (chara.finish, rk_render::Pipeline::Krp);
+    Environment {
+        ramp: chara.ramp.clone(),
+        // As in the viewport, whatever is painted for another finish keeps
+        // it.
+        own_colors: rk_render::effects::OwnColors::of(finish, draws, pipeline, effects.color.as_ref()),
+        effects: Some(effects),
+        // Shrunk into a tile, smoothed edges read cleaner.
+        alpha_to_coverage: true,
+        ..Default::default()
+    }
+}
+
+/// The pictures of a character in every card frame. `None` when the editor
+/// closed first.
+fn draw_cards(
+    renderer: &mut Option<Renderer>,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    gate: &Gate,
+    figure: &Figure,
+) -> Result<Option<Vec<image::RgbaImage>>> {
+    use crate::card_picture::{camera, compose, cut_out, FIGURE, FRAMES};
+    let game = &*figure.game;
+    let mut card = rk_chara::import::Card::load(&figure.card)?;
+    card.wear(game, figure.outfits_from.as_deref(), &figure.worn)?;
+    let mut chara = card.build(game, &figure.options)?;
+    stand(&mut chara, game);
+    let draws = chara.scene.pose();
+    let body = chara.scene.pose().into_iter();
+    let body = body.filter(|d| matches!(d.renderer.part, Part::Body | Part::Head | Part::Hair(_)));
+    let (min, max) = bounds(&body.collect::<Vec<_>>());
+    let camera = camera(min, max);
+    let drawn = gate.pass(|| {
+        if renderer.is_none() {
+            *renderer = Some(Renderer::with_device(device.clone(), queue.clone())?);
+        }
+        let renderer = renderer.as_mut().expect("made above");
+        let mut on = |ground: f64| {
+            let ground = [ground, ground, ground, 1.0];
+            let env = environment(&chara, game, &draws, ground);
+            renderer.render(&draws, &camera, &env, FIGURE.0, FIGURE.1, ground)
+        };
+        anyhow::Ok([on(0.0)?, on(1.0)?])
+    });
+    let Some([black, white]) = drawn.transpose()? else {
+        return Ok(None);
+    };
+    let figure = cut_out(&black, &white);
+    let cards: Result<Vec<_>> = FRAMES.iter().map(|frame| compose(frame, &figure)).collect();
+    cards.map(Some)
 }
 
 /// Dims a drawn face and writes it as the PNG `shot`.

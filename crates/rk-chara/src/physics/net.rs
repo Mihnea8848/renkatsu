@@ -151,7 +151,8 @@ const CROSSED: f32 = 0.02;
 /// are the same piece of cloth, which its lengths and bends keep apart.
 const OWN: usize = 2;
 /// Vertices closer to the rest net than `NEAR` follow it fully, ones
-/// further than `FAR` keep their skinned place (flaps, ribbons).
+/// further than `FAR` keep their skinned place (flaps, ribbons). What
+/// hangs down past the hem is as far as it is beside it (`Net::off`).
 const NEAR: f32 = 0.05;
 const FAR: f32 = 0.12;
 
@@ -1164,31 +1165,77 @@ impl Body<'_> {
     }
 }
 
-impl Net {
-    /// The net of the skirt whose chains are `ring` (indices into
-    /// `bones`), as the bones rest now, with its points `spacing` apart.
-    pub(super) fn build(scene: &Scene, bones: &[Bone], ring: &[usize], spacing: f32) -> Option<Net> {
-        struct Chain {
-            points: Vec<Vec3>,
-        }
-        let mut chains = Vec::new();
-        let mut chain_nodes = Vec::new();
-        // What the chains hang on; not one a card has flattened to
-        // nothing, which has no way back out of its space.
+/// The strips of bones a skirt hangs on, round the body.
+pub(super) struct Strips {
+    /// The node that carries them all.
+    pub waist: usize,
+    pub nodes: Vec<usize>,
+    /// Where each strip's joints rest, from the waist down.
+    pub lines: Vec<Vec<Vec3>>,
+}
+
+impl Strips {
+    /// The Koikatsu chains `ring` (indices into `bones`).
+    pub(super) fn of_chains(scene: &Scene, bones: &[Bone], ring: &[usize]) -> Option<Strips> {
+        // Not a bone that a card has flattened to nothing, which has no way
+        // back out of its space.
         let waist = ring.iter().find_map(|&b| {
             let Bone::Dynamic(d) = &bones[b] else { return None };
             let on = scene.nodes[d.particles.first()?.node?].parent?;
             (world(scene, on).determinant().abs() > 1e-6).then_some(on)
         })?;
+        let (mut nodes, mut lines) = (Vec::new(), Vec::new());
         for &b in ring {
             let Bone::Dynamic(d) = &bones[b] else { return None };
-            let points = chain_rest(scene, &d.particles)?;
-            chain_nodes.extend(d.particles.iter().filter_map(|p| p.node));
-            chains.push(Chain { points });
+            lines.push(chain_rest(scene, &d.particles)?);
+            nodes.extend(d.particles.iter().filter_map(|p| p.node));
         }
-        if chains.len() < 3 {
+        Some(Strips { waist, nodes, lines })
+    }
+
+    /// `rows` of joints that hang on `waist`.
+    pub(super) fn of_joints(scene: &Scene, waist: usize, rows: &[Vec<usize>]) -> Strips {
+        let line = |row: &Vec<usize>| row.iter().map(|&n| world(scene, n).w_axis.truncate()).collect();
+        Strips {
+            waist,
+            nodes: rows.concat(),
+            lines: rows.iter().map(line).collect(),
+        }
+    }
+
+    pub(super) fn longest(&self) -> usize {
+        self.lines.iter().map(Vec::len).max().unwrap_or(0)
+    }
+}
+
+impl Net {
+    /// How far `p` is from its nearest place on the net at rest, but for
+    /// how far it hangs down past the hem.
+    fn off(&self, p: Vec3, corners: [u32; 3], bary: [f32; 3]) -> f32 {
+        let hem = self.cols * (self.rows - 1);
+        let on: Vec3 = corners.iter().zip(bary).map(|(&c, w)| self.rest[c as usize] * w).sum();
+        let by = p - on;
+        if corners.iter().zip(bary).any(|(&c, w)| (c as usize) < hem && w > 1e-4) {
+            return by.length();
+        }
+        let above = |c: usize| self.rest[c - self.cols];
+        let on_hem = corners.iter().zip(bary).filter(|(&c, _)| c as usize >= hem);
+        let past = (on - on_hem.map(|(&c, w)| above(c as usize) * w).sum::<Vec3>()).normalize_or_zero();
+        (by - past * by.dot(past).max(0.0)).length()
+    }
+
+    /// The net of the skirt on `strips`, as they rest now, with its points
+    /// `spacing` apart.
+    pub(super) fn build(scene: &Scene, strips: &Strips, spacing: f32) -> Option<Net> {
+        struct Chain {
+            points: Vec<Vec3>,
+        }
+        if strips.lines.len() < 3 || strips.lines.iter().any(|l| l.len() < 2) {
             return None;
         }
+        let waist = strips.waist;
+        let mut chain_nodes = strips.nodes.clone();
+        let mut chains: Vec<Chain> = strips.lines.iter().map(|l| Chain { points: l.clone() }).collect();
         // The waist's axis: through the middle of the chains' tops, along
         // the way they hang.
         let n = chains.len() as f32;
@@ -2254,9 +2301,10 @@ pub(super) fn bind(scene: &Scene, nets: &mut [Net], longest: Option<f32>) -> Vec
             let k = nets_of[best] as usize;
             let net = &nets[k];
             let p = Vec3::from(*p);
-            let Some((dist, corners, bary)) = nearest(p, &net.rest, &triangles[k]) else {
+            let Some((_, corners, bary)) = nearest(p, &net.rest, &triangles[k]) else {
                 continue;
             };
+            let dist = net.off(p, corners, bary);
             let near = 1.0 - ((dist - NEAR) / (FAR - NEAR)).clamp(0.0, 1.0);
             let weight = share[best].min(1.0) * near;
             if weight <= 1e-3 {
@@ -2825,6 +2873,21 @@ mod tests {
             outside,
         }
         .in_world(&Mat4::IDENTITY)
+    }
+
+    /// A tail that hangs on below the hem belongs to the cloth however
+    /// long it is; what stands off to the side does not.
+    #[test]
+    fn a_tail_hangs_from_the_hem() {
+        let (_, net) = cone(8, 5, 0.1, 0.1, 0.4);
+        let cells = triangles(net.cols, net.rows, None);
+        let off = |p: Vec3| {
+            let (_, corners, bary) = nearest(p, &net.rest, &cells).unwrap();
+            net.off(p, corners, bary)
+        };
+        assert!(off(Vec3::new(0.1, 0.3, 0.0)) < 1e-4);
+        assert!((off(Vec3::new(0.25, 0.3, 0.0)) - 0.15).abs() < 1e-4);
+        assert!((off(Vec3::new(0.25, 0.8, 0.0)) - 0.15).abs() < 1e-4);
     }
 
     #[test]

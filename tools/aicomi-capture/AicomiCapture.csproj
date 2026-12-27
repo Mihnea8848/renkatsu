@@ -1,0 +1,27 @@
+<!-- Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848) -->
+<!-- SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0 -->
+<!-- Build with: dotnet build -c Release -p:GameDir=/path/to/Aicomi -->
+<!-- Needs no network: .NET itself comes from the game's own dotnet folder. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <AssemblyName>Renkatsu.AicomiCapture</AssemblyName>
+    <LangVersion>10</LangVersion>
+    <Nullable>disable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <DebugType>none</DebugType>
+    <Interop>$(GameDir)/BepInEx/interop-Aicomi/interop</Interop>
+    <Core>$(GameDir)/BepInEx/core</Core>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(GameDir)/dotnet/System*.dll;$(GameDir)/dotnet/mscorlib.dll;$(GameDir)/dotnet/netstandard.dll" Private="false" />
+    <Reference Include="$(Core)/BepInEx.Core.dll;$(Core)/BepInEx.Unity.IL2CPP.dll;$(Core)/Il2CppInterop.Runtime.dll;$(Core)/Il2CppInterop.Common.dll" Private="false" />
+    <Reference Include="$(Interop)/Il2Cppmscorlib.dll;$(Interop)/Il2CppSystem.Core.dll;$(Interop)/Assembly-CSharp.dll;$(Interop)/MagicaCloth.dll;$(Interop)/ILGLib.dll;$(Interop)/ObservableCollections.dll;$(Interop)/R3.dll;$(Interop)/UniTask.dll" Private="false" />
+    <Reference Include="$(Interop)/UnityEngine.CoreModule.dll;$(Interop)/UnityEngine.InputLegacyModule.dll;$(Interop)/UnityEngine.ImageConversionModule.dll;$(Interop)/UnityEngine.AnimationModule.dll;$(Interop)/UnityEngine.UIModule.dll" Private="false" />
+    <Reference Include="$(Interop)/Unity.RenderPipelines.Core.Runtime.dll;$(Interop)/Unity.RenderPipelines.Universal.Runtime.dll" Private="false" />
+  </ItemGroup>
+</Project>

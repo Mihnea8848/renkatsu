@@ -209,9 +209,9 @@ pub fn check(dir: &Path, only: &[String], bones_listed: bool) -> Result<()> {
             let start = him_world_now[shaft.points[0]].w_axis.truncate();
             let options = bc::BodyOptions::default();
             let points = bc::CollisionPoints::find(&her_world, |n| names.get(n).copied(), &options);
-            let up = names
-                .get(mode.entry_bone())
-                .map(|&b| her_world[b].y_axis.truncate().normalize_or_zero());
+            let up = mode
+                .entry(|n| names.get(n).copied())
+                .map(|b| her_world[b].y_axis.truncate().normalize_or_zero());
             let inner = names.get(bc::INNER_TARGET).map(|&b| her_world[b].w_axis.truncate());
             if let (Some(points), Some(up), Some(inner)) = (points, up, inner) {
                 let dan = bc::Dan {

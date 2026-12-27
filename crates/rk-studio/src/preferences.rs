@@ -15,7 +15,7 @@ use egui_phosphor::regular as icon;
 /// The window's pages: name and icon.
 const PAGES: [(&str, &str); 6] = [
     ("General", icon::GEAR_SIX),
-    ("Koikatsu", icon::FOLDER_OPEN),
+    ("Games", icon::FOLDER_OPEN),
     ("Viewport", icon::MONITOR),
     ("In-Editor Simulation", icon::PERSON_SIMPLE_RUN),
     ("Sound", icon::SPEAKER_HIGH),
@@ -79,6 +79,10 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize) {
                 );
                 s.mascot = Mascot::ALL[chosen];
             });
+            ruled(ui, k, "Loading screen", None, |ui, rect| {
+                let text = "Show the project's picture";
+                widgets::checkbox(ui, k, rect, id.with("loading"), &mut s.loading_picture, text);
+            });
             let mut open_folder = false;
             ruled(ui, k, "Settings folder", None, |ui, rect| {
                 let button = rect.with_max_x(rect.left() + 90.0);
@@ -89,18 +93,28 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize) {
             }
         }
         1 => {
-            let game = rk_core::Config::load().ok().map(|c| c.game_dir);
-            let mut browse = false;
-            ruled(ui, k, "Game folder", None, |ui, rect| {
-                let w = 90.0;
-                let field = rect.with_max_x(rect.right() - w - 4.0);
-                let shown = game.as_ref().map_or("None".to_owned(), |d| d.display().to_string());
-                widgets::value_box(ui, k, field, &shown);
-                let button = Rect::from_min_max(egui::pos2(field.right() + 4.0, rect.top()), rect.max);
-                browse = widgets::action_button(ui, k, button, id.with("browse"), None, "Browse", true).clicked();
-            });
-            if browse {
-                st.pick(crate::dialogs::Pick::GameFolder, game, ui.ctx());
+            let koikatsu = rk_core::Config::load().ok().map(|c| c.game_dir);
+            let folders = [
+                ("Koikatsu folder", koikatsu, crate::dialogs::Pick::GameFolder),
+                (
+                    "AiComi folder",
+                    rk_core::aicomi_dir(),
+                    crate::dialogs::Pick::AicomiFolder,
+                ),
+            ];
+            for (name, folder, pick) in folders {
+                let mut browse = false;
+                ruled(ui, k, name, None, |ui, rect| {
+                    let w = 90.0;
+                    let field = rect.with_max_x(rect.right() - w - 4.0);
+                    let shown = folder.as_ref().map_or("None".to_owned(), |d| d.display().to_string());
+                    widgets::value_box(ui, k, field, &shown);
+                    let button = Rect::from_min_max(egui::pos2(field.right() + 4.0, rect.top()), rect.max);
+                    browse = widgets::action_button(ui, k, button, id.with(name), None, "Browse", true).clicked();
+                });
+                if browse {
+                    st.pick(pick, folder, ui.ctx());
+                }
             }
         }
         2 => {

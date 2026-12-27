@@ -3283,6 +3283,7 @@ name = "rk-asset"
 version = "0.4.3"
 dependencies = [
  "anyhow",
+ "crc32fast",
  "zstd",
 ]
 
@@ -3322,6 +3323,7 @@ dependencies = [
  "glam",
  "image",
  "rayon",
+ "rk-asset",
  "rk-audio",
  "rk-card",
  "rk-core",
@@ -3332,6 +3334,7 @@ dependencies = [
  "rmpv",
  "roxmltree",
  "serde",
+ "serde_json",
  "toml",
  "zip",
 ]
@@ -3440,6 +3443,7 @@ dependencies = [
  "glam",
  "png 0.17.16",
  "pollster",
+ "rayon",
  "rk-chara",
  "wgpu",
 ]
@@ -3468,6 +3472,7 @@ dependencies = [
  "glam",
  "image",
  "png 0.17.16",
+ "pollster",
  "regex",
  "rfd",
  "rk-asset",
@@ -3484,6 +3489,7 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+ "zip",
 ]
 
 [[package]]

@@ -20,7 +20,9 @@ use crate::project::{self, Project};
 use crate::scene;
 use anyhow::{Context, Result};
 use rk_chara::animation_file::{self, Meta, Stored};
+use rk_chara::ties::Lookup;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 /// One animation of the project.
 #[derive(Debug, Clone, PartialEq)]
@@ -109,14 +111,14 @@ impl Item {
     }
 }
 
-/// Whether two of the project's animations are the two halves of one H
-/// position, the one a female character plays and the one a male
-/// character plays, in the same state.
+/// Whether two of the project's animations are two parts of one H
+/// position, played by two characters together, in the same state.
 ///
 /// This goes by the game's data alone, which each file keeps (see
 /// [`Meta::pairing`]): the H scenes' `AnimationInfo` rows name the
 /// female's and the male's controller of each position, and
-/// AnimationLoader's manifests the two of each position they add. Names
+/// AnimationLoader's manifests the two of each position they add, and
+/// AiComi's lists everyone in each of its own. Names
 /// are never compared: the H scenes' lists name a dozen different
 /// positions' entries alike. Files of Renkatsu 0.4.0 and before carry no
 /// pairing; [`Shelf::resolve`] works it out for them from what is
@@ -143,9 +145,21 @@ pub struct Shelf {
     pub items: Vec<Item>,
     /// Which show: all, the static or the moving ones.
     pub filter: usize,
+    /// What hands and feet hold in the games' positions, and the mods folder
+    /// it was read with: reading it takes a second.
+    ties: Option<(PathBuf, Arc<Mutex<Lookup>>)>,
 }
 
 impl Shelf {
+    pub fn ties(&mut self, project: &Project) -> Arc<Mutex<Lookup>> {
+        let mods = project.mods_dir();
+        let (at, ties) = self.ties.get_or_insert_with(|| (mods.clone(), Arc::default()));
+        if *at != mods {
+            (*at, *ties) = (mods, Arc::default());
+        }
+        ties.clone()
+    }
+
     /// Lists the project's animations again.
     pub fn refresh(&mut self, project: &Project) {
         self.items = if project.is_none() { Vec::new() } else { scan(project) };
@@ -184,20 +198,21 @@ impl Shelf {
                 .or_else(|| halves.of(&meta.controller).map(|_| meta.controller.clone()));
             if let Some(pairing) = controller.and_then(|c| halves.pairing(&c)) {
                 meta.position = pairing.position;
-                meta.partner = pairing.partner;
                 meta.female = pairing.female;
+                meta.others = pairing.others;
             }
         }
     }
 
-    /// The project's file that plays the other half of an H position: the
-    /// one in the same folder first.
-    pub fn partner(&self, item: &Item) -> Option<&Item> {
+    /// The project's file that plays another part of the H position
+    /// `item` is a part of: the one in the same folder first.
+    pub fn part(&self, item: &Item, part: &rk_chara::dan_look::Part) -> Option<&Item> {
         let mine = item.meta.as_ref()?;
-        let mut theirs = self
-            .items
-            .iter()
-            .filter(|i| i.meta.as_ref().is_some_and(|m| same_h_animation(mine, m)));
+        let mut theirs = self.items.iter().filter(|i| {
+            i.meta
+                .as_ref()
+                .is_some_and(|m| m.position.eq_ignore_ascii_case(&part.controller) && same_h_animation(mine, m))
+        });
         let first = theirs.clone().find(|i| i.folder() == item.folder());
         first.or_else(|| theirs.next())
     }
@@ -281,7 +296,7 @@ pub struct Pick {
     /// `None` keeps what the animation file says itself.
     pub h: Option<bool>,
     pub from: From,
-    /// For a half of an H position, how its partner is found; `None`
+    /// For a part of an H position, how the others are found; `None`
     /// keeps what the file says.
     pub half: Option<rk_chara::dan_look::Pairing>,
 }
@@ -298,7 +313,7 @@ pub struct Imported {
 }
 
 /// Reads what a pick names, ready to be written as a file.
-fn stored(game: Option<&rk_vfs::Game>, pick: &Pick) -> Result<Stored> {
+fn stored(game: Option<&rk_vfs::Game>, pick: &Pick, ties: &Mutex<Lookup>) -> Result<Stored> {
     let mut stored = match &pick.from {
         From::Installed {
             bundle,
@@ -327,8 +342,24 @@ fn stored(game: Option<&rk_vfs::Game>, pick: &Pick) -> Result<Stored> {
     }
     if let Some(half) = &pick.half {
         stored.meta.position = half.position.clone();
-        stored.meta.partner = half.partner.clone();
         stored.meta.female = half.female;
+        stored.meta.others = half.others.clone();
+    }
+    // What its hands and feet hold on to goes along, for the game may not
+    // be there later.
+    if let (From::Installed { over, .. }, Some(game)) = (&pick.from, game) {
+        let meta = &stored.meta;
+        if meta.h || !over[1].is_empty() {
+            let part = [&meta.position, &over[1], &meta.controller];
+            let part = part.into_iter().find(|p| !p.is_empty());
+            stored.ties = part
+                .and_then(|part| {
+                    ties.lock()
+                        .unwrap()
+                        .of(game, &meta.bundle, part, &meta.state, &meta.others)
+                })
+                .map(std::sync::Arc::new);
+        }
     }
     Ok(stored)
 }
@@ -344,8 +375,9 @@ pub fn import(
     picks: &[Pick],
     folder: &str,
     by_category: bool,
+    ties: &Mutex<Lookup>,
 ) -> Imported {
-    import_watched(project, game, picks, folder, by_category, &mut |_, _| true)
+    import_watched(project, game, picks, folder, by_category, ties, &mut |_, _| true)
 }
 
 /// Imports as [`import`] does and tells `watch` each animation before it
@@ -357,6 +389,7 @@ pub fn import_watched(
     picks: &[Pick],
     folder: &str,
     by_category: bool,
+    ties: &Mutex<Lookup>,
     watch: &mut dyn FnMut(usize, &str) -> bool,
 ) -> Imported {
     let mut done = Imported::default();
@@ -364,7 +397,7 @@ pub fn import_watched(
         if !watch(n, &pick.name) {
             break;
         }
-        let written = stored(game, pick).and_then(|stored| {
+        let written = stored(game, pick, ties).and_then(|stored| {
             let mut dir = folder.to_owned();
             if by_category {
                 for part in [&stored.meta.group, &stored.meta.category] {
@@ -419,7 +452,12 @@ fn write_in(project: &Project, folder: &str, stored: &Stored) -> Result<(String,
 /// Copies a linked animation into the project for good: the animation
 /// file is written beside the link and the link goes to the trash.
 /// Returns the old and the new path.
-pub fn copy_in(project: &mut Project, game: &rk_vfs::Game, item: &Item) -> Result<(String, String)> {
+pub fn copy_in(
+    project: &mut Project,
+    game: &rk_vfs::Game,
+    item: &Item,
+    ties: &Mutex<Lookup>,
+) -> Result<(String, String)> {
     let link = item.link.as_ref().context("it is in the project already")?;
     let pick = Pick {
         name: item.name.clone(),
@@ -435,7 +473,7 @@ pub fn copy_in(project: &mut Project, game: &rk_vfs::Game, item: &Item) -> Resul
             over: [link.override_bundle.clone(), link.override_controller.clone()],
         },
     };
-    let (rel, _) = write_in(project, item.folder(), &stored(Some(game), &pick)?)?;
+    let (rel, _) = write_in(project, item.folder(), &stored(Some(game), &pick, ties)?)?;
     content::trash(project, &item.rel)?;
     Ok((item.rel.clone(), rel))
 }
@@ -460,7 +498,10 @@ mod tests {
             state: state.to_owned(),
             h: true,
             position: position.to_owned(),
-            partner: partner.to_owned(),
+            others: vec![rk_chara::dan_look::Part {
+                controller: partner.to_owned(),
+                female: !female,
+            }],
             female,
             ..Default::default()
         }
@@ -522,10 +563,15 @@ mod tests {
         let mut shelf = Shelf {
             items: vec![old("Hers", "al_f"), old("His", "AL_M"), old("Base", "khh_f_base")],
             filter: 0,
+            ..Default::default()
         };
-        assert!(shelf.partner(&shelf.items[0]).is_none(), "the files do not say");
+        let him = rk_chara::dan_look::Part {
+            controller: "al_m".to_owned(),
+            female: false,
+        };
+        assert!(shelf.part(&shelf.items[0], &him).is_none(), "the files do not say");
         shelf.resolve(&halves, None);
-        let his = shelf.partner(&shelf.items[0]).map(|i| i.name.as_str());
+        let his = shelf.part(&shelf.items[0], &him).map(|i| i.name.as_str());
         assert_eq!(his, Some("His"));
         assert!(shelf.items[0].meta.as_ref().unwrap().female);
         // A base controller a whole category shares names no half without
@@ -554,7 +600,7 @@ mod tests {
         let project = Project::create(&home.join("P"), "P").unwrap();
         assert!(scan(&project).is_empty(), "a new project has no animations");
         let picks = [file(&home, "Spin", 3.0, true), file(&home, "Bow: deep", 0.15, false)];
-        let done = import(&project, None, &picks, "Animations", false);
+        let done = import(&project, None, &picks, "Animations", false, &Default::default());
         assert_eq!(done.problems, Vec::<String>::new());
         assert_eq!(done.files, ["Animations/Spin.rkanim", "Animations/Bow_ deep.rkanim"]);
         assert!(done.bytes > 0);
@@ -582,6 +628,7 @@ mod tests {
             height: 0.5,
             breast: 0.5,
             options: None,
+            other: None,
         };
         assert_eq!(stored.motion(&parameters).unwrap().duration(), 3.0);
         let _ = std::fs::remove_dir_all(&home);
@@ -592,17 +639,31 @@ mod tests {
         let home = scratch("twice");
         let project = Project::create(&home.join("P"), "P").unwrap();
         let spin = file(&home, "Spin", 3.0, true);
-        let first = import(&project, None, std::slice::from_ref(&spin), "Animations", false);
-        let again = import(&project, None, std::slice::from_ref(&spin), "Animations", false);
+        let first = import(
+            &project,
+            None,
+            std::slice::from_ref(&spin),
+            "Animations",
+            false,
+            &Default::default(),
+        );
+        let again = import(
+            &project,
+            None,
+            std::slice::from_ref(&spin),
+            "Animations",
+            false,
+            &Default::default(),
+        );
         assert_eq!(again.files, first.files);
         assert_eq!(again.bytes, 0);
         // Another animation that is called the same.
         let other = file(&home, "Spin", 5.0, false);
-        let third = import(&project, None, &[other], "Animations", false);
+        let third = import(&project, None, &[other], "Animations", false, &Default::default());
         assert_eq!(third.files, ["Animations/Spin 2.rkanim"]);
 
         // By category, into folders named after the group and category.
-        let sorted = import(&project, None, &[spin], "Animations/Mine", true);
+        let sorted = import(&project, None, &[spin], "Animations/Mine", true, &Default::default());
         assert_eq!(sorted.files, ["Animations/Mine/Studio/Dance/Spin.rkanim"]);
         let folders = content::folders(&project, "Animations");
         assert_eq!(
@@ -631,10 +692,24 @@ mod tests {
             },
             ..file(&home, "Stand", 1.0, false)
         };
-        let done = import(&project, None, &[broken, installed], "Animations", false);
+        let done = import(
+            &project,
+            None,
+            &[broken, installed],
+            "Animations",
+            false,
+            &Default::default(),
+        );
         assert!(done.files.is_empty());
         assert_eq!(done.problems.len(), 2, "{:?}", done.problems);
-        let outside = import(&project, None, &[file(&home, "Spin", 3.0, true)], "Characters", false);
+        let outside = import(
+            &project,
+            None,
+            &[file(&home, "Spin", 3.0, true)],
+            "Characters",
+            false,
+            &Default::default(),
+        );
         assert_eq!((outside.files.len(), outside.problems.len()), (0, 1));
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -679,7 +754,14 @@ mod tests {
         use crate::scene::{Content, Scene};
         let home = scratch("move");
         let mut project = Project::create(&home.join("P"), "P").unwrap();
-        let done = import(&project, None, &[file(&home, "Spin", 3.0, true)], "Animations", false);
+        let done = import(
+            &project,
+            None,
+            &[file(&home, "Spin", 3.0, true)],
+            "Animations",
+            false,
+            &Default::default(),
+        );
         let item = scan(&project).remove(0);
         let mut scene = Scene::new();
         let mut content = Content::character(PathBuf::from("Characters/anna.png"));
