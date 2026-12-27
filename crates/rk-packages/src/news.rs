@@ -21,7 +21,7 @@ pub const RELEASES: &str = "https://api.github.com/repos/Mihnea8848/renkatsu/rel
 /// A news file larger than this is refused.
 pub const MAX_BYTES: usize = 64 * 1024;
 /// How many pieces of news the page shows at most.
-pub const SHOWN: usize = 8;
+pub const SHOWN: usize = 9;
 /// Seconds an answer stays good before it is asked for again. GitHub
 /// answers an unchanged list with a short "not modified" thanks to the
 /// ETag, so asking often costs little, and a new release shows soon.

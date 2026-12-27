@@ -23,6 +23,7 @@ const MEASURE: f32 = 760.0;
 /// The size of a post's text.
 const BODY: f32 = 13.5;
 const BODY_LINE: f32 = 21.0;
+const WORDS: Color32 = Color32::from_gray(0xd0);
 /// The space between paragraphs, and around a picture.
 const GAP: f32 = 11.0;
 const PICTURE_GAP: f32 = 22.0;
@@ -116,7 +117,7 @@ fn post_ui(ui: &mut Ui, k: &Look, post: &Post, first: Option<&Picture>, pictures
                 Some(heading) => ui
                     .painter()
                     .layout(heading.to_owned(), k.bold(BODY + 3.0), t.text_bright, width),
-                None => text(ui, paragraph, font(k, BODY), BODY_LINE, t.text, width, usize::MAX),
+                None => text(ui, paragraph, font(k, BODY), BODY_LINE, WORDS, width, usize::MAX),
             })
         })
         .collect();
@@ -166,7 +167,7 @@ fn post_ui(ui: &mut Ui, k: &Look, post: &Post, first: Option<&Picture>, pictures
         first = false;
         after = gap;
         match block {
-            Block::Text(galley) => p.galley(Pos2::new(text.left(), y), galley, t.text),
+            Block::Text(galley) => p.galley(Pos2::new(text.left(), y), galley, WORDS),
             Block::Picture(picture, caption) => {
                 let state = pictures.get(ui.ctx(), &picture.url);
                 let shown = picture_size(&state, width, tallest, per_pixel).unwrap_or(size);
@@ -333,11 +334,11 @@ fn overview(ui: &mut Ui, k: &Look, area: Rect, sel: &mut Selector, now: u64) {
             post.summary_in(language),
             font(k, 13.0),
             19.0,
-            k.t.text,
+            WORDS,
             words.width(),
             lines,
         );
-        ui.painter().galley(Pos2::new(words.left(), below), summary, k.t.text);
+        ui.painter().galley(Pos2::new(words.left(), below), summary, WORDS);
         if button(ui, k, read, icon::CARET_RIGHT, "Read", false, true).clicked() || resp.clicked() {
             opened = Some(0);
         }
