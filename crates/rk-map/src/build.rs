@@ -42,6 +42,30 @@ fn linear3(c: [f32; 4]) -> [f32; 3] {
     [to_linear(c[0]), to_linear(c[1]), to_linear(c[2])]
 }
 
+/// The ambient probe Unity makes of a sky, an equator and a ground colour,
+/// worked out from what the engines of Koikatsu (5.6, with `unity5`) and
+/// AiComi (2022.3) give for such colours. The ambient intensity does not
+/// count here.
+fn gradient_probe(sky: [f32; 4], equator: [f32; 4], ground: [f32; 4], unity5: bool) -> [f32; 27] {
+    let mut probe = [0.0; 27];
+    let colors = [sky, equator, ground].map(linear3);
+    for (ch, out) in probe.chunks_exact_mut(9).enumerate() {
+        let [sky, equator, ground] = colors.map(|c| c[ch]);
+        let bend = 2.0 * equator - sky - ground;
+        if unity5 {
+            out[0] = (4.0 * sky + 9.0 * equator + 4.0 * ground) / 17.0;
+            out[1] = 8.0 / 17.0 * (sky - ground);
+            out[8] = 15.0 / 68.0 * bend;
+        } else {
+            out[0] = (sky + 4.0 * equator + ground) / 6.0;
+            out[1] = 6f32.sqrt() / 9.0 * (sky - ground);
+            out[8] = 5.0 / 64.0 * bend;
+        }
+        out[6] = out[8] / 3.0;
+    }
+    probe
+}
+
 /// A map's objects and light, for the time of day `time`. With
 /// `compressed`, the game's BC textures are kept as stored, for a GPU that
 /// draws them. `vanish` is the text of the map's table of walls that hide
@@ -98,6 +122,7 @@ fn build_time(b: &mut Builder, rows: &[crate::vanish::Row], time: TimeOfDay) -> 
     let mut sun: Option<SunLightInfo> = None;
     let mut lights: Vec<(Light, Mat4)> = Vec::new();
     let mut settings: Option<RenderSettings> = None;
+    let mut unity5 = false;
     let mut sky: Option<Sky> = None;
     let mut reflection: Option<Reflection> = None;
     let mut lightmaps: Vec<Lightmap> = Vec::new();
@@ -215,6 +240,7 @@ fn build_time(b: &mut Builder, rows: &[crate::vanish::Row], time: TimeOfDay) -> 
         }
         if let Some(obj) = sf.objects_of(unity::class::RENDER_SETTINGS).next() {
             let read = RenderSettings::read(&sf.read(obj)?);
+            unity5 = sf.unity_version.starts_with("5.");
             sky = b.sky(file, read.skybox);
             // What is reflected outside every probe: the cubemap Unity
             // baked from the sky, or the scene's custom one.
@@ -282,7 +308,7 @@ fn build_time(b: &mut Builder, rows: &[crate::vanish::Row], time: TimeOfDay) -> 
             *b.skipped.entry("skinned renderer".to_owned()).or_default() += skinned;
         }
     }
-    let mut light = map_light(sun.as_ref(), time, &lights, settings.as_ref());
+    let mut light = map_light(sun.as_ref(), time, &lights, settings.as_ref(), unity5);
     // What CharaStudio shows behind the map is the map's own sky dome; the
     // scene's Unity skybox is kept for drawing on request.
     light.unity_sky = sky;
@@ -310,6 +336,7 @@ fn map_light(
     time: TimeOfDay,
     lights: &[(Light, Mat4)],
     settings: Option<&RenderSettings>,
+    unity5: bool,
 ) -> MapLight {
     let main = lights
         .iter()
@@ -332,8 +359,8 @@ fn map_light(
     let sun_dir = -(rotation * Vec3::Z).normalize_or_zero();
     let sun_color = linear3(color).map(|c| c * intensity);
     // The scene's ambient light as Unity's shaders read it. Ambient from
-    // the sky is the probe Unity baked; a gradient or a flat colour is a
-    // constant term.
+    // the sky is the probe Unity baked; a flat colour is a constant term,
+    // whatever the ambient intensity.
     let ambient_sh = match settings {
         Some(s) if s.ambient_mode == unity::AmbientMode::Skybox && s.ambient_probe.len() == 27 => {
             let mut probe = [0.0f32; 27];
@@ -341,8 +368,12 @@ fn map_light(
             let k = s.ambient_intensity;
             rk_render::modshader::sh_constants(&probe.map(|c| c * k))
         }
+        Some(s) if s.ambient_mode == unity::AmbientMode::Gradient => {
+            let probe = gradient_probe(s.ambient_sky, s.ambient_equator, s.ambient_ground, unity5);
+            rk_render::modshader::sh_constants(&probe)
+        }
         Some(s) => {
-            let c = linear3(s.ambient_sky).map(|c| c * s.ambient_intensity);
+            let c = linear3(s.ambient_sky);
             let mut sh = [[0.0; 4]; 7];
             for i in 0..3 {
                 sh[i][3] = c[i];
@@ -1166,6 +1197,94 @@ mod tests {
     /// Every texture that is set loads.
     fn load(p: PPtr) -> Option<Arc<MapImage>> {
         (!p.is_null()).then(|| plain("set", [255; 4], false))
+    }
+
+    /// Three scenes of AiComi: their colours, and coefficients 0, 1, 6 and 8
+    /// of each channel of the probe the running game reports. The first has
+    /// an ambient intensity of 1.3, the others of 1.
+    #[test]
+    fn three_ambient_colours_make_the_engines_probe() {
+        type Rows = [[f32; 4]; 3];
+        let scenes: [(Rows, Rows); 3] = [
+            (
+                [
+                    [0.2509804, 0.3597386, 0.5019608, 1.0],
+                    [0.49, 0.49, 0.49, 1.0],
+                    [0.5019608, 0.34718958, 0.2509804, 1.0],
+                ],
+                [
+                    [0.18112287, -0.04479601, 0.0037154555, 0.011146376],
+                    [0.17080028, 0.002058128, 0.005328361, 0.015985094],
+                    [0.18112288, 0.04479601, 0.0037154555, 0.011146376],
+                ],
+            ),
+            (
+                [
+                    [0.8773585, 0.7912333, 0.7325116, 1.0],
+                    [0.41509432, 0.39281178, 0.37397647, 1.0],
+                    [0.3207547, 0.25895473, 0.23148806, 1.0],
+                ],
+                [
+                    [0.23367736, 0.17946878, -0.014059935, -0.04217978],
+                    [0.1925257, 0.14548329, -0.01009994, -0.030299809],
+                    [0.16681434, 0.122995205, -0.008040607, -0.024121806],
+                ],
+            ),
+            (
+                [
+                    [0.5981666, 0.7626523, 0.8867924, 1.0],
+                    [0.5377358, 0.42131096, 0.33228016, 1.0],
+                    [0.254717, 0.254717, 0.254717, 1.0],
+                ],
+                [
+                    [0.22863007, 0.07174992, 0.0034399964, 0.0103200115],
+                    [0.19807014, 0.13326965, -0.0077771037, -0.02333129],
+                    [0.19588678, 0.19289576, -0.016505504, -0.04951649],
+                ],
+            ),
+        ];
+        for ([sky, equator, ground], unity) in scenes {
+            let probe = gradient_probe(sky, equator, ground, false);
+            for (ours, unity) in probe.chunks_exact(9).zip(unity) {
+                let kept = [ours[0], ours[1], ours[6], ours[8]];
+                for (a, b) in kept.iter().zip(unity) {
+                    assert!((a - b).abs() < 2e-7, "{a} for {b}");
+                }
+                assert!([2, 3, 4, 5, 7].iter().all(|&k| ours[k] == 0.0));
+            }
+        }
+    }
+
+    /// What a white surface in CharaStudio takes from grey sky, equator and
+    /// ground colours, facing up, down, right, up and forward, right and
+    /// down.
+    #[test]
+    fn koikatsus_engine_mixes_the_three_colours_its_own_way() {
+        let scenes: [([f32; 3], [f32; 5]); 4] = [
+            ([1.0, 0.0, 0.0], [0.9999999, 0.05882357, 0.0882353, 0.6415796, 0.0]),
+            ([0.0, 1.0, 0.0], [0.0, 0.0, 0.82352936, 0.38235295, 0.38235295]),
+            ([0.0, 0.0, 1.0], [0.05882357, 0.9999999, 0.0882353, 0.0, 0.6415796]),
+            (
+                [0.5, 0.3, 0.8],
+                [0.24525224, 0.6121099, 0.13247932, 0.15087643, 0.41028395],
+            ),
+        ];
+        let h = 0.5f32.sqrt();
+        let facing = [
+            [0.0, 1.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, h, h],
+            [h, -h, 0.0],
+        ];
+        for (colors, seen) in scenes {
+            let [sky, equator, ground] = colors.map(|c| [c, c, c, 1.0]);
+            let p = gradient_probe(sky, equator, ground, true);
+            for ([x, y, z], seen) in facing.into_iter().zip(seen) {
+                let light = p[0] - p[6] + p[1] * y + 3.0 * p[6] * z * z + p[8] * (x * x - y * y);
+                assert!((light.max(0.0) - seen).abs() < 1e-6, "{light} for {seen}");
+            }
+        }
     }
 
     #[test]
