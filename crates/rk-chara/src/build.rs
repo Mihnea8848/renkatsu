@@ -3,6 +3,7 @@
 
 //! Character assembly, following the order the game's loader uses.
 
+use crate::aicomi::rig::Limbs;
 use crate::compose::{self, ClothColor, Decal};
 use crate::eyelook::{self, EyeLook};
 use crate::foreground;
@@ -3507,6 +3508,7 @@ impl Character {
             }
         }
         let foreign = |m: Option<(&crate::motion::Bound, f32)>| m.is_some_and(|(m, _)| m.needs_helpers());
+        let on_clip = self.helpers.as_ref().map(|h| h.joints(&self.scene));
         // Hands on somebody go where that body is, before what is posed by
         // hand goes over them.
         self.pulled = false;
@@ -3523,14 +3525,16 @@ impl Character {
         if let (Some(rig), Some(layer)) = (self.ik_rig.as_mut(), ik) {
             rig.solve(&mut self.scene, self.top, layer);
         }
-        let follow = self.helpers.as_ref().is_some_and(|h| h.follow_edits());
-        let by_hand = follow && (!edits.is_empty() || ik.is_some());
-        // Hands on another game's body are off the clip, and so are the
-        // bones between the joints.
-        let off = self.pulled && self.held.as_ref().is_some_and(|h| h.mixed);
-        self.helpers_set = by_hand || off || foreign(motion) || from.is_some_and(|f| foreign(f.motion));
-        if let Some(helpers) = self.helpers.as_ref().filter(|_| self.helpers_set) {
-            helpers.drive(&mut self.scene);
+        // The bones between the joints go with every limb that the hands,
+        // the edits or IK took off the clip.
+        if let (Some(helpers), Some(on_clip)) = (self.helpers.as_ref(), on_clip) {
+            let limbs = if foreign(motion) || from.is_some_and(|f| foreign(f.motion)) {
+                Limbs::ALL
+            } else {
+                on_clip.moved(&helpers.joints(&self.scene))
+            };
+            self.helpers_set = limbs != Limbs::NONE;
+            helpers.drive(&mut self.scene, limbs);
         }
         self.wear_heels(states);
     }

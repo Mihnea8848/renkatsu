@@ -462,6 +462,59 @@ const SET: [&str; 21] = [
 /// the prefab gives them.
 type Side = ([usize; READ.len()], [(usize, Trs); SET.len()]);
 
+/// Which limbs their helper bones are to follow.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Limbs {
+    /// Left, then right.
+    pub arms: [bool; 2],
+    pub legs: [bool; 2],
+    pub chest: bool,
+}
+
+impl Limbs {
+    pub const NONE: Limbs = Limbs {
+        arms: [false; 2],
+        legs: [false; 2],
+        chest: false,
+    };
+    pub const ALL: Limbs = Limbs {
+        arms: [true; 2],
+        legs: [true; 2],
+        chest: true,
+    };
+
+    /// Whether a helper bone of a side is on one of them.
+    pub(super) fn hold(&self, right: bool, bone: &str) -> bool {
+        let arm = ["arm", "elbo", "shoulder", "wrist"]
+            .iter()
+            .any(|part| bone.contains(part));
+        (if arm { self.arms } else { self.legs })[usize::from(right)]
+    }
+}
+
+/// How the joints the helper bones follow are turned.
+#[derive(Debug, Clone, Copy)]
+pub struct Joined {
+    /// A side's arm and leg, left first.
+    sides: [[Quat; READ.len()]; 2],
+    spine: Quat,
+}
+
+impl Joined {
+    /// The limbs that are turned another way than here.
+    pub fn moved(&self, now: &Joined) -> Limbs {
+        // About a tenth of a degree, for what IK leaves of a limb it holds
+        // where it was.
+        let moved = |a: &[Quat], b: &[Quat]| a.iter().zip(b).any(|(a, b)| a.dot(*b).abs() < 1.0 - 4e-7);
+        let limb = |from: usize| [0, 1].map(|s| moved(&self.sides[s][from..from + 3], &now.sides[s][from..from + 3]));
+        Limbs {
+            arms: limb(0),
+            legs: limb(3),
+            chest: moved(&[self.spine], &[now.spine]),
+        }
+    }
+}
+
 /// The helper bones of an AiComi character and what drives them.
 #[derive(Debug, Clone)]
 pub struct Helpers {
@@ -472,6 +525,7 @@ pub struct Helpers {
     /// What the skirt's eight strips hang from, from the front round by the
     /// right.
     skirt: [(usize, Trs); 8],
+    script: super::joints::Joints,
 }
 
 /// A place or turn as the other side has it.
@@ -510,6 +564,7 @@ impl Helpers {
             skirt,
             sides: [side("L")?, side("R")?],
             middle: (middle, scene.nodes[middle].local),
+            script: super::joints::Joints::find(scene, root)?,
         })
     }
 
@@ -527,16 +582,21 @@ impl Helpers {
     }
 
     /// Sets the bones for the pose the joints hold.
-    pub fn drive(&self, scene: &mut Scene) {
+    pub fn drive(&self, scene: &mut Scene, limbs: Limbs) {
         let mut buttocks = 0.0;
         for (right, (read, set)) in [false, true].into_iter().zip(&self.sides) {
             let joints = read.map(|n| mirrored(right, scene.nodes[n].local));
             let rests = set.map(|(_, rest)| mirrored(right, rest));
             let (locals, buttock) = drive_side(right, &joints, &rests);
             buttocks += buttock / 2.0;
-            for ((node, _), local) in set.iter().zip(locals) {
-                scene.nodes[*node].local = mirrored(right, local);
+            for (((node, _), local), name) in set.iter().zip(locals).zip(SET) {
+                if limbs.hold(right, name) {
+                    scene.nodes[*node].local = mirrored(right, local);
+                }
             }
+        }
+        if limbs.legs == [false; 2] {
+            return;
         }
         let (node, rest) = self.middle;
         scene.nodes[node].local.rot = Quat::from_rotation_x((0.8 * buttocks).to_radians()) * rest.rot;
@@ -568,10 +628,16 @@ impl Driven {
         }
     }
 
-    /// Whether edits by hand and IK move them too. Koikatsu leaves them as
-    /// the animation has them.
-    pub fn follow_edits(&self) -> bool {
-        matches!(self, Driven::Aicomi(_))
+    pub fn joints(&self, scene: &Scene) -> Joined {
+        let (sides, spine) = match self {
+            Driven::Aicomi(helpers) => (helpers.sides.map(|(read, _)| read), helpers.script.spine()),
+            Driven::Koikatsu(helpers) => helpers.joints(),
+        };
+        let turn = |n: usize| scene.nodes[n].local.rot;
+        Joined {
+            sides: sides.map(|read| read.map(turn)),
+            spine: turn(spine),
+        }
     }
 
     /// Puts the bones back as the files have them.
@@ -586,11 +652,17 @@ impl Driven {
         }
     }
 
-    /// Sets the bones for the pose the joints hold.
-    pub fn drive(&self, scene: &mut Scene) {
+    /// Sets the bones of these limbs for the pose the joints hold, then
+    /// what the game's script sets in every frame.
+    pub fn drive(&self, scene: &mut Scene, limbs: Limbs) {
         match self {
-            Driven::Aicomi(helpers) => helpers.drive(scene),
-            Driven::Koikatsu(helpers) => helpers.drive(scene),
+            Driven::Aicomi(helpers) => {
+                if limbs != Limbs::NONE {
+                    helpers.drive(scene, limbs);
+                }
+                helpers.script.correct(scene);
+            }
+            Driven::Koikatsu(helpers) => helpers.drive(scene, limbs),
         }
     }
 }
@@ -954,7 +1026,7 @@ mod tests {
             assert!(!bound.needs_helpers(), "{state} is AiComi's own");
             bound.apply(&mut chara.scene, 0.0);
             let theirs: Vec<Trs> = chara.scene.nodes.iter().map(|n| n.local).collect();
-            helpers.drive(&mut chara.scene);
+            helpers.drive(&mut chara.scene, Limbs::ALL);
             for i in 0..8 {
                 let node = chara.scene.find(chara.animator, &format!("cf_d_sk_{i:02}_01")).unwrap();
                 let off = chara.scene.nodes[node].local.rot.angle_between(theirs[node].rot);
