@@ -256,8 +256,16 @@ fn by_name(a: &Path, b: &Path) -> std::cmp::Ordering {
     key(a).cmp(&key(b))
 }
 
+/// Whether a file name is a card's or an outfit's: a game's picture, or a
+/// character of Renkatsu's own.
+pub fn named_as_card(path: &Path) -> bool {
+    let own = rk_chara::import::renkatsu::EXTENSION;
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("png") || e.eq_ignore_ascii_case(own))
+}
+
 fn is_card(path: &Path) -> bool {
-    path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"))
+    path.is_file() && named_as_card(path)
 }
 
 /// Copies a folder with everything below it.
@@ -1140,13 +1148,32 @@ impl Project {
     /// relative to the project. The project file is not written.
     pub fn import_card(&mut self, source: &Path, name: &str) -> Result<String> {
         let file = self.copy_in(source, CHARACTERS)?;
+        self.list_character(&file, name);
+        Ok(file)
+    }
+
+    /// Adds a character file under a name, in the place of an older one of
+    /// the same character. Returns its path relative to the project. The
+    /// project file is not written.
+    pub fn add_character(&mut self, file: &[u8], name: &str) -> Result<String> {
+        let own = rk_chara::import::renkatsu::EXTENSION;
+        let id = |file: &[u8]| Some(rk_chara::import::Card::parse(file).ok()?.sheet()?.id.clone());
+        let old = self.root.join(CHARACTERS).join(format!("{}.{own}", file_name(name)));
+        if std::fs::read(&old).is_ok_and(|was| id(&was).is_some() && id(&was) == id(file)) {
+            std::fs::remove_file(&old)?;
+        }
+        let rel = self.write_in(file, &file_name(name), own, CHARACTERS)?;
+        self.list_character(&rel, name);
+        Ok(rel)
+    }
+
+    fn list_character(&mut self, file: &str, name: &str) {
         if !self.file.characters.iter().any(|c| c.file == file) {
             self.file.characters.push(Character {
-                file: file.clone(),
+                file: file.to_owned(),
                 name: name.to_owned(),
             });
         }
-        Ok(file)
     }
 
     /// Copies an outfit file into the project's outfits, as cards are
@@ -1167,16 +1194,25 @@ impl Project {
         files.iter().filter_map(|f| relative_to(&self.root, f)).collect()
     }
 
-    /// Copies a PNG file into a folder of the project. A file that is
+    /// Copies a card or outfit into a folder of the project. A file that is
     /// already there, byte for byte, is not copied again; another with the
     /// same name gets a number.
     fn copy_in(&self, source: &Path, folder: &str) -> Result<String> {
-        let dir = self.root.join(folder);
-        std::fs::create_dir_all(&dir)?;
         let bytes = std::fs::read(source).with_context(|| format!("reading {}", source.display()))?;
         let stem = source.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        let stem = file_name(&stem);
-        let mut file = format!("{stem}.png");
+        let own = rk_chara::import::renkatsu::EXTENSION;
+        let kind = if source.extension().is_some_and(|e| e.eq_ignore_ascii_case(own)) {
+            own
+        } else {
+            "png"
+        };
+        self.write_in(&bytes, &file_name(&stem), kind, folder)
+    }
+
+    fn write_in(&self, bytes: &[u8], stem: &str, kind: &str, folder: &str) -> Result<String> {
+        let dir = self.root.join(folder);
+        std::fs::create_dir_all(&dir)?;
+        let mut file = format!("{stem}.{kind}");
         let mut number = 1;
         loop {
             let target = dir.join(&file);
@@ -1184,10 +1220,10 @@ impl Project {
                 Ok(there) if there == bytes => break,
                 Ok(_) => {
                     number += 1;
-                    file = format!("{stem} {number}.png");
+                    file = format!("{stem} {number}.{kind}");
                 }
                 Err(_) => {
-                    std::fs::write(&target, &bytes).with_context(|| format!("writing {}", target.display()))?;
+                    std::fs::write(&target, bytes).with_context(|| format!("writing {}", target.display()))?;
                     break;
                 }
             }

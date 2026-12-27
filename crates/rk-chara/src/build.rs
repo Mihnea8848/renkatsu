@@ -3557,6 +3557,16 @@ pub(crate) fn read_fbbik(assets: &rk_vfs::Assets, inst: &crate::scene::Instance)
     Some(crate::fbbik::read(&obj, &node))
 }
 
+/// The bones of Koikatsu's characters as the game stores them.
+pub(crate) fn skeleton(game: &Game) -> Result<Scene> {
+    let mut scene = Scene::default();
+    let mut loader = Loader::new(game);
+    let body = loader.load_prefab(&mut scene, BASE, "p_cf_body_bone", None, None, Part::Body)?;
+    let head = scene.find(body.root, "cf_s_head");
+    loader.load_prefab(&mut scene, BASE, "p_cf_head_bone", None, head, Part::Head)?;
+    Ok(scene)
+}
+
 /// A clothing item's `StateType`, as `ChaControl` reads it: a list without
 /// the column gives "0" (`ListInfoBase.GetInfo`), so the piece has the
 /// usual on, half off and off states.

@@ -35,6 +35,7 @@ pub struct Options {
     /// Wear the outdoor shoes, which are the same pair.
     pub outdoor_shoes: bool,
     pub clothes: bool,
+    pub accessories: bool,
     pub sliders: bool,
     /// Advanced Skirt Physics moves the skirts, not the game's own rules.
     pub advanced_skirts: bool,
@@ -48,6 +49,7 @@ impl Default for Options {
             outfit: None,
             outdoor_shoes: false,
             clothes: true,
+            accessories: true,
             sliders: true,
             advanced_skirts: true,
             skirts_on_gpu: false,
@@ -62,6 +64,16 @@ fn id_of(v: &Value) -> Option<i32> {
 /// The prefab a list row names.
 fn prefab(row: &Row) -> Option<(&str, &str)> {
     Some((row.get(key::MAIN_AB)?, row.get(key::MAIN_DATA)?))
+}
+
+/// The bones of AiComi's characters as the game stores them.
+pub(crate) fn skeleton(install: &Install) -> Result<Scene> {
+    let mut scene = Scene::default();
+    let mut loader = Loader::new(&install.game);
+    let body = loader.load_prefab(&mut scene, BODY_BONE.0, BODY_BONE.1, None, None, Part::Body)?;
+    let head = scene.find(body.root, "cf_s_head");
+    loader.load_prefab(&mut scene, HEAD_BONE.0, HEAD_BONE.1, None, head, Part::Head)?;
+    Ok(scene)
 }
 
 pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Character> {
@@ -234,7 +246,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                     .hair
                     .extend(materials::HairParts::read(slot as u8, &game.assets, &hair));
                 super::hair::place_strands(&mut scene, &game.assets, &hair, part);
-                strands.read(&scene, &game.assets, &hair, Belongs::Hair, None);
+                strands.read(&mut scene, &game.assets, &hair, Belongs::Hair, None);
                 worn.push(hair);
             }
         }
@@ -270,7 +282,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                     // `HumanCloth.UpdateSiru`, on every kind.
                     rig.add_liquid(usize::from(slot), read.made.iter().flatten().copied());
                     items.clothes.push(read);
-                    strands.read(&scene, &game.assets, &garment, Belongs::Clothes, Some(&all));
+                    strands.read(&mut scene, &game.assets, &garment, Belongs::Clothes, Some(&all));
                     dynamic_bones::read(
                         &mut physics,
                         &scene,
@@ -317,7 +329,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
         }
         let slots = parts_of(&coord.accessory);
         let mut list = Vec::new();
-        for (slot, acc) in slots.iter().enumerate() {
+        for (slot, acc) in slots.iter().enumerate().filter(|_| opts.accessories) {
             if let Some((parts, item)) = accessory(
                 &mut loader,
                 &mut scene,

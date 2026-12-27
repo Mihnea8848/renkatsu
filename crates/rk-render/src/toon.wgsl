@@ -548,8 +548,7 @@ fn read_surface(i: VsOut) -> Surface {
         if (kind == KIND_HAIR) {
             mask_alpha = am.r;
         } else {
-            // Body masks from clothes: each channel can be switched off.
-            mask_alpha = min(max(1.0 - m.p2.x, am.r), max(1.0 - m.p2.y, am.g));
+            mask_alpha = under_clothes(am);
         }
     }
     s.alpha = min(mask_alpha, texel.a);
@@ -967,12 +966,19 @@ fn item_mask(i: VsOut) -> f32 {
     return body_mask(i.uv0);
 }
 
+// What the clothes leave of the skin: red and green go with the top, blue
+// and alpha with a bottom of another game, each while it is worn.
+fn under_clothes(mask: vec4<f32>) -> f32 {
+    let shown = max(1.0 - m.p2, mask);
+    return min(min(shown.x, shown.y), min(shown.z, shown.w));
+}
+
 fn body_mask(uv0: vec2<f32>) -> f32 {
     if (!has(HAS_ALPHA_MASK)) {
         return 1.0;
     }
     let am = textureSample(alpha_mask_tex, samp, uv0 * m.st_alpha.xy + m.st_alpha.zw);
-    return min(max(1.0 - m.p2.x, am.r), max(1.0 - m.p2.y, am.g));
+    return under_clothes(am);
 }
 
 // Surface normal from the normal map (x in alpha, y in green).

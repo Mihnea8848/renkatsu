@@ -61,27 +61,19 @@ mod tests {
 
     /// Skipped for a game that is missing.
     #[test]
-    fn every_accessory_and_outfit_of_the_games_has_english() {
-        const ACCESSORIES: std::ops::RangeInclusive<i32> = 121..=130;
+    fn every_name_in_the_games_lists_has_english() {
         let mut names: Vec<String> = Vec::new();
         let mut files = Vec::new();
         if let Ok(game) = Game::open_user(&[]) {
-            for category in ACCESSORIES {
+            for category in 0..=1200 {
                 let ids = game.items.vanilla_ids(category);
                 let items = ids.iter().filter_map(|id| game.items.vanilla(category, *id));
                 names.extend(items.map(|i| i.name().to_owned()));
             }
         }
         if let Ok(install) = aicomi::shared() {
-            for category in ACCESSORIES {
-                let rows = install
-                    .lists
-                    .categories
-                    .get(&category)
-                    .into_iter()
-                    .flat_map(|c| c.values());
-                names.extend(rows.filter_map(|r| r.get(key::NAME)).map(str::to_owned));
-            }
+            let rows = install.lists.categories.values().flat_map(|c| c.values());
+            names.extend(rows.filter_map(|r| r.get(key::NAME)).map(str::to_owned));
             rk_core::walk_files(&install.dir.join("DefaultData/0/coordinate"), "png", &mut files);
             names.extend(files.iter().map(|f| crate::import::Outfit::name_of(f).unwrap()));
         }

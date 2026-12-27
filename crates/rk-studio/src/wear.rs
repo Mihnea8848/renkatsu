@@ -134,9 +134,6 @@ fn body_only_id() -> egui::Id {
     egui::Id::new("replace body and face only")
 }
 
-/// Why a card or an outfit file cannot be chosen.
-const CUT_OTHERWISE: &str = "The clothes do not fit this body";
-
 /// The project's cards to replace a character's with, and the choice to
 /// replace its body and face only. Returns the card chosen and that
 /// choice.
@@ -157,11 +154,7 @@ pub fn card_items(ui: &mut Ui, k: &Look, st: &State, card: &Path) -> Option<(Pat
                 .unwrap_or_default()
                 .trim_start_matches('/')
                 .replace('/', " / ");
-            let fits = !body_only || st.library.fits(card, &entry.file);
-            let item = ui.add_enabled_ui(fits, |ui| {
-                widgets::check_item(ui, k, entry.file == card, &entry.name, &folder)
-            });
-            if item.inner.on_disabled_hover_text(CUT_OTHERWISE).clicked() {
+            if widgets::check_item(ui, k, entry.file == card, &entry.name, &folder).clicked() {
                 chosen = Some((entry.file.clone(), body_only));
                 ui.close();
             }
@@ -279,24 +272,14 @@ pub fn outfit_items(ui: &mut Ui, k: &Look, st: &State, card: &Path, outfit: usiz
     }
     egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
         for entry in &st.library.outfits {
-            if !st.library.fits(&entry.file, card) {
-                widgets::menu_item_why(
-                    ui,
-                    k,
-                    crate::kinds::Kind::Outfit.glyph(),
-                    &entry.name,
-                    "",
-                    false,
-                    CUT_OTHERWISE,
-                );
-                continue;
-            }
             widgets::menu_sub(ui, k, crate::kinds::Kind::Outfit.glyph(), &entry.name, |ui| {
                 let FileParts { slots, has_looks } = &*file_parts(ui, st, &entry.path);
                 let looks_id = egui::Id::new(("outfit file looks", &entry.path));
                 let mut looks: [bool; 2] = ui.data(|d| d.get_temp(looks_id)).unwrap_or_default();
                 let off_id = egui::Id::new(("outfit file slots off", &entry.path));
                 let mut off: Vec<usize> = ui.data(|d| d.get_temp(off_id)).unwrap_or_default();
+                // Hair and makeup are made for the heads of their own game.
+                let has_looks = *has_looks && st.library.alike(&entry.file, card);
                 let ready = taken.accessories || taken.clothes.contains(&true) || looks.contains(&true);
                 if widgets::menu_item(ui, k, "", "Put on", "", ready) {
                     let accessories = if !taken.accessories {
@@ -318,7 +301,7 @@ pub fn outfit_items(ui: &mut Ui, k: &Look, st: &State, card: &Path, outfit: usiz
                         makeup: looks[1],
                     }));
                 }
-                if *has_looks {
+                if has_looks {
                     ui.separator();
                     for (on, name) in looks.iter_mut().zip(["Hair", "Makeup"]) {
                         if widgets::check_item(ui, k, *on, name, "").clicked() {
@@ -386,11 +369,11 @@ mod tests {
     use crate::project::Project;
     use crate::scene::{Content, Scene};
 
-    /// Clothes only go on the characters they are cut for, and a card with
-    /// fewer outfits leaves none that is not there; skipped where a game is
-    /// missing.
+    /// Hair and makeup of an outfit stay with the heads they are made for,
+    /// and a card with fewer outfits leaves none that is not there; skipped
+    /// where a game is missing.
     #[test]
-    fn clothes_stay_on_the_bodies_they_fit() {
+    fn a_card_replaces_another_of_whichever_game() {
         let (Ok(config), Ok(install)) = (rk_core::Config::load(), rk_chara::aicomi::shared()) else {
             return;
         };
@@ -416,8 +399,8 @@ mod tests {
         let mut object = scene.get(id).unwrap().clone();
         let st = State::new(project, scene);
 
-        assert!(st.library.fits(&honest, &simple) && st.library.fits(&outfit, &aicomi));
-        assert!(!st.library.fits(&simple, &aicomi) && !st.library.fits(&outfit, &simple));
+        assert!(st.library.alike(&honest, &simple) && st.library.alike(&outfit, &aicomi));
+        assert!(!st.library.alike(&simple, &aicomi) && !st.library.alike(&outfit, &simple));
 
         if let Content::Character { outfit, .. } = &mut object.content {
             *outfit = 6;

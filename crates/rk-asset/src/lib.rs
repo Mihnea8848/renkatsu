@@ -20,6 +20,7 @@
 //! changes with the header and table.
 
 pub mod bytes;
+pub mod picture;
 
 use anyhow::{bail, ensure, Context, Result};
 use std::fs::File;

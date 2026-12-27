@@ -18,7 +18,7 @@
 //! ClothingUnlocker, ClothingBlendShape, Accessory States) keep what the
 //! card had on a partial load, which is what the plugins end up with there.
 
-use rk_card::{AccessoryPart, Card, CoordinateFile, ExtData, PluginData, Value};
+use rk_card::{Accessories, AccessoryPart, Card, Clothes, CoordinateFile, ExtData, PluginData, Value};
 use serde::{Deserialize, Serialize};
 
 /// Which accessory slots of a file are taken.
@@ -43,7 +43,7 @@ impl Slots {
 }
 
 /// What of a file is put on: CoordinateLoadOption's toggles and options.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Parts {
     /// The garments, in the game's order (`ChaFileDefine.ClothesKind`).
     pub clothes: [bool; 9],
@@ -320,6 +320,57 @@ fn set_plugins(card: &mut ExtData, file: &ExtData, m: &Merge) {
         crate::clothing_blend_shape::set_outfit(card, file, m);
         crate::accessory_states::set_outfit(card, file, m);
     }
+}
+
+/// Takes parts off one of the card's outfits.
+pub fn take_off(game: &rk_vfs::Game, card: &mut Card, outfit: usize, parts: &Parts) {
+    let Some(worn) = card.coordinates.get(outfit) else {
+        return;
+    };
+    let slots = outfit_accessories(card, outfit).len();
+    let nothing = CoordinateFile {
+        image_len: 0,
+        version: String::new(),
+        name: String::new(),
+        coordinate: rk_card::Coordinate {
+            clothes: Clothes {
+                parts: vec![Default::default(); 9],
+                sub_parts_id: vec![0; 3],
+                ..Default::default()
+            },
+            accessory: Accessories {
+                parts: vec![AccessoryPart::empty(); slots],
+                ..Default::default()
+            },
+            enable_makeup: worn.enable_makeup,
+            makeup: worn.makeup.clone(),
+        },
+        ext: ExtData::new(),
+    };
+    let load = Load {
+        file: &nothing,
+        outfit,
+        parts: parts.clone(),
+    };
+    apply(card, &[load], &mut |card, outfit, slot| {
+        is_hair_accessory(game, card, outfit, slot)
+    });
+}
+
+/// A character with every slider in the middle and nothing on.
+pub fn bare(male: bool) -> Card {
+    let nothing = CoordinateFile {
+        image_len: 0,
+        version: String::new(),
+        name: String::new(),
+        coordinate: Default::default(),
+        ext: ExtData::new(),
+    };
+    let mut card = as_card(&nothing);
+    card.face.shape_value_face = vec![0.5; 52];
+    card.body.shape_value_body = vec![0.5; 44];
+    card.parameter = Value::Map(vec![("sex".into(), i32::from(!male).into())]);
+    card
 }
 
 /// The card a lone outfit file stands for: one outfit, the file's, and

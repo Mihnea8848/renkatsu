@@ -55,6 +55,22 @@ pub struct Needed {
     pub missing: Vec<String>,
 }
 
+impl Needed {
+    /// Adds what something else needs, each mod once.
+    pub fn add(&mut self, more: Needed) {
+        for m in more.mods {
+            if !self.mods.contains(&m) {
+                self.mods.push(m);
+            }
+        }
+        for guid in more.missing {
+            if !self.missing.contains(&guid) {
+                self.missing.push(guid);
+            }
+        }
+    }
+}
+
 /// The installed mods a GUID named by a card leads to, following the
 /// migrations other mods declare for it, and whether it leads nowhere.
 /// A GUID that a mod tells Sideloader to strip stands for the game's own

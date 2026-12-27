@@ -130,6 +130,7 @@ pub enum Modal {
     VoiceImport(crate::game_voices::PendingVoices),
     Unsaved(After),
     Project(ProjectForm),
+    SaveCharacter(crate::save_character::Form),
     /// Scenes, or folders of them, to move to the project's trash.
     DeleteScenes(Vec<String>),
     /// Whether to trust the project's story, before it is played: from
@@ -209,7 +210,9 @@ impl Picker {
                 dialog = dialog.set_directory(start);
             }
             let picked = match what {
-                Pick::Card | Pick::SceneCard => dialog.add_filter("Character cards", &["png"]).pick_file(),
+                Pick::Card | Pick::SceneCard => dialog
+                    .add_filter("Character cards", &["png", rk_chara::import::renkatsu::EXTENSION])
+                    .pick_file(),
                 Pick::Outfit => dialog.add_filter("Outfits", &["png"]).pick_file(),
                 Pick::Sound => dialog.add_filter("Sounds", &crate::scene_sound::EXTENSIONS).pick_file(),
                 Pick::Project => dialog
@@ -502,8 +505,23 @@ fn copy_form(ui: &mut Ui, k: &Look, form: &mut ProjectForm) -> Choice {
     }
 }
 
+fn save_character(
+    ui: &mut Ui,
+    k: &Look,
+    form: &mut crate::save_character::Form,
+    pictures: &mut crate::save_character::Pictures,
+) -> Choice {
+    heading(ui, k, &format!("Save {}", form.title));
+    crate::save_character::show(ui, k, form, pictures);
+    match buttons(ui, &[("Cancel", true), ("Save", form.ready() && pictures.ready())]) {
+        Some(0) => Choice::Cancel,
+        Some(_) => Choice::Accept,
+        None => Choice::Wait,
+    }
+}
+
 /// Draws a dialog that asks one thing, in a small box.
-fn question(ctx: &egui::Context, k: &Look, st: &State, modal: &mut Modal) -> Choice {
+fn question(ctx: &egui::Context, k: &Look, st: &mut State, modal: &mut Modal) -> Choice {
     let scene = st.project.open_scene_name(&st.doc.scene().name).to_owned();
     let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::symmetric(16, 14));
     let shown = egui::Modal::new(egui::Id::new("dialog")).frame(frame).show(ctx, |ui| {
@@ -513,6 +531,7 @@ fn question(ctx: &egui::Context, k: &Look, st: &State, modal: &mut Modal) -> Cho
             Modal::VoiceImport(pending) => voice_import(ui, k, pending),
             Modal::Unsaved(_) => unsaved(ui, k, &changed(st, &scene)),
             Modal::Project(form) => copy_form(ui, k, form),
+            Modal::SaveCharacter(form) => save_character(ui, k, form, &mut st.pictures),
             Modal::DeleteScenes(items) => delete_scenes(ui, k, items),
             Modal::Trust(_) => trust(ui, k, &st.project.file.name),
         }
@@ -562,6 +581,11 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
                 // The reason alone: the paths before it fill the row.
                 form.problem = Some(e.root_cause().to_string());
                 st.modal = Some(Modal::Project(form));
+            }
+        }
+        (Choice::Accept, Modal::SaveCharacter(form)) => {
+            if let Err(e) = crate::save_character::save(st, &form) {
+                st.modal = Some(Modal::SaveCharacter(crate::save_character::failed(form, e)));
             }
         }
         (Choice::Accept, Modal::Trust(begin)) => crate::game::trust(st, begin),

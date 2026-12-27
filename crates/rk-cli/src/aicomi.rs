@@ -368,16 +368,18 @@ pub fn dressed(
         ..Default::default()
     };
     let mut chara = aicomi::build(install, card, &options)?;
-    let sex = if card.sex() == 0 { "m" } else { "f" };
+    stand(install, card.sex() == 0, &mut chara)?;
+    Ok(chara)
+}
+
+/// Stands a character as the game's maker does.
+pub fn stand(install: &Install, male: bool, chara: &mut rk_chara::Character) -> Result<()> {
+    let sex = if male { "m" } else { "f" };
     let motion = rk_chara::motion::load(
         &install.game,
         &format!("custom/animation/{sex}/000.unity3d"),
         &format!("custom_pose_{sex}"),
-        if card.sex() == 0 {
-            "mannequin_pose"
-        } else {
-            "f_pose_00_01"
-        },
+        if male { "mannequin_pose" } else { "f_pose_00_01" },
         None,
         &chara.parameters,
     )?;
@@ -396,7 +398,7 @@ pub fn dressed(
     // The captures stop the physics by switching the DynamicBones off.
     chara.physics.unposed(&mut chara.scene);
     chara.settle_strands(&[rk_chara::clothes_state::ON; rk_chara::clothes_state::KINDS]);
-    Ok(chara)
+    Ok(())
 }
 
 /// The face's shadow mesh, which only casts: its caster pass leaves every
@@ -420,110 +422,6 @@ pub fn unported(scene: &rk_chara::scene::Scene) -> Vec<String> {
 pub fn is_card(card: &std::path::Path) -> bool {
     card.to_str().is_some_and(|s| s.starts_with("aicomi:"))
         || std::fs::read(card).is_ok_and(|b| rk_card::aicomi::is_aicomi(&b))
-}
-
-/// `rk render` for an AiComi card: the character in the maker's pose,
-/// framed as for a Koikatsu card. Materials are not ported yet.
-pub fn render(a: &crate::render::Args) -> Result<()> {
-    use rk_chara::physics::FRAME_TIME;
-    use rk_render::{bounds, save_png, Camera, Renderer};
-    let install = open()?;
-    let mut states = [rk_chara::clothes_state::ON; rk_chara::clothes_state::KINDS];
-    let mut playing = None;
-    let mut chara = match a.pose {
-        Some(pose) => {
-            let options = aicomi::Options {
-                outfit: Some(a.outfit),
-                advanced_skirts: !a.game_skirts,
-                skirts_on_gpu: a.gpu_skirts,
-                ..Default::default()
-            };
-            let mut chara = aicomi::build(&install, &install.card(&a.card.to_string_lossy())?, &options)?;
-            if let Some(spec) = a.clothes {
-                states = crate::pose::parse_states(spec, &chara.clothes.worn)?;
-                chara.set_clothes(&states);
-            }
-            let (_, motion, bound) = crate::render::listed(&rk_vfs::Game::open_user(&[])?, pose, &chara)?;
-            chara.physics.set_skirt_kind(a.skirt_kind);
-            chara.release_strands();
-            let phase = motion.phase(a.time, false);
-            if chara.physics.has_nets() || !chara.physics.bones.is_empty() {
-                let settle = rk_chara::physics::SETTLE_FRAMES;
-                chara.settle_pose(settle, FRAME_TIME, |c| c.animate(&bound, phase, &states));
-            } else {
-                chara.animate(&bound, phase, &states);
-            }
-            chara.settle_strands(&states);
-            crate::render::print_skirts(&chara);
-            playing = Some((motion, bound));
-            chara
-        }
-        None => posed(&install, &a.card.to_string_lossy(), Some(a.outfit))?,
-    };
-    if let (Some(spec), Some(rig)) = (a.face, &chara.face) {
-        rig.show(&mut chara.scene, Some(&spec.parse()?));
-    }
-    a.wet(&mut chara)?;
-    if a.skin_effects.is_some() {
-        let male = rk_card::aicomi::AicomiCard::load(a.card).is_ok_and(|c| c.sex() == 0);
-        chara.fit_skin_effects(&rk_vfs::Game::open_user(&[])?, male);
-        a.paint(&mut chara)?;
-    }
-    let draws = chara.scene.pose();
-    let (min, max) = bounds(&draws);
-    let mut camera = Camera::frame(min, max, a.width as f32 / a.height as f32, a.yaw);
-    if let Some(p) = a.look_at {
-        camera.target = crate::render::point(p)?.into();
-    }
-    if let Some(p) = a.eye {
-        camera.eye = crate::render::point(p)?.into();
-    }
-    let background = a
-        .background
-        .map(crate::render::colour)
-        .transpose()?
-        .unwrap_or(crate::render::BACKGROUND);
-    let mut env = a.lit()?;
-    if a.studio_look {
-        env.effects = Some(match env.pipeline {
-            rk_render::Pipeline::Arp => crate::render::arp_look(background, false),
-            rk_render::Pipeline::Krp => crate::render::studio_look(&rk_vfs::Game::open_user(&[])?, background),
-        });
-        env.own_colors = crate::render::own_colors(chara.finish, env.pipeline, None, draws.len());
-    }
-    let mut renderer = Renderer::new()?;
-    drop(draws);
-    for frame in 1..=a.play {
-        chara.begin_physics();
-        if let Some((motion, bound)) = &playing {
-            let time = a.time + frame as f32 * FRAME_TIME / motion.duration().max(1e-6);
-            chara.animate(bound, motion.phase(time, false), &states);
-        }
-        chara.end_physics(&states, FRAME_TIME);
-        if let Some(live) = &chara.scene.drape {
-            renderer.run_drape(live);
-        }
-        if a.every > 0 && frame % a.every == 0 && frame != a.play {
-            let stem = a.out.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
-            let path = a.out.with_file_name(format!("{stem}-{frame:03}.png"));
-            let pixels = renderer.render(&chara.scene.pose(), &camera, &env, a.width, a.height, background)?;
-            save_png(&path, a.width, a.height, &pixels)?;
-        }
-    }
-    let draws = chara.scene.pose();
-    let pixels = renderer.render(&draws, &camera, &env, a.width, a.height, background)?;
-    save_png(a.out, a.width, a.height, &pixels)?;
-    for (env, path) in a.other_lights(&env)? {
-        let pixels = renderer.render(&draws, &camera, &env, a.width, a.height, background)?;
-        save_png(&path, a.width, a.height, &pixels)?;
-    }
-    println!("{}: {} meshes -> {}", a.card.display(), draws.len(), a.out.display());
-    if let Some(times) = a.frame_time {
-        crate::render::time_frames(a, &mut renderer, &draws, &camera, &env, background, times)?;
-    }
-    drop(draws);
-    crate::render::time_cloth(&mut renderer, &chara, a.skirt_time)?;
-    Ok(())
 }
 
 /// A list of `N` numbers.

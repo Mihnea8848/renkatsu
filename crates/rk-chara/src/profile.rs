@@ -294,6 +294,11 @@ impl Default for Profile {
 }
 
 impl Profile {
+    /// Last and first name, whichever there are.
+    pub fn name(&self) -> String {
+        format!("{} {}", self.last_name, self.first_name).trim().to_owned()
+    }
+
     /// This profile, as saved in a scene, for the character of a card.
     pub fn of(mut self, card: &Profile) -> Profile {
         self.male = card.male;

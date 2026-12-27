@@ -992,6 +992,9 @@ fn object_menu(ui: &mut Ui, k: &Look, st: &State, row: &Row) -> Option<Command> 
     if menu_item(ui, k, icon::COPY, "Duplicate", &key(Action::Duplicate), true) {
         command = Some(Command::Duplicate);
     }
+    if character && menu_item(ui, k, icon::IDENTIFICATION_CARD, "Save as a card", "", true) {
+        command = row.id.map(Command::SaveCharacter);
+    }
     if menu_item(ui, k, icon::COPY, "Copy", &key(Action::Copy), true) {
         command = Some(Command::Copy);
     }

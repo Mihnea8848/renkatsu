@@ -6,6 +6,7 @@ renkatsu.toml
 !docs/**/*.png
 !news/images/*.png
 !crates/rk-chara/data/skin_effects/*.png
+!crates/rk-studio/assets/cards/*.png
 tools/reference-capture/bin/
 tools/reference-capture/obj/
 tools/aicomi-capture/bin/

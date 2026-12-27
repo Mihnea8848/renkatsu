@@ -1206,8 +1206,7 @@ impl Actor {
 
     /// Brings the character in line with its object for one frame: the
     /// clothes states, the pose or animation, the place, and the physics.
-    /// `game` reads an animation or a hand pattern that is not loaded
-    /// yet. Returns whether the character moved as a whole.
+    /// `game` reads what is not loaded yet. Returns whether the character moved as a whole.
     ///
     /// While the scene stands, a change settles the hair and the chains
     /// at once. The cloth nets of Advanced Skirt Physics cost far more:
@@ -1218,7 +1217,7 @@ impl Actor {
         &mut self,
         object: &crate::scene::Object,
         world: Mat4,
-        game: &mut dyn FnMut(Load) -> Result<Motion>,
+        game: &mut Reader,
         clock: &Clock,
         track: Option<&crate::sequence::Track>,
         on_card: Option<crate::sequence::Shown>,
@@ -1450,7 +1449,7 @@ impl Actor {
                 };
                 self.playing = kept.playing;
                 self.animation_problem = kept.problem;
-                self.take_up_props(pose, &object.name, log);
+                self.take_up_props(pose, game, &object.name, log);
             }
             // Stiletto's flags go by the animation.
             let named = pose.as_ref().filter(|_| self.playing.is_some());
@@ -1469,7 +1468,7 @@ impl Actor {
             if let Some((key, clip)) = wanted.into_iter().find(|(k, _)| !known(k)) {
                 let read = self.read_clip(key, clip, game, &object.name, log);
                 self.stash.push(read);
-                self.take_up_props(clip, &object.name, log);
+                self.take_up_props(clip, game, &object.name, log);
             }
         }
 
@@ -1612,7 +1611,7 @@ impl Actor {
                 continue;
             }
             let chara = &self.chara;
-            let clip = game(Load::Hand(side, pattern)).and_then(|motion| {
+            let clip = game.hand(side, pattern).and_then(|motion| {
                 rk_chara::hand_pattern::HandClip::bind(pattern, &motion, &chara.scene, chara.top, side)
             });
             match clip {
@@ -1782,11 +1781,11 @@ impl Actor {
         &self,
         key: ClipKey,
         clip: &crate::scene::ClipRef,
-        game: &mut dyn FnMut(Load) -> Result<Motion>,
+        game: &mut Reader,
         name: &str,
         log: &mut Log,
     ) -> Stashed {
-        match game(Load::Animation(clip)) {
+        match game.animation(clip) {
             Ok(motion) => {
                 let bound = motion.bind(&motion::Skeleton::of_any(&self.chara.scene, self.chara.animator));
                 Stashed {
@@ -1808,15 +1807,17 @@ impl Actor {
     }
 
     /// Loads what an animation of AiComi's has the character hold.
-    fn take_up_props(&mut self, clip: &crate::scene::ClipRef, name: &str, log: &mut Log) {
+    fn take_up_props(&mut self, clip: &crate::scene::ClipRef, game: &mut Reader, name: &str, log: &mut Log) {
         if !clip.bundle.starts_with(rk_chara::aicomi::animations::PREFIX) {
             return;
         }
         let chara = &mut self.chara;
-        if let Err(e) = chara
-            .props
-            .take_up(&mut chara.scene, chara.top, &clip.state, &chara.parameters)
-        {
+        let taken = game.game().and_then(|game| {
+            chara
+                .props
+                .take_up(game, &mut chara.scene, chara.top, &clip.state, &chara.parameters)
+        });
+        if let Err(e) = taken {
             log.warn(format!("{name}: {e:#}"));
         }
         let new = &chara.scene.nodes[self.rest.len()..];
@@ -2736,13 +2737,61 @@ fn face_camera(chara: &rk_chara::Character, set: Pictures) -> Option<Camera> {
     })
 }
 
-/// What an actor asks to have read from the game.
-#[derive(Debug, Clone, Copy)]
-pub enum Load<'a> {
+/// Reads for an actor what it has not loaded yet.
+struct Reader<'a> {
+    games: &'a mut Games,
+    mods: &'a Path,
+    project: &'a Project,
+    body: motion::Parameters,
+    heights: Heights,
+}
+
+impl Reader<'_> {
+    fn game(&mut self) -> Result<&rk_vfs::Game> {
+        self.games.get(self.mods)
+    }
+
     /// A clip one of its cards plays.
-    Animation(&'a crate::scene::ClipRef),
+    fn animation(&mut self, clip: &crate::scene::ClipRef) -> Result<Motion> {
+        let mut parameters = self.body.with_options(clip.options);
+        parameters.height = self.heights.own.unwrap_or(parameters.height);
+        parameters.other = self.heights.other;
+        // The project's own file first; what is installed plays an
+        // animation the project never copied.
+        if let Some(file) = own_file(self.project, clip) {
+            return rk_chara::animation_file::Stored::read(&file)?.motion(&parameters);
+        }
+        if clip.state.is_empty() {
+            anyhow::bail!(
+                "{} is gone from the project",
+                clip.file.as_deref().unwrap_or("its file")
+            );
+        }
+        motion::load(
+            self.game()?,
+            &clip.bundle,
+            &clip.controller,
+            &clip.state,
+            clip.over(),
+            &parameters,
+        )
+    }
+
     /// A hand's pattern, by hand (0 left, 1 right) and number.
-    Hand(usize, i32),
+    fn hand(&mut self, side: usize, pattern: i32) -> Result<Motion> {
+        let game = self.game()?;
+        let anime = hand_lists(game)[side]
+            .get(&pattern)
+            .with_context(|| format!("the game has no hand pattern {pattern}"))?;
+        motion::load(
+            game,
+            &anime.bundle,
+            &anime.controller,
+            &anime.clip,
+            None,
+            &Default::default(),
+        )
+    }
 }
 
 /// CharaStudio's hand patterns of the game and its mods, read once.
@@ -4137,51 +4186,17 @@ impl Live {
             actor.among_changed |= actor.chara.physics.set_obstacles(obstacles.clone());
             let Some(object) = scene.get(actor.id) else { continue };
             let (body, heights) = (actor.chara.parameters, actor.heights);
-            let mut read = |what: Load| -> Result<Motion> {
-                if let Load::Hand(side, pattern) = what {
-                    let game = games.get(&mods)?;
-                    let anime = hand_lists(game)[side]
-                        .get(&pattern)
-                        .with_context(|| format!("the game has no hand pattern {pattern}"))?;
-                    return motion::load(
-                        game,
-                        &anime.bundle,
-                        &anime.controller,
-                        &anime.clip,
-                        None,
-                        &Default::default(),
-                    );
-                }
-                let Load::Animation(animation) = what else {
-                    anyhow::bail!("the character has no animation");
-                };
-                let mut parameters = body.with_options(animation.options);
-                parameters.height = heights.own.unwrap_or(parameters.height);
-                parameters.other = heights.other;
-                // The project's own file first; what is installed plays
-                // an animation the project never copied.
-                if let Some(file) = own_file(project, animation) {
-                    return rk_chara::animation_file::Stored::read(&file)?.motion(&parameters);
-                }
-                if animation.state.is_empty() {
-                    anyhow::bail!(
-                        "{} is gone from the project",
-                        animation.file.as_deref().unwrap_or("its file")
-                    );
-                }
-                motion::load(
-                    games.get(&mods)?,
-                    &animation.bundle,
-                    &animation.controller,
-                    &animation.state,
-                    animation.over(),
-                    &parameters,
-                )
+            let mut reader = Reader {
+                games: &mut *games,
+                mods: &mods,
+                project,
+                body,
+                heights,
             };
             let world = scene.world_by(actor.id, &self.poses);
             let track = scene.sequence.track(actor.id);
             let shown = scene.sequence.shown_at(actor.id, clock.time);
-            if actor.update(object, world, &mut read, &clock, track, shown, self.patient, log) {
+            if actor.update(object, world, &mut reader, &clock, track, shown, self.patient, log) {
                 self.cam.follow(actor.subject(), self.hold_camera);
             }
             // The bones that objects follow, now that they are posed.
@@ -4435,7 +4450,10 @@ impl Live {
     /// Reads the colour table of AiComi's maps the first time a map is
     /// shown with a tone curve on it or on somebody there.
     fn follow_ac_table(&mut self, scene: &Scene, jobs: &mut Jobs) {
-        let curve = |a: &Actor| a.chara.finish == Finish::ToneCurve;
+        let curve = |a: &Actor| {
+            let clothes = a.chara.scene.renderers.iter().filter_map(|r| r.finish);
+            clothes.chain([a.chara.finish]).any(|f| f == Finish::ToneCurve)
+        };
         let wanted = scene.look.pipeline().finish() == Finish::ToneCurve || self.actors.iter().any(curve);
         if self.ac_table.is_some() || !wanted || !self.map.shown {
             return;
@@ -5185,7 +5203,7 @@ impl Live {
                 parts: f.parts(),
             })
             .collect();
-        let unfit = card.wear(game, recipe.outfits_from.as_deref(), &files)?;
+        card.wear(game, recipe.outfits_from.as_deref(), &files)?;
         let mut chara = card.build(
             game,
             &rk_chara::import::Options {
@@ -5196,7 +5214,6 @@ impl Live {
                 skirts_on_gpu: true,
             },
         )?;
-        chara.warnings.extend(unfit);
         let (male, outfits, outfit_names) = (card.male(), card.outfits(), card.outfit_names());
         let fk = rk_chara::bone_info::on_character(fk_table(game), &chara.scene, chara.animator, chara.top, !male);
         hand_lists(game);
@@ -5482,9 +5499,12 @@ impl Live {
             if self.outline.as_ref().is_some_and(|o| o.objects.contains(&actor.id)) {
                 outlined.extend(from..draws.len());
             }
-            match finishes.iter_mut().find(|(finish, _)| *finish == actor.chara.finish) {
-                Some((_, theirs)) => theirs.extend(from..draws.len()),
-                None => finishes.push((actor.chara.finish, (from..draws.len()).collect())),
+            for (i, draw) in draws.iter().enumerate().skip(from) {
+                let painted = draw.renderer.finish.unwrap_or(actor.chara.finish);
+                match finishes.iter_mut().find(|(finish, _)| *finish == painted) {
+                    Some((_, theirs)) => theirs.push(i),
+                    None => finishes.push((painted, vec![i])),
+                }
             }
             // The character light of the character's light group; none
             // leaves it to the ambient light.

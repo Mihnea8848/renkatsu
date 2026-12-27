@@ -12,7 +12,7 @@ use rk_unityfs::UObject;
 
 /// A `MagicaSphereCollider` or `MagicaCapsuleCollider`.
 pub(super) struct Collider {
-    node: usize,
+    pub node: usize,
     center: Vec3,
     /// A capsule's axis; zero for a sphere.
     axis: Vec3,

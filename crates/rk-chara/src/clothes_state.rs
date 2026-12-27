@@ -31,6 +31,7 @@
 //! Not followed: the rest of `UpdateVisible` that is not clothing.
 
 use crate::scene::{Instance, Scene};
+use std::collections::HashMap;
 
 /// How many kinds of clothing an outfit has.
 pub const KINDS: usize = 9;
@@ -338,7 +339,6 @@ pub fn shown(s: &States, worn: &Worn, outdoor_shoes: bool, bottom_object: bool) 
     let top_lower = worn.lower_half[0].shown(s[TOP], s[BOTTOM]);
     let bra_lower = worn.lower_half[1].shown(s[BRA], s[SHORTS]);
     let bottom_top = !worn.bottom_top_hidden && s[BOTTOM] != HALF_2;
-    const ALPHA: [[f32; 2]; 4] = [[1.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 0.0]];
     Shown {
         son: false,
         objects,
@@ -407,7 +407,7 @@ pub struct Rig {
     /// `n_dankon` of the body, for a male character.
     son_node: Option<usize>,
     /// The top object of each loaded piece.
-    objects: [Option<usize>; KINDS],
+    pub(crate) objects: [Option<usize>; KINDS],
     /// The top objects of the parts of a sailor or jacket top.
     parts: Vec<usize>,
     /// Nodes that take `Shown::top`: for each of the four flags, the nodes
@@ -449,9 +449,12 @@ pub struct Rig {
     dents: Vec<(usize, usize, f32)>,
 }
 
+/// How much of a mask's two channels counts, by the state of its garment.
+const ALPHA: [[f32; 2]; 4] = [[1.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 0.0]];
+
 /// Whether a material's shader takes the clothes' states themselves for
 /// its masks, 0 on, 1 half and 2 off, instead of a share of each mask.
-fn masks_by_state(shader: &str) -> bool {
+pub(crate) fn masks_by_state(shader: &str) -> bool {
     shader.starts_with("AC/") || shader.starts_with("LIF/")
 }
 
@@ -475,6 +478,84 @@ impl Rig {
             outdoor_shoes,
             ..Default::default()
         }
+    }
+
+    /// The clothes alone, on the nodes and renderers of another scene.
+    pub(crate) fn carried(&self, node: &mut dyn FnMut(usize) -> usize, renderers: &HashMap<usize, usize>) -> Rig {
+        let mut out = self.clone();
+        out.son = Son::default();
+        out.son_node = None;
+        out.under.clear();
+        let one = [
+            &mut out.objects[..],
+            &mut out.bottom,
+            &mut out.bra,
+            &mut out.shorts,
+            &mut out.pantyhose,
+        ];
+        let one = one.into_iter().flatten().chain([&mut out.skirt_bottom, &mut out.hem]);
+        let many = out
+            .top
+            .iter_mut()
+            .chain(&mut out.sleeves)
+            .chain(out.options.iter_mut().flatten());
+        let many = many.chain([&mut out.parts, &mut out.skirt_top]).flatten();
+        for n in one.flatten().chain(many) {
+            *n = node(*n);
+        }
+        let there = |r: &mut usize| renderers.get(r).map(|new| *r = *new).is_some();
+        out.alpha.retain_mut(there);
+        out.liquid.iter_mut().for_each(|l| l.retain_mut(there));
+        out.dents.retain_mut(|(r, ..)| there(r));
+        out
+    }
+
+    /// Takes in the clothes of another outfit, which has none of the kinds
+    /// this one has.
+    pub(crate) fn join(&mut self, mut other: Rig) {
+        for kind in 0..KINDS {
+            if other.objects[kind].is_some() {
+                self.objects[kind] = other.objects[kind];
+                self.worn.state_type[kind] = other.worn.state_type[kind];
+                self.options[kind] = std::mem::take(&mut other.options[kind]);
+                self.options_shown[kind] = other.options_shown[kind];
+            }
+            self.liquid[kind].append(&mut other.liquid[kind]);
+        }
+        let (own, new) = (&mut self.worn, &other.worn);
+        if other.objects[TOP].is_some() {
+            (own.not_bot, own.not_bra, own.top_has_bottom) = (new.not_bot, new.not_bra, new.top_has_bottom);
+            own.lower_half[0] = new.lower_half[0];
+            self.sleeves = std::mem::take(&mut other.sleeves);
+            self.sleeves_type = other.sleeves_type;
+            self.hem = other.hem;
+        }
+        if other.objects[BOTTOM].is_some() {
+            own.bottom_has_top = new.bottom_has_top;
+            own.hide_shorts_bot = new.hide_shorts_bot;
+            own.bottom_top_hidden = new.bottom_top_hidden;
+            self.bottom = other.bottom;
+            self.skirt_bottom = other.skirt_bottom;
+        }
+        if other.objects[BRA].is_some() {
+            (own.not_shorts, own.bra_has_bottom) = (new.not_shorts, new.bra_has_bottom);
+            own.lower_half[1] = new.lower_half[1];
+            self.bra = other.bra;
+        }
+        if other.objects[SHORTS].is_some() {
+            own.shorts_have_top = new.shorts_have_top;
+            self.shorts = other.shorts;
+        }
+        if other.objects[PANTYHOSE].is_some() {
+            self.pantyhose = other.pantyhose;
+        }
+        self.parts.append(&mut other.parts);
+        for (own, new) in self.top.iter_mut().zip(&mut other.top) {
+            own.append(new);
+        }
+        self.skirt_top.append(&mut other.skirt_top);
+        self.alpha.append(&mut other.alpha);
+        self.dents.append(&mut other.dents);
     }
 
     /// Notes a loaded piece: its object and the reference objects
@@ -558,6 +639,13 @@ impl Rig {
                     self.dents.push((index, place, depth));
                 }
             }
+        }
+    }
+
+    /// Notes the skin, once it has masks.
+    pub(crate) fn add_skin(&mut self, renderer: usize) {
+        if !self.alpha.contains(&renderer) {
+            self.alpha.push(renderer);
         }
     }
 
@@ -752,6 +840,7 @@ impl Rig {
             OFF => 2.0,
             _ => 1.0,
         });
+        let bottom = ALPHA[states[BOTTOM].min(OFF) as usize];
         for &(r, place, depth) in &self.dents {
             let depth = if states[SOCKS] == ON { depth } else { 0.0 };
             if let Some(m) = scene.renderers[r].materials.get_mut(place) {
@@ -763,6 +852,13 @@ impl Rig {
                 let [a, b] = if masks_by_state(&m.shader) { by_state } else { shares };
                 m.floats.insert("_alpha_a".into(), a);
                 m.floats.insert("_alpha_b".into(), b);
+                // The bottom's mask, which only comes from other games
+                // (`refit::mask`).
+                for (name, share) in ["_alpha_c", "_alpha_d"].into_iter().zip(bottom) {
+                    if let Some(own) = m.floats.get_mut(name) {
+                        *own = share;
+                    }
+                }
             }
         }
     }
