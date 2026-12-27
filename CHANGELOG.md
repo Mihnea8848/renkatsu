@@ -282,6 +282,10 @@ An improved skirt no longer gets caught between raised legs, where it was pulled
 
 The lining of an improved skirt no longer shows through its outer cloth as grey slits where a long skirt folds tightly, and a hip no longer comes through a thin wrap when a character sits or through a short skirt on a running character. Where a dress lies on the hip its lining stays under it, long tails hang from the hem in place of sticking out when a character lies down, and a long skirt on a wide body no longer has spikes at the hip.
 
+### Lighter skirts and hair
+
+The physics of a running character in a skirt takes a quarter to more than half less of the processor's time, most of all with long hair and a skirt of many strands. Everything moves exactly as before.
+
 ### Skirts of cards that flatten part of them
 
 Some cards take a strip of a skirt away by scaling its bones to nothing. Those skirts threw long spikes out of the hem or stretched down to the floor, with the game's skirt physics as well as with Advanced Skirt Physics; they now hang as they should. A thigh swung forward no longer leaves a dent in the skirt at the hip.
