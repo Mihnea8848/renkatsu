@@ -803,6 +803,14 @@ impl DrawMesh<'_> {
 }
 
 impl Scene {
+    /// Leaves the skirts to their bones until the physics draws the cloth
+    /// nets again: those lie where the body was.
+    pub fn off_the_nets(&mut self) {
+        self.push_out = None;
+        self.cloth = None;
+        self.drape = None;
+    }
+
     /// Poses every visible renderer, and the ones that only cast shadows:
     /// applies the blend shapes and works out the skinning matrices.
     pub fn pose(&self) -> Vec<DrawMesh<'_>> {

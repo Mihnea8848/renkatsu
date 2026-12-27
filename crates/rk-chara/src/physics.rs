@@ -2218,6 +2218,7 @@ impl Physics {
 
     /// Every bone back as modelled, what switching the components off does.
     pub fn unposed(&self, scene: &mut Scene) {
+        scene.off_the_nets();
         for b in &self.bones {
             b.init_transforms(scene);
         }
@@ -2465,9 +2466,7 @@ impl Physics {
     /// them.
     pub fn settle_cloth(&mut self, scene: &mut Scene, frames: u32, dt: f32) {
         let Some(cloth) = self.cloth.as_mut().filter(|_| self.advanced) else {
-            scene.cloth = None;
-            scene.drape = None;
-            scene.push_out = None;
+            scene.off_the_nets();
             return;
         };
         let clothes = !self.still.contains(&Belongs::Clothes);
