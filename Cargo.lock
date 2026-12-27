@@ -3445,6 +3445,7 @@ dependencies = [
  "pollster",
  "rayon",
  "rk-chara",
+ "rk-unityfs",
  "wgpu",
 ]
 

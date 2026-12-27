@@ -14,3 +14,6 @@ bytemuck = { version = "1", features = ["derive"] }
 png = "0.17"
 rk-chara.workspace = true
 rayon.workspace = true
+
+[dev-dependencies]
+rk-unityfs.workspace = true

@@ -605,14 +605,40 @@ struct MeshBuffers {
     /// Bone indices and weights of each vertex.
     skin: wgpu::Buffer,
     skin_group: wgpu::BindGroup,
-    /// Whether `base` holds blend-shaped vertices rather than the mesh's own.
-    shaped: bool,
+    /// What `pose` holds.
+    posed: Vec<u8>,
+    /// What `base` holds.
+    shape: Shape,
+    /// Whether `vb` holds the vertices as `pose` and `base` place them, with
+    /// no cloth over them.
+    skinned: bool,
     /// How far one turn of the texture reaches on each submesh.
     texture_reach: Vec<f32>,
     used: u64,
     /// The pass that puts its vertices on a character's cloth, and how
     /// many it puts: by the cloth's address and the binding.
     dress: Option<((usize, usize), wgpu::BindGroup, u32)>,
+}
+
+/// What a mesh's vertices are before skinning.
+#[derive(Clone, PartialEq)]
+enum Shape {
+    /// The mesh's own.
+    Own,
+    /// Under blend shapes, by their weights.
+    Blended(Vec<f32>),
+    /// Placed by a cloth on the CPU, new each frame.
+    Cloth,
+}
+
+impl Shape {
+    fn of(d: &DrawMesh) -> Shape {
+        match (&d.base_positions, &d.base_tangents) {
+            (_, Some(_)) => Shape::Cloth,
+            (Cow::Owned(_), None) => Shape::Blended(d.renderer.shape_weights.clone()),
+            (Cow::Borrowed(_), None) => Shape::Own,
+        }
+    }
 }
 
 /// The header of a skinning pass's pose buffer, as `skin.wgsl` reads it.
@@ -1849,14 +1875,17 @@ impl Renderer {
             let n = seen.entry(ptr).or_default();
             let key = (ptr, *n);
             *n += 1;
-            let shaped = matches!(d.base_positions, Cow::Owned(_));
+            let shape = Shape::of(d);
             let pose = skin_pose(d);
-            {
+            // Only a map's sun keeps its shadows from frame to frame.
+            if self.shown_map().is_some() {
                 use std::hash::Hasher;
                 posed.write_usize(ptr);
                 posed.write(&pose);
-                if shaped {
-                    posed.write(bytemuck::cast_slice(&d.base_positions[..]));
+                match &shape {
+                    Shape::Own => {}
+                    Shape::Blended(weights) => posed.write(bytemuck::cast_slice(weights)),
+                    Shape::Cloth => posed.write(bytemuck::cast_slice(&d.base_positions[..])),
                 }
             }
             let kept = self.meshes.get(&key).is_some_and(|m| {
@@ -1864,13 +1893,16 @@ impl Renderer {
             });
             if kept {
                 let m = self.meshes.get_mut(&key).expect("checked above");
-                // Blend shapes change the vertices before skinning; when they
-                // are switched off, the mesh's own come back.
-                if shaped || m.shaped {
+                if shape == Shape::Cloth || m.shape != shape {
                     self.queue.write_buffer(&m.base, 0, bytemuck::cast_slice(&skin_base(d)));
-                    m.shaped = shaped;
+                    m.shape = shape;
+                    m.skinned = false;
                 }
-                self.queue.write_buffer(&m.pose, 0, &pose);
+                if m.posed != pose {
+                    self.queue.write_buffer(&m.pose, 0, &pose);
+                    m.posed = pose;
+                    m.skinned = false;
+                }
                 m.used = frame;
             } else {
                 fresh = true;
@@ -1896,9 +1928,14 @@ impl Renderer {
                     })
                 };
                 let storage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
+                let read = if cfg!(test) {
+                    wgpu::BufferUsages::COPY_SRC
+                } else {
+                    wgpu::BufferUsages::empty()
+                };
                 let vb = buffer(
                     bytemuck::cast_slice(&verts),
-                    wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
+                    wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE | read,
                 );
                 let ib = buffer(bytemuck::cast_slice(&mesh.indices), wgpu::BufferUsages::INDEX);
                 let base = buffer(bytemuck::cast_slice(&skin_base(d)), storage);
@@ -1947,7 +1984,9 @@ impl Renderer {
                         pose: pose_buf,
                         skin: skin_buf,
                         skin_group,
-                        shaped,
+                        posed: pose,
+                        shape,
+                        skinned: false,
                         texture_reach: (0..mesh.submeshes.len()).map(|i| texture_reach(d, i)).collect(),
                         used: frame,
                         dress: None,
@@ -1978,9 +2017,12 @@ impl Renderer {
                     }
                 }
             }
-            let m = &self.meshes[&key];
+            let m = self.meshes.get_mut(&key).expect("made above");
             let (vb, ib, reach) = (m.vb.clone(), m.ib.clone(), m.texture_reach.clone());
-            skins.push((m.skin_group.clone(), count as u32));
+            if !m.skinned || d.drape.is_some() {
+                skins.push((m.skin_group.clone(), count as u32));
+                m.skinned = d.drape.is_none();
+            }
             // Unity draws materials beyond the submesh count with the last
             // submesh again; MaterialEditor's copies rely on this.
             let materials = &d.renderer.materials;
@@ -4049,5 +4091,185 @@ mod tests {
             ..veil
         };
         assert!(glow.marking(true).is_none() && glow.marking(false).is_none());
+    }
+
+    /// Every mesh's vertex buffer as the last frame left it.
+    fn vertex_bytes(r: &Renderer) -> Vec<((usize, u32), Vec<u8>)> {
+        let mut all: Vec<_> = r
+            .meshes
+            .iter()
+            .map(|(key, m)| {
+                let staging = r.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: None,
+                    size: m.vb.size(),
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                });
+                let mut encoder = r.device.create_command_encoder(&Default::default());
+                encoder.copy_buffer_to_buffer(&m.vb, 0, &staging, 0, m.vb.size());
+                r.queue.submit([encoder.finish()]);
+                staging.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+                r.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                let bytes = staging.slice(..).get_mapped_range().unwrap().to_vec();
+                (*key, bytes)
+            })
+            .collect();
+        all.sort_unstable_by_key(|(key, _)| *key);
+        all
+    }
+
+    /// A mesh is only skinned again when something it depends on changed.
+    /// Next to a renderer that forgets everything before each frame, no bit
+    /// of any vertex may differ, whatever changes and in whatever order.
+    #[test]
+    fn meshes_left_alone_are_as_if_skinned_again() {
+        use rk_chara::scene::{Node, RendererInst, Scene, Trs};
+        use rk_unityfs::objects::{BlendShape, BlendShapeVertex, BoneWeight, Mesh, SubMesh};
+        let (Ok(mut kept), Ok(mut anew)) = (Renderer::new(), Renderer::new()) else {
+            eprintln!("skipped: no graphics card");
+            return;
+        };
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut random = move |below: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % below
+        };
+        let mut number = {
+            let mut state = 1u32;
+            move || {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                // The extremes come up as often as ordinary numbers.
+                match state >> 29 {
+                    0 => 0.0,
+                    1 => -0.0,
+                    2 => 1e-40,
+                    3 => 1e30,
+                    _ => (state >> 8 & 0xffff) as f32 / 32768.0 - 1.0,
+                }
+            }
+        };
+        let count = 150;
+        let mesh = |skinned: bool, number: &mut dyn FnMut() -> f32| {
+            let identity = Mat4::IDENTITY.to_cols_array();
+            let mut three = || [number(), number(), number()];
+            Arc::new(Mesh {
+                positions: (0..count).map(|_| three()).collect(),
+                normals: (0..count).map(|_| three()).collect(),
+                tangents: (0..count).map(|_| [three()[0], three()[1], three()[2], 1.0]).collect(),
+                indices: (0..count).collect(),
+                submeshes: vec![SubMesh {
+                    first_index: 0,
+                    index_count: count,
+                    topology: 0,
+                }],
+                skin: (0..if skinned { count } else { 0 })
+                    .map(|i| BoneWeight {
+                        weights: [0.5, 0.25, 0.25, 0.0],
+                        bones: [i % 3, (i + 1) % 3, (i + 2) % 3, 0],
+                    })
+                    .collect(),
+                bind_poses: vec![identity; if skinned { 3 } else { 0 }],
+                blend_shapes: (0..2)
+                    .map(|s| BlendShape {
+                        name: String::new(),
+                        vertices: (s..count)
+                            .step_by(2)
+                            .map(|index| BlendShapeVertex {
+                                index,
+                                position: three(),
+                                normal: three(),
+                            })
+                            .collect(),
+                        full_weight: 100.0,
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+        };
+        let mut scene = Scene::default();
+        for n in 0..4 {
+            scene.nodes.push(Node {
+                name: n.to_string(),
+                parent: None,
+                children: Vec::new(),
+                local: Trs::default(),
+                active: true,
+            });
+        }
+        let (body, stiff) = (mesh(true, &mut number), mesh(false, &mut number));
+        // Two renderers share a mesh, as pairs of shoes and copies do.
+        for mesh in [&body, &body, &stiff] {
+            scene.renderers.push(RendererInst {
+                finish: None,
+                name: String::new(),
+                node: 3,
+                part: rk_chara::Part::Body,
+                mesh: mesh.clone(),
+                materials: Vec::new(),
+                skinned: !mesh.skin.is_empty(),
+                bones: vec![Some(0), Some(1), None],
+                enabled: true,
+                cast_shadows: ShadowCasting::On,
+                receive_shadows: true,
+                shape_weights: vec![0.0; 2],
+                bounds: None,
+                root_bone: None,
+            });
+        }
+        let camera = Camera {
+            eye: Vec3::new(0.0, 0.0, 5.0),
+            target: Vec3::ZERO,
+            fov_y_deg: 30.0,
+            up: Vec3::Y,
+        };
+        let env = Environment::default();
+        let (mut cloth, mut skipped) = (None, 0);
+        for frame in 0..600 {
+            // Often nothing at all, so that meshes really are left alone.
+            match random(12) {
+                0 | 1 => scene.nodes[random(4) as usize].local.pos = Vec3::new(number(), number(), number()),
+                2 => scene.nodes[random(4) as usize].local.scale = Vec3::splat(number()),
+                3 | 4 => {
+                    let weight = if random(8) == 0 { f32::NAN } else { number() };
+                    scene.renderers[random(3) as usize].shape_weights[random(2) as usize] = weight;
+                }
+                5 => scene.renderers[random(3) as usize].enabled ^= true,
+                6 => scene.renderers.swap(0, 1),
+                7 => cloth = (random(2) == 0).then(|| (0..count).map(|_| [number(), number(), number()]).collect()),
+                _ => {}
+            }
+            let mut draws = scene.pose();
+            if let (Some(places), Some(d)) = (&cloth, draws.first_mut()) {
+                let places: &Vec<[f32; 3]> = places;
+                d.base_positions = Cow::Owned(places.clone());
+                d.base_normals = Cow::Owned(places.clone());
+                d.base_tangents = Some(places.iter().map(|p| [p[0], p[1], p[2], 1.0]).collect());
+                d.skinning = Skinning::Rigid {
+                    matrix: Mat4::IDENTITY,
+                    normal: Mat4::IDENTITY,
+                };
+            }
+            anew.clear_textures();
+            let before: Vec<_> = kept
+                .meshes
+                .values()
+                .map(|m| (m.shape.clone(), m.posed.clone()))
+                .collect();
+            let picture = |r: &mut Renderer| r.render(&draws, &camera, &env, 64, 64, [0.0; 4]).unwrap();
+            assert!(
+                picture(&mut kept) == picture(&mut anew),
+                "frame {frame}: the pictures differ"
+            );
+            assert!(
+                vertex_bytes(&kept) == vertex_bytes(&anew),
+                "frame {frame}: the vertices differ"
+            );
+            let same =
+                |m: &&MeshBuffers| m.shape != Shape::Cloth && before.contains(&(m.shape.clone(), m.posed.clone()));
+            skipped += kept.meshes.values().filter(same).count();
+        }
+        assert!(skipped > 300, "only {skipped} meshes were left alone");
     }
 }
