@@ -1,14 +1,12 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! The pictures of the brand. The splash has none yet; its place is drawn
-//! as a marked slot.
+//! The pictures of the brand.
 
 use crate::settings::Mascot;
-use crate::state::Look;
-use crate::widgets::glyph;
-use egui::{Color32, CornerRadius, Pos2, Rect, Stroke, TextureHandle, Ui, Vec2};
-use egui_phosphor::regular as icon;
+
+use egui::{Color32, Rect, TextureHandle, Ui, Vec2};
+
 use std::sync::Arc;
 
 /// The pictures are at least twice the size they show at.
@@ -26,8 +24,6 @@ pub enum Art {
     KoFi,
     /// What a project made from the Ready scene opens on.
     ReadyScene,
-    /// The art of the splash, 2080x1360.
-    Splash,
 }
 
 impl Art {
@@ -61,7 +57,6 @@ impl Art {
             Art::GitHub => include_bytes!("../assets/brand/github.webp"),
             Art::KoFi => include_bytes!("../assets/brand/kofi.webp"),
             Art::ReadyScene => include_bytes!("../assets/brand/ready-scene.webp"),
-            Art::Splash => return None,
         })
     }
 }
@@ -159,23 +154,6 @@ pub fn whole(ui: &Ui, rect: Rect, which: Art) {
     }
 }
 
-/// Darkens a rectangle towards its bottom, so that text on it reads on
-/// any picture.
-pub fn shade(p: &egui::Painter, rect: Rect, alpha: u8, round: CornerRadius) {
-    let id = egui::Id::new("brand shade");
-    let known = p.ctx().data(|d| d.get_temp::<TextureHandle>(id));
-    let ramp = known.unwrap_or_else(|| {
-        let pixels = (0..=255).map(Color32::from_black_alpha).collect();
-        let image = egui::ColorImage::new([1, 256], pixels);
-        let made = p.ctx().load_texture("shade", image, egui::TextureOptions::LINEAR);
-        p.ctx().data_mut(|d| d.insert_temp(id, made.clone()));
-        made
-    });
-    let to = f32::from(alpha) / 255.0;
-    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, to));
-    p.add(egui::epaint::RectShape::filled(rect, round, Color32::WHITE).with_texture(ramp.id(), uv));
-}
-
 /// The symbols at the top of a page, faint, and gone before its bottom,
 /// `off` their place.
 pub fn backdrop(ui: &Ui, page: Rect, mascot: Mascot, off: Vec2) {
@@ -202,33 +180,6 @@ pub fn backdrop(ui: &Ui, page: Rect, mascot: Mascot, off: Vec2) {
         }
     }
     ui.painter().add(mesh);
-}
-
-/// Draws a piece of art over `rect`, covering it and keeping its middle.
-/// While the art does not exist the place is marked: stripes, and its size.
-pub fn art(ui: &Ui, k: &Look, rect: Rect, which: Art) {
-    let t = &k.t;
-    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    p.rect_filled(rect, 0.0, t.input);
-    if let Some(texture) = texture(ui, which) {
-        let uv = crate::selector::cover_uv(texture.size_vec2(), rect.size());
-        p.image(texture.id(), rect, uv, Color32::WHITE);
-        return;
-    }
-    let mut x = rect.left() - rect.height();
-    while x < rect.right() {
-        p.line_segment(
-            [Pos2::new(x, rect.bottom()), Pos2::new(x + rect.height(), rect.top())],
-            Stroke::new(1.0, t.well),
-        );
-        x += 22.0;
-    }
-    let text = format!("{which:?}  {:.0} × {:.0}", rect.width(), rect.height());
-    let galley = p.layout_no_wrap(text, k.small(), t.text_dim);
-    let width = 14.0 + 7.0 + galley.size().x;
-    let at = Pos2::new(rect.right() - 16.0 - width, rect.top() + 18.0);
-    glyph(&p, k, Pos2::new(at.x + 7.0, at.y), icon::IMAGE, 14.0, t.text_dim);
-    p.galley(Pos2::new(at.x + 21.0, at.y - galley.size().y / 2.0), galley, t.text_dim);
 }
 
 #[cfg(test)]

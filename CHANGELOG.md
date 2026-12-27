@@ -22,6 +22,10 @@ The Projects page lists every project beside the chosen one, which shows its pic
 
 The pictures of projects and scenes are saved at twice the size, so they stay sharp in a large window. The Learn page is there, but empty for now.
 
+### A new loading screen
+
+A project that opens shows its own picture over the whole window, with what loads in a list and how far it is. The picture is the project's cover when it has one, else that of the scene; from the home page it grows out of the place that was clicked. A project without a picture shows the mascot instead, and Preferences, General can choose her for every project. Another scene of an open project loads in the window as it is, without making it smaller first.
+
 ### Create a New Project
 
 A new project asks what it should start with, in a window of its own: a ready scene, only the lights, or nothing at all, each with its picture. The ready scene is a shrine at dusk with two characters, four cameras and a short story whose script explains itself in comments; until its package is installed it is Renkatsu-Chan on a rooftop at sunset. It needs Koikatsu or Starter Content. Own templates are in a menu beside the question, and packages can bring templates too.

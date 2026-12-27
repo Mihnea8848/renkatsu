@@ -180,8 +180,8 @@ pub fn title_bar(ui: &mut Ui, k: &Look, st: &State) {
     window_buttons(&mut right, k, if slim { 38.0 } else { 46.0 });
 
     let y = rect.center().y;
-    if st.project.is_none() {
-        // No project is open: the application's name alone.
+    if st.project.is_none() || st.opening.is_some() {
+        // No project is open yet: the application's name alone.
         let eye = Rect::from_center_size(Pos2::new(rect.left() + 19.0, y), Vec2::splat(20.0));
         crate::brand::whole(ui, eye, crate::brand::Art::Eye(st.settings.mascot.shown()));
         let p = ui.painter();

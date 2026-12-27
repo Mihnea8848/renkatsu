@@ -250,6 +250,10 @@ fn projects(ui: &mut Ui, k: &Look, area: Rect, sel: &mut Selector, now: u64, who
             (None, Some(sample)) => open_sample(sel, sample, arrive),
             (None, None) => None,
         }));
+        // The last project opens at its last scene, the first card.
+        if sel.grow.is_none() && !last.is_empty() && act.is_some() {
+            sel.grow = Some(Rect::from_min_size(first.min, Vec2::new(wide, first.height())));
+        }
         top = first.bottom() + 12.0;
         hair_h(ui.painter(), inner.left(), inner.right(), top, RULE);
     }
@@ -463,6 +467,7 @@ fn scenes(
         };
         outline(ui, k, rect, 4.0, hover);
         if resp.clicked() {
+            sel.grow = last.get(n).map(|_| rect);
             chosen = arrive;
         }
     }
@@ -770,7 +775,10 @@ fn list_row(ui: &mut Ui, k: &Look, rect: Rect, tile: f32, sel: &mut Selector, ro
     }
     if resp.clicked() {
         match row {
-            Row::Project(entry) => return Some(Act::Open(entry.root.clone(), Arrive::Last)),
+            Row::Project(entry) => {
+                sel.grow = Some(picture);
+                return Some(Act::Open(entry.root.clone(), Arrive::Last));
+            }
             Row::Create => return Some(Act::New),
             Row::Starter => sel.show_tab(Tab::Content),
             Row::Import => return Some(Act::Import),

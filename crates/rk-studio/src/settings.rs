@@ -236,6 +236,9 @@ pub struct Settings {
     /// The launcher's side column shows icons only.
     pub side_folded: bool,
     pub mascot: Mascot,
+    /// A project that opens shows its picture rather than the mascot.
+    #[serde(default = "yes")]
+    pub loading_picture: bool,
     /// The keys and mouse buttons pressed show in the viewport's corner.
     pub show_inputs: bool,
     /// Every flag's box or sphere shows faintly in the viewport, not only
@@ -298,6 +301,7 @@ impl Default for Settings {
             news_seen: String::new(),
             side_folded: false,
             mascot: Mascot::default(),
+            loading_picture: true,
             show_inputs: false,
             flag_spaces: false,
             simulation: Simulation::default(),
@@ -448,6 +452,7 @@ mod tests {
             recent_projects: Vec::new(),
             news_seen: "2026-12-23 Stories play as games".to_owned(),
             side_folded: true,
+            loading_picture: false,
             check_updates: false,
             show_news: false,
             mascot: Mascot::Renka,

@@ -9,7 +9,7 @@
 //! frame.
 
 use crate::state::{Look, State};
-use crate::widgets::{boxed, glyph, hair_h};
+use crate::widgets::{boxed, glyph};
 use anyhow::{anyhow, Result};
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use egui_phosphor::regular as icon;
@@ -602,7 +602,7 @@ pub(crate) fn spinner(ui: &Ui, p: &egui::Painter, center: Pos2, radius: f32, col
 }
 
 /// The mark of a stage.
-fn mark(ui: &Ui, p: &egui::Painter, k: &Look, at: Pos2, stage: Stage) {
+pub(crate) fn mark(ui: &Ui, p: &egui::Painter, k: &Look, at: Pos2, stage: Stage) {
     let t = &k.t;
     match stage {
         Stage::Done => glyph(p, k, at, icon::CHECK, 14.0, t.play),
@@ -610,110 +610,6 @@ fn mark(ui: &Ui, p: &egui::Painter, k: &Look, at: Pos2, stage: Stage) {
         Stage::Waiting => glyph(p, k, at, icon::CIRCLE, 14.0, t.border),
         Stage::Failed => glyph(p, k, at, icon::WARNING, 14.0, t.accent),
     }
-}
-
-/// What a splash says.
-pub struct Splash<'a> {
-    /// The large line: the program, or the project that opens.
-    pub title: &'a str,
-    /// The small line under it.
-    pub sub: &'a str,
-    pub step: &'a str,
-    pub count: &'a str,
-    /// How far the work is; `None` draws no bar.
-    pub fraction: Option<f32>,
-    pub items: &'a [Item],
-    /// Whether the work can be stopped.
-    pub cancel: bool,
-    /// How much of the splash shows, from 0 to 1.
-    pub opacity: f32,
-}
-
-/// The splash: the art over the whole of `full`, the name on it, what
-/// loads listed at the right and the step along the bottom. Returns
-/// whether Cancel was clicked.
-pub fn splash(ui: &mut Ui, k: &Look, full: Rect, what: &Splash) -> bool {
-    let t = &k.t;
-    ui.set_opacity(what.opacity);
-    crate::brand::art(ui, k, full, crate::brand::Art::Splash);
-    let p = ui.painter().clone();
-    // The text stays readable on any picture.
-    let shade = Rect::from_min_max(Pos2::new(full.left(), full.bottom() - 190.0), full.max);
-    crate::brand::shade(&p, shade, 225, egui::CornerRadius::ZERO);
-
-    let left = full.left() + 28.0;
-    let right = full.right() - 28.0;
-    let mut clicked = false;
-    if !what.items.is_empty() {
-        let row = 26.0;
-        let width = 300.0;
-        let height = what.items.len() as f32 * row;
-        let list = Rect::from_min_size(
-            Pos2::new(right - width, full.bottom() - 64.0 - height),
-            Vec2::new(width, height),
-        );
-        boxed(&p, list, k.radius(), t.input.gamma_multiply(0.92), t.border);
-        for (n, item) in what.items.iter().enumerate() {
-            let at = Rect::from_min_size(
-                Pos2::new(list.left(), list.top() + n as f32 * row),
-                Vec2::new(width, row),
-            );
-            if n > 0 {
-                hair_h(&p, at.left() + 1.0, at.right() - 1.0, at.top(), t.line);
-            }
-            let middle = at.center().y;
-            mark(ui, &p, k, Pos2::new(at.left() + 16.0, middle), item.stage);
-            let color = match item.stage {
-                Stage::Running => t.text_bright,
-                Stage::Done => t.text,
-                Stage::Waiting => t.text_dim,
-                Stage::Failed => t.accent,
-            };
-            let note = p.layout_no_wrap(item.note.clone(), k.small(), t.text_dim);
-            let room = width - 32.0 - 20.0 - note.size().x;
-            crate::selector::line(
-                ui,
-                Pos2::new(at.left() + 32.0, middle),
-                room,
-                &item.name,
-                k.font(),
-                color,
-            );
-            p.galley(
-                Pos2::new(at.right() - 10.0 - note.size().x, middle - note.size().y / 2.0),
-                note,
-                t.text_dim,
-            );
-        }
-    }
-    p.text(
-        Pos2::new(left, full.bottom() - 92.0),
-        Align2::LEFT_CENTER,
-        what.title,
-        k.bold(26.0),
-        t.text_bright,
-    );
-    p.text(
-        Pos2::new(left, full.bottom() - 64.0),
-        Align2::LEFT_CENTER,
-        what.sub,
-        k.small(),
-        t.text_dim,
-    );
-    let y = full.bottom() - 26.0;
-    p.text(Pos2::new(left, y), Align2::LEFT_CENTER, what.step, k.font(), t.text);
-    let mut x = right;
-    if what.cancel {
-        let button = Rect::from_min_size(Pos2::new(right - 84.0, y - 13.0), Vec2::new(84.0, 26.0));
-        clicked = crate::selector::button(ui, k, button, "Cancel", false, true);
-        x = button.left() - 14.0;
-    }
-    p.text(Pos2::new(x, y), Align2::RIGHT_CENTER, what.count, k.small(), t.text_dim);
-    if let Some(fraction) = what.fraction {
-        let line = Rect::from_min_max(Pos2::new(full.left(), full.bottom() - 3.0), full.max);
-        bar(&p, k, line, fraction);
-    }
-    clicked
 }
 
 /// The line under a notice's name.

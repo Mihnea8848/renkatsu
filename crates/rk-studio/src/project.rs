@@ -1070,6 +1070,21 @@ impl Project {
         Ok(copy)
     }
 
+    /// The picture that stands for the project while it opens: its cover,
+    /// else that of the open scene, else that of the scene saved last.
+    pub fn picture(&self) -> Option<PathBuf> {
+        let scene = Some(&self.file.scene).filter(|s| !s.is_empty());
+        [
+            self.file.cover.as_ref().map(PathBuf::from),
+            scene.map(|s| scene_picture(s)),
+            self.file.thumbnail.as_ref().map(PathBuf::from),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|rel| self.root.join(rel))
+        .find(|p| p.is_file())
+    }
+
     /// Makes a picture the project's icon or cover: a PNG of it, no larger
     /// than it is shown, goes beside the project file, which names it.
     /// `None` takes the picture away, with its file.
@@ -1952,6 +1967,18 @@ mod tests {
         // Scenes and characters are counted from their folders.
         let (mut project, ..) = Project::open(&root).unwrap();
         project.save_scene(&Scene::new()).unwrap();
+
+        // While it opens the scene's own picture stands for it, unless the
+        // user chose a cover.
+        assert_eq!(project.picture(), Some(root.join(".renkatsu/thumbnail.png")));
+        project.set_thumbnail(&pixels).unwrap();
+        assert_eq!(project.picture(), Some(root.join(scene_picture(&project.file.scene))));
+        project
+            .set_picture(Picture::Cover, Some(&home.join("logo.png")))
+            .unwrap();
+        assert_eq!(project.picture(), Some(root.join(COVER)));
+        project.set_picture(Picture::Cover, None).unwrap();
+
         std::fs::write(root.join("Scenes/Second.toml"), b"").unwrap();
         std::fs::write(root.join("Scenes/notes.txt"), b"").unwrap();
         std::fs::write(root.join("Characters/a.png"), b"").unwrap();

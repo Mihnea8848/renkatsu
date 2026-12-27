@@ -37,6 +37,7 @@ mod kinds;
 mod landing;
 mod library;
 mod live;
+mod loading;
 mod map_library;
 mod map_menu;
 mod map_pieces;
@@ -623,6 +624,8 @@ struct Studio {
     launcher: (egui::Vec2, bool),
     /// The window has the size of the project selector's own.
     small: bool,
+    /// The launcher or a project that opens showed last frame.
+    compact: bool,
     /// Seconds since a project opened from the selector, while the editor
     /// still fades in.
     entering: Option<f32>,
@@ -1217,12 +1220,12 @@ impl Studio {
             state.viewport_image = Some(texture);
             state.backdrop = corner;
         }
-        // A project opens behind its splash, in the selector's window.
+        // A project opens behind its loading screen, in the selector's window.
         if !selecting {
             state.begin_opening();
         }
         match cli.loading {
-            Some(Picture::Opening) => state.opening = Some(state::Opening::sample()),
+            Some(Picture::Opening) => state.opening = Some(state::Opening::sample(&state.settings, &cc.egui_ctx)),
             Some(Picture::Notices) => {
                 use jobs::{Outcome, Show};
                 let jobs = &mut state.jobs;
@@ -1242,7 +1245,7 @@ impl Studio {
         let splash = match cli.loading {
             Some(Picture::Startup) => true,
             Some(_) => false,
-            // The splash of an opening project is the splash of the start.
+            // A project that opens has a screen of its own.
             None => !state.scripted && state.opening.is_none(),
         };
         let bottom = match cli.bottom {
@@ -1307,6 +1310,7 @@ impl Studio {
                 false,
             ),
             small: (selecting || state_opening) && cli.size.is_none(),
+            compact: selecting || state_opening,
             entering: None,
             splash: splash.then_some(f64::NAN),
             hold_splash: cli.loading == Some(Picture::Startup),
@@ -1457,26 +1461,32 @@ impl eframe::App for Studio {
         let selecting = self.state.selector.is_some();
         let opening = self.state.opening.is_some();
         // The launcher has a smaller window of its own, which a project
-        // that opens keeps for its splash. The desktop resizes it in one
+        // that opens keeps while it loads. The desktop resizes it in one
         // step, so the editor's content fades in instead.
         let compact = selecting || opening;
         let window = ctx.content_rect().size() * ctx.zoom_factor();
         // The launcher grows with its window.
         ctx.set_zoom_factor(if compact { selector::zoom(window) } else { 1.0 });
-        if compact != self.small {
-            self.small = compact;
+        if self.compact && !compact {
+            self.entering = Some(0.0);
+        }
+        self.compact = compact;
+        // Another scene or project loads in the window the editor has.
+        let small = selecting || (opening && self.small);
+        if small != self.small {
+            self.small = small;
             // A project opens in a maximized window; scripted pictures keep
             // their asked size. The launcher goes back to the size it had.
             let scale = ctx.zoom_factor();
-            if !compact {
+            if !small {
                 self.launcher = (window, ctx.input(|i| i.viewport().maximized == Some(true)));
             }
-            let (size, maximize) = if compact {
+            let (size, maximize) = if small {
                 self.launcher
             } else {
                 (self.editor_size, self.screenshot.is_none())
             };
-            let least = if compact { selector::LEAST } else { EDITOR_LEAST };
+            let least = if small { selector::LEAST } else { EDITOR_LEAST };
             ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(least / scale));
             if !maximize {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
@@ -1485,7 +1495,6 @@ impl eframe::App for Studio {
             if maximize {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
             }
-            self.entering = (!compact).then_some(0.0);
         }
         if !compact {
             keymap::handle(ctx, &mut self.state);
@@ -1502,11 +1511,18 @@ impl eframe::App for Studio {
             .frame(egui::Frame::new().fill(t.input))
             .show(ui, |ui| chrome::title_bar(ui, &k, &self.state));
         if opening {
-            // The splash of the project that opens takes the window.
+            // The project that opens takes the window.
             chrome::window_edges(ui.ctx(), &k);
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(t.input))
-                .show(ui, |ui| opening_page(ui, &k, &self.state));
+                .show(ui, |ui| {
+                    let mascot = self.state.settings.mascot.shown();
+                    let Some(opening) = &mut self.state.opening else { return };
+                    let full = ui.max_rect();
+                    if loading::opening(ui, &k, full, opening, mascot) {
+                        opening.progress.cancel();
+                    }
+                });
         } else if selecting {
             // The selector takes the window; the editor is not drawn.
             chrome::window_edges(ui.ctx(), &k);
@@ -1841,8 +1857,8 @@ impl Studio {
             });
     }
 
-    /// The splash of the start: the art and the name over the whole
-    /// window for a moment, then it fades. A click sends it away.
+    /// The splash of the start: the logo over the window for a moment,
+    /// then it fades. A click sends it away.
     fn startup_splash(&mut self, ctx: &egui::Context, k: &Look) {
         const SHOWN: f64 = 1.1;
         const FADE: f64 = 0.3;
@@ -1862,23 +1878,19 @@ impl Studio {
             return;
         }
         let full = ctx.content_rect();
-        let sub = format!("Version {}", env!("CARGO_PKG_VERSION"));
+        let bar = if self.small {
+            32.0
+        } else {
+            self.state.title_bar.height()
+        };
+        let full = full.with_min_y(full.top() + bar);
         let clicked = egui::Area::new(egui::Id::new("startup splash"))
             .order(egui::Order::Foreground)
             .fixed_pos(full.min)
             .show(ctx, |ui| {
                 let resp = ui.allocate_rect(full, egui::Sense::click());
-                let what = jobs::Splash {
-                    title: "Renkatsu Studio",
-                    sub: &sub,
-                    step: "",
-                    count: "",
-                    fraction: None,
-                    items: &[],
-                    cancel: false,
-                    opacity,
-                };
-                jobs::splash(ui, k, full, &what);
+                ui.set_opacity(opacity);
+                loading::start(ui, k, full, self.state.settings.mascot.shown());
                 resp.clicked()
             })
             .inner;
@@ -2050,29 +2062,6 @@ impl Studio {
         if let Some(pos) = self.hover.or(self.clicks.last().map(|c| c.at)) {
             input.events.push(egui::Event::PointerMoved(pos));
         }
-    }
-}
-
-/// The splash of a project that opens: its name, what loads and how far
-/// it is.
-fn opening_page(ui: &mut egui::Ui, k: &Look, st: &State) {
-    let Some(opening) = &st.opening else { return };
-    let progress = &opening.progress;
-    let (items, step, count) = (progress.items(), progress.step_text(), progress.count());
-    let sub = format!("Renkatsu Studio {}", env!("CARGO_PKG_VERSION"));
-    let what = jobs::Splash {
-        title: &opening.name,
-        sub: &sub,
-        step: &step,
-        count: &count,
-        fraction: Some(progress.fraction()),
-        items: &items,
-        cancel: true,
-        opacity: 1.0,
-    };
-    let full = ui.max_rect();
-    if jobs::splash(ui, k, full, &what) {
-        progress.cancel();
     }
 }
 

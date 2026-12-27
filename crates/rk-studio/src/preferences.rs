@@ -79,6 +79,10 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize) {
                 );
                 s.mascot = Mascot::ALL[chosen];
             });
+            ruled(ui, k, "Loading screen", None, |ui, rect| {
+                let text = "Show the project's picture";
+                widgets::checkbox(ui, k, rect, id.with("loading"), &mut s.loading_picture, text);
+            });
             let mut open_folder = false;
             ruled(ui, k, "Settings folder", None, |ui, rect| {
                 let button = rect.with_max_x(rect.left() + 90.0);

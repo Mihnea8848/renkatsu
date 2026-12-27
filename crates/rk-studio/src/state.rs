@@ -324,9 +324,17 @@ pub fn default_card(game: Option<&rk_core::Config>, package: Option<PathBuf>) ->
 /// A project on its way in: the selector's window shows what loads, and
 /// the editor appears when all of it is there.
 pub struct Opening {
+    /// The project's picture; the mascot stands in for a missing one.
+    pub picture: Option<egui::TextureHandle>,
+    /// Where the launcher showed the picture, which it grows from.
+    pub from: Option<egui::Rect>,
+    /// The mascot's pose.
+    pub pose: u8,
+    /// Seconds the screen has shown.
+    pub age: f32,
     /// The project's name.
     pub name: String,
-    /// The step, the count and the list, as the splash shows them.
+    /// The step, the count and the list, as the screen shows them.
     pub progress: crate::jobs::Progress,
     started: std::time::Instant,
     /// Seconds the content took to open, once it is open.
@@ -347,6 +355,10 @@ impl Opening {
         // The characters are most of the wait.
         let parts = [progress.child(0.1), progress.child(0.7), progress.child(0.2)];
         Opening {
+            picture: None,
+            from: None,
+            pose: crate::brand::chance(u32::from(crate::brand::POSES)) as u8,
+            age: 0.0,
             name: name.to_owned(),
             parts,
             textures: 0,
@@ -358,9 +370,18 @@ impl Opening {
         }
     }
 
-    /// A project halfway open, to picture its splash.
-    pub fn sample() -> Opening {
-        let mut opening = Opening::new("DevTest1", None);
+    /// The last project halfway open, to picture the screen.
+    pub fn sample(settings: &crate::settings::Settings, ctx: &egui::Context) -> Opening {
+        let last = crate::selector::entries(&settings.recent_projects).into_iter().next();
+        let name = last.as_ref().map_or("DevTest1", |e| e.name.as_str());
+        let mut opening = Opening::new(name, None);
+        let file = last.as_ref().and_then(|e| e.picture.as_deref());
+        opening.show(file.filter(|_| settings.loading_picture), ctx);
+        // The picture of the Projects page in its smallest window.
+        opening.from = Some(egui::Rect::from_min_max(
+            egui::pos2(498.0, 104.0),
+            egui::pos2(1012.0, 457.0),
+        ));
         opening.pictured = true;
         let item = |name: &str, stage, note: &str| Item {
             name: name.to_owned(),
@@ -369,15 +390,22 @@ impl Opening {
         };
         opening.progress.set_items(vec![
             item("Content", Stage::Done, "0.2 s"),
-            item("Loaded Default female", Stage::Done, "3.4 s"),
+            item("Rooftop café", Stage::Done, "0.9 s"),
+            item("Default female", Stage::Done, "3.4 s"),
             item("Maria Kujou", Stage::Running, ""),
+            item("Honma Yukie", Stage::Waiting, ""),
             item("Viewport", Stage::Waiting, ""),
         ]);
         opening.progress.step("Loading Maria Kujou");
-        opening.progress.set(2, 4);
+        opening.progress.set(3, 6);
         opening.parts[0].set(1, 1);
-        opening.parts[1].set(1, 2);
+        opening.parts[1].set(2, 4);
         opening
+    }
+
+    fn show(&mut self, file: Option<&Path>, ctx: &egui::Context) {
+        let image = file.and_then(crate::library::picture);
+        self.picture = image.map(|image| ctx.load_texture("opening", image, egui::TextureOptions::LINEAR));
     }
 }
 
@@ -464,7 +492,7 @@ pub struct State {
     pub saves_in: Option<PathBuf>,
     /// The work that runs off the window's thread.
     pub jobs: Jobs,
-    /// The project that is still opening, while its splash shows.
+    /// The project that is still opening, while its screen shows.
     pub opening: Option<Opening>,
     /// The mods folder the content is being opened with, by a job.
     content_pending: Option<PathBuf>,
@@ -861,7 +889,7 @@ impl State {
             return;
         }
         self.content_pending = Some(mods.clone());
-        // While a project opens its splash lists the content.
+        // While a project opens its screen lists the content.
         let show = if self.opening.is_some() {
             Show::Quiet
         } else {
@@ -922,12 +950,16 @@ impl State {
         }
     }
 
-    /// Starts the splash of a project that was just adopted.
+    /// Starts the loading screen of a project that was just adopted.
     pub fn begin_opening(&mut self) {
         if self.scripted || self.project.is_none() {
             return;
         }
-        self.opening = Some(Opening::new(&self.project.file.name, self.jobs.wake.clone()));
+        let mut opening = Opening::new(&self.project.file.name, self.jobs.wake.clone());
+        if let (Some(ctx), true) = (&self.jobs.wake, self.settings.loading_picture) {
+            opening.show(self.project.picture().as_deref(), ctx);
+        }
+        self.opening = Some(opening);
     }
 
     /// Moves the opening of a project on: the content, its characters
@@ -985,10 +1017,13 @@ impl State {
                 self.log.error(format!("The viewport could not be drawn: {e:#}"));
             }
             uploads = live.uploads_left();
-            for object in scene.objects().iter().filter(|o| o.kind() == Kind::Character) {
+            // Only the first map of a scene shows.
+            let has_map = |o: &&crate::scene::Object| matches!(&o.content, Content::Map { map, .. } if !map.as_os_str().is_empty());
+            let map = scene.objects().iter().find(has_map).map(|o| o.id);
+            let loads = |o: &&crate::scene::Object| o.kind() == Kind::Character || Some(o.id) == map;
+            for object in scene.objects().iter().filter(loads) {
                 use crate::live::Progress as Built;
-                let built = live.progress(object.id);
-                let (stage, note) = match built.clone() {
+                let (stage, note) = match live.progress(object.id) {
                     Built::Ready(took) => (Stage::Done, format!("{took:.1} s")),
                     Built::Failed => (Stage::Failed, String::new()),
                     Built::Waiting if failed => (Stage::Failed, String::new()),
@@ -1002,10 +1037,7 @@ impl State {
                     building = true;
                 }
                 items.push(Item {
-                    name: match built {
-                        Built::Ready(_) => format!("Loaded {}", object.name),
-                        _ => object.name.clone(),
-                    },
+                    name: object.name.clone(),
                     stage,
                     note,
                 });

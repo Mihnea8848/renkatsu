@@ -59,6 +59,9 @@ pub fn page(ui: &mut Ui, k: &Look, main: Rect, width: f32, sel: &mut Selector, n
     act = act.or(projects(ui, k, list, sel, &shown, now, sel.selected != before));
     if let Some(entry) = sel.chosen().cloned() {
         act = act.or(chosen(ui, k, detail, sel, Shown::Project(&entry), now));
+        if sel.grow.is_none() && act.is_some() {
+            sel.grow = Some(detail.with_max_y(detail.top() + detail.width() * 0.6));
+        }
     }
     act
 }
@@ -314,6 +317,7 @@ fn cards(
         line(ui, at, rect.width() - 24.0, name, k.bold(13.0), k.t.text_bright);
         outline(ui, k, rect, CARD, hover);
         if resp.clicked() {
+            sel.grow = scene.map(|_| rect);
             chosen = Some(arrive);
         }
     }

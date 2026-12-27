@@ -239,6 +239,8 @@ pub struct Selector {
     pub scenes: Vec<project::SceneSummary>,
     /// What the home page shows while there is no project.
     pub sample: Option<Sample>,
+    /// Where the picture of the project that is opened shows.
+    pub grow: Option<Rect>,
     /// The side column was unfolded in a window that folds it by itself.
     unfolded: bool,
     /// The game's folder is set but gone.
@@ -310,6 +312,7 @@ impl Selector {
             entries: Vec::new(),
             scenes: Vec::new(),
             sample: None,
+            grow: None,
             unfolded: false,
             game_missing: false,
             unread: 0,
@@ -561,8 +564,14 @@ fn apply(act: Act, st: &mut State, ctx: &egui::Context) {
             }
         }
     };
+    let from = st.selector.as_mut().and_then(|s| s.grow.take());
     match act {
-        Act::Open(path, arrive) => st.open_or_tell(&path, &arrive),
+        Act::Open(path, arrive) => {
+            st.open_or_tell(&path, &arrive);
+            if let Some(opening) = &mut st.opening {
+                opening.from = from;
+            }
+        }
         Act::Fold(fold) => {
             st.settings.side_folded = fold;
             save(st);
@@ -604,6 +613,9 @@ fn apply(act: Act, st: &mut State, ctx: &egui::Context) {
         Act::Sample(arrive) => {
             if let Err(e) = st.open_sample(arrive, ctx) {
                 st.log.error(format!("The sample project could not be made: {e:#}"));
+            }
+            if let Some(opening) = &mut st.opening {
+                opening.from = from;
             }
         }
         Act::SetPicture(root, which) => {
