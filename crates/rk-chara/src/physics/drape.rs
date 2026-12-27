@@ -83,7 +83,7 @@
 
 use super::cloth::{Nearby, Obstacles};
 use super::lid::Lid;
-use super::net::{between, turn, Binding, Net};
+use super::net::{between, turn, Binding, Net, Passage};
 use super::shell::{Shell, Skin, ANGLES};
 use super::world;
 use crate::scene::Scene;
@@ -1472,13 +1472,13 @@ pub struct Dress {
 /// The poses of a frame of `substeps` in which every slot goes from
 /// `from` to `to`.
 fn poses(from: &[Mat4], to: &[Mat4], substeps: u32) -> Vec<Mat4> {
+    let ways: Vec<Passage> = from.iter().zip(to).map(|(a, b)| Passage::new(a, b)).collect();
     let mut out = Vec::with_capacity((substeps as usize + 1) * to.len());
-    for k in 0..=substeps {
+    for k in 0..substeps {
         let f = k as f32 / substeps as f32;
-        for (a, b) in from.iter().zip(to) {
-            out.push(if k == substeps { *b } else { between(a, b, f) });
-        }
+        out.extend(ways.iter().map(|w| w.at(f)));
     }
+    out.extend(from.iter().zip(to).map(|(_, b)| *b));
     out
 }
 
@@ -2897,6 +2897,41 @@ mod tests {
         let p = state.pos[8];
         assert!((p.y - (-0.03 + setup.material.thickness)).abs() < 1e-4, "{p}");
         assert!(state.vel[8].length() < 1e-3, "{}", state.vel[8]);
+    }
+
+    #[test]
+    fn the_poses_of_a_frame_are_those_of_each_substep_alone() {
+        let mut seed = 7u32;
+        let mut any = |most: f32| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            ((seed >> 8) as f32 / (1 << 24) as f32 * 2.0 - 1.0) * most
+        };
+        // Any numbers at all: skewed, mirrored, flattened and nearly equal.
+        let mut from: Vec<Mat4> = (0..500)
+            .map(|k| {
+                let most = [1.0, 1e-6, 1e4][k % 3];
+                Mat4::from_cols_array(&std::array::from_fn(|_| any(most)))
+            })
+            .collect();
+        from.push(Mat4::ZERO);
+        from.push(Mat4::IDENTITY);
+        let mut to: Vec<Mat4> = from.iter().map(|m| *m * (1.0 + any(1e-3))).collect();
+        to[..250].reverse();
+        for substeps in [0, 1, 7, 16, MOST_SUBSTEPS] {
+            let all = poses(&from, &to, substeps);
+            assert_eq!(all.len(), (substeps as usize + 1) * to.len());
+            for (i, m) in all.iter().enumerate() {
+                let (k, slot) = ((i / to.len()) as u32, i % to.len());
+                let alone = match k == substeps {
+                    true => to[slot],
+                    false => between(&from[slot], &to[slot], k as f32 / substeps as f32),
+                };
+                assert_eq!(
+                    m.to_cols_array().map(f32::to_bits),
+                    alone.to_cols_array().map(f32::to_bits)
+                );
+            }
+        }
     }
 
     #[test]

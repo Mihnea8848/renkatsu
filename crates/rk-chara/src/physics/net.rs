@@ -44,7 +44,7 @@ use super::cloth::{rest_on, Nearby, Obstacles, Surfaces};
 use super::shell::{Shell, WorldShell};
 use super::{world, Bone, Particle};
 use crate::scene::{DrawMesh, Scene, Skinning};
-use glam::{Mat3, Mat4, Quat, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3, Vec4};
 use rk_unityfs::objects::Mesh;
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -180,19 +180,39 @@ pub(super) fn turn(m: &Mat4) -> Quat {
     Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))).normalize()
 }
 
-/// The transform `f` of the way from one to another: the place and the
-/// size straight, the turn the short way round. Both ends come out as
-/// they went in, skewed ones too: put together again from size and turn
+/// The way from one transform to another: the place and the size go
+/// straight, the turn the short way round. Both ends come out as they
+/// went in, skewed ones too: put together again from size and turn
 /// alone, a waist jumped by centimetres and back within each frame, which
 /// threw its skirt about.
+pub(super) struct Passage {
+    turns: [Quat; 2],
+    sizes: [Mat3; 2],
+    places: [Vec4; 2],
+}
+
+impl Passage {
+    pub(super) fn new(from: &Mat4, to: &Mat4) -> Self {
+        let turns = [turn(from), turn(to)];
+        let rest = |m: &Mat4, r: Quat| Mat3::from_quat(r.inverse()) * Mat3::from_mat4(*m);
+        Self {
+            turns,
+            sizes: [rest(from, turns[0]), rest(to, turns[1])],
+            places: [from.w_axis, to.w_axis],
+        }
+    }
+
+    /// The transform `f` of the way.
+    pub(super) fn at(&self, f: f32) -> Mat4 {
+        let ([r0, r1], [s0, s1]) = (self.turns, self.sizes);
+        let mut out = Mat4::from_mat3(Mat3::from_quat(r0.slerp(r1, f)) * (s0 + (s1 - s0) * f));
+        out.w_axis = self.places[0].lerp(self.places[1], f);
+        out
+    }
+}
+
 pub(super) fn between(from: &Mat4, to: &Mat4, f: f32) -> Mat4 {
-    let (r0, r1) = (turn(from), turn(to));
-    let rest = |m: &Mat4, r: Quat| Mat3::from_quat(r.inverse()) * Mat3::from_mat4(*m);
-    let (s0, s1) = (rest(from, r0), rest(to, r1));
-    let all = Mat3::from_quat(r0.slerp(r1, f)) * (s0 + (s1 - s0) * f);
-    let mut out = Mat4::from_mat3(all);
-    out.w_axis = from.w_axis.lerp(to.w_axis, f);
-    out
+    Passage::new(from, to).at(f)
 }
 
 /// The kinds of link, which give its compliance and its length.
