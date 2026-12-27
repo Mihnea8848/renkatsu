@@ -626,6 +626,15 @@ impl Heels {
         }
     }
 
+    /// The same shoe on another character standing as it was built.
+    pub(crate) fn moved_to(mut self, scene: &mut Scene, bones: &HashMap<String, usize>, holder: usize) -> Heels {
+        let nodes = POSED.iter().filter_map(|name| bones.get(*name).copied());
+        self.before = nodes.chain([holder]).map(|n| (n, scene.nodes[n].local)).collect();
+        self.holder = holder;
+        self.apply(scene, bones);
+        self
+    }
+
     /// Puts the heels on, on top of what the bones hold now.
     pub fn apply(&self, scene: &mut Scene, bones: &HashMap<String, usize>) {
         pose(
@@ -844,6 +853,7 @@ mod tests {
         let node = scene.add_node("shoe", None, Trs::default());
         let identity = Mat4::IDENTITY.to_cols_array();
         scene.renderers.push(RendererInst {
+            finish: None,
             name: "shoe".into(),
             node,
             part: Part::Clothes(7),

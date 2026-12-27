@@ -4,6 +4,42 @@ Each section is also the text of the matching GitHub release.
 
 ## Unreleased
 
+### A new home page
+
+The home page opens on the last project: its last scenes as cards with their own picture, who is in them, how long their Timeline is and when they were last worked on. A label in the corner says whether the game starts with the scene, a story shows it, or something it needs is missing. A click opens the project on that scene; other cards make a new scene or open the project settings. Without any project it shows a sample that opens with one click. The projects before it are listed below, and the newest posts stand beside them, with a mark on the ones not read yet.
+
+Every scene has a picture now. One that was never saved with one gets it as soon as the scene is open and complete, and a scene with nothing in it shows its ground.
+
+The window can be resized and maximized now, and what it shows grows with it. The column at the side folds to symbols, by itself in a small window, and tells when an update is ready or the Koikatsu folder is gone. Katsumi or Renka greets you on the home page, in another pose each time; Preferences, General chooses which, or leaves it to chance.
+
+Everything on it moves gently: the logo, the boxes and the mascot come in one after another, pages fade into each other, rows make room as the window is resized, and a click on the mascot makes her hop into another pose. While nothing moves the window draws nothing, so it costs no power to leave it open.
+
+Content is a page there as well: the packages in one table, to download, update, check or remove, and the Koikatsu folder under them.
+
+### Projects and News
+
+The Projects page lists every project beside the chosen one, which shows its picture and its last scenes. A click on a scene opens the project right there, and its settings are one button away. The News page has the newest post large over the earlier ones; an opened post stands beside the list, with a way back.
+
+The pictures of projects and scenes are saved at twice the size, so they stay sharp in a large window. The Learn page is there, but empty for now.
+
+### A new loading screen
+
+A project that opens shows its own picture over the whole window, with what loads in a list and how far it is. The picture is the project's cover when it has one, else that of the scene; from the home page it grows out of the place that was clicked. A project without a picture shows Katsumi and Renka together, in one of six scenes, and Preferences, General can choose them for every project. Another scene of an open project loads in the window as it is, without making it smaller first.
+
+### Create a New Project
+
+A new project asks what it should start with, in a window of its own: a ready scene, only the lights, or nothing at all, each with its picture. The ready scene is a shrine at dusk with two characters, four cameras and a short story whose script explains itself in comments; until its package is installed it is Renkatsu-Chan on a rooftop at sunset. It needs Koikatsu or Starter Content. Own templates are in a menu beside the question, and packages can bring templates too.
+
+A project can have a cover next to its icon, from a PNG, JPEG or WebP picture. The home page and the list of projects show it, and Project Settings has a page for the name, the icon and the cover.
+
+### Projects as one file
+
+Export project in the File menu, or Export in the menu of a project on the home page, writes a whole project to one `.rkprojz` file, with its scenes, characters, mods and stories. Import project unpacks such a file into the projects folder and opens it. The file is an ordinary zip, so a project folder zipped by hand can be imported as well. Before the first play of an imported project Renkatsu asks whether to trust its story.
+
+### Faster map imports
+
+Bringing a map into a project is much faster: the school rooftop takes about a second instead of twenty. A scene with a map no longer counts as changed right after it opens.
+
 ### A new installer
 
 Linux and Windows have the same installer now, split into pages. The express way asks for the agreements and installs; the custom way also chooses the folder, the Starter Content, the shortcuts and how the script editor looks. While it works it shows real progress and Renkatsu News, which can be read in full under the mouse. Canceling at any point leaves nothing half installed, and a version that is installed already keeps working until the new one is in its place.
@@ -22,9 +58,9 @@ Koikatsu's poses and animations play on AiComi characters, arms and fingers incl
 
 AiComi's own poses and animations are in the import window too, with English names: the maker's poses, everyday life, talking and the scenes. They play on AiComi characters as in the game, and on Koikatsu characters as well, so both kinds can share any pose.
 
-The things AiComi's everyday animations are played with, such as a broom, a drink or a clipboard, are in the character's hands and come and go as in the game. They are read from the AiComi folder and do not show without it. Walking, running and sneaking, each at its own pace, are in the list as well.
+The things AiComi's everyday animations are played with, such as a broom, a drink or a clipboard, are in the character's hands and come and go as in the game. They come with Renkatsu's AiComi content or the AiComi poses, so AiComi's folder is not needed for them. Walking, running and sneaking, each at its own pace, are in the list as well.
 
-While a scene plays, their hair, hair ribbons, skirts and body move by AiComi's own physics, at the same speed at any frame rate. The body sliders for softness and weight count, clothes that hold the body still in the game do so here, and the switches in the Play menu work on them too.
+While a scene plays, their hair, hair ribbons, skirts and body move by AiComi's own physics, at the same speed at any frame rate. The body sliders for softness and weight count, clothes that hold the body still in the game do so here, and the switches in the Play menu work on them too. A skirt hangs from the resting shape its own file gives it, so its sides hang alike.
 
 Advanced Skirt Physics works on AiComi skirts too: they lie on the lap when a character sits or kneels, hang and swing as cloth and stay under a jacket worn over them. With it off they move by AiComi's own rules, and it can be switched while a scene plays.
 
@@ -42,11 +78,19 @@ The mods an AiComi card uses (`.stp` files) are copied into the project with the
 
 Mod items made with the shaders of an earlier game, which AiComi still draws, show in their own colours instead of white.
 
-AiComi's outfit files can be imported and put on, whole or piece by piece, and their mods come along. They hold a hairstyle and makeup too; the character keeps its own unless Hair or Makeup is ticked in the outfit's menu. An outfit made for another body is greyed out in the list, and so are the cards of another body while Body and face only is ticked.
+AiComi's outfit files can be imported and put on, whole or piece by piece, and their mods come along. They hold a hairstyle and makeup too; the character keeps its own unless Hair or Makeup is ticked in the outfit's menu. The cards of another body are greyed out while Body and face only is ticked.
+
+### Outfits on any character
+
+Any outfit fits any character, whichever game either came from: a card's outfits, a single outfit file, or some pieces of one. The clothes are fitted to the body they are put on, lie over the skin in their own order and move with it, skirts, masks, heels and loose accessories included. Hair and makeup are taken over only between characters of the same kind.
+
+### Characters as files of their own
+
+A character of the scene can be saved as a card (Save as a card in its menu), with its outfits, profile, body, face and settings, in a file ending in `.rkchara`. The file is a picture: the character from the hips up in one of twelve frames. It goes into another project like any other card, from the import window or by dropping it on the window, and says which mods it needs.
 
 ### Everything in English
 
-The accessories, outfits and built-in characters of both games now have English names, wherever they are listed. So do the last voice lines that were still in Japanese. Names given by a mod or by a card's author stay as they were written.
+The hair, clothes, accessories, outfits and built-in characters of both games now have English names, wherever they are listed. So do the last voice lines that were still in Japanese. Names given by a mod or by a card's author stay as they were written.
 
 ### One profile for every character
 
@@ -123,10 +167,6 @@ The files of mods and games that no character in the scene uses any more are clo
 ### Smaller downloads
 
 Packages are packed as small as they can be: every file with xz at its highest setting, side by side, so a package unpacks on all cores. Unity bundles travel with their data stored plain, which packs several times smaller than the LZ4 the games ship them in, and are installed in LZ4HC blocks, which stay small on disk and load fast; each bundle is checked to hold the same objects in both forms. A package in parts is read in place, without joining the parts first. Older packages still install. Renkatsu's downloads now also carry AiComi's base-game character content, ready for AiComi cards; together with Koikatsu's it is 1.3 GB packed and 2.3 GB unpacked, and the installers unpack it.
-
-### Warmer skin edges, light through the skin
-
-Koikatsu's vanilla character content, the bodies, faces, hair, clothes and accessories, now comes with Renkatsu, so characters are built without the game and without a separate download. Starter Content: Characters & Clothing holds only the game's default characters as cards, 11 MB in place of 800 MB. A chosen Koikatsu folder is still read first, with its mods and maps. Updates download only the programs, and the content only when it changes. The Linux installer unpacks its files one at a time and no longer reads itself into memory. The portable Linux archive's `install.sh` now installs into `~/.local/share/renkatsu/app` like the installer, with links in `~/.local/bin`.
 
 ### Write the story in the studio
 

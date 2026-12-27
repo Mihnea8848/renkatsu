@@ -337,6 +337,7 @@ impl<'a> Loader<'a> {
             inst.renderer_keys.insert(p.renderer.key(), scene.renderers.len());
             inst.renderers.push(scene.renderers.len());
             scene.renderers.push(RendererInst {
+                finish: None,
                 name,
                 node: p.node,
                 part,

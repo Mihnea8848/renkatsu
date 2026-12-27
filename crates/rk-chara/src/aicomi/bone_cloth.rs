@@ -199,10 +199,11 @@ impl Strands {
 
     /// Adds the chains of `inst` whose rules are all ported. `skeleton` is
     /// given for clothes: their chains move the body's bones of the same
-    /// name, not the prefab's own.
+    /// name, not the prefab's own, and start from where the garment has them
+    /// (`PhysicsManagerBoneData.AddRestoreBone`).
     pub fn read(
         &mut self,
-        scene: &Scene,
+        scene: &mut Scene,
         assets: &Assets,
         inst: &Instance,
         belongs: Belongs,
@@ -217,15 +218,26 @@ impl Strands {
                     let key = assets.deref(&script.file, v.as_pptr()?)?.key();
                     inst.transform_nodes.get(&key).copied()
                 };
-                let all = obj.get("useTransformList")?.as_array()?;
-                let bones = list(&data, "useVertexList")
+                let [all, places, turns] = ["List", "PositionList", "RotationList"]
+                    .map(|l| obj.get(&format!("useTransform{l}")).and_then(UValue::as_array));
+                let (all, places, turns) = (all?, places?, turns?);
+                let (bones, prefab): (Vec<_>, Vec<_>) = list(&data, "useVertexList")
                     .iter()
                     .map(|v| {
-                        let own = own(all.get(usize::try_from(v.as_i64()?).ok()?)?)?;
+                        let i = usize::try_from(v.as_i64()?).ok()?;
+                        let own = own(all.get(i)?)?;
                         let shared = skeleton.and_then(|s| s.get(&scene.nodes[own].name));
-                        Some(*shared.unwrap_or(&own))
+                        let bone = *shared.unwrap_or(&own);
+                        let local = Trs {
+                            pos: places.get(i)?.floats::<3>()?.into(),
+                            rot: Quat::from_array(turns.get(i)?.floats::<4>()?),
+                            scale: scene.nodes[bone].local.scale,
+                        };
+                        Some((bone, local))
                     })
-                    .collect::<Option<Vec<_>>>()?;
+                    .collect::<Option<Vec<_>>>()?
+                    .into_iter()
+                    .unzip();
                 let params = obj.get("clothParams")?;
                 let target = params.get("influenceTarget").and_then(own).unwrap_or(*node);
                 Some(Chain {
@@ -233,15 +245,59 @@ impl Strands {
                     rules: Rules::read(&obj, &data, bones.len())?,
                     belongs,
                     follow: Follow::read(params, &data, target)?,
-                    prefab: bones.iter().map(|&b| scene.nodes[b].local).collect(),
+                    prefab,
                     settled: Vec::new(),
                     shown: Vec::new(),
                     bones,
                     motion: None,
                 })
             };
-            self.chains.extend(chain());
+            if let Some(chain) = chain() {
+                place_all(scene, &chain.bones, &chain.prefab);
+                self.chains.push(chain);
+            }
         }
+    }
+
+    /// The chains that came with these, on the nodes `node` gives for theirs,
+    /// and the body's colliders they meet.
+    pub(crate) fn carried(self, belongs: &[Belongs], node: &mut dyn FnMut(usize) -> usize) -> Strands {
+        let mut chains = self.chains;
+        chains.retain(|c| belongs.contains(&c.belongs));
+        for c in &mut chains {
+            for n in &mut c.bones {
+                *n = node(*n);
+            }
+            c.follow.node = node(c.follow.node);
+            c.motion = None;
+        }
+        let mut colliders = if chains.is_empty() { Vec::new() } else { self.colliders };
+        for c in &mut colliders {
+            c.node = node(c.node);
+        }
+        Strands {
+            chains,
+            springs: Vec::new(),
+            colliders,
+            holds: self.holds,
+            skirts_lent: false,
+        }
+    }
+
+    /// Takes the pose the bones are in now for the one they are stored in.
+    pub(crate) fn stored(&mut self, scene: &Scene) {
+        for c in &mut self.chains {
+            c.prefab = c.bones.iter().map(|&b| scene.nodes[b].local).collect();
+            c.settled.clear();
+            c.shown.clear();
+        }
+    }
+
+    /// Takes in the chains of another.
+    pub(crate) fn join(&mut self, other: Strands) {
+        self.chains.extend(other.chains);
+        self.colliders.extend(other.colliders);
+        self.holds.extend(other.holds);
     }
 
     /// The strips the worn skirts hang on, each from the waist down as far as
@@ -1299,6 +1355,23 @@ mod tests {
         scene.add_node("cf_hit_head", None, Trs::default());
         settle(&rules, &mut scene, &nodes, 1.0, &[ball]);
         assert!(at(&scene, nodes[1]).z.abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_skirt_starts_as_its_garment_has_it() {
+        let Ok(install) = crate::aicomi::shared() else {
+            eprintln!("skipped: no AiComi");
+            return;
+        };
+        let card = install.card("ill_Default_Female").unwrap();
+        let chara = crate::aicomi::build(&install, &card, &Default::default()).unwrap();
+        // The skeleton has the two sides' strips a few degrees apart.
+        let [right, left] = [2, 6].map(|strip| {
+            let node = chara.scene.find(chara.animator, &format!("cf_j_sk_{strip:02}_00"));
+            chara.scene.nodes[node.unwrap()].local.rot
+        });
+        let mirrored = Quat::from_xyzw(right.x, -right.y, -right.z, right.w);
+        assert!(mirrored.angle_between(left).to_degrees() < 0.1);
     }
 
     #[test]

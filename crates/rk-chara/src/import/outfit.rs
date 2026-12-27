@@ -41,8 +41,11 @@ pub struct Outfit(pub(super) Box<dyn Importer>);
 
 impl Outfit {
     pub fn load(path: &Path) -> rk_card::Result<Self> {
-        let file = std::fs::read(path)?;
-        let read = GAMES.iter().find_map(|read| read(&file));
+        Self::parse(&std::fs::read(path)?)
+    }
+
+    pub fn parse(file: &[u8]) -> rk_card::Result<Self> {
+        let read = GAMES.iter().find_map(|read| read(file));
         read.unwrap_or(Err(rk_card::CardError::NoTrailer)).map(Outfit)
     }
 

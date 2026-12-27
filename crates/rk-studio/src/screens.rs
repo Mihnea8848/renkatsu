@@ -1880,7 +1880,7 @@ impl<'a> Layout<'a, '_> {
     fn icon(&mut self, name: &str, style: &Style, least: Vec2) -> (Vec2, What<'a>) {
         let found = match (rk_script::icons::letter(name), name.strip_suffix("-fill")) {
             (Some(letter), _) => Some((letter.to_string(), crate::theme::ICONS_GAME)),
-            (_, Some(name)) => symbol(name).map(|s| (s.to_owned(), crate::theme::ICONS_FILLED)),
+            (_, Some(name)) => symbol(name).map(|s| (s.to_owned(), crate::theme::FILLED)),
             _ => symbol(name).map(|s| (s.to_owned(), crate::theme::ICONS)),
         };
         let Some((glyph, family)) = found else {

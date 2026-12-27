@@ -111,6 +111,31 @@ pub fn put_on(card: &mut AicomiCard, file: &AicomiOutfit, outfit: usize, parts: 
     set_outfit_names(card, outfit, names);
 }
 
+/// Takes parts off one of the card's outfits.
+pub fn take_off(card: &mut AicomiCard, outfit: usize, parts: &Parts) {
+    let Some(worn) = card.coordinates.get(outfit) else {
+        return;
+    };
+    let mut nothing = worn.clone();
+    let mut garments = parts_of(&worn.clothes).to_vec();
+    for garment in &mut garments {
+        set(garment, "id", Some(&0.into()));
+    }
+    set(&mut nothing.clothes, "parts", Some(&Value::Array(garments)));
+    let slots = parts_of(&worn.accessory).len();
+    set(
+        &mut nothing.accessory,
+        "parts",
+        Some(&Value::Array(vec![Value::empty(); slots])),
+    );
+    let nothing = AicomiOutfit {
+        name: String::new(),
+        coordinate: nothing,
+        extension: None,
+    };
+    put_on(card, &nothing, outfit, parts);
+}
+
 /// Dresses the card in the clothes and accessories of another card's
 /// outfits, each in the outfit of the same number.
 pub fn wear_outfits_of(card: &mut AicomiCard, other: &AicomiCard) {

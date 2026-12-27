@@ -63,6 +63,7 @@ pub mod pregnancy;
 pub mod profile;
 pub mod pushup;
 pub mod recordings;
+mod refit;
 pub mod scene;
 pub mod shape;
 pub mod siru;

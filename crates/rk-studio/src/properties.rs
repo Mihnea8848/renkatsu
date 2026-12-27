@@ -165,6 +165,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     let mut show_maps = false;
     // The Character section's button asked for another card.
     let mut load_card = false;
+    let mut save_card = false;
     // A card chosen to replace the character's, and whether for the body
     // and face only.
     let mut replace_with: Option<(std::path::PathBuf, bool)> = None;
@@ -816,9 +817,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                         names.push(st.doc.add_light_group());
                         *light_group = names.last().cloned();
                     }
-                    // Getting another card into the project, and the
-                    // character's modules.
-                    wide_row(ui, k, "Load card Modules", |ui, rect| {
+                    // Getting another card into the project, and this one
+                    // out of it.
+                    wide_row(ui, k, "Load card Save card", |ui, rect| {
                         let half = ((rect.width() - 4.0) / 2.0).floor();
                         let (left, right) = (
                             rect.with_max_x(rect.left() + half),
@@ -831,8 +832,16 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                         {
                             load_card = true;
                         }
+                        let save = icon::FLOPPY_DISK;
+                        if widgets::action_button(ui, k, right, id.with("save card"), Some(save), "Save card", true)
+                            .clicked()
+                        {
+                            save_card = true;
+                        }
+                    });
+                    wide_row(ui, k, "Modules", |ui, rect| {
                         let modules = icon::PUZZLE_PIECE;
-                        widgets::action_button(ui, k, right, id.with("modules"), Some(modules), "Modules", false)
+                        widgets::action_button(ui, k, rect, id.with("modules"), Some(modules), "Modules", false)
                             .on_hover_text("Not available yet");
                     });
                     section_end(ui, k);
@@ -1417,6 +1426,9 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     }
     if let Some(file) = chosen_map {
         st.add_map(std::path::PathBuf::from(file));
+    }
+    if save_card {
+        st.run(crate::state::Command::SaveCharacter(before.id));
     }
     if load_card {
         st.ask(crate::state::Command::ImportCard, ui.ctx());

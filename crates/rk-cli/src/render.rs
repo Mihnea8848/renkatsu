@@ -14,6 +14,8 @@ pub struct Args<'a> {
     pub card: &'a Path,
     pub out: &'a Path,
     pub outfit: usize,
+    pub outfits_from: Option<&'a Path>,
+    pub outfit_file: Option<&'a Path>,
     pub width: u32,
     pub height: u32,
     pub yaw: f32,
@@ -323,29 +325,6 @@ pub(crate) fn arp_look(background: [f64; 4], in_map: bool) -> StudioEffects {
     }
 }
 
-/// The colours a lone character painted for `finish` keeps in that look, on
-/// all its `draws`.
-pub(crate) fn own_colors(
-    finish: rk_chara::build::Finish,
-    pipeline: Pipeline,
-    filter: Option<rk_render::effects::ColorFilter>,
-    draws: usize,
-) -> Vec<rk_render::effects::OwnColors> {
-    use rk_render::effects::{Colors, OwnColors};
-    Colors::kept(
-        finish,
-        pipeline,
-        filter.as_ref(),
-        &rk_render::beautify::Beautify::maker(),
-    )
-    .map(|colors| OwnColors {
-        draws: (0..draws).collect(),
-        colors,
-    })
-    .into_iter()
-    .collect()
-}
-
 /// A point written as `x,y,z`.
 pub(crate) fn point(text: &str) -> Result<[f32; 3]> {
     let parts: Vec<f32> = text
@@ -356,14 +335,38 @@ pub(crate) fn point(text: &str) -> Result<[f32; 3]> {
     <[f32; 3]>::try_from(parts).map_err(|_| anyhow::anyhow!("`{text}` is not a point; write it as x,y,z"))
 }
 
-pub fn render(a: Args) -> Result<()> {
-    if crate::aicomi::is_card(a.card) {
-        return crate::aicomi::render(&a);
+/// The character of the card asked for, of whatever game, and its name.
+fn character(game: &Game, a: &Args) -> Result<(rk_chara::Character, String)> {
+    let own = a
+        .card
+        .extension()
+        .is_some_and(|e| e == rk_chara::import::renkatsu::EXTENSION);
+    if own || a.outfits_from.is_some() || a.outfit_file.is_some() {
+        return dressed(game, a);
     }
-    let t = Instant::now();
-    let game = Game::open_user(&[])?;
+    if crate::aicomi::is_card(a.card) {
+        let install = crate::aicomi::open()?;
+        let card = install.card(&a.card.to_string_lossy())?;
+        let options = rk_chara::aicomi::Options {
+            outfit: Some(a.outfit),
+            outdoor_shoes: a.outdoor_shoes,
+            clothes: !a.no_clothes,
+            accessories: !a.no_accessories,
+            advanced_skirts: !a.game_skirts,
+            ..Default::default()
+        };
+        let mut chara = rk_chara::aicomi::build(&install, &card, &options)?;
+        let male = card.sex() == 0;
+        if a.pose.is_none() {
+            crate::aicomi::stand(&install, male, &mut chara)?;
+        }
+        if a.skin_effects.is_some() {
+            chara.fit_skin_effects(game, male);
+        }
+        return Ok((chara, card.full_name()));
+    }
     let card = Card::load(a.card)?;
-    let opts = BuildOptions {
+    let options = BuildOptions {
         outfit: a.outfit,
         clothes: !a.no_clothes,
         accessories: !a.no_accessories,
@@ -375,7 +378,36 @@ pub fn render(a: Args) -> Result<()> {
         advanced_skirts: !a.game_skirts,
         ..Default::default()
     };
-    let mut chara = rk_chara::build(&game, &card, &opts)?;
+    Ok((rk_chara::build(game, &card, &options)?, card.full_name()))
+}
+
+/// The same as the studio makes one: in the outfits of another card or
+/// file, or from a character file.
+fn dressed(game: &Game, a: &Args) -> Result<(rk_chara::Character, String)> {
+    use rk_chara::import::{self, Origin};
+    let mut card = import::Card::load(a.card)?;
+    let file = a.outfit_file.map(|file| import::Wear {
+        file: file.to_owned(),
+        outfit: a.outfit,
+        parts: Default::default(),
+    });
+    card.wear(game, a.outfits_from, file.as_slice())?;
+    let options = import::Options {
+        outfit: Some(a.outfit),
+        outdoor_shoes: a.outdoor_shoes,
+        ..Default::default()
+    };
+    let mut chara = card.build(game, &options)?;
+    if a.pose.is_none() && Origin::of(a.card)? == Origin::Aicomi {
+        crate::aicomi::stand(&crate::aicomi::open()?, card.male(), &mut chara)?;
+    }
+    Ok((chara, card.name()))
+}
+
+pub fn render(a: Args) -> Result<()> {
+    let t = Instant::now();
+    let game = Game::open_user(&[])?;
+    let (mut chara, name) = character(&game, &a)?;
     if let (Some(spec), Some(rig)) = (a.face, &chara.face) {
         let face: rk_chara::face::Face = spec.parse()?;
         rig.show(&mut chara.scene, Some(&face));
@@ -395,7 +427,7 @@ pub fn render(a: Args) -> Result<()> {
         local.pos = glam::Vec3::from(at);
         local.rot = glam::Quat::from_rotation_y(a.turn.to_radians()) * local.rot;
         let now = chara.scene.nodes[top].local.matrix();
-        chara.physics.carry(now * was.inverse());
+        chara.carry_physics(now * was.inverse());
     }
     // The map first, so that skirts rest on its floors and furniture.
     let mut renderer = Renderer::new()?;
@@ -425,13 +457,16 @@ pub fn render(a: Args) -> Result<()> {
         }
         let phase = motion.phase(a.time, false);
         // The frame as the game shows it: the animation, then the physics.
+        chara.release_strands();
         if !a.no_physics {
-            chara.settle_pose(opts.settle_frames, opts.frame_time, |c| {
+            let settle = rk_chara::physics::SETTLE_FRAMES;
+            chara.settle_pose(settle, rk_chara::physics::FRAME_TIME, |c| {
                 c.animate(&bound, phase, &states)
             });
         } else {
             chara.animate(&bound, phase, &states);
         }
+        chara.settle_strands(&states);
         playing = Some((motion, bound, a.time));
     }
     if let Some(spec) = a.then {
@@ -488,11 +523,11 @@ pub fn render(a: Args) -> Result<()> {
             Pipeline::Arp => arp_look(background, a.map.is_some()),
             Pipeline::Krp => studio_look(&game, background),
         }),
-        own_colors: own_colors(
+        own_colors: rk_render::effects::OwnColors::of(
             chara.finish,
+            &draws,
             lit.pipeline,
-            studio_look(&game, background).color,
-            draws.len(),
+            studio_look(&game, background).color.as_ref(),
         ),
         shadows: ShadowSettings {
             enabled: a.shadows,
@@ -512,7 +547,7 @@ pub fn render(a: Args) -> Result<()> {
         for frame in 1..=a.play {
             env.clock = a.clock + frame as f32 / 60.0;
             if !a.no_physics {
-                chara.physics.begin_frame(&mut chara.scene);
+                chara.begin_physics();
             }
             if let Some((motion, bound, time)) = &mut playing {
                 *time += dt / motion.duration().max(1e-6);
@@ -520,7 +555,7 @@ pub fn render(a: Args) -> Result<()> {
                 chara.animate(bound, phase, &states);
             }
             if !a.no_physics {
-                chara.physics.end_frame(&mut chara.scene, dt);
+                chara.end_physics(&states, dt);
             }
             // The cloth on the GPU moves on with each frame, drawn or
             // not.
@@ -563,7 +598,7 @@ pub fn render(a: Args) -> Result<()> {
     }
     println!(
         "{}: {} meshes, {} nodes, built in {:.2}s, total {:.2}s -> {}",
-        card.full_name(),
+        name,
         meshes,
         chara.scene.nodes.len(),
         t_build.as_secs_f32(),
@@ -576,7 +611,7 @@ pub fn render(a: Args) -> Result<()> {
         // meshes and cloth of its own.
         let mut others = Vec::new();
         for k in 1..a.crowd {
-            let mut other = rk_chara::build(&game, &card, &opts)?;
+            let (mut other, _) = character(&game, &a)?;
             other.physics.solve_skirts_on_gpu(a.gpu_skirts);
             other.physics.set_skirt_kind(a.skirt_kind);
             let top = other.top;
@@ -584,10 +619,10 @@ pub fn render(a: Args) -> Result<()> {
             let side = if k % 2 == 1 { 0.7 } else { -0.7 };
             other.scene.nodes[top].local.pos.x += side * k.div_ceil(2) as f32;
             let now = other.scene.nodes[top].local.matrix();
-            other.physics.carry(now * was.inverse());
+            other.carry_physics(now * was.inverse());
             for _ in 0..10 {
-                other.physics.begin_frame(&mut other.scene);
-                other.physics.end_frame(&mut other.scene, rk_chara::physics::FRAME_TIME);
+                other.begin_physics();
+                other.end_physics(&states, rk_chara::physics::FRAME_TIME);
                 if let Some(live) = &other.scene.drape {
                     renderer.run_drape(live);
                 }

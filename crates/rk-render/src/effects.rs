@@ -927,6 +927,28 @@ pub struct OwnColors {
     pub colors: Colors,
 }
 
+impl OwnColors {
+    /// What a lone character painted for `finish` keeps (`Colors::kept`).
+    pub fn of(
+        finish: Finish,
+        draws: &[rk_chara::scene::DrawMesh],
+        pipeline: crate::Pipeline,
+        filter: Option<&ColorFilter>,
+    ) -> Vec<OwnColors> {
+        let curve = crate::beautify::Beautify::maker();
+        let finishes = [Finish::Filter, Finish::ToneCurve].into_iter();
+        let kept = finishes.filter_map(|of| {
+            let painted = |d: &rk_chara::scene::DrawMesh| d.renderer.finish.unwrap_or(finish) == of;
+            let theirs = draws.iter().enumerate().filter(|(_, d)| painted(d));
+            Some(OwnColors {
+                draws: theirs.map(|(i, _)| i).collect(),
+                colors: Colors::kept(of, pipeline, filter, &curve)?,
+            })
+        });
+        kept.filter(|own| !own.draws.is_empty()).collect()
+    }
+}
+
 /// `OwnColors` on the GPU.
 pub(crate) struct Own<'a> {
     pub colors: &'a Colors,

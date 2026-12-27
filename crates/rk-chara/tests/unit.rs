@@ -180,6 +180,7 @@ fn skinned_scene() -> (Scene, usize, usize) {
         ..Default::default()
     };
     scene.renderers.push(RendererInst {
+        finish: None,
         name: "mesh".into(),
         node,
         part: Part::Body,
@@ -318,6 +319,7 @@ fn weights_rebind_by_name_and_extra_bones_are_grafted() {
     let extra = scene.add_node("ribbon_bone", Some(own_hips), Trs::default());
     let mesh_node = scene.add_node("o_top", Some(top), Trs::default());
     scene.renderers.push(RendererInst {
+        finish: None,
         name: "o_top".into(),
         node: mesh_node,
         part: Part::Clothes(0),
@@ -560,6 +562,7 @@ fn material_editor_overrides_find_their_materials() {
         ("body_mesh", "skin", Part::Body),
     ] {
         scene.renderers.push(RendererInst {
+            finish: None,
             name: name.into(),
             node,
             part,
@@ -815,6 +818,7 @@ fn culling_boxes_follow_the_root_bone() {
 
 fn skinned_renderer(name: &str, node: usize, part: Part, bones: Vec<Option<usize>>) -> RendererInst {
     RendererInst {
+        finish: None,
         name: name.into(),
         node,
         part,

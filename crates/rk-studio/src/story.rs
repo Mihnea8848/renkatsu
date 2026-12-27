@@ -42,6 +42,35 @@ pub fn scene_names(project: &Project) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// The scenes the project's stories show, by the name `scene` takes.
+pub fn scenes_told(project: &Project) -> std::collections::BTreeSet<String> {
+    let mut files = Vec::new();
+    crate::project::files_below(&project.root.join(STORY), &mut files);
+    let names = scene_names(project);
+    let mut told = std::collections::BTreeSet::new();
+    for text in files.iter().filter_map(|f| std::fs::read_to_string(f).ok()) {
+        for line in text.lines() {
+            let mut words = line.split_whitespace();
+            if words.next() != Some("scene") {
+                continue;
+            }
+            // `scene great hall with fade` shows `great hall`: the longest
+            // name the line starts with.
+            let mut name = String::new();
+            let mut longest = None;
+            for word in words {
+                name.push_str(word.trim_end_matches(':'));
+                if names.contains_key(&name.to_lowercase()) {
+                    longest = Some(name.to_lowercase());
+                }
+                name.push(' ');
+            }
+            told.extend(longest);
+        }
+    }
+    told
+}
+
 fn stem(relative: &str) -> String {
     Path::new(relative)
         .file_stem()
@@ -829,15 +858,20 @@ pub struct Shown {
     pub changed: bool,
 }
 
+/// The view of the scene's first camera.
+pub fn first_camera(scene: &Scene) -> Option<rk_render::Camera> {
+    scene.objects().iter().find_map(|o| match &o.content {
+        Content::Camera { focal_length, .. } => Some(camera_at(scene.world(o.id), fov_of(*focal_length))),
+        _ => None,
+    })
+}
+
 /// The view a scene opens with in a game when the story names no camera:
 /// its first camera's, or else one that frames its first character,
 /// wherever the editor looked from.
 fn first_view(st: &mut State) {
     let scene = st.doc.scene();
-    let camera = scene.objects().iter().find_map(|o| match &o.content {
-        Content::Camera { focal_length, .. } => Some(camera_at(scene.world(o.id), fov_of(*focal_length))),
-        _ => None,
-    });
+    let camera = first_camera(scene);
     let Some(live) = st.live.as_mut() else { return };
     match camera {
         Some(camera) => live.place_camera(&camera),

@@ -4,11 +4,12 @@
 //! Templates: what a project starts with, and what can be added to one
 //! later. A template is a manifest, `template.toml`, naming the scenes it
 //! makes and the game settings it starts with; a template of the user's
-//! own is a folder holding the manifest and the files it copies. Studio
-//! and Blank come with Renkatsu; the user's are in the `templates` folder
+//! own, or of a package, is a folder holding the manifest and the files it
+//! copies. Three come with Renkatsu; the user's are in the `templates` folder
 //! beside the settings file. No project has a type: a template only adds.
 
 use crate::project::{GameSettings, Project, SCENES, SCENE_EXTENSION};
+use crate::scene::Scene;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -19,9 +20,10 @@ pub const MANIFEST: &str = "template.toml";
 pub const PREVIEW: &str = "preview.png";
 
 /// The templates that come with Renkatsu.
-const BUILT_IN: [&str; 2] = [
-    include_str!("../templates/studio.toml"),
-    include_str!("../templates/blank.toml"),
+pub const BUILT_IN: [&str; 3] = [
+    include_str!("../templates/ready.toml"),
+    include_str!("../templates/lights.toml"),
+    include_str!("../templates/empty.toml"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -29,9 +31,13 @@ pub struct Template {
     pub name: String,
     #[serde(default)]
     pub description: String,
-    /// Its symbol, by name: `user`, `light`, `book` or `walk`.
+    /// Its symbol, by name: `user`, `light`, `empty`, `book` or
+    /// `walk`.
     #[serde(default)]
     pub icon: String,
+    /// The name of the project the home page makes of it.
+    #[serde(default)]
+    pub sample: String,
     /// The scenes it makes, in order; the first is where a new project
     /// starts.
     #[serde(default, rename = "scene")]
@@ -50,6 +56,57 @@ pub struct TemplateScene {
     /// The default character stands in it, when there is one.
     #[serde(default)]
     pub default_character: bool,
+    /// It has no light and no effects either.
+    #[serde(default)]
+    pub empty: bool,
+    /// Where the default character stands, and how.
+    #[serde(default)]
+    pub stage: Option<Stage>,
+}
+
+/// The place the default character stands in: a map of the game, or of
+/// Starter Content, her pose and the view of her. What is not installed is
+/// left out.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Stage {
+    /// The map's bundle.
+    pub map: String,
+    pub time: crate::scene::MapTime,
+    pub at: [f32; 3],
+    /// Where she faces, in degrees around the vertical axis.
+    pub turn: f32,
+    pub eye: [f32; 3],
+    pub target: [f32; 3],
+    pub pose: StagePose,
+    pub layer: rk_chara::pose::Layer,
+}
+
+/// An animation of the game's list.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct StagePose {
+    pub name: String,
+    pub group: String,
+    pub category: String,
+    pub bundle: String,
+    pub controller: String,
+    pub state: String,
+}
+
+impl TemplateScene {
+    /// The scene as the home page shows it before it is made.
+    pub fn summary(&self) -> crate::project::SceneSummary {
+        let map = self.stage.as_ref().and_then(|s| Path::new(&s.map).file_stem());
+        crate::project::SceneSummary {
+            file: String::new(),
+            name: self.name.clone(),
+            saved: 0,
+            characters: usize::from(self.default_character),
+            length: None,
+            map: map.map(|m| crate::bones::capitalised(&m.to_string_lossy())),
+            picture: None,
+            place: crate::project::ScenePlace::First,
+        }
+    }
 }
 
 impl Template {
@@ -57,10 +114,19 @@ impl Template {
         use egui_phosphor::regular as icon;
         match self.icon.as_str() {
             "user" => icon::USER,
+            "users" => icon::USERS,
             "light" => icon::LIGHTBULB,
             "book" => icon::BOOK_OPEN_TEXT,
             "walk" => icon::PERSON_SIMPLE_WALK,
+            "empty" => icon::FILE,
             _ => icon::FOLDER_SIMPLE,
+        }
+    }
+
+    pub fn sample_name(&self) -> &str {
+        match self.sample.is_empty() {
+            true => &self.name,
+            false => &self.sample,
         }
     }
 
@@ -159,8 +225,9 @@ pub fn user_folder() -> Option<PathBuf> {
     crate::settings::Settings::path().and_then(|p| p.parent().map(|d| d.join("templates")))
 }
 
-/// Every template: those that come with Renkatsu, then the user's, by
-/// name. A folder whose manifest cannot be read is left out.
+/// Every template: those that come with Renkatsu, then the user's and
+/// those of packages, by name. A folder whose manifest cannot be read is
+/// left out. The ready scene is the one of its package once that is there.
 pub fn all() -> Vec<Template> {
     let mut list: Vec<Template> = BUILT_IN
         .iter()
@@ -169,7 +236,22 @@ pub fn all() -> Vec<Template> {
     if let Some(folder) = user_folder() {
         list.extend(in_folder(&folder));
     }
+    let packages = rk_packages::store::Store::user().map(|s| s.installed());
+    from_packages(&mut list, packages.unwrap_or_default());
     list
+}
+
+/// Adds the templates of packages to the list, the ready scene in the
+/// place of the one that comes with Renkatsu.
+fn from_packages(list: &mut Vec<Template>, packages: Vec<rk_packages::store::Installed>) {
+    for package in packages {
+        let found = in_folder(&package.dir.join(rk_packages::manifest::folder::TEMPLATES));
+        if package.manifest.id == rk_packages::READY_SCENE {
+            list.splice(..found.len().min(1), found.into_iter().take(1));
+        } else {
+            list.extend(found);
+        }
+    }
 }
 
 /// The templates in the folders below `folder`, by name.
@@ -230,7 +312,8 @@ impl Project {
             }
         }
         for scene in &template.scenes {
-            let rel = self.create_scene(SCENES, &scene.name)?;
+            let holds = if scene.empty { Scene::empty() } else { Scene::new() };
+            let rel = self.create_scene_with(SCENES, &scene.name, holds)?;
             if scene.default_character && added.character_scene.is_none() {
                 added.character_scene = Some(rel.clone());
             }
@@ -263,9 +346,47 @@ mod tests {
             .iter()
             .map(|t| toml::from_str::<Template>(t).unwrap().name)
             .collect();
-        assert_eq!(names, ["Studio scene", "Blank"]);
-        let studio: Template = toml::from_str(BUILT_IN[0]).unwrap();
-        assert!(studio.wants_default_character());
+        assert_eq!(names, ["Ready scene", "Only lights", "Empty"]);
+        let ready: Template = toml::from_str(BUILT_IN[0]).unwrap();
+        assert!(ready.wants_default_character());
+        assert!(ready.scenes[0].stage.is_some());
+    }
+
+    #[test]
+    fn the_ready_scene_of_a_package_takes_the_first_place() {
+        let home = std::env::temp_dir().join(format!("renkatsu-packaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let package = |id: &str, template: &str| {
+            let dir = home.join(id);
+            let folder = dir.join("templates").join(template);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(MANIFEST), format!("name = \"{template}\"\n")).unwrap();
+            let manifest =
+                format!("format = 1\nid = \"{id}\"\nname = \"{id}\"\nversion = \"1.0.0\"\nkind = \"custom\"\nrequires_renkatsu = \"0.4.0\"\n");
+            std::fs::write(dir.join(rk_core::PACKAGE_FILE), manifest).unwrap();
+            rk_packages::store::Installed::read(&dir).unwrap()
+        };
+        let mut list: Vec<Template> = BUILT_IN.iter().map(|t| toml::from_str(t).unwrap()).collect();
+        let packages = vec![package("novels", "Novel"), package(rk_packages::READY_SCENE, "Shrine")];
+        from_packages(&mut list, packages);
+        let names: Vec<&str> = list.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["Shrine", "Only lights", "Empty", "Novel"]);
+        assert!(list[0].folder.is_some() && !list[0].wants_default_character());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn an_empty_project_has_nothing_in_its_scene() {
+        let home = std::env::temp_dir().join(format!("renkatsu-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        for (n, holds) in [(1, true), (2, false)] {
+            let template: Template = toml::from_str(BUILT_IN[n]).unwrap();
+            let mut project = Project::create(&home.join(&template.name), &template.name).unwrap();
+            let added = project.add_template(&template).unwrap();
+            let scene = project.read_scene_at(&added.scenes[0]).unwrap();
+            assert_eq!(!scene.objects().is_empty(), holds, "{}", template.name);
+        }
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

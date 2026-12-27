@@ -46,6 +46,39 @@ impl FrameRate {
     }
 }
 
+/// The mascot the studio shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Mascot {
+    #[default]
+    Katsumi,
+    Renka,
+    /// Either of the two, drawn anew at each start.
+    Random,
+}
+
+impl Mascot {
+    pub const ALL: [Mascot; 3] = [Mascot::Katsumi, Mascot::Renka, Mascot::Random];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Mascot::Katsumi => "Katsumi",
+            Mascot::Renka => "Renka",
+            Mascot::Random => "Random",
+        }
+    }
+
+    /// The one of the two that shows, the same until Renkatsu is closed.
+    pub fn shown(self) -> Mascot {
+        static DRAWN: std::sync::LazyLock<Mascot> =
+            std::sync::LazyLock::new(|| [Mascot::Katsumi, Mascot::Renka][crate::brand::chance(2) as usize]);
+        match self {
+            Mascot::Random => *DRAWN,
+            one => one,
+        }
+    }
+}
+
 /// When something that moves by itself does so in the editor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -130,17 +163,6 @@ impl Simulation {
     }
 }
 
-/// How the project selector lays out the recent projects.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ProjectView {
-    /// Tiles with large pictures.
-    #[default]
-    Grid,
-    /// Rows with the details in columns.
-    List,
-}
-
 /// How many projects the list of recent ones keeps.
 const RECENT: usize = 10;
 
@@ -203,8 +225,6 @@ pub struct Settings {
     pub frame_rate: FrameRate,
     /// Start on the project selector rather than in the last project.
     pub show_project_selector: bool,
-    /// The view of the recent projects the selector was left in.
-    pub project_view: ProjectView,
     /// The projects opened last, the latest first.
     pub recent_projects: Vec<Recent>,
     /// Ask GitHub at start whether a newer Renkatsu is out.
@@ -214,6 +234,14 @@ pub struct Settings {
     /// Buttons and values are explained while the pointer rests on them.
     #[serde(default = "yes")]
     pub hover_help: bool,
+    /// The newest post when the news were last looked at.
+    pub news_seen: String,
+    /// The launcher's side column shows icons only.
+    pub side_folded: bool,
+    pub mascot: Mascot,
+    /// A project that opens shows its picture rather than the mascot.
+    #[serde(default = "yes")]
+    pub loading_picture: bool,
     /// The keys and mouse buttons pressed show in the viewport's corner.
     pub show_inputs: bool,
     /// Every flag's box or sphere shows faintly in the viewport, not only
@@ -270,11 +298,14 @@ impl Default for Settings {
         Settings {
             frame_rate: FrameRate::default(),
             show_project_selector: true,
-            project_view: ProjectView::default(),
             recent_projects: Vec::new(),
             check_updates: true,
             show_news: true,
             hover_help: true,
+            news_seen: String::new(),
+            side_folded: false,
+            mascot: Mascot::default(),
+            loading_picture: true,
             show_inputs: false,
             flag_spaces: false,
             simulation: Simulation::default(),
@@ -341,6 +372,9 @@ impl Settings {
     /// The saved settings, or the defaults when there are none or the file
     /// can't be read.
     pub fn load() -> Settings {
+        if cfg!(test) {
+            return Settings::default();
+        }
         Settings::path()
             .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|text| Settings::read(&text))
@@ -373,6 +407,10 @@ impl Settings {
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
+        // A test must never write over the settings of whoever runs it.
+        if cfg!(test) {
+            return Ok(());
+        }
         let path = Settings::path().ok_or_else(|| anyhow::anyhow!("no configuration folder"))?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -403,15 +441,26 @@ mod tests {
     }
 
     #[test]
+    fn a_random_mascot_is_one_of_the_two_and_stays() {
+        let one = Mascot::Random.shown();
+        assert_ne!(one, Mascot::Random);
+        assert_eq!(Mascot::Random.shown(), one);
+        assert_eq!(Mascot::Renka.shown(), Mascot::Renka);
+    }
+
+    #[test]
     fn settings_read_back_and_missing_keys_take_defaults() {
         let mut s = Settings {
             frame_rate: FrameRate::PowerSaving,
             show_project_selector: false,
-            project_view: ProjectView::List,
             recent_projects: Vec::new(),
+            news_seen: "2026-12-23 Stories play as games".to_owned(),
+            side_folded: true,
+            loading_picture: false,
             check_updates: false,
             show_news: false,
             hover_help: false,
+            mascot: Mascot::Renka,
             show_inputs: true,
             flag_spaces: true,
             simulation: Simulation {
@@ -438,9 +487,7 @@ mod tests {
         let text = toml::to_string(&s).unwrap();
         assert!(text.contains("power-saving"), "{text}");
         assert!(text.contains("show_project_selector = false"), "{text}");
-        assert!(text.contains("project_view = \"list\""), "{text}");
         // The selector starts on the tiles until the user chooses the list.
-        assert_eq!(Settings::default().project_view, ProjectView::Grid);
         assert!(text.contains("opened = 1700000000"), "{text}");
         assert_eq!(toml::from_str::<Settings>(&text).unwrap(), s);
         assert_eq!(toml::from_str::<Settings>("").unwrap(), Settings::default());

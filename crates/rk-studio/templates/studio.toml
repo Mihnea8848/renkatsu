@@ -1,8 +1,0 @@
-# A Renkatsu template: the default character in a lit scene.
-name = "Studio scene"
-description = "The default character and a key light"
-icon = "user"
-
-[[scene]]
-name = "Studio"
-default_character = true

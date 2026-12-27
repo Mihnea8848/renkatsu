@@ -49,6 +49,12 @@
 //                         (without it the maker's own light, which turns
 //                         with the camera)
 //   pose=3[:0.5]          number in the maker's pose list, held at this time
+//   track=240[:0.3:1.5]   once settled, let the pose play for this many
+//                         frames and write the place of every bone in each
+//                         (<name>.track.csv: position, rotation and scale
+//                         next to the parent); then with the character
+//                         swaying sideways by so many units, once in so
+//                         many seconds
 //   face=2,5,1            eyebrow, eye and mouth patterns; blinking and eye
 //                         tremble off, eyes fully open
 //   look=0,0              eye and neck look patterns; eyes and neck then
@@ -197,7 +203,8 @@ namespace Renkatsu
         public Vector3 At;
         public float AtYaw;
         public bool HasLight, HasBg, KeepUi, PoseReloaded, Freeze, FreezeTime, NoDither, Dump, Shapes, Hdr, NoDof, Dof, OneCam, Maps, Methods;
-        public int Warm = -1;
+        public int Warm = -1, Track;
+        public float Sway, SwayTime = 1f;
         public string Map, Zone;
         public int Cull;
         public Vector3 LightDir, Bg;
@@ -249,6 +256,10 @@ namespace Renkatsu
                     case "wet": c.Wet = Array.ConvertAll(v.Split(','), Num); break;
                     case "look": c.Look = Array.ConvertAll(v.Split(','), int.Parse); break;
                     case "pose": c.Pose = int.Parse(seg[0]); c.Time = seg.Length > 1 ? Num(seg[1]) : 0f; break;
+                    case "track":
+                        c.Track = int.Parse(seg[0]);
+                        if (seg.Length > 2) { c.Sway = Num(seg[1]); c.SwayTime = Num(seg[2]); }
+                        break;
                     case "light": c.HasLight = true; c.LightDir = Vec(seg[0]); c.LightPower = seg.Length > 1 ? Num(seg[1]) : -1f; break;
                     case "view":
                         foreach (string kind in v.Split(','))
@@ -369,6 +380,7 @@ namespace Renkatsu
                 else if (current != null && Time.frameCount - startFrame >= current.Settle && Time.realtimeSinceStartup - startTime >= current.Wait)
                 {
                     Case c = current;
+                    if (c.Track > 0 && Track(c)) return;
                     // freeze: stop time once the case has settled, then let
                     // the stopped controllers come to rest before the shot.
                     if (c.Freeze && !isFrozen)
@@ -392,6 +404,54 @@ namespace Renkatsu
                 AicomiCapture.Logger.LogError("capture failed: " + ex);
                 errors.Add("capture failed: " + ex.Message);
             }
+        }
+
+        private static StreamWriter trackFile;
+        private static readonly List<Transform> trackBones = new List<Transform>();
+        private static Vector3 trackFrom;
+        private static int trackFrame;
+
+        // Writes where the frame before left every bone; false once enough
+        // frames are written.
+        private static bool Track(Case c)
+        {
+            HumanCustom maker = SingletonInitializer<HumanCustom>._instance;
+            Transform root = maker.Human.transform;
+            if (trackFile == null)
+            {
+                trackBones.Clear();
+                var names = new StringBuilder("frame");
+                foreach (Transform t in root.GetComponentsInChildren<Transform>(true))
+                {
+                    if (t != root && !t.name.StartsWith("cf_")) continue;
+                    trackBones.Add(t);
+                    names.Append(',').Append(t == root ? "root" : t.name);
+                }
+                trackFile = new StreamWriter(Path.Combine(Root, "out", c.Name + ".track.csv"), false, new UTF8Encoding(false));
+                trackFile.WriteLine(names);
+                trackFrom = root.localPosition;
+                trackFrame = 0;
+                maker.IsAnimePause = false;
+                return true;
+            }
+            var row = new StringBuilder().Append(trackFrame);
+            foreach (Transform t in trackBones)
+            {
+                Vector3 p = t.localPosition, s = t.localScale;
+                Quaternion q = t.localRotation;
+                row.Append(',').Append(string.Join(" ", F(p.x), F(p.y), F(p.z), F(q.x), F(q.y), F(q.z), F(q.w), F(s.x), F(s.y), F(s.z)));
+            }
+            trackFile.WriteLine(row);
+            trackFrame++;
+            float at = trackFrame / 60f / c.SwayTime * 2f * Mathf.PI;
+            root.localPosition = trackFrom + new Vector3(c.Sway * Mathf.Sin(at), 0f, 0f);
+            if (trackFrame < c.Track) return true;
+            trackFile.Dispose();
+            trackFile = null;
+            root.localPosition = trackFrom;
+            maker.IsAnimePause = true;
+            c.Track = 0;
+            return false;
         }
 
         // During the autopilot's captures every frame advances game time by

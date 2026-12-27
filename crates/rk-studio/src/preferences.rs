@@ -7,7 +7,7 @@
 use crate::editor::{ScriptColors, SIZES};
 use crate::hint::{self, on_off, Hint, Link};
 use crate::project_settings::{ruled, settings_window};
-use crate::settings::{FrameRate, Runs, Settings, Simulation};
+use crate::settings::{FrameRate, Mascot, Runs, Settings, Simulation};
 use crate::state::{Look, State};
 use crate::widgets::{self, Marker};
 use egui::{Rect, Ui};
@@ -72,6 +72,13 @@ fn about(name: &str) -> Option<Hint> {
             "Explains buttons and values in a box like this one while the pointer rests on them.",
         )
         .fact("Default", on_off(d.hover_help)),
+        "Mascot" => hint(icon::SMILEY, "The character that the home page and the loading screen show. Random shows another one at each start.")
+            .fact("Default", Mascot::default().label()),
+        "Loading screen" => hint(
+            icon::IMAGE,
+            "Shows the project's cover, or a picture of its scene, while it opens. Without one, or when this is off, the mascot is there instead.",
+        )
+        .fact("Default", "On"),
         "Settings folder" => {
             let hint = hint(icon::FOLDER_OPEN, "The folder these preferences are saved in.");
             match Settings::path().as_ref().and_then(|p| p.parent()) {
@@ -149,6 +156,22 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize) {
                     widgets::checkbox(ui, k, rect, id.with(name), on, text);
                 });
             }
+            ruled(ui, k, "Mascot", None, |ui, rect| {
+                let mut chosen = Mascot::ALL.iter().position(|m| *m == s.mascot).unwrap_or(0);
+                widgets::combo(
+                    ui,
+                    k,
+                    rect,
+                    id.with("mascot"),
+                    &mut chosen,
+                    &Mascot::ALL.map(Mascot::label),
+                );
+                s.mascot = Mascot::ALL[chosen];
+            });
+            ruled(ui, k, "Loading screen", None, |ui, rect| {
+                let text = "Show the project's picture";
+                widgets::checkbox(ui, k, rect, id.with("loading"), &mut s.loading_picture, text);
+            });
             let mut open_folder = false;
             ruled(ui, k, "Settings folder", None, |ui, rect| {
                 let button = rect.with_max_x(rect.left() + 90.0);

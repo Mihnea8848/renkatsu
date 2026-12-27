@@ -681,7 +681,12 @@ impl MaterialDesc {
             p2: if accessory {
                 st_detail
             } else {
-                [float("_alpha_a", 1.0), float("_alpha_b", 1.0), 0.0, 0.0]
+                [
+                    float("_alpha_a", 1.0),
+                    float("_alpha_b", 1.0),
+                    float("_alpha_c", 0.0),
+                    float("_alpha_d", 0.0),
+                ]
             },
             p3: if accessory {
                 st_line

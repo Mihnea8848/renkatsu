@@ -11,10 +11,10 @@ use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, Style, TextStyle, 
 
 /// The family of the semibold cut of the interface font.
 pub const SEMIBOLD: &str = "semibold";
-/// The family of the icon font.
+/// The family of the icon font, and of its filled icons.
 pub const ICONS: &str = "phosphor";
-/// That of its filled icons, which only games show.
-pub const ICONS_FILLED: &str = "phosphor-fill";
+/// That of its filled icons.
+pub const FILLED: &str = "phosphor-fill";
 /// That of the icons for places and events, `rk_script::icons`.
 pub const ICONS_GAME: &str = "game-icons";
 

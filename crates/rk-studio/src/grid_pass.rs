@@ -289,3 +289,40 @@ impl GridPass {
         layer.id
     }
 }
+
+/// A picture of nothing but the grid in cells of one metre, as RGBA bytes
+/// of `size` pixels.
+pub fn ground_picture(camera: &rk_render::Camera, size: [u32; 2], background: [f64; 4]) -> Vec<u8> {
+    const LINE: f32 = 150.0;
+    let [w, h] = size.map(|n| n as f32);
+    let forward = (camera.target - camera.eye).normalize_or(Vec3::NEG_Z);
+    let right = forward.cross(Vec3::Y).normalize_or(Vec3::X);
+    let up = right.cross(forward);
+    let half = (camera.fov_y_deg.to_radians() / 2.0).tan();
+    let reach = ((camera.eye - camera.target).length() * 8.0).clamp(12.0, 600.0);
+    let ground = |x: f32, y: f32| {
+        let (sx, sy) = ((x / w * 2.0 - 1.0) * half * w / h, (1.0 - y / h * 2.0) * half);
+        let dir = (forward + right * sx + up * sy).normalize();
+        let far = -camera.eye.y / dir.y;
+        (far > 0.0 && far < reach).then(|| (camera.eye + dir * far, far))
+    };
+    let covered = |at: f32, step: f32| {
+        let near = (at - at.round()).abs();
+        (1.0 - near / step.max(1e-6)).max(0.0) * (1.0 - ((step - 0.1) / 0.3).clamp(0.0, 1.0))
+    };
+    let mut pixels = Vec::with_capacity((size[0] * size[1] * 4) as usize);
+    for y in 0..size[1] {
+        for x in 0..size[0] {
+            let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+            let shown = ground(x, y).zip(ground(x + 1.0, y)).zip(ground(x, y + 1.0));
+            let alpha = shown.map_or(0.0, |(((at, far), (aside, _)), (below, _))| {
+                let step = (aside - at).abs().max((below - at).abs());
+                covered(at.x, step.x).max(covered(at.z, step.z)) * 0.34 * (1.0 - (far / reach).powi(2))
+            });
+            let tone = |back: f64| (back as f32 * 255.0 * (1.0 - alpha) + LINE * alpha).round() as u8;
+            let [r, g, b, _] = background;
+            pixels.extend([tone(r), tone(g), tone(b), 255]);
+        }
+    }
+    pixels
+}

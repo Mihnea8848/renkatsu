@@ -9,6 +9,7 @@ publish = false
 anyhow.workspace = true
 glam = { version = "0.29", features = ["serde"] }
 serde.workspace = true
+rk-asset.workspace = true
 rk-core.workspace = true
 rk-card.workspace = true
 rk-unityfs.workspace = true

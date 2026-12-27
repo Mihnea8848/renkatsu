@@ -48,6 +48,9 @@ pub use bone_cloth::Strands;
 pub use build::{build, Options};
 pub use look::Look;
 
+/// The smallest map, which holds the colour table all maps share.
+pub const COLOR_TABLE: &str = "env/sc/000_01/7.unity3d";
+
 /// The AiComi install: its bundles and its item lists.
 pub struct Install {
     pub dir: PathBuf,
@@ -59,8 +62,6 @@ pub struct Install {
     pub lists: lists::Lists,
     /// The items of the mod archives, whose rows are in `lists`.
     pub mods: mods::ModItems,
-    /// What its everyday animations hold, read when first asked for.
-    props: std::sync::OnceLock<props::Props>,
 }
 
 /// The AiComi install: the one chosen (`rk_core::aicomi_dir`), else
@@ -204,14 +205,13 @@ impl Install {
             game,
             lists,
             mods,
-            props: Default::default(),
         })
     }
 
     /// The colour table every map of the game grades its picture with. All
     /// maps hold the same one; the smallest is asked first.
     pub fn color_table(&self) -> Option<std::sync::Arc<crate::scene::Image>> {
-        ["env/sc/000_01/7.unity3d", "env/sc/000_00/3.unity3d"]
+        [COLOR_TABLE, "env/sc/000_00/3.unity3d"]
             .iter()
             .find_map(|b| crate::build::filter_table(&self.game, b, "Lut_Time1_DayTime"))
     }
