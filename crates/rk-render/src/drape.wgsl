@@ -351,24 +351,32 @@ fn on_shell(k: u32, l: vec3<f32>) -> OnShell {
     return o;
 }
 
-// As `under` of the twin: how far `l` is under the plane that closes the
-// opening under the hips, below zero where that is not for it.
-fn under(k: u32, l: vec3<f32>, deep: f32, reach: f32) -> f32 {
-    let caps = u32(shell_num(k, 2u));
-    if (caps & 5u) != 0u || sub.room <= 0.0 {
-        return -1.0;
+// A point beside the opening under the hips: how far along the hips from it
+// it is, below 0 outside, the hips' length, the way out to the rim and how
+// far inside the skin it is.
+struct Beside {
+    ok: bool,
+    along: f32,
+    len: f32,
+    out: vec3<f32>,
+    inside: f32,
+}
+
+fn beside(k: u32, l: vec3<f32>) -> Beside {
+    var b: Beside;
+    b.ok = (u32(shell_num(k, 2u)) & 5u) == 0u && sub.room > 0.0;
+    if !b.ok {
+        return b;
     }
     let a = shell_vec(k, 0u);
     let axis = shell_vec(k, 1u) - a;
-    let len = max(length(axis), 1e-6);
-    let t = dot(l - a, axis) / (len * len);
-    let low = (1.0 - sub.room - t) * len;
-    if low < 0.0 || low >= reach {
-        return -1.0;
-    }
+    b.len = max(length(axis), 1e-6);
+    let t = dot(l - a, axis) / (b.len * b.len);
     let off = l - a - axis * t;
-    let skin = radius(k, t, atan2(dot(off, shell_vec(k, 3u)), dot(off, shell_vec(k, 2u))));
-    return select(-1.0, low, skin - length(off) > max(t * len, 0.0) + deep);
+    b.along = t * b.len;
+    b.out = normalize_or_zero(off);
+    b.inside = radius(k, t, atan2(dot(off, shell_vec(k, 3u)), dot(off, shell_vec(k, 2u)))) - length(off);
+    return b;
 }
 
 // The pose slot of the lid, the shell behind the others.
@@ -783,19 +791,36 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
         let fin = poses[pose_at(1u, k)].m;
         let scale = length(fin[0].xyz);
         let l = point_of(start.inv, x0);
-        let low = under(k, l, (p.allow + RIM) / scale, (p.gap + NEAR) / scale);
-        if low >= 0.0 {
-            let a = shell_vec(k, 0u);
-            let b = shell_vec(k, 1u);
-            var plane: Plane;
-            plane.n = normalize_or_zero(vector_of(fin, a - b));
-            plane.d = dot(point_of(fin, mix(b, a, sub.room)), plane.n) + p.gap
-                - max(p.gap - low * scale - LEAVE * h, 0.0);
-            plane.moved = point_of(fin, l) - x0;
-            plane.pushed = 0.0;
-            held[bodies] = plane;
-            bodies += 1u;
-            if bodies == BODY_PLANES {
+        let b = beside(k, l);
+        if b.ok {
+            let reach = (p.gap + NEAR) / scale;
+            let at = point_of(fin, l);
+            // The plane that closes the opening.
+            let low = (1.0 - sub.room) * b.len - b.along;
+            if low >= 0.0 && low < reach && b.inside > max(b.along, 0.0) + (p.allow + RIM) / scale {
+                let a = shell_vec(k, 0u);
+                let c = shell_vec(k, 1u);
+                var plane: Plane;
+                plane.n = normalize_or_zero(vector_of(fin, a - c));
+                plane.d = dot(point_of(fin, mix(c, a, sub.room)), plane.n) + p.gap
+                    - max(p.gap - low * scale - LEAVE * h, 0.0);
+                plane.moved = at - x0;
+                plane.pushed = 0.0;
+                held[bodies] = plane;
+                bodies += 1u;
+                if bodies == BODY_PLANES {
+                    continue;
+                }
+            }
+            // Past the rim it goes in no faster than the sides push it out.
+            if b.along < 0.0 && b.along >= -reach && b.inside > -reach {
+                var plane: Plane;
+                plane.n = normalize_or_zero(vector_of(fin, b.out));
+                plane.d = dot(at, plane.n) + min(b.inside, 0.0) * scale - LEAVE * h;
+                plane.moved = at - x0;
+                plane.pushed = 0.0;
+                held[bodies] = plane;
+                bodies += 1u;
                 continue;
             }
         }

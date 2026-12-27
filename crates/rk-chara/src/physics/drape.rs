@@ -816,25 +816,52 @@ fn on_shell(s: &Shell, ends: [f32; 2], l: Vec3) -> Option<(Vec3, Vec3, f32, f32)
     Some((on, off / dist, dist, r))
 }
 
-/// How far `l` is under the plane that closes the opening under the hips,
-/// for a point within `reach` of it and nearer the opening than the skin:
-/// cloth between raised legs went in there and the sides held it inside.
-/// The plane is at the opening with all the `room` and at the hips' other
-/// end with none.
-fn under(s: &Shell, l: Vec3, deep: f32, reach: f32, room: f32) -> Option<f32> {
-    if s.outside || s.caps[0] || room <= 0.0 {
+/// A point beside the opening under the hips.
+struct Beside {
+    /// How far it is along the hips from the opening, below 0 outside.
+    along: f32,
+    /// The hips' length.
+    len: f32,
+    /// The way out to the rim.
+    out: Vec3,
+    /// How far inside the skin it is.
+    inside: f32,
+}
+
+/// Where `l` is by the opening under the hips, if `s` are the hips.
+fn beside(s: &Shell, l: Vec3) -> Option<Beside> {
+    if s.outside || s.caps[0] {
         return None;
     }
     let axis = s.b - s.a;
     let len = axis.length().max(1e-6);
     let t = (l - s.a).dot(axis) / (len * len);
-    let low = (1.0 - room - t) * len;
-    if !(0.0..reach).contains(&low) {
-        return None;
-    }
     let off = l - s.a - axis * t;
     let skin = radius(&s.radii, s.stations, t, off.dot(s.e2).atan2(off.dot(s.e1)));
-    (skin - off.length() > (t * len).max(0.0) + deep).then_some(low)
+    Some(Beside {
+        along: t * len,
+        len,
+        out: off.normalize_or_zero(),
+        inside: skin - off.length(),
+    })
+}
+
+impl Beside {
+    /// How far the point is under the plane that closes the opening, if it
+    /// is within `reach` of it and nearer the opening than the skin: cloth
+    /// between raised legs went in there and the sides held it inside. The
+    /// plane is at the opening with all the `room` and at the hips' other
+    /// end with none.
+    fn under(&self, deep: f32, reach: f32, room: f32) -> Option<f32> {
+        let low = (1.0 - room) * self.len - self.along;
+        ((0.0..reach).contains(&low) && self.inside > self.along.max(0.0) + deep).then_some(low)
+    }
+
+    /// Whether the point is just past the rim. Cloth pulled over it caught
+    /// there and then went in by centimetres at once.
+    fn past(&self, reach: f32) -> bool {
+        (-reach..0.0).contains(&self.along) && self.inside > -reach
+    }
 }
 
 /// A plane a point is kept in front of during a substep.
@@ -1179,17 +1206,32 @@ pub fn run(setup: &Setup, state: &mut State, frame: &Frame) {
                 let scale = to.x_axis.truncate().length();
                 let l = from.inverse().transform_point3(x0);
                 let reach = (p.gap + NEAR) / scale;
-                if let Some(low) = under(s, l, (p.allow + RIM) / scale, reach, frame.room) {
-                    let n = to.transform_vector3(s.a - s.b).normalize_or_zero();
-                    body[bodies] = Plane {
-                        n,
-                        d: to.transform_point3(s.b.lerp(s.a, frame.room)).dot(n) + p.gap
-                            - (p.gap - low * scale - LEAVE * h).max(0.0),
-                        moved: to.transform_point3(l) - x0,
-                        pushed: 0.0,
-                    };
-                    bodies += 1;
-                    if bodies == BODY_PLANES {
+                if let Some(b) = beside(s, l).filter(|_| frame.room > 0.0) {
+                    let at = to.transform_point3(l);
+                    if let Some(low) = b.under((p.allow + RIM) / scale, reach, frame.room) {
+                        let n = to.transform_vector3(s.a - s.b).normalize_or_zero();
+                        body[bodies] = Plane {
+                            n,
+                            d: to.transform_point3(s.b.lerp(s.a, frame.room)).dot(n) + p.gap
+                                - (p.gap - low * scale - LEAVE * h).max(0.0),
+                            moved: at - x0,
+                            pushed: 0.0,
+                        };
+                        bodies += 1;
+                        if bodies == BODY_PLANES {
+                            continue;
+                        }
+                    }
+                    if b.past(reach) {
+                        // In no faster than the sides push it out.
+                        let n = to.transform_vector3(b.out).normalize_or_zero();
+                        body[bodies] = Plane {
+                            n,
+                            d: at.dot(n) + b.inside.min(0.0) * scale - LEAVE * h,
+                            moved: at - x0,
+                            pushed: 0.0,
+                        };
+                        bodies += 1;
                         continue;
                     }
                 }
@@ -2957,6 +2999,32 @@ mod tests {
         assert!(end(1.0) < -0.3, "{}", end(1.0));
         // Without the rule the sides catch it just inside and hold it there.
         assert!(end(0.0) > -0.3, "{}", end(0.0));
+    }
+
+    #[test]
+    fn cloth_pulled_over_the_rim_of_the_hips_goes_in_slowly() {
+        let mut setup = one_point_by_a_limb();
+        setup.shells[0].caps = [false, false];
+        // Just past the open end and at its side, thrown inward at 2 m/s.
+        let mut state = State::new(setup.points.len());
+        let mut frame = still(&setup, Begin::Reset, None);
+        run(&setup, &mut state, &frame);
+        frame.begin = Begin::Keep;
+        let rim = |state: &State| Vec3::new(0.0, state.pos[8].y, state.pos[8].z).length();
+        let mut went = |room: f32| {
+            frame.room = room;
+            for i in 8..16 {
+                state.pos[i] = Vec3::new(-0.301, 0.05, 0.0);
+                state.vel[i] = Vec3::new(0.0, -2.0, 0.0);
+            }
+            let before = rim(&state);
+            run(&setup, &mut state, &frame);
+            before - rim(&state)
+        };
+        // As far as the sides push out in a frame.
+        let most = LEAVE / 60.0 + 1e-3;
+        assert!(went(1.0) < most, "{}", went(1.0));
+        assert!(went(0.0) > 2.0 * most, "{}", went(0.0));
     }
 
     /// A limb along x through the origin, 5 cm thick, and the points of
