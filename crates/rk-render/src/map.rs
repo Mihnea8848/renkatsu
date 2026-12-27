@@ -1993,6 +1993,12 @@ impl MapGpu {
         Some(pipes.mirror.target(device, gpu, size, format))
     }
 
+    /// The map's ambient light at `strength`, for the characters on it: a
+    /// map of AiComi has no other for them.
+    pub(crate) fn ambient(&self, strength: f32) -> [[f32; 4]; 7] {
+        self.light.ambient_sh.map(|row| row.map(|c| c * strength))
+    }
+
     /// The unit vector towards the map's sun, in the world: the sun
     /// turns with the map.
     pub(crate) fn sun_dir(&self) -> [f32; 3] {
