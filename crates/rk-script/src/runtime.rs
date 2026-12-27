@@ -300,6 +300,9 @@ pub struct Hotspot {
     /// None for the project's accent.
     #[serde(default)]
     pub color: Option<String>,
+    /// One of [`crate::pick::HIGHLIGHTS`]. None for that of the project.
+    #[serde(default)]
+    pub highlight: Option<String>,
 }
 
 /// How a story runs, apart from its script.
@@ -335,6 +338,8 @@ pub struct StoryOptions {
     pub accent: Option<String>,
     /// How things to pick are marked, one of [`crate::gui::MARKS`].
     pub marks: Option<String>,
+    /// When they are outlined, as [`crate::gui::HIGHLIGHTS`] has it.
+    pub highlights: Option<[String; 2]>,
     /// How places on a map look, one of [`crate::gui::PLACES`].
     pub places: Option<String>,
     /// How large they are, in percent.
@@ -1291,11 +1296,12 @@ impl Runner {
         let persistent = options.persistent.as_ref().map(|p| p.to_string_lossy().into_owned());
         let saves = options.saves.as_ref().map(|p| p.to_string_lossy().into_owned());
         let scenes: Vec<String> = options.scenes.iter().cloned().collect();
-        let of_scene = |spots: &BTreeMap<String, Hotspot>| -> BTreeMap<String, (String, String, Option<String>)> {
+        type Spot = (String, String, Option<String>, Option<String>);
+        let of_scene = |spots: &BTreeMap<String, Hotspot>| -> BTreeMap<String, Spot> {
             let spot = |(name, h): (&String, &Hotspot)| {
                 (
                     name.to_lowercase(),
-                    (h.caption.clone(), h.mark.clone(), h.color.clone()),
+                    (h.caption.clone(), h.mark.clone(), h.color.clone(), h.highlight.clone()),
                 )
             };
             spots.iter().map(spot).collect()
@@ -1309,6 +1315,8 @@ impl Runner {
             .collect();
         let root = options.root.as_ref().map(|p| p.to_string_lossy().into_owned());
         let look = [&options.theme, &options.accent, &options.marks, &options.places].map(Clone::clone);
+        let highlights = options.highlights.clone();
+        let highlights = highlights.unwrap_or_else(|| crate::gui::HIGHLIGHTS.map(str::to_owned));
         let sizes = [options.place_size, options.hud_size].map(|size| size.unwrap_or(100));
         let clock = options.hud_clock.unwrap_or(true);
         let developer = options.developer;
@@ -1329,7 +1337,8 @@ impl Runner {
             .and_then(|()| {
                 self.renpy_call_with("_setup", |py| {
                     (
-                        root, look, sizes, clock, developer, touch, speed, volumes, name, version, fullscreen,
+                        root, look, highlights, sizes, clock, developer, touch, speed, volumes, name, version,
+                        fullscreen,
                     )
                         .into_pyobject(py)
                 })
@@ -2833,7 +2842,8 @@ impl Runner {
                     PickTarget::Name(name) => (None, Some(name)),
                 };
                 let caption = value(item.caption.as_ref())?;
-                list.append((i, tag, value(name)?, caption, &item.mark, value(item.area.as_ref())?))?;
+                let area = value(item.area.as_ref())?;
+                list.append((i, tag, value(name)?, caption, &item.mark, &item.highlight, area))?;
             }
             PyModule::import(py, "_rk_pick")?
                 .getattr("statement")?

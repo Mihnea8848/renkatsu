@@ -66,6 +66,7 @@ mod packages;
 mod pages;
 mod pair_drop;
 mod panels;
+mod parts;
 pub mod pictures;
 mod plate;
 pub mod player;

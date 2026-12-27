@@ -23,7 +23,11 @@ use crate::parser::{self, PResult, Parsed, Parser};
 /// (scene.rs, HotspotMark).
 pub const MARKS: &[&str] = &["talk", "look", "exit", "use", "none"];
 
-pub(crate) const OPTIONS: &[&str] = &["caption", "mark", "area"];
+/// When something to pick is outlined. A hotspot (scene.rs, HotspotHighlight)
+/// and Project Settings have the same.
+pub const HIGHLIGHTS: &[&str] = &["always", "hover", "never"];
+
+pub(crate) const OPTIONS: &[&str] = &["caption", "mark", "highlight", "area"];
 
 pub(crate) fn pick_statement(p: &mut Parser<'_>, l: &mut Lexer<'_>, loc: Loc) -> PResult<Parsed> {
     let label = l.label_name_declare();
@@ -57,6 +61,7 @@ fn item(p: &mut Parser<'_>, l: &mut Lexer<'_>) -> PResult<PickItem> {
         target,
         caption: None,
         mark: None,
+        highlight: None,
         area: None,
         condition: None,
         block: Vec::new(),
@@ -68,16 +73,22 @@ fn item(p: &mut Parser<'_>, l: &mut Lexer<'_>) -> PResult<PickItem> {
         let twice = match *option {
             "caption" => item.caption.is_some(),
             "mark" => item.mark.is_some(),
+            "highlight" => item.highlight.is_some(),
             _ => item.area.is_some(),
         };
         if twice {
             return Err(l.error_before(format!("'{option}' is given twice.")));
         }
-        if *option == "mark" {
-            let Some(mark) = MARKS.iter().find(|m| l.keyword(m)) else {
-                return Err(help::choice(l, MARKS));
+        let words = match *option {
+            "mark" => Some((MARKS, &mut item.mark)),
+            "highlight" => Some((HIGHLIGHTS, &mut item.highlight)),
+            _ => None,
+        };
+        if let Some((words, chosen)) = words {
+            let Some(word) = words.iter().find(|m| l.keyword(m)) else {
+                return Err(help::choice(l, words));
             };
-            item.mark = Some((*mark).to_owned());
+            *chosen = Some((*word).to_owned());
             continue;
         }
         let value = l.simple_expression(false, true, false)?;

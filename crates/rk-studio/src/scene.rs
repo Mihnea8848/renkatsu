@@ -681,6 +681,8 @@ pub enum Content {
         /// A hotspot's mark over its place.
         #[serde(default, skip_serializing_if = "is_default")]
         mark: HotspotMark,
+        #[serde(default, skip_serializing_if = "is_default")]
+        highlight: HotspotHighlight,
         /// A hotspot's colour; none for the project's accent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         color: Option<[f32; 3]>,
@@ -978,6 +980,7 @@ impl Content {
             size,
             caption: String::new(),
             mark: HotspotMark::default(),
+            highlight: HotspotHighlight::default(),
             color: None,
             actor: String::new(),
             to_scene: String::new(),
@@ -1188,6 +1191,36 @@ impl HotspotMark {
             HotspotMark::Look => "Look",
             HotspotMark::Exit => "Exit",
             HotspotMark::Use => "Use",
+        }
+    }
+}
+
+/// When what a hotspot is on is outlined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HotspotHighlight {
+    /// As Project Settings has it.
+    #[default]
+    Project,
+    Always,
+    Hover,
+    Never,
+}
+
+impl HotspotHighlight {
+    pub const ALL: [HotspotHighlight; 4] = [
+        HotspotHighlight::Project,
+        HotspotHighlight::Always,
+        HotspotHighlight::Hover,
+        HotspotHighlight::Never,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            HotspotHighlight::Project => "Default",
+            HotspotHighlight::Always => "Always",
+            HotspotHighlight::Hover => "Hover",
+            HotspotHighlight::Never => "Never",
         }
     }
 }

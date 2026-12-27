@@ -102,7 +102,7 @@ menu:
 
 ```text
 pick [name]:
-"Name" [caption "Text"] [mark talk] [area (x, y, width, height)] [if condition]:
+"Name" [caption "Text"] [mark talk] [highlight always] [area (x, y, width, height)] [if condition]:
 ```
 
 Lets the player click on things in the scene or the picture. Each line names one, and the lines under it run when it is picked.
@@ -110,6 +110,7 @@ Lets the player click on things in the scene or the picture. Each line names one
 - `name`: A label for the pick, to jump back to it.
 - `caption`: What is written beside it. Without it, a hotspot has its own.
 - `mark`: What a click does: talk, look, exit, use or none.
+- `highlight`: When it is outlined: always, hover for only under the pointer, or never. Without it, a hotspot has its own, and Project Settings decides for the rest.
 - `area`: Its place in a 2D picture, in pixels.
 - `if`: It can only be picked when this is true.
 

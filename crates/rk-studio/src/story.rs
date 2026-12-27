@@ -19,7 +19,7 @@ use rk_script::ProjectNames;
 use crate::content;
 use crate::daytimes::{same, Category, Changes, Shows, Sound};
 use crate::project::{Project, STORY};
-use crate::scene::{Content, FlagKind, MapTime, ObjectId, Scene};
+use crate::scene::{Content, FlagKind, HotspotHighlight, MapTime, ObjectId, Scene};
 use crate::state::{Playback, State};
 
 /// A scene's name as `scene` takes it: the file's stem in lower case,
@@ -85,6 +85,7 @@ pub fn hotspots(scene: &Scene) -> BTreeMap<String, rk_script::Hotspot> {
             flag,
             caption,
             mark,
+            highlight,
             color,
             ..
         } if *flag == FlagKind::Hotspot => Some((
@@ -93,6 +94,7 @@ pub fn hotspots(scene: &Scene) -> BTreeMap<String, rk_script::Hotspot> {
                 caption: caption.clone(),
                 mark: mark.label().to_lowercase(),
                 color: color.map(crate::widgets::color_hex),
+                highlight: (*highlight != HotspotHighlight::Project).then(|| highlight.label().to_lowercase()),
             },
         )),
         _ => None,

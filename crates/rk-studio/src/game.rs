@@ -214,21 +214,36 @@ impl Game {
         sound.voices *= v.of("voice");
     }
 
-    /// The outline of what is pointed at, in the 3D view.
-    fn outline(&self, scene: &Scene, screen: Rect, ppp: f32) -> Option<crate::live::Outline> {
-        let (thing, [r, g, b, a], part) = self.screens.outlined.as_ref()?;
-        let id = match thing {
-            Thing::Tag(tag) => crate::story::actor(scene, tag),
-            Thing::Name(name) => crate::story::pickable(scene, name),
-            Thing::Area(_) => None,
-        }?;
-        let color = Color32::from_rgba_unmultiplied(*r, *g, *b, (f32::from(*a) * part) as u8);
-        let unit = crate::screens::unit(&self.waiting.as_ref()?.ui, screen);
-        Some(crate::live::Outline {
-            objects: vec![id],
-            color: egui::Rgba::from(color).to_rgba_unmultiplied(),
-            width: OUTLINE * unit * ppp,
-        })
+    /// The outlines of what the player can click, in the 3D view. Those
+    /// that look the same are one.
+    fn outlines(&self, scene: &Scene, screen: Rect, ppp: f32) -> Vec<crate::live::Outline> {
+        let Some(waiting) = &self.waiting else {
+            return Vec::new();
+        };
+        let width = OUTLINE * crate::screens::unit(&waiting.ui, screen) * ppp;
+        let mut all: Vec<crate::live::Outline> = Vec::new();
+        for o in &self.screens.outlined {
+            let found = match &o.thing {
+                Thing::Tag(tag) => crate::story::actor(scene, tag),
+                Thing::Name(name) => crate::story::pickable(scene, name),
+                Thing::Area(_) => None,
+            };
+            let Some(id) = found.filter(|id| scene.shown(*id)) else {
+                continue;
+            };
+            let [color, fill] = [o.line, o.fill].map(|c| c.map(|v| f32::from(v) / 255.0));
+            match all.iter_mut().find(|a| a.color == color && a.fill == fill) {
+                Some(same) => same.objects.push(id),
+                None => all.push(crate::live::Outline {
+                    objects: vec![id],
+                    color,
+                    fill,
+                    width,
+                    in_game: true,
+                }),
+            }
+        }
+        all
     }
 
     /// Answers the story, once for each time it waits.
@@ -1468,7 +1483,8 @@ fn picture(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, screen: Rect) {
     let area = ui.interact(full, ui.id().with("game screen"), Sense::CLICK | Sense::DRAG);
     if let Some(live) = st.live.as_mut() {
         live.smooth_edges = st.settings.smooth_edges;
-        live.outline = st.game.as_ref().and_then(|g| g.outline(st.doc.scene(), screen, ppp));
+        let outlines = st.game.as_ref().map(|g| g.outlines(st.doc.scene(), screen, ppp));
+        live.outlines = outlines.unwrap_or_default();
     }
     let paused = st.game.as_ref().is_none_or(Game::paused);
     let dt = if paused {
@@ -1580,17 +1596,17 @@ fn play(ui: &mut Ui, k: &Look, st: &mut State, game: &mut Game, area: &egui::Res
             scene: live.shown(),
             lay: &mut |node, space| screens.piece(ui, k, node, space, unit),
         };
-        game.board.outline = match &outlined {
-            Some((Thing::Tag(tag), [r, g, b, a], part)) => {
-                let opacity = f32::from(*a) / 255.0 * part;
-                Some(crate::pictures::Outline {
-                    tag: tag.clone(),
-                    color: [*r, *g, *b, 255].map(|c| f32::from(c) / 255.0 * opacity),
-                    width: OUTLINE,
-                })
-            }
+        let faded = |[r, g, b, a]: [u8; 4]| [r, g, b, 255].map(|c| f32::from(c) * f32::from(a) / (255.0 * 255.0));
+        let pictured = outlined.iter().filter_map(|o| match &o.thing {
+            Thing::Tag(tag) => Some(crate::pictures::Outline {
+                tag: tag.clone(),
+                color: faded(o.line),
+                fill: faded(o.fill),
+                width: OUTLINE,
+            }),
             _ => None,
-        };
+        });
+        game.board.outlines = pictured.collect();
         let view = game.board.draw(live.gpu(), &look.pictures, frame, size);
         if !game.transitions.active() {
             lay(ui, (game.board.show(live.gpu(), &view), rect));

@@ -1907,7 +1907,12 @@ label gate(open=True):
         let item = |s: &str| own(&format!("pick:\n        {s}"));
         check(&item("ri|"), "rin", "rin|");
         check(&item("\"d|"), "Desk, Door", "\"Desk\"|");
-        check(&item("rin |"), "area, caption, if, mark", "rin area|");
+        check(&item("rin |"), "area, caption, highlight, if", "rin area|");
+        check(
+            &item("rin highlight |"),
+            "always, hover, never",
+            "rin highlight always|",
+        );
         check(
             &item("\"Desk\" caption \"Work\" m|"),
             "mark",

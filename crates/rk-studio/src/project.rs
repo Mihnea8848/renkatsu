@@ -171,6 +171,9 @@ pub struct GameSettings {
     pub accent: String,
     /// How things to pick are marked (`rk_script::gui::MARKS`).
     pub marks: String,
+    /// When things to pick and characters are outlined
+    /// (`rk_script::pick::HIGHLIGHTS`).
+    pub highlights: [String; 2],
     /// How places on a map look (`rk_script::gui::PLACES`).
     pub places: String,
     /// How large they are, in percent.
@@ -197,6 +200,7 @@ impl Default for GameSettings {
             theme: rk_script::gui::THEMES[0].to_owned(),
             accent: rk_script::gui::ACCENT.to_owned(),
             marks: rk_script::gui::MARKS[0].to_owned(),
+            highlights: rk_script::gui::HIGHLIGHTS.map(str::to_owned),
             places: rk_script::gui::PLACES[0].to_owned(),
             place_size: 100,
             hud_clock: true,

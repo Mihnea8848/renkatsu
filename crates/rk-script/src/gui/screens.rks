@@ -1274,7 +1274,9 @@ style hud_name is default:
 screen pick(items):
     for i in items:
         hotspot i:
-            highlight i.color
+            idle_highlight (gui.highlight_color if i.highlight == "always" else None)
+            highlight (gui.highlight_color if i.highlight != "never" else None)
+            highlight_fill (gui.highlight_fill if i.highlight != "never" else None)
             action i.action
             use expression "mark_" + gui.mark_look.split()[-1] pass (i=i, c=Color(i.color))
 

@@ -22,11 +22,12 @@
 //! frame.
 
 use crate::camera::{Focus, Orbit, ViewCamera};
-use crate::gizmo_pass::{GizmoPass, Mesh};
+use crate::gizmo_pass::{GizmoPass, Mesh as GizmoMesh};
 use crate::glide::{Glide, Lit};
 use crate::grid_pass::{Grid, GridPass};
 use crate::jobs::{Handle, Jobs, Show};
 use crate::mods::Games;
+use crate::parts::{Found, Mesh, Space};
 use crate::project::Project;
 use crate::scene::{Content, MapTime, ObjectId, Poses, Scene};
 use crate::state::{Log, Playback};
@@ -2938,7 +2939,9 @@ pub struct Live {
     /// it is instead of going with what it is focused on.
     pub hold_camera: bool,
     /// The characters outlined as selected, set by the viewport each frame.
-    pub outline: Option<Outline>,
+    pub outlines: Vec<Outline>,
+    /// What the outlined hotspots are on.
+    on_flags: Vec<Found>,
     /// The light goes to that of the scene bit by bit.
     glide: Option<Glide>,
     /// The layer the transform gizmo is drawn into.
@@ -2983,13 +2986,18 @@ pub struct Live {
     map: MapState,
 }
 
-/// How the viewport outlines the selected characters.
+/// How the viewport outlines what is selected, and a game what can be
+/// clicked.
 pub struct Outline {
     pub objects: Vec<ObjectId>,
-    /// Linear RGBA.
+    /// Straight RGBA, linear in an editor and as shown in a game.
     pub color: [f32; 4],
+    /// The same, laid over them.
+    pub fill: [f32; 4],
     /// In pixels of the picture.
     pub width: f32,
+    /// The outline of a game: not where something stands in front.
+    pub in_game: bool,
 }
 
 /// Edits by bone name and the FK parts they need, from `Live::baked_edits`.
@@ -3112,7 +3120,8 @@ impl Live {
             cam: ViewCamera::new(Orbit::from_camera(&empty), None),
             first_orbit: Orbit::from_camera(&empty),
             hold_camera: false,
-            outline: None,
+            outlines: Vec::new(),
+            on_flags: Vec::new(),
             glide: None,
             gizmo: GizmoPass::new(&render_state.device),
             grid: GridPass::new(&render_state.device),
@@ -5119,6 +5128,52 @@ impl Live {
         out
     }
 
+    /// The furniture that the hotspots of each outline are on. An editor's
+    /// outline has none.
+    fn under_flags(&mut self, scene: &Scene) -> Vec<Vec<Arc<Vec<[f32; 3]>>>> {
+        self.on_flags.retain(|f| scene.get(f.flag).is_some());
+        let mut all = vec![Vec::new(); self.outlines.len()];
+        if !self.map.shown || !self.outlines.iter().any(|o| o.in_game) {
+            return all;
+        }
+        let Some(obstacles) = self.obstacles() else {
+            return all;
+        };
+        for (o, shapes) in self.outlines.iter().zip(&mut all).filter(|(o, _)| o.in_game) {
+            for id in &o.objects {
+                let Some(Content::Flag { shape, size, .. }) = scene.get(*id).map(|o| &o.content) else {
+                    continue;
+                };
+                let space = Space {
+                    shape: *shape,
+                    size: Vec3::from(*size),
+                    world: scene.world(*id),
+                };
+                let meshes: Vec<Mesh> = obstacles
+                    .pieces
+                    .iter()
+                    .map(|p| Mesh {
+                        positions: &p.positions,
+                        indices: &p.indices,
+                        bounds: p.bounds,
+                        world: p.world,
+                    })
+                    .filter(|m| space.near(m))
+                    .collect();
+                let known = self.on_flags.iter().position(|f| f.flag == *id);
+                if let Some(at) = known.filter(|at| !self.on_flags[*at].still(&space, &meshes)) {
+                    self.on_flags.swap_remove(at);
+                }
+                let at = self.on_flags.iter().position(|f| f.flag == *id).unwrap_or_else(|| {
+                    self.on_flags.push(Found::new(*id, space, &meshes));
+                    self.on_flags.len() - 1
+                });
+                shapes.push(self.on_flags[at].triangles.clone());
+            }
+        }
+        all
+    }
+
     /// The map's objects and the copies of them that the scene objects in
     /// `ids` are drawn as: a piece's first scene object is its object, the
     /// others its copies; a door is the objects its Animator moves.
@@ -5406,7 +5461,7 @@ impl Live {
             pipeline: scene.look.pipeline(),
             ramp: self.actors.first().and_then(|a| a.chara.ramp.clone()),
             effects: Some(effects),
-            camera_depth: self.keep_depth,
+            camera_depth: self.keep_depth || self.outlines.iter().any(|o| o.in_game),
             clock: self.clock,
             alpha_to_coverage: self.smooth_edges,
             ..Default::default()
@@ -5538,7 +5593,6 @@ impl Live {
         }
         let held = self.prepare(scene, background);
         let scene = held.as_ref().unwrap_or(scene);
-        let target = self.target.as_ref().expect("made above");
         let glided = self.glide.as_ref().map(|g| g.at(scene, &self.lit_at_last(scene)));
         let scene = glided.as_ref().map_or(scene, |(scene, _)| scene);
         let mut env = self.environment(scene, background);
@@ -5550,8 +5604,10 @@ impl Live {
             });
             self.renderer.set_map_sun(scene.map_sun());
         }
+        let furniture = self.under_flags(scene);
+        let target = self.target.as_ref().expect("made above");
         let mut draws = Vec::new();
-        let mut outlined = Vec::new();
+        let mut outlined = vec![Vec::new(); self.outlines.len()];
         let look = MapLook {
             shown: self.map.shown,
             ..self.map_look(scene)
@@ -5568,8 +5624,10 @@ impl Live {
         for actor in self.actors.iter().filter(|a| a.warm && scene.shown(a.id)) {
             let from = draws.len();
             draws.extend(actor.chara.scene.pose());
-            if self.outline.as_ref().is_some_and(|o| o.objects.contains(&actor.id)) {
-                outlined.extend(from..draws.len());
+            for (o, theirs) in self.outlines.iter().zip(&mut outlined) {
+                if o.objects.contains(&actor.id) {
+                    theirs.extend(from..draws.len());
+                }
             }
             for (i, draw) in draws.iter().enumerate().skip(from) {
                 let painted = draw.renderer.finish.unwrap_or(actor.chara.finish);
@@ -5610,21 +5668,20 @@ impl Live {
             .into_iter()
             .filter_map(|(finish, draws)| colors(finish).map(|colors| rk_render::effects::OwnColors { draws, colors }))
             .collect();
-        // Selected map pieces and doors are outlined too: the map's objects
-        // and the copies drawn for duplicates.
-        let (map_objects, map_copies) = self
-            .outline
-            .as_ref()
-            .map(|o| self.outlined_map(scene, &o.objects))
-            .unwrap_or_default();
-        let any = !outlined.is_empty() || !map_objects.is_empty() || !map_copies.is_empty();
-        if let Some(o) = self.outline.as_ref().filter(|_| any) {
-            env.highlight = Some(rk_render::highlight::Highlight {
-                draws: outlined,
+        // Map pieces and doors are outlined too, as the map's objects and
+        // the copies drawn for duplicates, and what a game's hotspots are on.
+        for ((o, draws), shapes) in self.outlines.iter().zip(outlined).zip(furniture) {
+            let (map_objects, map_copies) = self.outlined_map(scene, &o.objects);
+            env.highlights.push(rk_render::highlight::Highlight {
+                draws,
                 map_objects,
                 map_copies,
+                shapes,
                 color: o.color,
+                fill: o.fill,
                 width: o.width,
+                shown_only: o.in_game,
+                as_shown: o.in_game,
             });
         }
         self.renderer
@@ -5656,7 +5713,7 @@ impl Live {
 
     /// Draws a transform gizmo into its layer of `size` pixels, as the
     /// viewport's camera sees it, and returns the id egui shows it under.
-    pub fn paint_gizmo(&mut self, size: [u32; 2], view_proj: Mat4, mesh: &Mesh) -> egui::TextureId {
+    pub fn paint_gizmo(&mut self, size: [u32; 2], view_proj: Mat4, mesh: &GizmoMesh) -> egui::TextureId {
         let size = [size[0].max(1), size[1].max(1)];
         let eye = self.cam.orbit.camera().eye;
         self.gizmo.paint(&self.render_state, size, view_proj, eye, mesh)

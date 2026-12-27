@@ -46,8 +46,8 @@ pub struct Board {
     last: Option<wgpu::TextureView>,
     id: Option<egui::TextureId>,
     laid: Option<Laid>,
-    /// An outline around the pictures shown under a tag.
-    pub outline: Option<Outline>,
+    /// Outlines around the pictures shown under tags.
+    pub outlines: Vec<Outline>,
     pub warnings: Vec<String>,
 }
 
@@ -66,6 +66,8 @@ pub struct Outline {
     pub tag: String,
     /// As the screen shows it, times its opacity.
     pub color: [f32; 4],
+    /// What is laid over them, in the same way.
+    pub fill: [f32; 4],
     /// In pixels of the game's own screen.
     pub width: f32,
 }
@@ -101,7 +103,7 @@ impl Board {
             last: None,
             id: None,
             laid: None,
-            outline: None,
+            outlines: Vec::new(),
             warnings: Vec::new(),
         }
     }
@@ -250,7 +252,7 @@ impl Board {
             frame,
         };
         let mut sheet = layout::lay(&pictures.look, extent / unit, &mut making);
-        if let Some(outline) = &self.outline {
+        for outline in &self.outlines {
             outline.put(&mut sheet);
         }
         let target = making.gpu.target(size);
@@ -271,27 +273,31 @@ impl Board {
 
 impl Outline {
     /// Adds copies of the tag's pictures in one colour, moved a little each
-    /// way, under them.
+    /// way, under them, and one over them.
     fn put(&self, sheet: &mut Sheet) {
         // Another kind would be made anew for each copy.
         let own = |p: &Piece| p.tag.as_deref() == Some(&self.tag) && matches!(p.of, Source::File(_));
-        let Some(under) = sheet.pieces.iter().position(own) else {
+        let (Some(under), Some(top)) = (sheet.pieces.iter().position(own), sheet.pieces.iter().rposition(own)) else {
             return;
         };
         const WAYS: usize = 16;
-        let color = Mat4::from_cols(Vec4::ZERO, Vec4::ZERO, Vec4::ZERO, Vec4::from(self.color));
+        let one = |color| Mat4::from_cols(Vec4::ZERO, Vec4::ZERO, Vec4::ZERO, Vec4::from(color));
+        let copy = |piece: &Piece, by: Vec2, color| Piece {
+            corners: piece.corners.iter().map(|(at, uv)| (*at + by, *uv)).collect(),
+            color: one(color),
+            tag: None,
+            ..piece.clone()
+        };
+        let pieces = || sheet.pieces.iter().filter(|p| own(p));
+        let over: Vec<_> = pieces().map(|p| copy(p, Vec2::ZERO, self.fill)).collect();
         let mut copies = Vec::new();
-        for piece in sheet.pieces.iter().filter(|p| own(p)) {
+        for piece in pieces() {
             for way in 0..WAYS {
                 let by = Vec2::from_angle(way as f32 / WAYS as f32 * std::f32::consts::TAU) * self.width;
-                copies.push(Piece {
-                    corners: piece.corners.iter().map(|(at, uv)| (*at + by, *uv)).collect(),
-                    color,
-                    tag: None,
-                    ..piece.clone()
-                });
+                copies.push(copy(piece, by, self.color));
             }
         }
+        sheet.pieces.splice(top + 1..top + 1, over);
         sheet.pieces.splice(under..under, copies);
     }
 }

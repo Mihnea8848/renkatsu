@@ -193,11 +193,15 @@ fn mistakes_are_told() {
     let item = |s: &str| problem(&format!("        {s}\n            \"x\"\n"));
     assert_eq!(
         item("\"Door\" marks exit:"),
-        "3: 'marks' is not one of the choices here: caption, mark, area, if. Did you mean 'mark'?"
+        "3: 'marks' is not one of the choices here: caption, mark, highlight, area, if. Did you mean 'mark'?"
     );
     assert_eq!(
         item("\"Door\" mark leave:"),
         "3: 'leave' is not one of the choices here: talk, look, exit, use, none."
+    );
+    assert_eq!(
+        item("\"Door\" highlight on:"),
+        "3: 'on' is not one of the choices here: always, hover, never."
     );
     assert_eq!(
         item("\"Door\" caption \"A\" caption \"B\":"),
@@ -249,7 +253,7 @@ label start:
             pass
         "fridge":
             pass
-        "Door" mark exit:
+        "Door" mark exit highlight never:
             pass
         "Table":
             pass
@@ -259,12 +263,13 @@ screen pick(items):
         hotspot i:
             highlight "#f00"
             action i.action
-            text "[i.caption]: [i.mark]"
+            text "[i.caption]: [i.mark], [i.highlight]"
 "##;
     let hotspot = |caption: &str, mark: &str| rk_script::Hotspot {
         caption: caption.into(),
         mark: mark.into(),
         color: None,
+        highlight: Some("hover".into()),
     };
     let kitchen = [
         ("Fridge", hotspot("Something cold", "use")),
@@ -288,7 +293,12 @@ screen pick(items):
     );
     assert_eq!(
         ui.texts(),
-        ["Hana K.: talk", "Something cold: use", "Hall: exit", "Table: look"]
+        [
+            "Hana K.: talk, hover",
+            "Something cold: use, hover",
+            "Hall: exit, never",
+            "Table: look, always"
+        ]
     );
     let name = |n: &str| rk_script::ui::Thing::Name(n.to_owned());
     let things = [
@@ -320,6 +330,7 @@ label start:
         caption: "Something cold".into(),
         mark: "use".into(),
         color: Some("#2f9e6b".into()),
+        highlight: Some("hover".into()),
     };
     for look in rk_script::gui::MARKS {
         let options = StoryOptions {
@@ -336,13 +347,21 @@ label start:
         };
         assert_eq!(ui.texts(), ["Hana", "Something cold", "Door"], "{look}");
         let nodes = ui.screens.iter().flat_map(|s| &s.children);
-        let colors: Vec<_> = nodes.filter_map(|n| n.over.as_ref()?.highlight).collect();
-        let expected = [
-            [0xe0, 0x55, 0x9a, 255],
-            [0x2f, 0x9e, 0x6b, 255],
-            [0x11, 0x22, 0x33, 255],
-        ];
-        assert_eq!(colors, expected, "{look}");
+        let overs: Vec<_> = nodes.filter_map(|n| Some((n, n.over.as_ref()?))).collect();
+        let white = Some([255; 4]);
+        for ((node, over), (color, always)) in overs.iter().zip([
+            ("[224,85,154,255]", false),
+            ("[47,158,107,255]", false),
+            ("[17,34,51,255]", true),
+        ]) {
+            assert!(serde_json::to_string(node).unwrap().contains(color), "{look} {color}");
+            assert_eq!(over.idle_highlight, white.filter(|_| always), "{look} {color}");
+            assert_eq!(
+                (over.highlight, over.highlight_fill),
+                (white, Some([255, 255, 255, 0x38]))
+            );
+        }
+        assert_eq!(overs.len(), 3);
         story.reply(Reply::Stop);
     }
 }

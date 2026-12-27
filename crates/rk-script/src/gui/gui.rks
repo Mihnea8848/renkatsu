@@ -21,6 +21,15 @@ define gui.accent_color = gui.project_accent_color
 ## "slanted tag" or "comic caption".
 define gui.mark_look = gui.project_mark_look
 
+## When they are outlined: "always", "hover" for only under the pointer, or
+## "never". The second is for characters.
+define gui.highlight = gui.project_highlight
+define gui.character_highlight = gui.project_character_highlight
+
+## The colour of the outline, and what is laid over them under the pointer.
+define gui.highlight_color = "#ffffff"
+define gui.highlight_fill = "#ffffff38"
+
 ## How the places on a map look: "banner", "pill", "sticker" or "outline".
 define gui.place_look = gui.project_place_look
 

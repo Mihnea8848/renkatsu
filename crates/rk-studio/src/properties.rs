@@ -13,7 +13,7 @@ use crate::daytime_menu;
 use crate::daytimes::{self, Category};
 use crate::kinds::Kind;
 use crate::scene::MapTime;
-use crate::scene::{Content, Effect, FlagKind, FlagShape, HotspotMark, LightKind, ObjectId, Place};
+use crate::scene::{Content, Effect, FlagKind, FlagShape, HotspotHighlight, HotspotMark, LightKind, ObjectId, Place};
 use crate::scene_keys::Prop;
 use crate::state::{Look, State};
 use crate::widgets::{self, glyph, hair_h, icon_button, label, Marker};
@@ -1085,6 +1085,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                 size,
                 caption,
                 mark,
+                highlight,
                 color,
                 actor,
                 to_scene,
@@ -1153,6 +1154,12 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                                 let names = HotspotMark::ALL.map(|m| m.label());
                                 widgets::segmented(ui, k, rect, id.with("mark"), &mut chosen, &names);
                                 *mark = HotspotMark::ALL[chosen];
+                            });
+                            row(ui, k, "Highlight", None, |ui, rect| {
+                                let mut chosen = HotspotHighlight::ALL.iter().position(|h| h == highlight).unwrap_or(0);
+                                let names = HotspotHighlight::ALL.map(|h| h.label());
+                                widgets::segmented(ui, k, rect, id.with("highlight"), &mut chosen, &names);
+                                *highlight = HotspotHighlight::ALL[chosen];
                             });
                             let accent = widgets::hex_color(&st.project.file.game.accent).unwrap_or([1.0; 3]);
                             own_colour(ui, k, id, "Accent", "Colour", color, accent);

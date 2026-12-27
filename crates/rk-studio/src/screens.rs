@@ -23,7 +23,7 @@ use egui::{
     Align, Color32, CornerRadius, FontFamily, FontId, Galley, Key, Modifiers, Painter, Pos2, Rect, Stroke, StrokeKind,
     TextureHandle, Vec2,
 };
-use rk_script::ui::{Color, Fit, KeyAction, Kind, Length, Node, Scrollbar, Style, Thing};
+use rk_script::ui::{Color, Fit, KeyAction, Kind, Length, Node, Over, Scrollbar, Style, Thing};
 use rk_script::Ui;
 
 use crate::pointing::Spots;
@@ -70,14 +70,41 @@ pub struct Screens {
     pub warnings: Vec<String>,
     /// The shapes of the last frame, for transitions.
     pub painted: Painted,
-    /// What a hotspot outlines, in which colour and how much of it shows.
-    pub outlined: Option<(Thing, Color, f32)>,
+    /// What the hotspots outline.
+    pub outlined: Vec<Outlined>,
     /// What the hotspots of the next `show` lie over.
     pub spots: Spots,
     /// The places on a map, the topmost last.
     pub pins: Vec<Pin>,
     /// The place the developer moves, and how far, in the game's pixels.
     pub carried: Option<(String, Vec2)>,
+}
+
+/// What a hotspot is on, with the colours of its outline and of what is laid
+/// over it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outlined {
+    pub thing: Thing,
+    pub line: Color,
+    pub fill: Color,
+}
+
+impl Outlined {
+    /// `t` tells how far it is from its idle look to that under the pointer.
+    fn at(over: &Over, t: f32) -> Option<Outlined> {
+        let clear = |other: Option<Color>| other.map_or([255, 255, 255, 0], |[r, g, b, _]| [r, g, b, 0]);
+        let mix = |from: Option<Color>, to: Option<Color>| {
+            let (from, to) = (from.unwrap_or(clear(to)), to.unwrap_or(clear(from)));
+            std::array::from_fn(|i| egui::lerp(f32::from(from[i])..=f32::from(to[i]), t).round() as u8)
+        };
+        let line: Color = mix(over.idle_highlight, over.highlight);
+        let fill: Color = mix(None, over.highlight_fill);
+        (line[3] > 0 || fill[3] > 0).then(|| Outlined {
+            thing: over.thing.clone(),
+            line,
+            fill,
+        })
+    }
 }
 
 /// A place on a map, as it was drawn.
@@ -490,7 +517,7 @@ impl Screens {
         let ctx = ui.ctx().clone();
         let unit = unit(shown, rect);
         let space = rect.size() / unit;
-        self.outlined = None;
+        self.outlined.clear();
 
         // The game menu hides the game, but its line stays as it is.
         let dt = ctx.input(|i| i.stable_dt).min(0.1) as f64;
@@ -1273,7 +1300,7 @@ impl<'a> Layout<'a, '_> {
         let t = self.ctx.animate_bool_with_time(id, on, FADE);
         let zoom = |style: Option<&Style>| style.and_then(|s| s.zoom).unwrap_or(1.0);
         let zoom = egui::lerp(zoom(Some(&node.style))..=zoom(node.hover.as_deref()), t);
-        self.zoomed(zoom, |s| s.changing(node, space, place, (on, t)))
+        self.zoomed(zoom, |s| s.changing(node, space, place, t))
     }
 
     /// Lays something out larger or smaller, about its middle. It takes the
@@ -1308,15 +1335,11 @@ impl<'a> Layout<'a, '_> {
         }
     }
 
-    /// A button on its way to how it looks under the pointer, `on` if it
-    /// is there now. At a `t` of 1 it is done.
-    fn changing(&mut self, node: &'a Node, space: Vec2, place: Place, (on, t): (bool, f32)) -> Laid<'a> {
-        if let Some((over, color)) = node.over.as_ref().and_then(|o| Some((o, o.highlight?))) {
-            // The one that comes, while another one goes.
-            if t > 0.0 && (on || self.kept.outlined.is_none()) {
-                self.kept.outlined = Some((over.thing.clone(), color, t));
-            }
-        }
+    /// A button on its way to how it looks under the pointer. At
+    /// a `t` of 1 it is done.
+    fn changing(&mut self, node: &'a Node, space: Vec2, place: Place, t: f32) -> Laid<'a> {
+        let outlined = node.over.as_ref().and_then(|over| Outlined::at(over, t));
+        self.kept.outlined.extend(outlined);
         let (next, lasting) = (self.next, self.lasting);
         if t >= 1.0 {
             self.hover = true;
@@ -2732,6 +2755,8 @@ mod tests {
                 over: Some(rk_script::ui::Over {
                     thing: thing(name),
                     highlight: Some([255, 0, 0, 255]),
+                    idle_highlight: (name == "Desk").then_some([0, 0, 255, 255]),
+                    highlight_fill: Some([255, 255, 255, 100]),
                 }),
                 children: vec![mark],
                 ..block(0, 0, Some(action))
@@ -2746,7 +2771,9 @@ mod tests {
         game.spots = Spots::of(found.to_vec(), None);
         // In its box, but not on it.
         assert_eq!(game.click(450.0, 600.0), Some(Answer::GoOn));
-        assert_eq!(game.screens.outlined, None);
+        let outlined = |thing: Thing, line, fill| Outlined { thing, line, fill };
+        let idle = outlined(thing("Desk"), [0, 0, 255, 255], [255, 255, 255, 0]);
+        assert_eq!(game.screens.outlined, std::slice::from_ref(&idle));
         // On its mark, over its top. That of the desk stays on the screen.
         assert_eq!(game.click(500.0, 260.0), Some(Answer::Act(1, None)));
         assert_eq!(game.click(1050.0, 30.0), Some(Answer::Act(2, None)));
@@ -2757,7 +2784,8 @@ mod tests {
         for _ in 0..60 {
             game.frame(vec![]);
         }
-        assert_eq!(game.screens.outlined, Some((thing("Door"), [255, 0, 0, 255], 1.0)));
+        let door = outlined(thing("Door"), [255, 0, 0, 255], [255, 255, 255, 100]);
+        assert_eq!(game.screens.outlined, [door, idle]);
     }
 
     #[test]

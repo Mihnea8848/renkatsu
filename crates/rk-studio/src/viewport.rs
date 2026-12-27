@@ -45,11 +45,13 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, header: Option<Rect>) {
     if let Some(live) = st.live.as_mut() {
         live.smooth_edges = st.settings.smooth_edges;
         // The selected characters get an outline in the selection colour.
-        live.outline = (!selected.is_empty()).then(|| crate::live::Outline {
+        live.outlines = vec![crate::live::Outline {
             objects: selected,
             color: egui::Rgba::from(k.t.select_bright).to_array(),
+            fill: [0.0; 4],
             width: 2.0 * ppp,
-        });
+            in_game: false,
+        }];
     }
     let full = ui.available_rect_before_wrap();
     ui.painter().rect_filled(full, 0.0, st.backdrop);

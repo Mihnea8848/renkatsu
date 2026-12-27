@@ -110,6 +110,12 @@ pub struct Over {
     /// The colour of its outline under the pointer.
     #[serde(default)]
     pub highlight: Option<Color>,
+    /// That of its outline before.
+    #[serde(default)]
+    pub idle_highlight: Option<Color>,
+    /// What is laid over it under the pointer.
+    #[serde(default)]
+    pub highlight_fill: Option<Color>,
 }
 
 /// Something the player can point at.

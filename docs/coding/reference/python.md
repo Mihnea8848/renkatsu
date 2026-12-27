@@ -692,7 +692,7 @@ $ chosen = renkatsu.pick("Fridge", renkatsu.target("Hall door", mark="exit"))
 ### `renkatsu.target`
 
 ```text
-renkatsu.target(what, caption, mark, area)
+renkatsu.target(what, caption, mark, area, highlight)
 ```
 
 Something for renkatsu.pick, with the options of a line of the pick statement.
@@ -700,6 +700,7 @@ Something for renkatsu.pick, with the options of a line of the pick statement.
 - `what`: The name of a thing in the scene, or an actor.
 - `caption`: What is written beside it.
 - `mark`: "talk", "look", "exit", "use" or "none".
+- `highlight`: "always", "hover" or "never".
 - `area`: Its place in a 2D picture: (x, y, width, height).
 
 ### `renkatsu.portrait`

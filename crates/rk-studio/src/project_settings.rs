@@ -149,6 +149,18 @@ fn about(name: &str) -> Option<Hint> {
             "The look of what marks a place or a character the player can pick.",
         )
         .fact("Default", capital(&d.marks)),
+        "Highlight objects" => hint(
+            icon::SELECTION,
+            "When things the player can pick are outlined in white: always, only under the pointer, or never. A hotspot can have its own choice in Properties.",
+        )
+        .fact("Default", capital(&d.highlights[0]))
+        .fact("Script", "highlight always"),
+        "Highlight characters" => hint(
+            icon::USER,
+            "When characters the player can pick are outlined in white: always, only under the pointer, or never.",
+        )
+        .fact("Default", capital(&d.highlights[1]))
+        .fact("Script", "highlight never"),
         "Places" => hint(
             icon::MAP_PIN,
             "The look of the places on the game's map.",
@@ -345,6 +357,14 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
             ruled(ui, k, "Marks", None, |ui, rect| {
                 named_field(ui, k, rect, id.with("marks"), &mut game.marks, rk_script::gui::MARKS);
             });
+            for (name, chosen) in ["Highlight objects", "Highlight characters"]
+                .iter()
+                .zip(&mut game.highlights)
+            {
+                ruled(ui, k, name, None, |ui, rect| {
+                    named_field(ui, k, rect, id.with(name), chosen, rk_script::pick::HIGHLIGHTS);
+                });
+            }
             sub(ui, k, "Map");
             ruled(ui, k, "Places", None, |ui, rect| {
                 named_field(ui, k, rect, id.with("places"), &mut game.places, rk_script::gui::PLACES);

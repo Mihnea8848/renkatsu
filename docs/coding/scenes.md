@@ -118,8 +118,27 @@ is
 - for a hotspot, its own, where Properties gives it one,
 - for anything else, the project's accent.
 
-Text and icons turn white or black by what shows better on that colour. A
-screen named `pick` takes the place of the built-in one.
+Text and icons turn white or black by what shows better on that colour.
+
+What can be clicked is outlined in white, and lighter under the pointer.
+Furniture is found by itself: a hotspot's box outlines what is mostly in it,
+so a box a little larger than a shelf outlines the shelf with its books. A box
+on a part of something, such as a door that is one with its wall, outlines
+that part. Highlight tells when the outline shows: always, only under the
+pointer, or never. Things start with always and characters with hover, which
+Project Settings, User Interface changes for the whole game, Properties for
+one hotspot and the script for one line:
+
+```renpy
+label corridor:
+    pick:
+        "Notice board" highlight never:
+            "The trip is on Friday."
+        "Window" highlight always:
+            "It rains."
+```
+
+The colours are `gui.highlight_color` and `gui.highlight_fill`. A screen named `pick` takes the place of the built-in one.
 
 ## The clock
 

@@ -4,7 +4,7 @@
 //! What fits in the lines of a `pick`.
 
 use super::{find, Collect, Kind, Offered};
-use crate::pick::{MARKS, OPTIONS};
+use crate::pick::{HIGHLIGHTS, MARKS, OPTIONS};
 use crate::topic::first_word;
 
 /// Whether a line under these ones is something to pick.
@@ -28,6 +28,7 @@ impl Collect<'_> {
                 self.pick_names(None);
             }
             Some(&"mark") => self.words(MARKS, entry),
+            Some(&"highlight") => self.words(HIGHLIGHTS, entry),
             Some(&("caption" | "area")) => return false,
             _ if words.contains(&"if") => {
                 self.code(source, at, false);

@@ -131,6 +131,8 @@ pub struct PickItem {
     pub caption: Option<PyExpr>,
     /// One of [`crate::renkatsu::MARKS`].
     pub mark: Option<String>,
+    /// One of [`crate::pick::HIGHLIGHTS`].
+    pub highlight: Option<String>,
     /// Its place in a 2D picture: `(x, y, width, height)`.
     pub area: Option<PyExpr>,
     pub condition: Option<PyExpr>,

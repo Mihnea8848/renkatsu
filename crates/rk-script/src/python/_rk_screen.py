@@ -868,12 +868,13 @@ class Builder(object):
         return node
 
     def make_hotspot(self, name, args, words, block, scope):
-        highlight = words.pop("highlight", None)
+        colors = {word: words.pop(word, None) for word in ("highlight", "idle_highlight", "highlight_fill")}
         if not hasattr(args[0], "thing"):
             words["area"] = tuple(args[0])
             return self.make_button(name, args, words, block, scope)
         node = self.make_button(name, args, words, block, scope)
-        node["over"] = {"thing": args[0].thing(), "highlight": None if highlight is None else _color(highlight)}
+        node["over"] = {"thing": args[0].thing()}
+        node["over"].update((word, _color(color)) for word, color in colors.items() if color is not None)
         return node
 
     def make_imagemap(self, name, args, words, block, scope):

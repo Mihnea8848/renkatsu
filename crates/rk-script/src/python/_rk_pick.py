@@ -12,6 +12,7 @@ import _rk_screen
 import _rk_subst
 
 MARKS = ("talk", "look", "exit", "use", "none")
+HIGHLIGHTS = ("always", "hover", "never")
 
 
 class Target(object):
@@ -19,17 +20,20 @@ class Target(object):
     `action`.
 
     `name` is a thing of the scene, or None for an actor or a picture,
-    which has a `tag`. The screen gets a `caption` and a `mark` for each;
-    until then they are None where the script gives none. `color` is that of
+    which has a `tag`. The screen gets a `caption`, a `mark` and a
+    `highlight` for each; until then they are None where the script gives
+    none. `color` is that of
     the character's name or of the scene's hotspot, else the accent."""
 
-    def __init__(self, name=None, caption=None, mark=None, area=None, tag=None):
+    def __init__(self, name=None, caption=None, mark=None, area=None, tag=None, highlight=None):
         if tag is None and not isinstance(name, str):
             raise TypeError("Something to pick is a name of the scene or an actor, not %r." % (name,))
         if caption is not None and not isinstance(caption, str):
             raise TypeError("A caption is text, not %r." % (caption,))
         if mark is not None and mark not in MARKS:
             raise ValueError("There is no mark %r. It is one of: %s." % (mark, ", ".join(MARKS)))
+        if highlight is not None and highlight not in HIGHLIGHTS:
+            raise ValueError("There is no highlight %r. It is one of: %s." % (highlight, ", ".join(HIGHLIGHTS)))
         if area is not None:
             area = tuple(area)
             if len(area) != 4 or not all(isinstance(n, (int, float)) for n in area):
@@ -38,6 +42,7 @@ class Target(object):
         self.tag = tag
         self.caption = caption
         self.mark = mark
+        self.highlight = highlight
         self.area = area
         self.color = None
         self.action = None
@@ -96,22 +101,24 @@ def _dressed(item):
         caption = _rk_subst.substitute(renpy._filtered(caption), store)[0]
     if item.tag is not None:
         name, color = _speaker(item.tag)
+        highlight = store.gui.character_highlight
         own = "talk" if item.tag in renpy._context().actors else "look"
     else:
-        name, own, color = _hotspots().get(item.name.lower(), ("", "look", None))
+        name, own, color, highlight = _hotspots().get(item.name.lower(), ("", "look", None, None))
     shown = Target(item.name, name or item.name if caption is None else caption, mark or own, item.area, item.tag)
+    shown.highlight = item.highlight or highlight or store.gui.highlight
     shown.color = color or store.gui.accent_color
     return shown
 
 
-def target(what, caption=None, mark=None, area=None):
+def target(what, caption=None, mark=None, area=None, highlight=None):
     """Something for `renkatsu.pick`: a name of the scene or an actor, with
     the options that a line of the statement takes."""
 
     if isinstance(what, Target):
         return what
     tag = getattr(what, "tag", None)
-    return Target(what if tag is None else None, caption, mark, area, tag)
+    return Target(what if tag is None else None, caption, mark, area, tag, highlight)
 
 
 def pick(targets):
@@ -134,8 +141,8 @@ def pick(targets):
 
 
 def statement(items):
-    """`items` are (index, tag, name, caption, mark, area)."""
+    """`items` are (index, tag, name, caption, mark, highlight, area)."""
 
-    targets = [Target(name, caption, mark, area, tag) for _, tag, name, caption, mark, area in items]
+    targets = [Target(name, caption, mark, area, tag, highlight) for _, tag, name, caption, mark, highlight, area in items]
     chosen = pick(targets)
     return None if chosen is None else items[chosen][0]

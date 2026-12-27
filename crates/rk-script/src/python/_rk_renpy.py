@@ -895,7 +895,7 @@ def _set_scripts(scripts):
     _context().scripts = scripts
 
 
-def _setup(root, look, sizes, clock, developer, tall, text_speed, volumes, name, version, fullscreen):
+def _setup(root, look, highlights, sizes, clock, developer, tall, text_speed, volumes, name, version, fullscreen):
     """What the host tells the story before its scripts run."""
 
     context = _context()
@@ -906,6 +906,7 @@ def _setup(root, look, sizes, clock, developer, tall, text_speed, volumes, name,
     gui.project_accent_color = accent or "#f08d00"
     gui.project_mark_look = marks or "round sticker"
     gui.project_place_look = places or "banner"
+    gui.project_highlight, gui.project_character_highlight = highlights
     gui.project_place_zoom, gui.project_hud_zoom = (size / 100 for size in sizes)
     gui.project_hud_clock = clock
     context.store.config.developer = developer

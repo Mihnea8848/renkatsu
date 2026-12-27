@@ -21,6 +21,10 @@ pub const THEMES: &[&str] = &["round dark", "round light", "boxed dark", "boxed 
 /// How `pick` marks what can be clicked, the first being the usual one.
 pub const MARKS: &[&str] = &["round sticker", "speech bubble", "slanted tag", "comic caption"];
 
+/// When what can be clicked is outlined: things of the scene, and
+/// characters. Each is one of [`crate::pick::HIGHLIGHTS`].
+pub const HIGHLIGHTS: [&str; 2] = ["always", "hover"];
+
 /// How the places on a map look, the first being the usual one.
 pub const PLACES: &[&str] = &["banner", "pill", "sticker", "outline"];
 

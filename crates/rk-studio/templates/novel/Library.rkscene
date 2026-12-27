@@ -165,11 +165,11 @@ visible = true
 kind = "flag"
 flag = "hotspot"
 shape = "box"
-size = [0.8, 0.4, 1.8]
+size = [1.5, 0.74, 3.2]
 focal_length = 35.0
 
 [objects.transform]
-position = [2.9, 0.95, 0.9]
+position = [2.9, 0.43, 0.6]
 rotation = [0.0, 0.0, 0.0]
 scale = [1.0, 1.0, 1.0]
 
@@ -180,11 +180,11 @@ visible = true
 kind = "flag"
 flag = "hotspot"
 shape = "box"
-size = [2.2, 1.8, 0.5]
+size = [2.4, 2.1, 0.4]
 focal_length = 35.0
 
 [objects.transform]
-position = [-1.5, 1.2, -0.65]
+position = [-2.13, 1.1, -0.69]
 rotation = [0.0, 0.0, 0.0]
 scale = [1.0, 1.0, 1.0]
 
@@ -195,10 +195,10 @@ visible = true
 kind = "flag"
 flag = "hotspot"
 shape = "box"
-size = [0.4, 2.1, 1.8]
+size = [0.3, 2.2, 2.0]
 focal_length = 35.0
 
 [objects.transform]
-position = [3.9, 1.1, -2.6]
+position = [4.0, 1.15, -3.2]
 rotation = [0.0, 0.0, 0.0]
 scale = [1.0, 1.0, 1.0]
