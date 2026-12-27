@@ -149,6 +149,9 @@ pub struct Assets {
     pub index: Arc<Index>,
     loaded: Mutex<Loaded>,
     by_cab: Mutex<HashMap<String, Arc<AssetFile>>>,
+    /// The shaders' names read so far. A shader is parsed whole to read its
+    /// name, and a map asks for one with every object.
+    shader_names: Mutex<HashMap<(String, i64), Option<String>>>,
     /// What characters made of an object and still use, for the others.
     shared: Mutex<HashMap<(usize, i64), Shared>>,
     /// MaterialEditor shaders looked up so far, by name.
@@ -266,6 +269,7 @@ impl Assets {
             index,
             loaded: Default::default(),
             by_cab: Default::default(),
+            shader_names: Default::default(),
             shared: Default::default(),
             me_shaders: Default::default(),
             me_builtin: Default::default(),
@@ -644,8 +648,14 @@ impl Assets {
     /// Name of the shader a material uses, following the reference.
     pub fn shader_name(&self, from: &Arc<AssetFile>, shader: PPtr) -> Option<String> {
         let obj = self.deref(from, shader)?;
-        let v = obj.file.sf.read_until(&obj.info, "m_ParsedForm").ok()?;
-        rk_unityfs::objects::shader_name(&v)
+        let key = (obj.file.cab.clone(), obj.info.path_id);
+        if let Some(name) = self.shader_names.lock().get(&key) {
+            return name.clone();
+        }
+        let read = obj.file.sf.read_until(&obj.info, "m_ParsedForm").ok();
+        let name = read.and_then(|v| rk_unityfs::objects::shader_name(&v));
+        self.shader_names.lock().insert(key, name.clone());
+        name
     }
 
     /// Bytes of a loose PNG a zipmod ships in place of a bundle texture.

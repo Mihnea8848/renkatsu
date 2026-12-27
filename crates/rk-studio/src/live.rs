@@ -3105,6 +3105,17 @@ impl Live {
         self.map = MapState::default();
     }
 
+    /// Whether everything a scene shows has been built, also what was
+    /// only just added to it.
+    pub fn complete(&self, scene: &Scene) -> bool {
+        let there = |o: &crate::scene::Object| match o.content {
+            Content::Character { .. } => self.actors.iter().any(|a| a.id == o.id),
+            Content::Map { .. } => self.map.shown,
+            _ => true,
+        };
+        !self.arriving() && scene.objects().iter().filter(|o| scene.shown(o.id)).all(there)
+    }
+
     /// Whether any character is built.
     pub fn has_characters(&self) -> bool {
         !self.actors.is_empty()
@@ -4883,7 +4894,12 @@ impl Live {
     /// first seen from, and makes it the view to go back to. A character
     /// built after leaves it there.
     pub fn studio_camera(&mut self) {
-        self.cam.rehome(Orbit::from_camera(&Self::studio_view()), None);
+        self.view_from(&Self::studio_view());
+    }
+
+    /// Makes a camera's view the one a scene starts with.
+    pub fn view_from(&mut self, camera: &Camera) {
+        self.cam.rehome(Orbit::from_camera(camera), None);
         self.framed = true;
     }
 
@@ -5653,14 +5669,13 @@ impl Live {
 
     /// A small picture of the scene as the viewport's camera will see it
     /// once it is at rest, as RGBA bytes of `size` pixels, for the project
-    /// selector. `None` when the scene shows no character: a picture of
-    /// nothing says nothing.
-    pub fn snapshot(&mut self, scene: &Scene, size: [u32; 2], background: [f64; 4]) -> Result<Option<Vec<u8>>> {
-        if !self.actors.iter().any(|a| scene.shown(a.id)) {
-            return Ok(None);
-        }
+    /// selector. A scene with nothing to see shows its ground.
+    pub fn snapshot(&mut self, scene: &Scene, size: [u32; 2], background: [f64; 4]) -> Result<Vec<u8>> {
         let camera = self.cam.destination().camera();
-        self.shot(scene, &camera, size, background).map(Some)
+        if !self.map.shown && !self.actors.iter().any(|a| scene.shown(a.id)) {
+            return Ok(crate::grid_pass::ground_picture(&camera, size, background));
+        }
+        self.shot(scene, &camera, size, background)
     }
 
     /// A picture of the scene as the viewport shows it now, as RGBA bytes

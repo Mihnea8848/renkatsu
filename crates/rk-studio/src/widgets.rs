@@ -204,6 +204,23 @@ pub fn eased_jump(ctx: &egui::Context, id: Id, value: f32) {
     ctx.data_mut(|d| d.insert_temp(id.with("eased"), (value, value, now)));
 }
 
+/// How far something has come in, from 0 to 1 over `seconds`. It starts
+/// over when it was not there the frame before.
+pub fn arrival(ctx: &egui::Context, id: Id, seconds: f32) -> f32 {
+    let (now, frame) = (ctx.input(|i| i.time), ctx.cumulative_frame_nr());
+    let known = ctx.data(|d| d.get_temp::<(f64, u64)>(id));
+    let since = known
+        .filter(|(_, last)| last + 1 >= frame)
+        .map_or(now, |(since, _)| since);
+    ctx.data_mut(|d| d.insert_temp(id, (since, frame)));
+    let time = crate::selector::secs(ctx, seconds);
+    let come = if time > 0.0 { (now - since) as f32 / time } else { 1.0 };
+    if come < 1.0 {
+        ctx.request_repaint();
+    }
+    come.min(1.0)
+}
+
 /// `eased` for a switch: 0 off, 1 on, in between while it changes.
 pub fn eased_on(ctx: &egui::Context, id: Id, on: bool, seconds: f32) -> f32 {
     eased(ctx, id, if on { 1.0 } else { 0.0 }, seconds)
@@ -319,16 +336,22 @@ pub fn bar_divider(ui: &mut Ui, k: &Look) {
 pub fn search(ui: &mut Ui, k: &Look, text: &mut String, hint: &str, width: f32) -> Response {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, k.field()), Sense::hover());
     field_box(ui.painter(), k, rect, false, false);
+    search_text(ui, k, rect, k.radius(), text, hint)
+}
+
+/// What a search field holds, in its box `rect`, which lights up in use.
+pub fn search_text(ui: &mut Ui, k: &Look, rect: Rect, round: f32, text: &mut String, hint: &str) -> Response {
+    let pad = (rect.height() - 24.0).max(0.0) / 2.0;
     glyph(
         ui.painter(),
         k,
-        Pos2::new(rect.left() + 13.0, rect.center().y),
+        Pos2::new(rect.left() + 13.0 + pad, rect.center().y),
         icon::MAGNIFYING_GLASS,
-        13.0,
+        13.0 + pad / 2.0,
         k.t.text_dim,
     );
     let inner = Rect::from_min_max(
-        Pos2::new(rect.left() + 24.0, rect.top()),
+        Pos2::new(rect.left() + 24.0 + 2.0 * pad, rect.top()),
         Pos2::new(rect.right() - 6.0, rect.bottom()),
     );
     let mut child = ui.new_child(
@@ -346,7 +369,7 @@ pub fn search(ui: &mut Ui, k: &Look, text: &mut String, hint: &str, width: f32) 
     if resp.has_focus() || resp.hovered() {
         let color = if resp.has_focus() { k.t.select } else { k.t.hover };
         ui.painter()
-            .rect_stroke(rect, k.radius(), Stroke::new(1.0, color), StrokeKind::Inside);
+            .rect_stroke(rect, round, Stroke::new(1.0, color), StrokeKind::Inside);
     }
     resp
 }

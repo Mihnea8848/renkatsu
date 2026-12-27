@@ -565,6 +565,24 @@ pub struct Sequence {
     pub markers: Vec<Marker>,
 }
 
+/// Seconds the sequence beside a scene file lasts, without reading its
+/// tracks, which can be long.
+pub fn length_of(scene: &std::path::Path) -> Option<f32> {
+    use std::io::BufRead;
+    let file = std::fs::File::open(scene.with_extension(EXTENSION)).ok()?;
+    std::io::BufReader::new(file)
+        .lines()
+        .map_while(Result::ok)
+        .take_while(|line| !line.starts_with('['))
+        .find_map(|line| {
+            line.strip_prefix("length")?
+                .trim_start_matches([' ', '='])
+                .trim()
+                .parse()
+                .ok()
+        })
+}
+
 /// A sequence as its file holds it: the tracks of the scene's objects,
 /// and its sound rows apart from them.
 #[derive(Serialize, Deserialize)]
