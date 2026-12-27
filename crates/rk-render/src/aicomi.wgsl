@@ -213,7 +213,7 @@ fn ac_light_object() -> vec3<f32> {
 
 // unity_SHAr to unity_SHC.
 fn ac_sh(k: i32) -> vec4<f32> {
-    return g.sh[k] * g.lamp_info.y;
+    return g.aicomi_sh[k] * g.lamp_info.y;
 }
 
 // UnityPerDraw read with a computed index: the additional lights' indices,

@@ -204,6 +204,8 @@ struct Globals {
     fog_own: [f32; 4],
     /// `unity_MatrixV`: the world in the camera's space, which looks down -z.
     view: [f32; 16],
+    /// `sh` for AiComi's shaders.
+    aicomi_sh: [[f32; 4]; 7],
 }
 
 /// Unity's view matrix of a camera in its left-handed world.
@@ -1656,6 +1658,12 @@ impl Renderer {
         let (near, far) = camera.clip_planes();
         let far = self.shown_map().map_or(far, |m| far.max(m.far(camera)));
         let view_proj = camera.view_proj_within(aspect, near, far);
+        // AiComi's own shaders need an ambient light in every pipeline.
+        let aicomi_sh = if env.ambient_probe == [[0.0; 4]; 7] {
+            aicomi::MAKER_AMBIENT
+        } else {
+            env.ambient_probe
+        };
         let base = Globals {
             view_proj: view_proj.to_cols_array(),
             light_dir: [light.x, light.y, light.z, 0.0],
@@ -1668,8 +1676,8 @@ impl Renderer {
             shadow: [0.0; 4],
             // The scene has one ambient light for all; ARP has AiComi's where
             // there is none, as in CharaStudio's scenes.
-            sh: if env.pipeline == Pipeline::Arp && env.ambient_probe == [[0.0; 4]; 7] {
-                aicomi::MAKER_AMBIENT
+            sh: if env.pipeline == Pipeline::Arp {
+                aicomi_sh
             } else {
                 env.ambient_probe
             },
@@ -1681,6 +1689,7 @@ impl Renderer {
             fog_color: [0.0; 4],
             fog_own: [0.0; 4],
             view: unity_view(camera).to_cols_array(),
+            aicomi_sh,
         };
         let ramp = match &env.ramp {
             Some(image) => self.texture(image, false),
@@ -3951,8 +3960,8 @@ mod tests {
 
     #[test]
     fn uniform_layouts_match_the_shader() {
-        // WGSL: mat4x4, forty-four vec4 and the view mat4x4 for globals.
-        assert_eq!(std::mem::size_of::<Globals>(), 832);
+        // WGSL: mat4x4, forty-four vec4, the view mat4x4 and seven vec4 for globals.
+        assert_eq!(std::mem::size_of::<Globals>(), 944);
         // WGSL: five mat4x4 and five vec4 for the shadow mask.
         assert_eq!(std::mem::size_of::<ShadowUniform>(), 400);
         assert_eq!(std::mem::size_of::<Vertex>(), 88);
