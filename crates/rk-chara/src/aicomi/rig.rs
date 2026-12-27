@@ -652,8 +652,12 @@ impl Driven {
                 }
                 helpers.script.correct(scene);
             }
-            Driven::Koikatsu(helpers) if foreign => helpers.drive(scene),
-            Driven::Koikatsu(helpers) => helpers.script.correct(scene, moved),
+            Driven::Koikatsu(helpers) => {
+                if foreign {
+                    helpers.drive(scene);
+                }
+                helpers.script.correct(scene, moved);
+            }
         }
     }
 }
@@ -1081,5 +1085,76 @@ mod tests {
             assert!(arm.normalize().y < -0.8, "{side}: {arm}");
             assert!(at(&format!("cf_j_foot_{side}")).y < 0.08);
         }
+    }
+
+    /// Pairs across the games: whichever game a clip is from, a limb bent on
+    /// top of it is shaped by the character's own game.
+    #[test]
+    fn a_bent_limb_keeps_to_its_own_game_under_any_clip() {
+        let (Ok(install), Ok(game)) = (crate::aicomi::shared(), rk_vfs::Game::open_user(&[])) else {
+            eprintln!("skipped: needs both games");
+            return;
+        };
+        let dir = std::path::PathBuf::from(std::env::var_os("RENKATSU_GAME_DIR").unwrap_or_default());
+        let Ok(card) = rk_card::Card::load(dir.join("UserData/chara/female/Simple.png")) else {
+            eprintln!("skipped: no card");
+            return;
+        };
+        let female = install.card("ill_Default_Female").unwrap();
+        let charas = [
+            crate::build(&game, &card, &Default::default()).unwrap(),
+            crate::aicomi::build(&install, &female, &Default::default()).unwrap(),
+        ];
+        let clips = [
+            (&game, "custom/custompose.unity3d", "custom_pose", "Stand_D_00"),
+            (
+                &install.game,
+                "custom/animation/f/000.unity3d",
+                "custom_pose_f",
+                "f_pose_00_01",
+            ),
+        ];
+        let on = [crate::clothes_state::ON; crate::clothes_state::KINDS];
+        let limbs = Limbs {
+            arms: [true, false],
+            legs: [true, false],
+            chest: false,
+        };
+        let mut off = 0;
+        for (mut chara, own) in charas.into_iter().zip(["Koikatsu", "AiComi"]) {
+            for (files, bundle, controller, state) in clips {
+                let motion = crate::motion::load(files, bundle, controller, state, None, &chara.parameters).unwrap();
+                let bound = motion.bind(&Skeleton::of_any(&chara.scene, chara.animator));
+                let edits = [
+                    ("cf_j_leg01_L", Vec3::X * 110.0),
+                    ("cf_j_thigh00_L", Vec3::X * -90.0),
+                    ("cf_j_forearm01_L", Vec3::Y * -100.0),
+                ]
+                .map(|(name, by)| {
+                    let rot = Quat::from_scaled_axis(by * std::f32::consts::PI / 180.0);
+                    let edit = crate::pose::BoneEdit {
+                        rot,
+                        ..Default::default()
+                    };
+                    (chara.scene.find(chara.animator, name).unwrap(), edit)
+                });
+                chara.pose_frame(Some((&bound, 0.0)), &edits, None, &on);
+                let shown: Vec<Trs> = chara.scene.nodes.iter().map(|n| n.local).collect();
+                match chara.helpers.clone().unwrap() {
+                    Driven::Aicomi(helpers) => helpers.script.correct(&mut chara.scene),
+                    Driven::Koikatsu(helpers) => helpers.script.correct(&mut chara.scene, limbs),
+                }
+                for (node, shown) in chara.scene.nodes.iter().zip(shown) {
+                    let mm = node.local.pos.distance(shown.pos) * 1000.0;
+                    let degrees = node.local.rot.angle_between(shown.rot).to_degrees();
+                    // Koikatsu's wrist has two turns past a right angle.
+                    if (mm > 0.05 || degrees > 0.1) && !node.name.contains("wrist") {
+                        println!("{own} under {state}, {}: {mm:.2} mm, {degrees:.2} degrees", node.name);
+                        off += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(off, 0);
     }
 }
