@@ -547,8 +547,8 @@ pub struct Renderer {
     /// GPU buffers of the meshes drawn last frame, kept so that a new frame
     /// only uploads the moved vertices.
     meshes: HashMap<(usize, u32), MeshBuffers>,
-    /// Material bind groups of the last frame, by their contents.
-    materials: HashMap<Vec<u8>, MaterialGroup>,
+    /// Material bind groups of the last frame, by their textures.
+    materials: HashMap<MaterialTextures, Vec<MaterialGroup>>,
     /// The frame's render targets, made again only when the size changes.
     targets: Option<Targets>,
     /// The light's shadow map and its side.
@@ -726,10 +726,16 @@ fn skin_base(d: &DrawMesh) -> Vec<[f32; 4]> {
         .collect()
 }
 
+/// The textures of a material, by address, and whether they are kept as
+/// AiComi has them.
+type MaterialTextures = (bool, [usize; material::SLOTS.len() + 2]);
+
 struct MaterialGroup {
     /// Holds the textures so that their addresses, part of the key, are not
     /// reused.
     _textures: Vec<Arc<Image>>,
+    uniform: MaterialUniform,
+    buffer: wgpu::Buffer,
     group: wgpu::BindGroup,
     used: u64,
 }
@@ -1540,32 +1546,40 @@ impl Renderer {
         view
     }
 
-    /// The bind group of a material, kept from an earlier frame when its
-    /// contents are the same.
+    /// The bind group of a material, kept from an earlier frame. One that
+    /// this frame has no use for so far takes the values of a material with
+    /// the same textures: AiComi's change with every move of the character.
     fn material_bind_group(&mut self, desc: &MaterialDesc) -> wgpu::BindGroup {
-        let mut key = bytemuck::bytes_of::<MaterialUniform>(&desc.uniform).to_vec();
-        for t in desc.textures.iter().chain(&desc.behind) {
-            let ptr = t.as_ref().map_or(0, |i| Arc::as_ptr(i) as usize);
-            key.extend_from_slice(&ptr.to_ne_bytes());
+        let textures = desc.textures.iter().chain(&desc.behind);
+        let mut key = (desc.uniform.info[2] >= aicomi::FIRST, [0; material::SLOTS.len() + 2]);
+        for (at, t) in key.1.iter_mut().zip(textures.clone()) {
+            *at = t.as_ref().map_or(0, |i| Arc::as_ptr(i) as usize);
         }
-        if let Some(m) = self.materials.get_mut(&key) {
-            m.used = self.frame;
+        let values = bytemuck::bytes_of(&desc.uniform);
+        let frame = self.frame;
+        let kept = self.materials.entry(key).or_default();
+        let same = kept.iter().position(|m| bytemuck::bytes_of(&m.uniform) == values);
+        if let Some(i) = same.or_else(|| kept.iter().position(|m| m.used != frame)) {
+            let m = &mut kept[i];
+            if same.is_none() {
+                self.queue.write_buffer(&m.buffer, 0, values);
+                m.uniform = desc.uniform;
+            }
+            m.used = frame;
             return m.group.clone();
         }
-        let group = self.make_material_bind_group(desc);
-        let textures = desc.textures.iter().chain(&desc.behind).flatten().cloned().collect();
-        self.materials.insert(
-            key,
-            MaterialGroup {
-                _textures: textures,
-                group: group.clone(),
-                used: self.frame,
-            },
-        );
+        let (buffer, group) = self.make_material_bind_group(desc);
+        self.materials.entry(key).or_default().push(MaterialGroup {
+            _textures: textures.flatten().cloned().collect(),
+            uniform: desc.uniform,
+            buffer,
+            group: group.clone(),
+            used: frame,
+        });
         group
     }
 
-    fn make_material_bind_group(&mut self, desc: &MaterialDesc) -> wgpu::BindGroup {
+    fn make_material_bind_group(&mut self, desc: &MaterialDesc) -> (wgpu::Buffer, wgpu::BindGroup) {
         let as_stored = desc.uniform.info[2] >= aicomi::FIRST;
         let mut view = |t: &Option<Arc<Image>>| match t {
             Some(image) => self.texture(image, as_stored),
@@ -1578,7 +1592,7 @@ impl Renderer {
         let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
             contents: bytemuck::bytes_of::<MaterialUniform>(&desc.uniform),
-            usage: wgpu::BufferUsages::UNIFORM,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let mut entries = vec![wgpu::BindGroupEntry {
             binding: 0,
@@ -1608,11 +1622,12 @@ impl Renderer {
                 resource: wgpu::BindingResource::TextureView(v),
             });
         }
-        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.material_layout,
             entries: &entries,
-        })
+        });
+        (buffer, group)
     }
 
     /// Records the passes that draw posed meshes into `target_view`, an
@@ -2093,7 +2108,10 @@ impl Renderer {
 
         // What the last frame no longer drew is let go.
         self.meshes.retain(|_, m| m.used == frame);
-        self.materials.retain(|_, m| m.used == frame);
+        self.materials.retain(|_, kept| {
+            kept.retain(|m| m.used == frame);
+            !kept.is_empty()
+        });
 
         if self.targets.as_ref().is_none_or(|t| t.size != [width, height]) {
             self.targets = Some(self.make_targets(width, height));
