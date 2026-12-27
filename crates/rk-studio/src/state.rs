@@ -14,8 +14,9 @@ use crate::library::Library;
 use crate::mods::{self, Games};
 use crate::project::{self, Project};
 use crate::scene::{Content, Document, ObjectId, Scene};
-use crate::selector::Selector;
-use crate::theme::{Theme, ICONS, SEMIBOLD};
+use crate::selector::{Arrive, Selector};
+use crate::templates::Stage as Setting;
+use crate::theme::{Theme, FILLED, ICONS, SEMIBOLD};
 use anyhow::{Context, Result};
 use egui::{Color32, FontFamily, FontId, TextureHandle};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -41,6 +42,10 @@ impl Look {
 
     pub fn bold(&self, size: f32) -> FontId {
         FontId::new(size, FontFamily::Name(SEMIBOLD.into()))
+    }
+
+    pub fn filled(&self, size: f32) -> FontId {
+        FontId::new(size, FontFamily::Name(FILLED.into()))
     }
 
     pub fn icons(&self, size: f32) -> FontId {
@@ -227,6 +232,10 @@ pub enum Command {
     /// Save a copy of the project under another name and work on that.
     SaveAs,
     NewProject,
+    /// Unpack a project from one file and open it.
+    ImportProject,
+    /// Write the project to one file.
+    ExportProject,
     /// Open a project: the one named, or one the user picks.
     OpenProject(Option<PathBuf>),
     /// Open another of the project's scenes, named relative to it.
@@ -315,9 +324,17 @@ pub fn default_card(game: Option<&rk_core::Config>, package: Option<PathBuf>) ->
 /// A project on its way in: the selector's window shows what loads, and
 /// the editor appears when all of it is there.
 pub struct Opening {
+    /// The project's picture; the mascot stands in for a missing one.
+    pub picture: Option<egui::TextureHandle>,
+    /// Where the launcher showed the picture, which it grows from.
+    pub from: Option<egui::Rect>,
+    /// The scene of both mascots, for a project without a picture.
+    pub scene: u8,
+    /// Seconds the screen has shown.
+    pub age: f32,
     /// The project's name.
     pub name: String,
-    /// The step, the count and the list, as the splash shows them.
+    /// The step, the count and the list, as the screen shows them.
     pub progress: crate::jobs::Progress,
     started: std::time::Instant,
     /// Seconds the content took to open, once it is open.
@@ -338,6 +355,10 @@ impl Opening {
         // The characters are most of the wait.
         let parts = [progress.child(0.1), progress.child(0.7), progress.child(0.2)];
         Opening {
+            picture: None,
+            from: None,
+            scene: crate::brand::chance(crate::brand::SCENES.into()) as u8,
+            age: 0.0,
             name: name.to_owned(),
             parts,
             textures: 0,
@@ -349,9 +370,18 @@ impl Opening {
         }
     }
 
-    /// A project halfway open, to picture its splash.
-    pub fn sample() -> Opening {
-        let mut opening = Opening::new("DevTest1", None);
+    /// The last project halfway open, to picture the screen.
+    pub fn sample(settings: &crate::settings::Settings, ctx: &egui::Context) -> Opening {
+        let last = crate::selector::entries(&settings.recent_projects).into_iter().next();
+        let name = last.as_ref().map_or("DevTest1", |e| e.name.as_str());
+        let mut opening = Opening::new(name, None);
+        let file = last.as_ref().and_then(|e| e.picture.as_deref());
+        opening.show(file.filter(|_| settings.loading_picture), ctx);
+        // The picture of the Projects page in its smallest window.
+        opening.from = Some(egui::Rect::from_min_max(
+            egui::pos2(498.0, 104.0),
+            egui::pos2(1012.0, 457.0),
+        ));
         opening.pictured = true;
         let item = |name: &str, stage, note: &str| Item {
             name: name.to_owned(),
@@ -360,15 +390,22 @@ impl Opening {
         };
         opening.progress.set_items(vec![
             item("Content", Stage::Done, "0.2 s"),
-            item("Loaded Default female", Stage::Done, "3.4 s"),
+            item("Rooftop café", Stage::Done, "0.9 s"),
+            item("Default female", Stage::Done, "3.4 s"),
             item("Maria Kujou", Stage::Running, ""),
+            item("Honma Yukie", Stage::Waiting, ""),
             item("Viewport", Stage::Waiting, ""),
         ]);
         opening.progress.step("Loading Maria Kujou");
-        opening.progress.set(2, 4);
+        opening.progress.set(3, 6);
         opening.parts[0].set(1, 1);
-        opening.parts[1].set(1, 2);
+        opening.parts[1].set(2, 4);
         opening
+    }
+
+    fn show(&mut self, file: Option<&Path>, ctx: &egui::Context) {
+        let image = file.and_then(crate::library::picture);
+        self.picture = image.map(|image| ctx.load_texture("opening", image, egui::TextureOptions::LINEAR));
     }
 }
 
@@ -386,6 +423,12 @@ pub struct State {
     /// The picture each scene file shows in the Content panel: its map's,
     /// when it has one. The open scene's is not kept, as it can change.
     pub scene_pictures: HashMap<String, Option<PathBuf>>,
+    /// The scene file whose picture is known to show all of it.
+    pictured: PathBuf,
+    /// The scene was still building when its picture was taken.
+    picture_due: bool,
+    /// How many frames in a row the scene has been complete.
+    complete: u8,
     /// When the fly speed last changed, in egui's seconds, for the meter
     /// that shows it and fades away.
     pub speed_shown: Option<f64>,
@@ -428,6 +471,8 @@ pub struct State {
     /// Characters to set on the map's floor once its meshes are there,
     /// where it puts them: the map just came, or they did.
     pub settle: Vec<ObjectId>,
+    /// Where the default character of the project being made will stand.
+    stage: Option<Setting>,
     /// The scene being edited, with the selection and the undo history.
     pub doc: Document,
     /// The scene as it was last saved, to tell unsaved changes by.
@@ -447,7 +492,7 @@ pub struct State {
     pub saves_in: Option<PathBuf>,
     /// The work that runs off the window's thread.
     pub jobs: Jobs,
-    /// The project that is still opening, while its splash shows.
+    /// The project that is still opening, while its screen shows.
     pub opening: Option<Opening>,
     /// The mods folder the content is being opened with, by a job.
     content_pending: Option<PathBuf>,
@@ -467,6 +512,8 @@ pub struct State {
     pub pictures: crate::save_character::Pictures,
     /// The system file dialog that is open.
     pub picker: Option<Picker>,
+    /// The project that is written to the file being picked.
+    exporting: Option<PathBuf>,
     /// Cards waiting to be imported, one after the other.
     pub imports: VecDeque<Import>,
     /// The Maps library, while it is open.
@@ -779,6 +826,7 @@ impl State {
         self.want_content();
         self.track_packages();
         self.advance_opening();
+        self.first_picture();
         self.sync_sound();
         // With no device open the sounds play on unheard, so that lines
         // end and mouths move as they would out loud. A scripted picture
@@ -841,7 +889,7 @@ impl State {
             return;
         }
         self.content_pending = Some(mods.clone());
-        // While a project opens its splash lists the content.
+        // While a project opens its screen lists the content.
         let show = if self.opening.is_some() {
             Show::Quiet
         } else {
@@ -902,12 +950,16 @@ impl State {
         }
     }
 
-    /// Starts the splash of a project that was just adopted.
+    /// Starts the loading screen of a project that was just adopted.
     pub fn begin_opening(&mut self) {
         if self.scripted || self.project.is_none() {
             return;
         }
-        self.opening = Some(Opening::new(&self.project.file.name, self.jobs.wake.clone()));
+        let mut opening = Opening::new(&self.project.file.name, self.jobs.wake.clone());
+        if let (Some(ctx), true) = (&self.jobs.wake, self.settings.loading_picture) {
+            opening.show(self.project.picture().as_deref(), ctx);
+        }
+        self.opening = Some(opening);
     }
 
     /// Moves the opening of a project on: the content, its characters
@@ -965,10 +1017,13 @@ impl State {
                 self.log.error(format!("The viewport could not be drawn: {e:#}"));
             }
             uploads = live.uploads_left();
-            for object in scene.objects().iter().filter(|o| o.kind() == Kind::Character) {
+            // Only the first map of a scene shows.
+            let has_map = |o: &&crate::scene::Object| matches!(&o.content, Content::Map { map, .. } if !map.as_os_str().is_empty());
+            let map = scene.objects().iter().find(has_map).map(|o| o.id);
+            let loads = |o: &&crate::scene::Object| o.kind() == Kind::Character || Some(o.id) == map;
+            for object in scene.objects().iter().filter(loads) {
                 use crate::live::Progress as Built;
-                let built = live.progress(object.id);
-                let (stage, note) = match built.clone() {
+                let (stage, note) = match live.progress(object.id) {
                     Built::Ready(took) => (Stage::Done, format!("{took:.1} s")),
                     Built::Failed => (Stage::Failed, String::new()),
                     Built::Waiting if failed => (Stage::Failed, String::new()),
@@ -982,10 +1037,7 @@ impl State {
                     building = true;
                 }
                 items.push(Item {
-                    name: match built {
-                        Built::Ready(_) => format!("Loaded {}", object.name),
-                        _ => object.name.clone(),
-                    },
+                    name: object.name.clone(),
                     stage,
                     note,
                 });
@@ -995,6 +1047,9 @@ impl State {
             }
         } else {
             opening.drawn = ready || failed;
+        }
+        if ready && importing && !building {
+            step = "Preparing the scene".to_owned();
         }
         let waiting = importing || building || !(ready || failed);
         items.push(Item {
@@ -1097,6 +1152,9 @@ impl State {
             map_scroll: None,
             map_pictures: crate::map_library::Pictures::default(),
             scene_pictures: HashMap::new(),
+            pictured: PathBuf::new(),
+            picture_due: false,
+            complete: 0,
             speed_shown: None,
             lens_shown: None,
             sun_turning: false,
@@ -1116,6 +1174,7 @@ impl State {
             selector: None,
             focus_pending: None,
             settle: Vec::new(),
+            stage: None,
             saved: scene.clone(),
             doc: Document::new(scene),
             games: Games::default(),
@@ -1135,6 +1194,7 @@ impl State {
             modal: None,
             pictures: Default::default(),
             picker: None,
+            exporting: None,
             imports: VecDeque::new(),
             map_library: None,
             game_voices: None,
@@ -1531,6 +1591,8 @@ impl State {
             // The rest need the window, and go through `ask`.
             Command::SaveAs
             | Command::NewProject
+            | Command::ImportProject
+            | Command::ExportProject
             | Command::OpenProject(_)
             | Command::OpenScene(_)
             | Command::NewScene
@@ -1569,12 +1631,16 @@ impl State {
                     name: format!("{} copy", self.project.file.name),
                     folder: folder.unwrap_or_default(),
                     template: 0,
+                    character: false,
+                    map: false,
                     problem: None,
                 }));
             }
             Command::ProjectSelector => self.request(After::Selector, ctx),
             Command::SetIcon => self.pick(Pick::Icon, None, ctx),
             Command::NewProject => self.request(After::New, ctx),
+            Command::ImportProject => self.request(After::Import, ctx),
+            Command::ExportProject => self.request(After::Export, ctx),
             // Open project goes through the project selector, which lists the
             // recent projects and can pick any other.
             Command::OpenProject(None) => self.request(After::Selector, ctx),
@@ -1715,19 +1781,56 @@ impl State {
 
     /// Takes the picture of the scene that the project selector shows for
     /// the project, from the viewport's camera. Without a viewport, as in
-    /// tests, the picture stays as it is.
+    /// tests, the picture stays as it is. A scene that is still building
+    /// gets another once it is complete.
     fn take_picture(&mut self) {
         let Some(live) = self.live.as_mut() else { return };
         if self.project.is_none() {
             return;
         }
+        self.picture_due = !live.complete(self.doc.scene()) || self.importing > 0;
+        self.pictured = match self.picture_due {
+            true => PathBuf::new(),
+            false => self.project.root.join(&self.project.file.scene),
+        };
         let taken = live
             .snapshot(self.doc.scene(), project::THUMBNAIL_SIZE, [0.22, 0.22, 0.23, 1.0])
-            .and_then(|pixels| self.project.set_thumbnail(pixels.as_deref()));
+            .and_then(|pixels| self.project.set_thumbnail(&pixels));
         if let Err(e) = taken {
             self.log
                 .warn(format!("The picture of the scene could not be saved: {e:#}"));
         }
+    }
+
+    /// Gives the saved scene its picture when it has none that shows all
+    /// of it, once everything in it has been there for a few frames.
+    fn first_picture(&mut self) {
+        let scene = self.project.root.join(&self.project.file.scene);
+        if self.project.is_none() || self.project.file.scene.is_empty() || self.pictured == scene {
+            return;
+        }
+        let waits = self.opening.is_some() || self.selector.is_some() || self.game.is_some() || self.importing > 0;
+        if waits || self.live.as_ref().is_none_or(|live| live.arriving()) || self.dirty() {
+            self.complete = 0;
+            return;
+        }
+        self.complete += 1;
+        if self.complete < 10 {
+            return;
+        }
+        self.complete = 0;
+        if self.picture_due || !self.project.has_picture() {
+            self.take_picture();
+        }
+        // What is still not there now has no file and will not come.
+        self.picture_due = false;
+        self.pictured = scene;
+    }
+
+    /// Whether the scene's picture is about to be taken, for which the
+    /// frames have to go on.
+    pub fn awaits_picture(&self) -> bool {
+        self.complete > 0
     }
 
     /// The project is about to be left: when the scene is as it was saved,
@@ -1755,12 +1858,14 @@ impl State {
     /// Goes on with what the unsaved changes held up.
     pub fn proceed(&mut self, after: After, ctx: &egui::Context) {
         match after {
-            After::New => self.modal = Some(Modal::Project(ProjectForm::new())),
-            After::Open(Some(path)) => self.open_or_tell(&path),
+            After::New => self.modal = Some(Modal::Project(self.new_form())),
+            After::Open(Some(path)) => self.open_or_tell(&path, &Arrive::Last),
             After::Open(None) => {
                 let start = self.project.root.parent().map(Path::to_owned).or_else(project::home);
                 self.pick(Pick::Project, start, ctx);
             }
+            After::Import => self.pick(Pick::Archive, project::home(), ctx),
+            After::Export => self.pick_export(self.project.root.clone(), &self.project.file.name.clone(), ctx),
             After::Selector => self.show_selector(),
             After::Quit => {
                 self.leave();
@@ -1883,6 +1988,62 @@ impl State {
         self.begin_opening();
     }
 
+    /// Asks where the project in `root` is written to as one file.
+    pub fn pick_export(&mut self, root: PathBuf, name: &str, ctx: &egui::Context) {
+        let folder = root.parent().unwrap_or(&root);
+        let file = folder.join(format!("{}.{}", project::file_name(name), crate::archive::EXTENSION));
+        if self.picker.is_none() {
+            self.exporting = Some(root);
+            self.pick(Pick::Export, Some(file), ctx);
+        }
+    }
+
+    fn export_project(&mut self, mut file: PathBuf) {
+        let Some(root) = self.exporting.take() else { return };
+        if file.extension().is_none_or(|e| e != crate::archive::EXTENSION) {
+            file.as_mut_os_string().push(format!(".{}", crate::archive::EXTENSION));
+        }
+        let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        self.jobs.spawn(
+            &format!("Exporting {name}"),
+            Show::Notice,
+            move |p| {
+                crate::archive::write(&root, &file, p)?;
+                p.step(&crate::selector::shown_path(&file));
+                Ok(file)
+            },
+            |st: &mut State, result| match result {
+                Ok(file) => st.log.info(format!("Exported the project to {}", file.display())),
+                Err(e) if crate::jobs::was_cancelled(&e) => {}
+                Err(e) => st.log.error(format!("The project could not be exported: {e:#}")),
+            },
+        );
+    }
+
+    /// Unpacks a project from one file into the projects folder and opens
+    /// it there.
+    pub fn import_project(&mut self, file: PathBuf) {
+        let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        self.jobs.spawn(
+            &format!("Importing {name}"),
+            Show::Wait,
+            move |p| {
+                let home = project::home().context("no documents folder is known")?;
+                let root = crate::archive::read(&file, &home, p)?;
+                // An earlier project in the same folder may have been trusted.
+                if let Some(mut list) = crate::player::trust_file().and_then(|f| rk_script::TrustList::load(&f).ok()) {
+                    list.revoke(&root)?;
+                }
+                Ok(root)
+            },
+            |st: &mut State, result| match result {
+                Ok(root) => st.open_or_tell(&root, &Arrive::Last),
+                Err(e) if crate::jobs::was_cancelled(&e) => {}
+                Err(e) => st.log.error(format!("The project could not be imported: {e:#}")),
+            },
+        );
+    }
+
     /// Opens a system file dialog, unless one is open.
     pub fn pick(&mut self, what: Pick, start: Option<PathBuf>, ctx: &egui::Context) {
         if self.picker.is_none() {
@@ -1907,22 +2068,28 @@ impl State {
                 name: None,
                 first: false,
             }),
-            Pick::Project => self.open_or_tell(&path),
+            Pick::Project | Pick::Archive if crate::archive::is_archive(&path) => self.import_project(path),
+            Pick::Project | Pick::Archive => self.open_or_tell(&path, &Arrive::Last),
+            Pick::Export => self.export_project(path),
             Pick::Animation => self.import_animation_file(&path),
             Pick::Map => self.import_map_file(&path),
             Pick::Sound => self.import_sound_file(&path),
             Pick::Package => self.packages.picked = Some(path),
-            Pick::Icon => {
-                let set = match self.selector.as_mut().and_then(|s| s.icon_for.take()) {
-                    Some(root) => project::set_icon_in(&root, Some(&path)),
+            Pick::Icon | Pick::Cover => {
+                let (which, name) = match what {
+                    Pick::Icon => (project::Picture::Icon, "icon"),
+                    _ => (project::Picture::Cover, "cover"),
+                };
+                let set = match self.selector.as_mut().and_then(|s| s.picture_for.take()) {
+                    Some(root) => project::set_picture_in(&root, which, Some(&path)),
                     None if self.project.is_none() => Ok(()),
-                    None => self.project.set_icon(Some(&path)),
+                    None => self.project.set_picture(which, Some(&path)),
                 };
                 match (set, &mut self.selector) {
                     (Ok(()), Some(selector)) => selector.refresh(&self.settings),
-                    (Ok(()), None) => self.log.info(format!("{} is the project's icon now", path.display())),
+                    (Ok(()), None) => self.log.info(format!("{} is the project's {name} now", path.display())),
                     (Err(e), Some(selector)) => selector.problem = Some(format!("{e:#}")),
-                    (Err(e), None) => self.log.error(format!("The icon could not be set: {e:#}")),
+                    (Err(e), None) => self.log.error(format!("The {name} could not be set: {e:#}")),
                 }
             }
             Pick::AicomiFolder => match rk_core::save_aicomi_dir(&path) {
@@ -1957,12 +2124,7 @@ impl State {
                 },
             },
             Pick::Folder => {
-                let form = match (&mut self.modal, &mut self.selector) {
-                    (Some(Modal::Project(form)), _) => Some(form),
-                    (None, Some(selector)) => Some(&mut selector.form),
-                    _ => None,
-                };
-                if let Some(form) = form {
+                if let Some(Modal::Project(form)) = &mut self.modal {
                     form.folder = path;
                     form.problem = None;
                 }
@@ -2019,14 +2181,13 @@ impl State {
         self.packages.browser = None;
         let mut selector = Selector::new(&self.settings);
         selector.eager = self.scripted;
-        selector.set_starter(self.packages.default_card());
         self.selector = Some(selector);
     }
 
     /// Opens a project and, when that fails, says so where the user looks:
     /// in the project selector while it shows, else in the console.
-    pub fn open_or_tell(&mut self, path: &Path) {
-        if let Err(e) = self.open_project(path) {
+    pub fn open_or_tell(&mut self, path: &Path, arrive: &Arrive) {
+        if let Err(e) = self.open_project(path, arrive) {
             let problem = format!("{} could not be opened: {e:#}", path.display());
             match &mut self.selector {
                 Some(selector) => selector.problem = Some(problem),
@@ -2048,8 +2209,14 @@ impl State {
     }
 
     /// Opens the project in a folder.
-    pub fn open_project(&mut self, path: &Path) -> Result<()> {
-        let (project, scene, note) = Project::open(path)?;
+    fn open_project(&mut self, path: &Path, arrive: &Arrive) -> Result<()> {
+        let (mut project, mut scene, note) = Project::open(path)?;
+        match arrive {
+            Arrive::Last => {}
+            Arrive::Scene(file) => scene = project.open_scene(file)?,
+            Arrive::NewScene => scene = project.new_scene("Scene")?,
+            Arrive::Settings => self.project_settings_open = true,
+        }
         self.log.info(format!("Opened {}", project.file.name));
         if let Some(note) = note {
             self.log.warn(note);
@@ -2073,6 +2240,8 @@ impl State {
         project.file.game = template.game_settings(&project.file.game)?;
         let added = project.add_template(&template)?;
         let start = added.scenes.first().cloned();
+        let stage = template.scenes.iter().find(|s| s.default_character);
+        let stage = stage.and_then(|s| s.stage.clone());
         let scene = match &start {
             Some(rel) => {
                 project.file.game.start_scene = rel.clone();
@@ -2081,9 +2250,35 @@ impl State {
             None => Scene::new(),
         };
         self.adopt(project, scene);
+        self.stage = stage;
+        let camera = crate::story::first_camera(self.doc.scene());
+        if let (Some(camera), Some(live)) = (camera, self.live.as_mut()) {
+            live.view_from(&camera);
+        }
         self.start_fresh(start.is_some() && added.character_scene == start);
         self.begin_opening();
         Ok(())
+    }
+
+    /// Makes a project of the sample, the first template, and opens it.
+    pub fn open_sample(&mut self, arrive: Arrive, ctx: &egui::Context) -> Result<()> {
+        let template = crate::templates::list().into_iter().next().context("no template")?;
+        let home = project::home().context("no documents folder is known")?;
+        let root = project::free_folder(&home, &project::file_name(template.sample_name()));
+        let name = root.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        self.new_project(&root, &name, 0)?;
+        match arrive {
+            Arrive::Last | Arrive::Scene(_) => {}
+            Arrive::NewScene => self.ask(Command::NewScene, ctx),
+            Arrive::Settings => self.project_settings_open = true,
+        }
+        Ok(())
+    }
+
+    /// The form of a new project, with what it can start with.
+    pub fn new_form(&self) -> ProjectForm {
+        let maps = rk_core::Config::load().is_ok() || self.packages.find(rk_packages::STARTER_MAPS).is_some();
+        ProjectForm::new(self.default_card().is_some(), maps)
     }
 
     /// Fills the project that was just made: the default character joins
@@ -2185,10 +2380,6 @@ impl State {
     /// A package was installed or removed.
     pub fn packages_changed(&mut self) {
         self.content_changed();
-        let card = self.packages.default_card();
-        if let Some(selector) = &mut self.selector {
-            selector.set_starter(card);
-        }
     }
 
     /// The card new projects start with: the default card of the user's
@@ -2418,9 +2609,124 @@ impl State {
             self.show_folder(project::CHARACTERS);
         }
         if import.first {
-            // What a new project starts with is where its history starts.
-            self.doc.clear_history();
-            self.save();
+            match (self.stage.take(), self.doc.selection().map(|o| o.id)) {
+                (Some(stage), Some(her)) => self.set_stage(stage, her),
+                _ => self.started(),
+            }
+        }
+    }
+
+    /// What a new project starts with is where its history starts.
+    fn started(&mut self) {
+        self.doc.clear_history();
+        self.save();
+    }
+
+    /// Puts the default character of a new project in her place: her pose,
+    /// and the map around her once a job has brought it.
+    fn set_stage(&mut self, stage: Setting, her: ObjectId) {
+        let mods = self.project.mods_dir();
+        let pose = &stage.pose;
+        let pick = crate::animations::Pick {
+            name: pose.name.clone(),
+            group: pose.group.clone(),
+            category: pose.category.clone(),
+            source: "Koikatsu".to_owned(),
+            h: Some(false),
+            from: crate::animations::From::Installed {
+                bundle: pose.bundle.clone(),
+                controller: pose.controller.clone(),
+                state: pose.state.clone(),
+                over: Default::default(),
+            },
+            half: None,
+        };
+        let ties = self.animations.ties(&self.project);
+        let game = self.games.get(&mods).ok();
+        let done = crate::animations::import(&self.project, game, &[pick], project::ANIMATIONS, false, &ties);
+        self.library.refresh(&self.project);
+        self.refresh_content();
+        let clip = done
+            .files
+            .first()
+            .and_then(|f| self.animations.find(f))
+            .map(|item| item.reference());
+        if let Some(object) = self.doc.scene().get(her) {
+            let mut object = object.clone();
+            object.transform.rotation[1] = stage.turn;
+            if let Content::Character { pose_layer, .. } = &mut object.content {
+                *pose_layer = Some(Box::new(stage.layer.clone()));
+            }
+            self.doc.edit(object, false);
+            self.doc.set_animation(her, 0.0, clip, false);
+        }
+
+        let map = self.games.shared(&mods).ok().and_then(|game| {
+            let entry = rk_map::list::read(&game, false)
+                .into_iter()
+                .find(|e| e.bundle == stage.map)?;
+            Some((game, entry))
+        });
+        let Some((game, entry)) = map else {
+            self.started();
+            return;
+        };
+        let project = self.project.clone();
+        let work = move |p: &crate::jobs::Progress| -> Result<String> {
+            let plan = crate::maps::plan(&game, &entry)?;
+            p.set_bytes(0, plan.bytes());
+            crate::maps::import(&game, &project, &plan, &mut |bytes| {
+                p.add(bytes);
+                p.check()
+            })
+        };
+        let root = self.project.root.clone();
+        let done = move |st: &mut State, file: Result<String>| {
+            st.importing = st.importing.saturating_sub(1);
+            if st.project.root != root {
+                return;
+            }
+            match file {
+                Ok(file) => st.set_around(&stage, her, PathBuf::from(file)),
+                Err(e) => st.log.warn(format!("The scene starts without its map: {e:#}")),
+            }
+            st.started();
+        };
+        self.importing += 1;
+        if self.scripted {
+            let file = work(&crate::jobs::Progress::new(None));
+            done(self, file);
+        } else {
+            self.jobs.spawn("Preparing the scene", Show::Quiet, work, done);
+        }
+    }
+
+    /// The map of a stage around the character, and the view of her.
+    fn set_around(&mut self, stage: &Setting, her: ObjectId, map: PathBuf) {
+        self.add_map(map);
+        self.settle.clear();
+        self.focus_pending = None;
+        let map = self
+            .doc
+            .scene()
+            .objects()
+            .iter()
+            .find(|o| o.kind() == Kind::Map)
+            .cloned();
+        if let Some(mut map) = map {
+            if let Content::Map { time, .. } = &mut map.content {
+                *time = stage.time;
+            }
+            self.doc.edit(map, false);
+        }
+        self.doc.move_now(her, stage.at);
+        self.doc.selected = Some(her);
+        if let Some(live) = self.live.as_mut() {
+            live.view_from(&rk_render::Camera {
+                eye: stage.eye.into(),
+                target: stage.target.into(),
+                ..crate::live::Live::studio_view()
+            });
         }
     }
 
@@ -2920,11 +3226,16 @@ impl State {
                 None => Ok(None),
             },
             FileOp::Reveal(rel) => content::reveal(&self.project.root.join(rel)).map(|()| None),
-            FileOp::SetIcon(rel) => self.project.set_icon(Some(&self.project.root.join(&rel))).map(|()| {
-                self.log
-                    .info(format!("{} is the project's icon now", content::leaf(&rel)));
-                None
-            }),
+            FileOp::SetIcon(rel) => {
+                let picture = self.project.root.join(&rel);
+                self.project
+                    .set_picture(project::Picture::Icon, Some(&picture))
+                    .map(|()| {
+                        self.log
+                            .info(format!("{} is the project's icon now", content::leaf(&rel)));
+                        None
+                    })
+            }
             FileOp::CopyIn(rel) => self.copy_in(&rel).map(Some),
         };
         match done {
@@ -3022,9 +3333,14 @@ impl State {
             return;
         }
         let pieces = pieces.to_vec();
+        let clean = !self.dirty();
         // Each kind's folder starts folded: a classroom has 25 desks.
         let folders = self.doc.list_pieces_now(map, &pieces, &doors);
         self.folded.extend(folders);
+        if clean && self.game.is_none() {
+            // The map brought them, not a change of the user's.
+            self.saved = self.doc.scene().clone();
+        }
     }
 
     /// Sets the characters waiting for the map's floor on it, once the
@@ -3598,6 +3914,25 @@ mod tests {
         assert_eq!(at(&st, high).y, 3.0);
         assert_eq!(at(&st, low).y, -3.0);
         assert!(!st.doc.can_undo());
+    }
+
+    #[test]
+    fn a_project_is_exported_under_the_name_that_was_picked() {
+        let dir = std::env::temp_dir().join(format!("rk-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let project = Project::create(&dir.join("Town"), "Town").unwrap();
+        let mut st = State::new(project, Scene::new());
+        st.exporting = Some(dir.join("Town"));
+        st.export_project(dir.join("Town v1.2"));
+        while st.jobs.busy() {
+            for apply in st.jobs.poll(0.0) {
+                apply(&mut st);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(dir.join("Town v1.2.rkprojz").is_file());
+        assert!(st.exporting.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

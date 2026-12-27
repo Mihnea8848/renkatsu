@@ -22,7 +22,7 @@ my-animations/
   abdata/            game style bundles and list files
   cards/female/      character cards
   cards/male/
-  animations/ poses/ maps/ items/ scenes/
+  animations/ poses/ maps/ items/ scenes/ templates/
 ```
 
 The id is how Renkatsu names the package on disk. Use lower case letters,
@@ -62,6 +62,11 @@ newer.
   import them with File, Import from a package.
 - `animations/`: Renkatsu animation files (`.rkanim`), in folders by group
   and category. See Animations below.
+
+- `templates/`: what a project can start with. Each template is a folder with
+  a `template.toml` (`name`, `description`), a `preview.png` if it has one,
+  and the files it copies into the project: `Scenes`, `Characters`, `Maps`,
+  `Mods`, `Story`. Packages with templates need Renkatsu 0.5.0 or newer.
 
 Files outside these folders are refused when the package is built, so
 nothing ends up in it by accident.

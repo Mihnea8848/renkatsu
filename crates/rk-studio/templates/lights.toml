@@ -1,0 +1,7 @@
+# A Renkatsu template: one scene with the key light.
+name = "Only lights"
+description = "The default lighting and effects, without a map or characters."
+icon = "light"
+
+[[scene]]
+name = "Main"
