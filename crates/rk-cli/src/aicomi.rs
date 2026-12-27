@@ -372,17 +372,22 @@ pub fn dressed(
     Ok(chara)
 }
 
-/// Stands a character as the game's maker does.
-pub fn stand(install: &Install, male: bool, chara: &mut rk_chara::Character) -> Result<()> {
+/// The pose of the game's maker.
+pub fn standing(install: &Install, male: bool, chara: &rk_chara::Character) -> Result<rk_chara::motion::Motion> {
     let sex = if male { "m" } else { "f" };
-    let motion = rk_chara::motion::load(
+    rk_chara::motion::load(
         &install.game,
         &format!("custom/animation/{sex}/000.unity3d"),
         &format!("custom_pose_{sex}"),
         if male { "mannequin_pose" } else { "f_pose_00_01" },
         None,
         &chara.parameters,
-    )?;
+    )
+}
+
+/// Stands a character as the game's maker does.
+pub fn stand(install: &Install, male: bool, chara: &mut rk_chara::Character) -> Result<()> {
+    let motion = standing(install, male, chara)?;
     let bound = motion.bind(&rk_chara::motion::Skeleton::of_any(&chara.scene, chara.animator));
     chara.release_strands();
     if let Some(heels) = chara.heels.take() {

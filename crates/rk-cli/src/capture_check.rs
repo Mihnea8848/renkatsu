@@ -33,9 +33,17 @@ fn cases(dir: &Path, only: &[String]) -> Result<Vec<PathBuf>> {
 }
 
 /// The card file a capture names. The game runs under Wine on Linux and
-/// writes `Z:\home\...` with either slash; `Z:` is the root folder.
-fn card_path(written: &str) -> PathBuf {
+/// writes `Z:\home\...` with either slash; `Z:` is the root folder. Any
+/// other drive letter is up to the launcher, so there the card is looked for
+/// in the game folder the capture is in.
+fn card_path(written: &str, capture: &Path) -> PathBuf {
     let slashes = written.replace('\\', "/");
+    let game = capture.ancestors().find(|dir| dir.ends_with("UserData"));
+    if let (Some(user), Some((_, card))) = (game, slashes.split_once("/UserData/")) {
+        if user.join(card).exists() {
+            return user.join(card);
+        }
+    }
     match slashes.strip_prefix("Z:").or_else(|| slashes.strip_prefix("z:")) {
         Some(rest) if rest.starts_with('/') => PathBuf::from(rest),
         _ => PathBuf::from(slashes),
@@ -184,7 +192,7 @@ pub fn check(
         match run(
             &game,
             &mut renderer,
-            &card_path(card),
+            &card_path(card, file),
             file,
             &out,
             &opts,
@@ -239,11 +247,20 @@ mod tests {
     #[test]
     fn card_paths_written_under_wine_are_read() {
         assert_eq!(
-            card_path(r"Z:\home\me\Games\Koikatsu\UserData/chara/female\[a]/b c.png"),
+            card_path(
+                r"Z:\home\me\Games\Koikatsu\UserData/chara/female\[a]/b c.png",
+                Path::new("a.json")
+            ),
             PathBuf::from("/home/me/Games/Koikatsu/UserData/chara/female/[a]/b c.png")
         );
-        assert_eq!(card_path("/home/me/x.png"), PathBuf::from("/home/me/x.png"));
-        assert_eq!(card_path(r"C:\Games\x.png"), PathBuf::from("C:/Games/x.png"));
+        assert_eq!(
+            card_path("/home/me/x.png", Path::new("a.json")),
+            PathBuf::from("/home/me/x.png")
+        );
+        assert_eq!(
+            card_path(r"C:\Games\x.png", Path::new("a.json")),
+            PathBuf::from("C:/Games/x.png")
+        );
     }
 
     #[test]

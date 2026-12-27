@@ -469,11 +469,25 @@ pub fn render(a: Args) -> Result<()> {
         .collect::<Result<Vec<_>>>()?;
     // What plays on after the picture's first pose, and from where.
     let mut playing = None;
-    if let Some(spec) = a.pose {
-        let (pose, motion, bound) = read(spec, &chara)?;
-        if let Some(heels) = &mut chara.heels {
-            heels.animation(Some(&pose.controller), Some(&pose.state));
+    let posed = match a.pose {
+        Some(spec) => {
+            let (pose, motion, bound) = read(spec, &chara)?;
+            if let Some(heels) = &mut chara.heels {
+                heels.animation(Some(&pose.controller), Some(&pose.state));
+            }
+            Some((motion, bound))
         }
+        None if bends.is_empty() => None,
+        None => {
+            anyhow::ensure!(crate::aicomi::is_card(a.card), "--bend needs an animation, from --pose");
+            let install = crate::aicomi::open()?;
+            let male = install.card(&a.card.to_string_lossy())?.sex() == 0;
+            let motion = crate::aicomi::standing(&install, male, &chara)?;
+            let bound = motion.bind(&rk_chara::motion::Skeleton::of_any(&chara.scene, chara.animator));
+            Some((motion, bound))
+        }
+    };
+    if let Some((motion, bound)) = posed {
         let phase = motion.phase(a.time, false);
         // The frame as the game shows it: the animation, then the physics.
         chara.release_strands();
