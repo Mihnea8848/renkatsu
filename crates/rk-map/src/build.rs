@@ -42,6 +42,22 @@ fn linear3(c: [f32; 4]) -> [f32; 3] {
     [to_linear(c[0]), to_linear(c[1]), to_linear(c[2])]
 }
 
+/// The ambient probe Unity makes of a sky, an equator and a ground colour.
+/// Worked out from what the engine (2022.3) reports for such scenes. The
+/// ambient intensity does not count here.
+fn gradient_probe(sky: [f32; 4], equator: [f32; 4], ground: [f32; 4]) -> [f32; 27] {
+    let mut probe = [0.0; 27];
+    let colors = [sky, equator, ground].map(linear3);
+    for (ch, out) in probe.chunks_exact_mut(9).enumerate() {
+        let [sky, equator, ground] = colors.map(|c| c[ch]);
+        out[0] = (sky + 4.0 * equator + ground) / 6.0;
+        out[1] = 6f32.sqrt() / 9.0 * (sky - ground);
+        out[8] = 5.0 / 64.0 * (2.0 * equator - sky - ground);
+        out[6] = out[8] / 3.0;
+    }
+    probe
+}
+
 /// A map's objects and light, for the time of day `time`. With
 /// `compressed`, the game's BC textures are kept as stored, for a GPU that
 /// draws them. `vanish` is the text of the map's table of walls that hide
@@ -332,14 +348,16 @@ fn map_light(
     let sun_dir = -(rotation * Vec3::Z).normalize_or_zero();
     let sun_color = linear3(color).map(|c| c * intensity);
     // The scene's ambient light as Unity's shaders read it. Ambient from
-    // the sky is the probe Unity baked; a gradient or a flat colour is a
-    // constant term.
+    // the sky is the probe Unity baked; a flat colour is a constant term.
     let ambient_sh = match settings {
         Some(s) if s.ambient_mode == unity::AmbientMode::Skybox && s.ambient_probe.len() == 27 => {
             let mut probe = [0.0f32; 27];
             probe.copy_from_slice(&s.ambient_probe);
             let k = s.ambient_intensity;
             rk_render::modshader::sh_constants(&probe.map(|c| c * k))
+        }
+        Some(s) if s.ambient_mode == unity::AmbientMode::Gradient => {
+            rk_render::modshader::sh_constants(&gradient_probe(s.ambient_sky, s.ambient_equator, s.ambient_ground))
         }
         Some(s) => {
             let c = linear3(s.ambient_sky).map(|c| c * s.ambient_intensity);
@@ -1166,6 +1184,121 @@ mod tests {
     /// Every texture that is set loads.
     fn load(p: PPtr) -> Option<Arc<MapImage>> {
         (!p.is_null()).then(|| plain("set", [255; 4], false))
+    }
+
+    /// Three scenes of AiComi: their colours and the probe the running game
+    /// reports. The first has an ambient intensity of 1.3, the others of 1.
+    #[test]
+    fn three_ambient_colours_make_the_engines_probe() {
+        let scenes: [([f32; 4], [f32; 4], [f32; 4], [f32; 27]); 3] = [
+            (
+                [0.2509804, 0.3597386, 0.5019608, 1.0],
+                [0.49, 0.49, 0.49, 1.3],
+                [0.5019608, 0.34718958, 0.2509804, 1.3],
+                [
+                    0.18112287,
+                    -0.04479601,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0037154555,
+                    0.0,
+                    0.011146376,
+                    0.17080028,
+                    0.002058128,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.005328361,
+                    0.0,
+                    0.015985094,
+                    0.18112288,
+                    0.04479601,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0037154555,
+                    0.0,
+                    0.011146376,
+                ],
+            ),
+            (
+                [0.8773585, 0.7912333, 0.7325116, 1.0],
+                [0.41509432, 0.39281178, 0.37397647, 1.0],
+                [0.3207547, 0.25895473, 0.23148806, 1.0],
+                [
+                    0.23367736,
+                    0.17946878,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    -0.014059935,
+                    0.0,
+                    -0.04217978,
+                    0.1925257,
+                    0.14548329,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    -0.01009994,
+                    0.0,
+                    -0.030299809,
+                    0.16681434,
+                    0.122995205,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    -0.008040607,
+                    0.0,
+                    -0.024121806,
+                ],
+            ),
+            (
+                [0.5981666, 0.7626523, 0.8867924, 1.0],
+                [0.5377358, 0.42131096, 0.33228016, 1.0],
+                [0.254717, 0.254717, 0.254717, 1.0],
+                [
+                    0.22863007,
+                    0.07174992,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0034399964,
+                    0.0,
+                    0.0103200115,
+                    0.19807014,
+                    0.13326965,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    -0.0077771037,
+                    0.0,
+                    -0.02333129,
+                    0.19588678,
+                    0.19289576,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    -0.016505504,
+                    0.0,
+                    -0.04951649,
+                ],
+            ),
+        ];
+        for (sky, equator, ground, probe) in scenes {
+            for (ours, unity) in gradient_probe(sky, equator, ground).iter().zip(probe) {
+                assert!((ours - unity).abs() < 2e-7, "{ours} for {unity}");
+            }
+        }
     }
 
     #[test]
