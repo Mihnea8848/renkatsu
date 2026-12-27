@@ -17,6 +17,7 @@ import _rk_stage
 
 from _rk_clock import locate, where, who
 from _rk_host import credits
+from _rk_hud import hide as hud_hide, show as hud_show, shown as hud_shown
 from _rk_pick import target
 from _rk_place import here, map_open, place_here, portrait
 from _rk_stage import face, spot, Spot
@@ -25,7 +26,7 @@ from _rk_statements import register_statement
 __all__ = [
     "scene", "current_scene", "actor", "shot", "light", "light_group", "door", "prop",
     "map_time", "daytime", "weather", "event", "clock", "where", "who", "locate", "pick", "target",
-    "here", "place_here", "map_open", "portrait", "timeline", "face", "spot", "Spot", "credits",
+    "here", "place_here", "map_open", "hud_show", "hud_hide", "hud_shown", "portrait", "timeline", "face", "spot", "Spot", "credits",
     "register_statement",
 ]
 

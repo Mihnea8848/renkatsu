@@ -232,6 +232,8 @@ fn options(project: &Project) -> StoryOptions {
         marks: Some(project.file.game.marks.clone()),
         places: Some(project.file.game.places.clone()),
         place_size: Some(project.file.game.place_size),
+        hud_clock: Some(project.file.game.hud_clock),
+        hud_size: Some(project.file.game.hud_size),
         developer: true,
         text_speed: project.file.game.text_speed,
         volumes: Some(project.file.game.volumes),

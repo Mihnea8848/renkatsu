@@ -6,6 +6,7 @@
 //! being typed, is coloured too. It never runs anything.
 
 use crate::clock::LIGHTS;
+use crate::hud;
 use crate::pick::{MARKS, OPTIONS};
 use crate::place;
 use crate::source::{is_word_char, Span};
@@ -275,6 +276,7 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
         s.item = match statement.as_str() {
             "place" => Some((place::OPTIONS, &[])),
             "map open" => Some((&["noclose"], &[])),
+            "hud button" => Some((hud::OPTIONS, &[])),
             _ => s.item,
         };
         let last = texts[count - 1];
@@ -514,7 +516,7 @@ impl Scanner<'_> {
                     if word == "if" && depth == 0 && self.quoted == Token::Dialogue {
                         self.quoted = Token::String;
                     }
-                    let goes = word == "jump" && token == Some(Token::Keyword);
+                    let goes = matches!(word, "jump" | "call") && token == Some(Token::Keyword);
                     if let Some(token) = token {
                         self.put(start, if goes { Token::Control } else { token });
                     }
@@ -830,6 +832,21 @@ mod tests {
                 ("open", Keyword),
                 ("\"b\"", String),
                 ("noclose", Keyword),
+            ]
+        );
+        let button = "hud button \"A\" key \"b\" call home.in if key\n";
+        assert_eq!(
+            pieces(button),
+            [
+                ("hud", Keyword),
+                ("button", Keyword),
+                ("\"A\"", String),
+                ("key", Keyword),
+                ("\"b\"", String),
+                ("call", Control),
+                ("home.in", Label),
+                ("if", Control),
+                ("key", Keyword),
             ]
         );
         let nested = "pick:\n  rin mark look:\n    pick:\n      \"Cup\":\n        r \"Hi\"\n  mia area (1, x) if a:\n    r \"Hi\"\n";

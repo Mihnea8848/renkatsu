@@ -257,6 +257,7 @@ built-in screen into the `Story` folder.
 
 ## See also
 
+- [The clock and the buttons](clock-and-buttons.md), with a button that opens a map
 - [Characters and scenes](coding/scenes.md), with the clock and who is where
 - [The game's interface](coding/interface.md)
 - [`map`, `place`](coding/reference/statements.md#map) and

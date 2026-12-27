@@ -241,8 +241,9 @@ fn helpers(py: Python<'_>) -> PyResult<&Helpers> {
         load_module(py, include_str!("python/_rk_save.py"), c"_rk_save.py", c"_rk_save")?;
         let renpy = load_module(py, include_str!("python/_rk_renpy.py"), c"renpy.py", c"renpy")?;
         load_module(py, include_str!("python/_rk_clock.py"), c"_rk_clock.py", c"_rk_clock")?;
-        load_module(py, include_str!("python/_rk_pick.py"), c"_rk_pick.py", c"_rk_pick")?;
         load_module(py, include_str!("python/_rk_place.py"), c"_rk_place.py", c"_rk_place")?;
+        load_module(py, include_str!("python/_rk_hud.py"), c"_rk_hud.py", c"_rk_hud")?;
+        load_module(py, include_str!("python/_rk_pick.py"), c"_rk_pick.py", c"_rk_pick")?;
         load_module(py, include_str!("python/renkatsu.py"), c"renkatsu.py", c"renkatsu")?;
         Ok(Helpers {
             rk: rk.unbind(),

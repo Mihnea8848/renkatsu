@@ -956,7 +956,7 @@ fn line(
                 (_, "place here") if first => Some((Space::Place, Role::Uses)),
                 (_, "map") if first => Some((Space::Map, Role::Gives)),
                 (_, "map open") if first => Some((Space::Map, Role::Uses)),
-                (_, "place") if frames.is_empty() && before == "map" => Some((Space::Map, Role::Uses)),
+                (_, "place" | "hud button") if frames.is_empty() && before == "map" => Some((Space::Map, Role::Uses)),
                 _ => taken(frames.last())
                     .or_else(|| compared(start, &source[at..end]))
                     .map(|space| (space, Role::Uses)),

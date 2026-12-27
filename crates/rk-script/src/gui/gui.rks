@@ -173,6 +173,19 @@ define gui.place_name_line_color = "#c9bfb6" if gui.light else "#ffffff"
 define gui.place_dark_color = "#17151a"
 define gui.place_closed_color = "#77747c"
 
+## The time and the buttons ###################################################
+
+## They show while the player picks something. How large they are, whether
+## the time is there, and what is behind them at the top of the screen, or
+## None.
+define gui.hud_zoom = gui.project_hud_zoom * (1.3 if gui.small else 1)
+define gui.hud_clock = gui.project_hud_clock
+define gui.hud_shade = "Renkatsu/shade.webp"
+define gui.hud_time_size = 50
+define gui.hud_day_size = 25
+define gui.hud_button_size = 88
+define gui.hud_text_size = 21
+
 ## How the menus come and go ##################################################
 
 ## The game menu opens, closes and changes its page with these; a question

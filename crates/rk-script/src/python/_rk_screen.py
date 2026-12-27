@@ -18,6 +18,7 @@ import os
 import sys
 
 import _rk
+import _rk_host
 import _rk_revertable
 import _rk_subst
 import _rk_ui
@@ -257,9 +258,12 @@ def variant(name):
 
 def locate(name):
     """A file's path in the project: from `Story`, from its `images`, or
-    from the project itself. None if it is not there."""
+    from the project itself, or one of Renkatsu's own. None if it is not
+    there."""
 
     context = _context()
+    if _rk_host.is_builtin(name):
+        return name
     if context.root is None or os.path.isabs(name) or ".." in name.replace("\\", "/").split("/"):
         return None
     if name not in context.files:

@@ -269,7 +269,7 @@ def go(name, close=True):
     back = store.__dict__.get("_place_back")
     place = _pick(name, close)
     if place is None and back is not None:
-        statement, store._place, store._place_back = back
+        statement, store._place, store._place_back, store._map_over = back
         renpy.jump(statement)
     if place is None:
         place = _places().places.get(here())
@@ -280,9 +280,36 @@ def go(name, close=True):
         renpy.say(who and who(), place.refusal["line"])
         store._place_back = back
         return True
-    store._place_back = (renpy._context().log.current.current, here(), back)
+    store._place_back = (_current(), here(), back, store.__dict__.get("_map_over"))
+    store._map_over = None
     place_here(place.name)
     renpy.jump(place.label)
+
+
+def _current():
+    """The statement that runs."""
+
+    return renpy._context().log.current.current
+
+
+def open_over(name):
+    """Shows a map over a `pick` that waits. The statement runs again for it
+    (`waits`), so that going back through the story stops at both. Closing
+    the map runs it once more."""
+
+    store = renpy._context().store
+    store._place_back = (_current(), here(), None, None)
+    store._map_over = name
+    renpy.jump(_current())
+
+
+def waits():
+    """The map that is over the `pick` that runs, until the player leaves
+    it."""
+
+    name = renpy._context().store.__dict__.get("_map_over")
+    if name is not None and go(name):
+        renpy.jump(_current())
 
 
 def map_open(name, close=True):

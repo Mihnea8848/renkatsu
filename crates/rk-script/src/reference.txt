@@ -669,6 +669,47 @@ Shows a map and waits until the player picks a place, then goes to its label. Cl
 > label park:
 >     "The trees are in bloom."
 
+== statement hud button
+    hud button "Name" map "Map" [icon "icon"] [key "key"] [badge "icon" if condition] [if condition]
+    hud button "Name" call label ...
+    hud button "Name" jump label ...
+Makes a button that shows at the top of the screen while the player can pick something, beside the time of the clock. Its options can be in any order, and the buttons stand in the order of their lines.
+- map: Shows a map. Closing it goes back to what the player could pick.
+- call: Calls a label, such as one that shows a bag. Its return goes back to what the player could pick.
+- jump: Goes to a label.
+- icon: The name of an icon, such as "bag", or a picture file. Without one it is the icon with the button's name, if there is one.
+- key: A key that does the same, such as "b".
+- badge: A small icon at its corner while the condition is true, an exclamation mark if none is named.
+- if: The button shows while this is true. Right after badge, it is only for that.
+! The screen pick_hud shows them. A project can have its own.
+> default new_items = False
+> map "town"
+> place "Park" map "town" icon "park" jump park
+> hud button "Map" map "town"
+> hud button "Bag" key "b" badge if new_items call open_bag
+> label start:
+>     pick:
+>         "Bench":
+>             "It is still wet."
+> label open_bag:
+>     $ new_items = False
+>     "An apple and a key."
+>     return
+> label park:
+>     "The trees are in bloom."
+
+== statement hud show, hud hide
+    hud hide
+    hud show
+Hides the time and the buttons that show while the player can pick something, or shows them again.
+> hud button "Bag" call open_bag
+> label start:
+>     hud hide
+>     "The lights go out."
+>     hud show
+> label open_bag:
+>     "An apple and a key."
+
 == statement clock advance
     clock advance [number]
     clock advance number hours or minutes
@@ -2318,6 +2359,15 @@ Tells where the player is, as place here does.
 Shows a map and goes to the label of the place the player picks, as map open does.
 - name: The name of the map.
 - close: Whether the player can close it.
+
+== function renkatsu.hud_show, renkatsu.hud_hide
+    renkatsu.hud_hide()
+    renkatsu.hud_show()
+Hides or shows the time and the buttons, as hud hide and hud show do.
+
+== function renkatsu.hud_shown
+    renkatsu.hud_shown()
+Whether the story shows the time and the buttons, for a screen that does so too.
 
 == type renkatsu.light, renkatsu.light_group
     renkatsu.light(name)

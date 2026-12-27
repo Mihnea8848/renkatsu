@@ -123,7 +123,10 @@ impl Script {
                 }
                 out
             }
-            NodeKind::Pick { .. } => first(self.ast.child_blocks(id)),
+            NodeKind::Pick { .. } => {
+                let buttons = crate::hud::leads(&self.ast).into_iter().filter_map(|l| self.label(l));
+                first(self.ast.child_blocks(id)).into_iter().chain(buttons).collect()
+            }
             NodeKind::If { entries } => {
                 let mut out = first(self.ast.child_blocks(id));
                 if entries.iter().all(|(condition, _)| condition.is_some()) {

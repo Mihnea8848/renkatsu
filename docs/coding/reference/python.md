@@ -759,6 +759,23 @@ Shows a map and goes to the label of the place the player picks, as map open doe
 - `name`: The name of the map.
 - `close`: Whether the player can close it.
 
+### `renkatsu.hud_show`, `renkatsu.hud_hide`
+
+```text
+renkatsu.hud_hide()
+renkatsu.hud_show()
+```
+
+Hides or shows the time and the buttons, as hud hide and hud show do.
+
+### `renkatsu.hud_shown`
+
+```text
+renkatsu.hud_shown()
+```
+
+Whether the story shows the time and the buttons, for a screen that does so too.
+
 ### `renkatsu.map_time`
 
 ```text

@@ -95,6 +95,8 @@ class _Context(object):
         self.clock = _clock().Clock()
         # Those of the places and maps (_rk_place.Places).
         self.places = _place().Places()
+        # The `hud button` lines, in their order.
+        self.hud = []
         # `clock` calls the label on_clock.
         self.calls_clock = False
         # What the last stage statement waits for, from wait_after.
@@ -460,9 +462,16 @@ def _place_statement(name, fields):
     return _place().statement(name, fields)
 
 
+def _hud_statement(name, fields):
+    import _rk_hud
+    _rk_hud.statement(name, fields)
+
+
 def _check_declared():
+    import _rk_hud
     _clock().ready()
     _place().ready()
+    _rk_hud.ready()
 
 
 def _is_actor(tag):
@@ -886,7 +895,7 @@ def _set_scripts(scripts):
     _context().scripts = scripts
 
 
-def _setup(root, look, place_size, developer, tall, text_speed, volumes, name, version, fullscreen):
+def _setup(root, look, sizes, clock, developer, tall, text_speed, volumes, name, version, fullscreen):
     """What the host tells the story before its scripts run."""
 
     context = _context()
@@ -897,7 +906,8 @@ def _setup(root, look, place_size, developer, tall, text_speed, volumes, name, v
     gui.project_accent_color = accent or "#f08d00"
     gui.project_mark_look = marks or "round sticker"
     gui.project_place_look = places or "banner"
-    gui.project_place_zoom = place_size / 100
+    gui.project_place_zoom, gui.project_hud_zoom = (size / 100 for size in sizes)
+    gui.project_hud_clock = clock
     context.store.config.developer = developer
     context.store.config.name = context.store.config.window_title = name
     context.store.config.version = version

@@ -160,6 +160,19 @@ fn about(name: &str) -> Option<Hint> {
         )
         .fact("Default", format!("{}%", d.place_size))
         .fact("Range", "50% to 200%"),
+        "Clock" => hint(
+            icon::CLOCK,
+            "Shows the time of day, the weekday and the day at the top of the screen while the player can pick something, in a game that has a clock.",
+        )
+        .fact("Default", "On")
+        .fact("Script", "clock slots"),
+        "Button size" => hint(
+            icon::ARROWS_OUT_SIMPLE,
+            "The size of the clock and of the buttons beside it, with their icons and names.",
+        )
+        .fact("Default", format!("{}%", d.hud_size))
+        .fact("Range", "50% to 200%")
+        .fact("Script", "hud button"),
         "Screens" => hint(
             icon::BROWSERS,
             "Copies the built-in screens into the Story folder, where they can be changed. The game uses the copies from then on.",
@@ -336,11 +349,12 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
             ruled(ui, k, "Places", None, |ui, rect| {
                 named_field(ui, k, rect, id.with("places"), &mut game.places, rk_script::gui::PLACES);
             });
-            ruled(ui, k, "Place size", None, |ui, rect| {
-                let mut shown = game.place_size as f32;
-                widgets::slider(ui, k, rect, id.with("place size"), &mut shown, (50.0, 200.0), 1.0, 0);
-                game.place_size = shown.round().clamp(50.0, 200.0) as u32;
+            percent(ui, k, id, "Place size", &mut game.place_size);
+            sub(ui, k, "Clock and buttons");
+            ruled(ui, k, "Clock", None, |ui, rect| {
+                widgets::checkbox(ui, k, rect, id.with("clock"), &mut game.hud_clock, "Show");
             });
+            percent(ui, k, id, "Button size", &mut game.hud_size);
         }
         4 => {
             ruled(ui, k, "Text speed", None, |ui, rect| {
@@ -379,6 +393,15 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
             st.log.error(format!("The Story folder could not be shown: {e:#}"));
         }
     }
+}
+
+/// A size from half to twice the usual one.
+fn percent(ui: &mut Ui, k: &Look, id: egui::Id, name: &str, value: &mut u32) {
+    ruled(ui, k, name, None, |ui, rect| {
+        let mut shown = *value as f32;
+        widgets::slider(ui, k, rect, id.with(name), &mut shown, (50.0, 200.0), 1.0, 0);
+        *value = shown.round().clamp(50.0, 200.0) as u32;
+    });
 }
 
 /// The window's sizes, in pixels.

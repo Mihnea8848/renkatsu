@@ -59,21 +59,15 @@ fn parse_place(l: &mut Lexer<'_>) -> PResult<Value> {
                 let label = l.label_name();
                 text(&parser::require(l, label, "label")?)
             }
-            "if" => condition(l)?,
-            "badge" => {
-                let icon = match l.eol() || l.here().is_some_and(|w| OPTIONS.contains(&w)) {
-                    true => vec![],
-                    false => vec![("icon", simple(l, "icon")?)],
-                };
-                on_condition(l, icon)?
-            }
+            "if" => condition(l, OPTIONS)?,
+            "badge" => badge(l, OPTIONS)?,
             "hidden" => {
                 parser::require_str(l, "if")?;
-                condition(l)?
+                condition(l, OPTIONS)?
             }
             "refuse" => {
                 let line = refusal(l)?;
-                on_condition(l, line)?
+                on_condition(l, line, OPTIONS)?
             }
             _ => simple(l, &format!("value for '{option}'"))?,
         };
@@ -90,6 +84,16 @@ fn parse_place(l: &mut Lexer<'_>) -> PResult<Value> {
         return Err(l.error_before("'zoom' is for a place with a position. Give it one with 'at (x, y)'.".to_owned()));
     }
     Ok(dict(fields))
+}
+
+/// `badge`, `badge "love"`, `badge if ready`, among the options of a place or
+/// a button.
+pub(crate) fn badge(l: &mut Lexer<'_>, options: &[&str]) -> PResult<Value> {
+    let icon = match l.eol() || l.here().is_some_and(|w| options.contains(&w)) {
+        true => vec![],
+        false => vec![("icon", simple(l, "icon")?)],
+    };
+    on_condition(l, icon, options)
 }
 
 /// `"Too cold."` or `e "Too cold."`.
@@ -113,15 +117,15 @@ fn is_text(l: &mut Lexer<'_>) -> bool {
     found
 }
 
-fn on_condition(l: &mut Lexer<'_>, mut fields: Vec<(&str, Value)>) -> PResult<Value> {
+fn on_condition(l: &mut Lexer<'_>, mut fields: Vec<(&str, Value)>, options: &[&str]) -> PResult<Value> {
     if l.keyword("if") {
-        fields.push(("if", condition(l)?));
+        fields.push(("if", condition(l, options)?));
     }
     Ok(dict(fields))
 }
 
-/// A condition up to the next option.
-fn condition(l: &mut Lexer<'_>) -> PResult<Value> {
+/// A condition up to the next of the `options`.
+pub(crate) fn condition(l: &mut Lexer<'_>, options: &[&str]) -> PResult<Value> {
     let e = l.simple_expression(false, true, false)?;
     let e = e.ok_or_else(|| l.missing("The condition"))?;
     // The expression ends before a single `=`.
@@ -129,7 +133,7 @@ fn condition(l: &mut Lexer<'_>) -> PResult<Value> {
     if l.match_str("=") {
         l.revert(end);
         let rest = l.rest();
-        return Err(help::equals(l, &rest).unwrap_or_else(|| help::choice(l, OPTIONS)));
+        return Err(help::equals(l, &rest).unwrap_or_else(|| help::choice(l, options)));
     }
     Ok(Value::Expr(e))
 }
@@ -224,12 +228,15 @@ impl Script {
     }
 }
 
-/// The label a `place` leads to.
-pub(crate) fn label(u: &UserStatement) -> Option<&str> {
-    match u.parsed.get("jump") {
-        Some(Value::Text(label)) if u.name == ["place"] => Some(label),
-        _ => None,
+/// The label a `place` or a `hud button` leads to, after the word before it.
+pub(crate) fn label(u: &UserStatement) -> Option<(&'static str, &str)> {
+    if u.name != ["place"] && !crate::hud::is_button(u) {
+        return None;
     }
+    ["jump", "call"].into_iter().find_map(|word| match u.parsed.get(word) {
+        Some(Value::Text(label)) => Some((word, label.as_str())),
+        _ => None,
+    })
 }
 
 /// The labels that the places on the map of a `map open` lead to.
@@ -237,11 +244,16 @@ pub(crate) fn leads<'a>(ast: &'a Ast, open: &UserStatement) -> Vec<&'a str> {
     let Some(map) = expr(open.parsed.get("name")).and_then(literal) else {
         return Vec::new();
     };
-    let on_it = users(ast).filter(|p| expr(p.parsed.get("map")).and_then(literal) == Some(map));
-    on_it.filter_map(label).collect()
+    on(ast, map)
 }
 
-fn users(ast: &Ast) -> impl Iterator<Item = &UserStatement> {
+/// The labels of the places on a map.
+pub(crate) fn on<'a>(ast: &'a Ast, map: &str) -> Vec<&'a str> {
+    let on_it = users(ast).filter(|u| u.name == ["place"] && expr(u.parsed.get("map")).and_then(literal) == Some(map));
+    on_it.filter_map(|u| Some(label(u)?.1)).collect()
+}
+
+pub(crate) fn users(ast: &Ast) -> impl Iterator<Item = &UserStatement> {
     ast.nodes.iter().filter_map(|n| match &n.kind {
         NodeKind::User(u) => Some(&**u),
         _ => None,
@@ -286,12 +298,8 @@ impl Names {
 
     pub fn check(&self, name: &str, p: &Value, media: &Media<'_>) -> Vec<Missing> {
         let mut out = Vec::new();
-        let on_map = |field| {
-            self.maps.as_ref()?;
-            missing_of("project", p, field, "map", &self.maps())
-        };
         match name {
-            "map open" => out.extend(on_map("name")),
+            "map open" => out.extend(self.on_map(p, "name")),
             "place here" if self.places.is_some() => {
                 out.extend(missing_of("project", p, "name", "place", &self.places()));
             }
@@ -299,17 +307,25 @@ impl Names {
                 out.extend(twice(p, "map", &self.maps));
                 out.extend(expr(p.get("picture")).and_then(|e| media.check_file(e)));
             }
+            "hud button" => {
+                out.extend(self.on_map(p, "map"));
+                out.extend(check_icons(p, media));
+            }
             "place" => {
                 out.extend(twice(p, "place", &self.places));
-                out.extend(on_map("map"));
+                out.extend(self.on_map(p, "map"));
                 out.extend(self.unplaced(p));
-                let badge = p.get("badge").and_then(|b| b.get("icon"));
-                let icons = [p.get("icon"), badge].into_iter().filter_map(expr);
-                out.extend(icons.filter_map(|e| check_icon(e, media)));
+                out.extend(check_icons(p, media));
             }
             _ => {}
         }
         out
+    }
+
+    /// A map that is not there.
+    fn on_map(&self, p: &Value, field: &str) -> Option<Missing> {
+        self.maps.as_ref()?;
+        missing_of("project", p, field, "map", &self.maps())
     }
 
     /// A place that its map can not show, as others on it have a position.
@@ -336,6 +352,13 @@ fn twice(p: &Value, kind: &str, all: &Option<Vec<String>>) -> Option<Missing> {
     let name = literal(e)?;
     let count = all.iter().flatten().filter(|n| *n == name).count();
     (count > 1).then(|| at_name(format!("The project has more than one {kind} named '{name}'."), e))
+}
+
+/// The icon and the badge of a place or a button, where they are not there.
+fn check_icons(p: &Value, media: &Media<'_>) -> Vec<Missing> {
+    let badge = p.get("badge").and_then(|b| b.get("icon"));
+    let named = [p.get("icon"), badge].into_iter().filter_map(expr);
+    named.filter_map(|e| check_icon(e, media)).collect()
 }
 
 fn check_icon(e: &PyExpr, media: &Media<'_>) -> Option<Missing> {

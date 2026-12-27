@@ -995,7 +995,11 @@ impl Screens {
                 return known.clone();
             }
         }
-        let loaded = image::open(self.root.join(file)).map(|image| {
+        let opened = match rk_script::gui::picture(file) {
+            Some(bytes) => image::load_from_memory(bytes),
+            None => image::open(self.root.join(file)),
+        };
+        let loaded = opened.map(|image| {
             let image = image.to_rgba8();
             let size = [image.width() as usize, image.height() as usize];
             let pixels = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());

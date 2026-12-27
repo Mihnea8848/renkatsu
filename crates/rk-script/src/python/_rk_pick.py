@@ -6,6 +6,8 @@
 import os
 
 import renpy
+import _rk_hud
+import _rk_place
 import _rk_screen
 import _rk_subst
 
@@ -116,11 +118,19 @@ def pick(targets):
     """Waits for the player to pick one, and returns its place in the list.
     None if none of them is there."""
 
+    _rk_place.waits()
     items = [(index, _dressed(item)) for index, item in enumerate(targets) if item.there]
     if not items:
         return None
     renpy.mode("screen")
-    return items[renpy._ask("pick", [t for _, t in items], [t.caption for _, t in items])][0]
+    shown = [t for _, t in items]
+    buttons = _rk_hud.buttons()
+    if _rk_hud.shown():
+        renpy.show_screen("pick_hud", _transient=True, buttons=buttons)
+    chosen = renpy._ask("pick", shown + buttons, [t.caption for t in shown], kwargs={ "items": shown })
+    if chosen >= len(items):
+        _rk_hud.press(buttons[chosen - len(items)])
+    return items[chosen][0]
 
 
 def statement(items):

@@ -928,6 +928,9 @@ screen place_map(name, picture, items, close):
                             action i.action
                             use expression look pass (i=i, tile=True)
 
+    if renkatsu.hud_shown():
+        use hud_time
+
     if close:
         button:
             style "place_close"
@@ -1162,6 +1165,111 @@ screen place_outline(i, tile):
         yoffset -12
         outlines [(4, gui.place_dark_color, 0, 0)]
     use place_marks(i, tile)
+
+## The time and the buttons ##################################################
+
+## Shows with `pick`, along the top of the screen, clear of what people say.
+## The time shows over a map too. `buttons` has the `hud button` lines that
+## count now.
+
+screen pick_hud(buttons):
+    zorder 10
+    style_prefix "hud"
+
+    if buttons:
+        use hud_shade
+    use hud_time
+
+    hbox:
+        for b in buttons:
+            if b.key:
+                key b.key action b.action
+            button:
+                action b.action
+                use hud_button(b)
+
+screen hud_shade():
+    if gui.hud_shade:
+        add Transform(gui.hud_shade, fit="fill", xysize=(config.screen_width, round(210 * gui.hud_zoom)))
+
+screen hud_time():
+    $ clock = renkatsu.clock
+    if gui.hud_clock and clock.time:
+        if not renpy.get_screen("pick_hud"):
+            use hud_shade
+        vbox:
+            style "hud_time"
+            text clock.time style "hud_time_text"
+            text (f"{clock.weekday}, day {clock.day}" + (f", {clock.text}" if clock.hour is not None else "")) style "hud_day_text"
+
+screen hud_button(b):
+    $ size = round(gui.hud_button_size * gui.hud_zoom)
+    $ height = round(size * 0.8)
+    vbox:
+        style "hud_parts"
+        fixed:
+            xysize (size, height)
+            xalign 0.5
+            if b.picture:
+                add Transform(b.picture, fit="contain", xysize=(size, height))
+            elif b.icon:
+                icon b.icon style "hud_icon" size round(size * 0.7)
+            elif config.developer:
+                icon "image-broken-fill" style "hud_icon" size round(size * 0.6) color "#e58a00"
+            if b.badge:
+                icon b.badge style "hud_badge"
+            elif b.badge_picture:
+                add Transform(b.badge_picture, fit="contain", xysize=(size // 2, size // 2)) xalign 1.0 yoffset -4
+        text b.caption style "hud_name"
+
+style hud_time is default:
+    pos (36, 14)
+    spacing -4
+
+style hud_time_text is default:
+    size round(gui.hud_time_size * gui.hud_zoom)
+    bold True
+    color "#ffffff"
+    layout "nobreak"
+
+style hud_day_text is default:
+    size round(gui.hud_day_size * gui.hud_zoom)
+    color "#ffffffe0"
+    layout "nobreak"
+
+style hud_hbox is default:
+    xalign 1.0
+    offset (-26, 16)
+    spacing 6
+
+style hud_button is default:
+    padding (4, 0)
+    xminimum round((gui.hud_button_size + 10) * gui.hud_zoom)
+    hover_zoom 1.08
+
+style hud_parts is default:
+    xalign 0.5
+    spacing 2
+
+style hud_icon is default:
+    align (0.5, 0.5)
+    color "#ffffff"
+    outlines [(0, "#00000090", 0, 3)]
+
+style hud_badge is default:
+    size round(gui.hud_button_size * gui.hud_zoom * 0.39)
+    xalign 1.0
+    yoffset -4
+    color "#ffcf33"
+    outlines [(4, gui.place_dark_color, 0, 0)]
+
+style hud_name is default:
+    size round(gui.hud_text_size * gui.hud_zoom)
+    xalign 0.5
+    color "#ffffff"
+    hover_color gui.accent_color
+    outlines [(2, "#00000080", 0, 0)]
+    layout "nobreak"
 
 screen pick(items):
     for i in items:

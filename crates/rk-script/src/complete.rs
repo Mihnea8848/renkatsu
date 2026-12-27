@@ -1262,10 +1262,10 @@ fn statement_is_whole(statement: &str, words: &[&str], world: &World<'_>) -> boo
     if world.registry.own_named(statement).is_some() {
         return true;
     }
-    if statement == "place"
+    if matches!(statement, "place" | "hud button")
         && matches!(
             before,
-            "map" | "zoom" | "icon" | "locked" | "refuse" | "hidden" | "jump" | "if"
+            "map" | "zoom" | "icon" | "locked" | "refuse" | "hidden" | "jump" | "call" | "key" | "if"
         )
     {
         return false;
@@ -1370,7 +1370,7 @@ fn in_quotes(c: &mut Collect<'_>, statement: &str, words: &[&str], open: Option<
         ("place here", 0) => c.quoted(&project.places, Offered::Place, open),
         ("map open", 0) => c.quoted(&project.maps, Offered::Map, open),
         ("map", 1) => c.quoted(project.pictures.as_ref().unwrap_or(&none), Offered::Picture, open),
-        ("place", _) => c.place_names(before, open),
+        ("place" | "hud button", _) => c.place_names(before, open),
         _ => {}
     }
 }
@@ -1492,7 +1492,7 @@ fn clause(c: &mut Collect<'_>, source: &str, at: usize, statement: &str, words: 
         "daytime" | "weather" | "event" => c.words(&["over"], entry),
         "map" => in_quotes(c, statement, words, None),
         "map open" if count == 1 => c.words(&["noclose"], entry),
-        "place" => return c.place_clause(source, at, words),
+        "place" | "hud button" => return c.place_clause(source, at, statement, words),
         "map time" if count == 0 => c.words(&["day", "evening", "night"], entry),
         "style" | "init" | "python" | "stop music" | "stop sound" | "stop" => c.parts(entry, words),
         // What the game's settings are called; other names are new.
@@ -1773,6 +1773,13 @@ label gate(open=True):
             "images/moon.png",
             "map \"town\" \"images/moon.png\"|",
         );
+        let button = |line: &str| own(&format!("hud button \"Bag\" {line}"));
+        check(&own("hud |"), "button, hide, show", "hud button |");
+        check(&button("map \"t|"), "town", "hud button \"Bag\" map \"town\"|");
+        check(&button("icon \"scho|"), "school", "hud button \"Bag\" icon \"school\"|");
+        check(&button("call ga|"), "gate", "hud button \"Bag\" call gate|");
+        check(&button("call gate k|"), "key", "hud button \"Bag\" call gate key|");
+        check(&button("call gate j|"), "", "");
         let place = |line: &str| own(&format!("place \"Gate\" {line}"));
         check(&place("|"), "at, badge, color, hidden", "place \"Gate\" at|");
         check(&place("map |"), "town, world", "place \"Gate\" map \"town\"|");

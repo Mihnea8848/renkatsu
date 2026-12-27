@@ -387,7 +387,7 @@ impl Script {
                     expression: None,
                     ..
                 } => Some(target.as_str()),
-                NodeKind::User(u) => crate::place::label(u),
+                NodeKind::User(u) => crate::place::label(u).map(|(_, label)| label),
                 _ => None,
             };
             let target = target.filter(|t| !self.has_label(t) && !unread.contains(t));
@@ -432,10 +432,13 @@ impl Script {
                 message: format!("No label is named '{target}'."),
                 name: target.to_owned(),
                 // A place often has the name of its label.
-                span: matches!(node.kind, NodeKind::User(_)).then(|| {
-                    let end = self.place(&node.loc, &format!("jump {target}")).end;
-                    Span::new(end as usize - target.len(), end as usize)
-                }),
+                span: match &node.kind {
+                    NodeKind::User(u) => crate::place::label(u).map(|(word, _)| {
+                        let end = self.place(&node.loc, &format!("{word} {target}")).end;
+                        Span::new(end as usize - target.len(), end as usize)
+                    }),
+                    _ => None,
+                },
                 near: closest(target, self.label_names()).map(str::to_owned),
             });
             let pictures = matches!(

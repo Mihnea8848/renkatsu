@@ -13,6 +13,7 @@
 use crate::ast::Value;
 use crate::clock;
 use crate::help;
+use crate::hud;
 use crate::lexer::Lexer;
 use crate::parser::{self, PResult};
 use crate::place;
@@ -36,6 +37,9 @@ pub const STATEMENTS: &[&str] = &[
     "map time",
     "place",
     "place here",
+    "hud button",
+    "hud show",
+    "hud hide",
     "daytime",
     "weather",
     "event",
@@ -400,8 +404,8 @@ pub(crate) fn add_statements(r: &mut Registry) {
         ("timeline stop", parse_timeline_stop),
         ("timeline seek", parse_timeline_seek),
     ];
-    let declarations = [&clock::DECLARATIONS[..], &place::DECLARATIONS].concat();
-    let moves = [&clock::MOVES[..], &place::MOVES].concat();
+    let declarations = [&clock::DECLARATIONS[..], &place::DECLARATIONS, &hud::DECLARATIONS].concat();
+    let moves = [&clock::MOVES[..], &place::MOVES, &hud::MOVES].concat();
     for (name, parse) in parsers.into_iter().chain(declarations.iter().copied()).chain(moves) {
         debug_assert!(STATEMENTS.contains(&name));
         let mut def = StatementDef::new(name, parse);

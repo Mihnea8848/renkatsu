@@ -339,6 +339,10 @@ pub struct StoryOptions {
     pub places: Option<String>,
     /// How large they are, in percent.
     pub place_size: Option<u32>,
+    /// The time and the buttons that show while the player picks something:
+    /// how large they are, in percent, and whether the time is there.
+    pub hud_size: Option<u32>,
+    pub hud_clock: Option<bool>,
     /// The game plays for its developer, in Renkatsu (`config.developer`):
     /// what is missing is told on the screen too.
     pub developer: bool,
@@ -984,6 +988,19 @@ pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
         )?,
     )?;
     module.add("credits", crate::icons::CREDITS)?;
+    module.add("icons", crate::icons::icons().collect::<Vec<_>>())?;
+    module.add(
+        "is_builtin",
+        PyCFunction::new_closure(
+            py,
+            Some(c"is_builtin"),
+            None,
+            |args: &Bound<'_, PyTuple>, _| -> PyResult<bool> {
+                let file: String = args.get_item(0)?.extract()?;
+                Ok(crate::gui::picture(&file).is_some())
+            },
+        )?,
+    )?;
     module.add(
         "has_label",
         PyCFunction::new_closure(
@@ -1292,7 +1309,8 @@ impl Runner {
             .collect();
         let root = options.root.as_ref().map(|p| p.to_string_lossy().into_owned());
         let look = [&options.theme, &options.accent, &options.marks, &options.places].map(Clone::clone);
-        let place_size = options.place_size.unwrap_or(100);
+        let sizes = [options.place_size, options.hud_size].map(|size| size.unwrap_or(100));
+        let clock = options.hud_clock.unwrap_or(true);
         let developer = options.developer;
         let touch = options.small_touch;
         let (speed, volumes) = (options.text_speed, options.volumes);
@@ -1311,7 +1329,7 @@ impl Runner {
             .and_then(|()| {
                 self.renpy_call_with("_setup", |py| {
                     (
-                        root, look, place_size, developer, touch, speed, volumes, name, version, fullscreen,
+                        root, look, sizes, clock, developer, touch, speed, volumes, name, version, fullscreen,
                     )
                         .into_pyobject(py)
                 })
@@ -1734,6 +1752,12 @@ impl Runner {
             let Some(planned) = way.next(at) else { return Ok(()) };
             let enters = match &script.ast.get(at).kind {
                 NodeKind::Menu { .. } | NodeKind::Pick { .. } => {
+                    // The label of a button returns to the `pick`.
+                    if let NodeKind::Label { name, .. } = &script.ast.get(planned).kind {
+                        if crate::hud::calls(&script.ast, name) {
+                            self.call(planned, Some(at), None, at)?;
+                        }
+                    }
                     at = planned;
                     continue;
                 }
@@ -2173,6 +2197,14 @@ impl Runner {
         })
     }
 
+    fn hud_statement(&self, name: &str, fields: &Value, loc: &Loc) -> Result<(), PyError> {
+        self.rt.with(&loc.file, loc.line, |py| {
+            let fields = self.value_to_py(py, &crate::place::asked_later(fields))?;
+            self.rt.renpy(py)?.getattr("_hud_statement")?.call1((name, fields))?;
+            Ok(())
+        })
+    }
+
     /// `play`, `queue` and `stop`. The sound's name may be one of the
     /// `audio` store.
     fn sound_statement(&self, name: &str, fields: &Value, loc: &Loc) -> Result<(), PyError> {
@@ -2504,6 +2536,8 @@ impl Runner {
                     if self.place_statement(&name, &user.parsed, loc)? {
                         return Ok(Some(id));
                     }
+                } else if user.name[0] == "hud" {
+                    self.hud_statement(&name, &user.parsed, loc)?;
                 } else if STAGE_STATEMENTS.contains(&name.as_str()) {
                     self.stage_statement(&name, &user.parsed, loc)?;
                 } else {

@@ -175,6 +175,10 @@ pub struct GameSettings {
     pub places: String,
     /// How large they are, in percent.
     pub place_size: u32,
+    /// The time and the buttons on the game's screen: whether the time is
+    /// there, and how large they are, in percent.
+    pub hud_clock: bool,
+    pub hud_size: u32,
     /// Seconds from one time of day to the next, where the story does not
     /// say.
     pub daytime_fade: f32,
@@ -195,6 +199,8 @@ impl Default for GameSettings {
             marks: rk_script::gui::MARKS[0].to_owned(),
             places: rk_script::gui::PLACES[0].to_owned(),
             place_size: 100,
+            hud_clock: true,
+            hud_size: 100,
             daytime_fade: 1.5,
         }
     }

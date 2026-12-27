@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Mihnea Gîrbăcică (Mihnea8848)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
-//! What fits in a `place` line.
+//! What fits in a `place` or a `hud button` line.
 
 use super::{find, Collect, Kind, Offered};
 use crate::icons::icons;
 use crate::index::Gives;
-use crate::place::OPTIONS;
+use crate::{hud, place};
 
 impl Collect<'_> {
     /// The names in quotes that may come after an option.
@@ -26,14 +26,19 @@ impl Collect<'_> {
     }
 
     /// What comes after `words`. Returns whether it is one of a few names.
-    pub(super) fn place_clause(&mut self, source: &str, at: usize, words: &[&str]) -> bool {
-        let entry = find(Kind::Statement, "place");
+    pub(super) fn place_clause(&mut self, source: &str, at: usize, statement: &str, words: &[&str]) -> bool {
+        let entry = find(Kind::Statement, statement);
+        let options = if statement == "place" {
+            place::OPTIONS
+        } else {
+            hud::OPTIONS
+        };
         let before = words.last().copied().unwrap_or_default();
         self.place_names(before, None);
         match before {
-            "" | "at" | "zoom" | "locked" => return false,
+            "" | "at" | "zoom" | "locked" | "key" => return false,
             "map" | "icon" => return true,
-            "jump" => {
+            "jump" | "call" => {
                 self.labels("");
                 return true;
             }
@@ -51,9 +56,11 @@ impl Collect<'_> {
             }
             _ => {}
         }
-        let option = words.iter().rfind(|w| OPTIONS.contains(w));
+        let option = words.iter().rfind(|w| options.contains(w));
         let owns = matches!(option, Some(&("badge" | "refuse")));
-        let left = OPTIONS.iter().filter(|o| !words.contains(o) || owns && **o == "if");
+        let leads = hud::LEADS.iter().any(|w| words.contains(w)) && statement != "place";
+        let taken = |o: &&str| words.contains(o) || leads && hud::LEADS.contains(o);
+        let left = options.iter().filter(|o| !taken(o) || owns && **o == "if");
         self.words(&left.copied().collect::<Vec<_>>(), entry);
         if option == Some(&"if") {
             self.code(source, at, false);

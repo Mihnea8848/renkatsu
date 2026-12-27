@@ -1185,6 +1185,63 @@ label park:
     "The trees are in bloom."
 ```
 
+## `hud button`
+
+```text
+hud button "Name" map "Map" [icon "icon"] [key "key"] [badge "icon" if condition] [if condition]
+hud button "Name" call label ...
+hud button "Name" jump label ...
+```
+
+Makes a button that shows at the top of the screen while the player can pick something, beside the time of the clock. Its options can be in any order, and the buttons stand in the order of their lines.
+
+- `map`: Shows a map. Closing it goes back to what the player could pick.
+- `call`: Calls a label, such as one that shows a bag. Its return goes back to what the player could pick.
+- `jump`: Goes to a label.
+- `icon`: The name of an icon, such as "bag", or a picture file. Without one it is the icon with the button's name, if there is one.
+- `key`: A key that does the same, such as "b".
+- `badge`: A small icon at its corner while the condition is true, an exclamation mark if none is named.
+- `if`: The button shows while this is true. Right after badge, it is only for that.
+
+> The screen pick_hud shows them. A project can have its own.
+
+```renpy
+default new_items = False
+map "town"
+place "Park" map "town" icon "park" jump park
+hud button "Map" map "town"
+hud button "Bag" key "b" badge if new_items call open_bag
+label start:
+    pick:
+        "Bench":
+            "It is still wet."
+label open_bag:
+    $ new_items = False
+    "An apple and a key."
+    return
+label park:
+    "The trees are in bloom."
+```
+
+## `hud show`, `hud hide`
+
+```text
+hud hide
+hud show
+```
+
+Hides the time and the buttons that show while the player can pick something, or shows them again.
+
+```renpy
+hud button "Bag" call open_bag
+label start:
+    hud hide
+    "The lights go out."
+    hud show
+label open_bag:
+    "An apple and a key."
+```
+
 ## `clock advance`
 
 ```text
