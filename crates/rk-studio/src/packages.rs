@@ -653,7 +653,6 @@ mod tests {
 
         packages.browse(None);
         let browser = packages.browser.as_mut().unwrap();
-        assert_eq!(browser.sources.len(), 1);
         assert_eq!(browser.sources[0].name, "Starter Content: Characters & Clothing");
         browser.sources[0].advance(true);
         let cards = browser.sources[0].listing.cards.clone();

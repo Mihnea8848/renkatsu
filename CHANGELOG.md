@@ -48,6 +48,10 @@ On Windows it installs for the user who runs it, without asking for an administr
 
 The mascot and the program's icon are chosen there too: the eye or the symbol of Katsumi or Renka. The menu, the desktop and the list of installed apps show the chosen one, which takes the place of the old icon.
 
+### Characters take the light of their map
+
+On a map, characters in the ARP look and AiComi characters in every look take the map's own ambient light, as in AiComi, instead of the character maker's. Maps whose ambient light has one colour from above, one from the sides and one from below are lit by all three now, not just the first.
+
 ### Characters built in
 
 Koikatsu's vanilla character content, the bodies, faces, hair, clothes and accessories, now comes with Renkatsu, so characters are built without the game and without a separate download. Starter Content: Characters & Clothing holds only the game's default characters as cards, 11 MB in place of 800 MB. A chosen Koikatsu folder is still read first, with its mods and maps. Updates download only the programs, and the content only when it changes. The Linux installer unpacks its files one at a time and no longer reads itself into memory. The portable Linux archive's `install.sh` now installs into `~/.local/share/renkatsu/app` like the installer, with links in `~/.local/bin`.
@@ -125,6 +129,10 @@ Skin effects such as blush, tears and drool now show on AiComi characters too, e
 ### Expressions fit every face
 
 An expression preset gives the same look on every character, whichever game its card came from. A pattern a head does not have becomes the closest one it has. Presets saved from now on remember their patterns by name.
+
+### Knees, elbows and wrists keep their shape
+
+Limbs posed by hand or held by IK bend as in their own game: the small bones between the joints follow, so knees and elbows stay full and wrists do not pinch. Koikatsu characters use CharaStudio's joint correction and AiComi characters the game's own, also when both share a scene or an animation.
 
 ### Posing hair by hand
 
@@ -274,9 +282,17 @@ An improved skirt on a character with changed body proportions no longer tremble
 
 An improved skirt no longer swings out over a jacket or loose shirt that is worn over it and only follows the body. The garment holds the cloth in as it is posed in each frame, cloth that swings up from below goes under the hem, and an open front stays open. A garment taken off lets go.
 
+### Skirts stay down when the legs are raised
+
+An improved skirt no longer gets caught between raised legs, where it was pulled long and jumped. Cloth now stays under the hips there and hangs or lies over the legs.
+
 ### Linings and hips stay covered
 
 The lining of an improved skirt no longer shows through its outer cloth as grey slits where a long skirt folds tightly, and a hip no longer comes through a thin wrap when a character sits or through a short skirt on a running character. Where a dress lies on the hip its lining stays under it, long tails hang from the hem in place of sticking out when a character lies down, and a long skirt on a wide body no longer has spikes at the hip.
+
+### Lighter skirts and hair
+
+The physics of a running character in a skirt takes a quarter to more than half less of the processor's time, most of all with long hair and a skirt of many strands. Everything moves exactly as before.
 
 ### Skirts of cards that flatten part of them
 

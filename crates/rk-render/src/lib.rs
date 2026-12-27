@@ -1700,10 +1700,12 @@ impl Renderer {
         let far = self.shown_map().map_or(far, |m| far.max(m.far(camera)));
         let view_proj = camera.view_proj_within(aspect, near, far);
         // AiComi's own shaders need an ambient light in every pipeline.
-        let aicomi_sh = if env.ambient_probe == [[0.0; 4]; 7] {
-            aicomi::MAKER_AMBIENT
-        } else {
+        let aicomi_sh = if env.ambient_probe != [[0.0; 4]; 7] {
             env.ambient_probe
+        } else if let Some(map) = self.shown_map() {
+            map.ambient(env.map_light_intensity)
+        } else {
+            aicomi::MAKER_AMBIENT
         };
         let base = Globals {
             view_proj: view_proj.to_cols_array(),

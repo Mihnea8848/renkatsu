@@ -156,6 +156,15 @@ impl Surfaces {
         ))
     }
 
+    /// How far straight below `at` the first triangle is, within `reach`.
+    pub(super) fn below(&self, at: Vec3, reach: f32) -> Option<f32> {
+        let mut nearest = f32::MAX;
+        self.near(at - Vec3::Y * reach, at, |t| {
+            nearest = nearest.min(super::shell::ray_triangle(at, Vec3::NEG_Y, t.corners).unwrap_or(f32::MAX));
+        });
+        (nearest <= reach).then_some(nearest)
+    }
+
     /// Calls `f` with every triangle in the boxes that the box from
     /// `lo` to `hi` touches; one that lies in several of them comes
     /// more than once.
@@ -1325,6 +1334,16 @@ mod tests {
         let mut p = Vec3::new(1.0, 0.1, 0.0);
         point_capsule(&mut p, &c);
         assert!((p.y - 0.3).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_ground_is_found_straight_below() {
+        let seat = seat();
+        let below = |x: f32, y: f32| seat.below(Vec3::new(x, y, 0.1), 0.35);
+        assert!((below(0.1, 0.7).unwrap() - 0.2).abs() < 1e-5);
+        assert_eq!(below(0.1, 0.9), None);
+        assert_eq!(below(0.1, 0.4), None);
+        assert_eq!(below(0.8, 0.7), None);
     }
 
     /// A square seat at height 0.5, one metre across.
