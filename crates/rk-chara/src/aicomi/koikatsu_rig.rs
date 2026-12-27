@@ -10,7 +10,7 @@
 //! hip and buttock to about a degree and a few millimetres. Millimetres and
 //! degrees throughout; the left side's, and the right one mirrors it.
 
-use super::rig::{degrees, keyed, mirrored, share, Limbs};
+use super::rig::{degrees, keyed, mirrored, share};
 use crate::scene::{Scene, Trs};
 use glam::{EulerRot, Quat, Vec3};
 
@@ -189,6 +189,7 @@ pub struct Helpers {
     sides: [Side; 2],
     /// The upper spine, and the bone both breasts hang from.
     chest: (usize, (usize, Trs)),
+    pub(super) script: super::koikatsu_joints::Joints,
 }
 
 /// `x^i y^(d-i)` up to the degree, then the same times `z` up to one
@@ -242,6 +243,7 @@ impl Helpers {
                 scene.find(root, "cf_j_spine03")?,
                 rest(scene.find(root, "cf_d_bust00")?),
             ),
+            script: super::koikatsu_joints::Joints::find(scene, root)?,
         })
     }
 
@@ -255,19 +257,14 @@ impl Helpers {
         ([self.sides[0].0, self.sides[1].0], self.chest.0)
     }
 
-    /// Sets the bones of these limbs for the pose the joints hold.
-    pub fn drive(&self, scene: &mut Scene, limbs: Limbs) {
+    /// Sets the bones for the pose the joints hold.
+    pub fn drive(&self, scene: &mut Scene) {
         for (right, (read, set)) in [false, true].into_iter().zip(&self.sides) {
             let joints = read.map(|n| mirrored(right, scene.nodes[n].local).rot);
             let rests = set.map(|(_, rest)| mirrored(right, rest));
-            for (((node, _), local), name) in set.iter().zip(drive_side(&joints, &rests)).zip(SET) {
-                if limbs.hold(right, name) {
-                    scene.nodes[*node].local = mirrored(right, local);
-                }
+            for ((node, _), local) in set.iter().zip(drive_side(&joints, &rests)) {
+                scene.nodes[*node].local = mirrored(right, local);
             }
-        }
-        if !limbs.chest {
-            return;
         }
         let (spine, (node, rest)) = self.chest;
         let turn = -0.35 * degrees(scene.nodes[spine].local.rot, 0);
@@ -388,7 +385,7 @@ mod tests {
                 .rests()
                 .map(|(n, _)| (*n, chara.scene.nodes[*n].local))
                 .collect();
-            helpers.drive(&mut chara.scene, super::super::rig::Limbs::ALL);
+            helpers.drive(&mut chara.scene);
             for (node, theirs) in theirs {
                 let (name, ours) = (&chara.scene.nodes[node].name, chara.scene.nodes[node].local);
                 let off = ours.rot.angle_between(theirs.rot).to_degrees();

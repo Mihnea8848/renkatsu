@@ -3528,13 +3528,10 @@ impl Character {
         // The bones between the joints go with every limb that the hands,
         // the edits or IK took off the clip.
         if let (Some(helpers), Some(on_clip)) = (self.helpers.as_ref(), on_clip) {
-            let limbs = if foreign(motion) || from.is_some_and(|f| foreign(f.motion)) {
-                Limbs::ALL
-            } else {
-                on_clip.moved(&helpers.joints(&self.scene))
-            };
-            self.helpers_set = limbs != Limbs::NONE;
-            helpers.drive(&mut self.scene, limbs);
+            let foreign = foreign(motion) || from.is_some_and(|f| foreign(f.motion));
+            let moved = on_clip.moved(&helpers.joints(&self.scene));
+            self.helpers_set = foreign || moved != Limbs::NONE;
+            helpers.drive(&mut self.scene, foreign, moved);
         }
         self.wear_heels(states);
     }

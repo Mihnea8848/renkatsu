@@ -477,19 +477,6 @@ impl Limbs {
         legs: [false; 2],
         chest: false,
     };
-    pub const ALL: Limbs = Limbs {
-        arms: [true; 2],
-        legs: [true; 2],
-        chest: true,
-    };
-
-    /// Whether a helper bone of a side is on one of them.
-    pub(super) fn hold(&self, right: bool, bone: &str) -> bool {
-        let arm = ["arm", "elbo", "shoulder", "wrist"]
-            .iter()
-            .any(|part| bone.contains(part));
-        (if arm { self.arms } else { self.legs })[usize::from(right)]
-    }
 }
 
 /// How the joints the helper bones follow are turned.
@@ -582,25 +569,24 @@ impl Helpers {
     }
 
     /// Sets the bones for the pose the joints hold.
-    pub fn drive(&self, scene: &mut Scene, limbs: Limbs) {
+    pub fn drive(&self, scene: &mut Scene) {
         let mut buttocks = 0.0;
         for (right, (read, set)) in [false, true].into_iter().zip(&self.sides) {
             let joints = read.map(|n| mirrored(right, scene.nodes[n].local));
             let rests = set.map(|(_, rest)| mirrored(right, rest));
             let (locals, buttock) = drive_side(right, &joints, &rests);
             buttocks += buttock / 2.0;
-            for (((node, _), local), name) in set.iter().zip(locals).zip(SET) {
-                if limbs.hold(right, name) {
-                    scene.nodes[*node].local = mirrored(right, local);
-                }
+            for ((node, _), local) in set.iter().zip(locals) {
+                scene.nodes[*node].local = mirrored(right, local);
             }
-        }
-        if limbs.legs == [false; 2] {
-            return;
         }
         let (node, rest) = self.middle;
         scene.nodes[node].local.rot = Quat::from_rotation_x((0.8 * buttocks).to_radians()) * rest.rot;
+        self.drive_skirt(scene);
+    }
 
+    /// Turns the skirt's strips with the thighs.
+    fn drive_skirt(&self, scene: &mut Scene) {
         let thighs = [0, 1].map(|side| scene.nodes[self.sides[side].0[3]].local.rot);
         for ((node, rest), (rot, lift)) in self.skirt.iter().zip(skirt(thighs)) {
             let mut local = *rest;
@@ -645,24 +631,29 @@ impl Driven {
         match self {
             Driven::Aicomi(helpers) => helpers.release(scene),
             Driven::Koikatsu(helpers) => {
-                for (node, rest) in helpers.rests() {
+                for (node, rest) in helpers.rests().chain(helpers.script.hands()) {
                     scene.nodes[*node].local = *rest;
                 }
             }
         }
     }
 
-    /// Sets the bones of these limbs for the pose the joints hold, then
-    /// what the game's script sets in every frame.
-    pub fn drive(&self, scene: &mut Scene, limbs: Limbs) {
+    /// Sets the bones for the pose the joints hold: all of them under
+    /// another game's animation, which has none of them, else as the
+    /// character's own game does it. `moved` are the limbs that are off
+    /// their animation.
+    pub fn drive(&self, scene: &mut Scene, foreign: bool, moved: Limbs) {
         match self {
             Driven::Aicomi(helpers) => {
-                if limbs != Limbs::NONE {
-                    helpers.drive(scene, limbs);
+                if foreign {
+                    helpers.drive(scene);
+                } else if moved.legs != [false; 2] {
+                    helpers.drive_skirt(scene);
                 }
                 helpers.script.correct(scene);
             }
-            Driven::Koikatsu(helpers) => helpers.drive(scene, limbs),
+            Driven::Koikatsu(helpers) if foreign => helpers.drive(scene),
+            Driven::Koikatsu(helpers) => helpers.script.correct(scene, moved),
         }
     }
 }
@@ -1026,7 +1017,7 @@ mod tests {
             assert!(!bound.needs_helpers(), "{state} is AiComi's own");
             bound.apply(&mut chara.scene, 0.0);
             let theirs: Vec<Trs> = chara.scene.nodes.iter().map(|n| n.local).collect();
-            helpers.drive(&mut chara.scene, Limbs::ALL);
+            helpers.drive(&mut chara.scene, true, Limbs::NONE);
             for i in 0..8 {
                 let node = chara.scene.find(chara.animator, &format!("cf_d_sk_{i:02}_01")).unwrap();
                 let off = chara.scene.nodes[node].local.rot.angle_between(theirs[node].rot);
