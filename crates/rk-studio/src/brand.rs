@@ -20,6 +20,9 @@ pub enum Art {
     Eye(Mascot),
     /// One of the POSES, down to where a box hides the rest.
     Mascot(Mascot, u8),
+    /// Both mascots in one of the SCENES, and the place it is in.
+    Together(u8),
+    Place(u8),
     GitHub,
     KoFi,
     /// What a project made from the Ready scene opens on.
@@ -54,6 +57,18 @@ impl Art {
             Art::Mascot(_, 6) => include_bytes!("../assets/brand/katsumi-7.webp"),
             Art::Mascot(_, 7) => include_bytes!("../assets/brand/katsumi-8.webp"),
             Art::Mascot(..) => include_bytes!("../assets/brand/katsumi-9.webp"),
+            Art::Together(0) => include_bytes!("../assets/brand/together-1.webp"),
+            Art::Together(1) => include_bytes!("../assets/brand/together-2.webp"),
+            Art::Together(2) => include_bytes!("../assets/brand/together-3.webp"),
+            Art::Together(3) => include_bytes!("../assets/brand/together-4.webp"),
+            Art::Together(4) => include_bytes!("../assets/brand/together-5.webp"),
+            Art::Together(_) => include_bytes!("../assets/brand/together-6.webp"),
+            Art::Place(0) => include_bytes!("../assets/brand/place-1.webp"),
+            Art::Place(1) => include_bytes!("../assets/brand/place-2.webp"),
+            Art::Place(2) => include_bytes!("../assets/brand/place-3.webp"),
+            Art::Place(3) => include_bytes!("../assets/brand/place-4.webp"),
+            Art::Place(4) => include_bytes!("../assets/brand/place-5.webp"),
+            Art::Place(_) => include_bytes!("../assets/brand/place-6.webp"),
             Art::GitHub => include_bytes!("../assets/brand/github.webp"),
             Art::KoFi => include_bytes!("../assets/brand/kofi.webp"),
             Art::ReadyScene => include_bytes!("../assets/brand/ready-scene.webp"),
@@ -63,6 +78,9 @@ impl Art {
 
 /// How many poses each mascot has.
 pub const POSES: u8 = 9;
+
+/// How many scenes both mascots are in.
+pub const SCENES: u8 = 6;
 
 /// The mascot's colour for icons, and the deeper one white is read on.
 pub fn colors(mascot: Mascot) -> (Color32, Color32) {

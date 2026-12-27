@@ -24,7 +24,7 @@ The pictures of projects and scenes are saved at twice the size, so they stay sh
 
 ### A new loading screen
 
-A project that opens shows its own picture over the whole window, with what loads in a list and how far it is. The picture is the project's cover when it has one, else that of the scene; from the home page it grows out of the place that was clicked. A project without a picture shows the mascot instead, and Preferences, General can choose her for every project. Another scene of an open project loads in the window as it is, without making it smaller first.
+A project that opens shows its own picture over the whole window, with what loads in a list and how far it is. The picture is the project's cover when it has one, else that of the scene; from the home page it grows out of the place that was clicked. A project without a picture shows Katsumi and Renka together, in one of six scenes, and Preferences, General can choose them for every project. Another scene of an open project loads in the window as it is, without making it smaller first.
 
 ### Create a New Project
 

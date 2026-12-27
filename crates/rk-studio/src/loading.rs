@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 
 //! The screens that wait: the logo while the studio starts, and a
-//! project's picture, or the mascot, while the project opens.
+//! project's picture, or both mascots, while the project opens.
 
 use crate::brand::{self, Art};
 use crate::jobs::{mark, Item, Stage};
@@ -74,7 +74,7 @@ pub fn opening(ui: &mut Ui, k: &Look, full: Rect, what: &mut Opening, mascot: Ma
             ui.set_opacity(grown);
             match texture {
                 Some(_) => picture(ui, k, full, CornerRadius::ZERO, texture.as_ref(), "", 0.0),
-                None => stand_in(ui, full, mascot, what.pose),
+                None => stand_in(ui, k, full, what.scene),
             }
         }
     }
@@ -122,15 +122,12 @@ pub fn opening(ui: &mut Ui, k: &Look, full: Rect, what: &mut Opening, mascot: Ma
     clicked
 }
 
-/// The mascot before her symbols, for a project without a picture.
-fn stand_in(ui: &Ui, full: Rect, mascot: Mascot, pose: u8) {
-    if let Some(symbols) = brand::texture(ui, Art::Symbols(mascot)) {
-        let uv = Rect::from_min_size(Pos2::ZERO, full.size() / symbols.size_vec2());
-        ui.painter()
-            .image(symbols.id(), full, uv, Color32::WHITE.gamma_multiply(0.2));
-    }
-    let art = Art::Mascot(mascot, pose);
-    let tall = 0.86 * full.height();
+/// Both mascots in a place, for a project without a picture.
+fn stand_in(ui: &Ui, k: &Look, full: Rect, scene: u8) {
+    let place = brand::texture(ui, Art::Place(scene));
+    picture(ui, k, full, CornerRadius::ZERO, place.as_ref(), "", 0.0);
+    let art = Art::Together(scene);
+    let tall = 0.92 * full.height();
     let size = Vec2::new(tall / brand::tall(ui, art), tall);
     let min = Pos2::new(full.center().x - size.x / 2.0, full.bottom() - tall);
     brand::whole(ui, Rect::from_min_size(min, size), art);

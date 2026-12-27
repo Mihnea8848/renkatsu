@@ -328,8 +328,8 @@ pub struct Opening {
     pub picture: Option<egui::TextureHandle>,
     /// Where the launcher showed the picture, which it grows from.
     pub from: Option<egui::Rect>,
-    /// The mascot's pose.
-    pub pose: u8,
+    /// The scene of both mascots, for a project without a picture.
+    pub scene: u8,
     /// Seconds the screen has shown.
     pub age: f32,
     /// The project's name.
@@ -357,7 +357,7 @@ impl Opening {
         Opening {
             picture: None,
             from: None,
-            pose: crate::brand::chance(u32::from(crate::brand::POSES)) as u8,
+            scene: crate::brand::chance(crate::brand::SCENES.into()) as u8,
             age: 0.0,
             name: name.to_owned(),
             parts,
